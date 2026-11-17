@@ -1674,59 +1674,51 @@ fn a_sync_effect_shown_over_is_refused_and_ends_its_makers() {
 
 /// effects.gda's knockdown (priority 981, animation 148) and damage rows; the clip of row 148 is 7/6 s in appearance 27's tree
 /// (Eluvian read it on the Harrowing's demon) and 1.367 s in the others'.
-struct KnockdownRows;
+const KNOCKDOWN: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (136, "Priority", 1014, 981),
+        (136, "Animation", 1014, 148),
+        // The stun: priority 1, the looping 'dazed' (anim_base 271, Type 1).
+        (136, "Priority", 1027, 1),
+        (136, "Animation", 1027, 271),
+        (0, "Type", 271, 1),
+        (104, "Type", 148, 4096),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
-impl crate::world::game::Data for KnockdownRows {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        match (table, column, row) {
-            (136, "Priority", 1014) => Some(981),
-            (136, "Animation", 1014) => Some(148),
-            // The stun: priority 1, the looping 'dazed' (anim_base 271, Type 1).
-            (136, "Priority", 1027) => Some(1),
-            (136, "Animation", 1027) => Some(271),
-            (0, "Type", 271) => Some(1),
-            (104, "Type", 148) => Some(4096),
-            _ => None,
-        }
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-    fn animation_length(&self, appearance: i32, _gender: i32, row: i32) -> Option<f32> {
-        (row == 148).then(|| if appearance == 27 { 7.0 / 6.0 } else { 1.367 })
-    }
+/// The clips of [`KNOCKDOWN`]'s row 148.
+fn knockdown_clips() -> crate::test_support::Clips {
+    crate::test_support::Clips::default()
+        .length(27, 148, 7.0 / 6.0)
+        .length(crate::test_support::ANY, 148, 1.367)
+}
+
+fn knockdown_rows() -> crate::test_support::Fixture {
+    crate::test_support::Fixture::default()
+        .tables(crate::test_support::TableRows::default().with(&KNOCKDOWN))
+        .clips(knockdown_clips())
 }
 
 /// effects.gda's EFFECT_TYPE_OVERWHELMING (1043: Priority 10, Animation 2019 `talent_overwhelm`, a one-shot of 3.567 s in
 /// the shadow werewolf's tree, `c_shka.tal_ovlm_en_w`) beside the knockdown's and the stun's rows.
-struct OverwhelmRows;
-
 const OVERWHELMING: i32 = 1043;
 
-impl crate::world::game::Data for OverwhelmRows {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        match (table, column, row) {
-            (136, "Priority", OVERWHELMING) => Some(10),
-            (136, "Animation", OVERWHELMING) => Some(2019),
-            (104, "Type", 2019) => Some(4096),
-            _ => KnockdownRows.m2da_int(table, column, row, ""),
-        }
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-    fn animation_length(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
-        if row == 2019 {
-            return Some(3.567);
-        }
-        KnockdownRows.animation_length(appearance, gender, row)
-    }
+/// The overwhelming effect's rows after `first`'s, then the knockdown's and the stun's.
+fn overwhelm_tables(first: crate::test_support::TableRows) -> crate::test_support::TableRows {
+    first
+        .int(136, "Priority", OVERWHELMING, 10)
+        .int(136, "Animation", OVERWHELMING, 2019)
+        .int(104, "Type", 2019, 4096)
+        .with(&KNOCKDOWN)
+}
+
+fn overwhelm_rows() -> crate::test_support::Fixture {
+    let mut clips = crate::test_support::Clips::default().length(crate::test_support::ANY, 2019, 3.567);
+    clips.0.extend(knockdown_clips().0);
+    crate::test_support::Fixture::default()
+        .tables(overwhelm_tables(crate::test_support::TableRows::default()))
+        .clips(clips)
 }
 
 #[test]
@@ -1738,7 +1730,7 @@ fn an_effect_with_an_animation_priority_queues_execute_effect_and_clears_the_use
     // COMMAND_FAILED_COMMAND_CLEARED and what was queued is dropped, as vanilla's casters' do (the werewolf lair, #213).
     let mut world = World::default();
     let caster = creature(&mut world, "keeper");
-    let rows = OverwhelmRows;
+    let rows = overwhelm_rows();
     let o = world.get_mut(caster).unwrap();
     o.current = Some(crate::game::commands::CommandData {
         kind: crate::game::commands::USE_ABILITY,
@@ -1803,7 +1795,7 @@ struct NodeFlag(Option<bool>);
 
 impl crate::world::game::Data for NodeFlag {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        KnockdownRows.m2da_int(table, column, row, "")
+        crate::world::game::Data::m2da_int(&knockdown_rows(), table, column, row, "")
     }
     fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
         None
@@ -1813,7 +1805,7 @@ impl crate::world::game::Data for NodeFlag {
         (table == 0 && column == "AnimName").then(|| format!("anim{row}"))
     }
     fn animation_length(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
-        KnockdownRows.animation_length(appearance, gender, row)
+        crate::world::game::Data::animation_length(&knockdown_rows(), appearance, gender, row)
     }
     fn clip_loops(&self, _: i32, _: i32, _: i32) -> crate::animation::ClipNodeLoops {
         self.0.map(Some)
@@ -1849,26 +1841,15 @@ fn a_clip_that_plays_once_lengthens_a_temporary_effect_and_a_looping_one_does_no
 
 /// effects.gda's EFFECT_TYPE_CONECASTING (1030: Priority 2, Animation 258 `ua_dcast_loop`, anim_base Type 4097: a loop;
 /// read in the GOG install through Eluvian's GetM2DAInt, 2026-10-30).
-struct ConeRows;
-
-impl crate::world::game::Data for ConeRows {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        match (table, column, row) {
-            (136, "Priority", 1030) => Some(2),
-            (136, "Animation", 1030) => Some(258),
-            (0, "Type", 258) => Some(4097),
-            _ => None,
-        }
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-    fn animation_length(&self, _: i32, _: i32, _: i32) -> Option<f32> {
-        Some(0.8)
-    }
+fn cone_rows() -> crate::test_support::Fixture {
+    crate::test_support::Fixture::default()
+        .tables(
+            crate::test_support::TableRows::default()
+                .int(136, "Priority", 1030, 2)
+                .int(136, "Animation", 1030, 258)
+                .int(0, "Type", 258, 4097),
+        )
+        .clips(crate::test_support::Clips::default().length(crate::test_support::ANY, crate::test_support::ANY, 0.8))
 }
 
 #[test]
@@ -1893,7 +1874,7 @@ fn a_cones_casting_effect_queues_execute_effect_and_clears_the_use() {
         1030,
         DURATION_TEMPORARY,
         1.5,
-        Some(&ConeRows),
+        Some(&cone_rows()),
     );
     let o = world.get(caster).unwrap();
     assert!(o.current.is_none());
@@ -1919,7 +1900,7 @@ fn an_instant_effect_that_ranks_with_the_top_queues_another_with_its_data() {
     // an INSTANT effect with a clip TEMPORARY first (0x007A1202), so the INSTANT branch is tested on the queuer itself.
     let mut world = World::default();
     let target = creature(&mut world, "keeper");
-    let rows = OverwhelmRows;
+    let rows = overwhelm_rows();
     apply_with_data(&mut world, target, target, 1027, DURATION_TEMPORARY, 4.0, Some(&rows));
     world.start_next(target);
     let mut f = Functions::new(&mut world);
@@ -1941,7 +1922,7 @@ fn a_creature_in_execute_effect_keeps_its_queue_as_it_dies() {
     let mut world = World::default();
     let killer = creature(&mut world, "");
     let victim = creature(&mut world, "keeper");
-    let rows = OverwhelmRows;
+    let rows = overwhelm_rows();
     apply_with_data(&mut world, victim, victim, 1027, DURATION_TEMPORARY, 4.0, Some(&rows));
     world.start_next(victim);
     world.add_command(
@@ -1964,7 +1945,7 @@ fn a_creature_in_execute_effect_keeps_its_queue_as_it_dies() {
 fn effects_without_an_animation_priority_queue_nothing() {
     let mut world = World::default();
     let target = creature(&mut world, "keeper");
-    let rows = OverwhelmRows;
+    let rows = overwhelm_rows();
     world.get_mut(target).unwrap().current = Some(crate::game::commands::CommandData {
         kind: crate::game::commands::WAIT,
         ..Default::default()
@@ -2001,7 +1982,7 @@ fn an_update_queues_execute_effect_again_while_the_effect_stands() {
     // or queued, nor with no effect to show.
     let mut world = World::default();
     let c = creature(&mut world, "keeper");
-    let rows = OverwhelmRows;
+    let rows = overwhelm_rows();
     assert!(!update_execute_effect(&mut world, c));
     apply_with_data(&mut world, c, c, 1027, DURATION_TEMPORARY, 4.0, Some(&rows));
     assert!(!update_execute_effect(&mut world, c));
@@ -2048,7 +2029,7 @@ fn an_instant_effect_with_an_animation_becomes_temporary_for_the_clip() {
     let mut world = World::default();
     let keeper = creature(&mut world, "keeper");
     world.get_mut(keeper).unwrap().appearance = 27;
-    let rows = KnockdownRows;
+    let rows = knockdown_rows();
     apply_with_data(&mut world, keeper, keeper, 1014, DURATION_INSTANT, 5.0, Some(&rows));
     let held = &world.get(keeper).unwrap().effects;
     assert_eq!(held.len(), 1);
@@ -4400,18 +4381,8 @@ fn common_effect_flags_are_the_selections_and_over_all_ones() {
 /// Fixture: an appearance row whose `DefaultEffectFlags` word is the creature's base flags (0x006A9000, the record's +0xA0).
 const FLAGS_APPEARANCE: i32 = 10;
 
-struct DefaultFlags(i32);
-
-impl crate::world::game::Data for DefaultFlags {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        (table == TABLE_APPEARANCE && column == "DefaultEffectFlags" && row == FLAGS_APPEARANCE).then_some(self.0)
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
+fn default_flags(word: i32) -> crate::test_support::TableRows {
+    crate::test_support::TableRows::default().int(TABLE_APPEARANCE, "DefaultEffectFlags", FLAGS_APPEARANCE, word)
 }
 
 /// An effect of the given flags, valid or not.
@@ -4439,7 +4410,7 @@ fn get_effects_flags_0x00a64740_no_effects_is_the_appearance_base() {
     let mut world = World::default();
     let c = flagged_creature(&mut world, vec![]);
     assert_eq!(
-        effects_flags(&world, Some(&DefaultFlags(FLAG_DISABLE_INPUT)), c),
+        effects_flags(&world, Some(&default_flags(FLAG_DISABLE_INPUT)), c),
         FLAG_DISABLE_INPUT
     );
 }
@@ -4451,9 +4422,9 @@ fn get_default_effect_flags_0x006a9000_returns_the_whole_word() {
     let mut world = World::default();
     let c = flagged_creature(&mut world, vec![]);
     let word = i32::MIN | 0x0012_3400;
-    assert_eq!(effects_flags(&world, Some(&DefaultFlags(word)), c), word);
+    assert_eq!(effects_flags(&world, Some(&default_flags(word)), c), word);
     world.get_mut(c).unwrap().effects = vec![flagged(1, 1, false)].into();
-    assert_eq!(effects_flags(&world, Some(&DefaultFlags(word)), c), word | 1);
+    assert_eq!(effects_flags(&world, Some(&default_flags(word)), c), word | 1);
 }
 
 /// 0x006A900A: no appearance record, or no cell in its row: a base of 0, the effects alone.
@@ -4464,7 +4435,7 @@ fn get_effects_flags_0x00a64740_no_appearance_word_is_a_base_of_0() {
     assert_eq!(effects_flags(&world, None, c), FLAG_DISABLE_ITEMS);
     world.get_mut(c).unwrap().appearance = FLAGS_APPEARANCE + 1;
     assert_eq!(
-        effects_flags(&world, Some(&DefaultFlags(FLAG_DISABLE_INPUT)), c),
+        effects_flags(&world, Some(&default_flags(FLAG_DISABLE_INPUT)), c),
         FLAG_DISABLE_ITEMS
     );
 }
@@ -4477,7 +4448,7 @@ fn get_effects_flags_0x00a64740_ors_the_effects_onto_the_base() {
         &mut world,
         vec![flagged(1, FLAG_DISABLE_COMBAT | FLAG_DISABLE_TALENTS, false)],
     );
-    let base = DefaultFlags(FLAG_DISABLE_COMBAT | FLAG_DISABLE_SKILLS);
+    let base = default_flags(FLAG_DISABLE_COMBAT | FLAG_DISABLE_SKILLS);
     assert_eq!(
         effects_flags(&world, Some(&base), c),
         FLAG_DISABLE_COMBAT | FLAG_DISABLE_TALENTS | FLAG_DISABLE_SKILLS
@@ -4515,7 +4486,7 @@ fn get_effects_flags_0x00a64740_skips_an_invalid_effect() {
     );
     assert_eq!(effects_flags(&world, None, c), FLAG_DISABLE_SKILLS);
     assert_eq!(
-        effects_flags(&world, Some(&DefaultFlags(FLAG_DISABLE_INPUT)), c),
+        effects_flags(&world, Some(&default_flags(FLAG_DISABLE_INPUT)), c),
         FLAG_DISABLE_SKILLS | FLAG_DISABLE_INPUT
     );
 }
@@ -4548,7 +4519,7 @@ fn get_effects_flags_0x00a64740_a_placeable_has_no_base() {
     ]
     .into();
     assert_eq!(
-        effects_flags(&world, Some(&DefaultFlags(FLAG_DISABLE_INPUT)), p),
+        effects_flags(&world, Some(&default_flags(FLAG_DISABLE_INPUT)), p),
         FLAG_DISABLE_TALENTS
     );
 }
@@ -4558,7 +4529,7 @@ fn get_effects_flags_0x00a64740_a_placeable_has_no_base() {
 fn get_effects_flags_0x00a64740_no_object_is_0() {
     let world = World::default();
     assert_eq!(
-        effects_flags(&world, Some(&DefaultFlags(FLAG_DISABLE_INPUT)), OBJECT_INVALID),
+        effects_flags(&world, Some(&default_flags(FLAG_DISABLE_INPUT)), OBJECT_INVALID),
         0
     );
 }
@@ -4996,19 +4967,10 @@ fn execute_effect_queued(world: &World, o: u32) -> bool {
 }
 
 /// effects.gda's CameraFollow, set on rows 1014 and 10.
-struct FollowRows;
-
-impl crate::world::game::Data for FollowRows {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        (table == 136 && column == "CameraFollow" && matches!(row, 1014 | 10)).then_some(1)
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const FOLLOW_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[(136, "CameraFollow", 1014, 1), (136, "CameraFollow", 10, 1)],
+    ..crate::test_support::Tables::NONE
+};
 
 /// `EffectsManager::ApplyEffect` (0x007A0E30) at 0x007A0E74..0x007A0E85: an effect of type 0 is marked invalid
 /// (`SetInvalidWord(1)` at 0x007A0E80) and answers 3. No APPLY_EFFECT is raised, and nothing is queued even under the death
@@ -5050,11 +5012,11 @@ fn apply_effect_0x007a0e30_camera_follow_puts_the_holder_on_the_follow_list() {
         &mut world,
         c,
         held(1014, DURATION_PERMANENT, 0, c, 1),
-        Some(&FollowRows),
+        Some(&FOLLOW_ROWS),
     );
     assert_eq!(world.interface.camera_followed, [c]);
     assert_eq!(world.get(c).unwrap().effects[0].marks.get(3), Some(&1));
-    hold_logged(&mut world, c, held(10, DURATION_PERMANENT, 0, c, 2), Some(&FollowRows));
+    hold_logged(&mut world, c, held(10, DURATION_PERMANENT, 0, c, 2), Some(&FOLLOW_ROWS));
     assert_eq!(world.interface.camera_followed, [c, c]);
     assert_eq!(world.get(c).unwrap().effects[1].marks.get(3), Some(&1));
     Functions::new(&mut world).remove_effect(c, 1);
@@ -5073,7 +5035,7 @@ fn set_object_followed_0x007eed00_puts_the_id_at_the_lists_end() {
         &mut world,
         c,
         held(1014, DURATION_PERMANENT, 0, c, 1),
-        Some(&FollowRows),
+        Some(&FOLLOW_ROWS),
     );
     assert_eq!(world.interface.camera_followed, [other, c]);
 }
@@ -5087,13 +5049,13 @@ fn set_object_followed_0x007eed00_lists_an_id_followed_twice_twice() {
         &mut world,
         c,
         held(1014, DURATION_PERMANENT, 0, c, 1),
-        Some(&FollowRows),
+        Some(&FOLLOW_ROWS),
     );
     hold_logged(
         &mut world,
         c,
         held(1014, DURATION_PERMANENT, 0, c, 2),
-        Some(&FollowRows),
+        Some(&FOLLOW_ROWS),
     );
     assert_eq!(world.interface.camera_followed, [c, c]);
 }
@@ -5109,7 +5071,7 @@ fn set_object_followed_0x007eed00_unfollowing_takes_every_copy_off() {
         &mut world,
         c,
         held(1014, DURATION_PERMANENT, 0, c, 1),
-        Some(&FollowRows),
+        Some(&FOLLOW_ROWS),
     );
     world.interface.camera_followed = vec![a, c, b, c];
     Functions::new(&mut world).remove_effect(c, 1);
@@ -5126,13 +5088,13 @@ fn set_object_followed_0x007eed00_unfollowing_an_id_not_listed_changes_nothing()
         &mut world,
         c,
         held(1014, DURATION_PERMANENT, 0, c, 1),
-        Some(&FollowRows),
+        Some(&FOLLOW_ROWS),
     );
     hold_logged(
         &mut world,
         c,
         held(1014, DURATION_PERMANENT, 0, c, 2),
-        Some(&FollowRows),
+        Some(&FOLLOW_ROWS),
     );
     world.interface.camera_followed = vec![other];
     Functions::new(&mut world).remove_effect(c, 1);
@@ -5151,7 +5113,7 @@ fn apply_effect_0x007a0e30_without_camera_follow_the_holder_is_not_followed() {
         &mut world,
         c,
         held(1015, DURATION_PERMANENT, 0, c, 1),
-        Some(&FollowRows),
+        Some(&FOLLOW_ROWS),
     );
     hold_logged(&mut world, c, held(1014, DURATION_PERMANENT, 0, c, 2), None);
     assert!(world.interface.camera_followed.is_empty());
@@ -5314,7 +5276,7 @@ fn a_temporary_effect_is_lengthened_by_its_clip_unless_the_clips_own_node_loops(
     struct Looping;
     impl crate::world::game::Data for Looping {
         fn m2da_int(&self, table: i32, column: &str, row: i32, f: &str) -> Option<i32> {
-            OverwhelmRows.m2da_int(table, column, row, f)
+            crate::world::game::Data::m2da_int(&overwhelm_rows(), table, column, row, f)
         }
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
             None
@@ -5323,7 +5285,7 @@ fn a_temporary_effect_is_lengthened_by_its_clip_unless_the_clips_own_node_loops(
             (table == 0 && column == "AnimName").then(|| format!("anim{row}"))
         }
         fn animation_length(&self, a: i32, g: i32, row: i32) -> Option<f32> {
-            OverwhelmRows.animation_length(a, g, row)
+            crate::world::game::Data::animation_length(&overwhelm_rows(), a, g, row)
         }
         fn clip_loops(&self, _: i32, _: i32, _: i32) -> crate::animation::ClipNodeLoops {
             Some(Some(true))
@@ -5338,7 +5300,7 @@ fn a_temporary_effect_is_lengthened_by_its_clip_unless_the_clips_own_node_loops(
         OVERWHELMING,
         DURATION_TEMPORARY,
         2.0,
-        Some(&OverwhelmRows),
+        Some(&overwhelm_rows()),
     );
     let lengthened = world.get(caster).unwrap().effects[0].duration;
     world.get_mut(caster).unwrap().effects.clear();
@@ -5686,23 +5648,14 @@ fn a_kept_effect_with_its_flag_3_takes_its_holder_off_the_camera_follow() {
 /// itself; one in another state plays the clip from its start.
 #[test]
 fn an_effect_shown_in_its_own_state_starts_at_its_loop() {
-    struct Rows;
-    impl crate::world::game::Data for Rows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (column, row) {
-                ("State", 2019 | 2020 | 2053) => Some(2),
-                ("TransitionTo", 2019) => Some(2020),
-                ("Type", 2020) => Some(1),
-                _ => OverwhelmRows.m2da_int(table, column, row, ""),
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    let rows = overwhelm_tables(
+        crate::test_support::TableRows::default()
+            .int(crate::test_support::ANY, "State", 2019, 2)
+            .int(crate::test_support::ANY, "State", 2020, 2)
+            .int(crate::test_support::ANY, "State", 2053, 2)
+            .int(crate::test_support::ANY, "TransitionTo", 2019, 2020)
+            .int(crate::test_support::ANY, "Type", 2020, 1),
+    );
     let mut world = World::default();
     let c = creature(&mut world, "c");
     world.get_mut(c).unwrap().effects.push(EffectData {
@@ -5712,18 +5665,18 @@ fn an_effect_shown_in_its_own_state_starts_at_its_loop() {
         ..Default::default()
     });
     assert_eq!(
-        effect_start_row(&world, c, &Rows, 2053),
+        effect_start_row(&world, c, &rows, 2053),
         Some(2020),
         "same state: its loop"
     );
     assert_eq!(
-        effect_start_row(&world, c, &Rows, 1),
+        effect_start_row(&world, c, &rows, 1),
         Some(2019),
         "another state: the clip"
     );
     world.get_mut(c).unwrap().effects[0].marks = vec![1];
     assert_eq!(
-        effect_start_row(&world, c, &Rows, 2053),
+        effect_start_row(&world, c, &rows, 2053),
         Some(2019),
         "flag 0 set: the clip itself"
     );
@@ -6435,21 +6388,7 @@ fn applying_again_keeps_the_end_time_and_queues_no_second_dying() {
 /// end moves by the clip and is not set again from now.
 #[test]
 fn a_temporary_effect_with_a_clip_ends_later_by_the_clip_at_each_apply_again() {
-    struct Clips;
-    impl crate::world::game::Data for Clips {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn animation_length(&self, _: i32, _: i32, _: i32) -> Option<f32> {
-            Some(2.0)
-        }
-    }
+    let clips = crate::test_support::Clips::default().length(crate::test_support::ANY, crate::test_support::ANY, 2.0);
     let mut world = World::default();
     let c = creature(&mut world, "");
     let mut knock = held(1014, DURATION_TEMPORARY, 0, c, 1);
@@ -6460,7 +6399,7 @@ fn a_temporary_effect_with_a_clip_ends_later_by_the_clip_at_each_apply_again() {
     world.get_mut(c).unwrap().effects = vec![knock].into();
     world.now = 4.0;
     let mut f = Functions::new(&mut world);
-    f.data = Some(&Clips);
+    f.data = Some(&clips);
     super::apply::apply_all_effects(&mut f, c, false);
     let e = &f.world.get(c).unwrap().effects[0];
     assert_eq!((e.duration, e.ends), (2.5, Some(12.5)));
@@ -7952,25 +7891,12 @@ fn read_from_save_the_time_index_read_is_the_one_written_back() {
 }
 
 /// Fixture: vfx_base's Priority by row ID, read by its column hash (`CCVisualEffect::GetRowPriority` 0x007E9CA0).
-struct Priorities(Vec<(i32, i32)>);
-
-impl crate::world::game::Data for Priorities {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-    fn m2da_int_hashed(&self, table: i32, column: i32, row: i32) -> Option<i32> {
-        use crate::rendering::emitter::{PRIORITY_HASH, VISUAL_EFFECTS};
-        self.0
-            .iter()
-            .find(|&&(id, _)| table == VISUAL_EFFECTS && column as u32 == PRIORITY_HASH && id == row)
-            .map(|&(_, p)| p)
-    }
+fn priorities(rows: &[(i32, i32)]) -> crate::test_support::TableRows {
+    use crate::rendering::emitter::{PRIORITY_HASH, VISUAL_EFFECTS};
+    rows.iter()
+        .fold(crate::test_support::TableRows::default(), |t, &(id, priority)| {
+            t.int_hashed(VISUAL_EFFECTS, PRIORITY_HASH as i32, id, priority)
+        })
 }
 
 /// A visual effect of this id whose visual is made from `row` (its engine int 2, the one `VfxIs` and the Priority read).
@@ -8003,7 +7929,7 @@ fn listed_effect(world: &World, holder: u32, id: i32) -> EffectData {
 #[test]
 fn select_top_effect_visual_0x0079f7a0_a_holder_with_no_list_chooses_nothing() {
     let world = World::default();
-    let data = Priorities(vec![(5, 10)]);
+    let data = priorities(&[(5, 10)]);
     assert_eq!(select_top_effect_visual(&data, &world, 9_999, None, false), None);
 }
 
@@ -8011,7 +7937,7 @@ fn select_top_effect_visual_0x0079f7a0_a_holder_with_no_list_chooses_nothing() {
 #[test]
 fn select_top_effect_visual_0x0079f7a0_passes_over_an_effect_without_a_visual_row() {
     let mut world = World::default();
-    let data = Priorities(vec![(0, 900), (5, 10)]);
+    let data = priorities(&[(0, 900), (5, 10)]);
     let c = listing(
         &mut world,
         vec![top_candidate(FIRST_ID, 0), top_candidate(SECOND_ID, 5)],
@@ -8023,7 +7949,7 @@ fn select_top_effect_visual_0x0079f7a0_passes_over_an_effect_without_a_visual_ro
 #[test]
 fn select_top_effect_visual_0x0079f7a0_passes_over_an_invalid_effect() {
     let mut world = World::default();
-    let data = Priorities(vec![(9, 900), (5, 10)]);
+    let data = priorities(&[(9, 900), (5, 10)]);
     let mut invalid = top_candidate(FIRST_ID, 9);
     invalid.invalid = true;
     let c = listing(&mut world, vec![invalid, top_candidate(SECOND_ID, 5)]);
@@ -8035,7 +7961,7 @@ fn select_top_effect_visual_0x0079f7a0_passes_over_an_invalid_effect() {
 #[test]
 fn select_top_effect_visual_0x0079f7a0_flag_clear_passes_over_the_effect_given() {
     let mut world = World::default();
-    let data = Priorities(vec![(9, 900), (5, 10)]);
+    let data = priorities(&[(9, 900), (5, 10)]);
     let c = listing(
         &mut world,
         vec![top_candidate(FIRST_ID, 9), top_candidate(SECOND_ID, 5)],
@@ -8053,7 +7979,7 @@ fn select_top_effect_visual_0x0079f7a0_flag_clear_passes_over_the_effect_given()
 #[test]
 fn select_top_effect_visual_0x0079f7a0_flag_set_takes_the_effects_priority_as_baseline() {
     let mut world = World::default();
-    let data = Priorities(vec![(5, 500), (4, 400), (6, 600)]);
+    let data = priorities(&[(5, 500), (4, 400), (6, 600)]);
     let c = listing(
         &mut world,
         vec![
@@ -8074,7 +8000,7 @@ fn select_top_effect_visual_0x0079f7a0_flag_set_takes_the_effects_priority_as_ba
 #[test]
 fn select_top_effect_visual_0x0079f7a0_a_priority_of_0_or_below_is_never_chosen() {
     let mut world = World::default();
-    let data = Priorities(vec![(5, 0), (6, -3)]);
+    let data = priorities(&[(5, 0), (6, -3)]);
     let c = listing(
         &mut world,
         vec![top_candidate(FIRST_ID, 5), top_candidate(SECOND_ID, 6)],
@@ -8090,7 +8016,7 @@ fn select_top_effect_visual_0x0079f7a0_a_priority_of_0_or_below_is_never_chosen(
 #[test]
 fn select_top_effect_visual_0x0079f7a0_ranks_by_the_priority_of_engine_int_2() {
     let mut world = World::default();
-    let data = Priorities(vec![(5, 10), (6, 20), (9, 900)]);
+    let data = priorities(&[(5, 10), (6, 20), (9, 900)]);
     let mut script_row_high = top_candidate(FIRST_ID, 5);
     script_row_high.ints = vec![9];
     let c = listing(
@@ -8106,7 +8032,7 @@ fn select_top_effect_visual_0x0079f7a0_ranks_by_the_priority_of_engine_int_2() {
 #[test]
 fn select_top_effect_visual_0x0079f7a0_chooses_the_first_of_the_highest() {
     let mut world = World::default();
-    let data = Priorities(vec![(5, 500), (4, 100)]);
+    let data = priorities(&[(5, 500), (4, 100)]);
     let c = listing(
         &mut world,
         vec![
@@ -8123,7 +8049,7 @@ fn select_top_effect_visual_0x0079f7a0_chooses_the_first_of_the_highest() {
 #[test]
 fn select_top_effect_visual_0x0079f7a0_a_top_without_its_visual_lays_nothing() {
     let mut world = World::default();
-    let data = Priorities(vec![(9, 900), (5, 500)]);
+    let data = priorities(&[(9, 900), (5, 500)]);
     let mut stopped = top_candidate(FIRST_ID, 9);
     stopped.visual_stopped = true;
     let c = listing(&mut world, vec![stopped, top_candidate(SECOND_ID, 5)]);
@@ -8134,7 +8060,7 @@ fn select_top_effect_visual_0x0079f7a0_a_top_without_its_visual_lays_nothing() {
 #[test]
 fn select_top_effect_visual_0x0079f7a0_no_candidate_chooses_nothing() {
     let mut world = World::default();
-    let data = Priorities(vec![(5, 500)]);
+    let data = priorities(&[(5, 500)]);
     let empty = listing(&mut world, Vec::new());
     assert_eq!(select_top_effect_visual(&data, &world, empty, None, false), None);
     let c = listing(&mut world, vec![top_candidate(FIRST_ID, 5)]);
@@ -8147,7 +8073,7 @@ fn select_top_effect_visual_0x0079f7a0_no_candidate_chooses_nothing() {
 #[test]
 fn select_top_effect_visual_0x0079f7a0_leaves_the_list_as_it_was() {
     let mut world = World::default();
-    let data = Priorities(vec![(5, 500), (6, 600)]);
+    let data = priorities(&[(5, 500), (6, 600)]);
     let mut invalid = top_candidate(3, 6);
     invalid.invalid = true;
     let c = listing(
@@ -8167,7 +8093,7 @@ fn select_top_effect_visual_0x0079f7a0_leaves_the_list_as_it_was() {
 #[test]
 fn select_top_effect_visual_0x0079f7a0_after_remove_visual_effect_chooses_the_next() {
     let mut world = World::default();
-    let data = Priorities(vec![(VISUAL_ROW, 900), (5, 500)]);
+    let data = priorities(&[(VISUAL_ROW, 900), (5, 500)]);
     let c = creature(&mut world, "");
     hold_visual(&mut world, c, FIRST_ID);
     world.get_mut(c).unwrap().effects.push(top_candidate(SECOND_ID, 5));

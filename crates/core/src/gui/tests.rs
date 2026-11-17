@@ -878,24 +878,15 @@ fn togglegamepause_0x0066a7a0_pushes_nothing() {
 }
 
 /// abi_base's row 500 as an item ability (AbilityType 4).
-struct PotionRow;
-
-impl crate::world::game::Data for PotionRow {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        (table == 1 && row == 500).then_some(if column == "AbilityType" { 4 } else { 0 })
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const POTION_ROW: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[(1, "AbilityType", 500, 4), (1, crate::test_support::ANY_COLUMN, 500, 0)],
+    ..crate::test_support::Tables::NONE
+};
 
 /// SetQuickslot on a creature, as the script command makes it (no template).
 fn put_slot(world: &mut World, o: u32, slot: i32, ability: i32, tag: &str) {
     let mut f = crate::scripting::commands::Functions::new(world);
-    f.data = Some(&PotionRow);
+    f.data = Some(&POTION_ROW);
     set_quickslot(&mut f, o, slot, ability, tag, "");
 }
 
@@ -944,7 +935,7 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
     );
     let usable = |w: &mut World, slot: i32| {
         let mut f = crate::scripting::commands::Functions::new(w);
-        f.data = Some(&PotionRow);
+        f.data = Some(&POTION_ROW);
         quickslot_usable(&mut f, hero, slot, None)
     };
     assert_eq!(usable(&mut world, 7), Ok(()));
@@ -3005,24 +2996,9 @@ fn messages_go_to_the_log_and_defaults_answer_nothing() {
 
 #[test]
 fn the_talk_table_answers_a_string_id() {
-    struct Talk;
-    impl crate::world::game::Data for Talk {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn string(&self, id: i32) -> Option<String> {
-            (id == 42).then(|| "Ostagar".to_owned())
-        }
-        fn m2da_columns(&self, table: i32) -> Option<i32> {
-            (table == 98).then_some(7)
-        }
-    }
+    let talk = crate::test_support::Fixture::default()
+        .strings(crate::test_support::Strings::default().string(42, "Ostagar"))
+        .tables(crate::test_support::TableRows::default().columns(98, 7));
     let mut world = World::default();
     let script = Arc::new(Script::assemble(
         "test",
@@ -3056,7 +3032,7 @@ fn the_talk_table_answers_a_string_id() {
     ));
     let mut machine = Machine::default();
     let mut functions = Functions::new(&mut world);
-    functions.data = Some(&Talk);
+    functions.data = Some(&talk);
     machine.run(&script, &mut functions).unwrap();
     assert_eq!(
         machine.stack(),
@@ -5877,34 +5853,17 @@ fn max_level(xp: &'static [Option<i32>], cap: Option<f32>) -> Vec<Value> {
 
 /// The ops run (then `Retn`) over the same tables as [`max_level`]: the stack left.
 fn max_level_after(xp: &'static [Option<i32>], cap: Option<f32>, mut ops: Vec<Op>) -> Vec<Value> {
-    struct Tables {
-        xp: &'static [Option<i32>],
-        cap: Option<f32>,
-    }
-    impl crate::world::game::Data for Tables {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != 0xA4 || column != "XP" {
-                return None;
-            }
-            // Row ids are the indices plus 10, so an index is not taken for an id.
-            self.xp.get(usize::try_from(row - 10).ok()?).copied().flatten()
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            (table == 0x62 && column == "Max" && row == 19)
-                .then_some(self.cap)
-                .flatten()
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-            (table == 0xA4).then_some(self.xp.len() as i32)
-        }
-        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-            (table == 0xA4 && (0..self.xp.len() as i32).contains(&index)).then_some(index + 10)
+    // Row ids are the indices plus 10, so an index is not taken for an id.
+    let ids: Vec<i32> = (10..10 + xp.len() as i32).collect();
+    let mut tables = crate::test_support::TableRows::default().ids(0xA4, &ids);
+    for (row, cell) in ids.iter().zip(xp) {
+        if let Some(value) = cell {
+            tables = tables.int(0xA4, "XP", *row, *value);
         }
     }
-    let tables = Tables { xp, cap };
+    if let Some(cap) = cap {
+        tables = tables.float(0x62, "Max", 19, cap);
+    }
     let mut world = World::default();
     let mut functions = Functions::new(&mut world);
     functions.data = Some(&tables);
@@ -5979,21 +5938,14 @@ fn ccparty_0x0063a3c0_max_level_is_0_without_a_cap_or_a_row_under_it() {
 /// (`ForScript_IncrementAchievementCountByID` 0x0047EB30); an id the table has no row for does nothing.
 #[test]
 fn an_achievement_counter_unlocks_at_its_threshold_once() {
-    struct Table;
-    impl crate::world::game::Data for Table {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == 268 && column == "UnlockedAt" && row == 7).then_some(5)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == 268 && column == "AchievementID" && matches!(row, 7 | 8)).then(|| "ACH".to_owned())
-        }
-    }
+    const TABLE: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[(268, "UnlockedAt", 7, 5)],
+        strings: &[(268, "AchievementID", 7, "ACH"), (268, "AchievementID", 8, "ACH")],
+        ..crate::test_support::Tables::NONE
+    };
     let mut world = World::default();
     let mut functions = Functions::new(&mut world);
-    functions.data = Some(&Table);
+    functions.data = Some(&TABLE);
     // (id, by) per call, the answer of each collected.
     let mut answers = Vec::new();
     for (id, by) in [(7, 3), (7, 3), (7, 3), (8, 1), (9, 1)] {
@@ -6123,36 +6075,18 @@ fn an_achievement_unlocked_by_id_is_had_by_name_and_the_other_way() {
 
 /// The achievements table of the `UnlockAchievementByIndex` (0x0047DAC0) tests: row 7 named `ACH_A`, row 9 with an empty
 /// name, no row 8; so the records run from 0 to 9, 8 the default one (no name) and none past 9. `UnlockedAt` is empty (1).
-struct AchievementRows;
-impl crate::world::game::Data for AchievementRows {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-        let name = match row {
-            7 => "ACH_A",
-            9 => "",
-            _ => return None,
-        };
-        (table == super::script_commands::ACHIEVEMENTS && column == "AchievementID").then(|| name.to_owned())
-    }
-    fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-        (table == super::script_commands::ACHIEVEMENTS).then_some(2)
-    }
-    fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-        (table == super::script_commands::ACHIEVEMENTS)
-            .then(|| [7, 9].get(index as usize).copied())
-            .flatten()
-    }
+fn achievement_rows() -> crate::test_support::TableRows {
+    crate::test_support::TableRows::default()
+        .text(super::script_commands::ACHIEVEMENTS, "AchievementID", 7, "ACH_A")
+        .text(super::script_commands::ACHIEVEMENTS, "AchievementID", 9, "")
+        .ids(super::script_commands::ACHIEVEMENTS, &[7, 9])
 }
 
 /// Runs one command with its arguments over the achievements table above; the stack it leaves.
 fn achievement_command(world: &mut World, command: u16, args: Vec<Op>) -> Vec<Value> {
+    let rows = achievement_rows();
     let mut functions = Functions::new(world);
-    functions.data = Some(&AchievementRows);
+    functions.data = Some(&rows);
     let n = args.len() as u8;
     let mut ops: Vec<Op> = args.into_iter().rev().collect();
     ops.push(Op::Action { command, args: n });
@@ -6256,38 +6190,20 @@ fn unlock_achievement_by_id_pushes_nothing() {
 
 /// The achievements table of `UnlockAchievementByName`'s tests: rows in the order ids 9, 3, 5, 7, named "DUP", "ACH_A",
 /// "DUP" and "" (a row with no name).
-struct NamedAchievements;
-impl crate::world::game::Data for NamedAchievements {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-        if table != 268 || column != "AchievementID" {
-            return None;
-        }
-        let name = match row {
-            9 | 5 => "DUP",
-            3 => "ACH_A",
-            7 => "",
-            _ => return None,
-        };
-        Some(name.to_owned())
-    }
-    fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-        (table == 268).then_some(4)
-    }
-    fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-        [9, 3, 5, 7].get(index as usize).copied().filter(|_| table == 268)
-    }
+fn named_achievements() -> crate::test_support::TableRows {
+    crate::test_support::TableRows::default()
+        .text(268, "AchievementID", 9, "DUP")
+        .text(268, "AchievementID", 5, "DUP")
+        .text(268, "AchievementID", 3, "ACH_A")
+        .text(268, "AchievementID", 7, "")
+        .ids(268, &[9, 3, 5, 7])
 }
 
-/// Runs `UnlockAchievement(name)` against [`NamedAchievements`] and answers what it left on the script's stack.
+/// Runs `UnlockAchievement(name)` against [`named_achievements`] and answers what it left on the script's stack.
 fn unlock_by_name(world: &mut World, name: &str) -> Vec<Value> {
+    let rows = named_achievements();
     let mut functions = Functions::new(world);
-    functions.data = Some(&NamedAchievements);
+    functions.data = Some(&rows);
     let script = Arc::new(Script::assemble(
         "test",
         vec![
@@ -6370,9 +6286,11 @@ fn unlock_achievement_pushes_nothing() {
     assert!(unlock_by_name(&mut world, "ACH_NONE").is_empty());
 }
 
-/// `OnlineFeatures::HasAchievementByName` (0x0047A610) over [`NamedAchievements`].
+/// `OnlineFeatures::HasAchievementByName` (0x0047A610) over [`named_achievements`].
 fn has_by_name(world: &World, name: &str) -> bool {
-    world.interface.has_achievement_by_name(Some(&NamedAchievements), name)
+    world
+        .interface
+        .has_achievement_by_name(Some(&named_achievements()), name)
 }
 
 /// A record whose name is the string answers its unlocked byte (+0x10C, 0x0047A6D4): unlocked, true.
@@ -6437,8 +6355,9 @@ fn has_achievement_by_name_with_no_records_is_false() {
 #[test]
 fn get_has_achievement_answers_has_achievement_by_name() {
     let ask = |world: &mut World, name: &str| {
+        let rows = named_achievements();
         let mut functions = Functions::new(world);
-        functions.data = Some(&NamedAchievements);
+        functions.data = Some(&rows);
         let script = Arc::new(Script::assemble(
             "test",
             vec![
@@ -6469,25 +6388,17 @@ fn get_has_achievement_answers_has_achievement_by_name() {
 #[test]
 fn unlock_notifications_reach_the_hosts_alerts() {
     use crate::gui::AlertRequest::UberNotification;
-    struct Classes;
-    impl crate::world::game::Data for Classes {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == 3 && column == "NameStrRef" && row == 5).then_some(42)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == 3 && column == "Icon" && row == 5).then(|| "ico_spec".to_owned())
-        }
-        fn string(&self, id: i32) -> Option<String> {
-            (id == 42).then(|| "Templar".to_owned())
-        }
-    }
+    let classes = crate::test_support::Fixture::default()
+        .tables(
+            crate::test_support::TableRows::default()
+                .int(3, "NameStrRef", 5, 42)
+                .text(3, "Icon", 5, "ico_spec"),
+        )
+        .strings(crate::test_support::Strings::default().string(42, "Templar"));
     let mut world = World::default();
     let mut machine = Machine::default();
     let mut functions = Functions::new(&mut world);
-    functions.data = Some(&Classes);
+    functions.data = Some(&classes);
     let script = Arc::new(Script::assemble(
         "test",
         vec![
@@ -7410,45 +7321,28 @@ fn update_online_statistic_takes_five_arguments_and_returns_nothing() {
 }
 
 /// An achievements table of the tests of `OnlineFeatures::InitializeOfflineAchievements` (0x00486B80): its rows in order,
-/// each its `ID`, its `AchievementID` and its `UnlockedAt`; `None` for no table at all.
-struct OfflineAchievements(Option<Vec<(i32, String, Option<i32>)>>);
-
-impl OfflineAchievements {
-    fn rows(rows: &[(i32, &str, Option<i32>)]) -> Self {
-        Self(Some(
-            rows.iter().map(|&(id, name, at)| (id, name.to_owned(), at)).collect(),
-        ))
+/// each its `ID`, its `AchievementID` and its `UnlockedAt`; the default [`TableRows`](crate::test_support::TableRows) for no table at all.
+fn offline_table(rows: Vec<(i32, String, Option<i32>)>) -> crate::test_support::TableRows {
+    let ids: Vec<i32> = rows.iter().map(|r| r.0).collect();
+    let mut table = crate::test_support::TableRows::default().ids(268, &ids);
+    for (id, name, at) in rows {
+        table = table.text(268, "AchievementID", id, &name);
+        if let Some(at) = at {
+            table = table.int(268, "UnlockedAt", id, at);
+        }
     }
-    fn row(&self, table: i32, id: i32) -> Option<&(i32, String, Option<i32>)> {
-        self.0.as_ref().filter(|_| table == 268)?.iter().find(|r| r.0 == id)
-    }
+    table
 }
 
-impl crate::world::game::Data for OfflineAchievements {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        self.row(table, row).filter(|_| column == "UnlockedAt")?.2
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-        self.row(table, row)
-            .filter(|_| column == "AchievementID")
-            .map(|r| r.1.clone())
-    }
-    fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-        self.0.as_ref().filter(|_| table == 268).map(|rows| rows.len() as i32)
-    }
-    fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-        let rows = self.0.as_ref().filter(|_| table == 268)?;
-        rows.get(usize::try_from(index).ok()?).map(|r| r.0)
-    }
+/// [`offline_table`] of rows given as (ID, AchievementID, UnlockedAt).
+fn offline_rows(rows: &[(i32, &str, Option<i32>)]) -> crate::test_support::TableRows {
+    offline_table(rows.iter().map(|&(id, name, at)| (id, name.to_owned(), at)).collect())
 }
 
 /// Runs one achievement command with its arguments (pushed last first) against the table; what it left on the stack.
 fn offline_achievement_command(
     world: &mut World,
-    table: &OfflineAchievements,
+    table: &crate::test_support::TableRows,
     command: u16,
     arguments: Vec<Op>,
 ) -> Vec<Value> {
@@ -7466,26 +7360,26 @@ fn offline_achievement_command(
 }
 
 /// `IncrementAchievementCountByID(id, by)` against the table: its answer.
-fn offline_increment(world: &mut World, table: &OfflineAchievements, id: i32, by: i32) -> Vec<Value> {
+fn offline_increment(world: &mut World, table: &crate::test_support::TableRows, id: i32, by: i32) -> Vec<Value> {
     offline_achievement_command(world, table, INCREMENT_ACHIEVEMENT_COUNT_BY_ID, vec![int(by), int(id)])
 }
 
 /// A table of 401 rows, one more than the initialiser reads: each row's id its index, but the last row's as given, and
 /// each row's name "ACH_" and its index.
-fn one_row_too_many(last_id: i32) -> OfflineAchievements {
+fn one_row_too_many(last_id: i32) -> crate::test_support::TableRows {
     let rows = super::script_commands::MAX_ACHIEVEMENTS;
-    OfflineAchievements(Some(
+    offline_table(
         (0..=rows)
             .map(|i| (if i == rows { last_id } else { i }, format!("ACH_{i}"), Some(1)))
             .collect(),
-    ))
+    )
 }
 
 /// With no achievements table nothing is made (`GdaStore::FindTable` answers null, `JZ` at 0x00486BD7): no id has a record
 /// and no name finds one.
 #[test]
 fn offline_achievements_without_a_table_have_no_record() {
-    let table = OfflineAchievements(None);
+    let table = crate::test_support::TableRows::default();
     let mut world = World::default();
     assert_eq!(offline_increment(&mut world, &table, 0, 1), [Value::Int(0)]);
     offline_achievement_command(&mut world, &table, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(0)]);
@@ -7518,7 +7412,7 @@ fn offline_achievements_read_the_first_400_rows_only() {
 /// an id below it that no row has still has a record, which counts; an id above it has none.
 #[test]
 fn offline_achievements_have_a_record_for_every_id_up_to_the_largest() {
-    let table = OfflineAchievements::rows(&[(6, "ACH_F", Some(1)), (2, "ACH_B", Some(1))]);
+    let table = offline_rows(&[(6, "ACH_F", Some(1)), (2, "ACH_B", Some(1))]);
     let mut world = World::default();
     offline_increment(&mut world, &table, 4, 1);
     assert!(
@@ -7546,10 +7440,7 @@ fn offline_achievements_take_the_largest_id_from_the_rows_read() {
 /// replaces it, 0x00486CD5), so the array always has the record of id 0: with no rows, and with negative ids alone.
 #[test]
 fn offline_achievements_always_have_the_record_of_id_0() {
-    for table in [
-        OfflineAchievements::rows(&[]),
-        OfflineAchievements::rows(&[(-3, "ACH_NEG", Some(1))]),
-    ] {
+    for table in [offline_rows(&[]), offline_rows(&[(-3, "ACH_NEG", Some(1))])] {
         let mut world = World::default();
         offline_increment(&mut world, &table, 0, 1);
         assert!(world.interface.achievement_counts.contains_key(&0));
@@ -7562,7 +7453,7 @@ fn offline_achievements_always_have_the_record_of_id_0() {
 /// the id unlocks the record of that name, and the name the record of that id.
 #[test]
 fn offline_achievements_place_a_rows_record_at_its_id_with_its_name() {
-    let table = OfflineAchievements::rows(&[(9, "ACH_NINE", Some(1)), (3, "ACH_THREE", Some(1))]);
+    let table = offline_rows(&[(9, "ACH_NINE", Some(1)), (3, "ACH_THREE", Some(1))]);
     let mut world = World::default();
     offline_achievement_command(&mut world, &table, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(3)]);
     assert!(world.interface.achievement_names.contains("ACH_THREE"));
@@ -7575,7 +7466,7 @@ fn offline_achievements_place_a_rows_record_at_its_id_with_its_name() {
 /// there (`ForScript_IncrementAchievementCountByID` 0x0047EB30).
 #[test]
 fn offline_achievements_take_unlocked_at_as_the_target() {
-    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(3))]);
+    let table = offline_rows(&[(2, "ACH_B", Some(3))]);
     let mut world = World::default();
     let mut answers = Vec::new();
     for _ in 0..3 {
@@ -7590,7 +7481,7 @@ fn offline_achievements_take_unlocked_at_as_the_target() {
 #[test]
 fn offline_achievements_take_a_negative_unlocked_at_as_a_target_of_minus_one() {
     let none = super::script_commands::NO_ACHIEVEMENT_TARGET;
-    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(-7))]);
+    let table = offline_rows(&[(2, "ACH_B", Some(-7))]);
     let mut world = World::default();
     assert_eq!(
         offline_increment(&mut world, &table, 2, -5),
@@ -7607,7 +7498,7 @@ fn offline_achievements_take_a_negative_unlocked_at_as_a_target_of_minus_one() {
 /// FALSE (0x0047EBF8) and no count, no unlock.
 #[test]
 fn increment_achievement_count_by_id_without_a_record_changes_nothing() {
-    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(1))]);
+    let table = offline_rows(&[(2, "ACH_B", Some(1))]);
     let mut world = World::default();
     for id in [3, 100, -1] {
         assert_eq!(offline_increment(&mut world, &table, id, 5), [Value::Int(0)], "id {id}");
@@ -7621,7 +7512,7 @@ fn increment_achievement_count_by_id_without_a_record_changes_nothing() {
 /// added, nothing unlocks and the answer is FALSE.
 #[test]
 fn increment_achievement_count_by_id_below_the_target_keeps_the_count() {
-    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(10))]);
+    let table = offline_rows(&[(2, "ACH_B", Some(10))]);
     let mut world = World::default();
     assert_eq!(offline_increment(&mut world, &table, 2, 4), [Value::Int(0)]);
     assert_eq!(offline_increment(&mut world, &table, 2, 5), [Value::Int(0)]);
@@ -7632,7 +7523,7 @@ fn increment_achievement_count_by_id_below_the_target_keeps_the_count() {
 /// A count that passes the target is set to the target exactly (0x0047EBD2): the overshoot is not kept.
 #[test]
 fn increment_achievement_count_by_id_pins_the_count_at_the_target() {
-    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(3))]);
+    let table = offline_rows(&[(2, "ACH_B", Some(3))]);
     let mut world = World::default();
     offline_increment(&mut world, &table, 2, 50);
     assert_eq!(world.interface.achievement_counts[&2], 3);
@@ -7642,7 +7533,7 @@ fn increment_achievement_count_by_id_pins_the_count_at_the_target() {
 /// 0x0047EBDF), by id and by name, and the answer is TRUE (0x0047EBE7).
 #[test]
 fn increment_achievement_count_by_id_unlocks_a_locked_record_on_reaching_its_target() {
-    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(3))]);
+    let table = offline_rows(&[(2, "ACH_B", Some(3))]);
     let mut world = World::default();
     assert_eq!(offline_increment(&mut world, &table, 2, 3), [Value::Int(1)]);
     assert!(world.interface.achievements.contains(&2));
@@ -7653,7 +7544,7 @@ fn increment_achievement_count_by_id_unlocks_a_locked_record_on_reaching_its_tar
 /// its count still pinned to the target and the record unlocked once.
 #[test]
 fn increment_achievement_count_by_id_on_an_unlocked_record_answers_false_and_pins() {
-    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(3))]);
+    let table = offline_rows(&[(2, "ACH_B", Some(3))]);
     let mut world = World::default();
     assert_eq!(offline_increment(&mut world, &table, 2, 3), [Value::Int(1)]);
     assert_eq!(offline_increment(&mut world, &table, 2, 7), [Value::Int(0)]);
@@ -7667,7 +7558,7 @@ fn increment_achievement_count_by_id_on_an_unlocked_record_answers_false_and_pin
 #[test]
 fn increment_achievement_count_by_id_takes_a_target_of_1_without_unlocked_at() {
     let first = super::script_commands::FIRST_ACHIEVEMENT_TARGET;
-    let table = OfflineAchievements::rows(&[(2, "ACH_B", None), (6, "ACH_F", Some(9))]);
+    let table = offline_rows(&[(2, "ACH_B", None), (6, "ACH_F", Some(9))]);
     let mut world = World::default();
     assert_eq!(offline_increment(&mut world, &table, 2, first), [Value::Int(1)]);
     assert_eq!(offline_increment(&mut world, &table, 4, first + 4), [Value::Int(1)]);
@@ -7814,7 +7705,11 @@ fn is_prc_0x00652260_answers_false_whatever_it_is_asked() {
 
 /// IncrementAchievementCountByID (0x00651E20) with the cells as given, under its two arguments: the run's result and the
 /// stack it leaves.
-fn increment_over_cells(world: &mut World, table: &OfflineAchievements, cells: &[Value]) -> (bool, Vec<Value>) {
+fn increment_over_cells(
+    world: &mut World,
+    table: &crate::test_support::TableRows,
+    cells: &[Value],
+) -> (bool, Vec<Value>) {
     let mut functions = Functions::new(world);
     functions.data = Some(table);
     let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
@@ -7834,7 +7729,7 @@ fn increment_over_cells(world: &mut World, table: &OfflineAchievements, cells: &
 /// (0x00651E7C, 0x00651E7D): the amount goes to the record of the id, not the other way.
 #[test]
 fn increment_achievement_count_0x00651e20_pops_the_id_then_the_amount() {
-    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(10)), (5, "ACH_E", Some(10))]);
+    let table = offline_rows(&[(2, "ACH_B", Some(10)), (5, "ACH_E", Some(10))]);
     let mut world = World::default();
     assert_eq!(offline_increment(&mut world, &table, 2, 5), [Value::Int(0)]);
     assert_eq!(world.interface.achievement_counts.get(&2), Some(&5));
@@ -7845,7 +7740,7 @@ fn increment_achievement_count_0x00651e20_pops_the_id_then_the_amount() {
 /// the script fails, no count is changed and nothing is pushed.
 #[test]
 fn increment_achievement_count_0x00651e20_fails_the_script_when_a_pop_fails() {
-    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(1))]);
+    let table = offline_rows(&[(2, "ACH_B", Some(1))]);
     for cells in [
         vec![],
         vec![Value::String("2".into())],
@@ -7865,7 +7760,7 @@ fn increment_achievement_count_0x00651e20_fails_the_script_when_a_pop_fails() {
 /// untouched, and the script goes on.
 #[test]
 fn increment_achievement_count_0x00651e20_pushes_one_int_over_the_stack_beneath() {
-    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(1))]);
+    let table = offline_rows(&[(2, "ACH_B", Some(1))]);
     let mut world = World::default();
     let (ok, stack) = increment_over_cells(&mut world, &table, &[Value::Int(9), Value::Int(1), Value::Int(2)]);
     assert!(ok);
@@ -7876,7 +7771,7 @@ fn increment_achievement_count_0x00651e20_pushes_one_int_over_the_stack_beneath(
 /// below the target, an unlocked record and an id with no record.
 #[test]
 fn increment_achievement_count_0x00651e20_answers_0_or_1_only() {
-    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(3))]);
+    let table = offline_rows(&[(2, "ACH_B", Some(3))]);
     let mut world = World::default();
     let mut answers = Vec::new();
     for (id, by) in [(2, 1), (2, 5), (2, 5), (40, 5), (-1, 5)] {

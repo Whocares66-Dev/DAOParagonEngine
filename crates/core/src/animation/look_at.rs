@@ -1347,21 +1347,11 @@ mod tests {
     const ALLOWED_PITCH: f32 = 10.0;
 
     /// Fixture: a globals table holding only the given rows of its Value column.
-    struct GlobalRows(Vec<(i32, f32)>);
-
-    impl Data for GlobalRows {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            if table != TABLE_GLOBALS || column != "Value" {
-                return None;
-            }
-            self.0.iter().find(|r| r.0 == row).map(|r| r.1)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn global_rows(rows: Vec<(i32, f32)>) -> crate::test_support::TableRows {
+        rows.into_iter()
+            .fold(crate::test_support::TableRows::default(), |t, (row, value)| {
+                t.float(TABLE_GLOBALS, "Value", row, value)
+            })
     }
 
     /// `Animation::InitializeLookAtThresholds` (0x006C9E80): the attack target's slot and slot 1 are limited to 65505.0
@@ -1369,8 +1359,8 @@ mod tests {
     #[test]
     fn initialize_look_at_thresholds_0x006c9e80_holds_the_first_two_slots_at_65505() {
         for globals in [
-            Globals::load(&GlobalRows(vec![(9, 3.0), (10, 2.0)])),
-            Globals::load(&GlobalRows(Vec::new())),
+            Globals::load(&global_rows(vec![(9, 3.0), (10, 2.0)])),
+            Globals::load(&global_rows(Vec::new())),
         ] {
             let limits = globals.slot_limits();
             assert_eq!(limits[0], SLOT_LIMIT);
@@ -1383,7 +1373,7 @@ mod tests {
     /// (`GetGlobalFloat(9, Value)` at 0x006C9EAC, squared at 0x006C9EBC).
     #[test]
     fn initialize_look_at_thresholds_0x006c9e80_squares_row_9_for_the_player_select_slot() {
-        let limits = Globals::load(&GlobalRows(vec![(9, 3.0), (10, 2.0)])).slot_limits();
+        let limits = Globals::load(&global_rows(vec![(9, 3.0), (10, 2.0)])).slot_limits();
         assert_eq!(limits[2], 9.0);
     }
 
@@ -1391,7 +1381,7 @@ mod tests {
     /// (0x006C9ED0, squared at 0x006C9EDD); rows 9 and 10 are not swapped.
     #[test]
     fn initialize_look_at_thresholds_0x006c9e80_squares_row_10_for_the_nearby_slot() {
-        let limits = Globals::load(&GlobalRows(vec![(9, 3.0), (10, 2.0)])).slot_limits();
+        let limits = Globals::load(&global_rows(vec![(9, 3.0), (10, 2.0)])).slot_limits();
         assert_eq!(limits[3], 4.0);
         assert_eq!(limits[2], 9.0);
     }
@@ -1400,10 +1390,10 @@ mod tests {
     /// (FLDZ at 0x006C9EA0 and 0x006C9EC4), so that slot's limit is 0.
     #[test]
     fn initialize_look_at_thresholds_0x006c9e80_takes_a_missing_row_as_0() {
-        let limits = Globals::load(&GlobalRows(vec![(10, 2.0)])).slot_limits();
+        let limits = Globals::load(&global_rows(vec![(10, 2.0)])).slot_limits();
         assert_eq!(limits[2], 0.0);
         assert_eq!(limits[3], 4.0);
-        let limits = Globals::load(&GlobalRows(vec![(9, 3.0)])).slot_limits();
+        let limits = Globals::load(&global_rows(vec![(9, 3.0)])).slot_limits();
         assert_eq!(limits[2], 9.0);
         assert_eq!(limits[3], 0.0);
     }
@@ -1433,28 +1423,15 @@ mod tests {
     }
 
     /// Fixture: a look-at table's one row, `row`, its clip rows and its float columns by name.
-    struct LookAtRow {
-        row: i32,
-        ints: [(&'static str, i32); 3],
-        floats: Vec<(&'static str, f32)>,
-    }
-
-    impl Data for LookAtRow {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != TABLE_LOOK_AT || row != self.row {
-                return None;
-            }
-            self.ints.iter().find(|c| c.0 == column).map(|c| c.1)
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            if table != TABLE_LOOK_AT || row != self.row {
-                return None;
-            }
-            self.floats.iter().find(|c| c.0 == column).map(|c| c.1)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn look_at_row(row: i32, ints: [(&str, i32); 3], floats: Vec<(&str, f32)>) -> crate::test_support::TableRows {
+        let table = ints
+            .into_iter()
+            .fold(crate::test_support::TableRows::default(), |t, (column, value)| {
+                t.int(TABLE_LOOK_AT, column, row, value)
+            });
+        floats
+            .into_iter()
+            .fold(table, |t, (column, value)| t.float(TABLE_LOOK_AT, column, row, value))
     }
 
     /// Fixture: a row of plain values, the range 45 degrees either way.
@@ -1478,14 +1455,14 @@ mod tests {
     /// 0x007F5C5F, 0x007F5C72, 0x007F5C85, into +0, +4, +8), kept as they are; the floats are read from the same row.
     #[test]
     fn part_config_load_0x007f5c40_reads_the_clip_rows_as_integers() {
-        let data = LookAtRow {
-            row: Which::Head as i32,
-            ints: [
+        let data = look_at_row(
+            Which::Head as i32,
+            [
                 ("LookCenterAnimation", 41),
                 ("LookupAnimation", 42),
                 ("LookDownAnimation", 43),
             ],
-            floats: vec![
+            vec![
                 ("MinAnimationYaw", -30.0),
                 ("MaxAnimationYaw", 30.0),
                 ("MinAnimationPitch", -20.0),
@@ -1497,7 +1474,7 @@ mod tests {
                 ("MaxAllowedYaw", 25.0),
                 ("MaxAllowedPitch", 12.0),
             ],
-        };
+        );
         let c = PartConfig::load_part_config(&data, Which::Head).expect("the head's row");
         assert_eq!(c.rows, [41, 42, 43]);
         assert_eq!(c.min_yaw, degrees_to_radians(-30.0));
@@ -1611,47 +1588,29 @@ mod tests {
 
     /// Fixture: a look-at table whose rows 0, 1 and 2 each have their own values: clip rows 10r + 1 to 10r + 3 and a max speed of
     /// 100 + r degrees a second.
-    struct LookAtTable;
-
-    impl Data for LookAtTable {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != TABLE_LOOK_AT || !(0..3).contains(&row) {
-                return None;
-            }
-            let k = match column {
-                "LookCenterAnimation" => 1,
-                "LookupAnimation" => 2,
-                "LookDownAnimation" => 3,
-                _ => return None,
-            };
-            Some(10 * row + k)
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            if table != TABLE_LOOK_AT || !(0..3).contains(&row) {
-                return None;
-            }
-            Some(match column {
-                "MinAnimationYaw" | "MinAnimationPitch" => -45.0,
-                "MaxAnimationYaw" | "MaxAnimationPitch" => 45.0,
-                "MinSpeed" => 20.0,
-                "MaxSpeed" => 100.0 + row as f32,
-                "SlowAngle" => 10.0,
-                "FastAngle" => 25.0,
-                "MaxAllowedYaw" => 30.0,
-                "MaxAllowedPitch" => 15.0,
-                _ => return None,
-            })
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn look_at_table() -> crate::test_support::TableRows {
+        (0..3).fold(crate::test_support::TableRows::default(), |t, row| {
+            t.int(TABLE_LOOK_AT, "LookCenterAnimation", row, 10 * row + 1)
+                .int(TABLE_LOOK_AT, "LookupAnimation", row, 10 * row + 2)
+                .int(TABLE_LOOK_AT, "LookDownAnimation", row, 10 * row + 3)
+                .float(TABLE_LOOK_AT, "MinAnimationYaw", row, -45.0)
+                .float(TABLE_LOOK_AT, "MinAnimationPitch", row, -45.0)
+                .float(TABLE_LOOK_AT, "MaxAnimationYaw", row, 45.0)
+                .float(TABLE_LOOK_AT, "MaxAnimationPitch", row, 45.0)
+                .float(TABLE_LOOK_AT, "MinSpeed", row, 20.0)
+                .float(TABLE_LOOK_AT, "MaxSpeed", row, 100.0 + row as f32)
+                .float(TABLE_LOOK_AT, "SlowAngle", row, 10.0)
+                .float(TABLE_LOOK_AT, "FastAngle", row, 25.0)
+                .float(TABLE_LOOK_AT, "MaxAllowedYaw", row, 30.0)
+                .float(TABLE_LOOK_AT, "MaxAllowedPitch", row, 15.0)
+        })
     }
 
     /// LookAt::EnsureConfigsLoaded 0x007F62F0: the loop at 0x007F6320 loads row 0, 1 and 2 of table 229 into the eyes', head's
     /// and body's settings, the order GetPartConfig (0x007F6350) indexes them by.
     #[test]
     fn ensure_configs_loaded_0x007f62f0_each_part_takes_its_own_row() {
-        let [eyes, head, body] = PartConfig::load_all(&LookAtTable).expect("three rows");
+        let [eyes, head, body] = PartConfig::load_all(&look_at_table()).expect("three rows");
         assert_eq!(eyes.rows, [1, 2, 3]);
         assert_eq!(head.rows, [11, 12, 13]);
         assert_eq!(body.rows, [21, 22, 23]);
@@ -1659,7 +1618,7 @@ mod tests {
         assert_eq!(head.max_speed, degrees_to_radians(101.0));
         assert_eq!(body.max_speed, degrees_to_radians(102.0));
         for (which, part) in [(Which::Eyes, eyes), (Which::Head, head), (Which::Body, body)] {
-            assert_eq!(PartConfig::load_part_config(&LookAtTable, which), Some(part));
+            assert_eq!(PartConfig::load_part_config(&look_at_table(), which), Some(part));
         }
     }
 
@@ -1667,12 +1626,15 @@ mod tests {
     /// the same: reading the unchanged table again gives what the first read gave.
     #[test]
     fn ensure_configs_loaded_0x007f62f0_every_look_at_takes_the_same_settings() {
-        let first = PartConfig::load_all(&LookAtTable).expect("three rows");
+        let first = PartConfig::load_all(&look_at_table()).expect("three rows");
         for _ in 0..3 {
-            assert_eq!(PartConfig::load_all(&LookAtTable), Some(first));
+            assert_eq!(PartConfig::load_all(&look_at_table()), Some(first));
         }
         let parts = Parts::new(first, [Some(6.0); 3]);
-        let again = Parts::new(PartConfig::load_all(&LookAtTable).expect("three rows"), [Some(6.0); 3]);
+        let again = Parts::new(
+            PartConfig::load_all(&look_at_table()).expect("three rows"),
+            [Some(6.0); 3],
+        );
         assert_eq!(
             [parts.eyes.config, parts.head.config, parts.body.config],
             [again.eyes.config, again.head.config, again.body.config]
@@ -1683,7 +1645,7 @@ mod tests {
     /// hands 0, 1 and 2 to the eyes', head's and body's controllers (+0x10, +0x54, +0x98).
     #[test]
     fn get_part_config_0x007f6350_part_i_takes_row_i() {
-        let config = PartConfig::load_all(&LookAtTable).expect("three rows");
+        let config = PartConfig::load_all(&look_at_table()).expect("three rows");
         for which in [Which::Eyes, Which::Head, Which::Body] {
             assert_eq!(config[which as usize].rows[0], 10 * which as i32 + 1);
         }
@@ -1698,7 +1660,10 @@ mod tests {
     /// loaded settings, PartConfig::Load's (0x007F5C40) radians and cosines, not the table's degrees.
     #[test]
     fn get_part_config_0x007f6350_answers_the_loaded_settings() {
-        let parts = Parts::new(PartConfig::load_all(&LookAtTable).expect("three rows"), [Some(6.0); 3]);
+        let parts = Parts::new(
+            PartConfig::load_all(&look_at_table()).expect("three rows"),
+            [Some(6.0); 3],
+        );
         let body = parts.body.config;
         assert_eq!(body.max_speed, degrees_to_radians(102.0));
         assert_eq!(body.min_yaw, degrees_to_radians(-45.0));

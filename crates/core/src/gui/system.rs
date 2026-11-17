@@ -2310,7 +2310,7 @@ mod tests {
     /// 0x00715F70: the root of the ability's prerequisite line.
     #[test]
     fn first_prereq_of_0x00715f70_answers_the_root_of_the_line() {
-        let d = Line { from: 100, to: 103 };
+        let d = line(100, 103);
         assert_eq!(first_prereq_of(&d, "103"), 100);
         assert_eq!(first_prereq_of(&d, "101"), 100);
         assert_eq!(first_prereq_of(&d, "100"), 100);
@@ -2319,7 +2319,7 @@ mod tests {
     /// 0x00716029: at most 20 steps up the line.
     #[test]
     fn first_prereq_of_0x00715f70_walks_at_most_twenty_steps() {
-        let d = Line { from: 100, to: 130 };
+        let d = line(100, 130);
         assert_eq!(first_prereq_of(&d, "130"), 130 - FIRST_PREREQ_OF_STEPS as u32);
         assert_eq!(first_prereq_of(&d, "120"), 100);
     }
@@ -2327,17 +2327,17 @@ mod tests {
     /// 0x00716018: an argument with no number leaves the id 0, so 0's line is answered, whatever follows.
     #[test]
     fn first_prereq_of_0x00715f70_unread_id_answers_zeros_line() {
-        let d = Line { from: 0, to: 3 };
+        let d = line(0, 3);
         assert_eq!(first_prereq_of(&d, ""), 0);
         assert_eq!(first_prereq_of(&d, "abc 3"), 0);
-        let d = Line { from: 100, to: 103 };
+        let d = line(100, 103);
         assert_eq!(first_prereq_of(&d, "abc 103"), 0);
     }
 
     /// 0x00454190: blanks skipped, the digits up to the first other character.
     #[test]
     fn first_prereq_of_0x00715f70_reads_the_id_as_a_stream() {
-        let d = Line { from: 100, to: 103 };
+        let d = line(100, 103);
         assert_eq!(first_prereq_of(&d, "  103"), 100);
         assert_eq!(first_prereq_of(&d, "103xyz"), 100);
     }
@@ -2345,7 +2345,7 @@ mod tests {
     /// 0x0071603A..0x00716040: the answer is unsigned; an id past 2^31 (or "-1", read as 0xFFFFFFFF) is answered as it is.
     #[test]
     fn first_prereq_of_0x00715f70_answers_unsigned() {
-        let d = Line { from: 100, to: 103 };
+        let d = line(100, 103);
         assert_eq!(first_prereq_of(&d, "2147483648"), 2_147_483_648);
         assert_eq!(first_prereq_of(&d, "-1"), u32::MAX);
     }
@@ -2373,26 +2373,14 @@ mod tests {
 
     /// Fixture: one ability line, rows `from..=to` of abi_base each with a GUI record (GUIType 1, whose guitypes row has
     /// CombatTraining), each row's PrereqAbility the one before it, `from` the root.
-    struct Line {
-        from: i32,
-        to: i32,
-    }
-
-    impl crate::world::game::Data for Line {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
-            let held = (self.from..=self.to).contains(&row);
-            match (table, column) {
-                (1, "GUIType") if held => Some(1),
-                (1, "PrereqAbility") if held => Some(if row == self.from { 0 } else { row - 1 }),
-                (0x6F, "CombatTraining") if row == 1 => Some(0),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn line(from: i32, to: i32) -> crate::test_support::TableRows {
+        (from..=to).fold(
+            crate::test_support::TableRows::default().int(0x6F, "CombatTraining", 1, 0),
+            |table, row| {
+                table
+                    .int(1, "GUIType", row, 1)
+                    .int(1, "PrereqAbility", row, if row == from { 0 } else { row - 1 })
+            },
+        )
     }
 }

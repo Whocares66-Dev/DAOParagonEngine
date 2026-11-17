@@ -331,29 +331,28 @@ mod tests {
     /// A row with no AnimName.
     const UNNAMED: i32 = 14;
 
-    struct Rows;
-
-    impl crate::world::game::Data for Rows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (TABLE_ANIMATIONS, "Type", LOOP | UNNAMED) => Some(1),
-                (TABLE_ANIMATIONS, "Type", ENTER | EXIT | OTHER) => Some(0),
-                (TABLE_ANIMATIONS, "TransitionTo", ENTER) => Some(LOOP),
-                (TABLE_ANIMATIONS, "TransitionTo", LOOP) => Some(EXIT),
-                (TABLE_ANIMATIONS, "TransitionTo", EXIT | OTHER | UNNAMED) => Some(0),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            match (table, column, row) {
-                (TABLE_ANIMATIONS, "AnimName", ENTER | LOOP | EXIT | OTHER) => Some(format!("anim{row}")),
-                _ => None,
-            }
-        }
-    }
+    /// Each row's `AnimName` is `anim` and its row.
+    const ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (TABLE_ANIMATIONS, "Type", LOOP, 1),
+            (TABLE_ANIMATIONS, "Type", UNNAMED, 1),
+            (TABLE_ANIMATIONS, "Type", ENTER, 0),
+            (TABLE_ANIMATIONS, "Type", EXIT, 0),
+            (TABLE_ANIMATIONS, "Type", OTHER, 0),
+            (TABLE_ANIMATIONS, "TransitionTo", ENTER, LOOP),
+            (TABLE_ANIMATIONS, "TransitionTo", LOOP, EXIT),
+            (TABLE_ANIMATIONS, "TransitionTo", EXIT, 0),
+            (TABLE_ANIMATIONS, "TransitionTo", OTHER, 0),
+            (TABLE_ANIMATIONS, "TransitionTo", UNNAMED, 0),
+        ],
+        strings: &[
+            (TABLE_ANIMATIONS, "AnimName", ENTER, "anim10"),
+            (TABLE_ANIMATIONS, "AnimName", LOOP, "anim11"),
+            (TABLE_ANIMATIONS, "AnimName", EXIT, "anim12"),
+            (TABLE_ANIMATIONS, "AnimName", OTHER, "anim13"),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// `AnimationLength` of each row, seconds.
     fn length(row: i32) -> f32 {
@@ -413,7 +412,7 @@ mod tests {
 
     fn step(p: &mut PlayingAnimation, host: &Host) -> AnimationStep {
         p.step(
-            &Rows,
+            &ROWS,
             &PlayRows {
                 length: &length,
                 step_length: &host.step_length,

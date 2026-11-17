@@ -1356,18 +1356,13 @@ mod tests {
     }
 
     /// apr_base's `DefaultEffectFlags` for every appearance.
-    struct DefaultFlags(i32);
-
-    impl crate::world::game::Data for DefaultFlags {
-        fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
-            (table == crate::TABLE_APPEARANCE && column == "DefaultEffectFlags").then_some(self.0)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn default_flags(flags: i32) -> crate::test_support::TableRows {
+        crate::test_support::TableRows::default().int(
+            crate::TABLE_APPEARANCE,
+            "DefaultEffectFlags",
+            crate::test_support::ANY,
+            flags,
+        )
     }
 
     /// 0x0069F296 `GetEffectsFlags` (0x00A64740): the appearance's default flags count with the effects' own, and an
@@ -1376,7 +1371,7 @@ mod tests {
     fn refresh_input_effect_groups_0x0069f200_reads_the_appearance_default_flags_and_valid_effects() {
         let (mut w, c) = setup();
         with_flags(&mut w, c, FLAG_MOVEMENT_DISABLED);
-        let data = DefaultFlags(FLAG_DISABLE_INPUT);
+        let data = default_flags(FLAG_DISABLE_INPUT);
         assert_eq!(groups(&w, Some(&data), c, &mut InputModes::default()), (true, true));
         w.get_mut(c).unwrap().effects[0].invalid = true;
         assert_eq!(groups(&w, None, c, &mut InputModes::default()), (false, false));
@@ -1610,18 +1605,8 @@ mod tests {
     }
 
     /// ambient_anim_patterns with one row: pattern 5's `Action0`.
-    struct Action0(f32);
-
-    impl crate::world::game::Data for Action0 {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            (table == TABLE_AMBIENT && column == "Action0" && row == 5).then_some(self.0)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn action0(value: f32) -> crate::test_support::TableRows {
+        crate::test_support::TableRows::default().float(TABLE_AMBIENT, "Action0", 5, value)
     }
 
     /// A creature with these ambient locals.
@@ -1634,14 +1619,14 @@ mod tests {
     }
 
     /// `ChooseAmbientIdle` on a creature, every row looping.
-    fn idle_of(w: &World, data: &Action0, c: u32) -> Option<i32> {
+    fn idle_of(w: &World, data: &crate::test_support::TableRows, c: u32) -> Option<i32> {
         ambient_idle_row(w, data, c, &|_| true, &|r| r + 1)
     }
 
     /// 0x006A2701 `TEST AL, 0x1` and 0x006A2709 `TEST AL, 0x2`: ENABLED and SPAWNSTART both, or no idle.
     #[test]
     fn choose_ambient_idle_0x006a26d0_needs_enabled_and_spawnstart() {
-        let data = Action0(800.0);
+        let data = action0(800.0);
         for (state, idle) in [
             (0, None),
             (AMBIENT_ENABLED, None),
@@ -1656,7 +1641,7 @@ mod tests {
     /// 0x006A272F `TEST EAX, EAX; JLE`: a pattern of 0 or below gives no idle.
     #[test]
     fn choose_ambient_idle_0x006a26d0_needs_a_pattern_above_0() {
-        let data = Action0(800.0);
+        let data = action0(800.0);
         for pattern in [0, -5] {
             let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, pattern);
             assert_eq!(idle_of(&w, &data, c), None, "pattern {pattern}");
@@ -1668,9 +1653,9 @@ mod tests {
     #[test]
     fn choose_ambient_idle_0x006a26d0_reads_action0_truncated() {
         let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 5);
-        assert_eq!(idle_of(&w, &Action0(800.9), c), Some(800));
+        assert_eq!(idle_of(&w, &action0(800.9), c), Some(800));
         let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 6);
-        assert_eq!(idle_of(&w, &Action0(800.0), c), None);
+        assert_eq!(idle_of(&w, &action0(800.0), c), None);
     }
 
     /// 0x006A2761 `TEST ESI, ESI; JL`: a negative row gives no idle, before any loop test or TransitionTo; -0.5 truncates
@@ -1680,9 +1665,9 @@ mod tests {
         let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 5);
         let loops = |_: i32| -> bool { panic!("a negative row is not tested") };
         let next = |_: i32| -> i32 { panic!("a negative row is not followed") };
-        assert_eq!(ambient_idle_row(&w, &Action0(-1.0), c, &loops, &next), None);
+        assert_eq!(ambient_idle_row(&w, &action0(-1.0), c, &loops, &next), None);
         assert_eq!(
-            ambient_idle_row(&w, &Action0(-0.5), c, &|r| r == 1, &|r| r + 1),
+            ambient_idle_row(&w, &action0(-0.5), c, &|r| r == 1, &|r| r + 1),
             Some(1)
         );
     }
@@ -1693,7 +1678,7 @@ mod tests {
         let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 5);
         let next = |_: i32| -> i32 { panic!("TransitionTo asked of a looping row") };
         assert_eq!(
-            ambient_idle_row(&w, &Action0(800.0), c, &|r| r == 800, &next),
+            ambient_idle_row(&w, &action0(800.0), c, &|r| r == 800, &next),
             Some(800)
         );
     }
@@ -1704,7 +1689,7 @@ mod tests {
     fn choose_ambient_idle_0x006a26d0_follows_transition_to_five_steps_at_most() {
         let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 5);
         let next = |r: i32| r + 1;
-        let data = Action0(800.0);
+        let data = action0(800.0);
         assert_eq!(ambient_idle_row(&w, &data, c, &|r| r == 802, &next), Some(802));
         assert_eq!(ambient_idle_row(&w, &data, c, &|r| r == 805, &next), Some(805));
         assert_eq!(
@@ -1719,8 +1704,8 @@ mod tests {
     #[test]
     fn choose_ambient_idle_0x006a26d0_a_final_row_of_0_is_not_set() {
         let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 5);
-        assert_eq!(ambient_idle_row(&w, &Action0(800.0), c, &|r| r == 0, &|_| 0), None);
-        assert_eq!(idle_of(&w, &Action0(0.0), c), None);
+        assert_eq!(ambient_idle_row(&w, &action0(800.0), c, &|r| r == 0, &|_| 0), None);
+        assert_eq!(idle_of(&w, &action0(0.0), c), None);
     }
 
     /// Scripts that have none and record each one asked for, to see a script run at once.

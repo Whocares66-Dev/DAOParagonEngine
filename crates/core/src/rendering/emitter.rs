@@ -1406,29 +1406,16 @@ mod tests {
 
     /// Tables of the test's own: each cell (table, column hash, row ID, value), read by the int getter by row ID and
     /// column hash. Any other table, column or row reads none, as a missing one does.
-    struct Cells(Vec<(i32, u32, i32, i32)>);
-
-    impl crate::world::game::Data for Cells {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn m2da_int_hashed(&self, table: i32, column: i32, row: i32) -> Option<i32> {
-            self.0
-                .iter()
-                .find(|c| (c.0, c.1, c.2) == (table, column as u32, row))
-                .map(|c| c.3)
-        }
+    fn cells(cells: Vec<(i32, u32, i32, i32)>) -> crate::test_support::TableRows {
+        cells.into_iter().fold(
+            crate::test_support::TableRows::default(),
+            |t, (table, column, row, value)| t.int_hashed(table, column as i32, row, value),
+        )
     }
 
     /// A vfx_base of (row ID, Priority) rows.
-    fn vfx_base(rows: &[(i32, i32)]) -> Cells {
-        Cells(
+    fn vfx_base(rows: &[(i32, i32)]) -> crate::test_support::TableRows {
+        cells(
             rows.iter()
                 .map(|&(id, p)| (VISUAL_EFFECTS, PRIORITY_HASH, id, p))
                 .collect(),
@@ -1469,7 +1456,7 @@ mod tests {
     /// 0x007E9CA0: a vfx_base without the Priority column gives 0 (0x007E9CA6), whatever its row holds under another.
     #[test]
     fn get_row_priority_0x007e9ca0_gives_0_without_the_priority_column() {
-        let table = Cells(vec![(VISUAL_EFFECTS, 0x1234, 5, 30)]);
+        let table = cells(vec![(VISUAL_EFFECTS, 0x1234, 5, 30)]);
         assert_eq!(get_row_priority(&table, 5), 0);
     }
 
@@ -1477,9 +1464,9 @@ mod tests {
     /// gives nothing.
     #[test]
     fn get_row_priority_0x007e9ca0_gives_0_without_the_table() {
-        let other = Cells(vec![(9, PRIORITY_HASH, 5, 30)]);
+        let other = cells(vec![(9, PRIORITY_HASH, 5, 30)]);
         assert_eq!(get_row_priority(&other, 5), 0);
-        assert_eq!(get_row_priority(&Cells(Vec::new()), 5), 0);
+        assert_eq!(get_row_priority(&cells(Vec::new()), 5), 0);
     }
 
     fn ids(names: &[&str]) -> Vec<Option<u32>> {

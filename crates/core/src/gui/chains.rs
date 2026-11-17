@@ -492,48 +492,38 @@ mod tests {
         }
     }
 
-    impl crate::world::game::Data for Chains {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table == GUI_TYPES {
-                let (_, flags, ability, orphanage) =
-                    self.guis.iter().copied().find(|g| g.0 == row).unwrap_or((row, 0, 0, 0));
-                return Some(match column {
-                    "Flags" => flags,
-                    "Ability" => ability,
-                    "Orphanage" => orphanage,
-                    _ => 0,
-                });
+    impl Chains {
+        /// The tables these rows make, as `Data` answers them: a talent's row has every column, those not named 0; a
+        /// GUIType with no row given has a guitypes row of zeros; the appearance's CombatModelTree is `tree`.
+        fn table(&self) -> crate::test_support::TableRows {
+            use crate::test_support::{ANY, ANY_COLUMN, TableRows};
+            let mut table = TableRows::default();
+            for &(id, prereq, gui, show) in &self.rows {
+                table = table
+                    .int(ABI_BASE, "AbilityType", id, 1)
+                    .int(ABI_BASE, "UseType", id, 1)
+                    .int(ABI_BASE, "GUIType", id, gui)
+                    .int(ABI_BASE, "PrereqAbility", id, prereq)
+                    .int(ABI_BASE, "ShowInCharGen", id, show)
+                    .int(ABI_BASE, ANY_COLUMN, id, 0);
             }
-            if table != ABI_BASE {
-                return None;
+            for &(gui, flags, ability, orphanage) in &self.guis {
+                table = table
+                    .int(GUI_TYPES, "Flags", gui, flags)
+                    .int(GUI_TYPES, "Ability", gui, ability)
+                    .int(GUI_TYPES, "Orphanage", gui, orphanage);
             }
-            let (_, prereq, gui, show) = self.rows.iter().copied().find(|r| r.0 == row)?;
-            Some(match column {
-                "AbilityType" | "UseType" => 1,
-                "GUIType" => gui,
-                "PrereqAbility" => prereq,
-                "ShowInCharGen" => show,
-                _ => 0,
-            })
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
-            (table == APPEARANCE && column == "CombatModelTree").then(|| self.tree.to_string())
-        }
-        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-            (table == ABI_BASE).then_some(self.rows.len() as i32)
-        }
-        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-            (table == ABI_BASE)
-                .then(|| self.rows.get(usize::try_from(index).ok()?).map(|r| r.0))
-                .flatten()
+            let ids: Vec<i32> = self.rows.iter().map(|r| r.0).collect();
+            table
+                .int(GUI_TYPES, ANY_COLUMN, ANY, 0)
+                .text(APPEARANCE, "CombatModelTree", ANY, self.tree)
+                .ids(ABI_BASE, &ids)
         }
     }
 
     /// The talents' list for the level-up mode, for the hero holding `owned` and nothing else: (id, Row, Column, state).
     fn walked(d: &Chains, owned: &[i32]) -> Vec<(i32, i32, i32, i32)> {
+        let table = d.table();
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         let o = w.get_mut(hero).unwrap();
@@ -542,7 +532,7 @@ mod tests {
             o.abilities.add_ability(a);
         }
         let mut f = Functions::new(&mut w);
-        f.data = Some(d);
+        f.data = Some(&table);
         ability_chains(&mut f, hero, TALENTS, LEVEL_UP)
             .into_iter()
             .map(|e| (e.id, e.row, e.column, e.state))

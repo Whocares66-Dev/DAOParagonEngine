@@ -992,21 +992,16 @@ mod tests {
     const TURN_ROW: i32 = 59;
     const TURN_NAME: &str = "turnr90";
 
-    /// The Animations table's names of [`TURN_ROW`] alone.
-    struct Names;
-
-    impl crate::world::game::Data for Names {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == crate::game::commands::animation::TABLE_ANIMATIONS && column == "AnimName" && row == TURN_ROW)
-                .then(|| format!(" {TURN_NAME}\t"))
-        }
-    }
+    /// The Animations table's names of [`TURN_ROW`] alone: [`TURN_NAME`] padded as the table gives it.
+    const NAMES: crate::test_support::Tables = crate::test_support::Tables {
+        strings: &[(
+            crate::game::commands::animation::TABLE_ANIMATIONS,
+            "AnimName",
+            TURN_ROW,
+            " turnr90	",
+        )],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// `AnimBase::StopAnimation` (0x00A606B0): stopping the clip the root motion holds, by its row's name, resets it at once
     /// (`RootMotion::Reset` 0x00A65CF0, called at 0x00A606E3): it no longer runs, so the clip's travel left is not made.
@@ -1014,7 +1009,7 @@ mod tests {
     fn stop_animation_0x00a606b0_resets_the_root_motion_of_the_clip_stopped() {
         let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0).of_row(TURN_ROW);
         motion.update(FRAME_MS);
-        assert!(motion.stop_animation(&Names, TURN_NAME));
+        assert!(motion.stop_animation(&NAMES, TURN_NAME));
         assert!(!motion.is_root_motion_clip_held());
         assert!(!motion.runs(), "a reset root motion runs nothing");
     }
@@ -1024,8 +1019,8 @@ mod tests {
     #[test]
     fn stop_animation_0x00a606b0_leaves_the_root_motion_for_another_clip() {
         let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0).of_row(TURN_ROW);
-        assert!(!motion.stop_animation(&Names, "walkf"));
-        assert!(!motion.stop_animation(&Names, "TurnR90"));
+        assert!(!motion.stop_animation(&NAMES, "walkf"));
+        assert!(!motion.stop_animation(&NAMES, "TurnR90"));
         assert!(motion.is_root_motion_clip_held());
         assert!(motion.runs());
     }
@@ -1035,7 +1030,7 @@ mod tests {
     fn stop_animation_0x00a606b0_leaves_a_lunge() {
         let mut lunge: RootMotion<Straight> =
             RootMotion::lunge(Vec3::ZERO, Vec3::Y, Vec3::X, 100, 1.0).of_row(TURN_ROW);
-        assert!(!lunge.stop_animation(&Names, TURN_NAME));
+        assert!(!lunge.stop_animation(&NAMES, TURN_NAME));
         assert!(lunge.runs());
     }
 

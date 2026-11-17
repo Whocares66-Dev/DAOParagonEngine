@@ -819,21 +819,8 @@ mod tests {
     }
 
     /// A talk table holding the one string id 42.
-    struct Talk;
-
-    impl crate::world::game::Data for Talk {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn string(&self, id: i32) -> Option<String> {
-            (id == 42).then(|| "Ostagar".to_owned())
-        }
+    fn talk() -> crate::test_support::Strings {
+        crate::test_support::Strings::default().string(42, "Ostagar")
     }
 
     /// GetStringByStringId run over `cell`, with `data` as the tables: the run's result and the stack it leaves.
@@ -873,7 +860,7 @@ mod tests {
     /// 0x006506F7); the command answers 0 and the script goes on.
     #[test]
     fn get_string_by_strid_0x00650680_pushes_the_talk_tables_text() {
-        let (result, stack) = get_string_by_string_id(Some(&Talk), I(42));
+        let (result, stack) = get_string_by_string_id(Some(&talk()), I(42));
         assert!(result.is_ok());
         assert_eq!(stack, [Value::String("Ostagar".into())]);
     }
@@ -882,7 +869,7 @@ mod tests {
     /// LocString's text empty (0x004D1E49): the empty string is pushed and the script goes on.
     #[test]
     fn get_string_by_strid_0x00650680_pushes_empty_for_an_id_not_found() {
-        let (result, stack) = get_string_by_string_id(Some(&Talk), I(43));
+        let (result, stack) = get_string_by_string_id(Some(&talk()), I(43));
         assert!(result.is_ok());
         assert_eq!(stack, [Value::String("".into())]);
         let (result, stack) = get_string_by_string_id(None, I(42));
@@ -894,7 +881,7 @@ mod tests {
     /// is pushed.
     #[test]
     fn get_string_by_strid_0x00650680_fails_the_script_for_a_cell_not_an_int() {
-        let (result, stack) = get_string_by_string_id(Some(&Talk), Value::Float(42.0));
+        let (result, stack) = get_string_by_string_id(Some(&talk()), Value::Float(42.0));
         assert!(result.is_err());
         assert!(!stack.iter().any(|v| matches!(v, Value::String(_))));
     }
@@ -973,33 +960,19 @@ mod tests {
 
     /// abi_base (table 1) `AbilityType` for the clear's tests: 100 a talent, 101 a spell, 102 a skill, 103 an item ability,
     /// 104 of type 5 (no vector of its own).
-    struct ClearRows;
-
-    impl crate::world::game::Data for ClearRows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            use crate::game::combat::abilities::{ITEM, SKILL, SPELL, TALENT};
-            if table != 1 || column != "AbilityType" {
-                return None;
-            }
-            match row {
-                100 => Some(TALENT),
-                101 => Some(SPELL),
-                102 => Some(SKILL),
-                103 => Some(ITEM),
-                104 => Some(5),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const CLEAR_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (1, "AbilityType", 100, crate::game::combat::abilities::TALENT),
+            (1, "AbilityType", 101, crate::game::combat::abilities::SPELL),
+            (1, "AbilityType", 102, crate::game::combat::abilities::SKILL),
+            (1, "AbilityType", 103, crate::game::combat::abilities::ITEM),
+            (1, "AbilityType", 104, 5),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// CharGen_ClearAbilityList run by the hero over `cells` (after a 5 pushed below them) as an ACTION of `cells.len()`
-    /// arguments, with [`ClearRows`]: whether it succeeded, and the stack it left.
+    /// arguments, with [`CLEAR_ROWS`]: whether it succeeded, and the stack it left.
     fn clear_ability_list_run(w: &mut crate::world::World, cells: &[Value]) -> (bool, Vec<Value>) {
         use crate::scripting::commands::names::CHAR_GEN_CLEAR_ABILITY_LIST;
         use crate::scripting::{
@@ -1017,7 +990,7 @@ mod tests {
         let mut machine = Machine::default();
         machine.caller = w.hero();
         let mut f = Functions::new(w);
-        f.data = Some(&ClearRows);
+        f.data = Some(&CLEAR_ROWS);
         let ran = machine.run(&script, &mut f);
         (ran.is_ok(), machine.stack().to_vec())
     }

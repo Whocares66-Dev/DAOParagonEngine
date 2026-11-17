@@ -314,63 +314,57 @@ mod tests {
     use crate::scripting::commands::Functions;
     use crate::world::World;
     use crate::world::plots::{PlotData, PlotFlagData};
-    use std::sync::Arc;
 
-    struct Tut;
-
-    impl crate::world::game::Data for Tut {
-        /// plottypes (worksheet 108): rows 13 and 15 are tutorials.
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == 108 && column == "IsTutorial").then(|| i32::from(matches!(row, 13 | 15)))
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
-            let flag = |id: i32| PlotFlagData {
-                id,
-                name: format!("F{id}"),
-                journal: 100 + id as u32,
-                ..PlotFlagData::default()
-            };
-            match plot {
-                "tut" | "aa" => Some(Arc::new(PlotData {
-                    resref: "tut".into(),
-                    guid: "AA".into(),
-                    name: 7,
-                    entry_type: 13,
-                    allow_pausing: true,
-                    flags: vec![flag(0), flag(1), flag(2), flag(4)],
-                    ..PlotData::default()
-                })),
-                // A tutorial plot (type 15) whose PlotAllowPausing (13023) is 0.
-                "calm" | "cc" => Some(Arc::new(PlotData {
-                    resref: "calm".into(),
-                    guid: "CC".into(),
-                    name: 8,
-                    entry_type: 15,
-                    allow_pausing: false,
-                    flags: vec![flag(0)],
-                    ..PlotData::default()
-                })),
-                "quest" | "bb" => Some(Arc::new(PlotData {
-                    resref: "quest".into(),
-                    guid: "BB".into(),
-                    entry_type: 1,
-                    flags: vec![flag(0), flag(1)],
-                    ..PlotData::default()
-                })),
-                _ => None,
-            }
-        }
+    /// plottypes (worksheet 108): rows 13 and 15 are tutorials; and the plots "tut" (type 13, pausing), "calm" (a tutorial
+    /// plot, type 15, whose PlotAllowPausing (13023) is 0) and "quest" (type 1).
+    fn tut() -> crate::test_support::Fixture {
+        let flag = |id: i32| PlotFlagData {
+            id,
+            name: format!("F{id}"),
+            journal: 100 + id as u32,
+            ..PlotFlagData::default()
+        };
+        crate::test_support::Fixture::default()
+            .tables(
+                crate::test_support::TableRows::default()
+                    .int(108, "IsTutorial", 13, 1)
+                    .int(108, "IsTutorial", 15, 1)
+                    .int(108, "IsTutorial", crate::test_support::ANY, 0),
+            )
+            .plots(
+                crate::test_support::Plots::default()
+                    .plot(PlotData {
+                        resref: "tut".into(),
+                        guid: "AA".into(),
+                        name: 7,
+                        entry_type: 13,
+                        allow_pausing: true,
+                        flags: vec![flag(0), flag(1), flag(2), flag(4)],
+                        ..PlotData::default()
+                    })
+                    .plot(PlotData {
+                        resref: "calm".into(),
+                        guid: "CC".into(),
+                        name: 8,
+                        entry_type: 15,
+                        allow_pausing: false,
+                        flags: vec![flag(0)],
+                        ..PlotData::default()
+                    })
+                    .plot(PlotData {
+                        resref: "quest".into(),
+                        guid: "BB".into(),
+                        entry_type: 1,
+                        flags: vec![flag(0), flag(1)],
+                        ..PlotData::default()
+                    }),
+            )
     }
 
     fn set(world: &mut World, plot: &str, flag: i32) {
+        let data = tut();
         let mut f = Functions::new(world);
-        f.data = Some(&Tut);
+        f.data = Some(&data);
         f.set_plot_flag(plot, flag, true, 0, false);
     }
 

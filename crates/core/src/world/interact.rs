@@ -363,21 +363,9 @@ mod tests {
     }
 
     /// A body bag's state controller: every state offers Action0 (`CCPlaceable::GetAction` 0x0074C720 non-zero).
-    struct BagTables;
-
-    impl crate::world::game::Data for BagTables {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn placeable_state(&self, _: i32, _: i32) -> Option<[i32; 7]> {
-            Some([3, 0, 0, 0, 0, 0, 0])
-        }
+    fn bag_tables() -> crate::test_support::Placeables {
+        use crate::test_support::ANY;
+        crate::test_support::Placeables::default().state(ANY, ANY, [3, 0, 0, 0, 0, 0, 0])
     }
 
     /// Every reason a living creature glows at once: controlled, hostile (+0x4E8), in the party (+0x4F8), the combat
@@ -416,16 +404,16 @@ mod tests {
         let (mut w, c) = glow_world();
         every_reason(&mut w, c);
         w.set_dead_for_test(c, true);
-        assert!(!creature_can_glow(&w, Some(&BagTables), c), "no bag");
+        assert!(!creature_can_glow(&w, Some(&bag_tables()), c), "no bag");
         let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
         w.get_mut(bag).unwrap().inventory.push(item);
         w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
-        assert!(creature_can_glow(&w, Some(&BagTables), c), "a bag holding an item");
+        assert!(creature_can_glow(&w, Some(&bag_tables()), c), "a bag holding an item");
         // The state tables give the bag's action: with none, the bag offers no use and the corpse does not glow.
         assert!(!creature_can_glow(&w, None, c), "no state controller");
         w.get_mut(bag).unwrap().inventory.clear();
-        assert!(!creature_can_glow(&w, Some(&BagTables), c), "an empty bag");
+        assert!(!creature_can_glow(&w, Some(&bag_tables()), c), "an empty bag");
     }
 
     /// A world for `UpdateHoverObject` (0x0070D170): a living creature and a placeable, each shown in its room (+0x23C),
@@ -508,7 +496,7 @@ mod tests {
         let (mut w, c, _) = hover_world();
         w.set_dead_for_test(c, true);
         assert_eq!(
-            update_hover_object(&w, Some(&BagTables), None, None, Some(c), false),
+            update_hover_object(&w, Some(&bag_tables()), None, None, Some(c), false),
             None,
             "no bag"
         );
@@ -517,7 +505,7 @@ mod tests {
         w.get_mut(bag).unwrap().inventory.push(item);
         w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
         assert_eq!(
-            update_hover_object(&w, Some(&BagTables), None, None, Some(c), false),
+            update_hover_object(&w, Some(&bag_tables()), None, None, Some(c), false),
             Some(c),
             "the corpse, not its bag"
         );
@@ -528,7 +516,7 @@ mod tests {
         );
         w.get_mut(bag).unwrap().inventory.clear();
         assert_eq!(
-            update_hover_object(&w, Some(&BagTables), None, None, Some(c), false),
+            update_hover_object(&w, Some(&bag_tables()), None, None, Some(c), false),
             None,
             "an empty bag"
         );

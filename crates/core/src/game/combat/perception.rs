@@ -863,7 +863,7 @@ pub(crate) fn perceive_with(
     };
     for id in world.update_order() {
         if crate::frame::turn_of(world, id).is_some_and(|t| t.combatant_block) {
-            perceive_one(world, &frame, id, Some(&TestGlobals), view, &rooms, sight);
+            perceive_one(world, &frame, id, Some(&test_globals()), view, &rooms, sight);
         }
     }
 }
@@ -874,23 +874,13 @@ pub(crate) const TEST_STEALTH_INTERVAL_MS: f32 = 6000.0;
 
 /// Fixture: a global table holding only STEALTH_CHECK_INTERVAL_MS's Value, [`TEST_STEALTH_INTERVAL_MS`].
 #[cfg(test)]
-pub(crate) struct TestGlobals;
-
-#[cfg(test)]
-impl crate::world::game::Data for TestGlobals {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-    fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
-        ((table, column_hash, row) == (crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, STEALTH_CHECK_INTERVAL_ROW))
-            .then_some(TEST_STEALTH_INTERVAL_MS)
-    }
+pub(crate) fn test_globals() -> crate::test_support::TableRows {
+    crate::test_support::TableRows::default().float_hashed(
+        crate::TABLE_GLOBAL,
+        GLOBAL_VALUE_COLUMN,
+        STEALTH_CHECK_INTERVAL_ROW,
+        TEST_STEALTH_INTERVAL_MS,
+    )
 }
 
 /// Whether a door (a placeable) blocks sight now (0x0074BCC0, lib-agent-2's reading): active, and
@@ -3162,11 +3152,11 @@ mod tests {
         let (hall, cellar) = (RoomMask::from_index(0), RoomMask::from_index(1));
         let apart = move |_: &World, id: u32| if id == friend || id == second { cellar } else { hall };
         let frame = begin_perception(&mut w, SEE, &apart).unwrap();
-        perceive_one(&mut w, &frame, me, Some(&TestGlobals), SEE, &apart, SEE);
+        perceive_one(&mut w, &frame, me, Some(&test_globals()), SEE, &apart, SEE);
         assert!(!perceives(&w, me, friend) && !perceives(&w, me, second));
         // At its next turn the perceiver's room sees the cellar too; the tree is the same.
         let sees_both = move |_: &World, _: u32| RoomMask(hall.0 | cellar.0);
-        perceive_one(&mut w, &frame, me, Some(&TestGlobals), SEE, &sees_both, SEE);
+        perceive_one(&mut w, &frame, me, Some(&test_globals()), SEE, &sees_both, SEE);
         assert!(perceives(&w, me, friend) && perceives(&w, me, second));
     }
 
@@ -3260,21 +3250,14 @@ mod tests {
     }
 
     /// A door's rows as statecnt_door has them: closed (0) blocks, open (2) does not.
-    struct Door;
-
-    impl crate::world::game::Data for Door {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn placeable_state(&self, _: i32, state: i32) -> Option<[i32; 7]> {
-            Some([0, 0, 0, 0, 0, 0, i32::from(state == 0)])
-        }
+    fn door_rows() -> crate::test_support::Placeables {
+        crate::test_support::Placeables::default()
+            .state(crate::test_support::ANY, 0, [0, 0, 0, 0, 0, 0, 1])
+            .state(
+                crate::test_support::ANY,
+                crate::test_support::ANY,
+                [0, 0, 0, 0, 0, 0, 0],
+            )
     }
 
     #[test]
@@ -3282,18 +3265,18 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-        assert!(blocks_sight(&w, &Door, door));
+        assert!(blocks_sight(&w, &door_rows(), door));
         w.get_mut(door)
             .unwrap()
             .state
             .insert(crate::world::objects::PLACEABLE_STATE, 2);
-        assert!(!blocks_sight(&w, &Door, door));
+        assert!(!blocks_sight(&w, &door_rows(), door));
         w.get_mut(door)
             .unwrap()
             .state
             .insert(crate::world::objects::PLACEABLE_STATE, 0);
         w.get_mut(door).unwrap().active = false;
-        assert!(!blocks_sight(&w, &Door, door));
+        assert!(!blocks_sight(&w, &door_rows(), door));
     }
 
     /// Runs one perception update `ms` later.
@@ -3347,22 +3330,13 @@ mod tests {
     }
 
     /// Fixture: a global table whose STEALTH_CHECK_INTERVAL_MS Value is the one given.
-    struct Interval(f32);
-
-    impl crate::world::game::Data for Interval {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
-            ((table, column_hash, row) == (crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, STEALTH_CHECK_INTERVAL_ROW))
-                .then_some(self.0)
-        }
+    fn interval(ms: f32) -> crate::test_support::TableRows {
+        crate::test_support::TableRows::default().float_hashed(
+            crate::TABLE_GLOBAL,
+            GLOBAL_VALUE_COLUMN,
+            STEALTH_CHECK_INTERVAL_ROW,
+            ms,
+        )
     }
 
     /// The hero (in the party), a creature outside the party and an active follower, the hero's countdown at `ms`.
@@ -3389,7 +3363,7 @@ mod tests {
     #[test]
     fn reset_stealth_check_countdown_0x006a3690_forced_arms_a_running_countdown() {
         let (mut w, hero, outsider, _) = countdown_world(300.0);
-        arm(&mut w, Some(&TestGlobals), hero, outsider, true);
+        arm(&mut w, Some(&test_globals()), hero, outsider, true);
         assert_eq!(countdown(&w, hero), TEST_STEALTH_INTERVAL_MS);
     }
 
@@ -3397,7 +3371,7 @@ mod tests {
     #[test]
     fn reset_stealth_check_countdown_0x006a3690_unforced_leaves_a_running_countdown() {
         let (mut w, hero, outsider, _) = countdown_world(300.0);
-        arm(&mut w, Some(&TestGlobals), hero, outsider, false);
+        arm(&mut w, Some(&test_globals()), hero, outsider, false);
         assert_eq!(countdown(&w, hero), 300.0);
     }
 
@@ -3406,7 +3380,7 @@ mod tests {
     fn reset_stealth_check_countdown_0x006a3690_unforced_arms_a_run_out_countdown() {
         for ms in [0.0, -5.0] {
             let (mut w, hero, outsider, _) = countdown_world(ms);
-            arm(&mut w, Some(&TestGlobals), hero, outsider, false);
+            arm(&mut w, Some(&test_globals()), hero, outsider, false);
             assert_eq!(countdown(&w, hero), TEST_STEALTH_INTERVAL_MS, "from {ms}");
         }
     }
@@ -3415,9 +3389,9 @@ mod tests {
     #[test]
     fn reset_stealth_check_countdown_0x006a3690_a_member_against_an_outsider_arms() {
         let (mut w, hero, outsider, member) = countdown_world(0.0);
-        arm(&mut w, Some(&TestGlobals), member, outsider, false);
+        arm(&mut w, Some(&test_globals()), member, outsider, false);
         assert_eq!(countdown(&w, member), TEST_STEALTH_INTERVAL_MS);
-        arm(&mut w, Some(&TestGlobals), hero, outsider, false);
+        arm(&mut w, Some(&test_globals()), hero, outsider, false);
         assert_eq!(countdown(&w, hero), TEST_STEALTH_INTERVAL_MS);
     }
 
@@ -3425,7 +3399,7 @@ mod tests {
     #[test]
     fn reset_stealth_check_countdown_0x006a3690_an_outsider_against_a_member_arms() {
         let (mut w, hero, outsider, _) = countdown_world(0.0);
-        arm(&mut w, Some(&TestGlobals), outsider, hero, false);
+        arm(&mut w, Some(&test_globals()), outsider, hero, false);
         assert_eq!(countdown(&w, outsider), TEST_STEALTH_INTERVAL_MS);
     }
 
@@ -3436,9 +3410,9 @@ mod tests {
         let (mut w, hero, outsider, member) = countdown_world(0.0);
         let other = w.add(ObjectType::Creature, "p", "p", w.get(hero).unwrap().area, Vec3::ZERO);
         for force in [false, true] {
-            arm(&mut w, Some(&TestGlobals), hero, member, force);
+            arm(&mut w, Some(&test_globals()), hero, member, force);
             assert_eq!(countdown(&w, hero), 0.0, "both in, forced {force}");
-            arm(&mut w, Some(&TestGlobals), outsider, other, force);
+            arm(&mut w, Some(&test_globals()), outsider, other, force);
             assert_eq!(countdown(&w, outsider), 0.0, "both out, forced {force}");
         }
     }
@@ -3447,7 +3421,7 @@ mod tests {
     #[test]
     fn reset_stealth_check_countdown_0x006a3690_arms_the_global_truncated() {
         let (mut w, hero, outsider, _) = countdown_world(0.0);
-        arm(&mut w, Some(&Interval(2500.9)), hero, outsider, false);
+        arm(&mut w, Some(&interval(2500.9)), hero, outsider, false);
         assert_eq!(countdown(&w, hero), 2500.0);
     }
 
@@ -3460,26 +3434,26 @@ mod tests {
     }
 
     /// survival.gda (112) rows 1 to 4 and ranges.gda (134) row 16, as ghilana reads them (COMBAT.md, "The Survival table").
-    struct Tables;
-
-    impl crate::world::game::Data for Tables {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                // AddAbility asks abi_base for the ability's row (0x00669AB0).
-                (1, "AbilityType", 100_052) => Some(1),
-                (112, "Range", 1..=4) => Some([60, 72, 85, 100][row as usize - 1]),
-                (112, "DetectLevel", 1..=4) => Some([-2, 0, 2, 10_000][row as usize - 1]),
-                (112, "Stealth", 1..=4) => Some(i32::from(row == 4)),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            ((table, column, row) == (134, "PrimaryRange", 16)).then_some(71.0)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const SURVIVAL_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            // AddAbility asks abi_base for the ability's row (0x00669AB0).
+            (1, "AbilityType", 100_052, 1),
+            (112, "Range", 1, 60),
+            (112, "Range", 2, 72),
+            (112, "Range", 3, 85),
+            (112, "Range", 4, 100),
+            (112, "DetectLevel", 1, -2),
+            (112, "DetectLevel", 2, 0),
+            (112, "DetectLevel", 3, 2),
+            (112, "DetectLevel", 4, 10_000),
+            (112, "Stealth", 1, 0),
+            (112, "Stealth", 2, 0),
+            (112, "Stealth", 3, 0),
+            (112, "Stealth", 4, 1),
+        ],
+        floats: &[(134, "PrimaryRange", 16, 71.0)],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// The hero's level and abilities, and the party's tracking worked out as an AddAbility does.
     fn hero_has(w: &mut World, level: f32, abilities: &[i32]) {
@@ -3487,7 +3461,7 @@ mod tests {
         let h = w.get_mut(hero).unwrap();
         h.properties.insert((15, crate::world::properties::BASE), level);
         h.abilities.extend(abilities.iter().copied());
-        refresh_survival(w, Some(&Tables));
+        refresh_survival(w, Some(&SURVIVAL_ROWS));
     }
 
     /// A world with the hero (the party's leader) at the origin of an area, and a hostile creature `at`, of `level`.
@@ -3515,12 +3489,12 @@ mod tests {
         assert!((s.range - 42.6).abs() < 0.01);
         let hero = w.hero();
         w.get_mut(hero).unwrap().abilities.extend([100_053, 100_052]);
-        refresh_survival(&mut w, Some(&Tables));
+        refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         let s = survival(&w);
         assert_eq!((s.rank, s.detect), (3, 12));
         assert!((s.range - 60.35).abs() < 0.01);
         w.get_mut(hero).unwrap().abilities.add_ability(100_054);
-        refresh_survival(&mut w, Some(&Tables));
+        refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         let s = survival(&w);
         assert!(s.appear_every_update && s.range == 71.0 && s.detect == 10_010);
     }
@@ -3576,7 +3550,7 @@ mod tests {
         let mut w = World::default();
         hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 1]);
         let m = member(&mut w, 10.0, &[SURVIVAL_ABILITY + 3]);
-        refresh_survival(&mut w, Some(&Tables));
+        refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         assert_eq!(survival(&w).rank, 3);
         w.destroy(m);
         assert_eq!(survival(&w).rank, 1);
@@ -3588,7 +3562,7 @@ mod tests {
         let mut w = World::default();
         hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 1]);
         member(&mut w, 10.0, &[SURVIVAL_ABILITY + 2, SURVIVAL_ABILITY + 3]);
-        refresh_survival(&mut w, Some(&Tables));
+        refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         assert_eq!(survival(&w).rank, 3);
     }
 
@@ -3599,7 +3573,7 @@ mod tests {
         let mut w = World::default();
         hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 1]);
         let m = member(&mut w, 10.0, &[SURVIVAL_ABILITY + 3]);
-        refresh_survival(&mut w, Some(&Tables));
+        refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         assert_eq!(survival(&w).rank, 3);
         crate::game::party::membership::set_follower_state(&mut w, m, crate::game::party::membership::AVAILABLE);
         assert_eq!(survival(&w).rank, 1);
@@ -3612,7 +3586,7 @@ mod tests {
         hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 1]);
         let m = member(&mut w, 20.0, &[SURVIVAL_ABILITY + 4, SENSE_DARKSPAWN]);
         w.set_dead_for_test(m, true);
-        refresh_survival(&mut w, Some(&Tables));
+        refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         let s = survival(&w);
         assert_eq!((s.rank, s.detect, s.darkspawn), (1, 8, false));
         assert!((s.range - 42.6).abs() < 0.01);
@@ -3625,7 +3599,7 @@ mod tests {
         let mut w = World::default();
         hero_has(&mut w, 10.9, &[SURVIVAL_ABILITY + 2]);
         member(&mut w, 14.7, &[]);
-        refresh_survival(&mut w, Some(&Tables));
+        refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         assert_eq!(survival(&w).detect, 14);
     }
 
@@ -3644,7 +3618,7 @@ mod tests {
         hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 3]);
         assert!(!survival(&w).appear_every_update);
         member(&mut w, 10.0, &[SURVIVAL_ABILITY + 4]);
-        refresh_survival(&mut w, Some(&Tables));
+        refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         assert!(survival(&w).appear_every_update);
     }
 
@@ -3655,11 +3629,11 @@ mod tests {
         let mut w = World::default();
         hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 2]);
         let m = member(&mut w, 10.0, &[SENSE_DARKSPAWN]);
-        refresh_survival(&mut w, Some(&Tables));
+        refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         let s = survival(&w);
         assert!(s.darkspawn && s.rank == 2);
         w.get_mut(m).unwrap().abilities.retain(|&a| a != SENSE_DARKSPAWN);
-        refresh_survival(&mut w, Some(&Tables));
+        refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         assert!(!survival(&w).darkspawn);
     }
 
@@ -3675,7 +3649,7 @@ mod tests {
             .unwrap()
             .abilities
             .retain(|&a| a != SURVIVAL_ABILITY + 4);
-        refresh_survival(&mut w, Some(&Tables));
+        refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         let s = survival(&w);
         assert_eq!((s.rank, s.detect, s.appear_every_update), (0, -1, false));
         assert!(w.tracked.is_empty());
@@ -3691,7 +3665,7 @@ mod tests {
             .unwrap()
             .abilities
             .retain(|&a| a != SURVIVAL_ABILITY + 3);
-        refresh_survival(&mut w, Some(&Tables));
+        refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         assert_eq!(survival(&w), Survival::default());
     }
 
@@ -3702,7 +3676,7 @@ mod tests {
         let mut w = World::default();
         hero_has(&mut w, 10.0, &[]);
         member(&mut w, 10.0, &[SENSE_DARKSPAWN]);
-        refresh_survival(&mut w, Some(&Tables));
+        refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         let s = survival(&w);
         assert_eq!(
             (s.rank, s.detect, s.darkspawn, s.appear_every_update),
@@ -3728,7 +3702,7 @@ mod tests {
         hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 2]);
         w.survival.rank = 4;
         w.survival.detect = 99;
-        refresh_survival(&mut w, Some(&Tables));
+        refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         assert_eq!((survival(&w).rank, survival(&w).detect), (2, 10));
     }
 
@@ -3889,7 +3863,7 @@ mod tests {
         // AddAbility (253) is one: the level is read again.
         {
             let mut f = crate::scripting::commands::Functions::new(&mut w);
-            f.data = Some(&Tables);
+            f.data = Some(&SURVIVAL_ROWS);
             let ops = vec![
                 Op::Const(I(0)),
                 Op::Const(I(100_052)),
@@ -3910,7 +3884,7 @@ mod tests {
         // The death of a member that is in the party, and its revive, are callers.
         let set_health = |w: &mut World, health: f32| {
             let mut f = crate::scripting::commands::Functions::new(w);
-            f.data = Some(&Tables);
+            f.data = Some(&SURVIVAL_ROWS);
             f.set_property(hero, crate::game::combat::HEALTH, crate::game::combat::CURRENT, health);
         };
         set_health(&mut w, 0.0);
@@ -4243,7 +4217,7 @@ mod tests {
             return;
         };
         for id in w.ids() {
-            perceive_one(w, &frame, id, Some(&TestGlobals), &see, &rooms, &see);
+            perceive_one(w, &frame, id, Some(&test_globals()), &see, &rooms, &see);
         }
     }
 
@@ -4403,7 +4377,7 @@ mod tests {
             let Some(frame) = begin_perception(&mut w, &see, &rooms) else {
                 panic!("no frame")
             };
-            perceive_one(&mut w, &frame, hero, Some(&TestGlobals), &see, &rooms, &blind);
+            perceive_one(&mut w, &frame, hero, Some(&test_globals()), &see, &rooms, &blind);
             assert_eq!(w.tracked.contains(&ogre), trackable == 1, "Trackable {trackable}");
         }
     }
@@ -4440,7 +4414,7 @@ mod tests {
         let Some(frame) = begin_perception(w, &see, &rooms) else {
             panic!("no frame")
         };
-        perceive_one(w, &frame, id, Some(&TestGlobals), &see, &rooms, sight);
+        perceive_one(w, &frame, id, Some(&test_globals()), &see, &rooms, sight);
     }
 
     /// `id`'s APPEARs, as (object, ints).
@@ -4687,7 +4661,7 @@ mod tests {
             let Some(frame) = begin_perception(&mut w, view, &rooms) else {
                 panic!("no frame")
             };
-            perceive_one(&mut w, &frame, me, Some(&TestGlobals), view, &rooms, SEE);
+            perceive_one(&mut w, &frame, me, Some(&test_globals()), view, &rooms, SEE);
             let c = &w.get(me).unwrap().creature;
             assert_eq!(c.perceived, [friend], "{case}");
             assert_eq!(c.pending, [friend], "{case}");

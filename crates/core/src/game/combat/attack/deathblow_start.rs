@@ -227,29 +227,16 @@ mod combat_tests {
     use crate::world::game::Data;
 
     /// apr_base's CombatModelTree by row, nothing else: the cells `CAppearance::IsCombatHumanoid` (0x0069F030) reads.
-    struct CombatTrees(&'static [(i32, &'static str)]);
-
-    impl Data for CombatTrees {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == crate::TABLE_APPEARANCE && column == "CombatModelTree")
-                .then(|| self.0.iter().find(|(r, _)| *r == row).map(|(_, name)| name.to_string()))
-                .flatten()
-        }
-    }
-
     /// Rows: 1 a humanoid, 2 the same name with capitals, 3 a dragon, 4 an empty cell; 5 has no cell.
-    const COMBAT_TREES: CombatTrees = CombatTrees(&[
-        (1, "combat_humanoid.anb"),
-        (2, "Combat_Humanoid.anb"),
-        (3, "c_dragona_cbt.anb"),
-        (4, ""),
-    ]);
+    const COMBAT_TREES: crate::test_support::Tables = crate::test_support::Tables {
+        strings: &[
+            (crate::TABLE_APPEARANCE, "CombatModelTree", 1, "combat_humanoid.anb"),
+            (crate::TABLE_APPEARANCE, "CombatModelTree", 2, "Combat_Humanoid.anb"),
+            (crate::TABLE_APPEARANCE, "CombatModelTree", 3, "c_dragona_cbt.anb"),
+            (crate::TABLE_APPEARANCE, "CombatModelTree", 4, ""),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// `ForScript_IsHumanoid` (0x006A25A0) of a creature of `appearance`, over `data`.
     fn is_humanoid(data: Option<&dyn Data>, appearance: i32) -> bool {

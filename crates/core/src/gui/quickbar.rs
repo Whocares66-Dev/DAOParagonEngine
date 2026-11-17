@@ -750,7 +750,6 @@ mod tests {
     use crate::scripting::value::Value::{Object as O, String as S};
     use crate::test_support::world;
     use crate::world::World;
-    use crate::world::game::Data;
     use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
     use std::sync::Arc;
@@ -991,28 +990,16 @@ mod tests {
     /// A skill (abi_base AbilityType 3), put from slot 9 by a first-free set.
     const SKILL: i32 = 505;
 
-    struct Rows;
-
-    impl Data for Rows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != 1 {
-                return None;
-            }
-            let v = match (column, row) {
-                ("AbilityType", POTION) => 4,
-                ("AbilityType", SKILL) => 3,
-                ("UseType", PASSIVE) => 3,
-                _ => 0,
-            };
-            Some(v)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    /// abi_base's rows (table 1): the types of the abilities above, every other cell 0.
+    const ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (1, "AbilityType", POTION, 4),
+            (1, "AbilityType", SKILL, 3),
+            (1, "UseType", PASSIVE, 3),
+            (1, crate::test_support::ANY_COLUMN, crate::test_support::ANY, 0),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     #[derive(Default)]
     struct Table(HashMap<String, Arc<Script>>);
@@ -1066,7 +1053,7 @@ mod tests {
         /// SetQuickslot on the hero's current bar.
         fn set(&mut self, slot: i32, ability: i32, tag: &str, template: &str) {
             let mut f = Functions::new(&mut self.w);
-            f.data = Some(&Rows);
+            f.data = Some(&ROWS);
             f.scripts = Some(&mut self.scripts);
             crate::gui::quickbar::set_quickslot(&mut f, self.hero, slot, ability, tag, template);
         }
@@ -1074,7 +1061,7 @@ mod tests {
         /// The SetQuickslotMessage's handler for creature `o`.
         fn handle(&mut self, o: u32, slot: i32, ability: i32, tag: &str, template: &str) {
             let mut f = Functions::new(&mut self.w);
-            f.data = Some(&Rows);
+            f.data = Some(&ROWS);
             f.scripts = Some(&mut self.scripts);
             crate::gui::quickbar::handle_message_set_quickslot_message(&mut f, o, slot, ability, tag, template);
         }
@@ -1082,7 +1069,7 @@ mod tests {
         /// The explore mode's SetQuickslotMessage for id `o`, with its answer (handled).
         fn explore(&mut self, o: u32, slot: i32, ability: i32, tag: &str, template: &str) -> bool {
             let mut f = Functions::new(&mut self.w);
-            f.data = Some(&Rows);
+            f.data = Some(&ROWS);
             f.scripts = Some(&mut self.scripts);
             crate::gui::quickbar::game_mode_explore_handle_message_set_quickslot_message(
                 &mut f, o, slot, ability, tag, template,
@@ -1092,7 +1079,7 @@ mod tests {
         /// The hero's SwitchWeaponSetMessage, to its handler.
         fn switch(&mut self) {
             let mut f = Functions::new(&mut self.w);
-            f.data = Some(&Rows);
+            f.data = Some(&ROWS);
             f.scripts = Some(&mut self.scripts);
             crate::gui::quickbar::handle_message_switch_weapon_set_message(&mut f, self.hero);
         }
@@ -1423,7 +1410,7 @@ mod tests {
         let c = r.w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         {
             let mut f = Functions::new(&mut r.w);
-            f.data = Some(&Rows);
+            f.data = Some(&ROWS);
             crate::gui::quickbar::set_quickslot(&mut f, c, 3, SPELL, "", "");
             crate::gui::quickbar::set_quickslot(&mut f, c, 3, 0, "", "");
         }
@@ -2491,7 +2478,7 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             let mut f = Functions::new(&mut self.w);
-            f.data = Some(&Rows);
+            f.data = Some(&ROWS);
             f.scripts = Some(&mut self.scripts);
             let ran = machine.run(&script, &mut f).is_ok();
             (ran, machine.stack().to_vec())
@@ -2627,7 +2614,7 @@ mod tests {
         /// `RebuildMovieQuickSlots` on the hero, the abilities' rows at hand.
         fn rebuild(&mut self) {
             let mut f = Functions::new(&mut self.w);
-            f.data = Some(&Rows);
+            f.data = Some(&ROWS);
             rebuild_movie_quick_slots(&mut f, self.hero);
         }
 

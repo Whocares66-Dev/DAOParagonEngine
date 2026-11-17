@@ -1269,40 +1269,30 @@ mod tests {
     }
 
     /// Arcane Bolt's rows as the install has them.
-    struct Rows;
-
-    impl Data for Rows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (TABLE_ABILITIES, "AbilityType", ARCANE_BOLT) => Some(2),
-                (TABLE_ABILITIES, "TargetType", ARCANE_BOLT) => Some(4),
-                (TABLE_ABILITIES, "Range", ARCANE_BOLT) => Some(4),
-                (TABLE_ABILITIES, "Speed", ARCANE_BOLT) => Some(1),
-                (TABLE_ABILITIES, "ConjureAnim", ARCANE_BOLT) => Some(244),
-                (TABLE_ABILITIES, "CastAnim", ARCANE_BOLT) => Some(246),
-                (TABLE_ABILITIES, "Projectile", ARCANE_BOLT) => Some(137),
-                (TABLE_ABILITIES, "Flags", ARCANE_BOLT) => Some(0),
-                (TABLE_CONJURING_SPEEDS, "Speed", 1) => Some(0),
-                (TABLE_CONJURING_SPEEDS, "Speed", 2) => Some(1),
-                (TABLE_ANIMATIONS, "TransitionTo", 244) => Some(264),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, column, row) {
-                (TABLE_ABILITIES, "Cost", ARCANE_BOLT) => Some(15.0),
-                (TABLE_RANGES, "PrimaryRange", 4) => Some(35.0),
-                (TABLE_PROJECTILES, "InitialSpeed", 137) => Some(5.0),
-                (TABLE_PROJECTILES, "Acceleration", 137) => Some(10.0),
-                (TABLE_PROJECTILES, "MinSpeed", 137) => Some(15.0),
-                (TABLE_PROJECTILES, "TopSpeed", 137) => Some(40.0),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (TABLE_ABILITIES, "AbilityType", ARCANE_BOLT, 2),
+            (TABLE_ABILITIES, "TargetType", ARCANE_BOLT, 4),
+            (TABLE_ABILITIES, "Range", ARCANE_BOLT, 4),
+            (TABLE_ABILITIES, "Speed", ARCANE_BOLT, 1),
+            (TABLE_ABILITIES, "ConjureAnim", ARCANE_BOLT, 244),
+            (TABLE_ABILITIES, "CastAnim", ARCANE_BOLT, 246),
+            (TABLE_ABILITIES, "Projectile", ARCANE_BOLT, 137),
+            (TABLE_ABILITIES, "Flags", ARCANE_BOLT, 0),
+            (TABLE_CONJURING_SPEEDS, "Speed", 1, 0),
+            (TABLE_CONJURING_SPEEDS, "Speed", 2, 1),
+            (TABLE_ANIMATIONS, "TransitionTo", 244, 264),
+        ],
+        floats: &[
+            (TABLE_ABILITIES, "Cost", ARCANE_BOLT, 15.0),
+            (TABLE_RANGES, "PrimaryRange", 4, 35.0),
+            (TABLE_PROJECTILES, "InitialSpeed", 137, 5.0),
+            (TABLE_PROJECTILES, "Acceleration", 137, 10.0),
+            (TABLE_PROJECTILES, "MinSpeed", 137, 15.0),
+            (TABLE_PROJECTILES, "TopSpeed", 137, 40.0),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// The current event's ints 0..4 and objects 0..4 stored on OBJECT_SELF as locals "i0".. and
     /// "o0".. (GetEventInteger 113 and GetEventObject 117 over GetCurrentEvent 108; SetLocalInt 64,
@@ -1429,24 +1419,13 @@ mod tests {
             .collect()
     }
 
-    /// effects.gda's rows of a paralysis (8) and a stun (1027): their `Flags` and `Animation`.
-    struct EffectRows;
-
-    impl Data for EffectRows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
-            match (table, column, row) {
-                (136, "Flags", 8) => Some(1023),
-                (136, "Flags", 1027) => Some(543),
-                (136, "Animation", 1027) => Some(271),
-                _ => Rows.m2da_int(table, column, row, file),
-            }
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
-            Rows.m2da_float(table, column, row, file)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    /// effects.gda's rows of a paralysis (8) and a stun (1027): their `Flags` and `Animation`, then [`ROWS`].
+    fn effect_rows() -> crate::test_support::TableRows {
+        crate::test_support::TableRows::default()
+            .int(136, "Flags", 8, 1023)
+            .int(136, "Flags", 1027, 543)
+            .int(136, "Animation", 1027, 271)
+            .with(&ROWS)
     }
 
     /// `usable` over a world and its tables.
@@ -1474,9 +1453,10 @@ mod tests {
     #[test]
     fn a_paralysed_creature_uses_no_ability() {
         let (mut world, _scripts, caster, _) = scene(RESULT_SUCCESS);
-        assert!(usable_with(&mut world, &EffectRows, caster, ARCANE_BOLT).is_ok());
+        assert!(usable_with(&mut world, &effect_rows(), caster, ARCANE_BOLT).is_ok());
+        let effects = effect_rows();
         let mut f = Functions::new(&mut world);
-        f.data = Some(&EffectRows);
+        f.data = Some(&effects);
         let stun = f.new_effect(1027, caster);
         let paralysis = f.new_effect(8, caster);
         assert_eq!((stun.flags, stun.animation), (543, 271));
@@ -1486,7 +1466,7 @@ mod tests {
         assert_eq!(f.world.get(caster).unwrap().effects[0].flags, 0xFF);
         // Spells (bit 16) are among both effects' flags.
         assert_eq!(
-            usable_with(&mut world, &EffectRows, caster, ARCANE_BOLT).err(),
+            usable_with(&mut world, &effect_rows(), caster, ARCANE_BOLT).err(),
             Some(DISABLED)
         );
         world
@@ -1495,36 +1475,28 @@ mod tests {
             .effects
             .iter_mut()
             .for_each(|e| e.invalid = true);
-        assert!(usable_with(&mut world, &EffectRows, caster, ARCANE_BOLT).is_ok());
+        assert!(usable_with(&mut world, &effect_rows(), caster, ARCANE_BOLT).is_ok());
     }
 
     /// Arcane Bolt's rows, with Pinning Shot (803: a talent, Conditions 4, a ranged weapon) and a bow (bitm_base row 9,
-    /// Type 6) and a longsword (row 2, Type 2).
-    struct ReasonRows;
+    /// Type 6) and a longsword (row 2, Type 2), then [`effect_rows`].
+    fn reason_rows() -> crate::test_support::TableRows {
+        let mut rows = crate::test_support::TableRows::default()
+            .int(TABLE_ABILITIES, "AbilityType", PINNING_SHOT, 1)
+            .int(TABLE_ABILITIES, "TargetType", PINNING_SHOT, 4)
+            .int(TABLE_ABILITIES, "Range", PINNING_SHOT, 0)
+            .int(TABLE_ABILITIES, "Conditions", PINNING_SHOT, 4)
+            .int(6, "Type", 9, 6)
+            .int(6, "Type", 2, 2)
+            .int(3, "BUsesMana", 2, 1)
+            .int(3, "BUsesMana", crate::test_support::ANY, 0);
+        let rest = effect_rows();
+        rows.ints.extend(rest.ints);
+        rows.floats.extend(rest.floats);
+        rows
+    }
 
     const PINNING_SHOT: i32 = 803;
-
-    impl Data for ReasonRows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
-            match (table, column, row) {
-                (TABLE_ABILITIES, "AbilityType", PINNING_SHOT) => Some(1),
-                (TABLE_ABILITIES, "TargetType", PINNING_SHOT) => Some(4),
-                (TABLE_ABILITIES, "Range", PINNING_SHOT) => Some(0),
-                (TABLE_ABILITIES, "Conditions", PINNING_SHOT) => Some(4),
-                (6, "Type", 9) => Some(6),
-                (6, "Type", 2) => Some(2),
-                (3, "BUsesMana", 2) => Some(1),
-                (3, "BUsesMana", _) => Some(0),
-                _ => EffectRows.m2da_int(table, column, row, file),
-            }
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
-            Rows.m2da_float(table, column, row, file)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
 
     /// `cla_data` (table 3) as `SetClassHasMana` (0x0071A070) reads it: class 1 `BUsesMana` 0, class 2 1, class 3 5, class
     /// 4 no value.
@@ -1608,9 +1580,10 @@ mod tests {
             .unwrap()
             .properties
             .insert((crate::game::combat::MANA_STAMINA, crate::game::combat::CURRENT), 10.0);
+        let rows = reason_rows();
         let reason = |w: &mut World| {
             let mut f = Functions::new(w);
-            f.data = Some(&ReasonRows);
+            f.data = Some(&rows);
             can_use_ability(&mut f, caster, ARCANE_BOLT, "", None)
                 .map(|_| ())
                 .map_err(|r| r.reason)
@@ -1627,9 +1600,10 @@ mod tests {
     #[test]
     fn cant_use_reasons_come_in_the_exes_order() {
         let (mut world, _, caster, _) = scene(RESULT_SUCCESS);
+        let rows = reason_rows();
         let reason = |w: &mut World, ability: i32, conjuring: Option<i32>| {
             let mut f = Functions::new(w);
-            f.data = Some(&ReasonRows);
+            f.data = Some(&rows);
             can_use_ability(&mut f, caster, ability, "", conjuring)
                 .map(|_| ())
                 .map_err(|r| r.reason)
@@ -1644,9 +1618,10 @@ mod tests {
             crate::game::combat::CURRENT,
             10.0,
         );
+        let effects = effect_rows();
         let paralysis = {
             let mut f = Functions::new(&mut world);
-            f.data = Some(&EffectRows);
+            f.data = Some(&effects);
             f.new_effect(8, caster)
         };
         Functions::new(&mut world).apply_effect_on_object(caster, paralysis);
@@ -1729,17 +1704,17 @@ mod tests {
         );
         assert_eq!(reason(&mut world, PINNING_SHOT, Some(ARCANE_BOLT)), Ok(()));
         // The command's own check gives the same answer, without the conjure.
-        assert!(check_with(&mut world, &ReasonRows, caster, PINNING_SHOT).is_ok());
+        assert!(check_with(&mut world, &reason_rows(), caster, PINNING_SHOT).is_ok());
     }
 
     #[test]
     fn rows_read() {
-        let row = AbilityRow::read(&Rows, ARCANE_BOLT).unwrap();
+        let row = AbilityRow::read(&ROWS, ARCANE_BOLT).unwrap();
         assert_eq!(
             (row.ability_type, row.range, row.projectile, row.cast_anim),
             (2, 4, 137, 246)
         );
-        assert_eq!(row.reach(&Rows), Some(35.0));
+        assert_eq!(row.reach(&ROWS), Some(35.0));
         // `ClampReach60` (0x0069F330, jump at 0x0069F33F): a range of 60 and over, or NaN, is 60; none is raised from below.
         /// Fixture: a range past the cap.
         const FAR: f32 = 80.0;
@@ -1748,23 +1723,12 @@ mod tests {
         /// Fixture: the Range row Arcane Bolt's `Range` names.
         const RANGE_ROW: i32 = 4;
         for (read, want) in [(FAR, MAX_RANGE), (f32::NAN, MAX_RANGE), (BELOW, BELOW)] {
-            struct One(f32);
-            impl Data for One {
-                fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                    None
-                }
-                fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                    None
-                }
-                fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-                    (table == TABLE_RANGES && column == "PrimaryRange" && row == RANGE_ROW).then_some(self.0)
-                }
-            }
-            assert_eq!(row.reach(&One(read)), Some(want));
+            let data = crate::test_support::TableRows::default().float(TABLE_RANGES, "PrimaryRange", RANGE_ROW, read);
+            assert_eq!(row.reach(&data), Some(want));
         }
-        assert_eq!(row.conjure_loops(&Rows), 0);
-        assert_eq!(row.conjure_loop_anim(&Rows), Some(264));
-        assert!(AbilityRow::read(&Rows, 1).is_none());
+        assert_eq!(row.conjure_loops(&ROWS), 0);
+        assert_eq!(row.conjure_loop_anim(&ROWS), Some(264));
+        assert!(AbilityRow::read(&ROWS, 1).is_none());
         // Instant: no timed conjure; one loop: start and loop; a command's time T is added to the start clip's
         // length, in whole milliseconds, and the loops' result is dropped (0x00744679).
         assert_eq!(conjure_seconds(1.2, Some(0.8), 0, -1.0), 0.0);
@@ -1777,10 +1741,10 @@ mod tests {
     #[test]
     fn can_use_checks_ability_cooldown_and_mana() {
         let (mut world, _, caster, _) = scene(RESULT_SUCCESS);
-        assert!(usable_with(&mut world, &Rows, caster, ARCANE_BOLT).is_ok());
+        assert!(usable_with(&mut world, &ROWS, caster, ARCANE_BOLT).is_ok());
         // An ability with no row is of type 0 and costs nothing: CanUseAbility passes it; the command's builder does not.
-        assert!(usable_with(&mut world, &Rows, caster, 1).is_ok());
-        assert!(check_with(&mut world, &Rows, caster, 1).is_err());
+        assert!(usable_with(&mut world, &ROWS, caster, 1).is_ok());
+        assert!(check_with(&mut world, &ROWS, caster, 1).is_err());
         world.get_mut(caster).unwrap().creature.cooldowns.insert(
             (ARCANE_BOLT, String::new()),
             crate::game::combat::Cooldown {
@@ -1788,15 +1752,15 @@ mod tests {
                 duration: 6.0,
             },
         );
-        assert_eq!(usable_with(&mut world, &Rows, caster, ARCANE_BOLT), Err(FAILED));
+        assert_eq!(usable_with(&mut world, &ROWS, caster, ARCANE_BOLT), Err(FAILED));
         world.now = 7.0;
-        assert!(usable_with(&mut world, &Rows, caster, ARCANE_BOLT).is_ok());
+        assert!(usable_with(&mut world, &ROWS, caster, ARCANE_BOLT).is_ok());
         world
             .get_mut(caster)
             .unwrap()
             .properties
             .insert((crate::game::combat::MANA_STAMINA, crate::game::combat::CURRENT), 10.0);
-        assert_eq!(usable_with(&mut world, &Rows, caster, ARCANE_BOLT), Err(FAILED));
+        assert_eq!(usable_with(&mut world, &ROWS, caster, ARCANE_BOLT), Err(FAILED));
     }
 
     #[test]
@@ -1804,7 +1768,7 @@ mod tests {
         let (mut world, mut scripts, caster, target) = scene(RESULT_SUCCESS);
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         assert_eq!(
             ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO),
             Ok(())
@@ -1851,7 +1815,7 @@ mod tests {
         let answer = {
             let mut f = Functions::new(&mut world);
             f.scripts = Some(&mut scripts);
-            f.data = Some(&Rows);
+            f.data = Some(&ROWS);
             ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, at)
         };
         let event = world.get(caster).unwrap().locals.events.get("e").cloned();
@@ -1918,7 +1882,7 @@ mod tests {
             )]));
             let mut f = Functions::new(&mut world);
             f.scripts = Some(&mut scripts);
-            f.data = Some(&Rows);
+            f.data = Some(&ROWS);
             let _ = ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO);
             let gui = &world.get(caster).unwrap().creature.ability_gui;
             assert_eq!(
@@ -1938,7 +1902,7 @@ mod tests {
         assert!(world.get(gone).is_none());
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         assert_eq!(
             ability_pending(&mut f, gone, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO),
             Err(NOT_A_CREATURE)
@@ -1970,7 +1934,7 @@ mod tests {
             )]));
             let mut f = Functions::new(&mut world);
             f.scripts = Some(&mut scripts);
-            f.data = Some(&Rows);
+            f.data = Some(&ROWS);
             assert_eq!(
                 ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO),
                 expected,
@@ -1984,14 +1948,14 @@ mod tests {
         let (mut world, mut scripts, caster, target) = scene(RESULT_SUCCESS);
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         assert_eq!(cast_start(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID), Ok(()));
         // ability_core, not mage_core, ran it, as the caster: object 2 the target.
         assert_eq!(ints(&world, caster)[0], ARCANE_BOLT);
         assert_eq!(objects(&world, caster), [caster, OBJECT_INVALID, target]);
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         f.world.get_mut(caster).unwrap().locals.ints.clear();
         let record = CastRecord {
             ability: ARCANE_BOLT,
@@ -2016,7 +1980,7 @@ mod tests {
         world.get_mut(caster).unwrap().locals.events.clear();
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         assert_eq!(cast_start(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID), Ok(()));
         let e = world
             .get(caster)
@@ -2349,18 +2313,13 @@ mod tests {
     }
 
     /// Every ability's abi_base `AbilityType` is the one given.
-    struct TypeRows(i32);
-
-    impl Data for TypeRows {
-        fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
-            (table == TABLE_ABILITIES && column == "AbilityType").then_some(self.0)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn type_rows(ability_type: i32) -> crate::test_support::TableRows {
+        crate::test_support::TableRows::default().int(
+            TABLE_ABILITIES,
+            "AbilityType",
+            crate::test_support::ANY,
+            ability_type,
+        )
     }
 
     /// The caster's record set to `record`, one impact raised with `text`: the event queued.
@@ -2406,9 +2365,9 @@ mod tests {
     fn raise_ability_impact_gives_the_item_only_for_an_item_ability() {
         let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
         let record = filled_record(target);
-        let item = raise(&mut world, Some(&TypeRows(ITEM_TYPE)), caster, record, "");
+        let item = raise(&mut world, Some(&type_rows(ITEM_TYPE)), caster, record, "");
         assert_eq!(item.event.objects[1], record.item);
-        let spell = raise(&mut world, Some(&TypeRows(1)), caster, record, "");
+        let spell = raise(&mut world, Some(&type_rows(1)), caster, record, "");
         assert_eq!(spell.event.objects[1], OBJECT_INVALID);
         let none = raise(&mut world, None, caster, record, "");
         assert_eq!(none.event.objects[1], OBJECT_INVALID);
@@ -2509,7 +2468,7 @@ mod tests {
         set_result(&mut world, caster);
         let record = world.get(caster).unwrap().creature.cast;
         assert_eq!((record.item, record.point), (item, Vec3::new(1.0, 2.0, 3.0)));
-        assert!(animation_impact(&mut world, Some(&Rows), caster, ""));
+        assert!(animation_impact(&mut world, Some(&ROWS), caster, ""));
         let (_, q) = world.next_due_to().unwrap();
         assert_eq!(q.event.ints, [ARCANE_BOLT, 3, 1]);
         assert_eq!(q.event.objects, [caster, OBJECT_INVALID, target]);
@@ -2611,9 +2570,9 @@ mod tests {
     fn projectile_impact_gives_the_item_only_for_an_item_ability() {
         let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
         let record = filled_record(target);
-        let (_, item) = projectile_impact(&mut world, Some(&TypeRows(ITEM_TYPE)), caster, caster, &record, None);
+        let (_, item) = projectile_impact(&mut world, Some(&type_rows(ITEM_TYPE)), caster, caster, &record, None);
         assert_eq!(item.event.objects[1], record.item);
-        let (_, spell) = projectile_impact(&mut world, Some(&TypeRows(1)), caster, caster, &record, None);
+        let (_, spell) = projectile_impact(&mut world, Some(&type_rows(1)), caster, caster, &record, None);
         assert_eq!(spell.event.objects[1], OBJECT_INVALID);
         let (_, none) = projectile_impact(&mut world, None, caster, caster, &record, None);
         assert_eq!(none.event.objects[1], OBJECT_INVALID);
@@ -2628,7 +2587,7 @@ mod tests {
         let chest = world.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
         let (to, q) = projectile_impact(
             &mut world,
-            Some(&TypeRows(ITEM_TYPE)),
+            Some(&type_rows(ITEM_TYPE)),
             caster,
             chest,
             &filled_record(target),
@@ -2767,7 +2726,7 @@ mod tests {
         assert_eq!(q.event.locations[0].position, Vec3::new(10.0, 0.0, 0.0));
         // Delivered by the dispatcher to ability_core as the caster.
         cast_impact(&mut Functions::new(&mut world), caster);
-        let done = crate::scripting::events::dispatch(&mut world, &mut scripts, Some(&Rows));
+        let done = crate::scripting::events::dispatch(&mut world, &mut scripts, Some(&ROWS));
         assert_eq!(done.ran.len(), 1);
         assert_eq!(done.ran[0].0, ABILITY_CORE);
         assert_eq!(done.ran[0].1, caster);
@@ -3206,26 +3165,17 @@ mod item_tests {
     const POULTICE: i32 = 300_001;
 
     /// An item ability's row: type 4, targets itself or a friend, no range, and a cost that would stop a creature with
-    /// no mana were it charged (an item's is the item).
-    struct ItemRows;
-
-    impl Data for ItemRows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (TABLE_ABILITIES, "AbilityType", POULTICE) => Some(ITEM_TYPE),
-                (TABLE_ABILITIES, "TargetType", POULTICE) => Some(TARGET_SELF | TARGET_FRIENDLY),
-                (TABLE_ABILITIES, "Range", POULTICE) => Some(0),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            // Every item ability's `Cost` is 0 in abi_base; CanUseAbility asks the cost of every type (0x0071CE90).
-            matches!((table, column, row), (TABLE_ABILITIES, "Cost", POULTICE)).then_some(0.0)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    /// no mana were it charged (an item's is the item). Every item ability's `Cost` is 0 in abi_base; CanUseAbility asks
+    /// the cost of every type (0x0071CE90).
+    const ITEM_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (TABLE_ABILITIES, "AbilityType", POULTICE, ITEM_TYPE),
+            (TABLE_ABILITIES, "TargetType", POULTICE, TARGET_SELF | TARGET_FRIENDLY),
+            (TABLE_ABILITIES, "Range", POULTICE, 0),
+        ],
+        floats: &[(TABLE_ABILITIES, "Cost", POULTICE, 0.0)],
+        ..crate::test_support::Tables::NONE
+    };
 
     struct Table(HashMap<String, Arc<Script>>);
 
@@ -3291,7 +3241,7 @@ mod item_tests {
         point: Option<Vec3>,
     ) -> Result<i32, String> {
         let mut f = Functions::new(world);
-        f.data = Some(&ItemRows);
+        f.data = Some(&ITEM_ROWS);
         use_item(&mut f, caster, item, None, ability, point)
     }
 
@@ -3326,7 +3276,7 @@ mod item_tests {
         let mut scripts = Table(HashMap::from([("hero_core".to_owned(), script)]));
         let mut f = Functions::new(world);
         f.scripts = Some(&mut scripts);
-        f.data = Some(&ItemRows);
+        f.data = Some(&ITEM_ROWS);
         ability_pending(&mut f, hero, POULTICE, hero, item, Vec3::ZERO)
     }
 
@@ -3466,13 +3416,13 @@ mod item_tests {
         };
         reserve(&mut world);
         world.get_mut(hero).unwrap().creature.cast = record(POULTICE + 1);
-        assert!(animation_impact(&mut world, Some(&ItemRows), hero, ""));
+        assert!(animation_impact(&mut world, Some(&ITEM_ROWS), hero, ""));
         assert_eq!(
             world.get(item).unwrap().item.as_ref().unwrap().reservations,
             [hero, other]
         );
         world.get_mut(hero).unwrap().creature.cast = record(POULTICE);
-        assert!(animation_impact(&mut world, Some(&ItemRows), hero, ""));
+        assert!(animation_impact(&mut world, Some(&ITEM_ROWS), hero, ""));
         assert_eq!(world.get(item).unwrap().item.as_ref().unwrap().reservations, [other]);
     }
 
@@ -3545,10 +3495,10 @@ mod item_tests {
     #[test]
     fn the_builder_finds_the_item_before_can_use_ability() {
         let (mut world, hero, item) = scene(3);
-        let (row, found) = check_with(&mut world, &ItemRows, hero, POULTICE).unwrap();
+        let (row, found) = check_with(&mut world, &ITEM_ROWS, hero, POULTICE).unwrap();
         assert_eq!((row.ability_type, found), (ITEM_TYPE, item));
         world.get_mut(hero).unwrap().inventory.retain(|i| *i != item);
-        let why = check_with(&mut world, &ItemRows, hero, POULTICE).unwrap_err();
+        let why = check_with(&mut world, &ITEM_ROWS, hero, POULTICE).unwrap_err();
         assert!(why.1.contains("no item"), "{}", why.1);
     }
 
@@ -3565,7 +3515,7 @@ mod item_tests {
                 duration: 30.0,
             },
         );
-        assert!(check_with(&mut world, &ItemRows, hero, POULTICE).is_ok());
+        assert!(check_with(&mut world, &ITEM_ROWS, hero, POULTICE).is_ok());
         let o = world.get_mut(hero).unwrap();
         o.creature.cooldowns.insert(
             (POULTICE, "gen_im_cns_pot_hlt_01".into()),
@@ -3574,10 +3524,10 @@ mod item_tests {
                 duration: 30.0,
             },
         );
-        let why = check_with(&mut world, &ItemRows, hero, POULTICE).unwrap_err();
+        let why = check_with(&mut world, &ITEM_ROWS, hero, POULTICE).unwrap_err();
         assert!(why.1.contains("cooldown"), "{}", why.1);
         world.now = 41.0;
-        assert!(check_with(&mut world, &ItemRows, hero, POULTICE).is_ok());
+        assert!(check_with(&mut world, &ITEM_ROWS, hero, POULTICE).is_ok());
     }
 
     /// ability_core as a recorder of the event objects (the layout it reads: 1 the item at the start and the impact, the
@@ -3624,12 +3574,12 @@ mod item_tests {
         };
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
-        f.data = Some(&ItemRows);
+        f.data = Some(&ITEM_ROWS);
         assert_eq!(cast_start(&mut f, hero, POULTICE, hero, item), Ok(()));
         assert_eq!(objects(&world), [hero, item, hero]);
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
-        f.data = Some(&ItemRows);
+        f.data = Some(&ITEM_ROWS);
         let record = CastRecord {
             ability: POULTICE,
             target: hero,
@@ -3641,7 +3591,7 @@ mod item_tests {
         world.now = 1.0;
         world.get_mut(hero).unwrap().creature.cast = record;
         let mut f = Functions::new(&mut world);
-        f.data = Some(&ItemRows);
+        f.data = Some(&ITEM_ROWS);
         cast_impact(&mut f, hero);
         let (_, q) = world.next_due_to().unwrap();
         assert_eq!(q.event.objects, [hero, item, hero]);
@@ -3692,7 +3642,7 @@ mod item_tests {
     #[test]
     fn gui_info_is_none_without_party_data() {
         let (world, hero, _) = gui_info_scene();
-        let data: Option<&dyn Data> = Some(&ItemRows);
+        let data: Option<&dyn Data> = Some(&ITEM_ROWS);
         assert_eq!(
             get_ability_gui_info(&world, data, hero, POULTICE, "gen_im_cns_pot_hlt_01"),
             None
@@ -3706,7 +3656,7 @@ mod item_tests {
     #[test]
     fn gui_info_with_party_data_is_find_instances_item_for_the_tag() {
         let (mut world, hero, item) = gui_info_scene();
-        let data: Option<&dyn Data> = Some(&ItemRows);
+        let data: Option<&dyn Data> = Some(&ITEM_ROWS);
         world.interface.quickbars.entry(hero).or_default();
         assert_eq!(
             get_ability_gui_info(&world, data, hero, POULTICE, "gen_im_cns_pot_hlt_01"),
@@ -3729,7 +3679,7 @@ mod item_tests {
     #[test]
     fn gui_info_with_party_data_is_none_where_find_instance_finds_none() {
         let (mut world, hero, _) = gui_info_scene();
-        let data: Option<&dyn Data> = Some(&ItemRows);
+        let data: Option<&dyn Data> = Some(&ITEM_ROWS);
         world.interface.quickbars.entry(hero).or_default();
         assert_eq!(
             get_ability_gui_info(&world, data, hero, POULTICE, "other"),
@@ -3827,7 +3777,57 @@ mod abilities_tests {
     /// talent asking melee and shield, one asking shield and two-handed, one asking ranged, dual, the appearance group, the
     /// class or the mode, and one costing 50; apr_base appearances 5 (`DefaultEffectFlags` 1), 6 (2) and 7 (group 2); bitm_base
     /// 2 a sword (Type 2), 3 a shield, 5 a staff, 6 a bow, 7 a two-handed sword (`EquippableSlots` 1).
-    struct Rows;
+    const ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (1, "AbilityType", SPELL, 2),
+            (1, "AbilityType", ITEM, 4),
+            (1, "AbilityType", 30, 1),
+            (1, "AbilityType", 31, 1),
+            (1, "AbilityType", 32, 1),
+            (1, "AbilityType", 33, 1),
+            (1, "AbilityType", 34, 1),
+            (1, "AbilityType", 35, 1),
+            (1, "AbilityType", 36, 1),
+            (1, "AbilityType", 37, 1),
+            (1, "AbilityType", 38, 1),
+            (1, "TargetType", SPELL, 0x24),
+            (1, "TargetType", ITEM, 0x24),
+            (1, "TargetType", 30, 4),
+            (1, "TargetType", 31, 4),
+            (1, "TargetType", 32, 4),
+            (1, "TargetType", 33, 4),
+            (1, "TargetType", 34, 4),
+            (1, "TargetType", 35, 4),
+            (1, "TargetType", 36, 4),
+            (1, "TargetType", 37, 4),
+            (1, "TargetType", 38, 4),
+            (1, "Range", SPELL, 1),
+            (1, "Range", crate::test_support::ANY, 0),
+            (1, "ConjureAnim", SPELL, 40),
+            (1, "ConjureVFX", SPELL, 12),
+            (1, "Conditions", MELEE_SHIELD, 0x1 | 0x2),
+            (1, "Conditions", SHIELD_TWO_HANDED, 0x2 | 0x80),
+            (1, "Conditions", RANGED, 0x4),
+            (1, "Conditions", DUAL, 0x40),
+            (1, "Conditions", GROUP, 0x100),
+            (1, "Condition_AppGroup", GROUP, 2),
+            (1, "Conditions", WARRIOR_ONLY, 0x800),
+            (1, "Conditions", MODE, 0x10),
+            (1, "Condition_Mode", MODE, SUSTAINED),
+            (2, "DefaultEffectFlags", 5, 1),
+            (2, "DefaultEffectFlags", 6, 2),
+            (2, "AppearanceRestrictionGroup", 7, 2),
+            (3, "BUsesMana", 2, 1),
+            (6, "Type", 2, 2),
+            (6, "Type", 7, 2),
+            (6, "Type", 3, 3),
+            (6, "Type", 5, 5),
+            (6, "Type", 6, 6),
+            (6, "EquippableSlots", 7, 1),
+        ],
+        floats: &[(1, "Cost", COSTLY, 50.0), (1, "Cost", COSTS_FIVE, 5.0)],
+        ..crate::test_support::Tables::NONE
+    };
 
     const SPELL: i32 = 10;
     const ITEM: i32 = 20;
@@ -3842,51 +3842,6 @@ mod abilities_tests {
     const SUSTAINED: i32 = 38;
     /// An ability with no type or conditions in the rows, costing 5.
     const COSTS_FIVE: i32 = 39;
-
-    impl Data for Rows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (1, "AbilityType", SPELL) => Some(2),
-                (1, "AbilityType", ITEM) => Some(4),
-                (1, "AbilityType", 30..=38) => Some(1),
-                (1, "TargetType", SPELL | ITEM) => Some(0x24),
-                (1, "TargetType", 30..=38) => Some(4),
-                (1, "Range", SPELL) => Some(1),
-                (1, "Range", _) => Some(0),
-                (1, "ConjureAnim", SPELL) => Some(40),
-                (1, "ConjureVFX", SPELL) => Some(12),
-                (1, "Conditions", MELEE_SHIELD) => Some(0x1 | 0x2),
-                (1, "Conditions", SHIELD_TWO_HANDED) => Some(0x2 | 0x80),
-                (1, "Conditions", RANGED) => Some(0x4),
-                (1, "Conditions", DUAL) => Some(0x40),
-                (1, "Conditions", GROUP) => Some(0x100),
-                (1, "Condition_AppGroup", GROUP) => Some(2),
-                (1, "Conditions", WARRIOR_ONLY) => Some(0x800),
-                (1, "Conditions", MODE) => Some(0x10),
-                (1, "Condition_Mode", MODE) => Some(SUSTAINED),
-                (2, "DefaultEffectFlags", 5) => Some(1),
-                (2, "DefaultEffectFlags", 6) => Some(2),
-                (2, "AppearanceRestrictionGroup", 7) => Some(2),
-                (3, "BUsesMana", 2) => Some(1),
-                (6, "Type", 2 | 7) => Some(2),
-                (6, "Type", 3) => Some(3),
-                (6, "Type", 5) => Some(5),
-                (6, "Type", 6) => Some(6),
-                (6, "EquippableSlots", 7) => Some(1),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, column, row) {
-                (1, "Cost", COSTLY) => Some(50.0),
-                (1, "Cost", COSTS_FIVE) => Some(5.0),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
 
     /// properties.gda's value kinds: BASE (the class, property 27) and CURRENT (mana, property 8).
     const BASE: i32 = 2;
@@ -4011,7 +3966,7 @@ mod abilities_tests {
     /// `CanUseAbility` as the quickbar and the order ask it: the reason left written, or the refusal.
     fn can_use(w: &mut World, caster: u32, ability: i32, tag: &str) -> Result<Option<i32>, Refusal> {
         let mut f = Functions::new(w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         can_use_ability(&mut f, caster, ability, tag, None)
     }
 
@@ -4387,7 +4342,7 @@ mod abilities_tests {
         w.get_mut(c).unwrap().effects.clear();
         // Conjuring this ability already.
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         assert_eq!(
             can_use_ability(&mut f, c, SPELL, "", Some(SPELL)).map_err(|r| r.reason),
             Err(Some(REASON_CASTING))
@@ -4583,7 +4538,7 @@ mod abilities_tests {
         let c = creature(&mut w, area);
         let conjuring = |w: &mut World, ability: i32, conjured: i32| {
             let mut f = Functions::new(w);
-            f.data = Some(&Rows);
+            f.data = Some(&ROWS);
             can_use_ability(&mut f, c, ability, "", Some(conjured)).map_err(|r| r.reason)
         };
         assert_eq!(conjuring(&mut w, SPELL, SPELL), Err(Some(REASON_CASTING)));
@@ -4607,7 +4562,7 @@ mod abilities_tests {
         let potion = item(&mut w, c, 1, ITEM, "gen_im_potion", None);
         w.get_mut(c).unwrap().inventory.push(potion);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         assert_eq!(
             check_use_why(&mut f, c, ITEM, "", OBJECT_INVALID).map(|(_, i)| i),
             Ok(potion)
@@ -4646,7 +4601,7 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         let t = creature(&mut w, area);
-        let moves = |w: &World, target: u32| use_moves(w, Some(&Rows), c, target);
+        let moves = |w: &World, target: u32| use_moves(w, Some(&ROWS), c, target);
         assert_eq!(
             moves(&w, t),
             UseMoves {
@@ -4706,7 +4661,7 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         assert_eq!(add_conjure_effect(&mut f, c, 0, SPELL, 1000), 0);
         let id = add_conjure_effect(&mut f, c, 12, SPELL, 1500);
         assert_ne!(id, 0);
@@ -4762,22 +4717,22 @@ mod abilities_tests {
         let c = creature(&mut w, area);
         let id = {
             let mut f = Functions::new(&mut w);
-            f.data = Some(&Rows);
+            f.data = Some(&ROWS);
             add_conjure_effect(&mut f, c, 12, SPELL, 1500)
         };
-        assert_eq!(conjure_first_run(&mut w, Some(&Rows), c, 2, 0, id), Ok(false));
+        assert_eq!(conjure_first_run(&mut w, Some(&ROWS), c, 2, 0, id), Ok(false));
         assert!(w.get(c).unwrap().effects.iter().any(|e| e.id == id && e.held()));
-        assert_eq!(conjure_first_run(&mut w, Some(&Rows), c, 2, 40, id), Ok(true));
+        assert_eq!(conjure_first_run(&mut w, Some(&ROWS), c, 2, 40, id), Ok(true));
         assert!(w.get(c).unwrap().effects.iter().any(|e| e.id == id && !e.held()));
-        assert!(!conjure_disabled(&w, Some(&Rows), c, 2));
+        assert!(!conjure_disabled(&w, Some(&ROWS), c, 2));
         flags(&mut w, c, crate::game::effects::FLAG_DISABLE_SPELLS);
-        assert!(conjure_disabled(&w, Some(&Rows), c, 2));
+        assert!(conjure_disabled(&w, Some(&ROWS), c, 2));
         assert_eq!(
-            conjure_first_run(&mut w, Some(&Rows), c, 2, 40, id),
+            conjure_first_run(&mut w, Some(&ROWS), c, 2, 40, id),
             Err(crate::game::combat::ability::DISABLED)
         );
         // A talent's bit is not a spell's.
-        assert!(!conjure_disabled(&w, Some(&Rows), c, 1));
+        assert!(!conjure_disabled(&w, Some(&ROWS), c, 1));
     }
 
     /// The use's sub-action 8 fails −8 where its disabled flags meet the caster's effects (0x007A74DA), after the row
@@ -4789,7 +4744,7 @@ mod abilities_tests {
         let c = creature(&mut w, area);
         flags(&mut w, c, crate::game::effects::FLAG_DISABLE_SPELLS);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         assert_eq!(
             cast_start(&mut f, c, SPELL, c, OBJECT_INVALID),
             Err(crate::game::combat::ability::DISABLED)
@@ -4855,7 +4810,7 @@ mod abilities_tests {
         let mut scripts = core();
         w.get_mut(c).unwrap().creature.cast = record(ITEM, potion);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         f.scripts = Some(&mut scripts);
         cast_impact(&mut f, c);
         assert!(w.next_due().is_none(), "nothing queued: it ran");
@@ -4864,7 +4819,7 @@ mod abilities_tests {
         // A spell's impact, and an item's outside the party, are queued.
         w.get_mut(c).unwrap().creature.cast = record(SPELL, OBJECT_INVALID);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         f.scripts = Some(&mut scripts);
         cast_impact(&mut f, c);
         assert_eq!(
@@ -4877,7 +4832,7 @@ mod abilities_tests {
             ..record(ITEM, potion)
         };
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         f.scripts = Some(&mut scripts);
         cast_impact(&mut f, other);
         assert_eq!(
@@ -5076,7 +5031,7 @@ mod abilities_tests {
         let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let c = creature(&mut w, area);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         assert!(check_use_why(&mut f, c, SPELL, "", OBJECT_INVALID).is_ok());
         assert!(check_use_why(&mut f, placeable, SPELL, "", OBJECT_INVALID).is_err());
     }
@@ -5087,7 +5042,7 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         assert!(check_use_why(&mut f, c, SPELL, "", OBJECT_INVALID).is_ok());
         crate::test_support::set_health(f.world, c, 0.0);
         assert!(check_use_why(&mut f, c, SPELL, "", OBJECT_INVALID).is_err());
@@ -5097,28 +5052,24 @@ mod abilities_tests {
     /// queues nothing, and the other columns are not asked for here.
     #[test]
     fn use_ability_start_0x00743f50_an_ability_without_its_three_columns_queues_nothing() {
-        struct Columns(Vec<&'static str>);
-        impl Data for Columns {
-            fn m2da_int(&self, _: i32, column: &str, _: i32, _: &str) -> Option<i32> {
-                self.0.contains(&column).then_some(1)
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
+        /// Every row of each column given holds 1.
+        fn columns(names: &[&str]) -> crate::test_support::TableRows {
+            names
+                .iter()
+                .fold(crate::test_support::TableRows::default(), |rows, column| {
+                    rows.int(crate::test_support::ANY, column, crate::test_support::ANY, 1)
+                })
         }
         let all = ["AbilityType", "TargetType", "Range"];
-        assert!(AbilityRow::read(&Columns(all.to_vec()), 1).is_some());
+        assert!(AbilityRow::read(&columns(&all), 1).is_some());
         for missing in all {
-            let some = all.iter().copied().filter(|c| *c != missing).collect();
-            assert!(AbilityRow::read(&Columns(some), 1).is_none(), "{missing}");
+            let some: Vec<&str> = all.iter().copied().filter(|c| *c != missing).collect();
+            assert!(AbilityRow::read(&columns(&some), 1).is_none(), "{missing}");
         }
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         assert!(check_use_why(&mut f, c, 999, "", OBJECT_INVALID).is_err(), "no row");
     }
 
@@ -5131,7 +5082,7 @@ mod abilities_tests {
         w.get_mut(c).unwrap().abilities.add_ability(ITEM);
         let other = creature(&mut w, area);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         assert!(
             check_use_why(&mut f, c, ITEM, "", OBJECT_INVALID).is_err(),
             "none in the backpack"
@@ -5156,7 +5107,7 @@ mod abilities_tests {
         w.get_mut(c).unwrap().inventory.push(potion);
         let check = |w: &mut World, ability: i32, tag: &str| {
             let mut f = Functions::new(w);
-            f.data = Some(&Rows);
+            f.data = Some(&ROWS);
             check_use_why(&mut f, c, ability, tag, OBJECT_INVALID).map(|(_, i)| i)
         };
         cool(&mut w, c, ITEM, "");
@@ -5209,9 +5160,9 @@ mod abilities_tests {
             approach: false,
             turn: false,
         };
-        assert_eq!(use_moves(&w, Some(&Rows), c, c), none);
+        assert_eq!(use_moves(&w, Some(&ROWS), c, c), none);
         w.get_mut(c).unwrap().appearance = 5;
-        assert_eq!(use_moves(&w, Some(&Rows), c, c), none);
+        assert_eq!(use_moves(&w, Some(&ROWS), c, c), none);
     }
 
     /// The reach of an approach for a Range other than 0: ranges.gda's PrimaryRange of the row, 0 for a row with no such cell
@@ -5250,11 +5201,11 @@ mod abilities_tests {
         let t = creature(&mut w, area);
         w.get_mut(c).unwrap().appearance = 5;
         assert!(
-            use_moves(&w, Some(&Rows), c, t).turn,
+            use_moves(&w, Some(&ROWS), c, t).turn,
             "a creature that may not move still turns"
         );
         w.get_mut(c).unwrap().appearance = 6;
-        assert!(!use_moves(&w, Some(&Rows), c, t).turn);
+        assert!(!use_moves(&w, Some(&ROWS), c, t).turn);
         assert_eq!(turn_kind(true), SUBACTION_TURN_POINT);
         assert_eq!(turn_kind(false), SUBACTION_TURN_OBJECT);
     }
@@ -5293,29 +5244,26 @@ mod abilities_tests {
     /// in the builder: [`AbilityRow::conjure_unread`] says so, and the row of a fully read ability does not.
     #[test]
     fn use_ability_start_0x00743f50_a_row_with_an_unreadable_conjure_column_has_no_use() {
-        struct Columns(Vec<&'static str>);
-        impl Data for Columns {
-            fn m2da_int(&self, _: i32, column: &str, _: i32, _: &str) -> Option<i32> {
-                (self.0.contains(&column) || ["AbilityType", "TargetType", "Range"].contains(&column)).then_some(0)
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
+        /// Every row of the columns given and of the three an ability row needs holds 0.
+        fn columns(names: &[&str]) -> crate::test_support::TableRows {
+            ["AbilityType", "TargetType", "Range"]
+                .iter()
+                .chain(names)
+                .fold(crate::test_support::TableRows::default(), |rows, column| {
+                    rows.int(crate::test_support::ANY, column, crate::test_support::ANY, 0)
+                })
         }
         let all = ["ConjureAnim", "Speed", "ConjureVFX"];
-        assert!(!AbilityRow::read(&Columns(all.to_vec()), 1).unwrap().conjure_unread);
+        assert!(!AbilityRow::read(&columns(&all), 1).unwrap().conjure_unread);
         for missing in 0..3 {
-            let some = all
+            let some: Vec<&str> = all
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| *i != missing)
                 .map(|(_, c)| *c)
                 .collect();
             assert!(
-                AbilityRow::read(&Columns(some), 1).unwrap().conjure_unread,
+                AbilityRow::read(&columns(&some), 1).unwrap().conjure_unread,
                 "column {missing}"
             );
         }
@@ -5325,23 +5273,23 @@ mod abilities_tests {
     /// (`SETNZ`), so a row with a projectile asks a sight and one with 0 or no such column does not.
     #[test]
     fn use_ability_start_0x00743f50_the_approachs_sight_flag_is_the_rows_projectile_not_0() {
-        struct Projectile(Option<i32>);
-        impl Data for Projectile {
-            fn m2da_int(&self, _: i32, column: &str, _: i32, _: &str) -> Option<i32> {
-                match column {
-                    "AbilityType" | "TargetType" | "Range" => Some(1),
-                    "Projectile" => self.0,
-                    _ => None,
-                }
+        /// The three columns an ability row needs hold 1 in every row; `Projectile` holds what is given, if any.
+        fn projectile_rows(projectile: Option<i32>) -> crate::test_support::TableRows {
+            let any = crate::test_support::ANY;
+            let mut rows = crate::test_support::TableRows::default()
+                .int(any, "AbilityType", any, 1)
+                .int(any, "TargetType", any, 1)
+                .int(any, "Range", any, 1);
+            if let Some(value) = projectile {
+                rows = rows.int(any, "Projectile", any, value);
             }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
+            rows
         }
-        let sight = |projectile: Option<i32>| AbilityRow::read(&Projectile(projectile), 1).unwrap().approach_sight;
+        let sight = |projectile: Option<i32>| {
+            AbilityRow::read(&projectile_rows(projectile), 1)
+                .unwrap()
+                .approach_sight
+        };
         assert!(sight(Some(7)));
         assert!(sight(Some(-1)), "any value but 0");
         assert!(!sight(Some(0)));
@@ -5373,12 +5321,12 @@ mod abilities_tests {
         let (mut w, area) = world();
         let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         assert_eq!(
-            conjure_first_run(&mut w, Some(&Rows), placeable, 2, 40, 0),
+            conjure_first_run(&mut w, Some(&ROWS), placeable, 2, 40, 0),
             Err(NOT_A_CREATURE)
         );
         let c = creature(&mut w, area);
         w.destroy(c);
-        assert_eq!(conjure_first_run(&mut w, Some(&Rows), c, 2, 40, 0), Err(NOT_A_CREATURE));
+        assert_eq!(conjure_first_run(&mut w, Some(&ROWS), c, 2, 40, 0), Err(NOT_A_CREATURE));
     }
 
     /// A save's engine event 16 (`CCItem::EventHandler` 0x00753B10, `param_1 == 0x10`): one of the item's stack used up, and
@@ -5692,7 +5640,7 @@ mod abilities_tests {
             ..crate::game::combat::CastRecord::RESET
         };
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         f.scripts = Some(&mut scripts);
         cast_impact(&mut f, c);
         let queued = w.next_due().expect("queued");
@@ -5708,7 +5656,7 @@ mod abilities_tests {
         let c = creature(&mut w, area);
         crate::test_support::set_health(&mut w, c, 0.0);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         assert_eq!(
             cast_start(&mut f, door, SPELL, c, OBJECT_INVALID),
             Err(crate::game::commands::INVALID_DATA)
@@ -5729,7 +5677,7 @@ mod abilities_tests {
         w.get_mut(near).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
         let lever = w.add(ObjectType::Placeable, "l", "l", area, Vec3::new(50.0, 0.0, 0.0));
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         assert_eq!(
             cast_start(&mut f, c, MELEE_SHIELD, far, OBJECT_INVALID),
             Err(crate::game::combat::attack::FAILED)
@@ -5754,7 +5702,7 @@ mod abilities_tests {
         w.get_mut(far).unwrap().position = Vec3::new(50.0, 0.0, 0.0);
         flags(&mut w, c, crate::game::effects::FLAG_DISABLE_ITEMS);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         assert_eq!(
             cast_start(&mut f, c, ITEM, far, OBJECT_INVALID),
             Err(crate::game::combat::ability::DISABLED)
@@ -5777,7 +5725,7 @@ mod abilities_tests {
         };
         let mut scripts = core();
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         f.scripts = Some(&mut scripts);
         cast_impact(&mut f, c);
         let queued = w.next_due().expect("queued");
@@ -5793,7 +5741,7 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         let id = add_conjure_effect(&mut f, c, 12, SPELL, 1500);
         for e in w.get_mut(c).unwrap().effects.iter_mut().filter(|e| e.id == id) {
             assert_eq!(
@@ -5805,11 +5753,11 @@ mod abilities_tests {
         }
         let listed = |w: &World| w.get(c).unwrap().effects.iter().any(|e| e.id == id && !e.invalid);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         remove_visual_effects(&mut f, c, 99, SPELL);
         assert!(listed(&w), "the script int 0 is not what is compared");
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         remove_visual_effects(&mut f, c, 12, SPELL);
         assert!(!listed(&w), "the engine int 2 is");
     }
@@ -5825,7 +5773,7 @@ mod abilities_tests {
         let o = w.get_mut(c).unwrap();
         o.abilities.add_ability(MODE);
         o.creature.modal.push(MODE);
-        let data: Option<&dyn Data> = Some(&Rows);
+        let data: Option<&dyn Data> = Some(&ROWS);
         assert!(find_instance(&w, data, c, MODE));
         assert!(!find_instance(&w, data, c, SPELL), "a spell the creature does not have");
         assert!(!find_instance(&w, data, c, 99), "no AbilityType");
@@ -5862,22 +5810,18 @@ mod abilities_tests {
     }
 
     /// Abilities 100 + t, each of `AbilityType` t, for t in 1..=5 (5 is past the item type, 4).
-    struct ByType;
+    const BY_TYPE: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (crate::TABLE_ABILITIES, "AbilityType", 101, 1),
+            (crate::TABLE_ABILITIES, "AbilityType", 102, 2),
+            (crate::TABLE_ABILITIES, "AbilityType", 103, 3),
+            (crate::TABLE_ABILITIES, "AbilityType", 104, 4),
+            (crate::TABLE_ABILITIES, "AbilityType", 105, 5),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
-    impl Data for ByType {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == crate::TABLE_ABILITIES && column == "AbilityType" && (101..=105).contains(&row))
-                .then_some(row - 100)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
-
-    /// The ability of `AbilityType` `kind` in [`ByType`].
+    /// The ability of `AbilityType` `kind` in [`BY_TYPE`].
     fn of_type(kind: i32) -> i32 {
         100 + kind
     }
@@ -5899,7 +5843,7 @@ mod abilities_tests {
         use crate::game::combat::ability::find_instance;
         let (mut w, area) = world();
         let c = creature(&mut w, area);
-        let data: Option<&dyn Data> = Some(&ByType);
+        let data: Option<&dyn Data> = Some(&BY_TYPE);
         w.get_mut(c).unwrap().abilities.add_ability(of_type(ITEM));
         assert!(
             !find_instance(&w, data, c, of_type(ITEM)),
@@ -5918,7 +5862,7 @@ mod abilities_tests {
         for kind in [SPELL, SKILL] {
             let (mut w, area) = world();
             let c = creature(&mut w, area);
-            let data: Option<&dyn Data> = Some(&ByType);
+            let data: Option<&dyn Data> = Some(&BY_TYPE);
             give_item_instance(&mut w, c, of_type(kind));
             assert!(
                 !find_instance(&w, data, c, of_type(kind)),
@@ -5938,7 +5882,7 @@ mod abilities_tests {
         for kind in [TALENT, ITEM + 1] {
             let (mut w, area) = world();
             let c = creature(&mut w, area);
-            let data: Option<&dyn Data> = Some(&ByType);
+            let data: Option<&dyn Data> = Some(&BY_TYPE);
             give_item_instance(&mut w, c, of_type(kind));
             assert!(
                 !find_instance(&w, data, c, of_type(kind)),
@@ -5957,7 +5901,7 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         w.interface.quickbars.entry(c).or_default();
-        let data: Option<&dyn Data> = Some(&ByType);
+        let data: Option<&dyn Data> = Some(&BY_TYPE);
         let untyped = of_type(0);
         w.get_mut(c).unwrap().abilities.add_ability(untyped);
         give_item_instance(&mut w, c, untyped);
@@ -5994,7 +5938,7 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         w.interface.quickbars.entry(c).or_default();
-        let data: Option<&dyn Data> = Some(&ByType);
+        let data: Option<&dyn Data> = Some(&BY_TYPE);
         two_item_instances(&mut w, c, of_type(ITEM));
         assert_eq!(get_ability_gui_info(&w, data, c, of_type(ITEM), ""), Some(5));
     }
@@ -6008,7 +5952,7 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         w.interface.quickbars.entry(c).or_default();
-        let data: Option<&dyn Data> = Some(&ByType);
+        let data: Option<&dyn Data> = Some(&BY_TYPE);
         two_item_instances(&mut w, c, of_type(ITEM));
         assert_eq!(get_ability_gui_info(&w, data, c, of_type(ITEM), "B"), Some(6));
         assert_eq!(get_ability_gui_info(&w, data, c, of_type(ITEM), "a"), Some(5));
@@ -6024,7 +5968,7 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         w.interface.quickbars.entry(c).or_default();
-        let data: Option<&dyn Data> = Some(&ByType);
+        let data: Option<&dyn Data> = Some(&BY_TYPE);
         w.get_mut(c).unwrap().abilities.add_ability(of_type(SPELL));
         assert_eq!(
             get_ability_gui_info(&w, data, c, of_type(SPELL), ""),

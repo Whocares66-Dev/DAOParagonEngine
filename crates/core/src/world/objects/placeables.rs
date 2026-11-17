@@ -1343,20 +1343,11 @@ mod rules {
     }
 
     /// bitm_base's `Projectile` by base item (`CRules::GetInt` on table 6, column 0x15032BB); none for any other cell.
-    struct Bitm(Vec<(i32, i32)>);
-    impl crate::world::game::Data for Bitm {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != crate::game::items::BITM_BASE || column != "Projectile" {
-                return None;
-            }
-            self.0.iter().find(|(base, _)| *base == row).map(|(_, p)| *p)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn bitm(rows: &[(i32, i32)]) -> crate::test_support::TableRows {
+        rows.iter().fold(
+            crate::test_support::TableRows::default(),
+            |tables, &(base, projectile)| tables.int(crate::game::items::BITM_BASE, "Projectile", base, projectile),
+        )
     }
 
     /// An item of a base item put in a placeable's inventory, at its end.
@@ -1378,7 +1369,7 @@ mod rules {
         id
     }
 
-    fn load(w: &mut World, data: &Bitm, p: u32) -> Option<u32> {
+    fn load(w: &mut World, data: &crate::test_support::TableRows, p: u32) -> Option<u32> {
         let mut f = Functions::new(w);
         f.data = Some(data);
         f.placeable_on_anim_event_projectile_load(p)
@@ -1393,7 +1384,7 @@ mod rules {
     fn a_placeable_with_no_projectile_item_makes_nothing() {
         let mut w = World::default();
         let p = placeable(&mut w);
-        let data = Bitm(vec![(5, 0)]);
+        let data = bitm(&[(5, 0)]);
         let before = w.ids().len();
         assert_eq!(load(&mut w, &data, p), None);
         assert_eq!(w.ids().len(), before);
@@ -1411,7 +1402,7 @@ mod rules {
     fn the_first_item_with_a_projectile_is_the_one_shot() {
         let mut w = World::default();
         let p = placeable(&mut w);
-        let data = Bitm(vec![(5, 0), (7, 3), (8, 4)]);
+        let data = bitm(&[(5, 0), (7, 3), (8, 4)]);
         give(&mut w, p, 5);
         give(&mut w, p, 7);
         give(&mut w, p, 8);
@@ -1425,7 +1416,7 @@ mod rules {
     fn the_projectile_row_is_the_items_bitm_base_projectile() {
         let mut w = World::default();
         let p = placeable(&mut w);
-        let data = Bitm(vec![(9, 11)]);
+        let data = bitm(&[(9, 11)]);
         give(&mut w, p, 9);
         let id = load(&mut w, &data, p).unwrap();
         assert_eq!(w.get(id).unwrap().kind, ObjectType::Projectile);
@@ -1437,7 +1428,7 @@ mod rules {
     fn the_projectile_is_owned_by_the_placeable() {
         let mut w = World::default();
         let p = placeable(&mut w);
-        let data = Bitm(vec![(9, 11)]);
+        let data = bitm(&[(9, 11)]);
         give(&mut w, p, 9);
         let id = load(&mut w, &data, p).unwrap();
         assert_eq!(shot(&w, id).owner, p);
@@ -1448,7 +1439,7 @@ mod rules {
     fn the_projectile_keeps_the_items_base_item() {
         let mut w = World::default();
         let p = placeable(&mut w);
-        let data = Bitm(vec![(9, 11)]);
+        let data = bitm(&[(9, 11)]);
         give(&mut w, p, 9);
         let id = load(&mut w, &data, p).unwrap();
         assert_eq!(shot(&w, id).base_item, 9);
@@ -1459,7 +1450,7 @@ mod rules {
     fn the_crust_is_the_items_item_crust_local() {
         let mut w = World::default();
         let p = placeable(&mut w);
-        let data = Bitm(vec![(9, 11)]);
+        let data = bitm(&[(9, 11)]);
         let item = give(&mut w, p, 9);
         let id = load(&mut w, &data, p).unwrap();
         assert_eq!(shot(&w, id).crust, 0);
@@ -1473,7 +1464,7 @@ mod rules {
     fn the_projectile_is_queued_last_on_the_placeable() {
         let mut w = World::default();
         let p = placeable(&mut w);
-        let data = Bitm(vec![(9, 11)]);
+        let data = bitm(&[(9, 11)]);
         give(&mut w, p, 9);
         let before = w.get(p).unwrap().creature.loaded.clone();
         let first = load(&mut w, &data, p).unwrap();
@@ -1489,7 +1480,7 @@ mod rules {
     fn the_projectile_is_added_in_the_placeables_area() {
         let mut w = World::default();
         let p = placeable(&mut w);
-        let data = Bitm(vec![(9, 11)]);
+        let data = bitm(&[(9, 11)]);
         give(&mut w, p, 9);
         let id = load(&mut w, &data, p).unwrap();
         let area = w.get(p).unwrap().area;
@@ -1504,7 +1495,7 @@ mod rules {
     fn the_loaded_projectile_is_held_not_flown() {
         let mut w = World::default();
         let p = placeable(&mut w);
-        let data = Bitm(vec![(9, 11)]);
+        let data = bitm(&[(9, 11)]);
         give(&mut w, p, 9);
         let id = load(&mut w, &data, p).unwrap();
         assert!(!shot(&w, id).launched);
@@ -1524,17 +1515,8 @@ mod rules {
     }
 
     /// The `placeable_types` TurnRate cell of every row, a float (`ReadFields` 0x00750370 reads it by hash 0x5F75A070).
-    struct TurnRate(f32);
-    impl crate::world::game::Data for TurnRate {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-            (table == 93 && column == "TurnRate").then_some(self.0)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn turn_rate_table(rate: f32) -> crate::test_support::TableRows {
+        crate::test_support::TableRows::default().float(93, "TurnRate", crate::test_support::ANY, rate)
     }
 
     /// `read_fields` over a template with these fields by label.
@@ -1715,7 +1697,7 @@ mod rules {
         placeable_update_turn(&mut w, None, p, 0.1);
         assert!(!still_turning(&w, p));
         let (mut w, p) = turning(0.0, 90.0);
-        placeable_update_turn(&mut w, Some(&TurnRate(20.0)), p, 0.1);
+        placeable_update_turn(&mut w, Some(&turn_rate_table(20.0)), p, 0.1);
         assert!(still_turning(&w, p));
     }
 
@@ -1738,7 +1720,7 @@ mod rules {
     fn set_facing_angle_0x0074bb10_stores_the_target_replacing_the_earlier() {
         let (mut w, p) = turning(10.0, 50.0);
         placeable_set_facing_angle(&mut w, p, 120.0);
-        placeable_update_turn(&mut w, Some(&TurnRate(0.0)), p, 0.1);
+        placeable_update_turn(&mut w, Some(&turn_rate_table(0.0)), p, 0.1);
         assert!((w.get(p).unwrap().facing() - 120.0).abs() < 1e-3);
         assert!(!still_turning(&w, p));
     }
@@ -1752,7 +1734,7 @@ mod rules {
         placeable_set_facing_angle(&mut w, p, 50.0);
         assert!(still_turning(&w, p));
         let before = w.get(p).unwrap().facing();
-        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        placeable_update_turn(&mut w, Some(&turn_rate_table(90.0)), p, 0.1);
         assert!((w.get(p).unwrap().facing() - before).abs() > 1.0);
     }
 
@@ -1774,7 +1756,7 @@ mod rules {
         let p = placeable(&mut w);
         w.get_mut(p).unwrap().set_facing(30.0);
         let before = w.get(p).unwrap().facing();
-        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        placeable_update_turn(&mut w, Some(&turn_rate_table(90.0)), p, 0.1);
         assert_eq!(w.get(p).unwrap().facing(), before);
     }
 
@@ -1783,10 +1765,10 @@ mod rules {
     #[test]
     fn update_turn_0x0074ce50_turns_at_its_rate_the_nearer_way() {
         let (mut w, p) = turning(10.0, 50.0);
-        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        placeable_update_turn(&mut w, Some(&turn_rate_table(90.0)), p, 0.1);
         assert!((w.get(p).unwrap().facing() - 19.0).abs() < 1e-3);
         let (mut w, p) = turning(350.0, 20.0);
-        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        placeable_update_turn(&mut w, Some(&turn_rate_table(90.0)), p, 0.1);
         assert!(
             (w.get(p).unwrap().facing() + 1.0).abs() < 1e-3,
             "9 degrees across north"
@@ -1799,7 +1781,7 @@ mod rules {
     #[test]
     fn update_turn_0x0074ce50_never_turns_past_the_target() {
         let (mut w, p) = turning(0.0, 5.0);
-        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 1.0);
+        placeable_update_turn(&mut w, Some(&turn_rate_table(90.0)), p, 1.0);
         assert!((w.get(p).unwrap().facing() - 5.0).abs() < 1e-3);
         assert!(still_turning(&w, p));
     }
@@ -1809,7 +1791,7 @@ mod rules {
     #[test]
     fn update_turn_0x0074ce50_nothing_left_ends_the_turn_on_the_target() {
         let (mut w, p) = turning(0.0, 0.0);
-        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        placeable_update_turn(&mut w, Some(&turn_rate_table(90.0)), p, 0.1);
         assert!(!still_turning(&w, p));
         assert_eq!(w.get(p).unwrap().facing(), 0.0);
     }
@@ -1822,7 +1804,7 @@ mod rules {
         assert!((w.get(p).unwrap().facing() - 135.0).abs() < 1e-3);
         assert!(!still_turning(&w, p));
         let (mut w, p) = turning(0.0, -60.0);
-        placeable_update_turn(&mut w, Some(&TurnRate(-5.0)), p, 0.016);
+        placeable_update_turn(&mut w, Some(&turn_rate_table(-5.0)), p, 0.016);
         assert!((w.get(p).unwrap().facing() + 60.0).abs() < 1e-3);
         assert!(!still_turning(&w, p));
     }
@@ -1832,10 +1814,10 @@ mod rules {
     #[test]
     fn update_turn_0x0074ce50_a_half_turn_turns_the_way_of_its_sign() {
         let (mut w, p) = turning(0.0, 180.0);
-        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        placeable_update_turn(&mut w, Some(&turn_rate_table(90.0)), p, 0.1);
         assert!((w.get(p).unwrap().facing() - 9.0).abs() < 1e-3);
         let (mut w, p) = turning(0.0, -180.0);
-        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        placeable_update_turn(&mut w, Some(&turn_rate_table(90.0)), p, 0.1);
         assert!((w.get(p).unwrap().facing() + 9.0).abs() < 1e-3);
     }
 
@@ -1844,7 +1826,7 @@ mod rules {
     #[test]
     fn update_turn_0x0074ce50_an_angle_that_is_not_a_number_ends_the_turn() {
         let (mut w, p) = turning(0.0, f32::NAN);
-        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        placeable_update_turn(&mut w, Some(&turn_rate_table(90.0)), p, 0.1);
         assert!(!still_turning(&w, p));
     }
 
@@ -2135,32 +2117,20 @@ mod rules {
 
     /// placeable_types' `OpenContainerSound` cells: row 7 names `chest_open`, row 8 is empty, every other row is missing, and
     /// no other column or table has anything.
-    struct OpenSounds;
-    impl crate::world::game::Data for OpenSounds {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            if table != super::PLACEABLE_TYPES || column != "OpenContainerSound" {
-                return None;
-            }
-            match row {
-                7 => Some("chest_open".to_owned()),
-                8 => Some(String::new()),
-                _ => None,
-            }
-        }
-    }
+    const OPEN_SOUNDS: crate::test_support::Tables = crate::test_support::Tables {
+        strings: &[
+            (super::PLACEABLE_TYPES, "OpenContainerSound", 7, "chest_open"),
+            (super::PLACEABLE_TYPES, "OpenContainerSound", 8, ""),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// `PlayOpenContainerSound` (0x0074C2B0): the sound is placeable_types' (93, 0x0074C303) `OpenContainerSound` (0x0074C2F7) at
     /// the placeable's appearance row (+0x4F0, 0x0074C2DF).
     #[test]
     fn play_open_container_sound_0x0074c2b0_plays_the_types_open_sound() {
         assert_eq!(
-            open_container_sound(Some(&OpenSounds), 7).as_deref(),
+            open_container_sound(Some(&OPEN_SOUNDS), 7).as_deref(),
             Some("chest_open")
         );
     }
@@ -2169,14 +2139,14 @@ mod rules {
     /// (0x005BC819).
     #[test]
     fn play_open_container_sound_0x0074c2b0_an_empty_cell_plays_nothing() {
-        assert_eq!(open_container_sound(Some(&OpenSounds), 8), None);
+        assert_eq!(open_container_sound(Some(&OPEN_SOUNDS), 8), None);
     }
 
     /// `PlayOpenContainerSound` (0x0074C2B0): a row the table lacks, or no tables, plays nothing (`CRules::GetString` false,
     /// `JZ` 0x0074C314).
     #[test]
     fn play_open_container_sound_0x0074c2b0_a_missing_cell_plays_nothing() {
-        assert_eq!(open_container_sound(Some(&OpenSounds), 9), None);
+        assert_eq!(open_container_sound(Some(&OPEN_SOUNDS), 9), None);
         assert_eq!(open_container_sound(None, 7), None);
     }
 
@@ -2377,18 +2347,10 @@ mod rules {
     }
 
     /// The `placeable_types` (table 93) `Height` of row 4 only.
-    struct TopHeight(f32);
-    impl crate::world::game::Data for TopHeight {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            (table == 93 && column == "Height" && row == 4).then_some(self.0)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const TOP_HEIGHT: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[(93, "Height", 4, 2.5)],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// With no model the top height is 0, whatever the type's row gives (0x0074CCA1).
     #[test]
@@ -2396,7 +2358,7 @@ mod rules {
         let mut w = World::default();
         let p = placeable(&mut w);
         w.get_mut(p).unwrap().appearance = 4;
-        assert_eq!(super::super::get_height(&w, Some(&TopHeight(2.5)), p, false), 0.0);
+        assert_eq!(super::super::get_height(&w, Some(&TOP_HEIGHT), p, false), 0.0);
     }
 
     /// The type's non-zero height is the answer as it stands, not less the placeable's z; a NaN is not 0 and is
@@ -2416,10 +2378,10 @@ mod rules {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 0.0, 5.0));
         w.get_mut(p).unwrap().appearance = 4;
-        assert_eq!(super::super::get_height(&w, Some(&TopHeight(2.5)), p, true), 2.5);
+        assert_eq!(super::super::get_height(&w, Some(&TOP_HEIGHT), p, true), 2.5);
         w.get_mut(p).unwrap().appearance = 5;
         assert_eq!(
-            super::super::get_height(&w, Some(&TopHeight(2.5)), p, true),
+            super::super::get_height(&w, Some(&TOP_HEIGHT), p, true),
             0.0,
             "a row with none, and no box"
         );
@@ -3425,29 +3387,11 @@ mod placeable_rule_tests {
 
     /// A host whose appearance 1 has state 0 offering Action0 5 and Action1 6, state 1 offering Destroy in both, and state 2
     /// offering Action0 Destroy and Action1 7; any other appearance has no state controller.
-    struct Actions;
-
-    impl Data for Actions {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
-            if appearance != 1 {
-                return None;
-            }
-            match state {
-                0 => Some([5, 0, 0, 6, 0, 0, 0]),
-                1 => Some([DESTROY, 0, 0, DESTROY, 0, 0, 0]),
-                2 => Some([DESTROY, 0, 0, 7, 0, 0, 0]),
-                _ => None,
-            }
-        }
+    fn actions() -> crate::test_support::Placeables {
+        crate::test_support::Placeables::default()
+            .state(1, 0, [5, 0, 0, 6, 0, 0, 0])
+            .state(1, 1, [DESTROY, 0, 0, DESTROY, 0, 0, 0])
+            .state(1, 2, [DESTROY, 0, 0, 7, 0, 0, 0])
     }
 
     /// A placeable of appearance `appearance` in state `state`, plot or not.
@@ -3467,10 +3411,10 @@ mod placeable_rule_tests {
     fn get_action_0x0074c720_answers_action0_or_action1_of_the_current_state() {
         let (mut w, area) = world();
         let p = acting(&mut w, area, 1, 0, false);
-        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 0), 5);
-        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 1), 6);
+        assert_eq!(super::placeable_action(&w, Some(&actions()), p, 0), 5);
+        assert_eq!(super::placeable_action(&w, Some(&actions()), p, 1), 6);
         w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 2);
-        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 1), 7);
+        assert_eq!(super::placeable_action(&w, Some(&actions()), p, 1), 7);
     }
 
     /// `CCPlaceable::GetAction` (0x0074C720, `TEST ECX,ECX / JZ 0x0074c756` with EAX 0): no state controller (+0x654 null)
@@ -3481,7 +3425,7 @@ mod placeable_rule_tests {
         let bare = acting(&mut w, area, 9, 0, false);
         let tabled = acting(&mut w, area, 1, 0, false);
         for index in [0, 1] {
-            assert_eq!(super::placeable_action(&w, Some(&Actions), bare, index), 0);
+            assert_eq!(super::placeable_action(&w, Some(&actions()), bare, index), 0);
             assert_eq!(super::placeable_action(&w, None, tabled, index), 0);
         }
     }
@@ -3492,8 +3436,8 @@ mod placeable_rule_tests {
     fn get_action_0x0074c720_answers_no_destroy_for_a_plot_placeable() {
         let (mut w, area) = world();
         let p = acting(&mut w, area, 1, 1, true);
-        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 0), 0);
-        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 1), 0);
+        assert_eq!(super::placeable_action(&w, Some(&actions()), p, 0), 0);
+        assert_eq!(super::placeable_action(&w, Some(&actions()), p, 1), 0);
     }
 
     /// `CCPlaceable::GetAction` (0x0074C751 `JZ 0x0074c756`): with the plot byte clear a Destroy is answered as it is.
@@ -3501,8 +3445,8 @@ mod placeable_rule_tests {
     fn get_action_0x0074c720_answers_destroy_for_a_placeable_not_plot() {
         let (mut w, area) = world();
         let p = acting(&mut w, area, 1, 1, false);
-        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 0), DESTROY);
-        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 1), DESTROY);
+        assert_eq!(super::placeable_action(&w, Some(&actions()), p, 0), DESTROY);
+        assert_eq!(super::placeable_action(&w, Some(&actions()), p, 1), DESTROY);
     }
 
     /// `CCPlaceable::GetAction` (0x0074C748 `JNZ 0x0074c756`): a plot placeable answers any action but Destroy unchanged,
@@ -3511,11 +3455,11 @@ mod placeable_rule_tests {
     fn get_action_0x0074c720_leaves_other_actions_of_a_plot_placeable() {
         let (mut w, area) = world();
         let p = acting(&mut w, area, 1, 0, true);
-        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 0), 5);
-        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 1), 6);
+        assert_eq!(super::placeable_action(&w, Some(&actions()), p, 0), 5);
+        assert_eq!(super::placeable_action(&w, Some(&actions()), p, 1), 6);
         w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 2);
-        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 0), 0);
-        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 1), 7);
+        assert_eq!(super::placeable_action(&w, Some(&actions()), p, 0), 0);
+        assert_eq!(super::placeable_action(&w, Some(&actions()), p, 1), 7);
     }
 
     /// 0x0074FBAA: every applied change ends with `RefreshActionLabels(true)`: the new state's actions, with the enabled texts.
@@ -4625,21 +4569,10 @@ mod tests {
     }
 
     /// A controller of two states, 0 and 1, both [`ROW`].
-    struct TwoStates;
-
-    impl crate::world::game::Data for TwoStates {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn placeable_state(&self, _: i32, state: i32) -> Option<[i32; 7]> {
-            (0..2).contains(&state).then_some(ROW)
-        }
+    fn two_states() -> crate::test_support::Placeables {
+        crate::test_support::Placeables::default()
+            .state(crate::test_support::ANY, 0, ROW)
+            .state(crate::test_support::ANY, 1, ROW)
     }
 
     /// 0x00A3BB1B and 0x00A3BB20: a state below 0 or not below the controller's count answers nothing, as the caller
@@ -4648,8 +4581,9 @@ mod tests {
     fn get_action_result_0x00a3bb10_a_state_outside_the_table_answers_nothing() {
         let mut world = World::default();
         let p = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
-        let result =
-            |w: &World, state| row_of(w, Some(&TwoStates), p, Some(state)).and_then(|r| get_action_result(r, 1, false));
+        let result = |w: &World, state| {
+            row_of(w, Some(&two_states()), p, Some(state)).and_then(|r| get_action_result(r, 1, false))
+        };
         assert_eq!(result(&world, 0), Some(2));
         assert_eq!(result(&world, 1), Some(2));
         assert_eq!(result(&world, 2), None);

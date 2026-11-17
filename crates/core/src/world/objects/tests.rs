@@ -66,25 +66,10 @@ fn run(world: &mut World, caller: u32, mut ops: Vec<Op>) -> Vec<Value> {
 
 /// Appearance 27's clip for row 648 is 4.1667 s (c_ragedemon.appr.ani), the wisps' row 1 3.3 s (as a float a hair under,
 /// so 3299 whole ms).
-struct AppearClips;
-
-impl crate::world::game::Data for AppearClips {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-    fn animation_length(&self, _appearance: i32, _gender: i32, row: i32) -> Option<f32> {
-        match row {
-            648 => Some(4.1667),
-            1 => Some(3.3),
-            _ => None,
-        }
-    }
+fn appear_clips() -> crate::test_support::Clips {
+    crate::test_support::Clips::default()
+        .length(crate::test_support::ANY, 648, 4.1667)
+        .length(crate::test_support::ANY, 1, 3.3)
 }
 
 /// SetObjectActive (140) deactivating with no animation is SetActive(false) at once, whose ClearAllCommands(1, 1)
@@ -157,7 +142,7 @@ fn activating_with_an_animation_queues_a_static_wait() {
     for c in [wisp, demon, plain] {
         world.get_mut(c).unwrap().active = false;
     }
-    let rows = AppearClips;
+    let rows = appear_clips();
     let set = |world: &mut World, o: u32, animation: i32, vfx: i32| {
         let ops = vec![
             int(vfx),
@@ -199,7 +184,7 @@ fn activating_with_an_animation_queues_a_static_wait() {
     assert_eq!(world.appear_clips.len(), 2);
 }
 
-/// SetObjectActive(o, active, animation, vfx) run over the int 9, with AppearClips' lengths: what the stack holds after.
+/// SetObjectActive(o, active, animation, vfx) run over the int 9, with [`appear_clips`]' lengths: what the stack holds after.
 fn set_object_active(world: &mut World, o: u32, active: bool, animation: i32, vfx: i32) -> Vec<Value> {
     let ops = vec![
         int(9),
@@ -215,8 +200,9 @@ fn set_object_active(world: &mut World, o: u32, active: bool, animation: i32, vf
     ];
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
+    let data = appear_clips();
     let mut functions = Functions::new(world);
-    functions.data = Some(&AppearClips);
+    functions.data = Some(&data);
     machine.run(&script, &mut functions).unwrap();
     machine.stack().to_vec()
 }
@@ -4219,48 +4205,28 @@ fn the_item_property_locals_have_no_handler_and_pop_nothing() {
 
 /// statecnt_door's rows: Closed_Unlocked (0) OPEN to 2 or 4, Closed_Locked (1) UNLOCK to 0,
 /// Open (2) and Open_2 (4) CLOSE to 0, Dead (3) no action.
-struct Door;
-
-impl crate::world::game::Data for Door {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
-        (appearance == 1).then_some(())?;
-        Some(match state {
-            0 => [1, 2, 4, 0, 0, 0, 1],
-            1 => [3, 0, 0, 0, 0, 0, 1],
-            2 | 4 => [2, 0, 0, 0, 0, 0, 0],
-            _ => [0; 7],
-        })
-    }
+fn door_rows() -> crate::test_support::Placeables {
+    use crate::test_support::ANY;
+    crate::test_support::Placeables::default()
+        .state(1, 0, [1, 2, 4, 0, 0, 0, 1])
+        .state(1, 1, [3, 0, 0, 0, 0, 0, 1])
+        .state(1, 2, [2, 0, 0, 0, 0, 0, 0])
+        .state(1, 4, [2, 0, 0, 0, 0, 0, 0])
+        .state(1, ANY, [0; 7])
 }
 
 /// A door whose actions have their texts in placeable_interactions: UNLOCK (3) by a string reference, OPEN (1) by its label.
-struct Labelled;
-
-impl crate::world::game::Data for Labelled {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        (table == 100 && column == "StrRef").then_some(if row == 3 { 555 } else { 0 })
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-        (table == 100 && column == "Label" && row == 1).then(|| "Open".to_owned())
-    }
-    fn string(&self, id: i32) -> Option<String> {
-        (id == 555).then(|| "Unlock".to_owned())
-    }
-    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
-        crate::world::game::Data::placeable_state(&Door, appearance, state)
-    }
+fn labelled() -> crate::test_support::Fixture {
+    use crate::test_support::ANY;
+    crate::test_support::Fixture::default()
+        .tables(
+            crate::test_support::TableRows::default()
+                .int(100, "StrRef", 3, 555)
+                .int(100, "StrRef", ANY, 0)
+                .text(100, "Label", 1, "Open"),
+        )
+        .strings(crate::test_support::Strings::default().string(555, "Unlock"))
+        .placeables(door_rows())
 }
 
 /// A placeable's state change refreshes the texts of the actions the new state offers (RefreshActionLabels 0x0074C760, at the
@@ -4272,9 +4238,10 @@ fn a_placeable_states_change_refreshes_its_action_labels_and_the_same_state_does
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let door = world.add(ObjectType::Placeable, "door", "genip_door", area, Vec3::ZERO);
     world.get_mut(door).unwrap().appearance = 1;
+    let data = labelled();
     let set = |world: &mut World, state: i32| {
         let mut f = Functions::new(world);
-        f.data = Some(&Labelled);
+        f.data = Some(&data);
         f.set_placeable_state(door, state);
     };
     let labels = |world: &World| {
@@ -4291,19 +4258,13 @@ fn a_placeable_states_change_refreshes_its_action_labels_and_the_same_state_does
 }
 
 /// Appearance 404 ("Gate, Large, Closed, Destructible") is removed when dead, 1 is not.
-struct Gate;
-
-impl crate::world::game::Data for Gate {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        (table == 93 && column == "RemoveWhenDead").then_some(i32::from(row == 404))
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const GATE: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (93, "RemoveWhenDead", 404, 1),
+        (93, "RemoveWhenDead", crate::test_support::ANY, 0),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
 /// Fixture: the world time (seconds) the placeable's animation ends at.
 const ANIMATION_END: f64 = 12.5;
@@ -4323,7 +4284,7 @@ fn a_dead_placeable_of_a_type_removed_when_dead_goes() {
     world.now = 10.0;
     let set = |world: &mut World, o: u32, state: i32| {
         let mut f = Functions::new(world);
-        f.data = Some(&Gate);
+        f.data = Some(&GATE);
         f.set_placeable_state(o, state);
     };
     world.get_mut(gate).unwrap().state.insert("health", 150);
@@ -4335,8 +4296,8 @@ fn a_dead_placeable_of_a_type_removed_when_dead_goes() {
     set(&mut world, kept, 1);
     assert!(!world.get(gate).unwrap().destroy_pending, "not from the state's set");
     world.now = ANIMATION_END;
-    crate::world::objects::placeables::placeable_animation_done(&mut world, Some(&Gate), gate);
-    crate::world::objects::placeables::placeable_animation_done(&mut world, Some(&Gate), kept);
+    crate::world::objects::placeables::placeable_animation_done(&mut world, Some(&GATE), gate);
+    crate::world::objects::placeables::placeable_animation_done(&mut world, Some(&GATE), kept);
     assert_eq!(
         crate::world::destroy::due_at(&world, gate),
         Some(ANIMATION_END + REMOVAL_DELAY_MS / f64::from(crate::ai::ai_slice::MS_PER_SECOND))
@@ -4344,7 +4305,7 @@ fn a_dead_placeable_of_a_type_removed_when_dead_goes() {
     assert!(!world.get(kept).unwrap().destroy_pending, "a type kept when dead");
     world.get_mut(gate).unwrap().destroy_pending = false;
     world.get_mut(gate).unwrap().state.insert("health", 150);
-    crate::world::objects::placeables::placeable_animation_done(&mut world, Some(&Gate), gate);
+    crate::world::objects::placeables::placeable_animation_done(&mut world, Some(&GATE), gate);
     assert!(!world.get(gate).unwrap().destroy_pending, "alive");
 }
 
@@ -4399,8 +4360,9 @@ fn a_door_opens_and_closes_by_its_state_controller() {
                 Op::Retn,
             ],
         ));
+        let data = door_rows();
         let mut f = Functions::new(world);
-        f.data = Some(&Door);
+        f.data = Some(&data);
         Machine::default().run(&script, &mut f).unwrap();
     };
     let state = |world: &World| world.get(door).unwrap().state[PLACEABLE_STATE];
@@ -4422,8 +4384,9 @@ fn a_door_opens_and_closes_by_its_state_controller() {
     assert_eq!(state(&world), 2);
     assert!(world.get(door).unwrap().active);
     // A state with no action (Dead, 3): still drawn, no longer interactive.
+    let data = door_rows();
     let mut f = Functions::new(&mut world);
-    f.data = Some(&Door);
+    f.data = Some(&data);
     f.set_placeable_state(door, 3);
     let d = world.get(door).unwrap();
     assert!(d.active);
@@ -4431,19 +4394,11 @@ fn a_door_opens_and_closes_by_its_state_controller() {
 }
 
 /// abi_base's area for one ability (10), a circle of radius 3 (AOE_Param1).
-struct Areas;
-
-impl crate::world::game::Data for Areas {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        (table == 1 && row == 10 && matches!(column, "AOE_Idx" | "AOE_Type")).then_some(0)
-    }
-    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-        (table == 1 && row == 10 && column == "AOE_Param1").then_some(3.0)
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const AREAS: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[(1, "AOE_Idx", 10, 0), (1, "AOE_Type", 10, 0)],
+    floats: &[(1, "AOE_Param1", 10, 3.0)],
+    ..crate::test_support::Tables::NONE
+};
 
 #[test]
 fn the_cluster_of_enemies_an_area_takes() {
@@ -4466,7 +4421,7 @@ fn the_cluster_of_enemies_an_area_takes() {
     let cluster = |world: &mut World, size: i32, fail: i32| {
         rebuild_creature_trees(world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
         let mut f = Functions::new(world);
-        f.data = Some(&Areas);
+        f.data = Some(&AREAS);
         f.cluster_center(me, 10, size, fail)
     };
     // Two enemies and an ally between them; no ally fails it. The tree's walk meets me, (10, 0), (11, 0), then the ally
@@ -4482,7 +4437,7 @@ fn the_cluster_of_enemies_an_area_takes() {
     let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
     let mut f = Functions::new(&mut world);
-    f.data = Some(&Areas);
+    f.data = Some(&AREAS);
     assert_eq!(f.cluster_center(p, 10, 1, 0).area, OBJECT_INVALID);
 }
 
@@ -4507,7 +4462,7 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
     }
     rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
     let mut f = Functions::new(&mut world);
-    f.data = Some(&Areas);
+    f.data = Some(&AREAS);
     let l = f.cluster_center(me, 10, 2, 0);
     assert_eq!(l.area, area);
     assert!(
@@ -4537,7 +4492,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     };
     let cluster = |world: &mut World| {
         let mut f = Functions::new(world);
-        f.data = Some(&Areas);
+        f.data = Some(&AREAS);
         f.cluster_center(me, 10, 2, 0).area != OBJECT_INVALID
     };
     let a = enemy(&mut world, Vec3::new(10.0, 0.0, 0.0));
@@ -4574,7 +4529,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         }
         rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Areas);
+        f.data = Some(&AREAS);
         f.cluster_center(me, 10, 2, 0).area != OBJECT_INVALID
     };
     assert!(stealthy(Vec3::new(2.0, 0.0, 0.0)), "a pair within the radius is seen");
@@ -4582,41 +4537,17 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
 }
 
 /// abi_base's row 10 (AOE_Idx, AOE_Type, AOE_Param1) as given, and persistent.gda's (96) Radius at the row AOE_Idx names.
-struct Aoe {
-    index: i32,
-    kind: i32,
-    param1: f32,
-    radius: f32,
-}
-
-impl crate::world::game::Data for Aoe {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        match (table, column, row) {
-            (1, "AOE_Idx", 10) => Some(self.index),
-            (1, "AOE_Type", 10) => Some(self.kind),
-            _ => None,
-        }
-    }
-    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-        match (table, column, row) {
-            (1, "AOE_Param1", 10) => Some(self.param1),
-            (96, "Radius", r) if r == self.index => Some(self.radius),
-            _ => None,
-        }
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
+fn aoe(index: i32, kind: i32, param1: f32, radius: f32) -> crate::test_support::TableRows {
+    crate::test_support::TableRows::default()
+        .int(1, "AOE_Idx", 10, index)
+        .int(1, "AOE_Type", 10, kind)
+        .float(1, "AOE_Param1", 10, param1)
+        .float(96, "Radius", index, radius)
 }
 
 /// An ability of AOE_Param1 `r`, no AOE_Idx, AOE_Type 0.
-const fn param1(r: f32) -> Aoe {
-    Aoe {
-        index: 0,
-        kind: 0,
-        param1: r,
-        radius: 0.0,
-    }
+fn param1(r: f32) -> crate::test_support::TableRows {
+    aoe(0, 0, r, 0.0)
 }
 
 /// An area with the creator (group 0, the controlled creature) at its origin and a creature at each of `places`
@@ -4712,10 +4643,10 @@ fn get_cluster_center_pops_five_and_pushes_one_location() {
 fn no_creature_or_no_area_gets_the_default_location() {
     let (mut world, area, me, _) = cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 1), (Vec3::new(6.0, 6.0, 0.0), 1)], true);
     let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    assert_eq!(cluster_with(&mut world, &Areas, p, 1, 0), no_cluster());
-    assert_eq!(cluster_with(&mut world, &Areas, me, 1, 0).area, area);
+    assert_eq!(cluster_with(&mut world, &AREAS, p, 1, 0), no_cluster());
+    assert_eq!(cluster_with(&mut world, &AREAS, me, 1, 0).area, area);
     world.get_mut(me).unwrap().area = 9_999;
-    assert_eq!(cluster_with(&mut world, &Areas, me, 1, 0), no_cluster());
+    assert_eq!(cluster_with(&mut world, &AREAS, me, 1, 0), no_cluster());
 }
 
 /// The candidates are those the tree's walk meets within the creator's perception range (the boundary in), and a stealthed
@@ -4753,30 +4684,15 @@ fn init_members_0x006b4070_gives_a_stealth_radius_of_3() {
 #[test]
 fn the_radius_is_the_abilitys_area() {
     let pair = [(Vec3::new(6.0, 8.0, 0.0), 1), (Vec3::new(9.0, 12.0, 0.0), 1)];
-    let found = |data: &Aoe| {
+    let found = |data: &crate::test_support::TableRows| {
         let (mut world, area, me, _) = cluster_world(&pair, true);
         cluster_with(&mut world, data, me, 2, 0).area == area
     };
     assert!(!found(&param1(4.0)));
     assert!(found(&param1(5.0)));
-    assert!(found(&Aoe {
-        index: 0,
-        kind: 1,
-        param1: 2.5,
-        radius: 0.0
-    }));
-    assert!(found(&Aoe {
-        index: 7,
-        kind: 0,
-        param1: 1.0,
-        radius: 5.0
-    }));
-    assert!(!found(&Aoe {
-        index: 7,
-        kind: 0,
-        param1: 5.0,
-        radius: 4.0
-    }));
+    assert!(found(&aoe(0, 1, 2.5, 0.0)));
+    assert!(found(&aoe(7, 0, 1.0, 5.0)));
+    assert!(!found(&aoe(7, 0, 5.0, 4.0)));
 }
 
 /// Only a living hostile candidate seeds a cluster (0x00671D64, slot 0x1D0 at 0x00671D76), and one dead now joins none
@@ -4785,14 +4701,14 @@ fn the_radius_is_the_abilitys_area() {
 fn only_a_living_hostile_seeds_and_the_dead_join_none() {
     // Two allies: no seed, so not even a size of 0 finds a cluster.
     let (mut world, _, me, _) = cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 0), (Vec3::new(6.0, 6.0, 0.0), 0)], true);
-    assert_eq!(cluster_with(&mut world, &Areas, me, 0, 0), no_cluster());
+    assert_eq!(cluster_with(&mut world, &AREAS, me, 0, 0), no_cluster());
     // Two enemies; the second killed after the rebuild.
     let (mut world, area, me, ids) =
         cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 1), (Vec3::new(6.0, 6.0, 0.0), 1)], true);
-    assert_eq!(cluster_with(&mut world, &Areas, me, 2, 0).area, area);
+    assert_eq!(cluster_with(&mut world, &AREAS, me, 2, 0).area, area);
     world.set_dead_for_test(ids[1], true);
-    assert_eq!(cluster_with(&mut world, &Areas, me, 2, 0), no_cluster());
-    let l = cluster_with(&mut world, &Areas, me, 1, 0);
+    assert_eq!(cluster_with(&mut world, &AREAS, me, 2, 0), no_cluster());
+    let l = cluster_with(&mut world, &AREAS, me, 1, 0);
     assert_eq!((l.area, l.position), (area, Vec3::new(5.0, 5.0, 0.0)));
 }
 
@@ -4839,7 +4755,7 @@ fn the_score_is_enemies_less_allies_and_a_tie_goes_to_the_later() {
         .collect();
     places.extend([(Vec3::new(12.0, 12.0, 0.0), 1), (Vec3::new(13.0, 13.0, 0.0), 1)]);
     let (mut world, area, me, _) = cluster_world(&places, true);
-    let l = cluster_with(&mut world, &Areas, me, 2, 0);
+    let l = cluster_with(&mut world, &AREAS, me, 2, 0);
     assert_eq!((l.area, l.position), (area, Vec3::new(12.5, 12.5, 0.0)));
     // Two pairs of enemies, each of score 2: the later.
     let pairs = [
@@ -4849,7 +4765,7 @@ fn the_score_is_enemies_less_allies_and_a_tie_goes_to_the_later() {
         (Vec3::new(13.0, 13.0, 0.0), 1),
     ];
     let (mut world, area, me, _) = cluster_world(&pairs, true);
-    let l = cluster_with(&mut world, &Areas, me, 2, 0);
+    let l = cluster_with(&mut world, &AREAS, me, 2, 0);
     assert_eq!((l.area, l.position), (area, Vec3::new(12.5, 12.5, 0.0)));
 }
 
@@ -4863,7 +4779,7 @@ fn an_ally_refuses_a_cluster_when_the_draw_is_below_allies_times_the_fail() {
     let draw = twin.random_below(100);
     let found = |fail: i32| {
         let (mut world, area, me, _) = cluster_world(&one, true);
-        cluster_with(&mut world, &Areas, me, 1, fail).area == area
+        cluster_with(&mut world, &AREAS, me, 1, fail).area == area
     };
     assert!(found(draw));
     assert!(!found(draw + 1));
@@ -4875,7 +4791,7 @@ fn an_ally_refuses_a_cluster_when_the_draw_is_below_allies_times_the_fail() {
     ];
     let found = |fail: i32| {
         let (mut world, area, me, _) = cluster_world(&two, true);
-        cluster_with(&mut world, &Areas, me, 1, fail).area == area
+        cluster_with(&mut world, &AREAS, me, 1, fail).area == area
     };
     assert!(found(1 << 30));
     assert!(!found((1 << 30) - 1));
@@ -4892,13 +4808,13 @@ fn no_best_or_a_best_seeded_by_the_first_candidate_gives_the_default() {
         (Vec3::new(10.0, 10.0, 0.0), 1),
     ];
     let (mut world, area, me, _) = cluster_world(&places, true);
-    let l = cluster_with(&mut world, &Areas, me, 1, 0);
+    let l = cluster_with(&mut world, &AREAS, me, 1, 0);
     assert_eq!((l.area, l.position), (area, Vec3::new(5.0, 5.0, 0.0)));
     // Two enemies wanted: none.
-    assert_eq!(cluster_with(&mut world, &Areas, me, 2, 0), no_cluster());
+    assert_eq!(cluster_with(&mut world, &AREAS, me, 2, 0), no_cluster());
     // The creator in no room is not in the tree, so E1 is the first candidate met.
     let (mut world, _, me, _) = cluster_world(&places, false);
-    assert_eq!(cluster_with(&mut world, &Areas, me, 1, 0), no_cluster());
+    assert_eq!(cluster_with(&mut world, &AREAS, me, 1, 0), no_cluster());
 }
 
 /// The centre sums the best cluster's members by slot, leaving out the slot whose index is an ally member's candidate
@@ -4912,7 +4828,7 @@ fn the_centre_sums_by_slot_leaving_out_ally_candidate_indices_over_the_enemies()
         (Vec3::new(6.0, 6.0, 0.0), 1),
     ];
     let (mut world, area, me, _) = cluster_world(&places, true);
-    let l = cluster_with(&mut world, &Areas, me, 2, 0);
+    let l = cluster_with(&mut world, &AREAS, me, 2, 0);
     assert_eq!((l.area, l.position, l.facing), (area, Vec3::new(5.25, 5.25, 0.0), 0.0));
 }
 
@@ -4925,10 +4841,10 @@ fn it_draws_once_for_each_cluster_that_reaches_the_ally_test() {
     let draws: Vec<i32> = (0..3).map(|_| twin.random_below(100)).collect();
     let (mut world, _, me, ids) = cluster_world(&pair, true);
     let before: Vec<_> = ids.iter().map(|&o| world.get(o).unwrap().position).collect();
-    assert_eq!(cluster_with(&mut world, &Areas, me, 3, 0), no_cluster());
+    assert_eq!(cluster_with(&mut world, &AREAS, me, 3, 0), no_cluster());
     assert_eq!(world.random_below(100), draws[0]);
     let (mut world, _, me, ids) = cluster_world(&pair, true);
-    cluster_with(&mut world, &Areas, me, 2, 0);
+    cluster_with(&mut world, &AREAS, me, 2, 0);
     assert_eq!(world.random_below(100), draws[2]);
     let after: Vec<_> = ids.iter().map(|&o| world.get(o).unwrap().position).collect();
     assert_eq!(before, after);
@@ -5112,18 +5028,8 @@ fn placeable_and_aoe_fields_by_the_objects_kind() {
 }
 
 /// placeable_types' (93) BaseType for appearance 7 alone, as given.
-struct BaseTypeOf(i32);
-
-impl crate::world::game::Data for BaseTypeOf {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        (table == 93 && column == "BaseType" && row == 7).then_some(self.0)
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
+fn base_type_of(base_type: i32) -> crate::test_support::TableRows {
+    crate::test_support::TableRows::default().int(93, "BaseType", 7, base_type)
 }
 
 /// GetPlaceableBaseType of `o`, with the tables `data` gives (none for `None`).
@@ -5160,7 +5066,7 @@ fn get_placeable_base_type_answers_the_placeables_base_type() {
     let p = placeable_of_appearance_7(&mut world);
     world.get_mut(p).unwrap().state.insert("base_type", 1);
     assert_eq!(
-        get_placeable_base_type(&mut world, Some(&BaseTypeOf(220)), p),
+        get_placeable_base_type(&mut world, Some(&base_type_of(220)), p),
         [Value::Int(1)]
     );
     assert_eq!(get_placeable_base_type(&mut world, None, p), [Value::Int(1)]);
@@ -5172,19 +5078,19 @@ fn get_placeable_base_type_keeps_the_tables_low_byte_unsigned() {
     let mut world = World::default();
     let p = placeable_of_appearance_7(&mut world);
     assert_eq!(
-        get_placeable_base_type(&mut world, Some(&BaseTypeOf(220)), p),
+        get_placeable_base_type(&mut world, Some(&base_type_of(220)), p),
         [Value::Int(220)]
     );
     assert_eq!(
-        get_placeable_base_type(&mut world, Some(&BaseTypeOf(0x1FF)), p),
+        get_placeable_base_type(&mut world, Some(&base_type_of(0x1FF)), p),
         [Value::Int(0xFF)]
     );
     assert_eq!(
-        get_placeable_base_type(&mut world, Some(&BaseTypeOf(0x105)), p),
+        get_placeable_base_type(&mut world, Some(&base_type_of(0x105)), p),
         [Value::Int(5)]
     );
     assert_eq!(
-        get_placeable_base_type(&mut world, Some(&BaseTypeOf(-1)), p),
+        get_placeable_base_type(&mut world, Some(&base_type_of(-1)), p),
         [Value::Int(255)]
     );
 }
@@ -5197,7 +5103,7 @@ fn get_placeable_base_type_is_0_without_its_row() {
     assert_eq!(get_placeable_base_type(&mut world, None, p), [Value::Int(0)]);
     world.get_mut(p).unwrap().appearance = 8;
     assert_eq!(
-        get_placeable_base_type(&mut world, Some(&BaseTypeOf(220)), p),
+        get_placeable_base_type(&mut world, Some(&base_type_of(220)), p),
         [Value::Int(0)]
     );
 }
@@ -5212,11 +5118,11 @@ fn get_placeable_base_type_is_0_for_what_is_not_a_placeable() {
     o.appearance = 7;
     o.state.insert("base_type", 3);
     assert_eq!(
-        get_placeable_base_type(&mut world, Some(&BaseTypeOf(220)), c),
+        get_placeable_base_type(&mut world, Some(&base_type_of(220)), c),
         [Value::Int(0)]
     );
     assert_eq!(
-        get_placeable_base_type(&mut world, Some(&BaseTypeOf(220)), area),
+        get_placeable_base_type(&mut world, Some(&base_type_of(220)), area),
         [Value::Int(0)]
     );
 }
@@ -5227,7 +5133,7 @@ fn get_placeable_base_type_is_0_for_no_object() {
     let mut world = World::default();
     placeable_of_appearance_7(&mut world);
     assert_eq!(
-        get_placeable_base_type(&mut world, Some(&BaseTypeOf(220)), OBJECT_INVALID),
+        get_placeable_base_type(&mut world, Some(&base_type_of(220)), OBJECT_INVALID),
         [Value::Int(0)]
     );
 }
@@ -6134,24 +6040,8 @@ fn ccplaceable_get_height_0x00750f80_the_place_does_not_change_it() {
 }
 
 /// A host with a talk table of one string.
-struct PopupTalk;
-
-impl crate::world::game::Data for PopupTalk {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-    fn ini_value(&self, _: &str, _: &str) -> Option<String> {
-        None
-    }
-    fn string(&self, id: i32) -> Option<String> {
-        (id == 77).then(|| "Pull the lever".to_string())
-    }
+fn popup_talk() -> crate::test_support::Strings {
+    crate::test_support::Strings::default().string(77, "Pull the lever")
 }
 
 /// `GetPlaceablePopupText` (0x0065F2E0, command 356): the placeable's LocPopupText, resolved through the talk table when asked
@@ -6182,8 +6072,9 @@ fn get_placeable_popup_text_0x0065f2e0_resolves_the_loc_string() {
     let script = std::sync::Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = hero;
+    let data = popup_talk();
     let mut f = Functions::new(&mut w);
-    f.data = Some(&PopupTalk);
+    f.data = Some(&data);
     machine.run(&script, &mut f).unwrap();
     assert_eq!(machine.stack(), [Value::String("Pull the lever".into())]);
 }
@@ -6223,12 +6114,12 @@ fn get_placeable_popup_text_0x0065f2e0_a_string_not_in_the_table_answers_empty()
     world.get_mut(p).unwrap().state.insert("popup_strref", 5);
     let empty = vec![Value::Int(9), Value::String("".into())];
     assert_eq!(
-        get_placeable_popup_text(&mut world, Some(&PopupTalk), Value::Int(9), p),
+        get_placeable_popup_text(&mut world, Some(&popup_talk()), Value::Int(9), p),
         empty
     );
     assert_eq!(get_placeable_popup_text(&mut world, None, Value::Int(9), p), empty);
     assert_eq!(
-        get_placeable_popup_text(&mut world, Some(&PopupTalk), Value::Int(9), bare),
+        get_placeable_popup_text(&mut world, Some(&popup_talk()), Value::Int(9), bare),
         empty
     );
 }
@@ -6246,7 +6137,7 @@ fn get_placeable_popup_text_0x0065f2e0_anything_not_a_placeable_answers_empty() 
     let module = world.module();
     for o in [c, area, module, OBJECT_INVALID] {
         assert_eq!(
-            get_placeable_popup_text(&mut world, Some(&PopupTalk), Value::Int(9), o),
+            get_placeable_popup_text(&mut world, Some(&popup_talk()), Value::Int(9), o),
             empty
         );
     }
@@ -6262,73 +6153,46 @@ fn get_placeable_popup_text_0x0065f2e0_leaves_the_placeable_as_it_was() {
     world.get_mut(p).unwrap().state.insert("popup_strref", 77);
     let text = vec![Value::Int(9), Value::String("Pull the lever".into())];
     assert_eq!(
-        get_placeable_popup_text(&mut world, Some(&PopupTalk), Value::Int(9), p),
+        get_placeable_popup_text(&mut world, Some(&popup_talk()), Value::Int(9), p),
         text
     );
     let o = world.get(p).unwrap();
     assert_eq!(o.state.get("popup_strref").copied(), Some(77));
     assert!(!o.strings.contains_key("popup_text"));
     assert_eq!(
-        get_placeable_popup_text(&mut world, Some(&PopupTalk), Value::Int(9), p),
+        get_placeable_popup_text(&mut world, Some(&popup_talk()), Value::Int(9), p),
         text
     );
 }
 
 /// A plot manager holding two plots, found as `PlotManager::FindPlot` (0x0075E850) finds them: "aaaa" (resref "quest_a",
 /// flag 3 rewarding 41, flag 200 rewarding 7, flag 4 rewarding nothing) and "bbbb" (resref "quest_b", flag 3 rewarding 99).
-struct RewardPlots(std::collections::BTreeMap<String, Arc<crate::world::plots::PlotData>>);
-
-impl RewardPlots {
-    fn new() -> Self {
-        let plot = |guid: &str, resref: &str, flags: &[(i32, i32)]| {
-            let flags = flags
-                .iter()
-                .map(|&(id, reward)| crate::world::plots::PlotFlagData {
-                    id,
-                    reward,
-                    ..Default::default()
-                })
-                .collect();
-            let p = crate::world::plots::PlotData {
-                guid: guid.into(),
-                resref: resref.into(),
-                flags,
+fn reward_plots() -> crate::test_support::Plots {
+    let plot = |guid: &str, resref: &str, flags: &[(i32, i32)]| {
+        let flags = flags
+            .iter()
+            .map(|&(id, reward)| crate::world::plots::PlotFlagData {
+                id,
+                reward,
                 ..Default::default()
-            };
-            (guid.to_string(), Arc::new(p))
-        };
-        Self(
-            [
-                plot("aaaa", "quest_a", &[(3, 41), (200, 7), (4, 0)]),
-                plot("bbbb", "quest_b", &[(3, 99)]),
-            ]
-            .into(),
-        )
-    }
-}
-
-impl crate::world::game::Data for RewardPlots {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-    fn ini_value(&self, _: &str, _: &str) -> Option<String> {
-        None
-    }
-    fn plot(&self, plot: &str) -> Option<Arc<crate::world::plots::PlotData>> {
-        crate::world::plots::find_plot(&self.0, plot).cloned()
-    }
+            })
+            .collect();
+        crate::world::plots::PlotData {
+            guid: guid.into(),
+            resref: resref.into(),
+            flags,
+            ..Default::default()
+        }
+    };
+    crate::test_support::Plots::default()
+        .plot(plot("aaaa", "quest_a", &[(3, 41), (200, 7), (4, 0)]))
+        .plot(plot("bbbb", "quest_b", &[(3, 99)]))
 }
 
 /// GetPlotRewardId run over the int `under`, the flag and the plot's name: what the stack holds after.
 fn get_plot_reward_id(under: i32, plot: &str, flag: i32) -> Vec<Value> {
     let mut world = World::default();
-    let plots = RewardPlots::new();
+    let plots = reward_plots();
     let ops = vec![
         int(under),
         int(flag),
@@ -6477,7 +6341,7 @@ fn get_placeable_popup_text_0x0065f2e0_pops_one_object_and_pushes_one_string() {
     let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     world.get_mut(p).unwrap().state.insert("popup_strref", 77);
     assert_eq!(
-        get_placeable_popup_text(&mut world, Some(&PopupTalk), Value::Float(2.5), p),
+        get_placeable_popup_text(&mut world, Some(&popup_talk()), Value::Float(2.5), p),
         [Value::Float(2.5), Value::String("Pull the lever".into())]
     );
 }
@@ -6961,26 +6825,11 @@ fn set_trap_detected_0x0065a740_acts_on_a_change_alone() {
 /// A state controller for SetPlaceableActionResult (0x0065EEC0): appearance 1's state 0 offers action 1 (Success0 2,
 /// Success0a 4) and action 5 (Success1 6, Success1a 7); state 1 offers action 1 with both results -1 and action 1 again as
 /// Action1 (Success1 3). Appearance 2 has no controller.
-struct ActionResults;
-
-impl crate::world::game::Data for ActionResults {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
-        (appearance == 1).then_some(())?;
-        Some(match state {
-            0 => [1, 2, 4, 5, 6, 7, 0],
-            1 => [1, -1, -1, 1, 3, 3, 0],
-            _ => [9, 0, 0, 0, 0, 0, 0],
-        })
-    }
+fn action_results() -> crate::test_support::Placeables {
+    crate::test_support::Placeables::default()
+        .state(1, 0, [1, 2, 4, 5, 6, 7, 0])
+        .state(1, 1, [1, -1, -1, 1, 3, 3, 0])
+        .state(1, crate::test_support::ANY, [9, 0, 0, 0, 0, 0, 0])
 }
 
 /// An object of `kind` and `appearance` in state `state`, its action under way 1.
@@ -6994,7 +6843,7 @@ fn action_result_placeable(world: &mut World, kind: ObjectType, appearance: i32,
     p
 }
 
-/// SetPlaceableActionResult(oPlaceable, nAction, bSuccess, bVariation) run with [`ActionResults`]: what it left on the stack.
+/// SetPlaceableActionResult(oPlaceable, nAction, bSuccess, bVariation) run with [`action_results`]: what it left on the stack.
 fn set_placeable_action_result(world: &mut World, o: u32, action: i32, success: i32, variation: i32) -> Vec<Value> {
     let script = Arc::new(Script::assemble(
         "test",
@@ -7011,8 +6860,9 @@ fn set_placeable_action_result(world: &mut World, o: u32, action: i32, success: 
         ],
     ));
     let mut machine = Machine::default();
+    let data = action_results();
     let mut f = Functions::new(world);
-    f.data = Some(&ActionResults);
+    f.data = Some(&data);
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }
@@ -7184,7 +7034,7 @@ fn get_placeable_action_0x0065ef60_answers_the_action_use_object_stored() {
     let door = world.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
     world.get_mut(door).unwrap().appearance = 1;
     let user = world.add(ObjectType::Creature, "u", "u", area, Vec3::new(1.0, 0.0, 0.0));
-    crate::game::carry_out::use_object(&mut world, Some(&Door), door, user, 1);
+    crate::game::carry_out::use_object(&mut world, Some(&door_rows()), door, user, 1);
     assert_eq!(get_placeable_action(&mut world, door), [Value::Int(1)]);
 }
 

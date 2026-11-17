@@ -859,38 +859,35 @@ mod tests {
 
     /// The `DwarfOffset` of `OGRE`'s row in tables 0x76 and 0x77; apr_base rows `HUMAN` and `DWARF_APPEARANCE` combat humanoids,
     /// `BEAST` not; `OverrideTree` of `OGRE` and `PLAIN`; table 102's CastAnim of `SPOT_ROW`.
-    struct Kit;
-
-    impl crate::world::game::Data for Kit {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == crate::game::combat::attack::deathblow_start::TABLE_SYNC_DEATH
-                && column == "CastAnim"
-                && row == SPOT_ROW)
-                .then_some(SPOT_CAST)
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            if column != COLUMN_DWARF_OFFSET || row != OGRE {
-                return None;
-            }
-            match table {
-                crate::game::sync::TABLE_DEATHBLOW_DEFAULT => Some(DEFAULT_OFFSET),
-                SECOND_SPOT_TABLE => Some(SPOT_OFFSET),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            if table != crate::TABLE_APPEARANCE {
-                return None;
-            }
-            match (column, row) {
-                ("CombatModelTree", HUMAN | DWARF_APPEARANCE) => Some("combat_humanoid".into()),
-                ("CombatModelTree", BEAST) => Some("combat_beast".into()),
-                ("OverrideTree", OGRE) => Some(OGRE_TREE.into()),
-                ("OverrideTree", PLAIN) => Some(String::new()),
-                _ => None,
-            }
-        }
-    }
+    const KIT: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[(
+            crate::game::combat::attack::deathblow_start::TABLE_SYNC_DEATH,
+            "CastAnim",
+            SPOT_ROW,
+            SPOT_CAST,
+        )],
+        floats: &[
+            (
+                crate::game::sync::TABLE_DEATHBLOW_DEFAULT,
+                COLUMN_DWARF_OFFSET,
+                OGRE,
+                DEFAULT_OFFSET,
+            ),
+            (SECOND_SPOT_TABLE, COLUMN_DWARF_OFFSET, OGRE, SPOT_OFFSET),
+        ],
+        strings: &[
+            (crate::TABLE_APPEARANCE, "CombatModelTree", HUMAN, "combat_humanoid"),
+            (
+                crate::TABLE_APPEARANCE,
+                "CombatModelTree",
+                DWARF_APPEARANCE,
+                "combat_humanoid",
+            ),
+            (crate::TABLE_APPEARANCE, "CombatModelTree", BEAST, "combat_beast"),
+            (crate::TABLE_APPEARANCE, "OverrideTree", OGRE, OGRE_TREE),
+            (crate::TABLE_APPEARANCE, "OverrideTree", PLAIN, ""),
+        ],
+    };
 
     /// An attacker of apr_base row `row` under a deathblow command, and a creature target of row `target_row`.
     fn pair(w: &mut World, row: i32, target_row: i32) -> (u32, u32) {
@@ -901,10 +898,10 @@ mod tests {
         (a, t)
     }
 
-    /// `deathblow_start` over [`Kit`] with a main hand of `hand`.
+    /// `deathblow_start` over [`KIT`] with a main hand of `hand`.
     fn start(w: &mut World, a: u32, t: u32, kind: i32, hand: (i32, i32)) -> DeathblowStarted {
         let mut f = Functions::new(w);
-        f.data = Some(&Kit);
+        f.data = Some(&KIT);
         let mut rand = || 0;
         let host = DeathblowHost {
             gore: true,
@@ -1176,7 +1173,7 @@ mod tests {
         assert!(w.sync_align(a).is_none_or(|s| s.bound.is_none()));
         // A target already dying: the automatic choice finds it under its death effect and kills it no more.
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Kit);
+        f.data = Some(&KIT);
         f.deathblow_death(a, t, 0, 0);
         let (choice, ..) = begun(start(&mut w, a, t, 0, BLADE));
         assert_eq!(choice.victim, None);

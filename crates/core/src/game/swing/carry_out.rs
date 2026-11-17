@@ -1123,19 +1123,13 @@ mod tests {
     }
 
     /// apr_base (2): row 47 has `HasTurnAttacks` set (the ogre's), every other row clear.
-    struct Ogre;
-
-    impl crate::world::game::Data for Ogre {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == crate::TABLE_APPEARANCE && column == "HasTurnAttacks").then_some(i32::from(row == 47))
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const OGRE: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (crate::TABLE_APPEARANCE, "HasTurnAttacks", 47, 1),
+            (crate::TABLE_APPEARANCE, "HasTurnAttacks", crate::test_support::ANY, 0),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// An attacker of `appearance` at [`HERE`] facing +y, in reach of its target a metre along +x (90 degrees off: a side
     /// target), the approach over; its command result 1, as `COMMAND_PENDING` leaves it for the side turn attack.
@@ -1182,7 +1176,7 @@ mod tests {
         crate::test_support::set_health(&mut world, target, 0.0);
         let mut host = reach_host(Some(1.0));
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Ogre);
+        f.data = Some(&OGRE);
         assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
         assert_eq!(host.asked, ["stand_at_end"]);
         assert!(host.played.is_empty());
@@ -1235,7 +1229,7 @@ mod tests {
         let (attacker, _, state) = in_reach(&mut world, 47);
         let mut host = reach_host(Some(1.0));
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Ogre);
+        f.data = Some(&OGRE);
         let state = state
             .carry_out(&mut f, &mut host, attacker)
             .expect("the draw is waited for");
@@ -1261,7 +1255,7 @@ mod tests {
         state.ranged = Some(20.0);
         let mut host = reach_host(None);
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Ogre);
+        f.data = Some(&OGRE);
         let state = state.carry_out(&mut f, &mut host, attacker);
         assert!(
             state.is_some_and(|s| s.swing.is_none()),
@@ -1280,7 +1274,7 @@ mod tests {
         let (attacker, _, state) = in_reach(&mut world, 47);
         let mut host = reach_host(None);
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Ogre);
+        f.data = Some(&OGRE);
         let state = state.carry_out(&mut f, &mut host, attacker);
         assert!(state.is_some_and(|s| s.swing.is_some()), "{:?}", host.lines);
         assert!(!host.asked.contains(&"turn_toward"));
@@ -1302,7 +1296,7 @@ mod tests {
             // The host's body faces as the world's does, +y.
             host.orientation = Some(Vec3::Y);
             let mut f = Functions::new(&mut world);
-            f.data = Some(&Ogre);
+            f.data = Some(&OGRE);
             let mut state = state.carry_out(&mut f, &mut host, attacker);
             // The turn, then the swing within a degree.
             for _ in 0..2 {
@@ -1338,7 +1332,7 @@ mod tests {
             host.orientation = Some(Vec3::Y);
             let state = {
                 let mut f = Functions::new(&mut world);
-                f.data = Some(&Ogre);
+                f.data = Some(&OGRE);
                 state
                     .carry_out(&mut f, &mut host, attacker)
                     .expect("the draw is waited for")
@@ -1346,7 +1340,7 @@ mod tests {
             world.get_mut(target).unwrap().position = moved;
             host.now = 1.0;
             let mut f = Functions::new(&mut world);
-            f.data = Some(&Ogre);
+            f.data = Some(&OGRE);
             let _ = state.carry_out(&mut f, &mut host, attacker);
             assert_eq!(side_turned(&host), side, "{start:?} then {moved:?}: {:?}", host.lines);
         }

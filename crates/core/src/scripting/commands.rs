@@ -1354,19 +1354,13 @@ mod tests {
     }
 
     /// engineevents.gda: rules_core for APPLY_EFFECT (33), as the shipped table has it.
-    struct EngineEvents;
-
-    impl crate::world::game::Data for EngineEvents {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == 114 && column == "Script").then(|| if row == 33 { "rules_core" } else { "" }.to_owned())
-        }
-    }
+    const ENGINE_EVENTS: crate::test_support::Tables = crate::test_support::Tables {
+        strings: &[
+            (114, "Script", 33, "rules_core"),
+            (114, "Script", crate::test_support::ANY, ""),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     fn signal(world: &mut World, target: u32, kind: i32) {
         let mut e = EventData::new(kind);
@@ -1439,12 +1433,12 @@ mod tests {
         let mut scripts = table(&["creature_core", "rules_core"]);
         signal(&mut world, c, 33);
         signal(&mut world, c, 3);
-        let done = dispatch(&mut world, &mut scripts, Some(&EngineEvents));
+        let done = dispatch(&mut world, &mut scripts, Some(&ENGINE_EVENTS));
         assert_eq!(done.log, ["33rules_core", "ffffffff", "3creature_core", "ffffffff"]);
         // At once too (run_on_object).
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
-        f.data = Some(&EngineEvents);
+        f.data = Some(&ENGINE_EVENTS);
         f.run_on_object(c, EventData::new(33)).unwrap();
         assert_eq!(f.log, ["33rules_core", "ffffffff"]);
     }

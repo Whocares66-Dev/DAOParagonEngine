@@ -65,23 +65,16 @@ pub fn set_hero(world: &mut World, data: Option<&dyn Data>, hero: u32) {
 mod tests {
     use super::*;
 
-    struct Table;
-    impl Data for Table {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn m2da_int_hashed(&self, table: i32, column: i32, row: i32) -> Option<i32> {
-            (table == BACKGROUND_DEFAULTS && column == DOG_NAME_COLUMN && row == 2_301).then_some(77)
-        }
-        fn string(&self, id: i32) -> Option<String> {
-            (id == 77).then(|| "Barkspawn".to_string())
-        }
+    /// The background defaults' dog name for row 2,301 is string 77.
+    fn table() -> crate::test_support::Fixture {
+        crate::test_support::Fixture::default()
+            .tables(crate::test_support::TableRows::default().int_hashed(
+                BACKGROUND_DEFAULTS,
+                DOG_NAME_COLUMN,
+                2_301,
+                77,
+            ))
+            .strings(crate::test_support::Strings::default().string(77, "Barkspawn"))
     }
 
     /// The dog is named by the hero's race, class and background, and the hero's own name is the party's first name; a
@@ -98,11 +91,11 @@ mod tests {
             h.properties.insert((37, crate::world::properties::BASE), 1.0);
         }
         assert_eq!(background_defaults_index(&w, hero), 2_301);
-        set_hero(&mut w, Some(&Table), hero);
+        set_hero(&mut w, Some(&table()), hero);
         assert_eq!(w.party_state.names.full(), "Aldric ");
         assert_eq!(w.party_state.names.dog, "Barkspawn");
         w.get_mut(hero).unwrap().state.insert("race", 3);
-        set_hero(&mut w, Some(&Table), hero);
+        set_hero(&mut w, Some(&table()), hero);
         assert_eq!(w.party_state.names.dog, "Barkspawn");
     }
 

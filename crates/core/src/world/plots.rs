@@ -981,46 +981,22 @@ mod tests {
     /// (its resref) compared exactly with the argument, the first match's GUID answered.
     mod for_script_get_plot_guid {
         use super::*;
-        use std::collections::BTreeMap;
 
         /// A plot manager's map over these (GUID, resref) plots, found as `PlotManager::FindPlot` finds them.
-        struct Manager(BTreeMap<String, Arc<PlotData>>);
-
-        impl Manager {
-            fn of(plots: &[(&str, &str)]) -> Self {
-                Manager(
-                    plots
-                        .iter()
-                        .map(|&(guid, resref)| {
-                            let plot = PlotData {
-                                guid: guid.into(),
-                                resref: resref.into(),
-                                ..PlotData::default()
-                            };
-                            (guid.to_owned(), Arc::new(plot))
-                        })
-                        .collect(),
-                )
-            }
-        }
-
-        impl Data for Manager {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
-                find_plot(&self.0, plot).cloned()
-            }
+        fn manager(plots: &[(&str, &str)]) -> crate::test_support::Plots {
+            plots
+                .iter()
+                .fold(crate::test_support::Plots::default(), |manager, &(guid, resref)| {
+                    manager.plot(PlotData {
+                        guid: guid.into(),
+                        resref: resref.into(),
+                        ..PlotData::default()
+                    })
+                })
         }
 
         /// The GUID ForScript_GetPlotGUID answers for `resref` over `manager`.
-        fn guid_of(manager: &Manager, resref: &str) -> Option<String> {
+        fn guid_of(manager: &crate::test_support::Plots, resref: &str) -> Option<String> {
             let mut world = World::default();
             let mut f = Functions::new(&mut world);
             f.data = Some(manager);
@@ -1030,7 +1006,7 @@ mod tests {
         /// 0x0075CC2A then 0x0075CCAF/0x0075CCC5: the plot whose resref is the argument answers true with its GUID.
         #[test]
         fn a_plots_resref_answers_its_guid() {
-            let manager = Manager::of(&[("AAAA", "plt_one"), ("BBBB", "plt_two")]);
+            let manager = manager(&[("AAAA", "plt_one"), ("BBBB", "plt_two")]);
             assert_eq!(guid_of(&manager, "plt_two").as_deref(), Some("BBBB"));
             assert_eq!(guid_of(&manager, "plt_one").as_deref(), Some("AAAA"));
         }
@@ -1038,7 +1014,7 @@ mod tests {
         /// `std::operator==` (0x004C0DE0, at 0x0075CC2A) is exact: the resref in another case finds nothing.
         #[test]
         fn the_resref_is_compared_case_and_all() {
-            let manager = Manager::of(&[("AAAA", "plt_one")]);
+            let manager = manager(&[("AAAA", "plt_one")]);
             assert_eq!(guid_of(&manager, "PLT_ONE"), None);
             assert_eq!(guid_of(&manager, "Plt_One"), None);
         }
@@ -1046,15 +1022,15 @@ mod tests {
         /// Only field 3 is compared (0x0075CBF4 `PUSH 0x3`), never the map's key: a plot's GUID finds nothing.
         #[test]
         fn a_guid_is_not_a_resref() {
-            let manager = Manager::of(&[("AAAA", "plt_one")]);
+            let manager = manager(&[("AAAA", "plt_one")]);
             assert_eq!(guid_of(&manager, "AAAA"), None);
         }
 
         /// 0x0075CB61 (no plots) and 0x0075CC7C (none matched): false.
         #[test]
         fn no_such_plot_or_no_plots_answers_none() {
-            assert_eq!(guid_of(&Manager::of(&[]), "plt_one"), None);
-            let manager = Manager::of(&[("AAAA", "plt_one")]);
+            assert_eq!(guid_of(&manager(&[]), "plt_one"), None);
+            let manager = manager(&[("AAAA", "plt_one")]);
             assert_eq!(guid_of(&manager, "plt_on"), None);
             assert_eq!(guid_of(&manager, "plt_one.plo"), None);
             assert_eq!(guid_of(&manager, ""), None);
@@ -1064,7 +1040,7 @@ mod tests {
         /// one resref, the lower GUID's.
         #[test]
         fn the_first_plot_in_guid_order_wins() {
-            let manager = Manager::of(&[("CCCC", "plt_same"), ("BBBB", "plt_same"), ("DDDD", "plt_other")]);
+            let manager = manager(&[("CCCC", "plt_same"), ("BBBB", "plt_same"), ("DDDD", "plt_other")]);
             assert_eq!(guid_of(&manager, "plt_same").as_deref(), Some("BBBB"));
         }
     }
@@ -2059,48 +2035,34 @@ mod tests {
     /// with journal text are set, the part under the quest and the quest under the board.
     #[test]
     fn the_chanters_quests_are_listed_in_the_journal_under_their_parents() {
-        struct Chanter;
-        impl crate::world::game::Data for Chanter {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-            fn string(&self, id: i32) -> Option<String> {
-                (id == 9).then(|| "Find the bandits.".into())
-            }
-            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
-                let (entry_type, parent) = match plot {
-                    "lot100pt_chanter" => (1, "lot_plot_group"),
-                    "lot100pt_bandits2" => (12, "lot100pt_chanter"),
-                    "lot100pt_bandits2_sub" => (12, "lot100pt_bandits2"),
-                    "lot_plot_group" => (14, ""),
-                    _ => return None,
-                };
-                Some(Arc::new(PlotData {
-                    resref: plot.into(),
-                    name: 5,
-                    entry_type,
-                    parent: parent.into(),
-                    flags: vec![PlotFlagData {
-                        id: 0,
-                        name: "F".into(),
-                        reward: 0,
-                        journal: 9,
-                        ends_plot: false,
-                        ..PlotFlagData::default()
-                    }],
-                    ..PlotData::default()
-                }))
-            }
-        }
+        let plot = |resref: &str, entry_type, parent: &str| PlotData {
+            guid: resref.into(),
+            resref: resref.into(),
+            name: 5,
+            entry_type,
+            parent: parent.into(),
+            flags: vec![PlotFlagData {
+                id: 0,
+                name: "F".into(),
+                reward: 0,
+                journal: 9,
+                ends_plot: false,
+                ..PlotFlagData::default()
+            }],
+            ..PlotData::default()
+        };
+        let data = crate::test_support::Fixture::default()
+            .strings(crate::test_support::Strings::default().string(9, "Find the bandits."))
+            .plots(
+                crate::test_support::Plots::default()
+                    .plot(plot("lot100pt_chanter", 1, "lot_plot_group"))
+                    .plot(plot("lot100pt_bandits2", 12, "lot100pt_chanter"))
+                    .plot(plot("lot100pt_bandits2_sub", 12, "lot100pt_bandits2"))
+                    .plot(plot("lot_plot_group", 14, "")),
+            );
         let mut world = World::default();
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Chanter);
+        f.data = Some(&data);
         for plot in [
             "lot100pt_chanter",
             "lot100pt_bandits2",
@@ -2203,42 +2165,27 @@ mod tests {
 
     /// A quest plot (entry type 1, no parent) `quest` whose stored flags' journal texts are: flag 0 id 9, "Find the
     /// bandits."; flag 1 id 8, an empty string; flag 2 id 7, no string in the talk table; flag 3 none (u32::MAX).
-    struct HasTextPlots;
-    impl crate::world::game::Data for HasTextPlots {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn string(&self, id: i32) -> Option<String> {
-            match id {
-                9 => Some("Find the bandits.".into()),
-                8 => Some(String::new()),
-                _ => None,
-            }
-        }
-        fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
-            (plot == "quest").then(|| {
-                let flag = |id, journal| PlotFlagData {
-                    id,
-                    name: "F".into(),
-                    journal,
-                    ..PlotFlagData::default()
-                };
-                Arc::new(PlotData {
-                    guid: "quest".into(),
-                    resref: "quest".into(),
-                    name: 5,
-                    entry_type: 1,
-                    flags: vec![flag(0, 9), flag(1, 8), flag(2, 7), flag(3, u32::MAX)],
-                    ..PlotData::default()
-                })
-            })
-        }
+    fn has_text_plots() -> crate::test_support::Fixture {
+        let flag = |id, journal| PlotFlagData {
+            id,
+            name: "F".into(),
+            journal,
+            ..PlotFlagData::default()
+        };
+        crate::test_support::Fixture::default()
+            .strings(
+                crate::test_support::Strings::default()
+                    .string(9, "Find the bandits.")
+                    .string(8, ""),
+            )
+            .plots(crate::test_support::Plots::default().plot(PlotData {
+                guid: "quest".into(),
+                resref: "quest".into(),
+                name: 5,
+                entry_type: 1,
+                flags: vec![flag(0, 9), flag(1, 8), flag(2, 7), flag(3, u32::MAX)],
+                ..PlotData::default()
+            }))
     }
 
     /// LocString::HasText (0x004D1ED0) is false for a string that does not resolve (EnsureResolved 0x004D1E90's byte +0x25
@@ -2246,8 +2193,9 @@ mod tests {
     #[test]
     fn a_flag_whose_journal_string_does_not_resolve_files_no_entry() {
         let mut world = World::default();
+        let data = has_text_plots();
         let mut f = Functions::new(&mut world);
-        f.data = Some(&HasTextPlots);
+        f.data = Some(&data);
         f.set_plot_flag("quest", 2, true, OBJECT_INVALID, false);
         f.set_plot_flag("quest", 3, true, OBJECT_INVALID, false);
         assert!(f.world.journal.active.is_empty() && f.world.journal.completed.is_empty());
@@ -2258,8 +2206,9 @@ mod tests {
     #[test]
     fn a_flag_whose_journal_text_is_empty_files_nothing() {
         let mut world = World::default();
+        let data = has_text_plots();
         let mut f = Functions::new(&mut world);
-        f.data = Some(&HasTextPlots);
+        f.data = Some(&data);
         f.set_plot_flag("quest", 1, true, OBJECT_INVALID, false);
         assert!(f.world.journal.active.is_empty());
         f.set_plot_flag("quest", 0, true, OBJECT_INVALID, false);
@@ -2279,8 +2228,9 @@ mod tests {
     #[test]
     fn a_flag_whose_journal_text_is_not_empty_files_its_entry() {
         let mut world = World::default();
+        let data = has_text_plots();
         let mut f = Functions::new(&mut world);
-        f.data = Some(&HasTextPlots);
+        f.data = Some(&data);
         f.set_plot_flag("quest", 0, true, OBJECT_INVALID, false);
         let listed: Vec<_> = f
             .world
@@ -3247,8 +3197,9 @@ mod journal_tests {
             named("r", Some(1), 0),
         ];
         let module = w.module();
+        let data = names();
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Names);
+        f.data = Some(&data);
         f.complete_plot("q", true);
         f.complete_plot("r", false);
         assert_eq!(completions(&w), [(vec!["Bandits".to_owned()], module, module)]);
@@ -3260,8 +3211,9 @@ mod journal_tests {
     fn complete_plot_0x006f5380_a_name_without_text_gives_the_resref() {
         let mut w = World::default();
         w.journal.active = vec![named("no_id", None, 0), named("empty", Some(8), 0)];
+        let data = names();
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Names);
+        f.data = Some(&data);
         f.complete_plot("no_id", true);
         f.complete_plot("empty", true);
         let mut strings: Vec<Vec<String>> = completions(&w).into_iter().map(|c| c.0).collect();
@@ -3637,25 +3589,12 @@ mod journal_tests {
     }
 
     /// A talk table for the name tests: ids 1 and 3 are both "Bandits", 2 is "Wolves", 8 is an empty string.
-    struct Names;
-    impl crate::world::game::Data for Names {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn string(&self, id: i32) -> Option<String> {
-            match id {
-                1 | 3 => Some("Bandits".into()),
-                2 => Some("Wolves".into()),
-                8 => Some(String::new()),
-                _ => None,
-            }
-        }
+    fn names() -> crate::test_support::Strings {
+        crate::test_support::Strings::default()
+            .string(1, "Bandits")
+            .string(3, "Bandits")
+            .string(2, "Wolves")
+            .string(8, "")
     }
 
     /// An entry of this resref and name id, with this journal text.
@@ -3674,8 +3613,9 @@ mod journal_tests {
         let mut w = World::default();
         w.journal.active = active;
         w.journal.completed = completed;
+        let data = names();
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Names);
+        f.data = Some(&data);
         crate::world::plots::read_from_save(&mut f, vec![key], vec![], vec![], u32::MAX, "");
         w.journal
     }
@@ -3780,8 +3720,9 @@ mod journal_tests {
         let mut held = entry("part", "");
         held.parent = "k".into();
         w.journal.bare = vec![held];
+        let data = names();
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Names);
+        f.data = Some(&data);
         let key = JournalEntry {
             area: "area_k".into(),
             offer_id: "offer_k".into(),
@@ -4267,7 +4208,6 @@ mod codex_flag_tests {
         use crate::scripting::events::Scripts;
         use crate::scripting::machine::{Op, Script};
         use crate::scripting::value::OBJECT_INVALID;
-        use crate::world::game::Data;
         use crate::world::state::object::ObjectType;
         use std::collections::HashMap;
 
@@ -4287,43 +4227,38 @@ mod codex_flag_tests {
         /// Plots by resref: "probe" (script "probe", file words with flag 3 set, flags 3, 127, 128 and 300), and one plot per
         /// answering script ("ret0", "ret5", "retnone", "retfloat", "missing"), each script named as its plot, flag 256; and
         /// "silent", with no script, file words with flag 3 set, flags 3 and 300.
-        struct Probe;
-
-        impl Data for Probe {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
+        fn probe_plots() -> crate::test_support::Plots {
+            let flag = |id| PlotFlagData {
+                id,
+                name: format!("F{id}"),
+                journal: u32::MAX,
+                ..PlotFlagData::default()
+            };
+            let plot = |guid: &str, resref: &str, entry_type, stored, flags: Vec<i32>| PlotData {
+                guid: guid.into(),
+                resref: resref.into(),
+                name: u32::MAX,
+                script: if resref == "silent" {
+                    String::new()
+                } else {
+                    resref.into()
+                },
+                entry_type,
+                stored,
+                flags: flags.into_iter().map(flag).collect(),
+                ..PlotData::default()
+            };
+            let mut plots = crate::test_support::Plots::default().plot(plot(
+                PROBE_GUID,
+                "probe",
+                PROBE_TYPE,
+                [1 << 3, 0, 0, 0],
+                vec![3, 127, 128, 300],
+            ));
+            for answering in ["ret0", "ret5", "retnone", "retfloat", "missing"] {
+                plots = plots.plot(plot(answering, answering, 1, [0; 4], vec![256]));
             }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
-                let flag = |id| PlotFlagData {
-                    id,
-                    name: format!("F{id}"),
-                    journal: u32::MAX,
-                    ..PlotFlagData::default()
-                };
-                let (guid, entry_type, stored, flags) = match plot {
-                    "probe" | PROBE_GUID => (PROBE_GUID, PROBE_TYPE, [1 << 3, 0, 0, 0], vec![3, 127, 128, 300]),
-                    "ret0" | "ret5" | "retnone" | "retfloat" | "missing" => (plot, 1, [0; 4], vec![256]),
-                    "silent" => (plot, 1, [1 << 3, 0, 0, 0], vec![3, 300]),
-                    _ => return None,
-                };
-                let resref = if guid == PROBE_GUID { "probe" } else { plot };
-                Some(Arc::new(PlotData {
-                    guid: guid.into(),
-                    resref: resref.into(),
-                    name: u32::MAX,
-                    script: if plot == "silent" { String::new() } else { resref.into() },
-                    entry_type,
-                    stored,
-                    flags: flags.into_iter().map(flag).collect(),
-                    ..PlotData::default()
-                }))
-            }
+            plots.plot(plot("silent", "silent", 1, [1 << 3, 0, 0, 0], vec![3, 300]))
         }
 
         fn int(i: i32) -> Op {
@@ -4413,8 +4348,9 @@ mod codex_flag_tests {
         /// What `run` printed, the world given its scripts and plots.
         fn printed(world: &mut World, run: impl FnOnce(&mut Functions<'_>)) -> Vec<String> {
             let mut scripts = scripts();
+            let data = probe_plots();
             let mut f = Functions::new(world);
-            f.data = Some(&Probe);
+            f.data = Some(&data);
             f.scripts = Some(&mut scripts);
             run(&mut f);
             std::mem::take(&mut f.log)
@@ -4424,8 +4360,9 @@ mod codex_flag_tests {
         fn answer(plot: &str) -> bool {
             let (mut world, owner) = world();
             let mut scripts = scripts();
+            let data = probe_plots();
             let mut f = Functions::new(&mut world);
-            f.data = Some(&Probe);
+            f.data = Some(&data);
             f.scripts = Some(&mut scripts);
             f.plot_flag(plot, 256, owner, false)
         }
@@ -5091,45 +5028,29 @@ mod codex_flag_tests {
     mod set_stored_flag {
         use super::*;
         use crate::scripting::value::OBJECT_INVALID;
-        use crate::world::game::Data;
 
         /// One plot, "words", of no script, defining every stored flag, its file's words those given.
-        struct Words([u32; 4]);
-
-        impl Data for Words {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
-                (plot == "words").then(|| {
-                    Arc::new(PlotData {
-                        guid: "words".into(),
-                        resref: "words".into(),
-                        name: u32::MAX,
-                        stored: self.0,
-                        flags: (0..FIRST_DEFINED)
-                            .map(|id| PlotFlagData {
-                                id,
-                                name: format!("F{id}"),
-                                journal: u32::MAX,
-                                ..PlotFlagData::default()
-                            })
-                            .collect(),
-                        ..PlotData::default()
+        fn words(file: [u32; 4]) -> crate::test_support::Plots {
+            crate::test_support::Plots::default().plot(PlotData {
+                guid: "words".into(),
+                resref: "words".into(),
+                name: u32::MAX,
+                stored: file,
+                flags: (0..FIRST_DEFINED)
+                    .map(|id| PlotFlagData {
+                        id,
+                        name: format!("F{id}"),
+                        journal: u32::MAX,
+                        ..PlotFlagData::default()
                     })
-                })
-            }
+                    .collect(),
+                ..PlotData::default()
+            })
         }
 
         /// The plot's four words after setting each (flag, value) in turn, starting from `file`.
         fn after(file: [u32; 4], sets: &[(i32, bool)]) -> [u32; 4] {
-            let data = Words(file);
+            let data = words(file);
             let mut world = World::default();
             let mut f = Functions::new(&mut world);
             f.data = Some(&data);

@@ -1604,32 +1604,18 @@ mod weapon_tree_tests {
     use super::*;
     use crate::math::Vec3;
     use crate::scripting::commands::names::{EQUIP_ITEM, UNEQUIP_ITEM};
+    use crate::test_support::TableRows;
     use crate::world::World;
     use crate::world::creature::drawn_weapons::DrawnHand;
-    use crate::world::game::Data;
     use crate::world::properties::TreeOrder;
     use crate::world::state::object::ObjectType;
-    use std::collections::HashMap;
 
-    /// A few rows of apr_base (table 2) and bitm_base (table 6), by column, as the exe's `GetString` and `GetInt` read them.
-    #[derive(Default)]
-    struct Cells(HashMap<(i32, String, i32), String>);
-
-    impl Cells {
-        fn put(&mut self, table: i32, row: i32, column: &str, value: &str) {
-            self.0.insert((table, column.to_owned(), row), value.to_owned());
-        }
-    }
-
-    impl Data for Cells {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            self.0.get(&(table, column.to_owned(), row))?.parse().ok()
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            self.0.get(&(table, column.to_owned(), row)).cloned()
+    /// A few rows of apr_base (table 2) and bitm_base (table 6), by column, as the exe's `GetString` and `GetInt` read them:
+    /// a cell is its text, and a number too where the text is one.
+    fn put(d: &mut TableRows, table: i32, row: i32, column: &str, value: &str) {
+        d.texts.push((table, column.to_owned(), row, value.to_owned()));
+        if let Ok(number) = value.parse() {
+            d.ints.push((table, column.to_owned(), row, number));
         }
     }
 
@@ -1641,8 +1627,8 @@ mod weapon_tree_tests {
 
     const SWORD: i32 = 30;
 
-    fn data() -> Cells {
-        let mut d = Cells::default();
+    fn data() -> TableRows {
+        let mut d = TableRows::default();
         for (column, tree) in [
             ("ModelTree", "humanoid.anb"),
             ("MovementTree", "movement.anb"),
@@ -1650,14 +1636,14 @@ mod weapon_tree_tests {
             ("CombatMoveTree", "combat_movement.anb"),
             ("OverlayTree", "humanoid_overlay.anb"),
         ] {
-            d.put(2, HUMAN, column, tree);
+            put(&mut d, 2, HUMAN, column, tree);
         }
-        d.put(6, STAFF, "WieldModel", "Staff.anb");
-        d.put(6, STAFF, "WieldModelOverlay", "StaffOverlay.anb");
-        d.put(6, STAFF, "EquippableSlots", "3");
-        d.put(6, CHEST, "WieldModelOverlay", "ArmourOverlay.anb");
-        d.put(6, CHEST, "EquippableSlots", "16");
-        d.put(6, SWORD, "EquippableSlots", "3");
+        put(&mut d, 6, STAFF, "WieldModel", "Staff.anb");
+        put(&mut d, 6, STAFF, "WieldModelOverlay", "StaffOverlay.anb");
+        put(&mut d, 6, STAFF, "EquippableSlots", "3");
+        put(&mut d, 6, CHEST, "WieldModelOverlay", "ArmourOverlay.anb");
+        put(&mut d, 6, CHEST, "EquippableSlots", "16");
+        put(&mut d, 6, SWORD, "EquippableSlots", "3");
         d
     }
 
@@ -1667,8 +1653,8 @@ mod weapon_tree_tests {
 
     /// Whether an appearance row whose apr_base CombatModelTree is `name`, read as `CAppearance::IsCombatHumanoid` 0x0069F030 reads it.
     fn humanoid_with(name: &str) -> bool {
-        let mut d = Cells::default();
-        d.put(TABLE_APPEARANCE, 7, "CombatModelTree", name);
+        let mut d = TableRows::default();
+        put(&mut d, TABLE_APPEARANCE, 7, "CombatModelTree", name);
         AppearanceTrees::of(&d, 7).is_combat_humanoid()
     }
 
@@ -1698,11 +1684,11 @@ mod weapon_tree_tests {
     /// 0x0069F088/0x0069F08E: only table 2's CombatModelTree at the asked row is read.
     #[test]
     fn is_combat_humanoid_0x0069f030_reads_combat_model_tree_of_the_row() {
-        let mut d = Cells::default();
-        d.put(TABLE_APPEARANCE, 7, "ModelTree", "combat_humanoid.anb");
-        d.put(TABLE_APPEARANCE, 7, "CombatMoveTree", "combat_humanoid.anb");
-        d.put(TABLE_APPEARANCE, 8, "CombatModelTree", "combat_humanoid.anb");
-        d.put(6, 7, "CombatModelTree", "combat_humanoid.anb");
+        let mut d = TableRows::default();
+        put(&mut d, TABLE_APPEARANCE, 7, "ModelTree", "combat_humanoid.anb");
+        put(&mut d, TABLE_APPEARANCE, 7, "CombatMoveTree", "combat_humanoid.anb");
+        put(&mut d, TABLE_APPEARANCE, 8, "CombatModelTree", "combat_humanoid.anb");
+        put(&mut d, 6, 7, "CombatModelTree", "combat_humanoid.anb");
         assert!(!AppearanceTrees::of(&d, 7).is_combat_humanoid());
         assert!(AppearanceTrees::of(&d, 8).is_combat_humanoid());
     }
@@ -1710,7 +1696,7 @@ mod weapon_tree_tests {
     /// 0x0069F07D/0x0069F097: no rules or no cell answers false, as does an empty name.
     #[test]
     fn is_combat_humanoid_0x0069f030_unread_or_empty_is_not() {
-        assert!(!AppearanceTrees::of(&Cells::default(), 7).is_combat_humanoid());
+        assert!(!AppearanceTrees::of(&TableRows::default(), 7).is_combat_humanoid());
         assert!(!humanoid_with(""));
     }
 
@@ -1946,9 +1932,9 @@ mod weapon_tree_tests {
             wield("WS.anb", "WSOverlay.anb")
         );
         // Read from bitm_base (table 6) by the item's base row.
-        let mut d = Cells::default();
-        d.put(TABLE_ITEMS, 9, "WieldModel", "Mace.anb");
-        d.put(TABLE_ITEMS, 9, "WieldModelOverlay", "MaceOverlay.anb");
+        let mut d = TableRows::default();
+        put(&mut d, TABLE_ITEMS, 9, "WieldModel", "Mace.anb");
+        put(&mut d, TABLE_ITEMS, 9, "WieldModelOverlay", "MaceOverlay.anb");
         assert_eq!(
             WieldTrees::of(-1, Some(&WieldModel::of(&d, 9))),
             wield("Mace.anb", "MaceOverlay.anb")
@@ -1958,10 +1944,10 @@ mod weapon_tree_tests {
     /// +0x28 and +0x44: the appearance's CombatModelTree and OverlayTree of its apr_base row are the trees moved, not its ModelTree.
     #[test]
     fn update_weapon_trees_0x006a56b0_moves_the_rows_combat_and_overlay_trees() {
-        let mut d = Cells::default();
-        d.put(TABLE_APPEARANCE, 4, "ModelTree", "body.anb");
-        d.put(TABLE_APPEARANCE, 4, "CombatModelTree", "fight.anb");
-        d.put(TABLE_APPEARANCE, 4, "OverlayTree", "layer.anb");
+        let mut d = TableRows::default();
+        put(&mut d, TABLE_APPEARANCE, 4, "ModelTree", "body.anb");
+        put(&mut d, TABLE_APPEARANCE, 4, "CombatModelTree", "fight.anb");
+        put(&mut d, TABLE_APPEARANCE, 4, "OverlayTree", "layer.anb");
         let a = AppearanceTrees::of(&d, 4);
         let mut set = set_of(&["body", "fight", "layer", "OW", "OWOverlay"]);
         set.update_weapon_trees(true, &a, &wield("OW.anb", "OWOverlay.anb"));
@@ -2207,9 +2193,9 @@ mod weapon_tree_tests {
     /// 0x006B79AE: EquippableSlots is zeroed before it is read, so an item without the cell reads 0: the overlay tree applies.
     #[test]
     fn apply_wield_model_trees_missing_slots_read_as_zero_0x006b79ae() {
-        let mut d = Cells::default();
-        d.put(6, 40, "WieldModel", "W.anb");
-        d.put(6, 40, "WieldModelOverlay", "WO.anb");
+        let mut d = TableRows::default();
+        put(&mut d, 6, 40, "WieldModel", "W.anb");
+        put(&mut d, 6, 40, "WieldModelOverlay", "WO.anb");
         let item = WieldModel::of(&d, 40);
         assert_eq!(item.equippable_slots, 0);
         let applied = apply_wield_model_trees(true, &item);
@@ -2326,12 +2312,12 @@ mod weapon_tree_tests {
     }
 
     /// The bitm_base rows the weapon-style tests equip: a one-handed sword with a WieldModel and a two-handed one.
-    fn d_with_swords(mut d: Cells) -> Cells {
-        d.put(6, LONGSWORD, "Type", "2");
-        d.put(6, LONGSWORD, "EquippableSlots", "3");
-        d.put(6, LONGSWORD, "WieldModel", "Sword.anb");
-        d.put(6, GREATSWORD, "Type", "2");
-        d.put(6, GREATSWORD, "EquippableSlots", "1");
+    fn d_with_swords(mut d: TableRows) -> TableRows {
+        put(&mut d, 6, LONGSWORD, "Type", "2");
+        put(&mut d, 6, LONGSWORD, "EquippableSlots", "3");
+        put(&mut d, 6, LONGSWORD, "WieldModel", "Sword.anb");
+        put(&mut d, 6, GREATSWORD, "Type", "2");
+        put(&mut d, 6, GREATSWORD, "EquippableSlots", "1");
         d
     }
 
@@ -2389,9 +2375,9 @@ mod weapon_tree_tests {
     /// 0x006B8F09, 0x006B8F5E: the main hand item's bitm_base WieldModel first, then its WieldModelOverlay.
     #[test]
     fn add_weapon_animation_trees_0x006b8e70_the_item_s_wield_model_then_its_overlay() {
-        let mut d = Cells::default();
-        d.put(6, 5, "WieldModelOverlay", "b_overlay.anb");
-        d.put(6, 5, "WieldModel", "a_tree.anb");
+        let mut d = TableRows::default();
+        put(&mut d, 6, 5, "WieldModelOverlay", "b_overlay.anb");
+        put(&mut d, 6, 5, "WieldModel", "a_tree.anb");
         let item = WieldModel::of(&d, 5);
         assert_eq!(
             add_weapon_animation_trees(-1, Some(&item)),
@@ -2405,8 +2391,8 @@ mod weapon_tree_tests {
         let d = data();
         let chest = WieldModel::of(&d, CHEST);
         assert_eq!(add_weapon_animation_trees(-1, Some(&chest)), ["ArmourOverlay.anb"]);
-        let mut d = Cells::default();
-        d.put(6, 5, "WieldModel", "a_tree.anb");
+        let mut d = TableRows::default();
+        put(&mut d, 6, 5, "WieldModel", "a_tree.anb");
         let only_tree = WieldModel::of(&d, 5);
         assert_eq!(add_weapon_animation_trees(-1, Some(&only_tree)), ["a_tree.anb"]);
         let sword = WieldModel::of(&data(), SWORD);
@@ -2535,7 +2521,7 @@ mod weapon_tree_tests {
     }
 
     /// An EquipItem script command (392) run over the cells: what it leaves in the wearer's queue of tree orders.
-    fn equip(w: &mut World, d: &Cells, creature: u32, item: u32, slot: i32) -> bool {
+    fn equip(w: &mut World, d: &TableRows, creature: u32, item: u32, slot: i32) -> bool {
         use crate::scripting::{
             commands::Functions,
             machine::{Machine, Op, Script},
@@ -2585,7 +2571,7 @@ mod weapon_tree_tests {
     #[test]
     fn on_item_equipped_applies_the_wield_trees_0x006c1812() {
         let mut d = data();
-        d.put(6, STAFF, "Type", "5");
+        put(&mut d, 6, STAFF, "Type", "5");
         let mut w = World::default();
         let (c, staff) = wearer(&mut w, STAFF, HUMAN);
         let orders = |w: &mut World| std::mem::take(&mut w.get_mut(c).unwrap().creature.tree_orders);
@@ -2749,8 +2735,8 @@ mod weapon_tree_tests {
         use crate::game::performing::animation_tree_order;
         const ABILITIES: i32 = 1;
         const MODE: i32 = 17010;
-        let mut cells = Cells::default();
-        cells.put(ABILITIES, MODE, "BlendTree", "mode");
+        let mut cells = TableRows::default();
+        put(&mut cells, ABILITIES, MODE, "BlendTree", "mode");
         let mut w = World::default();
         let module = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);

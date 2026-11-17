@@ -424,85 +424,46 @@ mod tests {
     use crate::game::items::{ItemData, ItemTemplate};
     use crate::math::Vec3;
     use crate::scripting::value::OBJECT_INVALID;
+    use crate::test_support::{Fixture, Strings, TableRows};
     use crate::world::World;
-    use crate::world::game::Data;
-    use std::collections::HashMap;
 
     /// Fixture: the tables the function reads, by what it asks them.
-    #[derive(Default)]
-    struct Tables {
-        /// A table's row ids in index order.
-        rows: HashMap<i32, Vec<i32>>,
-        /// An int cell by (table, column hash, row id).
-        ints: HashMap<(i32, i32, i32), i32>,
-        /// A string cell by (table, column hash, row id).
-        labels: HashMap<(i32, i32, i32), String>,
-        /// abi_base's AbilityType by ability.
-        types: HashMap<i32, i32>,
-        /// The talk table.
-        strings: HashMap<i32, String>,
-    }
-
-    impl Data for Tables {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table == TABLE_ABILITIES && column == "AbilityType" {
-                return self.types.get(&row).copied();
-            }
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn string(&self, id: i32) -> Option<String> {
-            self.strings.get(&id).cloned()
-        }
-        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-            self.rows.get(&table).map(|r| r.len() as i32)
-        }
-        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-            self.rows.get(&table)?.get(usize::try_from(index).ok()?).copied()
-        }
-        fn m2da_int_hashed(&self, table: i32, column: i32, row: i32) -> Option<i32> {
-            self.ints.get(&(table, column, row)).copied()
-        }
-        fn m2da_string_hashed(&self, table: i32, column: i32, row: i32) -> Option<String> {
-            self.labels.get(&(table, column, row)).cloned()
-        }
-    }
-
-    impl Tables {
+    trait HeroTables {
         /// A table of those rows, each an id and its label.
+        fn labelled(self, table: i32, rows: &[(i32, &str)]) -> Self;
+        /// The experience table with a row for each threshold, ids from 0.
+        fn experience(self, thresholds: &[i32]) -> Self;
+    }
+
+    impl HeroTables for Fixture {
         fn labelled(mut self, table: i32, rows: &[(i32, &str)]) -> Self {
-            self.rows.insert(table, rows.iter().map(|r| r.0).collect());
+            let ids: Vec<i32> = rows.iter().map(|r| r.0).collect();
+            self.tables = self.tables.ids(table, &ids);
             for (id, label) in rows {
-                self.labels.insert((table, LABEL_COLUMN, *id), (*label).to_owned());
+                self.tables = self.tables.text_hashed(table, LABEL_COLUMN, *id, label);
             }
             self
         }
 
-        /// The experience table with a row for each threshold, ids from 0.
         fn experience(mut self, thresholds: &[i32]) -> Self {
-            self.rows
-                .insert(TABLE_EXPERIENCE, (0..thresholds.len() as i32).collect());
+            let ids: Vec<i32> = (0..thresholds.len() as i32).collect();
+            self.tables = self.tables.ids(TABLE_EXPERIENCE, &ids);
             for (id, xp) in thresholds.iter().enumerate() {
-                self.ints.insert((TABLE_EXPERIENCE, XP_COLUMN, id as i32), *xp);
+                self.tables = self.tables.int_hashed(TABLE_EXPERIENCE, XP_COLUMN, id as i32, *xp);
             }
             self
         }
     }
 
     /// What the function answers for the world's hero, the characters' folder `players`.
-    fn written(w: &mut World, data: &Tables, folder: &str) -> Option<HeroStatsXml> {
+    fn written(w: &mut World, data: &Fixture, folder: &str) -> Option<HeroStatsXml> {
         let mut f = Functions::new(w);
         f.data = Some(data);
         write_hero_stats_xml(&f, Path::new("players"), folder)
     }
 
     /// The `PlayerCharacter` element written for the folder `Ana`.
-    fn player(w: &mut World, data: &Tables) -> Element {
+    fn player(w: &mut World, data: &Fixture) -> Element {
         written(w, data, "Ana")
             .expect("the hero is a creature")
             .player_character
@@ -548,14 +509,14 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         w.get_mut(hero).unwrap().kind = ObjectType::Placeable;
-        assert_eq!(written(&mut w, &Tables::default(), "Ana"), None);
+        assert_eq!(written(&mut w, &Fixture::default(), "Ana"), None);
     }
 
     /// 0x007B8FF3 to 0x007B904A: the file is `<players><folder>\<folder>.xml`.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_names_the_file_by_the_folder_inside_it() {
         let mut w = World::default();
-        let made = written(&mut w, &Tables::default(), "Ana").unwrap();
+        let made = written(&mut w, &Fixture::default(), "Ana").unwrap();
         assert_eq!(made.path, Path::new("players").join("Ana").join("Ana.xml"));
     }
 
@@ -565,7 +526,7 @@ mod tests {
     fn write_hero_stats_xml_0x007b8ed0_narrows_the_path_to_each_characters_low_byte() {
         let mut w = World::default();
         // U+0142 keeps its low byte 0x42, `B`; U+00E9 is its own low byte.
-        let made = written(&mut w, &Tables::default(), "E\u{142}k\u{e9}").unwrap();
+        let made = written(&mut w, &Fixture::default(), "E\u{142}k\u{e9}").unwrap();
         let narrow = "EBk\u{e9}";
         assert_eq!(
             made.path,
@@ -579,7 +540,7 @@ mod tests {
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_prints_the_declaration_then_the_one_element() {
         let mut w = World::default();
-        let text = written(&mut w, &Tables::default(), "Ana").unwrap().text();
+        let text = written(&mut w, &Fixture::default(), "Ana").unwrap().text();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>");
         assert!(lines[1].starts_with("<PlayerCharacter "));
@@ -592,7 +553,7 @@ mod tests {
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_sets_the_attributes_and_children_in_order() {
         let mut w = World::default();
-        let root = player(&mut w, &Tables::default());
+        let root = player(&mut w, &Fixture::default());
         let attributes: Vec<&str> = root.attributes.iter().map(|a| a.0.as_str()).collect();
         assert_eq!(
             attributes,
@@ -640,7 +601,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         w.get_mut(hero).unwrap().strings.insert("name", "Ana Maria".to_owned());
-        let root = player(&mut w, &Tables::default());
+        let root = player(&mut w, &Fixture::default());
         assert_eq!(root.attribute("Name"), Some("Ana Maria"));
         assert_eq!(root.attribute("Folder"), Some("Ana"));
         assert_eq!(root.attribute("Portrait"), Some("Ana_portrait.png"));
@@ -665,7 +626,7 @@ mod tests {
         }
         set(&mut w, CLASS, BASE, 2.9);
         set(&mut w, BACKGROUND, BASE, 4.2);
-        let root = player(&mut w, &Tables::default());
+        let root = player(&mut w, &Fixture::default());
         assert_eq!(root.attribute("Race"), Some("3"));
         assert_eq!(root.attribute("Class"), Some("2"));
         assert_eq!(root.attribute("Gender"), Some("2"));
@@ -676,8 +637,7 @@ mod tests {
     /// 0x007B91EB to 0x007B9202: the current area's name text; 0x007B91E9: empty where the module has no current area.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_writes_the_current_areas_name_or_none() {
-        let mut data = Tables::default();
-        data.strings.insert(55, "Ostagar".to_owned());
+        let data = Fixture::default().strings(Strings::default().string(55, "Ostagar"));
         let mut w = World::default();
         let module = w.module();
         let area = w.add(ObjectType::Area, "ost100ar", "ost100ar", module, Vec3::ZERO);
@@ -698,7 +658,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         w.set_money(hero, 10_203);
-        assert_eq!(player(&mut w, &Tables::default()).attribute("Money"), Some("10203"));
+        assert_eq!(player(&mut w, &Fixture::default()).attribute("Money"), Some("10203"));
     }
 
     /// 0x007B9680, 0x007B96CE, 0x007B971C, 0x007B976A: health's and stamina's current (slot +0x24) and total (slot +0xC),
@@ -710,7 +670,7 @@ mod tests {
         set(&mut w, HEALTH, CURRENT, 25.9);
         set(&mut w, MANA_STAMINA, BASE, 30.5);
         set(&mut w, MANA_STAMINA, CURRENT, 10.2);
-        let root = player(&mut w, &Tables::default());
+        let root = player(&mut w, &Fixture::default());
         assert_eq!(root.attribute("CurrentHealth"), Some("25"));
         assert_eq!(root.attribute("MaxHealth"), Some("40"));
         assert_eq!(root.attribute("CurrentStamina"), Some("10"));
@@ -723,7 +683,7 @@ mod tests {
         let mut w = World::default();
         set(&mut w, LEVEL, BASE, 7.0);
         set(&mut w, EXPERIENCE, BASE, 2_000.8);
-        let root = player(&mut w, &Tables::default());
+        let root = player(&mut w, &Fixture::default());
         assert_eq!(root.attribute("Level"), Some("7"));
         assert_eq!(root.attribute("XP"), Some("2000"));
     }
@@ -732,12 +692,12 @@ mod tests {
     /// (`JG` at 0x007B92CC), an equal one passed over; past every row the last read stays; no table, 0 (0x007B920D).
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_xp_needed_is_the_first_threshold_above_the_experience() {
-        let needed = |xp: f32, data: &Tables| {
+        let needed = |xp: f32, data: &Fixture| {
             let mut w = World::default();
             set(&mut w, EXPERIENCE, BASE, xp);
             player(&mut w, data).attribute("XPNeeded").map(str::to_owned)
         };
-        let table = Tables::default().experience(&[0, 2_000, 5_000]);
+        let table = Fixture::default().experience(&[0, 2_000, 5_000]);
         assert_eq!(needed(100.0, &table).as_deref(), Some("2000"));
         assert_eq!(
             needed(2_000.0, &table).as_deref(),
@@ -749,8 +709,8 @@ mod tests {
             Some("5000"),
             "past every row: the last"
         );
-        assert_eq!(needed(100.0, &Tables::default()).as_deref(), Some("0"), "no table");
-        assert_eq!(needed(100.0, &Tables::default().experience(&[])).as_deref(), Some("0"));
+        assert_eq!(needed(100.0, &Fixture::default()).as_deref(), Some("0"), "no table");
+        assert_eq!(needed(100.0, &Fixture::default().experience(&[])).as_deref(), Some("0"));
     }
 
     /// 0x007B97E2 to 0x007B9800: the portrait record's backdrop (+0x6C), truncated toward zero.
@@ -759,15 +719,19 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         w.get_mut(hero).unwrap().creature.portrait_background = Some(3.9);
-        assert_eq!(player(&mut w, &Tables::default()).attribute("Tint"), Some("3"));
+        assert_eq!(player(&mut w, &Fixture::default()).attribute("Tint"), Some("3"));
     }
 
     /// 0x007B9845, 0x007B99B3, 0x007B9B1C: the vectors of types 2, 1 and 3, each ability an element with its place in
     /// its vector and its id; a type the hero has none of leaves its list empty.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_lists_spells_talents_and_skills_by_their_vectors() {
-        let mut data = Tables::default();
-        data.types.extend([(10, TALENT), (11, SPELL), (13, TALENT)]);
+        let data = Fixture::default().tables(
+            TableRows::default()
+                .int(TABLE_ABILITIES, "AbilityType", 10, TALENT)
+                .int(TABLE_ABILITIES, "AbilityType", 11, SPELL)
+                .int(TABLE_ABILITIES, "AbilityType", 13, TALENT),
+        );
         let mut w = World::default();
         let hero = w.hero();
         for ability in [10, 11, 13] {
@@ -791,7 +755,7 @@ mod tests {
     fn write_hero_stats_xml_0x007b8ed0_lists_the_six_attributes_by_label_with_base_and_modifier() {
         let labels = ["Strength", "Dexterity", "Willpower", "Magic", "Cunning", "Constitution"];
         let rows: Vec<(i32, &str)> = (1..).zip(labels).collect();
-        let data = Tables::default().labelled(TABLE_PROPERTIES, &rows);
+        let data = Fixture::default().labelled(TABLE_PROPERTIES, &rows);
         let mut w = World::default();
         set(&mut w, 1, BASE, 15.7);
         set(&mut w, 1, MODIFIER, 2.9);
@@ -808,7 +772,7 @@ mod tests {
     /// 0x007BA07E) or of one row leaves its list empty.
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_lists_the_heroic_rows_from_the_second() {
-        let data = Tables::default()
+        let data = Fixture::default()
             .labelled(TABLE_HEROIC, &[(1000, "Zero"), (1001, "Kills"), (1002, "Deaths")])
             .labelled(TABLE_HEROIC_PARTY, &[(2000, "Only")]);
         let mut w = World::default();
@@ -826,7 +790,7 @@ mod tests {
         assert_eq!(heroic.children[1].attribute("ID"), Some("1002"));
         assert!(with.child("HeroicPartyStatList").unwrap().children.is_empty());
 
-        let without = player(&mut w, &Tables::default());
+        let without = player(&mut w, &Fixture::default());
         assert!(without.child("HeroicStatList").unwrap().children.is_empty());
         assert!(without.child("HeroicPartyStatList").unwrap().children.is_empty());
     }
@@ -847,7 +811,7 @@ mod tests {
             h.equipped.insert(5, worn);
             h.state.insert(crate::world::state::object::WEAPON_SET, 1);
         }
-        let root = player(&mut w, &Tables::default());
+        let root = player(&mut w, &Fixture::default());
         let equipped = root.child("EquippedItems").unwrap();
         assert_eq!(pairs(equipped), [("ActiveSet", "1")]);
         assert_eq!(names(&equipped.children), ["Slot", "Slot", "Slot"]);
@@ -874,7 +838,7 @@ mod tests {
                 h.weapon_sets.insert((1 - active, SLOT_OFFHAND), bow);
                 h.state.insert(crate::world::state::object::WEAPON_SET, active);
             }
-            let root = player(&mut w, &Tables::default());
+            let root = player(&mut w, &Fixture::default());
             let equipped = root.child("EquippedItems").unwrap();
             equipped
                 .children
@@ -920,7 +884,7 @@ mod tests {
             h.equipped.insert(SLOT_MAIN, sword);
             h.equipped.insert(SLOT_RANGEDAMMO, arrows);
         }
-        let root = player(&mut w, &Tables::default());
+        let root = player(&mut w, &Fixture::default());
         let slots = &root.child("EquippedItems").unwrap().children;
         assert_eq!(
             pairs(&slots[0]),
@@ -953,7 +917,7 @@ mod tests {
             h.equipped.insert(SLOT_MAIN, sword);
             h.equipped.insert(4, plain);
         }
-        let root = player(&mut w, &Tables::default());
+        let root = player(&mut w, &Fixture::default());
         let slots = &root.child("EquippedItems").unwrap().children;
         assert_eq!(names(&slots[0].children), ["ItemPropertyList", "ItemPropertyPowerList"]);
         assert_eq!(
@@ -977,8 +941,7 @@ mod tests {
     /// (0x004B5F4D) and a closing tag on its own line at the element's indent for one with children (0x004B5FD8).
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_prints_each_element_on_a_line_indented_by_its_depth() {
-        let mut data = Tables::default();
-        data.types.insert(10, TALENT);
+        let data = Fixture::default().tables(TableRows::default().int(TABLE_ABILITIES, "AbilityType", 10, TALENT));
         let mut w = World::default();
         let hero = w.hero();
         w.get_mut(hero).unwrap().abilities.add_ability(10);
@@ -1009,7 +972,7 @@ mod tests {
         let hero = w.hero();
         let name = "A&B <\"x\"> 'y'\t";
         w.get_mut(hero).unwrap().strings.insert("name", name.to_owned());
-        let made = written(&mut w, &Tables::default(), "It's").unwrap();
+        let made = written(&mut w, &Fixture::default(), "It's").unwrap();
         assert_eq!(made.player_character.attribute("Name"), Some(name));
         let text = made.text();
         assert!(text.contains(" Name='A&amp;B &lt;&quot;x&quot;&gt; &apos;y&apos;&#x09;' "));

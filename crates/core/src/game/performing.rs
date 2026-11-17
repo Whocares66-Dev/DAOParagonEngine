@@ -1548,34 +1548,28 @@ mod tests {
 
     /// The tables `PlayMissEvadeReaction` (0x006AAE20) reads through what it calls, a test's own: every appearance a combat
     /// humanoid, base item 10 a bow (bitm_base `Type` 6) and 13 a sword (2), and the two evade rows named one-shots.
-    struct EvadeTables;
+    const EVADE_TABLES: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (6, "Type", BOW, 6),
+            (6, "Type", SWORD, 2),
+            (0, "Type", EVADE_V1, 0),
+            (0, "Type", EVADE_V2, 0),
+            (0, "TransitionTo", EVADE_V1, 0),
+            (0, "TransitionTo", EVADE_V2, 0),
+        ],
+        strings: &[
+            (2, "CombatModelTree", crate::test_support::ANY, "combat_humanoid"),
+            (0, "AnimName", EVADE_V1, "evade"),
+            (0, "AnimName", EVADE_V2, "evade"),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
-    /// Fixture: the base item rows of [`EvadeTables`].
+    /// Fixture: the base item rows of [`EVADE_TABLES`].
     const BOW: i32 = 10;
     const SWORD: i32 = 13;
 
-    impl Data for EvadeTables {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (6, "Type", BOW) => Some(6),
-                (6, "Type", SWORD) => Some(2),
-                (0, "Type" | "TransitionTo", EVADE_V1 | EVADE_V2) => Some(0),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            match (table, column) {
-                (2, "CombatModelTree") => Some("combat_humanoid".into()),
-                (0, "AnimName") if row == EVADE_V1 || row == EVADE_V2 => Some("evade".into()),
-                _ => None,
-            }
-        }
-    }
-
-    /// `PlayMissEvadeReaction` (0x006AAE20) over [`EvadeTables`], the target having Evade v1's clip.
+    /// `PlayMissEvadeReaction` (0x006AAE20) over [`EVADE_TABLES`], the target having Evade v1's clip.
     fn evades(
         w: &mut World,
         attacker: u32,
@@ -1584,7 +1578,7 @@ mod tests {
         random: impl FnOnce() -> u32,
     ) -> Option<i32> {
         let mut f = crate::scripting::commands::Functions::new(w);
-        f.data = Some(&EvadeTables);
+        f.data = Some(&EVADE_TABLES);
         play_miss_evade_reaction(&mut f, attacker, target, attack, true, random)
     }
 
@@ -1605,16 +1599,16 @@ mod tests {
         w.get_mut(creature).unwrap().equipped.insert(0, item);
     }
 
-    /// A PlayAnimation's step over [`EvadeTables`] on a creature with no model (`IsAnimationLooping` the table's Type bit), no
+    /// A PlayAnimation's step over [`EVADE_TABLES`] on a creature with no model (`IsAnimationLooping` the table's Type bit), no
     /// deactivation pending, every clip and step `seconds` long.
     fn evade_step(
         playing: &mut crate::game::commands::animation::PlayingAnimation,
         seconds: f32,
     ) -> crate::game::commands::animation::AnimationStep {
         let length = move |_: i32| seconds;
-        let loops = |a: i32| crate::animation::is_animation_looping(&EvadeTables, a, None);
+        let loops = |a: i32| crate::animation::is_animation_looping(&EVADE_TABLES, a, None);
         playing.step(
-            &EvadeTables,
+            &EVADE_TABLES,
             &crate::game::commands::animation::PlayRows {
                 length: &length,
                 step_length: &length,
@@ -1686,7 +1680,7 @@ mod tests {
     fn play_miss_evade_reaction_needs_the_evade_clip() {
         let (mut w, attacker, target) = evade_pair();
         let mut f = crate::scripting::commands::Functions::new(&mut w);
-        f.data = Some(&EvadeTables);
+        f.data = Some(&EVADE_TABLES);
         assert_eq!(
             play_miss_evade_reaction(&mut f, attacker, target, None, false, || ODD),
             None
@@ -2957,36 +2951,22 @@ mod tests {
     }
 
     /// [`swing_rows`] as a table 104 whose rows follow a row 0 with this AttackerAnimation.
-    struct SwingData(Option<i32>);
-
-    impl crate::world::game::Data for SwingData {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != crate::game::swing::SWING_TABLE {
-                return None;
-            }
-            if row == crate::game::swing::NO_LIST_ANSWER {
-                return if column == "AttackerAnimation" { self.0 } else { None };
-            }
-            let r = swing_rows().get(usize::try_from(row - 1).ok()?).copied()?;
-            match column {
-                "WeaponWield" => i32::try_from(r.wield).ok(),
-                "AttackerResult" => i32::try_from(r.result).ok(),
-                "AttackerAnimation" => Some(r.animation),
-                _ => None,
-            }
+    fn swing_data(row_0: Option<i32>) -> crate::test_support::TableRows {
+        use crate::game::swing::{NO_LIST_ANSWER, SWING_TABLE};
+        let mut table = crate::test_support::TableRows::default();
+        if let Some(animation) = row_0 {
+            table = table.int(SWING_TABLE, "AttackerAnimation", NO_LIST_ANSWER, animation);
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
+        let mut ids = vec![NO_LIST_ANSWER];
+        for (index, r) in swing_rows().iter().enumerate() {
+            let row = index as i32 + 1;
+            ids.push(row);
+            table = table
+                .int(SWING_TABLE, "WeaponWield", row, i32::try_from(r.wield).unwrap())
+                .int(SWING_TABLE, "AttackerResult", row, i32::try_from(r.result).unwrap())
+                .int(SWING_TABLE, "AttackerAnimation", row, r.animation);
         }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-            (table == crate::game::swing::SWING_TABLE).then(|| swing_rows().len() as i32 + 1)
-        }
-        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-            (table == crate::game::swing::SWING_TABLE).then_some(index)
-        }
+        table.ids(SWING_TABLE, &ids)
     }
 
     /// `CombatAnimTable::PickNonRepeating` 0x00A3AFE0: a key with no rows (no list, or an empty one: 0x00A3AFF5..0x00A3B011)
@@ -2995,7 +2975,7 @@ mod tests {
     /// Attack v1.
     #[test]
     fn pick_non_repeating_0x00a3afe0_with_no_rows_answers_the_tables_row_0_and_keeps_the_last() {
-        let table = crate::game::swing::CombatAnimTable::load(&SwingData(Some(55)));
+        let table = crate::game::swing::CombatAnimTable::load(&swing_data(Some(55)));
         let mut p = SwingPick::default();
         assert_eq!(p.pick_non_repeating(&table, 1, 1, || 2), 12);
         assert_eq!(
@@ -3007,7 +2987,7 @@ mod tests {
         // The kept pick is still index 2 of the main-hand hits: the same key steps past it, (2 + 1 + 0 % 2) % 4.
         assert_eq!(p.pick_non_repeating(&table, 1, 1, || 0), 13);
 
-        let bare = crate::game::swing::CombatAnimTable::load(&SwingData(None));
+        let bare = crate::game::swing::CombatAnimTable::load(&swing_data(None));
         assert_eq!(
             SwingPick::default().pick_non_repeating(&bare, 3, 2, no_draw),
             0,

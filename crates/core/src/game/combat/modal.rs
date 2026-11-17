@@ -1424,37 +1424,30 @@ mod tests {
         );
     }
 
-    /// An item's ability (AbilityType 4) for `Kinded`.
+    /// An item's ability (AbilityType 4) for `KINDED_ROWS`.
     const ITEM_POWER: i32 = 500;
-    /// An ability with no AbilityType for `Kinded`.
+    /// An ability with no AbilityType for `KINDED_ROWS`.
     const UNTYPED: i32 = 600;
 
     /// abi_base's AbilityType alone: PLAIN and OTHER a talent's, ITEM_POWER an item's, UNTYPED none.
-    struct Kinded;
-
-    impl crate::world::game::Data for Kinded {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (TABLE_ABILITIES, "AbilityType", PLAIN | OTHER) => Some(TALENT_KIND),
-                (TABLE_ABILITIES, "AbilityType", ITEM_POWER) => Some(crate::game::combat::ability::ITEM_TYPE),
-                _ => None,
-            }
-        }
-        fn model_takes_appearance(&self, _: i32, _: i32) -> Option<bool> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const KINDED_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (TABLE_ABILITIES, "AbilityType", PLAIN, TALENT_KIND),
+            (TABLE_ABILITIES, "AbilityType", OTHER, TALENT_KIND),
+            (
+                TABLE_ABILITIES,
+                "AbilityType",
+                ITEM_POWER,
+                crate::game::combat::ability::ITEM_TYPE,
+            ),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// A mode switched on for `c` through `Engine_SetModalAbilityGUI`, whose last call is SetAbilityGuiAttribute(ability, 1).
     fn switch_on(world: &mut World, c: u32, ability: i32) {
         let mut f = Functions::new(world);
-        f.data = Some(&Kinded);
+        f.data = Some(&KINDED_ROWS);
         f.set_modal_ability(c, ability, true, false);
     }
 
@@ -1481,7 +1474,7 @@ mod tests {
         world.interface.quickbars.insert(c, Default::default());
         world.get_mut(c).unwrap().abilities.add_ability(UNTYPED);
         world.get_mut(c).unwrap().abilities.add_ability(ITEM_POWER);
-        let data: Option<&dyn crate::world::game::Data> = Some(&Kinded);
+        let data: Option<&dyn crate::world::game::Data> = Some(&KINDED_ROWS);
         for ability in [UNTYPED, OTHER, ITEM_POWER] {
             assert!(
                 !crate::game::combat::ability::find_instance(&world, data, c, ability),
@@ -1521,7 +1514,7 @@ mod tests {
                 item: 5,
             }],
         );
-        let data: Option<&dyn crate::world::game::Data> = Some(&Kinded);
+        let data: Option<&dyn crate::world::game::Data> = Some(&KINDED_ROWS);
         assert!(crate::game::combat::ability::find_instance(&world, data, c, ITEM_POWER));
         switch_on(&mut world, c, ITEM_POWER);
         assert_eq!(
@@ -1722,7 +1715,7 @@ mod tests {
         world.get_mut(c).unwrap().abilities.add_ability(ability);
     }
 
-    const KINDED: Option<&dyn crate::world::game::Data> = Some(&Kinded);
+    const KINDED: Option<&dyn crate::world::game::Data> = Some(&KINDED_ROWS);
 
     #[test]
     fn is_mode_on_0x0071a1a0_answers_minus_one_for_stats_without_their_creature_abilities() {
@@ -1761,7 +1754,7 @@ mod tests {
         assert_eq!(is_mode_on(&world, KINDED, c, OTHER), MODE_ON);
         assert!(order_sees_mode_on(&world, KINDED, c, OTHER));
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Kinded);
+        f.data = Some(&KINDED_ROWS);
         f.set_modal_ability(c, OTHER, false, false);
         assert_eq!(is_mode_on(&world, KINDED, c, OTHER), 0);
         assert!(!order_sees_mode_on(&world, KINDED, c, OTHER));

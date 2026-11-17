@@ -125,59 +125,60 @@ pub fn play_target(data: &dyn Data, row: i32, is_creature: bool, has: impl Fn(i3
 mod tests {
     use super::*;
 
-    struct Rows;
-
-    impl Data for Rows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (TABLE_ANIMATIONS, "State", 250) => Some(1),
-                (TABLE_ANIMATIONS, "State", 1) => Some(0),
-                (TABLE_ANIMATIONS, "Replacement", 100) => Some(110),
-                (TABLE_ANIMATIONS, "Replacement", 110) => Some(120),
-                (TABLE_ANIMATIONS, "Replacement", 130) => Some(0),
-                (1, "Replacement", 140) => Some(150),
-                (TABLE_ANIMATIONS, "State", 260) => Some(-1),
-                (1, "State", 140) => Some(1),
-                (TABLE_ANIMATIONS, "Type", 100 | 250 | 252 | 254) => Some(crate::animation::ANIM_TYPE_LOOPS),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            match (table, column, row) {
-                (TABLE_ANIMATIONS, "AnimName", 250) => Some("die".into()),
-                (TABLE_ANIMATIONS, "AnimName", 251) => Some(" \tDie Slow \t".into()),
-                (TABLE_ANIMATIONS, "AnimName", 252) => Some(" \t ".into()),
-                (TABLE_ANIMATIONS, "AnimName", 253) => Some("\ndie\n".into()),
-                (TABLE_ANIMATIONS, "AnimName", 254) => Some(String::new()),
-                (1, "AnimName", 140) => Some("other".into()),
-                _ => None,
-            }
-        }
-    }
+    /// The Animations table (and one row of table 1) as the tests below read it.
+    const ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (TABLE_ANIMATIONS, "State", 250, 1),
+            (TABLE_ANIMATIONS, "State", 1, 0),
+            (TABLE_ANIMATIONS, "Replacement", 100, 110),
+            (TABLE_ANIMATIONS, "Replacement", 110, 120),
+            (TABLE_ANIMATIONS, "Replacement", 130, 0),
+            (1, "Replacement", 140, 150),
+            (TABLE_ANIMATIONS, "State", 260, -1),
+            (1, "State", 140, 1),
+            (TABLE_ANIMATIONS, "Type", 100, crate::animation::ANIM_TYPE_LOOPS),
+            (TABLE_ANIMATIONS, "Type", 250, crate::animation::ANIM_TYPE_LOOPS),
+            (TABLE_ANIMATIONS, "Type", 252, crate::animation::ANIM_TYPE_LOOPS),
+            (TABLE_ANIMATIONS, "Type", 254, crate::animation::ANIM_TYPE_LOOPS),
+        ],
+        strings: &[
+            (TABLE_ANIMATIONS, "AnimName", 250, "die"),
+            (TABLE_ANIMATIONS, "AnimName", 251, " 	Die Slow 	"),
+            (TABLE_ANIMATIONS, "AnimName", 252, " 	 "),
+            (
+                TABLE_ANIMATIONS,
+                "AnimName",
+                253,
+                "
+die
+",
+            ),
+            (TABLE_ANIMATIONS, "AnimName", 254, ""),
+            (1, "AnimName", 140, "other"),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// A creature lies down by its row's State, and a row with no State does not (GetAnimState 0x005CA710 answers -1).
     #[test]
     fn a_row_with_state_one_lies_and_a_row_with_none_does_not() {
-        assert!(is_lying(&Rows, 250));
-        assert!(!is_lying(&Rows, 1));
-        assert_eq!(get_anim_state(&Rows, 999), -1);
+        assert!(is_lying(&ROWS, 250));
+        assert!(!is_lying(&ROWS, 1));
+        assert_eq!(get_anim_state(&ROWS, 999), -1);
     }
 
     /// A creature without a row plays its replacement once, never the replacement's own; a missing name is empty.
     #[test]
     fn a_missing_row_falls_back_one_replacement_only() {
         let has = |r: i32| r == 100 || r == 120;
-        assert_eq!(play_target(&Rows, 100, true, has), Some(100));
+        assert_eq!(play_target(&ROWS, 100, true, has), Some(100));
         // 110 is lacking and its replacement 120 is there, but 110 is asked for: its one hop reaches 120.
-        assert_eq!(play_target(&Rows, 110, true, has), Some(120));
+        assert_eq!(play_target(&ROWS, 110, true, has), Some(120));
         // 100 lacking: its replacement 110 is lacking too, and 110's own replacement is not followed.
-        assert_eq!(play_target(&Rows, 100, true, |r| r == 120), None);
-        assert_eq!(play_target(&Rows, 110, false, |r| r == 120), None);
-        assert_eq!(name_or_empty(&Rows, 7), "");
-        assert_eq!(name_or_empty(&Rows, 250), "die");
+        assert_eq!(play_target(&ROWS, 100, true, |r| r == 120), None);
+        assert_eq!(play_target(&ROWS, 110, false, |r| r == 120), None);
+        assert_eq!(name_or_empty(&ROWS, 7), "");
+        assert_eq!(name_or_empty(&ROWS, 250), "die");
     }
 
     /// The null stub 0x004137B0 at vtable +0x10 answers "not a creature" for any non-creature object, whatever row it is asked:
@@ -191,18 +192,18 @@ mod tests {
         };
         for row in [100, 0x1_0064, 7] {
             asked.borrow_mut().clear();
-            assert_eq!(play_target(&Rows, row, false, has), None);
+            assert_eq!(play_target(&ROWS, row, false, has), None);
             assert_eq!(*asked.borrow(), [row], "only the row itself is asked");
         }
         // A creature (Stub::ReturnThis 0x0079AF30) lacking the same row does take its replacement, the row masked to 16 bits.
-        assert_eq!(play_target(&Rows, 100, true, |r| r == 110), Some(110));
-        assert_eq!(play_target(&Rows, 0x1_0064, true, |r| r == 110), Some(110));
+        assert_eq!(play_target(&ROWS, 100, true, |r| r == 110), Some(110));
+        assert_eq!(play_target(&ROWS, 0x1_0064, true, |r| r == 110), Some(110));
     }
 
     /// GetAnimNameOrEmpty (0x005CB810) answers the row's AnimName from the Animations table.
     #[test]
     fn a_row_answers_its_anim_name() {
-        assert_eq!(name_or_empty(&Rows, 250), "die");
+        assert_eq!(name_or_empty(&ROWS, 250), "die");
     }
 
     /// The name is trimmed of spaces and tabs at both ends only (0x005CB5C2 with the set at 0x00ADEE0C); inner spaces and
@@ -210,47 +211,47 @@ mod tests {
     #[test]
     fn the_anim_name_is_trimmed_of_spaces_and_tabs_only() {
         assert_eq!(ANIM_NAME_TRIM, [' ', '\t']);
-        assert_eq!(name_or_empty(&Rows, 251), "Die Slow");
-        assert_eq!(name_or_empty(&Rows, 253), "\ndie\n");
+        assert_eq!(name_or_empty(&ROWS, 251), "Die Slow");
+        assert_eq!(name_or_empty(&ROWS, 253), "\ndie\n");
     }
 
     /// A row the table lacks, a row with no AnimName, or a name only another table has answers empty (0x005CB73A).
     #[test]
     fn a_missing_anim_name_answers_empty() {
-        assert_eq!(name_or_empty(&Rows, 9999), "", "row the table lacks");
-        assert_eq!(name_or_empty(&Rows, 100), "", "row with no name");
-        assert_eq!(name_or_empty(&Rows, 140), "", "only table 1 has it");
+        assert_eq!(name_or_empty(&ROWS, 9999), "", "row the table lacks");
+        assert_eq!(name_or_empty(&ROWS, 100), "", "row with no name");
+        assert_eq!(name_or_empty(&ROWS, 140), "", "only table 1 has it");
     }
 
     /// The found flag is dropped (0x005CB815): a name of only spaces and tabs answers the same as no row.
     #[test]
     fn a_blank_anim_name_answers_like_no_row() {
-        assert_eq!(name_or_empty(&Rows, 252), name_or_empty(&Rows, 9999));
-        assert_eq!(name_or_empty(&Rows, 252), "");
+        assert_eq!(name_or_empty(&ROWS, 252), name_or_empty(&ROWS, 9999));
+        assert_eq!(name_or_empty(&ROWS, 252), "");
     }
 
     /// 0x005CB767 / 0x005CB76A: a row with an AnimName cell in worksheet 0 is found, with its name.
     #[test]
     fn get_anim_name_0x005cb720_a_named_row_is_found_with_its_name() {
-        assert_eq!(get_anim_name(&Rows, 250).as_deref(), Some("die"));
+        assert_eq!(get_anim_name(&ROWS, 250).as_deref(), Some("die"));
     }
 
     /// LoadAnimNames files the name trimmed of [`ANIM_NAME_TRIM`] at both ends (0x005CB5C2), case, inner spaces and other
     /// whitespace kept, not lowercased.
     #[test]
     fn get_anim_name_0x005cb720_answers_the_name_trimmed_of_spaces_and_tabs_only() {
-        assert_eq!(get_anim_name(&Rows, 251).as_deref(), Some("Die Slow"));
-        assert_eq!(get_anim_name(&Rows, 253).as_deref(), Some("\ndie\n"));
+        assert_eq!(get_anim_name(&ROWS, 251).as_deref(), Some("Die Slow"));
+        assert_eq!(get_anim_name(&ROWS, 253).as_deref(), Some("\ndie\n"));
     }
 
     /// The trim (0x005CB5C2) comes before the row is filed (0x005CB5DA) and throws on a name that is empty or only spaces
     /// and tabs: no name is filed under such a row, so it is not found, and a found name is never empty.
     #[test]
     fn get_anim_name_0x005cb720_an_empty_or_blank_name_is_not_found() {
-        assert_eq!(get_anim_name(&Rows, 254), None, "empty");
-        assert_eq!(get_anim_name(&Rows, 252), None, "only spaces and tabs");
+        assert_eq!(get_anim_name(&ROWS, 254), None, "empty");
+        assert_eq!(get_anim_name(&ROWS, 252), None, "only spaces and tabs");
         for row in [250, 251, 253] {
-            assert!(get_anim_name(&Rows, row).is_some_and(|name| !name.is_empty()));
+            assert!(get_anim_name(&ROWS, row).is_some_and(|name| !name.is_empty()));
         }
     }
 
@@ -258,18 +259,18 @@ mod tests {
     #[test]
     fn get_anim_name_0x005cb720_a_row_not_found_answers_the_empty_string() {
         for row in [9999, 100, 140, 252, 254] {
-            assert_eq!(get_anim_name(&Rows, row), None);
-            assert_eq!(name_or_empty(&Rows, row), "");
+            assert_eq!(get_anim_name(&ROWS, row), None);
+            assert_eq!(name_or_empty(&ROWS, row), "");
         }
-        assert_eq!(name_or_empty(&Rows, 251), get_anim_name(&Rows, 251).unwrap());
+        assert_eq!(name_or_empty(&ROWS, 251), get_anim_name(&ROWS, 251).unwrap());
     }
 
     /// 0x005CB75B to 0x005CB73A: a row the table lacks, one with no AnimName, or a name only worksheet 1 has is not found.
     #[test]
     fn get_anim_name_0x005cb720_a_row_with_no_cell_is_not_found() {
-        assert_eq!(get_anim_name(&Rows, 9999), None);
-        assert_eq!(get_anim_name(&Rows, 100), None);
-        assert_eq!(get_anim_name(&Rows, 140), None);
+        assert_eq!(get_anim_name(&ROWS, 9999), None);
+        assert_eq!(get_anim_name(&ROWS, 100), None);
+        assert_eq!(get_anim_name(&ROWS, 140), None);
     }
 
     /// `AnimBase::IsAnimationLooping` (0x00A5E966) with a model: an unfound row does not loop, though its Type has
@@ -279,18 +280,18 @@ mod tests {
     fn get_anim_name_0x005cb720_its_found_flag_decides_is_animation_looping() {
         use crate::animation::is_animation_looping;
         for row in [100, 252, 254] {
-            assert!(!is_animation_looping(&Rows, row, Some(None)));
-            assert!(!is_animation_looping(&Rows, row, Some(Some(true))));
+            assert!(!is_animation_looping(&ROWS, row, Some(None)));
+            assert!(!is_animation_looping(&ROWS, row, Some(Some(true))));
         }
-        assert!(is_animation_looping(&Rows, 250, Some(None)));
-        assert!(!is_animation_looping(&Rows, 250, Some(Some(false))));
+        assert!(is_animation_looping(&ROWS, 250, Some(None)));
+        assert!(!is_animation_looping(&ROWS, 250, Some(Some(false))));
         assert!(
-            is_animation_looping(&Rows, 251, Some(Some(true))),
+            is_animation_looping(&ROWS, 251, Some(Some(true))),
             "no Type bit, the node loops"
         );
-        assert!(!is_animation_looping(&Rows, 251, Some(None)));
+        assert!(!is_animation_looping(&ROWS, 251, Some(None)));
         assert!(
-            is_animation_looping(&Rows, 100, None),
+            is_animation_looping(&ROWS, 100, None),
             "no model asks only the Type bit"
         );
     }
@@ -298,64 +299,64 @@ mod tests {
     /// GetAnimState (0x005CA710) answers the row's State cell from the Animations table, a stored 0 as 0.
     #[test]
     fn a_row_answers_its_state_cell() {
-        assert_eq!(get_anim_state(&Rows, 250), STATE_LYING);
-        assert_eq!(get_anim_state(&Rows, 1), 0);
+        assert_eq!(get_anim_state(&ROWS, 250), STATE_LYING);
+        assert_eq!(get_anim_state(&ROWS, 1), 0);
     }
 
     /// A row with no State, a row the table lacks, or a cell only another table has answers -1 (0x005CA735).
     #[test]
     fn a_missing_state_answers_minus_one() {
-        assert_eq!(get_anim_state(&Rows, 100), -1, "row without the cell");
-        assert_eq!(get_anim_state(&Rows, 9999), -1, "row the table lacks");
-        assert_eq!(get_anim_state(&Rows, 140), -1, "only table 1 has it");
-        assert!(!is_lying(&Rows, 140));
+        assert_eq!(get_anim_state(&ROWS, 100), -1, "row without the cell");
+        assert_eq!(get_anim_state(&ROWS, 9999), -1, "row the table lacks");
+        assert_eq!(get_anim_state(&ROWS, 140), -1, "only table 1 has it");
+        assert!(!is_lying(&ROWS, 140));
     }
 
     /// A stored State of -1 answers -1, the same as none.
     #[test]
     fn a_stored_minus_one_state_answers_like_none() {
-        assert_eq!(get_anim_state(&Rows, 260), get_anim_state(&Rows, 9999));
-        assert_eq!(get_anim_state(&Rows, 260), -1);
+        assert_eq!(get_anim_state(&ROWS, 260), get_anim_state(&ROWS, 9999));
+        assert_eq!(get_anim_state(&ROWS, 260), -1);
     }
 
     /// The row is looked up as given, not masked (0x005CA71E pushes it unchanged).
     #[test]
     fn the_state_row_is_looked_up_unmasked() {
-        assert_eq!(get_anim_state(&Rows, 0x1_0000 | 250), -1);
-        assert!(!is_lying(&Rows, 0x1_0000 | 250));
-        assert!(is_lying(&Rows, 250));
+        assert_eq!(get_anim_state(&ROWS, 0x1_0000 | 250), -1);
+        assert!(!is_lying(&ROWS, 0x1_0000 | 250));
+        assert!(is_lying(&ROWS, 250));
     }
 
     /// GetAnimReplacement (0x005CA6E0) answers the row's Replacement cell from the Animations table (table 0).
     #[test]
     fn a_row_answers_its_replacement_cell() {
-        assert_eq!(get_anim_replacement(&Rows, 100), 110);
-        assert_eq!(get_anim_replacement(&Rows, 110), 120);
+        assert_eq!(get_anim_replacement(&ROWS, 100), 110);
+        assert_eq!(get_anim_replacement(&ROWS, 110), 120);
     }
 
     /// A row with no Replacement, a row the table lacks, or a cell only another table has answers 0, never a failure
     /// (GetInt's false masked to 0 at 0x005CA6FC).
     #[test]
     fn a_missing_replacement_answers_zero() {
-        assert_eq!(get_anim_replacement(&Rows, 250), 0, "row without the cell");
-        assert_eq!(get_anim_replacement(&Rows, 9999), 0, "row the table lacks");
-        assert_eq!(get_anim_replacement(&Rows, 140), 0, "only table 1 has it");
+        assert_eq!(get_anim_replacement(&ROWS, 250), 0, "row without the cell");
+        assert_eq!(get_anim_replacement(&ROWS, 9999), 0, "row the table lacks");
+        assert_eq!(get_anim_replacement(&ROWS, 140), 0, "only table 1 has it");
     }
 
     /// A stored Replacement of 0 answers 0, the same as none.
     #[test]
     fn a_stored_zero_replacement_answers_zero_like_none() {
-        assert_eq!(get_anim_replacement(&Rows, 130), get_anim_replacement(&Rows, 250));
-        assert_eq!(get_anim_replacement(&Rows, 130), 0);
+        assert_eq!(get_anim_replacement(&ROWS, 130), get_anim_replacement(&ROWS, 250));
+        assert_eq!(get_anim_replacement(&ROWS, 130), 0);
     }
 
     /// The row is looked up as given, not masked to 16 bits (0x005CA6EE pushes it unchanged); CCObject::Play masks it
     /// before asking.
     #[test]
     fn the_row_is_looked_up_unmasked() {
-        assert_eq!(get_anim_replacement(&Rows, 0x1_0064), 0);
-        assert_eq!(get_anim_replacement(&Rows, 0x1_0064 & 0xffff), 110);
-        assert_eq!(play_target(&Rows, 0x1_0064, true, |r| r == 110), Some(110));
+        assert_eq!(get_anim_replacement(&ROWS, 0x1_0064), 0);
+        assert_eq!(get_anim_replacement(&ROWS, 0x1_0064 & 0xffff), 110);
+        assert_eq!(play_target(&ROWS, 0x1_0064, true, |r| r == 110), Some(110));
     }
 
     fn named(rows: &[(i32, Option<&str>)]) -> Option<Vec<(i32, Option<String>)>> {
@@ -450,30 +451,20 @@ mod tests {
 
     /// An Animations table of its own for GetAnimationId: rows 10 and 20 share a name once trimmed and lowercased, row 30
     /// has its own and row 40 none.
-    struct Shared;
+    const SHARED: crate::test_support::Tables = crate::test_support::Tables {
+        strings: &[
+            (TABLE_ANIMATIONS, "AnimName", 10, "Pause"),
+            (TABLE_ANIMATIONS, "AnimName", 20, " pause	"),
+            (TABLE_ANIMATIONS, "AnimName", 30, "walk"),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
-    impl Data for Shared {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            match (table, column, row) {
-                (TABLE_ANIMATIONS, "AnimName", 10) => Some("Pause".into()),
-                (TABLE_ANIMATIONS, "AnimName", 20) => Some(" pause\t".into()),
-                (TABLE_ANIMATIONS, "AnimName", 30) => Some("walk".into()),
-                _ => None,
-            }
-        }
-    }
-
-    /// The event's id as GetAnimationId (0x00694C40) makes it for the clip played for `row`: GetAnimId over Shared's rows.
+    /// The event's id as GetAnimationId (0x00694C40) makes it for the clip played for `row`: GetAnimId over [`SHARED`]'s rows.
     fn event_id(row: i32) -> i32 {
         let names = OnceLock::new();
-        let load = || Some([10, 20, 30, 40].map(|r| (r, Shared.m2da_string(TABLE_ANIMATIONS, "AnimName", r, ""))));
-        get_animation_id(&Shared, row, |name| get_anim_id(&names, load, name))
+        let load = || Some([10, 20, 30, 40].map(|r| (r, SHARED.m2da_string(TABLE_ANIMATIONS, "AnimName", r, ""))));
+        get_animation_id(&SHARED, row, |name| get_anim_id(&names, load, name))
     }
 
     /// AnimationEvent::GetAnimationId 0x00694C40: GetAnimId 0x005CB780 of the event's clip name (+0x18), which for the clip
@@ -519,16 +510,16 @@ mod tests {
     #[test]
     fn a_rows_trimmed_name_finds_the_row_back() {
         let names = OnceLock::new();
-        let load = || Some((250..254).map(|r| (r, Rows.m2da_string(TABLE_ANIMATIONS, "AnimName", r, ""))));
-        assert_eq!(get_anim_id(&names, load, &name_or_empty(&Rows, 251)), 251);
-        assert_eq!(get_anim_id(&names, load, &name_or_empty(&Rows, 250)), 250);
-        assert_eq!(get_anim_id(&names, load, &name_or_empty(&Rows, 253)), 253);
+        let load = || Some((250..254).map(|r| (r, ROWS.m2da_string(TABLE_ANIMATIONS, "AnimName", r, ""))));
+        assert_eq!(get_anim_id(&names, load, &name_or_empty(&ROWS, 251)), 251);
+        assert_eq!(get_anim_id(&names, load, &name_or_empty(&ROWS, 250)), 250);
+        assert_eq!(get_anim_id(&names, load, &name_or_empty(&ROWS, 253)), 253);
     }
 
     /// The stub only matters on the fallback: a non-creature that has the row asked plays it.
     #[test]
     fn a_non_creature_plays_a_row_it_has() {
-        assert_eq!(play_target(&Rows, 100, false, |r| r == 100), Some(100));
-        assert_eq!(play_target(&Rows, 250, false, |r| r == 250), Some(250));
+        assert_eq!(play_target(&ROWS, 100, false, |r| r == 100), Some(100));
+        assert_eq!(play_target(&ROWS, 250, false, |r| r == 250), Some(250));
     }
 }

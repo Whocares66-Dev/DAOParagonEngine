@@ -1581,10 +1581,6 @@ mod tests {
         assert!(is_not_deathblowing(&world, c));
     }
 
-    /// The tables `OnSyncEffectApplied` (0x006B9170) reads: apr_base's OverrideTree, named for one appearance row and empty
-    /// for another, and syncabilityanimations' DwarfOffset of one ability.
-    struct SyncRows;
-
     /// Fixture: an appearance row whose OverrideTree names a sync tree.
     const TREE_ROW: i32 = 40;
     /// Fixture: an appearance row whose OverrideTree is empty.
@@ -1595,24 +1591,21 @@ mod tests {
     /// Fixture: a dwarf offset the holder's record holds before the start.
     const HELD_OFFSET: f32 = 2.0;
 
-    impl crate::world::game::Data for SyncRows {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            (table == crate::game::sync::TABLE_SYNC_ABILITIES
-                && column == crate::game::combat::deathblow::COLUMN_DWARF_OFFSET
-                && row == SYNC_ABILITY)
-                .then_some(TABLE_OFFSET)
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            match (table, column, row) {
-                (crate::TABLE_APPEARANCE, "OverrideTree", TREE_ROW) => Some("sync_tree".to_owned()),
-                (crate::TABLE_APPEARANCE, "OverrideTree", EMPTY_TREE_ROW) => Some(String::new()),
-                _ => None,
-            }
-        }
-    }
+    /// The tables `OnSyncEffectApplied` (0x006B9170) reads: apr_base's OverrideTree, named for one appearance row and empty
+    /// for another, and syncabilityanimations' DwarfOffset of one ability.
+    const SYNC_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[(
+            crate::game::sync::TABLE_SYNC_ABILITIES,
+            crate::game::combat::deathblow::COLUMN_DWARF_OFFSET,
+            SYNC_ABILITY,
+            TABLE_OFFSET,
+        )],
+        strings: &[
+            (crate::TABLE_APPEARANCE, "OverrideTree", TREE_ROW, "sync_tree"),
+            (crate::TABLE_APPEARANCE, "OverrideTree", EMPTY_TREE_ROW, ""),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// A sync effect made by `creator` with `partner` its object 1, its engine ints 0 and 3.
     fn sync_effect(creator: u32, partner: u32, int0: i32, int3: i32) -> EffectData {
@@ -1641,7 +1634,7 @@ mod tests {
         let creator = w.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
         w.get_mut(creator).unwrap().appearance = TREE_ROW;
         let mut e = sync_effect(creator, holder, 0, 0);
-        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SYNC_ROWS, holder, &mut e);
         assert!(mark(&e, SYNC_FLAG_TREE_ADDED));
     }
 
@@ -1659,7 +1652,7 @@ mod tests {
         let unnamed = w.add(ObjectType::Creature, "u", "", 0, Vec3::ZERO);
         for creator in [holder, door, empty, unnamed] {
             let mut e = sync_effect(creator, holder, 0, 0);
-            s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+            s_effects_holder_on_sync_effect_applied(&mut w, &SYNC_ROWS, holder, &mut e);
             assert!(!mark(&e, SYNC_FLAG_TREE_ADDED), "creator {creator}");
         }
     }
@@ -1676,7 +1669,7 @@ mod tests {
         let offset = |w: &World| w.sync_align(holder).and_then(|s| s.record()).map(|r| r.dwarf_offset);
         w.sync_align_mut(holder).set_dwarf_offset(HELD_OFFSET);
         let mut e = sync_effect(holder, human, 0, 1);
-        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SYNC_ROWS, holder, &mut e);
         assert_eq!(
             offset(&w),
             Some(1.0),
@@ -1684,7 +1677,7 @@ mod tests {
         );
         w.sync_align_mut(holder).set_dwarf_offset(HELD_OFFSET);
         let mut e = sync_effect(holder, dwarf, 0, 1);
-        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SYNC_ROWS, holder, &mut e);
         assert_eq!(offset(&w), Some(TABLE_OFFSET));
     }
 
@@ -1699,10 +1692,10 @@ mod tests {
         w.sync_align_mut(holder).set_dwarf_offset(HELD_OFFSET);
         let offset = |w: &World| w.sync_align(holder).and_then(|s| s.record()).map(|r| r.dwarf_offset);
         let mut made_by_other = sync_effect(other, other, 0, 1);
-        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut made_by_other);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SYNC_ROWS, holder, &mut made_by_other);
         assert_eq!(offset(&w), Some(HELD_OFFSET));
         let mut interpolated = sync_effect(holder, other, 0, 0);
-        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut interpolated);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SYNC_ROWS, holder, &mut interpolated);
         assert_eq!(offset(&w), Some(HELD_OFFSET));
     }
 
@@ -1715,7 +1708,7 @@ mod tests {
         let other = w.add(ObjectType::Creature, "o", "", 0, Vec3::ZERO);
         for (creator, int3) in [(holder, 0), (holder, 1), (other, 0), (other, 1)] {
             let mut e = sync_effect(creator, other, 0, int3);
-            s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+            s_effects_holder_on_sync_effect_applied(&mut w, &SYNC_ROWS, holder, &mut e);
             assert!(mark(&e, SYNC_FLAG_STARTED), "creator {creator}, int 3 {int3}");
         }
     }
@@ -1727,7 +1720,7 @@ mod tests {
         let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
         let other = w.add(ObjectType::Creature, "o", "", 0, Vec3::ZERO);
         let mut e = sync_effect(other, other, UNCOLLIDE, 0);
-        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SYNC_ROWS, holder, &mut e);
         assert!(mark(&e, SYNC_FLAG_UNCOLLIDED));
         let o = w.get(holder).unwrap();
         assert_eq!(o.state.get(crate::ai::movement::INTERACTION_COUNT), Some(&0));
@@ -1743,7 +1736,7 @@ mod tests {
         let before = w.get(holder).unwrap().state.clone();
         for int0 in [0, 2] {
             let mut e = sync_effect(other, other, int0, 0);
-            s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+            s_effects_holder_on_sync_effect_applied(&mut w, &SYNC_ROWS, holder, &mut e);
             assert!(!mark(&e, SYNC_FLAG_UNCOLLIDED), "int 0 {int0}");
             assert_eq!(w.get(holder).unwrap().state, before, "int 0 {int0}");
         }
@@ -1761,7 +1754,7 @@ mod tests {
             w.get_mut(holder).unwrap().creature.lunging = true;
             w.get_mut(other).unwrap().creature.lunging = true;
             let mut e = sync_effect(other, other, int0, int3);
-            s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+            s_effects_holder_on_sync_effect_applied(&mut w, &SYNC_ROWS, holder, &mut e);
             assert!(!w.get(holder).unwrap().creature.lunging, "int 0 {int0}, int 3 {int3}");
             assert!(w.get(other).unwrap().creature.lunging, "only the holder's");
             assert_eq!(w.sync_requests, [SyncRequest::ClearRootMotionFlags(holder)]);
@@ -1778,9 +1771,9 @@ mod tests {
         let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
         let other = w.add(ObjectType::Creature, "o", "", 0, Vec3::ZERO);
         let mut e = sync_effect(other, other, 0, 0);
-        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SYNC_ROWS, holder, &mut e);
         let mut e = sync_effect(holder, holder, 0, 0);
-        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, other, &mut e);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SYNC_ROWS, other, &mut e);
         w.sync_requests.push(SyncRequest::RebaseRootMotion(holder));
         w.root_motion_replaced(holder);
         assert_eq!(
@@ -2067,7 +2060,7 @@ mod tests {
         let creator = w.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
         w.get_mut(creator).unwrap().appearance = TREE_ROW;
         let mut e = flagged_sync(creator, [0, 1, 0]);
-        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SYNC_ROWS), holder, &mut e);
         assert_eq!(
             w.sync_effects_removed,
             [SyncEffectRemoved {
@@ -2092,7 +2085,7 @@ mod tests {
         let gone = 999;
         for creator in [door, empty, gone] {
             let mut e = flagged_sync(creator, [0, 1, 0]);
-            s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+            s_effects_holder_on_sync_effect_removed(&mut w, Some(&SYNC_ROWS), holder, &mut e);
             assert!(!mark(&e, SYNC_FLAG_TREE_ADDED), "creator {creator}");
         }
         assert!(w.sync_effects_removed.is_empty());
@@ -2106,7 +2099,7 @@ mod tests {
         let creator = w.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
         w.get_mut(creator).unwrap().appearance = TREE_ROW;
         let mut e = flagged_sync(creator, [0, 0, 0]);
-        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SYNC_ROWS), holder, &mut e);
         assert!(w.sync_effects_removed.is_empty());
     }
 
@@ -2117,7 +2110,7 @@ mod tests {
         let mut w = World::default();
         let holder = uncollided_holder(&mut w);
         let mut e = flagged_sync(holder, [0, 0, 1]);
-        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SYNC_ROWS), holder, &mut e);
         assert!(!mark(&e, SYNC_FLAG_UNCOLLIDED));
         let o = w.get(holder).unwrap();
         assert_eq!(o.state.get(crate::ai::movement::INTERACTION_COUNT), Some(&1));
@@ -2131,7 +2124,7 @@ mod tests {
         let mut w = World::default();
         let holder = uncollided_holder(&mut w);
         let mut e = flagged_sync(holder, [0, 0, 0]);
-        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SYNC_ROWS), holder, &mut e);
         let o = w.get(holder).unwrap();
         assert_eq!(o.state.get(crate::ai::movement::INTERACTION_COUNT), Some(&0));
         assert_eq!(o.state.get(crate::ai::movement::MANUAL_PLACEMENT), Some(&1));
@@ -2144,7 +2137,7 @@ mod tests {
         let mut w = World::default();
         let holder = paired_holder(&mut w);
         let mut e = flagged_sync(holder, [1, 0, 0]);
-        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SYNC_ROWS), holder, &mut e);
         assert!(!mark(&e, SYNC_FLAG_STARTED));
         assert_eq!(
             w.sync_effects_removed,
@@ -2163,7 +2156,7 @@ mod tests {
         let mut w = World::default();
         let holder = paired_holder(&mut w);
         let mut e = flagged_sync(holder, [0, 0, 0]);
-        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SYNC_ROWS), holder, &mut e);
         assert!(w.sync_effects_removed.is_empty());
         assert!(w.sync_rate_runs(holder));
     }
@@ -2177,7 +2170,7 @@ mod tests {
         let creator = w.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
         w.get_mut(creator).unwrap().appearance = TREE_ROW;
         let mut e = flagged_sync(creator, [1, 1, 1]);
-        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SYNC_ROWS), holder, &mut e);
         assert_eq!(
             w.sync_effects_removed,
             [SyncEffectRemoved {
@@ -2201,7 +2194,7 @@ mod tests {
         let creator = w.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
         w.get_mut(creator).unwrap().appearance = TREE_ROW;
         let mut e = flagged_sync(creator, [2, 2, 2]);
-        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SYNC_ROWS), holder, &mut e);
         assert_eq!(e.marks, [2, 2, 2]);
         assert!(w.sync_effects_removed.is_empty());
         assert_eq!(
@@ -2216,7 +2209,7 @@ mod tests {
         let mut w = World::default();
         let door = w.add(ObjectType::Placeable, "d", "", 0, Vec3::ZERO);
         let mut e = flagged_sync(door, [1, 0, 1]);
-        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), door, &mut e);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SYNC_ROWS), door, &mut e);
         assert_eq!(e.marks, [1, 0, 1]);
         assert!(w.sync_effects_removed.is_empty());
     }
@@ -2288,7 +2281,7 @@ mod tests {
             execute_effect_takes_sync_flags(&mut w, holder, SCRIPTED_KIND, looping);
             assert!(!mark(&w.get(holder).unwrap().effects[0], SYNC_FLAG_TREE_ADDED));
             let mut f = Functions::new(&mut w);
-            f.data = Some(&SyncRows);
+            f.data = Some(&SYNC_ROWS);
             f.end_effect(holder, 7, false);
             let expected: Vec<SyncEffectRemoved> = left
                 .then_some(SyncEffectRemoved {

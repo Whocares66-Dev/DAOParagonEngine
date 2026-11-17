@@ -439,23 +439,13 @@ mod tests {
 
     /// Every apr_base row with a `PerSpace` of 0.5 and every ring offset `offset`: a range to a placeable of 1.5 + 0.0 + 0.5 =
     /// 2.0 exactly.
-    struct Spaces {
-        offset: Option<f32>,
-    }
-
-    impl crate::world::game::Data for Spaces {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-            match (table, column) {
-                (crate::game::combat::attack::TABLE_APPEARANCE, "PerSpace") => Some(0.5),
-                (crate::game::combat::attack::TABLE_APPEARANCE, "MeleeRingOffset") => self.offset,
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
+    fn spaces(offset: Option<f32>) -> crate::test_support::TableRows {
+        use crate::game::combat::attack::TABLE_APPEARANCE;
+        use crate::test_support::{ANY, TableRows};
+        let rows = TableRows::default().float(TABLE_APPEARANCE, "PerSpace", ANY, 0.5);
+        match offset {
+            Some(offset) => rows.float(TABLE_APPEARANCE, "MeleeRingOffset", ANY, offset),
+            None => rows,
         }
     }
 
@@ -543,7 +533,7 @@ mod tests {
     /// the near centre.
     #[test]
     fn a_creature_target_is_measured_from_its_nearest_ring_0x006a842b() {
-        let data = Spaces { offset: Some(0.4) };
+        let data = spaces(Some(0.4));
         let (mut w, hero, foe) = fight(Vec3::new(4.0, 0.0, 0.0));
         let point = Vec3::new(0.5, 0.0, 0.0);
         w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
@@ -556,7 +546,7 @@ mod tests {
     /// appearance row's ring offset and personal space. The range is 1.5 + 0.0 + the hero's 0.5 = 2.0.
     #[test]
     fn a_non_creature_target_is_never_measured_from_a_ring_0x006a841c() {
-        let data = Spaces { offset: Some(0.5) };
+        let data = spaces(Some(0.5));
         let (mut w, hero, _) = fight(Vec3::new(1.0, 0.0, 0.0));
         let chest = chest(&mut w, hero, Vec3::new(1.9, 0.0, 0.0));
         w.get_mut(chest).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
@@ -594,7 +584,7 @@ mod tests {
     /// The creature must be strictly nearer than the range (`FCOMPP`, `TEST AH, 0x41` at 0x006A84C4): exactly 2.0 m fails.
     #[test]
     fn the_creature_exactly_at_the_range_is_out_0x006a84c4() {
-        let data = Spaces { offset: None };
+        let data = spaces(None);
         let (mut w, hero, _) = fight(Vec3::new(1.0, 0.0, 0.0));
         let chest = chest(&mut w, hero, Vec3::new(2.0, 0.0, 0.0));
         let point = Vec3::new(1.0, 0.0, 0.0);
@@ -606,7 +596,7 @@ mod tests {
     /// The point must be strictly nearer too (0x006A84E0): a creature within range whose point is 2.0 m off the target is out.
     #[test]
     fn the_point_must_be_strictly_within_the_range_too_0x006a84e0() {
-        let data = Spaces { offset: None };
+        let data = spaces(None);
         let (mut w, hero, _) = fight(Vec3::new(1.0, 0.0, 0.0));
         let chest = chest(&mut w, hero, Vec3::new(1.0, 0.0, 0.0));
         assert_eq!(asked(&mut w, &data, hero, Vec3::new(3.0, 0.0, 0.0), false), None);
@@ -639,25 +629,13 @@ mod tests {
 
     /// Every apr_base row with a `PerSpace` of `space` and ring 0 closed all round (a disabled arc of 360 degrees, which
     /// `NearestUsableRing` 0x007CC1A0 passes over), 0.4 m along the facing.
-    struct Closed {
-        space: f32,
-    }
-
-    impl crate::world::game::Data for Closed {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-            match (table, column) {
-                (crate::game::combat::attack::TABLE_APPEARANCE, "PerSpace") => Some(self.space),
-                (crate::game::combat::attack::TABLE_APPEARANCE, "MeleeRingDisabledEnd") => Some(360.0),
-                (crate::game::combat::attack::TABLE_APPEARANCE, "MeleeRingOffset") => Some(0.4),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn closed(space: f32) -> crate::test_support::TableRows {
+        use crate::game::combat::attack::TABLE_APPEARANCE;
+        use crate::test_support::{ANY, TableRows};
+        TableRows::default()
+            .float(TABLE_APPEARANCE, "PerSpace", ANY, space)
+            .float(TABLE_APPEARANCE, "MeleeRingDisabledEnd", ANY, 360.0)
+            .float(TABLE_APPEARANCE, "MeleeRingOffset", ANY, 0.4)
     }
 
     /// Slot 0x6C (0x006A83DD) is `CCObject::IsActive` (0x00699FA0): a target switched off, or one whose deactivation is
@@ -684,7 +662,7 @@ mod tests {
     /// nearer.
     #[test]
     fn a_creature_with_no_usable_ring_is_measured_from_its_position_0x006a8432() {
-        let data = Closed { space: 0.5 };
+        let data = closed(0.5);
         let (mut w, hero, foe) = fight(Vec3::new(2.6, 0.0, 0.0));
         w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
         let point = Vec3::new(0.5, 0.0, 0.0);
@@ -698,9 +676,7 @@ mod tests {
     /// 2.0, then 2.0 + s down to 2.5): a target 2.5 m off is within the range, one 2.5 + 2^-22 m off is at it and out.
     #[test]
     fn the_range_is_rounded_to_a_float_once_0x006a84aa() {
-        let data = Closed {
-            space: 0.5 + f32::EPSILON,
-        };
+        let data = closed(0.5 + f32::EPSILON);
         let (mut w, hero, foe) = fight(Vec3::new(2.5, 0.0, 0.0));
         let point = Vec3::new(0.5, 0.0, 0.0);
         assert_eq!(asked(&mut w, &data, hero, point, false), Some(foe));
@@ -717,7 +693,7 @@ mod tests {
     /// an offset of 0.5 puts the centre 0.3 m before the target along its facing, here toward the hero.
     #[test]
     fn the_direction_aims_at_the_rings_centre_0x00a637bc() {
-        let data = Spaces { offset: Some(0.5) };
+        let data = spaces(Some(0.5));
         let (mut w, _, foe) = fight(Vec3::new(4.0, 3.0, 0.0));
         w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
         let mut f = Functions::new(&mut w);
@@ -733,7 +709,7 @@ mod tests {
     /// (`GetStrikePoint` 0x006A4EA0), whatever its ring offset.
     #[test]
     fn a_target_with_no_usable_ring_is_aimed_at_its_position_0x006a4ea0() {
-        let data = Closed { space: 0.5 };
+        let data = closed(0.5);
         let (mut w, _, foe) = fight(Vec3::new(4.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
         let mut f = Functions::new(&mut w);
@@ -745,7 +721,7 @@ mod tests {
     /// stands (`CCPlaceable::GetStrikePoint` 0x0074D580, no crust hook node), whatever its appearance row's ring offset.
     #[test]
     fn a_placeable_target_is_aimed_at_by_its_own_slot_29_0x00a637bc() {
-        let data = Spaces { offset: Some(0.4) };
+        let data = spaces(Some(0.4));
         let (mut w, hero, _) = fight(Vec3::new(1.0, 0.0, 0.0));
         let chest = chest(&mut w, hero, Vec3::new(0.0, 4.0, 0.0));
         w.get_mut(chest).unwrap().orientation = Vec3::new(0.0, -1.0, 0.0);
@@ -793,7 +769,7 @@ mod tests {
     /// The aim only reads: the target and the creature are where they were, and asking again answers the same.
     #[test]
     fn aiming_changes_neither_creature() {
-        let data = Spaces { offset: Some(0.4) };
+        let data = spaces(Some(0.4));
         let (mut w, hero, foe) = fight(Vec3::new(4.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
         let mut f = Functions::new(&mut w);

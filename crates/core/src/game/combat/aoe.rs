@@ -1963,51 +1963,47 @@ mod tests {
 
     /// persistent.gda rows of `SetAreaEffectId`'s tests (0x007E4DA0), each row's every size cell given, whatever its
     /// shape: 2 "R" 3 wide and 4 long; 3 "C" of radius 2; 4 "X"; 5 "c"; 6 "r". Each row's Label is "ROW_" and its number.
-    struct ShapeRows;
-
-    impl crate::world::game::Data for ShapeRows {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            if table != TABLE_PERSISTENT || !(2..=6).contains(&row) {
-                return None;
-            }
-            match column {
-                "Width" => Some(3.0),
-                "Length" => Some(4.0),
-                "Radius" => Some(2.0),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            if table != TABLE_PERSISTENT {
-                return None;
-            }
-            let shape = match row {
-                2 => "R",
-                3 => "C",
-                4 => "X",
-                5 => "c",
-                6 => "r",
-                _ => return None,
-            };
-            match column {
-                "Shape" => Some(shape.into()),
-                "Label" => Some(format!("ROW_{row}")),
-                _ => None,
-            }
-        }
-    }
+    const SHAPE_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[],
+        floats: &[
+            (TABLE_PERSISTENT, "Width", 2, 3.0),
+            (TABLE_PERSISTENT, "Length", 2, 4.0),
+            (TABLE_PERSISTENT, "Radius", 2, 2.0),
+            (TABLE_PERSISTENT, "Width", 3, 3.0),
+            (TABLE_PERSISTENT, "Length", 3, 4.0),
+            (TABLE_PERSISTENT, "Radius", 3, 2.0),
+            (TABLE_PERSISTENT, "Width", 4, 3.0),
+            (TABLE_PERSISTENT, "Length", 4, 4.0),
+            (TABLE_PERSISTENT, "Radius", 4, 2.0),
+            (TABLE_PERSISTENT, "Width", 5, 3.0),
+            (TABLE_PERSISTENT, "Length", 5, 4.0),
+            (TABLE_PERSISTENT, "Radius", 5, 2.0),
+            (TABLE_PERSISTENT, "Width", 6, 3.0),
+            (TABLE_PERSISTENT, "Length", 6, 4.0),
+            (TABLE_PERSISTENT, "Radius", 6, 2.0),
+        ],
+        strings: &[
+            (TABLE_PERSISTENT, "Shape", 2, "R"),
+            (TABLE_PERSISTENT, "Label", 2, "ROW_2"),
+            (TABLE_PERSISTENT, "Shape", 3, "C"),
+            (TABLE_PERSISTENT, "Label", 3, "ROW_3"),
+            (TABLE_PERSISTENT, "Shape", 4, "X"),
+            (TABLE_PERSISTENT, "Label", 4, "ROW_4"),
+            (TABLE_PERSISTENT, "Shape", 5, "c"),
+            (TABLE_PERSISTENT, "Label", 5, "ROW_5"),
+            (TABLE_PERSISTENT, "Shape", 6, "r"),
+            (TABLE_PERSISTENT, "Label", 6, "ROW_6"),
+        ],
+    };
 
     /// The area of effect `ApplyAreaOfEffect` makes in a new area from an effect of persistent.gda row `row` of
-    /// [`ShapeRows`]: (world, its id).
+    /// [`SHAPE_ROWS`]: (world, its id).
     fn shaped_by_row(row: i32) -> (World, u32) {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let mut e = aoe_effect(row);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&ShapeRows);
+        f.data = Some(&SHAPE_ROWS);
         assert_eq!(f.apply_area_of_effect(area, &mut e, true), 0);
         let id = e.objects[0];
         (w, id)
@@ -2072,13 +2068,13 @@ mod tests {
     }
 
     /// An area of effect made in a new area, tagged "SET_BY_SCRIPT" as its object's load left it, then given `saved`
-    /// by `ReadFields` (0x007E5060) with [`ShapeRows`]: (world, its id).
+    /// by `ReadFields` (0x007E5060) with [`SHAPE_ROWS`]: (world, its id).
     fn loaded(saved: AoeData) -> (World, u32) {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let id = w.add(ObjectType::AreaOfEffect, "SET_BY_SCRIPT", "", area, Vec3::ZERO);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&ShapeRows);
+        f.data = Some(&SHAPE_ROWS);
         read_fields(&mut f, id, saved);
         (w, id)
     }
@@ -2197,7 +2193,7 @@ mod tests {
         let id = w.add(ObjectType::AreaOfEffect, "SET_BY_SCRIPT", "", area, Vec3::ZERO);
         let older = w.add(ObjectType::Placeable, "ROW_2", "p", area, Vec3::ZERO);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&ShapeRows);
+        f.data = Some(&SHAPE_ROWS);
         read_fields(
             &mut f,
             id,
@@ -2219,7 +2215,7 @@ mod tests {
         let older = w.add(ObjectType::Placeable, "ROW_2", "p", area, Vec3::ZERO);
         let mut e = aoe_effect(2);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&ShapeRows);
+        f.data = Some(&SHAPE_ROWS);
         assert_eq!(f.apply_area_of_effect(area, &mut e, true), 0);
         let id = e.objects[0];
         assert_eq!(w.tagged("ROW_2"), vec![id, older]);
@@ -4731,26 +4727,10 @@ mod trigger_membership_tests {
     const OUTSIDE: Vec3 = Vec3::new(3.0, 0.0, 0.0);
 
     /// A walk grid that finds the one safe place [`SAFE`].
-    struct SafePlace;
-
-    impl crate::world::game::Data for SafePlace {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn snap_location(
-            &self,
-            _: Vec3,
-            _: f32,
-            _: Option<Vec2>,
-            _: &crate::world::placement::SafeProbe,
-        ) -> Option<Option<Vec3>> {
-            Some(Some(SAFE))
+    fn safe_place() -> crate::test_support::Collision {
+        crate::test_support::Collision {
+            snap: Some(Some(SAFE)),
+            ..crate::test_support::Collision::default()
         }
     }
 
@@ -4761,8 +4741,9 @@ mod trigger_membership_tests {
     fn deathblow_end_0x00747403_refreshes_the_triggers_as_set_position_does() {
         let (mut w, trigger, c) = plate(OUTSIDE);
         w.deathblow_ends.push(c);
+        let place = safe_place();
         let mut f = crate::scripting::commands::Functions::new(&mut w);
-        f.data = Some(&SafePlace);
+        f.data = Some(&place);
         f.deathblow_safe_places();
         assert_eq!(w.get(c).unwrap().position, SAFE);
         assert_eq!(
@@ -4779,8 +4760,9 @@ mod trigger_membership_tests {
         let (mut w, trigger, c) = plate(SAFE);
         w.get_mut(c).unwrap().creature.regions.clear();
         w.deathblow_ends.push(c);
+        let place = safe_place();
         let mut f = crate::scripting::commands::Functions::new(&mut w);
-        f.data = Some(&SafePlace);
+        f.data = Some(&place);
         f.deathblow_safe_places();
         assert_eq!(w.get(c).unwrap().position, SAFE);
         assert!(w.get(c).unwrap().creature.regions.is_empty(), "no refresh");

@@ -283,72 +283,42 @@ mod tests {
     use crate::math::Vec3;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::world::World;
-    use crate::world::game::Data;
     use crate::world::state::object::ObjectType;
 
     /// A talent line: 500 (level 2), 501 needing 500 and strength 14, a skill 600, a spell 700 of level 5, a hidden
     /// class row 12 that gates 800 (not had); a specialization 900 (level 2).
-    struct Rows;
-
-    impl Data for Rows {
-        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-            (table == ABI_BASE).then_some(7)
-        }
-        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-            (table == ABI_BASE).then(|| [500, 501, 600, 700, 800, 900, 999][index as usize])
-        }
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            // guitypes' row for GUIType 1, so each row has a record (`GuiAbilityRecords::Find` 0x0062C730) and
-            // `AbilityChains::Build` (0x0062E050) lists it.
-            if table == 111 && column == "CombatTraining" && row == 1 {
-                return Some(0);
-            }
-            if table != ABI_BASE {
-                return None;
-            }
+    fn rows() -> crate::test_support::TableRows {
+        // guitypes' row for GUIType 1, so each row has a record (`GuiAbilityRecords::Find` 0x0062C730) and
+        // `AbilityChains::Build` (0x0062E050) lists it.
+        let mut table = crate::test_support::TableRows::default().int(111, "CombatTraining", 1, 0);
+        let ids = [500, 501, 600, 700, 800, 900, 999];
+        for row in ids {
             let kind = match row {
                 500 | 501 | 800 | 900 | 999 => 1,
                 600 => 3,
                 700 => 2,
-                _ => return None,
+                _ => unreachable!("a row of the line"),
             };
-            Some(match column {
-                "AbilityType" => kind,
-                "UseType" => 1,
-                "GUIType" => 1,
-                "PrereqAbility" => match row {
-                    501 => 500,
-                    _ => 0,
-                },
-                "PrereqLevel" => match row {
-                    500 | 900 => 2,
-                    700 => 5,
-                    _ => 1,
-                },
-                "PrereqAttribute" => i32::from(row == 501),
-                "PrereqAttValue" => {
-                    if row == 501 {
-                        14
-                    } else {
-                        0
-                    }
-                }
-                "ShowInCharGen" => {
-                    if row == 999 {
-                        1
-                    } else {
-                        7
-                    }
-                }
-                _ => return None,
-            })
+            table = table
+                .int(ABI_BASE, "AbilityType", row, kind)
+                .int(ABI_BASE, "UseType", row, 1)
+                .int(ABI_BASE, "GUIType", row, 1)
+                .int(ABI_BASE, "PrereqAbility", row, if row == 501 { 500 } else { 0 })
+                .int(
+                    ABI_BASE,
+                    "PrereqLevel",
+                    row,
+                    match row {
+                        500 | 900 => 2,
+                        700 => 5,
+                        _ => 1,
+                    },
+                )
+                .int(ABI_BASE, "PrereqAttribute", row, i32::from(row == 501))
+                .int(ABI_BASE, "PrereqAttValue", row, if row == 501 { 14 } else { 0 })
+                .int(ABI_BASE, "ShowInCharGen", row, if row == 999 { 1 } else { 7 });
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+        table.ids(ABI_BASE, &ids)
     }
 
     /// A level 3 creature with strength 12 and 3 attribute, 2 skill, 2 talent and 1 specialization points.
@@ -365,9 +335,10 @@ mod tests {
 
     fn run(spend: &Spending) -> (Result<Vec<Step>, String>, World, u32) {
         let (mut world, c) = scene();
+        let data = rows();
         let result = {
             let mut f = Functions::new(&mut world);
-            f.data = Some(&Rows);
+            f.data = Some(&data);
             plan(&mut f, c, spend)
         };
         (result, world, c)

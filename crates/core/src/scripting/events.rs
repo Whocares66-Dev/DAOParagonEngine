@@ -924,7 +924,7 @@ mod tests {
             ],
         );
         scripts.0.insert("own".to_owned(), Arc::new(own));
-        let table: &dyn crate::world::game::Data = &EngineEvents(KIND, "rules");
+        let table: &dyn crate::world::game::Data = &engine_events(KIND, "rules");
         let as_queued = format!("{:x}", crate::scripting::value::OBJECT_INVALID);
         for receiver in [area, module] {
             // From the queue, the event carrying a script of its own (DelayEvent's scriptname).
@@ -1682,18 +1682,8 @@ mod tests {
     }
 
     /// engineevents.gda (table 0x72, [`ENGINE_EVENTS`]) with a Script for one event type.
-    struct EngineEvents(i32, &'static str);
-
-    impl crate::world::game::Data for EngineEvents {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == ENGINE_EVENTS && column == "Script" && row == self.0).then(|| self.1.to_owned())
-        }
+    fn engine_events(kind: i32, script: &str) -> crate::test_support::TableRows {
+        crate::test_support::TableRows::default().text(ENGINE_EVENTS, "Script", kind, script)
     }
 
     /// Scripts by name, each a bare return.
@@ -1720,7 +1710,7 @@ mod tests {
     fn run_event_script_0x00698960_takes_the_tables_script_first() {
         let mut world = World::default();
         let o = object_with_script(&mut world);
-        let table: &dyn crate::world::game::Data = &EngineEvents(100, "rules");
+        let table: &dyn crate::world::game::Data = &engine_events(100, "rules");
         assert_eq!(event_script(&world, Some(table), o, 100, Some("own")), "rules");
         assert_eq!(
             event_script(&world, Some(table), o, 101, Some("own")),
@@ -1740,7 +1730,7 @@ mod tests {
     fn run_event_script_0x00698960_takes_the_events_own_script_next() {
         let mut world = World::default();
         let o = object_with_script(&mut world);
-        let table: &dyn crate::world::game::Data = &EngineEvents(100, "");
+        let table: &dyn crate::world::game::Data = &engine_events(100, "");
         assert_eq!(event_script(&world, Some(table), o, 100, Some("own")), "own");
         assert_eq!(event_script(&world, Some(table), o, 100, Some("")), "obj");
     }
@@ -1751,7 +1741,7 @@ mod tests {
     fn run_event_script_0x00698960_falls_back_to_the_objects_script() {
         let mut world = World::default();
         let o = object_with_script(&mut world);
-        let table: &dyn crate::world::game::Data = &EngineEvents(100, "rules");
+        let table: &dyn crate::world::game::Data = &engine_events(100, "rules");
         assert_eq!(event_script(&world, Some(table), o, 7, None), "obj");
     }
 

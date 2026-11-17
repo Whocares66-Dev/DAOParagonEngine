@@ -275,19 +275,10 @@ mod tests {
     const NEAR_AT: Vec3 = Vec3::new(30.0, 39.9, 100.0);
 
     /// Fixture: cla_data (table 3) with class 1 `BUsesMana` 0 and class 2 1.
-    struct Classes;
-
-    impl crate::world::game::Data for Classes {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == 3 && column == "BUsesMana").then_some(i32::from(row == 2))
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const CLASSES: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[(3, "BUsesMana", 2, 1), (3, "BUsesMana", crate::test_support::ANY, 0)],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300), finding the class property (27) changed (0x0071E3CC), sets
     /// the class's mana flag from it (`SetClassHasMana` 0x0071A070): the flag follows the class, mana for class 2 and
@@ -301,9 +292,9 @@ mod tests {
             crate::world::properties::BASE,
         );
         world.get_mut(c).unwrap().properties.insert(class, 2.0);
-        assert!(class_has_mana(&world, Some(&Classes), c));
+        assert!(class_has_mana(&world, Some(&CLASSES), c));
         world.get_mut(c).unwrap().properties.insert(class, 1.0);
-        assert!(!class_has_mana(&world, Some(&Classes), c));
+        assert!(!class_has_mana(&world, Some(&CLASSES), c));
     }
 
     /// `IsObjectNearCameraFocus` (0x007C4AE0): measured from the layout's point, refused with no layout (0x007C4B2D) or for a creature

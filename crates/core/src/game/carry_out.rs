@@ -1040,23 +1040,14 @@ mod tests {
     }
 
     /// A door whose state 0 (locked) offers Unlock (5) and Destroy (4), state 1 (closed) Open (1).
-    struct Door;
-    impl crate::world::game::Data for Door {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn placeable_state(&self, _: i32, state: i32) -> Option<[i32; 7]> {
-            Some(match state {
-                0 => [5, 0, 0, 4, 0, 0, 0],
-                _ => [1, 0, 0, 0, 0, 0, 0],
-            })
-        }
+    fn door_data() -> crate::test_support::Placeables {
+        crate::test_support::Placeables::default()
+            .state(crate::test_support::ANY, 0, [5, 0, 0, 4, 0, 0, 0])
+            .state(
+                crate::test_support::ANY,
+                crate::test_support::ANY,
+                [1, 0, 0, 0, 0, 0, 0],
+            )
     }
 
     fn door_and_user() -> (World, u32, u32) {
@@ -1079,7 +1070,7 @@ mod tests {
     fn a_use_needs_an_action_the_state_offers() {
         let (mut w, door, user) = door_and_user();
         assert_eq!(
-            use_object(&mut w, Some(&Door), door, user, 1),
+            use_object(&mut w, Some(&door_data()), door, user, 1),
             crate::game::combat::attack::FAILED
         );
         assert_eq!(uses(&mut w), 0);
@@ -1087,7 +1078,7 @@ mod tests {
             w.get(door).unwrap().state.get(crate::world::objects::PLACEABLE_ACTION),
             None
         );
-        assert_eq!(use_object(&mut w, Some(&Door), door, user, 5), SUCCESSFUL);
+        assert_eq!(use_object(&mut w, Some(&door_data()), door, user, 5), SUCCESSFUL);
         assert_eq!(uses(&mut w), 1);
         assert_eq!(
             w.get(door).unwrap().state.get(crate::world::objects::PLACEABLE_ACTION),
@@ -1096,7 +1087,7 @@ mod tests {
         // A plot door can't be destroyed: its Destroy reads as no action (0x0074C744).
         w.get_mut(door).unwrap().state.insert("plot", 1);
         assert_eq!(
-            use_object(&mut w, Some(&Door), door, user, 4),
+            use_object(&mut w, Some(&door_data()), door, user, 4),
             crate::game::combat::attack::FAILED
         );
     }
@@ -1107,7 +1098,7 @@ mod tests {
     #[test]
     fn use_object_0x007a78f0_the_action_is_compared_and_kept_as_a_short() {
         let (mut w, door, user) = door_and_user();
-        assert_eq!(use_object(&mut w, Some(&Door), door, user, 0x1_0005), SUCCESSFUL);
+        assert_eq!(use_object(&mut w, Some(&door_data()), door, user, 0x1_0005), SUCCESSFUL);
         assert_eq!(uses(&mut w), 1);
         assert_eq!(
             w.get(door).unwrap().state.get(crate::world::objects::PLACEABLE_ACTION),
@@ -1215,21 +1206,21 @@ mod tests {
         use crate::game::traps::{TRAP_FLAG, TRAP_TRIGGERED};
         let (mut w, door, user) = door_and_user();
         w.get_mut(door).unwrap().state.insert(TRAP_FLAG, 1);
-        assert_eq!(use_object(&mut w, Some(&Door), door, user, 5), SUCCESSFUL);
+        assert_eq!(use_object(&mut w, Some(&door_data()), door, user, 5), SUCCESSFUL);
         let due = w.take_due_for_test();
         let sprung: Vec<_> = due.iter().filter(|(_, e)| e.kind == TRAP_TRIGGERED).collect();
         assert_eq!(sprung.len(), 1);
         assert_eq!((sprung[0].1.target, sprung[0].1.creator), (door, user));
         assert!(!due.iter().any(|(_, e)| e.kind == USE));
         w.get_mut(door).unwrap().disabled_events.insert(TRAP_TRIGGERED);
-        assert_eq!(use_object(&mut w, Some(&Door), door, user, 5), SUCCESSFUL);
+        assert_eq!(use_object(&mut w, Some(&door_data()), door, user, 5), SUCCESSFUL);
         assert!(
             w.take_due_for_test().is_empty(),
             "nothing where the trap's event is off"
         );
         let area = w.module();
         let lever = w.add(ObjectType::Placeable, "lever", "lever", area, Vec3::ZERO);
-        assert_eq!(use_object(&mut w, Some(&Door), door, lever, 5), SUCCESSFUL);
+        assert_eq!(use_object(&mut w, Some(&door_data()), door, lever, 5), SUCCESSFUL);
         assert_eq!(queued(&mut w, USE).len(), 1, "a user that is no creature uses it");
     }
 
@@ -1239,12 +1230,12 @@ mod tests {
     #[test]
     fn use_object_0x007a78f0_queues_use_to_the_placeable_where_enabled() {
         let (mut w, door, user) = door_and_user();
-        assert_eq!(use_object(&mut w, Some(&Door), door, user, 5), SUCCESSFUL);
+        assert_eq!(use_object(&mut w, Some(&door_data()), door, user, 5), SUCCESSFUL);
         let used = queued(&mut w, USE);
         assert_eq!(used.len(), 1);
         assert_eq!((used[0].target, used[0].creator), (door, user));
         w.get_mut(door).unwrap().disabled_events.insert(USE);
-        assert_eq!(use_object(&mut w, Some(&Door), door, user, 5), SUCCESSFUL);
+        assert_eq!(use_object(&mut w, Some(&door_data()), door, user, 5), SUCCESSFUL);
         assert!(queued(&mut w, USE).is_empty());
         assert_eq!(
             w.get(door).unwrap().state.get(crate::world::objects::PLACEABLE_ACTION),
@@ -1263,7 +1254,7 @@ mod tests {
             let (mut w, door, user) = door_and_user();
             w.get_mut(door).unwrap().orientation = orientation;
             w.get_mut(user).unwrap().position = user_at;
-            assert_eq!(use_object(&mut w, Some(&Door), door, user, 5), SUCCESSFUL);
+            assert_eq!(use_object(&mut w, Some(&door_data()), door, user, 5), SUCCESSFUL);
             queued(&mut w, USE)[0].ints.clone()
         };
         // The door at (0, 1, 0) facing +y: a user beyond it is in front, one at the origin behind.

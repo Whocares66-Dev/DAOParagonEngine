@@ -3293,18 +3293,13 @@ mod tests {
     #[test]
     fn in_melee_reach_adds_the_walkers_and_the_targets_spaces() {
         /// Fixture: apr_base row 9's `PerSpace` 0.75, every other row's 0.35.
-        struct Large;
-        impl crate::world::game::Data for Large {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-                (table == crate::TABLE_APPEARANCE && column == "PerSpace").then_some(if row == 9 { 0.75 } else { 0.35 })
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const LARGE: crate::test_support::Tables = crate::test_support::Tables {
+            floats: &[
+                (crate::TABLE_APPEARANCE, "PerSpace", 9, 0.75),
+                (crate::TABLE_APPEARANCE, "PerSpace", crate::test_support::ANY, 0.35),
+            ],
+            ..crate::test_support::Tables::NONE
+        };
         // 0.35 + 0.35 + 1.2 = 1.9 short of 2.2; with either at 0.75, 2.3 past it.
         let mut world = World::default();
         let target = creature(&mut world, Vec3::ZERO);
@@ -3312,19 +3307,19 @@ mod tests {
         let place = Vec2::new(2.2, 0.0);
         {
             let mut f = Functions::new(&mut world);
-            f.data = Some(&Large);
+            f.data = Some(&LARGE);
             assert!(!in_melee_reach(&f, walker, target, place));
         }
         world.get_mut(target).unwrap().appearance = 9;
         {
             let mut f = Functions::new(&mut world);
-            f.data = Some(&Large);
+            f.data = Some(&LARGE);
             assert!(in_melee_reach(&f, walker, target, place), "the target's larger space");
         }
         world.get_mut(target).unwrap().appearance = 0;
         world.get_mut(walker).unwrap().appearance = 9;
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Large);
+        f.data = Some(&LARGE);
         assert!(in_melee_reach(&f, walker, target, place), "the walker's larger space");
     }
 
@@ -4406,24 +4401,26 @@ mod tests {
 
     /// apr_base rows for the run tests: [`RUN_TARGET_ROW`]'s disabled arc is the 9 degrees of place `closed` from its facing
     /// (none where `None`), [`WIDE_ROW`] and [`RUN_TINY_ROW`] are wider and narrower attackers, every other row is [`PLAIN_SPACE`].
-    struct ClosedPlace(Option<i32>);
-
-    impl crate::world::game::Data for ClosedPlace {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, column, row, self.0) {
-                (TABLE_APPEARANCE, "PerSpace", WIDE_ROW, _) => Some(WIDE_SPACE),
-                (TABLE_APPEARANCE, "PerSpace", RUN_TINY_ROW, _) => Some(RUN_TINY_SPACE),
-                (TABLE_APPEARANCE, "PerSpace", _, _) => Some(PLAIN_SPACE),
-                (TABLE_APPEARANCE, "MeleeRingDisabledStart", RUN_TARGET_ROW, Some(p)) => Some(p as f32 * STEP),
-                (TABLE_APPEARANCE, "MeleeRingDisabledEnd", RUN_TARGET_ROW, Some(p)) => Some((p + 1) as f32 * STEP),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
+    fn closed_place(closed: Option<i32>) -> crate::test_support::TableRows {
+        let rows = crate::test_support::TableRows::default()
+            .float(TABLE_APPEARANCE, "PerSpace", WIDE_ROW, WIDE_SPACE)
+            .float(TABLE_APPEARANCE, "PerSpace", RUN_TINY_ROW, RUN_TINY_SPACE)
+            .float(TABLE_APPEARANCE, "PerSpace", crate::test_support::ANY, PLAIN_SPACE);
+        match closed {
+            Some(p) => rows
+                .float(
+                    TABLE_APPEARANCE,
+                    "MeleeRingDisabledStart",
+                    RUN_TARGET_ROW,
+                    p as f32 * STEP,
+                )
+                .float(
+                    TABLE_APPEARANCE,
+                    "MeleeRingDisabledEnd",
+                    RUN_TARGET_ROW,
+                    (p + 1) as f32 * STEP,
+                ),
+            None => rows,
         }
     }
 
@@ -4436,7 +4433,7 @@ mod tests {
 
     /// The place `attacker` is given on `target`'s ring with place `closed` disabled, every point fitting; `claim` claims it.
     fn run_place(world: &mut World, attacker: u32, target: u32, closed: Option<i32>, claim: bool) -> u32 {
-        let tables = ClosedPlace(closed);
+        let tables = closed_place(closed);
         let mut f = Functions::new(world);
         f.data = Some(&tables);
         let got = melee_ring_spot(&mut f, attacker, target, claim, &|_| Some(0.0)).unwrap();
@@ -4474,23 +4471,11 @@ mod tests {
     }
 
     /// apr_base rows whose [`RUN_TARGET_ROW`] has the disabled arc from the first to the second, every row [`PLAIN_SPACE`].
-    struct ArcTable(f32, f32);
-
-    impl crate::world::game::Data for ArcTable {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, column, row) {
-                (TABLE_APPEARANCE, "PerSpace", _) => Some(PLAIN_SPACE),
-                (TABLE_APPEARANCE, "MeleeRingDisabledStart", RUN_TARGET_ROW) => Some(self.0),
-                (TABLE_APPEARANCE, "MeleeRingDisabledEnd", RUN_TARGET_ROW) => Some(self.1),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn arc_table(start: f32, end: f32) -> crate::test_support::TableRows {
+        crate::test_support::TableRows::default()
+            .float(TABLE_APPEARANCE, "PerSpace", crate::test_support::ANY, PLAIN_SPACE)
+            .float(TABLE_APPEARANCE, "MeleeRingDisabledStart", RUN_TARGET_ROW, start)
+            .float(TABLE_APPEARANCE, "MeleeRingDisabledEnd", RUN_TARGET_ROW, end)
     }
 
     /// 0x007CC2DA..0x007CC2E5 `TEST AH, 0x1`: a ring whose arc is a full turn or more answers false at once and is not marked; an
@@ -4501,7 +4486,7 @@ mod tests {
             let mut world = World::default();
             let target = run_target(&mut world);
             let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
-            let tables = ArcTable(start, end);
+            let tables = arc_table(start, end);
             let mut f = Functions::new(&mut world);
             f.data = Some(&tables);
             let got = melee_ring_spot(&mut f, a, target, true, &|_| Some(0.0));
@@ -4617,7 +4602,7 @@ mod tests {
         let mut world = World::default();
         let target = run_target(&mut world);
         let a = of_row(&mut world, RUN_TINY_ROW, toward(Vec2::ZERO, 4.5, 5.0).extend(0.0));
-        let tables = ClosedPlace(None);
+        let tables = closed_place(None);
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
         let fits = |p: Vec2| (place_of_point(Vec2::ZERO, p) != 0).then_some(0.0);
@@ -7642,19 +7627,10 @@ mod melee_ring_tests {
     const ALWAYS_ROW: i32 = 5;
 
     /// apr_base with `MeleeRingUpdateAlways` 1 on [`ALWAYS_ROW`] and nothing else.
-    struct Always;
-
-    impl crate::world::game::Data for Always {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            (table == APPEARANCES && column == "MeleeRingUpdateAlways" && row == ALWAYS_ROW).then_some(1.0)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const ALWAYS_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[(APPEARANCES, "MeleeRingUpdateAlways", ALWAYS_ROW, 1.0)],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// `RefreshMeleeRing` 0x006AC510 walks every creature's rings and refreshes one that is UpdateAlways (0x006AC583) with no claimant
     /// (`MeleeRing::Clear` 0x007CBDD0 empties only the others): a body standing east of such a target is on its ring before anyone has
@@ -7681,7 +7657,7 @@ mod melee_ring_tests {
             w.get_mut(target).unwrap().creature.perceived = vec![body];
             let attacker = creature(&mut w, area, 0, ATTACKER_AT);
             let mut f = Functions::new(&mut w);
-            f.data = Some(&Always);
+            f.data = Some(&ALWAYS_ROWS);
             refresh_melee_rings(&mut f, target, &RingWalls::open());
             melee_ring_spot(&mut f, attacker, target, true, &|_| Some(0.0)).unwrap()
         };

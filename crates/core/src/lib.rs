@@ -78,27 +78,13 @@ pub fn gui_get_2da_cell_as_string(number: Option<f64>, text: Option<&str>, float
 #[cfg(test)]
 mod tables_tests {
     use super::*;
-    use crate::world::game::Data;
 
     /// Tables holding the float cells given, by table, column hash and row; nothing else.
-    struct Cells(Vec<(i32, i32, i32, f32)>);
-
-    impl Data for Cells {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
-            self.0
-                .iter()
-                .find(|c| (c.0, c.1, c.2) == (table, column_hash, row))
-                .map(|c| c.3)
-        }
+    fn cells(cells: Vec<(i32, i32, i32, f32)>) -> crate::test_support::TableRows {
+        cells.into_iter().fold(
+            crate::test_support::TableRows::default(),
+            |t, (table, hash, row, value)| t.float_hashed(table, hash, row, value),
+        )
     }
 
     /// `CRules::GetGlobalFloat` (0x00A2CD70) reads table 0x69 alone (`PUSH 0x69` at 0x00A2CD78): another table's cell at the same
@@ -106,7 +92,7 @@ mod tables_tests {
     #[test]
     fn get_global_float_0x00a2cd70_reads_the_global_table_alone() {
         assert_eq!(TABLE_GLOBAL, 0x69);
-        let other = Cells(vec![(TABLE_GLOBAL + 1, 7, 3, 9.0)]);
+        let other = cells(vec![(TABLE_GLOBAL + 1, 7, 3, 9.0)]);
         assert_eq!(global_float(Some(&other), 3, 7, 1.5), 1.5);
     }
 
@@ -114,7 +100,7 @@ mod tables_tests {
     /// getter (slot +0x24, 0x00A2CD99), is returned; the row and the hash are not swapped.
     #[test]
     fn get_global_float_0x00a2cd70_answers_the_cell() {
-        let data = Cells(vec![(TABLE_GLOBAL, 7, 3, 9.0), (TABLE_GLOBAL, 3, 7, 4.0)]);
+        let data = cells(vec![(TABLE_GLOBAL, 7, 3, 9.0), (TABLE_GLOBAL, 3, 7, 4.0)]);
         assert_eq!(global_float(Some(&data), 3, 7, 1.5), 9.0);
         assert_eq!(global_float(Some(&data), 7, 3, 1.5), 4.0);
     }
@@ -124,7 +110,7 @@ mod tables_tests {
     #[test]
     fn get_global_float_0x00a2cd70_answers_the_default_without_the_cell() {
         assert_eq!(global_float(None, 3, 7, 1.5), 1.5);
-        let data = Cells(vec![(TABLE_GLOBAL, 7, 3, 9.0)]);
+        let data = cells(vec![(TABLE_GLOBAL, 7, 3, 9.0)]);
         assert_eq!(global_float(Some(&data), 4, 7, -2.0), -2.0);
         assert_eq!(global_float(Some(&data), 3, 8, 0.0), 0.0);
     }

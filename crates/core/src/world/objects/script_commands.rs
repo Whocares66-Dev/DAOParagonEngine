@@ -828,20 +828,13 @@ mod tests {
     }
 
     /// commands.gda as the test's own: the jump's row hard-clears in both columns, every other row has none.
-    struct JumpHardClears;
-
-    impl Data for JumpHardClears {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            let column = matches!(column, "AddBehavior" | "AddBehaviorSelf");
-            (table == TABLE_COMMANDS && column && row == JUMP_TO_LOCATION).then_some(ADD_HARD_CLEAR)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const JUMP_HARD_CLEARS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (TABLE_COMMANDS, "AddBehavior", JUMP_TO_LOCATION, ADD_HARD_CLEAR),
+            (TABLE_COMMANDS, "AddBehaviorSelf", JUMP_TO_LOCATION, ADD_HARD_CLEAR),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     fn wait(is_static: bool) -> CommandData {
         CommandData {
@@ -933,7 +926,7 @@ mod tests {
     fn queue_jump_to_location_0x0073d080_a_static_jump_outlives_the_next_jumps_clear() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let gda = JumpHardClears;
+        let gda = JUMP_HARD_CLEARS;
         assert!(w.queue_jump_to_location(Some(&gda), c, Vec3::new(1.0, 0.0, 0.0), area, false, false, true));
         assert!(w.queue_jump_to_location(Some(&gda), c, Vec3::new(2.0, 0.0, 0.0), area, false, false, false));
         assert!(w.queue_jump_to_location(Some(&gda), c, Vec3::new(3.0, 0.0, 0.0), area, false, false, false));
@@ -966,7 +959,7 @@ mod tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.add_command(c, wait(false));
         w.add_command(c, wait(true));
-        assert!(w.queue_jump_to_location(Some(&JumpHardClears), c, Vec3::ZERO, area, false, true, false));
+        assert!(w.queue_jump_to_location(Some(&JUMP_HARD_CLEARS), c, Vec3::ZERO, area, false, true, false));
         assert_eq!(kinds(&w, c), [JUMP_TO_LOCATION, WAIT]);
         assert!(w.get(c).unwrap().commands[1].is_static);
 
@@ -1235,7 +1228,6 @@ mod orientation_tests {
     use crate::scripting::machine::Script;
     use crate::scripting::value::Value;
     use crate::test_support::{call, call_counted, creature, world};
-    use crate::world::game::Data;
     use crate::world::objects::placeables::placeable_update_turn;
     use crate::world::state::object::ObjectType;
     use std::sync::Arc;
@@ -1858,18 +1850,8 @@ mod orientation_tests {
     }
 
     /// `placeable_types` with one row's `TurnRate` (hash 0x5F75A070, read by `CCPlaceable::ReadFields` 0x00750370 at 0x007508BF).
-    struct Turner(f32);
-
-    impl Data for Turner {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-            (table == 93 && column == "TurnRate").then_some(self.0)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn turner(rate: f32) -> crate::test_support::TableRows {
+        crate::test_support::TableRows::default().float(93, "TurnRate", crate::test_support::ANY, rate)
     }
 
     /// `ScriptBackend::SetFacing` (0x00655170) on an active placeable gives it `CCPlaceable::SetFacingAngle` (0x0074BB10), and
@@ -1881,7 +1863,7 @@ mod orientation_tests {
         for (rate, after_one_second) in [(20.0, 20.0), (0.0, 90.0)] {
             let (mut w, area) = world();
             let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-            let data = Turner(rate);
+            let data = turner(rate);
             let script = Arc::new(Script::assemble(
                 "test",
                 vec![

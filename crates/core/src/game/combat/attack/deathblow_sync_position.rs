@@ -266,32 +266,35 @@ mod tests {
         const OTHER: i32 = 8;
         /// Fixture: the attacker's apr_base row.
         const ATTACKER_ROW: i32 = 2;
-        struct Large;
-        impl crate::world::game::Data for Large {
-            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-                (table == TABLE_APPEARANCE && column == "ValidDeathBlows" && (row == LARGE || row == OTHER))
-                    .then_some(2)
-            }
-            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-                if table == TABLE_APPEARANCE && column == "PerSpace" {
-                    // The attacker's and the target's 0.6, any other row 0.35.
-                    return Some(if row == ATTACKER_ROW || row == LARGE { 0.6 } else { 0.35 });
-                }
-                if row != LARGE || !(TABLE_SYNC_PLACEMENT..TABLE_SYNC_PLACEMENT + 5).contains(&table) {
-                    return None;
-                }
-                match column {
-                    "Percentage" => Some(1.0),
-                    "AngleTarg" => Some(0.0),
-                    // Table 118's spot 1.5 m out, 119's 2.0: the attacker 2 m out is 0.5 m from the first.
-                    "Distance" => Some(1.5 + 0.5 * (table - TABLE_SYNC_PLACEMENT) as f32),
-                    _ => None,
-                }
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        /// The attacker's and the target's `PerSpace` 0.6, any other row 0.35; the sync tables 118 to 122's rows of the
+        /// target: table 118's spot 1.5 m out, 119's 2.0 and so on by 0.5: the attacker 2 m out is 0.5 m from the first.
+        const LARGE_TABLES: crate::test_support::Tables = crate::test_support::Tables {
+            ints: &[
+                (TABLE_APPEARANCE, "ValidDeathBlows", LARGE, 2),
+                (TABLE_APPEARANCE, "ValidDeathBlows", OTHER, 2),
+            ],
+            floats: &[
+                (TABLE_APPEARANCE, "PerSpace", ATTACKER_ROW, 0.6),
+                (TABLE_APPEARANCE, "PerSpace", LARGE, 0.6),
+                (TABLE_APPEARANCE, "PerSpace", crate::test_support::ANY, 0.35),
+                (TABLE_SYNC_PLACEMENT, "Percentage", LARGE, 1.0),
+                (TABLE_SYNC_PLACEMENT, "AngleTarg", LARGE, 0.0),
+                (TABLE_SYNC_PLACEMENT, "Distance", LARGE, 1.5),
+                (TABLE_SYNC_PLACEMENT + 1, "Percentage", LARGE, 1.0),
+                (TABLE_SYNC_PLACEMENT + 1, "AngleTarg", LARGE, 0.0),
+                (TABLE_SYNC_PLACEMENT + 1, "Distance", LARGE, 2.0),
+                (TABLE_SYNC_PLACEMENT + 2, "Percentage", LARGE, 1.0),
+                (TABLE_SYNC_PLACEMENT + 2, "AngleTarg", LARGE, 0.0),
+                (TABLE_SYNC_PLACEMENT + 2, "Distance", LARGE, 2.5),
+                (TABLE_SYNC_PLACEMENT + 3, "Percentage", LARGE, 1.0),
+                (TABLE_SYNC_PLACEMENT + 3, "AngleTarg", LARGE, 0.0),
+                (TABLE_SYNC_PLACEMENT + 3, "Distance", LARGE, 3.0),
+                (TABLE_SYNC_PLACEMENT + 4, "Percentage", LARGE, 1.0),
+                (TABLE_SYNC_PLACEMENT + 4, "AngleTarg", LARGE, 0.0),
+                (TABLE_SYNC_PLACEMENT + 4, "Distance", LARGE, 3.5),
+            ],
+            ..crate::test_support::Tables::NONE
+        };
         let placement = |target_row: i32, attacker_row: i32| {
             let mut w = World::default();
             let a = w.add(ObjectType::Creature, "a", "a", 0, Vec3::new(0.0, 2.0, 0.0));
@@ -300,7 +303,7 @@ mod tests {
             w.get_mut(t).unwrap().appearance = target_row;
             w.get_mut(t).unwrap().set_facing(0.0);
             let mut f = Functions::new(&mut w);
-            f.data = Some(&Large);
+            f.data = Some(&LARGE_TABLES);
             deathblow_choice(&f, a, t, 0, false, Some((1, 1)), None, None, &mut || 0).placement
         };
         // Within the attacker's 0.6: the first spot at once.

@@ -507,54 +507,52 @@ mod tests {
     /// crafting_recipes for the OnShow tests. Row 1: Type 3, Skill 100061, StrRef 0, Label "Poultice", ingredients
     /// elfroot ×1, flask ×0, trigger ×-1, Flask ×2, ItemCreated "Poultice.uti". Row 2: Type 0. Row 3: Type 4, StrRef 7
     /// ("Salve"), no ItemCreated. Row 4: Type 5, StrRef 9 (no text), ItemCreated "ab".
-    struct Rows;
-
-    impl Data for Rows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != TABLE_RECIPES || !(1..=4).contains(&row) {
-                return None;
-            }
-            Some(match (column, row) {
-                ("Type", 1) => 3,
-                ("Type", 2) => 0,
-                ("Type", 3) => 4,
-                ("Type", 4) => 5,
-                ("Skill", _) => 100061 + row,
-                ("StrRef", 3) => 7,
-                ("StrRef", 4) => 9,
-                ("Count1", 1) => 1,
-                ("Count2", 1) => 0,
-                ("Count3", 1) => -1,
-                ("Count4", 1) => 2,
-                _ => 0,
-            })
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            if table != TABLE_RECIPES || !(1..=4).contains(&row) {
-                return None;
-            }
-            Some(
-                match (column, row) {
-                    ("Label", 1) => "Poultice",
-                    ("Label", _) => "Other",
-                    ("Ingredient1", 1) => "elfroot",
-                    ("Ingredient2", 1) => "flask",
-                    ("Ingredient3", 1) => "trigger",
-                    ("Ingredient4", 1) => "Flask",
-                    ("ItemCreated", 1) => "Poultice.uti",
-                    ("ItemCreated", 2) => "x.uti",
-                    ("ItemCreated", 4) => "ab",
-                    _ => "",
-                }
-                .into(),
-            )
-        }
-        fn string(&self, id: i32) -> Option<String> {
-            (id == 7).then(|| "Salve".to_owned())
-        }
+    fn rows() -> crate::test_support::Fixture {
+        use crate::test_support::{ANY_COLUMN, Fixture, Strings, TableRows};
+        const R: i32 = TABLE_RECIPES;
+        const RECIPES: crate::test_support::Tables = crate::test_support::Tables {
+            ints: &[
+                (R, "Type", 1, 3),
+                (R, "Type", 2, 0),
+                (R, "Type", 3, 4),
+                (R, "Type", 4, 5),
+                (R, "Skill", 1, 100062),
+                (R, "Skill", 2, 100063),
+                (R, "Skill", 3, 100064),
+                (R, "Skill", 4, 100065),
+                (R, "StrRef", 3, 7),
+                (R, "StrRef", 4, 9),
+                (R, "Count1", 1, 1),
+                (R, "Count2", 1, 0),
+                (R, "Count3", 1, -1),
+                (R, "Count4", 1, 2),
+                (R, ANY_COLUMN, 1, 0),
+                (R, ANY_COLUMN, 2, 0),
+                (R, ANY_COLUMN, 3, 0),
+                (R, ANY_COLUMN, 4, 0),
+            ],
+            strings: &[
+                (R, "Label", 1, "Poultice"),
+                (R, "Label", 2, "Other"),
+                (R, "Label", 3, "Other"),
+                (R, "Label", 4, "Other"),
+                (R, "Ingredient1", 1, "elfroot"),
+                (R, "Ingredient2", 1, "flask"),
+                (R, "Ingredient3", 1, "trigger"),
+                (R, "Ingredient4", 1, "Flask"),
+                (R, "ItemCreated", 1, "Poultice.uti"),
+                (R, "ItemCreated", 2, "x.uti"),
+                (R, "ItemCreated", 4, "ab"),
+                (R, ANY_COLUMN, 1, ""),
+                (R, ANY_COLUMN, 2, ""),
+                (R, ANY_COLUMN, 3, ""),
+                (R, ANY_COLUMN, 4, ""),
+            ],
+            ..crate::test_support::Tables::NONE
+        };
+        Fixture::default()
+            .tables(TableRows::default().with(&RECIPES))
+            .strings(Strings::default().string(7, "Salve"))
     }
 
     /// A display that names what it was asked for.
@@ -567,12 +565,13 @@ mod tests {
         }
     }
 
-    /// OnShow's recipes over `Rows` with `known` the known list.
+    /// OnShow's recipes over `rows()` with `known` the known list.
     fn shown(known: Vec<i32>) -> Option<Vec<crate::gui::panels::crafting::RecipeView>> {
+        let data = rows();
         let mut world = World::default();
         world.recipes = known;
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        f.data = Some(&data);
         gui_crafting_on_show(&f, named)
     }
 
@@ -603,8 +602,9 @@ mod tests {
         world.recipes = vec![1];
         let party = world.party();
         world.destroy(party);
+        let data = rows();
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        f.data = Some(&data);
         assert_eq!(gui_crafting_on_show(&f, named), None);
     }
 
@@ -685,8 +685,9 @@ mod tests {
         carry(&mut world, "elfroot");
         carry(&mut world, "flask");
         carry(&mut world, "Flask");
+        let data = rows();
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        f.data = Some(&data);
         let r = &gui_crafting_on_show(&f, named).unwrap()[0];
         let have: Vec<i32> = r.ingredients.iter().map(|i| i.have).collect();
         assert_eq!(have, [2, 1]);

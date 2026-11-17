@@ -699,29 +699,20 @@ mod tests {
     }
 
     /// A host whose apr_base rows give the Height and Height_F cells as set (None: no cell) and PerSpace 0.5.
-    struct Heights {
-        male: Option<f32>,
-        female: Option<f32>,
-    }
-    impl crate::world::game::Data for Heights {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
+    fn heights(male: Option<f32>, female: Option<f32>) -> crate::test_support::TableRows {
+        use crate::test_support::ANY;
+        let mut rows = crate::test_support::TableRows::default();
+        if let Some(height) = male {
+            rows = rows.float(ANY, "Height", ANY, height);
         }
-        fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-            match column {
-                "Height" => self.male,
-                "Height_F" => self.female,
-                "PerSpace" => Some(0.5),
-                _ => None,
-            }
+        if let Some(height) = female {
+            rows = rows.float(ANY, "Height_F", ANY, height);
         }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+        rows.float(ANY, "PerSpace", ANY, 0.5)
     }
 
     /// The controller of a creature, not in the party, of the given gender under the given host.
-    fn controller_under(data: &Heights, gender: Option<i32>) -> Controller {
+    fn controller_under(data: &crate::test_support::TableRows, gender: Option<i32>) -> Controller {
         let mut w = crate::world::World::default();
         let area = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -737,21 +728,12 @@ mod tests {
     /// (gender 2, 0x00748A7C), a found 0 kept, and 1.8 with no cell, which the cap makes 1.7.
     #[test]
     fn the_height_capped_is_get_height_zero() {
-        let rows = Heights {
-            male: Some(1.2),
-            female: Some(1.4),
-        };
+        let rows = heights(Some(1.2), Some(1.4));
         assert_eq!(controller_under(&rows, None), Controller::new(1.2, 0.5));
         assert_eq!(controller_under(&rows, Some(2)), Controller::new(1.4, 0.5));
-        let zero = Heights {
-            male: Some(0.0),
-            female: None,
-        };
+        let zero = heights(Some(0.0), None);
         assert_eq!(controller_under(&zero, None), Controller::new(0.0, 0.5));
-        let none = Heights {
-            male: None,
-            female: None,
-        };
+        let none = heights(None, None);
         assert_eq!(
             controller_under(&none, None),
             Controller::new(crate::gui::floaty_stats::APPEARANCE_HEIGHT, 0.5)
@@ -786,24 +768,11 @@ mod tests {
     }
 
     /// A host whose apr_base rows give one Height and one PerSpace.
-    struct Apr {
-        height: f32,
-        space: f32,
-    }
-    impl crate::world::game::Data for Apr {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-            match column {
-                "Height" => Some(self.height),
-                "PerSpace" => Some(self.space),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn apr(height: f32, space: f32) -> crate::test_support::TableRows {
+        use crate::test_support::ANY;
+        crate::test_support::TableRows::default()
+            .float(ANY, "Height", ANY, height)
+            .float(ANY, "PerSpace", ANY, space)
     }
 
     /// Each floor of an active party member is its own compare (0x006B1FF2 for the height against 1.426, 0x006B200D for
@@ -815,7 +784,7 @@ mod tests {
         let hero = w.hero();
         let other = w.add(ObjectType::Creature, "other", "other", w.module(), Vec3::ZERO);
         let of = |w: &mut crate::world::World, who: u32, height: f32, space: f32| {
-            let host = Apr { height, space };
+            let host = apr(height, space);
             let mut f = Functions::new(w);
             f.data = Some(&host);
             f.controller_of(who)
@@ -833,10 +802,7 @@ mod tests {
     fn a_party_members_nan_personal_space_is_not_floored() {
         let mut w = crate::world::World::default();
         let hero = w.hero();
-        let host = Apr {
-            height: 1.6,
-            space: f32::NAN,
-        };
+        let host = apr(1.6, f32::NAN);
         let mut f = Functions::new(&mut w);
         f.data = Some(&host);
         let c = f.controller_of(hero);
@@ -1392,52 +1358,37 @@ mod tests {
     /// A host's physics answer must be used even when false; no host retains the standalone reference behavior.
     #[test]
     fn placement_uses_the_physics_hosts_controller_overlap() {
-        struct Physics(bool);
-        impl crate::world::game::Data for Physics {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-            fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
-                Some(self.0)
-            }
-        }
         let mut world = crate::world::World::default();
         let (hero, area) = hero_in_an_area(&mut world);
         world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
+        let separate = crate::test_support::Collision {
+            controllers_overlap: Some(false),
+            ..Default::default()
+        };
+        let overlapping = crate::test_support::Collision {
+            controllers_overlap: Some(true),
+            ..Default::default()
+        };
         let mut f = Functions::new(&mut world);
         assert!(f.placement_overlaps(hero, Vec3::ZERO));
-        f.data = Some(&Physics(false));
+        f.data = Some(&separate);
         assert!(!f.placement_overlaps(hero, Vec3::ZERO));
-        f.data = Some(&Physics(true));
+        f.data = Some(&overlapping);
         assert!(f.placement_overlaps(hero, Vec3::new(20.0, 20.0, 20.0)));
     }
 
     /// A host whose level shapes and controllers answer as given: the overlap test's two kinds of shape.
-    struct Shapes {
-        statics: bool,
-        controllers: bool,
-    }
-    impl crate::world::game::Data for Shapes {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
-            Some(self.statics)
-        }
-        fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
-            Some(self.controllers)
+    const fn shapes(statics: bool, controllers: bool) -> crate::test_support::Collision {
+        crate::test_support::Collision {
+            ground: None,
+            capsule_overlaps: Some(statics),
+            controllers_overlap: Some(controllers),
+            line_of_sight: None,
+            attack_line_of_sight: None,
+            location_safe: None,
+            walk_straight: None,
+            snap: None,
+            safe: None,
         }
     }
 
@@ -1452,10 +1403,7 @@ mod tests {
     }
 
     /// Fixture: a host under which everything the capsule could meet overlaps it.
-    const EVERYTHING: Shapes = Shapes {
-        statics: true,
-        controllers: true,
-    };
+    const EVERYTHING: crate::test_support::Collision = shapes(true, true);
 
     /// 0x006B1600 tests +0x770 first (JZ 0x006B1636 to `XOR AL, AL`): a creature with no controller (inactive, or with
     /// PHYSICS_DISABLED set) overlaps nothing, even where every shape and controller would meet it.
@@ -1578,16 +1526,12 @@ mod tests {
     fn a_static_shape_has_no_owner_so_the_movers_exclusion_never_removes_it() {
         let mut world = crate::world::World::default();
         let (hero, _) = hero_in_an_area(&mut world);
+        let statics = shapes(true, false);
+        let nothing = shapes(false, false);
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Shapes {
-            statics: true,
-            controllers: false,
-        });
+        f.data = Some(&statics);
         assert!(f.placement_overlaps(hero, Vec3::ZERO));
-        f.data = Some(&Shapes {
-            statics: false,
-            controllers: false,
-        });
+        f.data = Some(&nothing);
         assert!(!f.placement_overlaps(hero, Vec3::ZERO));
     }
 
@@ -1611,10 +1555,7 @@ mod tests {
     fn the_movers_own_controller_never_counts_wherever_it_stands() {
         let mut world = crate::world::World::default();
         let (hero, area) = hero_in_an_area(&mut world);
-        let all = Shapes {
-            statics: false,
-            controllers: true,
-        };
+        let all = shapes(false, true);
         let mut f = Functions::new(&mut world);
         f.data = Some(&all);
         assert!(!f.placement_overlaps(hero, Vec3::ZERO));
@@ -1687,31 +1628,16 @@ mod tests {
     /// (the void) is left by a forced snap and kept by the unforced one.
     #[test]
     fn a_forced_snap_searches_without_an_overlap() {
-        struct Void;
-        impl crate::world::game::Data for Void {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-            fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
-                Some(false)
-            }
-            fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
-                Some(false)
-            }
-            fn snap_location(&self, _: Vec3, _: f32, _: Option<Vec2>, _: &SafeProbe) -> Option<Option<Vec3>> {
-                Some(Some(Vec3::new(1.0, 2.0, 0.0)))
-            }
-        }
+        let void = crate::test_support::Collision {
+            capsule_overlaps: Some(false),
+            controllers_overlap: Some(false),
+            snap: Some(Some(Vec3::new(1.0, 2.0, 0.0))),
+            ..Default::default()
+        };
         let mut world = crate::world::World::default();
         let (hero, _) = hero_in_an_area(&mut world);
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Void);
+        f.data = Some(&void);
         assert_eq!(
             f.snap_placement(hero, Vec3::new(9.0, 9.0, 0.0)),
             Vec3::new(9.0, 9.0, 0.0)
@@ -2032,35 +1958,18 @@ mod tests {
     }
 
     /// A host whose ground is at z 2 everywhere and where nothing overlaps: the snap (0x006B1790) puts a creature on it.
-    struct Ground;
     /// Fixture: the ground's height under every place.
     const GROUND_Z: f32 = 2.0;
-    impl crate::world::game::Data for Ground {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn ground_height(&self, _: Vec3) -> Option<f32> {
-            Some(GROUND_Z)
-        }
-        fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
-            Some(false)
-        }
-        fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
-            Some(false)
-        }
-    }
+    const GROUND: crate::test_support::Collision = crate::test_support::Collision {
+        ground: Some(GROUND_Z),
+        ..shapes(false, false)
+    };
 
     /// `CCCreature::OnPositionChanged` (0x006B5EF0) on a creature of `plate` moved to `to` by SetPosition over the flat ground
     /// at [`GROUND_Z`]: where it is then.
     fn moved(w: &mut crate::world::World, c: u32, to: Vec3) -> Vec3 {
         let mut f = Functions::new(w);
-        f.data = Some(&Ground);
+        f.data = Some(&GROUND);
         f.set_position(c, to, false);
         f.world.get(c).unwrap().position
     }
@@ -2146,7 +2055,7 @@ mod tests {
     fn force_does_not_force_the_snap_the_handler_gets_flag_0_at_0x00695577() {
         let (mut w, _, c) = plate(Vec3::ZERO, false);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Ground);
+        f.data = Some(&GROUND);
         f.set_position(c, Vec3::ZERO, true);
         assert_eq!(
             f.world.get(c).unwrap().position,

@@ -1479,18 +1479,13 @@ mod tests {
     }
 
     /// Tables whose every apr_base row has this `PerSpace`, and nothing else.
-    struct Spaces(f32);
-
-    impl crate::world::game::Data for Spaces {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-            (table == crate::TABLE_APPEARANCE && column == "PerSpace").then_some(self.0)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn spaces(space: f32) -> crate::test_support::TableRows {
+        crate::test_support::TableRows::default().float(
+            crate::TABLE_APPEARANCE,
+            "PerSpace",
+            crate::test_support::ANY,
+            space,
+        )
     }
 
     /// What is marked where every creature's personal space is `space`.
@@ -1501,7 +1496,8 @@ mod tests {
         query: Option<crate::world::rooms::RoomMask>,
         space: f32,
     ) -> Vec<u32> {
-        mark_aimed_area(w, good, area, query, Some(&Spaces(space)))
+        let data = spaces(space);
+        mark_aimed_area(w, good, area, query, Some(&data))
     }
 
     /// GameModeExplore::MarkAimedArea 0x00710B90 (0x00710C21, 0x00710D8F): with no good aim nothing is marked, the
@@ -2215,37 +2211,22 @@ mod tests {
     const ORDER_ABILITY: i32 = 200;
 
     /// abi_base's row of [`ORDER_ABILITY`] for the order: its TargetType, UseType, AutoTarget and AbilityType.
-    struct OrderRow {
+    fn order_row(
         target_type: i32,
         use_type: i32,
         auto_target: i32,
         ability_type: i32,
+    ) -> crate::test_support::TableRows {
+        crate::test_support::TableRows::default()
+            .int(crate::TABLE_ABILITIES, "TargetType", ORDER_ABILITY, target_type)
+            .int(crate::TABLE_ABILITIES, "UseType", ORDER_ABILITY, use_type)
+            .int(crate::TABLE_ABILITIES, "AutoTarget", ORDER_ABILITY, auto_target)
+            .int(crate::TABLE_ABILITIES, "AbilityType", ORDER_ABILITY, ability_type)
     }
 
     /// abi_base's AbilityType of a talent, and of an item ability (`CanUseAbility` 0x0071CEF9).
     const TALENT: i32 = 1;
     const ITEM_ABILITY: i32 = 4;
-
-    impl crate::world::game::Data for OrderRow {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != crate::TABLE_ABILITIES || row != ORDER_ABILITY {
-                return None;
-            }
-            match column {
-                "TargetType" => Some(self.target_type),
-                "UseType" => Some(self.use_type),
-                "AutoTarget" => Some(self.auto_target),
-                "AbilityType" => Some(self.ability_type),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
 
     /// An area with a creature caster, a creature beside it and a placeable.
     fn order_world() -> (World, u32, u32, u32) {
@@ -2265,12 +2246,7 @@ mod tests {
         force_self: bool,
         selected: Option<u32>,
     ) -> PerformAbility {
-        let data = OrderRow {
-            target_type: row.0,
-            use_type: row.1,
-            auto_target: row.2,
-            ability_type: TALENT,
-        };
+        let data = order_row(row.0, row.1, row.2, TALENT);
         let mut f = crate::scripting::commands::Functions::new(w);
         f.data = Some(&data);
         handle_message_perform_ability_message(
@@ -2503,12 +2479,7 @@ mod tests {
             },
         );
         let mut from = |item: u32| {
-            let data = OrderRow {
-                target_type: TARGET_SELF,
-                use_type: 0,
-                auto_target: 0,
-                ability_type: ITEM_ABILITY,
-            };
+            let data = order_row(TARGET_SELF, 0, 0, ITEM_ABILITY);
             let mut f = crate::scripting::commands::Functions::new(&mut w);
             f.data = Some(&data);
             handle_message_perform_ability_message(&mut f, ORDER_ABILITY, caster, item, None, false, None)

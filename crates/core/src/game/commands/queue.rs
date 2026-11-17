@@ -3739,21 +3739,17 @@ mod command_handler_initialize_tests {
     /// missing any of them is not filed (`Load` 0x00A3B240, `ReadRowColumns` 0x00A3AEF0).
     #[test]
     fn initialize_0x00747480_loads_the_deathblow_table_102_by_its_five_columns() {
-        struct Deaths(&'static [&'static str]);
-        impl crate::world::game::Data for Deaths {
-            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-                (table == 102 && row == 1 && self.0.contains(&column)).then_some(3)
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        // Row 1 of the table holds 3 in each of `columns`.
+        let deaths = |columns: &[&str]| {
+            columns
+                .iter()
+                .fold(crate::test_support::TableRows::default(), |table, column| {
+                    table.int(102, column, 1, 3)
+                })
+        };
         assert_eq!(crate::game::combat::attack::deathblow_start::TABLE_SYNC_DEATH, 102);
         static COLUMNS: [&str; 5] = ["PiercingType", "Position", "Appearance", "WeaponWield", "Partsbased"];
-        let read = |d: &Deaths| {
+        let read = |d: &crate::test_support::TableRows| {
             crate::game::swing::CombatAnimTable::read_table_row_columns(
                 d,
                 crate::game::combat::attack::deathblow_start::TABLE_SYNC_DEATH,
@@ -3761,9 +3757,9 @@ mod command_handler_initialize_tests {
                 COLUMNS,
             )
         };
-        assert_eq!(read(&Deaths(&COLUMNS)), Some([3; 5]));
+        assert_eq!(read(&deaths(&COLUMNS)), Some([3; 5]));
         assert_eq!(
-            read(&Deaths(&["PiercingType", "Position", "Appearance", "WeaponWield"])),
+            read(&deaths(&["PiercingType", "Position", "Appearance", "WeaponWield"])),
             None,
             "no Partsbased"
         );

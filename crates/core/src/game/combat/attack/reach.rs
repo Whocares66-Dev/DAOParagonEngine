@@ -238,24 +238,18 @@ mod tests {
         assert!(reaches(90.0));
         assert!(!reaches(270.0));
         // A disabled whole circle (360 degrees) is not used: the position, 3.2, is out.
-        struct Closed;
-        impl crate::world::game::Data for Closed {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, table: i32, column: &str, row: i32, c: &str) -> Option<f32> {
-                match column {
-                    "MeleeRingDisabledEnd" => Some(360.0),
-                    _ => WOLVES.m2da_float(table, column, row, c),
-                }
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
         world.get_mut(target).unwrap().set_facing(90.0);
+        // Every ring's arc end 360, the rest as under [`WOLVES`].
+        let closed = crate::test_support::TableRows::default()
+            .float(
+                crate::test_support::ANY,
+                "MeleeRingDisabledEnd",
+                crate::test_support::ANY,
+                360.0,
+            )
+            .with(&WOLVES);
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Closed);
+        f.data = Some(&closed);
         assert!(!in_striking_reach(&f, attacker, target));
         // A target that is not a creature has a space of 0.0 (CCObject slot 39, 0x0083A430), and is always in reach.
         let area = f.world.get(attacker).unwrap().area;

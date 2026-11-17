@@ -554,40 +554,41 @@ mod tests {
     /// EFFECT_TYPE_PARALYZE, a native type.
     const TYPE_PARALYZE: i32 = 8;
 
-    struct Rows;
+    /// effects.gda's rows for the sync effects: each effect type's `Priority` and `Animation`.
+    const ROWS_INTS: &[(i32, &str, i32, i32)] = &[
+        (TABLE_EFFECTS, "Priority", TYPE_GRABBED, 989),
+        (TABLE_EFFECTS, "Priority", TYPE_GRABBING, 990),
+        (TABLE_EFFECTS, "Priority", TYPE_OVERWHELMED, 10),
+        (TABLE_EFFECTS, "Priority", TYPE_OVERWHELMING, 10),
+        (TABLE_EFFECTS, "Priority", 1014, 981),
+        (TABLE_EFFECTS, "Animation", TYPE_GRABBED, 2012),
+        (TABLE_EFFECTS, "Animation", TYPE_GRABBING, 2009),
+        (TABLE_EFFECTS, "Animation", TYPE_OVERWHELMED, 2055),
+        (TABLE_EFFECTS, "Animation", TYPE_OVERWHELMING, 2019),
+        (TABLE_EFFECTS, "Animation", 1014, 148),
+    ];
 
-    impl Data for Rows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
-            match (table, column, row) {
-                (TABLE_EFFECTS, "Priority", TYPE_GRABBED) => Some(989),
-                (TABLE_EFFECTS, "Priority", TYPE_GRABBING) => Some(990),
-                (TABLE_EFFECTS, "Priority", TYPE_OVERWHELMED | TYPE_OVERWHELMING) => Some(10),
-                (TABLE_EFFECTS, "Priority", 1014) => Some(981),
-                (TABLE_EFFECTS, "Animation", TYPE_GRABBED) => Some(2012),
-                (TABLE_EFFECTS, "Animation", TYPE_GRABBING) => Some(2009),
-                (TABLE_EFFECTS, "Animation", TYPE_OVERWHELMED) => Some(2055),
-                (TABLE_EFFECTS, "Animation", TYPE_OVERWHELMING) => Some(2019),
-                (TABLE_EFFECTS, "Animation", 1014) => Some(148),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<f32> {
-            // syncabilityanimations.gda's ogre grab and giant spider's overwhelm.
-            match (table, row, column) {
-                (TABLE_SYNC_ABILITIES, 90036, "Percentage") => Some(0.001),
-                (TABLE_SYNC_ABILITIES, 90036, "Distance") => Some(2.33),
-                (TABLE_SYNC_ABILITIES, 90036, "AngleATK") => Some(1.75),
-                (TABLE_SYNC_ABILITIES, 90036, "AngleTarg") => Some(-1.9),
-                (TABLE_SYNC_ABILITIES, 90133, "Percentage") => Some(0.1),
-                (TABLE_SYNC_ABILITIES, 90133, "Distance") => Some(2.1),
-                (TABLE_SYNC_ABILITIES, 90133, "AngleATK" | "AngleTarg") => Some(0.0),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<String> {
-            None
-        }
-    }
+    /// [`ROWS_INTS`] and syncabilityanimations.gda's ogre grab and giant spider's overwhelm.
+    const ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: ROWS_INTS,
+        floats: &[
+            (TABLE_SYNC_ABILITIES, "Percentage", 90036, 0.001),
+            (TABLE_SYNC_ABILITIES, "Distance", 90036, 2.33),
+            (TABLE_SYNC_ABILITIES, "AngleATK", 90036, 1.75),
+            (TABLE_SYNC_ABILITIES, "AngleTarg", 90036, -1.9),
+            (TABLE_SYNC_ABILITIES, "Percentage", 90133, 0.1),
+            (TABLE_SYNC_ABILITIES, "Distance", 90133, 2.1),
+            (TABLE_SYNC_ABILITIES, "AngleATK", 90133, 0.0),
+            (TABLE_SYNC_ABILITIES, "AngleTarg", 90133, 0.0),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
+
+    /// Only [`ROWS_INTS`]: effects.gda's rows, no sync row.
+    const EFFECT_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: ROWS_INTS,
+        ..crate::test_support::Tables::NONE
+    };
 
     fn creature(world: &mut World, at: Vec3, facing: f32) -> u32 {
         let id = world.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, at);
@@ -601,8 +602,8 @@ mod tests {
             kind,
             creator,
             ability,
-            animation: Rows.m2da_int(TABLE_EFFECTS, "Animation", kind, "").unwrap_or(0),
-            priority: Rows.m2da_int(TABLE_EFFECTS, "Priority", kind, "").unwrap_or(0),
+            animation: ROWS.m2da_int(TABLE_EFFECTS, "Animation", kind, "").unwrap_or(0),
+            priority: ROWS.m2da_int(TABLE_EFFECTS, "Priority", kind, "").unwrap_or(0),
             objects: vec![OBJECT_INVALID, victim],
             ..EffectData::default()
         }
@@ -618,13 +619,13 @@ mod tests {
     #[test]
     fn grabs_and_overwhelms_are_sync_by_their_rows() {
         let e = effect(TYPE_GRABBING, 1, 90036, 2);
-        assert!(is_sync(&Rows, &e));
+        assert!(is_sync(&ROWS, &e));
         assert_eq!(animation_priority(&e), 990);
         // The ability makes it: a knockdown of no ability is none, one of the grab's would be.
-        assert!(!is_sync(&Rows, &effect(1014, 1, 0, 2)));
-        assert!(is_sync(&Rows, &effect(1014, 1, 90036, 2)));
+        assert!(!is_sync(&ROWS, &effect(1014, 1, 0, 2)));
+        assert!(is_sync(&ROWS, &effect(1014, 1, 90036, 2)));
         // An ability with no row.
-        assert!(!is_sync(&Rows, &effect(TYPE_GRABBING, 1, 90037, 2)));
+        assert!(!is_sync(&ROWS, &effect(TYPE_GRABBING, 1, 90037, 2)));
         // The partner: object 1 for the maker, the creator for the other.
         assert_eq!(partner(1, &e), 2);
         assert_eq!(partner(2, &effect(TYPE_GRABBED, 1, 90036, 2)), 1);
@@ -636,21 +637,21 @@ mod tests {
         let ogre = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
         let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 180.0);
         let grabbed = effect(TYPE_GRABBED, ogre, 90036, hero);
-        assert_eq!(refusal(&w, &Rows, hero, &grabbed), None);
+        assert_eq!(refusal(&w, &ROWS, hero, &grabbed), None);
         // Knocked down (981) she can still be grabbed (989); an overwhelm (10) is refused.
         w.get_mut(hero)
             .unwrap()
             .effects
             .push(effect(1014, ogre, 0, OBJECT_INVALID));
-        assert_eq!(refusal(&w, &Rows, hero, &grabbed), None);
-        assert!(refusal(&w, &Rows, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero)).is_some());
+        assert_eq!(refusal(&w, &ROWS, hero, &grabbed), None);
+        assert!(refusal(&w, &ROWS, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero)).is_some());
         // Farther than Distance and a metre (3.33 m) from the ogre.
         w.get_mut(hero).unwrap().effects.clear();
         w.get_mut(hero).unwrap().position = Vec3::new(0.0, 3.4, 0.0);
-        assert!(refusal(&w, &Rows, hero, &grabbed).is_some());
+        assert!(refusal(&w, &ROWS, hero, &grabbed).is_some());
         // A native type is never the sync rules'.
         assert_eq!(
-            refusal(&w, &Rows, hero, &effect(TYPE_PARALYZE, ogre, 90036, hero)),
+            refusal(&w, &ROWS, hero, &effect(TYPE_PARALYZE, ogre, 90036, hero)),
             None
         );
     }
@@ -661,7 +662,7 @@ mod tests {
         let spider = creature(&mut w, Vec3::new(10.0, 10.0, 1.0), 90.0);
         let hero = creature(&mut w, Vec3::new(8.0, 11.0, 1.0), 0.0);
         // Facing 90 is along -x (orientation (-sin a, cos a)).
-        let p = placement(&w, &Rows, hero, &effect(TYPE_OVERWHELMED, spider, 90133, hero)).unwrap();
+        let p = placement(&w, &ROWS, hero, &effect(TYPE_OVERWHELMED, spider, 90133, hero)).unwrap();
         let at = p.position.unwrap();
         assert!((at.x - 7.9).abs() < 1e-4 && (at.y - 10.0).abs() < 1e-4);
         assert_eq!(at.z, 1.0);
@@ -670,7 +671,7 @@ mod tests {
         // The overwhelmer's own effect carries DONT_INTERPOLATE: it stays where it is.
         let mut own = effect(TYPE_OVERWHELMING, spider, 90133, hero);
         own.engine.ints = vec![0, 0, 0, 1];
-        assert_eq!(placement(&w, &Rows, spider, &own), None);
+        assert_eq!(placement(&w, &ROWS, spider, &own), None);
     }
 
     #[test]
@@ -680,14 +681,14 @@ mod tests {
         let ogre = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
         let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
         // The victim: turned +AngleATK from the ogre's facing, facing back plus AngleTarg.
-        let p = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
+        let p = placement(&w, &ROWS, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
         let a = 1.75f32.to_radians();
         let at = p.position.unwrap();
         assert!((at.x - -a.sin() * 2.33).abs() < 1e-4 && (at.y - a.cos() * 2.33).abs() < 1e-4);
         assert!((p.facing.unwrap() - crate::game::commands::facing_from(180.0 - 1.9)).abs() < 1e-3);
         assert_eq!(p.percentage, 0.001);
         // The attacker, were its effect without int 3: turned -AngleTarg from the victim's facing, facing back plus AngleATK.
-        let p = placement(&w, &Rows, ogre, &effect(TYPE_GRABBING, ogre, 90036, hero)).unwrap();
+        let p = placement(&w, &ROWS, ogre, &effect(TYPE_GRABBING, ogre, 90036, hero)).unwrap();
         let a = 1.9f32.to_radians();
         let at = p.position.unwrap();
         assert!((at.x - -a.sin() * 2.33).abs() < 1e-4 && (at.y - (2.0 + a.cos() * 2.33)).abs() < 1e-4);
@@ -703,7 +704,7 @@ mod tests {
         let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
         let held = Vec3::new(0.0, 2.0, 0.5);
         w.get_mut(ogre).unwrap().orientation = held;
-        let p = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
+        let p = placement(&w, &ROWS, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
         let at = p.position.unwrap();
         let turned = Quat::from_yaw_pitch_roll(1.75, 0.0, 0.0).rotate(held) * 2.33;
         assert!((at - turned).length() < 1e-4, "{at:?}");
@@ -724,20 +725,20 @@ mod tests {
         let hero = creature(&mut w, Vec3::new(0.0, 3.0, 0.0), 0.0);
         // No distance: turned to face the ogre (along -y, 180), not moved, over the record's 0.25 s.
         let mut knock = effect(1014, ogre, 90066, OBJECT_INVALID);
-        let p = placement(&w, &Rows, hero, &knock).unwrap();
+        let p = placement(&w, &ROWS, hero, &knock).unwrap();
         assert_eq!(p.position, None);
         assert!((p.facing.unwrap().abs() - 180.0).abs() < 1e-3);
         assert_eq!(p.percentage, DEFAULT_PERCENTAGE);
         // EFFECT_FLOAT_KNOCKBACK_DISTANCE 2.0: 2 m back from the ogre, along +y.
         knock.engine.floats = vec![0.0, 0.0, 2.0];
-        let at = placement(&w, &Rows, hero, &knock).unwrap().position.unwrap();
+        let at = placement(&w, &ROWS, hero, &knock).unwrap().position.unwrap();
         assert!(at.x.abs() < 1e-4 && (at.y - 5.0).abs() < 1e-4);
         // The revenant's pull, -0.5: half a metre from it, on the line between them.
         knock.engine.floats = vec![0.0, 0.0, -0.5];
-        let at = placement(&w, &Rows, hero, &knock).unwrap().position.unwrap();
+        let at = placement(&w, &ROWS, hero, &knock).unwrap().position.unwrap();
         assert!(at.x.abs() < 1e-4 && (at.y - 0.5).abs() < 1e-4);
         // Its own effect with no partner places nothing.
-        assert_eq!(placement(&w, &Rows, ogre, &effect(1014, ogre, 0, OBJECT_INVALID)), None);
+        assert_eq!(placement(&w, &ROWS, ogre, &effect(1014, ogre, 0, OBJECT_INVALID)), None);
     }
 
     #[test]
@@ -781,7 +782,7 @@ mod tests {
         assert_eq!(request.float2, -(spaces + DEATHBLOW_STAND_OFF));
         assert_eq!(request.percentage, DEATHBLOW_SLIDE_SHARE);
         assert!(request.initiator && request.table == 0);
-        let p = compute_clip_placement(&w, &Rows, attacker, &request).unwrap();
+        let p = compute_clip_placement(&w, &ROWS, attacker, &request).unwrap();
         let at = p.position.unwrap();
         assert!(
             near(at.x, TARGET_X - (spaces + DEATHBLOW_STAND_OFF)) && near(at.y, 0.0),
@@ -797,26 +798,20 @@ mod tests {
     fn a_placed_deathblow_takes_the_large_creatures_spot_from_its_table() {
         const PLACEMENT: i32 = 1;
         const ROW: i32 = 1;
-        struct Large;
-        impl Data for Large {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-                // The table the placement names, at the target's row: the spot `SPOT` in front of the target, no turn.
-                if table != TABLE_LARGE_CREATURES_BASE + PLACEMENT || row != ROW {
-                    return None;
-                }
-                Some(match column {
-                    "Percentage" => ROW_SHARE,
-                    "Distance" => SPOT,
-                    _ => 0.0,
-                })
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        // The table the placement names, at the target's row: the spot `SPOT` in front of the target, no turn.
+        const LARGE: crate::test_support::Tables = crate::test_support::Tables {
+            floats: &[
+                (TABLE_LARGE_CREATURES_BASE + PLACEMENT, "Percentage", ROW, ROW_SHARE),
+                (TABLE_LARGE_CREATURES_BASE + PLACEMENT, "Distance", ROW, SPOT),
+                (
+                    TABLE_LARGE_CREATURES_BASE + PLACEMENT,
+                    crate::test_support::ANY_COLUMN,
+                    ROW,
+                    0.0,
+                ),
+            ],
+            ..crate::test_support::Tables::NONE
+        };
         let mut w = World::default();
         let attacker = creature(&mut w, Vec3::new(FAR, FAR, 0.0), 0.0);
         let target = creature(&mut w, Vec3::ZERO, 0.0);
@@ -825,7 +820,7 @@ mod tests {
             (request.table, request.row, request.float2),
             (TABLE_LARGE_CREATURES_BASE + PLACEMENT, ROW, 0.0)
         );
-        let p = compute_clip_placement(&w, &Large, attacker, &request).unwrap();
+        let p = compute_clip_placement(&w, &LARGE, attacker, &request).unwrap();
         let at = p.position.unwrap();
         assert!(near(at.x, 0.0) && near(at.y, SPOT), "{at:?}");
         assert_eq!(p.percentage, ROW_SHARE);
@@ -843,15 +838,15 @@ mod tests {
         let mut r = ClipRequest::new(other, false, 0, 0);
         r.face_float0 = true;
         r.float0 = degrees(EIGHTH);
-        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        let p = compute_clip_placement(&w, &ROWS, actor, &r).unwrap();
         assert_eq!((p.facing, p.position), (Some(r.float0), None));
         let mut r = ClipRequest::new(other, false, 0, 0);
         r.face_point = true;
         r.point = Vec3::new(POINT_X, 0.0, 0.0);
-        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        let p = compute_clip_placement(&w, &ROWS, actor, &r).unwrap();
         assert!(near(p.facing.unwrap(), -degrees(1.0)) && p.position.is_none());
         r.float2 = -1.0;
-        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        let p = compute_clip_placement(&w, &ROWS, actor, &r).unwrap();
         let at = p.position.unwrap();
         assert!(near(p.facing.unwrap(), degrees(1.0)), "away from the point");
         assert!(
@@ -860,7 +855,7 @@ mod tests {
         );
         // No partner, no flags: no placement.
         assert_eq!(
-            compute_clip_placement(&w, &Rows, actor, &ClipRequest::new(OBJECT_INVALID, false, 0, 0)),
+            compute_clip_placement(&w, &ROWS, actor, &ClipRequest::new(OBJECT_INVALID, false, 0, 0)),
             None
         );
     }
@@ -868,31 +863,25 @@ mod tests {
     /// `ExecuteEffect` (0x007AB171-0x007AB186): a sync effect shown binds its holder to the partner (its creator for a victim); a plain one binds none.
     #[test]
     fn a_sync_effect_shown_binds_its_holder_to_its_partner() {
-        /// Every ability has a sync row.
-        struct EveryRow;
-        impl Data for EveryRow {
-            fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
-                Rows.m2da_int(table, column, row, file)
-            }
-            fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-                (table == TABLE_SYNC_ABILITIES && column == "Percentage").then_some(1.0)
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        // Every ability has a sync row.
+        let every_row = crate::test_support::TableRows::default().with(&EFFECT_ROWS).float(
+            TABLE_SYNC_ABILITIES,
+            "Percentage",
+            crate::test_support::ANY,
+            1.0,
+        );
         const ABILITY: i32 = 1;
         let mut w = World::default();
         let ogre = creature(&mut w, Vec3::ZERO, 0.0);
         let hero = creature(&mut w, Vec3::new(1.0, 0.0, 0.0), 0.0);
         let grabbed = effect(TYPE_GRABBED, ogre, ABILITY, hero);
         w.get_mut(hero).unwrap().effects.push(grabbed);
-        sync_effect_shown(&mut w, &EveryRow, hero, TYPE_GRABBED);
+        sync_effect_shown(&mut w, &every_row, hero, TYPE_GRABBED);
         assert_eq!(w.sync_align(hero).unwrap().bound, Some(ogre));
         // An effect of an ability with no row is no sync effect.
         let plain = effect(TYPE_GRABBING, ogre, 0, hero);
         w.get_mut(ogre).unwrap().effects.push(plain);
-        sync_effect_shown(&mut w, &Rows, ogre, TYPE_GRABBING);
+        sync_effect_shown(&mut w, &ROWS, ogre, TYPE_GRABBING);
         assert!(w.sync_align(ogre).is_none());
     }
 
@@ -905,14 +894,14 @@ mod tests {
         let ogre = creature(&mut w, Vec3::ZERO, 0.0);
         let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
         // The victim (not the maker): AngleATK from the ogre's facing, facing back plus AngleTarg.
-        let victim = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
+        let victim = placement(&w, &ROWS, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
         let at = victim.position.unwrap();
         let a = 1.75f32.to_radians();
         assert!(near(at.x, -a.sin() * 2.33) && near(at.y, a.cos() * 2.33), "{at:?}");
         assert!((victim.facing.unwrap() - crate::game::commands::facing_from(180.0 - 1.9)).abs() < 1e-3);
         assert_eq!(victim.percentage, 0.001);
         // The maker, from the same row: -AngleTarg from the victim's facing, facing back plus AngleATK.
-        let maker = placement(&w, &Rows, ogre, &effect(TYPE_GRABBING, ogre, 90036, hero)).unwrap();
+        let maker = placement(&w, &ROWS, ogre, &effect(TYPE_GRABBING, ogre, 90036, hero)).unwrap();
         let at = maker.position.unwrap();
         let a = 1.9f32.to_radians();
         assert!(
@@ -922,7 +911,7 @@ mod tests {
         assert!((maker.facing.unwrap() - crate::game::commands::facing_from(180.0 + 1.75)).abs() < 1e-3);
         // An ability of another row is placed by that row: the overwhelm's 0.1.
         assert_eq!(
-            placement(&w, &Rows, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero))
+            placement(&w, &ROWS, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero))
                 .unwrap()
                 .percentage,
             0.1
@@ -936,7 +925,7 @@ mod tests {
         let mut w = World::default();
         let ogre = creature(&mut w, Vec3::ZERO, 0.0);
         let hero = creature(&mut w, Vec3::new(0.0, 3.0, 0.0), 0.0);
-        let p = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 1, hero)).unwrap();
+        let p = placement(&w, &ROWS, hero, &effect(TYPE_GRABBED, ogre, 1, hero)).unwrap();
         assert_eq!(p.position, None);
         assert!(
             (p.facing.unwrap().abs() - 180.0).abs() < 1e-3,
@@ -956,7 +945,7 @@ mod tests {
         let mut e = effect(TYPE_GRABBED, ogre, 90036, hero);
         e.engine.ints = vec![0, FACE_FLOAT0];
         e.engine.floats = vec![degrees(EIGHTH)];
-        let p = placement(&w, &Rows, hero, &e).unwrap();
+        let p = placement(&w, &ROWS, hero, &e).unwrap();
         assert_eq!(p.facing, Some(degrees(EIGHTH)));
         assert!(p.position.is_some());
         assert_eq!(p.percentage, 0.001);
@@ -964,13 +953,13 @@ mod tests {
         let mut e = effect(TYPE_GRABBED, ogre, 90036, hero);
         e.engine.ints = vec![0, FACE_POINT];
         e.engine.vectors = vec![Vec3::ZERO, Vec3::ZERO, Vec3::new(POINT_X, 2.0, 0.0)];
-        let p = placement(&w, &Rows, hero, &e).unwrap();
+        let p = placement(&w, &ROWS, hero, &e).unwrap();
         assert!(near(p.facing.unwrap(), -degrees(1.0)), "faces +x: {p:?}");
         assert_eq!((p.position, p.percentage), (None, DEFAULT_PERCENTAGE));
         // Float 2 of 2.0 with no row: turned to the ogre (along -y), then 2 m back, along +y.
         let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
         e.engine.floats = vec![0.0, 0.0, SPOT];
-        let at = placement(&w, &Rows, hero, &e).unwrap().position.unwrap();
+        let at = placement(&w, &ROWS, hero, &e).unwrap().position.unwrap();
         assert!(near(at.x, 0.0) && near(at.y, 2.0 + SPOT), "{at:?}");
     }
 
@@ -982,19 +971,12 @@ mod tests {
         const TABLE_OFFSET: f32 = 0.75;
         /// An offset the holder already holds.
         const HELD: f32 = 0.5;
-        struct DwarfRows;
-        impl Data for DwarfRows {
-            fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
-                Rows.m2da_int(table, column, row, file)
-            }
-            fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-                (table == TABLE_SYNC_ABILITIES && column == crate::game::combat::deathblow::COLUMN_DWARF_OFFSET)
-                    .then_some(TABLE_OFFSET)
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        let dwarf_rows = crate::test_support::TableRows::default().with(&EFFECT_ROWS).float(
+            TABLE_SYNC_ABILITIES,
+            crate::game::combat::deathblow::COLUMN_DWARF_OFFSET,
+            crate::test_support::ANY,
+            TABLE_OFFSET,
+        );
         let offset = |w: &World, id: u32| w.sync_align(id).and_then(|s| s.record()).map(|r| r.dwarf_offset);
         let mut w = World::default();
         let ogre = creature(&mut w, Vec3::ZERO, 0.0);
@@ -1004,17 +986,17 @@ mod tests {
         // The maker of a grab on a human: back to 1.0, no table value.
         w.get_mut(ogre).unwrap().effects = vec![effect(TYPE_GRABBING, ogre, 1, human)].into();
         w.sync_align_mut(ogre).set_dwarf_offset(HELD);
-        sync_effect_record(&mut w, &DwarfRows, ogre, TYPE_GRABBING);
+        sync_effect_record(&mut w, &dwarf_rows, ogre, TYPE_GRABBING);
         assert_eq!(offset(&w, ogre), Some(1.0));
         // On a dwarf: the table's offset.
         w.get_mut(ogre).unwrap().effects = vec![effect(TYPE_GRABBING, ogre, 1, dwarf)].into();
         w.sync_align_mut(ogre).set_dwarf_offset(HELD);
-        sync_effect_record(&mut w, &DwarfRows, ogre, TYPE_GRABBING);
+        sync_effect_record(&mut w, &dwarf_rows, ogre, TYPE_GRABBING);
         assert_eq!(offset(&w, ogre), Some(TABLE_OFFSET));
         // The victim did not make its effect: its offset is left, its partner a dwarf or not.
         w.get_mut(human).unwrap().effects = vec![effect(TYPE_GRABBED, dwarf, 1, human)].into();
         w.sync_align_mut(human).set_dwarf_offset(HELD);
-        sync_effect_record(&mut w, &DwarfRows, human, TYPE_GRABBED);
+        sync_effect_record(&mut w, &dwarf_rows, human, TYPE_GRABBED);
         assert_eq!(offset(&w, human), Some(HELD));
     }
 
@@ -1036,7 +1018,7 @@ mod tests {
             crate::game::effects::death::death_shown(&w, victim),
             Some((DEATH_ROW, true))
         );
-        let p = crate::game::effects::death::death_placement(&w, &Rows, victim).unwrap();
+        let p = crate::game::effects::death::death_placement(&w, &ROWS, victim).unwrap();
         assert!(
             (p.facing.unwrap().abs() - 180.0).abs() < 1e-3,
             "turned to the killer: {p:?}"
@@ -1061,11 +1043,11 @@ mod tests {
         let mut w = World::default();
         let ogre = creature(&mut w, Vec3::ZERO, 0.0);
         let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
-        let grab = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
+        let grab = placement(&w, &ROWS, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
         assert!(!placed_clip_fades(&grab), "the grab's 0.001");
-        let overwhelm = placement(&w, &Rows, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero)).unwrap();
+        let overwhelm = placement(&w, &ROWS, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero)).unwrap();
         assert!(placed_clip_fades(&overwhelm), "the overwhelm's 0.1");
-        let plain = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 1, hero)).unwrap();
+        let plain = placement(&w, &ROWS, hero, &effect(TYPE_GRABBED, ogre, 1, hero)).unwrap();
         assert!(placed_clip_fades(&plain), "the default share");
     }
 
@@ -1081,7 +1063,7 @@ mod tests {
         // No partner: its creator is no object.
         let alone = effect(TYPE_GRABBED, OBJECT_INVALID, 90036, hero);
         assert_eq!(
-            play_effect_one_shot_placed(&w, &Rows, hero, &alone),
+            play_effect_one_shot_placed(&w, &ROWS, hero, &alone),
             Some(PlacedPlay {
                 placement: None,
                 fades: true
@@ -1089,17 +1071,17 @@ mod tests {
         );
         // Placed by the grab's row: its 0.001 comes at once.
         let grabbed = effect(TYPE_GRABBED, ogre, 90036, hero);
-        let play = play_effect_one_shot_placed(&w, &Rows, hero, &grabbed).unwrap();
-        assert_eq!(play.placement, placement(&w, &Rows, hero, &grabbed));
+        let play = play_effect_one_shot_placed(&w, &ROWS, hero, &grabbed).unwrap();
+        assert_eq!(play.placement, placement(&w, &ROWS, hero, &grabbed));
         assert!(play.placement.is_some() && !play.fades);
         // By the overwhelm's: its 0.1 fades.
         let overwhelmed = effect(TYPE_OVERWHELMED, ogre, 90133, hero);
-        let play = play_effect_one_shot_placed(&w, &Rows, hero, &overwhelmed).unwrap();
+        let play = play_effect_one_shot_placed(&w, &ROWS, hero, &overwhelmed).unwrap();
         assert!(play.placement.is_some() && play.fades);
         // Int 3 set: not this function's play.
         let mut own = effect(TYPE_GRABBING, ogre, 90036, hero);
         own.engine.ints = vec![0, 0, 0, 1];
-        assert_eq!(play_effect_one_shot_placed(&w, &Rows, ogre, &own), None);
+        assert_eq!(play_effect_one_shot_placed(&w, &ROWS, ogre, &own), None);
     }
 
     /// `ApplyAnimationPlacement` (0x007A3370, from 0x007A4D6D): the root motion lerps to the placement over its share of the clip,
@@ -1109,11 +1091,11 @@ mod tests {
         let mut w = World::default();
         let ogre = creature(&mut w, Vec3::ZERO, 0.0);
         let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
-        let overwhelm = placement(&w, &Rows, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero)).unwrap();
+        let overwhelm = placement(&w, &ROWS, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero)).unwrap();
         assert_eq!(end_ms(overwhelm.percentage, 2000), 200);
-        let plain = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 1, hero)).unwrap();
+        let plain = placement(&w, &ROWS, hero, &effect(TYPE_GRABBED, ogre, 1, hero)).unwrap();
         assert_eq!(end_ms(plain.percentage, 2000), 500);
-        let grab = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
+        let grab = placement(&w, &ROWS, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
         assert_eq!(end_ms(grab.percentage, 2000), 101);
     }
 
@@ -1144,17 +1126,17 @@ mod tests {
         r.face_float0 = true;
         r.percentage = ROW_SHARE;
         assert_eq!(
-            compute_clip_placement(&w, &Rows, actor, &r).unwrap().percentage,
+            compute_clip_placement(&w, &ROWS, actor, &r).unwrap().percentage,
             ROW_SHARE
         );
         r.percentage = 0.0;
         assert_eq!(
-            compute_clip_placement(&w, &Rows, actor, &r).unwrap().percentage,
+            compute_clip_placement(&w, &ROWS, actor, &r).unwrap().percentage,
             DEFAULT_PERCENTAGE
         );
         r.percentage = -1.0;
         assert_eq!(
-            compute_clip_placement(&w, &Rows, actor, &r).unwrap().percentage,
+            compute_clip_placement(&w, &ROWS, actor, &r).unwrap().percentage,
             DEFAULT_PERCENTAGE
         );
     }
@@ -1170,7 +1152,7 @@ mod tests {
         r.float0 = degrees(EIGHTH);
         r.point = Vec3::new(POINT_X, 0.0, 0.0);
         r.float2 = -1.0;
-        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        let p = compute_clip_placement(&w, &ROWS, actor, &r).unwrap();
         assert_eq!((p.facing, p.position), (Some(degrees(EIGHTH)), None));
     }
 
@@ -1183,12 +1165,12 @@ mod tests {
         let actor = creature(&mut w, Vec3::new(0.0, 0.0, 1.0), 90.0);
         let mut r = ClipRequest::new(OBJECT_INVALID, false, 0, 0);
         r.float2 = SPOT;
-        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        let p = compute_clip_placement(&w, &ROWS, actor, &r).unwrap();
         let at = p.position.unwrap();
         assert!(near(at.x, SPOT) && near(at.y, 0.0) && near(at.z, 1.0), "{at:?}");
         assert_eq!(p.facing, None);
         r.float2 = EPSILON;
-        assert_eq!(compute_clip_placement(&w, &Rows, actor, &r), None);
+        assert_eq!(compute_clip_placement(&w, &ROWS, actor, &r), None);
     }
 
     /// 0x007A5E48..0x007A5E6A: the ground byte (+0x10) puts the placement's z on the ground under its final x and y, after the
@@ -1208,7 +1190,7 @@ mod tests {
         assert!(near(at.y, FAR - SPOT) && near(at.z, FAR - SPOT), "{at:?}");
         // No ground: z as it was, moved still.
         r.float2 = 0.0;
-        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        let p = compute_clip_placement(&w, &ROWS, actor, &r).unwrap();
         assert_eq!(p.position, Some(Vec3::new(0.0, FAR, 1.0)));
         // The byte clear (`JZ` at 0x007A5E4C): `GetGroundHeight` is skipped and byte 1 stays clear.
         r.ground_height = false;
@@ -1246,7 +1228,7 @@ mod tests {
         let mut w = World::default();
         let actor = creature(&mut w, Vec3::ZERO, 0.0);
         let partner = creature(&mut w, Vec3::new(POINT_X, 0.0, 0.0), 0.0);
-        let once = play_clip_once(&w, &Rows, actor, partner, false, false);
+        let once = play_clip_once(&w, &ROWS, actor, partner, false, false);
         let p = once.placement.unwrap();
         assert_eq!(p.position, None);
         assert!(
@@ -1268,10 +1250,10 @@ mod tests {
         e.engine.ints = vec![0, FACE_FLOAT0];
         w.get_mut(actor).unwrap().effects.push(e);
         assert_eq!(
-            play_clip_once(&w, &Rows, actor, OBJECT_INVALID, false, false).placement,
+            play_clip_once(&w, &ROWS, actor, OBJECT_INVALID, false, false).placement,
             None
         );
-        let p = play_clip_once(&w, &Rows, actor, OBJECT_INVALID, false, true)
+        let p = play_clip_once(&w, &ROWS, actor, OBJECT_INVALID, false, true)
             .placement
             .unwrap();
         assert_eq!((p.position, p.facing), (Some(Vec3::new(0.0, FAR, 1.0)), None));
@@ -1341,19 +1323,12 @@ mod tests {
         const TABLE_OFFSET: f32 = 0.75;
         /// An offset the holder already holds.
         const HELD: f32 = 0.5;
-        struct DwarfRows;
-        impl Data for DwarfRows {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-                (table == TABLE_SYNC_ABILITIES && column == crate::game::combat::deathblow::COLUMN_DWARF_OFFSET)
-                    .then_some(TABLE_OFFSET)
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        let dwarf_rows = crate::test_support::TableRows::default().float(
+            TABLE_SYNC_ABILITIES,
+            crate::game::combat::deathblow::COLUMN_DWARF_OFFSET,
+            crate::test_support::ANY,
+            TABLE_OFFSET,
+        );
         let mut w = World::default();
         let ogre = creature(&mut w, Vec3::ZERO, 0.0);
         let thing = w.add(
@@ -1366,7 +1341,7 @@ mod tests {
         w.get_mut(thing).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
         w.get_mut(ogre).unwrap().effects = vec![effect(TYPE_GRABBING, ogre, 1, thing)].into();
         w.sync_align_mut(ogre).set_dwarf_offset(HELD);
-        sync_effect_record(&mut w, &DwarfRows, ogre, TYPE_GRABBING);
+        sync_effect_record(&mut w, &dwarf_rows, ogre, TYPE_GRABBING);
         assert_eq!(
             w.sync_align(ogre).and_then(|s| s.record()).map(|r| r.dwarf_offset),
             Some(1.0)
@@ -1384,7 +1359,7 @@ mod tests {
             let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
             e.engine.ints = vec![0, int1];
             e.engine.floats = vec![degrees(EIGHTH)];
-            placement(&w, &Rows, hero, &e).unwrap().facing.unwrap()
+            placement(&w, &ROWS, hero, &e).unwrap().facing.unwrap()
         };
         assert_eq!(facing(FACE_FLOAT0), degrees(EIGHTH));
         for other in [0, 3, -1] {
@@ -1406,7 +1381,7 @@ mod tests {
             let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
             e.engine.ints = vec![0, int1];
             e.engine.vectors = vec![Vec3::ZERO, Vec3::ZERO, Vec3::new(POINT_X, 2.0, 0.0)];
-            placement(&w, &Rows, hero, &e).unwrap().facing.unwrap()
+            placement(&w, &ROWS, hero, &e).unwrap().facing.unwrap()
         };
         assert!(near(facing(FACE_POINT), -degrees(1.0)), "faces the point, along +x");
         for other in [0, 3, -1] {
@@ -1425,7 +1400,7 @@ mod tests {
         let ogre = creature(&mut w, Vec3::ZERO, 0.0);
         let human = creature(&mut w, Vec3::new(1.0, 0.0, 0.0), 0.0);
         w.get_mut(ogre).unwrap().effects = vec![effect(TYPE_GRABBING, ogre, 1, human)].into();
-        sync_effect_record(&mut w, &Rows, ogre, TYPE_GRABBING);
+        sync_effect_record(&mut w, &ROWS, ogre, TYPE_GRABBING);
         assert!(w.sync_align(ogre).and_then(|s| s.record()).is_none());
     }
 
@@ -1439,7 +1414,7 @@ mod tests {
         r.face_point = true;
         r.point = Vec3::new(POINT_X, 0.0, 0.0);
         r.float2 = -1.0;
-        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        let p = compute_clip_placement(&w, &ROWS, actor, &r).unwrap();
         let at = p.position.unwrap();
         assert!(near(p.facing.unwrap(), degrees(1.0)), "away from the point: {p:?}");
         assert!(near(at.x, POINT_X - 1.0) && near(at.y, 0.0), "{at:?}");
@@ -1452,13 +1427,13 @@ mod tests {
         let mut w = World::default();
         let actor = creature(&mut w, Vec3::ZERO, 0.0);
         let mut r = ClipRequest::new(OBJECT_INVALID, false, 0, 0);
-        assert_eq!(compute_clip_placement(&w, &Rows, actor, &r), None);
+        assert_eq!(compute_clip_placement(&w, &ROWS, actor, &r), None);
         r.float2 = -EPSILON;
-        assert_eq!(compute_clip_placement(&w, &Rows, actor, &r), None);
+        assert_eq!(compute_clip_placement(&w, &ROWS, actor, &r), None);
         // Its own partner, with a pull that a partner would take.
         r.partner = actor;
         r.float2 = -1.0;
-        assert_eq!(compute_clip_placement(&w, &Rows, actor, &r), None);
+        assert_eq!(compute_clip_placement(&w, &ROWS, actor, &r), None);
     }
 
     /// 0x007A5C7C..0x007A5CE0: with a partner taken, a float 2 below -1e-6 puts the actor |float 2| from the partner on the line
@@ -1472,18 +1447,18 @@ mod tests {
         // No row: from where the actor stands.
         let mut r = ClipRequest::new(other, false, 0, 0);
         r.float2 = -1.0;
-        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        let p = compute_clip_placement(&w, &ROWS, actor, &r).unwrap();
         let at = p.position.unwrap();
         assert!(near(at.x, 0.0) && near(at.y, FAR - 1.0), "{at:?}");
         assert!(near(p.facing.unwrap(), 0.0), "faces the partner, along +y: {p:?}");
         r.float2 = -EPSILON;
-        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        let p = compute_clip_placement(&w, &ROWS, actor, &r).unwrap();
         assert!(p.position.is_none() && p.facing.is_some(), "{p:?}");
         // A row (the fixture's 90133: 2.1 along the partner's +y, no angles) puts the actor past the partner first, so the
         // pull leaves it 1 m past it, not 1 m short.
         let mut r = ClipRequest::new(other, false, TABLE_SYNC_ABILITIES, 90133);
         r.float2 = -1.0;
-        let at = compute_clip_placement(&w, &Rows, actor, &r).unwrap().position.unwrap();
+        let at = compute_clip_placement(&w, &ROWS, actor, &r).unwrap().position.unwrap();
         assert!(near(at.x, 0.0) && near(at.y, FAR + 1.0), "{at:?}");
     }
 
@@ -1496,43 +1471,29 @@ mod tests {
     const DISTANCE: f32 = 2.0;
 
     /// One row of one sync placement table, each column present or not.
-    struct SyncTable {
+    fn sync_table(
         percentage: Option<f32>,
         angle_atk: Option<f32>,
         angle_targ: Option<f32>,
         distance: Option<f32>,
+    ) -> crate::test_support::TableRows {
+        let mut table = crate::test_support::TableRows::default();
+        for (column, value) in [
+            ("Percentage", percentage),
+            ("AngleATK", angle_atk),
+            ("AngleTarg", angle_targ),
+            ("Distance", distance),
+        ] {
+            if let Some(value) = value {
+                table = table.float(SYNC_TABLE, column, SYNC_ROW, value);
+            }
+        }
+        table
     }
 
-    impl SyncTable {
-        fn full(percentage: f32) -> Self {
-            Self {
-                percentage: Some(percentage),
-                angle_atk: Some(ATK),
-                angle_targ: Some(TARG),
-                distance: Some(DISTANCE),
-            }
-        }
-    }
-
-    impl Data for SyncTable {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            if table != SYNC_TABLE || row != SYNC_ROW {
-                return None;
-            }
-            match column {
-                "Percentage" => self.percentage,
-                "AngleATK" => self.angle_atk,
-                "AngleTarg" => self.angle_targ,
-                "Distance" => self.distance,
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    /// [`sync_table`] with every column present.
+    fn full_table(percentage: f32) -> crate::test_support::TableRows {
+        sync_table(Some(percentage), Some(ATK), Some(TARG), Some(DISTANCE))
     }
 
     /// A partner at the origin facing 0 (orientation +y), an actor at (3, 3) asking for `table`'s `SYNC_ROW`.
@@ -1563,16 +1524,13 @@ mod tests {
     /// 0x005CA7CB: `FindTable` answering null returns false with no column read and no output written.
     #[test]
     fn get_sync_placement_without_the_table_answers_false() {
-        assert_no_row(&sync_placed(&SyncTable::full(ROW_SHARE), false, SYNC_TABLE + 1));
+        assert_no_row(&sync_placed(&full_table(ROW_SHARE), false, SYNC_TABLE + 1));
     }
 
     /// 0x005CA7EE: a row whose Percentage cannot be read answers false, whatever its other columns hold.
     #[test]
     fn get_sync_placement_without_a_percentage_answers_false() {
-        let data = SyncTable {
-            percentage: None,
-            ..SyncTable::full(ROW_SHARE)
-        };
+        let data = sync_table(None, Some(ATK), Some(TARG), Some(DISTANCE));
         assert_no_row(&sync_placed(&data, false, SYNC_TABLE));
         assert_no_row(&sync_placed(&data, true, SYNC_TABLE));
     }
@@ -1581,17 +1539,17 @@ mod tests {
     #[test]
     fn get_sync_placement_answers_false_unless_the_percentage_is_above_0() {
         for pct in [0.0, -0.0, -1.0, f32::NAN] {
-            assert_no_row(&sync_placed(&SyncTable::full(pct), false, SYNC_TABLE));
+            assert_no_row(&sync_placed(&full_table(pct), false, SYNC_TABLE));
         }
         // The least above 0 is a row.
         let tiny = f32::MIN_POSITIVE;
-        assert_eq!(sync_placed(&SyncTable::full(tiny), false, SYNC_TABLE).percentage, tiny);
+        assert_eq!(sync_placed(&full_table(tiny), false, SYNC_TABLE).percentage, tiny);
     }
 
     /// 0x005CA807: a Percentage above 0 is written out and answers true: the clip is placed over that share.
     #[test]
     fn get_sync_placement_writes_a_percentage_above_0() {
-        let p = sync_placed(&SyncTable::full(ROW_SHARE), false, SYNC_TABLE);
+        let p = sync_placed(&full_table(ROW_SHARE), false, SYNC_TABLE);
         assert_eq!(p.percentage, ROW_SHARE);
         assert!(p.position.is_some() && p.facing.is_some(), "{p:?}");
     }
@@ -1601,7 +1559,7 @@ mod tests {
     /// turns by -AngleTarg and faces back plus AngleATK, both `Distance` from the partner.
     #[test]
     fn get_sync_placement_reads_angle_atk_angle_targ_and_distance_into_their_own_outputs() {
-        let data = SyncTable::full(ROW_SHARE);
+        let data = full_table(ROW_SHARE);
         // +90 from +y is -x.
         let p = sync_placed(&data, false, SYNC_TABLE);
         let at = p.position.unwrap();
@@ -1622,17 +1580,17 @@ mod tests {
     /// `ComputeClipPlacement` sets to 0: the row still answers true and places the actor.
     #[test]
     fn get_sync_placement_leaves_an_unread_column_at_the_callers_zero() {
-        let full = SyncTable::full(ROW_SHARE);
         // No Distance: at the partner's own place, still turned by the row.
-        let p = sync_placed(&SyncTable { distance: None, ..full }, false, SYNC_TABLE);
+        let p = sync_placed(
+            &sync_table(Some(ROW_SHARE), Some(ATK), Some(TARG), None),
+            false,
+            SYNC_TABLE,
+        );
         assert_eq!(p.position, Some(Vec3::ZERO));
         assert!(near(p.facing.unwrap(), back_turned(TARG)), "{p:?}");
         assert_eq!(p.percentage, ROW_SHARE);
         // No AngleATK: the other one straight along +y, the initiator facing straight back.
-        let no_atk = SyncTable {
-            angle_atk: None,
-            ..SyncTable::full(ROW_SHARE)
-        };
+        let no_atk = sync_table(Some(ROW_SHARE), None, Some(TARG), Some(DISTANCE));
         let at = sync_placed(&no_atk, false, SYNC_TABLE).position.unwrap();
         assert!(near(at.x, 0.0) && near(at.y, DISTANCE), "{at:?}");
         assert!(near(
@@ -1640,10 +1598,7 @@ mod tests {
             back_turned(0.0)
         ));
         // No AngleTarg: the other one facing straight back, the initiator straight along +y.
-        let no_targ = SyncTable {
-            angle_targ: None,
-            ..SyncTable::full(ROW_SHARE)
-        };
+        let no_targ = sync_table(Some(ROW_SHARE), Some(ATK), None, Some(DISTANCE));
         assert!(near(
             sync_placed(&no_targ, false, SYNC_TABLE).facing.unwrap(),
             back_turned(0.0)
@@ -1658,7 +1613,7 @@ mod tests {
     fn get_sync_placement_gates_the_interaction_row_on_its_percentage() {
         use crate::game::commands::interact::{SyncPlacement, sync_placement};
         assert_eq!(
-            sync_placement(&SyncTable::full(ROW_SHARE), SYNC_ROW),
+            sync_placement(&full_table(ROW_SHARE), SYNC_ROW),
             Some(SyncPlacement {
                 angle_atk: ATK,
                 angle_targ: TARG,
@@ -1666,12 +1621,9 @@ mod tests {
             })
         );
         for pct in [0.0, -1.0, f32::NAN] {
-            assert_eq!(sync_placement(&SyncTable::full(pct), SYNC_ROW), None);
+            assert_eq!(sync_placement(&full_table(pct), SYNC_ROW), None);
         }
-        let none = SyncTable {
-            percentage: None,
-            ..SyncTable::full(ROW_SHARE)
-        };
+        let none = sync_table(None, Some(ATK), Some(TARG), Some(DISTANCE));
         assert_eq!(sync_placement(&none, SYNC_ROW), None);
     }
 }

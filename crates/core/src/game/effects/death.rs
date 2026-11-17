@@ -579,24 +579,13 @@ impl Functions<'_> {
 mod tests {
     use super::{DIE_ANIMATION, get_death_animation};
     use crate::game::combat::attack::deathblow_start::TABLE_SYNC_DEATH;
-    use crate::world::game::Data;
 
     /// Int cells by (table, column, row); any other reads none.
-    struct Cells(Vec<(i32, &'static str, i32, i32)>);
-
-    impl Data for Cells {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            self.0
-                .iter()
-                .find(|c| (c.0, c.1, c.2) == (table, column, row))
-                .map(|c| c.3)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn cells(rows: &[(i32, &str, i32, i32)]) -> crate::test_support::TableRows {
+        rows.iter().fold(
+            crate::test_support::TableRows::default(),
+            |t, &(table, column, row, value)| t.int(table, column, row, value),
+        )
     }
 
     const UNSYNC: i32 = 103;
@@ -612,7 +601,7 @@ mod tests {
     /// The table is 0x66 + the unsync byte (0x005CA75C..0x005CA762): 102 sync, 103 unsync.
     #[test]
     fn unsync_reads_table_103_and_sync_table_102() {
-        let cells = Cells(vec![(TABLE_SYNC_DEATH, "React", 3, 321), (UNSYNC, "React", 3, 260)]);
+        let cells = cells(&[(TABLE_SYNC_DEATH, "React", 3, 321), (UNSYNC, "React", 3, 260)]);
         assert_eq!(get_death_animation(Some(&cells), 3, false, false), 321);
         assert_eq!(get_death_animation(Some(&cells), 3, true, false), 260);
     }
@@ -621,7 +610,7 @@ mod tests {
     /// either table.
     #[test]
     fn the_cast_byte_reads_cast_anim_else_react() {
-        let cells = Cells(vec![
+        let cells = cells(&[
             (TABLE_SYNC_DEATH, "React", 3, 321),
             (TABLE_SYNC_DEATH, "CastAnim", 3, 107),
             (UNSYNC, "React", 3, 260),
@@ -636,7 +625,7 @@ mod tests {
     /// Only a 0 is replaced (`TEST EAX, EAX` at 0x005CA796): any other cell, a negative one too, is the answer.
     #[test]
     fn a_non_zero_cell_is_the_answer_negative_too() {
-        let cells = Cells(vec![(UNSYNC, "React", 1, 5), (UNSYNC, "React", 2, -4)]);
+        let cells = cells(&[(UNSYNC, "React", 1, 5), (UNSYNC, "React", 2, -4)]);
         assert_eq!(get_death_animation(Some(&cells), 1, true, false), 5);
         assert_eq!(get_death_animation(Some(&cells), 2, true, false), -4);
     }
@@ -644,22 +633,20 @@ mod tests {
     /// A 0 cell, a row or column with no cell, or no such table (FindTable null, the JZ at 0x005CA76A) is Die (0x005CA79A).
     #[test]
     fn a_zero_or_missing_cell_or_table_is_die() {
-        let cells = Cells(vec![(UNSYNC, "React", 1, 0), (UNSYNC, "CastAnim", 2, 9)]);
+        let none = cells(&[]);
+        let cells = cells(&[(UNSYNC, "React", 1, 0), (UNSYNC, "CastAnim", 2, 9)]);
         assert_eq!(get_death_animation(Some(&cells), 1, true, false), DIE_ANIMATION);
         assert_eq!(get_death_animation(Some(&cells), 2, true, false), DIE_ANIMATION);
         assert_eq!(get_death_animation(Some(&cells), 7, true, false), DIE_ANIMATION);
         assert_eq!(get_death_animation(Some(&cells), 1, false, false), DIE_ANIMATION);
-        assert_eq!(
-            get_death_animation(Some(&Cells(Vec::new())), 1, false, true),
-            DIE_ANIMATION
-        );
+        assert_eq!(get_death_animation(Some(&none), 1, false, true), DIE_ANIMATION);
     }
 
     /// The deathblow's cast (`Commands::DeathblowStart`, 0x0074630A..0x0074630F: row, 0, 1) is the sync table's CastAnim, and
     /// Die where the row has none, never its React.
     #[test]
     fn a_deathblows_cast_is_the_sync_cast_anim_else_die() {
-        let cells = Cells(vec![
+        let cells = cells(&[
             (TABLE_SYNC_DEATH, "CastAnim", 3, 107),
             (TABLE_SYNC_DEATH, "React", 4, 321),
         ]);

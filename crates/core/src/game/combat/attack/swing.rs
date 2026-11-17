@@ -588,29 +588,15 @@ mod tests {
     /// `GetSwingResults` (0x007A8963 not taken): -1.
     #[test]
     fn the_swings_first_run_fails_at_once() {
-        struct Sight(bool);
-        impl crate::world::game::Data for Sight {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-            fn line_of_sight(&self, _: Vec3, _: Vec3) -> Option<bool> {
-                Some(self.0)
-            }
-            // The swing's first run asks the attack's own sight test at a creature (0x0067C750).
-            fn attack_line_of_sight(&self, _: Vec3, _: Vec3, _: u32, _: Vec3, _: u32) -> Option<bool> {
-                Some(self.0)
-            }
-        }
         let run = |world: &mut World, scripts: &mut Table, sight: bool, attacker, target| {
             let mut f = Functions::new(world);
             f.scripts = Some(scripts);
-            let data = Sight(sight);
+            // The swing's first run asks the attack's own sight test at a creature (0x0067C750).
+            let data = crate::test_support::Collision {
+                line_of_sight: Some(sight),
+                attack_line_of_sight: Some(sight),
+                ..crate::test_support::Collision::default()
+            };
             f.data = Some(&data);
             attack_pending(&mut f, attacker, target, false)
         };
@@ -1234,24 +1220,16 @@ mod tests {
     /// toward a target dead ahead has it 60 degrees off, within 45 of a right angle.
     #[test]
     fn the_side_attacks_angle_is_in_space_from_the_orientation_as_held() {
-        struct Ogre;
-        impl crate::world::game::Data for Ogre {
-            fn m2da_int(&self, table: i32, column: &str, _row: i32, _: &str) -> Option<i32> {
-                (table == TABLE_APPEARANCE && column == "HasTurnAttacks").then_some(1)
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const OGRE: crate::test_support::Tables = crate::test_support::Tables {
+            ints: &[(TABLE_APPEARANCE, "HasTurnAttacks", crate::test_support::ANY, 1)],
+            ..crate::test_support::Tables::NONE
+        };
         let (mut world, _, attacker, target) = fight(1, 0);
         // The target at (2, 0) from the attacker at the origin.
         let wanted = |world: &mut World, orientation: Vec3| {
             world.get_mut(attacker).unwrap().orientation = orientation;
             let mut f = Functions::new(world);
-            f.data = Some(&Ogre);
+            f.data = Some(&OGRE);
             turn_attack_wanted(&f, attacker, target)
         };
         assert!(!wanted(&mut world, Vec3::X), "dead ahead: a turn, not a side attack");
@@ -1376,25 +1354,20 @@ mod tests {
     /// |angle - 90| <= 45).
     #[test]
     fn only_a_creature_with_turn_attacks_strikes_to_the_side_and_only_at_a_side_target() {
-        struct Ogre;
-        impl crate::world::game::Data for Ogre {
-            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-                (table == TABLE_APPEARANCE && column == "HasTurnAttacks").then_some(i32::from(row == 47))
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const OGRE: crate::test_support::Tables = crate::test_support::Tables {
+            ints: &[
+                (TABLE_APPEARANCE, "HasTurnAttacks", 47, 1),
+                (TABLE_APPEARANCE, "HasTurnAttacks", crate::test_support::ANY, 0),
+            ],
+            ..crate::test_support::Tables::NONE
+        };
         let (mut world, _, attacker, target) = fight(1, 0);
         // The target at (2, 0) from the attacker at the origin.
         world.get_mut(attacker).unwrap().appearance = 47;
         let wanted = |world: &mut World, facing: f32| {
             world.get_mut(attacker).unwrap().set_facing(facing);
             let mut f = Functions::new(world);
-            f.data = Some(&Ogre);
+            f.data = Some(&OGRE);
             turn_attack_wanted(&f, attacker, target)
         };
         // Facing +y (0): the target is 90 degrees off; facing +x (-90): ahead; facing -x (90): behind.

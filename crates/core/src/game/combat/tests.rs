@@ -297,45 +297,28 @@ fn call_abi(world: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
 /// abi_base (table 1) and guitypes (table 111) for `FindPrereqRoot` (0x0062CD20): a line 12 -> 11 -> 10 (the root); 13 whose
 /// prerequisite 99 has no row; 14 under 10 whose GUIType 7 has no guitypes row (so no record); 15 under 14; and a long line
 /// 200..=225, each under the one before, 200 the root. Only GUIType 20 has a guitypes row.
-struct PrereqLines;
-
-impl crate::world::game::Data for PrereqLines {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        if table == 111 {
-            return (column == "CombatTraining" && row == 20).then_some(0);
-        }
-        if table != 1 {
-            return None;
-        }
-        let (gui, prereq) = match row {
-            10 => (20, 0),
-            11 => (20, 10),
-            12 => (20, 11),
-            13 => (20, 99),
-            14 => (7, 10),
-            15 => (20, 14),
-            200 => (20, 0),
-            201..=225 => (20, row - 1),
-            _ => return None,
-        };
-        match column {
-            "GUIType" => Some(gui),
-            "PrereqAbility" => Some(prereq),
-            _ => Some(0),
-        }
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
+fn prereq_lines() -> crate::test_support::TableRows {
+    use crate::test_support::{ANY_COLUMN, TableRows};
+    // Each row is (row, GUIType, PrereqAbility); every other column of a listed row is 0.
+    let listed = [
+        (10, 20, 0),
+        (11, 20, 10),
+        (12, 20, 11),
+        (13, 20, 99),
+        (14, 7, 10),
+        (15, 20, 14),
+        (200, 20, 0),
+    ];
+    let long_line = (201..=225).map(|row| (row, 20, row - 1));
+    listed.into_iter().chain(long_line).fold(
+        TableRows::default().int(111, "CombatTraining", 20, 0),
+        |rows, (row, gui, prereq)| {
+            rows.int(1, "GUIType", row, gui)
+                .int(1, "PrereqAbility", row, prereq)
+                .int(1, ANY_COLUMN, row, 0)
+        },
+    )
 }
-
-/// Fixture: abi_base (table 1) and guitypes (table 111) for `AbilityChains::AddNodeRecursive` (0x0062DB40) as `Build`
-/// (0x0062E050) drives it. Each row is (id, AbilityType, UseType, GUIType, PrereqAbility). GUIType 20 has CombatTraining,
-/// GUIType 5 and [`GUI_TYPE_HIDDEN`] have a guitypes row without it, GUIType 7 has none (so no GUI record).
-struct ChainRows;
 
 /// Fixture: the GUIType whose guitypes row has CombatTraining.
 const TRAINED: i32 = 20;
@@ -375,52 +358,37 @@ const CHAIN_ROWS: &[(i32, i32, i32, i32, i32)] = &[
     (399, 1, 1, TRAINED, 0),
 ];
 
-impl crate::world::game::Data for ChainRows {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        if table == 111 {
-            return match (column, row) {
-                ("CombatTraining", TRAINED) => Some(1),
-                ("CombatTraining", 5) => Some(0),
-                ("CombatTraining", r) if r == GUI_TYPE_HIDDEN => Some(0),
-                _ => None,
-            };
-        }
-        if table != 1 {
-            return None;
-        }
-        let (kind, use_type, gui, prereq) = match row {
-            r if (400..400 + HIDDEN_RUN).contains(&r) => (1, 1, GUI_TYPE_HIDDEN, r - 1),
-            r if r == 400 + HIDDEN_RUN => (1, 1, TRAINED, r - 1),
-            r => CHAIN_ROWS.iter().find(|c| c.0 == r).map(|c| (c.1, c.2, c.3, c.4))?,
+/// Fixture: abi_base (table 1) and guitypes (table 111) for `AbilityChains::AddNodeRecursive` (0x0062DB40) as `Build`
+/// (0x0062E050) drives it. Each row is (id, AbilityType, UseType, GUIType, PrereqAbility). GUIType 20 has CombatTraining,
+/// GUIType 5 and [`GUI_TYPE_HIDDEN`] have a guitypes row without it, GUIType 7 has none (so no GUI record).
+/// [`CHAIN_ROWS`] in order, then the hidden run and its leaf.
+fn chain_rows() -> crate::test_support::TableRows {
+    use crate::test_support::{ANY_COLUMN, TableRows};
+    let run = (400..=400 + HIDDEN_RUN).map(|r| {
+        let gui = if r == 400 + HIDDEN_RUN {
+            TRAINED
+        } else {
+            GUI_TYPE_HIDDEN
         };
-        Some(match column {
-            "AbilityType" => kind,
-            "UseType" => use_type,
-            "GUIType" => gui,
-            "PrereqAbility" => prereq,
-            _ => 0,
-        })
-    }
-    /// [`CHAIN_ROWS`] in order, then the hidden run and its leaf.
-    fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-        (table == 1).then_some(CHAIN_ROWS.len() as i32 + HIDDEN_RUN + 1)
-    }
-    fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-        if table != 1 || index < 0 {
-            return None;
-        }
-        let listed = CHAIN_ROWS.len() as i32;
-        if index < listed {
-            return Some(CHAIN_ROWS[index as usize].0);
-        }
-        (index - listed <= HIDDEN_RUN).then_some(400 + index - listed)
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
+        (r, 1, 1, gui, r - 1)
+    });
+    let rows: Vec<(i32, i32, i32, i32, i32)> = CHAIN_ROWS.iter().copied().chain(run).collect();
+    let ids: Vec<i32> = rows.iter().map(|r| r.0).collect();
+    rows.into_iter()
+        .fold(
+            TableRows::default()
+                .int(111, "CombatTraining", TRAINED, 1)
+                .int(111, "CombatTraining", 5, 0)
+                .int(111, "CombatTraining", GUI_TYPE_HIDDEN, 0),
+            |rows, (id, kind, use_type, gui, prereq)| {
+                rows.int(1, "AbilityType", id, kind)
+                    .int(1, "UseType", id, use_type)
+                    .int(1, "GUIType", id, gui)
+                    .int(1, "PrereqAbility", id, prereq)
+                    .int(1, ANY_COLUMN, id, 0)
+            },
+        )
+        .ids(1, &ids)
 }
 
 /// The lowest combat-training rank (0 to 4, the skills 100100..=100103 giving 1 to 4) at which `IsAbilityAvailable`'s
@@ -436,20 +404,20 @@ fn rank_needed_in(d: &dyn crate::world::game::Data, ability: i32) -> Option<i32>
     })
 }
 
-/// [`rank_needed_in`] of [`ChainRows`].
+/// [`rank_needed_in`] of [`chain_rows`].
 fn rank_needed(ability: i32) -> Option<i32> {
-    rank_needed_in(&ChainRows, ability)
+    rank_needed_in(&chain_rows(), ability)
 }
 
 /// Fixture: an abi_base (table 1) read in the order given, for `AbilityChains::Build` (0x0062E050). Each row is (ID,
 /// AbilityType, UseType, GUIType, PrereqAbility); a `None` cell is one the table's read (slot +0x38) answers false for. guitypes (111) as
-/// [`ChainRows`]'.
+/// [`chain_rows`]'.
 struct Scan(&'static [(i32, i32, Option<i32>, Option<i32>, i32)]);
 
 impl crate::world::game::Data for Scan {
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
         if table == 111 {
-            return crate::world::game::Data::m2da_int(&ChainRows, table, column, row, file);
+            return crate::world::game::Data::m2da_int(&chain_rows(), table, column, row, file);
         }
         if table != 1 {
             return None;
@@ -639,11 +607,11 @@ fn add_node_recursive_a_looping_line_stays_depth_0() {
 fn add_node_recursive_depth_is_what_the_rank_test_reads() {
     let has_none = |id: i32| !(100_100..=100_103).contains(&id);
     assert!(
-        !ability_open(&ChainRows, 100.0, has_none, |_| 0.0, 10),
+        !ability_open(&chain_rows(), 100.0, has_none, |_| 0.0, 10),
         "depth 1 with rank 0"
     );
     assert!(
-        ability_open(&ChainRows, 100.0, has_none, |_| 0.0, 30),
+        ability_open(&chain_rows(), 100.0, has_none, |_| 0.0, 30),
         "depth 0 with rank 0"
     );
 }
@@ -651,8 +619,6 @@ fn add_node_recursive_depth_is_what_the_rank_test_reads() {
 /// Fixture: abi_base (table 1) and guitypes (table 111) for `IsAbilityAvailable` (0x0071BEF0). Each row is (id,
 /// AbilityType, GUIType, PrereqLevel, PrereqAbility, PrereqAttribute, PrereqAttValue), UseType 1 for each. guitypes:
 /// GUIType 20 has CombatTraining, 5 a row without it, 7 no row (so no GUI record).
-struct AvailableRows;
-
 const AVAILABLE_ROWS: &[(i32, i32, i32, i32, i32, i32, i32)] = &[
     // A trained talent line: 1 the root (depth 1), 5 under it (2), 6 under 5 (3).
     (1, 1, 20, 0, 0, 0, 0),
@@ -667,50 +633,33 @@ const AVAILABLE_ROWS: &[(i32, i32, i32, i32, i32, i32, i32)] = &[
     (9, 1, 5, 0, 0, 0, 0),
 ];
 
-impl crate::world::game::Data for AvailableRows {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        if table == 111 {
-            return match (column, row) {
-                ("CombatTraining", 20) => Some(1),
-                ("CombatTraining", 5) => Some(0),
-                _ => None,
-            };
-        }
-        if table != 1 {
-            return None;
-        }
-        let r = AVAILABLE_ROWS.iter().find(|r| r.0 == row)?;
-        Some(match column {
-            "AbilityType" => r.1,
-            "GUIType" => r.2,
-            "PrereqLevel" => r.3,
-            "PrereqAbility" => r.4,
-            "PrereqAttribute" => r.5,
-            "PrereqAttValue" => r.6,
-            "UseType" => 1,
-            _ => 0,
-        })
-    }
-    fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-        (table == 1).then_some(AVAILABLE_ROWS.len() as i32)
-    }
-    fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-        (table == 1)
-            .then(|| AVAILABLE_ROWS.get(usize::try_from(index).ok()?).map(|r| r.0))
-            .flatten()
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
+fn available_rows() -> crate::test_support::TableRows {
+    use crate::test_support::{ANY_COLUMN, TableRows};
+    let ids: Vec<i32> = AVAILABLE_ROWS.iter().map(|r| r.0).collect();
+    AVAILABLE_ROWS
+        .iter()
+        .fold(
+            TableRows::default()
+                .int(111, "CombatTraining", 20, 1)
+                .int(111, "CombatTraining", 5, 0),
+            |rows, &(id, kind, gui, level, prereq, attribute, att_value)| {
+                rows.int(1, "AbilityType", id, kind)
+                    .int(1, "GUIType", id, gui)
+                    .int(1, "PrereqLevel", id, level)
+                    .int(1, "PrereqAbility", id, prereq)
+                    .int(1, "PrereqAttribute", id, attribute)
+                    .int(1, "PrereqAttValue", id, att_value)
+                    .int(1, "UseType", id, 1)
+                    .int(1, ANY_COLUMN, id, 0)
+            },
+        )
+        .ids(1, &ids)
 }
 
-/// [`AvailableRows`]' ability 4 for a creature at `level` holding `held`, attribute 1's base `base` (every other 0).
+/// [`available_rows`]' ability 4 for a creature at `level` holding `held`, attribute 1's base `base` (every other 0).
 fn available_4(level: f32, held: &[i32], base: f32) -> bool {
     ability_open(
-        &AvailableRows,
+        &available_rows(),
         level,
         |id| held.contains(&id),
         |a| if a == 1 { base } else { 0.0 },
@@ -723,10 +672,10 @@ fn available_4(level: f32, held: &[i32], base: f32) -> bool {
 #[test]
 fn is_ability_available_0x0071bef0_without_a_gui_record_is_false() {
     let all = |_: i32| true;
-    assert!(!ability_open(&AvailableRows, 100.0, all, |_| 100.0, 3));
-    assert!(!ability_open(&AvailableRows, 100.0, all, |_| 100.0, 99));
+    assert!(!ability_open(&available_rows(), 100.0, all, |_| 100.0, 3));
+    assert!(!ability_open(&available_rows(), 100.0, all, |_| 100.0, 99));
     assert!(
-        ability_open(&AvailableRows, 100.0, all, |_| 100.0, 9),
+        ability_open(&available_rows(), 100.0, all, |_| 100.0, 9),
         "a row with a record"
     );
 }
@@ -745,7 +694,7 @@ fn is_ability_available_0x0071bef0_needs_the_prerequisite_level() {
 fn is_ability_available_0x0071bef0_needs_the_prerequisite_ability() {
     assert!(!available_4(3.0, &[], 12.0));
     assert!(!available_4(3.0, &[1, 5], 12.0), "other abilities do not stand in");
-    assert!(ability_open(&AvailableRows, 0.0, |_| false, |_| 0.0, 9));
+    assert!(ability_open(&available_rows(), 0.0, |_| false, |_| 0.0, 9));
 }
 
 /// A PrereqAttribute other than 0 needs its base at least PrereqAttValue (FCOMP, `TEST AH, 0x41` at 0x0071BF99..0x0071BFA2):
@@ -756,13 +705,13 @@ fn is_ability_available_0x0071bef0_needs_the_prerequisite_attributes_base() {
     assert!(available_4(3.0, &[9], 13.0));
     assert!(!available_4(3.0, &[9], 11.5));
     assert!(!ability_open(
-        &AvailableRows,
+        &available_rows(),
         3.0,
         |id| id == 9,
         |a| if a == 2 { 50.0 } else { 0.0 },
         4
     ));
-    assert!(ability_open(&AvailableRows, 0.0, |_| false, |_| 0.0, 9));
+    assert!(ability_open(&available_rows(), 0.0, |_| false, |_| 0.0, 9));
 }
 
 /// A talent whose GUIType has CombatTraining needs its tree depth at most the rank (0x0071C024..0x0071C057): the highest of
@@ -771,7 +720,7 @@ fn is_ability_available_0x0071bef0_needs_the_prerequisite_attributes_base() {
 fn is_ability_available_0x0071bef0_holds_a_trained_talents_depth_against_the_rank() {
     let with = |ranks: &'static [i32]| {
         ability_open(
-            &AvailableRows,
+            &available_rows(),
             0.0,
             move |id| id == 5 || ranks.contains(&id),
             |_| 0.0,
@@ -782,7 +731,7 @@ fn is_ability_available_0x0071bef0_holds_a_trained_talents_depth_against_the_ran
     assert!(!with(&[100_100, 100_101]), "rank 2");
     assert!(with(&[100_102]), "rank 3");
     assert!(with(&[100_100, 100_103]), "the highest held counts: rank 4");
-    let root = |ranks: &'static [i32]| ability_open(&AvailableRows, 0.0, move |id| ranks.contains(&id), |_| 0.0, 1);
+    let root = |ranks: &'static [i32]| ability_open(&available_rows(), 0.0, move |id| ranks.contains(&id), |_| 0.0, 1);
     assert!(!root(&[]), "a root is depth 1");
     assert!(root(&[100_100]));
 }
@@ -792,8 +741,8 @@ fn is_ability_available_0x0071bef0_holds_a_trained_talents_depth_against_the_ran
 #[test]
 fn is_ability_available_0x0071bef0_skips_the_rank_for_another_type_or_gui_type() {
     let none = |_: i32| false;
-    assert!(ability_open(&AvailableRows, 0.0, none, |_| 0.0, 2));
-    assert!(ability_open(&AvailableRows, 0.0, none, |_| 0.0, 9));
+    assert!(ability_open(&available_rows(), 0.0, none, |_| 0.0, 2));
+    assert!(ability_open(&available_rows(), 0.0, none, |_| 0.0, 9));
 }
 
 /// Whether the creature already has the ability is not asked: one it holds answers by the same tests, passing and failing.
@@ -925,55 +874,55 @@ fn gui_ability_records_find_0x0062c730_record_fields_are_the_rows() {
 /// An ability `Find` (0x0062C730) has no record for is answered itself, whatever the steps (0x0062CD30).
 #[test]
 fn prereq_root_of_an_ability_without_a_record_is_itself() {
-    assert_eq!(prereq_root(&PrereqLines, 99, 20), 99);
-    assert_eq!(prereq_root(&PrereqLines, 99, 0), 99);
+    assert_eq!(prereq_root(&prereq_lines(), 99, 20), 99);
+    assert_eq!(prereq_root(&prereq_lines(), 99, 0), 99);
 }
 
 /// No steps: the ability itself, its prerequisite not followed (0x0062CD38).
 #[test]
 fn prereq_root_with_no_steps_is_the_ability() {
-    assert_eq!(prereq_root(&PrereqLines, 12, 0), 12);
+    assert_eq!(prereq_root(&prereq_lines(), 12, 0), 12);
 }
 
 /// A record whose PrereqAbility (+0x168) is 0 is its own root (0x0062CD4B).
 #[test]
 fn prereq_root_of_an_ability_without_a_prerequisite_is_itself() {
-    assert_eq!(prereq_root(&PrereqLines, 10, 20), 10);
+    assert_eq!(prereq_root(&prereq_lines(), 10, 20), 10);
 }
 
 /// With steps enough the line is followed to the ability whose PrereqAbility is 0.
 #[test]
 fn prereq_root_follows_the_line_to_its_root() {
-    assert_eq!(prereq_root(&PrereqLines, 12, 20), 10);
-    assert_eq!(prereq_root(&PrereqLines, 12, 2), 10);
+    assert_eq!(prereq_root(&prereq_lines(), 12, 20), 10);
+    assert_eq!(prereq_root(&prereq_lines(), 12, 2), 10);
 }
 
 /// Each prerequisite followed takes a step (0x0062CD4F); out of steps, the last id reached is answered, though it has a
 /// prerequisite of its own.
 #[test]
 fn prereq_root_out_of_steps_answers_the_last_id_reached() {
-    assert_eq!(prereq_root(&PrereqLines, 12, 1), 11);
+    assert_eq!(prereq_root(&prereq_lines(), 12, 1), 11);
 }
 
 /// A prerequisite with no record ends the line at that prerequisite, not at the ability before it (0x0062CD62).
 #[test]
 fn prereq_root_stops_at_a_prerequisite_without_a_record() {
-    assert_eq!(prereq_root(&PrereqLines, 13, 20), 99);
-    assert_eq!(prereq_root(&PrereqLines, 15, 20), 14);
+    assert_eq!(prereq_root(&prereq_lines(), 13, 20), 99);
+    assert_eq!(prereq_root(&prereq_lines(), 15, 20), 14);
 }
 
 /// An abi_base row whose GUIType has no guitypes row has no record (`Find`'s `CRules::GetBool(0x6f, ...)` fails): its
 /// prerequisite is not followed.
 #[test]
 fn prereq_root_does_not_follow_a_row_whose_gui_type_has_no_guitypes_row() {
-    assert_eq!(prereq_root(&PrereqLines, 14, 20), 14);
+    assert_eq!(prereq_root(&prereq_lines(), 14, 20), 14);
 }
 
 /// `GuiFSCommand::FirstPrereqOf` (0x00715F70) asks with 20 steps: a line longer than that answers the id 20 steps up.
 #[test]
 fn prereq_root_with_first_prereq_of_steps_stops_a_long_line_short() {
-    assert_eq!(prereq_root(&PrereqLines, 225, 20), 205);
-    assert_eq!(prereq_root(&PrereqLines, 220, 20), 200);
+    assert_eq!(prereq_root(&prereq_lines(), 225, 20), 205);
+    assert_eq!(prereq_root(&prereq_lines(), 220, 20), 200);
 }
 
 /// The class condition as 0x0071C310 reads: each class's own bit, its own string, and only the three classes.
@@ -2871,25 +2820,17 @@ fn each_number_answered_once() {
 }
 
 /// abi_base's AbilityType alone: abilities 10 to 12 talents (1), 20 and 21 spells (2), 30 an item's (4).
-struct Abilities;
-
-impl crate::world::game::Data for Abilities {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        let kind = match row {
-            10..=12 => 1,
-            20 | 21 => 2,
-            30 => 4,
-            _ => return None,
-        };
-        (table == 1 && column == "AbilityType").then_some(kind)
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const ABILITIES: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (1, "AbilityType", 10, 1),
+        (1, "AbilityType", 11, 1),
+        (1, "AbilityType", 12, 1),
+        (1, "AbilityType", 20, 2),
+        (1, "AbilityType", 21, 2),
+        (1, "AbilityType", 30, 4),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
 #[test]
 fn ability_lists_by_type_and_cooldown() {
@@ -2913,7 +2854,7 @@ fn ability_lists_by_type_and_cooldown() {
         ));
         let mut machine = Machine::default();
         let mut f = Functions::new(w);
-        f.data = Some(&Abilities);
+        f.data = Some(&ABILITIES);
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     };
@@ -2934,27 +2875,19 @@ fn ability_lists_by_type_and_cooldown() {
 
 /// abi_base's AbilityType for `GetAbilityList`'s tests: 10 to 12 talents (1), 20 and 21 spells (2), 50 a skill (3), 30
 /// an item's (4), 40 a type 9; any other no row.
-struct AbilityTypes;
-
-impl crate::world::game::Data for AbilityTypes {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        let kind = match row {
-            10..=12 => 1,
-            20 | 21 => 2,
-            50 => 3,
-            30 => 4,
-            40 => 9,
-            _ => return None,
-        };
-        (table == 1 && column == "AbilityType").then_some(kind)
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const ABILITY_TYPES: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (1, "AbilityType", 10, 1),
+        (1, "AbilityType", 11, 1),
+        (1, "AbilityType", 12, 1),
+        (1, "AbilityType", 20, 2),
+        (1, "AbilityType", 21, 2),
+        (1, "AbilityType", 50, 3),
+        (1, "AbilityType", 30, 4),
+        (1, "AbilityType", 40, 9),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
 /// A creature with the party's data (GetStats is 0 without it, 0x00673144) holding `held`, in that order.
 fn ability_holder(w: &mut World, held: &[i32]) -> u32 {
@@ -2981,7 +2914,7 @@ fn ability_list(w: &mut World, c: u32, kind: i32, cooling: i32) -> Vec<i32> {
     ));
     let mut machine = Machine::default();
     let mut f = Functions::new(w);
-    f.data = Some(&AbilityTypes);
+    f.data = Some(&ABILITY_TYPES);
     machine.run(&script, &mut f).unwrap();
     match machine.stack() {
         [Value::Array(INTS, v)] => v
@@ -3110,7 +3043,7 @@ fn ability_list_cooldown_filter_drops_the_last_in_place() {
     ));
     let mut machine = Machine::default();
     let mut f = Functions::new(&mut w);
-    f.data = Some(&Abilities);
+    f.data = Some(&ABILITIES);
     machine.run(&script, &mut f).unwrap();
     assert_eq!(machine.stack(), [Value::array(INTS, vec![I(10), I(11)])]);
 }
@@ -3139,7 +3072,7 @@ fn ability_list_keeps_each_types_order() {
         ));
         let mut machine = Machine::default();
         let mut f = Functions::new(w);
-        f.data = Some(&Abilities);
+        f.data = Some(&ABILITIES);
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     };
@@ -3498,52 +3431,108 @@ fn refresh_all_items_with_no_rows_does_nothing() {
 /// The tactics tables as the shipped ones have the rows the test uses (137, 139, 140, 141), and abi_base: 50 a
 /// talent of UseType 4 shown in tactics with no AOE_Type, 51 a mode (UseType 2) shown, 52 a talent not shown, 60 an
 /// item's ability for an enemy (TargetType 4) shown.
-struct TacticRows;
+const TACTIC_CELLS: &[(i32, i32, &[(&str, i32)])] = &[
+    // Conditions: 10 under base 1 (AI Status), 20 under base 4 (Clustered, FilterAOE), 30 not for the AI.
+    (137, 10, &[("FollowerAI", 1), ("ConditionBase", 1)]),
+    (137, 20, &[("FollowerAI", 1), ("ConditionBase", 4)]),
+    (137, 30, &[("FollowerAI", 0), ("ConditionBase", 1)]),
+    (139, 1, &[("FollowerAI", 1), ("FilterAOE", 0)]),
+    (139, 4, &[("FollowerAI", 1), ("FilterAOE", 1)]),
+    // Target types: Self 1, Ally 2, Enemy 3.
+    (140, 1, &[("FollowerAI", 1), ("Type", 1)]),
+    (140, 2, &[("FollowerAI", 1), ("Type", 2)]),
+    (140, 3, &[("FollowerAI", 1), ("Type", 4)]),
+    // Commands: Attack 2, Use Ability 4, Activate Mode 5, Use Item 7, Use Placeable 8, 19 a UseType 3.
+    (141, 2, &[("FollowerAI", 1), ("ValidForTarget", 68)]),
+    (
+        141,
+        4,
+        &[("FollowerAI", 1), ("ValidForTarget", 262_143), ("UseType", 4)],
+    ),
+    (
+        141,
+        5,
+        &[("FollowerAI", 1), ("ValidForTarget", 262_143), ("UseType", 2)],
+    ),
+    (
+        141,
+        7,
+        &[
+            ("FollowerAI", 1),
+            ("ValidForTarget", 262_143),
+            ("UseType", 4),
+            ("UseItem", 1),
+        ],
+    ),
+    (141, 8, &[("FollowerAI", 0), ("ValidForTarget", 8)]),
+    (
+        141,
+        19,
+        &[("FollowerAI", 1), ("ValidForTarget", 262_143), ("UseType", 3)],
+    ),
+    (1, 50, &[("AbilityType", 1), ("UseType", 4), ("ShowIntactics", 1)]),
+    (1, 51, &[("AbilityType", 1), ("UseType", 2), ("ShowIntactics", 1)]),
+    (1, 52, &[("AbilityType", 1), ("UseType", 4)]),
+    (
+        1,
+        60,
+        &[
+            ("AbilityType", 4),
+            ("UseType", 4),
+            ("ShowIntactics", 1),
+            ("TargetType", 4),
+        ],
+    ),
+];
 
-impl crate::world::game::Data for TacticRows {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        let cells: &[(&str, i32)] = match (table, row) {
-            // Conditions: 10 under base 1 (AI Status), 20 under base 4 (Clustered, FilterAOE), 30 not for the AI.
-            (137, 10) => &[("FollowerAI", 1), ("ConditionBase", 1)],
-            (137, 20) => &[("FollowerAI", 1), ("ConditionBase", 4)],
-            (137, 30) => &[("FollowerAI", 0), ("ConditionBase", 1)],
-            (139, 1) => &[("FollowerAI", 1), ("FilterAOE", 0)],
-            (139, 4) => &[("FollowerAI", 1), ("FilterAOE", 1)],
-            // Target types: Self 1, Ally 2, Enemy 3.
-            (140, 1) => &[("FollowerAI", 1), ("Type", 1)],
-            (140, 2) => &[("FollowerAI", 1), ("Type", 2)],
-            (140, 3) => &[("FollowerAI", 1), ("Type", 4)],
-            // Commands: Attack 2, Use Ability 4, Activate Mode 5, Use Item 7, Use Placeable 8, 19 a UseType 3.
-            (141, 2) => &[("FollowerAI", 1), ("ValidForTarget", 68)],
-            (141, 4) => &[("FollowerAI", 1), ("ValidForTarget", 262_143), ("UseType", 4)],
-            (141, 5) => &[("FollowerAI", 1), ("ValidForTarget", 262_143), ("UseType", 2)],
-            (141, 7) => &[
-                ("FollowerAI", 1),
-                ("ValidForTarget", 262_143),
-                ("UseType", 4),
-                ("UseItem", 1),
-            ],
-            (141, 8) => &[("FollowerAI", 0), ("ValidForTarget", 8)],
-            (141, 19) => &[("FollowerAI", 1), ("ValidForTarget", 262_143), ("UseType", 3)],
-            (1, 50) => &[("AbilityType", 1), ("UseType", 4), ("ShowIntactics", 1)],
-            (1, 51) => &[("AbilityType", 1), ("UseType", 2), ("ShowIntactics", 1)],
-            (1, 52) => &[("AbilityType", 1), ("UseType", 4)],
-            (1, 60) => &[
-                ("AbilityType", 4),
-                ("UseType", 4),
-                ("ShowIntactics", 1),
-                ("TargetType", 4),
-            ],
-            _ => return None,
-        };
-        Some(cells.iter().find(|c| c.0 == column).map_or(0, |c| c.1))
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
+/// The cells of [`TACTIC_CELLS`]' row `(table, row)` as rows of a fixture placed at `to_row`, every other column of the row 0.
+fn tactic_row(
+    rows: crate::test_support::TableRows,
+    table: i32,
+    row: i32,
+    to_row: i32,
+) -> crate::test_support::TableRows {
+    let cells = TACTIC_CELLS
+        .iter()
+        .find(|c| (c.0, c.1) == (table, row))
+        .map_or(&[][..], |c| c.2);
+    cells
+        .iter()
+        .fold(rows, |rows, &(column, value)| rows.int(table, column, to_row, value))
+        .int(table, crate::test_support::ANY_COLUMN, to_row, 0)
+}
+
+/// The cells `extra`, (table, row, column, value), put over [`TACTIC_CELLS`]: the first row that fits answers.
+fn tactic_rows_over(extra: &[(i32, i32, &str, i32)]) -> crate::test_support::TableRows {
+    let rows = extra.iter().fold(
+        crate::test_support::TableRows::default(),
+        |rows, &(table, row, column, value)| rows.int(table, column, row, value),
+    );
+    TACTIC_CELLS
+        .iter()
+        .fold(rows, |rows, &(table, row, _)| tactic_row(rows, table, row, row))
+}
+
+/// The tactics tables as the shipped ones have the rows the test uses (137, 139, 140, 141), and abi_base: 50 a
+/// talent of UseType 4 shown in tactics with no AOE_Type, 51 a mode (UseType 2) shown, 52 a talent not shown, 60 an
+/// item's ability for an enemy (TargetType 4) shown. A listed row's other columns are 0; an unlisted row has no cell.
+fn tactic_rows() -> crate::test_support::TableRows {
+    tactic_rows_over(&[])
+}
+
+/// [`tactic_rows`] with an abi_base row 0 that fits an enemy target as row 60 does.
+fn tactic_rows_with_row_zero() -> crate::test_support::TableRows {
+    tactic_row(tactic_rows(), 1, 60, 0)
+}
+
+/// [`tactic_rows`] with the Use Ability command type (141 row 4) valid for an Enemy target only (Type 4).
+fn tactic_rows_use_ability_on_enemies() -> crate::test_support::TableRows {
+    tactic_rows_over(&[(
+        141,
+        crate::game::combat::tactics::TACTIC_USE_ABILITY,
+        "ValidForTarget",
+        4,
+    )])
 }
 
 /// #37: SetTacticEntry's validity test (0x007B0040 through 0x007AFE80, DAOLib dev/script_commands/Party.md, read
@@ -3568,8 +3557,9 @@ fn set_tactic_entry_validity() {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
+        let data = tactic_rows();
         let mut f = Functions::new(w);
-        f.data = Some(&TacticRows);
+        f.data = Some(&data);
         machine.run(&script, &mut f).unwrap();
         assert!(machine.stack().is_empty(), "SetTacticEntry pushes nothing");
         w.get(c).unwrap().creature.tactics.get(&1).map_or(0, |t| t.command)
@@ -3607,22 +3597,6 @@ fn set_tactic_entry_validity() {
     assert_eq!(set(&mut w, 1, 10, 7, -1), 0);
 }
 
-/// [`TacticRows`] with an abi_base row 0 that fits an enemy target as row 60 does.
-struct TacticRowsWithRowZero;
-
-impl crate::world::game::Data for TacticRowsWithRowZero {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
-        let row = if table == 1 && row == 0 { 60 } else { row };
-        crate::world::game::Data::m2da_int(&TacticRows, table, column, row, file)
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
-
 /// `PartyTactics::ListItems` (0x007AF6C0) skips an item whose ability is 0 before ABI_base is read (0x007AF790), so
 /// the validity test refuses Use Item for it even where a row 0 would fit; ability 60 fits.
 #[test]
@@ -3642,8 +3616,9 @@ fn party_tactics_list_items_skips_an_item_with_no_ability_in_the_validity_test()
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
+        let data = tactic_rows_with_row_zero();
         let mut f = Functions::new(w);
-        f.data = Some(&TacticRowsWithRowZero);
+        f.data = Some(&data);
         machine.run(&script, &mut f).unwrap();
         w.get(c).unwrap().creature.tactics.get(&1).map_or(0, |t| t.command)
     };
@@ -3655,24 +3630,6 @@ fn party_tactics_list_items_skips_an_item_with_no_ability_in_the_validity_test()
     assert_eq!(set(&mut w), 0);
     w.get_mut(i).unwrap().item.as_mut().unwrap().ability = 60;
     assert_eq!(set(&mut w), 7);
-}
-
-/// [`TacticRows`] with the Use Ability command type (141 row 4) valid for an Enemy target only (Type 4).
-struct TacticRowsUseAbilityOnEnemies;
-
-impl crate::world::game::Data for TacticRowsUseAbilityOnEnemies {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
-        if (table, column, row) == (141, "ValidForTarget", crate::game::combat::tactics::TACTIC_USE_ABILITY) {
-            return Some(4);
-        }
-        crate::world::game::Data::m2da_int(&TacticRows, table, column, row, file)
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
 }
 
 /// `PartyTactics::IsCommandValid` (0x007B0040) from SetTacticEntry: Use Ability not offered for the target type (Self
@@ -3696,8 +3653,9 @@ fn party_tactics_is_command_valid_takes_a_listed_ability_param_where_use_ability
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
+        let data = tactic_rows_use_ability_on_enemies();
         let mut f = Functions::new(w);
-        f.data = Some(&TacticRowsUseAbilityOnEnemies);
+        f.data = Some(&data);
         machine.run(&script, &mut f).unwrap();
         w.get(c).unwrap().creature.tactics.get(&1).map_or(0, |t| t.command)
     };
@@ -3707,24 +3665,6 @@ fn party_tactics_is_command_valid_takes_a_listed_ability_param_where_use_ability
     assert_eq!(set(&mut w, 1, 52), 0, "an ability not shown in tactics");
     assert_eq!(set(&mut w, 1, 999), 0, "not the creature's");
     assert_eq!(set(&mut w, 3, 999), use_ability, "offered: the param is not compared");
-}
-
-/// [`TacticRows`] with these cells, (table, row, column, value), put over it.
-struct TacticRowsWith(&'static [(i32, i32, &'static str, i32)]);
-
-impl crate::world::game::Data for TacticRowsWith {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
-        if let Some(c) = self.0.iter().find(|c| (c.0, c.1, c.2) == (table, row, column)) {
-            return Some(c.3);
-        }
-        crate::world::game::Data::m2da_int(&TacticRows, table, column, row, file)
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
 }
 
 /// The cells the SetTacticEntry tests add: condition 40 under base 5, whose FollowerAI is 0; condition 41 with a
@@ -3752,7 +3692,7 @@ fn set_tactic_entry(w: &mut World, args: &[Value]) -> Vec<Value> {
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let data = TacticRowsWith(SET_ENTRY_CELLS);
+    let data = tactic_rows_over(SET_ENTRY_CELLS);
     let mut f = Functions::new(w);
     f.data = Some(&data);
     machine.run(&script, &mut f).unwrap();
@@ -9502,19 +9442,10 @@ fn creature_stats_0x0071e940_start_with_the_quickbar_cursor_at_0() {
 }
 
 /// Fixture: cla_data (table 3) whose class 2 alone has BUsesMana.
-struct ManaClasses;
-
-impl crate::world::game::Data for ManaClasses {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        (table == 3 && column == "BUsesMana").then_some(i32::from(row == 2))
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const MANA_CLASSES: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[(3, "BUsesMana", 2, 1), (3, "BUsesMana", crate::test_support::ANY, 0)],
+    ..crate::test_support::Tables::NONE
+};
 
 /// Uses-mana (+0x6C) starts false (0x0071E9B6) until a class is set (`SetClass` 0x0071B070 into 0x0071A070): a new
 /// creature's class does not use mana; given the mana class it does.
@@ -9523,9 +9454,9 @@ fn creature_stats_0x0071e940_start_without_mana() {
     use crate::world::properties::BASE;
     let (mut w, c) = new_stats_creature();
     let class = |w: &World| crate::world::properties::property(w, c, 27, BASE) as i32;
-    assert!(!crate::game::combat::ability::uses_mana(Some(&ManaClasses), class(&w)));
+    assert!(!crate::game::combat::ability::uses_mana(Some(&MANA_CLASSES), class(&w)));
     call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(27), F(2.0), I(BASE)]);
-    assert!(crate::game::combat::ability::uses_mana(Some(&ManaClasses), class(&w)));
+    assert!(crate::game::combat::ability::uses_mana(Some(&MANA_CLASSES), class(&w)));
 }
 
 /// Every asked test passing answers TRUE (0x0071C34E, 0x0071C609), nothing written.
@@ -10364,7 +10295,7 @@ fn get_ability_list_0x00673080_pops_object_type_then_flag_and_pushes_one_array()
         let mut machine = Machine::default();
         machine.caller = c;
         let mut f = Functions::new(&mut w);
-        f.data = Some(&AbilityTypes);
+        f.data = Some(&ABILITY_TYPES);
         machine.run(&script, &mut f).unwrap();
         assert_eq!(
             machine.stack(),

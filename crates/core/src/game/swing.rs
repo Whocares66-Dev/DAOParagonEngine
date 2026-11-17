@@ -1113,32 +1113,12 @@ mod tests {
     }
 
     /// Table 104 as plain cells: its row IDs in their order, and each row's (ID, column, value).
-    struct Cells {
-        ids: Vec<i32>,
-        cells: Vec<(i32, &'static str, i32)>,
-    }
-
-    impl crate::world::game::Data for Cells {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == SWING_TABLE).then_some(())?;
-            self.cells
-                .iter()
-                .find(|(id, name, _)| *id == row && *name == column)
-                .map(|c| c.2)
+    fn cells_table(ids: &[i32], cells: &[(i32, &str, i32)]) -> crate::test_support::TableRows {
+        let mut table = crate::test_support::TableRows::default().ids(SWING_TABLE, ids);
+        for &(id, column, value) in cells {
+            table = table.int(SWING_TABLE, column, id, value);
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-            (table == SWING_TABLE).then_some(self.ids.len() as i32)
-        }
-        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-            (table == SWING_TABLE).then_some(())?;
-            self.ids.get(usize::try_from(index).ok()?).copied()
-        }
+        table
     }
 
     /// A row of three cells: WeaponWield, AttackerResult, AttackerAnimation.
@@ -1154,10 +1134,10 @@ mod tests {
     /// hands it its counter, 1 up to the row count: in a table of IDs 0, 2 and 5 it reads IDs 1 (none) and 2, never 5.
     #[test]
     fn a_rows_columns_are_read_by_its_id_not_its_place() {
-        let data = Cells {
-            ids: vec![0, 2, 5],
-            cells: [cells(0, 0, 0, 1), cells(2, 1, 1, 20), cells(5, 1, 1, 50)].concat(),
-        };
+        let data = cells_table(
+            &[0, 2, 5],
+            &[cells(0, 0, 0, 1), cells(2, 1, 1, 20), cells(5, 1, 1, 50)].concat(),
+        );
         // Row 0 is not a swing's row but the no-list answer (`NO_LIST_ANSWER`, PickNonRepeating 0x00A3AFE0): its animation.
         let mut want = CombatAnimTable::new(vec![row(1, 1, 20)]);
         want.no_rows_animation = 1;
@@ -1176,9 +1156,9 @@ mod tests {
     /// its AttackerResult is not loaded.
     #[test]
     fn a_row_reads_only_if_every_column_does() {
-        let data = Cells {
-            ids: vec![0, 1, 2, 3],
-            cells: vec![
+        let data = cells_table(
+            &[0, 1, 2, 3],
+            &[
                 (1, "WeaponWield", 1),
                 (1, "AttackerAnimation", 10),
                 (2, "AttackerResult", 1),
@@ -1187,7 +1167,7 @@ mod tests {
                 (3, "AttackerResult", 3),
                 (3, "AttackerAnimation", 30),
             ],
-        };
+        );
         assert_eq!(CombatAnimTable::load(&data), CombatAnimTable::new(vec![row(2, 3, 30)]));
         assert_eq!(
             CombatAnimTable::read_row_columns(&data, 1, ["WeaponWield", "AttackerResult"]),
@@ -1206,10 +1186,7 @@ mod tests {
     /// result AttackerResult's, never the other way about.
     #[test]
     fn the_values_come_back_in_the_columns_order() {
-        let data = Cells {
-            ids: vec![0, 1],
-            cells: cells(1, 2, 9, 10).to_vec(),
-        };
+        let data = cells_table(&[0, 1], &cells(1, 2, 9, 10));
         assert_eq!(
             CombatAnimTable::read_row_columns(&data, 1, ["WeaponWield", "AttackerResult"]),
             Some([2, 9])
@@ -1225,10 +1202,7 @@ mod tests {
     /// is loaded.
     #[test]
     fn a_negative_cell_reads_as_its_unsigned_bits() {
-        let data = Cells {
-            ids: vec![0, 1],
-            cells: cells(1, -1, 1, 10).to_vec(),
-        };
+        let data = cells_table(&[0, 1], &cells(1, -1, 1, 10));
         assert_eq!(
             CombatAnimTable::read_row_columns(&data, 1, ["WeaponWield", "AttackerResult"]),
             Some([0xFFFF_FFFF, 1])
@@ -1773,20 +1747,13 @@ mod tests {
     }
 
     /// prj_base's ImpactTimeout of every row, and no other cell.
-    struct Stays(f32);
-
-    impl crate::world::game::Data for Stays {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-
-        fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-            (table == crate::game::combat::ability::PROJECTILES_TABLE && column == "ImpactTimeout").then_some(self.0)
-        }
-
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn stays(timeout: f32) -> crate::test_support::TableRows {
+        crate::test_support::TableRows::default().float(
+            crate::game::combat::ability::PROJECTILES_TABLE,
+            "ImpactTimeout",
+            crate::test_support::ANY,
+            timeout,
+        )
     }
 
     /// An arrow just loosed from the origin at `target` with the attack's `result`, its impact planned for `impact_at`; a
@@ -1959,7 +1926,7 @@ mod tests {
             let (mut w, _, shooter, target) = shooter_and_target(5.0);
             let mut away = loosed(target, 1, PLANNED, None);
             let mut host = Told::default();
-            flown_out(&mut w, Some(&Stays(timeout)), &mut host, &mut away, shooter);
+            flown_out(&mut w, Some(&stays(timeout)), &mut host, &mut away, shooter);
             match host.sights.last() {
                 Some(ArrowSight::Arrived { target: stuck_in, .. }) => (*stuck_in, target),
                 other => panic!("the last sight is the arrival: {other:?}"),

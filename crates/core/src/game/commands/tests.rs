@@ -3598,39 +3598,42 @@ fn seteventresource_0x006591d0_leaves_the_passed_event_unchanged() {
 /// animation tables' rows a PlayAnimation reads: Lily's 650 "Crouch Pray Enter" (one-shot,
 /// TransitionTo 652), 652 its loop (Type 1, its exit 654), 654; 640 a one-shot with no
 /// TransitionTo, 660 a loop with none; 999 none.
-struct Tables;
-
-impl crate::world::game::Data for Tables {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        match (table, column, row) {
-            (TABLE_COMMANDS, "AddBehavior" | "AddBehaviorSelf", WAIT | PLAY_ANIMATION) => Some(1),
-            (TABLE_COMMANDS, "AddBehavior" | "AddBehaviorSelf", JUMP_TO_LOCATION | INTERACT) => Some(2),
-            (TABLE_COMMANDS, "RespectHoldPosition", MOVE_TO_LOCATION | ATTACK) => Some(1),
-            (TABLE_COMMANDS, "AddBehavior", USE_ABILITY) => Some(2),
-            (TABLE_COMMANDS, "AddBehaviorSelf", USE_ABILITY) => Some(1),
-            (TABLE_ANIMATIONS, "Type", 652 | 660) => Some(1),
-            (TABLE_ANIMATIONS, "Type", 650 | 654 | 640) => Some(0),
-            (TABLE_ANIMATIONS, "TransitionTo", 650) => Some(652),
-            (TABLE_ANIMATIONS, "TransitionTo", 652) => Some(654),
-            (TABLE_ANIMATIONS, "TransitionTo", 640 | 654 | 660) => Some(0),
-            _ => None,
-        }
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-        if table != TABLE_ANIMATIONS || column != "AnimName" {
-            return None;
-        }
-        match row {
-            640 | 650 | 652 | 654 | 660 => Some(format!("anim{row}")),
-            670 => Some(" \t ".into()),
-            672 => Some(" anim672\t".into()),
-            _ => None,
-        }
-    }
-}
+const TABLES: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (TABLE_COMMANDS, "AddBehavior", WAIT, 1),
+        (TABLE_COMMANDS, "AddBehaviorSelf", WAIT, 1),
+        (TABLE_COMMANDS, "AddBehavior", PLAY_ANIMATION, 1),
+        (TABLE_COMMANDS, "AddBehaviorSelf", PLAY_ANIMATION, 1),
+        (TABLE_COMMANDS, "AddBehavior", JUMP_TO_LOCATION, 2),
+        (TABLE_COMMANDS, "AddBehaviorSelf", JUMP_TO_LOCATION, 2),
+        (TABLE_COMMANDS, "AddBehavior", INTERACT, 2),
+        (TABLE_COMMANDS, "AddBehaviorSelf", INTERACT, 2),
+        (TABLE_COMMANDS, "RespectHoldPosition", MOVE_TO_LOCATION, 1),
+        (TABLE_COMMANDS, "RespectHoldPosition", ATTACK, 1),
+        (TABLE_COMMANDS, "AddBehavior", USE_ABILITY, 2),
+        (TABLE_COMMANDS, "AddBehaviorSelf", USE_ABILITY, 1),
+        (TABLE_ANIMATIONS, "Type", 652, 1),
+        (TABLE_ANIMATIONS, "Type", 660, 1),
+        (TABLE_ANIMATIONS, "Type", 650, 0),
+        (TABLE_ANIMATIONS, "Type", 654, 0),
+        (TABLE_ANIMATIONS, "Type", 640, 0),
+        (TABLE_ANIMATIONS, "TransitionTo", 650, 652),
+        (TABLE_ANIMATIONS, "TransitionTo", 652, 654),
+        (TABLE_ANIMATIONS, "TransitionTo", 640, 0),
+        (TABLE_ANIMATIONS, "TransitionTo", 654, 0),
+        (TABLE_ANIMATIONS, "TransitionTo", 660, 0),
+    ],
+    strings: &[
+        (TABLE_ANIMATIONS, "AnimName", 640, "anim640"),
+        (TABLE_ANIMATIONS, "AnimName", 650, "anim650"),
+        (TABLE_ANIMATIONS, "AnimName", 652, "anim652"),
+        (TABLE_ANIMATIONS, "AnimName", 654, "anim654"),
+        (TABLE_ANIMATIONS, "AnimName", 660, "anim660"),
+        (TABLE_ANIMATIONS, "AnimName", 670, " \t "),
+        (TABLE_ANIMATIONS, "AnimName", 672, " anim672\t"),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
 /// Calls a script function with the tables.
 fn call_with(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
@@ -3645,7 +3648,7 @@ fn call_with(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Va
     let mut machine = Machine::default();
     machine.caller = caller;
     let mut f = Functions::new(w);
-    f.data = Some(&Tables);
+    f.data = Some(&TABLES);
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }
@@ -3750,7 +3753,7 @@ fn the_add_behaviour_of_the_same_kind_and_with_no_tables() {
     );
     w.start_next(c);
     let mut f = Functions::new(&mut w);
-    f.data = Some(&Tables);
+    f.data = Some(&TABLES);
     assert_eq!(f.add_behaviour(c, USE_ABILITY, -1), 1);
     assert_eq!(f.add_behaviour(c, JUMP_TO_LOCATION, -1), 2);
     assert_eq!(f.add_behaviour(c, JUMP_TO_LOCATION, 0), 0);
@@ -3852,9 +3855,9 @@ fn add_behaviour_3_clears_hard_only_off_the_attack_target() {
 /// The step of a PlayAnimation on a creature with no model (`IsAnimationLooping` the table's Type bit), no deactivation
 /// pending, `length` both its clips' and its steps' lengths.
 fn step_on(p: &mut PlayingAnimation, length: &dyn Fn(i32) -> f32) -> AnimationStep {
-    let loops = |a: i32| crate::animation::is_animation_looping(&Tables, a, None);
+    let loops = |a: i32| crate::animation::is_animation_looping(&TABLES, a, None);
     p.step(
-        &Tables,
+        &TABLES,
         &super::animation::PlayRows {
             length,
             step_length: length,
@@ -4110,7 +4113,7 @@ fn hold_positions_holds_back_the_ai_moves_of_a_party_member_only() {
         command.player_issued = player;
         Some(command)
     };
-    let blocked = |w: &World| move_blocked_by_hold_position(w, Some(&Tables), c);
+    let blocked = |w: &World| move_blocked_by_hold_position(w, Some(&TABLES), c);
     w.get_mut(c).unwrap().current = go(MOVE_TO_LOCATION, false);
     w.party_state.hold = true;
     assert!(!blocked(&w), "not in the party");
@@ -7562,32 +7565,25 @@ fn creature_set_location_0x006b6bc0_sets_up_the_movement_path_with_the_models_le
     assert_eq!(w.movement_path_setups, [(c, level)]);
 }
 
-/// A host whose ground stands at [`GROUND_Z`] everywhere.
-struct Ground;
 /// Fixture: the ground's height.
 const GROUND_Z: f32 = 5.0;
-impl crate::world::game::Data for Ground {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-    fn ground_height(&self, _: Vec3) -> Option<f32> {
-        Some(GROUND_Z)
+
+/// A host whose ground stands at [`GROUND_Z`] everywhere.
+fn ground() -> crate::test_support::Collision {
+    crate::test_support::Collision {
+        ground: Some(GROUND_Z),
+        ..crate::test_support::Collision::default()
     }
 }
 
-/// A creature of the given appearance put into another area at (1, 2, 0) under the [`Ground`] host: its position after.
+/// A creature of the given appearance put into another area at (1, 2, 0) under the [`ground`] host: its position after.
 fn placed_on_ground(appearance: i32) -> Vec3 {
     let mut w = World::default();
     let (c, _, there) = creature_in_two_areas(&mut w);
     w.get_mut(c).unwrap().appearance = appearance;
+    let data = ground();
     let mut f = Functions::new(&mut w);
-    f.data = Some(&Ground);
+    f.data = Some(&data);
     crate::game::commands::script_commands::set_location(
         &mut f,
         c,
@@ -7655,28 +7651,14 @@ fn creature_set_location_0x006b6bc0_puts_the_map_icon_at_the_creature() {
     assert_eq!(drawn, (1.0, 2.0));
 }
 
-/// A host whose snap search always finds [`SAFE_SPOT`].
-struct SafeSpot;
 /// Fixture: the one safe place the search finds, inside the trigger of the test below.
 const SAFE_SPOT: Vec3 = Vec3::new(0.5, 0.0, 0.0);
-impl crate::world::game::Data for SafeSpot {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-    fn snap_location(
-        &self,
-        _: Vec3,
-        _: f32,
-        _: Option<crate::math::Vec2>,
-        _: &crate::world::placement::SafeProbe,
-    ) -> Option<Option<Vec3>> {
-        Some(Some(SAFE_SPOT))
+
+/// A host whose snap search always finds [`SAFE_SPOT`].
+fn safe_spot() -> crate::test_support::Collision {
+    crate::test_support::Collision {
+        snap: Some(Some(SAFE_SPOT)),
+        ..crate::test_support::Collision::default()
     }
 }
 
@@ -7702,8 +7684,9 @@ fn creature_set_location_0x006b6bc0_a_snap_that_moves_it_refreshes_its_triggers(
             Vec2::new(-1.0, 1.0),
         ],
     )];
+    let data = safe_spot();
     let mut f = Functions::new(&mut w);
-    f.data = Some(&SafeSpot);
+    f.data = Some(&data);
     crate::game::commands::script_commands::set_location(&mut f, c, there, GIVEN, SET_LOCATION_MODE_MOVE);
     assert_eq!(w.get(c).unwrap().position, SAFE_SPOT);
     assert_eq!(w.get(c).unwrap().creature.regions, [trigger]);

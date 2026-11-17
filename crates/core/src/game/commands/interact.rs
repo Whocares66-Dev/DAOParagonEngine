@@ -779,41 +779,41 @@ mod tests {
     }
 
     /// A table of every column 0x007A4BC0 may name, each cell its own value, row 5 only, in both sync tables.
-    struct Cells;
-    impl Data for Cells {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if !(table == TABLE_SYNC_PLACEABLE || table == TABLE_SYNC_CREATURE) || row != 5 {
-                return None;
-            }
-            Some(match column {
-                "Enter" => 10,
-                "EnterSync" => 11,
-                "Pose0" => 20,
-                "Pose1" => 21,
-                "Pose2" => 22,
-                "Pose4" => 24,
-                "Pose-1" => 29,
-                "PoseSync0" => 30,
-                "PoseSync2" => 32,
-                "PoseSync7" => 37,
-                "Exit" => 40,
-                "ExitSync" => 41,
-                _ => return None,
-            })
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const CELLS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (TABLE_SYNC_PLACEABLE, "Enter", 5, 10),
+            (TABLE_SYNC_PLACEABLE, "EnterSync", 5, 11),
+            (TABLE_SYNC_PLACEABLE, "Pose0", 5, 20),
+            (TABLE_SYNC_PLACEABLE, "Pose1", 5, 21),
+            (TABLE_SYNC_PLACEABLE, "Pose2", 5, 22),
+            (TABLE_SYNC_PLACEABLE, "Pose4", 5, 24),
+            (TABLE_SYNC_PLACEABLE, "Pose-1", 5, 29),
+            (TABLE_SYNC_PLACEABLE, "PoseSync0", 5, 30),
+            (TABLE_SYNC_PLACEABLE, "PoseSync2", 5, 32),
+            (TABLE_SYNC_PLACEABLE, "PoseSync7", 5, 37),
+            (TABLE_SYNC_PLACEABLE, "Exit", 5, 40),
+            (TABLE_SYNC_PLACEABLE, "ExitSync", 5, 41),
+            (TABLE_SYNC_CREATURE, "Enter", 5, 10),
+            (TABLE_SYNC_CREATURE, "EnterSync", 5, 11),
+            (TABLE_SYNC_CREATURE, "Pose0", 5, 20),
+            (TABLE_SYNC_CREATURE, "Pose1", 5, 21),
+            (TABLE_SYNC_CREATURE, "Pose2", 5, 22),
+            (TABLE_SYNC_CREATURE, "Pose4", 5, 24),
+            (TABLE_SYNC_CREATURE, "Pose-1", 5, 29),
+            (TABLE_SYNC_CREATURE, "PoseSync0", 5, 30),
+            (TABLE_SYNC_CREATURE, "PoseSync2", 5, 32),
+            (TABLE_SYNC_CREATURE, "PoseSync7", 5, 37),
+            (TABLE_SYNC_CREATURE, "Exit", 5, 40),
+            (TABLE_SYNC_CREATURE, "ExitSync", 5, 41),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// Phase 0: the flag set reads Enter (0x90674659), clear EnterSync (0x57BC1D1B), 0x007A4CF5..0x007A4D06.
     #[test]
     fn get_interaction_animation_enter_reads_enter_or_enter_sync() {
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, ENTER, 5, 1), 10);
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_CREATURE, false, ENTER, 5, 1), 11);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_PLACEABLE, true, ENTER, 5, 1), 10);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_CREATURE, false, ENTER, 5, 1), 11);
     }
 
     /// Phase 1: `pose%s%d` (0x007A4CC2), "sync" put in only with the flag clear (0x007A4C57..0x007A4C8D).
@@ -821,11 +821,11 @@ mod tests {
     fn get_interaction_animation_pose_reads_pose_n_or_pose_sync_n() {
         assert_eq!(column(true, POSE, 2).as_deref(), Some("Pose2"));
         assert_eq!(column(false, POSE, 2).as_deref(), Some("PoseSync2"));
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, POSE, 5, 2), 22);
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_CREATURE, false, POSE, 5, 2), 32);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_PLACEABLE, true, POSE, 5, 2), 22);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_CREATURE, false, POSE, 5, 2), 32);
         // The plain side never reads the Sync column, nor the other the plain one.
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, POSE, 5, 7), 0);
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_CREATURE, false, POSE, 5, 1), 0);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_PLACEABLE, true, POSE, 5, 7), 0);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_CREATURE, false, POSE, 5, 1), 0);
     }
 
     /// The pose is formatted as given, with no range check: a table's column for it is read; with none, 0.
@@ -834,19 +834,19 @@ mod tests {
         assert_eq!(column(true, POSE, 0).as_deref(), Some("Pose0"));
         assert_eq!(column(true, POSE, 4).as_deref(), Some("Pose4"));
         assert_eq!(column(true, POSE, -1).as_deref(), Some("Pose-1"));
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, POSE, 5, 0), 20);
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, POSE, 5, 4), 24);
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, POSE, 5, -1), 29);
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_CREATURE, false, POSE, 5, 0), 30);
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, POSE, 5, 3), 0);
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, POSE, 5, 9), 0);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_PLACEABLE, true, POSE, 5, 0), 20);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_PLACEABLE, true, POSE, 5, 4), 24);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_PLACEABLE, true, POSE, 5, -1), 29);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_CREATURE, false, POSE, 5, 0), 30);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_PLACEABLE, true, POSE, 5, 3), 0);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_PLACEABLE, true, POSE, 5, 9), 0);
     }
 
     /// Phase 2: the flag set reads Exit, clear ExitSync (0x007A4C32..0x007A4C42).
     #[test]
     fn get_interaction_animation_exit_reads_exit_or_exit_sync() {
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, EXIT, 5, 1), 40);
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_CREATURE, false, EXIT, 5, 1), 41);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_PLACEABLE, true, EXIT, 5, 1), 40);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_CREATURE, false, EXIT, 5, 1), 41);
     }
 
     /// Any other phase keeps column hash 0 (0x007A4C1A, JNZ 0x007A4D0E), no column: 0.
@@ -855,23 +855,23 @@ mod tests {
         for phase in [3, 4, 255] {
             assert_eq!(column(true, phase, 1), None);
             assert_eq!(column(false, phase, 1), None);
-            assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, phase, 5, 1), 0);
+            assert_eq!(clip_of(&CELLS, TABLE_SYNC_PLACEABLE, true, phase, 5, 1), 0);
         }
     }
 
     /// The result is the asked row's cell, its out value 0 first (0x007A4BFC): a row the table lacks gives 0.
     #[test]
     fn get_interaction_animation_is_the_rows_cell_or_zero() {
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, EXIT, 5, 0), 40);
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, EXIT, 6, 0), 0);
-        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, ENTER, 0, 0), 0);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_PLACEABLE, true, EXIT, 5, 0), 40);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_PLACEABLE, true, EXIT, 6, 0), 0);
+        assert_eq!(clip_of(&CELLS, TABLE_SYNC_PLACEABLE, true, ENTER, 0, 0), 0);
     }
 
     /// The caller readies the poses 1 to 3 (`clips_of`): a table's Pose0 or Pose4 is not among them.
     #[test]
     fn get_interaction_animation_clips_of_reads_the_three_poses() {
-        assert_eq!(clips_of(&Cells, TABLE_SYNC_PLACEABLE, true, 5), [10, 21, 22, 40]);
-        assert_eq!(clips_of(&Cells, TABLE_SYNC_CREATURE, false, 5), [11, 32, 41]);
+        assert_eq!(clips_of(&CELLS, TABLE_SYNC_PLACEABLE, true, 5), [10, 21, 22, 40]);
+        assert_eq!(clips_of(&CELLS, TABLE_SYNC_CREATURE, false, 5), [11, 32, 41]);
     }
 
     /// Steps an interaction to its end, every phase finishing when asked, and lists what was played.
@@ -1065,17 +1065,17 @@ mod tests {
     #[test]
     fn interact_with_object_empty_cell_is_invalid_data() {
         assert_eq!(
-            interact_with_object_clips(&Cells, true, true, POSE, 5, 2, 0)
+            interact_with_object_clips(&CELLS, true, true, POSE, 5, 2, 0)
                 .unwrap()
                 .row,
             22
         );
         assert_eq!(
-            interact_with_object_clips(&Cells, true, true, POSE, 6, 2, 0),
+            interact_with_object_clips(&CELLS, true, true, POSE, 6, 2, 0),
             Err(crate::game::commands::INVALID_DATA)
         );
         assert_eq!(
-            interact_with_object_clips(&Cells, false, true, POSE, 5, 3, 0),
+            interact_with_object_clips(&CELLS, false, true, POSE, 5, 3, 0),
             Err(crate::game::commands::INVALID_DATA)
         );
         assert_eq!(
@@ -1096,12 +1096,12 @@ mod tests {
     /// partner the actor plays whatever plays.
     #[test]
     fn interact_with_object_already_playing_only_matters_with_a_creature_partner() {
-        let c = interact_with_object_clips(&Cells, true, true, ENTER, 5, 1, 10).unwrap();
+        let c = interact_with_object_clips(&CELLS, true, true, ENTER, 5, 1, 10).unwrap();
         assert_eq!((c.row, c.own, c.partner), (10, None, None));
-        let p = interact_with_object_clips(&Cells, false, true, ENTER, 5, 1, 10).unwrap();
+        let p = interact_with_object_clips(&CELLS, false, true, ENTER, 5, 1, 10).unwrap();
         assert_eq!(p.own.map(|o| o.row), Some(10));
         assert_eq!(p.partner, None);
-        let fresh = interact_with_object_clips(&Cells, true, true, ENTER, 5, 1, 99).unwrap();
+        let fresh = interact_with_object_clips(&CELLS, true, true, ENTER, 5, 1, 99).unwrap();
         assert_eq!(fresh.own.map(|o| o.row), Some(10));
         assert!(fresh.partner.is_some());
     }
@@ -1110,7 +1110,7 @@ mod tests {
     #[test]
     fn interact_with_object_own_play_is_placed_in_enter_for_the_initiator() {
         let own = |creature, initiator, phase, pose| {
-            interact_with_object_clips(&Cells, creature, initiator, phase, 5, pose, 0)
+            interact_with_object_clips(&CELLS, creature, initiator, phase, 5, pose, 0)
                 .unwrap()
                 .own
                 .unwrap()
@@ -1170,7 +1170,7 @@ mod tests {
     #[test]
     fn interact_with_object_partner_plays_the_other_side() {
         let partner = |initiator, phase, pose| {
-            interact_with_object_clips(&Cells, true, initiator, phase, 5, pose, 0)
+            interact_with_object_clips(&CELLS, true, initiator, phase, 5, pose, 0)
                 .unwrap()
                 .partner
         };
@@ -1207,7 +1207,7 @@ mod tests {
             })
         );
         // The other side's cell empty (PoseSync1): no partner play, the actor's still made.
-        let c = interact_with_object_clips(&Cells, true, true, POSE, 5, 1, 0).unwrap();
+        let c = interact_with_object_clips(&CELLS, true, true, POSE, 5, 1, 0).unwrap();
         assert_eq!((c.own.map(|o| o.row), c.partner), (Some(21), None));
     }
 

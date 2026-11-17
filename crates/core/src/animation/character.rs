@@ -1538,26 +1538,17 @@ mod tests {
     }
 
     /// apr_base's ModelType by row (table 2).
-    struct ModelTypes(Vec<(i32, &'static str)>);
-
-    impl crate::world::game::Data for ModelTypes {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == crate::TABLE_APPEARANCE && column == "ModelType")
-                .then(|| self.0.iter().find(|(r, _)| *r == row).map(|(_, v)| (*v).to_owned()))
-                .flatten()
-        }
+    fn model_types(rows: Vec<(i32, &str)>) -> crate::test_support::TableRows {
+        rows.into_iter()
+            .fold(crate::test_support::TableRows::default(), |t, (row, kind)| {
+                t.text(crate::TABLE_APPEARANCE, "ModelType", row, kind)
+            })
     }
 
     /// `GetModelKind` (0x007490D0): the first letter of ModelType, lowered: s 1, w 2, h 4, p 8.
     #[test]
     fn get_model_kind_0x007490d0_maps_the_first_letter() {
-        let d = ModelTypes(vec![(1, "s"), (2, "W"), (3, "hybrid"), (4, "P"), (5, "Sx")]);
+        let d = model_types(vec![(1, "s"), (2, "W"), (3, "hybrid"), (4, "P"), (5, "Sx")]);
         assert_eq!(get_model_kind(&d, 1), MODEL_KIND_S);
         assert_eq!(get_model_kind(&d, 2), MODEL_KIND_W);
         assert_eq!(get_model_kind(&d, 3), MODEL_KIND_H);
@@ -1568,7 +1559,7 @@ mod tests {
     /// 0x00749117: row 0 is kind 1 whatever its cell; 0x00749148, 0x0074917D: no cell, an empty one or another letter is 0.
     #[test]
     fn get_model_kind_0x007490d0_row_0_is_kind_1_and_others_are_0() {
-        let d = ModelTypes(vec![(0, "p"), (6, ""), (7, "c")]);
+        let d = model_types(vec![(0, "p"), (6, ""), (7, "c")]);
         assert_eq!(get_model_kind(&d, 0), MODEL_KIND_S);
         assert_eq!(get_model_kind(&d, 6), 0);
         assert_eq!(get_model_kind(&d, 7), 0);
@@ -1870,7 +1861,7 @@ mod tests {
     /// whatever its cell, a row of an unknown letter takes none, an h or a p row (in any case) takes one.
     #[test]
     fn build_appearance_model_0x006c0de0_takes_the_rows_kind() {
-        let d = ModelTypes(vec![(0, "p"), (1, "s"), (2, "w"), (3, "H"), (4, "p"), (5, "c")]);
+        let d = model_types(vec![(0, "p"), (1, "s"), (2, "w"), (3, "H"), (4, "p"), (5, "c")]);
         let takes = |row| build_appearance_model_takes_head(get_model_kind(&d, row));
         assert_eq!(
             [0, 1, 2, 3, 4, 5, 6].map(takes),

@@ -21,26 +21,16 @@ use crate::world::state::object::ObjectType;
 /// (with a table file's name for one of a group), its column and its row's id.
 /// The tests' tables where only the personal spaces matter: every apr_base row's `PerSpace` a human's, 0.35, nothing else.
 #[cfg(test)]
-pub(crate) struct HumanSpaces;
+pub(crate) const HUMAN_SPACES: crate::test_support::Tables = crate::test_support::Tables {
+    floats: &[(crate::TABLE_APPEARANCE, "PerSpace", crate::test_support::ANY, 0.35)],
+    ..crate::test_support::Tables::NONE
+};
 
-#[cfg(test)]
-impl Data for HumanSpaces {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-        (table == crate::TABLE_APPEARANCE && column == "PerSpace").then_some(0.35)
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
-
-/// Functions over `world` with [`HumanSpaces`] for tables.
+/// Functions over `world` with [`HUMAN_SPACES`] for tables.
 #[cfg(test)]
 pub(crate) fn human_spaces(world: &mut crate::world::World) -> crate::scripting::commands::Functions<'_> {
     let mut f = crate::scripting::commands::Functions::new(world);
-    f.data = Some(&HumanSpaces);
+    f.data = Some(&HUMAN_SPACES);
     f
 }
 
@@ -792,7 +782,7 @@ mod tests {
         let points = TwoUsePoints.use_points(8);
         assert_eq!(points.first(), None);
         assert_eq!(points.get(1), None);
-        assert!(HumanSpaces.use_points(7).is_empty());
+        assert!(HUMAN_SPACES.use_points(7).is_empty());
     }
 
     /// ToString (TO_STRING) of a float, as a script gets it: the text `ForScript_FloatToString` 0x004C2B80 makes.
@@ -872,29 +862,14 @@ mod tests {
     }
 
     /// A talk table holding two strings: 42 "Ostagar" and 43 "Lothering"; no other id.
-    struct TwoStrings;
-
-    impl Data for TwoStrings {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn string(&self, id: i32) -> Option<String> {
-            match id {
-                42 => Some("Ostagar".to_owned()),
-                43 => Some("Lothering".to_owned()),
-                _ => None,
-            }
-        }
+    fn two_strings() -> crate::test_support::Strings {
+        crate::test_support::Strings::default()
+            .string(42, "Ostagar")
+            .string(43, "Lothering")
     }
 
     /// A script that pushes 7, then `args` (the last pushed is the first popped), then calls GetTlkTableString with
-    /// [`TwoStrings`] as the talk table: whether the run ended without an error, and the stack it leaves.
+    /// [`two_strings`] as the talk table: whether the run ended without an error, and the stack it leaves.
     fn tlk_table_string(args: Vec<Value>) -> (bool, Vec<Value>) {
         use crate::scripting::machine::{Op, Script};
         let mut world = crate::world::World::default();
@@ -907,8 +882,9 @@ mod tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
+        let data = two_strings();
         let mut functions = Functions::new(&mut world);
-        functions.data = Some(&TwoStrings);
+        functions.data = Some(&data);
         let run = machine.run(&script, &mut functions).is_ok();
         (run, machine.stack().to_vec())
     }
@@ -1612,25 +1588,8 @@ mod tests {
     }
 
     /// A host whose table 98 has 7 columns and table 99 has none; no other table is there.
-    struct SevenColumns;
-
-    impl Data for SevenColumns {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn m2da_columns(&self, table: i32) -> Option<i32> {
-            match table {
-                98 => Some(7),
-                99 => Some(0),
-                _ => None,
-            }
-        }
+    fn seven_columns() -> crate::test_support::TableRows {
+        crate::test_support::TableRows::default().columns(98, 7).columns(99, 0)
     }
 
     /// A host whose table 5 holds "Ostagar" at row 2, column `Label`, and whose table named "named" (number -1) holds
@@ -2207,7 +2166,7 @@ mod tests {
         assert_eq!(stack, [text("")]);
     }
 
-    /// GetM2DAColumns run straight on a stack holding `stack`, with [`SevenColumns`] for tables where `tables`: the
+    /// GetM2DAColumns run straight on a stack holding `stack`, with [`seven_columns`] for tables where `tables`: the
     /// command's answer and the stack it leaves.
     fn get_m2da_columns(tables: bool, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
         let mut world = crate::world::World::default();
@@ -2215,9 +2174,10 @@ mod tests {
         for v in stack {
             machine.push(v.clone());
         }
+        let data = seven_columns();
         let mut f = Functions::new(&mut world);
         if tables {
-            f.data = Some(&SevenColumns);
+            f.data = Some(&data);
         }
         let answer = f.game_function(&mut machine, GET_M2DA_COLUMNS, 0);
         (answer, machine.stack().to_vec())
@@ -2332,42 +2292,24 @@ mod tests {
     /// A plot manager holding one plot, GUID "0123ABCD", resref "plt_bears" and PlotName strref 500, listing the flags 3 "BEARS_MET",
     /// 130 "BEARS_DEAD" and 7 "BEARS_FLED" in that order, found as `PlotManager::FindPlot`
     /// (0x0075E850) finds one.
-    struct OnePlot;
-
-    impl Data for OnePlot {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn plot(&self, plot: &str) -> Option<Arc<crate::world::plots::PlotData>> {
-            let mut plots = std::collections::BTreeMap::new();
-            plots.insert(
-                "0123ABCD".to_owned(),
-                Arc::new(crate::world::plots::PlotData {
-                    guid: "0123ABCD".into(),
-                    resref: "plt_bears".into(),
-                    name: 500,
-                    flags: [(3, "BEARS_MET"), (130, "BEARS_DEAD"), (7, "BEARS_FLED")]
-                        .iter()
-                        .map(|&(id, name)| crate::world::plots::PlotFlagData {
-                            id,
-                            name: name.into(),
-                            ..Default::default()
-                        })
-                        .collect(),
+    fn one_plot() -> crate::test_support::Plots {
+        crate::test_support::Plots::default().plot(crate::world::plots::PlotData {
+            guid: "0123ABCD".into(),
+            resref: "plt_bears".into(),
+            name: 500,
+            flags: [(3, "BEARS_MET"), (130, "BEARS_DEAD"), (7, "BEARS_FLED")]
+                .iter()
+                .map(|&(id, name)| crate::world::plots::PlotFlagData {
+                    id,
+                    name: name.into(),
                     ..Default::default()
-                }),
-            );
-            crate::world::plots::find_plot(&plots, plot).cloned()
-        }
+                })
+                .collect(),
+            ..Default::default()
+        })
     }
 
-    /// A script that pushes 7, then `arg`, then calls GetPlotResRef, with [`OnePlot`] as the plots where `plots` is set:
+    /// A script that pushes 7, then `arg`, then calls GetPlotResRef, with [`one_plot`] as the plots where `plots` is set:
     /// whether the run ended without an error, and the stack it leaves.
     fn get_plot_res_ref(arg: Value, plots: bool) -> (bool, Vec<Value>) {
         use crate::scripting::machine::{Op, Script};
@@ -2385,9 +2327,10 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
+        let data = one_plot();
         let mut functions = Functions::new(&mut world);
         if plots {
-            functions.data = Some(&OnePlot);
+            functions.data = Some(&data);
         }
         let run = machine.run(&script, &mut functions).is_ok();
         (run, machine.stack().to_vec())
@@ -2446,7 +2389,7 @@ mod tests {
     }
 
     /// A script that pushes 7, then `args` (the last pushed is the first popped), then calls GetPlotFlagName, with
-    /// [`OnePlot`] as the plots where `plots` is set: whether the run ended without an error, and the stack it leaves.
+    /// [`one_plot`] as the plots where `plots` is set: whether the run ended without an error, and the stack it leaves.
     fn plot_flag_name(args: Vec<Value>, plots: bool) -> (bool, Vec<Value>) {
         use crate::scripting::machine::{Op, Script};
         let mut world = crate::world::World::default();
@@ -2459,9 +2402,10 @@ mod tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
+        let data = one_plot();
         let mut functions = Functions::new(&mut world);
         if plots {
-            functions.data = Some(&OnePlot);
+            functions.data = Some(&data);
         }
         let run = machine.run(&script, &mut functions).is_ok();
         (run, machine.stack().to_vec())
@@ -2538,7 +2482,7 @@ mod tests {
         );
     }
 
-    /// A script that pushes 7, then `arg`, then calls GetPlotName (GET_PLOT_ENTRY_NAME), with [`OnePlot`] as the plots
+    /// A script that pushes 7, then `arg`, then calls GetPlotName (GET_PLOT_ENTRY_NAME), with [`one_plot`] as the plots
     /// where `plots` is set: whether the run ended without an error, and the stack it leaves.
     fn get_plot_name(arg: Value, plots: bool) -> (bool, Vec<Value>) {
         use crate::scripting::machine::{Op, Script};
@@ -2556,9 +2500,10 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
+        let data = one_plot();
         let mut functions = Functions::new(&mut world);
         if plots {
-            functions.data = Some(&OnePlot);
+            functions.data = Some(&data);
         }
         let run = machine.run(&script, &mut functions).is_ok();
         (run, machine.stack().to_vec())
@@ -2980,7 +2925,7 @@ mod tests {
         }
     }
 
-    /// Runs one command with [`TwoStrings`] as the talk table: the stack it leaves.
+    /// Runs one command with [`two_strings`] as the talk table: the stack it leaves.
     fn run_named(world: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
         use crate::scripting::machine::{Op, Script};
         let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
@@ -2991,8 +2936,9 @@ mod tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
+        let data = two_strings();
         let mut functions = Functions::new(world);
-        functions.data = Some(&TwoStrings);
+        functions.data = Some(&data);
         machine.run(&script, &mut functions).unwrap();
         machine.stack().to_vec()
     }

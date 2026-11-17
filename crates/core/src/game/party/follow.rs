@@ -2756,24 +2756,20 @@ mod tests {
     }
 
     /// Tables whose every appearance has this personal space (apr_base's `PerSpace`).
-    struct Spaces(f32);
-
-    impl crate::world::game::Data for Spaces {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-            (table == crate::TABLE_APPEARANCE && column == "PerSpace").then_some(self.0)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn spaces(space: f32) -> crate::test_support::TableRows {
+        crate::test_support::TableRows::default().float(
+            crate::TABLE_APPEARANCE,
+            "PerSpace",
+            crate::test_support::ANY,
+            space,
+        )
     }
 
     /// `should_move` with every personal space 0.5 m.
     fn moves_with_half_metre_spaces(w: &mut World, follower: u32, leader: u32, slot: usize) -> bool {
+        let data = spaces(0.5);
         let mut f = Functions::new(w);
-        f.data = Some(&Spaces(0.5));
+        f.data = Some(&data);
         should_move(&f, follower, leader, slot)
     }
 

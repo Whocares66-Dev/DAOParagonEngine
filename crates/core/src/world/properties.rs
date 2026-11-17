@@ -6610,29 +6610,13 @@ mod tests {
     /// read only once a hero is set up (0x00796811).
     #[test]
     fn load_heroic_definitions_0x007966d0_reads_type_and_link_and_the_party_rows_only_for_a_hero() {
-        struct Heroic;
-        impl Data for Heroic {
-            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-                (table == TABLE_HEROIC && row == 0 && column == "EngineLink").then_some(1)
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-                match (table, column, row) {
-                    (TABLE_HEROIC, "Type", 0) => Some("DEPLETABLE".into()),
-                    (TABLE_HEROIC_PARTY, "Type", 0) => Some("SIMPLE".into()),
-                    _ => None,
-                }
-            }
-            /// One row in each heroic table, its ID its index.
-            fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-                matches!(table, TABLE_HEROIC | TABLE_HEROIC_PARTY).then_some(1)
-            }
-            fn m2da_row_id(&self, _: i32, index: i32, _: &str) -> Option<i32> {
-                Some(index)
-            }
-        }
+        // One row in each heroic table, its ID its index.
+        let data = crate::test_support::TableRows::default()
+            .int(TABLE_HEROIC, "EngineLink", 0, 1)
+            .text(TABLE_HEROIC, "Type", 0, "DEPLETABLE")
+            .text(TABLE_HEROIC_PARTY, "Type", 0, "SIMPLE")
+            .ids(TABLE_HEROIC, &[0])
+            .ids(TABLE_HEROIC_PARTY, &[0]);
         let mut w = World::default();
         let hero = w.hero();
         w.get_mut(hero)
@@ -6640,7 +6624,7 @@ mod tests {
             .state
             .remove(crate::world::creature::char_type::CHAR_TYPE);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Heroic);
+        f.data = Some(&data);
         let rows = f.property_rows();
         assert_eq!(
             (rows[&HEROIC_FIRST].kind, rows[&HEROIC_FIRST].link),
@@ -6654,65 +6638,37 @@ mod tests {
             .insert(crate::world::creature::char_type::CHAR_TYPE, 1);
         assert!(f.property_rows().contains_key(&PARTY_FIRST));
     }
+
+    /// [`heroic_definitions`]' heroic row IDs, by index.
+    const HEROIC_IDS: [i32; 3] = [5, 6, 7];
+    /// [`heroic_definitions`]' party row IDs, by index.
+    const PARTY_IDS: [i32; 2] = [3, 4];
+
     /// Definitions tables whose row IDs are not their indices. properties.gda: four attributes, Min 0, Max 1000. HeroicStats
     /// (IDs 5, 6, 7): an attribute linked to defense (link 2) with Max 15, one with no Type and Min -5, a depletable whose
     /// row has regeneration columns. HeroicPartyStats (IDs 3, 4): a simple one with Max 50, one with no Type.
-    struct HeroicDefinitions;
-
-    /// [`HeroicDefinitions`]' heroic row IDs, by index.
-    const HEROIC_IDS: [i32; 3] = [5, 6, 7];
-    /// [`HeroicDefinitions`]' party row IDs, by index.
-    const PARTY_IDS: [i32; 2] = [3, 4];
-
-    impl Data for HeroicDefinitions {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (TABLE_HEROIC, "EngineLink", 5) => Some(2),
-                (TABLE_HEROIC, "NonCombatEffect", 7) => Some(14),
-                (TABLE_HEROIC, "CombatEffect", 7) => Some(28),
-                _ => Some(0),
-            }
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, column, row) {
-                (TABLE_HEROIC, "Max", 5) => Some(15.0),
-                (TABLE_HEROIC, "Min", 6) => Some(-5.0),
-                (TABLE_HEROIC_PARTY, "Max", 3) => Some(50.0),
-                (_, "Min", _) => Some(0.0),
-                (_, "Max", _) => Some(1000.0),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            let kind = match (table, column, row) {
-                (TABLE, "Type", _) => "ATTRIBUTE",
-                (TABLE_HEROIC, "Type", 5) => "attribute",
-                (TABLE_HEROIC, "Type", 7) => "Depletable",
-                (TABLE_HEROIC_PARTY, "Type", 3) => "simple",
-                _ => return None,
-            };
-            Some(kind.into())
-        }
-        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-            match table {
-                TABLE => Some(4),
-                TABLE_HEROIC => Some(HEROIC_IDS.len() as i32),
-                TABLE_HEROIC_PARTY => Some(PARTY_IDS.len() as i32),
-                _ => None,
-            }
-        }
-        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-            let index = usize::try_from(index).ok()?;
-            match table {
-                TABLE => Some(index as i32),
-                TABLE_HEROIC => HEROIC_IDS.get(index).copied(),
-                TABLE_HEROIC_PARTY => PARTY_IDS.get(index).copied(),
-                _ => None,
-            }
-        }
+    fn heroic_definitions() -> crate::test_support::TableRows {
+        use crate::test_support::{ANY, ANY_COLUMN};
+        crate::test_support::TableRows::default()
+            .int(TABLE_HEROIC, "EngineLink", 5, 2)
+            .int(TABLE_HEROIC, "NonCombatEffect", 7, 14)
+            .int(TABLE_HEROIC, "CombatEffect", 7, 28)
+            .int(ANY, ANY_COLUMN, ANY, 0)
+            .float(TABLE_HEROIC, "Max", 5, 15.0)
+            .float(TABLE_HEROIC, "Min", 6, -5.0)
+            .float(TABLE_HEROIC_PARTY, "Max", 3, 50.0)
+            .float(ANY, "Min", ANY, 0.0)
+            .float(ANY, "Max", ANY, 1000.0)
+            .text(TABLE, "Type", ANY, "ATTRIBUTE")
+            .text(TABLE_HEROIC, "Type", 5, "attribute")
+            .text(TABLE_HEROIC, "Type", 7, "Depletable")
+            .text(TABLE_HEROIC_PARTY, "Type", 3, "simple")
+            .ids(TABLE, &[0, 1, 2, 3])
+            .ids(TABLE_HEROIC, &HEROIC_IDS)
+            .ids(TABLE_HEROIC_PARTY, &PARTY_IDS)
     }
 
-    /// A world whose properties are [`HeroicDefinitions`]' rows, read by `load_property_rows` with its hero set up or not,
+    /// A world whose properties are [`heroic_definitions`]' rows, read by `load_property_rows` with its hero set up or not,
     /// and a creature in it.
     fn heroic_defined(hero: bool) -> (World, u32) {
         let mut w = World::default();
@@ -6724,8 +6680,9 @@ mod tests {
                 .state
                 .remove(crate::world::creature::char_type::CHAR_TYPE);
         }
+        let data = heroic_definitions();
         let mut f = Functions::new(&mut w);
-        f.data = Some(&HeroicDefinitions);
+        f.data = Some(&data);
         load_property_rows(&mut f);
         (w, c)
     }
@@ -6765,8 +6722,9 @@ mod tests {
     #[test]
     fn load_heroic_definitions_0x007966d0_takes_each_rows_link_and_limits() {
         let (mut w, c) = heroic_defined(true);
+        let data = heroic_definitions();
         let mut f = Functions::new(&mut w);
-        f.data = Some(&HeroicDefinitions);
+        f.data = Some(&data);
         assert_eq!(f.property(c, HEROIC_FIRST, TOTAL), Some(0.0));
         // Link 2: property 2's total above 10, within the row's Max of 15.
         f.set_property(c, 2, BASE, 15.0);
@@ -6900,20 +6858,13 @@ mod tests {
     /// not know makes a simple property (its last branch, 0x00796230).
     #[test]
     fn create_0x00796230_makes_a_derived_class_and_a_simple_one_for_an_unknown_type() {
-        struct Types;
-        impl Data for Types {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, column: &str, row: i32, _: &str) -> Option<String> {
-                let types = ["attribute", "SIMPLE", "Depletable", "derived", "nonsense"];
-                (column == "Type").then(|| types.get(usize::try_from(row).ok()?).map(|t| (*t).to_string()))?
-            }
-        }
-        let kinds: Vec<Kind> = (0..5).map(|i| made_row(&Types, TABLE, i, false).kind).collect();
+        let types = crate::test_support::TableRows::default()
+            .text(crate::test_support::ANY, "Type", 0, "attribute")
+            .text(crate::test_support::ANY, "Type", 1, "SIMPLE")
+            .text(crate::test_support::ANY, "Type", 2, "Depletable")
+            .text(crate::test_support::ANY, "Type", 3, "derived")
+            .text(crate::test_support::ANY, "Type", 4, "nonsense");
+        let kinds: Vec<Kind> = (0..5).map(|i| made_row(&types, TABLE, i, false).kind).collect();
         assert_eq!(
             kinds,
             [
@@ -6936,59 +6887,37 @@ mod tests {
         );
     }
 
+    /// [`definitions`]' row IDs, by index.
+    const DEFINITION_IDS: [i32; 5] = [10, 20, 30, 40, 50];
+
     /// A properties.gda (table 98) of five rows whose IDs are not their indices: 10 an attribute linked to defense (link 2,
     /// the DEX share), 20 a depletable regenerating by 14 and 28, 30 with no Type and its own limits, 40 a derived one, 50
     /// a depletable with no regeneration.
-    struct Definitions;
-
-    /// [`Definitions`]' row IDs, by index.
-    const DEFINITION_IDS: [i32; 5] = [10, 20, 30, 40, 50];
-
-    impl Data for Definitions {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (TABLE, "EngineLink", 10) => Some(2),
-                (TABLE, "NonCombatEffect", 20) => Some(14),
-                (TABLE, "CombatEffect", 20) => Some(28),
-                (TABLE, _, _) => Some(0),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, column, row) {
-                (TABLE, "Min", 30) => Some(-5.0),
-                (TABLE, "Max", 30) => Some(50.0),
-                (TABLE, "Min", _) => Some(0.0),
-                (TABLE, "Max", _) => Some(1000.0),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            let kind = match (table, column, row) {
-                (TABLE, "Type", 10) => "attribute",
-                (TABLE, "Type", 20) => "Depletable",
-                (TABLE, "Type", 40) => "derived",
-                (TABLE, "Type", 50) => "DEPLETABLE",
-                _ => return None,
-            };
-            Some(kind.into())
-        }
-        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-            (table == TABLE).then_some(DEFINITION_IDS.len() as i32)
-        }
-        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-            (table == TABLE)
-                .then(|| DEFINITION_IDS.get(usize::try_from(index).ok()?).copied())
-                .flatten()
-        }
+    fn definitions() -> crate::test_support::TableRows {
+        use crate::test_support::{ANY, ANY_COLUMN};
+        crate::test_support::TableRows::default()
+            .int(TABLE, "EngineLink", 10, 2)
+            .int(TABLE, "NonCombatEffect", 20, 14)
+            .int(TABLE, "CombatEffect", 20, 28)
+            .int(TABLE, ANY_COLUMN, ANY, 0)
+            .float(TABLE, "Min", 30, -5.0)
+            .float(TABLE, "Max", 30, 50.0)
+            .float(TABLE, "Min", ANY, 0.0)
+            .float(TABLE, "Max", ANY, 1000.0)
+            .text(TABLE, "Type", 10, "attribute")
+            .text(TABLE, "Type", 20, "Depletable")
+            .text(TABLE, "Type", 40, "derived")
+            .text(TABLE, "Type", 50, "DEPLETABLE")
+            .ids(TABLE, &DEFINITION_IDS)
     }
 
-    /// A world whose properties are [`Definitions`]' rows, read by `load_property_rows`, and a creature in it.
+    /// A world whose properties are [`definitions`]' rows, read by `load_property_rows`, and a creature in it.
     fn defined() -> (World, u32) {
         let mut w = World::default();
         let c = creature(&mut w);
+        let data = definitions();
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Definitions);
+        f.data = Some(&data);
         load_property_rows(&mut f);
         (w, c)
     }
@@ -7029,8 +6958,9 @@ mod tests {
     #[test]
     fn load_definitions_0x007964f0_takes_each_rows_engine_link() {
         let (mut w, c) = defined();
+        let data = definitions();
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Definitions);
+        f.data = Some(&data);
         assert_eq!(f.property(c, 0, TOTAL), Some(0.0));
         f.set_property(c, 2, BASE, 15.0);
         assert_eq!(f.property(c, 0, TOTAL), Some(5.0));
@@ -7041,8 +6971,9 @@ mod tests {
     #[test]
     fn load_definitions_0x007964f0_limits_each_property_by_its_rows_min_and_max() {
         let (mut w, c) = defined();
+        let data = definitions();
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Definitions);
+        f.data = Some(&data);
         f.set_property(c, 2, BASE, 100.0);
         assert_eq!(f.property(c, 2, TOTAL), Some(50.0));
         f.set_property(c, 2, BASE, -20.0);
@@ -7074,39 +7005,22 @@ mod tests {
 
     /// properties.gda (table 98) as far as the step reads it: health (7) and mana or stamina (8) depletable, regenerating
     /// out of combat by the attributes 14 and 15.
-    struct Properties;
-
-    impl crate::world::game::Data for Properties {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (98, "NonCombatEffect", 7) => Some(14),
-                (98, "NonCombatEffect", 8) => Some(15),
-                (98, _, _) => Some(0),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, column, row) {
-                (98, "Min", 7 | 8) => Some(0.0),
-                (98, "Min", _) => Some(-100.0),
-                (98, "Max", _) => Some(1000.0),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            match (table, column, row) {
-                (98, "Type", 7 | 8) => Some("DEPLETABLE".into()),
-                (98, "Type", 14 | 15) => Some("ATTRIBUTE".into()),
-                _ => None,
-            }
-        }
-        /// Rows 0 to 15, each ID its index.
-        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-            (table == TABLE).then_some(16)
-        }
-        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-            (table == TABLE).then_some(index)
-        }
+    fn properties_gda() -> crate::test_support::TableRows {
+        use crate::test_support::{ANY, ANY_COLUMN};
+        // Rows 0 to 15, each ID its index.
+        crate::test_support::TableRows::default()
+            .int(98, "NonCombatEffect", 7, 14)
+            .int(98, "NonCombatEffect", 8, 15)
+            .int(98, ANY_COLUMN, ANY, 0)
+            .float(98, "Min", 7, 0.0)
+            .float(98, "Min", 8, 0.0)
+            .float(98, "Min", ANY, -100.0)
+            .float(98, "Max", ANY, 1000.0)
+            .text(98, "Type", 7, "DEPLETABLE")
+            .text(98, "Type", 8, "DEPLETABLE")
+            .text(98, "Type", 14, "ATTRIBUTE")
+            .text(98, "Type", 15, "ATTRIBUTE")
+            .ids(TABLE, &(0..16).collect::<Vec<i32>>())
     }
 
     /// `MANA_STAM_DEPLETED`, script.ldf's `EVENT_TYPE_MANA_STAM_DEPLETED`.
@@ -7127,8 +7041,9 @@ mod tests {
     }
 
     fn step(w: &mut World, c: u32) {
+        let data = properties_gda();
         let mut f = Functions::new(w);
-        f.data = Some(&Properties);
+        f.data = Some(&data);
         regenerate_one(&mut f, c, 3.1);
     }
 
@@ -7628,8 +7543,9 @@ mod tests {
         let (mut w, area) = world();
         let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(c).unwrap().properties.insert((MANA_STAMINA, BASE), MANA);
+        let data = properties_gda();
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Properties);
+        f.data = Some(&data);
         crate::world::properties::load_property_rows(&mut f);
         let o = w.get(c).unwrap();
         assert!(

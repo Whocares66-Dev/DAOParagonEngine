@@ -2341,32 +2341,20 @@ mod items_tests {
     }
 
     /// A table with one row: `Layout` 5, `EnableWeaponSets` 0, `AvailableEquipmentSlots` 7.
-    struct LayoutRow;
-
-    impl Data for LayoutRow {
-        fn m2da_int(&self, _: i32, column: &str, _: i32, _: &str) -> Option<i32> {
-            match column {
-                "Layout" => Some(5),
-                "EnableWeaponSets" => Some(0),
-                "AvailableEquipmentSlots" => Some(7),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            Some("x".into())
-        }
-        fn ini_value(&self, _: &str, _: &str) -> Option<String> {
-            None
-        }
-        fn m2da_rows(&self, _: i32, _: &str) -> Option<i32> {
-            Some(1)
-        }
-        fn m2da_row_id(&self, _: i32, index: i32, _: &str) -> Option<i32> {
-            Some(index)
-        }
+    fn layout_row() -> crate::test_support::TableRows {
+        /// equipmentlayout.gda, the table `equipment_layout` reads.
+        const EQUIPMENT_LAYOUT: i32 = 161;
+        crate::test_support::TableRows::default()
+            .int(EQUIPMENT_LAYOUT, "Layout", crate::test_support::ANY, 5)
+            .int(EQUIPMENT_LAYOUT, "EnableWeaponSets", crate::test_support::ANY, 0)
+            .int(EQUIPMENT_LAYOUT, "AvailableEquipmentSlots", crate::test_support::ANY, 7)
+            .text(
+                EQUIPMENT_LAYOUT,
+                crate::test_support::ANY_COLUMN,
+                crate::test_support::ANY,
+                "x",
+            )
+            .ids(EQUIPMENT_LAYOUT, &[0])
     }
 
     /// A host with no tables.
@@ -2378,7 +2366,7 @@ mod items_tests {
     /// switch (EnableWeaponSets != 0, +0x644) and the slots (+0xCB0); no table leaves the constructor's values.
     #[test]
     fn load_equipment_layout_0x006a3eb0_reads_layout_and_weapon_sets() {
-        let l = crate::game::items::can_use::equipment_layout(&LayoutRow, "anyone");
+        let l = crate::game::items::can_use::equipment_layout(&layout_row(), "anyone");
         assert_eq!((l.layout, l.can_switch_weapon_sets, l.available_slots), (5, false, 7));
         let none = crate::game::items::can_use::equipment_layout(&NO_TABLES, "anyone");
         assert_eq!(

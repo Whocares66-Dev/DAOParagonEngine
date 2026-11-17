@@ -1462,26 +1462,16 @@ mod tests {
         const WITHOUT: i32 = 8;
         const ROW: i32 = 12;
         const OTHER_ROW: i32 = 13;
-        struct Rows;
-        impl crate::world::game::Data for Rows {
-            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-                if table != crate::TABLE_ABILITIES {
-                    return None;
-                }
-                match column {
-                    "AbilityType" | "TargetType" => Some(1),
-                    "Range" => Some(0),
-                    "ConjureVFX" => Some(if row == WITH { ROW } else { 0 }),
-                    _ => None,
-                }
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const ROWS: crate::test_support::Tables = crate::test_support::Tables {
+            ints: &[
+                (crate::TABLE_ABILITIES, "AbilityType", crate::test_support::ANY, 1),
+                (crate::TABLE_ABILITIES, "TargetType", crate::test_support::ANY, 1),
+                (crate::TABLE_ABILITIES, "Range", crate::test_support::ANY, 0),
+                (crate::TABLE_ABILITIES, "ConjureVFX", WITH, ROW),
+                (crate::TABLE_ABILITIES, "ConjureVFX", crate::test_support::ANY, 0),
+            ],
+            ..crate::test_support::Tables::NONE
+        };
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let c = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
@@ -1489,7 +1479,7 @@ mod tests {
         let mut ids = Vec::new();
         for (row, ability) in [(ROW, WITH), (OTHER_ROW, WITH), (ROW, WITHOUT)] {
             let mut f = Functions::new(&mut world);
-            f.data = Some(&Rows);
+            f.data = Some(&ROWS);
             let id = crate::game::effects::add_conjure_effect(&mut f, c, row, ability, 1500);
             assert_ne!(id, 0);
             // The engine int 2 is what VfxIs reads (0x00742D14): the visual's start writes the row there.
@@ -1509,7 +1499,7 @@ mod tests {
         let ends = |w: &mut World, ability: i32| {
             w.failed_uses.push((c, ability));
             let mut f = Functions::new(w);
-            f.data = Some(&Rows);
+            f.data = Some(&ROWS);
             take_failed_uses(&mut f);
         };
         ends(&mut world, WITHOUT);

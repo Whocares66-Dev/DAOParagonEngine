@@ -899,24 +899,15 @@ mod animation_tests {
     use crate::world::state::object::ObjectType;
 
     /// anim_base's columns the play reads, by row: Type, Replacement, TransitionTo.
-    struct Rows(Vec<(i32, i32, i32, i32)>);
-
-    impl Data for Rows {
-        fn m2da_int(&self, _: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            let r = self.0.iter().find(|r| r.0 == row)?;
-            match column {
-                "Type" => Some(r.1),
-                "Replacement" => Some(r.2),
-                "TransitionTo" => Some(r.3),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn anim_base(rows: Vec<(i32, i32, i32, i32)>) -> crate::test_support::TableRows {
+        rows.into_iter().fold(
+            crate::test_support::TableRows::default(),
+            |t, (row, kind, replacement, to)| {
+                t.int(crate::test_support::ANY, "Type", row, kind)
+                    .int(crate::test_support::ANY, "Replacement", row, replacement)
+                    .int(crate::test_support::ANY, "TransitionTo", row, to)
+            },
+        )
     }
 
     /// The clips' lengths in the step-length test, in ms.
@@ -1179,7 +1170,13 @@ mod animation_tests {
     }
 
     /// A play call on `object`: the creature has every row below 100, plays on a base, and its step is a second.
-    fn play_row(w: &mut World, data: &Rows, object: u32, row: i32, blend: f32) -> Option<Played> {
+    fn play_row(
+        w: &mut World,
+        data: &crate::test_support::TableRows,
+        object: u32,
+        row: i32,
+        blend: f32,
+    ) -> Option<Played> {
         play(
             w,
             data,
@@ -1201,7 +1198,7 @@ mod animation_tests {
     fn ccobject_play_queues_the_rows_with_type_bit_2() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let rows = Rows(vec![(20, 2, 0, 0), (21, 3, 0, 0), (22, 0, 0, 0)]);
+        let rows = anim_base(vec![(20, 2, 0, 0), (21, 3, 0, 0), (22, 0, 0, 0)]);
         assert_eq!(play_row(&mut w, &rows, c, 20, -1.0), None);
         assert_eq!(play_row(&mut w, &rows, c, 21, -1.0), None);
         let queued = &w.animation_requests[&c];
@@ -1222,7 +1219,7 @@ mod animation_tests {
     fn ccobject_play_fades_a_blend_code_over_the_step_length() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let rows = Rows(vec![(30, 0, 0, 0)]);
+        let rows = anim_base(vec![(30, 0, 0, 0)]);
         let fifth = play_row(&mut w, &rows, c, 30, -2.0).unwrap();
         assert_eq!(fifth.blend, 1000.0 / 200.0);
         let twentieth = play_row(&mut w, &rows, c, 30, -3.0).unwrap();
@@ -1239,7 +1236,7 @@ mod animation_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
-        let rows = Rows(vec![(150, 0, 60, 0), (151, 0, 170, 0)]);
+        let rows = anim_base(vec![(150, 0, 60, 0), (151, 0, 170, 0)]);
         let ask = |w: &mut World, object: u32, row: i32, base: bool| {
             play(
                 w,
@@ -1269,7 +1266,7 @@ mod animation_tests {
     fn ccreature_clear_byte_0x250_resumes_the_look_at_at_every_play() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let rows = Rows(vec![(7, 0, 0, 0), (8, 0, 0, 0)]);
+        let rows = anim_base(vec![(7, 0, 0, 0), (8, 0, 0, 0)]);
         play_row(&mut w, &rows, c, 7, -1.0);
         assert_eq!(w.look_resumes, [c]);
         play_row(&mut w, &rows, c, 8, -1.0);
@@ -1282,7 +1279,7 @@ mod animation_tests {
     fn ccobject_clear_byte_0x250_resumes_no_look_at() {
         let (mut w, area) = world();
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
-        let rows = Rows(vec![(7, 0, 0, 0)]);
+        let rows = anim_base(vec![(7, 0, 0, 0)]);
         assert!(play_row(&mut w, &rows, door, 7, -1.0).is_some());
         assert!(w.look_resumes.is_empty());
     }
@@ -1322,7 +1319,7 @@ mod animation_tests {
     fn skip_to_state_loop_0x00696060_takes_a_missing_state_as_minus_one() {
         use crate::animation::rows::get_anim_state;
         use crate::animation::{StateRows, skip_to_state_loop};
-        let data = Rows(vec![(10, 0, 0, 12), (12, 0, 0, 12), (20, 0, 0, 12)]);
+        let data = anim_base(vec![(10, 0, 0, 12), (12, 0, 0, 12), (20, 0, 0, 12)]);
         assert_eq!(get_anim_state(&data, 10), -1);
         let rows = StateRows {
             state: &|r| get_anim_state(&data, r),

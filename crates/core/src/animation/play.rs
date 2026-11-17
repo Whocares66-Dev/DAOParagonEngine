@@ -228,29 +228,24 @@ mod tests {
     use crate::test_support::{creature, world};
 
     /// anim_base's columns a play reads, by row: Type and Replacement.
-    struct Rows(Vec<(i32, i32, i32)>);
-
-    impl Data for Rows {
-        fn m2da_int(&self, _: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            let r = self.0.iter().find(|r| r.0 == row)?;
-            match column {
-                "Type" => Some(r.1),
-                "Replacement" => Some(r.2),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
+    fn anim_base(rows: Vec<(i32, i32, i32)>) -> crate::test_support::TableRows {
+        rows.into_iter().fold(
+            crate::test_support::TableRows::default(),
+            |t, (row, kind, replacement)| {
+                t.int(crate::test_support::ANY, "Type", row, kind).int(
+                    crate::test_support::ANY,
+                    "Replacement",
+                    row,
+                    replacement,
+                )
+            },
+        )
     }
 
     /// A play of `row` at speed 1.0 on an object with a base that has the rows `has` answers, its step a second.
     fn play_on(
         w: &mut World,
-        rows: &Rows,
+        rows: &crate::test_support::TableRows,
         object: u32,
         row: i32,
         blend: f32,
@@ -278,7 +273,7 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let (mut other, _) = world();
-        let rows = Rows(vec![(PAUSE, 1, 0), (5, 0, 0)]);
+        let rows = anim_base(vec![(PAUSE, 1, 0), (5, 0, 0)]);
         for _ in 0..200 {
             let draw = other.random.crt_rand();
             let moved = (f64::from(draw % PAUSE_SPEED_DRAWS) / 100.0 - PAUSE_SPEED_OFFSET) as f32;
@@ -298,7 +293,7 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let (mut other, _) = world();
-        let rows = Rows(vec![(150, 0, 60), (151, 0, PAUSE), (0x1_0000 + 150, 0, 70)]);
+        let rows = anim_base(vec![(150, 0, 60), (151, 0, PAUSE), (0x1_0000 + 150, 0, 70)]);
         let has = |r: i32| r < 100;
         let played = play_on(&mut w, &rows, c, 0x1_0000 + 150, -1.0, &has).unwrap();
         assert_eq!((played.row, played.speed), (60, 1.0));
@@ -314,7 +309,7 @@ mod tests {
     fn ccobject_play_takes_the_replacement_once() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let rows = Rows(vec![(150, 0, 160), (160, 0, 60)]);
+        let rows = anim_base(vec![(150, 0, 160), (160, 0, 60)]);
         assert_eq!(play_on(&mut w, &rows, c, 150, -1.0, &|r| r < 100), None);
         assert!(w.look_resumes.is_empty());
     }

@@ -1025,33 +1025,13 @@ mod tests {
         }
     }
 
-    /// The tests' tables: the post-campaign entry table's cells by (table, column hash, row).
-    #[derive(Default)]
-    struct Cells(std::collections::HashMap<(i32, u32, i32), String>);
-
-    impl crate::world::game::Data for Cells {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
-            self.0.get(&(table, column_hash as u32, row)).cloned()
-        }
-    }
-
-    /// The post-campaign table with its list cell and its area cell, each where given.
-    fn post_campaign_cells(list: Option<&str>, area: Option<&str>) -> Cells {
-        let mut cells = Cells::default();
+    /// The post-campaign table with its list cell and its area cell, each where given: the tests' tables, the entry table's
+    /// cells by (table, column hash, row).
+    fn post_campaign_cells(list: Option<&str>, area: Option<&str>) -> crate::test_support::TableRows {
+        let mut cells = crate::test_support::TableRows::default();
         for (hash, value) in [(POST_CAMPAIGN_LIST_HASH, list), (POST_CAMPAIGN_AREA_HASH, area)] {
             if let Some(v) = value {
-                cells
-                    .0
-                    .insert((POST_CAMPAIGN_ENTRY_TABLE, hash, POST_CAMPAIGN_ENTRY_ROW), v.to_owned());
+                cells = cells.text_hashed(POST_CAMPAIGN_ENTRY_TABLE, hash as i32, POST_CAMPAIGN_ENTRY_ROW, v);
             }
         }
         cells
@@ -1189,37 +1169,16 @@ mod tests {
         );
     }
 
-    /// The tests' float cells of the post-campaign table, by column hash at its row.
-    #[derive(Default)]
-    struct Floats(std::collections::HashMap<u32, f32>);
-
-    impl crate::world::game::Data for Floats {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
-            if (table, row) != (POST_CAMPAIGN_ENTRY_TABLE, POST_CAMPAIGN_ENTRY_ROW) {
-                return None;
-            }
-            self.0.get(&(column_hash as u32)).copied()
-        }
-    }
-
-    /// The post-campaign table with the place `position` and the turn `orientation`.
-    fn place_cells(position: [f32; 3], orientation: [f32; 3]) -> Floats {
-        let mut cells = Floats::default();
+    /// The post-campaign table with the place `position` and the turn `orientation`: the tests' float cells of the table, by
+    /// column hash at its row.
+    fn place_cells(position: [f32; 3], orientation: [f32; 3]) -> crate::test_support::TableRows {
+        let mut cells = crate::test_support::TableRows::default();
         for (hashes, values) in [
             (POST_CAMPAIGN_POSITION_HASHES, position),
             (POST_CAMPAIGN_ORIENTATION_HASHES, orientation),
         ] {
             for (hash, value) in hashes.into_iter().zip(values) {
-                cells.0.insert(hash, value);
+                cells = cells.float_hashed(POST_CAMPAIGN_ENTRY_TABLE, hash as i32, POST_CAMPAIGN_ENTRY_ROW, value);
             }
         }
         cells
@@ -1237,7 +1196,11 @@ mod tests {
     }
 
     /// The worker's state 5 for a save of `kind`, over `cells` as the install's tables.
-    fn hero_place(w: &mut World, kind: i32, cells: Option<&Floats>) -> Option<([f32; 3], [f32; 4])> {
+    fn hero_place(
+        w: &mut World,
+        kind: i32,
+        cells: Option<&crate::test_support::TableRows>,
+    ) -> Option<([f32; 3], [f32; 4])> {
         let mut f = crate::scripting::commands::Functions::new(w);
         f.data = cells.map(|c| c as &dyn crate::world::game::Data);
         game_mode_loading_worker_hero_place(&mut f, kind)
@@ -1305,11 +1268,19 @@ mod tests {
     fn game_mode_loading_worker_0x006c6781_a_missing_cell_is_zero() {
         let mut w = hero_world(Vec3::new(1.0, 0.0, 0.0));
         let mut cells = place_cells([10.0, 20.0, 3.0], [0.0, 1.0, 0.0]);
-        cells.0.remove(&POST_CAMPAIGN_POSITION_HASHES[1]);
-        cells.0.remove(&POST_CAMPAIGN_POSITION_HASHES[2]);
+        let removed = [
+            POST_CAMPAIGN_POSITION_HASHES[1] as i32,
+            POST_CAMPAIGN_POSITION_HASHES[2] as i32,
+        ];
+        cells.hashed_floats.retain(|cell| !removed.contains(&cell.1));
         let (position, _) = hero_place(&mut w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).unwrap();
         assert_eq!(position, [10.0, 0.0, 0.0]);
-        let (position, orientation) = hero_place(&mut w, SAVE_KIND_POST_CAMPAIGN, Some(&Floats::default())).unwrap();
+        let (position, orientation) = hero_place(
+            &mut w,
+            SAVE_KIND_POST_CAMPAIGN,
+            Some(&crate::test_support::TableRows::default()),
+        )
+        .unwrap();
         assert_eq!(position, [0.0, 0.0, 0.0]);
         assert_eq!(orientation, saved_turn(Vec3::ZERO));
     }

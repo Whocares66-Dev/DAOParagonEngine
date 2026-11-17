@@ -546,27 +546,16 @@ mod tests {
     }
 
     /// `equipmentlayout`: the default row, a row for a tagged creature (a hound's slots, no armour).
-    struct Layouts(bool);
-
-    impl Data for Layouts {
-        fn m2da_int(&self, _: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (column == "AvailableEquipmentSlots").then_some([0x3FF7, 0xC_2000][row as usize])
-        }
-
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-
-        fn m2da_string(&self, _: i32, _: &str, row: i32, _: &str) -> Option<String> {
-            Some(["DEFAULT", "gen00fl_dog"][row as usize].into())
-        }
-
-        fn m2da_rows(&self, _: i32, _: &str) -> Option<i32> {
-            self.0.then_some(2)
-        }
-
-        fn m2da_row_id(&self, _: i32, index: i32, _: &str) -> Option<i32> {
-            Some(index)
+    fn layouts(present: bool) -> crate::test_support::TableRows {
+        let table = crate::test_support::TableRows::default()
+            .int(EQUIPMENT_LAYOUT, "AvailableEquipmentSlots", 0, 0x3FF7)
+            .int(EQUIPMENT_LAYOUT, "AvailableEquipmentSlots", 1, 0xC_2000)
+            .text(EQUIPMENT_LAYOUT, crate::test_support::ANY_COLUMN, 0, "DEFAULT")
+            .text(EQUIPMENT_LAYOUT, crate::test_support::ANY_COLUMN, 1, "gen00fl_dog");
+        if present {
+            table.ids(EQUIPMENT_LAYOUT, &[0, 1])
+        } else {
+            table
         }
     }
 
@@ -576,53 +565,42 @@ mod tests {
     fn an_item_with_no_slot_the_creature_can_equip_in_is_refused() {
         let armour = 1 << 4;
         let (people, hound) = (
-            available_slots(&Layouts(true), "gen00fl_alistair"),
-            available_slots(&Layouts(true), "gen00fl_dog"),
+            available_slots(&layouts(true), "gen00fl_alistair"),
+            available_slots(&layouts(true), "gen00fl_dog"),
         );
         assert!(slot_fits(armour, people));
         assert!(!slot_fits(armour, hound));
         assert!(slot_fits(0, hound));
         // No table: every slot, as the constructor leaves it.
-        assert!(slot_fits(armour, available_slots(&Layouts(false), "gen00fl_dog")));
+        assert!(slot_fits(armour, available_slots(&layouts(false), "gen00fl_dog")));
     }
 
     /// An `equipmentlayout` table of rows: `(Tag, Layout, EnableWeaponSets, AvailableEquipmentSlots)`, `None` a missing cell;
     /// row ids are the index plus 10, so a lookup by index instead of id finds nothing.
-    struct Table(Option<Vec<(&'static str, Option<i32>, Option<i32>, Option<i32>)>>);
-
-    impl Data for Table {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            let r = self.0.as_ref()?.get(usize::try_from(row - 10).ok()?)?;
-            match (table, column) {
-                (EQUIPMENT_LAYOUT, "Layout") => r.1,
-                (EQUIPMENT_LAYOUT, "EnableWeaponSets") => r.2,
-                (EQUIPMENT_LAYOUT, "AvailableEquipmentSlots") => r.3,
-                _ => None,
+    fn table(
+        rows: Option<Vec<(&'static str, Option<i32>, Option<i32>, Option<i32>)>>,
+    ) -> crate::test_support::TableRows {
+        let mut table = crate::test_support::TableRows::default();
+        let Some(rows) = rows else {
+            return table;
+        };
+        let ids: Vec<i32> = (10..10 + rows.len() as i32).collect();
+        for (&row, (tag, layout, sets, slots)) in ids.iter().zip(&rows) {
+            for (column, value) in [
+                ("Layout", layout),
+                ("EnableWeaponSets", sets),
+                ("AvailableEquipmentSlots", slots),
+            ] {
+                if let Some(value) = value {
+                    table = table.int(EQUIPMENT_LAYOUT, column, row, *value);
+                }
             }
+            table = table.text(EQUIPMENT_LAYOUT, "Tag", row, tag);
         }
-
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            let r = self.0.as_ref()?.get(usize::try_from(row - 10).ok()?)?;
-            (table == EQUIPMENT_LAYOUT && column == "Tag").then(|| r.0.to_string())
-        }
-
-        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-            self.0
-                .as_ref()
-                .filter(|_| table == EQUIPMENT_LAYOUT)
-                .map(|r| r.len() as i32)
-        }
-
-        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-            (table == EQUIPMENT_LAYOUT && index < self.m2da_rows(table, "")?).then_some(index + 10)
-        }
+        table.ids(EQUIPMENT_LAYOUT, &ids)
     }
 
-    fn layout_of(t: &Table, tag: &str) -> (u32, bool, i32) {
+    fn layout_of(t: &crate::test_support::TableRows, tag: &str) -> (u32, bool, i32) {
         let l = equipment_layout(t, tag);
         (l.layout, l.can_switch_weapon_sets, l.available_slots)
     }
@@ -630,9 +608,9 @@ mod tests {
     /// No table (0x006A3EF9): the constructor's layout 0, switchable sets, every slot.
     #[test]
     fn load_equipment_layout_no_table_leaves_the_constructor_values() {
-        assert_eq!(layout_of(&Table(None), "gen00fl_dog"), (0, true, -1));
+        assert_eq!(layout_of(&table(None), "gen00fl_dog"), (0, true, -1));
         assert_eq!(
-            equipment_layout(&Table(None), "gen00fl_dog"),
+            equipment_layout(&table(None), "gen00fl_dog"),
             EquipmentLayout::default()
         );
     }
@@ -640,7 +618,7 @@ mod tests {
     /// Row 0 applies whatever its tag (0x006A3F4F): a creature that no row names gets it.
     #[test]
     fn load_equipment_layout_row_zero_applies_to_any_creature() {
-        let t = Table(Some(vec![
+        let t = table(Some(vec![
             ("DEFAULT", Some(1), Some(1), Some(0x3FF7)),
             ("gen00fl_dog", Some(2), Some(0), Some(8)),
         ]));
@@ -651,7 +629,7 @@ mod tests {
     /// A later row applies only on an exact, case-sensitive tag match (0x006A3F46).
     #[test]
     fn load_equipment_layout_later_row_needs_the_exact_tag() {
-        let t = Table(Some(vec![
+        let t = table(Some(vec![
             ("DEFAULT", Some(1), Some(1), Some(7)),
             ("gen00fl_dog", Some(2), Some(0), Some(8)),
         ]));
@@ -663,7 +641,7 @@ mod tests {
     /// ROWS apply in order, each over the last: the last match stands.
     #[test]
     fn load_equipment_layout_last_matching_row_stands() {
-        let t = Table(Some(vec![
+        let t = table(Some(vec![
             ("DEFAULT", Some(1), Some(1), Some(7)),
             ("dog", Some(2), Some(0), Some(8)),
             ("other", Some(9), Some(1), Some(9)),
@@ -676,7 +654,7 @@ mod tests {
     /// The layout is the row's `Layout` int (0x35A753C0).
     #[test]
     fn load_equipment_layout_layout_is_the_layout_column() {
-        let t = Table(Some(vec![("DEFAULT", Some(6), None, None)]));
+        let t = table(Some(vec![("DEFAULT", Some(6), None, None)]));
         assert_eq!(layout_of(&t, "x").0, 6);
     }
 
@@ -684,7 +662,7 @@ mod tests {
     #[test]
     fn load_equipment_layout_weapon_sets_follow_enable_weapon_sets_nonzero() {
         for (v, expect) in [(0, false), (1, true), (2, true), (-1, true)] {
-            let t = Table(Some(vec![("DEFAULT", None, Some(v), None)]));
+            let t = table(Some(vec![("DEFAULT", None, Some(v), None)]));
             assert_eq!(layout_of(&t, "x").1, expect, "EnableWeaponSets {v}");
         }
     }
@@ -693,7 +671,7 @@ mod tests {
     #[test]
     fn load_equipment_layout_slots_are_the_column_as_stored() {
         for v in [0, 0x10, 0xC_2000, -1] {
-            let t = Table(Some(vec![("DEFAULT", None, None, Some(v))]));
+            let t = table(Some(vec![("DEFAULT", None, None, Some(v))]));
             assert_eq!(layout_of(&t, "x").2, v);
             assert_eq!(available_slots(&t, "x"), v);
         }
@@ -1847,21 +1825,13 @@ mod tests {
     }
 
     /// `itemprps.ConditionScript` by row: each property's own script, `cond_<row>`; none for the properties listed.
-    struct Conditions(&'static [i32]);
-
-    impl Data for Conditions {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == ITEM_PROPERTIES && column == "ConditionScript" && !self.0.contains(&row))
-                .then(|| format!("cond_{row}"))
-        }
+    fn conditions(without: &[i32]) -> crate::test_support::TableRows {
+        // The rows 7 to 9 are those the tests ask.
+        (7..=9)
+            .filter(|row| !without.contains(row))
+            .fold(crate::test_support::TableRows::default(), |table, row| {
+                table.text(ITEM_PROPERTIES, "ConditionScript", row, &format!("cond_{row}"))
+            })
     }
 
     /// Compiled scripts by name.
@@ -1902,7 +1872,7 @@ mod tests {
     /// `MeetsItemPropertyCondition` asked with these tables and scripts.
     fn meets(
         world: &mut crate::world::World,
-        d: &Conditions,
+        d: &crate::test_support::TableRows,
         scripts: &mut Compiled,
         creature: u32,
         item: u32,
@@ -1921,9 +1891,9 @@ mod tests {
         let (mut world, creature, item) = creature_and_item();
         let mut scripts = Compiled::default().with("cond_7", vec![]);
         world.get_mut(creature).unwrap().state.insert(CAN_USE_ITEM, 1);
-        assert!(!meets(&mut world, &Conditions(&[]), &mut scripts, creature, item, 7));
+        assert!(!meets(&mut world, &conditions(&[]), &mut scripts, creature, item, 7));
         world.get_mut(creature).unwrap().state.insert(CAN_USE_ITEM, 1);
-        assert!(!meets(&mut world, &Conditions(&[8]), &mut scripts, creature, item, 8));
+        assert!(!meets(&mut world, &conditions(&[8]), &mut scripts, creature, item, 8));
         assert_eq!(world.get(creature).unwrap().state.get(CAN_USE_ITEM), Some(&0));
     }
 
@@ -1934,7 +1904,7 @@ mod tests {
         let mut scripts = Compiled::default()
             .with("cond_7", set_can_use(creature, 1))
             .with("cond_9", set_can_use(creature, 0));
-        let d = Conditions(&[]);
+        let d = conditions(&[]);
         assert!(meets(&mut world, &d, &mut scripts, creature, item, 7));
         assert!(!meets(&mut world, &d, &mut scripts, creature, item, 9));
     }
@@ -1999,7 +1969,7 @@ mod tests {
         ops.extend(keep(SET_LOCAL_INT, "int0"));
         ops.extend(set_can_use(creature, 1));
         let mut scripts = Compiled::default().with("cond_7", ops);
-        assert!(meets(&mut world, &Conditions(&[]), &mut scripts, creature, item, 7));
+        assert!(meets(&mut world, &conditions(&[]), &mut scripts, creature, item, 7));
         let locals = &world.get(creature).unwrap().locals;
         assert_eq!(locals.ints.get("kind").copied(), Some(EVENT_RESTRICTION));
         assert_eq!(locals.ints.get("int0").copied(), Some(7));
@@ -2015,7 +1985,7 @@ mod tests {
             let (mut world, creature, item) = creature_and_item();
             let mut scripts = Compiled::default().with("cond_7", set_can_use(creature, value));
             assert_eq!(
-                meets(&mut world, &Conditions(&[]), &mut scripts, creature, item, 7),
+                meets(&mut world, &conditions(&[]), &mut scripts, creature, item, 7),
                 expect,
                 "SetCanUseItem {value}"
             );
@@ -2029,7 +1999,7 @@ mod tests {
         let mut scripts = Compiled::default()
             .with("cond_7", set_can_use(creature, 1))
             .with("cond_9", vec![]);
-        let d = Conditions(&[]);
+        let d = conditions(&[]);
         assert!(meets(&mut world, &d, &mut scripts, creature, item, 7));
         assert!(!meets(&mut world, &d, &mut scripts, creature, item, 9));
         assert!(meets(&mut world, &d, &mut scripts, creature, item, 7));
@@ -2042,8 +2012,8 @@ mod tests {
         let (mut world, creature, item) = creature_and_item();
         world.get_mut(creature).unwrap().script = "own".into();
         let mut scripts = Compiled::default().with("own", set_can_use(creature, 1));
-        assert!(!meets(&mut world, &Conditions(&[8]), &mut scripts, creature, item, 8));
-        assert!(!meets(&mut world, &Conditions(&[]), &mut scripts, creature, item, 9));
+        assert!(!meets(&mut world, &conditions(&[8]), &mut scripts, creature, item, 8));
+        assert!(!meets(&mut world, &conditions(&[]), &mut scripts, creature, item, 9));
     }
 
     /// `DeliverEventScript` 0x00698633 (`IsEventEnabled`) from 0x006AD0D3: a creature with event 70 switched off has no
@@ -2052,7 +2022,7 @@ mod tests {
     fn meets_item_property_condition_0x006acf60_fails_where_the_event_is_switched_off() {
         let (mut world, creature, item) = creature_and_item();
         let mut scripts = Compiled::default().with("cond_7", set_can_use(creature, 1));
-        let d = Conditions(&[]);
+        let d = conditions(&[]);
         world
             .get_mut(creature)
             .unwrap()
@@ -2093,7 +2063,7 @@ mod tests {
         ];
         ops.extend(set_can_use(creature, 1));
         let mut scripts = Compiled::default().with("cond_7", ops);
-        assert!(meets(&mut world, &Conditions(&[]), &mut scripts, creature, item, 7));
+        assert!(meets(&mut world, &conditions(&[]), &mut scripts, creature, item, 7));
         let locals = &world.get(creature).unwrap().locals;
         assert_eq!(locals.objects.get("target").copied(), Some(creature));
     }
@@ -2128,7 +2098,7 @@ mod tests {
         let mut scripts = Compiled::default()
             .with("cond_7", set_can_use(creature, 1))
             .with("hears", hears);
-        assert!(meets(&mut world, &Conditions(&[]), &mut scripts, creature, item, 7));
+        assert!(meets(&mut world, &conditions(&[]), &mut scripts, creature, item, 7));
         let locals = &world.get(listener).unwrap().locals;
         assert_eq!(
             locals.ints.get("kind").copied(),
