@@ -1,6 +1,8 @@
 //! The game modes' own rules: character creation, the death screen and party picker, a dialogue's staging.
 
 pub mod chargen;
+#[cfg(test)]
+mod contract_tests;
 pub mod game_mode_controller;
 pub mod game_mode_explore;
 pub mod game_mode_loading;
