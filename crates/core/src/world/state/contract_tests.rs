@@ -263,3 +263,18 @@ fn a_load_keeps_the_saved_events_by_their_id_in_the_files_order() {
     assert_eq!(kinds.len(), 3);
     assert_eq!((kinds[0], kinds[2]), (100, 101), "the file's order");
 }
+
+/// The bridge's fourth limit (`CCObject::QueueCommand` 0x0073CD10: `CheckModalAbilities` is called inside the queueing,
+/// the CALL at 0x0073CEF3, with no test of the pause or of the stopped clocks): a use-ability command a host path queued
+/// with no scripts at hand has its modal check owed, and the exe has made it by the time the call returns, in a pause as
+/// in any frame. Ours makes it at the head of the next dispatch, so a paused frame's dispatch must make it.
+#[test]
+#[ignore = "closed by the reshape: the modal check a queued use-ability command owes is made inside the queueing by the one owner of run-this-now; today a frame that does not drain leaves it owed"]
+fn a_queued_abilitys_modal_check_is_made_in_a_paused_frame() {
+    let mut w = World::default();
+    let hero = w.hero();
+    w.set_paused(true);
+    w.queued_abilities.push((hero, 1));
+    dispatch_budgeted(&mut w, &mut NoScripts, None);
+    assert!(w.queued_abilities.is_empty(), "the check owed is made in the pause");
+}
