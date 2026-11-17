@@ -588,10 +588,10 @@ mod tests {
         let tag = app.world().get::<bevy::mesh::MeshTag>(mesh).map(|t| t.value);
         assert_eq!(
             tag,
-            Some(paragon_core::rendering::gore::tag(0.25)),
+            Some(paragon_core::world::creature::gore::tag(0.25)),
             "the level as given, ShowGore off"
         );
-        assert_ne!(tag, Some(paragon_core::rendering::gore::tag(0.0)));
+        assert_ne!(tag, Some(paragon_core::world::creature::gore::tag(0.0)));
         assert!(
             app.world().get::<bevy::mesh::MeshTag>(other).is_none(),
             "not a character mesh"
@@ -599,7 +599,11 @@ mod tests {
         gore_actor(&mut app).gore = Some(0.1);
         app.update();
         let tag = app.world().get::<bevy::mesh::MeshTag>(mesh).map(|t| t.value);
-        assert_eq!(tag, Some(paragon_core::rendering::gore::tag(0.1)), "every live update");
+        assert_eq!(
+            tag,
+            Some(paragon_core::world::creature::gore::tag(0.1)),
+            "every live update"
+        );
     }
 
     /// An unmapped actor with no model (`GetEntity` null, the JZ at 0x007CFCE5) changes nothing; nor does one whose action

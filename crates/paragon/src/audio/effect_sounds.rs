@@ -6,7 +6,7 @@ use crate::scripting::ScriptWorld;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::gui::GameMode;
-use paragon_core::rendering::visual_effect::{CESSATION, DONE, DURATION, IMPACT};
+use paragon_core::rendering::visual_effect::phases::{Phase, PhaseSound};
 
 /// The sounds of the effects playing (#30; DAOLib dev/AUDIO.md Q9, lib-agent-2's reading of
 /// `CCVisualEffect` 0x007EA220): each phase an effect enters plays its row's sound if it has one,
@@ -18,7 +18,7 @@ use paragon_core::rendering::visual_effect::{CESSATION, DONE, DURATION, IMPACT};
 #[derive(Resource, Default)]
 pub(crate) struct EffectSounds {
     /// By effect: the phase last sounded and the duration's voice.
-    seen: HashMap<Entity, (usize, Vec<crate::audio::mixer::VoiceId>)>,
+    seen: HashMap<Entity, (Option<Phase>, Vec<crate::audio::mixer::VoiceId>)>,
 }
 
 pub(crate) fn effect_sounds(
@@ -34,7 +34,7 @@ pub(crate) fn effect_sounds(
     }
     let loading = world.0.game_mode_controller.mode() == GameMode::Loading;
     for (entity, effect) in &effects {
-        let (seen, voice) = sounds.seen.entry(entity).or_insert((usize::MAX, Vec::new()));
+        let (seen, voice) = sounds.seen.entry(entity).or_insert((None, Vec::new()));
         // The effect's position, or with x and y both 0 its model's animated one (0x007EA2C9-0x007EA2E6): the root's is both.
         let at = globals
             .get(effect.root)
@@ -42,42 +42,43 @@ pub(crate) fn effect_sounds(
         for &v in voice.iter() {
             mixer.set_at(v, at);
         }
-        // An unstarted effect has entered no phase (`VisualEffect::hold`: SetPhase 0x007EAB50 sounds a phase as it sets it).
-        if effect.hold || *seen == effect.phase {
+        // An unstarted effect has entered no phase (SetPhase 0x007EAB50 sounds a phase as it sets it), and a phase
+        // already sounded is not sounded again (0x007EA220).
+        let phase = effect.life.phase();
+        if phase == Phase::Unstarted || *seen == Some(phase) {
             continue;
         }
-        *seen = effect.phase;
+        *seen = Some(phase);
         // Every change stops the duration's instance first (0x007EA220).
         for v in voice.drain(..) {
             mixer.stop_event(v);
         }
-        // None in the Loading mode (0x007EA26F), none for a phase whose clip the tree lacks (SetPhase 0x007EAB50: an
-        // effect with no clips at all keeps a duration only here).
-        if loading || effect.phase >= DONE || effect.asset.phases[effect.phase].is_none() {
+        // None in the Loading mode (0x007EA26F); which sound, and none for a phase whose clip the tree lacks, is core's
+        // (`EffectLife::sound`).
+        let Some(sound) = effect.life.sound().filter(|_| !loading) else {
             continue;
-        }
+        };
         let row = &effect.asset.row;
         // The impact's and the cessation's are `ForScript_PlaySound(name, &position, 0, &params)` with the flags 3 and the
         // row's volume and pitch (0x007EA36C, 0x007EA4D1): an instance of no one's, at the place of the call, played out.
         // The duration's is the effect's own instance (+0x458), given its row's volume and pitch by `SetVolume` and
         // `SetPitchOffset` after its Resolve (0x007EA406, 0x007EA41C), kept and stopped at the next phase.
-        let (path, what, (volume, pitch)) = match effect.phase {
-            IMPACT => (
+        let (path, what, (volume, pitch)) = match sound {
+            PhaseSound::Impact => (
                 row.sound_impact.trim(),
                 "spell impact",
                 (row.sound_impact_volume, row.sound_impact_pitch),
             ),
-            DURATION => (
+            PhaseSound::Duration => (
                 row.sound_duration.trim(),
                 "spell duration",
                 (row.sound_duration_volume, row.sound_duration_pitch),
             ),
-            CESSATION => (
+            PhaseSound::Cessation => (
                 row.sound_cessation.trim(),
                 "spell cessation",
                 (row.sound_cessation_volume, row.sound_cessation_pitch),
             ),
-            _ => continue,
         };
         if path.is_empty() {
             continue;
@@ -88,7 +89,7 @@ pub(crate) fn effect_sounds(
             path,
             at,
             true,
-            effect.phase == DURATION,
+            sound.follows_the_effect(),
             false,
             &[],
             what,
@@ -100,7 +101,7 @@ pub(crate) fn effect_sounds(
             pitch_offset: Some(pitch.unwrap_or(0.0)),
         };
         mixer.apply_play_params(&started, &params);
-        if effect.phase == DURATION {
+        if sound.follows_the_effect() {
             *voice = started;
         }
     }

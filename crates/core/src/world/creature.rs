@@ -27,6 +27,7 @@ pub mod char_type;
 mod contract_tests;
 pub mod drawn_weapons;
 pub mod effect_queries;
+pub mod gore;
 pub mod group_hostility;
 pub mod immortal;
 pub mod item_events;
@@ -37,6 +38,7 @@ pub mod nearest;
 pub mod pickable;
 pub mod restore_state;
 pub mod room_visibility;
+pub mod selection_ring;
 pub mod set_sound_set;
 pub mod setters;
 #[cfg(test)]

@@ -140,7 +140,7 @@ pub fn spawn_level(
         .map(|l| l.wind.to_ascii_lowercase())
         .unwrap_or_default();
     commands.insert_resource(crate::render::cloth::LevelClothWind(
-        paragon_core::rendering::speedtree_wind::Wind::load_wind(&wind_name, |w| {
+        paragon_core::physics::cloth_wind::world_wind(&wind_name, |w| {
             install
                 .0
                 .read(&if w.ends_with(".wnd") {

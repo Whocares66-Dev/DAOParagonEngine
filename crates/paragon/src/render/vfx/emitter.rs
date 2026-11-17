@@ -607,9 +607,10 @@ mod tests {
         first.item = 0;
         let mut second = EmitterSim::bare(&emitter);
         second.item = 1;
+        let life = crate::render::vfx::playing::life_of(&asset, false);
         VisualEffect {
             asset: std::sync::Arc::new(asset),
-            phase: 0,
+            life,
             presimulate: 0.0,
             time: 0.0,
             weight: 0.0,
@@ -620,9 +621,7 @@ mod tests {
             remote_attached: false,
             remote_removed: false,
             key: None,
-            held: false,
-            hold: false,
-            stopping: false,
+            follows: None,
             nodes,
             extra_nodes: Vec::new(),
             rest: Vec::new(),

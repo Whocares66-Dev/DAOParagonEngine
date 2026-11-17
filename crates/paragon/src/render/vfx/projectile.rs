@@ -5,7 +5,7 @@ use crate::creature::model_parts::CrustHook;
 use crate::render::vfx::playing::{MOST_STEP, VisualEffect, stop};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
-use paragon_core::rendering::visual_effect::CESSATION;
+use paragon_core::rendering::visual_effect::phases::Phase;
 
 /// A projectile arrived (scripting/abilities.rs), as `CProjectile`'s states 3 and 4 run it (0x007E6C60,
 /// 0x007E6B40, 0x007E6CB0; lib-agent-2's reading): it stays where it stopped for prj_base's
@@ -72,10 +72,10 @@ pub(crate) fn land_projectiles(
                     if effect.owner != owner {
                         continue;
                     }
-                    if let Some(clip) = &effect.asset.phases[CESSATION] {
+                    if let Some(clip) = crate::render::vfx::playing::clip_of_phase(&effect.asset, Phase::Cessation) {
                         length = length.max(clip.length);
                     }
-                    if !effect.stopping {
+                    if !effect.life.is_stopping() {
                         stop(&mut commands, entity, &mut effect);
                     }
                 }
@@ -264,49 +264,8 @@ mod tests {
         let root = ecs.spawn_empty().id();
         let effect = ecs
             .spawn(VisualEffect {
-                asset: std::sync::Arc::new(crate::render::vfx::asset::EffectAsset {
-                    row: daolib_sys::EffectRow::default(),
-                    tint: None,
-                    effect: daolib_sys::Effect::default(),
-                    emitters: Vec::new(),
-                    phases: [None, None, None, None],
-                    materials: Vec::new(),
-                    splat_materials: Vec::new(),
-                    meshes: Vec::new(),
-                }),
-                phase: CESSATION,
-                presimulate: 0.0,
-                time: 0.0,
-                weight: 1.0,
-                leaving: None,
-                bound: Vec::new(),
-                followed: Vec::new(),
-                stop_after: None,
-                removed: false,
-                remote_attached: false,
-                remote_removed: false,
-                key: None,
-                held: false,
-                hold: false,
-                stopping: true,
-                nodes: Vec::new(),
-                extra_nodes: Vec::new(),
-                rest: Vec::new(),
                 root,
-                emitters: Vec::new(),
-                step: 0.0,
-                owner: arrow,
-                objects: Default::default(),
-                scale: 1.0,
-                opacity: 1.0,
-                cut_away: false,
-                object_flags: 0,
-                lights: Vec::new(),
-                vfx_meshes: Vec::new(),
-                shapes: Vec::new(),
-                bones: Vec::new(),
-                anchor: None,
-                remote: None,
+                ..VisualEffect::bare([None, None, None, None], arrow)
             })
             .id();
         (arrow, effect)

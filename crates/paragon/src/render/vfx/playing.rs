@@ -1,22 +1,24 @@
-//! An effect playing (`CCVisualEffect`): its phase machine (cast, impact, duration, cessation, done), the clips of the
-//! phase cross-faded onto its nodes' transforms and its emitters', lights' and VFX meshes' live values, and its end.
+//! An effect playing (`CCVisualEffect`): the host of core's phases (`paragon_core::rendering::visual_effect::phases`),
+//! which say which phase it is in and what a clip's end or a stop does. Here the phase's clip is played: cross-faded onto
+//! the effect's nodes' transforms and its emitters', lights' and VFX meshes' live values, its events fired, its end
+//! reported to core; and the effect is despawned when core says it goes. Each update an effect that is not crust-bound
+//! is put where core's `follow_owner` says.
 
 use crate::render::material::effects::DaoVfxMesh;
 use crate::render::vfx::asset::{EffectAsset, WHITE};
 use crate::render::vfx::emitter::EmitterSim;
 use crate::render::vfx::start::BoundShape;
 use bevy::prelude::*;
+use bevy::transform::helper::TransformHelper;
+use paragon_core::animation::controllers::channel_value;
 use paragon_core::physics::object_node::{ExportValue, NodeField, get_export_value};
 use paragon_core::rendering::emitter::tag;
 use paragon_core::rendering::lights::effect::{LightSim, drive_lights};
-use paragon_core::rendering::visual_effect::{PhaseClip, channel_value};
+use paragon_core::rendering::visual_effect::clip::PhaseClip;
+use paragon_core::rendering::visual_effect::phases::{
+    ClipEnd, ClipLengths, EffectLife, Phase, PhaseChange, Stop, TreeClips,
+};
 use std::sync::Arc;
-
-/// The phases in the machine's order, each with its animation's row in the animation tables
-/// (the table at 0x00B23D94: vfxcast 500, vfximpact 502, vfxduration 501, vfxcessation 503): core's.
-pub(crate) const PHASES: [i32; 4] = paragon_core::rendering::visual_effect::PHASE_ROWS;
-
-use paragon_core::rendering::visual_effect::{CESSATION, DONE, DURATION};
 
 /// The blend rate a phase's clip fades in at and the duration's fades out at (the float 3.0 at 0x00AE7130: 0x007E995C,
 /// 0x007E99DF): a weight moves by it per second (0x00815130, 0x008151F0; so a whole fade is about a third of a second,
@@ -42,7 +44,8 @@ pub(crate) fn object_delta(game: &Time<Virtual>, real: &Time<Real>, real_clock: 
 #[derive(Component)]
 pub struct VisualEffect {
     pub(crate) asset: Arc<EffectAsset>,
-    pub(crate) phase: usize,
+    /// Its phase and what moves it on (core's).
+    pub(crate) life: EffectLife,
     /// The presimulation's time as the effect is added to the scene: its asset's, or 2 s on the paperdoll's
     /// figure (`CopyEquipmentToPaperCreature` 0x007B8CCF calls each emitter's Update(1, 2.0)).
     pub(crate) presimulate: f32,
@@ -65,14 +68,10 @@ pub struct VisualEffect {
     pub(crate) remote_removed: bool,
     /// The holder and the effect's id on it in the script world; None for an instant effect.
     pub(crate) key: Option<(u32, i32)>,
-    /// Held while its owner lasts (a model effect): past its last phase it keeps a duration.
-    pub(crate) held: bool,
-    /// Placed held and not yet started (`VfxManager::Place` with held mode 1: `FinishPlacement` 0x0079DA72 does not advance it,
-    /// so its phase +0x444 stays 0, the one before the cast, which is the exe's 1): none of its clips plays, and none ends
-    /// to move it on (`DestroyEffectIfFinished` 0x0079E3A0 advances at a clip's event), until [`start_held_effect`]
-    /// (`StartHeldEffect` 0x0079D810). `phase` means nothing while it is set.
-    pub(crate) hold: bool,
-    pub(crate) stopping: bool,
+    /// Whether it follows its owner each update (`SyncEffectToOwner` 0x0079D580: an effect on an object that is not
+    /// crust-bound), and if so whether its row is `FixedOrientation`; none for one crust-bound, at a location, or a
+    /// model played on its owner.
+    pub(crate) follows: Option<bool>,
     /// By item.
     pub(crate) nodes: Vec<Entity>,
     /// The nodes of a crust hook's copies after the first, as (item, copy, node): the exe makes one copy of a crust
@@ -88,7 +87,7 @@ pub struct VisualEffect {
     pub(crate) owner: Entity,
     /// The game objects it is held against, its owner and its crust target, by which an object's removal and deactivation
     /// end it (`VfxManager::RemoveEffectsOfObject` 0x0079EC20); none for an effect no game object placed.
-    pub(crate) objects: paragon_core::rendering::visual_effect::EffectObjects,
+    pub(crate) objects: paragon_core::rendering::visual_effect::ending::EffectObjects,
     /// Its model's scale (the owner object's +0x5C the sprite fill squares).
     pub(crate) scale: f32,
     /// Its model's alpha (a projectile's removal fade), times every particle's.
@@ -123,18 +122,23 @@ impl VisualEffect {
     /// An effect of `phases` on `owner` with no nodes and nothing to draw, started and playing its duration, as the tests
     /// of what stops an effect begin.
     pub(crate) fn bare(phases: [Option<PhaseClip>; 4], owner: Entity) -> Self {
+        let asset = Arc::new(EffectAsset {
+            row: Default::default(),
+            tint: None,
+            effect: Default::default(),
+            emitters: Vec::new(),
+            phases,
+            materials: Vec::new(),
+            splat_materials: Vec::new(),
+            meshes: Vec::new(),
+        });
+        let mut life = life_of(&asset, false);
+        while life.phase() < Phase::Duration {
+            life.advance();
+        }
         Self {
-            asset: Arc::new(EffectAsset {
-                row: Default::default(),
-                tint: None,
-                effect: Default::default(),
-                emitters: Vec::new(),
-                phases,
-                materials: Vec::new(),
-                splat_materials: Vec::new(),
-                meshes: Vec::new(),
-            }),
-            phase: DURATION,
+            asset,
+            life,
             presimulate: 0.0,
             time: 0.0,
             weight: 1.0,
@@ -146,9 +150,7 @@ impl VisualEffect {
             remote_attached: false,
             remote_removed: false,
             key: None,
-            held: false,
-            hold: false,
-            stopping: false,
+            follows: None,
             nodes: Vec::new(),
             extra_nodes: Vec::new(),
             rest: Vec::new(),
@@ -230,96 +232,77 @@ pub(crate) struct Leaving {
     weight: f32,
 }
 
-/// Which of the four phases an effect's tree has a clip for.
-fn phases_of(asset: &EffectAsset) -> [bool; DONE] {
-    std::array::from_fn(|phase| asset.phases[phase].is_some())
+/// The clips an effect's tree has and their lengths as its files give them, as core's phases take them.
+fn tree_of(asset: &EffectAsset) -> (TreeClips, ClipLengths) {
+    let has = std::array::from_fn(|at| asset.phases[at].is_some());
+    let seconds = std::array::from_fn(|at| asset.phases[at].as_ref().map_or(0.0, |c| c.seconds));
+    (TreeClips::new(has), ClipLengths::new(seconds))
 }
 
-/// Each phase's clip's length as its file gives it, 0 for a phase the tree lacks.
-pub(crate) fn seconds_of(asset: &EffectAsset) -> [f32; DONE] {
-    std::array::from_fn(|phase| asset.phases[phase].as_ref().map_or(0.0, |c| c.seconds))
+/// The life of an effect of `asset` as it is placed, held or not (core's `EffectLife::placed`).
+pub(crate) fn life_of(asset: &EffectAsset, held: bool) -> EffectLife {
+    let (tree, lengths) = tree_of(asset);
+    EffectLife::placed(tree, lengths, held)
 }
 
-/// The first phase from `from` the effect's tree has (core's `visual_effect::next_phase`).
-pub(crate) fn next_phase(effect: &VisualEffect, from: usize, stopping: bool) -> usize {
-    paragon_core::rendering::visual_effect::next_phase(phases_of(&effect.asset), from, stopping)
+/// The life of a model played while its owner lasts (core's `EffectLife::kept`).
+pub(crate) fn kept_life_of(asset: &EffectAsset) -> EffectLife {
+    let (tree, lengths) = tree_of(asset);
+    EffectLife::kept(tree, lengths)
 }
 
-/// `CCVisualEffect::AdvancePhase` (0x007EAC30) asked from outside the update (core's `visual_effect::advance_phase`): the
-/// phase's clip plays from its start (`PlayPhaseAnimation` 0x007E9950), and the duration's, left for the cessation, fades
-/// out.
+/// What `FitDurationToVisual` (0x0079FA70) makes of an effect's duration for its visual (core's
+/// `ClipLengths::fitted_duration`).
+pub(crate) fn fitted_duration(asset: &EffectAsset, duration_type: i32, duration: f32) -> Option<(i32, f32)> {
+    tree_of(asset).1.fitted_duration(duration_type, duration)
+}
+
+impl VisualEffect {
+    /// Plays a change of phase core made: the clip entered from its start at no weight (`PlayPhaseAnimation`
+    /// 0x007E9950), the duration's left fading out where core says (`FadeOutPhaseAnimation` 0x007E99D0), the others
+    /// left behind stopped outright.
+    fn enter(&mut self, change: PhaseChange) {
+        if change.fade_duration {
+            self.leaving = Some(Leaving {
+                time: self.time,
+                weight: self.weight,
+            });
+        }
+        self.time = 0.0;
+        self.weight = 0.0;
+    }
+}
+
+/// `CCVisualEffect::AdvancePhase` (0x007EAC30) asked from outside the update (core's `EffectLife::advance`).
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub(crate) fn advance_phase(effect: &mut VisualEffect) {
-    let held = std::mem::take(&mut effect.hold);
-    let (phase, fades) =
-        paragon_core::rendering::visual_effect::advance_phase(phases_of(&effect.asset), effect.phase, held);
-    effect.phase = phase;
-    if fades {
-        effect.leaving = Some(Leaving {
-            time: effect.time,
-            weight: effect.weight,
-        });
-    }
-    effect.time = 0.0;
-    effect.weight = 0.0;
+    let change = effect.life.advance();
+    effect.enter(change);
 }
 
-/// `VfxManager::StartHeldEffect` (0x0079D810): an effect placed and not yet started (its +0x448 3 and its phase 0, 0x0079D81E and
-/// 0x0079D827: [`VisualEffect::hold`]) is started, `AdvancePhase` (0x007EAC30) taking it to the first phase its tree has, its
-/// cast if it has one; a started one is left as it is.
-///
-/// Left: `Find` (0x0079D815), the caller holding the effect itself; and the mode 2 written to an effect whose placement
-/// has not finished (0x0079D83A), which has `FinishPlacement` (0x0079DA72) start it as it places it: an effect here is
-/// placed whole as it is made, so its maker starts it then (`picker_stage`'s crust).
+/// `VfxManager::StartHeldEffect` (0x0079D810, core's `EffectLife::start_held`). The mode 2 the exe writes to an effect
+/// whose load has not finished (0x0079D83A) has no case here: an effect is placed whole as it is made, so its maker starts
+/// it then (`picker_stage`'s crust).
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub(crate) fn start_held_effect(effect: &mut VisualEffect) {
-    if effect.hold {
-        advance_phase(effect);
+    if let Some(change) = effect.life.start_held() {
+        effect.enter(change);
     }
 }
 
-/// `GetStopMode` (0x007E9AD0) answering 1 for the effect's tree (core's `visual_effect::impact_only`).
-fn impact_only(asset: &EffectAsset) -> bool {
-    paragon_core::rendering::visual_effect::impact_only(seconds_of(asset))
-}
-
-/// What FitDurationToVisual (0x0079FA70) makes of an effect's duration for its visual (core's
-/// `visual_effect::fitted_duration`).
-pub(crate) fn fitted_duration(asset: &EffectAsset, duration_type: i32, duration: f32) -> Option<(i32, f32)> {
-    paragon_core::rendering::visual_effect::fitted_duration(seconds_of(asset), duration_type, duration)
-}
-
-/// The stop (`VfxManager::StopEffect` 0x0079E3E0; its `immediate` case is [`end`]'s callers): an effect done (its phase 5,
-/// 0x0079E3F2) or unstarted ([`VisualEffect::hold`], its phase 0, 0x0079E3FE) goes at once (`DestroyEffect` 0x0079DF10),
-/// whatever its tree; else nothing for an impact-only tree (`GetStopMode` 1, 0x0079E409), which plays out, or one in its
-/// cessation (0x0079E40E); else the cast's and the impact's clips stop outright, the duration's fades, and the cessation
-/// fades in (`SetPhase(4)` 0x0079E43F), or the effect goes where its tree has none. Whether it went.
+/// A stop that is not immediate (`VfxManager::StopEffect` 0x0079E3E0, core's `EffectLife::stop`); the immediate one is
+/// [`end`]. Whether the effect went.
 pub(crate) fn stop(commands: &mut Commands, entity: Entity, effect: &mut VisualEffect) -> bool {
-    if effect.hold || effect.phase >= DONE {
-        effect.hold = false;
-        effect.phase = DONE;
-        end(commands, entity);
-        return true;
-    }
-    if impact_only(&effect.asset) || effect.phase == CESSATION {
-        return false;
-    }
-    if effect.phase == DURATION && effect.asset.phases[DURATION].is_some() {
-        effect.leaving = Some(Leaving {
-            time: effect.time,
-            weight: effect.weight,
-        });
-    }
-    effect.stopping = true;
-    effect.time = 0.0;
-    effect.weight = 0.0;
-    if effect.asset.phases[CESSATION].is_some() {
-        effect.phase = CESSATION;
-        false
-    } else {
-        effect.phase = DONE;
-        end(commands, entity);
-        true
+    match effect.life.stop() {
+        Stop::PlaysOut => false,
+        Stop::Entered(change) => {
+            effect.enter(change);
+            false
+        }
+        Stop::Destroyed => {
+            end(commands, entity);
+            true
+        }
     }
 }
 
@@ -374,7 +357,7 @@ fn arm_bursts(emitters: &mut [EmitterSim], asset: &EffectAsset, name: &str) {
         let item = &items[sim.item];
         (item.emitter.as_ref().map_or(0, |e| e.kind), item.name.as_str())
     });
-    let armed: Vec<usize> = paragon_core::rendering::scene_object::trigger_emitter_burst(named, name).collect();
+    let armed: Vec<usize> = paragon_core::rendering::visual_effect::clip::trigger_emitter_burst(named, name).collect();
     for at in armed {
         emitters[at].armed = true;
     }
@@ -398,22 +381,20 @@ pub(crate) fn advance_effects(
             end(&mut commands, entity);
             continue;
         }
-        // The real clock's for a PauseAnimate row (object flag 0x2000, 0x007EA9CA; 0x005502D0) or a model given the flag
-        // (the paperdoll's copies, 0x007B8BD2), else the game's.
-        let flags = paragon_core::rendering::visual_effect::load_from_row_object_flags(
-            effect.asset.row.pause_animate,
-            effect.object_flags,
-        );
-        let real_clock = flags & paragon_core::rendering::scene_object::PAUSE_ANIMATE != 0;
+        // The real clock's for a PauseAnimate row (`LoadFromRow` 0x007EA550 gives its model flag 0x2000, 0x007EA9CA;
+        // 0x005502D0) or a model given the flag (the paperdoll's copies, 0x007B8BD2), else the game's.
+        let real_clock = effect.asset.row.pause_animate
+            || effect.object_flags & paragon_core::rendering::scene_object::PAUSE_ANIMATE != 0;
         let step = object_delta(&time, &real, real_clock);
         effect.step = step;
-        if effect.phase >= DONE {
-            end(&mut commands, entity);
-            continue;
-        }
-        // Unstarted (the exe's phase 0): no clip is playing, so none blends and none ends.
-        if effect.hold {
-            continue;
+        match effect.life.phase() {
+            Phase::Done => {
+                end(&mut commands, entity);
+                continue;
+            }
+            // Unstarted: no clip is playing, so none blends and none ends.
+            Phase::Unstarted => continue,
+            _ => {}
         }
         let asset = effect.asset.clone();
         // An instant effect made temporary runs out (AgeEffect 0x007A0B9E, its end 0x007A0A90).
@@ -441,7 +422,7 @@ pub(crate) fn advance_effects(
         let before = effect.time;
         effect.time += step;
         let mut fired: Vec<&str> = Vec::new();
-        if let Some(clip) = &asset.phases[effect.phase]
+        if let Some(clip) = clip_of_phase(&asset, effect.life.phase())
             && step > 0.0
         {
             // The events the step passes; one at the phase's start with its first step.
@@ -452,29 +433,29 @@ pub(crate) fn advance_effects(
                     .map(|(_, name)| name.as_str()),
             );
         }
-        if let Some(clip) = &asset.phases[effect.phase]
+        if let Some(clip) = clip_of_phase(&asset, effect.life.phase())
             && effect.time >= clip.length
         {
-            if effect.phase == DURATION && !effect.stopping {
-                // The duration loops; the events at its start fire again.
-                effect.time -= clip.length;
-                let t = effect.time;
-                fired.extend(
-                    clip.events
-                        .iter()
-                        .filter(|(at, _)| *at <= t)
-                        .map(|(_, name)| name.as_str()),
-                );
-            } else {
-                // The clips a phase leaves behind stop outright (0x007EAC30); its own starts at the blend rate.
-                let (phase, stopping) = (effect.phase, effect.stopping);
-                effect.phase = next_phase(&effect, phase + 1, stopping);
-                effect.time = 0.0;
-                effect.weight = (BLEND_RATE * step).min(1.0);
-                if effect.phase >= DONE && effect.held && !stopping {
-                    effect.phase = DURATION;
+            // The clip's end (the animation system's event 13), which core's phases answer
+            // (`DestroyEffectIfFinished` 0x0079E3A0).
+            match effect.life.clip_ended() {
+                ClipEnd::Loops => {
+                    // The events at the duration's start fire again.
+                    effect.time -= clip.length;
+                    let t = effect.time;
+                    fired.extend(
+                        clip.events
+                            .iter()
+                            .filter(|(at, _)| *at <= t)
+                            .map(|(_, name)| name.as_str()),
+                    );
                 }
-                if effect.phase >= DONE {
+                // The clips a phase leaves behind stop outright (0x007EAC30); its own starts at the blend rate.
+                ClipEnd::Entered(_) => {
+                    effect.time = 0.0;
+                    effect.weight = (BLEND_RATE * step).min(1.0);
+                }
+                ClipEnd::Destroyed => {
                     end(&mut commands, entity);
                     continue;
                 }
@@ -485,10 +466,10 @@ pub(crate) fn advance_effects(
         }
         // The active clips, heaviest last as the tree's list has them: the cessation over the fading duration.
         let mut active: Vec<(&PhaseClip, f32, f32)> = Vec::with_capacity(2);
-        if let (Some(l), Some(clip)) = (&effect.leaving, &asset.phases[DURATION]) {
+        if let (Some(l), Some(clip)) = (&effect.leaving, clip_of_phase(&asset, Phase::Duration)) {
             active.push((clip, clip.quantised(l.time % clip.length), l.weight));
         }
-        if let Some(clip) = &asset.phases[effect.phase]
+        if let Some(clip) = clip_of_phase(&asset, effect.life.phase())
             && effect.weight > 0.0
         {
             active.push((clip, clip.quantised(effect.time), effect.weight));
@@ -576,6 +557,11 @@ pub(crate) fn advance_effects(
     }
 }
 
+/// The clip a phase plays in an effect's tree, where it has one.
+pub(crate) fn clip_of_phase(asset: &EffectAsset, phase: Phase) -> Option<&PhaseClip> {
+    asset.phases[phase.clip_slot()?].as_ref()
+}
+
 /// A channel's rest (the first word of its entry, 0x00544410): what it drives as the model gives it. A translation's
 /// is no offset. A tag of the effect object's (`ObjectNode::GetExportValue` 0x0055DBE0: GOB and box tags) has none here:
 /// it is not a node's, and [`advance_effects`] drives nothing by it.
@@ -611,11 +597,98 @@ fn rest_value(effect: &VisualEffect, item: usize, parameter: u32) -> [f32; 4] {
     }
 }
 
+/// `VfxManager::SyncEffectToOwner` (0x0079D580) each update, for every effect that follows its owner
+/// ([`VisualEffect::follows`]): core's `follow_owner` gives its place in the level, its owner's position and, unless its
+/// row is `FixedOrientation`, its owner's orientation (a fixed one keeps the orientation an effect is made with,
+/// `UNTURNED`). The effect's root stays its owner's child, so it moves with its owner in the same frame; it is given the
+/// local transform that puts it at that place at its own scale, so neither the owner's scale nor a turn of a fixed row's
+/// owner reaches it. Run before the transforms are propagated, after everything that moves an owner.
+pub(crate) fn follow_owners(
+    effects: Query<&VisualEffect>,
+    mut transforms: ParamSet<(TransformHelper, Query<&mut Transform>)>,
+    roots: Query<Entity, With<crate::world::level::LevelRoot>>,
+) {
+    use crate::vector::{ToCore, ToGlam};
+    use paragon_core::rendering::visual_effect::placement::{Place, UNTURNED, follow_owner};
+    let Ok(level_root) = roots.single() else { return };
+    let mut placed: Vec<(Entity, Transform)> = Vec::new();
+    {
+        let helper = transforms.p0();
+        let Ok(level) = helper.compute_global_transform(level_root) else {
+            return;
+        };
+        let to_level = level.affine().inverse();
+        for effect in &effects {
+            let Some(fixed_orientation) = effect.follows else {
+                continue;
+            };
+            let Ok(owner) = helper.compute_global_transform(effect.owner) else {
+                continue;
+            };
+            let owner_in_level = to_level * owner.affine();
+            let (_, turn, at) = owner_in_level.to_scale_rotation_translation();
+            let owner_place = Place {
+                position: at.core(),
+                orientation: (turn * Vec3::Y).core(),
+            };
+            let made = Place {
+                position: owner_place.position,
+                orientation: UNTURNED,
+            };
+            let place = follow_owner(made, owner_place, fixed_orientation);
+            let rotation = if place.orientation == owner_place.orientation {
+                turn
+            } else {
+                Quat::from_rotation_arc(Vec3::Y, place.orientation.glam().normalize())
+            };
+            let in_level = bevy::math::Affine3A::from_scale_rotation_translation(
+                Vec3::splat(effect.scale),
+                rotation,
+                place.position.glam(),
+            );
+            let local = owner_in_level.inverse() * in_level;
+            placed.push((effect.root, Transform::from_matrix(Mat4::from(local))));
+        }
+    }
+    let mut writes = transforms.p1();
+    for (root, local) in placed {
+        if let Ok(mut transform) = writes.get_mut(root)
+            && *transform != local
+        {
+            *transform = local;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use daolib_sys::{Effect, EffectRow};
-    use paragon_core::rendering::visual_effect::{CAST, IMPACT};
+
+    const CAST: Phase = Phase::Cast;
+    const IMPACT: Phase = Phase::Impact;
+    const DURATION: Phase = Phase::Duration;
+    const CESSATION: Phase = Phase::Cessation;
+    const DONE: Phase = Phase::Done;
+
+    /// The life of an effect of `asset` in `phase`: placed, then advanced as far (an effect whose tree lacks the phase
+    /// stops at the first it has past it); held, unstarted.
+    fn life_at(asset: &EffectAsset, phase: Phase, held: bool) -> EffectLife {
+        let mut life = life_of(asset, held);
+        if held {
+            return life;
+        }
+        while life.phase() < phase {
+            life.advance();
+        }
+        life
+    }
+
+    /// Holds the effect `entity` unstarted, as a held placement leaves it.
+    fn hold(world: &mut World, entity: Entity) {
+        let mut effect = world.get_mut::<VisualEffect>(entity).expect("the effect");
+        effect.life = life_of(&effect.asset, true);
+    }
 
     fn clip(seconds: f32) -> Option<PhaseClip> {
         Some(PhaseClip {
@@ -649,9 +722,10 @@ mod tests {
         let nodes: Vec<Entity> = (0..n).map(|_| world.spawn_empty().id()).collect();
         let root = world.spawn_empty().id();
         let owner = world.spawn_empty().id();
+        let life = life_at(&a, DURATION, false);
         VisualEffect {
             asset: Arc::new(a),
-            phase: DURATION,
+            life,
             presimulate: 0.0,
             time: 0.0,
             weight: 1.0,
@@ -663,9 +737,7 @@ mod tests {
             remote_attached: false,
             remote_removed: false,
             key: None,
-            held: false,
-            hold: false,
-            stopping: false,
+            follows: None,
             nodes,
             extra_nodes: Vec::new(),
             rest: vec![Transform::IDENTITY; n],
@@ -791,7 +863,7 @@ mod tests {
             spawn_visual(&mut commands, (), effect)
         };
         queue.apply(&mut ecs);
-        assert_eq!(effect(&mut ecs, entity).phase, DURATION);
+        assert_eq!(effect(&mut ecs, entity).life.phase(), DURATION);
         let drawing = effect(&mut ecs, entity).vfx_meshes[0].entity;
         run(&mut ecs, 0.1, 1);
         let own = ecs
@@ -807,15 +879,6 @@ mod tests {
             materials.get(&shared).expect("kept").params.external_colour,
             Vec4::from_array(rest)
         );
-    }
-
-    /// `GetStopMode`: an impact and no duration, a clip of no length counting as none.
-    #[test]
-    fn an_impact_alone_plays_out() {
-        assert!(impact_only(&asset([None, clip(1.0), None, None])));
-        assert!(impact_only(&asset([None, clip(1.0), clip(0.0), None])));
-        assert!(!impact_only(&asset([None, clip(1.0), clip(2.0), None])));
-        assert!(!impact_only(&asset([None, None, None, None])));
     }
 
     /// A clip of `seconds` with a burst event for every burst emitter at its start.
@@ -858,7 +921,7 @@ mod tests {
                 None,
                 1.0,
             );
-            effect.hold = hold;
+            effect.life = life_of(&effect.asset, hold);
             spawn_visual(&mut commands, (), effect)
         };
         queue.apply(&mut ecs);
@@ -888,13 +951,13 @@ mod tests {
     #[test]
     fn finish_placement_advances_an_effect_into_its_first_phase() {
         let (mut ecs, entity) = placed([bursting(1.0), clip(1.0), None, None], false);
-        assert_eq!(effect(&mut ecs, entity).phase, CAST);
+        assert_eq!(effect(&mut ecs, entity).life.phase(), CAST);
         run(&mut ecs, 0.1, 1);
         assert!(effect(&mut ecs, entity).emitters[0].armed);
         let (mut ecs, entity) = placed([None, clip(1.0), clip(1.0), None], false);
-        assert_eq!(effect(&mut ecs, entity).phase, IMPACT);
+        assert_eq!(effect(&mut ecs, entity).life.phase(), IMPACT);
         let (mut ecs, entity) = placed([None, None, clip(1.0), None], false);
-        assert_eq!(effect(&mut ecs, entity).phase, DURATION);
+        assert_eq!(effect(&mut ecs, entity).life.phase(), DURATION);
     }
 
     /// `FinishPlacement` does not advance an effect placed held (+0x448 1: 0x0079DA72-0x0079DA79): it is in no phase, so no
@@ -904,7 +967,7 @@ mod tests {
         let (mut ecs, entity) = placed([bursting(0.3), clip(1.0), None, None], true);
         run(&mut ecs, 0.1, 10);
         let made = effect(&mut ecs, entity);
-        assert!(made.hold);
+        assert_eq!(made.life.phase(), Phase::Unstarted);
         assert!(!made.emitters[0].armed);
     }
 
@@ -918,16 +981,16 @@ mod tests {
         start_held_effect(&mut effect(&mut ecs, entity));
         {
             let made = effect(&mut ecs, entity);
-            assert!(!made.hold);
-            assert_eq!(made.phase, CAST);
+            assert_ne!(made.life.phase(), Phase::Unstarted);
+            assert_eq!(made.life.phase(), CAST);
             assert_eq!(made.time, 0.0);
         }
         run(&mut ecs, 0.1, 1);
         assert!(effect(&mut ecs, entity).emitters[0].armed);
         run(&mut ecs, 0.1, 2);
-        assert_eq!(effect(&mut ecs, entity).phase, CAST);
+        assert_eq!(effect(&mut ecs, entity).life.phase(), CAST);
         run(&mut ecs, 0.1, 1);
-        assert_eq!(effect(&mut ecs, entity).phase, IMPACT);
+        assert_eq!(effect(&mut ecs, entity).life.phase(), IMPACT);
     }
 
     /// `StartHeldEffect` on an effect already in a phase (0x0079D827: its phase is not 0) does nothing: it is neither moved
@@ -938,11 +1001,11 @@ mod tests {
         run(&mut ecs, 0.1, 5);
         let (phase, time) = {
             let made = effect(&mut ecs, entity);
-            (made.phase, made.time)
+            (made.life.phase(), made.time)
         };
         start_held_effect(&mut effect(&mut ecs, entity));
         let made = effect(&mut ecs, entity);
-        assert_eq!((made.phase, made.time), (phase, time));
+        assert_eq!((made.life.phase(), made.time), (phase, time));
         assert_eq!(phase, CAST);
     }
 
@@ -956,12 +1019,12 @@ mod tests {
             let mut made = effect(&mut ecs, entity);
             start_held_effect(&mut made);
             advance_phase(&mut made);
-            assert_eq!(made.phase, DURATION);
+            assert_eq!(made.life.phase(), DURATION);
             assert_eq!(made.time, 0.0);
         }
         run(&mut ecs, 0.1, 1);
         let made = effect(&mut ecs, entity);
-        assert_eq!(made.phase, DURATION);
+        assert_eq!(made.life.phase(), DURATION);
         assert!(!made.emitters[0].armed);
     }
 
@@ -987,12 +1050,14 @@ mod tests {
 
     /// An effect of `phases` at 0.7 s and weight 0.5: started and in `phase`, or (`hold`) placed held and unstarted, the
     /// exe's phase 0.
-    fn playing(phases: [Option<PhaseClip>; 4], phase: usize, hold: bool) -> VisualEffect {
+    fn playing(phases: [Option<PhaseClip>; 4], phase: Phase, hold: bool) -> VisualEffect {
         // The object it is on: an entity of its own world (the start reads neither it nor the root).
         let owner = World::new().spawn_empty().id();
+        let made = asset(phases);
+        let life = life_at(&made, phase, hold);
         VisualEffect {
-            asset: Arc::new(asset(phases)),
-            phase,
+            asset: Arc::new(made),
+            life,
             presimulate: 0.0,
             time: 0.7,
             weight: 0.5,
@@ -1004,9 +1069,7 @@ mod tests {
             remote_attached: false,
             remote_removed: false,
             key: None,
-            held: false,
-            hold,
-            stopping: false,
+            follows: None,
             nodes: Vec::new(),
             extra_nodes: Vec::new(),
             rest: Vec::new(),
@@ -1034,30 +1097,8 @@ mod tests {
     fn an_unstarted_effect_starts_at_its_cast() {
         let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, true);
         start_held_effect(&mut e);
-        assert_eq!((e.phase, e.time, e.weight), (CAST, 0.0, 0.0));
-        assert!(!e.hold, "started");
-    }
-
-    /// AdvancePhase 0x007EAC30 from phase 0 tries each phase in order: a tree lacking the cast starts at the first it has.
-    #[test]
-    fn an_unstarted_effect_starts_at_the_first_phase_its_tree_has() {
-        let mut e = playing([None, clip(1.0), clip(2.0), clip(0.5)], CAST, true);
-        start_held_effect(&mut e);
-        assert_eq!(e.phase, IMPACT);
-        let mut e = playing([None, None, clip(2.0), clip(0.5)], CAST, true);
-        start_held_effect(&mut e);
-        assert_eq!(e.phase, DURATION);
-        let mut e = playing([None, None, None, clip(0.5)], CAST, true);
-        start_held_effect(&mut e);
-        assert_eq!(e.phase, CESSATION);
-    }
-
-    /// The start advances exactly once (one CALL at 0x0079D832): a tree with a cast alone is left in the cast, not done.
-    #[test]
-    fn a_start_into_a_lone_cast_stays_in_it() {
-        let mut e = playing([clip(1.0), None, None, None], CAST, true);
-        start_held_effect(&mut e);
-        assert_eq!(e.phase, CAST);
+        assert_eq!((e.life.phase(), e.time, e.weight), (CAST, 0.0, 0.0));
+        assert_ne!(e.life.phase(), Phase::Unstarted, "started");
     }
 
     /// A started effect (phase not 0, JNZ at 0x0079D82E) is left as it is, so a second start does nothing more.
@@ -1065,13 +1106,13 @@ mod tests {
     fn a_started_effect_is_left_alone() {
         let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], DURATION, false);
         start_held_effect(&mut e);
-        assert_eq!((e.phase, e.time, e.weight), (DURATION, 0.7, 0.5));
+        assert_eq!((e.life.phase(), e.time, e.weight), (DURATION, 0.7, 0.5));
         let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, true);
         start_held_effect(&mut e);
         e.time = 0.3;
         e.weight = 0.9;
         start_held_effect(&mut e);
-        assert_eq!((e.phase, e.time, e.weight), (CAST, 0.3, 0.9));
+        assert_eq!((e.life.phase(), e.time, e.weight), (CAST, 0.3, 0.9));
     }
 
     /// EndEffect(immediate) 0x00765400: after the start, AdvancePhase once more (0x0076545C) takes the effect past its cast
@@ -1081,15 +1122,15 @@ mod tests {
         let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, true);
         start_held_effect(&mut e);
         advance_phase(&mut e);
-        assert_eq!((e.phase, e.time), (IMPACT, 0.0));
+        assert_eq!((e.life.phase(), e.time), (IMPACT, 0.0));
         let mut e = playing([clip(1.0), None, clip(2.0), clip(0.5)], CAST, true);
         start_held_effect(&mut e);
         advance_phase(&mut e);
-        assert_eq!(e.phase, DURATION);
+        assert_eq!(e.life.phase(), DURATION);
     }
 
     /// A started effect of `phases` in `from` (at 0.7 s, weight 0.5), advanced once: the phase it enters.
-    fn advanced(phases: [Option<PhaseClip>; 4], from: usize) -> VisualEffect {
+    fn advanced(phases: [Option<PhaseClip>; 4], from: Phase) -> VisualEffect {
         let mut e = playing(phases, from, false);
         advance_phase(&mut e);
         e
@@ -1100,72 +1141,7 @@ mod tests {
     fn advance_phase_starts_an_unstarted_effect_at_its_cast() {
         let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], DURATION, true);
         advance_phase(&mut e);
-        assert_eq!(e.phase, CAST);
-    }
-
-    /// From phase 0 without a cast: SetPhase(2), (3), (4) in turn (0x007EAC54, 0x007EAC8C, 0x007EACD1), the first that
-    /// succeeds.
-    #[test]
-    fn advance_phase_starts_a_castless_effect_at_its_first_phase() {
-        let unstarted = |phases| {
-            let mut e = playing(phases, CAST, true);
-            advance_phase(&mut e);
-            e.phase
-        };
-        assert_eq!(unstarted([None, clip(1.0), clip(2.0), clip(0.5)]), IMPACT);
-        assert_eq!(unstarted([None, None, clip(2.0), clip(0.5)]), DURATION);
-        assert_eq!(unstarted([None, None, None, clip(0.5)]), CESSATION);
-    }
-
-    /// From the cast (phase 1, 0x007EAC4F): the impact, else the duration, else the cessation, else done (0x007EAD0F).
-    #[test]
-    fn advance_phase_from_the_cast_goes_to_the_next_phase_its_tree_has() {
-        assert_eq!(
-            advanced([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST).phase,
-            IMPACT
-        );
-        assert_eq!(advanced([clip(1.0), None, clip(2.0), clip(0.5)], CAST).phase, DURATION);
-        assert_eq!(advanced([clip(1.0), None, None, clip(0.5)], CAST).phase, CESSATION);
-        assert_eq!(advanced([clip(1.0), None, None, None], CAST).phase, DONE);
-    }
-
-    /// From the impact (phase 2, 0x007EAC87): the duration, else the cessation, else done; never the cast again.
-    #[test]
-    fn advance_phase_from_the_impact_goes_to_the_next_phase_its_tree_has() {
-        assert_eq!(
-            advanced([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], IMPACT).phase,
-            DURATION
-        );
-        assert_eq!(
-            advanced([clip(1.0), clip(1.0), None, clip(0.5)], IMPACT).phase,
-            CESSATION
-        );
-        assert_eq!(advanced([clip(1.0), clip(1.0), None, None], IMPACT).phase, DONE);
-    }
-
-    /// From the duration (phase 3, 0x007EACC7): the cessation, else done.
-    #[test]
-    fn advance_phase_from_the_duration_goes_to_the_cessation_or_done() {
-        assert_eq!(
-            advanced([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], DURATION).phase,
-            CESSATION
-        );
-        assert_eq!(advanced([clip(1.0), clip(1.0), clip(2.0), None], DURATION).phase, DONE);
-    }
-
-    /// From the cessation (phase 4): no SetPhase is tried (0x007EACBE-0x007EACCF), the effect is done (0x007EAD0F).
-    #[test]
-    fn advance_phase_from_the_cessation_is_done() {
-        assert_eq!(
-            advanced([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CESSATION).phase,
-            DONE
-        );
-    }
-
-    /// From done (phase 5): it stays done.
-    #[test]
-    fn advance_phase_keeps_a_done_effect_done() {
-        assert_eq!(advanced([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], DONE).phase, DONE);
+        assert_eq!(e.life.phase(), CAST);
     }
 
     /// StopPhaseAnimation(500, 502) (0x007EAC68, 0x007EACA0, 0x007EACAC, 0x007EACE5, 0x007EACF1): the cast's and the
@@ -1200,7 +1176,7 @@ mod tests {
         step_clocks(&mut world);
         frame(&mut world);
         let e = effect_of(&world, entity);
-        assert_eq!(e.phase, CESSATION);
+        assert_eq!(e.life.phase(), CESSATION);
         assert_eq!(e.weight, BLEND_RATE * STEP);
         let leaving = e.leaving.as_ref().expect("the duration still fades");
         assert_eq!((leaving.time, leaving.weight), (0.7 + STEP, 0.5 - BLEND_RATE * STEP));
@@ -1221,9 +1197,9 @@ mod tests {
     fn advance_phase_leaves_the_effect_started_in_the_phase_entered() {
         let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, true);
         advance_phase(&mut e);
-        assert!(!e.hold);
+        assert_ne!(e.life.phase(), Phase::Unstarted);
         advance_phase(&mut e);
-        assert_eq!(e.phase, IMPACT);
+        assert_eq!(e.life.phase(), IMPACT);
     }
 
     /// A clip 2 s long keying each of `channels` (item, tag) with one key.
@@ -1233,7 +1209,7 @@ mod tests {
             seconds: 2.0,
             channels: channels
                 .iter()
-                .map(|&(item, parameter)| paragon_core::rendering::visual_effect::Channel {
+                .map(|&(item, parameter)| paragon_core::animation::controllers::Channel {
                     item,
                     parameter,
                     keys: vec![(0.0, [1.0, 2.0, 3.0, 0.0])],
@@ -1246,7 +1222,7 @@ mod tests {
 
     /// A world with the clocks stopped (a frame of no step moves no weight) holding an effect of `phases` in `phase` at
     /// `weight` on a placed owner.
-    fn world_playing(phases: [Option<PhaseClip>; 4], phase: usize, weight: f32) -> (World, Entity) {
+    fn world_playing(phases: [Option<PhaseClip>; 4], phase: Phase, weight: f32) -> (World, Entity) {
         let mut world = World::new();
         world.insert_resource(Time::<Virtual>::default());
         world.insert_resource(Time::<Real>::default());
@@ -1297,7 +1273,7 @@ mod tests {
             [clip(1.0), clip(1.0), clip(2.0), clip(0.5)],
         ] {
             let (mut world, entity) = world_playing(phases, CAST, 0.5);
-            world.get_mut::<VisualEffect>(entity).unwrap().hold = true;
+            hold(&mut world, entity);
             assert!(stopped(&mut world, entity));
             assert!(world.get_entity(entity).is_err(), "destroyed");
         }
@@ -1321,7 +1297,10 @@ mod tests {
             let (mut world, entity) = world_playing(phases, IMPACT, 0.5);
             assert!(!stopped(&mut world, entity));
             let e = effect_of(&world, entity);
-            assert_eq!((e.phase, e.time, e.weight, e.stopping), (IMPACT, 0.7, 0.5, false));
+            assert_eq!(
+                (e.life.phase(), e.time, e.weight, e.life.is_stopping()),
+                (IMPACT, 0.7, 0.5, false)
+            );
             assert!(e.leaving.is_none());
         }
     }
@@ -1332,7 +1311,7 @@ mod tests {
         let (mut world, entity) = world_playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CESSATION, 0.5);
         assert!(!stopped(&mut world, entity));
         let e = effect_of(&world, entity);
-        assert_eq!((e.phase, e.time, e.weight), (CESSATION, 0.7, 0.5));
+        assert_eq!((e.life.phase(), e.time, e.weight), (CESSATION, 0.7, 0.5));
     }
 
     /// SetPhase(4) 0x0079E43F succeeding: from the cast, impact or duration the effect enters its cessation, its clip from
@@ -1343,8 +1322,8 @@ mod tests {
             let (mut world, entity) = world_playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], phase, 0.5);
             assert!(!stopped(&mut world, entity));
             let e = effect_of(&world, entity);
-            assert_eq!((e.phase, e.time, e.weight), (CESSATION, 0.0, 0.0));
-            assert!(e.stopping);
+            assert_eq!((e.life.phase(), e.time, e.weight), (CESSATION, 0.0, 0.0));
+            assert!(e.life.is_stopping());
         }
     }
 
@@ -1434,7 +1413,7 @@ mod tests {
         assert!(world.get_entity(entity).is_err(), "gone at once");
         let (mut world, entity) = world_playing(phases(), DURATION, 0.5);
         assert!(!stopped(&mut world, entity));
-        assert_eq!(effect_of(&world, entity).phase, CESSATION);
+        assert_eq!(effect_of(&world, entity).life.phase(), CESSATION);
     }
 
     /// A frame's step for the phase-clip tests: 1/16 s, under the most step and exact in binary.
@@ -1458,7 +1437,7 @@ mod tests {
         }
         let mut e = world.entity_mut(entity);
         let e = e.take::<VisualEffect>().expect("the effect plays on");
-        assert_eq!(e.phase, DURATION);
+        assert_eq!(e.life.phase(), DURATION);
         e
     }
 
@@ -1536,7 +1515,7 @@ mod tests {
     fn an_unstarted_effect_steps_no_weight_and_binds_nothing() {
         let channels = [(0, tag::TRANSLATION)];
         let (mut world, entity) = world_playing([keyed(&channels), keyed(&channels), None, None], CAST, 0.5);
-        world.get_mut::<VisualEffect>(entity).unwrap().hold = true;
+        hold(&mut world, entity);
         step_clocks(&mut world);
         frame(&mut world);
         assert_eq!(effect_of(&world, entity).weight, 0.5);
@@ -1563,7 +1542,11 @@ mod tests {
         let (mut world, entity) = world_playing([None, keyed(&impact), keyed(&duration), None], IMPACT, 0.5);
         frame(&mut world);
         assert_eq!(bound(&world, entity), impact);
-        world.get_mut::<VisualEffect>(entity).unwrap().phase = DURATION;
+        {
+            let mut e = world.get_mut::<VisualEffect>(entity).unwrap();
+            advance_phase(&mut e);
+            e.weight = 0.5;
+        }
         frame(&mut world);
         assert_eq!(
             bound(&world, entity),
@@ -1670,7 +1653,7 @@ mod tests {
             effect_of(&world, entity).leaving.is_none(),
             "out of the blend at no weight"
         );
-        assert_eq!(effect_of(&world, entity).phase, CESSATION);
+        assert_eq!(effect_of(&world, entity).life.phase(), CESSATION);
     }
 
     /// 0x007E99D0: the fading clip still drives its channels, by its weight: the tree's mean (0x00544410) of its key at
@@ -1698,10 +1681,10 @@ mod tests {
         assert!(!stopped(&mut world, entity));
         let e = effect_of(&world, entity);
         assert!(e.leaving.is_none());
-        assert_eq!(e.phase, CESSATION);
+        assert_eq!(e.life.phase(), CESSATION);
         let e = advanced(phases(), CAST);
         assert!(e.leaving.is_none());
-        assert_eq!(e.phase, CESSATION);
+        assert_eq!(e.life.phase(), CESSATION);
     }
 
     /// `ObjectNode::GetExportValue` (0x0055DBE0): a channel of a node tag (0, 1, 27) is bound to the node's own field

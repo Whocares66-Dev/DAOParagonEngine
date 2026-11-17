@@ -52,7 +52,7 @@ use super::life::EngineType;
 use super::manager::{EffectFilter, Test};
 use super::{DURATION_INNATE, DURATION_INSTANT, EffectData, TYPE_VISUAL_EFFECT, put};
 use crate::math::Vec3;
-use crate::rendering::visual_effect::{DONE, fitted_duration};
+use crate::rendering::visual_effect::phases::ClipLengths;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::{Object, ObjectType};
@@ -394,10 +394,10 @@ pub(super) fn start(data: Option<&dyn crate::world::game::Data>, e: &mut EffectD
 }
 
 /// The lengths in seconds of a visual's clips by phase, as its files give them, 0 for a phase its tree lacks.
-pub type Clips = [f32; DONE];
+pub type Clips = ClipLengths;
 
 /// Fits a visual effect's duration to the clips of its visual, as it is started
-/// (`EffectsManager::FitDurationToVisual` 0x0079FA70, [`fitted_duration`]): for an effect whose visual is made (the
+/// (`EffectsManager::FitDurationToVisual` 0x0079FA70, [`ClipLengths::fitted_duration`]): for an effect whose visual is made (the
 /// visual's object found by the handle, 0x0079FA88) and whose duration is one to fit (a visual effect that is not
 /// marked held, [`EffectData::keeps_its_duration`]). An instant one whose visual has more than an impact becomes
 /// temporary for the impact and duration clips; a lasting one whose visual is an impact alone becomes temporary for
@@ -414,7 +414,7 @@ fn fit_duration(data: Option<&dyn crate::world::game::Data>, e: &mut EffectData)
     let Some(clips) = data.and_then(|data| data.visual_clip_seconds(e.visual_row_named())) else {
         return;
     };
-    if let Some((duration_type, seconds)) = fitted_duration(clips, e.duration_type, e.duration) {
+    if let Some((duration_type, seconds)) = clips.fitted_duration(e.duration_type, e.duration) {
         e.duration_type = duration_type;
         e.duration = seconds;
     }
@@ -564,7 +564,7 @@ mod tests {
     use crate::game::effects::{
         DURATION_DEATH, DURATION_PERMANENT, DURATION_TEMPORARY, EngineArguments, TYPE_DAMAGE, TYPE_DEATH,
     };
-    use crate::rendering::visual_effect::{CESSATION, DURATION, IMPACT};
+    use crate::rendering::visual_effect::phases::Phase;
     use crate::scripting::commands::Functions;
     use crate::test_support::{creature, world};
 
@@ -1071,17 +1071,17 @@ mod tests {
 
     /// The lengths of a visual's clips: an impact of 1 s, a duration clip of 4 s, a fade of 2 s.
     fn clips() -> Clips {
-        let mut clips = [0.0; DONE];
-        clips[IMPACT] = 1.0;
-        clips[DURATION] = 4.0;
-        clips[CESSATION] = 2.0;
+        let mut clips = Clips::default();
+        clips.set(Phase::Impact, 1.0);
+        clips.set(Phase::Duration, 4.0);
+        clips.set(Phase::Cessation, 2.0);
         clips
     }
 
     /// A visual that is an impact alone, of 1 s.
     fn impact_alone() -> Clips {
-        let mut clips = [0.0; DONE];
-        clips[IMPACT] = 1.0;
+        let mut clips = Clips::default();
+        clips.set(Phase::Impact, 1.0);
         clips
     }
 

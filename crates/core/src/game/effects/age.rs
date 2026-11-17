@@ -484,7 +484,7 @@ mod tests {
             None
         }
         fn visual_clip_seconds(&self, _: i32) -> Option<crate::game::effects::visuals::Clips> {
-            Some([0.0, 1.0, 4.0, 0.0])
+            Some(crate::game::effects::visuals::Clips::new([0.0, 1.0, 4.0, 0.0]))
         }
     }
 

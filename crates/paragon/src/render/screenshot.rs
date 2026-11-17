@@ -1,6 +1,6 @@
 //! The screenshot key: `TakeScreenshotMessage` (bound to the Screenshot action, which `keymap.gda` gives Sysrq) names a file in the
 //! documents' `Screenshots\User\` and queues the request, and the frame's end writes what was queued
-//! (`paragon_core::rendering::screenshot`: `HandleMessage_TakeScreenshotMessage` 0x00642050, `Renderer::SaveQueuedScreenshots` 0x0045A500).
+//! (`paragon_core::app::screenshot`: `HandleMessage_TakeScreenshotMessage` 0x00642050, `Renderer::SaveQueuedScreenshots` 0x0045A500).
 //! The window's picture is the frame as drawn, the interface over it; a queue with a surface of its own (a renderer that draws to a
 //! texture, a portrait's) writes that texture instead, through `Screenshot::image`.
 //!
@@ -11,7 +11,7 @@
 use crate::input::KeyMessage;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-use paragon_core::rendering::screenshot::{ImageFormat, LocalTime, Queue, Request, Save, render_frame, user_path};
+use paragon_core::app::screenshot::{ImageFormat, LocalTime, Queue, Request, Save, render_frame, user_path};
 use std::path::PathBuf;
 
 pub struct ScreenshotPlugin;

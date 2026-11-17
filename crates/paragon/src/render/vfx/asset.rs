@@ -4,15 +4,16 @@
 use crate::render::material::{effects::DaoVfx, effects::DaoVfxMesh};
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
-use crate::render::vfx::playing::PHASES;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Effect, EffectRow};
 use paragon_core::rendering::emitter::model_for_size;
 use paragon_core::rendering::emitter::tag;
+use paragon_core::rendering::visual_effect::phases::PLAYED;
 use std::sync::Arc;
 
-use paragon_core::rendering::visual_effect::{Channel, PhaseClip};
+use paragon_core::animation::controllers::Channel;
+use paragon_core::rendering::visual_effect::clip::PhaseClip;
 
 /// An effect read once: its row, its model's parts, its phases' clips, each emitter's material.
 pub struct EffectAsset {
@@ -207,16 +208,16 @@ impl EffectLibrary {
         })
         .map_err(|e| format!("{file}: {e}"))?;
         let tree = format!("{}.anb", row.tree.trim().to_ascii_lowercase());
-        let phases = PHASES.map(|animation| {
+        let phases = PLAYED.map(|phase| {
             if row.tree.trim().is_empty() {
                 return None;
             }
-            let file = install.anim_clip_in_tree(&tree, animation)?;
+            let file = install.anim_clip_in_tree(&tree, phase.animation()?)?;
             phase_clip(install, &effect, &file)
                 .map_err(|e| warn!("visual effect {id}: {file}: {e}"))
                 .ok()
         });
-        let tint = paragon_core::rendering::visual_effect::load_from_row_tint(
+        let tint = paragon_core::rendering::visual_effect::placement::tint(
             tint_override.map(|tint| tint.to_array()),
             &row.tint,
         )

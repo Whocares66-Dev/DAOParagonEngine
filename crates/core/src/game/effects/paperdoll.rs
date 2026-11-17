@@ -40,12 +40,12 @@ pub enum PaperEmitter {
 
 /// One emitter of a copy on the figure, by its emit type (the emitter's +0x414, the `CMP dword ptr [ESI + 0x414], 0x1` at
 /// 0x007B8C7A; the word `ComputeSpawnCount` 0x0053EC80 reads at 0x0053EC9D): a burst emitter
-/// ([`crate::rendering::scene_object::BURST_EMIT_TYPE`], one that spawns only when an event arms it) is hidden, any other is
+/// ([`crate::rendering::visual_effect::clip::BURST_EMIT_TYPE`], one that spawns only when an event arms it) is hidden, any other is
 /// presimulated [`PAPER_PRESIMULATE`] seconds (0x007B8C7A-0x007B8CCF). The emit type alone decides:
 /// the compare at 0x007B8C7A is the loop's only test of the emitter, so one born on the owner's shapes is treated as any
 /// other of its type.
 pub fn paper_emitter(emit_type: u32) -> PaperEmitter {
-    if emit_type == crate::rendering::scene_object::BURST_EMIT_TYPE {
+    if emit_type == crate::rendering::visual_effect::clip::BURST_EMIT_TYPE {
         PaperEmitter::Hidden
     } else {
         PaperEmitter::Presimulated(PAPER_PRESIMULATE)
@@ -71,7 +71,8 @@ pub fn paperdoll_effect_rows(held: &[i64], shown: impl Fn(i64) -> bool, appearan
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rendering::scene_object::{BURST_EMIT_TYPE, PAUSE_ANIMATE, SHOWN, VISIBLE};
+    use crate::rendering::scene_object::{PAUSE_ANIMATE, SHOWN, VISIBLE};
+    use crate::rendering::visual_effect::clip::BURST_EMIT_TYPE;
 
     /// 0x007B89D5-0x007B89EA: a hero with no effects gives the figure none, not even the crust for its appearance.
     #[test]
@@ -179,7 +180,8 @@ mod tests {
     fn the_hidden_emitters_are_the_ones_a_burst_event_arms() {
         let types = [0u32, 1, 2, 1];
         let armed: Vec<usize> =
-            crate::rendering::scene_object::trigger_emitter_burst(types.iter().map(|&t| (t, "spark")), "").collect();
+            crate::rendering::visual_effect::clip::trigger_emitter_burst(types.iter().map(|&t| (t, "spark")), "")
+                .collect();
         let hidden: Vec<usize> = (0..types.len())
             .filter(|&at| paper_emitter(types[at]) == PaperEmitter::Hidden)
             .collect();

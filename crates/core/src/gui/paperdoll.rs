@@ -16,11 +16,11 @@
 use super::portrait::fit_distance;
 use super::tree::{Screen, Tree};
 use crate::ai::ai_slice::SECONDS_PER_MS;
+use crate::app::screenshot::{ImageFormat, Request};
 use crate::camera::camera_rig::CameraRig;
 use crate::gui::panels::saves::create_character_folder;
 use crate::math::angle::degrees_to_radians;
 use crate::math::{Quat, Vec3};
-use crate::rendering::screenshot::{ImageFormat, Request};
 use std::path::Path;
 
 /// The camera's vertical view in character creation, degrees (`s_fovChargen` 0x00C0FD7C, taken in game mode 0xB).
@@ -583,7 +583,7 @@ impl Paperdoll {
 pub const PORTRAIT_FILE_SUFFIX: &str = "_portrait";
 
 /// The hero's pictures `GUIPaperdoll::UpdateCharacterPortrait` (0x007B2AF0) has its renderers write, each queued on its
-/// renderer and written at once from that renderer's own surface ([`crate::rendering::screenshot::Save::Surface`]).
+/// renderer and written at once from that renderer's own surface ([`crate::app::screenshot::Save::Surface`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CharacterPortrait {
     /// The paper creature's portrait, by its portrait renderer: `<players><folder>\<folder>_portrait.png`.

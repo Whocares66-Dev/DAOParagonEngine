@@ -284,7 +284,7 @@ impl World {
     ///   from the active byte ([`crate::ai::pathfinding::CreatureStamp::place_obstacle`]). An activation of a
     ///   creature already active, which the exe stamps again, places none until its next move or stop.
     /// - `SetSelectionVfx` (0x006A5F90 at 0x006B5E67) of 0x006B5D90, with the mode's gate (slot 0x40 at 0x006B5E4C): the
-    ///   ring is the host's, from the object's activity ([`crate::rendering::selection_ring::set_active`]).
+    ///   ring is the host's, from the object's activity ([`crate::world::creature::selection_ring::set_active`]).
     /// - The capsule `CreatePhysicsController` (0x006B1ED0) builds (+0x770, +0x77C to +0x784, the PhysX calls) and
     ///   `DestroyPhysicsController` (0x0069EDC0 at 0x006B5ED7) frees: whether a creature has one is computed from its state
     ///   ([`crate::vm::functions::Functions::has_controller`]), an inactive creature having none.

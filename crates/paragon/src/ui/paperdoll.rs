@@ -52,6 +52,7 @@ use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
 use bevy::render::view::{Msaa, Tonemapping};
 use bevy::render::{Render, RenderApp, RenderSystems};
+use paragon_core::app::screenshot::Request;
 use paragon_core::gui::paperdoll::{
     CHAR_GEN_SCREENSHOT_CLEAR_COLOR, CHAR_GEN_SCREENSHOT_KEEPS_ALPHA, CHAR_GEN_SCREENSHOT_SIZE,
 };
@@ -60,7 +61,6 @@ use paragon_core::gui::portrait::{FAR, FOV, NEAR, framing};
 use paragon_core::gui::tree::Screen;
 use paragon_core::rendering::model_node::CLONE_UNAVAILABLE_LEVELS;
 use paragon_core::rendering::model_node::lod_of_band_unavailable;
-use paragon_core::rendering::screenshot::Request;
 use paragon_gui::player::wgpu;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

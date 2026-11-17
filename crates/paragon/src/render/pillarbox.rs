@@ -44,10 +44,10 @@ impl Plugin for PillarboxPlugin {
 
 /// Where the camera and the interface are drawn (core's `Pillarbox`), as the app's resource.
 #[derive(Resource, Default, Debug)]
-pub struct Pillarbox(pub paragon_core::rendering::pillarbox::Pillarbox);
+pub struct Pillarbox(pub paragon_core::app::pillarbox::Pillarbox);
 
 impl std::ops::Deref for Pillarbox {
-    type Target = paragon_core::rendering::pillarbox::Pillarbox;
+    type Target = paragon_core::app::pillarbox::Pillarbox;
     fn deref(&self) -> &Self::Target {
         &self.0
     }

@@ -521,7 +521,7 @@ fn stop_attached_effect(
 ) {
     for projectile in &arrived {
         for (entity, mut effect) in &mut effects {
-            if effect.owner == projectile && !effect.held && !effect.stopping {
+            if effect.owner == projectile && !effect.life.lasts_while_its_owner() && !effect.life.is_stopping() {
                 crate::render::vfx::playing::stop(&mut commands, entity, &mut effect);
             }
         }
@@ -756,7 +756,8 @@ mod tests {
     #[test]
     fn arrive_0x007e90b0_stops_the_effect_placed_on_the_projectile_and_not_its_models() {
         use crate::render::vfx::playing::VisualEffect;
-        use paragon_core::rendering::visual_effect::{CESSATION, DURATION, PhaseClip};
+        use paragon_core::rendering::visual_effect::clip::PhaseClip;
+        use paragon_core::rendering::visual_effect::phases::Phase;
         let clip = || {
             Some(PhaseClip {
                 length: 1.0,
@@ -786,20 +787,21 @@ mod tests {
         let crust = app.world_mut().spawn(VisualEffect::bare(phases(), arrived)).id();
         let model = app
             .world_mut()
-            .spawn(VisualEffect {
-                held: true,
-                ..VisualEffect::bare(phases(), arrived)
+            .spawn({
+                let mut model = VisualEffect::bare(phases(), arrived);
+                model.life = crate::render::vfx::playing::kept_life_of(&model.asset);
+                model
             })
             .id();
         let in_flight = app.world_mut().spawn(VisualEffect::bare(phases(), flying)).id();
         app.update();
         let state = |app: &App, e: Entity| {
             let effect = app.world().get::<VisualEffect>(e).expect("the effect");
-            (effect.phase, effect.stopping)
+            (effect.life.phase(), effect.life.is_stopping())
         };
-        assert_eq!(state(&app, crust), (CESSATION, true));
-        assert_eq!(state(&app, model), (DURATION, false));
-        assert_eq!(state(&app, in_flight), (DURATION, false));
+        assert_eq!(state(&app, crust), (Phase::Cessation, true));
+        assert_eq!(state(&app, model), (Phase::Duration, false));
+        assert_eq!(state(&app, in_flight), (Phase::Duration, false));
     }
 
     /// `RemoveProjectile` (0x00679B90): an id with no projectile (0x00679BC4 JZ) destroys nothing; the list is still taken.

@@ -1,13 +1,11 @@
 //! What the renderer is told: emitters, lights, shadows, the frame's effects, materials, scene objects.
 
-pub mod cloth_wind;
 pub mod display_gamma;
 pub mod emitter;
 pub mod emitter_update;
 pub mod frame_effects;
 pub mod frame_target;
 pub mod geodesic;
-pub mod gore;
 pub mod light_camera;
 pub mod lights;
 pub mod lod_band;
@@ -17,15 +15,11 @@ pub mod model_lod_level;
 pub mod model_node;
 pub mod particle_orientation;
 pub mod particle_pull;
-pub mod pillarbox;
 pub mod remote_material;
 pub mod scene_camera;
 pub mod scene_object;
-pub mod screenshot;
-pub mod selection_ring;
 pub mod shadow_maps;
 pub mod shadow_partition;
-pub mod speedtree_wind;
 pub mod splat_object_vertex_pool;
 pub mod texture_manager;
 pub mod tree_lod;

@@ -6815,11 +6815,11 @@ fn s_effects_holder_create_visual_0x00697830_waits_for_the_graphics() {
 /// (0x0079EC20) ends it and its area's does not; it is placed at no location (0x00697887).
 #[test]
 fn s_effects_holder_create_visual_0x00697830_makes_the_object_the_owner() {
-    use crate::rendering::visual_effect::{EffectObjects, ModelOf, model_object_id};
+    use crate::rendering::visual_effect::ending::EffectObjects;
     let (world, c) = holder_of_a_visual();
     let area = world.get(c).unwrap().area;
     assert!(draws_its_visuals(&world, c, true));
-    let e = EffectObjects::create(c, false, model_object_id(c, ModelOf::Own));
+    let e = EffectObjects::create(c, false, Some(c));
     assert_eq!(e.owner, Some(c));
     assert!(e.is_of(c));
     assert!(!e.is_of(area));

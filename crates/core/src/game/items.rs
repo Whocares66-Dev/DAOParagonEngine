@@ -24,6 +24,7 @@ pub(crate) mod equipment;
 pub(crate) mod inventory;
 pub(crate) mod item_props;
 pub mod loot;
+pub mod model_object;
 pub(crate) mod owner_told;
 pub mod runes;
 pub mod saved;

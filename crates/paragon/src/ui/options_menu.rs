@@ -107,7 +107,7 @@ pub fn apply(
     }
     t.subtitles = t.options.subtitles();
     // The Gamma option, applied to the whole picture (0x00412F1B, render/display_gamma.rs).
-    let want = crate::render::display_gamma::GammaOption(paragon_core::rendering::screenshot::gamma_of_slider(
+    let want = crate::render::display_gamma::GammaOption(paragon_core::app::screenshot::gamma_of_slider(
         t.options.number("VideoOptions.Gamma"),
     ));
     if *gamma != want {

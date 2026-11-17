@@ -123,7 +123,7 @@ pub trait Data {
         None
     }
     /// The lengths in seconds of the clips the visual of a row of the visual effects table plays, one for each phase
-    /// (cast, impact, duration, cessation: [`crate::rendering::visual_effect::CAST`] and on), 0 for a phase the row's
+    /// (cast, impact, duration, cessation: [`crate::rendering::visual_effect::phases::PLAYED`]), 0 for a phase the row's
     /// tree has no clip for: what `CCObject::AnimationLength` (0x00694E50, `AnimBase::GetNodeLengthById` 0x00A5F7A0)
     /// answers of the visual's own object for each phase's row; `FitDurationToVisual` (0x0079FA70) and
     /// `CCVisualEffect::GetStopMode` (0x007E9AD0) ask the rows 0x1F5 to 0x1F7. They are the lengths of the files the row's

@@ -72,7 +72,8 @@ pub(crate) fn remote_materials(
     // The owner lays an effect's material (0x00546350): only where a material of its takes the decal.
     let lay = |laid: &mut HashMap<Entity, Entity>, owner: Entity, effect: Entity| {
         let mut slot = laid.get(&owner).copied();
-        if paragon_core::rendering::scene_object::apply_remote_material(&mut slot, Some(effect), takes_decal(owner)) {
+        if paragon_core::rendering::remote_material::apply_remote_material(&mut slot, Some(effect), takes_decal(owner))
+        {
             laid.insert(owner, effect);
         }
     };
@@ -81,7 +82,7 @@ pub(crate) fn remote_materials(
     laid.retain(|_, effect| {
         let gone = (!effects.contains(*effect)).then_some(*effect);
         let mut slot = Some(*effect);
-        paragon_core::rendering::scene_object::remove_remote_material(&mut slot, gone.as_ref());
+        paragon_core::rendering::remote_material::remove_remote_material(&mut slot, gone.as_ref());
         slot.is_some()
     });
     for c in &list {
@@ -95,13 +96,13 @@ pub(crate) fn remote_materials(
             // The owner is told of the effect attached to it (slot 79, 0x00549970). Only the crust attach
             // (0x00543BD0) attaches an effect's object to the owner's GOB by an `ObjectAttachDependency`; here a
             // remote material is named by its effect.
-            let dependents = crust_attached(&e.asset).then_some(paragon_core::rendering::scene_object::Dependent {
+            let dependents = crust_attached(&e.asset).then_some(paragon_core::rendering::remote_material::Dependent {
                 object_attach: true,
                 child: c.entity,
             });
             if let Some((owner, child)) =
-                paragon_core::rendering::scene_object::on_attached(Some(c.owner), Some(c.entity))
-                && let Some(effect) = paragon_core::rendering::scene_object::on_object_attached(
+                paragon_core::rendering::remote_material::on_attached(Some(c.owner), Some(c.entity))
+                && let Some(effect) = paragon_core::rendering::remote_material::on_object_attached(
                     Some(&child),
                     e.remote.map(|_| child),
                     dependents.as_slice(),
@@ -209,10 +210,16 @@ struct Candidate {
 /// Whether an effect's attach is a crust's (0x0079D690: the row's CrustEffect and a crust map in its model; effect +0x440).
 /// Asked only of an effect made or about to be made on an owner drawn, so the owner, its model and the effect's object
 /// are there (the starts skip an owner not drawn before they ask), and the model itself is the caller's entity.
-pub(super) fn crust_attached(asset: &EffectAsset) -> bool {
+pub(crate) fn crust_attached(asset: &EffectAsset) -> bool {
     let crust_map = asset.effect.items.iter().any(|i| i.crust_hook.is_some());
-    paragon_core::rendering::scene_object::attach_to_owner_model(Some(Some(())), None, true, asset.row.crust, crust_map)
-        .is_some_and(|a| a.crust_attached())
+    paragon_core::rendering::visual_effect::placement::attach_to_owner_model(
+        Some(Some(())),
+        None,
+        true,
+        asset.row.crust,
+        crust_map,
+    )
+    .is_some_and(|a| a.crust_bound())
 }
 
 /// `VfxManager::ApplyRemoteMaterial` (0x0079ECA0) on the top effect `SelectTopEffectVisual` (0x0079F7A0) chose, by its key:

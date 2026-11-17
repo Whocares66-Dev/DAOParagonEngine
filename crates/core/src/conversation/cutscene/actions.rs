@@ -390,7 +390,7 @@ pub fn action_change_visibility_reset(world: &crate::world::World, object: Optio
 pub enum GoreTaker {
     /// The mapped creature's appearance, through `CAppearance::SetGore` (0x00747C40, [`crate::world::state::object::Object::set_gore`]: within 0
     /// and 1), which its model then draws as `CCCreature::ApplyGoreLevel` (0x006B73C0) reads it back: 0 with the
-    /// `ShowGore` option off ([`crate::rendering::gore::threshold`]).
+    /// `ShowGore` option off ([`crate::world::creature::gore::threshold`]).
     Appearance(u32),
     /// The actor's own model, through `SetModelGoreThreshold` (0x006B1BC0): the level as given, unclamped, and whatever
     /// the `ShowGore` option says, for no appearance's getter is asked.
