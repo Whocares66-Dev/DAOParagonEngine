@@ -174,7 +174,7 @@ pub fn char_gen_end(
             CharGenEndStep::AiMasterUpdate => {
                 let mut scripts = super::InstallScripts {
                     install,
-                    cache: &mut cache.0,
+                    cache: &cache.0,
                 };
                 let data = super::install_data::InstallData::new(install, talks);
                 log.extend(paragon_core::scripting::events::dispatch(&mut world.0, &mut scripts, Some(&data)).log);
@@ -286,7 +286,7 @@ mod chargen_tests {
         // origin's area), delivered as the frame's dispatcher does.
         let mut scripts = InstallScripts {
             install: &install,
-            cache: &mut cache.0,
+            cache: &cache.0,
         };
         let data = InstallData::new(&install, None);
         paragon_core::scripting::events::dispatch(&mut world.0, &mut scripts, Some(&data));

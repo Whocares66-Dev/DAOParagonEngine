@@ -377,9 +377,58 @@ impl ScriptTrace {
     }
 }
 
-/// The scripts read so far, by name, shared by the event dispatcher and the conversations.
-#[derive(Resource, Default)]
-pub struct ScriptCache(HashMap<String, Option<Arc<paragon_core::scripting::machine::Script>>>);
+/// The scripts read so far, by name, shared by the event dispatcher, the conversations and the machine installed in the
+/// script world ([`InstallHost`]). Locked for one load at a time, never across a script's run: a run may raise an event
+/// at once, whose handler loads in turn.
+#[derive(Resource, Default, Clone)]
+pub struct ScriptCache(Arc<std::sync::Mutex<HashMap<String, Option<Arc<paragon_core::scripting::machine::Script>>>>>);
+
+/// The install's scripts and tables as the script world's own machine (`paragon_core::scripting::delivery::ScriptHost`,
+/// the exe's one `CVirtualMachine`): what core runs an event with when it is raised at once inside a call that was
+/// handed no scripts (`World::deliver_now`, `AIMaster::DeliverNow` 0x0064AD80).
+pub(crate) struct InstallHost {
+    install: Arc<daolib_sys::Index>,
+    talks: Option<crate::conversation::dialogue::talks::Talks>,
+    cache: ScriptCache,
+}
+
+impl paragon_core::scripting::delivery::ScriptHost for InstallHost {
+    fn with(
+        &self,
+        run: &mut dyn FnMut(
+            &mut dyn paragon_core::scripting::events::Scripts,
+            Option<&dyn paragon_core::world::game::Data>,
+        ),
+    ) {
+        let mut scripts = InstallScripts {
+            install: &self.install,
+            cache: &self.cache.0,
+        };
+        let data = InstallData::new(&self.install, self.talks.as_ref());
+        run(&mut scripts, Some(&data));
+    }
+}
+
+/// Installs the script world's machine where it has none, and again once the talk tables exist: before any system of
+/// the frame calls into core.
+fn ensure_script_host(
+    install: Option<Res<crate::world::level::Install>>,
+    mut world: ResMut<ScriptWorld>,
+    cache: Res<ScriptCache>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
+    mut with_talks: Local<bool>,
+) {
+    let Some(install) = install else { return };
+    if world.0.has_script_host() && *with_talks == talks.is_some() {
+        return;
+    }
+    *with_talks = talks.is_some();
+    world.0.set_script_host(Arc::new(InstallHost {
+        install: install.0.clone(),
+        talks: talks.as_deref().cloned(),
+        cache: cache.clone(),
+    }));
+}
 
 /// Runs a script at once for `caller` (`OBJECT_SELF`), as the engine's RunScript does for a
 /// conversation's condition or action (0x00A31E70): the int it returns, if it returns one.
@@ -409,7 +458,7 @@ pub(crate) fn run_now_in(
     // name given with its extension finds no script and the run answers 0.
     let mut scripts = InstallScripts {
         install,
-        cache: &mut cache.0,
+        cache: &cache.0,
     };
     let script = scripts.load(name).ok_or_else(|| format!("no script {name}"))?;
     let data = InstallData::new(install, talks);
@@ -473,7 +522,7 @@ pub fn event_now_with(
     }
     let mut scripts = InstallScripts {
         install,
-        cache: &mut cache.0,
+        cache: &cache.0,
     };
     let script = scripts.load(&name).ok_or_else(|| format!("no script {name}"))?;
     let data = InstallData::new(install, talks);
@@ -499,7 +548,7 @@ pub(crate) fn queue_player_order(
 ) -> bool {
     let mut scripts = InstallScripts {
         install,
-        cache: &mut cache.0,
+        cache: &cache.0,
     };
     let data = InstallData::new(install, talks);
     let (queued, log) = paragon_core::game::combat::modal::queue_player_command_now(
@@ -537,7 +586,7 @@ pub(crate) fn with_world_functions<T>(
 ) -> T {
     let mut scripts = InstallScripts {
         install,
-        cache: &mut cache.0,
+        cache: &cache.0,
     };
     let data = InstallData::new(install, talks);
     let mut functions = paragon_core::scripting::commands::Functions::new(world);
@@ -572,6 +621,8 @@ impl Plugin for ScriptPlugin {
         app.init_resource::<ScriptWorld>()
             .init_resource::<ScriptCache>()
             .init_resource::<ScriptTrace>()
+            .add_systems(PreStartup, ensure_script_host)
+            .add_systems(First, ensure_script_host)
             .add_message::<crate::audio::creature_sound::ProjectileSound>()
             .add_message::<crate::audio::creature_sound::StopAllSounds>()
             .add_message::<PlayRow>()
@@ -802,14 +853,15 @@ fn tutorial_option(
 /// taken by the machine, each once; one that does not read or decode is named in the log once.
 struct InstallScripts<'a> {
     install: &'a daolib_sys::Index,
-    cache: &'a mut HashMap<String, Option<Arc<paragon_core::scripting::machine::Script>>>,
+    cache: &'a std::sync::Mutex<HashMap<String, Option<Arc<paragon_core::scripting::machine::Script>>>>,
 }
 
 impl InstallScripts<'_> {
     /// `load`, a failure reported at `level` (a list script's absence is expected: `load_list_script`).
     fn load_reporting(&mut self, name: &str, quiet: bool) -> Option<Arc<paragon_core::scripting::machine::Script>> {
         let key = name.to_ascii_lowercase();
-        if let Some(found) = self.cache.get(&key) {
+        let mut cache = self.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(found) = cache.get(&key) {
             return found.clone();
         }
         let made = load_script(self.install, &key);
@@ -821,7 +873,7 @@ impl InstallScripts<'_> {
             }
         }
         let made = made.ok().map(Arc::new);
-        self.cache.insert(key, made.clone());
+        cache.insert(key, made.clone());
         made
     }
 }
@@ -872,13 +924,13 @@ fn load_script(install: &daolib_sys::Index, name: &str) -> Result<paragon_core::
 pub(crate) fn exit_area(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
-    mut cache: ResMut<ScriptCache>,
+    cache: Res<ScriptCache>,
     mut trace: ResMut<ScriptTrace>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
 ) {
     let mut scripts = InstallScripts {
         install: &install.0,
-        cache: &mut cache.0,
+        cache: &cache.0,
     };
     let data = InstallData::new(&install.0, talks.as_deref());
     let done = paragon_core::scripting::events::controlled_exits_area(&mut world.0, &mut scripts, Some(&data));
@@ -958,7 +1010,7 @@ pub(crate) fn run_scripts(
     }
     let mut scripts = InstallScripts {
         install: &install.0,
-        cache: &mut cache.0,
+        cache: &cache.0,
     };
     let data = InstallData::new(&install.0, talks.as_deref());
     // AIMaster::Update's drain (0x0064AE30): within its time budget, the rest left for the next frame; none in a frame

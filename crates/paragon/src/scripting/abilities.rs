@@ -1299,6 +1299,67 @@ mod cast_end_tests {
         abilities.carry_out(object, state, &mut body).0
     }
 
+    /// A script machine with one script under every name: it keeps the handled event's ints 0 and 1 in its object's
+    /// locals `i0` and `i1`.
+    struct KeepsEventInts(std::sync::Arc<paragon_core::scripting::machine::Script>);
+
+    impl paragon_core::scripting::events::Scripts for KeepsEventInts {
+        fn load(&mut self, _name: &str) -> Option<std::sync::Arc<paragon_core::scripting::machine::Script>> {
+            Some(self.0.clone())
+        }
+    }
+
+    impl paragon_core::scripting::delivery::ScriptHost for KeepsEventInts {
+        fn with(
+            &self,
+            run: &mut dyn FnMut(
+                &mut dyn paragon_core::scripting::events::Scripts,
+                Option<&dyn paragon_core::world::game::Data>,
+            ),
+        ) {
+            run(&mut KeepsEventInts(self.0.clone()), None);
+        }
+    }
+
+    /// Installs [`KeepsEventInts`] and gives `object` a script, so an event delivered to it inside a call (a command's
+    /// COMMAND_COMPLETE at its end) leaves its type and status in the object's locals.
+    fn keep_event_ints(world: &mut World, object: u32) {
+        use paragon_core::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_INTEGER, SET_LOCAL_INT};
+        use paragon_core::scripting::machine::{Op, Script};
+        use paragon_core::scripting::value::Value;
+        let mut ops = Vec::new();
+        for i in 0..2 {
+            ops.extend([
+                Op::Const(Value::Int(i)),
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_INTEGER,
+                    args: 2,
+                },
+                Op::Const(Value::String(format!("i{i}").into())),
+                Op::SelfObject,
+                Op::Action {
+                    command: SET_LOCAL_INT,
+                    args: 3,
+                },
+            ]);
+        }
+        ops.push(Op::Retn);
+        world.set_script_host(std::sync::Arc::new(KeepsEventInts(std::sync::Arc::new(
+            Script::assemble("keeps", ops),
+        ))));
+        world.get_mut(object).unwrap().script = "keeps".into();
+    }
+
+    /// The ints 0 and 1 of the event `object`'s script last handled ([`keep_event_ints`]).
+    fn kept_event_ints(world: &World, object: u32) -> (Option<i32>, Option<i32>) {
+        let ints = &world.get(object).unwrap().locals.ints;
+        (ints.get("i0").copied(), ints.get("i1").copied())
+    }
+
     /// The events due now, as the next frame's dispatcher takes them: (kind, ints).
     fn due(world: &mut World) -> Vec<(i32, Vec<i32>)> {
         std::iter::from_fn(|| world.next_due_to())
@@ -1368,6 +1429,7 @@ mod cast_end_tests {
         let Some(install) = install() else { return };
         let mut world = ScriptWorld(World::default());
         let (caster, target, state) = casting(&mut world.0);
+        keep_event_ints(&mut world.0, caster);
         world.0.get_mut(target).unwrap().position = Vec3::new(10.0, 0.0, 0.0).core();
         let (mut cache, mut trace) = (ScriptCache::default(), ScriptTrace::default());
         let mut abilities = Abilities {
@@ -1400,11 +1462,12 @@ mod cast_end_tests {
                 .iter()
                 .all(|(kind, _)| *kind != paragon_core::game::combat::ability::ABILITY_CAST_START)
         );
-        let complete = events
-            .iter()
-            .find(|(kind, _)| *kind == COMMAND_COMPLETE)
-            .expect("the use completed");
-        assert_eq!(complete.1[..2], [USE_ABILITY, -1]);
+        // Its COMMAND_COMPLETE ran inside the end (`RunEventScript` at 0x00743EFA): the handler saw the type and status.
+        assert_eq!(
+            kept_event_ints(&world.0, caster),
+            (Some(USE_ABILITY), Some(-1)),
+            "the use completed"
+        );
     }
 
     /// #304: a hurlock with mace and shield (apr_base 16, WS.anb) has its talents' cast rows in its weapon set's tree, as
@@ -1493,15 +1556,13 @@ mod cast_end_tests {
         assert!(world.0.finished(caster));
         assert!(due(&mut world.0).iter().all(|(kind, _)| *kind != COMMAND_COMPLETE));
         // The next step's head ends it (`end_finished_command`, at its turn in the world pass), then the runner lets it go.
+        keep_event_ints(&mut world.0, caster);
         world.0.advance_step();
         assert!(world.0.get(caster).unwrap().current.is_none());
         assert!(frame(&mut world, &install, caster, state).is_none());
-        let completes: Vec<_> = due(&mut world.0)
-            .into_iter()
-            .filter(|(kind, _)| *kind == COMMAND_COMPLETE)
-            .collect();
-        assert_eq!(completes.len(), 1);
-        assert_eq!(completes[0].1[..2], [USE_ABILITY, SUCCESSFUL]);
+        // Its COMMAND_COMPLETE ran inside the end (`RunEventScript` at 0x00743EFA), and none waits on the queue.
+        assert_eq!(kept_event_ints(&world.0, caster), (Some(USE_ABILITY), Some(SUCCESSFUL)));
+        assert!(due(&mut world.0).iter().all(|(kind, _)| *kind != COMMAND_COMPLETE));
     }
 }
 

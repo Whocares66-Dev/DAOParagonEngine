@@ -230,12 +230,21 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         e.objects = list.iter().filter_map(Value::as_u64).map(|id| id as u32).collect();
     }
     e.ints = ints;
-    let at = script.now + delay;
-    script.queue(paragon_core::scripting::events::Queued {
-        at,
-        event: e,
-        script: None,
-    });
+    if delay == 0.0 {
+        // As a script's SignalEvent with its immediate flag (`AIMaster::DeliverNow` 0x0064AD80): the handler has run when
+        // this answers, in a paused game and in a mode that does not run the world too.
+        script.deliver_now(object, e, None);
+    } else {
+        let at = script.now + delay;
+        script.queue_to(
+            object,
+            paragon_core::scripting::events::Queued {
+                at,
+                event: e,
+                script: None,
+            },
+        );
+    }
     Ok(json!({ "object": object }))
 }
 
