@@ -10,7 +10,8 @@
 //! What it holds: nothing of its own. The state is the controller's ([`MovementController`]); an update is handed the
 //! creature's [`UndrawnFrame`] and writes the creature's new place into it.
 //!
-//! What happens, in order ([`MovementController::update_undrawn`]):
+//! What happens, in order ([`MovementController::update_undrawn`]): the controller's one update
+//! ([`MovementController::update`], [`super::frame_update`]) with no movement animation:
 //! 1. a controller given a way and not yet moving sets off;
 //! 2. the frame's step, the one a drawn creature takes too ([`MovementController::step_frame`]): nothing for a
 //!    controller with no state, which says so; else the speed, one step along the path or the driven direction, the
@@ -19,17 +20,16 @@
 //! 4. the ends: with no clip to wait for, a stop is over in the update that began it, and a standing turn once the
 //!    creature faces the way asked.
 //!
+//! The creature is put at the frame's place only where the controller had a state to step.
+//!
 //! In the exe: `MovementController::Update` 0x00A644E0 for a controller whose drawn byte (+0x74) is clear: no anim
 //! controller is updated between the step and the ends. Its callers for such a creature are the command steps:
 //! `CSSubActionHandler::MoveUpdate` 0x007A9130 (the call at 0x007A950A, [`crate::game::carry_out`]'s move) and
 //! `TurnToward` 0x007A51F0 (0x007A53D6, [`MovementController::turn_toward_update`]).
 //!
-//! Not here: what a drawn creature's update has between the step and the ends, the movement's animation
-//! (`UpdateAnimController` 0x00A63CE0: the start, stop and turn clips and their root motion, the loops' weights), and the
-//! capsule after it (`UpdateController` 0x006B6880). The app's walk system runs those around the same step
-//! (crates/paragon/src/movement/walk/walk_system.rs).
+//! Not here: the capsule a drawn creature is moved by after its update (`UpdateController` 0x006B6880, the app's walk
+//! system, crates/paragon/src/movement/walk/walk_system.rs).
 
-use crate::ai::movement::Motion;
 use crate::ai::movement::frame_step::Frame;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::math::Vec3;
@@ -63,10 +63,6 @@ impl<N> MovementController<N> {
     /// A way given and not yet set off sets off first: the exe's move update sets the moving state itself before it
     /// makes the frame (`SetMoving`, 0x007A93D0), where ours leaves it to whichever update steps the controller.
     pub fn update_undrawn(&mut self, undrawn: &mut UndrawnFrame<'_>) -> bool {
-        let has_way = self.next < self.path.len() || self.driving().is_some();
-        if has_way && self.motion != Motion::Moving {
-            self.set_off();
-        }
         let mut frame = Frame {
             ms: undrawn.ms,
             position: undrawn.position,
@@ -77,27 +73,11 @@ impl<N> MovementController<N> {
             drawn: NOT_DRAWN,
             aim: undrawn.aim,
         };
-        if self.step_frame(&mut frame, None).is_none() {
-            return false;
+        let updated = self.update(&mut frame, None);
+        if updated.stepped {
+            undrawn.position = frame.position;
         }
-        undrawn.position = frame.position;
-        // The creature's facing is the frame's (the move update's `SetOrientation`).
-        self.orientation = frame.orientation;
-        self.end_stop_or_turn_undrawn();
-        true
-    }
-
-    /// The update's tail for a creature not drawn (0x00A64575 on): a stop is over at once, the drawn byte being
-    /// clear (0x00A64580), and its desired facing is asked again, which begins a standing turn where the stop left
-    /// the creature off it; a standing turn is over once the creature faces the way asked.
-    fn end_stop_or_turn_undrawn(&mut self) {
-        // No clip is held for a creature that plays none.
-        const CLIP_HELD: bool = false;
-        if self.stop_over(NOT_DRAWN, CLIP_HELD) {
-            self.end_stop(NOT_DRAWN, CLIP_HELD);
-        } else {
-            self.end_turn_when_faced(NOT_DRAWN, CLIP_HELD, self.orientation);
-        }
+        updated.stepped
     }
 }
 

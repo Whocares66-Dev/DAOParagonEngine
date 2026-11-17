@@ -8,6 +8,7 @@ use crate::math::Vec2;
 use crate::math::Vec3;
 pub mod controller;
 pub mod frame_step;
+pub mod frame_update;
 pub mod motion;
 pub mod movement_controller;
 pub mod path_search;

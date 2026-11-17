@@ -22,7 +22,8 @@
 //! In the exe: the first half of `MovementController::Update` 0x00A644E0 (to the call of `UpdateAnimController`
 //! 0x00A63CE0), with `StepPosition` 0x00A63D50, `FollowPath` 0x00A64350, `UpdateSpeed` 0x00A635D0, `SlopeFactor` 0x00A63450,
 //! `AdvanceAlongPath` 0x00A63F40 and `TurnTowardMovement` 0x00A63B20. The second half (the anim controller's update and the
-//! ends of a stop and a standing turn) is the caller's: the app's walk for a creature drawn, `update_undrawn` for one not.
+//! ends of a stop and a standing turn) is the caller's: the controller's one update, `MovementController::update`
+//! (frame_update.rs).
 
 use crate::ai::movement::FollowPathInput;
 use crate::ai::movement::Motion;
