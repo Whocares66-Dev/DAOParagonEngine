@@ -1551,7 +1551,10 @@ mod tests {
             kind: 4,
             duration_type: 3,
             creator: id,
-            ints: vec![77],
+            script: paragon_core::game::effects::Arguments {
+                ints: vec![77],
+                ..paragon_core::game::effects::Arguments::default()
+            },
             ..Default::default()
         };
         world
@@ -1600,7 +1603,7 @@ mod tests {
         assert_eq!(
             (
                 item.effects.with_invalid()[0].id,
-                item.effects.with_invalid()[0].ints.clone()
+                item.effects.with_invalid()[0].script.ints.clone()
             ),
             (900, vec![77])
         );

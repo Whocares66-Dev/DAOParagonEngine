@@ -138,7 +138,7 @@ pub(crate) fn drive_leader(
         let data = install
             .as_deref()
             .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-        paragon_core::game::effects::effects_flags(
+        paragon_core::game::effects::queries::effects_flags(
             &world.0,
             data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
             o.0,

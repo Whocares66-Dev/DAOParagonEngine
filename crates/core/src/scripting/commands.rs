@@ -1985,7 +1985,7 @@ mod tests {
             let Some(EngineData::Effect(effect)) = w.engine(e.id) else {
                 panic!("no effect")
             };
-            assert_eq!(effect.strings, ["my_script"]);
+            assert_eq!(effect.script.strings, ["my_script"]);
             assert_eq!(effect.creator, hero);
         }
 

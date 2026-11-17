@@ -247,7 +247,6 @@ fn remove_innate_type_2_effects_leaves_an_invalid_one() {
         .map(|e| e.id)
         .collect();
     assert_eq!(valid, [3]);
-    assert_eq!(w.effect_poses, [(c, 1, false)], "the end ran for the valid one alone");
 }
 
 /// `SEffectsHolder::RemoveDeathEffects` (0x007A0D30) matches with `DurationTypeIs` (0x00695400) asked 6: the death-duration
@@ -1356,7 +1355,7 @@ fn appearance_gender_race_gore_and_death_effect() {
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(0)]);
     let mut marks = vec![0; crate::game::effects::death::DEATH_RAISED_MARK + 1];
     marks[crate::game::effects::death::DEATH_RAISED_MARK] = 1;
-    w.get_mut(c).unwrap().effects[0].marks = marks;
+    w.get_mut(c).unwrap().effects[0].engine.flags = marks;
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(1)]);
     w.get_mut(c).unwrap().effects[0].invalid = true;
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(0)]);

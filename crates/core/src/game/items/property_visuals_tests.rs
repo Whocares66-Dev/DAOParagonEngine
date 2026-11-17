@@ -8,7 +8,8 @@
 //! visual is always shown. Taking a property off takes its effect off the wearer and its visual off the item, the picture
 //! stopped at once.
 
-use crate::game::effects::{DURATION_EQUIPPED, NO_PROPERTY_VFX, TYPE_VISUAL_EFFECT};
+use crate::game::effects::property_vfx::NO_PROPERTY_VFX;
+use crate::game::effects::{DURATION_EQUIPPED, TYPE_VISUAL_EFFECT};
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::world::World;
@@ -284,7 +285,7 @@ fn an_on_hit_visual_is_a_visual_effect_on_the_item() {
     let e = effects[0];
     assert_eq!(e.kind, TYPE_VISUAL_EFFECT);
     assert_eq!(e.duration_type, DURATION_EQUIPPED);
-    assert_eq!(e.ints, vec![5001]);
+    assert_eq!(e.script.ints, vec![5001]);
     assert_eq!(e.ability, 11);
     assert_eq!(e.creator, item);
     assert!(f.world.get(hero).unwrap().effects.is_empty());
@@ -555,7 +556,7 @@ fn a_ghosts_hand_item_wears_the_ghost_visual() {
     for e in effects.iter() {
         assert_eq!(e.kind, TYPE_VISUAL_EFFECT);
         assert_eq!(e.duration_type, DURATION_EQUIPPED);
-        assert_eq!(e.ints.first().copied(), Some(GHOST_VFX_ROW));
+        assert_eq!(e.script.ints.first().copied(), Some(GHOST_VFX_ROW));
         assert_eq!(e.ability, GHOST_ABILITY);
         assert_eq!(e.creator, item);
     }

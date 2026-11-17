@@ -351,8 +351,11 @@ mod tests {
     /// Queues a temporary camera shake effect with its four floats and its length in seconds.
     fn shake_effect(app: &mut App, floats: [f32; 4], seconds: f32) {
         let effect = EffectData {
-            floats: floats.to_vec(),
-            duration: seconds,
+            duration_ms: (seconds * paragon_core::ai::ai_slice::MS_PER_SECOND) as i32,
+            script: paragon_core::game::effects::Arguments {
+                floats: floats.to_vec(),
+                ..paragon_core::game::effects::Arguments::default()
+            },
             ..EffectData::default()
         };
         app.world_mut()

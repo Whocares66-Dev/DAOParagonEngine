@@ -64,8 +64,11 @@ pub(crate) mod tests {
                 kind: 1012,
                 creator: item,
                 duration_type: DURATION_EQUIPPED,
-                ints: vec![3, 0],
-                floats: vec![1.0, 0.0],
+                script: crate::game::effects::Arguments {
+                    ints: vec![3, 0],
+                    floats: vec![1.0, 0.0],
+                    ..crate::game::effects::Arguments::default()
+                },
                 ..Default::default()
             });
         }

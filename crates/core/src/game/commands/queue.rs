@@ -56,7 +56,7 @@ fn respects_hold_position(data: Option<&dyn crate::world::game::Data>, kind: i32
 /// respects hold position (commands.gda). The drive (0x007A8C20) and the move update's answer ([`filter_move_result`])
 /// ask it.
 pub fn move_blocked_by_hold_position(world: &World, data: Option<&dyn crate::world::game::Data>, object: u32) -> bool {
-    if crate::game::effects::effects_flags(world, data, object)
+    if crate::game::effects::queries::effects_flags(world, data, object)
         & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED
         != 0
     {
@@ -1800,7 +1800,10 @@ mod commands_tests {
             let id = w.keep(crate::world::state::engine_structures::EngineData::Effect(
                 crate::game::effects::EffectData {
                     kind: 2,
-                    ints: vec![77],
+                    script: crate::game::effects::Arguments {
+                        ints: vec![77],
+                        ..crate::game::effects::Arguments::default()
+                    },
                     ..Default::default()
                 },
             ));
@@ -1820,7 +1823,7 @@ mod commands_tests {
                 .find(|e| e.kind == 2)
                 .unwrap()
                 .clone();
-            assert_eq!(e.ints.first(), Some(&SHIMMER_ROW));
+            assert_eq!(e.script.ints.first(), Some(&SHIMMER_ROW));
             let handed = {
                 let shown = w.visuals.shown();
                 w.visuals.forget_shown();

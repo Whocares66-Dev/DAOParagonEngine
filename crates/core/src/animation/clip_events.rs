@@ -324,8 +324,10 @@ fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &
             });
         }
         // The effects' readers (`OnAnimEventDecapitateVFX` 0x006A5C10, `OnAnimEventDeathblowDamage` 0x006A62F0).
-        ClipEventKind::DecapitateBlood => crate::game::effects::on_anim_event_decapitate_vfx(f, creature),
-        ClipEventKind::DeathblowDamage => crate::game::effects::on_anim_event_deathblow_damage(f, creature, text),
+        ClipEventKind::DecapitateBlood => crate::game::effects::engine_adds::on_anim_event_decapitate_vfx(f, creature),
+        ClipEventKind::DeathblowDamage => {
+            crate::game::effects::engine_adds::on_anim_event_deathblow_damage(f, creature, text)
+        }
         ClipEventKind::VictimAttach | ClipEventKind::AttackerAttach => {
             // `CCCreature::OnAttachPointEvent` 0x0069E5B0.
             let kind = event.kind.id() as i32;

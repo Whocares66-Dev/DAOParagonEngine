@@ -5,7 +5,6 @@ use crate::save::savegame::world_restore::{APPEARANCE_RACE_INDEX, RACES_TABLE};
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use daolib_sys::save::{SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedStore, Var, VarValue};
-use paragon_core::ai::ai_slice::MS_PER_SECOND;
 use paragon_core::game::effects::EffectData;
 use paragon_core::game::items::saved::Holding;
 use paragon_core::scripting::commands::Functions;
@@ -43,74 +42,9 @@ pub(crate) fn set_vars(over: &mut Locals, vars: &[Var]) {
     }
 }
 
-/// The arrays of a saved effect no script command reads, kept to be written back whole: none
-/// where all four are empty.
-fn kept_arrays(e: &SavedEffect) -> Option<Box<paragon_core::game::effects::KeptArrays>> {
-    let kept = paragon_core::game::effects::KeptArrays {
-        engine_strings: e.engine.strings.clone(),
-        engine_quaternions: e.engine.quaternions.clone(),
-        bools: e.data.bools.clone(),
-        quaternions: e.data.quaternions.clone(),
-    };
-    (kept != paragon_core::game::effects::KeptArrays::default()).then(|| Box::new(kept))
-}
-
-/// An effect as a save holds it, `CGameEffect::ReadFromSave` (0x00A656F0), its GFF4 branch (the block reference's first
-/// word not 0, 0x00A65705; the other branch reads a GFF3 struct by label, which no save DAOLib hands over is): id 0x40E5
-/// (+0x20), type 0x40E6 (+0x24), duration type 0x40E7 (+0x28), duration 0x40E8 (+0x2C), time index 0x40EA (+0x30),
-/// animation 0x40EB (+0x34), priority 0x40EC (+0x38), creator 0x40ED (+0x40, `SetCreator` 0x00A65250 only stores it),
-/// ability 0x40EE (+0x44), flags 0x40F3 (+0x3C), the script data 0x4100 (the effect's own `CDataArrays`, 0x00A659A4) and
-/// the engine data 0x40F0 (the second at +0x54, 0x00A658E6). The effect is only filled, not applied.
-///
-/// Left: where the save has 0x40F1 (`HasField` at 0x00A6582B), the exe stores it at +0x78 (0x00A6584C); `SavedEffect`
-/// has no such field and none is taken here. +0x78 is the id of the area of effect the effect made:
-/// `ApplyAreaOfEffect` (0x007A0230) writes it at 0x007A04A6 right after storing the same id as the script data's object
-/// 0 (0x007A049A), and `RemoveAreaOfEffect` (0x007A0520) puts both back to -1 (0x007A0588, 0x007A058F). Paragon keeps
-/// no second copy of it: `apply_area_of_effect` (core combat/aoe.rs) reads object 0 where the exe reads +0x78, and
-/// object 0 comes back here with the script data.
+/// An effect as a save holds it, listed and not applied ([`paragon_data::saved_effects::effect`]).
 pub(super) fn effect_of(e: &SavedEffect) -> EffectData {
-    let vectors = |v: &[[f32; 3]]| {
-        v.iter()
-            .copied()
-            .map(paragon_core::math::Vec3::from_array)
-            .collect::<Vec<_>>()
-    };
-    EffectData {
-        id: e.id,
-        kind: e.kind,
-        creator: e.creator,
-        ability: e.ability,
-        duration_type: e.duration_type,
-        duration: e.duration,
-        flags: e.flags,
-        // The engine set's bools are its flag list (`CDataArrays` +0xC, what `GetFlag` 0x00A5A280 reads).
-        marks: e.engine.bools.clone(),
-        animation: e.animation,
-        // 0x40EC into +0x38 (`CGameEffect::ReadFromSave` 0x00A656F0).
-        priority: e.priority,
-        ints: e.data.ints.clone(),
-        floats: e.data.floats.clone(),
-        objects: e.data.objects.clone(),
-        strings: e.data.strings.clone(),
-        vectors: vectors(&e.data.vectors),
-        kept: kept_arrays(e),
-        engine: paragon_core::game::effects::EngineArguments {
-            ints: e.engine.ints.clone(),
-            floats: e.engine.floats.clone(),
-            objects: e.engine.objects.clone(),
-            vectors: vectors(&e.engine.vectors),
-        },
-        invalid: false,
-        top_skipped: false,
-        // The visual's handle (+0x74) is not saved: the visuals of a loaded object's effects are made once its list is
-        // filled (`visuals::make_loaded`).
-        visual: paragon_core::game::effects::Visual::None,
-        // The started byte (+0x50) is not saved: the holder's first update after the load starts the effect.
-        started: false,
-        // 0x40EA into +0x30 as it is, for an effect of any duration type (`CGameEffect::ReadFromSave` 0x00A656F0); the
-        // save's record has seconds.
-        elapsed_ms: (e.time_index * MS_PER_SECOND).round() as i32,
-    }
+    paragon_data::saved_effects::effect(e)
 }
 
 pub(super) fn item_of(i: &SavedItem) -> paragon_core::game::items::saved::SavedItem {
@@ -1779,7 +1713,7 @@ mod tests {
     fn read_from_save_the_duration_type_and_duration_are_the_saves() {
         let e = effect_of(&saved_effect());
         assert_eq!(e.duration_type, paragon_core::game::effects::DURATION_TEMPORARY);
-        assert_eq!(e.duration, 12.0);
+        assert_eq!(e.duration_ms, 12_000);
         assert_eq!(
             e.visual,
             paragon_core::game::effects::Visual::None,
@@ -1827,24 +1761,23 @@ mod tests {
     fn read_from_save_the_script_data_and_the_engine_data_are_kept_apart() {
         use paragon_core::math::Vec3;
         let e = effect_of(&saved_effect());
-        assert_eq!(e.ints, [7, 8]);
-        assert_eq!(e.floats, [1.5, 2.5]);
-        assert_eq!(e.objects, [21, 22]);
-        assert_eq!(e.strings, ["script"]);
+        assert_eq!(e.script.ints, [7, 8]);
+        assert_eq!(e.script.floats, [1.5, 2.5]);
+        assert_eq!(e.script.objects, [21, 22]);
+        assert_eq!(e.script.strings, ["script"]);
         assert_eq!(
-            e.vectors,
+            e.script.vectors,
             [Vec3::from_array([4.0, 5.0, 6.0]), Vec3::from_array([0.25, 0.0, 0.0])]
         );
         assert_eq!(e.engine.ints, [1, 2, 3]);
         assert_eq!(e.engine.floats, [0.5]);
         assert_eq!(e.engine.objects, [9]);
         assert_eq!(e.engine.vectors, [Vec3::from_array([1.0, 2.0, 3.0])]);
-        let kept = e.kept.expect("the arrays no command reads are kept");
-        assert_eq!(kept.bools, [0, 1]);
-        assert_eq!(kept.quaternions, [[1.0, 0.0, 0.0, 0.0]]);
-        assert_eq!(e.marks, [1], "the engine set's bools are its flag list");
-        assert_eq!(kept.engine_strings, ["engine"]);
-        assert_eq!(kept.engine_quaternions, [[0.0, 0.0, 0.0, 1.0]]);
+        assert_eq!(e.script.flags, [0, 1]);
+        assert_eq!(e.script.quaternions, [[1.0, 0.0, 0.0, 0.0]]);
+        assert_eq!(e.engine.flags, [1], "the engine set's bools are its flag list");
+        assert_eq!(e.engine.strings, ["engine"]);
+        assert_eq!(e.engine.quaternions, [[0.0, 0.0, 0.0, 1.0]]);
     }
 
     /// The read only fills the effect (the function calls field readers, `SetCreator` and `CDataArrays::ReadFromSave`
@@ -1853,7 +1786,7 @@ mod tests {
     fn read_from_save_the_effect_is_only_filled() {
         let e = effect_of(&saved_effect());
         assert!(!e.invalid && !e.top_skipped && !e.visual.is_made());
-        assert_eq!(e.marks, saved_effect().engine.bools);
+        assert_eq!(e.engine.flags, saved_effect().engine.bools);
     }
 
     /// The engine set's flags are one list (`CDataArrays` +0xC of the effect's second set at +0x54): `CDataArrays::ReadFromSave`
@@ -1886,8 +1819,8 @@ mod tests {
     fn write_to_save_a_flag_set_after_a_load_is_in_the_next_save() {
         const FLAG: usize = 3;
         let mut e = effect_of(&saved_effect());
-        e.marks.resize(FLAG + 1, 0);
-        e.marks[FLAG] = 1;
+        e.engine.flags.resize(FLAG + 1, 0);
+        e.engine.flags[FLAG] = 1;
         let written = crate::save::capture::object_records::effects_of(&vec![e].into());
         assert_eq!(written[0].engine.bools, [1, 0, 0, 1]);
     }

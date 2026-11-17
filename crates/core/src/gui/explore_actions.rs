@@ -202,7 +202,7 @@ pub fn creature_cursor_name(world: &World, data: Option<&dyn Data>, creature: u3
             let flags = if world.party() == OBJECT_INVALID {
                 0
             } else {
-                crate::game::effects::common_effect_flags(world, data)
+                crate::game::effects::queries::common_effect_flags(world, data)
             };
             if flags & crate::game::effects::FLAG_DISABLE_COMBAT != 0 {
                 CURSOR_STANDARD

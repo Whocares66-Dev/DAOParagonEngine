@@ -255,7 +255,7 @@ pub fn die_if_saved_dead(f: &mut Functions<'_>, o: u32) {
     let dead_on_top = f
         .world
         .get(o)
-        .is_some_and(|x| x.kind == ObjectType::Creature && crate::game::effects::has_top_death_effect(x, false));
+        .is_some_and(|x| x.kind == ObjectType::Creature && crate::game::effects::death::has_top_death_effect(x, false));
     if dead_on_top && crate::world::properties::health_of(f.world, o) > 0 {
         f.set_property(o, HEALTH, CURRENT, 0.0);
     }

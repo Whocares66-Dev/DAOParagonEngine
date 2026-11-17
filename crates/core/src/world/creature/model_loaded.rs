@@ -40,7 +40,7 @@ pub fn on_created(f: &mut Functions, creature: u32) {
     on_model_loaded(f.world, creature, MODEL_LOADED); // LoadAppearance 0x006C1E00 at 0x006C20CD
     if f.world
         .get(creature)
-        .is_some_and(|o| crate::game::effects::has_top_death_effect(o, false))
+        .is_some_and(|o| crate::game::effects::death::has_top_death_effect(o, false))
     {
         f.add_marker(creature); // CALL 0x0069B900 at 0x006C212D
     }

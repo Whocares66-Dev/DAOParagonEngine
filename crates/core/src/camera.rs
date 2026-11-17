@@ -980,8 +980,11 @@ mod tests {
     /// Fixture: a camera shake effect of `ms` milliseconds (+0x2C) with its own floats.
     fn shake_effect(ms: i32, floats: &[f32]) -> crate::game::effects::EffectData {
         crate::game::effects::EffectData {
-            duration: ms as f32 / crate::ai::ai_slice::MS_PER_SECOND,
-            floats: floats.to_vec(),
+            duration_ms: ms,
+            script: crate::game::effects::Arguments {
+                floats: floats.to_vec(),
+                ..crate::game::effects::Arguments::default()
+            },
             ..Default::default()
         }
     }

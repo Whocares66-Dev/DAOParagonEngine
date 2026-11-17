@@ -304,7 +304,7 @@ impl Default for PropertyVfx {
     fn default() -> Self {
         Self {
             effects: Vec::new(),
-            current: crate::game::effects::NO_PROPERTY_VFX,
+            current: crate::game::effects::property_vfx::NO_PROPERTY_VFX,
             power: 0,
         }
     }

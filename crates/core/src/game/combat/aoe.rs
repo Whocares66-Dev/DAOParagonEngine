@@ -658,14 +658,14 @@ impl Functions<'_> {
         let at_location = h.kind == ObjectType::Area;
         let in_area = |area: u32| self.world.get(area).is_some_and(|a| a.kind == ObjectType::Area);
         let (area, centre, facing) = if at_location {
-            let v = |i: usize| e.vectors.get(i).copied().unwrap_or(Vec3::ZERO);
+            let v = |i: usize| e.script.vectors.get(i).copied().unwrap_or(Vec3::ZERO);
             (Some(holder), v(0), v(1).x)
         } else if h.kind.is_object() && in_area(h.area) {
             (Some(h.area), h.position, h.facing())
         } else {
             (None, Vec3::ZERO, 0.0)
         };
-        if let Some(&made) = e.objects.first()
+        if let Some(&made) = e.script.objects.first()
             && self.world.get(made).is_some_and(|o| o.aoe.is_some())
         {
             if area.is_some() {
@@ -677,7 +677,7 @@ impl Functions<'_> {
             return AreaOfEffectApplied::NoArea(notify);
         };
         crate::game::effects::visuals::make_named(self.world, holder, e); // CALL 0x0079FC10 at 0x007A0396
-        let row = e.ints.first().copied().unwrap_or(0);
+        let row = e.script.ints.first().copied().unwrap_or(0);
         let (mut a, tag) = AoeData::shaped(self.data, row);
         // The effect's creator stays when no object has that id (a destroyed caster); only one found that is not a CCObject
         // (an area, slot 0x18 answering 0) is reset to -1 (`ApplyAreaOfEffect` 0x007A04BA).
@@ -694,14 +694,14 @@ impl Functions<'_> {
             o.set_facing(facing);
             // The effect's string 0 its event script where it is not empty (0x00651A90: +0x26C, and +0x288 so the save
             // writes it); else none, the constructor's.
-            if let Some(s) = e.strings.first().filter(|s| !s.is_empty()) {
+            if let Some(s) = e.script.strings.first().filter(|s| !s.is_empty()) {
                 o.script = s.clone();
             }
             o.aoe = Some(a);
         }
-        match e.objects.first_mut() {
+        match e.script.objects.first_mut() {
             Some(o) => *o = id,
-            None => e.objects.push(id),
+            None => e.script.objects.push(id),
         }
         attach_to_object(self.world, id, holder); // CALL 0x007E64D0 at 0x007A0430
         // The join's ENTERs pass only with the holder's events byte set: the type is switched to it for the join and put
@@ -728,12 +728,12 @@ impl Functions<'_> {
     /// (the CMP at 0x007A0AB9: the holder's slot 0x34 and the effect kept invalid, `end_effect`) and `RemoveEffectKeep` (the
     /// CMP at 0x007A0C64: the holder's slot 0x34), so nothing is answered here.
     pub(crate) fn remove_area_of_effect(&mut self, e: &mut EffectData) {
-        match e.objects.first_mut() {
+        match e.script.objects.first_mut() {
             Some(o) => {
                 area_of_effect_effect_ended(self.world, *o);
                 *o = OBJECT_INVALID;
             }
-            None => e.objects.push(OBJECT_INVALID),
+            None => e.script.objects.push(OBJECT_INVALID),
         }
     }
 
@@ -1049,7 +1049,7 @@ impl Functions<'_> {
             self.world.get(id).is_some_and(|h| {
                 h.effects
                     .valid()
-                    .any(|e| e.kind == crate::game::effects::TYPE_AOE && e.objects.first() == Some(&aoe))
+                    .any(|e| e.kind == crate::game::effects::TYPE_AOE && e.script.objects.first() == Some(&aoe))
             })
         });
         if let Some(holder) = holder {
@@ -1854,13 +1854,16 @@ mod tests {
             duration_type: crate::game::effects::DURATION_TEMPORARY,
             creator: OBJECT_INVALID,
             ability: 7,
-            ints: vec![row],
-            strings: vec!["plate".into()],
-            engine: crate::game::effects::EngineArguments {
+            engine: crate::game::effects::Arguments {
                 ints: vec![0, 0, 5],
                 ..Default::default()
             },
             visual: crate::game::effects::Visual::None,
+            script: crate::game::effects::Arguments {
+                ints: vec![row],
+                strings: vec!["plate".into()],
+                ..crate::game::effects::Arguments::default()
+            },
             ..Default::default()
         }
     }
@@ -1885,7 +1888,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let mut e = aoe_effect(1);
-        e.vectors = vec![Vec3::new(2.0, 3.0, 0.0), Vec3::new(45.0, 0.0, 0.0)];
+        e.script.vectors = vec![Vec3::new(2.0, 3.0, 0.0), Vec3::new(45.0, 0.0, 0.0)];
         assert_eq!(apply_handler(&mut w, area, &mut e), AreaOfEffectApplied::Made);
         let o = w.get(the_aoe(&w).unwrap()).unwrap();
         assert_eq!((o.area, o.position), (area, Vec3::new(2.0, 3.0, 0.0)));
@@ -1920,7 +1923,7 @@ mod tests {
             apply_handler(&mut w, c, &mut e),
             AreaOfEffectApplied::NoArea(Notify::Told)
         );
-        assert!(e.objects.is_empty());
+        assert!(e.script.objects.is_empty());
         assert_eq!(areas_of_effect(&w), 0);
         // Through the script's apply: listed, invalid.
         apply_on(&mut w, c, c, 1, 2, 30.0);
@@ -1964,7 +1967,7 @@ mod tests {
             let mut e = aoe_effect(1);
             e.creator = creator;
             apply_handler(&mut w, area, &mut e);
-            let made = e.objects[0];
+            let made = e.script.objects[0];
             assert_eq!(
                 w.get(made).unwrap().aoe.as_ref().unwrap().creator,
                 want,
@@ -1980,7 +1983,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let mut e = aoe_effect(10);
         apply_handler(&mut w, area, &mut e);
-        let o = w.get(e.objects[0]).unwrap();
+        let o = w.get(e.script.objects[0]).unwrap();
         let a = o.aoe.as_ref().unwrap();
         assert_eq!((a.row, a.shape, a.width, a.length), (10, b'R', 1.5, 1.5));
         assert_eq!(o.tag, "AOE_PRESSURE_PLATE_SQR_DWF");
@@ -2033,7 +2036,7 @@ mod tests {
             f.apply_area_of_effect(area, &mut e, Notify::Told),
             AreaOfEffectApplied::Made
         );
-        let id = e.objects[0];
+        let id = e.script.objects[0];
         (w, id)
     }
 
@@ -2248,7 +2251,7 @@ mod tests {
             f.apply_area_of_effect(area, &mut e, Notify::Told),
             AreaOfEffectApplied::Made
         );
-        let id = e.objects[0];
+        let id = e.script.objects[0];
         assert_eq!(w.tagged("ROW_2"), vec![id, older]);
         assert_eq!(w.by_tag("ROW_2", 0), Some(id));
     }
@@ -2260,7 +2263,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let mut e = aoe_effect(1);
         apply_handler(&mut w, area, &mut e);
-        let a = w.get(e.objects[0]).unwrap().aoe.clone().unwrap();
+        let a = w.get(e.script.objects[0]).unwrap().aoe.clone().unwrap();
         assert_eq!((a.ability, a.effect), (7, 41));
     }
 
@@ -2271,11 +2274,11 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let mut e = aoe_effect(1);
         apply_handler(&mut w, area, &mut e);
-        assert_eq!(w.get(e.objects[0]).unwrap().script, "plate");
+        assert_eq!(w.get(e.script.objects[0]).unwrap().script, "plate");
         let mut e = aoe_effect(1);
-        e.strings = vec![String::new()];
+        e.script.strings = vec![String::new()];
         apply_handler(&mut w, area, &mut e);
-        assert_eq!(w.get(e.objects[0]).unwrap().script, "");
+        assert_eq!(w.get(e.script.objects[0]).unwrap().script, "");
     }
 
     /// `AttachToObject` (0x007E64D0) with the holder's id: its owner (+0x118) the holder.
@@ -2286,7 +2289,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(20.0, 0.0, 0.0));
         let mut e = aoe_effect(1);
         apply_handler(&mut w, c, &mut e);
-        assert_eq!(w.get(e.objects[0]).unwrap().aoe.as_ref().unwrap().owner, c);
+        assert_eq!(w.get(e.script.objects[0]).unwrap().aoe.as_ref().unwrap().owner, c);
     }
 
     /// An area, a living creature in it at the origin and an area of effect of radius 3 there with no owner: (area,
@@ -2319,9 +2322,9 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(20.0, 0.0, 0.0));
         for holder in [c, p, area] {
             let mut e = aoe_effect(1);
-            e.vectors = vec![Vec3::new(40.0, 0.0, 0.0), Vec3::ZERO];
+            e.script.vectors = vec![Vec3::new(40.0, 0.0, 0.0), Vec3::ZERO];
             apply_handler(&mut w, holder, &mut e);
-            assert_eq!(owner_of(&w, e.objects[0]), holder);
+            assert_eq!(owner_of(&w, e.script.objects[0]), holder);
         }
     }
 
@@ -2334,7 +2337,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let mut e = aoe_effect(1);
         apply_handler(&mut w, c, &mut e);
-        let aoe = e.objects[0];
+        let aoe = e.script.objects[0];
         w.get_mut(c).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
         move_linked_objects(&mut w, c);
         assert_eq!(w.get(aoe).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
@@ -2380,7 +2383,7 @@ mod tests {
         w.game_mode_controller.set_mode_for_test(GameMode::Loading);
         let mut e = aoe_effect(1);
         apply_handler(&mut w, c, &mut e);
-        let aoe = e.objects[0];
+        let aoe = e.script.objects[0];
         assert!(listed(&w, c, aoe));
         assert_eq!(regions(&w, c), [aoe], "listed once");
         assert!(crossings(&mut w).is_empty());
@@ -2401,7 +2404,7 @@ mod tests {
         w.set_dead_for_test(c, false);
         let mut e = aoe_effect(1);
         apply_handler(&mut w, c, &mut e);
-        let aoe = e.objects[0];
+        let aoe = e.script.objects[0];
         assert!(listed(&w, c, aoe));
         assert_eq!(crossings(&mut w), [(aoe, ENTER)]);
     }
@@ -2414,7 +2417,10 @@ mod tests {
         let (_, c, aoe) = unattached(&mut w);
         w.get_mut(c).unwrap().effects.push(EffectData {
             kind: crate::game::effects::TYPE_AOE,
-            objects: vec![aoe],
+            script: crate::game::effects::Arguments {
+                objects: vec![aoe],
+                ..crate::game::effects::Arguments::default()
+            },
             ..Default::default()
         });
         assert_eq!(owner_of(&w, aoe), OBJECT_INVALID);
@@ -2434,9 +2440,9 @@ mod tests {
             w.set_dead_for_test(c, false);
         }
         let mut e = aoe_effect(1);
-        e.vectors = vec![Vec3::ZERO, Vec3::ZERO];
+        e.script.vectors = vec![Vec3::ZERO, Vec3::ZERO];
         apply_handler(&mut w, area, &mut e);
-        let aoe = e.objects[0];
+        let aoe = e.script.objects[0];
         assert!(listed(&w, inside, aoe) && !listed(&w, outside, aoe));
         assert_eq!(crossings(&mut w), [(aoe, ENTER)]);
     }
@@ -2448,7 +2454,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let mut e = aoe_effect(1);
         apply_handler(&mut w, area, &mut e);
-        assert_eq!(e.objects, [the_aoe(&w).unwrap()]);
+        assert_eq!(e.script.objects, [the_aoe(&w).unwrap()]);
     }
 
     /// +0x78 not -1 (0x007A0334): one made already makes no second, the answer 3 (0x007A0375).
@@ -2458,10 +2464,10 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let mut e = aoe_effect(1);
         assert_eq!(apply_handler(&mut w, area, &mut e), AreaOfEffectApplied::Made);
-        let first = e.objects.clone();
+        let first = e.script.objects.clone();
         assert_eq!(apply_handler(&mut w, area, &mut e), AreaOfEffectApplied::MadeAlready);
         assert_eq!(areas_of_effect(&w), 1);
-        assert_eq!(e.objects, first);
+        assert_eq!(e.script.objects, first);
     }
 
     /// `ApplyAreaOfEffect` (0x007A0230) on `holder`, the holder's events byte clear (a bulk apply, 0x007A17D0): its answer.
@@ -2482,7 +2488,7 @@ mod tests {
             apply_handler_quiet(&mut w, c, &mut e),
             AreaOfEffectApplied::NoArea(Notify::Quiet)
         );
-        assert!(e.objects.is_empty());
+        assert!(e.script.objects.is_empty());
         assert_eq!(areas_of_effect(&w), 0);
     }
 
@@ -2495,9 +2501,9 @@ mod tests {
         let inside = w.add(ObjectType::Creature, "in", "in", area, Vec3::new(1.0, 0.0, 0.0));
         w.set_dead_for_test(inside, false);
         let mut e = aoe_effect(1);
-        e.vectors = vec![Vec3::ZERO, Vec3::ZERO];
+        e.script.vectors = vec![Vec3::ZERO, Vec3::ZERO];
         assert_eq!(apply_handler_quiet(&mut w, area, &mut e), AreaOfEffectApplied::Made);
-        assert!(listed(&w, inside, e.objects[0]));
+        assert!(listed(&w, inside, e.script.objects[0]));
         assert!(crossings(&mut w).is_empty());
     }
 
@@ -2515,7 +2521,7 @@ mod tests {
             };
             assert_eq!(answer, AreaOfEffectApplied::Made);
             assert!(
-                !w.get(e.objects[0]).unwrap().disabled_events.contains(&ENTER),
+                !w.get(e.script.objects[0]).unwrap().disabled_events.contains(&ENTER),
                 "{notify:?}"
             );
         }
@@ -2555,7 +2561,7 @@ mod tests {
         let mut w = World::default();
         let mut e = aoe_effect(1);
         assert_eq!(apply_handler(&mut w, 0xBEEF, &mut e), AreaOfEffectApplied::NoHolder);
-        assert!(e.objects.is_empty());
+        assert!(e.script.objects.is_empty());
         assert_eq!(areas_of_effect(&w), 0);
     }
 
@@ -2570,7 +2576,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let mut e = aoe_effect(1);
         assert_eq!(apply_handler(&mut w, area, &mut e), AreaOfEffectApplied::Made);
-        let aoe = e.objects[0];
+        let aoe = e.script.objects[0];
         (w, area, e, aoe)
     }
 
@@ -2602,7 +2608,7 @@ mod tests {
         w.set_dead_for_test(c, false);
         for named in [c, 0xBEEF] {
             let mut e = aoe_effect(1);
-            e.objects = vec![named];
+            e.script.objects = vec![named];
             remove_handler(&mut w, &mut e);
         }
         frame(&mut w, 16);
@@ -2616,11 +2622,11 @@ mod tests {
     fn remove_area_of_effect_0x007a0520_puts_object_0_back_to_none() {
         let (mut w, area, mut e, _) = made_at_area();
         remove_handler(&mut w, &mut e);
-        assert_eq!(e.objects, [OBJECT_INVALID]);
+        assert_eq!(e.script.objects, [OBJECT_INVALID]);
         let mut other = aoe_effect(1);
-        other.objects = vec![area];
+        other.script.objects = vec![area];
         remove_handler(&mut w, &mut other);
-        assert_eq!(other.objects, [OBJECT_INVALID]);
+        assert_eq!(other.script.objects, [OBJECT_INVALID]);
     }
 
     /// `SetObject(0, -1)` (0x00A5B950) grows the array (0x00A5B9CF): an effect that never made an area of effect, with no
@@ -2629,9 +2635,9 @@ mod tests {
     fn remove_area_of_effect_0x007a0520_gives_an_effect_with_no_object_its_object_0() {
         let mut w = World::default();
         let mut e = aoe_effect(1);
-        e.objects.clear();
+        e.script.objects.clear();
         remove_handler(&mut w, &mut e);
-        assert_eq!(e.objects, [OBJECT_INVALID]);
+        assert_eq!(e.script.objects, [OBJECT_INVALID]);
     }
 
     /// `RemoveAllEffects` (0x007A1710, `RemoveEffectKeep`): the effect stays listed with object 0 -1, so its next apply
@@ -2646,13 +2652,13 @@ mod tests {
         let first = the_aoe(&w).unwrap();
         Functions::new(&mut w).remove_all_effects_keep(plate);
         let mut kept = w.get(plate).unwrap().effects[0].clone();
-        assert_eq!(kept.objects, [OBJECT_INVALID]);
+        assert_eq!(kept.script.objects, [OBJECT_INVALID]);
         frame(&mut w, 16);
         assert!(w.get(first).is_none());
         assert_eq!(apply_handler(&mut w, plate, &mut kept), AreaOfEffectApplied::Made);
         let second = the_aoe(&w).unwrap();
         assert_ne!(second, first);
-        assert_eq!(kept.objects, [second]);
+        assert_eq!(kept.script.objects, [second]);
     }
 
     /// `EndEffect` (0x007A0A90) through `RemoveEffect`'s handler table (type 5, 0x007A0520): the effect off its holder, its area
@@ -3117,7 +3123,7 @@ mod tests {
         );
         assert!(!a.stationary);
         let held = &w.get(plate).unwrap().effects[0];
-        assert_eq!((held.objects.first(), a.effect), (Some(&aoe), held.id));
+        assert_eq!((held.script.objects.first(), a.effect), (Some(&aoe), held.id));
         assert_eq!(
             call(&mut w, c, GET_CREATURES_IN_AOE, &[O(aoe)]),
             [Value::array(OBJECTS, Vec::new())]
@@ -3350,7 +3356,7 @@ mod tests {
             (b'S', 3.0, OBJECT_INVALID, area, 7)
         );
         assert!(a.stationary);
-        assert_eq!(w.get(area).unwrap().effects[0].objects, [aoe]);
+        assert_eq!(w.get(area).unwrap().effects[0].script.objects, [aoe]);
         let listed_now = |w: &World| [inside, outside, dead, asleep].map(|c| listed(w, c, aoe));
         assert_eq!(listed_now(&w), [true, false, false, false]);
         let entered = crate::scripting::events::dispatch(&mut w, &mut Table, Some(&PERSISTENT)).log;
@@ -3646,7 +3652,10 @@ mod tests {
             .effects
             .push(crate::game::effects::EffectData {
                 kind: crate::game::effects::TYPE_AOE,
-                objects: vec![aoe],
+                script: crate::game::effects::Arguments {
+                    objects: vec![aoe],
+                    ..crate::game::effects::Arguments::default()
+                },
                 ..Default::default()
             });
         w.put_in_area(owner, area);

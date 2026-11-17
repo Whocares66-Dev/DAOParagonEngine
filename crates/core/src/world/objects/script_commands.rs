@@ -167,8 +167,7 @@ impl Functions<'_> {
             crate::game::effects::creator_of(self.world, object),
         );
         e.duration_type = crate::game::effects::DURATION_INSTANT;
-        e.duration = 0.0;
-        e.ints = vec![row];
+        e.script.ints = vec![row];
         self.apply_effect_on_object(object, e);
     }
 
@@ -367,7 +366,7 @@ impl World {
         if active && changed {
             // The activating tail of `SetActive`: `ResumeEffects` (CALL 0x006978F0 at 0x00698E22) for an activation that changed the byte,
             // after the scene.
-            crate::game::effects::request_resume_effects(self, o);
+            crate::game::effects::suspend::request_resume_effects(self, o);
         }
         if !active && !kept {
             // The death's ExecuteEffect went with the clear: its DEATH waits for the command again, which only an update of
@@ -456,7 +455,7 @@ impl World {
     /// - a placeable's (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) asks its state's primary action of the
     ///   placeable state table, which the world does not hold: one holding a valid type 2 effect has the stop asked of its
     ///   holder ([`HolderEffects::HideMarker`]), and the host runs the slot and the stop with the tables
-    ///   ([`crate::game::effects::apply_requested_effects`]), as it does a deactivation's sync effects;
+    ///   ([`crate::game::effects::suspend::apply_requested_effects`]), as it does a deactivation's sync effects;
     /// - any other class's is `CCObject`'s `ReturnFalse` (0x005C5E80): nothing of it is stopped.
     ///
     /// The exe's list is the area's +0x690, here the objects whose area is this one (the same set unless an object's area
@@ -670,7 +669,12 @@ mod tests {
         assert!(w.visuals.played_once().is_empty());
         Functions::new(&mut w).anim_event_vfx_instant(c, "0x10");
         Functions::new(&mut w).anim_event_vfx_instant(c, "12abc");
-        let rows: Vec<&[i32]> = w.visuals.played_once().iter().map(|(_, e)| e.ints.as_slice()).collect();
+        let rows: Vec<&[i32]> = w
+            .visuals
+            .played_once()
+            .iter()
+            .map(|(_, e)| e.script.ints.as_slice())
+            .collect();
         assert_eq!(rows, [&[16][..], &[12][..]]);
     }
 
@@ -715,8 +719,8 @@ mod tests {
         assert_eq!(*target, c);
         assert_eq!(e.kind, crate::game::effects::TYPE_VISUAL_EFFECT);
         assert_eq!(e.duration_type, crate::game::effects::DURATION_INSTANT);
-        assert_eq!(e.duration, 0.0);
-        assert_eq!(e.ints, [1514]);
+        assert_eq!(e.duration_ms, 0);
+        assert_eq!(e.script.ints, [1514]);
     }
 
     /// 0x00696E9D: the creator is the object itself where it is no area of effect.
@@ -2072,7 +2076,7 @@ mod deactivate_hostiles_tests {
 /// `CCPlaceable::SetActive` 0x0074F200), for objects outside the active party.
 #[cfg(test)]
 mod clear_type2_effect_visuals_in_area_tests {
-    use crate::game::effects::{EffectData, EngineArguments, TYPE_VISUAL_EFFECT};
+    use crate::game::effects::{Arguments, EffectData, TYPE_VISUAL_EFFECT};
     use crate::gui::GameMode;
     use crate::math::Vec3;
     use crate::scripting::commands::Functions;
@@ -2103,7 +2107,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         EffectData {
             id,
             kind,
-            engine: EngineArguments {
+            engine: Arguments {
                 ints: if made { vec![0, 0, 77] } else { Vec::new() },
                 ..Default::default()
             },
@@ -2143,7 +2147,7 @@ mod clear_type2_effect_visuals_in_area_tests {
     fn drain(w: &mut World) {
         let mut f = Functions::new(w);
         f.data = Some(&Chests);
-        crate::game::effects::apply_requested_effects(&mut f);
+        crate::game::effects::suspend::apply_requested_effects(&mut f);
     }
 
     fn stopped(w: &World, o: u32) -> Vec<bool> {

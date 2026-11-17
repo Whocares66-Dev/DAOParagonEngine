@@ -1,0 +1,181 @@
+//! A holder's effects as a save holds them, and back: core's [`EffectData`] to DAOLib's [`SavedEffect`] for a save's
+//! writer, and a save's effects to core's for a load.
+//!
+//! A save writes each effect its holder lists and that is valid ([`queries::saved_effects`]), field by field:
+//! id 0x40E5, type 0x40E6, duration type 0x40E7, duration 0x40E8 and time elapsed 0x40EA (both milliseconds), animation
+//! 0x40EB, its animation priority 0x40EC (`GetAnimationPriority`'s answer, not the stored one), creator 0x40ED, ability
+//! 0x40EE, flags 0x40F3, the script's arguments 0x4100 and the engine's 0x40F0, each list whole
+//! (`CGameEffect::WriteToSave` 0x00A65490, `CDataArrays::WriteToSave` 0x00A5AA60). It leaves out the invalid word, the
+//! started byte and the visual's handle, which a load leaves clear: the load fills the list only, and the holder's
+//! placement applies it (`CGameEffect::ReadFromSave` 0x00A656F0, `EffectList::ReadFromSave` 0x00A64B10).
+//!
+//! Left: the area-of-effect object's id (0x40F1, +0x78), which `SavedEffect` does not carry. Paragon keeps no second
+//! copy of it: the area of effect's own rules read the script's object 0, which the exe writes beside +0x78
+//! (`ApplyAreaOfEffect` 0x007A0230 at 0x007A049A and 0x007A04A6) and which comes back with the script's arguments.
+
+use daolib_sys::save::{DataArrays, SavedEffect};
+use paragon_core::game::effects::{Arguments, EffectData, EffectList, animation, queries};
+use paragon_core::math::Vec3;
+
+/// The effects a save writes for a holder, in its list's order.
+pub fn saved_effects(effects: &EffectList) -> Vec<SavedEffect> {
+    queries::saved_effects(effects).map(saved_effect).collect()
+}
+
+/// One effect as a save writes it.
+pub fn saved_effect(e: &EffectData) -> SavedEffect {
+    SavedEffect {
+        id: e.id,
+        kind: e.kind,
+        duration_type: e.duration_type,
+        duration_ms: e.duration_ms,
+        elapsed_ms: e.elapsed_ms,
+        animation: e.animation,
+        priority: animation::animation_priority(e), // the call at 0x00A6555D
+        creator: e.creator,
+        ability: e.ability,
+        flags: e.flags,
+        engine: saved_arguments(&e.engine),
+        data: saved_arguments(&e.script),
+    }
+}
+
+/// One effect as a load fills it: listed, not applied, with no visual and not started.
+pub fn effect(e: &SavedEffect) -> EffectData {
+    EffectData {
+        id: e.id,
+        kind: e.kind,
+        creator: e.creator,
+        ability: e.ability,
+        duration_type: e.duration_type,
+        duration_ms: e.duration_ms,
+        elapsed_ms: e.elapsed_ms,
+        flags: e.flags,
+        animation: e.animation,
+        priority: e.priority, // 0x40EC into +0x38
+        script: arguments(&e.data),
+        engine: arguments(&e.engine),
+        ..EffectData::default()
+    }
+}
+
+fn saved_arguments(a: &Arguments) -> DataArrays {
+    DataArrays {
+        ints: a.ints.clone(),
+        floats: a.floats.clone(),
+        bools: a.flags.clone(),
+        objects: a.objects.clone(),
+        strings: a.strings.clone(),
+        vectors: a.vectors.iter().map(|v| v.to_array()).collect(),
+        quaternions: a.quaternions.clone(),
+    }
+}
+
+fn arguments(d: &DataArrays) -> Arguments {
+    Arguments {
+        ints: d.ints.clone(),
+        floats: d.floats.clone(),
+        flags: d.bools.clone(),
+        objects: d.objects.clone(),
+        strings: d.strings.clone(),
+        vectors: d.vectors.iter().copied().map(Vec3::from_array).collect(),
+        quaternions: d.quaternions.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::game::effects::{DURATION_DEATH, DURATION_TEMPORARY, Visual};
+
+    fn full() -> EffectData {
+        let args = |n: i32| Arguments {
+            ints: vec![n, n + 1],
+            floats: vec![n as f32 * 0.5],
+            flags: vec![0, 1],
+            objects: vec![n as u32 + 100],
+            strings: vec![format!("s{n}")],
+            vectors: vec![Vec3::new(1.0, 2.0, n as f32)],
+            quaternions: vec![[0.0, 0.0, 0.0, 1.0]],
+        };
+        EffectData {
+            id: 7,
+            kind: 1014,
+            creator: 42,
+            ability: 3003,
+            duration_type: DURATION_TEMPORARY,
+            duration_ms: 4000,
+            elapsed_ms: 1250,
+            flags: 0x10,
+            animation: 148,
+            priority: 981,
+            script: args(1),
+            engine: args(5),
+            ..EffectData::default()
+        }
+    }
+
+    /// The contract's property 9 (`CGameEffect::WriteToSave` 0x00A65490, `ReadFromSave` 0x00A656F0): every field a save
+    /// writes comes back as it was, the durations in milliseconds and both argument sets whole.
+    #[test]
+    fn p9_an_effect_comes_back_from_a_save_with_every_field_it_writes() {
+        let e = full();
+        assert_eq!(effect(&saved_effect(&e)), e);
+    }
+
+    /// Property 9: the invalid word, the started byte and the visual's handle are not written; a loaded effect is valid,
+    /// not started and shows nothing until its holder's placement applies it.
+    #[test]
+    fn p9_a_save_leaves_out_the_invalid_word_the_started_byte_and_the_visual() {
+        let mut e = full();
+        e.started = true;
+        e.visual = Visual::Made;
+        let loaded = effect(&saved_effect(&e));
+        assert!(!loaded.invalid && !loaded.started);
+        assert_eq!(loaded.visual, Visual::None);
+    }
+
+    /// Property 9: the priority written is `GetAnimationPriority`'s (0x00A65380, at 0x00A6555D): 999 for a death-duration
+    /// effect, 0 for a scripted type with no animation, else its own.
+    #[test]
+    fn p9_a_save_writes_the_animation_priority_the_effect_ranks_by() {
+        let e = full();
+        for (case, effect, written) in [
+            ("its own", e.clone(), 981),
+            (
+                "none without an animation",
+                EffectData {
+                    animation: 0,
+                    ..e.clone()
+                },
+                0,
+            ),
+            (
+                "a death's",
+                EffectData {
+                    duration_type: DURATION_DEATH,
+                    ..e.clone()
+                },
+                999,
+            ),
+        ] {
+            assert_eq!(saved_effect(&effect).priority, written, "{case}");
+        }
+    }
+
+    /// Property 9: a holder's list is written without its invalid effects.
+    #[test]
+    fn p9_a_holders_invalid_effects_are_not_written() {
+        let list: EffectList = vec![
+            full(),
+            EffectData {
+                id: 8,
+                invalid: true,
+                ..full()
+            },
+        ]
+        .into();
+        let ids: Vec<i32> = saved_effects(&list).iter().map(|e| e.id).collect();
+        assert_eq!(ids, [7]);
+    }
+}

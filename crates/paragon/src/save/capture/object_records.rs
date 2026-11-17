@@ -3,10 +3,9 @@
 use crate::save::savecommand::Live;
 use bevy::prelude::*;
 use daolib_sys::save::{
-    DataArrays, Quickslot, Save, SavedAppearance, SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedQuest,
-    SavedStore, Stat, Var, VarValue,
+    Quickslot, Save, SavedAppearance, SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedQuest, SavedStore,
+    Stat, Var, VarValue,
 };
-use paragon_core::ai::ai_slice::MS_PER_SECOND;
 use paragon_core::world::World;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::script_variables::Locals;
@@ -37,48 +36,7 @@ pub(super) fn script_variable_table_write_to_save(l: &Locals) -> Vec<Var> {
 }
 
 pub(in crate::save) fn effects_of(effects: &paragon_core::game::effects::EffectList) -> Vec<SavedEffect> {
-    // The holder's writer 0x00A64E20 (`SEffectsHolder::WriteToSave` 0x0079F200) writes each effect whose invalid word is not
-    // 1 (0x00A64F33), in order: the valid ones.
-    effects
-        .valid()
-        .map(|e| SavedEffect {
-            id: e.id,
-            kind: e.kind,
-            duration_type: e.duration_type,
-            duration: e.duration,
-            // The elapsed time as it is (0x40EA, `CGameEffect::WriteToSave` 0x00A65490); the save's record has seconds.
-            time_index: e.elapsed_ms as f32 / MS_PER_SECOND,
-            animation: e.animation,
-            // `CGameEffect::GetAnimationPriority` (0x00A65380), written at 0x00A6555D to 0x40EC.
-            priority: paragon_core::game::effects::animation::animation_priority(e), // the call at 0x00A6555D
-            creator: e.creator,
-            ability: e.ability,
-            flags: e.flags,
-            engine: DataArrays {
-                ints: e.engine.ints.clone(),
-                floats: e.engine.floats.clone(),
-                // The engine set's flag list (`CDataArrays::WriteToSave` 0x00A5AA60 writes +0xC as the set's bools).
-                bools: e.marks.clone(),
-                objects: e.engine.objects.clone(),
-                strings: e.kept.as_ref().map(|k| k.engine_strings.clone()).unwrap_or_default(),
-                vectors: e.engine.vectors.iter().map(|v| v.to_array()).collect(),
-                quaternions: e
-                    .kept
-                    .as_ref()
-                    .map(|k| k.engine_quaternions.clone())
-                    .unwrap_or_default(),
-            },
-            data: DataArrays {
-                ints: e.ints.clone(),
-                floats: e.floats.clone(),
-                bools: e.kept.as_ref().map(|k| k.bools.clone()).unwrap_or_default(),
-                objects: e.objects.clone(),
-                strings: e.strings.clone(),
-                vectors: e.vectors.iter().map(|v| v.to_array()).collect(),
-                quaternions: e.kept.as_ref().map(|k| k.quaternions.clone()).unwrap_or_default(),
-            },
-        })
-        .collect()
+    paragon_data::saved_effects::saved_effects(effects)
 }
 
 /// A journal entry as `Journal::write_to_save` gives it (0x006ED770): Updated and the offer only where its list writes them.

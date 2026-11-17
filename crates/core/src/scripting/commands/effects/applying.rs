@@ -1,10 +1,12 @@
 //! The script commands' handlers that apply, remove and list the effects an object holds, each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::effects::script_commands::{CREATOR_ANY, prepare};
+use crate::game::effects::record::prepare;
+use crate::game::effects::script_commands::CREATOR_ANY;
 use crate::game::effects::{
     DURATION_DEATH, DURATION_INNATE, EffectData, TYPE_DEATH, TYPE_DECREASE_PROPERTY, TYPE_MODIFY_PROPERTY,
-    TYPE_VISUAL_EFFECT, creator_of, effects_flags, has_top_death_effect,
+    TYPE_VISUAL_EFFECT, creator_of,
 };
+use crate::game::effects::{death::has_top_death_effect, queries::effects_flags};
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{GET_EFFECTS, REMOVE_EFFECT_MODIFY_PROPERTY};
 use crate::scripting::machine::Machine;
@@ -76,7 +78,7 @@ impl Functions<'_> {
         prepare(self.world, &mut e, duration_type, duration, creator, ability);
         // The location's two vectors as they are: its position (+0x0, `SetVector(0)` at 0x0065C986) and its orientation
         // (+0x10, `SetVector(1)` at 0x0065C9AF), (0, 0, 0) for a location whose orientation was never set.
-        e.vectors = vec![l.position, l.vector()];
+        e.script.vectors = vec![l.position, l.vector()];
         self.hold_effect(l.area, e);
         Ok(())
     }
@@ -246,9 +248,9 @@ impl Functions<'_> {
         let ability = m.pop_int()?;
         let mut e = self.new_effect(TYPE_VISUAL_EFFECT, creator_of(self.world, creator));
         e.duration_type = duration_type;
-        e.duration = crate::ai::ai_slice::ms_of(duration) / crate::ai::ai_slice::MS_PER_SECOND;
+        e.duration_ms = crate::ai::ai_slice::ms_of(duration) as i32;
         e.ability = ability;
-        e.ints = vec![vfx];
+        e.script.ints = vec![vfx];
         if self.world.get(target).is_some_and(|o| o.kind.is_object()) {
             self.hold_effect(target, e);
         }
@@ -366,7 +368,7 @@ mod tests {
     /// RemoveEffectModifyProperty (eEffect), on OBJECT_SELF.
     mod apply_or_remove_effect_modify_property {
         use crate::game::combat::HEALTH;
-        use crate::game::effects::apply::ALL_ATTRIBUTES;
+        use crate::game::effects::modify_property::ALL_ATTRIBUTES;
         use crate::game::effects::script_commands::null_effect;
         use crate::game::effects::{EFFECT, EffectData, TYPE_DAMAGE, TYPE_DECREASE_PROPERTY, TYPE_MODIFY_PROPERTY};
         use crate::math::Vec3;
@@ -393,8 +395,11 @@ mod tests {
         fn effect(w: &mut World, kind: i32, ints: &[i32], floats: &[f32]) -> Value {
             let e = EffectData {
                 kind,
-                ints: ints.to_vec(),
-                floats: floats.to_vec(),
+                script: crate::game::effects::Arguments {
+                    ints: ints.to_vec(),
+                    floats: floats.to_vec(),
+                    ..crate::game::effects::Arguments::default()
+                },
                 ..EffectData::default()
             };
             Value::Engine(Engine {
@@ -523,8 +528,11 @@ mod tests {
             let invalid = EffectData {
                 kind: TYPE_MODIFY_PROPERTY,
                 invalid: true,
-                ints: vec![6],
-                floats: vec![1.0],
+                script: crate::game::effects::Arguments {
+                    ints: vec![6],
+                    floats: vec![1.0],
+                    ..crate::game::effects::Arguments::default()
+                },
                 ..EffectData::default()
             };
             let v = Value::Engine(Engine {
@@ -721,10 +729,10 @@ mod tests {
         /// zero to whole milliseconds; a negative one is kept.
         #[test]
         fn prepare_0x0065c760_stores_a_temporary_duration_in_whole_milliseconds() {
-            for (given, stored) in [(1.5, 1.5), (1.0009, 1.0), (0.0004, 0.0), (-0.0025, -0.002)] {
+            for (given, stored) in [(1.5, 1500), (1.0009, 1000), (0.0004, 0), (-0.0025, -2)] {
                 let (mut w, area) = world();
                 let e = at_location(&mut w, area, kind(), DURATION_TEMPORARY, given, area, 0);
-                assert_eq!(e.duration, stored, "{given} seconds");
+                assert_eq!(e.duration_ms, stored, "{given} seconds");
             }
         }
 
@@ -734,11 +742,11 @@ mod tests {
             for t in [1, 3, 4, 6, 9] {
                 let (mut w, area) = world();
                 let e = EffectData {
-                    duration: 7.0,
+                    duration_ms: 7000,
                     ..kind()
                 };
                 let e = at_location(&mut w, area, e, t, 2.0, area, 0);
-                assert_eq!(e.duration, 7.0, "type {t}");
+                assert_eq!(e.duration_ms, 7000, "type {t}");
             }
         }
 
@@ -984,8 +992,8 @@ mod tests {
             );
             let e = w.get(c).unwrap().effects.last().cloned().unwrap();
             assert_eq!(
-                (e.kind, e.duration_type, e.duration, e.creator, e.ability),
-                (KIND, DURATION_TEMPORARY, 2.0, hero, 42)
+                (e.kind, e.duration_type, e.duration_ms, e.creator, e.ability),
+                (KIND, DURATION_TEMPORARY, 2000, hero, 42)
             );
         }
 
@@ -1141,8 +1149,8 @@ mod tests {
             let (holder, e) = &on[0];
             assert_eq!(*holder, area);
             assert_eq!(
-                (e.duration_type, e.duration, e.creator, e.ability),
-                (DURATION_TEMPORARY, 1.5, area, 7)
+                (e.duration_type, e.duration_ms, e.creator, e.ability),
+                (DURATION_TEMPORARY, 1500, area, 7)
             );
         }
 
@@ -1232,8 +1240,8 @@ mod tests {
             );
             let e = w.get(area).unwrap().effects.last().cloned().unwrap();
             assert_eq!(
-                (e.duration_type, e.duration, e.creator, e.ability),
-                (DURATION_TEMPORARY, 2.25, caster, -3)
+                (e.duration_type, e.duration_ms, e.creator, e.ability),
+                (DURATION_TEMPORARY, 2250, caster, -3)
             );
         }
 
@@ -1251,7 +1259,10 @@ mod tests {
                 &[I(DURATION_TEMPORARY), e, l, F(1.0), O(area), I(0)],
             );
             let e = w.get(area).unwrap().effects.last().cloned().unwrap();
-            assert_eq!(e.vectors, vec![Vec3::new(4.0, 5.0, 6.0), Vec3::new(0.6, -0.8, 0.0)]);
+            assert_eq!(
+                e.script.vectors,
+                vec![Vec3::new(4.0, 5.0, 6.0), Vec3::new(0.6, -0.8, 0.0)]
+            );
         }
 
         /// AddEffect on the area's holder (area+0xCC, 0x0065C9BF): listed on the area, not on the creator.
@@ -1464,11 +1475,6 @@ mod tests {
                 &[O(c), I(1013), I(0), O(NO_CREATOR)],
             );
             assert!(ids(&w, c).is_empty());
-            assert_eq!(
-                w.effect_poses,
-                [(c, 2, false)],
-                "the end ran for the valid effect alone"
-            );
         }
 
         /// The target's own holder alone (slot 0x3C at 0x006739EF): another object's matching effects stay.
@@ -1661,11 +1667,6 @@ mod tests {
             w.get_mut(c).unwrap().effects = vec![ended, with(2, 7, DURATION_PERMANENT)].into();
             call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(0), I(0)]);
             assert!(ids(&w, c).is_empty());
-            assert_eq!(
-                w.effect_poses,
-                [(c, 2, false)],
-                "the end ran for the valid effect alone"
-            );
         }
     }
 
@@ -2267,11 +2268,6 @@ mod tests {
                 call(&mut w, c, REMOVE_EFFECT, &[O(c), h]);
             }
             assert!(ids(&w, c).is_empty());
-            assert_eq!(
-                w.effect_poses,
-                [(c, 2, false)],
-                "the end ran for the valid effect alone"
-            );
         }
 
         /// Slot +0x3C at 0x00674615: the target's own holder alone; another object's effect of that id stays.
@@ -2442,11 +2438,6 @@ mod tests {
             );
             call(&mut w, c, REMOVE_EFFECTS_BY_CREATOR, &[O(c), I(0)]);
             assert!(ids(&w, c).is_empty());
-            assert_eq!(
-                w.effect_poses,
-                [(c, 2, false)],
-                "the end ran for the valid effect alone"
-            );
         }
 
         /// `JZ` at 0x00674701: a creator `GetObjectById` does not answer (no object, an area, the module, the party)

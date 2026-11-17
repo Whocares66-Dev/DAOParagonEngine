@@ -106,8 +106,7 @@ impl Functions<'_> {
             && let Some(ms) = length_ms
         {
             // Duration type 2, 0x00661B99 in 0x006618B0, the effect type 4 made at 0x00661B7A.
-            let seconds = ms as f32 / crate::ai::ai_slice::MS_PER_SECOND;
-            crate::game::effects::apply_visual_effect(self, o, vfx, 2, seconds, 0); // 0x006618B0: 0x00661B7A
+            crate::game::effects::engine_adds::apply_visual_effect(self, o, vfx, 2, ms, 0); // 0x006618B0: 0x00661B7A
         }
         Ok(())
     }

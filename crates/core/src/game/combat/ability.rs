@@ -219,7 +219,7 @@ pub fn use_moves(world: &World, data: Option<&dyn Data>, caster: u32, target: u3
             turn: false,
         };
     }
-    let flags = crate::game::effects::effects_flags(world, data, caster);
+    let flags = crate::game::effects::queries::effects_flags(world, data, caster);
     UseMoves {
         approach: flags & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED == 0,
         turn: flags & crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED == 0,
@@ -264,7 +264,7 @@ pub fn use_target(world: &World, target: u32) -> u32 {
 /// sub-action, the first and each after): the use's int 2, `4 << AbilityType` ([`disabled_mask`]), meets the caster's
 /// effects' flags now, so an effect that disables the caster after the use began ends it in its conjure.
 pub fn conjure_disabled(world: &World, data: Option<&dyn Data>, caster: u32, ability_type: i32) -> bool {
-    crate::game::effects::effects_flags(world, data, caster) & disabled_mask(ability_type) != 0
+    crate::game::effects::queries::effects_flags(world, data, caster) & disabled_mask(ability_type) != 0
 }
 
 /// The conjure's first run (`CSSubActionHandler::Conjure` 0x007A66A0, its flag 0 not yet set: 0x007A66F5): Err(−3) where the
@@ -783,7 +783,7 @@ pub fn cast_start(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32,
         return Err(crate::game::commands::INVALID_DATA);
     }
     let row = f.data.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
-    if crate::game::effects::effects_flags(f.world, f.data, caster) & disabled_mask(row.ability_type) != 0 {
+    if crate::game::effects::queries::effects_flags(f.world, f.data, caster) & disabled_mask(row.ability_type) != 0 {
         return Err(DISABLED);
     }
     if row.range == 0
@@ -2117,7 +2117,10 @@ mod tests {
                 ability: 90129,
                 animation: 10,
                 priority: 10,
-                objects: vec![caster],
+                script: crate::game::effects::Arguments {
+                    objects: vec![caster],
+                    ..crate::game::effects::Arguments::default()
+                },
                 ..crate::game::effects::EffectData::default()
             });
         let (_, _, ability, partner, _) = crate::game::effects::animation::top_effect(&world, caster).unwrap();
@@ -3553,8 +3556,8 @@ mod abilities_tests {
     use crate::game::commands::SUBACTION_TURN_OBJECT;
     use crate::game::commands::SUBACTION_TURN_POINT;
     use crate::game::effects::EffectData;
-    use crate::game::effects::add_conjure_effect;
-    use crate::game::effects::remove_visual_effects;
+    use crate::game::effects::engine_adds::add_conjure_effect;
+    use crate::game::effects::engine_adds::remove_visual_effects;
     use crate::game::effects::start_held_visual_effect;
     use crate::game::items::ItemData;
     use crate::game::items::ItemTemplate;
@@ -4500,8 +4503,8 @@ mod abilities_tests {
             .cloned()
             .expect("listed at once");
         assert_eq!(
-            (e.kind, e.ability, e.duration),
-            (crate::game::effects::TYPE_VISUAL_EFFECT, SPELL, 1.5)
+            (e.kind, e.ability, e.duration_ms),
+            (crate::game::effects::TYPE_VISUAL_EFFECT, SPELL, 1500)
         );
         assert!(e.held());
         assert_eq!(e.shown_row(), None, "held: not drawn");
@@ -5577,7 +5580,7 @@ mod abilities_tests {
                 Some(&12),
                 "the native visual's start wrote the row there"
             );
-            e.ints[0] = 99;
+            e.script.ints[0] = 99;
         }
         let listed = |w: &World| w.get(c).unwrap().effects.iter().any(|e| e.id == id && !e.invalid);
         let mut f = Functions::new(&mut w);

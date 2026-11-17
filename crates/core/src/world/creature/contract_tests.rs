@@ -866,7 +866,10 @@ fn a_corpses_body_bag_is_made_filled_and_shown_as_the_rules_say() {
     // Decayed unlooted: the loot in the bag, the bag shown where the corpse lay.
     w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
         duration_type: crate::game::effects::DURATION_DEATH,
-        marks: vec![0, 0, 0, 1],
+        engine: crate::game::effects::Arguments {
+            flags: vec![0, 0, 0, 1],
+            ..crate::game::effects::Arguments::default()
+        },
         ..Default::default()
     });
     let mut f = Functions::new(&mut w);
@@ -893,7 +896,10 @@ fn a_corpses_body_bag_is_made_filled_and_shown_as_the_rules_say() {
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
         duration_type: crate::game::effects::DURATION_DEATH,
-        marks: vec![0, 0, 0, 1],
+        engine: crate::game::effects::Arguments {
+            flags: vec![0, 0, 0, 1],
+            ..crate::game::effects::Arguments::default()
+        },
         ..Default::default()
     });
     set(&mut w, c, HEALTH, CURRENT, 0.0);

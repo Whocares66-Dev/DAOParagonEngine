@@ -102,7 +102,7 @@ pub fn effect_icons<'a>(
         if shown {
             // A temporary effect's time left: its duration less its elapsed time.
             let left = e.remaining_ms();
-            let duration = e.duration_ms();
+            let duration = e.duration_ms;
             icons.push(EffectIcon {
                 ability: e.ability,
                 hostile: hostile_type(e.kind),
@@ -3674,7 +3674,7 @@ mod tests {
         EffectData {
             ability,
             duration_type: crate::game::effects::DURATION_TEMPORARY,
-            duration,
+            duration_ms: (duration * 1000.0).round() as i32,
             elapsed_ms: ((duration - left) * 1000.0).round() as i32,
             ..Default::default()
         }

@@ -607,8 +607,11 @@ mod get_m2da_rows_tests {
         let id = w.keep(crate::world::state::engine_structures::EngineData::Effect(
             crate::game::effects::EffectData {
                 kind,
-                objects,
-                vectors,
+                script: crate::game::effects::Arguments {
+                    objects,
+                    vectors,
+                    ..crate::game::effects::Arguments::default()
+                },
                 ..crate::game::effects::EffectData::default()
             },
         ));

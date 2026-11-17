@@ -319,7 +319,7 @@ fn apply_requested_effects(mut world: ResMut<ScriptWorld>, install: Option<Res<c
     install_data::with_install_data(
         &mut world.0,
         &install.0,
-        paragon_core::game::effects::apply_requested_effects,
+        paragon_core::game::effects::suspend::apply_requested_effects,
     );
 }
 

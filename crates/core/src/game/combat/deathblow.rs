@@ -1056,7 +1056,7 @@ mod tests {
             assert_eq!(choice.victim, Some(t));
             let d = deaths(&w, t);
             assert_eq!(d.len(), 1, "kind {kind}");
-            assert_eq!((d[0].creator, d[0].ints.clone()), (a, ints), "kind {kind}");
+            assert_eq!((d[0].creator, d[0].script.ints.clone()), (a, ints), "kind {kind}");
         }
     }
 

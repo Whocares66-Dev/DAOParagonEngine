@@ -1873,7 +1873,10 @@ fn set_location_0x00696f90_applies_the_creatures_and_its_items_effects_again_in_
             kind: TYPE_VISUAL_EFFECT,
             duration_type: 3,
             creator: holder,
-            ints: vec![77],
+            script: crate::game::effects::Arguments {
+                ints: vec![77],
+                ..crate::game::effects::Arguments::default()
+            },
             ..Default::default()
         };
         // Stopped, as a hide leaves it: only an apply makes it again.
@@ -1970,7 +1973,10 @@ fn class_set_location_0x00696f90_applies_effects_whenever_an_area_is_given() {
             kind: TYPE_VISUAL_EFFECT,
             duration_type: FIXTURE_DURATION_TYPE,
             creator: holder,
-            ints: vec![ROW],
+            script: crate::game::effects::Arguments {
+                ints: vec![ROW],
+                ..crate::game::effects::Arguments::default()
+            },
             ..Default::default()
         };
         vfx.visual = crate::game::effects::Visual::None;
@@ -2366,14 +2372,16 @@ fn remove_from_area_0x006b6e60_switches_off_the_equipped_items_effects() {
             id: 1,
             kind: TYPE_VISUAL_EFFECT,
             duration_type: 3,
-            creator: item,
-            ints: vec![77],
-            // Its visual made (`ApplyVisualEffect` 0x007A00A0 wrote the row into engine int 2): +0x74 not -1.
-            engine: crate::game::effects::EngineArguments {
+            creator: item, // Its visual made (`ApplyVisualEffect` 0x007A00A0 wrote the row into engine int 2): +0x74 not -1.
+            engine: crate::game::effects::Arguments {
                 ints: vec![0, 0, 77],
                 ..Default::default()
             },
             visual: crate::game::effects::Visual::Made,
+            script: crate::game::effects::Arguments {
+                ints: vec![77],
+                ..crate::game::effects::Arguments::default()
+            },
             ..Default::default()
         });
         crate::game::commands::script_commands::set_location(

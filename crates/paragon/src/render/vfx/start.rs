@@ -626,10 +626,11 @@ pub(crate) fn start_effects(
             // An effect applied at a location is drawn at its place, turned by its orientation's yaw (`ApplyEffectAtLocation`
             // 0x0065C9AF: vector 0 the place, vector 1 the orientation).
             let place = located.then(|| o.effects.valid_of(id)).flatten().and_then(|e| {
-                e.vectors
+                e.script
+                    .vectors
                     .first()
                     // The location's facing, as GETFACINGFROMLOCATION reads it from its orientation vector (CALL 0x0065B697).
-                    .map(|&at| (at, e.vectors.get(1).map_or(0.0, |&v| v.to_angle()))) // CALL 0x0065B697
+                    .map(|&at| (at, e.script.vectors.get(1).map_or(0.0, |&v| v.to_angle()))) // CALL 0x0065B697
             });
             starts.push((object, Some(id), row, place));
         };
@@ -678,10 +679,11 @@ pub(crate) fn start_effects(
                 return None;
             }
             let place = e
+                .script
                 .vectors
                 .first()
-                .map(|&at| (at, e.vectors.get(1).map_or(0.0, |&v| v.to_angle())));
-            Some((target, i64::from(*e.ints.first()?), place, VisualLook::of(&e)))
+                .map(|&at| (at, e.script.vectors.get(1).map_or(0.0, |&v| v.to_angle())));
+            Some((target, i64::from(*e.script.ints.first()?), place, VisualLook::of(&e)))
         })
         .collect();
     // What each picture gives its visual besides the row (`GetVisualParams` 0x0079F540): read from the effect it was made for,
@@ -1339,7 +1341,7 @@ mod tests {
             kind: paragon_core::game::effects::TYPE_VISUAL_EFFECT,
             ..Default::default()
         };
-        shown.ints = vec![ROW];
+        shown.script.ints = vec![ROW];
         shown.engine.ints = vec![0, 0, ROW];
         shown.visual = paragon_core::game::effects::Visual::Made;
         let mut stopped = shown.clone();

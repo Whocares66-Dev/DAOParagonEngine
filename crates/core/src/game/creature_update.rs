@@ -115,7 +115,7 @@ pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::wor
     }
     // `GetEffectsFlags` (0x00A64740) starts from the holder's base flags, slot 0xC at 0x00A64749 (the appearance's
     // DefaultEffectFlags, read from the data), whatever its caller.
-    let flags = crate::game::effects::effects_flags(world, data, id);
+    let flags = crate::game::effects::queries::effects_flags(world, data, id);
     // `RefreshInputEffectGroups` (0x0069F200), called at 0x006BBDCB..0x006BBDD0 where the controlled creature (-1 with none) is this one.
     if crate::game::party::selection::controlled(world) == id {
         world.party_state.selection.ask_input_group_refresh(id);
@@ -376,7 +376,7 @@ pub fn ambient(
 /// (`RefreshPoolMemberState` 0x006BBCB0 for the controlled creature whose effects changed, `CCParty::SetSelection`
 /// 0x006368F0 for the creature selected): `Effect_DisableInput` and `Effect_DisableMovement` are popped from the input
 /// modes (`Pop` 0x0088F8B0 at 0x0069F24A and 0x0069F281), whatever the creature, then, by the creature's effects' flags
-/// (`GetEffectsFlags` 0x00A64740 at 0x0069F296, [`crate::game::effects::effects_flags`]), `Effect_DisableInput` is pushed for
+/// (`GetEffectsFlags` 0x00A64740 at 0x0069F296, [`crate::game::effects::queries::effects_flags`]), `Effect_DisableInput` is pushed for
 /// [`crate::game::effects::FLAG_DISABLE_INPUT`] (the low byte's sign bit, `TEST BL, BL; JNS` at 0x0069F29D; `Push` 0x00890D40 at
 /// 0x0069F2C3) and `Effect_DisableMovement` for [`crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED`] (`TEST BL, 0x1` at
 /// 0x0069F2D5, the push at 0x0069F2FC). The host's modes are handed in.
@@ -389,7 +389,7 @@ pub fn refresh_input_effect_groups(
     use crate::input::tables::Group;
     modes.pop(Group::EffectDisableInput);
     modes.pop(Group::EffectDisableMovement);
-    let flags = crate::game::effects::effects_flags(world, data, id);
+    let flags = crate::game::effects::queries::effects_flags(world, data, id);
     if flags & crate::game::effects::FLAG_DISABLE_INPUT != 0 {
         modes.push(Group::EffectDisableInput);
     }
@@ -694,7 +694,10 @@ mod tests {
             id,
             kind,
             flags,
-            objects,
+            script: crate::game::effects::Arguments {
+                objects,
+                ..crate::game::effects::Arguments::default()
+            },
             ..Default::default()
         }
     }

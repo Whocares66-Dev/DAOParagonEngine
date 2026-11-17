@@ -115,7 +115,7 @@ pub struct Casting {
     /// Whether the use approaches and turns, as its start read the caster's effects ([`crate::game::combat::ability::use_moves`]).
     pub moves: crate::game::combat::ability::UseMoves,
     /// The conjure's seconds as the start computed them ([`crate::game::combat::ability::conjure_seconds`]), and the id of its held visual
-    /// effect, 0 for none (the use's int 3, [`crate::game::effects::add_conjure_effect`]).
+    /// effect, 0 for none (the use's int 3, [`crate::game::effects::engine_adds::add_conjure_effect`]).
     pub conjure: f32,
     pub conjure_effect: i32,
     /// The conjure clip's speed, the step's float 0 ([`crate::game::combat::ability::conjure_speed`]): `CSSubActionHandler::Conjure` 0x007A66A0
@@ -328,7 +328,7 @@ pub fn current_of(world: &World, object: u32, property: i32) -> Option<f32> {
 /// The conjure effects of the uses that ended other than in success (`Commands::UseAbilityEnd` 0x00746BA0, past the
 /// status test at 0x00746BE6; `World::failed_uses`): the ability's `ConjureVFX` (`CRules::GetInt` with the column hash
 /// 0x2B6BDC9F) taken off the creature where it names one (0x00746C29), each going to its cessation at once. A use that
-/// ends in success keeps its effect until the effect's own time is out ([`crate::game::effects::add_conjure_effect`]'s duration).
+/// ends in success keeps its effect until the effect's own time is out ([`crate::game::effects::engine_adds::add_conjure_effect`]'s duration).
 pub fn take_failed_uses(f: &mut Functions<'_>) {
     for (object, ability) in std::mem::take(&mut f.world.failed_uses) {
         let row = f
@@ -336,7 +336,7 @@ pub fn take_failed_uses(f: &mut Functions<'_>) {
             .and_then(|d| crate::game::combat::ability::AbilityRow::read(d, ability))
             .map_or(0, |r| r.conjure_vfx);
         if row != 0 {
-            crate::game::effects::remove_visual_effects(f, object, row, ability);
+            crate::game::effects::engine_adds::remove_visual_effects(f, object, row, ability);
         }
     }
 }
@@ -503,7 +503,7 @@ impl Casting {
             let seconds = crate::game::combat::ability::conjure_seconds(start, looped, loops, command_time);
             let speed = crate::game::combat::ability::conjure_speed(start, looped, seconds);
             let ms = crate::game::combat::ability::conjure_effect_ms(seconds, speed);
-            let effect = crate::game::effects::add_conjure_effect(f, object, row.conjure_vfx, ability, ms);
+            let effect = crate::game::effects::engine_adds::add_conjure_effect(f, object, row.conjure_vfx, ability, ms);
             (seconds, effect, speed)
         } else {
             // No ConjureAnim: the builder's conjure block is skipped whole, whatever the command's time.
@@ -1616,7 +1616,7 @@ mod tests {
         for (row, ability) in [(ROW, WITH), (OTHER_ROW, WITH), (ROW, WITHOUT)] {
             let mut f = Functions::new(&mut world);
             f.data = Some(&ROWS);
-            let id = crate::game::effects::add_conjure_effect(&mut f, c, row, ability, 1500);
+            let id = crate::game::effects::engine_adds::add_conjure_effect(&mut f, c, row, ability, 1500);
             assert_ne!(id, 0);
             // The engine int 2 is what VfxIs reads (0x00742D14): the visual's start writes the row there.
             for e in world.get_mut(c).unwrap().effects.iter_mut().filter(|e| e.id == id) {
@@ -2398,7 +2398,7 @@ mod tests {
         let (left, host, world, caster) = first_conjure(0, 0.5, 1.0, |w, caster, s| {
             s.stance = Some(true);
             let mut f = Functions::new(w);
-            id = crate::game::effects::add_conjure_effect(&mut f, caster, 12, 1, 1500);
+            id = crate::game::effects::engine_adds::add_conjure_effect(&mut f, caster, 12, 1, 1500);
             s.conjure_effect = id;
         });
         assert!(!host.asked.contains(&"drop_walk"));
@@ -2416,7 +2416,7 @@ mod tests {
         let mut id = 0;
         let (_, _, world, caster) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |w, caster, s| {
             let mut f = Functions::new(w);
-            id = crate::game::effects::add_conjure_effect(&mut f, caster, 12, 1, 1500);
+            id = crate::game::effects::engine_adds::add_conjure_effect(&mut f, caster, 12, 1, 1500);
             s.conjure_effect = id;
         });
         assert_ne!(id, 0);

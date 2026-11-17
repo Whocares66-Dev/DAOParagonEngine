@@ -549,7 +549,10 @@ mod tests {
             ability,
             animation: ROWS.m2da_int(TABLE_EFFECTS, "Animation", kind, "").unwrap_or(0),
             priority: ROWS.m2da_int(TABLE_EFFECTS, "Priority", kind, "").unwrap_or(0),
-            objects: vec![OBJECT_INVALID, victim],
+            script: crate::game::effects::Arguments {
+                objects: vec![OBJECT_INVALID, victim],
+                ..crate::game::effects::Arguments::default()
+            },
             ..EffectData::default()
         }
     }
@@ -917,7 +920,7 @@ mod tests {
         let mut death = effect(TYPE_DEATH, killer, 0, OBJECT_INVALID);
         death.animation = DEATH_ROW;
         // Int 0 above 0 (a deathblow's) and script int 1 set: a sync death, its engine int 3 clear.
-        death.ints = vec![1, 1];
+        death.script.ints = vec![1, 1];
         w.get_mut(victim).unwrap().effects.push(death);
         assert_eq!(
             crate::game::effects::death::death_shown(&w, victim),

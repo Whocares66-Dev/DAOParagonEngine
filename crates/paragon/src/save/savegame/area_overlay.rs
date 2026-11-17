@@ -1361,7 +1361,7 @@ mod tests {
         );
         assert_eq!((e.creator, e.ability, e.flags), (77, 10_001, 0x30));
         assert_eq!((e.animation, e.priority), (148, 981));
-        assert_eq!(e.ints, [7, 8]);
+        assert_eq!(e.script.ints, [7, 8]);
         assert_eq!(e.engine.ints, [1, 2, 3]);
     }
 
@@ -1373,7 +1373,11 @@ mod tests {
         let o = world.get(area).unwrap();
         let e = &o.effects.with_invalid()[0];
         assert!(!e.invalid && !e.top_skipped);
-        assert_eq!(e.marks, [1], "its engine flags are the save's, none set by an apply");
+        assert_eq!(
+            e.engine.flags,
+            [1],
+            "its engine flags are the save's, none set by an apply"
+        );
         assert_eq!(
             paragon_core::game::effects::animation::top_animation_effect(o).map(|e| e.id),
             Some(41)

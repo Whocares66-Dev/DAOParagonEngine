@@ -1585,8 +1585,8 @@ mod animation_tests {
         use crate::ai::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
         use crate::game::commands::CommandData;
         use crate::game::commands::EXECUTE_EFFECT;
+        use crate::game::effects::Arguments;
         use crate::game::effects::EffectData;
-        use crate::game::effects::EngineArguments;
         use crate::game::effects::sync_pair::Taken;
         use crate::math::Vec3;
         use crate::scripting::commands::Functions;
@@ -1636,7 +1636,7 @@ mod animation_tests {
                 kind: SCRIPTED_TYPE,
                 priority: PRIORITY,
                 animation: ANIMATION,
-                engine: EngineArguments {
+                engine: Arguments {
                     ints: vec![int0],
                     ..Default::default()
                 },

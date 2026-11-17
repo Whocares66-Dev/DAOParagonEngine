@@ -1034,15 +1034,16 @@ impl CameraShake {
 
     /// `CCObject::ApplyCameraShake` (0x00695FE0), the holder's slot 0x48 that `EffectsManager::ApplyCameraShake` (0x0079F300)
     /// calls for a temporary shake: the effect's length (+0x2C, read at 0x00695FE9, its milliseconds over 1000 as
-    /// `VfxManager::StartCameraShake` 0x0079D4E8 divides them, which [`EffectData::duration`] holds as seconds) and its own
+    /// `VfxManager::StartCameraShake` 0x0079D4E8 divides them, the effect's [`EffectData::duration_ms`] over 1000) and its own
     /// floats 0 to 3 (`CDataArrays::GetFloat` 0x00A5A250 on the effect itself, 0x00695FEE..0x00696017; 0.0 for one the list
     /// has not, the `FLDZ` at 0x00A5A279) handed in that order to `CameraRig::StartShake` (0x006C2390): the frequencies x and
     /// y, then the amplitudes. Whether the rig took it ([`CameraShake::start`]).
     ///
-    /// [`EffectData::duration`]: crate::game::effects::EffectData::duration
+    /// [`EffectData::duration_ms`]: crate::game::effects::EffectData::duration_ms
     pub fn apply_camera_shake(&mut self, effect: &crate::game::effects::EffectData) -> bool {
-        let float = |i: usize| effect.floats.get(i).copied().unwrap_or(0.0);
-        self.start([float(0), float(1)], [float(2), float(3)], effect.duration)
+        let float = |i: usize| effect.script.floats.get(i).copied().unwrap_or(0.0);
+        let seconds = effect.duration_ms as f32 / crate::ai::ai_slice::MS_PER_SECOND;
+        self.start([float(0), float(1)], [float(2), float(3)], seconds)
     }
 
     /// Whether a shake is running.
@@ -3550,8 +3551,11 @@ mod tests {
         /// Fixture: a camera shake effect of a second with its own floats.
         fn shake_effect(seconds: f32, floats: &[f32]) -> crate::game::effects::EffectData {
             crate::game::effects::EffectData {
-                duration: seconds,
-                floats: floats.to_vec(),
+                duration_ms: (seconds * crate::ai::ai_slice::MS_PER_SECOND) as i32,
+                script: crate::game::effects::Arguments {
+                    floats: floats.to_vec(),
+                    ..crate::game::effects::Arguments::default()
+                },
                 ..Default::default()
             }
         }

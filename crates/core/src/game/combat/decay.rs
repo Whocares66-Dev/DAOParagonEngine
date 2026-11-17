@@ -288,7 +288,7 @@ fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
     if !f
         .world
         .get(id)
-        .is_some_and(|o| crate::game::effects::has_top_death_effect(o, true))
+        .is_some_and(|o| crate::game::effects::death::has_top_death_effect(o, true))
     {
         return;
     }
@@ -364,7 +364,10 @@ mod tests {
         // Its death effect, DEATH raised (flag 3): what `HasTopDeathEffect(true)` asks before any decay (0x006BC691).
         w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
             duration_type: crate::game::effects::DURATION_DEATH,
-            marks: vec![0, 0, 0, 1],
+            engine: crate::game::effects::Arguments {
+                flags: vec![0, 0, 0, 1],
+                ..crate::game::effects::Arguments::default()
+            },
             ..Default::default()
         });
         c
@@ -1081,7 +1084,7 @@ mod tests {
     fn update_corpse_decay_counts_nothing_before_death_is_raised() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().effects[0].marks[3] = 0;
+        w.get_mut(c).unwrap().effects[0].engine.flags[3] = 0;
         update_corpse_decay(&mut w, c, 1.0);
         assert_eq!(dead_ms(&w, c), 0.0);
         assert!(w.decay.pending.is_empty());
@@ -1452,8 +1455,11 @@ mod corpse_tests {
     fn death_effect(raised: bool, invalid: bool) -> EffectData {
         EffectData {
             duration_type: DURATION_DEATH,
-            marks: vec![0, 0, 0, i32::from(raised)],
             invalid,
+            engine: crate::game::effects::Arguments {
+                flags: vec![0, 0, 0, i32::from(raised)],
+                ..crate::game::effects::Arguments::default()
+            },
             ..EffectData::default()
         }
     }
@@ -1489,7 +1495,7 @@ mod corpse_tests {
         let c = corpse(&mut w, area, vec![death_effect(false, false)]);
         run(&mut w, 1.0, 70);
         assert_eq!(w.get(c).unwrap().creature.decay.dead_ms, 0.0);
-        w.get_mut(c).unwrap().effects[0].marks[3] = 1;
+        w.get_mut(c).unwrap().effects[0].engine.flags[3] = 1;
         run(&mut w, 1.0, 70);
         assert!(w.get(c).is_none(), "decayed once its DEATH was raised");
     }

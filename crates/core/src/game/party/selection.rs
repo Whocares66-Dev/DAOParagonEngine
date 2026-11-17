@@ -431,7 +431,7 @@ pub fn for_script_set_controllable(world: &mut World, o: u32, controllable: bool
 pub fn selection_filtered(world: &World, data: Option<&dyn Data>, mask: i32) -> Vec<u32> {
     selection(world)
         .into_iter()
-        .filter(|&o| crate::game::effects::effects_flags(world, data, o) & mask == 0)
+        .filter(|&o| crate::game::effects::queries::effects_flags(world, data, o) & mask == 0)
         .collect()
 }
 

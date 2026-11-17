@@ -668,7 +668,7 @@ pub fn start_line_of_text(texts: impl IntoIterator<Item = Option<u32>>, strref: 
 /// telemetry, the state reset and `MarkFinished` are the mode's own.
 pub fn abort_conversation(world: &mut World, owner: u32) {
     if is_creature(world, owner) {
-        crate::game::effects::request_resume_effects(world, owner);
+        crate::game::effects::suspend::request_resume_effects(world, owner);
     }
 }
 

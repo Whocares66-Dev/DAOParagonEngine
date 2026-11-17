@@ -16,7 +16,7 @@ pub const TURN_DISABLED: i32 = crate::game::combat::ability::DISABLED;
 
 /// Whether the creature's effects forbid its turn to face (`TurnToward`, asked only when the angle is over a degree).
 pub fn turn_disabled(f: &mut Functions<'_>, object: u32) -> bool {
-    crate::game::effects::effects_flags(f.world, f.data, object) & FLAG_TURN_DISABLED != 0
+    crate::game::effects::queries::effects_flags(f.world, f.data, object) & FLAG_TURN_DISABLED != 0
 }
 
 /// The angle within which `CSSubActionHandler::TurnToward` (0x007A51F0) is done, degrees: the float 1.0 at 0x00B596AC, read at
@@ -140,7 +140,7 @@ pub fn attack_pending_turn(f: &mut Functions<'_>, owner: u32, target: u32) -> Re
     if f.world.get(owner).is_none_or(|o| o.kind != ObjectType::Creature) {
         return Err(-3);
     }
-    let flags = crate::game::effects::effects_flags(f.world, f.data, owner);
+    let flags = crate::game::effects::queries::effects_flags(f.world, f.data, owner);
     if flags & (FLAG_SWING_DISABLED | FLAG_TURN_DISABLED) != 0 {
         return Err(crate::game::combat::ability::DISABLED);
     }

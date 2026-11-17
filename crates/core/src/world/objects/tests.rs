@@ -176,9 +176,9 @@ fn activating_with_an_animation_queues_a_static_wait() {
     // The visual effect of nVFX, for the clip's length.
     let vfx = &world.get(wisp).unwrap().effects;
     assert_eq!(vfx.len(), 1);
-    assert_eq!(vfx[0].ints, [1533]);
+    assert_eq!(vfx[0].script.ints, [1533]);
     // The float 3.3 is 3.2999999523 s: 3299.99995 ms exactly (GetLengthMs 0x00A38F0B), truncated to 3299.
-    assert_eq!((vfx[0].duration_ms(), vfx[0].elapsed_ms), (3299, 0));
+    assert_eq!((vfx[0].duration_ms, vfx[0].elapsed_ms), (3299, 0));
     // Already active: nothing more.
     set(&mut world, wisp, 1, 1533);
     assert_eq!(world.appear_clips.len(), 2);
@@ -405,9 +405,9 @@ fn set_active_0x006618b0_the_vfx_runs_for_the_clip_on_deactivation_too() {
         (e[0].kind, e[0].creator, e[0].duration_type),
         (crate::game::effects::TYPE_VISUAL_EFFECT, c, 2)
     );
-    assert_eq!(e[0].ints, [1533]);
+    assert_eq!(e[0].script.ints, [1533]);
     // The float 3.3 s truncates to 3299 ms (GetLengthMs 0x00A38F0B: the exact product 3299.99995).
-    assert_eq!((e[0].duration_ms(), e[0].elapsed_ms), (3299, 0));
+    assert_eq!((e[0].duration_ms, e[0].elapsed_ms), (3299, 0));
 }
 
 /// nVFX with no animation adds no effect (the animation's test at 0x00661B52), on either path.
@@ -436,7 +436,7 @@ fn set_active_0x006618b0_pops_object_active_animation_vfx_and_pushes_nothing() {
     assert_eq!(set_object_active(&mut world, c, true, 648, 77), [Value::Int(9)]);
     let x = world.get(c).unwrap();
     assert!((x.commands.front().unwrap().floats[0] - 3.333).abs() < 1e-6);
-    assert_eq!(x.effects[0].ints, [77]);
+    assert_eq!(x.effects[0].script.ints, [77]);
 }
 
 fn area_with(world: &mut World) -> u32 {
@@ -1853,7 +1853,10 @@ fn a_pooled_corpse_is_freed_at_the_end_of_its_decay_and_not_destroyed() {
         .effects
         .push(crate::game::effects::EffectData {
             duration_type: crate::game::effects::DURATION_DEATH,
-            marks: vec![0, 0, 0, 1],
+            engine: crate::game::effects::Arguments {
+                flags: vec![0, 0, 0, 1],
+                ..crate::game::effects::Arguments::default()
+            },
             ..Default::default()
         });
     f.world.now += 2.0;
@@ -4917,8 +4920,11 @@ fn a_visual_effects_location_and_the_traps() {
     let placed = Value::Engine(Engine {
         kind: EFFECT,
         id: world.keep(EngineData::Effect(crate::game::effects::EffectData {
-            objects: vec![area],
-            vectors: vec![Vec3::new(3.0, 4.0, 5.0), Vec3::new(0.0, 0.6, 0.8)],
+            script: crate::game::effects::Arguments {
+                objects: vec![area],
+                vectors: vec![Vec3::new(3.0, 4.0, 5.0), Vec3::new(0.0, 0.6, 0.8)],
+                ..crate::game::effects::Arguments::default()
+            },
             ..e.clone()
         })),
     });
@@ -5637,7 +5643,7 @@ fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
     }
     assert_eq!(world.visuals.played_once().len(), 1);
     let (target, e) = &world.visuals.played_once()[0];
-    assert_eq!((*target, e.ints.as_slice(), e.creator), (c, &[1514][..], c));
+    assert_eq!((*target, e.script.ints.as_slice(), e.creator), (c, &[1514][..], c));
     // Listed as every effect is (0x007A1920), it is gone at the holder's next age (0x007A0B10).
     crate::game::effects::age::expire_effects(&mut Functions::new(&mut world));
     assert!(world.get(c).unwrap().effects.is_empty());

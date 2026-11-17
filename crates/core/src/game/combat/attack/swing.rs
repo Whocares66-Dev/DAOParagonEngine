@@ -180,7 +180,7 @@ pub fn swing_run_failure(f: &Functions<'_>, attacker: u32) -> Option<i32> {
         return Some(FAILED);
     }
     // 0x007A882E `TEST AL, 0x4` on `GetEffectsFlags`, 0x007A8830 `JZ`, else `MOV EAX, 0xfffffff8`.
-    (crate::game::effects::effects_flags(f.world, f.data, attacker) & FLAG_SWING_DISABLED != 0)
+    (crate::game::effects::queries::effects_flags(f.world, f.data, attacker) & FLAG_SWING_DISABLED != 0)
         .then_some(crate::game::combat::ability::DISABLED)
 }
 
@@ -310,7 +310,7 @@ pub fn swing_lunge(
     }
     // StartRootMotionLunge 0x006A3C5F `CALL GetEffectsFlags`, 0x006A3C64 `TEST AL, 0x1; JNZ 0x006a3ca8` (nothing set); else
     // 0x006A3C86 `MOV byte [EAX + 0xea], 0x1`, 0x006A3C90 the target at +0xD0, 0x006A3C97 +0xE8 = 1, 0x006A3C9E +0xE4 = 0x1f4.
-    if crate::game::effects::effects_flags(f.world, f.data, attacker) & FLAG_MOVEMENT_DISABLED != 0 {
+    if crate::game::effects::queries::effects_flags(f.world, f.data, attacker) & FLAG_MOVEMENT_DISABLED != 0 {
         return Ok(None);
     }
     if let Some(o) = f.world.get_mut(attacker) {
@@ -325,7 +325,7 @@ pub const FLAG_MOVEMENT_DISABLED: i32 = 1;
 
 /// Whether the creature's effects forbid its own movement ([`FLAG_MOVEMENT_DISABLED`]).
 pub fn movement_disabled(f: &Functions<'_>, object: u32) -> bool {
-    crate::game::effects::effects_flags(f.world, f.data, object) & FLAG_MOVEMENT_DISABLED != 0
+    crate::game::effects::queries::effects_flags(f.world, f.data, object) & FLAG_MOVEMENT_DISABLED != 0
 }
 
 /// `CSSubActionHandler::AttackPrepare`'s turn-attack branch (0x007A6150 at 0x007A62C4, read 2026-11-06): a melee attacker whose
@@ -536,7 +536,7 @@ mod tests {
         let Some(EngineData::Effect(e)) = world.engine(id) else {
             panic!("no effect")
         };
-        assert_eq!(e.floats, [5.0]);
+        assert_eq!(e.script.floats, [5.0]);
         // Fetched, it is gone: a second impact for the same effect finds an empty one.
         let again = crate::game::combat::tests::call(
             &mut world,

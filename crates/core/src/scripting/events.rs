@@ -388,8 +388,8 @@ fn party_leaves_area(world: &mut World) -> bool {
             o,
         ); // slot 0xFC, from 0x006C8720
         // Then the equipped items' effects taken off, whether or not it was in an area (`SetEquippedItemsEffectsActive(false)`, the
-        // CALL at 0x006B6F44, after the physics controller's destruction), the host to run ([`crate::game::effects::apply_requested_effects`]).
-        crate::game::effects::request_equipped_items_effects_active(world, o, false);
+        // CALL at 0x006B6F44, after the physics controller's destruction), the host to run ([`crate::game::effects::suspend::apply_requested_effects`]).
+        crate::game::effects::suspend::request_equipped_items_effects_active(world, o, false);
     }
     cleared
 }

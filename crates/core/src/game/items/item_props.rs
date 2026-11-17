@@ -135,8 +135,8 @@ impl Functions<'_> {
         }
         let mut e = self.new_effect(kind, creator);
         e.duration_type = DURATION_EQUIPPED;
-        e.ints = vec![self.property_int(id, "Int0"), self.property_int(id, "Int1")];
-        e.floats = floats.to_vec();
+        e.script.ints = vec![self.property_int(id, "Int0"), self.property_int(id, "Int1")];
+        e.script.floats = floats.to_vec();
         Some(e)
     }
 
@@ -759,12 +759,12 @@ mod tests {
     fn apply_property_0x00759190_effect_ints_and_floats_are_the_rows() {
         let (w, hero, item, _) = applied(&[(20, 1)], None);
         let e = kept_effect(&w, hero, item, 0);
-        assert_eq!(e.ints, [3, 4]);
-        assert_eq!(e.floats, [1.5, 2.0]);
+        assert_eq!(e.script.ints, [3, 4]);
+        assert_eq!(e.script.floats, [1.5, 2.0]);
         let (w, hero, item, _) = applied(&[(26, 5)], None);
         let e = kept_effect(&w, hero, item, 0);
-        assert_eq!(e.ints, [0, 0]);
-        assert_eq!(e.floats, [0.0, 0.0]);
+        assert_eq!(e.script.ints, [0, 0]);
+        assert_eq!(e.script.floats, [0.0, 0.0]);
     }
 
     /// The lowercased `ScalingVector` (0x007593B3) names the float the power multiplies: "float0" float 0 (0x007593DA),
@@ -773,7 +773,7 @@ mod tests {
     fn apply_property_0x00759190_scaling_vector_names_the_float_the_power_multiplies() {
         let floats = |id| {
             let (w, hero, item, _) = applied(&[(id, 2)], None);
-            kept_effect(&w, hero, item, 0).floats
+            kept_effect(&w, hero, item, 0).script.floats
         };
         assert_eq!(floats(20), [1.5, 4.0]);
         assert_eq!(floats(21), [3.0, 2.0]);
@@ -809,7 +809,7 @@ mod tests {
         let e = &effects[0];
         assert_eq!(e.kind, crate::game::effects::TYPE_VISUAL_EFFECT);
         assert_eq!(e.duration_type, DURATION_EQUIPPED);
-        assert_eq!(e.ints, [6000]);
+        assert_eq!(e.script.ints, [6000]);
         assert_eq!((e.ability, e.creator), (20, item));
     }
 

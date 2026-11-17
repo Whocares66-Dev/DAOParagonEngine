@@ -202,13 +202,13 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
 /// that depends on being shown, [`update_ai_level`]). `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE) is the
 /// host's: the capsule is posed from the creature's state each frame (input/controls.rs). `SetEquippedItemsEffectsActive`
 /// (0x006A00D0, called at 0x006AA8D6) asks the equipped items' effects applied again on a show and taken off on a hide
-/// ([`crate::game::effects::set_equipped_items_effects_active`]), then `RefreshControllerInteraction` (0x0069EBD0, called at
+/// ([`crate::game::effects::suspend::set_equipped_items_effects_active`]), then `RefreshControllerInteraction` (0x0069EBD0, called at
 /// 0x006AA8DD) applies the physics controller's flag with the new visible byte. Last, the argument is stored in the byte
 /// +0xAA4 (0x006AA8E2, the movement controller's +0x74: [`controller_drawn`]).
 fn creature_visible_changed(world: &mut World, o: u32, shown: bool) {
     world.visible_changed.push((o, shown));
     update_ai_level(world, o);
-    crate::game::effects::request_equipped_items_effects_active(world, o, shown); // CALL at 0x006AA8D6
+    crate::game::effects::suspend::request_equipped_items_effects_active(world, o, shown); // CALL at 0x006AA8D6
     crate::ai::movement::refresh_controller_interaction(world, o); // RefreshControllerInteraction 0x0069EBD0, CALL at 0x006AA8DD
     if let Some(c) = world.get_mut(o) {
         c.scene.controller_drawn = shown; // MOV byte ptr [ESI + 0xaa4], BL at 0x006AA8E2

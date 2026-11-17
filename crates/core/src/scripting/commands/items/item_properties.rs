@@ -236,7 +236,7 @@ mod tests {
             .find(|e| e.id == made[2])
             .unwrap();
         assert_eq!(e.kind, MODIFY_PROPERTY);
-        assert_eq!(e.ints, [3, 0]);
+        assert_eq!(e.script.ints, [3, 0]);
     }
 
     /// An id not above 0 adds nothing (the JLE at 0x0066530D), on a worn item or not.

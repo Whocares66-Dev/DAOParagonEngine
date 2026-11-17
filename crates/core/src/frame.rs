@@ -829,7 +829,7 @@ mod tests {
             id: 1,
             kind: SCRIPTED_EFFECT,
             duration_type: crate::game::effects::DURATION_TEMPORARY,
-            duration: 10.0,
+            duration_ms: 10000,
             ..Default::default()
         });
         frame(&mut w, 16.0);
@@ -970,7 +970,7 @@ mod tests {
                 id: 1,
                 kind: SCRIPTED_EFFECT,
                 duration_type: crate::game::effects::DURATION_TEMPORARY,
-                duration: 10.0,
+                duration_ms: 10000,
                 ..Default::default()
             });
         }

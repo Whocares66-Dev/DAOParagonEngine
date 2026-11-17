@@ -916,8 +916,9 @@ pub struct SavedEffect {
     pub id: i32,
     pub kind: i32,
     pub duration_type: i32,
-    pub duration: f32,
-    pub time_index: f32,
+    /// The duration and the time elapsed of it, in milliseconds as the save keeps them (0x40E8, 0x40EA).
+    pub duration_ms: i32,
+    pub elapsed_ms: i32,
     pub animation: i32,
     pub priority: i32,
     pub creator: u32,
@@ -1779,9 +1780,8 @@ fn effects(e: &[sys::dl_sv_effect]) -> Vec<SavedEffect> {
             id: e.id,
             kind: e.kind,
             duration_type: e.duration_type,
-            // The save keeps them in milliseconds (4000, 599000: seen in saves), the model in seconds.
-            duration: e.duration as f32 / 1000.0,
-            time_index: e.time_index as f32 / 1000.0,
+            duration_ms: e.duration,
+            elapsed_ms: e.time_index,
             animation: e.animation,
             priority: e.priority,
             creator: e.creator,

@@ -111,9 +111,8 @@ fn effects(a: &mut Arena, effects: &[SavedEffect]) -> (*const sys::dl_sv_effect,
             o.id = e.id;
             o.kind = e.kind;
             o.duration_type = e.duration_type;
-            // The model keeps seconds, the save milliseconds.
-            o.duration = (e.duration * 1000.0).round() as i32;
-            o.time_index = (e.time_index * 1000.0).round() as i32;
+            o.duration = e.duration_ms;
+            o.time_index = e.elapsed_ms;
             o.animation = e.animation;
             o.priority = e.priority;
             o.creator = e.creator;

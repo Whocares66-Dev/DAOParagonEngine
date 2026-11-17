@@ -3791,7 +3791,7 @@ mod tests {
             set(&rows, o, 14, BASE, 4.0);
             o.effects.push(crate::game::effects::EffectData {
                 duration_type: crate::game::effects::DURATION_TEMPORARY,
-                duration: 5.0,
+                duration_ms: 5000,
                 ..Default::default()
             });
             o.abilities.cooldowns_mut().running(1, "", 20.0, 20.0);
@@ -3842,7 +3842,7 @@ mod tests {
             set(&rows, o, 14, BASE, 4.0);
             o.effects.push(crate::game::effects::EffectData {
                 duration_type: crate::game::effects::DURATION_TEMPORARY,
-                duration: 5.0,
+                duration_ms: 5000,
                 ..Default::default()
             });
         }

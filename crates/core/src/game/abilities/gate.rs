@@ -112,7 +112,7 @@ pub fn can_use_ability(f: &mut Functions<'_>, caster: u32, ability: i32, tag: &s
         return Ok(None); // 0x0071CF95
     }
     let mask = disabled_mask(ability_type) | crate::game::effects::FLAG_DISABLE_INPUT;
-    if crate::game::effects::effects_flags(world, data, caster) & mask != 0 {
+    if crate::game::effects::queries::effects_flags(world, data, caster) & mask != 0 {
         return Err(no(
             crate::game::combat::ability::DISABLED,
             Some(REASON_DISABLED),

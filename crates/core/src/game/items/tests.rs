@@ -734,8 +734,8 @@ fn an_item_visual_effect_waits_on_an_item_of_the_other_weapon_set() {
     // Both in their item's record; only the worn one's started (its holder in object 0, for the host).
     let record = |w: &World, i: u32| w.get(i).unwrap().effects.clone();
     assert_eq!(record(f.world, stored).len(), 1);
-    assert!(record(f.world, stored)[0].objects.is_empty());
-    assert_eq!(record(f.world, worn)[0].objects, [worn]);
+    assert!(record(f.world, stored)[0].script.objects.is_empty());
+    assert_eq!(record(f.world, worn)[0].script.objects, [worn]);
     let worn_id = record(f.world, worn)[0].id;
     assert_eq!(f.world.visuals.shown(), [(worn, worn_id, 78)]);
 }
@@ -751,7 +751,7 @@ fn add_item_visual_effect_0x0065d4a0_pops_the_item_then_the_vfx() {
     assert!(call(&mut w, &data, c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(77)]).is_empty());
     let effects = &w.get(boots).unwrap().effects;
     assert_eq!(effects.len(), 1);
-    assert_eq!(effects[0].ints, [77]);
+    assert_eq!(effects[0].script.ints, [77]);
 }
 
 /// ADDITEMVFX (0x0065D4A0): a failed pop (the `JZ` at 0x0065D504 to 0x0065D4D9) answers the error before any effect is
@@ -815,7 +815,7 @@ fn add_item_visual_effect_0x0065d4a0_puts_the_vfx_in_integer_0() {
         .unwrap()
         .effects
         .iter()
-        .map(|e| e.ints.clone())
+        .map(|e| e.script.ints.clone())
         .collect();
     assert_eq!(ints, [vec![123_456], vec![-3]]);
 }
@@ -878,7 +878,7 @@ fn add_item_visual_effect_0x0065d4a0_applies_on_an_item_worn() {
     let effects = &f.world.get(worn).unwrap().effects;
     assert_eq!(effects.len(), before + 1);
     let e = effects.last().unwrap();
-    assert_eq!(e.objects, [worn]);
+    assert_eq!(e.script.objects, [worn]);
     assert!(!e.invalid);
     assert_eq!(f.world.visuals.shown(), [(worn, e.id, 78)]);
 }
@@ -895,7 +895,7 @@ fn add_item_visual_effect_0x0065d4a0_only_stores_on_an_item_not_equipped() {
     call(&mut w, &data, c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(77)]);
     let effects = &w.get(boots).unwrap().effects;
     assert_eq!(effects.len(), 1);
-    assert!(effects[0].objects.is_empty());
+    assert!(effects[0].script.objects.is_empty());
     assert!(w.visuals.shown().is_empty());
 }
 
@@ -920,10 +920,10 @@ fn item_visual_effects_stored_replayed_on_equip_and_removed_by_id() {
     call(&mut w, &data, c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(77)]);
     let e = w.get(boots).unwrap().effects[0].clone();
     assert_eq!(
-        (e.kind, e.duration_type, e.creator, e.ints.clone()),
+        (e.kind, e.duration_type, e.creator, e.script.ints.clone()),
         (4, 3, boots, vec![77])
     );
-    assert!(e.objects.is_empty() && w.visuals.shown().is_empty());
+    assert!(e.script.objects.is_empty() && w.visuals.shown().is_empty());
     // GetItemVisualEffectsIDs: the record's type-4 ids (0x00673BE0); a creature's, none.
     assert_eq!(
         call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]),
@@ -936,7 +936,7 @@ fn item_visual_effects_stored_replayed_on_equip_and_removed_by_id() {
     // Equipped in a slot other than the weapons': the record replayed, the item the effect's holder.
     call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(255), I(-1)]);
     assert_eq!(w.get(boots).unwrap().effects.len(), 1);
-    assert_eq!(w.get(boots).unwrap().effects[0].objects, [boots]);
+    assert_eq!(w.get(boots).unwrap().effects[0].script.objects, [boots]);
     assert_eq!(w.visuals.shown(), [(boots, e.id, 77)]);
     // Unequipped: kept; equipped again: played again.
     w.visuals.forget_shown();
@@ -948,7 +948,7 @@ fn item_visual_effects_stored_replayed_on_equip_and_removed_by_id() {
     call(&mut w, &data, c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(78)]);
     let e2 = w.get(boots).unwrap().effects[1].clone();
     assert_eq!(
-        (e2.kind, e2.duration_type, e2.creator, e2.objects[0]),
+        (e2.kind, e2.duration_type, e2.creator, e2.script.objects[0]),
         (4, 3, boots, boots)
     );
     assert_eq!(
@@ -5650,7 +5650,7 @@ fn willpower_effects(w: &World, c: u32) -> Vec<(i32, Vec<i32>, Vec<f32>)> {
         .effects
         .iter()
         .filter(|e| e.kind == 1012 && !e.invalid)
-        .map(|e| (e.duration_type, e.ints.clone(), e.floats.clone()))
+        .map(|e| (e.duration_type, e.script.ints.clone(), e.script.floats.clone()))
         .collect()
 }
 
@@ -11130,7 +11130,10 @@ fn init_defaults_0x00752e90_a_new_item_shows_no_property_visual() {
         properties: vec![(1, 2)],
         ..ItemTemplate::default()
     });
-    assert_eq!(i.property_vfx.current, crate::game::effects::NO_PROPERTY_VFX);
+    assert_eq!(
+        i.property_vfx.current,
+        crate::game::effects::property_vfx::NO_PROPERTY_VFX
+    );
     assert_eq!(i.property_vfx.power, 0);
     assert!(i.property_vfx.effects.is_empty());
 }
@@ -11740,12 +11743,15 @@ fn shown_visual(w: &mut World, c: u32, row: i32) {
         id: 1,
         kind: crate::game::effects::TYPE_VISUAL_EFFECT,
         creator: c,
-        ints: vec![row],
-        engine: crate::game::effects::EngineArguments {
+        engine: crate::game::effects::Arguments {
             ints: vec![0, 0, row],
             ..Default::default()
         },
         visual: crate::game::effects::Visual::Made,
+        script: crate::game::effects::Arguments {
+            ints: vec![row],
+            ..crate::game::effects::Arguments::default()
+        },
         ..Default::default()
     });
 }
