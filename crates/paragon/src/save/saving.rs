@@ -194,15 +194,12 @@ pub fn run(world: &mut World) {
             return;
         }
         // `GameModeLoading::AcceptData` (0x006C6D90) refuses the save while other requests wait on the controller's stack (unless
-        // the post-campaign save, 0x006C6DEC) or the current mode does not allow saving (0x006C6DFE): the request is dropped.
-        let accepted = {
-            let w = &world.resource::<ScriptWorld>().0;
-            accepts_load_request(
-                LoadRequest::for_kind(LoadKind::Save as i32, what.kind),
-                w.game_mode_controller.mode(),
-                !w.game_mode_controller.requests().is_empty(),
-            )
-        };
+        // the post-campaign save, 0x006C6DEC) or the base request's mode does not allow saving (0x006C6DEE, 0x006C6DFE): the
+        // request is dropped.
+        let accepted = accepts_load_request(
+            LoadRequest::for_kind(LoadKind::Save as i32, what.kind),
+            &world.resource::<ScriptWorld>().0.game_mode_controller,
+        );
         if !accepted {
             warn!("save: {} refused by the loading mode", what.file);
             world.resource_mut::<Saving>().asked = None;

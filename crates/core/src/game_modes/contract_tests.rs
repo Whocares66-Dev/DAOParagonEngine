@@ -544,6 +544,42 @@ fn character_creation_pauses_the_game_and_unpauses_on_leaving_only_if_it_was_not
 const AREA_TRANSITION: i32 = crate::gui::mode_effects::LoadKind::AreaTransition as i32;
 const GAME_LOAD: i32 = crate::gui::mode_effects::LoadKind::GameLoad as i32;
 
+/// Property 6's refusal (`GameModeLoading::AcceptData` 0x006C6D90: the read of the controller's +0x8C at 0x006C6DEE and
+/// the test of that mode's +0x69 at 0x006C6DFE): a save is judged by the mode of the base request, not by the current
+/// mode. Under a panel over explore the base request is still explore and the save is taken; in explore, once a
+/// script has asked for combat, the base request is combat and the save is refused before combat is entered, and
+/// after; asked back to explore it is taken again, the mode still combat until the update.
+#[test]
+fn a_save_is_judged_by_the_mode_of_the_base_request_not_the_current_mode() {
+    use crate::gui::mode_effects::{LoadKind, LoadRequest, accepts_load_request};
+    let save = LoadRequest::for_kind(LoadKind::Save as i32, crate::game_modes::screens::SAVE_KIND_MANUAL);
+
+    let mut w = World::default();
+    w.enter_gui_mode(false);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Gui);
+    assert!(
+        accepts_load_request(save, &w.game_mode_controller),
+        "a panel over explore"
+    );
+
+    let mut w = World::default();
+    w.set_game_mode(GameMode::Combat, false);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
+    assert!(
+        !accepts_load_request(save, &w.game_mode_controller),
+        "combat asked for, explore current"
+    );
+    w.tick(1.0);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Combat);
+    assert!(!accepts_load_request(save, &w.game_mode_controller), "in combat");
+    w.set_game_mode(GameMode::Explore, false);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Combat);
+    assert!(
+        accepts_load_request(save, &w.game_mode_controller),
+        "explore asked for, combat current"
+    );
+}
+
 /// Property 6 for the modes entered with data (their constructors set the disables-saving byte +0x68: the dialogue
 /// mode's 0x00690E70 at 0x006910AD, the cutscene mode's 0x00692840 at 0x00692910, the loading mode's 0x006C57C0 at
 /// 0x006C5874; `GameMode::Enter` 0x00694AE0 clears the saving flag by it): saving is not allowed after a conversation,
