@@ -5886,7 +5886,9 @@ fn struck(
 ) -> Vec<(u32, crate::scripting::events::EventData)> {
     let mut f = Functions::new(w);
     f.data = Some(data);
-    crate::game::swing::strike(&mut f, c, d, blow, false);
+    // A swing's blow: its ATTACK_IMPACT and its weapons' on-hit events (`RaiseAttackImpact` 0x006A6080).
+    crate::game::combat::attack::swing::attack_impact(f.world, c, d, blow);
+    crate::game::items::item_props::landed_blow(&mut f, c, d, blow, false);
     f.world.take_due_for_test()
 }
 

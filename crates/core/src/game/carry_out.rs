@@ -2127,8 +2127,8 @@ pub(crate) mod tests {
         /// What an attack's and a use's steps asked of the body (their hosts' questions, recorded), told the step's clock
         /// and standing where the body is drawn.
         pub(crate) carrier: crate::game::carrier::recorded::Recorded,
-        /// The projectiles its uses launched.
-        pub(crate) launched: Vec<crate::game::cast::use_ability::Launched>,
+        /// The projectiles its uses launched, as the world objects made for them.
+        pub(crate) launched: Vec<u32>,
         /// How often `AttackEnd`'s pause was played.
         pub(crate) paused_at_end: usize,
     }
@@ -2283,7 +2283,7 @@ pub(crate) mod tests {
         ) {
             run(self.carrier_at(now));
         }
-        fn launched(&mut self, projectile: crate::game::cast::use_ability::Launched) {
+        fn launched(&mut self, projectile: u32, _: &crate::game::cast::use_ability::Launched) {
             self.launched.push(projectile);
         }
         fn place(&mut self, _: Vec3, _: Option<Vec3>) {}

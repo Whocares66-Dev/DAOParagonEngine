@@ -188,8 +188,9 @@ pub trait CommandHost<N> {
     /// A use of an ability's questions of the body and the scene ([`UseHost`]) answered within `run`, as
     /// [`Self::attacking`].
     fn using(&mut self, grid: Option<&mut WalkGrid>, now: f32, ms: f32, run: &mut dyn FnMut(&mut dyn UseHost));
-    /// A projectile a use launched (the creature's slot 61, 0x006B6F60): the host makes it and flies it.
-    fn launched(&mut self, projectile: Launched);
+    /// A projectile a use launched (the creature's slot 61, 0x006B6F60), made as the world object `projectile`: the host
+    /// puts it at the caster's hold node it leaves from and sounds its launch.
+    fn launched(&mut self, projectile: u32, launched: &Launched);
     /// The creature drawn at `position` (SetPosition), turned to `facing` where it is given.
     fn place(&mut self, position: Vec3, facing: Option<Vec3>);
 

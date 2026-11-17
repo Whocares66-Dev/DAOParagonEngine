@@ -97,7 +97,8 @@ pub(crate) fn set_appearance(f: &mut Functions<'_>, creature: u32, changed: bool
 ///
 /// The changed branch (0x006BE004) goes in the exe's order: the sound set ([`crate::world::creature::set_sound_set::rebuild_sound_set`],
 /// 0x006BE00E to 0x006BE08F, the copy's row against the row it was made with, the creature's original appearance), the effects
-/// (0x006BE094 to 0x006BE0F9), and for a humanoid (`ForScript_IsHumanoid` 0x006A25A0 at 0x006BE1ED, over the appearance just
+/// (0x006BE094 to 0x006BE0F9), the melee rings made again empty (`CreateMeleeRings` 0x006AC2A0 at 0x006BE1E6), and for a
+/// humanoid (`ForScript_IsHumanoid` 0x006A25A0 at 0x006BE1ED, over the appearance just
 /// copied in) `RefreshWeaponStyleTrees` (0x006B8D40 at 0x006BE1F8: the weapon set record and style chosen again,
 /// [`Functions::recompute_weapon_style`], which tests the humanoid itself). The trees that follow it
 /// (`AddWeaponAnimationTrees(0)`, `UpdateWeaponTrees(0, 0)`) and the body overlay's ask are in the set the host builds
@@ -122,6 +123,7 @@ pub(crate) fn build_model(f: &mut Functions<'_>, creature: u32, changed: bool) {
     };
     crate::world::creature::set_sound_set::rebuild_sound_set(f.world, f.data, creature, original); // 0x006BE00E to 0x006BE08F
     crate::game::effects::build_model_effects(f, creature);
+    f.world.melee.destroy_rings(creature); // `CreateMeleeRings` 0x006AC2A0 at 0x006BE1E6
     f.recompute_weapon_style(creature); // CALL 0x006B8D40 at 0x006BE1F8
 }
 
@@ -187,6 +189,15 @@ impl Functions<'_> {
             .and_then(|ammo| self.world.get(ammo))
             .and_then(|o| o.locals.ints.get("ITEM_CRUST").copied())
             .unwrap_or(0)
+    }
+
+    /// The base item of the ammunition in `creature`'s ranged slot of its active set (the slot 2 item's +0x464, which
+    /// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60 stores in its projectile's +0x4B0 at 0x006B709A); 0 with none, the
+    /// constructor's.
+    pub(crate) fn ammunition_base_item(&self, creature: u32) -> i32 {
+        in_slot(self.world, creature, SLOT_RANGEDAMMO, active_set(self.world, creature))
+            .and_then(|ammo| self.item(ammo))
+            .map_or(0, |i| i.base_item)
     }
 
     /// How far along its hold node's z an attack's projectile is held (+0x4F0, read by `CProjectile::AttachToHoldNode`

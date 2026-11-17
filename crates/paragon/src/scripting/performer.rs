@@ -89,9 +89,6 @@ pub struct Performer {
     /// A swing of its own missed at this target and reached its reaction event: the target's evade is asked
     /// (`evade`).
     pub(super) evade_for: Option<u32>,
-    /// Its shots' arrows that have left the bow and fly on their own (`paragon_core::game::swing::ArrowAway`), whatever its commands
-    /// do meanwhile.
-    pub(super) arrows_away: Vec<paragon_core::game::swing::ArrowAway>,
     /// How it wields as its model was built (table 102's WeaponWield: 1 one weapon, 2 two, 3 two-handed): the stand-in for
     /// a creature whose weapons the script world does not hold (spawned from a template, not equipped there).
     pub wield: i32,
@@ -144,7 +141,6 @@ impl Performer {
             upper: None,
             drawing: None,
             evade_for: None,
-            arrows_away: Vec::new(),
             wield: 1,
             pose: None,
         }

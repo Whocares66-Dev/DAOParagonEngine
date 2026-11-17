@@ -12008,7 +12008,6 @@ gog,decision,note
 0x007ccae0,not-needed,"MeleeRings::Clear: deletes each ring and empties or frees the list; the world's rings (Rings in combat/melee_ring.rs) are dropped as a target leaves or its last claim ends (Rings::forget, Rings::release)."
 0x007ccc00,not-needed,MeleeRings::MeleeRings: the ring list's constructor (an empty vector); Rings::default in combat/melee_ring.rs.
 0x007ccc10,not-needed,"MeleeRings::DestroyRings: Clear(true), freeing every ring and the list; Rust drops them (Rings::forget in combat/melee_ring.rs)."
-0x007ccc20,not-needed,"MeleeRings::DestroyRings (the second entry of the same code, an adjustor): Clear(true); Rust drops the rings."
 0x007ccc30,replaced,"MeleeRings::At: makes rings up to an index on first use; Rings in combat/melee_ring.rs makes a target's rings (ring_geoms, the appearance's and the meleering tables') when it is first claimed, and a ring that does not exist answers nothing (creatures_in_ring)."
 0x007ccd20,not-needed,MeleeRings::~MeleeRings: DestroyRings then the vector's storage; Rust drops the rings.
 0x007ccd70,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
@@ -12177,7 +12176,6 @@ gog,decision,note
 0x007e68c0,replaced,The cache entry's row load: Flight::read reads the same columns (cited there).
 0x007e69b0,replaced,Puts the model in the area's scene; the arrow is a Bevy entity under the area's root.
 0x007e6ea0,replaced,"CProjectile::GetSourcePosition gives CProjectile::Launch the flight's start: the source object's position, else the stored one; Paragon launches the arrow from the shooter's Prop01 node (the same Launch reading). INFERRED (#169): the stored-position fallback for a shooter gone has no path here."
-0x007e6f00,left,"CProjectile::GetTargetHookNode: ported for arrows (swing::arrow_aim_of tries the arrow's hook, then 1); the +0x4A8 write-back on a miss is not kept (the next lookup misses the same way)."
 0x007e70e0,replaced,Detaches the arrow's model from its target's hook; the arrow's entity is despawned with the projectile or its target (projectile_manager::stuck_in).
 0x007e7120,left,CProjectile::GetDestination: arrows aim at the hook node (ported); a cast projectile's flight aims at the target's place plus PROJECTILE_HEIGHT (abilities.rs) and keeps no hook of its own; the stored point and Paragon's `seen` are the same place.
 0x007e7680,replaced,Releases the model and its effects at destruction: the entity's despawn does.
@@ -12187,7 +12185,6 @@ gog,decision,note
 0x007e85e0,not-needed,Adjustor thunk to the scalar deleting destructor.
 0x007e85f0,not-needed,Adjustor thunk to the scalar deleting destructor.
 0x007e8600,not-needed,CProjectile destructor; its work is the entity's despawn.
-0x007e8829,left,"CProjectile::RaiseAttackImpact: Paragon raises a creature's arrow impact as the swing's (attack_impact: creator the shooter, objects [shooter, target], ints [result, effect]); the projectile's own (0x007E8829) has the projectile as creator, int 2 its +0x4B0 and two locations. Its event target -1 becomes the owner (0x007E89F0), so object 0 is the shooter and object 1 the record's target, as Paragon's. No shipped script reads the creator, int 2 or the locations of a creature's ATTACK_IMPACT (rules_core.nss's handler and den600cr_loghain_duel.nss read objects 0 and 1 and ints 0 and 1), and Paragon's arrow is not a world object that could be a creator."
 0x007e89d0,not-needed,Scalar deleting destructor.
 0x007e8ab0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ProjectileCache::ProjectileEntry::ProjectileEntry)
 0x007e8b30,not-needed,Allocates a projectile cache entry; the M2DA reads need none.

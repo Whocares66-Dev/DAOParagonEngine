@@ -3,7 +3,7 @@
 //! command a load put back resumed, a deathblow begun); and the creature's combat or exploring stance and its being drawn
 //! as active.
 
-use super::attack::{ArrowsFrame, Body};
+use super::attack::Body;
 use super::install_data::InstallData;
 use super::performer::{BLEND, MOVE_BLEND, Performer, combat_moves::play_overlay_animation, weapons::sheathing};
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_world_functions};
@@ -258,14 +258,11 @@ pub(crate) fn show_active(
 }
 
 /// The parts of `carry_out` that are not the creature's update, for every creature each frame before the creatures' updates:
-/// a shot's arrows in flight (their own objects' update, `CProjectile` 0x007E9170), and the living's movement tick, the
-/// client pass's (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160's `UpdateMovement` 0x006BB890), which
-/// `GameModeController::Update` (0x00641F90) runs before `World_Update`.
+/// the living's movement tick, the client pass's (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160's `UpdateMovement`
+/// 0x006BB890), which `GameModeController::Update` (0x00641F90) runs before `World_Update`.
 pub(crate) fn carry_out_frame(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
-    install: Res<crate::world::level::Install>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut creatures: Query<(
         &ScriptObject,
         &mut Performer,
@@ -275,36 +272,14 @@ pub(crate) fn carry_out_frame(
         Option<&crate::creature::update_gate::UpdateGate>,
     )>,
     mut trace_lines: ResMut<ScriptTrace>,
-    ground: Option<Res<crate::movement::ground::Ground>>,
-    mut projectile_sounds: MessageWriter<crate::audio::creature_sound::ProjectileSound>,
-    mut arrows_seen: MessageWriter<crate::render::arrows::ArrowSeen>,
 ) {
     let now = creature_clock(&world);
-    let trace = super::script_trace();
-    let mut shots = Vec::new();
-    let mut arrows = Vec::new();
     // The walkers the dialogue mode's leave let go have their wait's timer set to 0 (`GameModeDialog::Leave` 0x006910D0's loop over
     // +0x2F4), before the creature's movement tick below counts it.
     let released = world.0.take_released_walkers();
     for (object, mut performer, mut player, mut transitions, mut walker, gate) in &mut creatures {
         if released.contains(&object.0) {
             performer.carrying.blocked.release();
-        }
-        // A shot's arrows away fly on as their own objects (`CProjectile`, 0x007E9170), the shooter's state whatever it is:
-        // dead, held or between commands.
-        if !performer.arrows_away.is_empty() && !world.0.world_held() {
-            ArrowsFrame {
-                ground: ground.as_deref(),
-                now,
-                world: &mut world,
-                install: &install.0,
-                talks: talks.as_deref(),
-                trace: &mut trace_lines,
-                log: trace,
-                shots: &mut shots,
-                arrows: &mut arrows,
-            }
-            .fly_arrows(object.0, &mut performer);
         }
         // sf-creatures: the dead do nothing (their death is `die`'s).
         if world.0.creature_dead(object.0) {
@@ -331,8 +306,6 @@ pub(crate) fn carry_out_frame(
             transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
         }
     }
-    projectile_sounds.write_batch(shots);
-    arrows_seen.write_batch(arrows);
 }
 
 /// The current command of the creature whose turn it is in the world pass ([`super::world_pass::PassCreature`]) carried
@@ -366,7 +339,6 @@ pub(crate) fn carry_out(
     mut trace_lines: ResMut<ScriptTrace>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     mut projectile_sounds: MessageWriter<crate::audio::creature_sound::ProjectileSound>,
-    mut arrows_seen: MessageWriter<crate::render::arrows::ArrowSeen>,
     pass: Res<super::world_pass::PassCreature>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: crate::audio::creature_sound::NamedClips,
@@ -381,7 +353,6 @@ pub(crate) fn carry_out(
     let area = super::route::Area::new(&install.0);
     let scene = area.scene();
     let mut shots = Vec::new();
-    let mut arrows = Vec::new();
     let mut motions = Vec::new();
     let mut launched = Vec::new();
     // A deathblow about to start reads its target's figure (`Commands::DeathblowStart` 0x00745E10: the target's appearance and
@@ -445,7 +416,6 @@ pub(crate) fn carry_out(
             blow_target,
             motions: &mut motions,
             shots: &mut shots,
-            arrows: &mut arrows,
             launched: &mut launched,
         };
         with_world_functions(&mut world.0, &install.0, &mut cache, talks.as_deref(), |f| {
@@ -461,9 +431,9 @@ pub(crate) fn carry_out(
             step_commands(&mut cx, &mut host);
         });
     }
-    // The projectiles the uses launched, made and set flying.
-    for (caster, projectile) in launched {
-        making.make(&mut commands, &install.0, &mut shots, caster, projectile);
+    // The projectiles the uses launched, put at their casters' hold nodes and heard leaving.
+    for (caster, projectile, launched) in launched {
+        making.place(&mut world.0, &mut shots, caster, projectile, &launched);
     }
     // The root motions the attacks asked for: a swing's lunge, a side turn attack's placement.
     for ask in motions {
@@ -544,7 +514,6 @@ pub(crate) fn carry_out(
         }
     }
     projectile_sounds.write_batch(shots);
-    arrows_seen.write_batch(arrows);
 }
 
 /// What a creature's command step asks of its body and the level ([`CommandHost`]): its components for the frame, the
@@ -577,11 +546,10 @@ struct CommandBody<'a, 'w, 's, 'c> {
     /// What the step asks of another creature's body, done once the turn's own components are let go: an interaction's
     /// clip on its partner.
     motions: &'a mut Vec<super::attack::MotionAsk>,
-    /// The projectiles' sounds and the arrows of the frame (an attack's shot), written once the creatures are done.
+    /// The projectiles' sounds of the frame (an attack's shot), written once the creatures are done.
     shots: &'a mut Vec<crate::audio::creature_sound::ProjectileSound>,
-    arrows: &'a mut Vec<crate::render::arrows::ArrowSeen>,
-    /// The projectiles the uses launched, made once the turn's components are let go.
-    launched: &'a mut Vec<(Entity, paragon_core::game::cast::use_ability::Launched)>,
+    /// The projectiles the uses launched, placed once the turn's components are let go.
+    launched: &'a mut Vec<(Entity, u32, paragon_core::game::cast::use_ability::Launched)>,
 }
 
 /// The carriers' shared host (abilities.rs's `Host`) over a creature's components as the command step's host holds them,
@@ -896,7 +864,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
     ) {
         let own = super::attack::Shown {
             shots: &mut *self.shots,
-            arrows: &mut *self.arrows,
             motions: &mut *self.motions,
         };
         carrier_host!(self, grid, now, ms, own, |host: &mut super::abilities::Host<
@@ -920,8 +887,8 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
         >| run(host));
     }
 
-    fn launched(&mut self, projectile: paragon_core::game::cast::use_ability::Launched) {
-        self.launched.push((self.entity, projectile));
+    fn launched(&mut self, projectile: u32, launched: &paragon_core::game::cast::use_ability::Launched) {
+        self.launched.push((self.entity, projectile, launched.clone()));
     }
 
     fn place(&mut self, position: CoreVec3, facing: Option<CoreVec3>) {

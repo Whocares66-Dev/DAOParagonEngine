@@ -2278,7 +2278,10 @@ fn load_model_0x007e7390_marks_a_projectile_whose_model_fails_for_removal() {
         false,
         me,
     );
-    assert!(world.get(p).unwrap().projectile.as_ref().unwrap().marked_for_removal);
+    assert_eq!(
+        world.get(p).unwrap().projectile.as_ref().unwrap().phase,
+        crate::game::effects::projectiles::Phase::Removed
+    );
     // The manager's next update, in a frame with game time (`ClientAIMaster::Update` 0x0064A4DB).
     world.now += 0.05;
     crate::game::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
@@ -2302,9 +2305,9 @@ fn mark_for_removal_0x007e6850_a_marked_projectile_is_not_in_flight() {
     let good = fire(&mut f, 3);
     let flying = |w: &World, id: u32| w.get(id).unwrap().projectile.as_ref().unwrap().in_flight();
     assert!(!flying(&world, broken));
-    assert!(crate::game::effects::projectiles::drawn_projectile(world.get(broken).unwrap(), None).is_none());
+    assert!(crate::game::effects::projectiles::drawn_projectile(&world, world.get(broken).unwrap(), None).is_none());
     assert!(flying(&world, good));
-    assert!(crate::game::effects::projectiles::drawn_projectile(world.get(good).unwrap(), None).is_some());
+    assert!(crate::game::effects::projectiles::drawn_projectile(&world, world.get(good).unwrap(), None).is_some());
 }
 
 /// Fixture for `CProjectile::LoadModel` (0x007E7390): prj_base's rows 0, `MEASURED_ROW` and `BROKEN_ROW`, each flying at
@@ -2352,7 +2355,7 @@ fn load_model_0x007e7390_a_loaded_model_keeps_its_length_and_width() {
     let mut world = World::default();
     let p = fire_model_row(&mut world, MEASURED_ROW);
     let projectile = world.get(p).unwrap().projectile.as_ref().unwrap();
-    assert!(!projectile.marked_for_removal);
+    assert_ne!(projectile.phase, crate::game::effects::projectiles::Phase::Removed);
     assert!(projectile.in_flight());
     let flight = projectile.flight.as_ref().unwrap();
     assert_eq!(flight.length, 0.9);
@@ -2366,7 +2369,7 @@ fn load_model_0x007e7390_a_failed_model_leaves_length_and_width_zero() {
     let mut world = World::default();
     let p = fire_model_row(&mut world, BROKEN_ROW);
     let projectile = world.get(p).unwrap().projectile.as_ref().unwrap();
-    assert!(projectile.marked_for_removal);
+    assert_eq!(projectile.phase, crate::game::effects::projectiles::Phase::Removed);
     let flight = projectile.flight.as_ref().unwrap();
     assert_eq!(flight.length, 0.0);
     assert_eq!(flight.width, 0.0);
@@ -2400,10 +2403,12 @@ fn a_projectile_is_drawn_while_it_flies_in_no_area_or_the_one_shown() {
     let me = world.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
     let mut f = Functions::new(&mut world);
     let scripts = f.fire_projectile(ROW, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), OBJECT_INVALID, 0, false, me);
-    let placeables = f.add_projectile(ROW, area, Vec3::ZERO, |p| p.launched = true);
+    let placeables = f.add_projectile(ROW, area, Vec3::ZERO, |p| {
+        p.phase = crate::game::effects::projectiles::Phase::Flying
+    });
     let held = f.add_projectile(ROW, area, Vec3::ZERO, |_| {});
     let drawn = |w: &World, id: u32, shown: Option<u32>| {
-        crate::game::effects::projectiles::drawn_projectile(w.get(id).unwrap(), shown).is_some()
+        crate::game::effects::projectiles::drawn_projectile(w, w.get(id).unwrap(), shown).is_some()
     };
     for shown in [None, Some(area), Some(other)] {
         assert!(drawn(&world, scripts, shown), "a script's, in no area: {shown:?}");
@@ -2411,8 +2416,6 @@ fn a_projectile_is_drawn_while_it_flies_in_no_area_or_the_one_shown() {
     assert!(drawn(&world, placeables, Some(area)));
     assert!(!drawn(&world, placeables, Some(other)), "another area's");
     assert!(!drawn(&world, held, Some(area)), "held until its launch");
-    world.get_mut(placeables).unwrap().projectile.as_mut().unwrap().landed = true;
-    assert!(!drawn(&world, placeables, Some(area)), "landed");
     assert!(!drawn(&world, me, Some(area)), "no projectile");
 }
 
@@ -2499,7 +2502,7 @@ fn compute_stuck_position_draws_the_c_runtimes_rand_and_no_other_stream() {
     f.data = Some(&Projectiles);
     // Row 5 is swept (StaticCollisions).
     let p = f.fire_projectile(5, Vec3::ZERO, Vec3::new(0.0, 20.0, 0.0), OBJECT_INVALID, 0, false, me);
-    let landed = |w: &World| w.get(p).unwrap().projectile.as_ref().unwrap().landed;
+    let landed = |w: &World| w.get(p).is_none();
     let before = world.random;
     // The launch, then a step through clear air.
     for _ in 0..2 {
@@ -2927,10 +2930,10 @@ fn fire_projectile_0x00661c70_launches_the_projectile() {
         fire_projectile_ops(7, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0), 0, 0, me),
     );
     let p = p.unwrap();
-    assert!(p.launched && p.in_flight());
+    assert!(p.in_flight());
     let (_, p) = fired(&mut world, me, fire_homing_ops(7, Vec3::ZERO, them, 0, me));
     let p = p.unwrap();
-    assert!(p.launched && p.in_flight());
+    assert!(p.in_flight());
 }
 
 /// 0x00661DF4..0x00661E18: the target's area (`GetItemById`, slot 0xA0) and the controlled creature's are looked up and

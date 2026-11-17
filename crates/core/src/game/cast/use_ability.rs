@@ -286,7 +286,8 @@ impl UseAbility {
     }
 }
 
-/// A projectile a use launched (the engine's object made by the creature's slot 61, `0x006B6F60`), as its flight needs it.
+/// A projectile a use launched (the engine's object made by the creature's slot 61, `0x006B6F60`): what its making needs
+/// ([`crate::scripting::commands::Functions::launch_ability_projectile`]) and its launch's sound.
 #[derive(Clone, Debug)]
 pub struct Launched {
     pub caster: u32,
@@ -310,16 +311,9 @@ pub struct Launched {
     pub to: Vec3,
     pub flight: crate::game::combat::ability::Flight,
     pub launched: f32,
-    /// The arrival as predicted at the launch (`Flight::seconds_to`, a 60 Hz prediction): for the launch sound's length
-    /// and as the bound past which a flight that never moves is ended; the arrival itself is the per-frame flight's.
+    /// The arrival as predicted at the launch (`Flight::seconds_to`, a 60 Hz prediction): for the launch sound's length; the
+    /// arrival itself is the projectile's flight's.
     pub arrives: f32,
-    /// The flight ([`crate::game::combat::projectile::Flying`], the one every projectile flies: `CProjectile::UpdateFlying`, 0x007E9170, stepping by
-    /// each frame's own dt) and the game time of its last step.
-    pub flying: crate::game::combat::projectile::Flying,
-    pub last: f32,
-    /// When it has struck: its target's health then, so the next frame (after the dispatcher has
-    /// run the impact) can say what it did.
-    pub struck: Option<Option<f32>>,
 }
 
 /// A depletable's current value as the scripts left it, for the trace.
@@ -644,9 +638,7 @@ impl Casting {
         let here = host.here();
         let stop_left = host.stop_left(f.world, object);
         let (arrived, goal) = if self.melee {
-            let space = crate::game::combat::attack::reach::per_space(f, object);
-            let Some(place) = crate::game::combat::melee_ring::melee_place(f, host.grid(), object, target, space)
-            else {
+            let Some(place) = crate::game::combat::melee_ring::melee_place(f, host.grid(), object, target) else {
                 return self.end(f, host, object, NO_SPACE);
             };
             let arrived = crate::game::combat::melee_ring::on_place(here.xy(), place)
@@ -1258,9 +1250,6 @@ impl Casting {
                 flight,
                 launched: now,
                 arrives: now + seconds,
-                flying: crate::game::combat::projectile::Flying::new(start),
-                last: now,
-                struck: None,
             });
         }
         let health = current_of(f.world, target, PROPERTY_HEALTH);

@@ -5,7 +5,6 @@
 
 use crate::game::carrier::Blend;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::world::World;
 
 pub mod carry_out;
@@ -248,19 +247,7 @@ pub fn attack_start(f: &crate::scripting::commands::Functions<'_>, attacker: u32
     Some(AttackOrder { target, ranged, spaces })
 }
 
-/// A shot's arrow once it has left the bow: its own object (`CProjectile`, whose arrival 0x007E87C0 raises the impact), not
-/// the command's. The command ends with Fire and its Withdraw (`0x007A4DD0`'s steps) and the arrow flies on, its blow kept
-/// with it: a command cleared or ended meanwhile neither stops it nor loses its impact (DAOLib dev/COMBAT.md, "An arrow's
-/// flight").
-pub struct ArrowAway {
-    pub target: u32,
-    /// The records the arrow strikes with, taken at its launch.
-    pub swing: crate::game::combat::attack::combat_data::Swing,
-    pub impact: Impact,
-    pub shot: Shot,
-}
-
-/// The swing played: the scripts' results, when it lands and when it ends.
+/// The swing played: the scripts' results, when it ends, and a shot's steps and arrow.
 #[derive(Clone, Debug)]
 pub struct SwingState {
     pub swing: crate::game::combat::attack::combat_data::Swing,
@@ -269,26 +256,22 @@ pub struct SwingState {
     pub is_swing: bool,
     /// A melee swing (the evade's gate: not a shot).
     pub melee: bool,
-    /// A shot's blow, the one its arrow carries: every hand's, at the time planned for it. A melee swing has none here:
-    /// its blows are raised by its clip's impact events (`animation/clip_events.rs`).
-    pub impacts: Vec<Impact>,
     pub until: f32,
     /// The clips that follow the first, in order: when each begins, its animation row (found in the figure's clips when it
     /// plays), whether it loops and its fade in (a shot's Aim Loop, Fire and Withdraw).
     pub steps: Vec<(f32, i32, bool, Blend)>,
     /// A shot's aim wait, sub-action 6, from when until when; none for a swing.
     pub aim_wait: Option<(f32, f32)>,
-    /// A shot's projectile, for its sounds: none for a swing or a weapon without one.
+    /// A shot's arrow until it is loosed: none for a swing, a weapon whose ammunition makes no projectile, or once loosed.
     pub shot: Option<Shot>,
     /// The creature's seconds out of the scene (`paragon_core::game::party::away`) the events have been put back for.
     pub away: f64,
 }
 
 impl SwingState {
-    /// Puts a shot's planned times back by the seconds the creature has been out of the scene since last asked: its
-    /// animation was not running, so its steps, the projectile's load and launch and the blow that falls to it fall
-    /// that much later. An arrow already away is the projectile's own, and the command's end, its sub-action's wait, is
-    /// not the animation's. A melee swing's blows need none of this: they are its clip's events.
+    /// Puts a shot's clips' events back by the seconds the creature has been out of the scene since last asked: its
+    /// animation was not running, so its steps and its arrow's load and launch fall that much later. The command's end,
+    /// its sub-action's wait, is not the animation's. A melee swing's blows need none of this: they are its clip's events.
     pub fn wait_for_scene(&mut self, away: f64) {
         let lost = (away - self.away) as f32;
         self.away = away;
@@ -298,81 +281,32 @@ impl SwingState {
         for step in &mut self.steps {
             step.0 += lost;
         }
-        let arrow_away = self.shot.as_ref().is_some_and(|s| s.launched);
-        if let Some(shot) = self.shot.as_mut().filter(|s| !s.launched) {
+        if let Some(shot) = self.shot.as_mut() {
             shot.launch_at += lost;
             if let Some(load) = shot.load_at.as_mut() {
                 *load += lost;
             }
         }
-        if !arrow_away {
-            for impact in self.impacts.iter_mut().filter(|i| !i.done) {
-                impact.at += lost;
-            }
-        }
     }
 }
 
-/// A shot's blow: when it falls, the hand whose record it raises (none: every hand's), and whether it has.
-#[derive(Clone, Debug)]
-pub struct Impact {
-    pub at: f32,
-    pub hand: Option<usize>,
-    /// Its event's string lacks "|Left" (`CCCreature::SwingIsMainHand` 0x0069E690, [`crate::game::combat::attack::swing::swing_is_main_hand`]): the main
-    /// hand's item, not the off hand's, is the blow's weapon for its on-hit events. True where no event names it.
-    pub main_hand: bool,
-    pub done: bool,
-}
-
-/// A ranged attack's projectile, heard (creature_sound's `ProjectileSound`): its prj_base row, when it leaves (Fire's
-/// ProjectileFire event), how long it flies, and whether it has left.
+/// A shot's arrow as its clips make and loose it: its prj_base row, when its "Projectile Load" and "Projectile Fire" events
+/// come, how long its flight is heard to take (the launch's sound), and the projectile once its load made it.
 #[derive(Clone, Debug)]
 pub struct Shot {
     pub row: i32,
-    pub launch_at: f32,
-    /// The arrow's key among the shooter's (arrows.rs): its first launch time, which a wait for the scene moves on.
-    pub key: u32,
-    pub seconds: f32,
-    pub launched: bool,
-    /// The row's flight (the distance it must fly before its static test runs is asked at each sweep: `arrow_sweep_skip`).
-    pub flight: Option<crate::game::combat::ability::Flight>,
-    /// The arrow in flight once launched, the time of its last step, whether it has reached its aim, and where it was
-    /// stopped by a wall or an object (the host draws it stuck there: `ProjectilePhase::Arrived`).
-    pub arrow: Option<crate::game::combat::projectile::Flying>,
-    pub last: f32,
-    pub arrived: bool,
-    pub stuck: Option<crate::game::combat::projectile::ArrowStop>,
-    /// A miss's fixed destination (`paragon_core::miss_destination`, 0x007E76D0): the arrow flies straight at it, not at the
-    /// target, and its impact comes where a wall stops it (DAOLib dev/COMBAT.md:177).
-    pub miss: Option<Vec3>,
-    /// When the arrow is made and held at the shooter's Prop01 (the shot's ProjectileLoad, 0x007E6F70), and whether it is:
-    /// drawn from then (arrows.rs).
     pub load_at: Option<f32>,
-    pub held: bool,
-    /// What its load writes for its hold (`OnAnimEventProjectileLoad` 0x006B6F60), 0 each before: how far along Prop01's z
-    /// it is held (+0x4F0, `Functions::weapon_projectile_offset`) and the effect row placed on it (+0x4AC, the ammunition's
-    /// `ITEM_CRUST`), both read by `AttachToHoldNode` (0x007E6F70).
-    pub offset: f32,
-    pub crust: i32,
-    /// The target's hook it sticks to (+0x4A8), picked as its load ends (`projectile_manager::start_hook`, 0x00679B10); none
-    /// before, or with no target.
-    pub hook: Option<u32>,
+    pub launch_at: f32,
+    pub seconds: f32,
+    /// The arrow made at the load ([`crate::scripting::commands::Functions::load_attack_projectile`]), its own object from
+    /// then on.
+    pub projectile: Option<u32>,
 }
 
-/// The aim point of an arrow at a target (`CProjectile::GetTargetHookNode` 0x007E6F00 through `GetDestination` 0x007E7120,
-/// [`crate::game::cast::get_target_hook_node`]): the target's crust node of the arrow's own hook (`hook`, +0x4A8, 0x007E6F38; none
-/// is the 0 the arrow was made with, 0x007E8522) as the host last posed it, else its CrustHook1, which the arrow's hook then
-/// becomes for good (0x007E6F4A); with no node, the target's position as it stands (+0x120, 0x007E71AA). None where the
-/// target is gone: an arrow keeps no point to fly to.
-pub fn arrow_aim_of(world: &World, target: u32, hook: &mut Option<u32>) -> Option<Vec3> {
-    let position = world.get(target)?.position;
-    let made_with = hook.unwrap_or(0);
-    let mut asked = made_with;
-    let aim = crate::game::cast::get_destination(world, target, &mut asked, position);
-    if asked != made_with {
-        *hook = Some(asked);
-    }
-    Some(aim)
+/// Where a creature holds its arrow when its `Prop01` is not posed (the arrow's place until its hold node is drawn, and its
+/// launch's): [`ARROW_LAUNCH_HEIGHT`] above where it stands.
+pub fn launch_place(o: &crate::world::state::object::Object) -> Vec3 {
+    o.position + Vec3::Z * ARROW_LAUNCH_HEIGHT
 }
 
 /// Whether what lies `to` from a creature is past the aim's cone (`CSSubActionHandler::AimWait` 0x007A2410): the way to
@@ -471,10 +405,9 @@ pub fn aim_step(aim_length: f32, duration: Option<f32>) -> (f32, f32) {
 /// set one (SetAttackDuration, for a humanoid) and the creature has the clip, else at its own length; the aim wait,
 /// SetAimLoopDuration's seconds (`aim_loop`); then `Fire` (243) at its own length. A creature with no clip for a step
 /// spends no time on it, the Aim too whatever the attack time.
-/// Stand-in: the impact is made at Fire's ProjectileFire event (else half of it) rather than by an arrow in flight (the
-/// weapon's ammunition is not read for its projectile). The arrow is made at the shot's ProjectileLoad event (9), Aim's
-/// (played at its speed) or else Fire's, and held at Prop01 until ProjectileFire (0x007E6F70; DAOLib dev/COMBAT.md, "An
-/// arrow's flight"). What follows the aim: its loop through the wait, Fire, and Fire's Withdraw, the loop and the Withdraw each
+/// The arrow is made at the shot's ProjectileLoad event (9), Aim's (played at its speed) or else Fire's, held at Prop01 until
+/// Fire's ProjectileFire event (10; half of Fire where its clip names none), and lands its blow when it arrives
+/// (0x007E6F70, 0x007E90B0; DAOLib dev/COMBAT.md, "An arrow's flight"). What follows the aim: its loop through the wait, Fire, and Fire's Withdraw, the loop and the Withdraw each
 /// a clip's TransitionTo (the animation set's, at 3.0: [`Blend::Transition`]), Fire the step's own play
 /// ([`Blend::Usual`]).
 pub fn plan_shot(
@@ -527,177 +460,6 @@ pub fn plan_shot(
         load_at,
         steps,
     }
-}
-
-/// A blow landed: ATTACK_IMPACT for its hands ([`crate::game::combat::attack::swing::attack_impact`]) and what a landed blow does to the weapons'
-/// properties ([`crate::game::items::item_props::landed_blow`]). The hands' results, for the trace.
-pub fn strike(
-    f: &mut Functions<'_>,
-    attacker: u32,
-    target: u32,
-    blow: &crate::game::combat::attack::combat_data::Swing,
-    shot: bool,
-) -> Vec<i32> {
-    crate::game::combat::attack::swing::attack_impact(f.world, attacker, target, blow);
-    crate::game::items::item_props::landed_blow(f, attacker, target, blow, shot);
-    blow.hands.iter().map(|h| h.result).collect()
-}
-
-/// How an arrow shows after a frame of its flight.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum ArrowSight {
-    Flying,
-    /// It has stopped or arrived: what it sticks in (none for a wall or a miss), whether it is kept where it is, and the
-    /// target's hook it flew to.
-    Arrived {
-        target: Option<u32>,
-        kept: bool,
-        hook: u32,
-    },
-}
-
-/// What the arrows' flight asks of its host: the level's ray, and where to show and sound what happened.
-pub trait ArrowsHost {
-    /// A line for the script trace.
-    fn say(&mut self, line: String);
-    /// The level's ray for a projectile from `from` to `to` under `mask` (the world's ray, 0x00648C60): where it met a
-    /// shape and what it struck.
-    fn arrow_ray(&self, from: Vec3, to: Vec3, mask: u32) -> Option<(Vec3, crate::game::combat::projectile::Struck)>;
-    /// An arrow after this frame's step: `before` where it was, `at` where it is, `aim` where it flies to.
-    fn seen(&mut self, shooter: u32, shot: &Shot, before: Vec3, at: Vec3, aim: Vec3, sight: ArrowSight);
-    /// An arrow met a wall at `at` whose surface has a sound row (0x007E67F0 plays it there).
-    fn met_wall(&mut self, shooter: u32, target: u32, row: i32, at: Vec3, surface: i32);
-    /// An arrow's flight at `target` is over (`CProjectile::Arrive` 0x007E90B0): its flight sound stops (0x007E9155), and
-    /// `ended` is the object it ended on (its +0x4C0: none for a miss's flight or a wall) with the arrow's place, where
-    /// that object plays its impact ([`crate::game::effects::projectiles::arrive`]).
-    fn arrived(&mut self, shooter: u32, target: u32, row: i32, ended: Option<(u32, Vec3)>);
-}
-
-/// The arrows a creature has loosed, each flown a frame (`CProjectile::UpdateFlying` 0x007E9170, stepping by the frame's
-/// own dt) and struck with when its impact is due; an arrow whose impact is done and which has arrived or stuck is let
-/// go. An arrow flies on whatever became of the command that loosed it.
-pub fn fly_arrows(f: &mut Functions<'_>, host: &mut dyn ArrowsHost, away: &mut Vec<ArrowAway>, object: u32, now: f32) {
-    for a in away.iter_mut() {
-        let target = a.target;
-        let shot = &mut a.shot;
-        // `CProjectile::Update` (0x007E9630) first begins the cessation of an arrow flown over 1000 m: it flies no more
-        // and raises no impact, its flight sound going with it.
-        if !shot.arrived
-            && shot.stuck.is_none()
-            && let Some(arrow) = shot.arrow.filter(|arrow| arrow.flown_too_far())
-        {
-            shot.arrived = true;
-            a.impact.done = true;
-            let sight = ArrowSight::Arrived {
-                target: None,
-                kept: false,
-                hook: shot.hook.unwrap_or(1),
-            };
-            host.seen(object, shot, arrow.at, arrow.at, arrow.at, sight);
-            host.arrived(object, target, shot.row, None);
-            continue;
-        }
-        if !shot.arrived
-            && shot.stuck.is_none()
-            && let Some(mut arrow) = shot.arrow
-            && let Some(aim) = shot.miss.or_else(|| arrow_aim_of(f.world, target, &mut shot.hook))
-        // 0x007E919D
-        {
-            // An arrow whose impact is due is brought to its target at once.
-            let due = shot.miss.is_none() && now >= a.impact.at;
-            let dt = (now - shot.last).max(0.0);
-            shot.last = now;
-            let skip = crate::game::combat::projectile::arrow_sweep_skip(f, object);
-            let mut ray = |p: Vec3, q: Vec3, m: u32| host.arrow_ray(p, q, m);
-            let world = &mut *f.world;
-            let mut roll = || world.random.crt_rand();
-            // A miss flies to its own point and is stopped by anything in its way, its target too.
-            let ignored = if shot.miss.is_some() {
-                crate::scripting::value::OBJECT_INVALID
-            } else {
-                target
-            };
-            let before = arrow.at;
-            let (stop, arrived) = match shot.flight.as_ref().filter(|_| !due) {
-                Some(flight) => arrow.update(flight, dt, aim, skip, object, ignored, &mut roll, &mut ray),
-                None => arrow.finish(
-                    aim,
-                    Some(skip),
-                    shot.flight.map_or(0.0, |f| f.length),
-                    object,
-                    ignored,
-                    &mut roll,
-                    &mut ray,
-                ),
-            };
-            shot.arrow = Some(arrow);
-            shot.arrived = arrived || due;
-            let sight = if stop.is_some() || shot.arrived {
-                let (ended_on, kept) = match stop {
-                    Some(stop) => (stop.object, true),
-                    None if shot.miss.is_some() => (None, true),
-                    None => (Some(target), false),
-                };
-                // It sticks in the object it ended on only where its row stays (`Arrive`'s ImpactTimeout test, 0x007E90FF).
-                let stuck_in = ended_on.filter(|&id| {
-                    f.data
-                        .and_then(|data| crate::game::effects::projectiles::arrive(data, f.world, shot.row, id))
-                        .is_some_and(|arrival| arrival.stick)
-                });
-                ArrowSight::Arrived {
-                    target: stuck_in,
-                    kept,
-                    hook: shot.hook.unwrap_or(1),
-                }
-            } else {
-                ArrowSight::Flying
-            };
-            host.seen(object, shot, before, arrow.at, aim, sight);
-            // A miss that reached its point with nothing in its way strikes nothing: its flight is over all the same.
-            if shot.miss.is_some() && arrived && stop.is_none() {
-                a.impact.done = true;
-                host.arrived(object, target, shot.row, None);
-            }
-            // A flight that ends raises its impact then (`Arrive`'s first call, 0x007E90B7), not at the time planned for it;
-            // a launch that found no arc (0x007E6850) raises none. A shot with no prj_base flight is never flown, so it has
-            // none to end.
-            if arrived && shot.miss.is_none() && shot.flight.is_some() && !arrow.unreachable() && !a.impact.done {
-                a.impact.at = a.impact.at.min(now);
-            }
-            if let Some(stop) = stop {
-                shot.stuck = Some(stop);
-                if let Some(surface) = stop.surface {
-                    host.met_wall(object, target, shot.row, stop.point, surface);
-                }
-                if shot.miss.is_none() {
-                    crate::game::combat::projectile::block_arrow(&mut a.swing);
-                }
-                if !a.impact.done {
-                    a.impact.at = a.impact.at.min(now);
-                }
-                host.say(format!(
-                    "{now:.2} s: object {object}'s arrow is stopped at {:?} (sits at {:?}) by {:?}, {:.1} m flown",
-                    stop.point, stop.stuck, stop.object, arrow.flown
-                ));
-            }
-        }
-        if !a.impact.done && now >= a.impact.at {
-            a.impact.done = true;
-            // The object the arrow ended on (its +0x4C0, 0x007E90B0): what stopped it (0x007E949B: a wall leaves none), else
-            // its target, which a miss has cleared (0x007E79C1). It plays the impact, whatever the attack's result.
-            let ended_on = match a.shot.stuck {
-                Some(stop) => stop.object,
-                None if a.shot.miss.is_some() => None,
-                None => Some(target),
-            };
-            let ended = ended_on.zip(a.shot.arrow.map(|arrow| arrow.at));
-            host.arrived(object, target, a.shot.row, ended);
-            let blow = a.swing.clone();
-            let results = strike(f, object, target, &blow, true);
-            host.say(format!("{now:.2} s: object {object} strikes {target}: {results:?}"));
-        }
-    }
-    away.retain(|a| !(a.impact.done && (a.shot.arrived || a.shot.stuck.is_some())));
 }
 
 #[cfg(test)]
@@ -1309,33 +1071,35 @@ mod tests {
         assert_eq!(run(-Vec3::X), Some(crate::game::combat::attack::FAILED));
     }
 
-    /// A shot's clips do not run while its creature is out of the scene, so its planned times (the blow, the steps)
-    /// come later by the time spent out, while the command's own end does not move (`CCObject::DispatchAnimationEvents`
-    /// 0x0069A600 raises only what the scene's animations gave; DAOLib dev/COMBAT.md, "The impact comes from the animation").
+    /// A shot's clips do not run while its creature is out of the scene, so its clips' events (its steps, its arrow's load
+    /// and launch) come later by the time spent out, while the command's own end does not move
+    /// (`CCObject::DispatchAnimationEvents` 0x0069A600 raises only what the scene's animations gave; DAOLib dev/COMBAT.md,
+    /// "The impact comes from the animation").
     #[test]
-    fn a_shots_planned_times_wait_for_the_creatures_return_and_its_end_does_not() {
+    fn a_shots_clip_events_wait_for_the_creatures_return_and_its_end_does_not() {
         let mut s = SwingState {
             swing: crate::game::combat::attack::combat_data::Swing::default(),
             is_swing: false,
             melee: false,
-            impacts: vec![Impact {
-                at: 1.0,
-                hand: None,
-                main_hand: true,
-                done: false,
-            }],
             until: 2.0,
             steps: vec![(1.5, 7, false, Blend::Usual)],
             aim_wait: None,
-            shot: None,
+            shot: Some(Shot {
+                row: 1,
+                load_at: Some(0.5),
+                launch_at: 1.0,
+                seconds: 0.0,
+                projectile: None,
+            }),
             away: 3.0,
         };
         s.wait_for_scene(4.5);
-        assert_eq!((s.impacts[0].at, s.steps[0].0), (2.5, 3.0));
+        let shot = s.shot.as_ref().unwrap();
+        assert_eq!((shot.load_at, shot.launch_at, s.steps[0].0), (Some(2.0), 2.5, 3.0));
         assert_eq!(s.until, 2.0);
         // Asked again with no more time out, nothing moves.
         s.wait_for_scene(4.5);
-        assert_eq!(s.impacts[0].at, 2.5);
+        assert_eq!(s.shot.as_ref().unwrap().launch_at, 2.5);
     }
 
     /// `QueueAimFireIfSeen` (0x007A4DD0): float 3 is the Aim's length over the attack time (`FIDIV` at 0x007A4E95) with no
@@ -1470,340 +1234,5 @@ mod tests {
         let plan = plan_shot(now, None, None, &none, &events);
         assert!(plan.steps.iter().all(|s| s.1 != FIRE && s.1 != WITHDRAW));
         assert_eq!(plan.fire_seconds, 0.0);
-    }
-
-    /// `CProjectile::GetTargetHookNode` 0x007E6F00: an arrow aims at the target's node of its own hook (+0x4A8, 0x007E6F38) and,
-    /// where the target's model has none, at hook 1 (0x007E6F4A); a target with no nodes is aimed at where it stands.
-    #[test]
-    fn get_target_hook_node_0x007e6f00_tries_the_projectiles_hook_before_hook_one() {
-        let (mut w, area) = crate::test_support::world();
-        let target = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 0.0));
-        w.get_mut(target).unwrap().creature.crust_nodes =
-            vec![(1, Vec3::new(1.0, 2.0, 1.0)), (3, Vec3::new(1.0, 2.0, 1.5))];
-        let aim = |mut hook: Option<u32>| (arrow_aim_of(&w, target, &mut hook), hook);
-        assert_eq!(aim(Some(3)), (Some(Vec3::new(1.0, 2.0, 1.5)), Some(3)));
-        // The arrow keeps hook 1 once its own was not found (0x007E6F4A).
-        assert_eq!(
-            aim(Some(9)),
-            (Some(Vec3::new(1.0, 2.0, 1.0)), Some(1)),
-            "no such hook: hook 1"
-        );
-        assert_eq!(aim(None), (Some(Vec3::new(1.0, 2.0, 1.0)), Some(1)));
-        assert_eq!(aim_gone(&w), None);
-        // A target with no model posed: its position as it stands (0x007E71AA), the hook left.
-        w.get_mut(target).unwrap().creature.crust_nodes.clear();
-        let mut hook = Some(3);
-        assert_eq!(arrow_aim_of(&w, target, &mut hook), Some(Vec3::new(1.0, 2.0, 0.0)));
-        assert_eq!(hook, Some(3));
-    }
-
-    /// An arrow whose target is no object has no aim.
-    fn aim_gone(w: &World) -> Option<Vec3> {
-        arrow_aim_of(w, crate::scripting::value::OBJECT_INVALID, &mut None)
-    }
-
-    /// An arrow in flight reads `GetDestination` (0x007E7120) each frame as every projectile does (`UpdateFlying` 0x007E9170):
-    /// the hook it fell back to is kept, so a hook the target's model gains later is not gone back to.
-    #[test]
-    fn an_arrow_keeps_the_hook_its_aim_fell_back_to() {
-        let (mut w, area) = crate::test_support::world();
-        let target = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 0.0));
-        let one = Vec3::new(1.0, 2.0, 1.0);
-        w.get_mut(target).unwrap().creature.crust_nodes = vec![(1, one)];
-        let mut hook = Some(6);
-        assert_eq!(arrow_aim_of(&w, target, &mut hook), Some(one));
-        assert_eq!(hook, Some(1));
-        w.get_mut(target)
-            .unwrap()
-            .creature
-            .crust_nodes
-            .push((6, Vec3::new(1.0, 2.0, 1.5)));
-        assert_eq!(arrow_aim_of(&w, target, &mut hook), Some(one));
-    }
-
-    /// Fixture: a straight prj_base row at 60 m/s, swept against the level, and its row number.
-    const FLOWN: crate::game::combat::ability::Flight = crate::game::combat::ability::Flight {
-        initial: 60.0,
-        acceleration: 0.0,
-        min: 60.0,
-        top: 60.0,
-        simulation: false,
-        mass: 0.0,
-        static_collisions: true,
-        dynamic_collisions: false,
-        length: 0.0,
-        width: 0.0,
-    };
-    const FLOWN_ROW: i32 = 1;
-
-    /// Fixture: an impact planned long after any flight here ends.
-    const PLANNED: f32 = 100.0;
-
-    /// What the arrows' flight told its host: each frame's sight and each flight's end; its level's ray meets `stopper`
-    /// where a step reaches that x.
-    #[derive(Default)]
-    struct Told {
-        stopper: Option<(f32, crate::game::combat::projectile::Struck)>,
-        sights: Vec<ArrowSight>,
-        ended: Vec<Option<(u32, Vec3)>>,
-    }
-
-    impl ArrowsHost for Told {
-        fn say(&mut self, _: String) {}
-
-        fn arrow_ray(&self, from: Vec3, to: Vec3, _: u32) -> Option<(Vec3, crate::game::combat::projectile::Struck)> {
-            self.stopper
-                .filter(|(x, _)| to.x >= *x)
-                .map(|(x, struck)| (Vec3::new(x, from.y, from.z), struck))
-        }
-
-        fn seen(&mut self, _: u32, _: &Shot, _: Vec3, _: Vec3, _: Vec3, sight: ArrowSight) {
-            self.sights.push(sight);
-        }
-
-        fn met_wall(&mut self, _: u32, _: u32, _: i32, _: Vec3, _: i32) {}
-
-        fn arrived(&mut self, _: u32, _: u32, _: i32, ended: Option<(u32, Vec3)>) {
-            self.ended.push(ended);
-        }
-    }
-
-    /// prj_base's ImpactTimeout of every row, and no other cell.
-    fn stays(timeout: f32) -> crate::test_support::TableRows {
-        crate::test_support::TableRows::default().float(
-            crate::game::combat::ability::PROJECTILES_TABLE,
-            "ImpactTimeout",
-            crate::test_support::ANY,
-            timeout,
-        )
-    }
-
-    /// An arrow just loosed from the origin at `target` with the attack's `result`, its impact planned for `impact_at`; a
-    /// miss flies at `miss`.
-    fn loosed(target: u32, result: i32, impact_at: f32, miss: Option<Vec3>) -> Vec<ArrowAway> {
-        use crate::game::combat::attack::combat_data::Hand;
-        vec![ArrowAway {
-            target,
-            swing: crate::game::combat::attack::combat_data::Swing {
-                hands: [
-                    Hand {
-                        result,
-                        target,
-                        effect: -1,
-                    },
-                    Hand::RESET,
-                ],
-                ..Default::default()
-            },
-            impact: Impact {
-                at: impact_at,
-                hand: None,
-                main_hand: true,
-                done: false,
-            },
-            shot: Shot {
-                row: FLOWN_ROW,
-                launch_at: 0.9,
-                key: 0,
-                seconds: 0.0,
-                launched: true,
-                flight: Some(FLOWN),
-                arrow: Some(crate::game::combat::projectile::Flying::new(Vec3::ZERO)),
-                last: 0.9,
-                arrived: false,
-                stuck: None,
-                miss,
-                load_at: None,
-                held: true,
-                offset: 0.0,
-                crust: 0,
-                hook: None,
-            },
-        }]
-    }
-
-    /// The arrows flown a frame of 0.05 s at a time from 1 s until none is left: the time of the last frame.
-    fn flown_out(
-        w: &mut World,
-        data: Option<&dyn crate::world::game::Data>,
-        host: &mut Told,
-        away: &mut Vec<ArrowAway>,
-        shooter: u32,
-    ) -> f32 {
-        let mut now = 1.0;
-        for _ in 0..40 {
-            let mut f = Functions::new(&mut *w);
-            f.data = data;
-            fly_arrows(&mut f, host, away, shooter, now);
-            if away.is_empty() {
-                return now;
-            }
-            now += 0.05;
-        }
-        panic!("the arrow is still away at {now} s");
-    }
-
-    /// A shooter at the origin and a target `far` metres along x, in an area.
-    fn shooter_and_target(far: f32) -> (World, u32, u32, u32) {
-        let mut w = World::default();
-        let area = w.add(
-            crate::world::state::object::ObjectType::Area,
-            "a",
-            "a",
-            w.module(),
-            Vec3::ZERO,
-        );
-        let shooter = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "s",
-            "",
-            area,
-            Vec3::ZERO,
-        );
-        let target = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "t",
-            "",
-            area,
-            Vec3::new(far, 0.0, 0.0),
-        );
-        (w, area, shooter, target)
-    }
-
-    /// `Arrive` (0x007E90B0) raises the impact as the flight ends, with no hit list (`RaiseImpact` with 0 at
-    /// 0x007E90B3..0x007E90B7): an arrow that reaches its target before the time planned for its impact strikes then,
-    /// and its target, the object it ended on, is told with the arrow's place (the argument pushed at 0x007E9143).
-    #[test]
-    fn arrive_0x007e90b0_raises_the_impact_as_the_flight_ends() {
-        let (mut w, _, shooter, target) = shooter_and_target(5.0);
-        let aim = arrow_aim_of(&w, target, &mut None).expect("an aim");
-        let mut away = loosed(target, 1, PLANNED, None);
-        let mut host = Told::default();
-        let ended_at = flown_out(&mut w, None, &mut host, &mut away, shooter);
-        assert!(
-            ended_at < 2.0,
-            "struck at {ended_at} s, long before the planned {PLANNED} s"
-        );
-        let [Some((on, at))] = host.ended[..] else {
-            panic!("one flight's end on an object: {:?}", host.ended);
-        };
-        assert_eq!(on, target);
-        assert!(aim.distance(at) < 0.011, "{at:?} is the arrow's place at {aim:?}");
-    }
-
-    /// `Arrive` (0x007E90B0) reads no attack result: an arrow an object stopped (its +0x4C0 that object, 0x007E949B),
-    /// blocked as it is (0x007E94AB), has that object play its impact where the arrow sits, not its target.
-    #[test]
-    fn arrive_0x007e90b0_an_arrow_an_object_stopped_ends_on_that_object() {
-        let (mut w, area, shooter, target) = shooter_and_target(30.0);
-        let in_the_way = w.add(
-            crate::world::state::object::ObjectType::Placeable,
-            "p",
-            "",
-            area,
-            Vec3::new(12.0, 0.0, 0.0),
-        );
-        let mut away = loosed(target, 1, PLANNED, None);
-        let mut host = Told {
-            stopper: Some((12.0, crate::game::combat::projectile::Struck::Object(in_the_way))),
-            ..Default::default()
-        };
-        flown_out(&mut w, None, &mut host, &mut away, shooter);
-        let [Some((on, at))] = host.ended[..] else {
-            panic!("one flight's end on an object: {:?}", host.ended);
-        };
-        assert_eq!(on, in_the_way);
-        assert!(Vec3::new(12.0, 0.0, 0.0).distance(at) < 1e-3, "{at:?}");
-    }
-
-    /// `Arrive` (0x007E90B0) with no object at +0x4C0 (the `JZ` 0x007E90E2) still stops the flight sound
-    /// (0x007E9149..0x007E9155): a wall leaves no object there, and a miss has cleared its target (0x007E79C1), so each
-    /// flight's end is told once, with nothing to sound on.
-    #[test]
-    fn arrive_0x007e90b0_a_wall_and_a_miss_end_the_flight_on_no_object() {
-        let (mut w, _, shooter, target) = shooter_and_target(30.0);
-        let mut away = loosed(target, 1, PLANNED, None);
-        let mut host = Told {
-            stopper: Some((12.0, crate::game::combat::projectile::Struck::Wall { surface: None })),
-            ..Default::default()
-        };
-        flown_out(&mut w, None, &mut host, &mut away, shooter);
-        assert_eq!(host.ended, [None], "a wall");
-        let mut away = loosed(
-            target,
-            crate::game::combat::attack::RESULT_MISS,
-            f32::INFINITY,
-            Some(Vec3::new(5.0, 0.0, 0.0)),
-        );
-        let mut host = Told::default();
-        flown_out(&mut w, None, &mut host, &mut away, shooter);
-        assert_eq!(host.ended, [None], "a miss that reached its point");
-    }
-
-    /// `Arrive` (0x007E90B0) calls `StickInTarget` only where the row's ImpactTimeout is above 0 (the `JP` at 0x007E90FF):
-    /// an arrived arrow of a row that stays is shown stuck in its target, one of a row that does not is shown in nothing.
-    #[test]
-    fn arrive_0x007e90b0_an_arrow_is_shown_stuck_only_where_its_row_stays() {
-        let shown_in = |timeout: f32| {
-            let (mut w, _, shooter, target) = shooter_and_target(5.0);
-            let mut away = loosed(target, 1, PLANNED, None);
-            let mut host = Told::default();
-            flown_out(&mut w, Some(&stays(timeout)), &mut host, &mut away, shooter);
-            match host.sights.last() {
-                Some(ArrowSight::Arrived { target: stuck_in, .. }) => (*stuck_in, target),
-                other => panic!("the last sight is the arrival: {other:?}"),
-            }
-        };
-        let (stuck_in, target) = shown_in(3.0);
-        assert_eq!(stuck_in, Some(target));
-        let (stuck_in, _) = shown_in(0.0);
-        assert_eq!(stuck_in, None);
-    }
-
-    /// `CProjectile::Update` (0x007E9630) begins the cessation of an arrow flown over 1000 m before it flies: it is let go
-    /// at that frame with no impact, its planned strike never made, and its flight's end told on no object.
-    #[test]
-    fn update_0x007e9630_an_arrow_flown_over_1000_m_ends_with_no_impact() {
-        let (mut w, _, shooter, target) = shooter_and_target(5.0);
-        let mut away = loosed(target, 1, 1.0, None);
-        if let Some(arrow) = away[0].shot.arrow.as_mut() {
-            arrow.flown = crate::game::combat::projectile::LONGEST_FLIGHT + 1.0;
-        }
-        let mut host = Told::default();
-        let mut f = Functions::new(&mut w);
-        fly_arrows(&mut f, &mut host, &mut away, shooter, 1.0);
-        assert!(away.is_empty(), "let go");
-        assert_eq!(host.ended, [None], "no strike tells its target");
-        assert!(matches!(
-            host.sights[..],
-            [ArrowSight::Arrived {
-                target: None,
-                kept: false,
-                ..
-            }]
-        ));
-    }
-
-    /// The compare is strict (0x007E9641): an arrow flown exactly 1000 m is launched and flies its next step; that step
-    /// takes it over, and the update after it ends the arrow with no impact.
-    #[test]
-    fn update_0x007e9630_an_arrow_flown_exactly_1000_m_flies_on() {
-        let (mut w, _, shooter, target) = shooter_and_target(50.0);
-        let mut away = loosed(target, 1, PLANNED, None);
-        if let Some(arrow) = away[0].shot.arrow.as_mut() {
-            arrow.flown = crate::game::combat::projectile::LONGEST_FLIGHT;
-        }
-        let mut host = Told::default();
-        for now in [1.0, 1.05] {
-            let mut f = Functions::new(&mut w);
-            fly_arrows(&mut f, &mut host, &mut away, shooter, now);
-        }
-        let arrow = away[0].shot.arrow.expect("still away");
-        assert!(arrow.at.x > 1.0, "{:?}", arrow.at);
-        assert!(host.ended.is_empty());
-        let mut f = Functions::new(&mut w);
-        fly_arrows(&mut f, &mut host, &mut away, shooter, 1.1);
-        assert!(away.is_empty());
-        assert_eq!(host.ended, [None]);
     }
 }

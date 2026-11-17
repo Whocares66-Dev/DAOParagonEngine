@@ -589,7 +589,6 @@ impl World {
     /// the destroy of any object but an area of effect ([`destroy::deliver`]) and a creature's event 0x18
     /// ([`Self::handle_location_event`]). The rest are the caller's to deliver.
     pub fn next_due_event(&mut self) -> Option<Due> {
-        crate::game::effects::projectiles::land_projectiles(self);
         self.stack_uses_due();
         let Some(at) = self.is_front_event_due() else {
             self.load_step_pause(None); // GameModeLoading::Update's AreaLoadSteps, CALL 0x006C9705

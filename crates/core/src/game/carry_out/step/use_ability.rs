@@ -58,8 +58,9 @@ pub(super) fn run<N>(
             }
         };
     });
-    if let Some(projectile) = launched {
-        host.launched(projectile);
+    if let Some(launched) = launched {
+        let projectile = cx.f.launch_ability_projectile(&launched);
+        host.launched(projectile, &launched);
     }
     if let Some(o) = cx.f.world.get_mut(object) {
         o.sub_actions.hand_on_use(step.casting);

@@ -564,13 +564,14 @@ impl World {
         }
         crate::game::combat::ability::reset_cast_record(self, object);
         // The loaded shot let go (0x00745D70): the look-at's byte cleared and what was queued handed to the projectile
-        // manager to destroy (0x00745DB0), which is the host's.
-        let destroyed = self
+        // manager's `RemoveProjectile` (0x00679B90, at 0x00745DB0), which destroys each: no impact, no ammunition, no event.
+        let released = self
             .get_mut(object)
             .map(|o| o.creature.loaded.release_look_at_and_projectiles())
             .unwrap_or_default();
-        self.removed_projectiles
-            .extend(destroyed.into_iter().map(|id| (object, id)));
+        for projectile in released {
+            self.destroy(projectile);
+        }
         // `Commands::AttackEnd` (0x00746B30) runs `CCCreature::ClearRootMotionFlags` (0x006A3CD0, at 0x00746B7E) for a creature,
         // whatever the status, before its `EndShared`: the root motion's end time zeroed with the flags.
         self.command_ends.push(crate::game::end_shared::CommandEnd {

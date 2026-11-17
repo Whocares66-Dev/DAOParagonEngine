@@ -1,15 +1,31 @@
-//! `CProjectileManager`'s rules (vtable 0x00B0D928), as functions over what the host keeps of its projectiles: which hook of a
-//! target an arrow sticks to, and which are removed with the target they stick in. The exe keeps the active ids in a list
-//! (+0x1C) and a set of those still loading (+0x2C); here the world owns the projectile objects and the host builds the small
-//! views these functions read.
+//! The projectile manager (`CProjectileManager`, vtable 0x00B0D928): every projectile updated each frame of game time, and
+//! the hook of its target an arrow sticks to. The projectiles are world objects
+//! ([`crate::game::effects::projectiles::Projectile`]); the exe keeps their active ids in a list (+0x1C) and a set of those
+//! still loading (+0x2C), which the world's objects stand for.
 //!
-//! The manager's per-frame pass, `CProjectileManager::Update` (0x00679D20, called by `ClientAIMaster::Update` 0x0064A2D0
-//! with the world timer's frame when positive, never while paused), flies each loaded projectile (its slot 0x1C4) and drops
-//! the ids whose object is gone or whose flight has ended (+0x444 2). Paragon keeps no list of ids to sweep: each projectile
-//! drawn is an entity that ends itself. An arrived one is despawned at the end of its stay and fade (the app's
-//! `land_projectiles`, `CProjectile`'s states 3 and 4), a script's whose object has gone lands where it was (the app's
-//! `fired_frame`), and the flights and the stay run on the world's clock, which a pause stops, as the exe's pass does not run
-//! then.
+//! Its update (`CProjectileManager::Update` 0x00679D20, the last step of `ClientAIMaster::Update` 0x0064A2D0, given the world
+//! timer's frame when positive and never while paused, [`crate::world::World::projectile_update_secs`]) runs each
+//! projectile's own ([`update_projectiles`]); a projectile's object goes at its arrival, its stay and fade being its
+//! drawing's.
+
+/// `CProjectileManager::Update` (0x00679D20): each projectile's update (its slot 0x1C4, `CProjectile::Update` 0x007E9630,
+/// [`crate::game::effects::projectiles::update_projectile`]), in the order of their ids, over the host's level. The host
+/// runs it in each frame [`crate::world::World::projectile_update_secs`] gives time to, before the world's events are taken.
+pub fn update_projectiles(
+    f: &mut crate::scripting::commands::Functions<'_>,
+    host: &mut dyn crate::game::effects::projectiles::ProjectileHost,
+) {
+    let mut ids: Vec<u32> = f
+        .world
+        .ids()
+        .into_iter()
+        .filter(|&id| f.world.get(id).is_some_and(|o| o.projectile.is_some()))
+        .collect();
+    ids.sort_unstable();
+    for id in ids {
+        crate::game::effects::projectiles::update_projectile(f, host, id);
+    }
+}
 
 /// The hooks a hit's arrow may stick to, by the attack's result (`InitTargetHookTables`, 0x00679840): the node ids of the
 /// target's model. Most results choose among ten; result 3 has the one, 5; result 4 has 5 and 6.

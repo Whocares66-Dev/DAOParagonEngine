@@ -1504,7 +1504,6 @@ mod tests {
             },
             is_swing,
             melee: true,
-            impacts: Vec::new(),
             until: 1.0,
             steps: Vec::new(),
             aim_wait: None,

@@ -1046,11 +1046,13 @@ fn projectile_sounds(
                 }
             }
             ProjectilePhase::Arrived { ended } => {
-                // The flight sound stops (0x007E9155).
+                // The flight sound stops (0x007E9155). A projectile stopped on its way, or a miss, has another target than
+                // it was heard leaving for: then its shooter's oldest flight is its own.
                 if let Some(i) = flights
                     .0
                     .iter()
                     .position(|f| f.shooter == ev.shooter && f.target == ev.target)
+                    .or_else(|| flights.0.iter().position(|f| f.shooter == ev.shooter))
                 {
                     for v in flights.0.remove(i).voices {
                         mixer.stop_event(v);
@@ -1058,7 +1060,7 @@ fn projectile_sounds(
                 }
                 // The object it ended on plays its impact where the projectile is (0x007E9147).
                 let Some((on, at)) = ended else { continue };
-                let sound = paragon_core::game::effects::projectiles::arrive(&data, &world.0, ev.row, on)
+                let sound = paragon_core::game::effects::projectiles::arrival_on(&data, &world.0, ev.row, on)
                     .and_then(|arrival| arrival.impact_sound);
                 match sound {
                     Some(p) => play_event(&mut mixer, &listener, &p, at, true, &[], "projectile hit"),

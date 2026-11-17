@@ -3600,14 +3600,13 @@ mod tests {
             event_target: crate::scripting::value::OBJECT_INVALID,
             owner: crate::scripting::value::OBJECT_INVALID,
             base_item: 0,
-            launched: false,
+            phase: crate::game::effects::projectiles::Phase::Held,
             impact: None,
             flight: None,
             flying: Flying::new(Vec3::ZERO),
             hits: Vec::new(),
             last: 0.0,
-            landed: false,
-            marked_for_removal: false,
+            ..Default::default()
         };
         world.get_mut(arrow).unwrap().projectile = Some(shot(crate::scripting::value::OBJECT_INVALID));
         world
@@ -4717,14 +4716,13 @@ mod look_at_tests {
             event_target: OBJECT_INVALID,
             owner: OBJECT_INVALID,
             base_item: 0,
-            launched: false,
+            phase: crate::game::effects::projectiles::Phase::Held,
             impact: None,
             flight: None,
             flying: Flying::new(Vec3::ZERO),
             hits: Vec::new(),
             last: 0.0,
-            landed: false,
-            marked_for_removal: false,
+            ..Default::default()
         };
         world.get_mut(arrow).unwrap().projectile = Some(shot(OBJECT_INVALID));
         world
@@ -4758,14 +4756,13 @@ mod look_at_tests {
             event_target: OBJECT_INVALID,
             owner: OBJECT_INVALID,
             base_item: 0,
-            launched: false,
+            phase: crate::game::effects::projectiles::Phase::Held,
             impact: None,
             flight: None,
             flying: Flying::new(Vec3::ZERO),
             hits: Vec::new(),
             last: 0.0,
-            landed: false,
-            marked_for_removal: false,
+            ..Default::default()
         }
     }
 

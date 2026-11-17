@@ -2,19 +2,17 @@
 //! (`paragon_core::game::swing::carry_out`: the steps of the approach, the preparation, the turn and the blow, run by the
 //! creature's command step); what it asks of the attacker's body and of the scene is answered here, over the carriers'
 //! shared host (abilities.rs's `Host`), built by the command step's host (commands.rs, `CommandHost::attacking`): the swing's clip picked from table 104 and played, the root motions a lunge and a side turn
-//! attack ask for, the arrow shown at the hand and heard as it leaves. A shot's arrow flies as its own object once loosed
-//! (`fly_arrows`, core's rule too), drawn and heard through `Arrows`. A swing whose clip file cannot be opened has no
+//! attack ask for, the arrow heard as it leaves. A shot's arrow is its own world object from its load (core's
+//! `game::effects::projectiles`), flown with every other projectile (abilities.rs's `abilities_frame`) and drawn by
+//! render/arrows.rs. A swing whose clip file cannot be opened has no
 //! event 1 to land at, so its impact comes at `IMPACT_AT` of the swing (swing.rs; the engine's is the clip's animation
 //! event 1, which every shipped swing clip has).
 
 use super::abilities::Host;
-use super::install_data::InstallData;
 use super::performer::{BLEND, Performer};
-use super::{ScriptTrace, ScriptWorld};
 use crate::creature::clipset::ClipSet;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
-use paragon_core::game::swing::Shot;
 use paragon_core::game::swing::carry_out::AttackHost;
 use paragon_core::world::World;
 use std::time::Duration;
@@ -89,140 +87,10 @@ impl MotionAsk {
     }
 }
 
-/// What the arrows' flight needs of the frame.
-pub(super) struct ArrowsFrame<'a> {
-    pub(super) ground: Option<&'a crate::movement::ground::Ground>,
-    pub(super) now: f32,
-    pub(super) world: &'a mut ScriptWorld,
-    pub(super) install: &'a daolib_sys::Index,
-    pub(super) talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
-    pub(super) trace: &'a mut ScriptTrace,
-    pub(super) log: bool,
-    /// The projectiles' sounds of the frame, written once the creatures are done.
-    pub(super) shots: &'a mut Vec<crate::audio::creature_sound::ProjectileSound>,
-    /// The arrows of the frame, for their drawing (arrows.rs).
-    pub(super) arrows: &'a mut Vec<crate::render::arrows::ArrowSeen>,
-}
-
-impl ArrowsFrame<'_> {
-    /// The shooter's arrows away, each a frame of its flight (0x007E9170, DAOLib dev/COMBAT.md:152): it re-reads its aim, moves
-    /// toward it at the flight's speed and sweeps the step (0x007E8C10, `paragon_core::game::combat::projectile::Flying::update`); a stop makes the
-    /// swing's hits BLOCKED and the impact comes at once, at the hit point. At the planned impact an arrow not yet there
-    /// finishes its path. A miss flies on to its far point until something stops it (its impact) or it passes 1000 m (none,
-    /// 0x007E9630). The command that shot it has nothing to do with it any more.
-    pub(super) fn fly_arrows(&mut self, object: u32, performer: &mut Performer) {
-        let now = self.now;
-        let mut away = std::mem::take(&mut performer.arrows_away);
-        let data = InstallData::new(self.install, self.talks);
-        let mut functions = paragon_core::scripting::commands::Functions::new(&mut self.world.0);
-        functions.data = Some(&data);
-        let mut host = Arrows {
-            ground: self.ground,
-            trace: &mut *self.trace,
-            log: self.log,
-            shots: &mut *self.shots,
-            arrows: &mut *self.arrows,
-        };
-        paragon_core::game::swing::fly_arrows(&mut functions, &mut host, &mut away, object, now);
-        performer.arrows_away.append(&mut away);
-    }
-}
-
-/// What the arrows' flight (core's `swing::fly_arrows`) asks of its host: the level's ray, the frame's arrows for their
-/// drawing and the projectiles' sounds.
-struct Arrows<'a> {
-    ground: Option<&'a crate::movement::ground::Ground>,
-    trace: &'a mut ScriptTrace,
-    log: bool,
-    shots: &'a mut Vec<crate::audio::creature_sound::ProjectileSound>,
-    arrows: &'a mut Vec<crate::render::arrows::ArrowSeen>,
-}
-
-impl paragon_core::game::swing::ArrowsHost for Arrows<'_> {
-    fn say(&mut self, line: String) {
-        if self.log {
-            info!("{line}");
-        }
-        self.trace.push(line);
-    }
-
-    fn arrow_ray(
-        &self,
-        from: paragon_core::math::Vec3,
-        to: paragon_core::math::Vec3,
-        mask: u32,
-    ) -> Option<(paragon_core::math::Vec3, paragon_core::game::combat::projectile::Struck)> {
-        self.ground
-            .and_then(|g| g.arrow_ray(from.to_array(), to.to_array(), mask))
-            .map(|(at, struck)| (paragon_core::math::Vec3::from_array(at), struck))
-    }
-
-    fn seen(
-        &mut self,
-        shooter: u32,
-        shot: &Shot,
-        before: paragon_core::math::Vec3,
-        at: paragon_core::math::Vec3,
-        aim: paragon_core::math::Vec3,
-        sight: paragon_core::game::swing::ArrowSight,
-    ) {
-        let at = at.glam();
-        // The way the arrow points is its flight's own (core's `Flying::heading`: `CProjectile::UpdateFlying` 0x007E9170
-        // turns the model along its velocity each update that does not end the flight, and it stays so after). An arrow
-        // brought to its target before it ever flew has none: the exe's still has the rotation of the node it was held at
-        // (`CProjectile::Launch` 0x007E80E0), which is not posed here, and the drawing points it along its step, else
-        // toward its aim.
-        let flown = shot.arrow.map(|a| a.heading().glam()).filter(|h| *h != Vec3::ZERO);
-        let heading = flown
-            .or_else(|| (at - before.glam()).try_normalize())
-            .or_else(|| (aim.glam() - at).try_normalize())
-            .unwrap_or(Vec3::Y);
-        let phase = match sight {
-            paragon_core::game::swing::ArrowSight::Arrived { target, kept, hook } => {
-                crate::render::arrows::ArrowPhase::Arrived {
-                    at,
-                    heading,
-                    target,
-                    kept,
-                    hook,
-                }
-            }
-            paragon_core::game::swing::ArrowSight::Flying => crate::render::arrows::ArrowPhase::Flying { at, heading },
-        };
-        self.arrows.push(crate::render::arrows::ArrowSeen {
-            shooter,
-            key: shot.key,
-            row: shot.row,
-            phase,
-        });
-    }
-
-    fn met_wall(&mut self, shooter: u32, target: u32, row: i32, at: paragon_core::math::Vec3, surface: i32) {
-        self.shots.push(crate::audio::creature_sound::ProjectileSound {
-            shooter,
-            target,
-            row,
-            phase: crate::audio::creature_sound::ProjectilePhase::Wall { at: at.glam(), surface },
-        });
-    }
-
-    fn arrived(&mut self, shooter: u32, target: u32, row: i32, ended: Option<(u32, paragon_core::math::Vec3)>) {
-        self.shots.push(crate::audio::creature_sound::ProjectileSound {
-            shooter,
-            target,
-            row,
-            phase: crate::audio::creature_sound::ProjectilePhase::Arrived {
-                ended: ended.map(|(on, at)| (on, at.glam())),
-            },
-        });
-    }
-}
-
-/// What an attack's own questions need of the frame beside the carriers' host: where its arrows are shown and heard, and
-/// where its root motions are asked.
+/// What an attack's own questions need of the frame beside the carriers' host: where its arrows are heard, and where its
+/// root motions are asked.
 pub(super) struct Shown<'a> {
     pub(super) shots: &'a mut Vec<crate::audio::creature_sound::ProjectileSound>,
-    pub(super) arrows: &'a mut Vec<crate::render::arrows::ArrowSeen>,
     pub(super) motions: &'a mut Vec<MotionAsk>,
 }
 
@@ -308,15 +176,6 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
         });
     }
 
-    fn arrow_held(&mut self, shooter: u32, key: u32, row: i32, at: paragon_core::math::Vec3, crust: i32) {
-        self.own.arrows.push(crate::render::arrows::ArrowSeen {
-            shooter,
-            key,
-            row,
-            phase: crate::render::arrows::ArrowPhase::Held { at: at.glam(), crust },
-        });
-    }
-
     fn arrow_launched(
         &mut self,
         shooter: u32,
@@ -336,11 +195,6 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
                 seconds,
             },
         });
-    }
-
-    fn arrow_away(&mut self, arrow: paragon_core::game::swing::ArrowAway) {
-        let Body { performer, .. } = self.attacker();
-        performer.arrows_away.push(arrow);
     }
 }
 

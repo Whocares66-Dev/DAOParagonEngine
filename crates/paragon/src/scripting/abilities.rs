@@ -2,9 +2,10 @@
 //! One CommandUseAbility is one use, its rule core's (`paragon_core::game::cast::use_ability`: the checks, the approach,
 //! the turn, COMMAND_PENDING, the conjure and the cast, each a step of the command run by the creature's command step);
 //! what it asks of the caster's body and of the scene is answered here (`Host`, built by the command step's host,
-//! commands.rs's `CommandHost::using`), the projectile it launches made here (`ProjectileMaking`) and flown with the
-//! scripts' own each frame before the creatures' updates (`abilities_frame`: the engine's projectile is an object of its
-//! own, made by the creature's slot 61 `0x006B6F60`; DAOLib dev/ANIMATION.md:1132, dev/COMBAT.md:161 and
+//! commands.rs's `CommandHost::using`), the projectile it launches put at the caster's hold node here
+//! (`ProjectileMaking`). Every projectile, an arrow's, an ability's and a script's, is a world object of core's
+//! (`paragon_core::game::effects::projectiles`), flown each frame before the creatures' updates (`abilities_frame`, the
+//! projectile manager's update over the level's rays; DAOLib dev/ANIMATION.md:1132, dev/COMBAT.md:161 and
 //! dev/ABILITIES.md:91). An aimed ability (abi_base Flags & 1, a bow talent) is shot as a ranged attack is.
 
 use super::approach::ranged_goal_in;
@@ -15,7 +16,7 @@ use super::performer::{
     BLEND, MOVE_BLEND, Performer, TRANSITION_BLEND, clips::TABLE_ANIMATIONS, weapons::play_stance,
     weapons::set_weapon_state,
 };
-use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
+use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, with_functions};
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
@@ -23,7 +24,7 @@ use paragon_core::ai::move_update::{MoveCx, Walk, walk};
 use paragon_core::game::approach::Approach;
 use paragon_core::game::carrier::{Blend, CarrierHost};
 use paragon_core::game::cast::cast_command_seconds;
-use paragon_core::game::cast::use_ability::{OwnCast, UseHost, current_of};
+use paragon_core::game::cast::use_ability::{OwnCast, UseHost};
 use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
 use paragon_core::world::World;
 use std::time::Duration;
@@ -42,12 +43,6 @@ pub fn cast_events(install: &daolib_sys::Index, file: &str) -> [Option<f32>; 3] 
     [first(7), first(9), first(10)]
 }
 use paragon_core::game::performing::CASTS;
-
-/// The projectile drawn: its radius in metres and the height above the feet it flies at (neither
-/// read).
-const PROJECTILE_RADIUS: f32 = 0.12;
-/// m2da_base's Projectiles, prj_base.
-const PROJECTILES: i32 = 1006;
 
 /// The approach's countdown of the creature whose turn it is (`CCCreature::TickApproachTimer` 0x006A2D10), run in the host's part of
 /// its statue block ([`super::world_pass::CreatureStatue`]): its one caller is the statue block of `CCCreature::Update` (0x006BE7F5, after
@@ -91,11 +86,6 @@ fn own_cast_clip(
         })
 }
 
-/// A projectile in flight (the engine's object made by the creature's slot 61, `0x006B6F60`): core's
-/// ([`paragon_core::game::cast::use_ability::Launched`]), as its entity's component.
-#[derive(Component, Deref, DerefMut)]
-pub struct Projectile(pub paragon_core::game::cast::use_ability::Launched);
-
 /// What an ability's frame needs besides the caster's own components.
 struct Abilities<'a> {
     ground: Option<&'a crate::movement::ground::Ground>,
@@ -103,8 +93,6 @@ struct Abilities<'a> {
     install: &'a daolib_sys::Index,
     cache: &'a mut ScriptCache,
     talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
-    trace: &'a mut ScriptTrace,
-    log: bool,
 }
 
 /// A carrier's creature's own components for the frame (a caster's, an attacker's): its clips and players where it has
@@ -238,13 +226,6 @@ impl Caster<'_> {
 }
 
 impl Abilities<'_> {
-    fn say(&mut self, line: String) {
-        if self.log {
-            info!("{line}");
-        }
-        self.trace.push(line);
-    }
-
     fn with<T>(&mut self, call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T) -> T {
         with_functions(self.world, self.install, self.cache, self.talks, call)
     }
@@ -766,8 +747,9 @@ fn animation_seconds_of(
 }
 
 /// The parts of a use of an ability that are not a creature's update, each frame before the creatures' updates: the melee
-/// rings' sweep (Paragon's catch of the releases its own command ends miss) and the projectiles' flight, their own objects'
-/// update (0x007E9170).
+/// rings' sweep (Paragon's catch of the releases its own command ends miss) and the projectile manager's update
+/// (`CProjectileManager::Update` 0x00679D20: every projectile's flight, impact and arrival, core's), heard and drawn from
+/// what it tells ([`ProjectileFrame`]).
 pub(super) fn abilities_frame(
     time: Res<Time>,
     ground: Option<Res<crate::movement::ground::Ground>>,
@@ -775,29 +757,16 @@ pub(super) fn abilities_frame(
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<ScriptCache>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut trace_lines: ResMut<ScriptTrace>,
-    mut commands: Commands,
-    mut projectiles: Query<
-        (
-            Entity,
-            &mut Projectile,
-            &mut Transform,
-            Has<crate::render::vfx::ModelEffect>,
-        ),
-        Without<ScriptObject>,
-    >,
     mut projectile_sounds: MessageWriter<crate::audio::creature_sound::ProjectileSound>,
+    mut arrows_seen: MessageWriter<crate::render::arrows::ArrowSeen>,
     shapes: crate::input::controls::CreatureShapes,
 ) {
-    let now = creature_clock(&world);
     let mut abilities = Abilities {
         ground: ground.as_deref(),
         world: &mut world,
         install: &install.0,
         cache: &mut cache,
         talks: talks.as_deref(),
-        trace: &mut trace_lines,
-        log: super::script_trace(),
     };
     abilities.take_failed_uses(); // 0x007421C1
     // The melee rings: places whose holders have stopped attacking their owner are let go, and the
@@ -808,126 +777,126 @@ pub(super) fn abilities_frame(
     if abilities.world.0.projectile_update_secs(time.delta_secs()).is_none() {
         return;
     }
-    // The projectiles the scripts fired fly as the others do, swept by the level's ray (0x007E9170).
+    // Every projectile flies as its own object, swept by the level's ray (0x007E9170) and its objects' shapes.
     let ground = abilities.ground;
     let index = abilities.install;
-    paragon_core::game::effects::projectiles::fly_projectiles(
-        &mut abilities.world.0,
-        &mut |a, b, m| {
+    let mut frame = ProjectileFrame {
+        ray: &mut |a, b, m| {
             ground
                 .and_then(|g| g.arrow_ray(a.to_array(), b.to_array(), m))
                 .map(|(at, struck)| (paragon_core::math::Vec3::from_array(at), struck))
         },
         // `World::RaycastObjectIds` (0x00648FC0): the objects whose shapes the scene meets, the level's placeables' and the
         // creatures', in the order along the segment.
-        &mut |world, a, b, m| {
+        objects: &mut |world, a, b, m| {
             let mut met = ground.map_or_else(Vec::new, |g| g.object_ids(a.to_array(), b.to_array(), m));
             met.extend(shapes.object_ids(world, index, a.to_array(), b.to_array(), m));
             met.sort_by(|x, y| x.0.total_cmp(&y.0));
             met.into_iter().map(|(_, id)| id).collect()
         },
-    );
-    // The projectiles: each flies on, strikes on arriving, and says what it did the frame after.
-    for (entity, mut p, mut at, drawn_as_model) in &mut projectiles {
-        if let Some(health) = p.struck {
-            let after = current_of(&abilities.world.0, p.target, 7);
-            let line = format!(
-                "{now:.2} s: projectile of ability {} struck {}: health {health:?} -> {after:?}",
-                p.ability, p.target
-            );
-            abilities.say(line);
-            if drawn_as_model {
-                // It stays where it stopped and is removed as CProjectile's states 3 and 4 do
-                // (render/vfx/projectile.rs's Landed): prj_base's ImpactTimeout and AlphaFade.
-                commands
-                    .entity(entity)
-                    .remove::<Projectile>()
-                    .insert(crate::render::vfx::Landed::of_row(&install.0, p.row));
-            } else {
-                commands.entity(entity).despawn();
-            }
-            continue;
+        sounds: Vec::new(),
+        arrived: Vec::new(),
+    };
+    abilities.with(|f| paragon_core::game::combat::projectile_manager::update_projectiles(f, &mut frame));
+    let ProjectileFrame { sounds, arrived, .. } = frame;
+    projectile_sounds.write_batch(sounds);
+    arrows_seen.write_batch(arrived);
+}
+
+/// What the projectile manager's update asks of the frame and tells it ([`paragon_core::game::effects::projectiles::ProjectileHost`]):
+/// the level's rays, and the sounds and the arrivals of the frame, written once it is done.
+struct ProjectileFrame<'a> {
+    ray: &'a mut dyn FnMut(
+        paragon_core::math::Vec3,
+        paragon_core::math::Vec3,
+        u32,
+    ) -> Option<(paragon_core::math::Vec3, paragon_core::game::combat::projectile::Struck)>,
+    objects: &'a mut dyn FnMut(&World, paragon_core::math::Vec3, paragon_core::math::Vec3, u32) -> Vec<u32>,
+    sounds: Vec<crate::audio::creature_sound::ProjectileSound>,
+    arrived: Vec<crate::render::arrows::ArrowSeen>,
+}
+
+impl paragon_core::game::effects::projectiles::ProjectileHost for ProjectileFrame<'_> {
+    fn ray(
+        &mut self,
+        from: paragon_core::math::Vec3,
+        to: paragon_core::math::Vec3,
+        mask: u32,
+    ) -> Option<(paragon_core::math::Vec3, paragon_core::game::combat::projectile::Struck)> {
+        (self.ray)(from, to, mask)
+    }
+
+    fn objects(
+        &mut self,
+        world: &World,
+        from: paragon_core::math::Vec3,
+        to: paragon_core::math::Vec3,
+        mask: u32,
+    ) -> Vec<u32> {
+        (self.objects)(world, from, to, mask)
+    }
+
+    fn met_wall(
+        &mut self,
+        p: &paragon_core::game::effects::projectiles::Projectile,
+        at: paragon_core::math::Vec3,
+        surface: i32,
+    ) {
+        self.sounds.push(crate::audio::creature_sound::ProjectileSound {
+            shooter: p.owner,
+            target: p.target,
+            row: p.kind,
+            phase: crate::audio::creature_sound::ProjectilePhase::Wall { at: at.glam(), surface },
+        });
+    }
+
+    /// Its flight sound stopped and its impact heard on what it ended on (`Arrive` 0x007E90B0 at 0x007E9147); a creature's
+    /// projectile is left where it stopped, or stuck in what it ended on, for its drawing (render/arrows.rs).
+    fn ended(
+        &mut self,
+        world: &World,
+        id: u32,
+        p: &paragon_core::game::effects::projectiles::Projectile,
+        arrival: Option<paragon_core::game::effects::projectiles::Arrived>,
+    ) {
+        let at = arrival.as_ref().map_or(p.flying.at, |a| a.at);
+        let on = arrival.and_then(|a| a.on);
+        self.sounds.push(crate::audio::creature_sound::ProjectileSound {
+            shooter: p.owner,
+            target: p.target,
+            row: p.kind,
+            phase: crate::audio::creature_sound::ProjectilePhase::Arrived {
+                ended: on.as_ref().map(|(object, _)| (*object, at.glam())),
+            },
+        });
+        if !world
+            .get(p.owner)
+            .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
+        {
+            return;
         }
-        // One frame of the flight, by the game clock's dt (a pause stops it): the aim re-read (the target's hook node, else
-        // where it stands, else the point it was aimed at: `GetDestination` 0x007E7120), the velocity and the move, the step
-        // swept against the level, and the arrival within a step of the aim (0x007E9170).
-        // Flown over 1000 m, `CProjectile::Update` (0x007E9630) begins its cessation before it flies: removed with no impact.
-        if p.flying.flown_too_far() {
-            commands.entity(entity).despawn();
-            continue;
-        }
-        let dt = (now - p.last).max(0.0);
-        p.last = now;
-        let (aimed_at, kept) = (p.target, p.to);
-        let aim = paragon_core::game::cast::get_destination(&abilities.world.0, aimed_at, &mut p.hook, kept).glam();
-        let ground = abilities.ground;
-        let mut ray = |a: paragon_core::math::Vec3, b: paragon_core::math::Vec3, m: u32| {
-            ground
-                .and_then(|g| g.arrow_ray(a.to_array(), b.to_array(), m))
-                .map(|(at, struck)| (paragon_core::math::Vec3::from_array(at), struck))
-        };
-        let (flight, caster, target) = (p.flight, p.caster, p.target);
-        // The caster's space as it is now, asked at each sweep (`IsInsideCasterSpace` 0x007E6A10).
-        let skip = abilities.with(|f| paragon_core::game::combat::projectile::arrow_sweep_skip(f, caster));
-        let mut roll = || abilities.world.0.random.crt_rand();
-        let (stop, arrived) = p
-            .flying
-            .update(&flight, dt, aim.core(), skip, caster, target, &mut roll, &mut ray);
-        at.translation = p.flying.at.glam();
-        let paragon_core::math::Vec3 { x: vx, y: vy, .. } = p.flying.velocity;
-        if drawn_as_model && vx.hypot(vy) > 1e-3 {
-            at.rotation = Quat::from_rotation_z(-vx.atan2(vy));
-        }
-        if arrived && stop.is_none() && p.flying.unreachable() {
-            // A launch that found no arc marks it for removal (0x007E6850): it goes with no impact.
-            commands.entity(entity).despawn();
-            continue;
-        }
-        if arrived || stop.is_some() {
-            // The impact from where it is now (`QueueAbilityCastImpact` 0x007E71C0 from `RaiseImpact` 0x007E89F0, called by
-            // `Arrive` 0x007E90B0 at 0x007E961E with no hit list), to its caster (+0x4C4 left -1, so +0x4BC), from the record
-            // the launch took; what a stop hit (+0x4C0, 0x007E9170) only drives `StickInTarget`, and the attack record's
-            // result 5 (0x007E94A9) is an attack's alone (`RaiseAttackImpact`).
-            let health = current_of(&abilities.world.0, p.target, 7);
-            let (caster, record, flying) = (p.caster, p.record, p.flying);
-            abilities.with(|f| {
-                paragon_core::game::combat::ability::queue_ability_cast_impact(
-                    f.world, f.data, caster, caster, &record, &flying, None,
-                );
-            });
-            let line = format!(
-                "{now:.2} s: projectile of ability {} arrives at {}: ABILITY_CAST_IMPACT queued (at {:.1} m/s)",
-                p.ability,
-                p.target,
-                p.flying.speed()
-            );
-            abilities.say(line);
-            p.struck = Some(health);
-            // The object it ended on (+0x4C0): what stopped it (0x007E949B), else its target; it plays the impact there
-            // (`Arrive` 0x007E9147).
-            let ended_on = stop.map_or(Some(p.target), |stop| stop.object);
-            projectile_sounds.write(crate::audio::creature_sound::ProjectileSound {
-                shooter: p.caster,
-                target: p.target,
-                row: p.row,
-                phase: crate::audio::creature_sound::ProjectilePhase::Arrived {
-                    ended: ended_on.map(|on| (on, p.flying.at.glam())),
-                },
-            });
-            if !drawn_as_model {
-                at.scale = Vec3::ZERO;
-            }
-        }
+        let heading = Some(p.flying.heading().glam())
+            .filter(|h| *h != Vec3::ZERO)
+            .unwrap_or(Vec3::Y);
+        self.arrived.push(crate::render::arrows::ArrowSeen {
+            shooter: p.owner,
+            key: id,
+            row: p.kind,
+            phase: crate::render::arrows::ArrowPhase::Arrived {
+                at: at.glam(),
+                heading,
+                target: on.filter(|(_, arrival)| arrival.stick).map(|(object, _)| object),
+                kept: p.blocked_or_missed(),
+                // A hook of 0 is none picked: the model's CrustHook1 is the one aimed at (0x007E6F4A).
+                hook: if p.hook == 0 { 1 } else { p.hook },
+            },
+        });
     }
 }
 
-/// What a projectile a use launched (core's `Launched`, the creature's slot 61 0x006B6F60) is made with: its look's meshes
-/// and materials, the caster's hold nodes, the level's root, and where its launch is heard.
+/// What a projectile a use launched is put in place with: the caster's hold nodes and the level's root.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ProjectileMaking<'w, 's> {
-    meshes: ResMut<'w, Assets<Mesh>>,
-    materials: ResMut<'w, Assets<StandardMaterial>>,
-    parents: Query<'w, 's, &'static ChildOf>,
     children: Query<'w, 's, &'static Children>,
     hooks: Query<'w, 's, &'static crate::creature::model_parts::CrustHook>,
     names: Query<'w, 's, &'static Name>,
@@ -936,81 +905,50 @@ pub(crate) struct ProjectileMaking<'w, 's> {
 }
 
 impl ProjectileMaking<'_, '_> {
-    /// A projectile `caster` launched made and set flying (`CProjectile`, its own object from here: `abilities_frame`
-    /// flies it): released from where the caster held it with the held model's turn (0x007E80E0 reads the model's world
-    /// place and turn, the hold node's: `Flying::held_in`), its launch heard, its look prj_base's ModelName, an effect's
-    /// model played on it as it flies and facing its way (vfx.rs), a sphere where it names none.
-    pub(super) fn make(
+    /// The projectile `caster` launched, the world object `projectile`, released from where the caster held it with the
+    /// held model's turn (0x007E80E0 reads the model's world place and turn, the hold node's: `Flying::held_in`), and its
+    /// launch heard. Its flight and its drawing are the world object's (`abilities_frame`, render/arrows.rs).
+    pub(super) fn place(
         &mut self,
-        commands: &mut Commands,
-        install: &daolib_sys::Index,
+        world: &mut World,
         sounds: &mut Vec<crate::audio::creature_sound::ProjectileSound>,
         caster: Entity,
-        mut p: paragon_core::game::cast::use_ability::Launched,
+        projectile: u32,
+        launched: &paragon_core::game::cast::use_ability::Launched,
     ) {
         let to_level = self
             .roots
             .single()
             .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
-        if let Some((hold, turn)) = crate::render::vfx::hold_point(
+        let held = crate::render::vfx::hold_point(
             caster,
-            p.crust,
+            launched.crust,
             &self.children,
             &self.hooks,
             &self.names,
             &self.globals,
             to_level,
-        ) {
-            p.start = hold.core();
-            p.flying = paragon_core::game::combat::projectile::Flying::new(hold.core()).held_in(turn.core());
+        );
+        let mut from = launched.start;
+        if let Some((hold, turn)) = held
+            && let Some(o) = world.get_mut(projectile)
+        {
+            from = hold.core();
+            o.position = from;
+            if let Some(p) = o.projectile.as_mut() {
+                p.flying = paragon_core::game::combat::projectile::Flying::new(from).held_in(turn.core());
+            }
         }
         sounds.push(crate::audio::creature_sound::ProjectileSound {
-            shooter: p.caster,
-            target: p.target,
-            row: p.row,
+            shooter: launched.caster,
+            target: launched.target,
+            row: launched.row,
             phase: crate::audio::creature_sound::ProjectilePhase::Launched {
-                from: p.start.glam(),
-                to: p.to.glam(),
-                seconds: p.arrives - p.launched,
+                from: from.glam(),
+                to: launched.to.glam(),
+                seconds: launched.arrives - launched.launched,
             },
         });
-        let parent = self.parents.get(caster).ok().map(ChildOf::parent);
-        let model = (p.row > 0)
-            .then(|| install.worksheet_cell(PROJECTILES, p.row, "ModelName").ok())
-            .flatten()
-            .and_then(|c| c.text().map(str::to_owned))
-            .filter(|m| !m.trim().is_empty());
-        let mut spawned = if let Some(model) = model {
-            let way = (p.to - p.from).glam().truncate();
-            let turn = Quat::from_rotation_z(-way.x.atan2(way.y));
-            let start = Transform::from_translation(p.start.glam()).with_rotation(turn);
-            commands.spawn((
-                Name::new(format!("projectile {model}")),
-                Projectile(p),
-                start,
-                Visibility::default(),
-                crate::render::vfx::ModelEffect(model),
-            ))
-        } else {
-            let mesh = self.meshes.add(Sphere::new(PROJECTILE_RADIUS));
-            let material = self.materials.add(StandardMaterial {
-                // Unlit: its colour as given, in the gamma frame's values (#113); an unlit material takes no emissive.
-                base_color: crate::render::frame_space::as_stored(Color::srgb(0.6, 0.7, 1.0)),
-                unlit: true,
-                ..default()
-            });
-            let start = Transform::from_translation(p.start.glam());
-            commands.spawn((
-                Name::new("projectile"),
-                Projectile(p),
-                start,
-                Mesh3d(mesh),
-                MeshMaterial3d(material),
-            ))
-        };
-        if let Some(parent) = parent {
-            spawned.insert(ChildOf(parent));
-        }
     }
 }
 
@@ -1332,15 +1270,13 @@ mod cast_end_tests {
     fn a_hurlocks_talents_are_timed_by_its_weapon_sets_clips() {
         let Some(install) = install() else { return };
         let mut world = ScriptWorld(World::default());
-        let (mut cache, mut trace) = (ScriptCache::default(), ScriptTrace::default());
+        let mut cache = ScriptCache::default();
         let abilities = Abilities {
             ground: None,
             world: &mut world,
             install: &install,
             cache: &mut cache,
             talks: None,
-            trace: &mut trace,
-            log: false,
         };
         // A hurlock whose weapon set is WS: its appearance's trees and WS.anb after them (`built_trees`).
         let hurlock = crate::world::level::ClipTree {

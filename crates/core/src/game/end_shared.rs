@@ -446,19 +446,32 @@ mod tests {
         assert!(world.command_ends.is_empty());
     }
 
-    /// A command's end (any kind) asks the host to destroy the shooter's loaded projectile and clears the look-at's byte.
-    #[test]
-    fn a_creatures_command_end_reaches_the_host_with_its_unlaunched_projectiles() {
-        /// Fixture: the loaded projectile's id.
-        const SHOT: u32 = 42;
-        let mut world = crate::world::World::default();
+    /// A projectile made by its maker's load, as the world holds one.
+    fn loaded_projectile(world: &mut crate::world::World) -> u32 {
+        let area = world.get(world.hero()).unwrap().area;
+        let id = world.add(
+            crate::world::state::object::ObjectType::Projectile,
+            "",
+            "",
+            area,
+            crate::math::Vec3::ZERO,
+        );
         let hero = world.hero();
         world
             .get_mut(hero)
             .unwrap()
             .creature
             .loaded
-            .on_anim_event_projectile_load(SHOT);
+            .on_anim_event_projectile_load(id);
+        id
+    }
+
+    /// A command's end (any kind) destroys the shooter's loaded projectile and clears the look-at's byte.
+    #[test]
+    fn a_creatures_command_end_destroys_its_unlaunched_projectiles() {
+        let mut world = crate::world::World::default();
+        let hero = world.hero();
+        let shot = loaded_projectile(&mut world);
         world.end_shared_creature(
             hero,
             &crate::game::commands::CommandData::default(),
@@ -475,8 +488,8 @@ mod tests {
                 status: crate::game::commands::SUCCESSFUL,
             }]
         );
-        // `ReleaseLookAtAndProjectiles` (0x00745D70) hands the popped id to `RemoveProjectile` (0x00745DB0).
-        assert_eq!(world.removed_projectiles, [(hero, SHOT)]);
+        // `ReleaseLookAtAndProjectiles` (0x00745D70) hands the popped id to `RemoveProjectile` (0x00745DB0), which destroys it.
+        assert!(world.get(shot).is_none());
         assert!(!world.get(hero).unwrap().creature.loaded.look_loaded);
     }
 
@@ -511,32 +524,26 @@ mod tests {
         assert_eq!(s.queue, [3, 4]);
     }
 
-    /// 0x00745DAA: each popped id goes to the manager's `RemoveProjectile`, in pop order, with its shooter; the ones not
-    /// popped are not handed over and stay on the creature's queue.
+    /// 0x00745DAA: each popped id goes to the manager's `RemoveProjectile`, in pop order; the ones not popped stay on the
+    /// creature's queue, and in the world.
     #[test]
-    fn a_commands_end_hands_each_popped_projectile_to_the_host_in_order() {
+    fn a_commands_end_destroys_each_popped_projectile() {
         let mut world = crate::world::World::default();
         let hero = world.hero();
-        for id in [10, 11, 12] {
-            world
-                .get_mut(hero)
-                .unwrap()
-                .creature
-                .loaded
-                .on_anim_event_projectile_load(id);
-        }
+        let shots: Vec<u32> = (0..3).map(|_| loaded_projectile(&mut world)).collect();
         world.end_shared_creature(
             hero,
             &crate::game::commands::CommandData::default(),
             crate::game::commands::SUCCESSFUL,
         );
-        assert_eq!(world.removed_projectiles, [(hero, 10), (hero, 11)]);
-        assert_eq!(world.get(hero).unwrap().creature.loaded.queue, [12]);
+        assert!(world.get(shots[0]).is_none() && world.get(shots[1]).is_none());
+        assert!(world.get(shots[2]).is_some());
+        assert_eq!(world.get(hero).unwrap().creature.loaded.queue, [shots[2]]);
     }
 
-    /// 0x00745D95: a command's end with nothing queued hands the host nothing.
+    /// 0x00745D95: a command's end with nothing queued destroys nothing and still clears the look-at's byte.
     #[test]
-    fn a_commands_end_with_nothing_queued_hands_the_host_nothing() {
+    fn a_commands_end_with_nothing_queued_clears_the_look_at_byte() {
         let mut world = crate::world::World::default();
         let hero = world.hero();
         world.end_shared_creature(
@@ -544,7 +551,6 @@ mod tests {
             &crate::game::commands::CommandData::default(),
             crate::game::commands::SUCCESSFUL,
         );
-        assert!(world.removed_projectiles.is_empty());
         assert!(!world.get(hero).unwrap().creature.loaded.look_loaded);
     }
 }

@@ -957,6 +957,20 @@ mod tests {
         assert_eq!(get_destination(&w, t, &mut hook, Vec3::ZERO), Vec3::new(6.0, 5.0, 1.2));
     }
 
+    /// Fixture: a straight flight far faster than any step here needs.
+    const FAST: crate::game::combat::ability::Flight = crate::game::combat::ability::Flight {
+        initial: 100.0,
+        acceleration: 0.0,
+        min: 100.0,
+        top: 100.0,
+        simulation: false,
+        mass: 0.0,
+        static_collisions: false,
+        dynamic_collisions: false,
+        length: 0.0,
+        width: 0.0,
+    };
+
     /// A homing script projectile flies at its target's hook node, and keeps the hook its read fell back to
     /// (`fly_projectiles`, `UpdateFlying` 0x007E9170 reading `GetDestination` each frame).
     #[test]
@@ -974,23 +988,34 @@ mod tests {
             event_target: crate::scripting::value::OBJECT_INVALID,
             owner: crate::scripting::value::OBJECT_INVALID,
             base_item: 0,
-            launched: true,
+            phase: crate::game::effects::projectiles::Phase::Flying,
             impact: None,
-            flight: None,
+            flight: Some(FAST),
             flying: crate::game::combat::projectile::Flying::new(Vec3::ZERO),
             hits: Vec::new(),
             last: 0.0,
-            landed: false,
-            marked_for_removal: false,
+            ..Default::default()
         });
+        // Its launch reads the destination and keeps the hook it fell back to; nothing moves.
         w.now = 1.0;
         crate::game::effects::projectiles::fly_projectiles(&mut w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
-        let o = w.get(p).unwrap();
-        assert_eq!(o.projectile.as_ref().unwrap().hook, FALLBACK_TARGET_HOOK);
         assert_eq!(
-            o.position,
-            Vec3::new(4.0, 5.0, 1.2),
-            "with no flight it lands at once on the node"
+            w.get(p).unwrap().projectile.as_ref().unwrap().hook,
+            FALLBACK_TARGET_HOOK
+        );
+        // Its next step reaches the node, where it arrives.
+        w.now = 2.0;
+        let ended =
+            crate::game::effects::projectiles::fly_projectiles(&mut w, &mut |_, _, _| None, &mut |_, _, _, _| {
+                Vec::new()
+            });
+        let [(_, Some(arrived))] = &ended[..] else {
+            panic!("one arrival: {ended:?}");
+        };
+        assert!(
+            arrived.at.distance(Vec3::new(4.0, 5.0, 1.2)) < 0.011,
+            "{:?}",
+            arrived.at
         );
     }
 

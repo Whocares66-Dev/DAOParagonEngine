@@ -342,11 +342,6 @@ pub struct World {
     /// `CCCreature::SetAppearance` calls at 0x006C15AA when the appearance changes): the projectiles are the host's, which
     /// removes each one stuck in such a creature (`projectile_manager::stuck_in`) and takes the list, before it draws.
     pub unstuck: Vec<u32>,
-    /// The projectiles a command's end lets go, as (shooter, projectile): made at a ProjectileLoad and not launched, popped
-    /// by `Commands::ReleaseLookAtAndProjectiles` (0x00745D70, at 0x00745DB0) and handed to the projectile manager's slot 0,
-    /// `CProjectileManager::RemoveProjectile` (0x00679B90), which destroys each one: no impact, no ammunition, no script
-    /// event. The projectiles are the host's, which removes each one and takes the list, as with [`World::unstuck`].
-    pub removed_projectiles: Vec<(u32, u32)>,
     /// What changes of combat state asked of creatures' bodies, in the order asked, as (creature, change): the overlays
     /// and the trees `CCCreature::EnterCombat` (0x006ABA40) and `LeaveCombat` (0x006ABBF0) play and set inside the script's
     /// call ([`crate::game::combat::combat_state`]), which the host does at each creature's next turn.
@@ -614,7 +609,6 @@ impl Default for World {
             sync_requests: Vec::new(),
             spawn_dead_pending: Vec::new(),
             unstuck: Vec::new(),
-            removed_projectiles: Vec::new(),
             combat_body: Vec::new(),
             release_shown: Vec::new(),
             owed_updates: Vec::new(),

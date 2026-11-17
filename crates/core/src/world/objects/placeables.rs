@@ -1313,7 +1313,7 @@ mod rules {
         let data = bitm(&[(9, 11)]);
         give(&mut w, p, 9);
         let id = load(&mut w, &data, p).unwrap();
-        assert!(!shot(&w, id).launched);
+        assert_eq!(shot(&w, id).phase, crate::game::effects::projectiles::Phase::Held);
         assert_eq!(shot(&w, id).target, crate::scripting::value::OBJECT_INVALID);
         assert_eq!(shot(&w, id).event_target, crate::scripting::value::OBJECT_INVALID);
         let at = w.get(id).unwrap().position;
@@ -1324,7 +1324,7 @@ mod rules {
             });
         }
         assert!(w.next_due().is_none());
-        assert!(!shot(&w, id).landed);
+        assert!(shot(&w, id).phase == crate::game::effects::projectiles::Phase::Held);
         assert_eq!(w.get(id).unwrap().position, at);
         assert_eq!(w.get(p).unwrap().creature.loaded.queue, [id]);
     }
