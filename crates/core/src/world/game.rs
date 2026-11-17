@@ -56,11 +56,6 @@ pub trait Data {
     fn creature_name(&self, _resref: &str) -> Option<String> {
         None
     }
-    /// A plot by its GUID or its resref (core's plot::PlotOf over its plt_<resref>.plo); none
-    /// where the host has no plots or no such plot.
-    fn plot(&self, _plot: &str) -> Option<std::sync::Arc<crate::world::plots::PlotData>> {
-        None
-    }
     /// The add-ins' list scripts table, as the engine builds it from every `PRCSCR_*.gda` (`M2DA::M2DA(L"PRCSCR_")`,
     /// 0x006FBA00): each row the game takes, (ID, AreaListName, Script), in the order of the merged table's one row
     /// vector, by ID (DAOLib dev/FILES.md, "One merged object per table"). Empty where the host has none.
@@ -2287,13 +2282,13 @@ mod tests {
     /// 130 "BEARS_DEAD" and 7 "BEARS_FLED" in that order, found as `PlotManager::FindPlot`
     /// (0x0075E850) finds one.
     fn one_plot() -> crate::test_support::Plots {
-        crate::test_support::Plots::default().plot(crate::world::plots::PlotData {
+        crate::test_support::Plots::default().plot(crate::world::plots::plot::PlotData {
             guid: "0123ABCD".into(),
             resref: "plt_bears".into(),
             name: 500,
             flags: [(3, "BEARS_MET"), (130, "BEARS_DEAD"), (7, "BEARS_FLED")]
                 .iter()
-                .map(|&(id, name)| crate::world::plots::PlotFlagData {
+                .map(|&(id, name)| crate::world::plots::plot::PlotFlagData {
                     id,
                     name: name.into(),
                     ..Default::default()
@@ -2321,11 +2316,10 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        let data = one_plot();
-        let mut functions = Functions::new(&mut world);
         if plots {
-            functions.data = Some(&data);
+            one_plot().enter(&mut world);
         }
+        let mut functions = Functions::new(&mut world);
         let run = machine.run(&script, &mut functions).is_ok();
         (run, machine.stack().to_vec())
     }
@@ -2396,11 +2390,10 @@ mod tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let data = one_plot();
-        let mut functions = Functions::new(&mut world);
         if plots {
-            functions.data = Some(&data);
+            one_plot().enter(&mut world);
         }
+        let mut functions = Functions::new(&mut world);
         let run = machine.run(&script, &mut functions).is_ok();
         (run, machine.stack().to_vec())
     }
@@ -2494,11 +2487,10 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        let data = one_plot();
-        let mut functions = Functions::new(&mut world);
         if plots {
-            functions.data = Some(&data);
+            one_plot().enter(&mut world);
         }
+        let mut functions = Functions::new(&mut world);
         let run = machine.run(&script, &mut functions).is_ok();
         (run, machine.stack().to_vec())
     }

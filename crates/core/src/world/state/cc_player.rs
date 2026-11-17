@@ -57,7 +57,7 @@ impl World {
         self.recipes.clear();
         self.survival = Default::default();
         self.tracked.clear();
-        self.plots.clear();
+        self.plots.reset();
         // The alert container (+0x330) is built empty (`Notifications::Notifications` 0x00629520, the CALL at 0x0063A81E):
         // an alert raised before this went into the old party's container, so what the host has not taken yet is not the
         // new party's. What the host already took, `Tree::set_party` empties.

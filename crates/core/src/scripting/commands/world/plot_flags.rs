@@ -61,18 +61,16 @@ impl Functions<'_> {
     pub(crate) fn set_party_plot_flag(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetPartyPlotFlag (0x0065FB90, DAOLib dev/script_commands/plotman.md): oParty is
         // not read while there is a party (there always is here); the plot event's object
-        // 0 is the calling script's OBJECT_SELF; any non-zero value is TRUE. A plot the
-        // party's plot manager doesn't know: nothing. The fifth argument is popped by the exe only where the
-        // instruction's count is above 4, else 0 (`Functions::call` puts the 0 in for a shorter call).
+        // 0 is the calling script's OBJECT_SELF; any non-zero value is TRUE (`setnz` at 0x0065FCDE). A plot the
+        // party's plot manager doesn't know: nothing (the set refuses it). The fifth argument is popped by the exe only
+        // where the instruction's count is above 4, else 0 (`Functions::call` puts the 0 in for a shorter call).
         m.pop_object()?;
         let plot = m.pop_string()?;
         let flag = m.pop_int()?;
         let value = m.pop_int()? != 0;
         // SETPARTYPLOTFLAG 0x0065FB90: `0065fc74 CMP dword ptr [ESP+0x54],0x5 / JL 0x0065fc8f`.
         let call_script = (if args >= 5 { m.pop_int()? } else { 0 }) != 0;
-        if self.plot(&plot).is_some() {
-            self.set_plot_flag(&plot, flag, value, m.caller, call_script);
-        }
+        self.set_plot_flag(&plot, flag, value, m.caller, call_script);
         Ok(())
     }
 }

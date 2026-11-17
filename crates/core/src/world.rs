@@ -10,7 +10,7 @@ use crate::random::Randoms;
 use crate::scripting::events::Queued;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::plots::journal::Journal;
-use crate::world::plots::plot_manager::PlotContainer;
+use crate::world::plots::manager::PlotManager;
 use crate::world::state::death_effect::Dying;
 use crate::world::state::effect_pictures::Pictures;
 use crate::world::state::effects_holder::HolderEffects;
@@ -164,11 +164,9 @@ pub struct World {
     pub map_icons: HashMap<u32, Option<(f32, f32)>>,
     /// Objects listening to another's events: (target, listener, event type).
     listeners: Vec<(u32, u32, i32)>,
-    /// The plot flags set, by plot and flag.
-    /// Each plot's stored flags (0 to 127, flag n bit n % 32 of word n / 32), by its GUID (or the
-    /// name it was asked by, for a plot the host doesn't know), lowercase; the file's until set.
-    plots: PlotContainer,
-    /// How deep plot scripts are asking one another (plots.rs).
+    /// The party's plot manager: every plot of the install's files and the party's stored flags of it (world/plots).
+    pub plots: PlotManager,
+    /// How deep plot scripts are asking one another (world/plots/flags.rs).
     pub(crate) plot_depth: u32,
     /// Groups set hostile to one another, either way round.
     hostile: HashMap<(i32, i32), bool>,
@@ -572,7 +570,7 @@ impl Default for World {
             next_command: 1,
             hero: OBJECT_INVALID,
             party: OBJECT_INVALID,
-            plots: PlotContainer::default(),
+            plots: PlotManager::default(),
             plot_depth: 0,
             listeners: Vec::new(),
             conversations: Vec::new(),
