@@ -304,6 +304,8 @@ mod tests {
         let mut walking = points_command(0, false);
         walking.id = 7;
         script.get_mut(walker).expect("the walker").current = Some(walking.clone());
+        script.get_mut(walker).expect("the walker").sub_actions =
+            crate::game::carry_out::SubActionList::under_way(false);
         let mut points = Points::of(&walking, 2).expect("a walk");
         // It has passed the first two places and walks to the third.
         points.walk.current = 2;

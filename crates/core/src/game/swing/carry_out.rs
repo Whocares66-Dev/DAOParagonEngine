@@ -105,8 +105,24 @@ impl AttackState {
         }
     }
 
-    /// One frame of a creature's attack: its approach, its swing, or its end. The state while the attack goes on.
+    /// One frame of a creature's attack: its approach, its swing, or its end. The state while the attack goes on, whose
+    /// step the command's list's front stands for: its byte is set while the melee swing or the side turn attack plays
+    /// and clear while it approaches, turns or shoots (`AttackPrepare` 0x007A6150 adds the swing, 1, and the turn attack,
+    /// 13, with byte 1, the turn, 39, and the shot, 2, with byte 0; the approach and the command's step, 4 or 15 and 50,
+    /// are added with 0 by `Commands::AttackStart` 0x00742FD0), so a soft clear ends the attack but for its swing.
     pub fn carry_out(self, f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32) -> Option<Self> {
+        let state = self.carry_out_frame(f, host, object)?;
+        let swinging = state.swing.as_ref().is_some_and(|s| s.is_swing || state.side_attack);
+        if let Some(o) = f.world.get_mut(object)
+            && o.current.as_ref().is_some_and(|c| c.id == state.command)
+        {
+            o.sub_actions.set_front_uninterruptible(swinging);
+        }
+        Some(state)
+    }
+
+    /// [`Self::carry_out`]'s frame of the attack itself.
+    fn carry_out_frame(self, f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32) -> Option<Self> {
         let now = host.now();
         let target = self.target;
         // Cleared under it (ClearAllCommands, a deathblow put in front): nothing more to do.

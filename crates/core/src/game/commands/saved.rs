@@ -244,11 +244,11 @@ impl World {
     }
 
     /// An object's commands as a save keeps them: its queue, the command under way and that command's sub-actions
-    /// (`SubAction::Write` 0x00743C70). The sub-actions are an empty list for a command all done (it ends with success on
-    /// a load), those the host gives for a wait, an animation, an ExecuteEffect or a move through points (`live`), or a
-    /// load's not yet taken up
-    /// (`Object::resumed`). A command under way with none of these is put at the front of the queue and none is under
-    /// way: it begins again on a load, and a `.das` is not told that a command with an empty sub-action list is done.
+    /// (`SubAction::Write` 0x00743C70, from `CCObject::SaveToStruct` 0x00697EE0, which writes the action queue whole). The
+    /// sub-actions are an empty list for a command all done (it ends with success on a load), those the body gives for an
+    /// animation, an ExecuteEffect or a move through points (`live`), a load's not yet taken up (`Object::resumed`), else
+    /// the list as it is ([`crate::game::carry_out::SubActionList::saved`]): the command under way always comes back
+    /// under way.
     pub fn saved_commands(
         &self,
         object: u32,
@@ -257,22 +257,18 @@ impl World {
         let Some(o) = self.get(object) else {
             return (Vec::new(), None, None);
         };
-        let mut queue: Vec<SavedCommand> = o.commands.iter().map(CommandData::to_saved).collect();
+        let queue: Vec<SavedCommand> = o.commands.iter().map(CommandData::to_saved).collect();
         let Some(current) = o.current.as_ref() else {
             return (queue, None, None);
         };
         let subs = if self.finished(object) {
-            Some(Vec::new())
+            Vec::new()
         } else {
-            live(object, current).or_else(|| o.resumed.clone())
+            live(object, current)
+                .or_else(|| o.resumed.clone())
+                .unwrap_or_else(|| o.sub_actions.saved())
         };
-        match subs {
-            Some(list) => (queue, Some(current.to_saved()), Some(list)),
-            None => {
-                queue.insert(0, current.to_saved());
-                (queue, None, None)
-            }
-        }
+        (queue, Some(current.to_saved()), Some(subs))
     }
 }
 
@@ -741,16 +737,15 @@ mod tests {
             },
         );
         world.start_next(hero);
-        let live = |_: u32, _: &CommandData| {
-            Some(vec![Subaction {
-                kind: SUBACTION_WAIT,
-                elapsed_ms: 1000,
+        // A second into its three, as the runner leaves it.
+        world.get_mut(hero).unwrap().sub_actions =
+            crate::game::carry_out::SubActionList::of(vec![crate::game::carry_out::Entry {
+                action: crate::game::carry_out::SubAction::Wait { ms: 3000 },
+                uninterruptible: false,
+                spent_ms: 1000,
                 length_ms: 3000,
-                ints: vec![3000],
-                ..Subaction::default()
-            }])
-        };
-        let (queue, current, subs) = world.saved_commands(hero, &live);
+            }]);
+        let (queue, current, subs) = world.saved_commands(hero, &|_, _| None);
         assert!(queue.is_empty());
         let saved = subs.expect("given");
         assert_eq!(
@@ -760,17 +755,14 @@ mod tests {
         let mut fresh = World::default();
         let hero = fresh.hero();
         fresh.load_commands(hero, current.as_ref(), &[], Some(saved));
-        let resumed = fresh.get(hero).unwrap().resumed.clone().expect("its sub-actions");
-        assert_eq!(
-            (resumed[0].kind, resumed[0].elapsed_ms, resumed[0].length_ms),
-            (36, 1000, 3000)
-        );
+        let back = fresh.get(hero).unwrap().sub_actions.saved();
+        assert_eq!((back[0].kind, back[0].elapsed_ms, back[0].length_ms), (36, 1000, 3000));
     }
 
-    /// A command under way that the host has no sub-actions for (an attack, a move) goes into the queue's front with none
-    /// under way: the empty list a `.das` writer would make of "none" means a finished command, which ends it on a load.
+    /// A command under way that the body has no sub-actions for (an attack, a move) is saved under way with its list's
+    /// own steps (`CCObject::SaveToStruct` 0x00697EE0 writes the action queue whole), the queue behind it.
     #[test]
-    fn an_unresumable_command_under_way_is_saved_at_the_queues_front() {
+    fn a_command_under_way_the_body_says_nothing_of_is_saved_with_its_list() {
         let mut world = World::default();
         let hero = world.hero();
         for kind in [ATTACK, WAIT] {
@@ -784,26 +776,24 @@ mod tests {
         }
         world.start_next(hero);
         let (queue, current, subs) = world.saved_commands(hero, &|_, _| None);
-        assert!(current.is_none() && subs.is_none());
+        assert_eq!(current.map(|c| i32::from(c.kind)), Some(ATTACK));
         assert_eq!(
-            queue.iter().map(|c| i32::from(c.kind)).collect::<Vec<_>>(),
-            vec![ATTACK, WAIT]
+            subs.map(|l| l.iter().map(|s| s.kind).collect::<Vec<_>>()),
+            Some(vec![4])
         );
+        assert_eq!(queue.iter().map(|c| i32::from(c.kind)).collect::<Vec<_>>(), vec![WAIT]);
         // One a load put back and the host has not taken up is written back as it came.
         let mut fresh = World::default();
         let hero = fresh.hero();
-        let command = SavedCommand {
-            kind: WAIT as u8,
-            ..SavedCommand::default()
-        };
+        let command = saved_turn();
         let sub = Subaction {
-            kind: 36,
+            kind: 42,
             length_ms: 500,
             ..Subaction::default()
         };
         fresh.load_commands(hero, Some(&command), &[], Some(vec![sub]));
         let (_, current, subs) = fresh.saved_commands(hero, &|_, _| None);
-        assert_eq!(current.map(|c| c.kind), Some(WAIT as u8));
+        assert_eq!(current.map(|c| c.kind), Some(TURN as u8));
         assert_eq!(subs.map(|l| l[0].length_ms), Some(500));
     }
 
@@ -842,10 +832,19 @@ mod tests {
         world.load_commands(hero, Some(&animation), &[], None);
         let o = world.get(hero).unwrap();
         assert_eq!(o.current.as_ref().map(|c| c.kind as u8), Some(animation.kind));
-        assert!(o.commands.is_empty() && o.finished.is_some() && o.resumed.is_none());
+        assert!(o.commands.is_empty() && o.resumed.is_none());
+        assert!(world.finished(hero));
     }
 
     /// Fixture: a wait as a save holds it, its milliseconds int 0.
+    /// A turn saved under way: a command the body's state carries, whose saved records the load keeps for it as read.
+    fn saved_turn() -> SavedCommand {
+        SavedCommand {
+            kind: TURN as u8,
+            ..SavedCommand::default()
+        }
+    }
+
     fn saved_wait(ms: i32) -> SavedCommand {
         SavedCommand {
             kind: WAIT as u8,
@@ -878,7 +877,7 @@ mod tests {
         );
         assert_eq!(o.commands.len(), 1);
         assert_eq!(o.commands[0].floats, [0.1]);
-        assert!(o.finished.is_none());
+        assert!(!world.finished(hero));
     }
 
     /// `CurrentActionQueue::Read` (0x00747100) reads the 0x415A list apart from the command (0x00747183 follows both
@@ -891,7 +890,7 @@ mod tests {
         let o = world.get(hero).unwrap();
         assert_eq!(o.current.as_ref().map(|c| c.kind), Some(WAIT));
         assert!(o.resumed.is_none());
-        assert_eq!(o.finished.map(|f| f.0), o.current.as_ref().map(|c| c.id));
+        assert!(world.finished(hero));
     }
 
     /// `CurrentActionQueue::Read` (0x00747100) appends each sub-action in the list's order (push_back at 0x00747209),
@@ -907,7 +906,7 @@ mod tests {
                 ..Subaction::default()
             })
             .collect();
-        world.load_commands(hero, Some(&saved_wait(500)), &[], Some(subs));
+        world.load_commands(hero, Some(&saved_turn()), &[], Some(subs));
         let resumed = world.get(hero).unwrap().resumed.clone().expect("the list");
         assert_eq!(resumed.iter().map(|s| s.kind).collect::<Vec<_>>(), [36, 37, 42]);
     }
@@ -931,15 +930,15 @@ mod tests {
             floats: vec![0.25],
             ..Subaction::default()
         };
-        world.load_commands(hero, Some(&saved_wait(3000)), &[], Some(vec![sub.clone()]));
+        world.load_commands(hero, Some(&saved_turn()), &[], Some(vec![sub.clone()]));
         assert_eq!(world.get(hero).unwrap().resumed, Some(vec![sub]));
     }
 
-    /// The sub-action of a hero's wait loaded from `sub`, as the hero then holds it.
+    /// The sub-action of a hero's turn loaded from `sub`, as the hero then holds it for its body to resume from.
     fn read_back(sub: Subaction) -> Subaction {
         let mut world = World::default();
         let hero = world.hero();
-        world.load_commands(hero, Some(&saved_wait(3000)), &[], Some(vec![sub]));
+        world.load_commands(hero, Some(&saved_turn()), &[], Some(vec![sub]));
         let mut resumed = world.get(hero).unwrap().resumed.clone().expect("the list");
         assert_eq!(resumed.len(), 1);
         resumed.remove(0)
@@ -1034,7 +1033,7 @@ mod tests {
         let hero = world.hero();
         world.load_commands(hero, None, &[saved_wait(100), saved_wait(200)], None);
         let o = world.get(hero).unwrap();
-        assert!(o.current.is_none() && o.finished.is_none());
+        assert!(o.current.is_none());
         assert_eq!(o.commands.iter().map(|c| c.floats[0]).collect::<Vec<_>>(), [0.1, 0.2]);
     }
 }

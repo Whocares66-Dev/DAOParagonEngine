@@ -334,7 +334,8 @@ pub fn after_statue_block(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &
 /// (`CCTrigger::Update` 0x00798DB0: its `ObjectTimer`, then `StepCommands`), an item's a script gave a level
 /// (`CCItem::Update` 0x00752B40: its `ObjectTimer`, its effects holder, then `StepCommands`) or an area of effect's
 /// ([`crate::game::combat::aoe::update_area_of_effect`], then `StepCommands`). The step's head ends a finished command
-/// ([`crate::scripting::events::end_finished_command`]); no host runs these objects' sub-actions.
+/// ([`crate::scripting::events::end_finished_command`]), then the rest of the step with no body
+/// ([`crate::game::carry_out::step_object_commands`]).
 pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
     use crate::world::state::object::ObjectType;
     match f.world.get(id).map(|o| o.kind) {
@@ -366,6 +367,8 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
     }
     crate::scripting::events::end_finished_command(f.world, id);
     done.absorb(f.world.take_delivered_now()); // what the end's COMMAND_COMPLETE ran, for the pass's record
+    let update_ms = f.world.update_ms(id, frame.frame_ms);
+    crate::game::carry_out::step_object_commands(f.world, id, update_ms);
 }
 
 /// What `CSAreaList::UpdateStep` (0x006FA700) does of the area step, called by `CCModule::UpdateAreaList` at the end of

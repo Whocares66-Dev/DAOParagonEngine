@@ -107,9 +107,6 @@ fn a_finished_command_ends_at_the_next_step() {
     assert!(w.start_next(c).is_none());
     assert_eq!(w.get(c).unwrap().commands.len(), 1);
     assert!(completions(&mut w).is_empty());
-    // The same step's head ends nothing.
-    crate::scripting::events::end_finished_commands(&mut w);
-    assert!(w.finished(c));
     w.advance_step();
     assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
     assert_eq!(w.start_next(c).map(|c| c.floats.clone()), Some(vec![2.0]));
@@ -375,9 +372,6 @@ fn equip_and_unequip_start_with_nothing_to_do() {
         assert!(w.finished(c) && w.under_way(c).is_none());
         assert!(w.get(c).unwrap().equipped.is_empty());
         assert_eq!(w.get(item).unwrap().area, w.module());
-        // Nothing ends it in the step it started.
-        crate::scripting::events::end_finished_commands(&mut w);
-        assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(kind));
         assert!(completions(&mut w).is_empty());
         w.advance_step();
         let _ = completions(&mut w);
@@ -3852,6 +3846,7 @@ fn add_behaviour_3_clears_hard_only_off_the_attack_target() {
         kind: PLAY_ANIMATION,
         ..CommandData::default()
     });
+    w.get_mut(c).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(true);
     super::queue::queue_new_command(&mut Functions::new(&mut w), c, at(foe), 3, false);
     assert!(w.get(c).unwrap().current.is_some());
     super::queue::queue_new_command(&mut Functions::new(&mut w), c, at(other), 3, false);
@@ -4061,7 +4056,8 @@ fn restored_commands_are_a_queue_with_new_ids() {
     let o = w.get(c).unwrap();
     assert_eq!(o.current.as_ref().map(|q| q.floats[0]), Some(CURRENT));
     assert_eq!(o.commands.iter().map(|q| q.floats[0]).collect::<Vec<_>>(), QUEUED);
-    assert!(o.finished.is_some() && o.resumed.is_none());
+    assert!(o.resumed.is_none());
+    assert!(w.finished(c));
     assert!(w.restore_commands(c, None, vec![wait(1.0), wait(2.0)], None));
     let o = w.get(c).unwrap();
     assert!(o.current.is_none());
@@ -4095,7 +4091,13 @@ fn a_restored_command_under_way_resumes_with_its_sub_actions() {
     let o = w.get(c).unwrap();
     assert_eq!(o.current.as_ref().map(|q| q.floats[0]), Some(1.0));
     assert_eq!(o.commands.len(), 1);
-    assert_eq!(o.resumed, Some(vec![sub]));
+    // The wait's own list, as saved (`CurrentActionQueue::Read` 0x00747100 appends it as read).
+    assert!(o.resumed.is_none());
+    let list = o.sub_actions.saved();
+    assert_eq!(
+        (list[0].kind, list[0].elapsed_ms, list[0].length_ms),
+        (sub.kind, 400, 1000)
+    );
     assert_ne!(o.current.as_ref().unwrap().id, o.commands[0].id);
     // The host's step takes the current command as it is, not the queue's front.
     assert_eq!(w.start_next(c).map(|q| q.floats[0]), Some(1.0));

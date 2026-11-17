@@ -152,7 +152,6 @@ fn party_follow_update_0x00760dc0_gives_a_finished_move_its_catch_up() {
         kind: MOVE_TO_LOCATION,
         ..CommandData::default()
     });
-    o.finished = Some((7, 0));
     follow_update(&mut Functions::new(&mut w), None);
     let catch_up = w.party_state.catch_up.get(&member).copied();
     assert!(catch_up.is_some_and(|c| (c - 3.2).abs() < 1e-4), "{catch_up:?}");
@@ -222,11 +221,12 @@ fn party_follow_should_move_0x00760980_lets_a_finished_players_move_follow() {
     };
     order.set_flag(FLAG_PLAYER, true);
     w.get_mut(m).unwrap().current = Some(order);
+    w.get_mut(m).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
     assert!(
         !should_move(&Functions::new(&mut w), m, hero, 0),
         "the player's move under way is left alone"
     );
-    w.get_mut(m).unwrap().finished = Some((9, 0));
+    w.get_mut(m).unwrap().sub_actions = Default::default();
     assert!(
         should_move(&Functions::new(&mut w), m, hero, 0),
         "its walk done, the follower follows"
@@ -309,6 +309,7 @@ fn party_follow_update_0x00760dc0_sets_the_regoal_flag_on_a_move_under_way_even_
         kind: MOVE_TO_LOCATION,
         ..CommandData::default()
     });
+    w.get_mut(member).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
     follow_update(&mut Functions::new(&mut w), None);
     let spot = |w: &crate::world::World| w.get(member).unwrap().current.as_ref().and_then(|c| c.location);
     let first = spot(&w).expect("retargeted in place");

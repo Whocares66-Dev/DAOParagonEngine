@@ -488,7 +488,6 @@ mod tests {
             let mut w = World::default();
             let a = attacker(&mut w);
             let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(1.0, 0.0, 0.0));
-            let step = w.step;
             let o = w.get_mut(t).unwrap();
             o.appearance = 1;
             let command = CommandData {
@@ -499,8 +498,8 @@ mod tests {
             };
             if begun {
                 o.current = Some(command);
-                if finished {
-                    o.finished = Some((7, step));
+                if !finished {
+                    o.sub_actions = crate::game::carry_out::SubActionList::under_way(false);
                 }
             } else {
                 o.commands.push_back(command);

@@ -10,11 +10,13 @@
 mod carrying;
 mod search;
 mod step;
+pub(crate) mod sub_actions;
 
 pub use carrying::{Carrying, Follow, Using};
 pub use search::{Growing, Searching, Then};
 pub use step::deathblow::DeathblowFigures;
-pub use step::{CommandHost, Outcome, StepCx, step_commands};
+pub use step::{CommandHost, Outcome, StepCx, step_commands, step_object_commands};
+pub use sub_actions::{Answer, Entry, SubAction, SubActionList};
 
 use crate::game::commands::saved::DataArrays;
 use crate::math::Vec2;
@@ -2730,6 +2732,9 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct Bare {
         pub(crate) carrying: Carrying,
+        /// The clock's time of the harness's last step of it ([`tests::step`]): its next step is told the time since, as
+        /// the owner's timer tells it.
+        pub(crate) stepped_at: Option<f32>,
         pub(crate) controller: MovementController<()>,
         /// Where it is drawn: the origin by default.
         pub(crate) here: Vec3,
@@ -2927,6 +2932,11 @@ pub(crate) mod tests {
     ) -> Outcome {
         let mut f = Functions::new(w);
         f.data = data;
+        // The owner's timer step: the time since its last step here, a frame's for its first.
+        let update_ms = host
+            .stepped_at
+            .replace(now)
+            .map_or(FRAME_MS, |then| (now - then) * 1000.0);
         let mut cx = StepCx {
             f: &mut f,
             ctx: crate::ai::move_update::PathContext {
@@ -2938,11 +2948,14 @@ pub(crate) mod tests {
             grid: None,
             object: c,
             now,
-            frame_ms: 50.0,
-            update_ms: 50.0,
+            frame_ms: FRAME_MS,
+            update_ms,
         };
         step_commands(&mut cx, host)
     }
+
+    /// The harness's frame, milliseconds: a creature's first step is told it.
+    const FRAME_MS: f32 = 50.0;
 
     /// A live creature with waits of `seconds` queued, each static as given.
     fn waiting(waits: &[(f32, bool)]) -> (World, u32) {
@@ -2997,7 +3010,8 @@ pub(crate) mod tests {
 
     /// `Commands::SheathingStart` (0x007429F0): a positive int 1 is a wait first (sub-action 36, its int 0 the command's
     /// int 1 ms). Nothing is drawn or sheathed at the start or before the wait is out, and the draw or sheathe (48) begins in
-    /// the step in which the wait runs out.
+    /// the step in which the wait runs out with time left, else at the step after (`RunCurrentCommand` 0x0073CB60 runs
+    /// nothing once the step's time is used, `JNC` at 0x0073CBEE).
     #[test]
     fn sheathing_start_0x007429f0_waits_int_1_ms_before_the_draw_or_sheathe() {
         let (mut w, c) = sheathing_queued(&[1, 500]);
@@ -3008,8 +3022,13 @@ pub(crate) mod tests {
         step(&mut w, &mut host, c, 0.25);
         assert!(host.sheathed.is_empty(), "not drawn within the wait");
         step(&mut w, &mut host, c, 0.5);
-        assert_eq!(host.sheathed, [(vec![1, 500], 0.5)]);
+        assert!(
+            host.sheathed.is_empty(),
+            "the wait ran out with the step's last millisecond"
+        );
         step(&mut w, &mut host, c, 1.0);
+        assert_eq!(host.sheathed, [(vec![1, 500], 1.0)]);
+        step(&mut w, &mut host, c, 1.5);
         assert_eq!(host.sheathed.len(), 1, "drawn once");
     }
 
@@ -3050,7 +3069,7 @@ pub(crate) mod tests {
             let (mut w, c) = sheathing_queued(&[1, delay]);
             let mut host = Bare::default();
             step(&mut w, &mut host, c, 0.0);
-            step(&mut w, &mut host, c, 0.5);
+            step(&mut w, &mut host, c, 0.6);
             assert_eq!(host.sheathed.len(), 1, "delay {delay}");
             assert!(
                 !w.clear_current_command(c, false, false),
@@ -3145,7 +3164,7 @@ pub(crate) mod tests {
         assert_eq!(current(&w, c), Some(1.0));
         assert!(!w.finished(c));
         w.get_mut(c).unwrap().active = true;
-        step(&mut w, &mut host, c, 2.0);
+        step(&mut w, &mut host, c, 3.1);
         assert!(w.finished(c));
     }
 

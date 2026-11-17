@@ -114,17 +114,10 @@ pub struct Object {
     /// ends, deactivates it (commands.rs). The exe's animated SetObjectActive(FALSE) sets it too
     /// (0x00661B1F); that animation is not played here, so nothing else sets it.
     pub deactivating: bool,
-    /// The current command whose sub-actions are all done, and the step that finished them: its id and `World::step`
-    /// then. The exe's command has no sub-action left (its record's +0x14 is 0) and stays current until the head of the
-    /// object's next `StepCommands` (0x0073D320) ends it with `ClearCurrentCommand(1, 1, 1, 0)`, unless a clear (a
-    /// handler's, an event's) takes it first (`World::complete`, `events::end_finished_command`). A mark for another
-    /// id than the current command's is stale and means nothing.
-    pub finished: Option<(u64, u64)>,
-    /// The id of the Sheathing command under way whose first sub-action, the wait (36), is still running: its start
-    /// (`Commands::SheathingStart` 0x007429F0) adds the wait with byte +4 0 (`PUSH 0` at 0x00742A5C), then the draw or
-    /// sheathe (48) with byte +4 1 (`PUSH 0x1` at 0x00742A99), so the command gives way to a soft clear only while it waits
-    /// (`ClearCurrentCommand` 0x0073C77F reads the front sub-action's byte). A mark for another id is stale.
-    pub sheathing_wait: Option<u64>,
+    /// The steps of `current` still to run ([`crate::game::carry_out::SubActionList`], the exe's `CurrentActionQueue`
+    /// at +0x2DC): a command under way whose list is empty is done and ends with success at the head of the object's
+    /// next step (`StepCommands` 0x0073D320 at 0x0073D360), unless a clear takes it first.
+    pub sub_actions: crate::game::carry_out::SubActionList,
     /// Its place in the tag index's order (`World::by_tag`): the world's registration count when
     /// it was added or last given a tag, the newest first among equal tags.
     pub registered: u64,

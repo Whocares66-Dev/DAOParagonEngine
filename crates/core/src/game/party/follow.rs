@@ -2876,8 +2876,9 @@ mod tests {
         w.get_mut(f[0]).unwrap().current = Some(walk(1, false));
         assert!(moves(&mut w, f[0]), "not the player's");
         w.get_mut(f[0]).unwrap().current = Some(walk(1, true));
+        w.get_mut(f[0]).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
         assert!(!moves(&mut w, f[0]), "the player's, under way");
-        w.get_mut(f[0]).unwrap().finished = Some((1, 0));
+        w.get_mut(f[0]).unwrap().sub_actions = Default::default();
         w.get_mut(f[0]).unwrap().commands.push_back(walk(2, true));
         assert!(!moves(&mut w, f[0]), "its walk done: the queue's first is the player's");
         w.get_mut(f[0]).unwrap().commands[0] = walk(2, false);

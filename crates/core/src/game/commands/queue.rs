@@ -1,9 +1,9 @@
 //! An object's command queue: commands added by their behaviour, started, stepped, completed, cleared and restored.
 
 use super::{
-    ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DRIVE, EQUIP_ITEM, EXECUTE_EFFECT, FLAG_DEACTIVATE, FLY,
-    MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAY_ANIMATION, PLAYER_COMMAND_ADDED,
-    SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, TURN, UNEQUIP_ITEM, USE_ABILITY, WAIT,
+    ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DRIVE, FLAG_DEACTIVATE, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
+    MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAY_ANIMATION, PLAYER_COMMAND_ADDED, SUCCESSFUL, Subaction, TURN,
+    USE_ABILITY,
 };
 use crate::scripting::commands::Functions;
 use crate::scripting::events::{EventData, Queued};
@@ -14,15 +14,6 @@ use crate::world::state::object::ObjectType;
 /// commands.gda's number among the m2da tables.
 pub(crate) const TABLE_COMMANDS: i32 = 94;
 
-/// The commands whose start adds no sub-action for an object, so that the exe completes them with
-/// COMMAND_RESULT_SUCCESS on the next step, having done nothing (commands.md, "Running a command":
-/// `StartNextCommand` 0x0073C7D0 ignores the start's answer, and `StepCommands` 0x0073D320 ends a
-/// command with no sub-actions as a success): CommandEquipItem and CommandUnequipItem always (their
-/// start, 0x007421D0, is `mov eax,1`); a move to an object that is not there (0x00746F00); and a
-/// move through places, a fly, a sheathing, a weapon switch, an ExecuteEffect or a conversation (0x007452A0) by anything
-/// not a creature; a move to a
-/// location by anything not a creature (its start 0x00745630 adds sub-actions only through the
-/// object's creature cast, lib-agent-2's reading: its bDeactivateAtEnd never read).
 /// Whether a command's end drops the creature's walk (`CCCreature::DropWalk` 0x006A2A20, the path cleared and state 0): the move
 /// ends (`Commands::MoveToLocationEnd` 0x00746D60, `MoveToPointsEnd` 0x00746DC0, `MoveToObjectEnd` 0x00746DD0, also the
 /// drive's) when the status is not success (the command's +0x50, 1). `TurnEnd` (0x00746E10) counts always: it calls no
@@ -38,31 +29,6 @@ fn move_end_drops_walk(kind: i32, status: i32) -> bool {
     matches!(kind, MOVE_TO_LOCATION | MOVE_TO_POINTS | MOVE_TO_OBJECT | DRIVE) && status != SUCCESSFUL
 }
 
-fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
-    let creature = world
-        .get(object)
-        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
-    match c.kind {
-        EQUIP_ITEM | UNEQUIP_ITEM => true,
-        MOVE_TO_OBJECT => !creature || c.objects.first().is_none_or(|&t| world.get(t).is_none()),
-        // ExecuteEffect's start (0x00742B70) adds sub-action 51 only through the object's creature cast (its slot 0x10).
-        // The drive's start (`Commands::DriveStart` 0x00745870) adds sub-action 16 only through the object's creature cast.
-        // A conversation's start (`Commands::StartConversationStart` 0x007452A0) casts the speaker (slot 0x10, 0x007452E6)
-        // and, given none, jumps past every sub-action (0x00745309 `JZ 0x00745606`).
-        // A move through places' start (`Commands::MoveToPointsStart` 0x007457C0) adds sub-action 52 only through the object's
-        // creature cast (slot 0x10, `JZ` at 0x007457F7) and answers 1 either way.
-        MOVE_TO_LOCATION
-        | START_CONVERSATION
-        | MOVE_TO_POINTS
-        | FLY
-        | SHEATHING
-        | SWITCH_WEAPON_SETS
-        | EXECUTE_EFFECT
-        | crate::ai::drive::DRIVE => !creature,
-        _ => false,
-    }
-}
-
 /// The add behaviours `CCObject::QueueCommand` (0x0073CD10) switches on, by its chain of decrements from the value
 /// (`0073ce64 MOV EAX,[ESP+0x30] / SUB EAX,0x1 / JZ 0x0073ce85` soft, `SUB EAX,0x1 / JZ 0x0073ce7f` hard, `SUB EAX,0x1 / JNZ
 /// 0x0073ce90` the attack target's, any other nothing); script.ldf names the first three `COMMAND_ADDBEHAVIOR_*` (DONTCLEAR,
@@ -72,25 +38,6 @@ pub(crate) const ADD_SOFT_CLEAR: i32 = 1;
 pub(crate) const ADD_HARD_CLEAR: i32 = ADD_SOFT_CLEAR + 1;
 // 0x0073CD10: `0073ce38 CMP dword ptr [ESP+0x30],0x3`, the creature's test of the fourth.
 const ADD_BY_TARGET: i32 = 3;
-
-/// Whether a command's running step gives way to a soft clear (its sub-action's byte +4 is 0).
-/// A script's PlayAnimation's (sub-action 37, its byte +4 set where the command's flag 7 is not,
-/// which no script sets: 0x00744870, lib-agent-2-playanim.md) does not. The start handlers 0x00742950 (wait), 0x00745630,
-/// 0x00746F00, 0x007457C0 and 0x00742FD0 (the moves) each set the sub-action's byte +4 = 0 (DAOLib dev/script_commands/
-/// commands.md), so a wait and a move give way. An ExecuteEffect gives way too: its start (`Commands::ExecuteEffectStart`
-/// 0x00742B70) adds sub-action 51 with byte +4 0 (`PUSH 0x0` at 0x00742BEB, `AddSubAction` 0x0073D4D0 storing it at +4),
-/// and its handler (`CSSubActionHandler::ExecuteEffect` 0x007AAC10) writes no byte +4; a 32 is queued static
-/// (`CCObject::QueueExecuteEffect` 0x00695F20), which a soft clear does not reach (0x0073C759) whatever its byte. A Sheathing
-/// gives way while its wait runs (`Object::sheathing_wait`, 0x007429F0), not once its draw or sheathe has begun (`PUSH 0x1` at
-/// 0x00742A99). Left: the other starts each add their first sub-action with byte +4 0 too (`TurnStart` 0x00742254,
-/// `AttackStart` 0x007431E3, `UseAbilityStart` 0x00744468), save `SwitchWeaponSetsStart`'s (`PUSH 0x1` at 0x007435ED); their
-/// handlers' later sub-actions, which a soft clear reads at the front once added, are not modelled here, so those commands
-/// are kept running as before.
-fn interruptible(c: &CommandData) -> bool {
-    matches!(c.kind, WAIT | MOVE_TO_LOCATION | MOVE_TO_OBJECT | MOVE_TO_POINTS | EXECUTE_EFFECT)
-        // The idle twitch's PlayAnimation sets flag 7, which makes the sub-action's byte +4 0 (UpdateIdleTwitch 0x006AB6E0).
-        || (c.kind == PLAY_ANIMATION && c.flag(PLAY_INTERRUPTIBLE_FLAG))
-}
 
 /// A PlayAnimation's flag 7: the sub-action's byte +4 is (flag 7 == 0), so a command with it set gives way to a soft clear.
 pub const PLAY_INTERRUPTIBLE_FLAG: usize = 7;
@@ -183,12 +130,11 @@ impl World {
     /// the host is to carry out. None while the current command's sub-actions are done
     /// (`finished`): it waits for the object's next step to end it, and nothing is begun behind it
     /// before then (only `CCObject::StepCommands` 0x0073D320 starts a command, through
-    /// `StartNextCommand` 0x0073C7D0, after its head has ended the finished one). A command whose
-    /// start adds no sub-action for the object (`starts_empty`) is made current with none, so it
-    /// ends with COMMAND_SUCCESSFUL at the next step (DAOLib dev/script_commands/commands.md, "A start
-    /// handler that adds no sub-actions"), and None is answered.
+    /// `StartNextCommand` 0x0073C7D0, after its head has ended the finished one).
     /// The command made current is `CSCommandHandler::Start`'s (0x00742DA0): it files the command as the object's first, tells the
-    /// object its type, and runs the type's start handler.
+    /// object its type, and runs the type's start handler, which puts the command's steps on the object's list
+    /// ([`crate::game::carry_out::sub_actions::started`]). A command whose start adds no step for the object is current
+    /// with an empty list, so it ends with COMMAND_SUCCESSFUL at the next step, and None is answered.
     pub fn start_next(&mut self, object: u32) -> Option<&CommandData> {
         if self.finished(object) {
             return None;
@@ -204,10 +150,10 @@ impl World {
             {
                 crate::animation::sync_align::on_command_started(self, object, next.kind);
             }
-            if starts_empty(self, object, &next) {
-                let step = self.step;
+            let steps = crate::game::carry_out::sub_actions::started(self, object, &next);
+            if steps.is_empty() {
                 let o = self.get_mut(object)?;
-                o.finished = Some((next.id, step));
+                o.sub_actions = crate::game::carry_out::SubActionList::default();
                 o.current = Some(next);
                 return None;
             }
@@ -229,6 +175,7 @@ impl World {
                 crate::ai::drive::drive_start(self, object, &mut next);
             }
             let o = self.get_mut(object)?;
+            o.sub_actions = crate::game::carry_out::SubActionList::of(steps);
             o.current = Some(next);
             if execute_effect {
                 crate::game::effects::death::death_command_started(self, object);
@@ -246,14 +193,11 @@ impl World {
         }
     }
 
-    /// Whether the object's current command has all its sub-actions done (`complete` with COMMAND_SUCCESSFUL, or a start
-    /// that added none) and waits for its next step to end it.
+    /// Whether the object's current command has all its sub-actions done (its list empty: the last answered done, its
+    /// carrier called `complete` with COMMAND_SUCCESSFUL, or its start added none) and waits for its next step to end it.
     pub fn finished(&self, object: u32) -> bool {
-        self.get(object).is_some_and(|o| {
-            o.current
-                .as_ref()
-                .is_some_and(|c| o.finished.is_some_and(|(id, _)| id == c.id))
-        })
+        self.get(object)
+            .is_some_and(|o| o.current.is_some() && o.sub_actions.is_empty())
     }
 
     /// The object's current command while it still has sub-actions to run: none for a finished one (`finished`), which
@@ -266,20 +210,19 @@ impl World {
     }
 
     /// The head of the object's step (`CCObject::StepCommands` 0x0073D320, 0x0073D360-0x0073D377): a current command with
-    /// no sub-action left (its record's +0x14 == 0), finished at an earlier step, is taken off for its end with
-    /// success. The step runs only for an active object (its byte +0x2C5, tested at the function's head) whose update
+    /// no sub-action left (its list's count, `CurrentActionQueue`+0x14, 0) is taken off for its end with success. The step runs only for an active object (its byte +0x2C5, tested at the function's head) whose update
     /// runs (`update_held`: CCCreature::Update, 0x006BE958 its last call, returns early for a conversation's frozen and
     /// in a held world; every object kind's update, slot 87, calls it: CCPlaceable 0x0074DA40, CCItem 0x00752B40,
     /// CCTrigger 0x00798DB0, CCAreaOfEffectObject 0x007E4AF0), so a finished command of an inactive or held object stays current until its update runs again.
     pub(crate) fn take_finished(&mut self, object: u32) -> Option<CommandData> {
-        let step = self.step;
         let held = self.update_skipped(object);
-        let o = self.get_mut(object)?;
-        let (id, at) = o.finished?;
-        if !o.active || held || at >= step || o.current.as_ref().map(|c| c.id) != Some(id) {
+        if held || !self.finished(object) {
             return None;
         }
-        o.finished = None;
+        let o = self.get_mut(object)?;
+        if !o.active {
+            return None;
+        }
         o.current.take()
     }
 
@@ -338,7 +281,6 @@ impl World {
             resumed
         };
         let mut ids: Vec<u64> = queue.iter().chain(&current).map(|_| self.next_command_id()).collect();
-        let step = self.step;
         let Some(o) = self.get_mut(object) else { return false };
         let mut give = |mut c: CommandData| {
             c.id = ids.remove(0);
@@ -346,15 +288,15 @@ impl World {
         };
         o.current = current.map(&mut give);
         o.commands = queue.into_iter().map(&mut give).collect();
-        // A command saved with no sub-action left (its own finished one, or one whose last answered 1 before the save) is
-        // ended by the object's first step, as StepCommands' head ends it (0x0073D360): finished before this step.
-        o.finished = None;
-        if let (Some(c), Some([])) = (o.current.as_ref(), resume.as_deref()) {
-            o.finished = Some((c.id, step.saturating_sub(1)));
-            o.resumed = None;
-        } else {
-            o.resumed = resume;
-        }
+        // The list read as the command's steps ([`crate::game::carry_out::sub_actions::loaded`]); a command saved with no
+        // sub-action left (its own finished one, or one whose last answered 1 before the save) has an empty list and is
+        // ended by the object's first step, as StepCommands' head ends it (0x0073D360).
+        let (list, resumed) = match (o.current.as_ref(), resume) {
+            (Some(c), Some(saved)) => crate::game::carry_out::sub_actions::loaded(c, saved),
+            (_, resume) => (Vec::new(), resume),
+        };
+        o.sub_actions = crate::game::carry_out::SubActionList::of(list);
+        o.resumed = resumed;
         // An attack's start writes its target (0x00742FD0), which the resumed command does not run.
         let target = o
             .current
@@ -447,15 +389,15 @@ impl World {
     ///   (0x0073D3AC) and never clears the command itself.
     /// - Any other status, a failure: the command ends at once, in the same step (0x0073D3C3-0x0073D436:
     ///   `ClearCurrentCommand(result, 1, 1, 0)`), and its COMMAND_COMPLETE is sent.
+    ///
+    /// The success is a carrier's word that the command's steps are all done: the list is let go
+    /// ([`crate::game::carry_out::SubActionList::release`]), as the exe's runner lets each go that answers 1.
     pub fn complete(&mut self, object: u32, status: i32) {
         if status == SUCCESSFUL {
-            let step = self.step;
-            // A command finished already keeps the step that finished it.
             if let Some(o) = self.get_mut(object)
-                && let Some(id) = o.current.as_ref().map(|c| c.id)
-                && o.finished.is_none_or(|(done, _)| done != id)
+                && o.current.is_some()
             {
-                o.finished = Some((id, step));
+                o.sub_actions.release();
             }
             return;
         }
@@ -514,15 +456,15 @@ impl World {
     /// static one (+0xC == 1) is a candidate only with `a5` (0x0073C74B-0x0073C759, 0x0073C752 the immediate test: the immediate argument, 0 here, is the
     /// other way in; its one caller passing 1 is StepCommands' own end, 0x0073D377 and 0x0073D436, which the step's ends
     /// run themselves). A candidate is cleared when its sub-action list is empty (0x0073C76D, a finished command), with
-    /// `a4` 1 (0x0073C776), or when its front sub-action's byte +4 is 0 (0x0073C77F, [`interruptible`]). The callers:
+    /// `a4` 1 (0x0073C776), or when its front sub-action's byte +4 is 0 (0x0073C77F,
+    /// [`crate::game::carry_out::SubActionList::front_gives_way`]). The callers:
     /// `ClearAllCommands(x, y)` passes (x, y) (0x0073C9C6), `ClearCurrentCommand`'s script handler (1, 0) (0x0065BF8A), and
     /// `RemoveCommand` (1, 0) (0x0073CA0D). Whether it was cleared.
     pub fn clear_current_command(&mut self, object: u32, a4: bool, a5: bool) -> bool {
         let Some(o) = self.get_mut(object) else { return false };
         let Some(c) = o.current.as_ref() else { return false };
         let candidate = !c.is_static || a5;
-        let gives_way =
-            a4 || o.finished.is_some_and(|(id, _)| id == c.id) || interruptible(c) || o.sheathing_wait == Some(c.id);
+        let gives_way = a4 || o.sub_actions.front_gives_way();
         if !(candidate && gives_way) {
             return false;
         }
@@ -548,6 +490,11 @@ impl World {
     /// whatever the handler queued. On a clear the event is queued and the deactivation comes first.
     /// `CSCommandHandler::End` (0x00742190) keeps the result and the extra and runs the type's end handler.
     pub(crate) fn command_ended(&mut self, object: u32, done: &CommandData, status: i32, immediate: bool) {
+        // Its steps let go (`CurrentActionQueue::ReleaseSubActions` 0x00745B10, before `Commands::End` in the clear,
+        // 0x0073C78E, and in `EndShared` 0x00746900 for the step's own ends).
+        if let Some(o) = self.get_mut(object) {
+            o.sub_actions.release();
+        }
         // The deactivation pending (+0x421) is carried out by the end of a move (MoveToLocationEnd) or of a
         // PlayAnimation (`PlayAnimationEnd` 0x00746E80, the animated SetObjectActive(FALSE)'s command): each reads the byte
         // before `EndShared` and calls slot 0x140(0) after it.

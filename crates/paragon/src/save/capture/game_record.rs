@@ -954,9 +954,11 @@ mod tests {
         let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         assert_eq!(first.world_timer, (450_280, 5_620_030));
         assert_eq!(first.seconds_played, 4_251);
-        // The move under way has no sub-actions to keep: it is saved at the queue's front (it begins again on a load).
-        assert_eq!(first.hero.commands.len(), 3, "the move in front of the queue behind it");
-        assert!(first.hero.current_command.is_none());
+        // The move under way is saved under way with its list (`CCObject::SaveToStruct` 0x00697EE0 writes the action queue
+        // whole), the queue behind it.
+        assert_eq!(first.hero.commands.len(), 2, "the queue behind the move");
+        assert!(first.hero.current_command.is_some());
+        assert!(first.hero.current_subactions.as_ref().is_some_and(|l| !l.is_empty()));
         assert_eq!(first.hero.tactics.as_ref(), Some(&tactics));
         assert_eq!(first.events.len(), 1);
         assert_eq!((first.events[0].day, first.events[0].time), (450_280, 5_623_530));
@@ -998,7 +1000,7 @@ mod tests {
             "the clock goes on from the save's"
         );
         assert_eq!(second.seconds_played, 4_256);
-        // The command under way began again from the front of the queue; nothing else changed.
+        // The command under way came back under way; nothing else changed.
         let kinds = |c: &daolib_sys::save::SavedCreature| {
             c.current_command
                 .iter()
