@@ -962,7 +962,7 @@ pub fn resumed_clip_plays(phase: u8) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::game::commands::{
         SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT, SUBACTION_PENDING,
@@ -2706,25 +2706,25 @@ mod tests {
 
     /// A body that has no clips, poses or level: the step's rule alone.
     #[derive(Default)]
-    struct Bare {
-        carrying: Carrying,
-        controller: MovementController<()>,
+    pub(crate) struct Bare {
+        pub(crate) carrying: Carrying,
+        pub(crate) controller: MovementController<()>,
         /// The draws or sheathes (sub-action 48) it was asked: the command's ints and the time.
-        sheathed: Vec<(Vec<i32>, f32)>,
+        pub(crate) sheathed: Vec<(Vec<i32>, f32)>,
         /// The data each draw or sheathe was handed, with the object's active weapon set when it was asked.
-        drew: Vec<(CommandData, Option<i32>)>,
+        pub(crate) drew: Vec<(CommandData, Option<i32>)>,
         /// The use spot it finds for any placeable: none by default.
-        spot: Option<Vec2>,
+        pub(crate) spot: Option<Vec2>,
         /// The radius the last use spot was asked with.
-        asked_radius: std::cell::Cell<Option<f32>>,
+        pub(crate) asked_radius: std::cell::Cell<Option<f32>>,
         /// Whether it has the combat movement tree's strafe leaves.
-        strafes: bool,
+        pub(crate) strafes: bool,
         /// The modes its weapon state was set with (`SetWeaponState`'s second argument), in order.
-        weapon_modes: Vec<i32>,
+        pub(crate) weapon_modes: Vec<i32>,
         /// The safe spot it finds for a jump: none by default.
-        landing: Option<Vec3>,
+        pub(crate) landing: Option<Vec3>,
         /// What the last jump's safe spot was asked: the centre, the reach, whether reachable, and the creatures' discs.
-        jump_asked: std::cell::RefCell<Option<(Vec3, f32, bool, Vec<u32>)>>,
+        pub(crate) jump_asked: std::cell::RefCell<Option<(Vec3, f32, bool, Vec<u32>)>>,
     }
 
     impl CommandHost<()> for Bare {
@@ -2816,7 +2816,7 @@ mod tests {
         fn debug(&mut self, _: &str) {}
     }
 
-    fn nowhere(
+    pub(crate) fn nowhere(
         _: &WalkGrid,
         _: Vec3,
         _: f32,

@@ -16,6 +16,8 @@ pub mod saved;
 pub(crate) mod script_commands;
 
 #[cfg(test)]
+pub(crate) mod contract_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::scripting::value::OBJECT_INVALID;
