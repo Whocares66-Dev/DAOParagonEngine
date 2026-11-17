@@ -10074,7 +10074,7 @@ gog,decision,note
 0x0073fc10,replaced,"SmartData::Attribute<Backpack*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (core's interface/tree.rs)."
 0x0073fc40,replaced,"SmartData::Attribute<PlotItems*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (core's interface/tree.rs)."
 0x0073fc70,replaced,"Inventory::Save: the creature's Backpack, PlotItems, Money, MaxItems and CraftingRecipeList written by the .das writer (native/save_write.inc) and the JSON capture (save/capture.rs); Paragon keeps one copy of the party's pack."
-0x0073fe00,left,"Inventory::CraftRecipe: left (#1): the tag compare is already exact (crafting.rs backpack_count, as Backpack::CountByTag 0x007615F0); #2 is ported: the count and the take walk the whole backpack, plot items too."
+0x0073fe00,left,"Inventory::CraftRecipe: ported as Functions::craft_recipe (crates/core/src/game/crafting.rs): the count and the take walk the party's Backpack alone (the Inventory's +8, 0x0073FF6C), plot items not counted, and the product goes in by the backpack's own add (add_to_location, 0x0074014F)."
 0x00740200,not-needed,"Inventory::~Inventory: Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
 0x007402e0,not-needed,"Inventory::`scalar deleting destructor': Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
 0x00740300,left,"Inventory::Remove: #1 and #2 (the copper branch, Money::Subtract at 0x007403A7) are reached only for a copper item that has the Inventory as its location (+0x4E8, which ForScript_RemoveItem 0x00762100 tests before it calls the holder's Remove: a null one answers done at once): Inventory::FindLocationFor 0x0073F710 gives a copper item (+0x464 == 0x11) the invalid location and Inventory::Add consumes one into the purse and deletes it (0x00740A01-0x00740A56), so no copper item is ever placed there."
@@ -12252,10 +12252,10 @@ gog,decision,note
 0x007eb2b0,not-needed,SellItemMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
 0x007eb2d0,not-needed,SellItemMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
 0x007eb340,not-needed,"Store::StaticClassInfo: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x007eb3a0,replaced,"Store::LoadTemplate: Opens the .utm and runs its ReadFields (0x007EBDD0); the host reads it (scripting/install_data.rs, world/area.rs store_template) and store::stock makes the stock."
+0x007eb3a0,replaced,Store::LoadTemplate: the template is read by paragon-data (templates.rs store_template) and laid over the store by core's store load (crates/core/src/game/store/load.rs read_template).
 0x007eb4e0,replaced,Store::FindItemByTag: The store's repository and its by-tag find; a store's items are its object's inventory list (items/inventory.rs held_by_tag).
 0x007eb500,replaced,Store::GetItemLocation: The store's repository and its by-tag find; a store's items are its object's inventory list (items/inventory.rs held_by_tag).
-0x007eb7f0,replaced,"Store::LoadFromStruct: the store made from its template (template path) or from the save with the global flag 2, then its list; savegame.rs apply_store and the area load."
+0x007eb7f0,replaced,"Store::LoadFromAreaStruct: core's store load (crates/core/src/game/store/load.rs load): the template, then the area's fields or the save's under the flag 2; the app's area load and save restore call it."
 0x007ebae0,not-needed,"Store::RegisterHandler_OpenStoreMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
 0x007ebb40,not-needed,"Store::~Store: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007ebc80,not-needed,"Store::`scalar deleting destructor'`adjustor{112}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
@@ -12279,7 +12279,7 @@ gog,decision,note
 0x007ed7d0,not-needed,"Store::Clone: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007ed7e0,not-needed,"Store::RegisterMessageHandlers: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
 0x007ed810,not-needed,"Store::RegisterClass: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x007ed830,not-needed,"Store::Store: Constructor: MarkUp 100, MarkDown 100, StoreGold -1, MaxBuyPrice -1, the others empty; StoreData::default (store.rs) has the same, checked."
+0x007ed830,not-needed,"Store::Store: Constructor: MarkUp 100, MarkDown 100, StoreGold -1, MaxBuyPrice -1, the others empty; Store::default (crates/core/src/game/store.rs) has the same."
 0x007edbc0,replaced,"ClearWheelAccumulator: the message reader drains the notches each frame into Input::wheel, crates/paragon/src/camera/explore.rs update_camera"
 0x007edc10,replaced,"GetOrbitOffset: folded into CameraController::base_update (crates/core/src/camera/controller.rs), the far orbit offset of the position blend's target."
 0x007ee810,not-needed,looks a creature up by object id; Paragon holds the followed creature as an entity

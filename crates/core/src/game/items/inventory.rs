@@ -778,8 +778,8 @@ impl<'a> ListItemLocation<'a> {
         Self { records, entries }
     }
 
-    /// The list's entries in order, for the merge's walk ([`Functions::merge_onto`]).
-    pub(super) fn entries(self) -> Vec<u32> {
+    /// The list's entries in order, for the merge's walk ([`Functions::merge_onto`]) and a store's walk of a group.
+    pub(crate) fn entries(self) -> Vec<u32> {
         self.entries
     }
 
@@ -965,6 +965,13 @@ impl Functions<'_> {
         if self.learn_recipe(item, to) || self.add_to_money(item, to) {
             return false;
         }
+        self.add_to_location(item, to)
+    }
+
+    /// Steps 2 to 5 of [`Self::add_item`] alone: a location's own add (`ItemLocation::Add` 0x00762240, as
+    /// `ItemLocation::AddItemFindingPlace` 0x00761940 reaches it), with no `Inventory` routing, so a recipe or copper added
+    /// so stays an item. The craft adds its product so (0x0074014F).
+    pub(crate) fn add_to_location(&mut self, item: u32, to: u32) -> bool {
         let stack = self.item(item).map_or(0, |i| i.stack);
         if let Some(stack) = self.merge_onto(to, item) {
             self.world.destroy(item);
@@ -1971,7 +1978,7 @@ mod tests {
         d.props.infinite = true;
         d.ability = 12;
         d.base_cost = 30;
-        d.trade = 2;
+        d.store_mark = crate::game::store::StoreMark::Sold;
         d.sub_group = 6;
         d.props.properties = vec![5, 6];
         d.props.powers = vec![2, 3];
@@ -2003,8 +2010,8 @@ mod tests {
             )
         );
         assert_eq!(
-            (b.ability, b.base_cost, b.trade, b.sub_group),
-            (a.ability, a.base_cost, a.trade, a.sub_group)
+            (b.ability, b.base_cost, b.store_mark, b.sub_group),
+            (a.ability, a.base_cost, a.store_mark, a.sub_group)
         );
         assert_eq!(
             (&b.props.properties, &b.props.powers),
@@ -2171,10 +2178,13 @@ mod tests {
             let source = held_stack(&mut w, chest, 10);
             let d = w.get_mut(source).unwrap().item.as_mut().unwrap();
             d.props.infinite = infinite;
-            d.trade = 2;
+            d.store_mark = crate::game::store::StoreMark::Sold;
             let c = split(&mut w, source, 3).unwrap();
             let b = record(&w, c);
-            assert_eq!((b.base_item, b.trade, b.props.infinite), (STACKING, 2, infinite));
+            assert_eq!(
+                (b.base_item, b.store_mark, b.props.infinite),
+                (STACKING, crate::game::store::StoreMark::Sold, infinite)
+            );
         }
     }
 

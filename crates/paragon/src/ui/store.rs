@@ -13,14 +13,16 @@
 //! - Showing the scene raises EVENT_TYPE_GUI_OPENED with GUI_STORE (32), as every ShowScene does (DAOLib dev/GUI.md;
 //!   gui.rs's scene_events): module_core's store tutorial follows.
 //!
-//! - The close is CloseStoreMessage (0x007EC8B0): every item's trade state cleared (prices read it), the sold and the bought
+//! - The close is CloseStoreMessage (0x007EC8B0): every item's mark cleared (prices read it), the sold and the bought
 //!   added again so stacks merge.
+//! - A purchase or a sale is handled inside the movie's send, as the exe's `Messages::Send` (0x004D20C0) does: the trade
+//!   is made and the purse the movie reads (`GUI.Party.Money`'s total) set in the same call, so its check of the purse right
+//!   after its BuyItem sees the change.
 //!
 //! The screen opens once the conversation whose line asked for it has ended (the plots' GEN_OPEN_STORE is set by a reply's
 //! action): `OPENSTORE` (0x0065A8B0) sends OpenStoreMessage, whose handler (0x007EB9D0) sends SetFullScreenGUIMessage("Store"), whose
 //! handler (0x0060B260) requests the GUI mode (`SetGameMode(3)`), and `GameModeController::TakeRequest` (0x00640C60) holds a request
-//! while a conversation or cutscene runs ([`paragon_core::gui::GameMode::take_request`]: neither is interruptible). The movie's own check of the purse right after its BuyItem (StoreItemEntry plays the error sound when the
-//! purse has not changed by then) sees the purse a frame late here, so a purchase sounds as an error.
+//! while a conversation or cutscene runs ([`paragon_core::gui::GameMode::take_request`]: neither is interruptible).
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
@@ -28,15 +30,14 @@ use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::tree::Screen;
 
-/// The store screen's close (`Store::HandleMessage_CloseStoreMessage` 0x007EC8B0, sent by `GUIStore::Close` 0x00729820): the
-/// trade states cleared and what was sold or bought added again to merge; the store let go.
+/// The store screen's close (`GUIStore::Close` 0x00729820): core's end of the visit, the store let go.
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     crate::scripting::with_functions(
         cx.world,
         cx.install,
         cx.cache,
         Some(cx.talks),
-        paragon_core::game::store::gui_store_close,
+        paragon_core::game::store::visit::close,
     );
     info!("gui: store closed");
 }
@@ -102,17 +103,18 @@ pub(crate) fn message(
             };
             let count = n.get(2).copied().unwrap_or(1) as i32;
             let (who, item) = (who as u32, item as u32);
-            // `Store::HandleMessage_BuyItemMessage` 0x007ED340, `HandleMessage_SellItemMessage` 0x007EC740: a count of an
-            // item that does not stack changes hands one by one.
             let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
                 if name == "Store.BuyItem" {
-                    paragon_core::game::store::handle_message_buy_item_message(f, store, who, item, count)
+                    paragon_core::game::store::trade::buy(f, store, who, item, count)
                 } else {
-                    paragon_core::game::store::handle_message_sell_item_message(f, store, who, item, count)
+                    paragon_core::game::store::trade::sell(f, store, who, item, count)
                 }
             });
+            // The purse as the movie reads it, before the send returns.
+            let party = world.0.party();
+            tree.0.lock().unwrap().money = world.0.money(party);
             match done {
-                Ok(()) => info!("gui: {name} {item} x{count}"),
+                Ok(copper) => info!("gui: {name} {item} x{count}: {copper} copper"),
                 Err(why) => {
                     info!("gui: {name} {item} x{count} refused: {why:?}");
                     // A purchase the backpack refused flashes the store's full overlay (`Store::BuyItem` 0x007ECF00).
