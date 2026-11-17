@@ -76,7 +76,7 @@ const UNCOLLIDE: i32 = 1;
 /// has a row in the sync abilities' table with `Percentage` above 0 (the column's hash 0x414A699C).
 pub fn is_sync(data: &dyn Data, e: &EffectData) -> bool {
     if e.kind == TYPE_DEATH {
-        return e.ints.first().copied().unwrap_or(0) > 0;
+        return e.script.ints.first().copied().unwrap_or(0) > 0;
     }
     e.ability != 0
         && animation_priority(e) > 0
@@ -91,7 +91,7 @@ pub fn is_sync(data: &dyn Data, e: &EffectData) -> bool {
 /// victim's half: the attacker).
 pub fn partner(holder: u32, e: &EffectData) -> u32 {
     if e.creator == holder {
-        e.objects.get(1).copied().unwrap_or(OBJECT_INVALID)
+        e.script.objects.get(1).copied().unwrap_or(OBJECT_INVALID)
     } else {
         e.creator
     }
@@ -187,15 +187,15 @@ impl EffectData {
     /// Whether the effect's start took this of its holder and it has not been given back (the flag is 1, as the
     /// release asks it: 0x006B9373, 0x006B93E9, 0x006B941A).
     pub fn took(&self, what: Taken) -> bool {
-        self.marks.get(what as usize) == Some(&1)
+        self.engine.flags.get(what as usize) == Some(&1)
     }
 
     fn take(&mut self, what: Taken) {
-        put(&mut self.marks, what as usize, 0, 1);
+        put(&mut self.engine.flags, what as usize, 0, 1);
     }
 
     fn give_back(&mut self, what: Taken) {
-        put(&mut self.marks, what as usize, 0, 0);
+        put(&mut self.engine.flags, what as usize, 0, 0);
     }
 }
 
@@ -307,7 +307,7 @@ pub fn taken_over_by_its_command(world: &mut World, holder: u32, kind: i32, loop
     if looping {
         return;
     }
-    if e.marks.get(Taken::Clip as usize).is_some_and(|&mark| mark != 0) {
+    if e.engine.flags.get(Taken::Clip as usize).is_some_and(|&mark| mark != 0) {
         e.give_back(Taken::Clip);
     }
     if e.took(Taken::Controller) {
@@ -396,7 +396,7 @@ mod tests {
     use crate::game::effects::life::{EVENT_APPLY, EVENT_REMOVE};
     use crate::game::effects::tests::table;
     use crate::game::effects::{
-        DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY, EngineArguments,
+        Arguments, DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY,
         TYPE_VISUAL_EFFECT,
     };
     use crate::game::sync::{TYPE_GRABBED, TYPE_GRABBING, TYPE_OVERWHELMED, TYPE_OVERWHELMING};
@@ -463,7 +463,10 @@ mod tests {
             duration_type: DURATION_PERMANENT,
             animation: ROWS.m2da_int(TABLE_EFFECTS, "Animation", kind, "").unwrap_or(0),
             priority: ROWS.m2da_int(TABLE_EFFECTS, "Priority", kind, "").unwrap_or(0),
-            objects: vec![OBJECT_INVALID, victim],
+            script: crate::game::effects::Arguments {
+                objects: vec![OBJECT_INVALID, victim],
+                ..crate::game::effects::Arguments::default()
+            },
             ..EffectData::default()
         }
     }
@@ -524,7 +527,10 @@ mod tests {
     fn which_effects_are_sync() {
         let death = |script_int_0: i32| EffectData {
             kind: TYPE_DEATH,
-            ints: vec![script_int_0],
+            script: crate::game::effects::Arguments {
+                ints: vec![script_int_0],
+                ..crate::game::effects::Arguments::default()
+            },
             ..EffectData::default()
         };
         let cases = [
@@ -590,7 +596,10 @@ mod tests {
             attacker
         );
         let names_none = EffectData {
-            objects: Vec::new(),
+            script: crate::game::effects::Arguments {
+                objects: Vec::new(),
+                ..crate::game::effects::Arguments::default()
+            },
             ..effect(1, TYPE_GRABBING, attacker, GRAB, victim)
         };
         assert_eq!(partner(attacker, &names_none), OBJECT_INVALID);
@@ -1085,7 +1094,7 @@ mod tests {
             w.get_mut(other).unwrap().creature.lunging = true;
             let before = w.get(holder).unwrap().state.clone();
             let mut half = EffectData {
-                engine: EngineArguments {
+                engine: Arguments {
                     ints: vec![int0, 0, 0, int3],
                     ..Default::default()
                 },
@@ -1162,7 +1171,7 @@ mod tests {
             }
             w.sync_align_mut(holder).set_dwarf_offset(HELD_OFFSET);
             let mut half = EffectData {
-                engine: EngineArguments {
+                engine: Arguments {
                     ints: vec![0, 0, 0, int3],
                     ..Default::default()
                 },
@@ -1340,7 +1349,10 @@ mod tests {
                 Lender::Gone => 999,
             };
             let mut e = EffectData {
-                marks: marks.to_vec(),
+                engine: crate::game::effects::Arguments {
+                    flags: marks.to_vec(),
+                    ..crate::game::effects::Arguments::default()
+                },
                 ..effect(VICTIMS, TYPE_GRABBED, creator, GRAB, holder)
             };
             release(&mut w, Some(&ROWS), holder, &mut e);
@@ -1353,7 +1365,7 @@ mod tests {
                 })
                 .collect();
             assert_eq!(w.sync_effects_removed, expected, "{name}: the host's part");
-            assert_eq!(e.marks, marks_after, "{name}: the marks");
+            assert_eq!(e.engine.flags, marks_after, "{name}: the marks");
             assert_eq!(
                 controller_counts(&w, holder),
                 Some(i32::from(controller_back)),
@@ -1375,11 +1387,14 @@ mod tests {
         let mut w = World::default();
         let door = w.add(ObjectType::Placeable, "d", "", 0, Vec3::ZERO);
         let mut e = EffectData {
-            marks: vec![1, 0, 1],
+            engine: crate::game::effects::Arguments {
+                flags: vec![1, 0, 1],
+                ..crate::game::effects::Arguments::default()
+            },
             ..effect(1, TYPE_GRABBED, door, GRAB, door)
         };
         release(&mut w, Some(&ROWS), door, &mut e);
-        assert_eq!(e.marks, [1, 0, 1]);
+        assert_eq!(e.engine.flags, [1, 0, 1]);
         assert!(w.sync_effects_removed.is_empty());
     }
 
@@ -1389,7 +1404,10 @@ mod tests {
         set_controller_interaction_count(w, holder, 0);
         w.get_mut(holder).unwrap().state.insert(MANUAL_PLACEMENT, 1);
         let e = EffectData {
-            marks: vec![1, 0, 1],
+            engine: crate::game::effects::Arguments {
+                flags: vec![1, 0, 1],
+                ..crate::game::effects::Arguments::default()
+            },
             ..effect(VICTIMS, kind, holder, 0, holder)
         };
         w.get_mut(holder).unwrap().effects.push(e);
@@ -1460,7 +1478,7 @@ mod tests {
             w.get_mut(ogre).unwrap().appearance = TREE_APPEARANCE;
             let half = &mut w.get_mut(holder).unwrap().effects.list[0];
             half.creator = ogre;
-            half.marks = vec![1, 1, 1];
+            half.engine.flags = vec![1, 1, 1];
             taken_over_by_its_command(&mut w, holder, TYPE_GRABBED, looping);
             assert!(!w.get(holder).unwrap().effects[0].took(Taken::Tree), "{name}: the tree");
             let mut f = Functions::new(&mut w);
@@ -1496,7 +1514,10 @@ mod tests {
             id,
             kind: TYPE_DEATH,
             duration_type: DURATION_TEMPORARY,
-            ints: vec![script_int_0],
+            script: crate::game::effects::Arguments {
+                ints: vec![script_int_0],
+                ..crate::game::effects::Arguments::default()
+            },
             ..EffectData::default()
         };
         // (the case, the effects held, the ids kept)

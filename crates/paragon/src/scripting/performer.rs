@@ -92,7 +92,7 @@ pub struct Performer {
     /// How it wields as its model was built (table 102's WeaponWield: 1 one weapon, 2 two, 3 two-handed): the stand-in for
     /// a creature whose weapons the script world does not hold (spawned from a template, not equipped there).
     pub wield: i32,
-    /// The pose of an effect it stands under (`effect_poses`).
+    /// The pose of an effect it stands under (`performer::effects::effect_poses`).
     pub(super) pose: Option<Pose>,
 }
 

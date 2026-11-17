@@ -52,7 +52,7 @@ pub const FLY: i32 = 42;
 /// commands.gda's `ExecuteEffect` (32): the engine's own command that shows a creature's top effect, queued by the effects'
 /// `CCObject::QueueEffectAnimation` (0x006977C0) through `CCObject::QueueExecuteEffect` (0x00695F20): at the front, static.
 /// Its start (0x00742B70) adds sub-action 51 (`CSSubActionHandler::ExecuteEffect` 0x007AAC10) for a creature alone; its end is
-/// `Commands::ExecuteEffectEnd` (0x00747250). The host carries the sub-action out (paragon's `effect_poses`).
+/// `Commands::ExecuteEffectEnd` (0x00747250). The host carries the sub-action out (paragon's performer).
 pub const EXECUTE_EFFECT: i32 = 32;
 /// script.ldf's COMMAND_TYPE_EQUIP_ITEM and UNEQUIP_ITEM.
 pub const EQUIP_ITEM: i32 = 29;

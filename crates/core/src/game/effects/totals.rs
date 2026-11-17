@@ -124,7 +124,7 @@ fn multiplier(e: &EffectData) -> f32 {
 
 /// What an upkeep effect costs: its script float 0, which the ability's script gives it; 0 where it gave none.
 fn upkeep_cost(e: &EffectData) -> f32 {
-    e.floats.first().copied().unwrap_or(0.0)
+    e.script.floats.first().copied().unwrap_or(0.0)
 }
 
 #[cfg(test)]
@@ -156,7 +156,7 @@ mod tests {
             ..EffectData::default()
         };
         if effect_type == TYPE_UPKEEP {
-            e.floats = vec![share];
+            e.script.floats = vec![share];
         } else {
             e.engine.floats = vec![0.0, share];
         }

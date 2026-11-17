@@ -226,7 +226,6 @@ impl World {
         self.release_shown.retain(|(o, _, _)| !gone.contains(o));
         self.path_blockers.retain(|k, v| !gone.contains(k) && !gone.contains(v));
         self.additive_animations.retain(|(o, ..)| !gone.contains(o));
-        self.effect_poses.retain(|(o, ..)| !gone.contains(o));
         self.party_state.motion.retain(|o, _| !gone.contains(o));
         self.party_state.membership.forget_unloaded(&gone);
         for id in ids {
@@ -289,7 +288,7 @@ impl World {
             o.effects
                 .valid()
                 .filter(|e| e.kind == crate::game::effects::TYPE_AOE)
-                .filter_map(|e| e.objects.first().copied())
+                .filter_map(|e| e.script.objects.first().copied())
                 .collect()
         });
         for aoe in areas {

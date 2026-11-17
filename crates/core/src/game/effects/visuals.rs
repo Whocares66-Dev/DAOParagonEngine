@@ -47,7 +47,7 @@
 //! files give ([`crate::world::game::Data::visual_clip_seconds`]): so the fit is made where the exe makes it, and
 //! the host reports nothing back.
 
-use super::apply::has_top_death_effect;
+use super::death::has_top_death_effect;
 use super::life::EngineType;
 use super::manager::{EffectFilter, Test};
 use super::{DURATION_INNATE, DURATION_INSTANT, EffectData, TYPE_VISUAL_EFFECT, put};
@@ -265,7 +265,7 @@ impl EffectData {
     /// false only for a visual effect (the type test at 0x0079F398) whose engine flag [`HELD`] is not 1 (`GetFlag(5)`,
     /// CALL at 0x0079F38D; a flag never set reads 0).
     pub fn keeps_its_duration(&self) -> bool {
-        self.kind != TYPE_VISUAL_EFFECT || self.marks.get(HELD).copied() == Some(1)
+        self.kind != TYPE_VISUAL_EFFECT || self.engine.flags.get(HELD).copied() == Some(1)
     }
 
     /// The effect's share of [`make`]: its visual made unless it has one, is innate under its holder's death, or is
@@ -283,11 +283,11 @@ impl EffectData {
         if !near_enough_to_show(self.duration_type, now.model_level) {
             return VisualApplied::Refused;
         }
-        let row = self.ints.first().copied().unwrap_or(0);
+        let row = self.script.ints.first().copied().unwrap_or(0);
         put(&mut self.engine.ints, VISUAL_ROW, 0, row);
         self.visual = Visual::Made;
         self.started = false;
-        put(&mut self.objects, 0, OBJECT_INVALID, holder);
+        put(&mut self.script.objects, 0, OBJECT_INVALID, holder);
         VisualApplied::Made
     }
 }
@@ -414,9 +414,12 @@ fn fit_duration(data: Option<&dyn crate::world::game::Data>, e: &mut EffectData)
     let Some(clips) = data.and_then(|data| data.visual_clip_seconds(e.visual_row_named())) else {
         return;
     };
-    if let Some((duration_type, seconds)) = clips.fitted_duration(e.duration_type, e.duration) {
+    // The clips' lengths are seconds as the files give them; the effect's duration is whole milliseconds, as the exe's
+    // `AnimationLength` (0x00694E50) answers each clip and the fit adds them (0x0079FA70).
+    let seconds = e.duration_ms as f32 / crate::ai::ai_slice::MS_PER_SECOND;
+    if let Some((duration_type, fitted)) = clips.fitted_duration(e.duration_type, seconds) {
         e.duration_type = duration_type;
-        e.duration = seconds;
+        e.duration_ms = crate::ai::ai_slice::ms_of(fitted) as i32;
     }
 }
 
@@ -562,7 +565,7 @@ mod tests {
     use super::*;
     use crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER;
     use crate::game::effects::{
-        DURATION_DEATH, DURATION_PERMANENT, DURATION_TEMPORARY, EngineArguments, TYPE_DAMAGE, TYPE_DEATH,
+        Arguments, DURATION_DEATH, DURATION_PERMANENT, DURATION_TEMPORARY, TYPE_DAMAGE, TYPE_DEATH,
     };
     use crate::rendering::visual_effect::phases::Phase;
     use crate::scripting::commands::Functions;
@@ -656,8 +659,11 @@ mod tests {
             id: 1,
             kind: effect_type,
             duration_type,
-            duration: 10.0,
-            ints: vec![ROW],
+            duration_ms: 10000,
+            script: crate::game::effects::Arguments {
+                ints: vec![ROW],
+                ..crate::game::effects::Arguments::default()
+            },
             ..EffectData::default()
         }
     }
@@ -668,8 +674,8 @@ mod tests {
             id: 1,
             kind: SCRIPTED,
             duration_type,
-            duration: 10.0,
-            engine: EngineArguments {
+            duration_ms: 10000,
+            engine: Arguments {
                 ints: vec![0, 0, row],
                 ..Default::default()
             },
@@ -713,7 +719,7 @@ mod tests {
         let stopped = || {
             let mut e = visual(DURATION_PERMANENT);
             e.engine.ints = vec![0, 0, ROW];
-            e.objects = vec![OBJECT_INVALID];
+            e.script.objects = vec![OBJECT_INVALID];
             e
         };
         let cases = [
@@ -814,11 +820,15 @@ mod tests {
                     e.engine.ints[VISUAL_ROW], ROW,
                     "{name}: the row named in the engine arguments"
                 );
-                assert_eq!(e.objects, [c], "{name}: the holder named");
+                assert_eq!(e.script.objects, [c], "{name}: the holder named");
                 assert!(!e.started, "{name}: to be started again with its visual");
             } else {
                 assert_eq!(e.visual, before.visual, "{name}");
-                assert_eq!((&e.engine, &e.objects), (&before.engine, &before.objects), "{name}");
+                assert_eq!(
+                    (&e.engine, &e.script.objects),
+                    (&before.engine, &before.script.objects),
+                    "{name}"
+                );
                 assert!(e.started, "{name}: its start is left");
             }
         }
@@ -1111,7 +1121,7 @@ mod tests {
     fn what_an_effects_first_update_makes_of_its_duration() {
         let visual = |duration_type| EffectData {
             visual: Visual::Made,
-            engine: EngineArguments {
+            engine: Arguments {
                 ints: vec![0, 0, ROW],
                 ..Default::default()
             },
@@ -1119,7 +1129,7 @@ mod tests {
         };
         let marked_held = || {
             let mut e = visual(DURATION_TEMPORARY);
-            put(&mut e.marks, HELD, 0, 1);
+            put(&mut e.engine.flags, HELD, 0, 1);
             e
         };
         let scripted = || EffectData {
@@ -1228,10 +1238,18 @@ mod tests {
             let data = files.as_ref().map(|files| files as &dyn crate::world::game::Data);
             assert_eq!(start(data, &mut e), started, "{name}");
             assert_eq!(e.started, started, "{name}: the started mark");
-            assert_eq!((e.duration_type, e.duration), (duration_type, duration), "{name}");
+            assert_eq!(
+                (e.duration_type, e.duration_ms),
+                (duration_type, crate::ai::ai_slice::ms_of(duration) as i32),
+                "{name}"
+            );
             // The next update finds it started, or waiting still, and fits nothing more.
             assert_eq!(start(data, &mut e), started, "{name}: at the next update");
-            assert_eq!((e.duration_type, e.duration), (duration_type, duration), "{name}: once");
+            assert_eq!(
+                (e.duration_type, e.duration_ms),
+                (duration_type, crate::ai::ai_slice::ms_of(duration) as i32),
+                "{name}: once"
+            );
         }
     }
 
@@ -1244,11 +1262,11 @@ mod tests {
         let mut e = names_its_row(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY);
         assert_eq!(make(&mut w, c, &mut e), VisualApplied::Made);
         assert!(start(Some(&files), &mut e));
-        assert_eq!(e.duration, 8.0);
+        assert_eq!(e.duration_ms, 8000);
         e.visual = Visual::None;
         assert_eq!(make(&mut w, c, &mut e), VisualApplied::Made);
         assert!(start(Some(&files), &mut e));
-        assert_eq!(e.duration, 6.0);
+        assert_eq!(e.duration_ms, 6000);
     }
 
     /// Each case: a load has filled an object's list with one effect, as a save holds it: valid, with no visual, the
@@ -1341,7 +1359,7 @@ mod tests {
         make_loaded(o);
         let loaded = &mut o.effects.with_invalid_mut()[0];
         assert!(start(Some(&Files(clips())), loaded));
-        assert_eq!(loaded.duration, 8.0);
+        assert_eq!(loaded.duration_ms, 8000);
     }
 
     /// The pictures a holder's graphics make when they are placed are those of its valid, lasting effects whose

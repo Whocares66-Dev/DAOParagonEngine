@@ -201,10 +201,6 @@ pub struct World {
     /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`):
     /// the object, the anim_base row and bForce, for the host to play and clear.
     pub additive_animations: Vec<(u32, i32, bool)>,
-    /// The effects put on or taken off an object since the host last looked (object, effect id, whether applied): the host shows the
-    /// pose of the object's top-priority effect (sub-action 51, `0x007AAC10`) over `effects`, which stays the one list. Filled by
-    /// `hold_effect` and `remove_effect`.
-    pub effect_poses: Vec<(u32, i32, bool)>,
     /// The creatures whose death hook ran (`SEffectsHolder_OnDeath` 0x006B3620, [`crate::game::effects::death::on_death`]): a death
     /// with no SimulateDeath held, or a SimulateDeath (0x415) applied with no death effect on top and no simulated death held.
     /// Its look-at neutral and movement stopped are the host's.
@@ -215,12 +211,12 @@ pub struct World {
     /// conversation was left (`CCObject::ResumeEffects` 0x006978F0, [`crate::game::effects::resume_effects`]), a creature's equipped items' on its show, hide and
     /// removal from an area (`CCCreature::SetEquippedItemsEffectsActive` 0x006A00D0) and a cutscene actor's hide and show
     /// (`CCCreature::SetEffectsActive` 0x006A0F10), and a placeable's shimmer at a conversation's or a cutscene's enter
-    /// (`ClearType2EffectVisualsInArea` 0x007F2FF0). Drained by [`crate::game::effects::apply_requested_effects`], which needs the install's
+    /// (`ClearType2EffectVisualsInArea` 0x007F2FF0). Drained by [`crate::game::effects::suspend::apply_requested_effects`], which needs the install's
     /// tables (an effect's sync rules, its clip's length) that the world does not hold.
     pub effects_requests: Vec<(u32, HolderEffects)>,
     /// The rows `CCObject::ReplayEffectAnimation` (0x006964D0) plays on an object at once, the top effect's animation (or its
     /// transition to a looping one): the host plays each (`vfunction45(row, 1.0, -1.0)`, then `SetNextAnimation`). Filled by
-    /// [`crate::game::effects::apply_requested_effects`] for a [`HolderEffects::Resume`].
+    /// [`crate::game::effects::suspend::apply_requested_effects`] for a [`HolderEffects::Resume`].
     pub effect_animation_replays: Vec<(u32, i32)>,
     /// The creatures whose DEATH was raised and whose decay behaviour is not 2: their physics controller is destroyed
     /// (`CCCreature::DestroyPhysicsController`, in sub-action 51 after the event, 0x007AAC10), which the host takes as the
@@ -246,7 +242,7 @@ pub struct World {
     pub tracked: Vec<u32>,
     /// The effect events being run at once (effects.rs): the applied effect's validity, the
     /// effects being removed, how deep.
-    pub(crate) effect_events: crate::game::effects::Running,
+    pub(crate) effect_events: crate::game::effects::life::Running,
     /// properties.gda's rows, read once (properties.rs).
     pub(crate) property_rows: Option<std::sync::Arc<crate::world::properties::Rows>>,
     /// Whether table 0x10E's party-wide rows are in `property_rows` (read once a hero is set up, properties.rs).
@@ -254,7 +250,7 @@ pub struct World {
     /// The party-wide properties (ids 2000 and up, `s_partyProperties`): one shared set, by (property, value kind).
     pub(crate) party_properties: HashMap<(i32, i32), f32>,
     /// Creatures a death effect took, for the host to play their death (effects.rs). `expire_effects` finishes each
-    /// `effects::DEATH_DELAY` after it was taken; a host playing the death animation moves the time with `play_death`.
+    /// `effects::death::DEATH_DELAY` after it was taken; a host playing the death animation moves the time with `play_death`.
     pub dying: Vec<Dying>,
     /// The dying creatures whose ExecuteEffect began again after it was cleared, for the host to play the step's first tick
     /// once more (sub-action 51's start, 0x007AACD3..0x007AB30B: the death's row through SkipToStateLoop) and give its time
@@ -570,7 +566,6 @@ impl Default for World {
             area_transition: None,
             area_transition_caller: OBJECT_INVALID,
             additive_animations: Vec::new(),
-            effect_poses: Vec::new(),
             death_notices: Vec::new(),
             physics_released: Vec::new(),
             plot_actions: Default::default(),

@@ -1,0 +1,129 @@
+//! The visual effects the engine adds on its own, not a script: a use's conjure visual on its caster, the blood of a
+//! deathblow and of a decapitation, and the conjure's removal at the use's end. Each is another class's (the commands',
+//! the creature's animation events) handing an effect to a holder through the area's ordinary apply ([`super::life`]).
+
+use super::visuals::HELD;
+use super::{Arguments, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, TYPE_VISUAL_EFFECT, put};
+use crate::scripting::commands::Functions;
+
+/// A visual effect the engine applies itself to an object, its own creator: a type-4 effect of the duration type and
+/// milliseconds given, its script int 0 the visual's row (`SetObjectActive`'s, 0x006618B0 at 0x00661B7A to 0x00661BCB).
+pub fn apply_visual_effect(
+    functions: &mut Functions<'_>,
+    target: u32,
+    row: i32,
+    duration_type: i32,
+    duration_ms: i32,
+    ability: i32,
+) {
+    let e = EffectData {
+        kind: TYPE_VISUAL_EFFECT,
+        creator: target,
+        ability,
+        duration_type,
+        duration_ms,
+        script: Arguments {
+            ints: vec![row],
+            ..Arguments::default()
+        },
+        ..EffectData::default()
+    };
+    functions.apply_effect_on_object(target, e);
+}
+
+/// A use's conjure effect as its builder adds it (`Commands::UseAbilityStart` 0x00743F50, 0x007446DA..0x0074479A): for
+/// a `ConjureVFX` above 0, a new visual effect (`CGameEffect(4)` 0x00A652A0, taking the next effect id) of duration type 2
+/// and `duration_ms` (the conjure's ms over its speed, truncated: [`crate::game::combat::ability::conjure_effect_ms`]; the
+/// effect's +0x2C is milliseconds, `CGameEffect::AddElapsed` 0x0079F2A0), its creator the caster (0x0079F410), its ability,
+/// its int 0 the row, and its visual held (flag and int [`HELD`] of its engine arguments 1); added to the caster's effects
+/// at once (`SEffectsHolder::AddEffect`, the call at 0x0074479A), so the scripts see it from the command's start, before
+/// the approach and COMMAND_PENDING. Answers its id, which the use's sub-action 50 keeps as its int 3, 0 for none.
+pub fn add_conjure_effect(f: &mut Functions<'_>, caster: u32, row: i32, ability: i32, duration_ms: i32) -> i32 {
+    if row <= 0 {
+        return 0;
+    }
+    let mut e = f.new_effect(TYPE_VISUAL_EFFECT, caster);
+    e.duration_type = DURATION_TEMPORARY;
+    e.duration_ms = duration_ms;
+    e.ability = ability;
+    e.script.ints = vec![row];
+    put(&mut e.engine.flags, HELD, 0, 1);
+    put(&mut e.engine.ints, HELD, 0, 1);
+    let id = e.id;
+    f.apply_effect_on_object(caster, e);
+    id
+}
+
+/// The visual effects row of a deathblow's blood when the event names none (`OnAnimEventDeathblowDamage` 0x006A62F0, 0x3F7).
+pub(crate) const DEATHBLOW_BLOOD_EFFECT: i32 = 0x3F7;
+
+/// `CCCreature::OnAnimEventDeathblowDamage` (0x006A62F0), the animation event 30 of a deathblow's clip: a creature that
+/// can bleed (`CanBleed` 0x006A3A30, asked at 0x006A632E) is given a visual effect, as the event 38's: a type-4 effect of
+/// duration type 1 and duration 0 (0x006A63B5, 0x006A63BC), its int 0 the row (`SetInteger(0, row)`) and the creature its
+/// creator, added to its effects holder (`SEffectsHolder::AddEffect`). The row is [`DEATHBLOW_BLOOD_EFFECT`] unless the
+/// event's string (an event given, 0x006A633B) parses (`ForScript_StringToInt`, `wcstol` base 0) to a non-zero one
+/// (0x006A635D). The effect is instant, so it goes to the host to play once ([`visuals::Order::PlayOnce`]).
+pub fn on_anim_event_deathblow_damage(f: &mut Functions<'_>, object: u32, text: &str) {
+    let Some(appearance) = f
+        .world
+        .get(object)
+        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
+        .map(|o| o.appearance)
+    else {
+        return;
+    };
+    if f.data
+        .is_some_and(|d| !crate::world::creature::effect_queries::can_bleed(d, appearance))
+    {
+        return;
+    }
+    // 0x006A6390: CanBleed false returns; 0x006A63C9: the effect is made and added to the creature's holder.
+    let row = match crate::scripting::strings::wcstol(text) {
+        0 => DEATHBLOW_BLOOD_EFFECT,
+        parsed => parsed,
+    };
+    let mut e = f.new_effect(TYPE_VISUAL_EFFECT, object);
+    e.duration_type = DURATION_INSTANT;
+    e.script.ints = vec![row];
+    f.apply_effect_on_object(object, e);
+}
+
+/// The visual effects row of a decapitation's blood (`OnAnimEventDecapitateVFX` 0x006A5C10: `MOV dword ptr [ESP + 0xc], 0x402` at
+/// 0x006A5C59, the request's row).
+pub const DECAPITATE_BLOOD_VFX: i32 = 0x402;
+
+/// `CCCreature::OnAnimEventDecapitateVFX` (0x006A5C10; the animation event 29, `OnAnimationEvent` 0x006C0BF0's case 0x1D, the call
+/// at 0x006C0C8D): a creature that can bleed (`CanBleed`, CALL 0x006A5C37, `JZ` at 0x006A5C3E) has the blood
+/// [`DECAPITATE_BLOOD_VFX`] placed on it (`VfxManager::Get`, CALL 0x006A5C79, then `Place`, CALL 0x006A5C80), no effect behind
+/// it; one that cannot bleed, nothing. Not for a thing that is not a creature.
+pub fn on_anim_event_decapitate_vfx(f: &mut Functions<'_>, object: u32) {
+    let Some(appearance) = f
+        .world
+        .get(object)
+        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
+        .map(|o| o.appearance)
+    else {
+        return;
+    };
+    if f.data
+        .is_some_and(|d| !crate::world::creature::effect_queries::can_bleed(d, appearance))
+    {
+        return;
+    }
+    f.world.vfx_places.push((object, DECAPITATE_BLOOD_VFX));
+}
+
+/// The engine integer `EffectMatcher::VfxIs` (0x00742D10) reads: `PUSH 0x2` before `CDataArrays::GetInteger` (0x00742D14).
+const VFX_IS_INT: usize = 2;
+
+/// Takes off an object's visual effects of a row and ability: a use's end takes its conjure
+/// effect with it, interrupted or not (0x00746BA0, whose matchers are the effect type, the ability and `EffectMatcher::VfxIs`
+/// 0x00742D10: `CDataArrays::GetInteger(2)` on the effect's engine arguments (+0x54, `00742d16 ADD ECX,0x54`), compared with the row at `00742d20 CMP EAX,[ESP+8]`: the engine int 2 the native visual's start wrote its row in
+/// (`start_visual`, 0x007A00A0), 0 for an array without one)).
+pub fn remove_visual_effects(functions: &mut Functions<'_>, target: u32, row: i32, ability: i32) {
+    functions.remove_effects_where(target, |e| {
+        e.kind == TYPE_VISUAL_EFFECT
+            && e.ability == ability
+            && e.engine.ints.get(VFX_IS_INT).copied().unwrap_or(0) == row
+    });
+}

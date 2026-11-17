@@ -17,8 +17,8 @@
 //! when it is cleared (`ApplyLastOnHitPropertyVfx` 0x00759880, `ClearHandItemStealth`): effects/property_vfx.rs.
 //!
 
-use super::apply::apply_all_effects;
 use super::manager::{EffectFilter, Test};
+use super::suspend::apply_all_effects;
 use super::{DURATION_EQUIPPED, TYPE_VISUAL_EFFECT};
 use crate::game::effects::life::Notify;
 use crate::scripting::commands::Functions;
@@ -48,7 +48,7 @@ impl Functions<'_> {
         let mut e = self.new_effect(TYPE_VISUAL_EFFECT, item);
         e.duration_type = DURATION_EQUIPPED;
         e.ability = ability;
-        e.ints = vec![row];
+        e.script.ints = vec![row];
         self.hold_effect(item, e);
     }
 
@@ -347,11 +347,14 @@ mod tests {
             kind: TYPE_VISUAL_EFFECT,
             duration_type: super::super::DURATION_PERMANENT,
             creator: creature,
-            ints: vec![77],
             visual: crate::game::effects::Visual::None,
+            script: crate::game::effects::Arguments {
+                ints: vec![77],
+                ..crate::game::effects::Arguments::default()
+            },
             ..Default::default()
         };
-        vfx.ints = vec![77];
+        vfx.script.ints = vec![77];
         w.get_mut(creature).unwrap().effects.push(vfx);
         crate::game::items::equipment::build_model(&mut Functions::new(&mut w), creature, false);
         assert!(!w.get(creature).unwrap().effects[0].visual.is_made());

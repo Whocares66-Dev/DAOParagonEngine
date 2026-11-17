@@ -90,12 +90,15 @@ pub(crate) enum Walked {
 pub(crate) enum Callback {
     /// `EndEffect` (0x007A0A90): an effect not yet invalid ends, its REMOVE_EFFECT run unless the holder's events are off.
     End,
-    /// `RemoveEffectAndDrop` (0x007A0C20): it ends, and goes from the list whether it had already ended or not.
+    /// `RemoveEffectAndDrop` (0x007A0C20): it ends, and goes from the list whether it had already ended or not: the
+    /// emptying of a destroyed holder (`Functions::remove_all_effects_and_drop_quiet`), which `World::destroy` does
+    /// itself.
+    #[cfg(test)]
     RemoveAndDrop,
     /// `RemoveEffectKeep` (0x007A0C50): its remove handler runs and the effect stays listed and valid.
     RemoveKeep,
     /// `ApplyEffect` (0x007A0E30) on an effect the list holds: applied again, and kept (its answers are 0 and 3 for a listed
-    /// effect; 1, a drop, is for a null one). [`super::apply::apply_all_effects`].
+    /// effect; 1, a drop, is for a null one). [`super::suspend::apply_all_effects`].
     Apply,
     /// `AgeEffect` (0x007A0B10): the effect's update at its holder's update ([`super::age::age_one`]).
     Age,
@@ -196,6 +199,7 @@ impl Functions<'_> {
             // removals and `RemoveAllEffects` set it), else the effect stays listed, invalid, until the holder's update.
             Callback::End if invalid => Walked::Keep,
             Callback::End => self.end_effect(holder, id, notify),
+            #[cfg(test)]
             Callback::RemoveAndDrop => {
                 // `RemoveEffectAndDrop` (0x007A0C20): `EndEffect`, then the answer 1 whatever it answered.
                 if !invalid {
@@ -206,7 +210,7 @@ impl Functions<'_> {
             Callback::Age => super::age::age_one(self, holder, id, at), // PUSH 0x7A0B10 in `Update` 0x007A1500
             Callback::Apply => {
                 // The callback `ApplyAllEffects` pushes for the walk.
-                super::apply::apply_listed_effect(self, holder, id, at, notify); // PUSH 0x7A0E30 at 0x007A1699
+                super::suspend::apply_listed_effect(self, holder, id, at, notify); // PUSH 0x7A0E30 at 0x007A1699
                 Walked::Keep
             }
             Callback::RemoveKeep => {
@@ -219,26 +223,6 @@ impl Functions<'_> {
                 Walked::Keep
             }
         }
-    }
-
-    /// `SEffectsHolder::RemoveAllEffectsAndDropQuiet` (0x007A16F0, from `CCObject`'s destructor): the holder's events off, every
-    /// effect through `RemoveEffectAndDrop` (0x007A0C20, by `RemoveAllEffectsAndDrop` 0x007A1570 with the empty filter): each
-    /// not yet ended ends with its native handler and no REMOVE_EFFECT, and the list is left empty, protected effects too.
-    #[allow(dead_code)] // The tests' and the host's: `World::destroy` has no `Functions`, and does the AOE end itself.
-    pub(crate) fn remove_all_effects_and_drop_quiet(&mut self, holder: u32) {
-        self.for_each_matching_effect(holder, &EffectFilter::default(), Callback::RemoveAndDrop, Notify::Quiet);
-    }
-
-    /// `SEffectsHolder::RemoveAllEffects` (0x007A1710, through `RemoveAllEffectsKeep` 0x007A15E0): the holder's events off and
-    /// its keep byte (+5) on, every effect's remove handler run and none taken off the list (the holder is being reset, as
-    /// an area of effect's owner is: combat/aoe.rs). Not an end: no effect is marked invalid.
-    /// Its callers' calls: a creature's or item's effects hidden (`CCCreature::SetEffectsActive` 0x006A0F10, a cutscene actor's hide;
-    /// `SetEquippedItemsEffectsActive` 0x006A00D0) through [`super::apply_requested_effects`], and a hand item's before its weapon model is rebuilt (`CallVisualSlot6`, `reapply_hand_item_effects`).
-    /// With the keep byte set, a visual it stops goes at once, its cessation not played (`RemoveVisualEffect` 0x007A0150).
-    pub(crate) fn remove_all_effects_keep(&mut self, holder: u32) {
-        super::apply::keeping(self, holder, |f| {
-            f.for_each_matching_effect(holder, &EffectFilter::default(), Callback::RemoveKeep, Notify::Quiet);
-        });
     }
 }
 
@@ -556,8 +540,6 @@ mod tests {
         let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_TEMPORARY, DURATION_TEMPORARY]);
         let filter = EffectFilter::default().exclude(Test::Id(2));
         Functions::new(&mut w).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, Notify::Told);
-        // Each callback's end hands its pose (`effect_poses`) in the order the walk reached it.
-        assert_eq!(w.effect_poses, [(c, 1, false), (c, 3, false)]);
         assert_eq!(listed(&w, c), [(2, true)]);
     }
 
@@ -584,8 +566,11 @@ mod tests {
             kind: TYPE_VISUAL_EFFECT,
             duration_type: DURATION_INNATE,
             creator: c,
-            ints: vec![77],
             visual: crate::game::effects::Visual::None,
+            script: crate::game::effects::Arguments {
+                ints: vec![77],
+                ..crate::game::effects::Arguments::default()
+            },
             ..Default::default()
         };
         w.get_mut(c).unwrap().effects = vec![death, crust].into();
@@ -657,7 +642,6 @@ mod tests {
             Callback::RemoveAndDrop,
             Notify::Told,
         );
-        assert!(w.effect_poses.is_empty());
         assert!(!w.get(c).unwrap().creature.timers.effects_dirty);
         assert_eq!(w.get(c).unwrap().fade_scale, 0.5);
     }

@@ -1,13 +1,46 @@
-//! Death as effects carry it: the death played and finished, the clip it shows, a creature spawned dead, a
-//! deathblow's death and a death applied natively.
+//! A creature's death, as the effect that outranks every other.
+//!
+//! A creature dies by being given a death effect (type 7): its health reaching 0 gives it one of its own, a deathblow
+//! gives it one whose creator is the killer, a spawn flagged dead gives it one or a simulated death. The death effect is
+//! a death-duration effect of priority 999, so it owns the creature's animation over anything else, and no removal by a
+//! script takes it: only the creature's health rising ends it.
+//!
+//! What happens, in order:
+//! 1. **Given** ([`Functions::apply_death_effect`], [`Functions::deathblow_death`], [`Functions::spawn_dead`]): a second
+//!    death on a creature that has one is refused unapplied ([`super::life`]).
+//! 2. **Applied** (the death's step of [`super::life`]): its animation is read from the death tables, the creature's
+//!    script hears APPLY_EFFECT and may refuse it; standing, it stops the creature's innate visuals (kept listed), begins
+//!    the creature's dying ([`Functions::apply_death_natively`]) and is queued as its animation.
+//! 3. **Played** (sub-action 51 of the execute-effect command, the host's clip): the death's row and how it is played
+//!    ([`death_step`], [`execute_effect_holds_dead`]); each update brings the health down to 0
+//!    ([`Functions::drop_dying_health`]) and, once the step is out, finishes the death ([`finish_death`]): DEATH runs on
+//!    the creature's script, the party lets it go, its collision goes.
+//! 4. **Ended** by the health rising ([`Functions::remove_death_effects`]): REMOVE_EFFECT, and the innate visuals shown
+//!    again ([`Functions::restart_innate_visuals`]).
+//!
+//! The holder's two hooks ([`on_death`], [`on_revive`]) are the creature's: the look-at, the obstacle, the trigger
+//! membership and the AI level follow its life.
+//!
+//! In the exe: `SEffectsHolder::ApplyDeathEffect` 0x007A1A40, `EffectsManager::ApplyDeathEffectHandler` 0x007A12E0,
+//! `RemoveDeathEffectHandler` 0x007A1410, `SEffectsHolder::RemoveDeathEffects` 0x007A0D30, `HasTopDeathEffect`
+//! 0x0079F4A0, `CSSubActionHandler::ExecuteEffect` 0x007AAC10 (its death branch), `CCCreature::ApplySpawnDead` 0x006BF710,
+//! `SEffectsHolder_OnDeath` 0x006B3620 and `SEffectsHolder_OnRevive` 0x006B3690.
+//!
+//! Where Paragon departs: the exe times a death by its sub-action's clip; here [`World::dying`] keeps each dying creature
+//! with its killer and the time its death is due, which the host's clip sets ([`play_death`]).
 
+use super::life::Notify;
 use super::manager::{EffectFilter, Test};
-use super::{DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, TYPE_DEATH, TYPE_VISUAL_EFFECT, put};
+use super::{DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, TYPE_DEATH, TYPE_VISUAL_EFFECT, put};
 use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
+
+/// How long a death takes, in seconds, where the host plays no death animation: its creature's death is finished this
+/// long after the death effect took it, where the exe finishes it at the end of its sub-action's clip.
+pub const DEATH_DELAY: f64 = 2.0;
 
 /// events_h's `EVENT_TYPE_DEATH`.
 const EVENT_DEATH: i32 = 4;
@@ -109,7 +142,7 @@ pub fn finish_death(functions: &mut Functions<'_>, creature: u32) {
             .iter_mut()
             .find(|e| e.duration_type == DURATION_DEATH && !e.invalid)
     }) {
-        put(&mut e.marks, DEATH_RAISED_MARK, 0, 1);
+        put(&mut e.engine.flags, DEATH_RAISED_MARK, 0, 1);
     }
     let mut event = EventData::new(EVENT_DEATH);
     event.creator = killer;
@@ -199,7 +232,8 @@ pub fn death_shown(world: &World, creature: u32) -> Option<(i32, bool)> {
         .iter()
         .find(|e| e.kind == TYPE_DEATH && !e.invalid)
         .map(|e| {
-            let unsync = e.engine.ints.get(ENGINE_INT_UNSYNC) == Some(&1) || e.ints.get(1).copied().unwrap_or(0) == 0;
+            let unsync =
+                e.engine.ints.get(ENGINE_INT_UNSYNC) == Some(&1) || e.script.ints.get(1).copied().unwrap_or(0) == 0;
             (e.animation, !unsync)
         })
 }
@@ -297,7 +331,7 @@ pub fn death_step(
             .get_mut(creature)
             .and_then(|o| o.effects.list.iter_mut().find(|e| e.kind == TYPE_DEATH && !e.invalid))
     {
-        put(&mut e.marks, 0, 0, 0);
+        put(&mut e.engine.flags, 0, 0, 0);
     }
     Some(step)
 }
@@ -346,7 +380,7 @@ fn death_step_of(
     let o = world.get(creature)?;
     let e = o.effects.list.iter().find(|e| e.kind == TYPE_DEATH && !e.invalid)?;
     let (animation, sync) = death_shown(world, creature)?;
-    let held = e.marks.first().copied().unwrap_or(0) != 0;
+    let held = e.engine.flags.first().copied().unwrap_or(0) != 0;
     let loops = |r: i32| f.animation_loops(creature, r);
     let rows = crate::animation::StateRows {
         // -1 where the row has no State (`GetAnimState`), as `SkipToStateLoop` (0x00696080) compares it.
@@ -362,7 +396,7 @@ fn death_step_of(
     // An effect not sync (`CGameEffect::IsSync` 0x00A653D0, at 0x007AAF6E) on a creature whose effects disable its movement
     // or combat and whose next animation is of state 1 (0x005CA710) shows Dead (3) at once (0x007AB09F): `test al, 0x5` at
     // 0x007AB086 and `cmp eax, 0x1` at 0x007AB09A in `CSSubActionHandler::ExecuteEffect` (0x007AAC10).
-    let disabled = super::effects_flags(world, Some(data), creature) & 5 != 0;
+    let disabled = crate::game::effects::queries::effects_flags(world, Some(data), creature) & 5 != 0;
     if !super::sync_pair::is_sync(data, e) && disabled && (rows.state)(current) == 1 {
         row = DEAD;
     }
@@ -424,7 +458,33 @@ pub(super) fn stop_innate_visuals(world: &mut World, holder: u32) {
     }
 }
 
+/// `SEffectsHolder::HasTopDeathEffect(requireFlag3)` (0x0079F4A0): the holder's top effect (its slot 17's list, +0x158),
+/// chosen over every effect listed, invalid ones too, is there (0x0079F4B4), of the death duration (0x0079F4BA, +0x28 == 6)
+/// and valid (0x0079F4C0, +0x48 == 0); with `require_flag3` (0x0079F4C9) its flag 3 must also be 1 (0x0079F4CB
+/// `CDataArrays::GetFlag(+0x54, 3)`), which the death's end sets as DEATH is raised ([`DEATH_RAISED_MARK`]).
+pub fn has_top_death_effect(o: &crate::world::state::object::Object, require_flag3: bool) -> bool {
+    super::animation::top_animation_effect(o).is_some_and(|t| {
+        t.duration_type == DURATION_DEATH
+            && !t.invalid
+            && (!require_flag3 || t.engine.flags.get(DEATH_RAISED_MARK) == Some(&1))
+    })
+}
+
 impl Functions<'_> {
+    /// The death effect's removal putting a creature's crust back (`EffectsManager::RemoveDeathEffectHandler` 0x007A1410, after
+    /// its REMOVE_EFFECT, `Functions::raise_remove_effect`): each valid innate visual effect applied again, by its walk over the
+    /// effects of duration type 5 and type 4 that are not invalid (the matchers pushed at 0x007A1460..0x007A14BC), with the
+    /// apply 0x007A0E30 as the callback (PUSH at 0x007A14C1; [`apply_listed_effect`]: a visual stopped by the death's apply is
+    /// made again, 0x007A00A0). The apply reads the holder's events byte (+4, [`Notify`]) as any apply does: a quiet removal's
+    /// (0x007A16F0) leaves it off for the walk too.
+    pub(super) fn restart_innate_visuals(&mut self, holder: u32, notify: Notify) {
+        let filter = EffectFilter::default()
+            .require(Test::DurationType(DURATION_INNATE))
+            .require(Test::Type(TYPE_VISUAL_EFFECT))
+            .require(Test::Invalid(false));
+        self.for_each_matching_effect(holder, &filter, super::manager::Callback::Apply, notify);
+    }
+
     /// A creature placed dead, as the engine reads CREATURE_SPAWN_DEAD (0x006BF710, after the
     /// creature's instance is read, and again at a conversation's or staged scene's release,
     /// 0x007F2B12; lib-agent-2's reading, 2026-10-19, lib-agent-2-spawndead.md):
@@ -468,13 +528,13 @@ impl Functions<'_> {
                 // `HasSimulateDeath(1)` (CALL 0x0079FD80 at 0x006BF7A6): a SimulateDeath with the spawn's flag.
                 let has = self.world.get(o).is_some_and(|c| {
                     c.effects.list.iter().any(|e| {
-                        e.kind == TYPE_SIMULATE_DEATH && !e.invalid && e.marks.get(SPAWNED_DEAD_MARK) == Some(&1)
+                        e.kind == TYPE_SIMULATE_DEATH && !e.invalid && e.engine.flags.get(SPAWNED_DEAD_MARK) == Some(&1)
                     })
                 });
                 if !has {
                     let mut e = self.new_effect(TYPE_SIMULATE_DEATH, o);
                     e.duration_type = DURATION_PERMANENT;
-                    put(&mut e.marks, SPAWNED_DEAD_MARK, 0, 1);
+                    put(&mut e.engine.flags, SPAWNED_DEAD_MARK, 0, 1);
                     self.hold_effect(o, e); // CALL 0x007A1A20 at 0x006BF80A
                     on_death(self.world, o); // slot 0x78, CALL at 0x006BF816
                 }
@@ -497,7 +557,7 @@ impl Functions<'_> {
     pub(crate) fn apply_death_effect(&mut self, o: u32) {
         let mut death = self.new_effect(TYPE_DEATH, o);
         death.duration_type = DURATION_DEATH;
-        death.ints = vec![1];
+        death.script.ints = vec![1];
         self.hold_effect(o, death);
     }
 
@@ -517,7 +577,7 @@ impl Functions<'_> {
         }
         let mut death = self.new_effect(TYPE_DEATH, attacker);
         death.duration_type = DURATION_DEATH;
-        death.ints = if row != 0 { vec![row, 1] } else { vec![1, 0] };
+        death.script.ints = if row != 0 { vec![row, 1] } else { vec![1, 0] };
         if placement != 0 {
             super::put(&mut death.engine.ints, ENGINE_INT_UNSYNC, 0, 1);
         }
@@ -744,7 +804,7 @@ mod tests {
         let held = simulated(&w, c);
         assert_eq!(held.len(), 1);
         assert_eq!(held[0].duration_type, DURATION_PERMANENT);
-        assert_eq!(held[0].marks.get(SPAWNED_DEAD_MARK), Some(&1));
+        assert_eq!(held[0].engine.flags.get(SPAWNED_DEAD_MARK), Some(&1));
         assert_eq!(held[0].creator, c);
         assert!(!w.creature_dead(c));
     }
@@ -765,7 +825,10 @@ mod tests {
             id: 700,
             kind: TYPE_SIMULATE_DEATH,
             duration_type: DURATION_PERMANENT,
-            marks,
+            engine: crate::game::effects::Arguments {
+                flags: marks,
+                ..crate::game::effects::Arguments::default()
+            },
             ..EffectData::default()
         });
         spawn_dead(&mut w, c);
@@ -818,7 +881,7 @@ mod tests {
     fn apply_death_effect_is_a_duration_6_unsync_death_of_row_1() {
         let (mut w, c) = spawned(0);
         let e = &applied_deaths(&mut w, c)[0];
-        assert_eq!((e.duration_type, e.ints.clone()), (DURATION_DEATH, vec![1]));
+        assert_eq!((e.duration_type, e.script.ints.clone()), (DURATION_DEATH, vec![1]));
         assert_eq!(e.engine.ints.get(3), Some(&1));
     }
 
@@ -1018,7 +1081,7 @@ mod tests {
         assert_eq!(o.locals.ints.get("kind"), Some(&super::EVENT_DEATH));
         assert_eq!(o.locals.objects.get("creator"), Some(&killer));
         let death = o.effects.iter().find(|e| e.duration_type == DURATION_DEATH).unwrap();
-        assert_eq!(death.marks.get(super::DEATH_RAISED_MARK), Some(&1));
+        assert_eq!(death.engine.flags.get(super::DEATH_RAISED_MARK), Some(&1));
         assert!(w.dying.iter().all(|d| d.creature != victim));
     }
 
@@ -1055,18 +1118,18 @@ mod tests {
         assert_eq!(step(&mut w), Some((30, DeathPlay::Once)));
         w.get_mut(c).unwrap().appearance = 0x4E29;
         assert_eq!(step(&mut w), Some((30, DeathPlay::OnceShort)));
-        w.get_mut(c).unwrap().effects[0].marks = vec![1];
+        w.get_mut(c).unwrap().effects[0].engine.flags = vec![1];
         assert_eq!(step(&mut w), Some((30, DeathPlay::Held)));
         assert_eq!(step(&mut w), Some((30, DeathPlay::OnceShort)), "the flag cleared");
         // Engine int 3 zero under a script int 1 of 1: a deathblow's sync death.
         let e = &mut w.get_mut(c).unwrap().effects[0];
         e.engine.ints = vec![0, 0, 0, 0];
-        e.ints = vec![5, 1];
+        e.script.ints = vec![5, 1];
         assert_eq!(step(&mut w), Some((30, DeathPlay::Sync)));
         // A looping row comes before every other test (0x007AB193).
         let e = &mut w.get_mut(c).unwrap().effects[0];
         e.animation = 20;
-        e.marks = vec![1];
+        e.engine.flags = vec![1];
         assert_eq!(step(&mut w), Some((20, DeathPlay::Loop)));
     }
 

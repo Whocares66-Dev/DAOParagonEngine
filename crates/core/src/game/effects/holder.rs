@@ -1,21 +1,8 @@
-//! The effects holder's own functions (`SEffectsHolder`, `EffectsHolder`: the effect list every object keeps), read from
-//! the exe: what a holder asks of its list. The removals by filter are `Functions::remove_effects_where`; this is what
-//! the holder passes to them and what it keeps for a save.
-//!
-//! Bevy and the engine's shape: the exe's holder is a mixin of every object (the vtable thunks `SEffectsHolder::GetObjectType`
-//! 0x006898D0, `CreateVisual` 0x00689AA0, `RunEventScript` 0x00689B20, `CallAttributeVfunction15` 0x00699F20, `PlayAnimation`
-//! 0x00699F30, `SetFadeScale` 0x00699F60 only forward to the object's own slots), which `World` does as one object type.
+//! A summoned creature's link to its summoner, as an effect carries it (type 0x3F1): the creature and party code that reads
+//! a holder's effects for it (`CCCreature::GetSummonEffectObject` 0x006BCE50, `RefreshPoolMemberState` 0x006BBCB0), and
+//! the interface's choice of the creature its screens open on (`SelectDefaultCharacter` 0x0060C890).
 
 use super::EffectData;
-
-/// `SEffectsHolder::HasEffectOfType` (0x0079F6C0): whether the list holds an effect of the type (`EffectMatcher::TypeIs` as
-/// the only matcher, through `EffectList::CollectEffectsMatchingPattern` 0x00A64A80). That collection keeps every effect the matchers
-/// accept (`EffectMatcherVector::MatchesAll` 0x00A64770 runs only them) and has no test of the invalid word, so an effect ended
-/// or refused and still listed, until its holder's next update drops it, counts as held. Its one caller is the apply's test for
-/// an instant effect with an animation (`ApplyEffect` 0x007A0E30 at 0x007A120D).
-pub fn has_effect_of_type(effects: &[EffectData], kind: i32) -> bool {
-    effects.iter().any(|e| e.kind == kind)
-}
 
 /// The type of the effect a summoned creature's link to its summoner is (0x3F1, `CCCreature::GetSummonEffectObject`).
 pub const SUMMON_LINK: i32 = 0x3F1;
@@ -28,6 +15,7 @@ pub fn summon_effect_object(effects: &[EffectData]) -> u32 {
     let mut links = effects.iter().filter(|e| e.kind == SUMMON_LINK);
     match (links.next(), links.next()) {
         (Some(only), None) => only
+            .script
             .objects
             .first()
             .copied()
@@ -45,6 +33,7 @@ pub fn summoned_creature_id(effects: &[EffectData], creature: u32) -> Option<u32
     match (links.next(), links.next()) {
         (Some(only), None)
             if only
+                .script
                 .objects
                 .first()
                 .copied()
@@ -52,7 +41,8 @@ pub fn summoned_creature_id(effects: &[EffectData], creature: u32) -> Option<u32
                 == creature =>
         {
             Some(
-                only.objects
+                only.script
+                    .objects
                     .get(1)
                     .copied()
                     .unwrap_or(crate::scripting::value::OBJECT_INVALID),
@@ -68,7 +58,7 @@ pub fn summoned_creature_id(effects: &[EffectData], creature: u32) -> Option<u32
 pub fn is_summoned_creature(effects: &[EffectData], creature: u32) -> bool {
     let mut links = effects.iter().filter(|e| e.kind == SUMMON_LINK);
     matches!((links.next(), links.next()), (Some(only), None)
-        if only.objects.first().copied().unwrap_or(crate::scripting::value::OBJECT_INVALID) != creature)
+        if only.script.objects.first().copied().unwrap_or(crate::scripting::value::OBJECT_INVALID) != creature)
 }
 
 /// The creature the screens select by default instead of the controlled one (`GUI::DragonAgeGUISystem::SelectDefaultCharacter`
@@ -79,16 +69,6 @@ pub fn summon_redirect(effects: &[EffectData], creature: u32, in_pool: bool, gui
         return None;
     }
     Some(summon_effect_object(effects)).filter(|&o| o != crate::scripting::value::OBJECT_INVALID)
-}
-
-/// The effects a save writes for a holder (`EffectsHolder::WriteToSave` 0x00A64E20, from `SEffectsHolder::WriteToSave`
-/// 0x0079F200; the list is `SavegameEffectList`, 16623 = 0x40EF, `AddEffectListField` 0x00A64CE0). The writer sizes the
-/// save's list at the effects held less those whose invalid word is 1 (collected at 0x00A64ECC), then walks all the effects in
-/// order writing each whose invalid word (+0x48) is not 1 (`CMP dword ptr [ESI + 0x48], 1` at 0x00A64F33) into the next slot, the
-/// forwarder's `JMP` at 0x0079F20D passing the holder on: the effects not invalid, in order, with no test of the duration type,
-/// so an instant effect still held is written and none is dropped.
-pub fn saved_effects(effects: &[EffectData]) -> Vec<&EffectData> {
-    effects.iter().filter(|e| !e.invalid).collect()
 }
 
 #[cfg(test)]
@@ -105,20 +85,13 @@ mod tests {
         }
     }
 
-    /// `SEffectsHolder::HasEffectOfType` (0x0079F6C0): `TypeIs` is its only matcher and `CollectEffectsMatchingPattern`
-    /// (0x00A64A80) tests nothing else, so a listed effect of the type is found whether or not it is invalid.
-    #[test]
-    fn has_effect_of_type_0x0079f6c0_finds_a_listed_type_invalid_or_not() {
-        let list = [effect(1, 4, 3, false), effect(2, 1014, 2, true)];
-        assert!(has_effect_of_type(&list, 4));
-        assert!(has_effect_of_type(&list, 1014), "an invalid effect still listed counts");
-        assert!(!has_effect_of_type(&list, 9));
-    }
-
     /// A summon link holding the objects given.
     fn link(id: i32, objects: Vec<u32>) -> EffectData {
         EffectData {
-            objects,
+            script: crate::game::effects::Arguments {
+                objects,
+                ..crate::game::effects::Arguments::default()
+            },
             ..effect(id, SUMMON_LINK, 3, false)
         }
     }
@@ -210,115 +183,5 @@ mod tests {
             summon_redirect(&[link(1, vec![crate::scripting::value::OBJECT_INVALID])], 7, true, true),
             None
         );
-    }
-
-    /// `EffectsHolder::WriteToSave` 0x00A64E20 (0x00A64F33): every effect whose invalid word is not 1 is written, in order, an instant
-    /// one too; the invalid ones are left out and nothing else is dropped.
-    #[test]
-    fn a_save_writes_every_effect_that_is_not_invalid_in_order() {
-        let list = [
-            effect(1, 4, 3, false),
-            effect(2, 5, 1, false),
-            effect(3, 1040, 3, true),
-            effect(4, 1014, 2, false),
-        ];
-        let ids: Vec<i32> = saved_effects(&list).iter().map(|e| e.id).collect();
-        assert_eq!(ids, vec![1, 2, 4]);
-        let plain = [effect(1, 4, 3, false), effect(2, 6, 2, false)];
-        assert_eq!(saved_effects(&plain).len(), 2);
-    }
-}
-
-/// What a save keeps of an effect (`EffectsHolder::WriteToSave` 0x00A64E20, `CGameEffect::WriteToSave` 0x00A65490): which
-/// effects are written and the animation priority each is written with (`CGameEffect::GetAnimationPriority` 0x00A65380).
-#[cfg(test)]
-mod effects_save_game7_tests {
-    use crate::game::effects::{
-        DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, TYPE_VISUAL_EFFECT,
-        animation::animation_priority, holder::saved_effects,
-    };
-    use crate::math::Vec3;
-
-    fn effect(id: i32, kind: i32, duration_type: i32, invalid: bool) -> EffectData {
-        EffectData {
-            id,
-            kind,
-            duration_type,
-            invalid,
-            ..EffectData::default()
-        }
-    }
-
-    /// 0x00A64F33 (`CMP dword ptr [ESI + 0x48], 1`): an effect is skipped only where its invalid word is 1, so an instant effect still
-    /// held is written, and the list is not cut short for the invalid ones.
-    #[test]
-    fn effects_holder_write_to_save_0x00a64e20_writes_every_effect_not_invalid_in_order() {
-        let held = [
-            effect(1, TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, false),
-            effect(2, TYPE_VISUAL_EFFECT, DURATION_INSTANT, false),
-            effect(3, 1040, DURATION_TEMPORARY, true),
-            effect(4, 1014, DURATION_TEMPORARY, false),
-        ];
-        let ids: Vec<i32> = saved_effects(&held).iter().map(|e| e.id).collect();
-        assert_eq!(ids, [1, 2, 4]);
-    }
-
-    /// 0x00A6555D: the priority a record is written with is `GetAnimationPriority`'s: 999 for the death's duration type, 0 for a
-    /// scripted type with no animation, else the effect's own.
-    #[test]
-    fn cgame_effect_write_to_save_0x00a65490_writes_the_animation_priority() {
-        let held = EffectData {
-            kind: 1014,
-            duration_type: DURATION_TEMPORARY,
-            animation: 148,
-            priority: 981,
-            ..EffectData::default()
-        };
-        assert_eq!(animation_priority(&held), 981);
-        assert_eq!(
-            animation_priority(&EffectData {
-                animation: 0,
-                ..held.clone()
-            }),
-            0
-        );
-        assert_eq!(
-            animation_priority(&EffectData {
-                duration_type: DURATION_DEATH,
-                ..held
-            }),
-            999
-        );
-    }
-
-    /// The hide and show of an object (`CCObject::SetVisible` 0x0069A950 with the effects holder's slot 0x18 on a hide of a cutscene actor,
-    /// `CCCreature::SetEffectsActive` 0x006A0F10, and slot 0x14 with 0 on a show, 0x0069AA02): a visual stopped by the hide is made
-    /// once on the show, through the public requests the host drains.
-    #[test]
-    fn set_visible_0x0069a950_applies_the_effects_again_once_the_host_drains_the_request() {
-        use crate::scripting::commands::Functions;
-        use crate::world::World;
-        use crate::world::objects::scene::set_visible;
-        use crate::world::state::effects_holder::HolderEffects;
-        use crate::world::state::object::ObjectType;
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-        let mut vfx = effect(1, TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, false);
-        vfx.ints = vec![77];
-        vfx.visual = crate::game::effects::Visual::None;
-        w.get_mut(c).unwrap().effects.push(vfx);
-        set_visible(&mut w, c, false, 0.0, 0.0);
-        set_visible(&mut w, c, true, 0.0, 0.0);
-        assert_eq!(w.effects_requests, [(c, HolderEffects::Apply)]);
-        crate::game::effects::apply_requested_effects(&mut Functions::new(&mut w));
-        assert!(w.effects_requests.is_empty());
-        assert!(w.get(c).unwrap().effects[0].visual.is_made());
-        assert_eq!(w.visuals.shown(), [(c, 1, 77)]);
-        // Shown as it is: no second apply, no second visual.
-        w.visuals.forget_shown();
-        set_visible(&mut w, c, true, 0.0, 0.0);
-        crate::game::effects::apply_requested_effects(&mut Functions::new(&mut w));
-        assert!(w.visuals.shown().is_empty());
     }
 }

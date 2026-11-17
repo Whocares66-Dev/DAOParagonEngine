@@ -1,4 +1,30 @@
-//! An effect's animation: its priority, the one a creature shows on top, and the execute-effect command that plays it.
+//! The effect that owns its holder's animation, and the execute-effect command that plays it.
+//!
+//! Among a holder's effects one at a time owns its animation: the one of highest animation priority above 0, the later
+//! of equals, a death ranking 999 over every other and a paralysis 998. What it owns is played by the holder's
+//! execute-effect command (32), whose sub-action 51 shows the effect's pose for as long as the effect stands and plays
+//! its way out when it goes; the creature's commands wait meanwhile.
+//!
+//! What this holds: nothing of its own. The top is found from the holder's list ([`top_animation_effect`]), with the one
+//! mark the list keeps on an effect, [`EffectData::top_skipped`]: an effect listed invalid does not become the top until
+//! the top is found again, when the list drops the top.
+//!
+//! What happens, in order:
+//! 1. **An effect is applied** with an animation: an instant one becomes temporary for its clip, a temporary one is
+//!    lengthened by it unless it loops, and an instant one of a type the holder lists already is refused
+//!    ([`Functions::animate_effect`]); then it is queued as the execute-effect command where the holder has none, or
+//!    where it is instant and outranks the top ([`Functions::execute_effect`]).
+//! 2. **Each update** of a creature queues the command again for a valid top that has none ([`update_execute_effect`]),
+//!    and a resume queues it for the top whatever it is ([`queue_top_execute_effect`]).
+//! 3. **The command's sub-action** shows the top's pose: the row it starts with ([`effect_start_row`]), the clip's
+//!    ability impacts ([`PoseClip`]), the row it ends with when the effect is gone ([`pose_end_row`]); it ends once no
+//!    effect is left to show ([`shows_an_effect`], [`end_execute_effect`]). The pose is the host's to play.
+//! 4. **An effect is dropped** from the list: if it was the top, the top is found again ([`remove_effect`]).
+//!
+//! In the exe: `EffectList::AddEffect` 0x00A64900, `RemoveEffect` 0x00A64840 and `FindTopAnimationEffect` 0x00A64640;
+//! `CGameEffect::GetAnimationPriority` 0x00A65380; `CCObject::QueueEffectAnimation` 0x006977C0 and `QueueExecuteEffect`
+//! 0x00695F20; the pending-effect block of `CCCreature::Update` 0x006BE4B0; `CSSubActionHandler::ExecuteEffect`
+//! 0x007AAC10; `CCObject::ReplayEffectAnimation` 0x006964D0.
 
 use super::{DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, LAST_NATIVE};
 use crate::game::commands::EXECUTE_EFFECT;
@@ -224,19 +250,20 @@ impl Functions<'_> {
         if !instant && !lengthened {
             return true;
         }
-        if instant && super::holder::has_effect_of_type(&o.effects.list, e.kind) {
+        if instant && super::queries::has_effect_of_type(&o.effects, e.kind) {
             return false;
         }
         let gender = o.state.get("gender").copied().unwrap_or(1);
-        let clip = self
+        // The clip's length in whole milliseconds, as `CCObject::AnimationLength` (0x00694E50) answers it.
+        let clip_ms = self
             .data
             .and_then(|d| d.animation_length(o.appearance, gender, e.animation))
-            .unwrap_or(0.0);
+            .map_or(0, |seconds| crate::ai::ai_slice::ms_of(seconds) as i32);
         if instant {
             e.duration_type = DURATION_TEMPORARY;
-            e.duration = clip;
+            e.duration_ms = clip_ms;
         } else {
-            e.duration += clip;
+            e.duration_ms += clip_ms;
         }
         true
     }
@@ -256,7 +283,7 @@ pub const DEATH_EFFECTS: [i32; 3] = [7, 1041, 1045];
 /// Its type, animation, ability, partner and creator.
 pub fn top_effect(world: &World, object: u32) -> Option<(i32, i32, i32, u32, u32)> {
     let e = top_shown(world, object)?;
-    let partner = e.objects.get(1).copied().unwrap_or(OBJECT_INVALID);
+    let partner = e.script.objects.get(1).copied().unwrap_or(OBJECT_INVALID);
     let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
     Some((e.kind, animation, e.ability, partner, e.creator))
 }
@@ -289,7 +316,7 @@ pub fn effect_start_row(world: &World, object: u32, data: &dyn crate::world::gam
     // `GetAnimState` answers -1 for a row or a cell that is missing, not 0 (`SkipToStateLoop` 0x00696060, 0x0069607E, the compare and the
     // zero test at 0x00696080 and 0x00696084).
     let state = |r| crate::animation::rows::get_anim_state(data, r);
-    let row = if e.marks.first().copied().unwrap_or(0) != 0 {
+    let row = if e.engine.flags.first().copied().unwrap_or(0) != 0 {
         animation
     } else {
         let rows = crate::animation::StateRows {
@@ -304,7 +331,7 @@ pub fn effect_start_row(world: &World, object: u32, data: &dyn crate::world::gam
     // in its place (0x007AB09F); not the paralysis, whose branch comes first (0x007AB02E), nor a row of 0, which fails the
     // step (0x007AB06C).
     // `test al, 0x5` and `cmp eax, 0x1` in `CSSubActionHandler::ExecuteEffect` (0x007AAC10).
-    let disabled = super::effects_flags(world, Some(data), object) & 5 != 0;
+    let disabled = crate::game::effects::queries::effects_flags(world, Some(data), object) & 5 != 0;
     if e.kind != EFFECT_PARALYZE && row != 0 && !super::sync_pair::is_sync(data, e) && disabled && state(current) == 1 {
         return Some(super::death::DEAD);
     }
@@ -344,7 +371,8 @@ pub fn execute_effect_subaction(world: &World, object: u32) -> Option<crate::gam
     let shown = top_animation_effect(world.get(object)?)?;
     // A save's none (the engine's invalid id), not the script world's.
     let none = u32::MAX;
-    let raised = shown.duration_type == DURATION_DEATH && shown.marks.get(super::death::DEATH_RAISED_MARK) == Some(&1);
+    let raised =
+        shown.duration_type == DURATION_DEATH && shown.engine.flags.get(super::death::DEATH_RAISED_MARK) == Some(&1);
     Some(crate::game::commands::Subaction {
         kind: crate::game::commands::SUBACTION_EXECUTE_EFFECT,
         ints: vec![shown.kind, 0, 0, 0, 0, shown.ability],
@@ -408,7 +436,7 @@ pub fn death_hold(world: &mut World, object: u32, data: &dyn crate::world::game:
     // 0x006BE740 `JLE`; 0x006BE749 `CMP EAX, 0x1; JZ` (the playing animation the pause); 0x006BE758
     // `CALL CCObject::IsAnimationLooping`, 0x006BE75F `JZ`; 0x006BE769 `PUSH 0x1; PUSH 0x0; CALL [EAX+0x124]`.
     let Some(o) = world.get(object) else { return false };
-    if !crate::game::effects::has_top_death_effect(o, false) || world.health_of(object) <= 0 {
+    if !crate::game::effects::death::has_top_death_effect(o, false) || world.health_of(object) <= 0 {
         return false;
     }
     let Some(row) = playing.filter(|&r| r != crate::game::performing::PAUSE_ROW) else {
@@ -1116,7 +1144,7 @@ mod tests {
         let sub = execute_effect_subaction(&world, c).unwrap();
         assert_eq!(sub.flags, [false; 4], "not raised yet");
         let e = &mut world.get_mut(c).unwrap().effects[0];
-        crate::game::effects::put(&mut e.marks, super::super::death::DEATH_RAISED_MARK, 0, 1);
+        crate::game::effects::put(&mut e.engine.flags, super::super::death::DEATH_RAISED_MARK, 0, 1);
         let sub = execute_effect_subaction(&world, c).unwrap();
         assert_eq!(sub.flags, [false, true, false, true]);
     }

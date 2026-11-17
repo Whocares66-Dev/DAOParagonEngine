@@ -119,7 +119,7 @@ pub(super) enum MarkerApplied {
 /// shimmer's row whatever the option says (0x007A01B5, before the option is read), and its visual is made only with the
 /// LootShimmer option on (the option's byte tested at 0x007A01CD).
 pub(super) fn apply_marker(world: &mut World, holder: u32, marker: &mut EffectData) -> MarkerApplied {
-    put(&mut marker.ints, VISUAL_ROW_INT, 0, SHIMMER_ROW);
+    put(&mut marker.script.ints, VISUAL_ROW_INT, 0, SHIMMER_ROW);
     if world.interface.loot_shimmer && visuals::make(world, holder, marker) == VisualApplied::Refused {
         return MarkerApplied::Refused;
     }
@@ -201,7 +201,10 @@ mod tests {
             kind: TYPE_INTERACTIVE_MARKER,
             duration_type,
             creator: holder,
-            ints: vec![77],
+            script: crate::game::effects::Arguments {
+                ints: vec![77],
+                ..crate::game::effects::Arguments::default()
+            },
             ..EffectData::default()
         }
     }
@@ -258,7 +261,11 @@ mod tests {
             }
             Functions::new(&mut w).hold_effect(c, marker(1, c, duration_type));
             let listed = w.get(c).unwrap().effects.with_invalid()[0].clone();
-            assert_eq!(listed.ints.first(), Some(&SHIMMER_ROW), "{name}: the shimmer's row");
+            assert_eq!(
+                listed.script.ints.first(),
+                Some(&SHIMMER_ROW),
+                "{name}: the shimmer's row"
+            );
             assert_eq!(!listed.invalid, stands, "{name}");
             let handed: &[(u32, i32, i32)] = if visual_made { &[(c, 1, SHIMMER_ROW)] } else { &[] };
             assert_eq!(w.visuals.shown(), handed, "{name}");

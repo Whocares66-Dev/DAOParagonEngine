@@ -1,12 +1,10 @@
-//! What the effect script commands' handlers (scripting/commands/effects) share: the null effect, `CGameEffect::Prepare`,
-//! an effect popped and kept, a value put at an index of an effect's list.
+//! What the effect script commands' handlers (scripting/commands/effects) share: the null effect, an effect popped and
+//! kept, a value put at an index of an effect's list. `CGameEffect::Prepare` is the record's ([`super::record::prepare`]).
 
-use super::{DURATION_PERMANENT, DURATION_TEMPORARY};
 use super::{EFFECT, EffectData, creator_of, put};
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
-use crate::world::World;
 use crate::world::state::engine_structures::EngineData;
 
 /// The creator argument of `RemoveEffectsByParameters` that adds no `CreatorIs` matcher: -1 (`CMP EAX,-1` at 0x00673A5C).
@@ -15,32 +13,6 @@ pub(crate) const CREATOR_ANY: u32 = u32::MAX;
 /// The null effect handle, as RSADD reserves it for an `effect` variable (effect_access.md "The factory returns null").
 pub(crate) fn null_effect() -> Value {
     Value::Engine(Engine { kind: EFFECT, id: 0 })
-}
-
-/// `CGameEffect::Prepare` (0x0065C760, effect_access.md), as each `Engine_Apply*` runs it: a
-/// duration type of 1 to 4 or 6 kept, any other made PERMANENT (3); the duration set for a
-/// TEMPORARY one alone, in whole milliseconds (seconds times the double 1000.0 at 0x00AEBC00, `ftol` at 0x0065C79A:
-/// truncated toward zero, a negative one kept, [`crate::ai::ai_slice::ms_of`]); the creator through
-/// `SetCreatorFromObjectId` (0x0079F410, called at 0x0065C7B4: an area of effect's own creator in place of the area,
-/// [`creator_of`]); the ability as given.
-pub(crate) fn prepare(
-    world: &World,
-    e: &mut EffectData,
-    duration_type: i32,
-    duration: f32,
-    creator: u32,
-    ability: i32,
-) {
-    e.duration_type = if matches!(duration_type, 1..=4 | 6) {
-        duration_type
-    } else {
-        DURATION_PERMANENT
-    };
-    if duration_type == DURATION_TEMPORARY {
-        e.duration = crate::ai::ai_slice::ms_of(duration) / crate::ai::ai_slice::MS_PER_SECOND;
-    }
-    e.creator = creator_of(world, creator);
-    e.ability = ability;
 }
 
 pub(crate) fn put_at<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {

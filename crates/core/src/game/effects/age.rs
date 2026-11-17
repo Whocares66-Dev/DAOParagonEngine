@@ -42,7 +42,6 @@
 use super::manager::{Callback, EffectFilter, Walked, place_of};
 use super::shimmer::{self, TYPE_INTERACTIVE_MARKER};
 use super::{DURATION_INSTANT, DURATION_TEMPORARY, EffectData};
-use crate::ai::ai_slice::MS_PER_SECOND;
 use crate::game::effects::life::Notify;
 use crate::scripting::commands::Functions;
 use crate::world::World;
@@ -180,7 +179,7 @@ fn add_holders_step(world: &mut World, holder: u32, id: i32, at: usize) -> Time 
     let step_ms = o.timer.step_ms();
     let effect = &mut o.effects.with_invalid_mut()[place];
     effect.add_elapsed(step_ms);
-    if effect.elapsed_ms >= effect.duration_ms() {
+    if effect.elapsed_ms >= effect.duration_ms {
         Time::UsedUp
     } else {
         Time::Left
@@ -189,22 +188,16 @@ fn add_holders_step(world: &mut World, holder: u32, id: i32, at: usize) -> Time 
 
 /// An effect's time.
 impl EffectData {
-    /// Its duration in the unit its elapsed time is counted in, whole milliseconds (the exe's +0x2C; the record keeps
-    /// seconds, which every maker of an effect gives as whole milliseconds).
-    pub fn duration_ms(&self) -> i32 {
-        (self.duration * MS_PER_SECOND).round() as i32
-    }
-
     /// `CGameEffect::AddElapsed` (0x0079F2A0): a step of time added to the elapsed time, which never passes the duration.
     fn add_elapsed(&mut self, step_ms: u32) {
         let sum = i64::from(self.elapsed_ms) + i64::from(step_ms);
-        self.elapsed_ms = sum.min(i64::from(self.duration_ms())) as i32;
+        self.elapsed_ms = sum.min(i64::from(self.duration_ms)) as i32;
     }
 
     /// The milliseconds a temporary effect has left, never below 0; none for an effect of any other duration type, which
     /// time does not end.
     pub fn remaining_ms(&self) -> Option<i32> {
-        (self.duration_type == DURATION_TEMPORARY).then(|| (self.duration_ms() - self.elapsed_ms).max(0))
+        (self.duration_type == DURATION_TEMPORARY).then(|| (self.duration_ms - self.elapsed_ms).max(0))
     }
 }
 
@@ -321,13 +314,13 @@ mod tests {
                 id: 1,
                 kind: TYPE_DAMAGE,
                 duration_type,
-                duration: duration_ms as f32 / MS_PER_SECOND,
+                duration_ms,
                 elapsed_ms,
                 creator: c,
                 ..EffectData::default()
             };
             w.get_mut(c).unwrap().effects = vec![effect].into();
-            w.now += f64::from(step_ms) / f64::from(MS_PER_SECOND);
+            w.now += f64::from(step_ms) / f64::from(crate::ai::ai_slice::MS_PER_SECOND);
             age_effects(&mut Functions::new(&mut w), c);
             let listed: Vec<i32> = w
                 .get(c)
@@ -347,7 +340,7 @@ mod tests {
     fn a_step_past_the_duration_leaves_the_elapsed_time_at_the_duration() {
         let mut e = EffectData {
             duration_type: DURATION_TEMPORARY,
-            duration: 4.0,
+            duration_ms: 4000,
             ..EffectData::default()
         };
         e.add_elapsed(1000);
@@ -367,7 +360,7 @@ mod tests {
             id: 1,
             kind: TYPE_DAMAGE,
             duration_type: DURATION_TEMPORARY,
-            duration: 5.0,
+            duration_ms: 5000,
             creator: c,
             ..EffectData::default()
         };
@@ -398,7 +391,7 @@ mod tests {
     #[test]
     fn an_effect_whose_visual_has_not_begun_counts_no_time() {
         let (mut w, c) = updated_creature();
-        let id = crate::game::effects::add_conjure_effect(&mut Functions::new(&mut w), c, 12, 7, 2000);
+        let id = crate::game::effects::engine_adds::add_conjure_effect(&mut Functions::new(&mut w), c, 12, 7, 2000);
         w.now += 5.0;
         age_effects(&mut Functions::new(&mut w), c);
         assert_eq!(
@@ -429,7 +422,7 @@ mod tests {
     #[test]
     fn a_held_visual_is_handed_to_the_host_at_its_start() {
         let (mut w, c) = updated_creature();
-        let id = crate::game::effects::add_conjure_effect(&mut Functions::new(&mut w), c, 12, 7, 2000);
+        let id = crate::game::effects::engine_adds::add_conjure_effect(&mut Functions::new(&mut w), c, 12, 7, 2000);
         assert!(w.visuals.shown().is_empty(), "made unbegun: nothing to draw yet");
         crate::game::effects::start_held_visual_effect(&mut w, c, id);
         assert_eq!(w.visuals.shown(), [(c, id, 12)]);
@@ -449,11 +442,14 @@ mod tests {
             id: 1,
             kind: crate::game::effects::TYPE_VISUAL_EFFECT,
             duration_type: DURATION_INSTANT,
-            ints: vec![12],
             creator: c,
-            engine: crate::game::effects::EngineArguments {
+            engine: crate::game::effects::Arguments {
                 ints: held,
                 ..Default::default()
+            },
+            script: crate::game::effects::Arguments {
+                ints: vec![12],
+                ..crate::game::effects::Arguments::default()
             },
             ..EffectData::default()
         };
@@ -500,8 +496,11 @@ mod tests {
             id: 1,
             kind: crate::game::effects::TYPE_VISUAL_EFFECT,
             duration_type: DURATION_INSTANT,
-            ints: vec![12],
             creator: c,
+            script: crate::game::effects::Arguments {
+                ints: vec![12],
+                ..crate::game::effects::Arguments::default()
+            },
             ..EffectData::default()
         };
         Functions::new(&mut w).hold_effect(c, effect);
@@ -518,7 +517,7 @@ mod tests {
             "fitted and started at its first update, and given that update's step"
         );
         let listed = &w.get(c).unwrap().effects.with_invalid()[0];
-        assert_eq!((listed.duration_type, listed.duration), (DURATION_TEMPORARY, 5.0));
+        assert_eq!((listed.duration_type, listed.duration_ms), (DURATION_TEMPORARY, 5000));
         update(&mut w, 4.0);
         assert_eq!(started_and_elapsed(&w, c, 1), Some((true, 4500)), "still held at 4.5 s");
         update(&mut w, 1.0);

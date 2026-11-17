@@ -190,8 +190,8 @@ fn start_blend(kind: i32) -> Duration {
 }
 use paragon_core::game::performing::PAUSE_ROW;
 
-/// The effects' poses (lib-agent-2, cbt-kd, sub-action 51; the world says "look again" in `effect_poses`, the list `effects` is the one
-/// truth). Each tick the creature shows the animation of its top-priority effect: a loop (stun, spell sleep: dazed) or a one-shot whose
+/// The effects' poses (lib-agent-2, cbt-kd, sub-action 51), read each tick from the creature's effects and its execute-effect
+/// command. Each tick the creature shows the animation of its top-priority effect: a loop (stun, spell sleep: dazed) or a one-shot whose
 /// TransitionTo follows (a knockdown: talent_chargereaction 148, 1.37 s, then the loop 151 while the effect stands); paralysis shows no
 /// clip, the animation paused where it is and resumed at removal. When the effect is gone the engine plays TransitionTo of the clip shown
 /// (and once more if that is a loop), the pause where there is none: a knockdown 151 to the getup 152 (2.13 s), a stun or a slip to
@@ -227,10 +227,6 @@ pub(in crate::scripting) fn effect_poses(
     let data = InstallData::new(&install.0, None);
     // Taken whole: a holder with no figure has nothing to show, and its part is dropped.
     let removed = std::mem::take(&mut world.0.sync_effects_removed);
-    let asked: std::collections::HashSet<u32> = std::mem::take(&mut world.0.effect_poses)
-        .into_iter()
-        .map(|(o, ..)| o)
-        .collect();
     let looping = |row: i32| paragon_core::game::performing::row_type_loops(&data, row);
     let transition = |row: i32| paragon_core::game::performing::row_transition(&data, row);
     let mut bodied = std::collections::HashSet::new();
@@ -321,7 +317,7 @@ pub(in crate::scripting) fn effect_poses(
         // (`paragon_core::game::effects::animation::pending_effect`, in the world pass), and a 32 in front is begun by its step
         // ([`begin_effect_command`]).
         let executing = executing_effect(&world.0, object.0);
-        if performer.pose.is_none() && !asked.contains(&object.0) && !executing {
+        if performer.pose.is_none() && !executing {
             continue;
         }
         if world.0.creature_dead(object.0) {

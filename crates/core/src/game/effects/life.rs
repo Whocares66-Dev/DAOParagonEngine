@@ -43,7 +43,7 @@
 //! apply and [`Walked`] for an end.
 
 use super::animation::{DEATH_PRIORITY, PARALYZE_FLAGS, PARALYZE_PRIORITY};
-use super::apply::has_top_death_effect;
+use super::death::has_top_death_effect;
 use super::death::{TYPE_SIMULATE_DEATH, get_death_animation};
 use super::manager::{Callback, EffectFilter, Test, Walked, place_of};
 use super::shimmer::{self, MarkerApplied};
@@ -51,8 +51,7 @@ use super::sync_pair;
 use super::totals::{self, Change};
 use super::visuals::{self, VisualApplied};
 use super::{
-    DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EffectData,
-    TABLE_EFFECTS, TYPE_UPKEEP, put,
+    DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_TEMPORARY, EffectData, TABLE_EFFECTS, TYPE_UPKEEP, put,
 };
 use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
@@ -154,6 +153,31 @@ pub(super) enum Applied {
     Refused,
 }
 
+/// The effect events being run at once, kept on the world because each runs in its own nested
+/// `Functions` (and through `HandleEvent`, which hands a copy of the event on to rules_core), so
+/// nothing on the script's own `Functions` or event reaches back to the code that raised it.
+///
+/// `valid` is the validity of the effect whose APPLY_EFFECT (or REMOVE_EFFECT) event is running:
+/// set TRUE before the event, written by `SetIsCurrentEffectValid` (the exe writes the effect's
+/// own invalid word, `ScriptCommand::SETISCURRENTEFFECTVALID` 0x00660580), read after it. Each raise
+/// saves the one before and restores it, so an effect applied from inside another's handler has its
+/// own. None while no effect event runs: then `SetIsCurrentEffectValid` marks only the effect of the
+/// caller's own current event, which no raise reads.
+#[derive(Debug, Default)]
+pub(crate) struct Running {
+    pub(crate) valid: Option<bool>,
+    /// The effects whose REMOVE_EFFECT is running (holder, id): a handler removing its own effect
+    /// again raises nothing more.
+    pub(super) removing: Vec<(u32, i32)>,
+    /// The holders whose keep byte (+5) is set: `SEffectsHolder::RemoveAllEffects` (0x007A1710) sets it round its walk
+    /// (0x007A171F, cleared at 0x007A1730), and RemoveItemVisualEffect and RemoveAllItemVisualEffects (0x006748B1, 0x00674953:
+    /// the item's +0x75) round theirs. `RemoveVisualEffect` (0x007A0150) hands it to the visual's removal as `immediate`.
+    pub(super) keeping: Vec<u32>,
+    pub(super) depth: u32,
+    /// The last effect id given ([`EffectData::id`], [`super::record::effect_counter`]).
+    pub(crate) last_id: i32,
+}
+
 impl Functions<'_> {
     /// Puts an effect on an object as the script command ApplyEffectOnObject does (its tail, 0x0065CAFB to 0x0065CB07):
     /// only a creature, a placeable, an item or an area of effect takes one; for any other object the effect is dropped.
@@ -175,22 +199,16 @@ impl Functions<'_> {
     /// add `EffectList::AddEffect` 0x00A64900, then the holder's slot 0x34).
     pub(crate) fn hold_effect(&mut self, holder: u32, mut e: EffectData) {
         let Some(o) = self.world.get(holder) else { return };
-        let applied = if e.invalid || is_second_death(o, &e) {
+        // Whatever the apply answers, the effect is listed: a refused one invalid, as the apply leaves it.
+        if e.invalid || is_second_death(o, &e) {
             e.invalid = true;
-            Applied::Refused
         } else {
-            self.apply_effect(holder, &mut e, Notify::Told, Applying::HandedOver)
-        };
-        // The host plays the pose of an effect that stands and lasts; an instant one is over at the holder's next update.
-        let lasts = applied == Applied::Stands && e.duration_type != DURATION_INSTANT;
-        let id = e.id;
+            self.apply_effect(holder, &mut e, Notify::Told, Applying::HandedOver);
+        }
         let Some(o) = self.world.get_mut(holder) else { return };
         e.top_skipped = e.invalid; // an effect listed invalid does not become the list's top (0x00A6492B)
         o.effects.list.push(e);
         crate::game::creature_update::mark_effects_dirty(self.world, holder);
-        if lasts {
-            self.world.effect_poses.push((holder, id, true));
-        }
     }
 
     /// Applies an effect to its holder: step 2 of the module's head (`EffectsManager::ApplyEffect` 0x007A0E30). The
@@ -230,7 +248,7 @@ impl Functions<'_> {
             .is_some_and(|f| f != 0);
         if follows {
             self.world.interface.camera_followed.push(holder);
-            put(&mut e.marks, CAMERA_FOLLOWS_MARK, 0, 1);
+            put(&mut e.engine.flags, CAMERA_FOLLOWS_MARK, 0, 1);
         }
     }
 
@@ -296,8 +314,8 @@ impl Functions<'_> {
     fn apply_death(&mut self, holder: u32, e: &mut EffectData, notify: Notify, applying: Applying) -> Applied {
         e.duration_type = DURATION_DEATH;
         e.priority = DEATH_PRIORITY;
-        let row = e.ints.first().copied().unwrap_or(0);
-        let unsync = e.ints.get(1).copied().unwrap_or(0) == 0;
+        let row = e.script.ints.first().copied().unwrap_or(0);
+        let unsync = e.script.ints.get(1).copied().unwrap_or(0) == 0;
         e.animation = get_death_animation(self.data, row, unsync, false);
         if unsync {
             put(&mut e.engine.ints, super::death::ENGINE_INT_UNSYNC, 0, 1);
@@ -418,7 +436,6 @@ impl Functions<'_> {
         o.effects.list[at].invalid = true;
         self.remove(holder, id, at, notify);
         crate::game::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34, 0x007A0ABE
-        self.world.effect_poses.push((holder, id, false));
         if self.world.effect_events.keeping.contains(&holder) {
             Walked::Drop
         } else {
@@ -433,7 +450,7 @@ impl Functions<'_> {
         let Some(e) = listed(self.world, holder, id, at).cloned() else {
             return;
         };
-        if e.marks.get(CAMERA_FOLLOWS_MARK) == Some(&1) {
+        if e.engine.flags.get(CAMERA_FOLLOWS_MARK) == Some(&1) {
             self.world.interface.camera_followed.retain(|&c| c != holder); // 0x007A0928
         }
         match EngineType::of(e.kind) {
@@ -465,7 +482,7 @@ impl Functions<'_> {
                 let mut unlinked = e.clone();
                 self.remove_area_of_effect(&mut unlinked);
                 if let Some(listed) = listed_mut(self.world, holder, id, at) {
-                    listed.objects = unlinked.objects;
+                    listed.script.objects = unlinked.script.objects;
                 }
             }
             // `RemoveDeathEffectHandler` 0x007A1410: the script told, then the holder's innate visuals shown again.
@@ -486,7 +503,7 @@ impl Functions<'_> {
         self.raise_remove_effect(holder, &e, notify);
         sync_pair::release(self.world, self.data, holder, &mut e);
         if let Some(listed) = listed_mut(self.world, holder, id, at) {
-            listed.marks.clone_from(&e.marks);
+            listed.engine.flags.clone_from(&e.engine.flags);
         }
         if e.kind == TYPE_SIMULATE_DEATH && self.world.get(holder).is_some_and(|o| !holds_death_state(o)) {
             super::death::on_revive(self.world, holder);
@@ -636,7 +653,7 @@ mod tests {
             id,
             kind: effect_type,
             duration_type,
-            duration: 1.0,
+            duration_ms: 1000,
             ..EffectData::default()
         }
     }
@@ -821,12 +838,12 @@ mod tests {
     fn the_camera_is_handed_the_shake_with_its_holder() {
         let (mut w, c) = holder("");
         let mut shake = effect(2, TYPE_CAMERA_SHAKE, DURATION_TEMPORARY);
-        shake.duration = 1.5;
-        shake.floats = vec![1.0, 2.0, 0.5, 0.25];
+        shake.duration_ms = 1500;
+        shake.script.floats = vec![1.0, 2.0, 0.5, 0.25];
         Functions::new(&mut w).hold_effect(c, shake);
         let (shaken, handed) = &w.camera_shakes[0];
-        assert_eq!((*shaken, handed.id, handed.duration), (c, 2, 1.5));
-        assert_eq!(handed.floats, [1.0, 2.0, 0.5, 0.25]);
+        assert_eq!((*shaken, handed.id, handed.duration_ms), (c, 2, 1500));
+        assert_eq!(handed.script.floats, [1.0, 2.0, 0.5, 0.25]);
     }
 
     /// The holder is told its effects changed for an effect that is refused too: the list takes every effect handed
