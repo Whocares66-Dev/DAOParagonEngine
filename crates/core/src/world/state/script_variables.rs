@@ -76,12 +76,6 @@ impl<T> Vars<T> {
     pub fn iter(&self) -> impl Iterator<Item = (&String, &T)> {
         self.map.iter()
     }
-    pub fn keys(&self) -> impl Iterator<Item = &String> {
-        self.map.keys()
-    }
-    pub fn values(&self) -> impl Iterator<Item = &T> {
-        self.map.values()
-    }
     pub fn len(&self) -> usize {
         self.map.len()
     }
