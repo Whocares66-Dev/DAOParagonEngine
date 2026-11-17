@@ -410,23 +410,24 @@ pub(super) fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, 
                 .and_then(|l| l.turn())
     {
         c.turned = true;
-        // Sub-action 42's first run (`TurnToward` 0x007A51F0, `turn_run`): -8 over a degree disabled; done within one, the
-        // command then ending with the walk as a turn that is over does.
+        // Sub-action 42's first run (`TurnToward` 0x007A51F0, `turn_run`): -8 over a degree disabled.
         match turn_run(cx.f, object, w.orientation, location) {
             TurnRun::Disabled => {
                 cx.f.world
                     .complete(object, crate::game::combat::attack::turn_toward::TURN_DISABLED);
                 return true;
             }
+            // Faced already: the turn answers 1 on its first run (0x007A52D3), in the step the walk ended in (the runner
+            // goes on to the next sub-action with the time the walk left, 0x0073CB60): the command ends with the walk, below.
             TurnRun::Done => {}
             TurnRun::Turning => {
                 w.turning = Some(location);
                 w.turn_toward_update(drawn, location, update_ms as i32);
+                c.moving = true;
+                w.running = false;
+                return true;
             }
         }
-        c.moving = true;
-        w.running = false;
-        return true;
     }
     // An interaction's walk or turn done goes on to its next step ([`interaction`]), the command not ended.
     if !interacting {
