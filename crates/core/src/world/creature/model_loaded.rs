@@ -53,8 +53,8 @@ pub fn on_created(f: &mut Functions, creature: u32) {
 /// mode's whole body runs once for each creature at its load; the cut-offs for no model (0x006C0513) and no appearance waiting
 /// (0x006C053E) belong to the deferred load, which Paragon does not have.
 ///
-/// - [`MODEL_LOADED`]: the model's place, facing and head parts, the build of the appearance waiting (+0x7BC), the melee rings
-///   (0x006AC2A0) and the model's shown state (slot 0x140 with `IsActive`) are the host's. Each mode in the stats' list is told to
+/// - [`MODEL_LOADED`]: the model's place, facing and head parts, the build of the appearance waiting (+0x7BC) and the model's
+///   shown state (slot 0x140 with `IsActive`) are the host's. Each mode in the stats' list is told to
 ///   the interface as on (`SetAbilityGuiAttribute(mode, 1)`, 0x006C060A), which
 ///   [`CreatureData::ability_status`](crate::game::combat::CreatureData::ability_status) answers for a mode with no other record. Then
 ///   the weapons drawn at once with no clip where the template says so (`RecheckWeaponsDrawn(1, 0)` 0x006A8580, 0x006C061C,
@@ -71,6 +71,7 @@ pub fn on_model_loaded(world: &mut crate::world::World, creature: u32, mode: i32
     }
     match mode {
         MODEL_LOADED => {
+            world.melee.destroy_rings(creature); // `CreateMeleeRings` 0x006AC2A0 at 0x006C058E
             let Some(o) = world.get_mut(creature) else { return };
             recheck_instant(o, false); // CALL 0x006A8580 at 0x006C061C
             let statue = o.state.get("statue").copied().unwrap_or(0) != 0; // MOVZX EAX, byte [ESI + 0xC94]

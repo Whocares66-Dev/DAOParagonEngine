@@ -321,6 +321,13 @@ pub struct Rings {
 }
 
 impl Rings {
+    /// The owner's rings destroyed, their claims, bodies and marks with them, as a model's build does first
+    /// (`CCCreature::CreateMeleeRings` 0x006AC2A0 calls `MeleeRings::DestroyRings` 0x007CCC20 at 0x006AC2B4): the rings made
+    /// after are the new appearance's, empty. Its own places on others' rings stay.
+    pub fn destroy_rings(&mut self, owner: u32) {
+        self.by_target.remove(&owner);
+    }
+
     /// An object gone from the world: its own rings, and every place it held on others.
     pub fn forget(&mut self, object: u32) {
         self.by_target.remove(&object);
@@ -760,15 +767,17 @@ pub fn place_covered_by_circle(centre: Vec2, radius: f32, place: usize, point: V
 /// `attacker`, in x and y, claimed when `claim` is set (letting go of its other places first) or only found.
 /// The rings are tried by the attacker's distance to the ring's centre less its radius, nearest first, the
 /// first that gives a place winning. `fits` is the host's half of `MeleeRing::PointFits` (0x007CB0E0): the height of the
-/// walk grid's cell under a point (`GetCellHeight` 0x00A473A0) where the grid's circle about it is clear (`CircleClear`
-/// 0x00A46FC0), none where it is not; the slope between the ring's centre and the point is tested here ([`point_fits`]).
+/// walk grid's cell under a point (`GetCellHeight` 0x00A473A0) where the grid's circle of the radius given about it is clear
+/// (`CircleClear` 0x00A46FC0), none where it is not; the slope between the ring's centre and the point is tested here
+/// ([`point_fits`]). The radius is always the attacker's own personal space (its slot 39, read by `MeleeRingSpot` 0x006A8EE0
+/// at 0x006A8F47 and handed down to `PointFits`): the space a caller passes the virtual is never read.
 /// None where no ring has a run of places free that fits: the approach's -5, `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`.
 pub fn melee_ring_spot(
     f: &mut Functions<'_>,
     attacker: u32,
     target: u32,
     claim: bool,
-    fits: &dyn Fn(Vec2) -> Option<f32>,
+    fits: &dyn Fn(Vec2, f32) -> Option<f32>,
 ) -> Option<Vec2> {
     melee_ring_place(f, attacker, target, claim, fits).map(Vec3::xy)
 }
@@ -780,7 +789,7 @@ pub fn melee_ring_place(
     attacker: u32,
     target: u32,
     claim: bool,
-    fits: &dyn Fn(Vec2) -> Option<f32>,
+    fits: &dyn Fn(Vec2, f32) -> Option<f32>,
 ) -> Option<Vec3> {
     // `CCCreature::MeleeRingSpot` (0x006A8EE0) finds the attacker by `GetCreatureById` (0x005D58C0, the object's type 6 only):
     // an id naming no creature claims nothing (0x006A8EFC). The space and offset are the attacker's own (its slot 0x9C
@@ -796,6 +805,8 @@ pub fn melee_ring_place(
     }
     let face = ring_facing(f.world.get(target)?);
     let ar = ring_data(f, attacker);
+    // Every point is fitted with the attacker's own personal space (0x006A8F47 down to `PointFits` 0x007CB0E0).
+    let fits = &|p: Vec2| fits(p, ar.space);
     // Asking to claim lets go of the attacker's places on this target's rings first (`MeleeRings::ClaimNearest` 0x007CC5B0 runs
     // `MeleeRings::ReleaseClaim` 0x007CC060 on its own container, the target's +0xB44, at 0x007CC5E5); its places on another
     // target's rings stay until that command ends. A find alone ignores its own.
@@ -1221,17 +1232,16 @@ pub fn with_own_stamp_lifted<T>(
 }
 
 /// The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0, its own stamp lifted),
-/// each place tried at `space`, the melee approach's float 3 (`ApproachMelee` 0x007AA560 reads it at 0x007AA5FD and hands it
-/// the spot query): the attacker's personal space as the command's start set it. None where the ring has no room.
+/// each place fitted to the walk grid with the attacker's own personal space: the space the melee approach hands the query
+/// (its float 3, read at 0x007AA5FD) is never read. None where the ring has no room.
 pub fn melee_place(
     f: &mut Functions<'_>,
     grid: Option<&mut crate::ai::pathfinding::grid::WalkGrid>,
     attacker: u32,
     target: u32,
-    space: f32,
 ) -> Option<Vec2> {
     with_own_stamp_lifted(grid, attacker, |grid| {
-        melee_ring_spot(f, attacker, target, true, &|p| ring_fits(grid, p, space))
+        melee_ring_spot(f, attacker, target, true, &|p, space| ring_fits(grid, p, space))
     })
 }
 
@@ -2086,8 +2096,7 @@ mod tests {
         let attacker = creature(&mut world, Vec3::ZERO);
         let target = creature(&mut world, Vec3::X);
         let mut f = Functions::new(&mut world);
-        let space = per_space(&f, attacker);
-        assert_eq!(melee_place(&mut f, None, attacker, target, space), None);
+        assert_eq!(melee_place(&mut f, None, attacker, target), None);
     }
 
     /// A creature in the hero's area, so at an AI level and updated (a ring's refresh is its owner's update's).
@@ -2098,7 +2107,7 @@ mod tests {
 
     /// The ring's place on level ground at the creatures' height (0): `fits` is whether the grid's circle about a point is clear.
     fn spot(world: &mut World, a: u32, t: u32, fits: &dyn Fn(Vec2) -> bool) -> Option<Vec2> {
-        melee_ring_spot(&mut crate::world::game::human_spaces(world), a, t, true, &|p| {
+        melee_ring_spot(&mut crate::world::game::human_spaces(world), a, t, true, &|p, _| {
             fits(p).then_some(0.0)
         })
     }
@@ -2173,7 +2182,7 @@ mod tests {
     fn ask(world: &mut World, attacker: u32, target: u32, claim: bool) -> Option<Vec2> {
         let mut f = Functions::new(world);
         f.data = Some(&SPOT_TABLES);
-        melee_ring_spot(&mut f, attacker, target, claim, &|_| Some(0.0))
+        melee_ring_spot(&mut f, attacker, target, claim, &|_, _| Some(0.0))
     }
 
     /// A creature of apr_base row `row` at `at`.
@@ -2326,7 +2335,7 @@ mod tests {
     fn ask_two(world: &mut World, tables: &TwoRingTables, attacker: u32, target: u32, claim: bool) -> Option<Vec2> {
         let mut f = Functions::new(world);
         f.data = Some(tables);
-        melee_ring_spot(&mut f, attacker, target, claim, &|_| Some(0.0))
+        melee_ring_spot(&mut f, attacker, target, claim, &|_, _| Some(0.0))
     }
 
     /// The claimant ids of `target`'s ring `ring`.
@@ -2522,18 +2531,16 @@ mod tests {
         let mut f = Functions::new(&mut world);
         f.data = Some(&SPOT_TABLES);
         // The stamp left on the grid: the place under the attacker is not given.
-        let blocked = melee_ring_spot(&mut f, a, target, false, &|p| ring_fits(Some(&grid), p, PLAIN_SPACE));
+        let blocked = melee_ring_spot(&mut f, a, target, false, &|p, _| ring_fits(Some(&grid), p, PLAIN_SPACE));
         assert!(blocked.is_none_or(|p| apart(p, want) > 1e-3), "{blocked:?}");
         // The function's own way: lifted for the claim, the place under it fits.
-        let space = per_space(&f, a);
-        let got = melee_place(&mut f, Some(&mut grid), a, target, space).unwrap();
+        let got = melee_place(&mut f, Some(&mut grid), a, target).unwrap();
         assert!(apart(got, want) < 1e-4, "{got:?} against {want:?}");
         // Placed again: the stamp is the attacker's, and its cells block as before.
         assert_eq!(grid.creature_stamp(a), Some(&stamp));
         assert!(!grid.is_free_with(want, PLAIN_SPACE, true, false));
         // An attacker with no stamp is given a place and no stamp.
-        let space = per_space(&f, unstamped);
-        assert!(melee_place(&mut f, Some(&mut grid), unstamped, target, space).is_some());
+        assert!(melee_place(&mut f, Some(&mut grid), unstamped, target).is_some());
         assert_eq!(grid.creature_stamp(unstamped), None);
     }
 
@@ -2976,7 +2983,7 @@ mod tests {
             a,
             target,
             false,
-            &|_| Some(0.0),
+            &|_, _| Some(0.0),
         )
         .unwrap();
         assert_eq!(found, first);
@@ -3026,7 +3033,7 @@ mod tests {
         let tables = Tables;
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
-        melee_ring_spot(&mut f, a, dragon, true, &|_| Some(0.0)).unwrap();
+        melee_ring_spot(&mut f, a, dragon, true, &|_, _| Some(0.0)).unwrap();
         assert_eq!(world.melee.holders(dragon, 1).len(), 1);
         attacking(&mut world, a, dragon);
         world.clear_all_commands(a);
@@ -4446,7 +4453,7 @@ mod tests {
         let tables = closed_place(closed);
         let mut f = Functions::new(world);
         f.data = Some(&tables);
-        let got = melee_ring_spot(&mut f, attacker, target, claim, &|_| Some(0.0)).unwrap();
+        let got = melee_ring_spot(&mut f, attacker, target, claim, &|_, _| Some(0.0)).unwrap();
         place_of_point(Vec2::ZERO, got)
     }
 
@@ -4499,7 +4506,7 @@ mod tests {
             let tables = arc_table(start, end);
             let mut f = Functions::new(&mut world);
             f.data = Some(&tables);
-            let got = melee_ring_spot(&mut f, a, target, true, &|_| Some(0.0));
+            let got = melee_ring_spot(&mut f, a, target, true, &|_, _| Some(0.0));
             (got.is_some(), held_by(&world, target, a, |r| r.claim).len())
         };
         assert_eq!(try_claim(0.0, 0.0), (true, 3));
@@ -4530,7 +4537,9 @@ mod tests {
     fn ask_inside(world: &mut World, attacker: u32, target: u32) -> Option<Vec2> {
         let mut f = Functions::new(world);
         f.data = Some(&SPOT_TABLES);
-        melee_ring_spot(&mut f, attacker, target, true, &|p| (p.length() <= 1.5).then_some(0.0))
+        melee_ring_spot(&mut f, attacker, target, true, &|p, _| {
+            (p.length() <= 1.5).then_some(0.0)
+        })
     }
 
     /// 0x007CC2F6, 0x007CC346..0x007CC388: the distance is the attacker's point at the ring's height less the centre, so an
@@ -4615,7 +4624,7 @@ mod tests {
         let tables = closed_place(None);
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
-        let fits = |p: Vec2| (place_of_point(Vec2::ZERO, p) != 0).then_some(0.0);
+        let fits = |p: Vec2, _: f32| (place_of_point(Vec2::ZERO, p) != 0).then_some(0.0);
         let got = melee_ring_spot(&mut f, a, target, true, &fits).unwrap();
         assert_eq!(place_of_point(Vec2::ZERO, got), PLACES as u32 - 1);
         assert_eq!(held_by(&world, target, a, |r| r.claim), [PLACES - 1]);
@@ -4644,7 +4653,7 @@ mod tests {
         let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&SPOT_TABLES);
-        assert!(melee_ring_spot(&mut f, a, target, true, &|_| None).is_none());
+        assert!(melee_ring_spot(&mut f, a, target, true, &|_, _| None).is_none());
         assert!(held_by(&world, target, a, |r| r.claim).is_empty());
         assert!(held_by(&world, target, a, |r| r.margin).is_empty());
         assert!(world.melee.holders(target, 0).is_empty());
@@ -4779,7 +4788,7 @@ mod tests {
 
     /// The place found for an attacker due north, 5 m off, on the ring of a [`PLAIN_ROW`] target at the origin standing at
     /// `target_z`, the host's half of `PointFits` (cell height where the circle is clear) being `fits`.
-    fn fit_place(target_z: f32, fits: &dyn Fn(Vec2) -> Option<f32>) -> Option<Vec3> {
+    fn fit_place(target_z: f32, fits: &dyn Fn(Vec2, f32) -> Option<f32>) -> Option<Vec3> {
         let mut world = World::default();
         let target = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 0.0, target_z));
         let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, target_z));
@@ -4811,7 +4820,7 @@ mod tests {
     /// 0x007CB103, 0x007CB108: the point is set to the cell's height under it, and that is the place's height.
     #[test]
     fn point_fits_the_point_takes_the_cell_height() {
-        let got = fit_place(0.0, &|_| Some(0.5)).unwrap();
+        let got = fit_place(0.0, &|_, _| Some(0.5)).unwrap();
         assert_eq!(got.z, 0.5);
         assert_eq!(place_of_point(Vec2::ZERO, got.xy()), 0);
         assert!((got.xy().length() - stand(PLAIN_SPACE, 0.0)).abs() < 1e-4, "{got:?}");
@@ -4823,13 +4832,13 @@ mod tests {
     #[test]
     fn point_fits_a_slope_of_60_degrees_or_less_fits() {
         assert_eq!(f64::from(SLOPE_DEGREES), 60.0);
-        let below = |p: Vec2| Some(p.length() * 59.0f32.to_radians().tan());
+        let below = |p: Vec2, _: f32| Some(p.length() * 59.0f32.to_radians().tan());
         assert_eq!(place_of_point(Vec2::ZERO, fit_place(0.0, &below).unwrap().xy()), 0);
-        let at_most = |p: Vec2| Some(heights_about_the_limit(p).0);
+        let at_most = |p: Vec2, _: f32| Some(heights_about_the_limit(p).0);
         let got = fit_place(0.0, &at_most).unwrap();
         assert_eq!(place_of_point(Vec2::ZERO, got.xy()), 0);
         assert!(elevation_at(got.xy(), got.z) <= SLOPE_DEGREES);
-        let over = |p: Vec2| Some(heights_about_the_limit(p).1);
+        let over = |p: Vec2, _: f32| Some(heights_about_the_limit(p).1);
         assert_eq!(fit_place(0.0, &over), None);
     }
 
@@ -4838,10 +4847,10 @@ mod tests {
     #[test]
     fn point_fits_a_slope_over_60_degrees_up_or_down_does_not_fit() {
         for degrees in [61.0f32, -61.0] {
-            let steep = move |p: Vec2| Some(p.length() * degrees.to_radians().tan());
+            let steep = move |p: Vec2, _: f32| Some(p.length() * degrees.to_radians().tan());
             assert_eq!(fit_place(0.0, &steep), None, "{degrees}");
         }
-        let down = |p: Vec2| Some(-p.length() * 59.0f32.to_radians().tan());
+        let down = |p: Vec2, _: f32| Some(-p.length() * 59.0f32.to_radians().tan());
         assert!(fit_place(0.0, &down).is_some());
     }
 
@@ -4849,17 +4858,17 @@ mod tests {
     /// nowhere.
     #[test]
     fn point_fits_a_slope_not_a_number_does_not_fit() {
-        assert_eq!(fit_place(0.0, &|_| Some(f32::NAN)), None);
+        assert_eq!(fit_place(0.0, &|_, _| Some(f32::NAN)), None);
     }
 
     /// 0x007CB10E, 0x007CB11A: the slope is from the ring's centre, its height included: ground at the target's height is
     /// level, and the same ground under a target 10 m up is too steep.
     #[test]
     fn point_fits_the_slope_is_from_the_rings_centre_in_three_dimensions() {
-        let got = fit_place(10.0, &|_| Some(10.0)).unwrap();
+        let got = fit_place(10.0, &|_, _| Some(10.0)).unwrap();
         assert_eq!((place_of_point(Vec2::ZERO, got.xy()), got.z), (0, 10.0));
-        assert_eq!(fit_place(10.0, &|_| Some(0.0)), None);
-        assert_eq!(fit_place(0.0, &|_| Some(10.0)), None);
+        assert_eq!(fit_place(10.0, &|_, _| Some(0.0)), None);
+        assert_eq!(fit_place(0.0, &|_, _| Some(10.0)), None);
     }
 
     /// Fixture: a target row whose ring's radius is the least (`PerSpace` the reach negated: 0 before the clamp), and an
@@ -4886,7 +4895,7 @@ mod tests {
         let a = of_row(&mut world, POINT_ATTACKER_ROW, Vec3::new(0.0, 5.0, 0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&POINT_TABLES);
-        let got = melee_ring_place(&mut f, a, target, false, &|_| Some(0.0005)).unwrap();
+        let got = melee_ring_place(&mut f, a, target, false, &|_, _| Some(0.0005)).unwrap();
         assert!(got.xy().length() < 1e-5, "{got:?}");
         assert_eq!(got.z, 0.0005);
     }
@@ -4895,10 +4904,10 @@ mod tests {
     /// on from place 0, and with no circle clear anywhere no place is given.
     #[test]
     fn point_fits_needs_the_circle_clear() {
-        let all_but_place_0 = |p: Vec2| (place_of_point(Vec2::ZERO, p) != 0).then_some(0.0);
+        let all_but_place_0 = |p: Vec2, _: f32| (place_of_point(Vec2::ZERO, p) != 0).then_some(0.0);
         let got = fit_place(0.0, &all_but_place_0).unwrap();
         assert_ne!(place_of_point(Vec2::ZERO, got.xy()), 0);
-        assert_eq!(fit_place(0.0, &|_| None), None);
+        assert_eq!(fit_place(0.0, &|_, _| None), None);
     }
 
     /// `CircleClear` (0x00A46FC0) as `PointFits` calls it: about the point with the radius it is given (0x007CB14C) and flags 1
@@ -4934,7 +4943,7 @@ mod tests {
     #[test]
     fn point_fits_nothing_fits_without_a_walk_grid() {
         assert_eq!(ring_fits(None, Vec2::new(1.0, 2.0), PLAIN_SPACE), None);
-        assert_eq!(fit_place(0.0, &|p| ring_fits(None, p, PLAIN_SPACE)), None);
+        assert_eq!(fit_place(0.0, &|p, _| ring_fits(None, p, PLAIN_SPACE)), None);
     }
 
     /// `MeleeRing::CeilToPlace` 0x007CAE80: an arc of whole places, divided by the ring's 9 degrees, is that many places.
@@ -5035,7 +5044,7 @@ mod tests {
         let tables = Tables;
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
-        let got = melee_ring_spot(&mut f, a, dragon, true, &|_| Some(0.0)).unwrap();
+        let got = melee_ring_spot(&mut f, a, dragon, true, &|_, _| Some(0.0)).unwrap();
         // The nearer hand's ring (40, at +x): its stand radius 0.3 + 1.2 + 0.35.
         assert!((apart(got, Vec2::new(3.0, 0.0)) - 1.85).abs() < 1e-3, "{got:?}");
         assert!(world.melee.holders(dragon, 0).is_empty());
@@ -5046,7 +5055,7 @@ mod tests {
         let b = creature(&mut world, Vec3::new(8.0, 30.0, 0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
-        assert_eq!(melee_ring_spot(&mut f, b, lone, true, &|_| Some(0.0)), None);
+        assert_eq!(melee_ring_spot(&mut f, b, lone, true, &|_, _| Some(0.0)), None);
     }
 
     /// Fixture: the apr_base row whose ring 0 has an offset ([`CENTRE_OFFSET`]) and no meleering row.
@@ -5315,7 +5324,7 @@ mod tests {
         let a = built(&mut world, 0, Vec3::new(0.0, 5.0, 0.0), vec![]);
         let (radius, spot) = with_build(&mut world, |f| {
             let (_, r) = nearest_usable_ring(f, t, Vec3::new(0.0, 5.0, 0.0)).unwrap();
-            (r, melee_ring_spot(f, a, t, true, &|_| Some(0.0)).unwrap())
+            (r, melee_ring_spot(f, a, t, true, &|_, _| Some(0.0)).unwrap())
         });
         assert!((radius - (WIDE + RING_EXTRA)).abs() < 1e-5, "{radius}");
         assert!(
@@ -5338,7 +5347,7 @@ mod tests {
             (
                 nearest_usable_ring(f, forward, Vec3::ZERO).unwrap().0,
                 nearest_usable_ring(f, back, Vec3::ZERO).unwrap().0,
-                melee_ring_spot(f, attacker, plain, true, &|_| Some(0.0)).unwrap(),
+                melee_ring_spot(f, attacker, plain, true, &|_, _| Some(0.0)).unwrap(),
             )
         });
         assert!(near(f_centre, Vec3::new(0.0, stored, 0.0)), "{f_centre:?}");
@@ -5362,7 +5371,7 @@ mod tests {
         let a = built(&mut world, 0, Vec3::new(0.0, 5.0, 0.0), vec![]);
         with_build(&mut world, |f| {
             assert!(nearest_usable_ring(f, closed, Vec3::ZERO).is_none());
-            assert!(melee_ring_spot(f, a, closed, true, &|_| Some(0.0)).is_none());
+            assert!(melee_ring_spot(f, a, closed, true, &|_, _| Some(0.0)).is_none());
             assert!(nearest_usable_ring(f, open, Vec3::ZERO).is_some());
             refresh_melee_ring(f, always, &RingWalls::open());
             refresh_melee_ring(f, open, &RingWalls::open());
@@ -5389,7 +5398,7 @@ mod tests {
         let ((centre, radius), spot) = with_build(&mut world, |f| {
             (
                 nearest_usable_ring(f, t, from).unwrap(),
-                melee_ring_spot(f, a, t, true, &|_| Some(0.0)).unwrap(),
+                melee_ring_spot(f, a, t, true, &|_, _| Some(0.0)).unwrap(),
             )
         });
         assert!(near(centre, left_at), "{centre:?}");
@@ -5535,7 +5544,7 @@ mod tests {
         let ((centre, radius), spot) = with_build(&mut world, |f| {
             (
                 nearest_usable_ring(f, t, from).unwrap(),
-                melee_ring_spot(f, b, t, true, &|_| Some(0.0)).unwrap(),
+                melee_ring_spot(f, b, t, true, &|_, _| Some(0.0)).unwrap(),
             )
         });
         assert!(near(centre, right_at), "{centre:?}");
@@ -6476,7 +6485,7 @@ mod tests {
         {
             let mut f = Functions::new(&mut world);
             f.data = Some(&Tables);
-            melee_ring_spot(&mut f, a, target, true, &|_| Some(0.0)).expect("a place on the open north side");
+            melee_ring_spot(&mut f, a, target, true, &|_, _| Some(0.0)).expect("a place on the open north side");
         }
         let no_wedge = |_: [Vec2; 3]| false;
         let mut refresh = |orientation: Vec3, clear: bool| {
@@ -6573,7 +6582,7 @@ mod tests {
         {
             let mut f = Functions::new(&mut world);
             f.data = Some(&Tables);
-            melee_ring_spot(&mut f, a, target, true, &|_| Some(0.0)).expect("a place on the open north side");
+            melee_ring_spot(&mut f, a, target, true, &|_, _| Some(0.0)).expect("a place on the open north side");
         }
         let mut refresh = |orientation: Vec3, wedges_clear: bool| {
             world.get_mut(target).unwrap().orientation = orientation;
@@ -6624,7 +6633,7 @@ mod tests {
                 let a = creature(&mut world, Vec3::new(8.0 * s, 8.0 * c, 0.0));
                 let mut f = Functions::new(&mut world);
                 f.data = Some(&tables);
-                if let Some(got) = melee_ring_spot(&mut f, a, target, true, &|_| Some(0.0)) {
+                if let Some(got) = melee_ring_spot(&mut f, a, target, true, &|_, _| Some(0.0)) {
                     let into = (bearing_of(got, Vec2::new(0.0, 0.0)) - closed_from).rem_euclid(360.0);
                     assert!(
                         into > 218.0,
@@ -7461,7 +7470,7 @@ mod melee_ring_tests {
         let (mut w, area) = world();
         let target = creature(&mut w, area, 0, Vec3::new(0.0, 0.0, target_z));
         let first = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, target_z));
-        let fits = |_: Vec2| Some(0.0);
+        let fits = |_: Vec2, _: f32| Some(0.0);
         melee_ring_spot(&mut Functions::new(&mut w), first, target, true, &fits).unwrap();
         let ring_clear = |_: Vec2, _: f32| true;
         let wedge_clear = |_: [Vec2; 3]| true;
@@ -7516,7 +7525,7 @@ mod melee_ring_tests {
         let target = creature(&mut w, area, 0, Vec3::ZERO);
         crate::test_support::set_health(&mut w, target, 10.0);
         let first = creature(&mut w, area, 0, Vec3::new(0.0, -5.0, 0.0));
-        melee_ring_spot(&mut Functions::new(&mut w), first, target, true, &|_| Some(0.0)).unwrap();
+        melee_ring_spot(&mut Functions::new(&mut w), first, target, true, &|_, _| Some(0.0)).unwrap();
         let ids: Vec<u32> = bodies
             .iter()
             .map(|&at| {
@@ -7541,7 +7550,7 @@ mod melee_ring_tests {
         let (low, high) = (ids[0], ids[1]);
         w.get_mut(target).unwrap().creature.perception.replace([high, low]);
         refresh(&mut w, target, &RingWalls::open());
-        let spot = melee_ring_spot(&mut Functions::new(&mut w), high, target, true, &|_| Some(0.0)).unwrap();
+        let spot = melee_ring_spot(&mut Functions::new(&mut w), high, target, true, &|_, _| Some(0.0)).unwrap();
         assert!(
             (bearing(spot) - 90.0).abs() > 9.0,
             "the lower id holds the places east: {spot:?}"
@@ -7563,7 +7572,7 @@ mod melee_ring_tests {
         refresh(&mut w, target, &RingWalls::open());
         let area = w.get(target).unwrap().area;
         let second = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
-        let fits = |_: Vec2| Some(0.0);
+        let fits = |_: Vec2, _: f32| Some(0.0);
         let spot = melee_ring_spot(&mut Functions::new(&mut w), second, target, true, &fits).unwrap();
         assert!(
             (bearing(spot) - 90.0).abs() > 9.0,
@@ -7599,7 +7608,7 @@ mod melee_ring_tests {
         refresh(&mut w, target, &RingWalls::open());
         let area = w.get(target).unwrap().area;
         let north = creature(&mut w, area, 0, Vec3::new(0.3, 5.0, 0.0));
-        let spot = melee_ring_spot(&mut Functions::new(&mut w), north, target, true, &|_| Some(0.0)).unwrap();
+        let spot = melee_ring_spot(&mut Functions::new(&mut w), north, target, true, &|_, _| Some(0.0)).unwrap();
         assert!(spot.x < 0.0, "the eastern half is covered: {spot:?}");
     }
 
@@ -7621,7 +7630,7 @@ mod melee_ring_tests {
         let area = w.get(target).unwrap().area;
         let far = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
         assert_eq!(
-            melee_ring_spot(&mut Functions::new(&mut w), far, target, true, &|_| Some(0.0)),
+            melee_ring_spot(&mut Functions::new(&mut w), far, target, true, &|_, _| Some(0.0)),
             None
         );
     }
@@ -7689,7 +7698,7 @@ mod melee_ring_tests {
             let mut f = Functions::new(&mut w);
             f.data = Some(&ALWAYS_ROWS);
             refresh_melee_rings(&mut f, target, &RingWalls::open());
-            melee_ring_spot(&mut f, attacker, target, true, &|_| Some(0.0)).unwrap()
+            melee_ring_spot(&mut f, attacker, target, true, &|_, _| Some(0.0)).unwrap()
         };
         assert!(
             (bearing(run(0)) - EAST).abs() < UNDER_THE_BODY,

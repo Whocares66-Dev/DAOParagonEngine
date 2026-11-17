@@ -58,7 +58,12 @@ mod combat_tests {
         let target = creature(&mut w, area, 1, Vec3::ZERO);
         /// Fixture: an id no object has.
         const NO_CREATURE: u32 = 9999;
-        assert!(melee_ring_spot(&mut Functions::new(&mut w), NO_CREATURE, target, true, &|_| Some(0.0)).is_none());
+        assert!(
+            melee_ring_spot(&mut Functions::new(&mut w), NO_CREATURE, target, true, &|_, _| Some(
+                0.0
+            ))
+            .is_none()
+        );
     }
 
     /// `ScriptCommand::SETMAXHEALTH` 0x0065A330 on a creature is `CCCreature::SetHealth` 0x006AB5B0: the health property's own `SetCurrent`

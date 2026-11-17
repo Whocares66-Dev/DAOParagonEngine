@@ -276,7 +276,7 @@ pub fn swing_lunge(
     f: &mut Functions<'_>,
     attacker: u32,
     target: u32,
-    fits: &dyn Fn(Vec2) -> Option<f32>,
+    fits: &dyn Fn(Vec2, f32) -> Option<f32>,
 ) -> Result<Option<Vec3>, i32> {
     let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
         return Ok(None);
@@ -665,7 +665,7 @@ mod tests {
     /// lunge: the host's play.
     #[test]
     fn the_lunge_spares_a_target_lunging_back() {
-        let open = |_: Vec2| Some(0.0);
+        let open = |_: Vec2, _: f32| Some(0.0);
         let (mut world, _, attacker, target) = fight(1, 0);
         world.get_mut(attacker).unwrap().position = Vec3::new(-1.9, 0.0, 0.0);
         world.get_mut(attacker).unwrap().set_facing(-90.0);
@@ -1140,7 +1140,7 @@ mod tests {
     /// its place, a metre below it, is off it and lunges.
     #[test]
     fn swing_0x007a87c0_the_lunges_least_distance_is_in_three_dimensions() {
-        let raised = |_: Vec2| Some(1.0);
+        let raised = |_: Vec2, _: f32| Some(1.0);
         let (mut world, _, attacker, target) = fight(1, 0);
         world.get_mut(attacker).unwrap().position = Vec3::new(-1.9, 0.0, 0.0);
         world.get_mut(attacker).unwrap().set_facing(-90.0);
@@ -1163,7 +1163,7 @@ mod tests {
     /// off the way from the place to the strike point, and not at 31.
     #[test]
     fn swing_0x007a87c0_the_lunge_needs_the_facing_within_thirty_degrees() {
-        let open = |_: Vec2| Some(0.0);
+        let open = |_: Vec2, _: f32| Some(0.0);
         let (mut world, _, attacker, target) = fight(1, 0);
         let here = Vec3::new(-1.9, 0.0, 0.0);
         world.get_mut(attacker).unwrap().position = here;
@@ -1237,7 +1237,7 @@ mod tests {
     /// vector's z read. A target standing well above the attacker is still straight ahead of it.
     #[test]
     fn the_lunges_cone_is_measured_on_the_ground() {
-        let open = |_: Vec2| Some(0.0);
+        let open = |_: Vec2, _: f32| Some(0.0);
         let (mut world, _, attacker, target) = fight(1, 0);
         world.get_mut(attacker).unwrap().position = Vec3::new(-1.9, 0.0, 0.0);
         world.get_mut(attacker).unwrap().set_facing(-90.0);
@@ -1283,7 +1283,7 @@ mod tests {
     /// 0x007A8B41 (0.25 m), 0x007A8B9C (30 degrees), 0x006A3C66 (DISABLE_MOVEMENT), 0x007A8B0C (−5).
     #[test]
     fn a_swing_lunges_to_its_ring_place_only_when_off_it_and_facing_the_target() {
-        let open = |_: Vec2| Some(0.0);
+        let open = |_: Vec2, _: f32| Some(0.0);
         let (mut world, _, attacker, target) = fight(1, 0);
         // The target at (2, 0); the attacker 1.9 m off along -x, facing +x (the engine angle -90).
         world.get_mut(attacker).unwrap().position = Vec3::new(-1.9, 0.0, 0.0);
@@ -1342,7 +1342,7 @@ mod tests {
                 &mut crate::world::game::human_spaces(&mut world),
                 attacker,
                 target,
-                &|_| None
+                &|_, _| None
             ),
             Err(crate::game::swing::NO_SPACE)
         );
@@ -1358,7 +1358,7 @@ mod tests {
     /// alone leave it to start and the attacker lunging (+0x6A, `IsRootMotionLunging` 0x006A3CB0).
     #[test]
     fn start_root_motion_lunge_0x006a3c50_only_disabled_movement_stops_it() {
-        let open = |_: Vec2| Some(0.0);
+        let open = |_: Vec2, _: f32| Some(0.0);
         let other = FLAG_MOVEMENT_DISABLED << 1;
         for (flags, lunges) in [
             (0, true),
