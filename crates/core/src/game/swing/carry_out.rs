@@ -193,7 +193,15 @@ impl AttackState {
         // may evade (the target's side of the gate is the evade's own).
         for r in s.reacts.iter_mut().filter(|r| !r.done && now >= r.at) {
             r.done = true;
-            let hand = s.swing.hands[r.hand.unwrap_or(0)];
+            // The record as it stands now, not as the swing began with it (`GetMainHandAttackRecord`,
+            // `GetOffHandAttackRecord` at the event, 0x006AB040).
+            let Some(hand) = f
+                .world
+                .get(object)
+                .map(|o| o.creature.attack.hands[r.hand.unwrap_or(0)])
+            else {
+                continue;
+            };
             if hand.result == crate::game::combat::attack::RESULT_MISS {
                 host.evade(hand.target);
             }
@@ -291,14 +299,24 @@ impl AttackState {
             }
             s.impacts[i].done = true;
             // An impact raises the blow of its own hand; a hand with no record raises none (the demon's "|Left" clips).
-            let mut blow = s.impacts[i]
-                .hand
-                .map_or_else(|| s.swing.clone(), |h| s.swing.of_hand(h));
+            // The hand's record is read from the creature as the event falls (`OnAnimEventAttackImpact` 0x006A6230 takes
+            // `GetMainHandAttackRecord` or `GetOffHandAttackRecord` then, and `RaiseAttackImpact` 0x006A6080 reads its
+            // result, target and effect): what a script has set since the swing began is what is raised, at the
+            // record's own target. A shot with no projectile keeps the records it was loosed with.
+            let (mut blow, struck) = match s.impacts[i].hand {
+                Some(h) => {
+                    let live = f.world.get(object).map(|o| o.creature.attack.hands);
+                    let mut blow = s.swing.clone();
+                    blow.hands = live.unwrap_or_default();
+                    (blow.of_hand(h), blow.hands[h].target)
+                }
+                None => (s.swing.clone(), target),
+            };
             // The weapon of its on-hit events: the off hand's where the event's string has "|Left" (`SwingIsMainHand`
             // 0x0069E690, called at 0x006A61A1).
             blow.left = !s.impacts[i].main_hand;
             // ATTACK_IMPACT per hand (`RaiseAttackImpact` 0x006A6080) and the weapons' on-hit events.
-            let results = strike(f, object, target, &blow, false);
+            let results = strike(f, object, struck, &blow, false);
             host.say(format!("{now:.2} s: object {object} strikes {target}: {results:?}"));
         }
         if now >= s.until {
@@ -1415,7 +1433,10 @@ mod tests {
     fn a_swing_asks_the_evade_of_a_miss_strikes_at_its_impact_and_ends_at_its_time() {
         let mut world = World::default();
         let (attacker, target, mut state) = attacking(&mut world, 0);
-        state.swing = Some(swinging(target, crate::game::combat::attack::RESULT_MISS));
+        let swing = swinging(target, crate::game::combat::attack::RESULT_MISS);
+        // The creature's own record: what the reaction and the impact read as they fall (0x006AB040, 0x006A6230).
+        world.get_mut(attacker).unwrap().creature.attack.hands = swing.swing.hands;
+        state.swing = Some(swing);
         let mut host = Recorded { now: 0.6, ..host() };
         let mut f = Functions::new(&mut world);
         let state = state.carry_out(&mut f, &mut host, attacker).expect("the swing goes on");

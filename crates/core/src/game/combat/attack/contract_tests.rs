@@ -457,7 +457,6 @@ fn p4_an_impact_event_named_left_raises_the_off_hands_record() {
 /// carries the hand's record as it stands at that moment, so a result a script sets after the swing began is the one
 /// raised.
 #[test]
-#[ignore = "closed by the reshape: the swing strikes from the records it copied at its start (SwingState::swing in swing/carry_out.rs), where the exe reads the creature's live record at the clip's event"]
 fn p4_the_impact_carries_the_record_as_it_stands_at_the_event() {
     let (mut s, a, t) = fight(CLOSE);
     answers(&mut s, a, HIT, 0);
