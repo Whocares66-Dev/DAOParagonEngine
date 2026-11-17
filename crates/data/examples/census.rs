@@ -5,11 +5,11 @@
 //! where the machine has them, and every call whose argument count is not the machine's.
 use daolib_sys::{Index, Ncs};
 use paragon_core::scripting::{
-    commands::arity_of,
+    commands::is_here,
     decode::{Fields, op_of},
     machine::Op,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 fn main() {
     let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
@@ -18,6 +18,9 @@ fn main() {
     let (mut scripts, mut partial, mut instructions) = (0, 0, 0usize);
     let mut refused: HashMap<String, usize> = HashMap::new();
     let mut calls: HashMap<u16, (usize, usize)> = HashMap::new();
+    // The counts each function is called with: one called with more than one is a function whose handler reads the
+    // call's count (an optional argument the scripts were compiled with or without).
+    let mut counts: BTreeMap<u16, BTreeSet<u8>> = BTreeMap::new();
     for name in &names {
         let Ok(script) = index.read(name).and_then(|b| Ncs::parse(&b)) else {
             println!("unread: {name}");
@@ -42,13 +45,7 @@ fn main() {
             };
             match op_of(&fields) {
                 Ok(Op::Action { command, args }) => {
-                    // A call whose count is not the machine's: refused in a run ("takes N arguments, given M").
-                    if arity_of(command).is_some_and(|wanted| wanted != args) {
-                        println!(
-                            "arity: {name} calls {command} with {args}, the machine takes {:?}",
-                            arity_of(command)
-                        );
-                    }
+                    counts.entry(command).or_default().insert(args);
                     let c = calls.entry(command).or_default();
                     c.0 += 1;
                     if called_here.insert(command) {
@@ -66,15 +63,18 @@ fn main() {
     for (why, n) in &refused {
         println!("refused {n}: {why}");
     }
+    for (command, counts) in counts.iter().filter(|c| c.1.len() > 1) {
+        println!("counts: {command} is called with {counts:?}");
+    }
     let mut calls: Vec<_> = calls.into_iter().collect();
     calls.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(b.1.0.cmp(&a.1.0)));
-    let here = calls.iter().filter(|c| arity_of(c.0).is_some()).count();
+    let here = calls.iter().filter(|c| is_here(c.0)).count();
     println!(
         "{} script functions called, {here} of them here; by the scripts calling each (number, scripts, calls, here):",
         calls.len()
     );
     for (command, (n, in_scripts)) in &calls {
-        let mark = if arity_of(*command).is_some() { "here" } else { "-" };
+        let mark = if is_here(*command) { "here" } else { "-" };
         println!("{command}\t{in_scripts}\t{n}\t{mark}");
     }
 }

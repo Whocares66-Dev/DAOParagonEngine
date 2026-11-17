@@ -116,9 +116,10 @@ impl Functions<'_> {
     }
 
     // SpawnBodyBag 0x0065E3A0: handler (DAOLib dev/script_commands)
-    pub(super) fn spawn_body_bag(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn spawn_body_bag(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let o = m.pop_object()?;
-        let force = m.pop_int()? != 0;
+        // SpawnBodyBag 672: bForce is popped only for more than 1 argument (0x0065E3D6).
+        let force = (if args >= 2 { m.pop_int()? } else { 0 }) != 0;
         spawn_body_bag(self, o, force);
         Ok(())
     }

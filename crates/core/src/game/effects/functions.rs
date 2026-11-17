@@ -103,7 +103,7 @@ impl Functions<'_> {
         }
     }
 
-    pub(crate) fn effect_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn effect_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         match command {
             // Effect 0x0065C460: handler (DAOLib dev/script_commands)
             EFFECT_COMMAND => {
@@ -259,7 +259,8 @@ impl Functions<'_> {
                 let target = m.pop_object()?;
                 let duration = m.pop_float()?;
                 let creator = m.pop_object()?;
-                let ability = m.pop_int()?;
+                // The ability is popped for more than 5 arguments alone (`5 < argc` at 0x0065CAB5), else it stays 0.
+                let ability = if args >= 6 { m.pop_int()? } else { 0 };
                 // A null effect: nothing applied (effect_access.md).
                 let Some(mut e) = e else { return Ok(()) };
                 // Only an object whose type byte (+0x14) is 6 (a creature), 10 (a placeable), 12 (an area of effect) or 4 (an
@@ -680,7 +681,8 @@ impl Functions<'_> {
                 // and the wide strings' (0x004C0DB0), which ownership does.
                 let id = m.pop_int()?;
                 let script = m.stack_pop_resource()?; // StackPopResource, 0x0066269D
-                let vfx = m.pop_int()?;
+                // The visual effect is popped for more than 2 arguments alone (`006626cc CMP argc,2 / JLE`), else 0.
+                let vfx = if args > 2 { m.pop_int()? } else { 0 };
                 // The creator is the caller's id itself wherever `GetGameObjectById` (0x005D5840 at 0x006627B2) answers it,
                 // an area and the module too but not the party, which the object array does not hold: `CGameEffect::SetCreator`
                 // (0x00A65250 at 0x006627C1) stores it as given, so an area of effect calling stays the creator, not its own
@@ -832,14 +834,14 @@ impl Functions<'_> {
                     self.world.add_event_delta_time(me, 0, delay, e, script);
                 }
             }
-            _ => unreachable!("arity() lists only these"),
+            _ => unreachable!("handles() lists only these"),
         }
         Ok(())
     }
 }
 
-pub(crate) fn arity(command: u16) -> Option<u8> {
-    Some(match command {
+pub(crate) fn handles(command: u16) -> bool {
+    match command {
         EFFECT_COMMAND
         | IS_EFFECT_VALID
         | GET_EFFECT_TYPE
@@ -849,7 +851,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | GET_EFFECT_FLAGS
         | GET_EFFECT_ANIMATION
         | GET_EFFECT_ID
-        | SET_IS_CURRENT_EFFECT_VALID => 1,
+        | SET_IS_CURRENT_EFFECT_VALID => true,
         SET_EFFECT_CREATOR
         | SET_EFFECT_ABILITY_ID
         | SET_EFFECT_FLAGS
@@ -860,8 +862,8 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | GET_EFFECT_STRING
         | REMOVE_EFFECT
         | REMOVE_EFFECTS_BY_CREATOR
-        | GET_LOCAL_EFFECT => 2,
-        GET_EFFECTS_FLAGS => 1, // GetEffectsFlags
+        | GET_LOCAL_EFFECT => true,
+        GET_EFFECTS_FLAGS => true, // GetEffectsFlags
         SET_EFFECT_INTEGER
         | SET_EFFECT_FLOAT
         | SET_EFFECT_OBJECT
@@ -873,23 +875,25 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | GET_HAS_EFFECTS
         | GET_EFFECTS_BY_CREATOR
         | SET_LOCAL_EFFECT
-        | REMOVE_ALL_EFFECTS => 3,
-        REMOVE_EFFECTS_BY_PARAMETERS => 4,
-        ENGINE_APPLY_EFFECT_ON_OBJECT | ENGINE_APPLY_EFFECT_AT_LOCATION | APPLY_EFFECT_VISUAL_EFFECT | GET_EFFECTS => 6,
-        HAS_DEATH_EFFECT => 2,
-        GET_CURRENT_EFFECT => 0,
-        EFFECT_DAMAGE => 4,                                                // EffectDamage
-        EFFECT_AREA_OF_EFFECT => 3,                                        // EffectAreaOfEffect
-        EFFECT_MODIFY_PROPERTY | EFFECT_MODIFY_PROPERTY_HOSTILE => 6, // EffectModifyProperty, EffectModifyPropertyHostile
-        EFFECT_IMPACT => 5,                                           // EffectImpact
-        APPLY_EFFECT_MODIFY_PROPERTY | REMOVE_EFFECT_MODIFY_PROPERTY => 1, // ApplyEffectModifyProperty, RemoveEffectModifyProperty
-        ENGINE_APPLY_EFFECT_ON_PARTY => 6,                                 // Engine_ApplyEffectOnParty
-        SIGNAL_DAMAGE | SET_PROJECTILE_IMPACT_EVENT => 2,                  // SignalDamage, SetProjectileImpactEvent
-        FIRE_HOMING_PROJECTILE => 5,                                       // FireHomingProjectile
-        FIRE_PROJECTILE => 6,                                              // FireProjectile
-        SET_INDIVIDUAL_IMPACT_AOE_EVENT => 5,                              // SetIndividualImpactAOEEvent
-        _ => return None,
-    })
+        | REMOVE_ALL_EFFECTS => true,
+        REMOVE_EFFECTS_BY_PARAMETERS => true,
+        ENGINE_APPLY_EFFECT_ON_OBJECT | ENGINE_APPLY_EFFECT_AT_LOCATION | APPLY_EFFECT_VISUAL_EFFECT | GET_EFFECTS => {
+            true
+        }
+        HAS_DEATH_EFFECT => true,
+        GET_CURRENT_EFFECT => true,
+        EFFECT_DAMAGE => true,                                                // EffectDamage
+        EFFECT_AREA_OF_EFFECT => true,                                        // EffectAreaOfEffect
+        EFFECT_MODIFY_PROPERTY | EFFECT_MODIFY_PROPERTY_HOSTILE => true, // EffectModifyProperty, EffectModifyPropertyHostile
+        EFFECT_IMPACT => true,                                           // EffectImpact
+        APPLY_EFFECT_MODIFY_PROPERTY | REMOVE_EFFECT_MODIFY_PROPERTY => true, // ApplyEffectModifyProperty, RemoveEffectModifyProperty
+        ENGINE_APPLY_EFFECT_ON_PARTY => true,                                 // Engine_ApplyEffectOnParty
+        SIGNAL_DAMAGE | SET_PROJECTILE_IMPACT_EVENT => true,                  // SignalDamage, SetProjectileImpactEvent
+        FIRE_HOMING_PROJECTILE => true,                                       // FireHomingProjectile
+        FIRE_PROJECTILE => true,                                              // FireProjectile
+        SET_INDIVIDUAL_IMPACT_AOE_EVENT => true,                              // SetIndividualImpactAOEEvent
+        _ => false,
+    }
 }
 
 #[cfg(test)]

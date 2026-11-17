@@ -53,6 +53,7 @@ pub fn set_location_orientation(l: Location, v: Vec3) -> Location {
 pub(crate) const OBJECTS: u8 = 0x43;
 
 /// The type bytes of an item property's handle and a player's (ENGINE_STRUCTURE_4 and 5).
+#[cfg(test)]
 pub(crate) const ITEM_PROPERTY: u8 = 0x14;
 pub(crate) const PLAYER: u8 = 0x15;
 /// The player handle GetLocalPlayer (0x00656EF0) pushes for an object with no variable table, or none found: the 32-bit
@@ -511,19 +512,19 @@ impl World {
 }
 
 /// The arguments the object, place and space functions take (script.ldf).
-pub(crate) fn arity(command: u16) -> Option<u8> {
+pub(crate) fn handles(command: u16) -> bool {
     // A 0 in FIELDS is no function (0 is PrintInteger).
     if command == PRINT_INTEGER {
-        return None;
+        return false;
     }
     if FIELDS.iter().any(|f| f.0 == command) || TEXTS.iter().any(|t| t.0 == command) {
-        return Some(1);
+        return true;
     }
     if FIELDS.iter().any(|f| f.1 == command) {
-        return Some(2);
+        return true;
     }
-    Some(match command {
-        DIALOG_IS_AMBIENT | GET_PC_SPEAKER | GET_CONVERSATION_ENTRY_PARAMETER => 0, // DialogIsAmbient, GetPCSpeaker, GetConversationEntryParameter
+    match command {
+        DIALOG_IS_AMBIENT | GET_PC_SPEAKER | GET_CONVERSATION_ENTRY_PARAMETER => true, // DialogIsAmbient, GetPCSpeaker, GetConversationEntryParameter
         IS_DESTROYABLE
         | DEPRECATED_GET_MAX_HEALTH
         | GET_ORIENTATION
@@ -532,12 +533,12 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | GET_VISUAL_EFFECT_LOCATION
         | GET_CREATURES_IN_AOE
         | GET_PLACEABLE_BASE_TYPE
-        | CLEAR_AMBIENT_DIALOGS => 1, // IsDestroyable, ..., ClearAmbientDialogs
+        | CLEAR_AMBIENT_DIALOGS => true, // IsDestroyable, ..., ClearAmbientDialogs
         GET_PLOT_ACTION_STATE
         | GET_PLOT_ACTION_COUNT
         | SET_PLOT_ACTION_SET
         | SET_PLOT_ACTIONS_ENABLED
-        | GET_PLOT_GUID => 1, // GetPlotActionState, ..., GetPlotGUID
+        | GET_PLOT_GUID => true, // GetPlotActionState, ..., GetPlotGUID
         GET_TEAM
         | IS_OBJECT_HOSTILE
         | DESTROY_OBJECT
@@ -546,7 +547,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | SET_TAG
         | SET_ORIENTATION
         | GET_ANGLE_BETWEEN_OBJECTS
-        | SET_FACING_POSITION => 2, // GetTeam, ..., SetFacingPosition
+        | SET_FACING_POSITION => true, // GetTeam, ..., SetFacingPosition
         SET_LOCATION_POSITION
         | SET_LOCATION_FACING
         | GET_MELEE_RING_POSITION
@@ -555,29 +556,29 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | IS_IN_AOE
         | DO_AREA_TRANSITION
         | SET_PLOT_ACTION_STATE
-        | SET_PLOT_ACTION_COUNT => 2, // SetLocationPosition, ..., SetPlotActionCount
-        GET_PLOT_SUMMARY | GET_PLOT_FLAG_REWARD_ID | GET_LOCAL_RESOURCE | GET_M2DA_ROWS => 2, // GetPlotSummary, ..., GetM2DARows
-        SET_DESTROYABLE => 2,                                                                 // SetDestroyable
-        GET_AOE_FLAGS => 1,                                                                   // GetAOEFlags
-        SET_AOE_FLAGS => 2,                                                                   // SetAOEFlags
-        IS_LOCATION_SAFE => 1,                                                                // IsLocationSafe
-        SET_LOCATION_AREA | SET_LOCATION_ORIENTATION | CHECK_LINE_OF_SIGHT_VECTOR => 2, // SetLocationArea, ..., CheckLineOfSightVector
-        GET_LOCAL_LOCATION | GET_LOCAL_PLAYER | GET_LOCAL_ITEM_PROPERTY => 2, // GetLocalLocation, Player, ItemProperty
-        SET_LOCAL_LOCATION | SET_LOCAL_PLAYER | SET_LOCAL_ITEM_PROPERTY => 3, // SetLocalLocation, Player, ItemProperty
+        | SET_PLOT_ACTION_COUNT => true, // SetLocationPosition, ..., SetPlotActionCount
+        GET_PLOT_SUMMARY | GET_PLOT_FLAG_REWARD_ID | GET_LOCAL_RESOURCE | GET_M2DA_ROWS => true, // GetPlotSummary, ..., GetM2DARows
+        SET_DESTROYABLE => true,                                                                 // SetDestroyable
+        GET_AOE_FLAGS => true,                                                                   // GetAOEFlags
+        SET_AOE_FLAGS => true,                                                                   // SetAOEFlags
+        IS_LOCATION_SAFE => true,                                                                // IsLocationSafe
+        SET_LOCATION_AREA | SET_LOCATION_ORIENTATION | CHECK_LINE_OF_SIGHT_VECTOR => true, // SetLocationArea, ..., CheckLineOfSightVector
+        GET_LOCAL_LOCATION | GET_LOCAL_PLAYER | GET_LOCAL_ITEM_PROPERTY => true, // GetLocalLocation, Player; ItemProperty, the exe's null slot
+        SET_LOCAL_LOCATION | SET_LOCAL_PLAYER | SET_LOCAL_ITEM_PROPERTY => true, // SetLocalLocation, Player; ItemProperty, the exe's null slot
         UT_GET_NEAREST_OBJECT_BY_TAG
         | SET_POSITION
         | SET_FACING_OBJECT
         | BEGIN_CONVERSATION
         | SET_LOCAL_RESOURCE
         | GET_M2DA_ROW_ID_FROM_ROW_INDEX
-        | GET_HASHED_M2DA_INT => 3, // UT_GetNearestObjectByTag, ..., GetHashedM2DAInt
-        SET_OBJECT_ACTIVE | SET_PLACEABLE_ACTION_RESULT => 4, // SetObjectActive, SetPlaceableActionResult
-        GET_CLUSTER_CENTER | SET_PLOT_ACTION_COOLDOWN => 5,   // GetClusterCenter, SetPlotActionCooldown
-        CREATE_OBJECT => 6,                                   // CreateObject
-        GET_OBJECTS_IN_SHAPE => 7,                            // GetObjectsInShape
-        FILTER_OBJECTS_IN_SHAPE => 8,                         // FilterObjectsInShape
-        _ => return None,
-    })
+        | GET_HASHED_M2DA_INT => true, // UT_GetNearestObjectByTag, ..., GetHashedM2DAInt
+        SET_OBJECT_ACTIVE | SET_PLACEABLE_ACTION_RESULT => true, // SetObjectActive, SetPlaceableActionResult
+        GET_CLUSTER_CENTER | SET_PLOT_ACTION_COOLDOWN => true,   // GetClusterCenter, SetPlotActionCooldown
+        CREATE_OBJECT => true,                                   // CreateObject
+        GET_OBJECTS_IN_SHAPE => true,                            // GetObjectsInShape
+        FILTER_OBJECTS_IN_SHAPE => true,                         // FilterObjectsInShape
+        _ => false,
+    }
 }
 
 /// The dog's tag, the literal SetName compares an object's tag with (0x0066BA00, `0066babf`).

@@ -257,7 +257,7 @@ const CONTRACTS: &[Contract] = &[
         family: "creature_commands/locations",
         command: VECTOR,
         pops: &[Float, Float, Float],
-        pushes: 1,
+        pushes: 3, // one StackPushVector (0x00A2D6D0): three float cells
     },
     // 0x0065BDE0
     Contract {
@@ -408,6 +408,19 @@ const CONTRACTS: &[Contract] = &[
     },
 ];
 
+/// The rows whose handler tests the call's count before its last pop (`CMP argc,N` and a jump over the pop: the
+/// addresses are at each handler's pop): that cell is taken at the full count alone.
+const COUNT_READERS: &[u16] = &[
+    SET_PLOT_ACTION_COOLDOWN,
+    GET_TEAM,
+    SET_FACING_OBJECT,
+    GET_M2DA_ROW_ID_FROM_ROW_INDEX,
+    BEGIN_TRAINING_STEP,
+    SET_LOAD_HINT,
+    SET_COOLDOWN,
+    SET_QUICKSLOT,
+];
+
 /// The cell left under a command's arguments by the script that called it.
 const BELOW: i32 = 77;
 
@@ -454,7 +467,6 @@ fn a_cell_of_the_wrong_type_fails_the_command() {
 /// The typed pop that fails takes nothing: the type is tested before `CVirtualMachineStack::Truncate` (0x00A2F3C0), so
 /// the cell of another type is still on the stack when the handler answers -639.
 #[test]
-#[ignore = "until the machine's typed pops leave a cell of another type where it is"]
 fn a_cell_of_the_wrong_type_stays_on_the_stack() {
     let failures = failing(|c| {
         let mut given = cells(c);
@@ -482,7 +494,6 @@ fn ran_whole(c: &Contract, result: Result<(), String>, stack: Vec<Value>) -> Res
 
 /// A count above the handler's own pops changes nothing: the handler takes its cells and the rest stay where they were.
 #[test]
-#[ignore = "until the handlers read their own counts: the arity check refuses the call"]
 fn a_count_above_the_handlers_pops_is_not_looked_at() {
     let failures = failing(|c| {
         let (result, stack) = run(c, cells(c), c.pops.len() as u8 + 1);
@@ -493,9 +504,11 @@ fn a_count_above_the_handlers_pops_is_not_looked_at() {
 
 /// A count below the handler's own pops changes nothing either: the handler pops what its code pops, whatever the count.
 #[test]
-#[ignore = "until the handlers read their own counts: the arity check refuses the call"]
 fn a_count_below_the_handlers_pops_is_not_looked_at() {
     let failures = failing(|c| {
+        if COUNT_READERS.contains(&c.command) {
+            return Ok(());
+        }
         let (result, stack) = run(c, cells(c), c.pops.len() as u8 - 1);
         ran_whole(c, result, stack)
     });
@@ -505,9 +518,11 @@ fn a_count_below_the_handlers_pops_is_not_looked_at() {
 /// With fewer cells than it pops, the handler takes the caller's cell beneath where its type fits and fails where it
 /// does not: nothing guards the cells under a call.
 #[test]
-#[ignore = "until the handlers read their own counts: the arity check refuses the call"]
 fn a_handler_short_of_cells_pops_the_callers() {
     let failures = failing(|c| {
+        if COUNT_READERS.contains(&c.command) {
+            return Ok(());
+        }
         let mut given = cells(c);
         given.remove(0); // the last popped is missing: that pop meets BELOW, an int
         let (result, stack) = run(c, given, c.pops.len() as u8 - 1);
@@ -518,4 +533,74 @@ fn a_handler_short_of_cells_pops_the_callers() {
         }
     });
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// A handler that tests the count takes its last cell at the full count and leaves it at one less, running whole
+/// either way: the argument it did not pop keeps the value the handler began with.
+#[test]
+fn a_handler_that_tests_the_count_leaves_its_last_cell_at_a_shorter_count() {
+    let failures = failing(|c| {
+        if !COUNT_READERS.contains(&c.command) {
+            return Ok(());
+        }
+        let (result, stack) = run(c, cells(c), c.pops.len() as u8);
+        ran_whole(c, result, stack)?;
+        let (result, stack) = run(c, cells(c), c.pops.len() as u8 - 1);
+        result?;
+        let last = c.pops.last().unwrap().value();
+        if stack.len() == 2 + c.pushes && stack[0] == Value::Int(BELOW) && stack[1] == last {
+            Ok(())
+        } else {
+            Err(format!("left {stack:?}"))
+        }
+    });
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The numbers `CVirtualMachineCommands::InitializeCommands` (0x00675210) registers with a null handler (`PUSH 0x0` before
+/// the number's push and the call of 0x0064DD40): 135.
+const NULL_HANDLERS: [u16; 135] = [
+    93, 94, 249, 250, 251, 255, 256, 257, 258, 259, 260, 261, 262, 265, 266, 267, 268, 271, 272, 274, 277, 278, 280,
+    281, 282, 283, 284, 285, 288, 289, 290, 292, 293, 294, 297, 298, 302, 402, 407, 412, 414, 415, 417, 418, 419, 420,
+    421, 422, 423, 424, 425, 426, 427, 428, 429, 430, 431, 432, 437, 439, 441, 442, 472, 473, 474, 475, 476, 482, 483,
+    489, 490, 491, 492, 493, 494, 495, 496, 497, 498, 499, 501, 503, 505, 506, 507, 508, 509, 510, 511, 512, 514, 515,
+    516, 517, 518, 519, 520, 521, 523, 524, 531, 532, 537, 542, 543, 548, 549, 552, 553, 554, 555, 558, 564, 565, 567,
+    568, 570, 571, 572, 573, 574, 575, 576, 577, 583, 584, 588, 589, 590, 591, 592, 649, 650, 664, 666,
+];
+
+/// The numbers below 863 that `InitializeCommands` never registers, their slots null as the table was made: 36.
+const NEVER_REGISTERED: [u16; 36] = [
+    10, 65, 68, 71, 74, 77, 80, 86, 89, 92, 95, 142, 163, 225, 247, 279, 527, 528, 556, 557, 651, 654, 668, 670, 671,
+    678, 679, 692, 709, 710, 711, 717, 718, 729, 785, 786,
+];
+
+/// `ExecuteCommand` (0x0064DD60) answers -642 for a null slot before the handler (`JZ` at 0x0064DD76), and for a number at
+/// or past the table's bound 0x35F (`JGE` at 0x0064DD64): the script fails and no cell is taken.
+#[test]
+fn a_number_with_no_handler_fails_the_script_and_pops_nothing() {
+    let cells = vec![
+        Value::Int(0),
+        Value::Object(OBJECT_INVALID),
+        Value::Int(0),
+        Value::Int(0),
+    ];
+    let table_bound = 0x35F;
+    let mut wrong = Vec::new();
+    for &command in NULL_HANDLERS
+        .iter()
+        .chain(&NEVER_REGISTERED)
+        .chain(&[table_bound, u16::MAX])
+    {
+        let mut world = World::default();
+        let mut f = Functions::new(&mut world);
+        let mut m = Machine::default();
+        for c in &cells {
+            m.push(c.clone());
+        }
+        let result = f.call(&mut m, command, 2);
+        if result.is_ok() || m.stack() != cells {
+            wrong.push(command);
+        }
+    }
+    assert!(wrong.is_empty(), "handled here, null in the exe: {wrong:?}");
 }

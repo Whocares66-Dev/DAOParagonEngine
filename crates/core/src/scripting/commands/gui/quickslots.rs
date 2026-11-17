@@ -4,14 +4,17 @@ use crate::gui::quickbar::{QUICKBARS, set_quickslot};
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use std::sync::Arc;
 
 impl Functions<'_> {
-    pub(super) fn set_quickslot(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_quickslot(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetQuickslot (0x0066B690 to CCCreatureStats 0x0071F230): object, slot, ability, the item's tag.
         let o = m.pop_object()?;
         let slot = m.pop_int()?;
         let ability = m.pop_int()?;
-        let tag = m.pop_string()?;
+        // SETQUICKSLOT 0x0066B690 (COMMAND_SETQUICKSLOT 748): the item's tag is popped for more than 3 arguments alone,
+        // else it stays the empty string (`CMP argc,3 / JLE` at 0x0066B72A).
+        let tag = if args > 3 { m.pop_string()? } else { Arc::from("") };
         set_quickslot(self, o, slot, ability, &tag, "");
         Ok(())
     }

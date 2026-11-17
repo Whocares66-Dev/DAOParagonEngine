@@ -49,7 +49,7 @@ impl Functions<'_> {
             FIND_SUB_STRING => self.find_sub_string(m),
             RESOURCE_TO_STRING => self.resource_to_string(m),
             PRINT_RESOURCE => self.print_resource(m),
-            _ => unreachable!("arity() lists only these"),
+            _ => unreachable!("handles() lists only these"),
         }
     }
 }

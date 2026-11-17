@@ -133,12 +133,14 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_facing_object(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_facing_object(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // bInvert TRUE (the default) faces the target; FALSE turns the other way, as the
         // ballista's script (cli220ip_ballista_top) uses it for a model built backwards.
         let o = m.pop_object()?;
         let target = m.pop_object()?;
-        let toward = m.pop_int()? != 0;
+        // SETFACINGOBJECT 0x00655790 (command 24): bInvert is popped for more than 2 arguments alone (`006557de CMP
+        // argc,2 / JLE`), else it stays 1, toward the target (set at 0x006557E2).
+        let toward = (if args > 2 { m.pop_int()? } else { 1 }) != 0;
         // SetFacingObject 0x00655790, as SetFacingPosition; the same spot is east, or west when facing away (the
         // normalized 3D direction negated, 0x006558C9). Both ids must be objects: an area, the module or the party is
         // found by `GetGameObjectById` (0x0065580B, 0x0065581D) but its slot 0x18 (AsCCObject, 0x00655833 and

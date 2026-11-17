@@ -210,7 +210,6 @@ mod tests {
         w.interface.graphics_detail_level = 1;
         let stack = crate::test_support::call_counted(&mut w, hero, GET_GRAPHICS_DETAIL_LEVEL, &[I(7)], 0);
         assert_eq!(stack, [I(7), I(1)]);
-        assert_eq!(crate::gui::script_commands::arity(GET_GRAPHICS_DETAIL_LEVEL), Some(0));
     }
 
     /// `ScriptCommand::GETGRAPHICSDETAILLEVEL` 0x00654CE0 answers 3, the game's highest level, until the host sets the

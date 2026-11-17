@@ -139,14 +139,15 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_creatures_in_melee_ring(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn get_creatures_in_melee_ring(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetCreaturesInMeleeRing: the perceived bodies standing on the owner's ring (melee_ring.rs).
         let owner = m.pop_object()?;
         let start = m.pop_float()?;
         let end = m.pop_float()?;
         // The filter runs for exactly 1 (`0x0067143E CMP [ESP+0x20],1 / JNZ`), not any nonzero flag.
         let hostile_only = m.pop_int()? == HOSTILE_ONLY_FLAG; // StackPopInteger called at 0x0067138F
-        let ring = m.pop_int()?; // StackPopInteger called at 0x006713AE
+        // GetCreaturesInMeleeRing 205 (0x006712F0): the ring is popped for more than 4 arguments alone (`0x006713A1`), else 0.
+        let ring = if args > 4 { m.pop_int()? } else { 0 }; // StackPopInteger called at 0x006713AE
         let found =
             crate::game::combat::melee_ring::creatures_in_ring(self.world, owner, start, end, hostile_only, ring)
                 .into_iter()

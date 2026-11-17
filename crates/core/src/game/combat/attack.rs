@@ -38,13 +38,13 @@ pub const RESULT_DEATHBLOW: i32 = 4;
 pub const FAILED: i32 = -1;
 pub const TARGET_DESTROYED: i32 = -7;
 
-/// The arguments the attack functions take (script.ldf).
-pub(crate) fn arity(command: u16) -> Option<u8> {
-    Some(match command {
-        SET_ATTACK_RESULT => 5, // SetAttackResult
-        SET_ATTACK_DURATION | SET_AIM_LOOP_DURATION | GET_ATTACK_IMPACT_DAMAGE_EFFECT => 2, // SetAttackDuration, SetAimLoopDuration, GetAttackImpactDamageEffect
-        _ => return None,
-    })
+/// The attack functions (script.ldf).
+pub(crate) fn handles(command: u16) -> bool {
+    match command {
+        SET_ATTACK_RESULT => true, // SetAttackResult
+        SET_ATTACK_DURATION | SET_AIM_LOOP_DURATION | GET_ATTACK_IMPACT_DAMAGE_EFFECT => true, // SetAttackDuration, SetAimLoopDuration, GetAttackImpactDamageEffect
+        _ => false,
+    }
 }
 
 /// The attack command's contracts: how `Commands::AttackStart` (0x00742FD0) chooses the approach and its range

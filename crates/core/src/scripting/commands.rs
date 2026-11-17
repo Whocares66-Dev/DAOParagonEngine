@@ -1,114 +1,21 @@
-//! The engine's script functions (dev/plan.md, workstream 3), by their numbers in script.ldf. The
-//! compiler pushes every parameter, the defaults too, so a command's argument count is its
-//! declaration's; a call with another count is an error, not a guess.
+//! The engine's script functions (dev/plan.md, workstream 3), by their numbers in script.ldf. A call hands its handler
+//! the command's number and the instruction's argument count and checks neither
+//! (`CVirtualMachineCommands::ExecuteCommand` 0x0064DD60): a handler pops what its own code pops, and one with an
+//! optional last argument pops it under its own test of the count.
 //!
 //! Here so far: printing, conversions, strings, local variables, objects by tag and their
 //! fields, `Random`, and events. Each family is added as the scripts in reach call it.
 
 use crate::scripting::commands::names::{
-    ADD_COMMAND,
-    ADJUST_FOLLOWER_APPROVAL,
-    BEGIN_TRAINING_STEP,
-    CHAR_GEN_CLEAR_ABILITY_LIST,
-    DELAY_EVENT,
-    DEPRECATED_EXECUTE_SCRIPT,
-    DISPLAY_FLOATY_MESSAGE,
-    // The arguments a command takes, by its declaration in script.ldf: None for one not here.
-    // ApplyEffectOnObject's command id: InitializeCommands registers its handler 0x0065CA20 with the PUSH at 0x00678962, whose
-    // immediate (0x00678963) is the id.
-    EFFECT_AREA_OF_EFFECT,
-    ENGINE_APPLY_EFFECT_ON_OBJECT,
-    EVENT as EVENT_COMMAND,
-    FLOAT_TO_INT,
-    FLOAT_TO_STRING,
-    // GetEventInteger's command id, from script.ldf (handler ScriptCommand::GETEVENTINTEGER 0x00650740; registered by the PUSH at 0x00675C4B, its immediate at 0x00675C4C).
-    GET_AREA,
-    GET_CREATURES_IN_MELEE_RING,
-    GET_CURRENT_EVENT,
-    GET_EVENT_CREATOR,
-    GET_EVENT_FLOAT,
-    GET_EVENT_INTEGER,
-    // GetEventObject's command id: the PUSH at 0x00675C97, immediate at 0x00675C98, registers handler 0x00650990.
-    GET_EVENT_OBJECT,
-    GET_EVENT_STRING,
-    GET_EVENT_TARGET,
-    GET_EVENT_TYPE,
-    GET_ITEM_IN_EQUIP_SLOT,
-    GET_ITEMS_IN_INVENTORY,
-    GET_LOCAL_EVENT,
-    GET_LOCAL_FLOAT,
-    GET_LOCAL_INT,
-    GET_LOCAL_OBJECT,
-    GET_LOCAL_STRING,
-    GET_M2DA_FLOAT,
-    GET_M2DA_INT,
-    GET_M2DA_RESOURCE,
-    GET_M2DA_ROW_ID_FROM_ROW_INDEX,
-    GET_M2DA_ROWS,
-    GET_M2DA_STRING,
-    GET_MODULE,
-    GET_OBJECT_ACTIVE,
-    GET_OBJECT_BY_TAG,
-    GET_OBJECT_TYPE,
-    GET_OBJECTS_IN_AREA,
-    GET_PARTY_PLOT_FLAG,
-    GET_REMAINING_COOLDOWN,
-    GET_RES_REF,
-    GET_STRING_LENGTH,
-    GET_TAG,
-    GET_TEAM,
-    HANDLE_EVENT,
-    HIGHLIGHT_GUI_ELEMENT,
-    INT_TO_FLOAT,
-    INT_TO_STRING,
-    IS_EVENT_VALID,
-    IS_OBJECT_VALID,
-    IS_PACKAGE_LOADED,
-    PLAY_SOUND_SET,
-    PRINT_FLOAT,
-    PRINT_INTEGER,
-    PRINT_OBJECT,
-    // PrintToLogWindow's command id, from script.ldf (handler ScriptCommand::PRINTTOLOGWINDOW 0x0064E370; registered by the PUSH at 0x00675357, its immediate at 0x00675358).
-    PRINT_STRING,
-    PRINT_TO_LOG,
-    PRINT_TO_LOG_AND_FLUSH,
-    PRINT_TO_LOG_WINDOW,
-    PRINT_VECTOR,
-    PROBE,
-    RANDOM,
-    // SendGameEventRunDatabase's command id, from script.ldf (handler ScriptCommand::SENDGAMEEVENTTORUNDB 0x0064E4E0; registered by the PUSH at 0x00675396, its immediate at 0x00675397).
-    // SetAbilityResult's command id: the PUSH at 0x006781B1, immediate at 0x006781B2, registers handler 0x0065E050.
-    REMOVE_ITEM,
-    REMOVE_ITEMS_BY_TAG,
-    REQUEST_TARGET,
-    SEND_GAME_EVENT_RUN_DATABASE,
-    SET_ABILITY_RESULT,
-    SET_CAN_LEVEL_UP,
-    SET_COOLDOWN,
-    SET_DEATH_HINT,
-    SET_EVENT_CREATOR,
-    SET_EVENT_FLOAT,
-    SET_EVENT_INTEGER,
-    SET_EVENT_OBJECT,
-    SET_EVENT_STRING,
-    SET_EVENT_TYPE,
-    SET_FACING_OBJECT,
-    SET_LOAD_HINT,
-    SET_LOCAL_EVENT,
-    SET_LOCAL_FLOAT,
-    SET_LOCAL_INT,
-    SET_LOCAL_OBJECT,
-    SET_LOCAL_STRING,
-    SET_PARTY_PLOT_FLAG,
-    SET_PLOT_ACTION_COOLDOWN,
-    SET_QUICKSLOT,
-    SET_WORLD_MAP_LOCATION_STATUS,
-    SHOW_AREA_UNLOCKED_NOTIFICATION,
-    SHOW_START_MENU,
-    SIGNAL_EVENT,
-    SPAWN_BODY_BAG,
-    STRING_TO_INT,
-    WORLD_MAP_START_TRAVELLING,
+    DELAY_EVENT, DEPRECATED_EXECUTE_SCRIPT, EVENT as EVENT_COMMAND, FLOAT_TO_INT, FLOAT_TO_STRING, GET_AREA,
+    GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_FLOAT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_STRING,
+    GET_EVENT_TARGET, GET_EVENT_TYPE, GET_LOCAL_EVENT, GET_LOCAL_FLOAT, GET_LOCAL_INT, GET_LOCAL_OBJECT,
+    GET_LOCAL_STRING, GET_MODULE, GET_OBJECT_ACTIVE, GET_OBJECT_BY_TAG, GET_OBJECT_TYPE, GET_RES_REF,
+    GET_STRING_LENGTH, GET_TAG, HANDLE_EVENT, INT_TO_FLOAT, INT_TO_STRING, IS_EVENT_VALID, IS_OBJECT_VALID,
+    IS_PACKAGE_LOADED, PRINT_FLOAT, PRINT_INTEGER, PRINT_OBJECT, PRINT_STRING, PRINT_TO_LOG, PRINT_TO_LOG_AND_FLUSH,
+    PRINT_TO_LOG_WINDOW, PRINT_VECTOR, PROBE, RANDOM, REQUEST_TARGET, SEND_GAME_EVENT_RUN_DATABASE, SET_EVENT_CREATOR,
+    SET_EVENT_FLOAT, SET_EVENT_INTEGER, SET_EVENT_OBJECT, SET_EVENT_STRING, SET_EVENT_TYPE, SET_LOCAL_EVENT,
+    SET_LOCAL_FLOAT, SET_LOCAL_INT, SET_LOCAL_OBJECT, SET_LOCAL_STRING, SIGNAL_EVENT, STRING_TO_INT,
 };
 use std::sync::Arc;
 
@@ -354,40 +261,40 @@ impl<'a> Functions<'a> {
     }
 }
 
-fn arity(command: u16) -> Option<u8> {
-    Some(match command {
-        PRINT_INTEGER | PRINT_STRING => 2, // PrintInteger, PrintString (the value, bPrepend)
-        PRINT_FLOAT => 4,                  // PrintFloat (fFloat, nWidth, nDecimals, bPrepend)
-        PRINT_TO_LOG => 1,                 // PrintToLog
-        PRINT_OBJECT | PRINT_VECTOR => 2,  // PrintObject, PrintVector (the value, bPrepend)
-        PRINT_TO_LOG_AND_FLUSH => 1,       // PrintToLogAndFlush
-        PROBE => 2,                        // Probe (sOutput, fValue)
-        DEPRECATED_EXECUTE_SCRIPT => 2,    // Deprecated_ExecuteScript (rScript, oTarget)
-        RANDOM => 1,                       // Random
-        48..=STRING_TO_INT => 1,           // IntToFloat, FloatToInt, IntToString, StringToInt
-        FLOAT_TO_STRING => 3,              // FloatToString (fFloat, nWidth, nDecimals)
-        GET_LOCAL_INT | GET_LOCAL_FLOAT | GET_LOCAL_STRING | GET_LOCAL_OBJECT => 2, // GetLocalInt, GetLocalFloat, GetLocalString, GetLocalObject
-        SET_LOCAL_INT | SET_LOCAL_FLOAT | SET_LOCAL_STRING | SET_LOCAL_OBJECT => 3, // SetLocalInt, SetLocalFloat, SetLocalString, SetLocalObject
-        PRINT_TO_LOG_WINDOW => 2,                                                   // PrintToLogWindow
-        GET_STRING_LENGTH => 1,                                                     // GetStringLength
-        GET_OBJECT_ACTIVE => 1,                                                     // GetObjectActive
-        206..=GET_TAG => 1,                  // IsObjectValid, GetObjectType, GetResRef, GetTag
-        GET_OBJECT_BY_TAG => 2,              // GetObjectByTag
-        GET_LOCAL_EVENT => 2,                // GetLocalEvent
-        SET_LOCAL_EVENT => 3,                // SetLocalEvent
-        SIGNAL_EVENT => 3,                   // SignalEvent (oObject, evEvent, bProcessImmediate)
-        EVENT_COMMAND | IS_EVENT_VALID => 1, // Event, IsEventValid
-        GET_CURRENT_EVENT => 0,              // GetCurrentEvent
-        GET_EVENT_CREATOR | GET_EVENT_TYPE | GET_EVENT_TARGET => 1, // GetEventCreator, GetEventType, GetEventTarget
-        SET_EVENT_CREATOR | SET_EVENT_TYPE => 2, // SetEventCreator, SetEventType
-        GET_EVENT_INTEGER | GET_EVENT_FLOAT | GET_EVENT_OBJECT | GET_EVENT_STRING => 2, // GetEventInteger, Float, Object, String
-        SET_EVENT_INTEGER | SET_EVENT_FLOAT | SET_EVENT_OBJECT | SET_EVENT_STRING => 3, // SetEventInteger, Float, Object, String
-        HANDLE_EVENT => 2, // HandleEvent (evEvent, rScriptName)
-        DELAY_EVENT => 4,  // DelayEvent (fSeconds, oObject, evEvent, scriptname)
-        GET_AREA => 1,     // GetArea
-        GET_MODULE => 0,   // GetModule
-        _ => return None,
-    })
+fn handles(command: u16) -> bool {
+    match command {
+        PRINT_INTEGER | PRINT_STRING => true, // PrintInteger, PrintString (the value, bPrepend)
+        PRINT_FLOAT => true,                  // PrintFloat (fFloat, nWidth, nDecimals, bPrepend)
+        PRINT_TO_LOG => true,                 // PrintToLog
+        PRINT_OBJECT | PRINT_VECTOR => true,  // PrintObject, PrintVector (the value, bPrepend)
+        PRINT_TO_LOG_AND_FLUSH => true,       // PrintToLogAndFlush
+        PROBE => true,                        // Probe (sOutput, fValue)
+        DEPRECATED_EXECUTE_SCRIPT => true,    // Deprecated_ExecuteScript (rScript, oTarget)
+        RANDOM => true,                       // Random
+        48..=STRING_TO_INT => true,           // IntToFloat, FloatToInt, IntToString, StringToInt
+        FLOAT_TO_STRING => true,              // FloatToString (fFloat, nWidth, nDecimals)
+        GET_LOCAL_INT | GET_LOCAL_FLOAT | GET_LOCAL_STRING | GET_LOCAL_OBJECT => true, // GetLocalInt, GetLocalFloat, GetLocalString, GetLocalObject
+        SET_LOCAL_INT | SET_LOCAL_FLOAT | SET_LOCAL_STRING | SET_LOCAL_OBJECT => true, // SetLocalInt, SetLocalFloat, SetLocalString, SetLocalObject
+        PRINT_TO_LOG_WINDOW => true,                                                   // PrintToLogWindow
+        GET_STRING_LENGTH => true,                                                     // GetStringLength
+        GET_OBJECT_ACTIVE => true,                                                     // GetObjectActive
+        206..=GET_TAG => true,                  // IsObjectValid, GetObjectType, GetResRef, GetTag
+        GET_OBJECT_BY_TAG => true,              // GetObjectByTag
+        GET_LOCAL_EVENT => true,                // GetLocalEvent
+        SET_LOCAL_EVENT => true,                // SetLocalEvent
+        SIGNAL_EVENT => true,                   // SignalEvent (oObject, evEvent, bProcessImmediate)
+        EVENT_COMMAND | IS_EVENT_VALID => true, // Event, IsEventValid
+        GET_CURRENT_EVENT => true,              // GetCurrentEvent
+        GET_EVENT_CREATOR | GET_EVENT_TYPE | GET_EVENT_TARGET => true, // GetEventCreator, GetEventType, GetEventTarget
+        SET_EVENT_CREATOR | SET_EVENT_TYPE => true, // SetEventCreator, SetEventType
+        GET_EVENT_INTEGER | GET_EVENT_FLOAT | GET_EVENT_OBJECT | GET_EVENT_STRING => true, // GetEventInteger, Float, Object, String
+        SET_EVENT_INTEGER | SET_EVENT_FLOAT | SET_EVENT_OBJECT | SET_EVENT_STRING => true, // SetEventInteger, Float, Object, String
+        HANDLE_EVENT => true, // HandleEvent (evEvent, rScriptName)
+        DELAY_EVENT => true,  // DelayEvent (fSeconds, oObject, evEvent, scriptname)
+        GET_AREA => true,     // GetArea
+        GET_MODULE => true,   // GetModule
+        _ => false,
+    }
 }
 
 /// The id an event's object list is grown with: `CDataArrays::SetObject` (0x00A5B950) grows the `vector<unsigned int>` by
@@ -395,7 +302,7 @@ fn arity(command: u16) -> Option<u8> {
 pub const EVENT_OBJECT_FILL: u32 = 0;
 
 /// AddCommand's behaviour when the call carries none: the handler's local starts at -1 (0x0066E165 path).
-const BEHAVIOUR_UNSET: i32 = -1;
+pub(crate) const BEHAVIOUR_UNSET: i32 = -1;
 
 /// A script named as the scripts name one (HandleEvent's resource, SetEventScript's, a plot's
 /// script), without its extension: ".ncs", or ".nss", as sp_module_item_acq's
@@ -414,169 +321,43 @@ pub(crate) fn script_stem(name: &str) -> &str {
     }
 }
 
-/// The arguments a script function takes, by its declaration in script.ldf, from whichever
-/// module answers it: None for one not here yet. Checked against script.ldf itself by
-/// `crates/data/tests/ldf.rs`.
-pub fn arity_of(command: u16) -> Option<u8> {
-    arity(command)
-        .or_else(|| crate::game::combat::attack::arity(command))
-        .or_else(|| crate::game::commands::script_commands::arity(command))
-        .or_else(|| crate::world::game::arity(command))
-        .or_else(|| crate::world::creature::arity(command))
-        .or_else(|| crate::game::items::script_commands::arity(command))
-        .or_else(|| crate::scripting::strings::arity(command))
-        .or_else(|| crate::game::effects::functions::arity(command))
-        .or_else(|| crate::gui::script_commands::arity(command))
-        .or_else(|| crate::world::objects::script_commands::arity(command))
-        .or_else(|| crate::game::combat::script_commands::arity(command))
-        .or_else(|| crate::game::party::script_commands::arity(command))
+/// Whether a script function is here: one of the tables under scripting/commands holds its handler. A number the exe
+/// registers no handler for (`CVirtualMachineCommands::ExecuteCommand` 0x0064DD60 answers -642 for its null slot) is in
+/// none.
+pub fn is_here(command: u16) -> bool {
+    handles(command)
+        || crate::game::combat::attack::handles(command)
+        || crate::game::commands::script_commands::handles(command)
+        || crate::world::game::handles(command)
+        || crate::world::creature::handles(command)
+        || crate::game::items::script_commands::handles(command)
+        || crate::scripting::strings::handles(command)
+        || crate::game::effects::functions::handles(command)
+        || crate::gui::script_commands::handles(command)
+        || crate::world::objects::script_commands::handles(command)
+        || crate::game::combat::script_commands::handles(command)
+        || crate::game::party::script_commands::handles(command)
 }
 
 /// GetTeam's default object type number, the creature's (0x0066E5D6 keeps 6): floor(log2(mask)) + 1 of OBJECT_TYPE_CREATURE.
-const GET_TEAM_DEFAULT_TYPE: i32 = 6;
+pub(crate) const GET_TEAM_DEFAULT_TYPE: i32 = 6;
 
 /// The argument count from which its handler 0x00665B20 pops the script name (`00665bbd CMP argc,5 / JL`, 5).
-const PLOT_ACTION_COOLDOWN_SCRIPT_ARGS: u8 = 5;
+pub(crate) const PLOT_ACTION_COOLDOWN_SCRIPT_ARGS: u8 = 5;
 
 /// The argument count from which `ScriptCommand::SHOWSTARTMENU` 0x0066A5A0 pops bShowCredits (`0066a5cf CMP argc,0 /
 /// 0066a5dc JLE`: more than 0, so 1).
-const SHOW_START_MENU_CREDITS_ARGS: u8 = 1;
+pub(crate) const SHOW_START_MENU_CREDITS_ARGS: u8 = 1;
 
 impl Host for Functions<'_> {
     /// `CVirtualMachineCommands::ExecuteCommand` (0x0064DD60): the command's handler run with the call's argument count
     /// (CALL EDX at 0x0064DD81), its answer the script's. The exe keeps the handlers as a table of pointers (this+0xC);
-    /// here the command picks its module's `match` arm. A number whose slot is empty (649, 650, 729) answers -642 before
-    /// anything is popped (`JZ` at 0x0064DD76): those arms' `Err`, in scripting/commands/gui.rs and combat.rs.
-    /// Left: the table's bound (`CMP EDX,0x35F / JGE` at 0x0064DD64, the same -642). No shipped script calls a number
-    /// past 862, the last the exe registers (IsPackageLoaded) and past script.ldf's last, which the compiler emits
-    /// alone; such a number has no arity here and fails the script unpopped all the same.
+    /// here the command picks its module's `match` arm. Neither the count nor a cell's type is looked at before the
+    /// handler. A number whose slot is empty answers -642 before anything is popped (`JZ` at 0x0064DD76): an `Err` here,
+    /// from an arm of its own or from the last one for a number no table holds. The table's bound (`CMP EDX,0x35F / JGE`
+    /// at 0x0064DD64, the same -642) is that last arm too: no table holds a number past 862, the last the exe registers
+    /// (IsPackageLoaded).
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        // The commands whose handlers pop their last argument only where the instruction carries it, else take it as the
-        // default: GetPartyPlotFlag's nCallScript with more than 3 (0x00660200), SetPartyPlotFlag's with more than 4
-        // (0x0065FB90), SetCanLevelUp's unused int with more than 1 (0x00662EA0), the 2DA file name of GetM2DAString
-        // (0x00653EF0), GetM2DAResource (0x00654150), GetM2DAFloat (0x006547C0) and GetM2DAInt (0x006544F0) with more than 3
-        // (the empty name), of GetM2DARows (0x006549D0) with more than 1, of GetM2DARowIdFromRowIndex (0x006543B0) with
-        // more than 2, and SpawnBodyBag's bForce with more than 1
-        // (0x0065E3D6), BeginTrainingStep's event argument with more than 2 (0x006637A2) and HighlightGuiElement's with more than 1
-        // (0x00663D5E). A shorter call has the default put under its arguments here, so the handlers pop as for a full one.
-        let default = match command {
-            // GETPARTYPLOTFLAG 0x00660200: `006602c4 CMP dword ptr [ESP+0x50],0x3 / JLE 0x006602df` skips the pop.
-            GET_PARTY_PLOT_FLAG if args <= 3 => Some(Value::Int(0)),
-            // SETPARTYPLOTFLAG 0x0065FB90: `0065fc74 CMP dword ptr [ESP+0x54],0x5 / JL 0x0065fc8f`.
-            SET_PARTY_PLOT_FLAG if args < 5 => Some(Value::Int(0)),
-            // SETCANLEVELUP 0x00662EA0 (registered as 0x2F8: `00679063 PUSH 0x662ea0 / PUSH 0x2f8 / CALL 0x0064dd40`, at
-            // 0x00679068): `00662ec5 CMP dword ptr [ESP+0xc],0x2 / JL 0x00662ee0`.
-            SET_CAN_LEVEL_UP if args < 2 => Some(Value::Int(0)),
-            // PLAYSOUNDSET 0x006624C0 (registered as COMMAND_PLAYSOUNDSET 479: `00677be2 PUSH 0x6624c0 / PUSH 0x1df`
-            // in InitializeCommands 0x00675210): the probability float is popped for more than 2 arguments
-            // alone, else it stays 0.0 (`00662557 CMP dword ptr [ESP+0x4C],0x2 / JLE`).
-            PLAY_SOUND_SET if args <= 2 => Some(Value::Float(0.0)),
-            // EFFECTAREAOFEFFECT 0x00662610 (COMMAND_EFFECTAREAOFEFFECT 634: `00678c75 PUSH 0x662610 / PUSH 0x27a`): the
-            // visual effect int is popped for more than 2 arguments alone (`006626cc CMP argc,2 / JLE`), else 0.
-            EFFECT_AREA_OF_EFFECT if args <= 2 => Some(Value::Int(0)),
-            // SETDEATHHINT 0x00660DC0 (COMMAND_SETDEATHHINT 321: `00676ff5 PUSH 0x660dc0 / PUSH 0x141`): the 2DA reference
-            // is popped for 2 or more arguments alone (`00660e25`), else it stays 205 (0xCD).
-            SET_DEATH_HINT if args < 2 => Some(Value::Int(205)),
-            // SETLOADHINT 0x00660EE0 (COMMAND_SETLOADHINT 322): the 2DA reference is popped for 2 or more arguments alone
-            // (`CMP argc,2 / JL` at 0x00660F38), else it stays 206 (0xCE, set at 0x00660F3D).
-            SET_LOAD_HINT if args < 2 => Some(Value::Int(206)),
-            // GetM2DAString 9, GetM2DAResource 13, GetM2DAFloat 138, GetM2DAInt 667: `CMP argc,3 / JLE` skips the file's pop.
-            GET_M2DA_STRING | GET_M2DA_RESOURCE | GET_M2DA_FLOAT | GET_M2DA_INT if args <= 3 => {
-                Some(Value::String(Arc::from("")))
-            }
-            // RemoveItemsByTag 0x006660C0: the count is popped for 3 or more arguments alone, else it stays -1, all
-            // (`CMP argc,3 / JL` at 0x00666161 skips the StackPopInteger).
-            REMOVE_ITEMS_BY_TAG if args < 3 => Some(Value::Int(-1)),
-            // REMOVEITEMFROMINVENTORY 0x0066C400 (RemoveItem): the count is popped for 2 or more arguments alone, else it stays
-            // -1, the whole item (`CMP argc,2 / JL` at 0x0066C45D, the -1 set at 0x0066C455).
-            REMOVE_ITEM if args < 2 => Some(Value::Int(-1)),
-            // GetM2DARows 11: the string is popped only for more than 1 argument (0x00654A46).
-            GET_M2DA_ROWS if args < 2 => Some(Value::String(Arc::from(""))),
-            // GETM2DAROWIDFROMROWINDEX 0x006543B0: the file name is popped for more than 2 arguments alone (`0065441f CMP
-            // argc,0x2 / JLE`), else it stays the empty name (constructed at 0x0065441A).
-            GET_M2DA_ROW_ID_FROM_ROW_INDEX if args <= 2 => Some(Value::String(Arc::from(""))),
-            // ApplyEffectOnObject (handler 0x0065CA20): `5 < argc` before the ability's pop (0x0065CAB5);
-            // a call with fewer leaves the ability 0. (The creator is popped for every call.)
-            ENGINE_APPLY_EFFECT_ON_OBJECT if args < 6 => Some(Value::Int(0)),
-            // SetAbilityResult (handler 0x0065E050): the projectile target is popped only for more than
-            // 2 arguments (`CMP [EBP+0xc],2` at 0x0065E09D, `JLE` at 0x0065E0A9); a call with fewer leaves it 0 (0x0065E0A1).
-            SET_ABILITY_RESULT if args <= 2 => Some(Value::Int(0)),
-            // SpawnBodyBag 672: bForce is popped only for more than 1 argument (0x0065E3D6).
-            SPAWN_BODY_BAG if args < 2 => Some(Value::Int(0)),
-            // BeginTrainingStep (0x00663760): the event argument is popped only for more than 2 arguments, else it is 0
-            // (`006637a2 JLE 0x006637b7` after `CMP argc,2` at 0x00663796, the local zeroed at 0x0066379b).
-            BEGIN_TRAINING_STEP if args <= 2 => Some(Value::Int(0)),
-            // HighlightGuiElement (0x00663D30): the argument is popped only for more than 1 argument, else it is 0
-            // (`00663d5e JLE 0x00663d73` after `CMP argc,1` at 0x00663d52, the local zeroed at 0x00663d57).
-            HIGHLIGHT_GUI_ELEMENT if args <= 1 => Some(Value::Int(0)),
-            // GETITEMINEQUIPSLOT 0x00669C70: the set is popped for 3 or more arguments alone (`0x00669CB2 CMP argc,0x3`, `0x00669CBB JL`), else -1.
-            GET_ITEM_IN_EQUIP_SLOT if args < 3 => Some(Value::Int(-1)),
-            // CHARGEN_CLEARABILITYLIST 0x0066A0D0: the kind is popped for more than 1 argument alone (`CMP argc,1 / JLE`
-            // at 0x0066A106), else 0.
-            CHAR_GEN_CLEAR_ABILITY_LIST if args <= 1 => Some(Value::Int(0)),
-            // SETCOOLDOWN 0x0066A150 (COMMAND_SETCOOLDOWN 194): the tag is popped for 4 or more arguments alone, else it is
-            // the empty string (`CMP argc,4 / JL` at 0x0066A1E6).
-            SET_COOLDOWN if args < 4 => Some(Value::String(Arc::from(""))),
-            // SETQUICKSLOT 0x0066B690 (COMMAND_SETQUICKSLOT 748): the item's tag is popped for more than 3 arguments alone,
-            // else it stays the empty string (`CMP argc,3 / JLE` at 0x0066B72A).
-            SET_QUICKSLOT if args <= 3 => Some(Value::String(Arc::from(""))),
-            // GETREMAININGCOOLDOWN 0x0066A280 (COMMAND_GETREMAININGCOOLDOWN 195): the tag for 3 or more arguments alone
-            // (`CMP argc,3 / JL` at 0x0066A2FC).
-            GET_REMAINING_COOLDOWN if args < 3 => Some(Value::String(Arc::from(""))),
-            // SETWORLDMAPLOCATIONSTATUS 0x0066DC90 (COMMAND_SETWORLDMAPLOCATIONSTATUS 753): the suppress-flash flag for more
-            // than 2 arguments alone, else FALSE (`CMP argc,2 / JLE` at 0x0066DCD2).
-            SET_WORLD_MAP_LOCATION_STATUS if args <= 2 => Some(Value::Int(0)),
-            // ADDCOMMAND 0x0066E0E0 (COMMAND_ADDCOMMAND 533): the behaviour for more than 4 arguments alone, else -1
-            // (`0066e165 CMP argc,4 / JLE`).
-            ADD_COMMAND if args <= 4 => Some(Value::Int(BEHAVIOUR_UNSET)),
-            // GetTeam 808 (0x0066E570): the type is popped for more than 1 argument alone (`0066E5D6 CMP argc,1 / JLE`), else it
-            // stays 6, the creature's number, OBJECT_TYPE_CREATURE (32) as a script's mask.
-            GET_TEAM if args <= 1 => Some(Value::Int(1 << (GET_TEAM_DEFAULT_TYPE - 1))),
-            // GetCreaturesInMeleeRing 205 (0x006712F0): the ring is popped for more than 4 arguments alone (`0x006713A1`), else 0.
-            GET_CREATURES_IN_MELEE_RING if args <= 4 => Some(Value::Int(0)),
-            // GetItemsInInventory 180 (0x00672410): bIgnorePlotItems is popped for more than 4 arguments alone (`006724F7`), else 0.
-            GET_ITEMS_IN_INVENTORY if args <= 4 => Some(Value::Int(0)),
-            // GetObjectsInArea 707 (0x00672CC0, command 0x2C3): the tag is popped for more than 1 argument alone (`00672D3A`), else empty.
-            GET_OBJECTS_IN_AREA if args <= 1 => Some(Value::String(Arc::from(""))),
-            // SetPlotActionCooldown 861 (0x00665B20): the script name is popped for more than 4 arguments alone
-            // (`CMP argc,5 / JL` at 0x00665BBD), else it stays empty.
-            SET_PLOT_ACTION_COOLDOWN if args < PLOT_ACTION_COOLDOWN_SCRIPT_ARGS => Some(Value::String(Arc::from(""))),
-            // SHOWSTARTMENU 0x0066A5A0: bShowCredits is popped for 1 or more arguments alone (`CMP argc,0 / JLE` at
-            // 0x0066A5DC), else it stays 0 (0x0066A5D4).
-            SHOW_START_MENU if args < SHOW_START_MENU_CREDITS_ARGS => Some(Value::Int(0)),
-            // WorldMapStartTravelling 696 (`ScriptCommand::WORLDMAPSTARTTRAVELLING` 0x00665060): the source pin is popped for
-            // more than 2 arguments alone (`006650ff CMP argc,2 / JLE`), else it stays -1 (set at 0x00665104), no pin.
-            WORLD_MAP_START_TRAVELLING if args <= 2 => Some(Value::Object(OBJECT_INVALID)),
-            // DisplayFloatyMessage 744 (`ScriptCommand::DISPLAYFLOATYMESSAGE` 0x00662180): the duration is popped for more
-            // than 4 arguments alone (`00662258 CMP argc,4 / JLE`), else it stays 0.0 (`FLDZ` 0x006621C0, stored at 0x006621C8).
-            DISPLAY_FLOATY_MESSAGE if args <= 4 => Some(Value::Float(0.0)),
-            // ADJUSTFOLLOWERAPPROVAL 0x006610D0 (COMMAND_ADJUSTFOLLOWERAPPROVAL 324): bNotify is popped for more than 2
-            // arguments alone (`0066110d CMP argc,2 / JLE`), else it stays 0 (set at 0x006610DD).
-            ADJUST_FOLLOWER_APPROVAL if args <= 2 => Some(Value::Int(0)),
-            // SETFACINGOBJECT 0x00655790 (command 24): bInvert is popped for more than 2 arguments alone (`006557de CMP
-            // argc,2 / JLE`), else it stays 1, toward the target (set at 0x006557E2).
-            SET_FACING_OBJECT if args <= 2 => Some(Value::Int(1)),
-            // SHOWAREAUNLOCKEDNOTIFICATION 0x00663BD0 (command 723): the image is popped for more than 1 argument alone
-            // (`00663c55 CMP argc,1 / JLE 0x00663c70`), else it stays the empty string (constructed at 0x00663C12).
-            SHOW_AREA_UNLOCKED_NOTIFICATION if args <= 1 => Some(Value::String(Arc::from(""))),
-            // SIGNALEVENT 0x00657E40 (command 105): bProcessImmediate is popped for more than 2 arguments alone (`00657e84
-            // CMP argc,2 / JLE 0x00657e9f`), else it stays 0, queued (zeroed at 0x00657E51).
-            SIGNAL_EVENT if args <= 2 => Some(Value::Int(0)),
-            // DELAYEVENT 0x00657F30 (command 128): the script name is popped for 4 or more arguments alone (`00657faa CMP
-            // argc,4 / JL 0x00657fe8`), else it stays the empty string (constructed at 0x00657FA5): none given.
-            DELAY_EVENT if args < 4 => Some(Value::String(Arc::from(""))),
-            _ => None,
-        };
-        let args = if let Some(default) = default {
-            let given: Vec<Value> = (0..args).map(|_| m.pop()).collect::<Result<_, _>>()?;
-            m.push(default);
-            for v in given.into_iter().rev() {
-                m.push(v);
-            }
-            args + 1
-        } else {
-            args
-        };
         if command == IS_PACKAGE_LOADED {
             return self.is_package_loaded(m);
         }
@@ -589,46 +370,38 @@ impl Host for Functions<'_> {
         if command == SEND_GAME_EVENT_RUN_DATABASE {
             return self.send_game_event_run_database(m, args);
         }
-        let wanted = arity_of(command).ok_or_else(|| format!("script function {command} is not here yet"))?;
-        // More than script.ldf declares only where the exe's handler pops more by the call's count (the
-        // shipped scripts were compiled with such parameters: CommandFly's second int, 82 calls).
-        if !(wanted..=wanted + crate::game::commands::script_commands::undeclared_arguments(command)).contains(&args) {
-            return Err(format!(
-                "script function {command} takes {wanted} arguments, given {args}"
-            ));
-        }
-        if crate::game::combat::attack::arity(command).is_some() {
+        if crate::game::combat::attack::handles(command) {
             return self.attack_function(m, command);
         }
-        if crate::game::commands::script_commands::arity(command).is_some() {
+        if crate::game::commands::script_commands::handles(command) {
             return self.command_function(m, command, args);
         }
-        if crate::world::game::arity(command).is_some() {
-            return self.game_function(m, command);
+        if crate::world::game::handles(command) {
+            return self.game_function(m, command, args);
         }
-        if crate::world::creature::arity(command).is_some() {
-            return self.creature_function(m, command);
+        if crate::world::creature::handles(command) {
+            return self.creature_function(m, command, args);
         }
-        if crate::game::items::script_commands::arity(command).is_some() {
-            return self.item_function(m, command);
+        if crate::game::items::script_commands::handles(command) {
+            return self.item_function(m, command, args);
         }
-        if crate::scripting::strings::arity(command).is_some() {
+        if crate::scripting::strings::handles(command) {
             return self.string_function(m, command);
         }
-        if crate::game::effects::functions::arity(command).is_some() {
-            return self.effect_function(m, command);
+        if crate::game::effects::functions::handles(command) {
+            return self.effect_function(m, command, args);
         }
-        if crate::gui::script_commands::arity(command).is_some() {
-            return self.interface_function(m, command);
+        if crate::gui::script_commands::handles(command) {
+            return self.interface_function(m, command, args);
         }
-        if crate::world::objects::script_commands::arity(command).is_some() {
-            return self.object_function(m, command);
+        if crate::world::objects::script_commands::handles(command) {
+            return self.object_function(m, command, args);
         }
-        if crate::game::combat::script_commands::arity(command).is_some() {
-            return self.combat_function(m, command);
+        if crate::game::combat::script_commands::handles(command) {
+            return self.combat_function(m, command, args);
         }
-        if crate::game::party::script_commands::arity(command).is_some() {
-            return self.party_function(m, command);
+        if crate::game::party::script_commands::handles(command) {
+            return self.party_function(m, command, args);
         }
         match command {
             PRINT_INTEGER => self.print_integer(m),
@@ -658,7 +431,7 @@ impl Host for Functions<'_> {
             GET_MODULE => self.get_module(m),
             GET_LOCAL_EVENT => self.get_local_event(m),
             SET_LOCAL_EVENT => self.set_local_event(m),
-            SIGNAL_EVENT => self.signal_event(m),
+            SIGNAL_EVENT => self.signal_event(m, args),
             EVENT_COMMAND => self.event(m),
             IS_EVENT_VALID => self.is_event_valid(m),
             GET_CURRENT_EVENT => self.get_current_event(m),
@@ -672,8 +445,8 @@ impl Host for Functions<'_> {
                 self.set_event_integer(m, command)
             }
             HANDLE_EVENT => self.handle_event_command(m),
-            DELAY_EVENT => self.delay_event(m),
-            _ => unreachable!("arity() lists only these"),
+            DELAY_EVENT => self.delay_event(m, args),
+            _ => Err(format!("script function {command} is not here yet")),
         }
     }
 }

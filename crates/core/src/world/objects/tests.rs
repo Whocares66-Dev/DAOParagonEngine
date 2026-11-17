@@ -4148,15 +4148,11 @@ fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it
 }
 
 #[test]
-fn players_and_item_properties_kept_in_locals() {
+fn players_kept_in_locals() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let player = Value::Engine(Engine { kind: PLAYER, id: 9 });
-    let property = Value::Engine(Engine {
-        kind: ITEM_PROPERTY,
-        id: 4,
-    });
     let got = run(
         &mut world,
         c,
@@ -4168,23 +4164,10 @@ fn players_and_item_properties_kept_in_locals() {
                 command: SET_LOCAL_PLAYER,
                 args: 3,
             },
-            Op::Const(property.clone()),
-            s("I"),
-            object(c),
-            Op::Action {
-                command: SET_LOCAL_ITEM_PROPERTY,
-                args: 3,
-            },
             s("P"),
             object(c),
             Op::Action {
                 command: GET_LOCAL_PLAYER,
-                args: 2,
-            },
-            s("I"),
-            object(c),
-            Op::Action {
-                command: GET_LOCAL_ITEM_PROPERTY,
                 args: 2,
             },
             s("X"),
@@ -4195,7 +4178,43 @@ fn players_and_item_properties_kept_in_locals() {
             },
         ],
     );
-    assert_eq!(got, [player, property, Value::Engine(Engine { kind: PLAYER, id: 0 })]);
+    assert_eq!(got, [player, Value::Engine(Engine { kind: PLAYER, id: 0 })]);
+}
+
+/// GetLocalItemProperty (93) and SetLocalItemProperty (94) have a null handler in the exe (`PUSH 0x0 / PUSH 0x5d` at
+/// 0x00675AA1, `PUSH 0x0 / PUSH 0x5e` at 0x00675AB1): `ExecuteCommand` (0x0064DD60) answers -642, the script fails and
+/// nothing is popped.
+#[test]
+fn the_item_property_locals_have_no_handler_and_pop_nothing() {
+    use crate::scripting::machine::Host;
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let property = Value::Engine(Engine {
+        kind: ITEM_PROPERTY,
+        id: 4,
+    });
+    for (command, cells, count) in [
+        (
+            SET_LOCAL_ITEM_PROPERTY,
+            vec![property, Value::String(Arc::from("I")), Value::Object(c)],
+            3,
+        ),
+        (
+            GET_LOCAL_ITEM_PROPERTY,
+            vec![Value::String(Arc::from("I")), Value::Object(c)],
+            2,
+        ),
+    ] {
+        let mut machine = Machine::default();
+        machine.caller = c;
+        for cell in &cells {
+            machine.push(cell.clone());
+        }
+        let mut f = Functions::new(&mut world);
+        assert!(f.call(&mut machine, command, count).is_err());
+        assert_eq!(machine.stack(), cells);
+    }
 }
 
 /// statecnt_door's rows: Closed_Unlocked (0) OPEN to 2 or 4, Closed_Locked (1) UNLOCK to 0,

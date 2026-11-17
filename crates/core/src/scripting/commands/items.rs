@@ -17,7 +17,7 @@ mod inventory;
 mod properties;
 
 impl Functions<'_> {
-    pub(crate) fn item_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn item_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         match command {
             ADD_ITEM_SUB_ITEM | REMOVE_ITEM_SUB_ITEM => self.add_item_sub_item(m, command),
             GET_ITEM_SUB_ITEMS => self.get_item_sub_items(m),
@@ -32,13 +32,13 @@ impl Functions<'_> {
             c if crate::game::store::is_store_command(c) => self.store_function(m, command),
             GET_MAX_INVENTORY_SIZE => self.get_max_inventory_size(m),
             SET_MAX_INVENTORY_SIZE => self.set_max_inventory_size(m),
-            GET_ITEMS_IN_INVENTORY => self.get_items_in_inventory(m),
+            GET_ITEMS_IN_INVENTORY => self.get_items_in_inventory(m, args),
             EQUIP_ITEM => self.equip_item(m),
             UNEQUIP_ITEM => self.unequip_item(m),
             CREATE_ITEM_ON_OBJECT => self.create_item_on_object(m),
             LOAD_ITEMS_FROM_TEMPLATE => self.load_items_from_template_command(m),
-            REMOVE_ITEM => self.remove_item_command(m),
-            REMOVE_ITEMS_BY_TAG => self.remove_items_by_tag(m),
+            REMOVE_ITEM => self.remove_item_command(m, args),
+            REMOVE_ITEMS_BY_TAG => self.remove_items_by_tag(m, args),
             COUNT_ITEMS_BY_TAG => self.count_items_by_tag(m),
             GET_ITEM_POSSESSED_BY => self.get_item_possessed_by(m),
             MOVE_ITEM => self.move_item(m),
@@ -53,7 +53,7 @@ impl Functions<'_> {
             SCALE_EQUIPPED_ITEMS => self.scale_equipped_items_command(m),
             GET_ITEM_VISUAL_EFFECTS_IDS => self.get_item_visual_effects_ids(m),
             CAN_USE_ITEM => self.can_use_item_command(m),
-            _ => unreachable!("arity() lists only these"),
+            _ => unreachable!("handles() lists only these"),
         }
     }
 }

@@ -898,13 +898,15 @@ impl Functions<'_> {
 
     /// The world map's commands (arrays.md): `Ok(true)` where `command` was one. None fails for a wrong or missing object: it does
     /// nothing, as the exe's handlers.
-    pub(crate) fn world_map_command(&mut self, command: u16, m: &mut Machine) -> Result<bool, String> {
+    pub(crate) fn world_map_command(&mut self, command: u16, m: &mut Machine, args: u8) -> Result<bool, String> {
         match command {
             // SetWorldMapLocationStatus 0x0066DC90 (over 0x0066DA00): the status, and the flash only the first time a pin becomes active.
             SET_WORLD_MAP_LOCATION_STATUS => {
                 let pin = m.pop_object()?;
                 let status = m.pop_int()?;
-                let suppress = m.pop_int()? != 0;
+                // SETWORLDMAPLOCATIONSTATUS 0x0066DC90: the suppress-flash flag is popped for more than 2 arguments alone,
+                // else FALSE (`CMP argc,2 / JLE` at 0x0066DCD2).
+                let suppress = (if args > 2 { m.pop_int()? } else { 0 }) != 0;
                 self.world.set_world_map_location_status(pin, status, suppress);
             }
             // SetWorldMapPlayerLocation 0x00664EF0: only a pin in that map's own pin list becomes its player pin.
@@ -982,7 +984,9 @@ impl Functions<'_> {
             WORLD_MAP_START_TRAVELLING => {
                 let area: Arc<str> = m.pop_string()?;
                 let waypoint: Arc<str> = m.pop_string()?;
-                let source_override = m.pop_object()?;
+                // WORLDMAPSTARTTRAVELLING 0x00665060: the source pin is popped for more than 2 arguments alone (`006650ff CMP
+                // argc,2 / JLE`), else it stays -1 (set at 0x00665104), no pin.
+                let source_override = if args > 2 { m.pop_object()? } else { OBJECT_INVALID };
                 if self.world.get(self.world.module()).is_none() {
                     return Ok(true);
                 }

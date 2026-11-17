@@ -533,18 +533,36 @@ impl Machine {
     }
 
     /// `StackPopInteger` (0x00A2F3C0): the top cell must be an int (type 3), or the pop fails and the script with it
-    /// (-639). `pop_float` is `StackPopFloat` 0x00A2F410, `pop_string` `StackPopString` 0x00A2F4C0 and
-    /// `StackPopResource` 0x00A2F5F0, `pop_object` `StackPopObject` 0x00A2F6D0 and `pop_vector` `StackPopVector`
-    /// 0x00A2F460 (z, y, x in turn). The exe's pop of a string asks its cell's tag to be 5 and a resource's 0x60, each
-    /// refusing the other's (`pop_string`, `stack_pop_resource`).
+    /// (-639), the cell left where it is: the type is tested before `CVirtualMachineStack::Truncate` takes the cell.
+    /// `pop_float` is `StackPopFloat` 0x00A2F410 (type 4), `pop_string` `StackPopString` 0x00A2F4C0 and
+    /// `StackPopResource` 0x00A2F5F0, `pop_object` `StackPopObject` 0x00A2F6D0 (type 6), each of the same shape, and
+    /// `pop_vector` `StackPopVector` 0x00A2F460, three float pops (z, y, x in turn) that stop at the first to fail, the
+    /// floats above it taken. The exe's pop of a string asks its cell's tag to be 5 and a resource's 0x60, each refusing
+    /// the other's (`pop_string`, `stack_pop_resource`).
     pub fn pop_int(&mut self) -> Result<i32, String> {
-        let v = self.pop()?;
-        v.int().ok_or_else(|| format!("an int wanted, {v:?} found"))
+        match self.stack.last() {
+            Some(v) => match v.int() {
+                Some(n) => {
+                    self.stack.pop();
+                    Ok(n)
+                }
+                None => Err(format!("an int wanted, {v:?} found")),
+            },
+            None => Err("the stack is empty".to_owned()),
+        }
     }
 
     pub fn pop_float(&mut self) -> Result<f32, String> {
-        let v = self.pop()?;
-        v.float().ok_or_else(|| format!("a float wanted, {v:?} found"))
+        match self.stack.last() {
+            Some(v) => match v.float() {
+                Some(n) => {
+                    self.stack.pop();
+                    Ok(n)
+                }
+                None => Err(format!("a float wanted, {v:?} found")),
+            },
+            None => Err("the stack is empty".to_owned()),
+        }
     }
 
     /// `StackPopString` (0x00A2F4C0): the top cell's tag must be 5, a string (`CMP [cell type],5` at 0x00A2F4E7); any other, a
@@ -574,8 +592,16 @@ impl Machine {
     }
 
     pub fn pop_object(&mut self) -> Result<u32, String> {
-        let v = self.pop()?;
-        v.object().ok_or_else(|| format!("an object wanted, {v:?} found"))
+        match self.stack.last() {
+            Some(v) => match v.object() {
+                Some(n) => {
+                    self.stack.pop();
+                    Ok(n)
+                }
+                None => Err(format!("an object wanted, {v:?} found")),
+            },
+            None => Err("the stack is empty".to_owned()),
+        }
     }
 
     /// A vector, its x pushed first and z on top.

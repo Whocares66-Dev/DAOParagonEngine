@@ -4,7 +4,7 @@
 //! (PARAGON_GAME names another).
 
 use daolib_sys::{Index, ldf_functions};
-use paragon_core::scripting::commands::arity_of;
+use paragon_core::scripting::commands::is_here;
 use paragon_core::scripting::commands::names::{
     ADD_ITEM_SUB_ITEM, ADD_TO_PARTY, GET_ABILITY_LIST, GET_CONVERSATION_ENTRY_PARAMETER, GET_PARTY_SIZE,
     IS_PACKAGE_LOADED, REMOVE_FROM_PARTY, REMOVE_ITEM_SUB_ITEM, SET_PLOT_ACTION_COOLDOWN,
@@ -36,7 +36,7 @@ const UNDECLARED: &[u16] = &[
 ];
 
 #[test]
-fn every_arity_is_script_ldfs() {
+fn every_function_here_is_declared_and_every_declared_one_is_here() {
     let Some(game) = game() else { return };
     let cache = std::env::temp_dir().join("paragon-index");
     let index = Index::build(&game, None, Some(&cache)).expect("index");
@@ -46,27 +46,19 @@ fn every_arity_is_script_ldfs() {
     let mut wrong = Vec::new();
     let mut here = 0;
     for command in 0..=u16::MAX {
-        let Some(args) = arity_of(command) else { continue };
-        here += 1;
-        if UNDECLARED.contains(&command) {
+        if !is_here(command) {
             continue;
         }
-        match declared.get(&i32::from(command)) {
-            None => wrong.push(format!("{command}: not in script.ldf")),
-            Some(f) if f.parameters.len() != usize::from(args) => wrong.push(format!(
-                "{command} {}: {args} here, {} declared ({})",
-                f.name,
-                f.parameters.len(),
-                f.parameters.join(", ")
-            )),
-            Some(_) => {}
+        here += 1;
+        if !UNDECLARED.contains(&command) && !declared.contains_key(&i32::from(command)) {
+            wrong.push(format!("{command}: not in script.ldf"));
         }
     }
-    println!("{here} of {} declared functions here", declared.len());
+    println!("{here} functions here of {} declared", functions.len());
     // The declared ones not here yet, for the next to do (`-- --nocapture`).
     let mut missing: Vec<&&daolib_sys::LdfFunction> = declared
         .values()
-        .filter(|f| u16::try_from(f.number).map_or(true, |n| arity_of(n).is_none()))
+        .filter(|f| u16::try_from(f.number).map_or(true, |n| !is_here(n)))
         .collect();
     missing.sort_by_key(|f| f.number);
     for f in &missing {
@@ -78,11 +70,14 @@ fn every_arity_is_script_ldfs() {
             f.parameters.join(", ")
         );
     }
-    // The call routes by arity, so a handler with none is never reached.
     assert!(missing.is_empty(), "{} declared functions not answered", missing.len());
     assert!(
         wrong.is_empty(),
-        "arities that are not script.ldf's:\n{}",
-        wrong.join("\n")
+        "here and not script.ldf's:
+{}",
+        wrong.join(
+            "
+"
+        )
     );
 }

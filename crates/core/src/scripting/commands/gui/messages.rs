@@ -31,13 +31,15 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn show_area_unlocked_notification(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn show_area_unlocked_notification(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // ShowAreaUnlockedNotification (0x00663BD0 over `ForScript_ShowAreaUnlockedNotification` 0x00629360): a type 10
         // notification with the area name and the image as given (no lookup). A cell that is no string fails the command
         // (-639, the jumps to 0x00663C30); the image is popped only for more than 1 argument (`Functions::call` puts ""
         // under a shorter call, 0x00663C5A).
         let text = m.pop_string()?.to_string(); // StackPopString, CALL 0x00A2F4C0 at 0x00663C27
-        let icon = m.pop_string()?.to_string(); // StackPopString at 0x00663C67
+        // SHOWAREAUNLOCKEDNOTIFICATION 0x00663BD0 (command 723): the image is popped for more than 1 argument alone
+        // (`00663c55 CMP argc,1 / JLE 0x00663c70`), else it stays the empty string (constructed at 0x00663C12).
+        let icon = (if args > 1 { m.pop_string()? } else { Arc::from("") }).to_string(); // StackPopString at 0x00663C67
         let kind = crate::gui::panels::approval::ALERT_AREA_UNLOCKED;
         self.world
             .interface
@@ -68,7 +70,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn display_floaty_message(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn display_floaty_message(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let ui = &mut self.world.interface;
         // DisplayFloatyMessage (oCreature, sMessage, nStyle, nColour, nDuration), 0x00662180: popped in that
         // order, the duration only with five arguments (0.0 else, 0x006621C8: `Functions::call` puts it under a shorter
@@ -79,7 +81,9 @@ impl Functions<'_> {
         let text = m.pop_string()?;
         let style = m.pop_int()?;
         let colour = m.pop_int()? as u32;
-        let duration = m.pop_float()?;
+        // DisplayFloatyMessage 744 (`ScriptCommand::DISPLAYFLOATYMESSAGE` 0x00662180): the duration is popped for more
+        // than 4 arguments alone (`00662258 CMP argc,4 / JLE`), else it stays 0.0 (`FLDZ` 0x006621C0, stored at 0x006621C8).
+        let duration = if args > 4 { m.pop_float()? } else { 0.0 };
         self.log.push(format!("floaty: {text}"));
         ui.floaties.push(FloatyRequest::Message {
             object,

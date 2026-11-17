@@ -8,9 +8,11 @@ use crate::scripting::value::Value;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    pub(super) fn set_load_hint(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_load_hint(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let hint = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00660F17
-        let table = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00660F52 (206 for a shorter call: `Functions::call`)
+        // SETLOADHINT 0x00660EE0 (COMMAND_SETLOADHINT 322): the 2DA reference is popped for 2 or more arguments alone
+        // (`CMP argc,2 / JL` at 0x00660F38), else it stays 206 (0xCE, set at 0x00660F3D).
+        let table = if args >= 2 { m.pop_int()? } else { 206 }; // CALL 0x00A2F3C0 at 0x00660F52 (206 for a shorter call: `Functions::call`)
         // Looked up at the call: a table or row not found returns before ForScript_SetLoadHint (0x00660F8A,
         // 0x00660FA6), the earlier hint kept.
         if let Some(strref) = self.data.and_then(|d| set_load_hint(d, table, hint)) {
@@ -65,7 +67,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn show_start_menu(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn show_start_menu(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // ShowStartMenu (0x0066A5A0, DAOLib dev/script_commands/game_modes.md): the game
         // unpaused (0x005DD310, SetPaused(false, false)), then SetGameMode(8) asked for, unforced; entering
         // GameModePregame (0x0064CB50) tears the module down first (0x005D6A50). The music object's byte +0x94
@@ -77,7 +79,13 @@ impl Functions<'_> {
         // credits' scene and the main menu are the host's.
         // The flag is popped only with an argument (`CMP argc,0 / JLE` at 0x0066A5DC; 0 else, 0x0066A5D4: `Functions::call`
         // puts it under a call without one); a cell that is no int fails the command with -639 (0x0066A5F2).
-        let credits = m.pop_int()? != 0; // StackPopInteger, CALL 0x0066A5E9
+        // SHOWSTARTMENU 0x0066A5A0: bShowCredits is popped for 1 or more arguments alone (`CMP argc,0 / JLE` at
+        // 0x0066A5DC), else it stays 0 (0x0066A5D4).
+        let credits = (if args >= crate::scripting::commands::SHOW_START_MENU_CREDITS_ARGS {
+            m.pop_int()?
+        } else {
+            0
+        }) != 0; // StackPopInteger, CALL 0x0066A5E9
         self.world.interface.end_credits_music = credits; // 0x0066A61D
         // `ReturnToStartMenu(credits)`, the CALL at 0x0066A633: unpaused through SetPaused, the pregame scene, and GM_PREGAME
         // filed, not switched (the controller's update takes it).
@@ -212,9 +220,11 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_death_hint(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_death_hint(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let hint = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00660DF7
-        let table = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00660E32 (205 for a shorter call: `Functions::call`)
+        // SETDEATHHINT 0x00660DC0 (COMMAND_SETDEATHHINT 321: `00676ff5 PUSH 0x660dc0 / PUSH 0x141`): the 2DA reference
+        // is popped for 2 or more arguments alone (`00660e25`), else it stays 205 (0xCD).
+        let table = if args >= 2 { m.pop_int()? } else { 205 }; // CALL 0x00A2F3C0 at 0x00660E32 (205 for a shorter call: `Functions::call`)
         if let Some(strref) = self.data.and_then(|d| set_death_hint(d, table, hint)) {
             self.world.interface.death_hint = Some(strref);
         }
@@ -307,7 +317,6 @@ mod tests {
         assert_eq!(stack.len(), 2, "both cells under the call are left");
         assert!(stack.contains(&I(5)));
         assert!(stack.contains(&Value::String("kept".into())));
-        assert_eq!(crate::gui::script_commands::arity(SHOW_GENERAL_SCOREBOARD_GUI), Some(0));
     }
 
     /// `ScriptCommand::SHOWGENERALSCOREBOARDGUI` 0x00663030 answers 0 on its only path (`XOR EAX, EAX` at 0x006630B1), with
@@ -360,10 +369,6 @@ mod tests {
         assert_eq!(stack.len(), 2, "both cells under the call are left");
         assert!(stack.contains(&I(5)));
         assert!(stack.contains(&Value::String("kept".into())));
-        assert_eq!(
-            crate::gui::script_commands::arity(SHOW_CHAMPIONSHIP_SCOREBOARD_GUI),
-            Some(0)
-        );
     }
 
     /// `ScriptCommand::SHOWCHAMPIONSHIPSCOREBOARDGUI` 0x006630D0 answers 0 on its only path (`XOR EAX, EAX` at
@@ -431,10 +436,6 @@ mod tests {
         assert_eq!(stack.len(), 2, "both cells under the call are left");
         assert!(stack.contains(&I(5)));
         assert!(stack.contains(&Value::String("kept".into())));
-        assert_eq!(
-            crate::gui::script_commands::arity(SHOW_TOURNAMENT_SCOREBOARD_GUI),
-            Some(0)
-        );
     }
 
     /// `ScriptCommand::SHOWTOURNAMENTSCOREBOARDGUI` 0x00663170 answers 0 on its only path (`XOR EAX, EAX` at
@@ -491,17 +492,15 @@ mod tests {
     }
 
     /// `ScriptCommand::SHOWPARTYPICKERGUI` 0x006635E0 reads nothing from the script's stack (`RET 0x8` at 0x0066365A, no
-    /// StackPop call): the cells under the call stay, and the command's arity is 0.
+    /// StackPop call): the cells under the call stay.
     #[test]
     fn show_party_picker_gui_0x006635e0_takes_no_argument() {
-        use crate::scripting::commands::names::SHOW_PARTY_PICKER_GUI;
         use crate::scripting::machine::Op;
         let mut w = crate::world::World::default();
         let under = vec![Op::Const(I(5)), Op::Const(Value::String("kept".into()))];
         let (ran, stack, _) = show_party_picker_gui(&mut w, under);
         assert!(ran, "the command does not fail");
         assert_eq!(stack, [I(5), Value::String("kept".into())]);
-        assert_eq!(crate::gui::script_commands::arity(SHOW_PARTY_PICKER_GUI), Some(0));
     }
 
     /// `ScriptCommand::SHOWPARTYPICKERGUI` 0x006635E0 answers 0 on its only path (`XOR EAX, EAX` at 0x00663649) and pushes
@@ -605,7 +604,6 @@ mod tests {
         );
         assert!(ran, "the command does not fail");
         assert_eq!(stack, [Value::String("kept".into())]);
-        assert_eq!(crate::gui::script_commands::arity(SET_PARTY_PICKER_GUI_STATUS), Some(1));
     }
 
     /// `ScriptCommand::SETPARTYPICKERGUISTATUS` 0x00663660 stores the int as given in the party's attribute (+0x74, the
@@ -687,7 +685,6 @@ mod tests {
         );
         assert!(ran, "the command does not fail");
         assert_eq!(stack, [I(7), Value::String("kept".into()), I(2)]);
-        assert_eq!(crate::gui::script_commands::arity(GET_PARTY_PICKER_GUI_STATUS), Some(0));
     }
 
     /// `ScriptCommand::GETPARTYPICKERGUISTATUS` 0x006636B0 pushes one int, the party's status (`Attribute::Get` on

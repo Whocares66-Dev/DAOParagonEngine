@@ -8,14 +8,20 @@ use crate::world::objects::script_commands::{DOG_TAG, OBJECTS};
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    pub(super) fn get_team(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn get_team(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetTeam (COMMAND_GETTEAM 0x0066E570, over `CCArea::GetTeam` 0x0066E3D0): the current area's team of
         // one object type, in the order the objects joined it (`AddObjectToTeam` 0x00687980). The type is
         // `OBJECT_TYPE_*`'s highest set bit as the exe's own number (log2 + 1; creature 32 is its 6): a
         // combined mask asks for its highest type alone, a type of 0 or less for none. Team -1 is no team and
         // answers an empty array; nMembersType is optional (creatures).
         let team = m.pop_int()?;
-        let kind = m.pop_int()?;
+        // GetTeam 808 (0x0066E570): the type is popped for more than 1 argument alone (`0066E5D6 CMP argc,1 / JLE`), else it
+        // stays 6, the creature's number, OBJECT_TYPE_CREATURE (32) as a script's mask.
+        let kind = if args > 1 {
+            m.pop_int()?
+        } else {
+            1 << (crate::scripting::commands::GET_TEAM_DEFAULT_TYPE - 1)
+        };
         let wanted = (kind > 0).then(|| 1 << kind.ilog2());
         // Only the module's current area's team (0x0066E638 CurrentArea, then CCArea::GetTeam 0x0066E3D0); none without one.
         let area = crate::game::party::selection::current_area(self.world); // CurrentArea called at 0x0066E631

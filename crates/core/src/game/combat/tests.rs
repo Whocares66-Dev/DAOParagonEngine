@@ -2858,14 +2858,14 @@ fn print_integer_is_not_a_state() {
 
 #[test]
 fn each_number_answered_once() {
-    let modules: [fn(u16) -> Option<u8>; 4] = [
-        crate::world::game::arity,
-        crate::world::creature::arity,
-        crate::game::combat::script_commands::arity,
-        crate::game::party::script_commands::arity,
+    let modules: [fn(u16) -> bool; 4] = [
+        crate::world::game::handles,
+        crate::world::creature::handles,
+        crate::game::combat::script_commands::handles,
+        crate::game::party::script_commands::handles,
     ];
     for command in 0..=1000u16 {
-        let n = modules.iter().filter(|a| a(command).is_some()).count();
+        let n = modules.iter().filter(|a| a(command)).count();
         assert!(n <= 1, "{command} answered {n} times");
     }
 }

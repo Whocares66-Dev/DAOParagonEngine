@@ -144,62 +144,50 @@ impl Functions<'_> {
 /// The arguments script.ldf declares for CommandDeathBlow (0x0066E860): the target and the death flag.
 pub(crate) const DEATHBLOW_DECLARED_ARGUMENTS: u8 = 2;
 
-/// The arguments a command function may be given beyond script.ldf's count, popped by its exe handler only when
-/// the call's count says so: CommandFly's int (0x0066F5C0 pops it `if (1 < paramCount)`), which the shipped
-/// scripts were compiled with (rules_core, ai_main_h_2's creature scripts: 82 calls; script census).
-pub(crate) fn undeclared_arguments(command: u16) -> u8 {
-    match command {
-        COMMAND_FLY => 1,
-        // CommandDeathBlow's optional replacing target object (0x0066E8DF).
-        COMMAND_DEATH_BLOW => 1,
-        _ => 0,
-    }
-}
-
 /// The arguments the command and location functions take (script.ldf).
-pub(crate) fn arity(command: u16) -> Option<u8> {
-    Some(match command {
-        GET_FACING => 2,       // GetFacing (oTarget, bMirrorYAxis)
-        SET_FACING => 3,       // SetFacing (oTarget, fFacing, bMirrorYAxis)
-        GET_POSITION => 1,     // GetPosition
-        VECTOR => 3,           // Vector
-        LOCATION_COMMAND => 3, // Location (oArea, vPosition, fAngle)
+pub(crate) fn handles(command: u16) -> bool {
+    match command {
+        GET_FACING => true,       // GetFacing (oTarget, bMirrorYAxis)
+        SET_FACING => true,       // SetFacing (oTarget, fFacing, bMirrorYAxis)
+        GET_POSITION => true,     // GetPosition
+        VECTOR => true,           // Vector
+        LOCATION_COMMAND => true, // Location (oArea, vPosition, fAngle)
         IS_LOCATION_VALID
         | GET_LOCATION
         | GET_POSITION_FROM_LOCATION
         | GET_AREA_FROM_LOCATION
-        | GET_FACING_FROM_LOCATION => 1, // IsLocationValid, GetLocation, GetPosition/Area/FacingFromLocation
-        SET_LOCATION => 2,     // SetLocation
-        ADD_COMMAND => 5,      // AddCommand
-        REMOVE_COMMAND | CLEAR_ALL_COMMANDS | GET_COMMAND_BY_INDEX | SET_COMMAND_RESULT => 2, // RemoveCommand, ClearAllCommands, GetCommandByIndex, SetCommandResult
-        GET_COMMAND_QUEUE_SIZE | GET_CURRENT_COMMAND | GET_COMMAND_TYPE => 1, // GetCommandQueueSize, GetCurrentCommand, GetCommandType
-        GET_COMMAND_INT | GET_COMMAND_FLOAT | GET_COMMAND_OBJECT => 2,        // GetCommandInt, Float, Object
-        COMMAND_PLAY_ANIMATION => 4,                                          // CommandPlayAnimation
-        COMMAND_WAIT => 1,                                                    // CommandWait
-        COMMAND_MOVE_TO_LOCATION => 3,                                        // CommandMoveToLocation
-        COMMAND_JUMP_TO_LOCATION => 1,                                        // CommandJumpToLocation
-        COMMAND_MOVE_TO_OBJECT => 5,                                          // CommandMoveToObject
-        COMMAND_JUMP_TO_OBJECT => 1,                                          // CommandJumpToObject
-        SET_COMMAND_INT | SET_COMMAND_FLOAT | SET_COMMAND_OBJECT => 3,        // SetCommandInt, Float, Object
-        COMMAND_MOVE_TO_MULTI_LOCATIONS => 4,                                 // CommandMoveToMultiLocations
-        COMMAND_ATTACK | COMMAND_USE_OBJECT | COMMAND_DEATH_BLOW | COMMAND_START_CONVERSATION => 2, // CommandAttack, UseObject, DeathBlow, StartConversation
-        COMMAND_TURN | COMMAND_FLY | COMMAND_SWITCH_WEAPON_SET | GET_PREVIOUS_COMMAND => 1, // CommandTurn, Fly, SwitchWeaponSet, GetPreviousCommand
-        COMMAND_USE_ABILITY => 5,                                                           // CommandUseAbility
-        COMMAND_MOVE_AWAY_FROM_OBJECT => 3,                                                 // CommandMoveAwayFromObject
+        | GET_FACING_FROM_LOCATION => true, // IsLocationValid, GetLocation, GetPosition/Area/FacingFromLocation
+        SET_LOCATION => true,     // SetLocation
+        ADD_COMMAND => true,      // AddCommand
+        REMOVE_COMMAND | CLEAR_ALL_COMMANDS | GET_COMMAND_BY_INDEX | SET_COMMAND_RESULT => true, // RemoveCommand, ClearAllCommands, GetCommandByIndex, SetCommandResult
+        GET_COMMAND_QUEUE_SIZE | GET_CURRENT_COMMAND | GET_COMMAND_TYPE => true, // GetCommandQueueSize, GetCurrentCommand, GetCommandType
+        GET_COMMAND_INT | GET_COMMAND_FLOAT | GET_COMMAND_OBJECT => true,        // GetCommandInt, Float, Object
+        COMMAND_PLAY_ANIMATION => true,                                          // CommandPlayAnimation
+        COMMAND_WAIT => true,                                                    // CommandWait
+        COMMAND_MOVE_TO_LOCATION => true,                                        // CommandMoveToLocation
+        COMMAND_JUMP_TO_LOCATION => true,                                        // CommandJumpToLocation
+        COMMAND_MOVE_TO_OBJECT => true,                                          // CommandMoveToObject
+        COMMAND_JUMP_TO_OBJECT => true,                                          // CommandJumpToObject
+        SET_COMMAND_INT | SET_COMMAND_FLOAT | SET_COMMAND_OBJECT => true,        // SetCommandInt, Float, Object
+        COMMAND_MOVE_TO_MULTI_LOCATIONS => true,                                 // CommandMoveToMultiLocations
+        COMMAND_ATTACK | COMMAND_USE_OBJECT | COMMAND_DEATH_BLOW | COMMAND_START_CONVERSATION => true, // CommandAttack, UseObject, DeathBlow, StartConversation
+        COMMAND_TURN | COMMAND_FLY | COMMAND_SWITCH_WEAPON_SET | GET_PREVIOUS_COMMAND => true, // CommandTurn, Fly, SwitchWeaponSet, GetPreviousCommand
+        COMMAND_USE_ABILITY => true,                                                           // CommandUseAbility
+        COMMAND_MOVE_AWAY_FROM_OBJECT => true, // CommandMoveAwayFromObject
         COMMAND_SHEATHE_WEAPONS | COMMAND_UNSHEATHE_WEAPONS | GET_CURRENT_SCRIPT_NAME | GET_CURRENT_SCRIPT_RESOURCE => {
-            0
+            true
         } // Sheathe, Unsheathe, GetCurrentScriptName, Resource
-        INTERACT_WITH_OBJECT => 7,                                                          // InteractWithObject
-        GET_EVENT_LOCATION | GET_EVENT_RESOURCE => 2, // GetEventLocation, GetEventResource
-        SET_EVENT_LOCATION | SET_EVENT_RESOURCE => 3, // SetEventLocation, SetEventResource
-        SET_EVENT_SCRIPT => 2,                        // SetEventScript
-        REMOVE_COMMAND_BY_INDEX | GET_LOCAL_COMMAND => 2,
-        CLEAR_CURRENT_COMMAND | COMMAND_UNEQUIP_ITEM | GET_COMMAND_IS_PLAYER_ISSUED | GET_COMMAND_PRIORITY => 1,
-        COMMAND_EQUIP_ITEM | SET_LOCAL_COMMAND => 3,
-        123..=UNREGISTER_EVENT_LISTENER => 3,
-        HANDLE_EVENT_STRING => 2,
-        _ => return None,
-    })
+        INTERACT_WITH_OBJECT => true,          // InteractWithObject
+        GET_EVENT_LOCATION | GET_EVENT_RESOURCE => true, // GetEventLocation, GetEventResource
+        SET_EVENT_LOCATION | SET_EVENT_RESOURCE => true, // SetEventLocation, SetEventResource
+        SET_EVENT_SCRIPT => true,              // SetEventScript
+        REMOVE_COMMAND_BY_INDEX | GET_LOCAL_COMMAND => true,
+        CLEAR_CURRENT_COMMAND | COMMAND_UNEQUIP_ITEM | GET_COMMAND_IS_PLAYER_ISSUED | GET_COMMAND_PRIORITY => true,
+        COMMAND_EQUIP_ITEM | SET_LOCAL_COMMAND => true,
+        123..=UNREGISTER_EVENT_LISTENER => true,
+        HANDLE_EVENT_STRING => true,
+        _ => false,
+    }
 }
 
 /// AddCommand's bFront value that queues at the front: QueueCommand's `param_3 == 1` (0x0073CE93).

@@ -495,17 +495,6 @@ pub(crate) fn is_store_command(command: u16) -> bool {
     STORE_GETTERS.contains(&command) || STORE_SETTERS.contains(&command)
 }
 
-/// A store command's argument count.
-pub(crate) fn store_command_arity(command: u16) -> Option<u8> {
-    if STORE_GETTERS.contains(&command) {
-        Some(1)
-    } else if STORE_SETTERS.contains(&command) {
-        Some(2)
-    } else {
-        None
-    }
-}
-
 impl Functions<'_> {
     /// A store command (`is_store_command`).
     pub(crate) fn store_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {

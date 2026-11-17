@@ -7,7 +7,7 @@
 //! this checkout unless DAOLIB_DIR and DAOADDR_DIR say otherwise; DAOLib's files are read at its
 //! origin/master unless DAOLIB_NOTES names another revision. A totals line goes to stderr.
 use daolib_sys::{Index, ldf_functions};
-use paragon_core::scripting::commands::arity_of;
+use paragon_core::scripting::commands::is_here;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -124,7 +124,7 @@ fn main() {
         let handler = handlers.get(&f.number).copied();
         let name = handler.and_then(|va| named.get(&va));
         let is_read = words.contains(&f.name);
-        let is_here = u16::try_from(f.number).is_ok_and(|c| arity_of(c).is_some());
+        let is_here = u16::try_from(f.number).is_ok_and(is_here);
         with_handler += usize::from(handler.is_some());
         n += usize::from(name.is_some());
         r += usize::from(is_read);

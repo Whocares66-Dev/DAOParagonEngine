@@ -39,7 +39,7 @@ impl Functions<'_> {
     }
 
     // GetPartyPlotFlag 0x00660200: handler (DAOLib dev/script_commands)
-    pub(super) fn get_party_plot_flag(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn get_party_plot_flag(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetPartyPlotFlag(oParty, strPlot, nFlag, nCallScript): the object, the plot, the flag and nCallScript popped in
         // that order (0x00660255, 0x00660280, 0x006602BB, 0x006602D6), a failed pop the script's -639. The plot is read
         // from the client's party's plot manager (+0x210, 0x0066030D): `CClientExoApp::GetParty` (0x005D57C0), else
@@ -50,14 +50,15 @@ impl Functions<'_> {
         m.pop_object()?;
         let plot = m.pop_string()?;
         let flag = m.pop_int()?;
-        let call_script = m.pop_int()? != 0;
+        // GETPARTYPLOTFLAG 0x00660200: `006602c4 CMP dword ptr [ESP+0x50],0x3 / JLE 0x006602df` skips the pop.
+        let call_script = (if args > 3 { m.pop_int()? } else { 0 }) != 0;
         let set = crate::game::party::membership::get_party(self.world).is_some()
             && self.plot_flag(&plot, flag, m.caller, call_script); // CALL 0x0075EA60 at 0x00660337
         m.push(Value::Int(set.into())); // CALL 0x00A2D650 at 0x00660346
         Ok(())
     }
 
-    pub(super) fn set_party_plot_flag(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_party_plot_flag(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetPartyPlotFlag (0x0065FB90, DAOLib dev/script_commands/plotman.md): oParty is
         // not read while there is a party (there always is here); the plot event's object
         // 0 is the calling script's OBJECT_SELF; any non-zero value is TRUE. A plot the
@@ -67,7 +68,8 @@ impl Functions<'_> {
         let plot = m.pop_string()?;
         let flag = m.pop_int()?;
         let value = m.pop_int()? != 0;
-        let call_script = m.pop_int()? != 0;
+        // SETPARTYPLOTFLAG 0x0065FB90: `0065fc74 CMP dword ptr [ESP+0x54],0x5 / JL 0x0065fc8f`.
+        let call_script = (if args >= 5 { m.pop_int()? } else { 0 }) != 0;
         if self.plot(&plot).is_some() {
             self.set_plot_flag(&plot, flag, value, m.caller, call_script);
         }

@@ -50,43 +50,43 @@ pub(crate) const SETTERS: &[u16] = &[
 /// SetMaxInventorySize's most slots, `CMP ECX,0x7D` at 0x0066C3A0 (the least is 1, 0x0066C3AA).
 pub(crate) const MAX_INVENTORY: i32 = 125;
 
-pub(crate) fn arity(command: u16) -> Option<u8> {
+pub(crate) fn handles(command: u16) -> bool {
     if GETTERS.contains(&command) {
-        return Some(1);
+        return true;
     }
     if SETTERS.contains(&command) {
-        return Some(2);
+        return true;
     }
-    if let Some(args) = crate::game::store::store_command_arity(command) {
-        return Some(args);
+    if crate::game::store::is_store_command(command) {
+        return true;
     }
-    Some(match command {
-        GET_ITEMS_IN_INVENTORY => 5,
-        EQUIP_ITEM => 4,
-        UNEQUIP_ITEM => 2,
-        CREATE_ITEM_ON_OBJECT => 6,
-        LOAD_ITEMS_FROM_TEMPLATE => 3,                        // LoadItemsFromTemplate
-        REMOVE_ITEM => 2,                                     // RemoveItem
-        SET_ITEM_ABILITY_ID => 3, // SetItemAbilityId (the script's three; the handler pops two)
-        STORE_PARTY_INVENTORY | RESTORE_PARTY_INVENTORY => 1, // StorePartyInventory, RestorePartyInventory
-        STORE_FOLLOWER_INVENTORY | RESTORE_FOLLOWER_INVENTORY => 2, // StoreFollowerInventory, RestoreFollowerInventory
-        REMOVE_ITEMS_BY_TAG => 3, // RemoveItemsByTag
-        MOVE_ITEM => 3,           // MoveItem
-        MOVE_ALL_ITEMS => 2,      // MoveAllItems
-        GET_ITEM_PROPERTY_POWER => 3,
-        ADD_ITEM_PROPERTY => 3,    // AddItemProperty
-        REMOVE_ITEM_PROPERTY => 2, // RemoveItemProperty
-        SCALE_EQUIPPED_ITEMS => 2,
-        GET_ITEM_POSSESSED_BY | COUNT_ITEMS_BY_TAG => 2, // GetItemPossessedBy, CountItemsByTag
-        GET_ITEM_STAT | GET_ITEM_PROPERTIES => 2,        // GetItemStat, GetItemProperties
-        GET_MAX_INVENTORY_SIZE => 1,                     // GetMaxInventorySize
-        SET_MAX_INVENTORY_SIZE => 2,                     // SetMaxInventorySize
-        ADD_ITEM_VISUAL_EFFECT | REMOVE_ITEM_VISUAL_EFFECT => 2, // AddItemVisualEffect, RemoveItemVisualEffect
-        REMOVE_ALL_ITEM_VISUAL_EFFECTS => 1,             // RemoveAllItemVisualEffects
-        GET_ITEM_ATTACK_RATING | GET_ITEM_VISUAL_EFFECTS_IDS | GET_ITEM_SUB_ITEMS => 1, // GetItemAttackRating, GetItemVisualEffectsIDs, GetItemSubItems
-        ADD_ITEM_SUB_ITEM => 3,                                                         // ADDITEMSUBITEM
-        REMOVE_ITEM_SUB_ITEM => 2,                                                      // REMOVEITEMSUBITEM
-        CAN_USE_ITEM => 2,                                                              // CanUseItem
-        _ => return None,
-    })
+    match command {
+        GET_ITEMS_IN_INVENTORY => true,
+        EQUIP_ITEM => true,
+        UNEQUIP_ITEM => true,
+        CREATE_ITEM_ON_OBJECT => true,
+        LOAD_ITEMS_FROM_TEMPLATE => true, // LoadItemsFromTemplate
+        REMOVE_ITEM => true,              // RemoveItem
+        SET_ITEM_ABILITY_ID => true,      // SetItemAbilityId (the script's three; the handler pops two)
+        STORE_PARTY_INVENTORY | RESTORE_PARTY_INVENTORY => true, // StorePartyInventory, RestorePartyInventory
+        STORE_FOLLOWER_INVENTORY | RESTORE_FOLLOWER_INVENTORY => true, // StoreFollowerInventory, RestoreFollowerInventory
+        REMOVE_ITEMS_BY_TAG => true,                                   // RemoveItemsByTag
+        MOVE_ITEM => true,                                             // MoveItem
+        MOVE_ALL_ITEMS => true,                                        // MoveAllItems
+        GET_ITEM_PROPERTY_POWER => true,
+        ADD_ITEM_PROPERTY => true,    // AddItemProperty
+        REMOVE_ITEM_PROPERTY => true, // RemoveItemProperty
+        SCALE_EQUIPPED_ITEMS => true,
+        GET_ITEM_POSSESSED_BY | COUNT_ITEMS_BY_TAG => true, // GetItemPossessedBy, CountItemsByTag
+        GET_ITEM_STAT | GET_ITEM_PROPERTIES => true,        // GetItemStat, GetItemProperties
+        GET_MAX_INVENTORY_SIZE => true,                     // GetMaxInventorySize
+        SET_MAX_INVENTORY_SIZE => true,                     // SetMaxInventorySize
+        ADD_ITEM_VISUAL_EFFECT | REMOVE_ITEM_VISUAL_EFFECT => true, // AddItemVisualEffect, RemoveItemVisualEffect
+        REMOVE_ALL_ITEM_VISUAL_EFFECTS => true,             // RemoveAllItemVisualEffects
+        GET_ITEM_ATTACK_RATING | GET_ITEM_VISUAL_EFFECTS_IDS | GET_ITEM_SUB_ITEMS => true, // GetItemAttackRating, GetItemVisualEffectsIDs, GetItemSubItems
+        ADD_ITEM_SUB_ITEM => true,                                                         // ADDITEMSUBITEM
+        REMOVE_ITEM_SUB_ITEM => true,                                                      // REMOVEITEMSUBITEM
+        CAN_USE_ITEM => true,                                                              // CanUseItem
+        _ => false,
+    }
 }

@@ -79,12 +79,18 @@ impl Functions<'_> {
     // SetPlotActionCooldown (0x00665B20, ForScript 0x006FCF40): the action, the seconds, the event type, the object it goes to
     // and the script, popped only when the call has more than four arguments (`4 < param_3`, 0x00665BBD; the machine
     // puts the empty default under a shorter call: `Functions::call`).
-    pub(super) fn set_plot_action_cooldown(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_plot_action_cooldown(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let id = m.pop_int()?;
         let seconds = m.pop_float()?;
         let event = m.pop_int()?;
         let target = m.pop_object()?;
-        let script = m.pop_string()?;
+        // SetPlotActionCooldown 861 (0x00665B20): the script name is popped for more than 4 arguments alone
+        // (`CMP argc,5 / JL` at 0x00665BBD), else it stays empty.
+        let script = if args >= crate::scripting::commands::PLOT_ACTION_COOLDOWN_SCRIPT_ARGS {
+            m.pop_string()?
+        } else {
+            Arc::from("")
+        };
         self.plot_action_table();
         let caller = m.caller;
         self.world

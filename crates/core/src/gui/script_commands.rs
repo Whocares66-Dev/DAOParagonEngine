@@ -375,15 +375,15 @@ pub(crate) fn play_or_stop_music(m: &mut Machine) -> Result<(), String> {
 }
 
 /// The arguments the interface and meta functions take (script.ldf).
-pub(crate) fn arity(command: u16) -> Option<u8> {
-    if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
-        return Some(args);
+pub(crate) fn handles(command: u16) -> bool {
+    if NOTHING_YET.iter().any(|n| n.0 == command) {
+        return true;
     }
-    if let Some(&(_, args, _)) = GUIS.iter().find(|g| g.0 == command) {
-        return Some(args);
+    if GUIS.iter().any(|g| g.0 == command) {
+        return true;
     }
-    Some(match command {
-        SAVE_GAME_POST_CAMPAIGN => 0, // SaveGamePostCampaign (registered in InitializeCommands 0x00675210)
+    match command {
+        SAVE_GAME_POST_CAMPAIGN => true, // SaveGamePostCampaign (registered in InitializeCommands 0x00675210)
         GET_MAX_LEVEL
         | GET_PARTY_PICKER_GUI_STATUS
         | DO_AUTO_SAVE
@@ -403,16 +403,16 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | IS_PRC_AVAILABLE
         | GET_PLATFORM
         | RESET_ATMOSPHERE
-        | REVEAL_CURRENT_MAP => 0,
+        | REVEAL_CURRENT_MAP => true,
         // StartCharGen
-        START_CHAR_GEN => 3,
+        START_CHAR_GEN => true,
         // OpenStore, StopSound, PlaySoundObject, StopSoundObject, SetMusicIntensity, SetZoomLevel
         OPEN_STORE | STOP_SOUND | PLAY_SOUND_OBJECT | STOP_SOUND_OBJECT | SET_MUSIC_INTENSITY | SHOW_DEATH_SCREEN
-        | SET_ZOOM_LEVEL => 1,
+        | SET_ZOOM_LEVEL => true,
         // PlaySound, SetMusicVolumeStateByTag, SetPartyPickerStage
-        PLAY_SOUND | SET_MUSIC_VOLUME_STATE_BY_TAG | SET_PARTY_PICKER_STAGE | SET_DEATH_HINT => 2,
-        SET_SOUND_SET => 2,  // SetSoundSet
-        PLAY_SOUND_SET => 3, // PlaySoundSet
+        PLAY_SOUND | SET_MUSIC_VOLUME_STATE_BY_TAG | SET_PARTY_PICKER_STAGE | SET_DEATH_HINT => true,
+        SET_SOUND_SET => true,  // SetSoundSet
+        PLAY_SOUND_SET => true, // PlaySoundSet
         GET_STRING_BY_STRING_ID
         | DEBUG_CONSOLE_COMMAND
         | SET_GAME_MODE
@@ -441,7 +441,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | LOG_STORY_EVENT
         | PLAY_MUSIC
         | STOP_MUSIC
-        | SHOW_SPEC_UNLOCKED_NOTIFICATION => 1,
+        | SHOW_SPEC_UNLOCKED_NOTIFICATION => true,
         ENABLE_WEAPON_TRAIL
         | READ_INI_ENTRY
         | DISPLAY_STATUS_MESSAGE
@@ -466,20 +466,20 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | SET_ATMOSPHERE
         | HIGHLIGHT_GUI_ELEMENT
         | FB_SET_EFFECT_ENABLED
-        | SHOW_AREA_UNLOCKED_NOTIFICATION => 2,
+        | SHOW_AREA_UNLOCKED_NOTIFICATION => true,
         DISPLAY_PORTRAIT_MESSAGE
         | SET_WORLD_MAP_LOCATION_STATUS
         | GET_PLAYER_MAP_PATCH
         | GET_PLAYER_MAP_PIN
         | WORLD_MAP_START_TRAVELLING
         | BEGIN_TRAINING_STEP
-        | FB_SET_EFFECT_RESOURCE => 3,
-        SET_QUICKSLOT | SET_CHAMPIONSHIP_SCOREBOARD_ENTRY | SET_TOURNAMENT_SCOREBOARD_ENTRY => 4,
-        SHOW_FLOATY_ICON => 2, // ShowFloatyIcon
-        DISPLAY_FLOATY_MESSAGE | SHOW_POPUP => 5,
-        ADD_GENERAL_SCOREBOARD_ENTRY => 6,
-        _ => return None,
-    })
+        | FB_SET_EFFECT_RESOURCE => true,
+        SET_QUICKSLOT | SET_CHAMPIONSHIP_SCOREBOARD_ENTRY | SET_TOURNAMENT_SCOREBOARD_ENTRY => true,
+        SHOW_FLOATY_ICON => true, // ShowFloatyIcon
+        DISPLAY_FLOATY_MESSAGE | SHOW_POPUP => true,
+        ADD_GENERAL_SCOREBOARD_ENTRY => true,
+        _ => false,
+    }
 }
 
 /// The atmosphere commands (`ScriptCommand::SETATMOSPHERE` 0x00664A10, `SETATMOSPHERE_RGB` 0x00664D60, `RESETATMOSPHERE`

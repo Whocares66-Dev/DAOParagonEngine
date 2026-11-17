@@ -38,7 +38,7 @@ impl Functions<'_> {
             GET_POSITION_FROM_LOCATION => self.get_position_from_location(m),
             GET_AREA_FROM_LOCATION => self.get_area_from_location(m),
             GET_FACING_FROM_LOCATION => self.get_facing_from_location(m),
-            ADD_COMMAND => self.add_command(m),
+            ADD_COMMAND => self.add_command(m, args),
             REMOVE_COMMAND => self.remove_command(m),
             CLEAR_ALL_COMMANDS => self.clear_all_commands(m),
             GET_COMMAND_QUEUE_SIZE => self.get_command_queue_size(m),
@@ -81,7 +81,7 @@ impl Functions<'_> {
             GET_EVENT_LOCATION | GET_EVENT_RESOURCE => self.get_event_location(m, command),
             SET_EVENT_LOCATION | SET_EVENT_RESOURCE => self.set_event_location(m, command),
             SET_EVENT_SCRIPT => self.set_event_script(m),
-            _ => unreachable!("arity() lists only these"),
+            _ => unreachable!("handles() lists only these"),
         }
     }
 }

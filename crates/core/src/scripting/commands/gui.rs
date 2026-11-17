@@ -43,7 +43,7 @@ pub(crate) mod tests_support;
 mod training;
 
 impl Functions<'_> {
-    pub(crate) fn interface_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn interface_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         if command == SET_ATMOSPHERE_RGB {
             return self.set_atmosphere_rgb(m);
         }
@@ -69,10 +69,10 @@ impl Functions<'_> {
             return self.fb_set_effect_enabled(m);
         }
         if command == BEGIN_TRAINING_STEP {
-            return self.begin_training_step(m);
+            return self.begin_training_step(m, args);
         }
         if command == HIGHLIGHT_GUI_ELEMENT {
-            return self.highlight_gui_element(m);
+            return self.highlight_gui_element(m, args);
         }
         if command == SET_ATMOSPHERE {
             return self.set_atmosphere_command(m);
@@ -90,7 +90,7 @@ impl Functions<'_> {
             return self.set_game_completion_percentage(m);
         }
         if command == CHAR_GEN_CLEAR_ABILITY_LIST {
-            return self.char_gen_clear_ability_list(m);
+            return self.char_gen_clear_ability_list(m, args);
         }
         if command == ENABLE_WEAPON_TRAIL {
             return self.enable_weapon_trail(m);
@@ -99,7 +99,7 @@ impl Functions<'_> {
             command,
             SET_QUICKSLOT | GET_QUICKSLOT | SET_QUICKSLOT_BAR | LOCK_QUICKSLOT_BAR
         ) {
-            return self.quickslot_command(m, command);
+            return self.quickslot_command(m, command, args);
         }
         if command == SET_PHYSICS_CONTROLLER {
             return self.set_physics_controller(m);
@@ -111,7 +111,7 @@ impl Functions<'_> {
             return self.set_look_at_enabled(m);
         }
         if command == SET_LOAD_HINT {
-            return self.set_load_hint(m);
+            return self.set_load_hint(m, args);
         }
         if matches!(command, CLOSE_QUEST_GROUP | REMOVE_QUEST) {
             return self.close_quest_group(m, command);
@@ -135,7 +135,7 @@ impl Functions<'_> {
             return self.start_char_gen(m);
         }
         if command == SHOW_START_MENU {
-            return self.show_start_menu(m);
+            return self.show_start_menu(m, args);
         }
         if command == OPEN_INVENTORY {
             return self.open_inventory(m);
@@ -159,7 +159,7 @@ impl Functions<'_> {
             return self.show_spec_unlocked_notification(m);
         }
         if command == SHOW_AREA_UNLOCKED_NOTIFICATION {
-            return self.show_area_unlocked_notification(m);
+            return self.show_area_unlocked_notification(m, args);
         }
         if command == SHOW_CHANTERS_GUI {
             return self.show_chanters_gui(m);
@@ -168,10 +168,10 @@ impl Functions<'_> {
             return self.play_cutscene(m, args, name);
         }
         if SOUNDS.contains(&command) {
-            return self.sound_function(m, command);
+            return self.sound_function(m, command, args);
         }
         if command == SET_DEATH_HINT {
-            return self.set_death_hint(m);
+            return self.set_death_hint(m, args);
         }
         if command == SHOW_DEATH_SCREEN {
             return self.show_death_screen(m);
@@ -197,7 +197,7 @@ impl Functions<'_> {
         if command == SET_LOC_NAME {
             return self.set_loc_name(m);
         }
-        if self.world_map_command(command, m)? {
+        if self.world_map_command(command, m, args)? {
             return Ok(());
         }
         if command == DEBUG_CONSOLE_COMMAND {
@@ -207,11 +207,11 @@ impl Functions<'_> {
             return self.show_floaty_icon(m);
         }
         if command == SET_CAN_LEVEL_UP {
-            return self.set_can_level_up(m);
+            return self.set_can_level_up(m, args);
         }
         match command {
             GET_STRING_BY_STRING_ID => self.get_string_by_string_id(m),
-            DISPLAY_FLOATY_MESSAGE => self.display_floaty_message(m),
+            DISPLAY_FLOATY_MESSAGE => self.display_floaty_message(m, args),
             DISPLAY_PORTRAIT_MESSAGE => self.display_portrait_message(m),
             DISPLAY_STATUS_MESSAGE => self.display_status_message(m),
             SHOW_POPUP => self.show_popup(m),
@@ -256,15 +256,15 @@ impl Functions<'_> {
             GET_GAME_PLOT_ASSIST => self.get_game_plot_assist(m),
             GET_DEBUG_HELPERS_ENABLED => self.get_debug_helpers_enabled(m),
             IS_PRC_AVAILABLE => self.is_prc_available(m),
-            _ => unreachable!("arity() lists only these"),
+            _ => unreachable!("handles() lists only these"),
         }
     }
 
     /// SetQuickslot (748), GetQuickslot (330), SetQuickslotBar (328) and LockQuickslotBar (329), as DAOLib
     /// dev/script_commands/inventory.md reads them; a creature that never joined the pool (no party data) is ignored.
-    pub(super) fn quickslot_command(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(super) fn quickslot_command(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         match command {
-            SET_QUICKSLOT => self.set_quickslot(m),
+            SET_QUICKSLOT => self.set_quickslot(m, args),
             GET_QUICKSLOT => self.get_quickslot(m),
             SET_QUICKSLOT_BAR => self.set_quickslot_bar(m),
             _ => self.lock_quickslot_bar(m),

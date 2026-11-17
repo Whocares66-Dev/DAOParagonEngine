@@ -176,7 +176,7 @@ impl Functions<'_> {
     /// A sound function (DAOLib dev/script_commands/sounds.md): what it changes kept on the
     /// objects, what the audio should do queued for the host (`Interface::sounds`). None fails the
     /// script.
-    pub(crate) fn sound_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn sound_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         let mut queue = Vec::new();
         match command {
             PLAY_SOUND => {
@@ -257,7 +257,9 @@ impl Functions<'_> {
                 // host's.
                 let o = m.pop_object()?;
                 let entry = m.pop_int()?;
-                let probability = m.pop_float()?;
+                // PLAYSOUNDSET 0x006624C0: the probability is popped for more than 2 arguments alone, else it stays 0.0
+                // (`00662557 CMP dword ptr [ESP+0x4C],0x2 / JLE`).
+                let probability = if args > 2 { m.pop_float()? } else { 0.0 };
                 if self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
                     queue.push(SoundRequest::SoundSet {
                         creature: o,

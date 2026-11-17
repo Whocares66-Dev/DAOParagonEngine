@@ -8,7 +8,7 @@
 
 use daolib_sys::{Index, LdfFunction, ldf_functions};
 use paragon_core::scripting::commands::Functions;
-use paragon_core::scripting::commands::arity_of;
+use paragon_core::scripting::commands::is_here;
 use paragon_core::scripting::machine::Host;
 use paragon_core::scripting::machine::Machine;
 use paragon_core::scripting::value::Engine;
@@ -264,7 +264,7 @@ fn every_command_pops_and_pushes_script_ldfs_types() {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     for f in &functions {
-        let implemented = u16::try_from(f.number).is_ok_and(|n| arity_of(n).is_some());
+        let implemented = u16::try_from(f.number).is_ok_and(is_here);
         if !implemented {
             not_here.push(format!("{} {}", f.number, f.name));
             continue;

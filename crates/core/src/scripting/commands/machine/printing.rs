@@ -139,8 +139,10 @@ mod tests {
     use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
+    /// PrintString (0x0064E0F0) given one cell where it pops two: no count is checked before the handler
+    /// (`ExecuteCommand` 0x0064DD60), its second pop (`StackPopInteger` 0x00A2F3C0) finds no cell and the script fails.
     #[test]
-    fn a_wrong_argument_count_is_an_error() {
+    fn a_handler_short_of_cells_fails_at_its_own_pop() {
         let mut world = World::default();
         let script = Arc::new(Script::assemble(
             "test",
@@ -156,7 +158,7 @@ mod tests {
         let error = Machine::default()
             .run(&script, &mut Functions::new(&mut world))
             .unwrap_err();
-        assert!(error.what.contains("takes 2"), "{error}");
+        assert!(error.what.contains("the stack is empty"), "{error}");
     }
 
     #[test]

@@ -53,7 +53,7 @@ impl Functions<'_> {
     }
 
     // CharGen_ClearAbilityList 0x0066A0D0.
-    pub(super) fn char_gen_clear_ability_list(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn char_gen_clear_ability_list(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // CharGen_ClearAbilityList (0x0071F160, DAOLib dev/script_commands/spells_combat.md): a creature's abilities
         // of a type removed, by abi_base's AbilityType: 0 for the vectors of talents, spells and skills (1 to 3, the
         // vector of 4 skipped: 0x0071F18B), 1 to 3 that one alone; any other kind nothing (0x0071F17C: the loop
@@ -61,7 +61,9 @@ impl Functions<'_> {
         // the call at 0x0071F1D0), the abilities in the order given ([`crate::game::combat::abilities`]); the creature must
         // be a creature (0x0066A126), the vectors emptied by `ForScript_CharGen_ClearAbilityList` (the call at 0x0066A141). With no tables at hand an ability's vector is not known and it is kept.
         let o = m.pop_object()?;
-        let kind = m.pop_int()?;
+        // CHARGEN_CLEARABILITYLIST 0x0066A0D0: the kind is popped for more than 1 argument alone (`CMP argc,1 / JLE`
+        // at 0x0066A106), else 0.
+        let kind = if args > 1 { m.pop_int()? } else { 0 };
         let vectors: &[i32] = match kind {
             0 => &[1, 2, 3],
             1 => &[1],
@@ -154,11 +156,13 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_can_level_up(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_can_level_up(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetCanLevelUp (0x00662EA0): the flag argument is popped (where the call has it: `Functions::call`) and unused; the creature's flag (+0xB84, GetCanLevelUp and
         // the quickbar's PortraitLevelUp) is worked out from its points by `CCCreature::UpdateCanLevelUp` (0x006ACA10).
         let o = m.pop_object()?;
-        m.pop_int()?;
+        // SETCANLEVELUP 0x00662EA0 (registered as 0x2F8: `00679063 PUSH 0x662ea0 / PUSH 0x2f8 / CALL 0x0064dd40`, at
+        // 0x00679068): `00662ec5 CMP dword ptr [ESP+0xc],0x2 / JL 0x00662ee0`.
+        (if args >= 2 { m.pop_int()? } else { 0 });
         crate::world::properties::update_can_level_up(self.world, o);
         Ok(())
     }

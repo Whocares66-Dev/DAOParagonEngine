@@ -353,7 +353,7 @@ impl Functions<'_> {
     }
 
     /// An object-state function by its number (one `arity` lists).
-    pub(crate) fn creature_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn creature_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         let only_creatures = CREATURE_ONLY.contains(&command) || CREATURE_BY_ID_ONLY.contains(&command);
         let only_objects = OBJECT_ONLY.contains(&command);
         let fits = |o: &crate::world::state::object::Object| {
@@ -774,7 +774,9 @@ impl Functions<'_> {
                 // GetItemInEquipSlot (items.rs): the set -1, the active one.
                 let slot = m.pop_int()?;
                 let creature = m.pop_object()?;
-                let set = m.pop_int()?;
+                // GETITEMINEQUIPSLOT 0x00669C70: the set is popped for 3 or more arguments alone (`0x00669CB2 CMP argc,0x3`,
+                // `0x00669CBB JL`), else -1.
+                let set = if args >= 3 { m.pop_int()? } else { -1 };
                 m.push(Value::Object(self.item_in_equip_slot(creature, slot, set)));
             }
             GET_NEAREST_OBJECT
@@ -916,44 +918,44 @@ impl Functions<'_> {
                 let v = self.keep_location(l);
                 m.push(v);
             }
-            _ => unreachable!("arity() lists only these"),
+            _ => unreachable!("handles() lists only these"),
         }
         Ok(())
     }
 }
 
 /// The arguments the object-state functions take (script.ldf).
-pub(crate) fn arity(command: u16) -> Option<u8> {
+pub(crate) fn handles(command: u16) -> bool {
     // 0 is STATES' "none" (and PrintInteger, which is not here).
     if command == PRINT_INTEGER {
-        return None;
+        return false;
     }
     if STATES.iter().any(|s| s.0 == command) {
-        return Some(1);
+        return true;
     }
     if STATES.iter().any(|s| s.1 == command) {
-        return Some(2);
+        return true;
     }
-    Some(match command {
-        IS_CONTROLLED | GET_ROAM_LOCATION => 1,          // IsControlled, GetRoamLocation
-        GET_DISTANCE_BETWEEN | GET_GROUP_HOSTILITY => 2, // GetDistanceBetween, GetGroupHostility
-        HAS_ABILITY => 2,                                // HasAbility
-        ADD_ABILITY => 3,                                // AddAbility
-        ENGINE_SET_MODAL_ABILITY_GUI => 3,               // Engine_SetModalAbilityGUI
-        IS_MODAL_ABILITY_ACTIVE => 2,                    // IsModalAbilityActive
-        GET_NEAREST_OBJECT => 6,                         // GetNearestObject
-        GET_NEAREST_OBJECT_TO_LOCATION => 3,             // GetNearestObjectToLocation
-        GET_NEAREST_OBJECT_BY_TAG | GET_NEAREST_OBJECT_BY_GROUP | GET_NEAREST_OBJECT_BY_HOSTILITY => 7, // GetNearestObjectByTag, ByGroup, ByHostility
-        REMOVE_ABILITY => 2,
-        SET_ROAM_RADIUS | SET_ROAM_LOCATION => 2, // SetRoamRadius, SetRoamLocation
-        SET_GROUP_HOSTILITY => 3,                 // SetGroupHostility
-        GET_ITEM_IN_EQUIP_SLOT => 3,              // GetItemInEquipSlot
-        RANDOM_FLOAT => 0,                        // RandomFloat
-        RESET_REACTION => 1,                      // ResetReaction
-        GET_CLASS_RANK => 2,                      // GetClassRank
-        SET_CLASS_RANK => 3,                      // SetClassRank
-        _ => return None,
-    })
+    match command {
+        IS_CONTROLLED | GET_ROAM_LOCATION => true, // IsControlled, GetRoamLocation
+        GET_DISTANCE_BETWEEN | GET_GROUP_HOSTILITY => true, // GetDistanceBetween, GetGroupHostility
+        HAS_ABILITY => true,                       // HasAbility
+        ADD_ABILITY => true,                       // AddAbility
+        ENGINE_SET_MODAL_ABILITY_GUI => true,      // Engine_SetModalAbilityGUI
+        IS_MODAL_ABILITY_ACTIVE => true,           // IsModalAbilityActive
+        GET_NEAREST_OBJECT => true,                // GetNearestObject
+        GET_NEAREST_OBJECT_TO_LOCATION => true,    // GetNearestObjectToLocation
+        GET_NEAREST_OBJECT_BY_TAG | GET_NEAREST_OBJECT_BY_GROUP | GET_NEAREST_OBJECT_BY_HOSTILITY => true, // GetNearestObjectByTag, ByGroup, ByHostility
+        REMOVE_ABILITY => true,
+        SET_ROAM_RADIUS | SET_ROAM_LOCATION => true, // SetRoamRadius, SetRoamLocation
+        SET_GROUP_HOSTILITY => true,                 // SetGroupHostility
+        GET_ITEM_IN_EQUIP_SLOT => true,              // GetItemInEquipSlot
+        RANDOM_FLOAT => true,                        // RandomFloat
+        RESET_REACTION => true,                      // ResetReaction
+        GET_CLASS_RANK => true,                      // GetClassRank
+        SET_CLASS_RANK => true,                      // SetClassRank
+        _ => false,
+    }
 }
 
 #[cfg(test)]

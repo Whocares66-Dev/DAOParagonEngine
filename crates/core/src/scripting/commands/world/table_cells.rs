@@ -9,11 +9,12 @@ use std::sync::Arc;
 impl Functions<'_> {
     // GetM2DAString 0x00653EF0, GetM2DAResource 0x00654150, GetM2DAFloat 0x006547C0: handler (DAOLib dev/script_commands)
     /// The handler of `GET_M2DA_STRING | GET_M2DA_RESOURCE | GET_M2DA_FLOAT | GET_M2DA_INT`.
-    pub(super) fn get_m2da_string(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(super) fn get_m2da_string(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         let table = m.pop_int()?;
         let popped = m.pop_string()?;
         let row = m.pop_int()?;
-        let file = m.pop_string()?;
+        // GetM2DAString 9, GetM2DAResource 13, GetM2DAFloat 138, GetM2DAInt 667: `CMP argc,3 / JLE` skips the file's pop.
+        let file = if args > 3 { m.pop_string()? } else { Arc::from("") };
         // The column is cut of spaces and tabs at its ends (`ECString::Trim` with 0x00ADEE0C: 0x0065404E in
         // GetM2DAString, 0x006542AB, 0x0065461E, 0x006548F0) and lowered (`String::ToLowerAscii` 0x004C3970) into the
         // CRC-32 the table's getter takes (0x004C1150); the host's column hash lowers it, the cut is here. A column

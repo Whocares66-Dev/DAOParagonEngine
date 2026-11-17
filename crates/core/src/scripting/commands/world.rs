@@ -50,7 +50,7 @@ mod variables;
 
 impl Functions<'_> {
     /// An object, place and space function by its number (one `arity` lists).
-    pub(crate) fn object_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn object_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         if command == SET_PLOT_GIVER {
             return self.set_plot_giver(m);
         }
@@ -66,13 +66,13 @@ impl Functions<'_> {
         match command {
             UT_GET_NEAREST_OBJECT_BY_TAG => self.ut_get_nearest_object_by_tag(m),
             SET_OBJECT_ACTIVE => self.set_object_active(m),
-            GET_TEAM => self.get_team(m),
+            GET_TEAM => self.get_team(m, args),
             IS_OBJECT_HOSTILE => self.is_object_hostile(m),
             DESTROY_OBJECT => self.destroy_object(m),
             IS_DESTROYABLE => self.is_destroyable(m),
             SET_DESTROYABLE => self.set_destroyable(m),
             CREATE_OBJECT => self.create_object_command(m),
-            GET_OBJECTS_IN_AREA => self.get_objects_in_area(m),
+            GET_OBJECTS_IN_AREA => self.get_objects_in_area(m, args),
             SET_NAME => self.set_name(m),
             SET_TAG => self.set_tag(m),
             DEPRECATED_GET_MAX_HEALTH => self.deprecated_get_max_health(m),
@@ -82,7 +82,7 @@ impl Functions<'_> {
             GET_ORIENTATION_FROM_LOCATION => self.get_orientation_from_location(m),
             GET_ANGLE_BETWEEN_OBJECTS => self.get_angle_between_objects(m),
             SET_FACING_POSITION => self.set_facing_position(m),
-            SET_FACING_OBJECT => self.set_facing_object(m),
+            SET_FACING_OBJECT => self.set_facing_object(m, args),
             SET_LOCATION_POSITION => self.set_location_position(m),
             SET_LOCATION_FACING => self.set_location_facing(m),
             SET_LOCATION_AREA => self.set_location_area(m),
@@ -109,7 +109,7 @@ impl Functions<'_> {
             GET_PLOT_ACTION_COUNT => self.get_plot_action_count(m),
             SET_PLOT_ACTION_SET => self.set_plot_action_set(m),
             SET_PLOT_ACTIONS_ENABLED => self.set_plot_actions_enabled(m),
-            SET_PLOT_ACTION_COOLDOWN => self.set_plot_action_cooldown(m),
+            SET_PLOT_ACTION_COOLDOWN => self.set_plot_action_cooldown(m, args),
             GET_PLOT_SUMMARY => self.get_plot_summary(m),
             GET_PLOT_GUID => self.get_plot_guid(m),
             GET_PLOT_FLAG_REWARD_ID => self.get_plot_flag_reward_id(m),
@@ -122,17 +122,23 @@ impl Functions<'_> {
             SET_LOCAL_RESOURCE => self.set_local_resource(m),
             GET_LOCAL_LOCATION => self.get_local_location(m),
             SET_LOCAL_LOCATION => self.set_local_location(m),
-            GET_LOCAL_PLAYER | GET_LOCAL_ITEM_PROPERTY => self.get_local_player(m, command),
-            SET_LOCAL_PLAYER | SET_LOCAL_ITEM_PROPERTY => self.set_local_player(m, command),
-            GET_M2DA_ROWS => self.get_m2da_rows(m),
-            GET_M2DA_ROW_ID_FROM_ROW_INDEX => self.get_m2da_row_id_from_row_index(m),
+            GET_LOCAL_PLAYER => self.get_local_player(m),
+            SET_LOCAL_PLAYER => self.set_local_player(m),
+            // GetLocalItemProperty, SetLocalItemProperty: the exe registers a null function for 93 and 94 (`00675aa1 PUSH
+            // 0x0 / PUSH 0x5d` and `00675ab1 PUSH 0x0 / PUSH 0x5e` in InitializeCommands 0x00675210), so ExecuteCommand
+            // (0x0064DD60) answers -642 before anything is popped and the calling script aborts.
+            GET_LOCAL_ITEM_PROPERTY | SET_LOCAL_ITEM_PROPERTY => Err(format!(
+                "script function {command} has no implementation in the game (-642): the script aborts"
+            )),
+            GET_M2DA_ROWS => self.get_m2da_rows(m, args),
+            GET_M2DA_ROW_ID_FROM_ROW_INDEX => self.get_m2da_row_id_from_row_index(m, args),
             GET_HASHED_M2DA_INT => self.get_hashed_m2da_int(m),
-            _ => unreachable!("arity() lists only these"),
+            _ => unreachable!("handles() lists only these"),
         }
     }
 
     /// A game-state function by its number (one `arity` lists).
-    pub(crate) fn game_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn game_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
             for _ in 0..args {
                 m.pop()?;
@@ -167,15 +173,17 @@ impl Functions<'_> {
             GET_PLOT_RES_REF => self.get_plot_res_ref(m),
             GET_PLOT_ENTRY_NAME => self.get_plot_entry_name(m),
             GET_PLOT_FLAG_NAME => self.get_plot_flag_name(m),
-            GET_PARTY_PLOT_FLAG => self.get_party_plot_flag(m),
-            SET_PARTY_PLOT_FLAG => self.set_party_plot_flag(m),
+            GET_PARTY_PLOT_FLAG => self.get_party_plot_flag(m, args),
+            SET_PARTY_PLOT_FLAG => self.set_party_plot_flag(m, args),
             GET_CREATURE_PROPERTY => self.get_creature_property(m),
             GET_CREATURE_PROPERTY_TYPE => self.get_creature_property_type(m),
             SET_CREATURE_PROPERTY => self.set_creature_property(m),
-            GET_M2DA_STRING | GET_M2DA_RESOURCE | GET_M2DA_FLOAT | GET_M2DA_INT => self.get_m2da_string(m, command),
+            GET_M2DA_STRING | GET_M2DA_RESOURCE | GET_M2DA_FLOAT | GET_M2DA_INT => {
+                self.get_m2da_string(m, command, args)
+            }
             GET_M2DA_COLUMNS => self.get_m2da_columns(m),
             GET_TLK_TABLE_STRING => self.get_tlk_table_string(m),
-            _ => unreachable!("arity() lists only these"),
+            _ => unreachable!("handles() lists only these"),
         }
     }
 }

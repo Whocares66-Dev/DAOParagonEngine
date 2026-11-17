@@ -4,13 +4,15 @@ use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::objects::script_commands::HASHED_M2DA_NO_TABLE;
+use std::sync::Arc;
 
 impl Functions<'_> {
     // The data tables.
     // GetM2DARows 0x006549D0: handler (DAOLib dev/script_commands)
-    pub(super) fn get_m2da_rows(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn get_m2da_rows(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let table = m.pop_int()?;
-        let file = m.pop_string()?;
+        // GetM2DARows 11: the string is popped only for more than 1 argument (0x00654A46).
+        let file = if args >= 2 { m.pop_string()? } else { Arc::from("") };
         let rows = self.data.and_then(|d| d.m2da_rows(table, &file));
         m.push(Value::Int(rows.unwrap_or(0)));
         Ok(())
@@ -26,10 +28,12 @@ impl Functions<'_> {
     // Left: the error codes, -639 for a failed pop (0x0065444F) and -638 for a failed push (0x006544C3): a
     // failed pop is the pop's `Err` here, the script's failure as the VM reports it, and `Machine::push` cannot
     // fail. The wide string's constructor and destructors (0x004C0D90, 0x004C0DB0) are the `Arc<str>`'s drop.
-    pub(super) fn get_m2da_row_id_from_row_index(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn get_m2da_row_id_from_row_index(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let table = m.pop_int()?;
         let index = m.pop_int()?;
-        let file = m.pop_string()?;
+        // GETM2DAROWIDFROMROWINDEX 0x006543B0: the file name is popped for more than 2 arguments alone (`0065441f CMP
+        // argc,0x2 / JLE`), else it stays the empty name (constructed at 0x0065441A).
+        let file = if args > 2 { m.pop_string()? } else { Arc::from("") };
         let id = self.data.and_then(|d| d.m2da_row_id(table, index, &file));
         m.push(Value::Int(id.unwrap_or(-1)));
         Ok(())

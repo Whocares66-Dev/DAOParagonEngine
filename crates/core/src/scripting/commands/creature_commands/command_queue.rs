@@ -18,7 +18,7 @@ impl Functions<'_> {
     // `QueueCommand` (0x0073CD10 at 0x0066E1AF, `queue::queue_command`) with the command as the script holds it, its
     // id kept and a player's order raising PLAYER_COMMAND_ADDED again, and its 1 pushed.
     // Left: the -0x27E of a push out of memory (0x0066E1D4): `Machine::push` cannot fail.
-    pub(super) fn add_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn add_command(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let object = m.pop_object()?;
         let mut c = self.pop_command(m)?;
         // QueueCommand, called at 0x0066E1AF with the raw int, tests it against 1 (`0073ce93`), so 2 queues at the back.
@@ -28,7 +28,13 @@ impl Functions<'_> {
         // script passes TRUE, and UT_ExitDestroy's walk-out is static by it.
         c.is_static = m.pop_int()? != 0;
         // The behaviour is popped for more than 4 arguments, else -1 (0x0066E165): the call's default, scripting/commands.rs.
-        let behaviour = m.pop_int()?; // CALL StackPopInteger at 0x0066E172
+        // ADDCOMMAND 0x0066E0E0 (COMMAND_ADDCOMMAND 533): the behaviour for more than 4 arguments alone, else -1
+        // (`0066e165 CMP argc,4 / JLE`).
+        let behaviour = if args > 4 {
+            m.pop_int()?
+        } else {
+            crate::scripting::commands::BEHAVIOUR_UNSET
+        }; // CALL StackPopInteger at 0x0066E172
         let added = self.world.object(object).is_some()
             && c.kind != 0
             && crate::game::commands::queue::queue_command(self, object, c, behaviour, front);

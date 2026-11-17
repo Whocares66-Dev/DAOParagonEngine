@@ -72,7 +72,7 @@ impl Functions<'_> {
     }
 
     /// A party function by its number (one `arity` lists).
-    pub(crate) fn party_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn party_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         match command {
             // Money, a creature's alone, in copper: a member of the party pool's is the party's purse,
             // shared (the exe replaces its inventory with the party's when it joins the pool, its
@@ -287,12 +287,13 @@ impl Functions<'_> {
                 // within -100..100 (0x006311A0, Party.md). bNotify queues the floating approval
                 // notice for a pool member, record or not: the interface's, none here. All of it only where the client
                 // has a party (`GetParty` 0x005D57C0 at 0x0066112E, the JZ at 0x00661135: `get_party`); with none, nothing.
-                // bNotify is popped only for more than 2 arguments (0x0066110D), else 0: the default functions.rs puts in.
+                // bNotify is popped only for more than 2 arguments (`0066110d CMP argc,2 / JLE`), else it stays 0 (set at
+                // 0x006610DD).
                 // The handler queues an amount of 0 too; `Notifications::AddApprovalChange` (0x006298F0) adds nothing for
                 // it (`Alerts::add_approval_change`), so none is queued here.
                 let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x006610E5
                 let amount = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00661104
-                let notify = m.pop_int()? != 0; // CALL 0x00A2F3C0 at 0x0066111F
+                let notify = (if args > 2 { m.pop_int()? } else { 0 }) != 0; // CALL 0x00A2F3C0 at 0x0066111F
                 if get_party(self.world).is_none() {
                     return Ok(());
                 }
@@ -446,19 +447,19 @@ impl Functions<'_> {
                     o.creature.timers.heartbeat_s = 0.0;
                 }
             }
-            _ => unreachable!("arity() lists only these"),
+            _ => unreachable!("handles() lists only these"),
         }
         Ok(())
     }
 }
 
 /// The arguments the party functions take (script.ldf).
-pub(crate) fn arity(command: u16) -> Option<u8> {
-    Some(match command {
-        GET_MAIN_CONTROLLED | GET_AUTO_LEVEL_FOLLOWERS => 0, // GetMainControlled, GetAutoLevelFollowers
-        IS_FOLLOWER_LOCKED | GET_FOLLOW_PARTY_LEADER => 1,   // IsFollowerLocked, GetFollowPartyLeader
+pub(crate) fn handles(command: u16) -> bool {
+    match command {
+        GET_MAIN_CONTROLLED | GET_AUTO_LEVEL_FOLLOWERS => true, // GetMainControlled, GetAutoLevelFollowers
+        IS_FOLLOWER_LOCKED | GET_FOLLOW_PARTY_LEADER => true,   // IsFollowerLocked, GetFollowPartyLeader
         // SetFollowerSubState, SetFollowerLocked, SetFollowPartyLeader, SetControllable
-        SET_FOLLOWER_SUB_STATE | SET_FOLLOWER_LOCKED | SET_FOLLOW_PARTY_LEADER | SET_CONTROLLABLE => 2,
+        SET_FOLLOWER_SUB_STATE | SET_FOLLOWER_LOCKED | SET_FOLLOW_PARTY_LEADER | SET_CONTROLLABLE => true,
         // GetCreatureMoney, SetPrimaryControlled, SetPartyLeader, GetFollowerSubState,
         // GetFollowerApproval, AddNonPartyFollower, RemoveNonPartyFollower,
         // GetFollowerWouldBeLocation, IsPartyAIEnabled, EndHeartbeat
@@ -471,15 +472,15 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | REMOVE_NON_PARTY_FOLLOWER
         | GET_FOLLOWER_WOULD_BE_LOCATION
         | IS_PARTY_AI_ENABLED
-        | END_HEARTBEAT => 1,
-        REMOVE_FROM_PARTY => 1, // RemoveFromParty, not in script.ldf (the exe's registration)
-        ADD_TO_PARTY => 2,      // AddToParty, not in script.ldf (the exe's registration)
+        | END_HEARTBEAT => true,
+        REMOVE_FROM_PARTY => true, // RemoveFromParty, not in script.ldf (the exe's registration)
+        ADD_TO_PARTY => true,      // AddToParty, not in script.ldf (the exe's registration)
         // SetFollowerState, SetFollowerApprovalEnabled, SetFollowerApprovalDescription,
         // InitHeartbeat
-        SET_FOLLOWER_STATE | SET_FOLLOWER_APPROVAL_ENABLED | SET_FOLLOWER_APPROVAL_DESCRIPTION | INIT_HEARTBEAT => 2,
-        ADD_CREATURE_MONEY | SET_CREATURE_MONEY | ADJUST_FOLLOWER_APPROVAL => 3, // AddCreatureMoney, SetCreatureMoney, AdjustFollowerApproval
-        _ => return None,
-    })
+        SET_FOLLOWER_STATE | SET_FOLLOWER_APPROVAL_ENABLED | SET_FOLLOWER_APPROVAL_DESCRIPTION | INIT_HEARTBEAT => true,
+        ADD_CREATURE_MONEY | SET_CREATURE_MONEY | ADJUST_FOLLOWER_APPROVAL => true, // AddCreatureMoney, SetCreatureMoney, AdjustFollowerApproval
+        _ => false,
+    }
 }
 
 #[cfg(test)]

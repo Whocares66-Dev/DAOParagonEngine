@@ -31,7 +31,7 @@ mod weapons;
 
 impl Functions<'_> {
     /// A combat function by its number (one `arity` lists).
-    pub(crate) fn combat_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn combat_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         match command {
             GET_HEALTH => self.get_health(m),
             SET_MAX_HEALTH => self.set_max_health(m),
@@ -56,9 +56,9 @@ impl Functions<'_> {
             GET_PERCEIVED_CREATURE_LIST => self.get_perceived_creature_list(m),
             CLEAR_PERCEPTION_LIST => self.clear_perception_list_command(m),
             GET_ATTACK_TARGET => self.get_attack_target(m),
-            GET_CREATURES_IN_MELEE_RING => self.get_creatures_in_melee_ring(m),
-            GET_REMAINING_COOLDOWN => self.get_remaining_cooldown(m),
-            SET_COOLDOWN => self.set_cooldown(m),
+            GET_CREATURES_IN_MELEE_RING => self.get_creatures_in_melee_ring(m, args),
+            GET_REMAINING_COOLDOWN => self.get_remaining_cooldown(m, args),
+            SET_COOLDOWN => self.set_cooldown(m, args),
             GET_ABILITY_LIST => self.get_ability_list(m),
             IS_ABILITY_AVAILABLE => self.is_ability_available(m),
             GET_ABILITY_COUNT => self.get_ability_count(m),
@@ -79,13 +79,13 @@ impl Functions<'_> {
             GET_WEAPON_ATTACK_RATING | GET_WEAPON_BASE_DAMAGE | GET_WEAPON_ARMOR_PENETRATION => {
                 self.get_weapon_attack_rating(m, command)
             }
-            GET_WEAPON_STRENGTH_MODIFIER => self.get_weapon_strength_modifier(m, command),
+            GET_WEAPON_STRENGTH_MODIFIER => self.get_weapon_strength_modifier(m),
             SWITCH_WEAPON_SET => self.switch_weapon_set_command(m),
             SET_APPEARANCE_TYPE => self.set_appearance_type(m),
             IS_MOVING => self.is_moving(m),
             GET_CAN_DIE_PERMANENTLY => self.get_can_die_permanently(m),
             GET_CREATURE_BODY_BAG => self.get_creature_body_bag(m),
-            SPAWN_BODY_BAG => self.spawn_body_bag(m),
+            SPAWN_BODY_BAG => self.spawn_body_bag(m, args),
             SET_DEAD => {
                 // SetDead: the exe registers no handler for 729 (the coverage example's handler
                 // column is empty; no shipped script calls it), so ExecuteCommand (0x0064DD60)
@@ -95,10 +95,10 @@ impl Functions<'_> {
                     "script function {command} has no implementation in the game (-642): the script aborts"
                 ))
             }
-            SET_ABILITY_RESULT => self.set_ability_result(m),
+            SET_ABILITY_RESULT => self.set_ability_result(m, args),
             PLAY_ADDITIVE_ANIMATION => self.play_additive_animation(m),
             SET_BODYBAG_DECAY_DELAY => self.set_bodybag_decay_delay(m),
-            _ => unreachable!("arity() lists only these"),
+            _ => unreachable!("handles() lists only these"),
         }
     }
 
@@ -108,7 +108,7 @@ impl Functions<'_> {
             SET_ATTACK_RESULT => self.set_attack_result(m),
             SET_ATTACK_DURATION | SET_AIM_LOOP_DURATION => self.set_attack_duration(m, command),
             GET_ATTACK_IMPACT_DAMAGE_EFFECT => self.get_attack_impact_damage_effect(m),
-            _ => unreachable!("arity() lists only these"),
+            _ => unreachable!("handles() lists only these"),
         }
     }
 }

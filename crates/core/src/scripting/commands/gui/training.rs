@@ -5,7 +5,7 @@ use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 
 impl Functions<'_> {
-    pub(super) fn begin_training_step(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn begin_training_step(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // BeginTrainingStep (0x00663760 over 0x00693190): the step, the event the tutorial waits for and its argument
         // (0 for any), kept where TutorialControl::send_event reads them (0x00693290: an event of the type, and the argument
         // 0 or equal), then every GUI highlight cleared (0x0060EAE0). A cell that is no int fails the command (-639, the
@@ -14,7 +14,9 @@ impl Functions<'_> {
         // nothing); the control's own null test (0x006637DC) is left: the control is a value of the world's interface.
         let step = m.pop_int()?; // StackPopInteger, CALL 0x00A2F3C0 at 0x0066376E
         let kind = m.pop_int()?; // StackPopInteger at 0x0066378D
-        let arg = m.pop_int()?; // StackPopInteger at 0x006637AE
+        // BeginTrainingStep (0x00663760): the event argument is popped only for more than 2 arguments, else it is 0
+        // (`006637a2 JLE 0x006637b7` after `CMP argc,2` at 0x00663796, the local zeroed at 0x0066379b).
+        let arg = if args > 2 { m.pop_int()? } else { 0 }; // StackPopInteger at 0x006637AE
         if self.world.get(self.world.module()).is_none() {
             return Ok(());
         }
@@ -28,11 +30,13 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn highlight_gui_element(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn highlight_gui_element(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // HighlightGuiElement (0x00663D30 over 0x0060EA60): the element's on flag and argument, for an element below the
         // array's count (unsigned); never turned off by this command.
         let element = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
-        let arg = m.pop_int()?;
+        // HighlightGuiElement (0x00663D30): the argument is popped only for more than 1 argument, else it is 0
+        // (`00663d5e JLE 0x00663d73` after `CMP argc,1` at 0x00663d52, the local zeroed at 0x00663d57).
+        let arg = if args > 1 { m.pop_int()? } else { 0 };
         if let Some(slot) = self.world.interface.gui_highlights.get_mut(element) {
             *slot = Some(arg);
         }

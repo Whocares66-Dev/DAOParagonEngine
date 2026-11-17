@@ -7,6 +7,7 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::objects::script_commands::OBJECTS;
 use crate::world::state::object::ObjectType;
+use std::sync::Arc;
 
 impl Functions<'_> {
     // Objects.
@@ -43,9 +44,10 @@ impl Functions<'_> {
     }
 
     // GetObjectsInArea (command 0x2C3 of 0x00672CC0; its branch at 0x00672D1E): the area's objects, the tag optional (scripting/commands.rs).
-    pub(super) fn get_objects_in_area(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn get_objects_in_area(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let area = m.pop_object()?;
-        let tag = m.pop_string()?; // 0x00672D3A, only for more than 1 argument (scripting/commands.rs gives the empty default)
+        // GetObjectsInArea 707 (0x00672CC0, command 0x2C3): the tag is popped for more than 1 argument alone (`00672D3A`), else empty.
+        let tag = if args > 1 { m.pop_string()? } else { Arc::from("") }; // 0x00672D3A, only for more than 1 argument (scripting/commands.rs gives the empty default)
         // `GetAreaById` (0x005D5960, called at 0x00672D7B): an id that is no area (the module, any other object,
         // none at all) answers null and the empty vector is pushed (`JZ` at 0x00672D82, then 0x00672DC0).
         let is_area = self.world.get(area).is_some_and(|o| o.kind == ObjectType::Area);

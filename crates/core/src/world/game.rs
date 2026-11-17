@@ -404,34 +404,34 @@ impl crate::world::World {
 }
 
 /// The arguments the game-state functions take (script.ldf).
-pub(crate) fn arity(command: u16) -> Option<u8> {
-    if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
-        return Some(args);
+pub(crate) fn handles(command: u16) -> bool {
+    if NOTHING_YET.iter().any(|n| n.0 == command) {
+        return true;
     }
-    Some(match command {
+    match command {
         GET_HERO | GET_PARTY_LEADER | GET_GAME_MODE | GET_LOW_RES_TIMER | GET_GAME_DIFFICULTY | GET_PARTY_POOL_LIST => {
-            0
+            true
         }
-        SET_CREATURES_GLOBAL_MAX_TIME_BEFORE_DECAY => 1, // SetCreaturesGlobalMaxTimeBeforeDecay
-        GET_CREATURE_GORE_LEVEL => 1,                    // GetCreatureGoreLevel
-        SET_CREATURE_GORE_LEVEL => 2, // SetCreatureGoreLevel                                   // GetHero, GetPartyLeader, GetGameMode
+        SET_CREATURES_GLOBAL_MAX_TIME_BEFORE_DECAY => true, // SetCreaturesGlobalMaxTimeBeforeDecay
+        GET_CREATURE_GORE_LEVEL => true,                    // GetCreatureGoreLevel
+        SET_CREATURE_GORE_LEVEL => true, // SetCreatureGoreLevel                                   // GetHero, GetPartyLeader, GetGameMode
         IS_HERO | IS_FOLLOWER | GET_FOLLOWER_STATE | GET_PARTY_SIZE | GET_PARTY | GET_PARTY_LIST | TO_STRING
-        | WARNING | IS_STRING_EMPTY | GET_ARRAY_SIZE | IS_DEAD | GET_APPEARANCE_TYPE | GET_NAME => 1,
-        GET_PLOT_RES_REF | GET_PLOT_ENTRY_NAME => 1, // GetPlotResRef, GetPlotEntryName
-        GET_PLOT_FLAG_NAME => 2,                     // GetPlotFlagName
-        LOG_TRACE => 3,                              // LogTrace
-        DEBUG_PRINT_TO_SCREEN => 3,                  // DEBUG_PrintToScreen
-        GET_CREATURE_PROPERTY => 3,                  // GetCreatureProperty
-        GET_CREATURE_PROPERTY_TYPE => 2,             // GetCreaturePropertyType
-        SET_CREATURE_PROPERTY => 4,                  // SetCreatureProperty
-        GET_PARTY_PLOT_FLAG => 4,                    // GetPartyPlotFlag
-        SET_PARTY_PLOT_FLAG => 5,                    // SetPartyPlotFlag
-        SEND_GAME_EVENT_RUN_DATABASE => 8,           // SendGameEventRunDatabase
-        GET_M2DA_COLUMNS => 1,                       // GetM2DAColumns
-        GET_TLK_TABLE_STRING => 2,                   // GetTlkTableString
-        GET_M2DA_STRING | GET_M2DA_RESOURCE | GET_M2DA_FLOAT | GET_M2DA_INT => 4, // GetM2DAString, Float, Int
-        _ => return None,
-    })
+        | WARNING | IS_STRING_EMPTY | GET_ARRAY_SIZE | IS_DEAD | GET_APPEARANCE_TYPE | GET_NAME => true,
+        GET_PLOT_RES_REF | GET_PLOT_ENTRY_NAME => true, // GetPlotResRef, GetPlotEntryName
+        GET_PLOT_FLAG_NAME => true,                     // GetPlotFlagName
+        LOG_TRACE => true,                              // LogTrace
+        DEBUG_PRINT_TO_SCREEN => true,                  // DEBUG_PrintToScreen
+        GET_CREATURE_PROPERTY => true,                  // GetCreatureProperty
+        GET_CREATURE_PROPERTY_TYPE => true,             // GetCreaturePropertyType
+        SET_CREATURE_PROPERTY => true,                  // SetCreatureProperty
+        GET_PARTY_PLOT_FLAG => true,                    // GetPartyPlotFlag
+        SET_PARTY_PLOT_FLAG => true,                    // SetPartyPlotFlag
+        SEND_GAME_EVENT_RUN_DATABASE => true,           // SendGameEventRunDatabase
+        GET_M2DA_COLUMNS => true,                       // GetM2DAColumns
+        GET_TLK_TABLE_STRING => true,                   // GetTlkTableString
+        GET_M2DA_STRING | GET_M2DA_RESOURCE | GET_M2DA_FLOAT | GET_M2DA_INT => true, // GetM2DAString, Float, Int
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -922,7 +922,6 @@ mod tests {
     /// both are taken off and one string is pushed, the cell beneath left where it was.
     #[test]
     fn get_tlk_table_string_0x00654b50_pops_the_id_then_the_gender_and_pushes_one_string() {
-        assert_eq!(arity(GET_TLK_TABLE_STRING), Some(2));
         let (run, stack) = get_tlk_table_string(43, 0);
         assert!(run);
         assert_eq!(stack, [Value::Int(7), Value::String(Arc::from("Lothering"))]);
@@ -1028,7 +1027,6 @@ mod tests {
     /// GetAppearanceType 0x0065D6D0 pops one object (0x0065D6E0) and pushes one int (0x0065D74B): the cell beneath stays.
     #[test]
     fn get_appearance_type_0x0065d6d0_pops_one_object_and_pushes_one_int() {
-        assert_eq!(arity(GET_APPEARANCE_TYPE), Some(1));
         let mut world = crate::world::World::default();
         let area = world.module();
         let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -1133,7 +1131,6 @@ mod tests {
     /// cell beneath is all that is left.
     #[test]
     fn set_creature_gore_level_0x0065d650_pops_the_object_then_the_float_and_pushes_nothing() {
-        assert_eq!(arity(SET_CREATURE_GORE_LEVEL), Some(2));
         let (run, stack, c, _) = set_creature_gore_level(|c, _| vec![Value::Float(0.5), Value::Object(c)]);
         assert!(run);
         assert_eq!(stack, [Value::Int(7)]);
@@ -1369,7 +1366,6 @@ mod tests {
     #[test]
     fn set_creature_property_0x00669890_pops_object_property_value_kind_and_pushes_nothing() {
         use crate::world::properties::BASE;
-        assert_eq!(arity(SET_CREATURE_PROPERTY), Some(4));
         let (mut w, c, _) = set_creature_property_world();
         let cells = vec![
             Value::Int(BASE),
@@ -1423,7 +1419,6 @@ mod tests {
     /// IsStringEmpty 0x00657D80 pops one string (0x00657DCA) and pushes one int (0x00657DFB): the cell beneath stays.
     #[test]
     fn is_string_empty_0x00657d80_pops_one_string_and_pushes_one_int() {
-        assert_eq!(arity(IS_STRING_EMPTY), Some(1));
         let (run, stack) = is_string_empty(Value::String(Arc::from("Redcliffe")));
         assert!(run);
         assert_eq!(stack.len(), 2, "{stack:?}");
@@ -1494,7 +1489,6 @@ mod tests {
     /// stays where it was.
     #[test]
     fn get_game_difficulty_0x00654cb0_pops_nothing_and_pushes_one_int() {
-        assert_eq!(arity(GET_GAME_DIFFICULTY), Some(0));
         let (run, stack) = game_difficulty(2);
         assert!(run);
         assert_eq!(stack.len(), 2, "{stack:?}");
@@ -1540,7 +1534,6 @@ mod tests {
     /// so the cell beneath stays where it was.
     #[test]
     fn get_low_res_timer_0x0064e960_pops_nothing_and_pushes_one_int() {
-        assert_eq!(arity(GET_LOW_RES_TIMER), Some(0));
         let (_, stack) = low_res_timer(1.0);
         assert_eq!(stack.len(), 2, "{stack:?}");
         assert_eq!(stack[0], Value::Int(7));
@@ -1568,7 +1561,7 @@ mod tests {
             ..Default::default()
         };
         let mut machine = Machine::default();
-        let answer = Functions::new(&mut world).game_function(&mut machine, GET_LOW_RES_TIMER);
+        let answer = Functions::new(&mut world).game_function(&mut machine, GET_LOW_RES_TIMER, 0);
         assert_eq!(answer, Ok(()));
         assert_eq!(machine.stack(), &[Value::Int(1000)]);
         assert!(low_res_timer(1.0).0);
@@ -1580,7 +1573,7 @@ mod tests {
         for v in stack {
             machine.push(v.clone());
         }
-        let answer = Functions::new(world).game_function(&mut machine, GET_PARTY);
+        let answer = Functions::new(world).game_function(&mut machine, GET_PARTY, 0);
         (answer, machine.stack().to_vec())
     }
 
@@ -1588,7 +1581,6 @@ mod tests {
     /// given: a creature, OBJECT_INVALID, an id that is no object. The cell beneath stays.
     #[test]
     fn get_party_0x00651610_pushes_object_invalid_for_any_object() {
-        assert_eq!(arity(GET_PARTY), Some(1));
         let mut world = crate::world::World::default();
         let creature = world.add(ObjectType::Creature, "dog", "dog", 0, Vec3::new(0.0, 0.0, 0.0));
         for o in [creature, OBJECT_INVALID, 12345] {
@@ -1734,7 +1726,8 @@ mod tests {
         }
         let mut f = Functions::new(&mut world);
         f.data = Some(&host);
-        let answer = f.game_function(&mut machine, command);
+        // The call's count is the cells given: an M2DA getter pops its file name for more than 3 arguments alone.
+        let answer = f.game_function(&mut machine, command, u8::try_from(stack.len()).expect("a few cells"));
         (answer, machine.stack().to_vec())
     }
 
@@ -2226,7 +2219,7 @@ mod tests {
         if tables {
             f.data = Some(&SevenColumns);
         }
-        let answer = f.game_function(&mut machine, GET_M2DA_COLUMNS);
+        let answer = f.game_function(&mut machine, GET_M2DA_COLUMNS, 0);
         (answer, machine.stack().to_vec())
     }
 
@@ -2234,7 +2227,6 @@ mod tests {
     /// (its slot +0x10, 0x00654B28), a count of 0 as given; the cell beneath stays.
     #[test]
     fn get_m2da_columns_0x00654ae0_pushes_the_tables_column_count() {
-        assert_eq!(arity(GET_M2DA_COLUMNS), Some(1));
         let (_, stack) = get_m2da_columns(true, &[Value::Int(5), Value::Int(98)]);
         assert_eq!(stack, vec![Value::Int(5), Value::Int(7)]);
         let (_, stack) = get_m2da_columns(true, &[Value::Int(99)]);
@@ -2292,7 +2284,6 @@ mod tests {
     /// 0x0065E4BD-0x0065E4BE: no argument is popped; one int is pushed over the cell beneath.
     #[test]
     fn get_game_mode_0x0065e490_pops_nothing_and_pushes_one_int() {
-        assert_eq!(arity(GET_GAME_MODE), Some(0));
         let mut world = crate::world::World::default();
         assert_eq!(
             get_game_mode(&mut world),
@@ -2409,7 +2400,6 @@ mod tests {
     /// 0x0065FD7A pops the one string, 0x0065FDFC pushes one string; the cell beneath stays.
     #[test]
     fn get_plot_res_ref_0x0065fd30_pops_one_string_and_pushes_one_string() {
-        assert_eq!(arity(GET_PLOT_RES_REF), Some(1));
         let (run, stack) = get_plot_res_ref(string("plt_bears"), true);
         assert!(run);
         assert_eq!(stack, [Value::Int(7), string("plt_bears")]);
@@ -2488,7 +2478,6 @@ mod tests {
     /// 0x0065FFFA pops the plot string first, 0x00660029 the flag int second; one string is pushed over the cell beneath.
     #[test]
     fn get_plot_flag_name_0x0065ffb0_pops_the_plot_then_the_flag_and_pushes_one_string() {
-        assert_eq!(arity(GET_PLOT_FLAG_NAME), Some(2));
         let (run, stack) = plot_flag_name(vec![Value::Int(7), string("plt_bears")], true);
         assert!(run);
         assert_eq!(stack, [Value::Int(7), string("BEARS_FLED")]);
@@ -2578,7 +2567,6 @@ mod tests {
     /// 0x006603DD pops the one string, 0x00660462 pushes one int; the cell beneath stays.
     #[test]
     fn get_plot_name_0x00660390_pops_one_string_and_pushes_one_int() {
-        assert_eq!(arity(GET_PLOT_ENTRY_NAME), Some(1));
         assert_eq!(
             get_plot_name(string("plt_bears"), true),
             (true, vec![Value::Int(7), Value::Int(500)])
@@ -2636,7 +2624,6 @@ mod tests {
     /// 0x00660AC3: no argument is popped; one object is pushed over the cell beneath.
     #[test]
     fn get_hero_0x00660aa0_pops_nothing_and_pushes_one_object() {
-        assert_eq!(arity(GET_HERO), Some(0));
         let mut world = crate::world::World::default();
         let hero = world.hero();
         assert_ne!(hero, OBJECT_INVALID);
@@ -2700,7 +2687,6 @@ mod tests {
     /// the handler returns 0 (0x00665668) and pushes nothing, the cell beneath left where it was.
     #[test]
     fn set_creatures_time_before_decay_0x00665630_stores_the_int_and_pushes_nothing() {
-        assert_eq!(arity(SET_CREATURES_GLOBAL_MAX_TIME_BEFORE_DECAY), Some(1));
         let mut world = crate::world::World::default();
         let (run, stack) = set_time_before_decay(&mut world, Value::Int(90_000));
         assert!(run);
@@ -2763,7 +2749,6 @@ mod tests {
     /// 0x0066AC47: nothing is popped; one object is pushed over the cell beneath.
     #[test]
     fn get_party_leader_0x0066ac20_pops_nothing_and_pushes_one_object() {
-        assert_eq!(arity(GET_PARTY_LEADER), Some(0));
         let mut world = crate::world::World::default();
         let hero = world.hero();
         assert_eq!(get_party_leader(&mut world), [Value::Int(7), Value::Object(hero)]);
@@ -2841,7 +2826,6 @@ mod tests {
     /// (0x006689F8): the cell beneath is left alone.
     #[test]
     fn log_trace_0x006688a0_pops_three_and_pushes_nothing() {
-        assert_eq!(arity(LOG_TRACE), Some(3));
         let (run, stack, log) = log_trace(Value::Int(1), text("hello"), Value::Object(OBJECT_INVALID));
         assert!(run);
         assert_eq!(stack, [Value::Int(7)]);
@@ -2923,7 +2907,6 @@ mod tests {
     #[test]
     fn get_creature_property_0x0066d0e0_pops_object_property_type_and_pushes_one_float() {
         use crate::world::properties::BASE;
-        assert_eq!(arity(GET_CREATURE_PROPERTY), Some(3));
         let (mut w, c, _) = set_creature_property_world();
         assert_eq!(
             get_creature_property(&mut w, c, ATTRIBUTE, BASE),

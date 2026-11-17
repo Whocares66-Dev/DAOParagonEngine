@@ -2,10 +2,9 @@
 
 use crate::game::commands::Location;
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::{GET_LOCAL_PLAYER, SET_LOCAL_ITEM_PROPERTY, SET_LOCAL_PLAYER};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, Value};
-use crate::world::objects::script_commands::{ITEM_PROPERTY, NO_TABLE_PLAYER, PLAYER};
+use crate::world::objects::script_commands::{NO_TABLE_PLAYER, PLAYER};
 use std::sync::Arc;
 
 impl Functions<'_> {
@@ -87,75 +86,51 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // A player and an item property are kept as the handles given (no player or item
-    // property structure is made here yet), the null handle where none was set. The exe
-    // registers no implementation of 93 and 94 (DAOLib dev/script_commands.csv).
+    // A player is kept as the handle given (no player structure is made here yet), the null handle where none was set.
     // GetLocalPlayer 0x00656EF0 (ForScript_GetLocalPlayer 0x007030A0: the variable table's type-6 entry by name, its value at +0xC; 0 for none)
-    /// The handler of `GET_LOCAL_PLAYER | GET_LOCAL_ITEM_PROPERTY`.
-    pub(super) fn get_local_player(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    /// The handler of `GET_LOCAL_PLAYER`.
+    pub(super) fn get_local_player(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let name = m.pop_string()?;
-        if command == GET_LOCAL_PLAYER {
-            // The table is the module's (+0x260, type byte 4), an area's (+0x394, type 3) or a CCObject's (+0x2E0,
-            // its slot 0x18 non-null); with none (the party, a world map, a pin: the `JZ` at 0x00656FD5) or no
-            // object found (0x00656FA1), the handle -1 is pushed as it is (0x00656FE6; type 5 is copied as given
-            // by `CopyGameDefinedStructure` 0x00674AF0). A name not in the table answers 0 (0x007030BA).
-            let v = match self.world.get(o).filter(|o| o.kind.has_script_state()) {
-                None => Value::Engine(Engine {
-                    kind: PLAYER,
-                    id: NO_TABLE_PLAYER,
-                }),
-                Some(x) => x
-                    .locals
-                    .players
-                    .get(&*name)
-                    .cloned()
-                    .unwrap_or(Value::Engine(Engine { kind: PLAYER, id: 0 })),
-            };
-            m.push(v);
-            return Ok(());
-        }
-        let kept = self.world.get(o).and_then(|o| o.locals.item_properties.get(&*name));
-        m.push(kept.cloned().unwrap_or(Value::Engine(Engine {
-            kind: ITEM_PROPERTY,
-            id: 0,
-        })));
+        // The table is the module's (+0x260, type byte 4), an area's (+0x394, type 3) or a CCObject's (+0x2E0,
+        // its slot 0x18 non-null); with none (the party, a world map, a pin: the `JZ` at 0x00656FD5) or no
+        // object found (0x00656FA1), the handle -1 is pushed as it is (0x00656FE6; type 5 is copied as given
+        // by `CopyGameDefinedStructure` 0x00674AF0). A name not in the table answers 0 (0x007030BA).
+        let v = match self.world.get(o).filter(|o| o.kind.has_script_state()) {
+            None => Value::Engine(Engine {
+                kind: PLAYER,
+                id: NO_TABLE_PLAYER,
+            }),
+            Some(x) => x
+                .locals
+                .players
+                .get(&*name)
+                .cloned()
+                .unwrap_or(Value::Engine(Engine { kind: PLAYER, id: 0 })),
+        };
+        m.push(v);
         Ok(())
     }
 
     // SetLocalPlayer 0x00657070: handler (DAOLib dev/script_commands)
-    /// The handler of `SET_LOCAL_PLAYER | SET_LOCAL_ITEM_PROPERTY`.
-    pub(super) fn set_local_player(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    /// The handler of `SET_LOCAL_PLAYER`.
+    pub(super) fn set_local_player(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let name = m.pop_string()?.to_string();
-        let kind = if command == SET_LOCAL_PLAYER {
-            PLAYER
-        } else {
-            ITEM_PROPERTY
-        };
         let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
         let v = m.pop()?;
-        if !matches!(v, Value::Engine(e) if e.kind == kind) {
-            return Err(format!("SetLocal ({command}) given {v:?}"));
+        if !matches!(v, Value::Engine(e) if e.kind == PLAYER) {
+            return Err(format!("SetLocalPlayer given {v:?}"));
         }
         // 0x00657166: an object whose class has no variable table (the party, a world map, a pin) is left alone.
-        // SetLocalItemProperty (94) is another function (no implementation registered, DAOLib dev/script_commands.csv) and
-        // keeps the write it had.
-        let has_table =
-            |o: &crate::world::state::object::Object| command == SET_LOCAL_ITEM_PROPERTY || o.kind.has_script_state();
-        if let Some(o) = self.world.get_mut(o).filter(|o| has_table(o)) {
-            let locals = &mut o.locals;
-            let map = if command == SET_LOCAL_PLAYER {
-                &mut locals.players
-            } else {
-                &mut locals.item_properties
-            };
+        if let Some(o) = self.world.get_mut(o).filter(|o| o.kind.has_script_state()) {
+            let map = &mut o.locals.players;
             // ForScript_SetLocalPlayer (0x00703F50, called at 0x006571A9 with create 0): a declared name only, which
             // `Data::locals_declared_first` makes of every host's objects, as for the other setters. (The entry's flag byte, +0x10, which
             // the call's last argument sets at 0x00703F71, is not kept: a player-typed variable is neither saved nor
             // read back, `GetSaveLabelForType` 0x007024A0 and `WriteValueField` 0x00702BC0 handling the five saved
             // types alone; a `left` row in dev/ledger_notes.csv says so.)
-            if command == SET_LOCAL_ITEM_PROPERTY || !declared_first || map.contains_key(&name) {
+            if !declared_first || map.contains_key(&name) {
                 map.insert(name, v);
             }
         }

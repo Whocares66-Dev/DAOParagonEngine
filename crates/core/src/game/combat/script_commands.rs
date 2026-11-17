@@ -34,8 +34,8 @@ pub(crate) const HOSTILE_ONLY_FLAG: i32 = 1;
 pub(crate) const WEAPON_DEFAULT: f32 = -0.1;
 
 /// The arguments the combat functions take (script.ldf).
-pub(crate) fn arity(command: u16) -> Option<u8> {
-    Some(match command {
+pub(crate) fn handles(command: u16) -> bool {
+    match command {
         // GetHealth, GetCreatureMana, GetCreatureMaxMana, GetThreatTableSize, ClearThreatTable,
         // IsPerceivingHostiles, IsPartyPerceivingHostiles, ClearPerceptionList, GetAttackTarget,
         // GetAbilitiesDueToAOEs, IsConjuring, GetNumTactics, GetTacticPresetID, GetWeaponStyle,
@@ -56,13 +56,13 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | GET_WEAPON_STYLE
         | IS_MOVING
         | GET_CAN_DIE_PERMANENTLY
-        | GET_CREATURE_BODY_BAG => 1,
+        | GET_CREATURE_BODY_BAG => true,
         // GetCreatureStamina, GetCreatureMaxStamina, ClearCreatureProperties,
         // DEPRECATED_GetCreatureStrengthModifier
         GET_CREATURE_STAMINA
         | GET_CREATURE_MAX_STAMINA
         | CLEAR_CREATURE_PROPERTIES
-        | DEPRECATED_GET_CREATURE_STRENGTH_MODIFIER => 1,
+        | DEPRECATED_GET_CREATURE_STRENGTH_MODIFIER => true,
         // SetCreatureMaxStamina, SetCreatureMaxMana, GetWeaponAttackRating, GetWeaponBaseDamage,
         // GetWeaponStrengthModifier, SetDead
         SET_CREATURE_MAX_STAMINA
@@ -70,9 +70,9 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | GET_WEAPON_ATTACK_RATING
         | GET_WEAPON_BASE_DAMAGE
         | GET_WEAPON_STRENGTH_MODIFIER
-        | SET_DEAD => 2,
+        | SET_DEAD => true,
         // GetWeaponArmorPenetration, SetAbilityResult, CanUseConditionedAbility
-        GET_WEAPON_ARMOR_PENETRATION | SET_ABILITY_RESULT | CAN_USE_CONDITIONED_ABILITY => 3,
+        GET_WEAPON_ARMOR_PENETRATION | SET_ABILITY_RESULT | CAN_USE_CONDITIONED_ABILITY => true,
         // SetMaxHealth, SetCreatureMana, SetCreatureStamina, GetThreatEnemy, GetThreatValueBy*,
         // ClearEnemyThreat, IsPerceiving, TriggerPerception, GetPerceivedCreatureList,
         // IsAbilityAvailable, GetConditionedAbilities, Set/AddTacticPresetID, the tactic getters,
@@ -98,7 +98,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | GET_TACTIC_COMMAND_ITEM_TAG
         | SWITCH_WEAPON_SET
         | SET_BODYBAG_DECAY_DELAY
-        | SPAWN_BODY_BAG => 2,
+        | SPAWN_BODY_BAG => true,
         // GetCreatureAttribute, UpdateThreatTable, GetRemainingCooldown, GetAbilityCount,
         // SetNumTactics, SetAppearanceType, PlayAdditiveAnimation
         GET_CREATURE_ATTRIBUTE
@@ -107,11 +107,11 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | GET_ABILITY_COUNT
         | SET_NUM_TACTICS
         | SET_APPEARANCE_TYPE
-        | PLAY_ADDITIVE_ANIMATION => 3,
-        GET_ABILITY_LIST => 3, // GetAbilityList, not in script.ldf (the exe's registration)
-        UPDATE_CREATURE_PROPERTY | SET_COOLDOWN => 4, // UpdateCreatureProperty, SetCooldown
-        GET_CREATURES_IN_MELEE_RING => 5, // GetCreaturesInMeleeRing (SetAttackResult is attack.rs's)
-        SET_TACTIC_ENTRY => 7, // SetTacticEntry
-        _ => return None,
-    })
+        | PLAY_ADDITIVE_ANIMATION => true,
+        GET_ABILITY_LIST => true, // GetAbilityList, not in script.ldf (the exe's registration)
+        UPDATE_CREATURE_PROPERTY | SET_COOLDOWN => true, // UpdateCreatureProperty, SetCooldown
+        GET_CREATURES_IN_MELEE_RING => true, // GetCreaturesInMeleeRing (SetAttackResult is attack.rs's)
+        SET_TACTIC_ENTRY => true, // SetTacticEntry
+        _ => false,
+    }
 }

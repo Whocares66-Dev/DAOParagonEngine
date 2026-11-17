@@ -7,14 +7,17 @@ use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::state::object::ObjectType;
+use std::sync::Arc;
 
 impl Functions<'_> {
     // Cooldowns, against the world's clock.
     // GetRemainingCooldown 0x0066A280: handler (DAOLib dev/script_commands)
-    pub(super) fn get_remaining_cooldown(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn get_remaining_cooldown(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
-        let tag = m.pop_string()?;
+        // GETREMAININGCOOLDOWN 0x0066A280 (COMMAND_GETREMAININGCOOLDOWN 195): the tag for 3 or more arguments alone
+        // (`CMP argc,3 / JL` at 0x0066A2FC).
+        let tag = if args >= 3 { m.pop_string()? } else { Arc::from("") };
         let now = self.world.now;
         // `GetCreatureById` (0x005D58C0, called at 0x0066A337): anything not a creature keeps the 0.0 (0x0066A32A).
         let left = self.creature_data(o).filter(|_| self.is_creature(o)).map_or(0.0, |c| {
@@ -25,11 +28,13 @@ impl Functions<'_> {
     }
 
     // SetCooldown 0x0066A150: handler (DAOLib dev/script_commands)
-    pub(super) fn set_cooldown(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_cooldown(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
         let seconds = m.pop_float()?;
-        let tag = m.pop_string()?;
+        // SETCOOLDOWN 0x0066A150 (COMMAND_SETCOOLDOWN 194): the tag is popped for 4 or more arguments alone, else it is
+        // the empty string (`CMP argc,4 / JL` at 0x0066A1E6).
+        let tag = if args >= 4 { m.pop_string()? } else { Arc::from("") };
         // `CCCreatureStats::SetCooldown` (0x0071DCE0, CALL at 0x0066A247) goes to `CooldownManager::SetCooldown`.
         crate::game::combat::set_cooldown(self.world, o, ability, &tag, seconds);
         Ok(())
@@ -170,14 +175,16 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_ability_result(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_ability_result(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetAbilityResult (0x0065E050, spells_combat.md): the creature's cast record
         // takes its current command's ability and the two results, which the impact's
         // ABILITY_CAST_IMPACT gives back (ability.rs's cast_impact). Nothing for anything
         // not a creature or a creature with no command under way.
         let o = m.pop_object()?;
         let resistance = m.pop_int()?;
-        let projectile_target = m.pop_int()?;
+        // SetAbilityResult (handler 0x0065E050): the projectile target is popped only for more than
+        // 2 arguments (`CMP [EBP+0xc],2` at 0x0065E09D, `JLE` at 0x0065E0A9); a call with fewer leaves it 0 (0x0065E0A1).
+        let projectile_target = if args > 2 { m.pop_int()? } else { 0 };
         if let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature)
             && let Some(current) = x.current.as_ref()
         {

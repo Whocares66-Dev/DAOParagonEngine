@@ -9,9 +9,10 @@ use crate::scripting::events::EventData;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, Value};
 use crate::world::state::object::ObjectType;
+use std::sync::Arc;
 
 impl Functions<'_> {
-    pub(in crate::scripting::commands) fn signal_event(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn signal_event(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // With bProcessImmediate the engine delivers at once (`AIMaster::DeliverNow` 0x0064AD80, which calls
         // `ProcessEvent` before it returns, 0x0064ADD0): the object's script runs inside the call, before the
         // calling script goes on (`run_event_script`); without, through AddEventDeltaTime(0, 0) (0x00657EDE), which
@@ -27,7 +28,9 @@ impl Functions<'_> {
         // destructor (0x00657F18): its drop here.
         let object = m.pop_object()?;
         let e = self.pop_event(m)?;
-        let immediate = m.pop_int()? != 0;
+        // SIGNALEVENT 0x00657E40 (command 105): bProcessImmediate is popped for more than 2 arguments alone (`00657e84
+        // CMP argc,2 / JLE 0x00657e9f`), else it stays 0, queued (zeroed at 0x00657E51).
+        let immediate = (if args > 2 { m.pop_int()? } else { 0 }) != 0;
         // An id GetGameObjectById does not answer (`JZ` at 0x00657EB1), the party among them (the object array
         // does not hold it, as IsObjectValid finds), has the event freed (0x00657F18): nothing run or queued.
         if self.world.get(object).is_none_or(|o| o.kind == ObjectType::Party) {
@@ -252,7 +255,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(in crate::scripting::commands) fn delay_event(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(in crate::scripting::commands) fn delay_event(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // DelayEvent (0x00657F30, DAOLib dev/script_commands/events.md): a non-empty scriptname is the
         // event's own script (+0x2C), as given, the one command that gives an event one; its delivery
         // takes engineevents.gda's first, then that one, then the object's (events::event_script).
@@ -268,7 +271,9 @@ impl Functions<'_> {
         let seconds = m.pop_float()?;
         let object = m.pop_object()?;
         let e = self.pop_event(m)?;
-        let script = m.pop_string()?;
+        // DELAYEVENT 0x00657F30 (command 128): the script name is popped for 4 or more arguments alone (`00657faa CMP
+        // argc,4 / JL 0x00657fe8`), else it stays the empty string (constructed at 0x00657FA5): none given.
+        let script = if args >= 4 { m.pop_string()? } else { Arc::from("") };
         let script = (!script.is_empty()).then(|| script.to_string());
         // AddEventDeltaTime even at 0 s: delivered by AIMaster::Update alone, held with the world. The object
         // receives it; the event's own target field is left as it was (see SignalEvent). The delay goes in as the

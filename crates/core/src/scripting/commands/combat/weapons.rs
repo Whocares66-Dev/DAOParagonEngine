@@ -1,10 +1,14 @@
 //! The weapon script commands' handlers (GetWeaponStyle, the weapon's ratings, SwitchWeaponSet), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::combat::script_commands::{WEAPON_DEFAULT, arity};
+use crate::game::combat::script_commands::WEAPON_DEFAULT;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::GET_WEAPON_ARMOR_PENETRATION;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+
+/// The cells GetWeaponStrengthModifier's call carries, as script.ldf declares it (the creature and the hand): all are
+/// taken, whatever they hold.
+const WEAPON_STRENGTH_MODIFIER_CELLS: usize = 2;
 
 impl Functions<'_> {
     // Weapons and appearance.
@@ -50,14 +54,14 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_weapon_strength_modifier(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(super) fn get_weapon_strength_modifier(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetWeaponStrengthModifier: always -0.1. Its case in 0x0066A3B0 (0x0066A4B6)
         // pops the hand, then looks up a target it never popped (handle -1, always none)
         // and so answers the handler's default float, -0.1 (0x00B0839C); the backend
         // reading bitm_base's StrengthModifier (0x006A8770) is never reached (read by
         // lib-agent-2, 2026-10-18, lib-agent-2-wstyle.md; seen in play: -0.1 for a
         // longsword and daggers, either hand). No shipped script calls it.
-        for _ in 0..arity(command).expect("listed") {
+        for _ in 0..WEAPON_STRENGTH_MODIFIER_CELLS {
             m.pop()?;
         }
         m.push(Value::Float(WEAPON_DEFAULT));

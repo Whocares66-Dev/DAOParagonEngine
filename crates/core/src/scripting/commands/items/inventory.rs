@@ -52,7 +52,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_items_in_inventory(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn get_items_in_inventory(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetItemsInInventory (COMMAND_GETITEMSININVENTORY 0x00672410): pops the object, nGetItemsOptions, the base
         // type (0 any, else the item's +0x464), the tag ("" any; compared exactly, case and all) and, when the call
         // has five arguments, bIgnorePlotItems. By the object's type: a creature lists its equipment when the
@@ -68,7 +68,8 @@ impl Functions<'_> {
         let option = m.pop_int()?;
         let base = m.pop_int()?;
         let tag = m.pop_string()?;
-        let ignore_plot = m.pop_int()? != 0;
+        // GetItemsInInventory 180 (0x00672410): bIgnorePlotItems is popped for more than 4 arguments alone (`006724F7`), else 0.
+        let ignore_plot = (if args > 4 { m.pop_int()? } else { 0 }) != 0;
         let matches_tag = |object: &crate::world::state::object::Object| tag.is_empty() || *object.tag == *tag;
         let found: Vec<u32> = match self.world.get(o).map(|o| o.kind) {
             Some(ObjectType::Creature) => {
@@ -157,14 +158,16 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn remove_item_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn remove_item_command(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let item = m.pop_object()?;
-        let n = m.pop_int()?;
+        // REMOVEITEMFROMINVENTORY 0x0066C400 (RemoveItem): the count is popped for 2 or more arguments alone, else it stays
+        // -1, the whole item (`CMP argc,2 / JL` at 0x0066C45D, the -1 set at 0x0066C455).
+        let n = if args >= 2 { m.pop_int()? } else { -1 };
         self.remove_item(item, n);
         Ok(())
     }
 
-    pub(super) fn remove_items_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn remove_items_by_tag(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // RemoveItemsByTag (0x006660C0, inventory.md; `ForScript_RemoveItemsByTag` 0x007621E0 drops the collected
         // list: each item's slot +0x198 with 0, then the list is cleared; the matches are gathered into an `ItemMove` and destroyed by 0x007621E0 at 0x006661AF, `for_script_remove_items_by_tag`; each location's loop is `ItemLocation::RemoveByTag`
         // 0x00761B30: the items whose tag matches, each `Remove`d for what is left of the count, stopping when it is
@@ -178,7 +181,9 @@ impl Functions<'_> {
         // the backpack in that case are out of it and destroyed by no one (0x006B350F drops the first move).
         let o = m.pop_object()?;
         let tag = m.pop_string()?;
-        let mut n = m.pop_int()?;
+        // RemoveItemsByTag 0x006660C0: the count is popped for 3 or more arguments alone, else it stays -1, all
+        // (`CMP argc,3 / JL` at 0x00666161 skips the StackPopInteger).
+        let mut n = if args >= 3 { m.pop_int()? } else { -1 };
         // `ItemLocation::RemoveByTag` (0x00761B30): only a count of -1 means all (`local_81 = count == -1`, 0x00761B9D); any
         // other negative count takes nothing, the loop ending at once as the count is not above the 0 taken (0x00761BFD).
         let all = n == -1;

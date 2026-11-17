@@ -277,18 +277,16 @@ fn is_tie_at_six_places(f: f32) -> bool {
 /// The type byte of a string array.
 pub(crate) const STRINGS: u8 = 0x42;
 
-pub(crate) fn arity(command: u16) -> Option<u8> {
-    Some(match command {
-        26..=LOG | SQRT | FEET_TO_METERS | YARDS_TO_METERS => 1,
-        POW | GET_DISTANCE_BETWEEN_LOCATIONS => 2,
-        IS_VECTOR_EMPTY | GET_VECTOR_MAGNITUDE | GET_VECTOR_NORMALIZE | ANGLE_TO_VECTOR | VECTOR_TO_ANGLE
-        | STRING_TO_FLOAT | OBJECT_TO_STRING | VECTOR_TO_STRING | STRING_TO_VECTOR | INT_TO_HEX_STRING
-        | HEX_STRING_TO_INT | CHAR_TO_INT | INT_TO_CHAR | STRING_UPPER_CASE | STRING_LOWER_CASE
-        | RESOURCE_TO_STRING | EC_SPLIT_STRING => 1,
-        STRING_RIGHT | STRING_LEFT | PRINT_RESOURCE => 2,
-        101..=FIND_SUB_STRING => 3,
-        _ => return None,
-    })
+pub(crate) fn handles(command: u16) -> bool {
+    matches!(
+        command,
+        26..=LOG | SQRT | FEET_TO_METERS | YARDS_TO_METERS | POW | GET_DISTANCE_BETWEEN_LOCATIONS |
+        IS_VECTOR_EMPTY | GET_VECTOR_MAGNITUDE | GET_VECTOR_NORMALIZE | ANGLE_TO_VECTOR | VECTOR_TO_ANGLE |
+        STRING_TO_FLOAT | OBJECT_TO_STRING | VECTOR_TO_STRING | STRING_TO_VECTOR | INT_TO_HEX_STRING |
+        HEX_STRING_TO_INT | CHAR_TO_INT | INT_TO_CHAR | STRING_UPPER_CASE | STRING_LOWER_CASE |
+        RESOURCE_TO_STRING | EC_SPLIT_STRING | STRING_RIGHT | STRING_LEFT | PRINT_RESOURCE |
+        101..=FIND_SUB_STRING
+    )
 }
 
 #[cfg(test)]

@@ -7352,7 +7352,6 @@ fn send_online_telemetry_changes_no_state_for_any_text() {
 /// the text), pushes nothing, and the script runs on: a value below them stays on the stack.
 #[test]
 fn send_online_telemetry_takes_three_arguments_and_returns_nothing() {
-    assert_eq!(super::script_commands::arity(SEND_ONLINE_TELEMETRY), Some(3));
     let mut world = World::default();
     let (_, stack) = run(
         &mut world,
@@ -7421,7 +7420,6 @@ fn update_online_statistic_without_an_online_service_changes_nothing() {
 /// value below them stays and the script runs on.
 #[test]
 fn update_online_statistic_takes_five_arguments_and_returns_nothing() {
-    assert_eq!(super::script_commands::arity(UPDATE_ONLINE_STATISTIC), Some(5));
     let (stack, _) = update_online_statistic("STAT", 1, 7, 1.5, "text");
     assert_eq!(stack, [Value::Int(42), Value::Int(43)]);
 }
