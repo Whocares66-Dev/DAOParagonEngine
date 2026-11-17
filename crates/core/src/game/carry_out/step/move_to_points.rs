@@ -121,3 +121,130 @@ pub(super) fn begin_points<N>(
         end_points(cx, host, answer);
     }
 }
+
+/// The walk through places at the boundary a script sees (the commands page's property 8 for its event 0x4F), for a drawn
+/// creature, which its controller's update walks in the client pass ([`crate::game::commands::contract_tests::Stage::animate`]).
+#[cfg(test)]
+mod tests {
+    use super::super::move_to_location::tests::{MOST_FRAMES, away, drawn_walker};
+    use crate::ai::multi_move::{EVENT_REACHED, PASS_RADIUS};
+    use crate::game::commands::contract_tests::{FRAME_MS, Stage, on};
+    use crate::game::commands::{CLEARED, COMMAND_COMPLETE, CommandData, Location, MOVE_TO_POINTS, SUCCESSFUL};
+    use crate::math::Vec3;
+    use crate::scripting::commands::names::{CLEAR_ALL_COMMANDS, GET_LOCAL_OBJECT};
+    use crate::scripting::machine::Op;
+    use crate::scripting::value::Value;
+
+    /// The places walked through, 3 m apart along the walker's line from where it starts.
+    const PLACES: [Vec3; 3] = [
+        Vec3::new(8.0, 10.0, 0.0),
+        Vec3::new(11.0, 10.0, 0.0),
+        Vec3::new(14.0, 10.0, 0.0),
+    ];
+
+    /// A walk through [`PLACES`] queued on `c`, not looping, from the first.
+    fn walk_through(s: &mut Stage, c: u32) {
+        let area = s.area;
+        s.w.add_command(
+            c,
+            CommandData {
+                kind: MOVE_TO_POINTS,
+                locations: PLACES
+                    .iter()
+                    .map(|&position| Location {
+                        area,
+                        position,
+                        facing: 0.0,
+                        orientation: None,
+                    })
+                    .collect(),
+                ..CommandData::default()
+            },
+        );
+    }
+
+    /// `CSSubActionHandler::MoveToMultiLocations` (0x007A9BD0): at each place but the last of a walk that does not loop,
+    /// once the creature is within the arrival radius of it (at least 1.5 m, the double at 0x00B03BE8, so it turns toward
+    /// the next before it is on this one), it runs EVENT_TYPE_REACHED_WAYPOINT (0x4F) at once on its own script
+    /// (`CCObject::RunEventScript` 0x00698960 at 0x007AA12D), creator itself, int 0 the place's index and int 1 the count,
+    /// the walk still its command under way. The last place raises none: the move update's answer there is the
+    /// sub-action's (0x007A9F4D), and the command ends with success.
+    #[test]
+    fn a_drawn_walker_through_places_tells_its_own_script_at_each_place_but_the_last_as_it_comes_near() {
+        /// Within this of a place the walker has not yet come: it is told well before it stands there.
+        const TOLD_BEFORE: f32 = 1.0;
+        /// The band's slack past its radius (`WithinBand` 0x007A3090, the double at 0x00AF70B0).
+        const BAND_SLACK: f32 = 0.05;
+        let (mut s, c) = drawn_walker();
+        s.listen(c, Vec::new());
+        walk_through(&mut s, c);
+        let mut frames = 0;
+        while s.ran(c, EVENT_REACHED) == 0 {
+            s.frame(FRAME_MS);
+            frames += 1;
+            assert!(frames < MOST_FRAMES, "never told");
+        }
+        let from_first = away(&s, c, PLACES[0]);
+        assert!(
+            from_first > TOLD_BEFORE && from_first <= PASS_RADIUS + BAND_SLACK,
+            "told as it comes within a metre and a half: {from_first}"
+        );
+        let creator = s.cmd(
+            c,
+            GET_LOCAL_OBJECT,
+            &[Value::Object(c), Value::String("creator".into())],
+        );
+        assert_eq!(
+            (s.seen(c, "kind"), creator),
+            (EVENT_REACHED, vec![Value::Object(c)]),
+            "on its own script, from itself"
+        );
+        assert_eq!((s.seen(c, "i0"), s.seen(c, "i1")), (0, PLACES.len() as i32));
+        assert_eq!(s.seen(c, "cur"), MOVE_TO_POINTS, "the walk still under way");
+        while s.ran(c, EVENT_REACHED) == 1 {
+            s.frame(FRAME_MS);
+            frames += 1;
+            assert!(frames < MOST_FRAMES, "never told of the second");
+        }
+        assert_eq!((s.seen(c, "i0"), s.seen(c, "i1")), (1, PLACES.len() as i32));
+        while s.current(c) != 0 {
+            s.frame(FRAME_MS);
+            frames += 1;
+            assert!(frames < MOST_FRAMES, "the walk never ended");
+        }
+        assert_eq!(s.ran(c, EVENT_REACHED), PLACES.len() as i32 - 1, "none at the last");
+        assert!(away(&s, c, PLACES[2]) < 0.5);
+        assert_eq!(s.completes(c), [(MOVE_TO_POINTS, SUCCESSFUL)]);
+    }
+
+    /// Commands' property 8 for the waypoint's event (`CCObject::RunCurrentCommand` 0x0073CB60: a command cleared during
+    /// its sub-action's call answers -2, 0x0073CC4B, and the step ends nothing more; the clear's end queues its event,
+    /// `ClearCurrentCommand` 0x0073C730 passing the immediate word 0): a walk through places whose event 0x4F's script
+    /// clears its commands ends once, with -2 and a queued COMMAND_COMPLETE, and is told of no other place.
+    #[test]
+    fn a_waypoints_event_that_clears_its_walk_ends_it_once_with_minus_two() {
+        let (mut s, c) = drawn_walker();
+        // ClearAllCommands(OBJECT_SELF, TRUE).
+        let clear = vec![
+            Op::Const(Value::Int(1)),
+            Op::SelfObject,
+            Op::Action {
+                command: CLEAR_ALL_COMMANDS,
+                args: 2,
+            },
+        ];
+        s.listen(c, on(EVENT_REACHED, clear));
+        walk_through(&mut s, c);
+        let mut frames = 0;
+        while s.ran(c, EVENT_REACHED) == 0 {
+            s.frame(FRAME_MS);
+            frames += 1;
+            assert!(frames < MOST_FRAMES, "never told");
+        }
+        assert_eq!((s.current(c), s.previous(c)), (0, MOVE_TO_POINTS));
+        assert_eq!(s.ran(c, COMMAND_COMPLETE), 0, "its event queued, not run");
+        s.frames(20);
+        assert_eq!(s.ran(c, EVENT_REACHED), 1);
+        assert_eq!(s.completes(c), [(MOVE_TO_POINTS, CLEARED)]);
+    }
+}

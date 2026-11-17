@@ -623,18 +623,26 @@ pub(super) fn move_to_location<N>(
     Some((place, (most, least)))
 }
 
+/// The walk's contract tests, at the boundary a script sees (the commands page's properties 5, 9 and 11 for a walk): a
+/// creature not drawn, walked by its move's own runs, and a drawn one, walked by its movement controller's update in the
+/// client pass with the stage's clips ([`Stage::animate`]). The walk through places (sub-action 52) has its own beside
+/// its step, on these fixtures.
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::INVALID_PATH;
+    use crate::ai::in_way::Blocked;
     use crate::ai::movement::Motion;
     use crate::ai::pathfinding::grid::WalkGrid;
-    use crate::game::commands::contract_tests::{FRAME_MS, Stage};
+    use crate::game::commands::contract_tests::{FRAME_MS, STOP_LENGTH_MS, STOP_TRAVEL, Stage, on};
     use crate::game::commands::{
         COMMAND_COMPLETE, CommandData, FLAG_DEACTIVATE, Location, MOVE_TO_LOCATION, SUCCESSFUL,
     };
     use crate::math::Vec2;
     use crate::math::Vec3;
+    use crate::scripting::commands::names::{ADD_COMMAND, COMMAND_WAIT, GET_COMMAND_QUEUE_SIZE, SET_LOCAL_INT};
     use crate::scripting::events::EventData;
+    use crate::scripting::machine::Op;
+    use crate::scripting::value::{OBJECT_INVALID, Value};
     use crate::world::state::object::ObjectType;
 
     /// Where the tests' walker starts and where it is sent, on [`open_ground`].
@@ -648,7 +656,7 @@ mod tests {
     /// How near the way it walked a creature faces at its walk's end, degrees.
     const FACED_WITHIN: f32 = 1.0;
     /// The most frames a test waits for a walk's end.
-    const MOST_FRAMES: usize = 400;
+    pub(in crate::game::carry_out::step) const MOST_FRAMES: usize = 400;
 
     /// A walk grid of open ground, 20 m a side in half-metre cells.
     fn open_ground() -> WalkGrid {
@@ -657,11 +665,18 @@ mod tests {
     }
 
     /// A stage on open ground with a creature at [`START`] that walks at [`WALK_SPEED`].
-    fn walker() -> (Stage, u32) {
+    pub(in crate::game::carry_out::step) fn walker() -> (Stage, u32) {
         let mut s = Stage::new();
         s.ground = Some(open_ground());
         let c = s.creature(START);
         s.bodies.get_mut(&c).unwrap().controller.walk_speed = WALK_SPEED;
+        (s, c)
+    }
+
+    /// [`walker`] whose creature walks as a drawn one ([`Stage::animate`]).
+    pub(in crate::game::carry_out::step) fn drawn_walker() -> (Stage, u32) {
+        let (mut s, c) = walker();
+        s.animate(c);
         (s, c)
     }
 
@@ -685,7 +700,7 @@ mod tests {
     }
 
     /// Frames until `c` has no command under way, at most [`MOST_FRAMES`]: how many passed.
-    fn until_over(s: &mut Stage, c: u32) -> usize {
+    pub(in crate::game::carry_out::step) fn until_over(s: &mut Stage, c: u32) -> usize {
         for frame in 1..=MOST_FRAMES {
             s.frame(FRAME_MS);
             if s.current(c) == 0 {
@@ -703,7 +718,7 @@ mod tests {
     }
 
     /// How far `c` is from `from` over the ground, metres.
-    fn away(s: &Stage, c: u32, from: Vec3) -> f32 {
+    pub(in crate::game::carry_out::step) fn away(s: &Stage, c: u32, from: Vec3) -> f32 {
         s.w.get(c).unwrap().position.xy().distance(from.xy())
     }
 
@@ -895,11 +910,10 @@ mod tests {
     /// Commands' property 5 for a barred path (the move update's answer 6, 0x007A92F8: the walker stopped, the
     /// sub-action failed with -9; `SendCommandComplete` 0x00743DD0 puts the creature's PathBlocker in object 2 for
     /// that status, 0x00743EE8): a walk whose way is walled off but for a shut door ends with
-    /// COMMAND_FAILED_PATH_ACTION_REQUIRED, and its COMMAND_COMPLETE names the door.
+    /// COMMAND_FAILED_PATH_ACTION_REQUIRED, and its COMMAND_COMPLETE names the door; for a creature drawn as for one not
+    /// (the search answers before either takes a step).
     #[test]
     fn a_walk_barred_by_a_shut_door_fails_with_minus_nine_and_its_complete_event_names_the_door() {
-        /// script.ldf's COMMAND_FAILED_PATH_ACTION_REQUIRED.
-        const PATH_ACTION_REQUIRED: i32 = -9;
         /// The grid's cell kinds of a wall and of a shut door (`ai/pathfinding/grid.rs`).
         const WALL: u8 = 8;
         const SHUT_DOOR: u8 = 7;
@@ -909,23 +923,285 @@ mod tests {
         const DOOR_ROWS: std::ops::RangeInclusive<i32> = 19..=21;
         /// The middle of the door's cells.
         const DOOR: Vec3 = Vec3::new(7.25, 10.25, 0.0);
-        let (mut s, c) = walker();
-        s.hide(c);
-        s.data = Some(&COVERING);
-        let ground = s.ground.as_mut().unwrap();
-        for row in 0..40 {
-            let kind = if DOOR_ROWS.contains(&row) { SHUT_DOOR } else { WALL };
-            ground.set_kind(row, WALL_COLUMN, kind);
+        for drawn in [false, true] {
+            let (mut s, c) = if drawn { drawn_walker() } else { walker() };
+            if !drawn {
+                s.hide(c);
+            }
+            s.data = Some(&COVERING);
+            let ground = s.ground.as_mut().unwrap();
+            for row in 0..40 {
+                let kind = if DOOR_ROWS.contains(&row) { SHUT_DOOR } else { WALL };
+                ground.set_kind(row, WALL_COLUMN, kind);
+            }
+            let door = s.w.add(ObjectType::Placeable, "door", "door", s.area, DOOR);
+            move_to(&mut s, c, GOAL);
+            until_over(&mut s, c);
+            let ended = complete_events(&mut s, c);
+            let [e] = ended.as_slice() else {
+                panic!("drawn {drawn}: {ended:?}");
+            };
+            assert_eq!(e.ints[..2], [MOVE_TO_LOCATION, PATH_ACTION_REQUIRED], "drawn {drawn}");
+            assert_eq!(e.objects[2], door, "drawn {drawn}");
+            assert!(away(&s, c, GOAL) > 1.0, "short of the wall, drawn {drawn}");
         }
-        let door = s.w.add(ObjectType::Placeable, "door", "door", s.area, DOOR);
+    }
+
+    /// script.ldf's COMMAND_FAILED_PATH_ACTION_REQUIRED.
+    const PATH_ACTION_REQUIRED: i32 = -9;
+
+    /// Commands' property 5 for a creature in the way: -9 is only the path search's answer 6 (`MoveUpdate` 0x007A9130
+    /// at 0x007A92F8), and its blocker only a placeable covering the barred place (`CCCreature::PathBlocker` 0x006A7E10
+    /// looks at the area's placeables alone). A creature standing on a drawn walker's way is the in-the-way pass's
+    /// (0x007A95DF: `HandleCreaturesInTheWay` 0x007A3810, then `ReactToCreatureInTheWay` 0x007A3A20): the walker waits
+    /// or searches its way again short of it, and its move goes on; once the creature is gone the walker arrives, and its
+    /// COMMAND_COMPLETE says success and names no blocker.
+    #[test]
+    fn a_creature_in_a_drawn_walkers_way_holds_its_move_and_never_fails_it_with_minus_nine() {
+        /// Where the creature in the way stands: on the walker's line, halfway.
+        const IN_THE_WAY: Vec3 = Vec3::new(7.0, 10.0, 0.0);
+        let (mut s, c) = drawn_walker();
+        let blocker = s.creature(IN_THE_WAY);
         move_to(&mut s, c, GOAL);
+        // Past the settling every fresh search begins with (0x007A92A7), the walker meets the creature.
+        for _ in 0..MOST_FRAMES {
+            if matches!(s.bodies[&c].carrying.blocked, Blocked::Waiting(_) | Blocked::Repath) {
+                break;
+            }
+            s.frame(FRAME_MS);
+        }
+        let blocked = s.bodies[&c].carrying.blocked;
+        assert!(
+            matches!(blocked, Blocked::Waiting(_) | Blocked::Repath),
+            "it waits or searches again: {blocked:?}"
+        );
+        assert!(away(&s, c, IN_THE_WAY) > 0.0 && s.w.get(c).unwrap().position.x < IN_THE_WAY.x);
+        assert!(complete_events(&mut s, c).is_empty(), "its move goes on");
+        s.w.destroy(blocker);
         until_over(&mut s, c);
         let ended = complete_events(&mut s, c);
         let [e] = ended.as_slice() else {
             panic!("{ended:?}");
         };
-        assert_eq!(e.ints[..2], [MOVE_TO_LOCATION, PATH_ACTION_REQUIRED]);
-        assert_eq!(e.objects[2], door);
-        assert!(away(&s, c, GOAL) > 1.0, "short of the wall");
+        assert_eq!(e.ints[..2], [MOVE_TO_LOCATION, SUCCESSFUL]);
+        assert_eq!(e.objects[2], OBJECT_INVALID);
+        assert!(away(&s, c, GOAL) < ARRIVED_WITHIN);
+    }
+
+    /// The drawn twin of the walk's arrival (property 4 for a walk): a drawn creature is stepped by its controller's
+    /// update in the client pass (`CCCreature::UpdateMovement` 0x006BB890), which begins its stop by the stop clip's
+    /// travel (`FollowPath` 0x00A64350) and plays the clip scaled to the distance left (`EnterStop` 0x00A6AD50); the
+    /// clip's root motion carries it into its band, where the move update ends the walk (`WithinBand` at 0x007A964C).
+    /// The move is still under way in that step and ends with success at the next.
+    #[test]
+    fn a_drawn_walk_is_carried_into_its_band_by_its_stop_clip_and_ends_with_success_at_the_next_step() {
+        let (mut s, c) = drawn_walker();
+        move_to(&mut s, c, GOAL);
+        for _ in 0..MOST_FRAMES {
+            s.frame(FRAME_MS);
+            if s.w.finished(c) {
+                break;
+            }
+        }
+        assert_eq!(s.current(c), MOVE_TO_LOCATION, "arrived, the command not yet ended");
+        assert!(away(&s, c, GOAL) < ARRIVED_WITHIN);
+        let stops = &s.clips[&c].stops;
+        let [distance] = stops[..] else {
+            panic!("one stop clip: {stops:?}");
+        };
+        assert!(
+            distance > 0.0 && distance <= STOP_TRAVEL,
+            "begun within its travel of the end: {distance}"
+        );
+        assert!(complete_events(&mut s, c).is_empty());
+        s.frame(FRAME_MS);
+        assert_eq!((s.current(c), s.previous(c)), (0, MOVE_TO_LOCATION));
+        assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
+    }
+
+    /// A drawn creature's stop outlasts its move: the shared end's `RequestStop` (0x00A63AC0, from `Commands::EndShared`
+    /// 0x00746900) leaves the stopping state 3 as it is, and the controller's update ends it only once its anim controller
+    /// plays no start, stop or turn (`MovementController::Update` 0x00A644E0 at 0x00A64589). So the move ends with success
+    /// while the stop clip's settle plays, the creature stands stopping, and it goes idle when the clip has run out; a
+    /// creature not drawn is idle in the update its path ends in (the byte +0x74 tested first, 0x00A64580).
+    #[test]
+    fn a_drawn_creatures_stop_outlasts_its_move_and_ends_when_its_stop_clip_has_run_out() {
+        /// The frames the stop clip plays.
+        const CLIP_FRAMES: usize = (STOP_LENGTH_MS as f32 / FRAME_MS) as usize;
+        let (mut s, c) = drawn_walker();
+        move_to(&mut s, c, GOAL);
+        until_over(&mut s, c);
+        assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
+        assert_eq!(
+            s.bodies[&c].controller.motion,
+            Motion::Stopping,
+            "the settle still plays"
+        );
+        let mut frames = 0;
+        while s.bodies[&c].controller.motion == Motion::Stopping {
+            s.frame(FRAME_MS);
+            frames += 1;
+            assert!(frames <= CLIP_FRAMES, "the stop never ended");
+        }
+        assert_eq!(s.bodies[&c].controller.motion, Motion::Idle);
+        assert!(s.bodies[&c].controller.held.is_none());
+
+        let (mut s, c) = walker();
+        s.hide(c);
+        move_to(&mut s, c, GOAL);
+        until_over(&mut s, c);
+        assert_eq!(s.bodies[&c].controller.motion, Motion::Idle, "not drawn");
+    }
+
+    /// The drawn twin of the standing count (0x007A9130, 0x007A97DA to 0x007A9830): a drawn walker that moves under 2 cm
+    /// an update for more than two seconds of updates, out of combat, fails its move with COMMAND_FAILED_INVALID_PATH,
+    /// and the failed move's end drops its walk (`MoveToLocationEnd` 0x00746D60, `CCCreature::DropWalk` 0x006A2A20): the
+    /// controller idle with no stop clip played.
+    #[test]
+    fn a_drawn_walker_that_stands_for_two_seconds_fails_with_invalid_path_and_drops_its_walk() {
+        /// An AI level above 1, at which the count runs (0x007A97DA).
+        const COUNTED_LEVEL: i32 = 3;
+        /// The frames two seconds of standing take.
+        const TWO_SECONDS: usize = (2000.0 / FRAME_MS) as usize;
+        let (mut s, c) = drawn_walker();
+        s.bodies.get_mut(&c).unwrap().controller.walk_speed = 0.0;
+        move_to(&mut s, c, GOAL);
+        let mut frames = 0;
+        while s.current(c) != 0 || frames == 0 {
+            s.w.get_mut(c).unwrap().state.insert("ai_level", COUNTED_LEVEL);
+            s.frame(FRAME_MS);
+            frames += 1;
+            assert!(frames < MOST_FRAMES, "the move never failed");
+        }
+        assert!(
+            frames > TWO_SECONDS,
+            "not before two seconds of standing: {frames} frames"
+        );
+        assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, INVALID_PATH)]);
+        assert_eq!(away(&s, c, START), 0.0);
+        s.frame(FRAME_MS);
+        let w = &s.bodies[&c].controller;
+        assert!(w.path.is_empty());
+        assert_eq!(w.motion, Motion::Idle);
+        assert!(s.clips[&c].stops.is_empty(), "no stop clip");
+    }
+
+    /// A move a script clears drops its walk before the shared end asks the stop (`Commands::MoveToLocationEnd`
+    /// 0x00746D60 calls `CCCreature::DropWalk` 0x006A2A20 for any result but success, then `EndShared` 0x00746900, whose
+    /// `RequestStop` 0x00A63AC0 finds the state 0 and asks nothing): a drawn walker whose move is cleared mid-way stands
+    /// where the clear found it, idle, and plays no stop clip.
+    #[test]
+    #[ignore = "the move's end must drop the walk before the shared end's stop: today the clear's DropWalk waits for the owner's next command step (Carrying::stop_cleared), and the host applies EndShared's stop first, so a drawn walker cleared after its step begins its stop clip"]
+    fn a_drawn_walk_cleared_mid_way_stops_where_it_is_with_no_stop_clip() {
+        /// How far the walker is on its way when its move is cleared, metres.
+        const ON_ITS_WAY: f32 = 1.5;
+        let (mut s, c) = drawn_walker();
+        move_to(&mut s, c, GOAL);
+        while away(&s, c, START) < ON_ITS_WAY {
+            s.frame(FRAME_MS);
+        }
+        let there = s.w.get(c).unwrap().position;
+        s.clear(c, true);
+        s.frames(3);
+        assert_eq!(s.previous(c), MOVE_TO_LOCATION);
+        assert_eq!(away(&s, c, there), 0.0, "it stands where the clear found it");
+        assert_eq!(s.bodies[&c].controller.motion, Motion::Idle);
+        assert!(s.clips[&c].stops.is_empty(), "no stop clip");
+    }
+
+    /// The drawn twin of the deactivation at a move's end (commands' property 9: `MoveToLocationEnd` 0x00746D60 reads
+    /// the byte +0x421 before the shared end and deactivates the owner after it): a drawn creature's move queued with its
+    /// deactivate flag leaves it inactive once it has arrived and ended, with the stop clip's settle still to play.
+    #[test]
+    fn a_drawn_move_with_its_deactivate_flag_leaves_its_owner_inactive_once_it_has_arrived() {
+        for (deactivate, active_after) in [(true, false), (false, true)] {
+            let (mut s, c) = drawn_walker();
+            move_to(&mut s, c, GOAL);
+            s.w.get_mut(c).unwrap().commands[0].set_flag(FLAG_DEACTIVATE, deactivate);
+            until_over(&mut s, c);
+            assert!(away(&s, c, GOAL) < ARRIVED_WITHIN);
+            assert_eq!(s.w.get(c).unwrap().active, active_after, "deactivate {deactivate}");
+            assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
+        }
+    }
+
+    /// `AddCommand(OBJECT_SELF, CommandWait(1.0))`, then `SetLocalInt(OBJECT_SELF, "held", GetCommandQueueSize(OBJECT_SELF))`:
+    /// what a COMMAND_COMPLETE handler of the property 9 tests does.
+    fn queue_a_wait_and_count_the_queue() -> Vec<Op> {
+        vec![
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Float(1.0)),
+            Op::Action {
+                command: COMMAND_WAIT,
+                args: 1,
+            },
+            Op::SelfObject,
+            Op::Action {
+                command: ADD_COMMAND,
+                args: 5,
+            },
+            Op::MovSp(-4),
+            Op::SelfObject,
+            Op::Action {
+                command: GET_COMMAND_QUEUE_SIZE,
+                args: 1,
+            },
+            Op::Const(Value::String("held".into())),
+            Op::SelfObject,
+            Op::Action {
+                command: SET_LOCAL_INT,
+                args: 3,
+            },
+        ]
+    }
+
+    /// Commands' property 9, the order of an immediate end (`CCObject::StepCommands` 0x0073D320 ends the command with the
+    /// immediate word 1, so `SendCommandComplete` 0x00743DD0 runs COMMAND_COMPLETE at once, 0x00743EFA;
+    /// `MoveToLocationEnd` 0x00746D60 reads the byte +0x421 before `EndShared` 0x00746900 and calls the owner's slot
+    /// +0x140 with 0 after it, whose `ClearAllCommands(1, 1)` drops what is queued): a drawn creature's move with its
+    /// deactivate flag, ending with success at the step's head or failing in the step, runs its owner's COMMAND_COMPLETE
+    /// handler before the deactivation: the Wait the handler queues is in the queue as it runs, and the deactivation
+    /// after drops it, leaving the owner inactive with nothing under way or queued. (`GetObjectActive` cannot show the
+    /// order: `CCObject::IsActive` 0x00699FA0 answers false while the deactivation is pending, from the move's start on.)
+    #[test]
+    fn a_moves_immediate_end_runs_its_handler_before_it_deactivates_the_owner() {
+        /// An AI level above 1, at which the standing count runs (0x007A97DA).
+        const COUNTED_LEVEL: i32 = 3;
+        for fails in [false, true] {
+            let (mut s, c) = drawn_walker();
+            s.listen(c, on(COMMAND_COMPLETE, queue_a_wait_and_count_the_queue()));
+            if fails {
+                s.bodies.get_mut(&c).unwrap().controller.walk_speed = 0.0;
+            }
+            move_to(&mut s, c, GOAL);
+            s.w.get_mut(c).unwrap().commands[0].set_flag(FLAG_DEACTIVATE, true);
+            let mut frames = 0;
+            while s.ran(c, COMMAND_COMPLETE) == 0 {
+                s.w.get_mut(c).unwrap().state.insert("ai_level", COUNTED_LEVEL);
+                s.frame(FRAME_MS);
+                frames += 1;
+                assert!(frames < MOST_FRAMES, "the move never ended");
+            }
+            let status = if fails { INVALID_PATH } else { SUCCESSFUL };
+            assert_eq!(
+                (s.seen(c, "i0"), s.seen(c, "i1")),
+                (MOVE_TO_LOCATION, status),
+                "fails {fails}"
+            );
+            assert_eq!(
+                s.seen(c, "held"),
+                1,
+                "its Wait queued as the handler ran, fails {fails}"
+            );
+            assert_eq!(s.seen(c, "prev"), MOVE_TO_LOCATION);
+            assert!(!s.w.get(c).unwrap().active, "inactive after it, fails {fails}");
+            assert_eq!(
+                (s.current(c), s.waiting(c)),
+                (0, vec![]),
+                "the Wait dropped, fails {fails}"
+            );
+        }
     }
 }

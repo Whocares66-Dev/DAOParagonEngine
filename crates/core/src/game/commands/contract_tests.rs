@@ -3,11 +3,19 @@
 //! 0x0064B010, whose last call for each object is `CCObject::StepCommands` 0x0073D320), and the events the owner's script
 //! is given. Each property is exact (an order, a result number, a whole step) unless its test says otherwise.
 //!
-//! The owner's body is the bare one of the command step's own tests ([`Bare`]: no clips, no level), and an attack's
-//! carrier is run as the app's performer runs it ([`Stage::frame`]): those two calls are the steps the app holds.
+//! The owner's body is the bare one of the command step's own tests ([`Bare`]: no level), and an attack's carrier is run
+//! as the app's performer runs it ([`Stage::frame`]): those two calls are the steps the app holds. A creature the test
+//! animates ([`Stage::animate`]) walks as a drawn one: the client pass updates its movement controller with the stage's
+//! movement clips ([`StageClips`]: a stop clip whose root motion carries it) and places it, as the app's walk does.
 
+use crate::ai::movement::frame_step::{Frame, StopClip};
+use crate::ai::movement::frame_update::MovementAnimation;
+use crate::ai::movement::movement_controller::{MovementController, StandingTurn};
+use crate::ai::movement::transition::{Held, Kind};
+use crate::ai::movement::{MoveFlags, MoveInput};
 use crate::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, hand_out_clip_events};
 use crate::game::carrier::recorded::Recorded;
+use crate::game::carry_out::CommandHost;
 use crate::game::carry_out::tests::{Bare, nowhere};
 use crate::game::carry_out::{Outcome, StepCx, live_subactions, step_commands};
 use crate::game::combat::attack::tests_support::pending_turn_recorder;
@@ -247,6 +255,223 @@ impl ClipEventBody for Heard {
     }
 }
 
+/// The row of the stop clip a stage creature's loops name (`MvmtSetTransition`, event 25, which the walk and run cycles
+/// raise each loop): `mov_stoprun`'s.
+pub(crate) const STOP_ROW: i32 = 74;
+/// How far the stage's stop clip carries a creature at its whole travel, metres; a quarter of it is the stop's guard
+/// (`StopTriggerGuard` 0x00A6ACF0).
+pub(crate) const STOP_TRAVEL: f32 = 1.0;
+/// How long the stage's stop clip plays, milliseconds, and how much of that its root motion carries the creature: a stop
+/// clip's travel is done before its settle, which plays on with the creature standing.
+pub(crate) const STOP_CARRY_MS: i32 = 500;
+pub(crate) const STOP_LENGTH_MS: i32 = 800;
+
+/// The stop clip a stage creature plays: the way and length its root motion carries the creature, and how long it has
+/// played.
+#[derive(Clone, Copy, Debug)]
+struct StopPlaying {
+    carry: Vec3,
+    played_ms: i32,
+    /// Begun in this frame's update: its root motion holds the creature from the next frame.
+    fresh: bool,
+}
+
+/// A drawn creature's movement animation as the stage plays it ([`MovementAnimation`]): no start or turn clips (its walk
+/// and run cycles at once, a standing turn by the controller alone), and one stop clip, which its cycles name while they
+/// play and whose root motion carries the creature [`STOP_TRAVEL`] at its whole, scaled to the distance the stop begins
+/// with (`EnterStop` 0x00A6AD50: a quarter of it at least, the whole for no distance), over its first
+/// [`STOP_CARRY_MS`] of [`STOP_LENGTH_MS`]. What the update asked of it is kept for the tests.
+#[derive(Debug, Default)]
+pub(crate) struct StageClips {
+    stop: Option<StopPlaying>,
+    /// The distances each stop clip was entered with, in order.
+    pub(crate) stops: Vec<f32>,
+    /// How many clips the controller let go of before they ran out.
+    pub(crate) cleared: usize,
+}
+
+impl StageClips {
+    /// The root motion of the stop clip held carries the creature by `ms` of its play (`CCObject::UpdateMovement`
+    /// 0x00697C90, after the controller's update): the place it is carried to, where it carries the creature at all.
+    fn carry(&mut self, from: Vec3, ms: i32) -> Option<Vec3> {
+        let stop = self.stop.as_mut()?;
+        if std::mem::take(&mut stop.fresh) {
+            return None;
+        }
+        let carried_before = stop.played_ms.min(STOP_CARRY_MS);
+        stop.played_ms += ms;
+        let carried = stop.played_ms.min(STOP_CARRY_MS) - carried_before;
+        Some(from + stop.carry * (carried as f32 / STOP_CARRY_MS as f32))
+    }
+}
+
+impl StopClip<()> for StageClips {
+    fn stop_trigger_guard(&self, controller: &MovementController<()>) -> f32 {
+        if controller.stop_row == STOP_ROW {
+            STOP_TRAVEL / 4.0
+        } else {
+            0.0
+        }
+    }
+    fn stop_clip_travel_left(&self, controller: &MovementController<()>) -> f32 {
+        if controller.stop_row == STOP_ROW {
+            STOP_TRAVEL
+        } else {
+            0.0
+        }
+    }
+}
+
+impl MovementAnimation<()> for StageClips {
+    fn animated(&self) -> bool {
+        true
+    }
+    fn measures_stop_clip(&self) -> bool {
+        true
+    }
+    fn combat_tree(&self) -> bool {
+        false
+    }
+    fn transition_carried(&self) -> bool {
+        self.stop.is_some_and(|s| s.played_ms < STOP_LENGTH_MS)
+    }
+    fn root_motion_clip_held(&self) -> bool {
+        self.transition_carried()
+    }
+    fn played_ms(&self, _: &()) -> i32 {
+        self.stop.map_or(0, |s| s.played_ms)
+    }
+    fn enter_start(&mut self, _: &mut MovementController<()>, _: f32, _: f32) -> bool {
+        false
+    }
+    fn enter_stop(&mut self, controller: &mut MovementController<()>, remaining: f32) -> bool {
+        self.stops.push(remaining);
+        if controller.stop_row != STOP_ROW {
+            return false;
+        }
+        /// The least share of its travel a stop clip is scaled to (`EnterStop` 0x00A6AD50).
+        const LEAST_SCALE: f32 = 0.25;
+        let scale = if remaining < 0.0 {
+            1.0
+        } else {
+            (remaining / STOP_TRAVEL).max(LEAST_SCALE)
+        };
+        self.stop = Some(StopPlaying {
+            carry: controller.orientation * (STOP_TRAVEL * scale),
+            played_ms: 0,
+            fresh: true,
+        });
+        controller.held = Some(Held {
+            kind: Kind::Stop,
+            row: STOP_ROW,
+            node: (),
+        });
+        true
+    }
+    fn enter_turn_in_place(&mut self, _: &mut MovementController<()>, _: StandingTurn) -> bool {
+        false
+    }
+    fn clear_transition(&mut self, _: &Held<()>) {
+        if self.transition_carried() {
+            self.cleared += 1;
+        }
+        self.stop = None;
+    }
+    fn resume_loops(&mut self, _: &mut MovementController<()>) {}
+    fn enter_idle(&mut self, _: &()) {
+        self.stop = None;
+    }
+    fn idle_after_stop(&mut self, _: &MovementController<()>, _: Option<&()>) {
+        self.stop = None;
+    }
+    /// The cycles name the stop clip while the controller moves on them.
+    fn play_loops(&mut self, controller: &mut MovementController<()>, _: MoveInput, flags: MoveFlags, _: i32) {
+        if flags.moves() {
+            controller.stop_row = STOP_ROW;
+        }
+    }
+}
+
+/// The client pass's movement of each creature on its list that has movement clips (`ClientAIMaster::Update`
+/// 0x0064A2D0 calls `CCCreature::AIUpdate` 0x006BD4D0, which calls `CCCreature::UpdateMovement` 0x006BB890 after the
+/// creature's events), `ms` the frame: what the commands' ends asked of its controller since its last update (the
+/// app's `apply_command_ends`, before its walk), then `UpdateMovement`: its in-the-way timer counted down
+/// ([`Carrying::movement_tick`]), its controller's update with its clips, the creature faced and placed by the answer
+/// where no clip's root motion holds it (with no capsule: the stage has no level), and last the root motion of the stop
+/// clip held carrying it.
+fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mut HashMap<u32, StageClips>, ms: f32) {
+    let ends = std::mem::take(&mut f.world.command_ends);
+    for o in f.world.visible_order().to_vec() {
+        let (Some(body), Some(anim)) = (bodies.get_mut(&o), clips.get_mut(&o)) else {
+            continue;
+        };
+        if f.world.creature_dead(o) {
+            continue;
+        }
+        let ended: Vec<_> = ends.iter().filter(|e| e.object == o).collect();
+        if !ended.is_empty() {
+            crate::game::end_shared::end_controller(&mut body.controller, ended.iter().any(|e| e.turn_end));
+        }
+        let whole_ms = crate::ai::movement::controller_ms(ms / 1000.0);
+        body.carrying.movement_tick(&mut body.controller, whole_ms);
+        let Some(at) = f.world.get(o).map(|c| c.position) else {
+            continue;
+        };
+        let drawn = crate::world::objects::scene::controller_drawn(f.world, o);
+        let in_combat = crate::game::approach::is_in_combat(f.world, o);
+        let pace = crate::ai::movement::get_speed(f.world, o, body.table_speed(in_combat));
+        let (updated, to) = {
+            let functions = &*f;
+            let target = body.controller.move_target;
+            let aim = |from: Vec3| {
+                target.map(|t| {
+                    crate::ai::strafe::direction_to_target(from, crate::ai::strafe::aim_point(functions, t, from))
+                })
+            };
+            let mut frame = Frame {
+                ms: whole_ms,
+                position: at,
+                orientation: body.controller.orientation,
+                ground_normal: Vec3::Z,
+                pace,
+                in_combat,
+                drawn,
+                aim: &aim,
+            };
+            let updated = body
+                .controller
+                .update(&mut frame, Some(&mut *anim as &mut dyn MovementAnimation<()>));
+            (updated, frame.position)
+        };
+        let enabled = f.world.movement_enabled(o);
+        if updated.moving || body.controller.is_moving(enabled, drawn) {
+            f.world.moving.insert(o);
+        } else {
+            f.world.moving.remove(&o);
+            f.world.move_direction.remove(&o);
+        }
+        let held = updated.clip_began || anim.root_motion_clip_held();
+        if let Some(turned) = updated.turned.filter(|_| !held) {
+            body.controller.orientation = turned;
+            if let Some(c) = f.world.get_mut(o) {
+                c.orientation = turned;
+            }
+        }
+        let placed = if body.controller.controlled(updated.moving) && !held {
+            Some(to)
+        } else {
+            anim.carry(at, whole_ms)
+        };
+        if let Some(to) = placed {
+            let stepped = (to - at).xy();
+            if stepped.length_squared() > 0.0 {
+                f.world.move_direction.insert(o, stepped);
+            }
+            f.set_position(o, to, false);
+        }
+    }
+}
+
 pub(crate) struct Stage {
     pub(crate) w: World,
     pub(crate) area: u32,
@@ -254,6 +479,9 @@ pub(crate) struct Stage {
     pub(crate) now: f32,
     /// Each creature's body for its command step.
     pub(crate) bodies: HashMap<u32, Bare>,
+    /// The movement clips of each creature the client pass moves ([`move_drawn`]); a creature with none stands where its
+    /// command steps leave it.
+    pub(crate) clips: HashMap<u32, StageClips>,
     /// Each attacker's body for its attack's carrier.
     pub(crate) fighters: HashMap<u32, Recorded>,
     /// What the clip events' hand-out asked of the bodies.
@@ -276,6 +504,7 @@ impl Stage {
             now: 0.0,
             bodies: HashMap::new(),
             fighters: HashMap::new(),
+            clips: HashMap::new(),
             heard: Heard::default(),
             ground: None,
             scripts: None,
@@ -296,6 +525,13 @@ impl Stage {
         crate::world::objects::scene::set_visibility_immediate(&mut self.w, o, true);
         crate::world::objects::scene::set_visible(&mut self.w, o, true, 0.0, 0.0);
         assert!(self.w.visible_order().contains(&o), "fixture: listed");
+    }
+
+    /// `o`, shown, walks as a drawn creature: the client pass updates its movement controller with the stage's clips
+    /// ([`StageClips`]) and places it by the answer.
+    pub(crate) fn animate(&mut self, o: u32) {
+        self.show(o);
+        self.clips.insert(o, StageClips::default());
     }
 
     /// `o` is taken out of the scene at once: off the client pass's list, a creature's controller not drawn.
@@ -359,7 +595,8 @@ impl Stage {
     }
 
     /// One frame of the world's update, `ms` long. First the client pass's hand-out of the clip events raised in the
-    /// frame before (`ClientAIMaster::Update` 0x0064A2D0). Then each object's update in the pass's order, a creature's
+    /// frame before (`ClientAIMaster::Update` 0x0064A2D0), and that pass's movement of the creatures with movement clips
+    /// ([`move_drawn`]). Then each object's update in the pass's order, a creature's
     /// ending with its command step (`CCObject::StepCommands` 0x0073D320) on its body; an attack under way is then
     /// carried out as the app's performer carries it out (the attack's state taken from the body,
     /// `AttackState::carry_out`, the state put back). Last the fighters' playheads move by the frame, as the animation
@@ -375,6 +612,9 @@ impl Stage {
         f.scripts = self.scripts.as_mut().map(|s| s as &mut dyn Scripts);
         f.data = self.data.map(|d| d as &dyn Data);
         hand_out_clip_events(&mut f, &mut self.heard);
+        if !self.clips.is_empty() {
+            move_drawn(&mut f, bodies, &mut self.clips, ms);
+        }
         crate::frame::update_creatures(&mut f, ms, false, &crate::frame::OpenHost, &mut |f, id| {
             let Some(body) = bodies.get_mut(&id) else { return };
             // The body is drawn where the world has its creature, as the app's drawing follows the world's place.
