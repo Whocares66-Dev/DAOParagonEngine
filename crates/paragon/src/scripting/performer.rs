@@ -1699,7 +1699,7 @@ pub(super) fn lod_bands(
         // object, so the pass gives it no band and no AI level change while it is inactive.
         for id in paragon_core::world::objects::scene::scene_controlled_list(w, |id| shown.contains_key(&id)) {
             let Some(o) = w.get(id) else { continue };
-            let creature = o.kind == paragon_core::world::ObjectType::Creature;
+            let creature = o.kind == paragon_core::world::state::object::ObjectType::Creature;
             let (look, model) = shown
                 .get(&id)
                 .map_or((None, None), |(look, at)| (*look, Some(at.core())));
@@ -2564,7 +2564,7 @@ mod run_tests {
 #[cfg(test)]
 mod acting_places {
     use super::*;
-    use paragon_core::world::ObjectType;
+    use paragon_core::world::state::object::ObjectType;
 
     /// A creature a cut plays keeps its own place in the script world while its drawing moves (0x007CF450: the
     /// cut sets the model's place, not the object's +0x120); one a script places is moved there all the same, and
@@ -2672,7 +2672,7 @@ mod figure_tests {
     use crate::creature::figure::fixture::{Drawn, change_shape, dangling, draw};
     use crate::scripting::commands::stance;
     use crate::world::level::Weapons;
-    use paragon_core::world::ObjectType;
+    use paragon_core::world::state::object::ObjectType;
 
     /// A creature in the script world and drawn, with what its commands keep on its entity.
     fn creature(app: &mut App) -> (Entity, u32) {

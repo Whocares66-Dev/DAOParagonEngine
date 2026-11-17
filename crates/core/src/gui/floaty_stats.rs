@@ -3,7 +3,8 @@
 //! 0x006A5329, 0x006A5351). The app gathers what it reads; the rule is here.
 
 use crate::gui::GameMode;
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// What `CCCreature::UpdateInteractionMarker` reads of a creature.
 #[derive(Clone, Copy, Debug, Default)]

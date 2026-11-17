@@ -89,7 +89,7 @@ impl World {
     pub(crate) fn deathblow_end(&mut self, attacker: u32, done: &CommandData) {
         if !self
             .get(attacker)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
             return;
         }
@@ -174,7 +174,7 @@ pub fn deathblow_start(
     let creature = f
         .world
         .get(attacker)
-        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     let attacker_apr = appearance_of(f.world, attacker, host.attacker_look);
     if !creature || !crate::game::combat::attack::combat_humanoid_look(f, attacker_apr.unwrap_or(0)) {
         return DeathblowStarted::NotHumanoid;
@@ -304,7 +304,7 @@ mod tests {
     use crate::game::commands::{CLEARED, SUCCESSFUL};
     use crate::math::Vec2;
     use crate::math::Vec3;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     fn attacker(w: &mut World) -> u32 {
         let a = w.add(ObjectType::Creature, "attacker", "attacker", 0, Vec3::ZERO);

@@ -352,14 +352,14 @@ mod tests {
     fn a_turns_end_on_an_object_that_is_no_creature_runs_the_shared_end_alone() {
         let mut world = crate::world::World::default();
         let area = world.add(
-            crate::world::ObjectType::Area,
+            crate::world::state::object::ObjectType::Area,
             "a",
             "a",
             world.module(),
             crate::math::Vec3::ZERO,
         );
         let door = world.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "d",
             "d",
             area,
@@ -399,14 +399,14 @@ mod tests {
     fn an_attacks_end_on_an_object_that_is_no_creature_clears_nothing() {
         let mut world = crate::world::World::default();
         let area = world.add(
-            crate::world::ObjectType::Area,
+            crate::world::state::object::ObjectType::Area,
             "a",
             "a",
             world.module(),
             crate::math::Vec3::ZERO,
         );
         let door = world.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "d",
             "d",
             area,

@@ -28,6 +28,8 @@ pub mod loot;
 pub mod runes;
 pub mod saved;
 
+pub mod list_item_location;
+pub mod money;
 pub mod purse;
 #[cfg(test)]
 mod tests;
@@ -36,9 +38,10 @@ pub(crate) use inventory::NO_ITEM_LIMIT;
 
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::MODIFIER;
-use crate::world::{Locals, World};
+use crate::world::state::script_variables::Locals;
 
 /// `CItem::GetInventorySize` (0x00A66570): the item's base item row's InvSlotWidth (0xABC4B477) and InvSlotHeight (0xDC0F6A8A) in
 /// bitm_base (table 6), each -1 where the row or the column is missing (both start at -1, 0x00A66579).
@@ -386,7 +389,7 @@ impl ItemData {
 pub(crate) fn remove_before_destroy(world: &mut World, item: u32) {
     if world
         .get(item)
-        .is_some_and(|o| o.kind == crate::world::ObjectType::Item)
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Item)
     {
         crate::scripting::functions::Functions::new(world).take_item(item);
     }
@@ -417,7 +420,7 @@ pub(crate) fn release(world: &mut World, id: u32, tag: &str, item: &ItemData) {
 pub(crate) fn active_set(world: &World, creature: u32) -> i32 {
     world
         .get(creature)
-        .and_then(|o| o.state.get(crate::world::WEAPON_SET))
+        .and_then(|o| o.state.get(crate::world::state::object::WEAPON_SET))
         .copied()
         .unwrap_or(0)
 }
@@ -638,7 +641,7 @@ pub fn equip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32, slot: i32
 pub fn unequip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32) -> GuiItemMove {
     if f.world
         .get(item)
-        .is_none_or(|o| o.kind != crate::world::ObjectType::Item)
+        .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Item)
     {
         return GuiItemMove::default();
     }
@@ -766,17 +769,19 @@ mod items_tests {
     };
 
     use super::{EQUIP_EVENT_FLAG, EVENT_EQUIP, EVENT_INVENTORY_REMOVED};
-    use crate::{
-        game::items::{ItemData, ItemTemplate},
-        gui::quickbar::QuickSlot,
-        scripting::{
-            events::Scripts,
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World, game::Data},
-    };
+    use crate::game::items::ItemData;
+    use crate::game::items::ItemTemplate;
+    use crate::gui::quickbar::QuickSlot;
+    use crate::scripting::events::Scripts;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
+    use crate::world::World;
+    use crate::world::game::Data;
+    use crate::world::state::object::ObjectType;
 
     /// An item held by `holder` (its location's owner), its own area left at `stale`.
     fn held_item(w: &mut World, holder: u32, stale: u32) -> u32 {

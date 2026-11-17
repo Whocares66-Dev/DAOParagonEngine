@@ -7,7 +7,7 @@ use crate::scripting::commands::{
 };
 use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
-use crate::world::ObjectType;
+use crate::world::state::object::ObjectType;
 
 /// A sound function's request for the host's audio (DAOLib dev/script_commands/sounds.md),
 /// queued in `Interface::sounds` in the order made; the host takes them.
@@ -132,7 +132,7 @@ pub const SOUND_PLAYING: &str = "sound_playing";
 pub const MUSIC_VOLUME_TRIGGER: &str = "music_volume_trigger";
 pub const MUSIC_VOLUME_STATE: &str = "music_volume_state";
 
-impl crate::world::Object {
+impl crate::world::state::object::Object {
     /// A sound object's Active flag ([`SOUND_ACTIVE`]): 1 where none is given, as the constructor (0x007C1F10) leaves it.
     pub fn sound_active(&self) -> bool {
         self.state.get(SOUND_ACTIVE).is_none_or(|&a| a != 0)
@@ -154,7 +154,7 @@ impl crate::world::World {
     /// The sound object `id` of `area`, while it is one: an area's own sound list's objects are the area's
     /// (`CCArea::ReadSoundList` 0x0067DA40, `world::area::add_sound`), and a world made again by a load holds other objects
     /// under the ids, which are left alone.
-    pub fn sound_object_mut(&mut self, id: u32, area: u32) -> Option<&mut crate::world::Object> {
+    pub fn sound_object_mut(&mut self, id: u32, area: u32) -> Option<&mut crate::world::state::object::Object> {
         self.get_mut(id)
             .filter(|o| o.kind == ObjectType::Sound && o.area == area)
     }

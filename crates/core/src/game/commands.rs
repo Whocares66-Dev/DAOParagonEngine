@@ -108,7 +108,7 @@ impl Location {
     /// Where an object is, as `GetLocation` (0x0065B2A0) copies it: its position, its orientation vector (+0x130) as it
     /// is and its area. The facing is the vector's as `GetFacingFromLocation` (0x0065B630) reads it: normalized first, so a
     /// vector of squared length 1e-6 or less is (1, 0, 0), -90.
-    pub fn of(o: &crate::world::Object) -> Self {
+    pub fn of(o: &crate::world::state::object::Object) -> Self {
         Self {
             area: o.area,
             position: o.position,

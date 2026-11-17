@@ -693,7 +693,7 @@ mod tests {
         let hero = world.hero();
         let area = world.get(hero).unwrap().area;
         let other = world.add(
-            paragon_core::world::ObjectType::Creature,
+            paragon_core::world::state::object::ObjectType::Creature,
             "o",
             "o",
             area,

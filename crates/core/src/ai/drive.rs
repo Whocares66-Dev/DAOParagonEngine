@@ -357,7 +357,8 @@ pub fn camera_latch(latch: &mut bool, reset: bool, turning: bool, past: bool, mo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     fn creature(world: &mut World) -> u32 {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
@@ -1300,8 +1301,20 @@ mod tests {
 
     fn turn_world() -> (crate::world::World, u32) {
         let mut w = crate::world::World::default();
-        let area = w.add(crate::world::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let c = w.add(crate::world::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let area = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "a",
+            "a",
+            w.module(),
+            Vec3::ZERO,
+        );
+        let c = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            area,
+            Vec3::ZERO,
+        );
         (w, c)
     }
 

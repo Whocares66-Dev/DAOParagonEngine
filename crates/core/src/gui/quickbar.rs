@@ -5,7 +5,7 @@ use crate::scripting::commands::{GET_QUICKSLOT, SET_QUICKSLOT, SET_QUICKSLOT_BAR
 use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
-use crate::world::ObjectType;
+use crate::world::state::object::ObjectType;
 use std::collections::HashMap;
 
 /// Functions of systems Paragon does not have, by number and argument count: their arguments
@@ -523,7 +523,7 @@ pub fn game_mode_explore_handle_message_set_quickslot_message(
 ) -> bool {
     if f.world
         .get(o)
-        .is_some_and(|c| c.kind == crate::world::ObjectType::Creature)
+        .is_some_and(|c| c.kind == crate::world::state::object::ObjectType::Creature)
     {
         handle_message_set_quickslot_message(f, o, slot, ability, tag, template);
     }
@@ -781,25 +781,25 @@ pub fn save_quickbars_state(world: &crate::world::World, id: u32) -> Option<Save
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::commands::CommandData;
+    use crate::game::commands::USE_ABILITY;
+    use crate::game::items::ItemData;
+    use crate::game::items::ItemTemplate;
+    use crate::game::party::item_abilities::ItemInstance;
+    use crate::gui::quickbar::QuickSlot;
+    use crate::gui::quickbar::Quickbar;
     use crate::math::Vec3;
     use crate::scripting::commands::{GET_CURRENT_EVENT, GET_EVENT_TYPE, SET_LOCAL_INT};
+    use crate::scripting::events::Scripts;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value::{Object as O, String as S};
     use crate::test_support::world;
-    use crate::{
-        game::{
-            commands::{CommandData, USE_ABILITY},
-            items::{ItemData, ItemTemplate},
-            party::item_abilities::ItemInstance,
-        },
-        gui::quickbar::{QuickSlot, Quickbar},
-        scripting::{
-            events::Scripts,
-            functions::Functions,
-            machine::{Op, Script},
-            value::OBJECT_INVALID,
-        },
-        world::{ObjectType, World, game::Data},
-    };
+    use crate::world::World;
+    use crate::world::game::Data;
+    use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -1151,7 +1151,7 @@ mod tests {
                 .get(self.hero)
                 .unwrap()
                 .state
-                .get(crate::world::WEAPON_SET)
+                .get(crate::world::state::object::WEAPON_SET)
                 .copied()
                 .unwrap_or(0)
         }
@@ -3004,7 +3004,7 @@ mod saved_tests {
         let mut world = World::default();
         let module = world.module();
         let c = world.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "c",
             "c",
             module,

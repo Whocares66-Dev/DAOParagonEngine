@@ -149,7 +149,7 @@ fn hover(
     }
 }
 
-pub(crate) fn interactive(o: &paragon_core::world::Object) -> bool {
+pub(crate) fn interactive(o: &paragon_core::world::state::object::Object) -> bool {
     o.active && o.state.get("interactive").copied().unwrap_or(1) != 0
 }
 
@@ -183,7 +183,7 @@ fn colour_of(
         aimed_area: aimed.contains(&id),
     };
     match o.kind {
-        paragon_core::world::ObjectType::Placeable => {
+        paragon_core::world::state::object::ObjectType::Placeable => {
             // Slot 0x19C, `CCObject::CanGlow` (0x00695640) of +0x23C, and slot 0x1A4 (0x0074CA70), its rooms' state in view
             // (`CCPlaceable::AIUpdate` 0x0074D8C0 makes both, `paragon_core::world::objects::placeables::placeable_ai_update`).
             let in_view = paragon_core::world::rooms::placeable_room_in_view(o);
@@ -195,7 +195,7 @@ fn colour_of(
                 marks,
             )))
         }
-        paragon_core::world::ObjectType::Creature => {
+        paragon_core::world::state::object::ObjectType::Creature => {
             // Slot 0x1A4 is true for a creature. Slot 0x1B8, `set_glow` (0x006A1B80), never gets level 2 from it.
             let level = update_glow(o, creature_can_glow(w, install, id), true, marks);
             paragon_core::world::interact::set_glow(level, paragon_core::game::combat::hostile_to(w, controlled, id))
@@ -459,8 +459,20 @@ mod tests {
     fn placeables(trapped: bool) -> (paragon_core::world::World, u32, u32) {
         let mut w = paragon_core::world::World::default();
         let zero = paragon_core::math::Vec3::ZERO;
-        let here = w.add(paragon_core::world::ObjectType::Placeable, "p", "p", 1, zero);
-        let there = w.add(paragon_core::world::ObjectType::Placeable, "q", "q", 2, zero);
+        let here = w.add(
+            paragon_core::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            1,
+            zero,
+        );
+        let there = w.add(
+            paragon_core::world::state::object::ObjectType::Placeable,
+            "q",
+            "q",
+            2,
+            zero,
+        );
         if trapped {
             w.get_mut(here).unwrap().state.insert("trap_detected", 1);
         }
@@ -569,7 +581,7 @@ mod tests {
         use paragon_core::world::interact::{GlowLevel, GlowMarks, creature_can_glow, set_glow, update_glow};
         let mut w = paragon_core::world::World::default();
         let id = w.add(
-            paragon_core::world::ObjectType::Creature,
+            paragon_core::world::state::object::ObjectType::Creature,
             "c",
             "c",
             1,

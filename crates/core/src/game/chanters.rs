@@ -131,7 +131,7 @@ impl Functions<'_> {
                 continue;
             };
             // `Journal::IsInPlotList` (0x006EBB70, its compare at 0x006EBBD3): `std::operator==` (0x004C0DE0), exact.
-            let named = |list: &[crate::world::JournalEntry]| list.iter().any(|e| e.resref == plot_ref);
+            let named = |list: &[crate::world::plots::journal::JournalEntry]| list.iter().any(|e| e.resref == plot_ref);
             // `Journal::IsInCompletedPlots` (0x006EBBF0, its compare at 0x006EBC4C): `std::operator==`, exact.
             if self.world.journal.completed.iter().any(|e| e.resref == plot_ref) {
                 continue;
@@ -184,9 +184,11 @@ mod tests {
     use crate::scripting::events::Scripts;
     use crate::scripting::machine::{Op, Script};
     use crate::scripting::value::Value;
+    use crate::world::World;
     use crate::world::game::Data;
+    use crate::world::plots::journal::JournalEntry;
     use crate::world::plots::{PlotData, PlotFlagData};
-    use crate::world::{JournalEntry, ObjectType, World};
+    use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
     use std::sync::Arc;
 

@@ -19,7 +19,8 @@
 use crate::game::commands::CommandData;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 pub mod away_goal;
 
@@ -1808,7 +1809,7 @@ mod approach_tests {
     #[test]
     fn a_use_arrives_by_in_melee_reach_unless_the_placeable_is_a_door() {
         use crate::game::approach::{reach_asked, use_arrived};
-        use crate::world::ObjectType;
+        use crate::world::state::object::ObjectType;
         let (mut w, area) = crate::test_support::world();
         let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(0.0, 0.0, 0.0));
         /// Fixture: a place on the chest's x axis inside the 1.0 reach.
@@ -1838,7 +1839,7 @@ mod approach_tests {
     /// by the band alone.
     #[test]
     fn approach_melee_0x007aa560_a_later_run_asks_slot_33_of_a_placeable_only() {
-        use crate::world::ObjectType;
+        use crate::world::state::object::ObjectType;
         let (mut w, area) = crate::test_support::world();
         let near = Vec3::new(0.5, 0.0, 0.0);
         let waypoint = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);

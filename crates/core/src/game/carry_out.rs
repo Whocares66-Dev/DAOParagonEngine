@@ -523,7 +523,7 @@ pub fn fly_at(
 ) -> Fly {
     let Some(o) = world
         .get(creature)
-        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
     else {
         return Fly::Failed(FLY_NOT_A_CREATURE); // 0x007A3075
     };
@@ -595,7 +595,7 @@ pub fn use_check(world: &World, target: u32, user: u32, sees: bool) -> Result<bo
     let (Some(t), Some(_)) = (world.get(target), world.get(user)) else {
         return Err(USE_INVALID_DATA);
     };
-    let placeable = t.kind == crate::world::ObjectType::Placeable;
+    let placeable = t.kind == crate::world::state::object::ObjectType::Placeable;
     if world.is_dead(target) && !(placeable && !crate::world::objects::placeables::is_inventory_empty(t)) {
         return Err(USE_INVALID_DATA);
     }
@@ -964,7 +964,7 @@ mod tests {
     use crate::game::commands::{
         SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT, SUBACTION_PENDING,
     };
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// The four types `SubAction::Write` (0x00743C70) compares at 0x00743D1E..0x00743D31: 0xE, 0xF, 4 and 0x34.
     const CLEARED_TYPES: [u32; 4] = [
@@ -2764,7 +2764,7 @@ mod tests {
         fn use_spot(
             &self,
             _: &WalkGrid,
-            _: &crate::world::Object,
+            _: &crate::world::state::object::Object,
             _: Vec3,
             radius: f32,
             _: f32,
@@ -2807,7 +2807,7 @@ mod tests {
             self.sheathed.push((command.ints.clone(), now));
             let set = world
                 .get(object)
-                .and_then(|o| o.state.get(crate::world::WEAPON_SET).copied());
+                .and_then(|o| o.state.get(crate::world::state::object::WEAPON_SET).copied());
             self.drew.push((command.clone(), set));
             // The draw's clip runs a second, as the app's carrier's `until` holds it.
             self.carrying.until = Some(now + 1.0);
@@ -3435,7 +3435,7 @@ mod tests {
         w.get(c)
             .unwrap()
             .state
-            .get(crate::world::WEAPON_SET)
+            .get(crate::world::state::object::WEAPON_SET)
             .copied()
             .unwrap_or(0)
     }
@@ -3554,7 +3554,12 @@ mod tests {
         let mut host = Bare::default();
         step(&mut w, &mut host, p, 0.0);
         assert!(host.sheathed.is_empty(), "no draw");
-        assert!(!w.get(p).unwrap().state.contains_key(crate::world::WEAPON_SET));
+        assert!(
+            !w.get(p)
+                .unwrap()
+                .state
+                .contains_key(crate::world::state::object::WEAPON_SET)
+        );
         assert!(w.finished(p));
         w.advance_step();
         assert_eq!(ends(&mut w, p), [(SWITCH_WEAPON_SETS, SUCCESSFUL)]);
@@ -4604,7 +4609,13 @@ mod tests {
     #[test]
     fn move_to_location_start_0x00745630_adds_nothing_for_an_object_not_a_creature() {
         let (mut w, area) = world();
-        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let p = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            Vec3::ZERO,
+        );
         w.add_command(p, move_here(Vec3::X, 0, &[crate::game::commands::FLAG_DEACTIVATE]));
         events(&mut w);
         assert!(w.start_next(p).is_none(), "nothing to carry out");
@@ -4641,7 +4652,13 @@ mod tests {
     #[test]
     fn fly_start_0x00742c30_adds_nothing_for_an_object_not_a_creature() {
         let (mut w, area) = world();
-        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let p = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            Vec3::ZERO,
+        );
         w.add_command(p, fly_to(Vec3::new(0.0, 5.0, 0.0), Vec3::Y, true));
         events(&mut w);
         step(&mut w, &mut Bare::default(), p, 0.0);
@@ -5116,7 +5133,13 @@ mod tests {
     #[test]
     fn move_to_points_start_0x007457c0_adds_nothing_for_an_object_not_a_creature() {
         let (mut w, area) = world();
-        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let p = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            Vec3::ZERO,
+        );
         w.add_command(p, through_points());
         events(&mut w);
         let host = points_started(&mut w, p);
@@ -5429,7 +5452,7 @@ mod tests {
     fn jump_to_location_0x007a4100_a_hero_in_no_area_is_left_under_way() {
         let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
         let o = w.get_mut(c).unwrap();
-        o.state.insert(crate::world::CHAR_TYPE, 1);
+        o.state.insert(crate::world::creature::char_type::CHAR_TYPE, 1);
         o.area = 9999;
         step(&mut w, &mut Bare::default(), c, 0.0);
         assert!(jump_status(&mut w, c).is_empty(), "not ended");
@@ -5763,8 +5786,20 @@ mod subaction_tests {
     fn a_talk_to_the_dead_fails_and_waits_one_step_otherwise() {
         // 0x007A3700.
         let mut w = World::default();
-        let area = w.add(crate::world::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let c = w.add(crate::world::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let area = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "a",
+            "a",
+            w.module(),
+            Vec3::ZERO,
+        );
+        let c = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            area,
+            Vec3::ZERO,
+        );
         let mut started = false;
         assert_eq!(talk_waits(&w, c, &mut started), Ok(true));
         assert_eq!(talk_waits(&w, c, &mut started), Ok(false));
@@ -5827,8 +5862,20 @@ mod subaction_tests {
     #[test]
     fn enter_command_queues_in_front() {
         let mut w = World::default();
-        let area = w.add(crate::world::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let cr = w.add(crate::world::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let area = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "a",
+            "a",
+            w.module(),
+            Vec3::ZERO,
+        );
+        let cr = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            area,
+            Vec3::ZERO,
+        );
         w.add_command(
             cr,
             CommandData {
@@ -5895,8 +5942,20 @@ mod subaction_tests {
         assert!(!c.is_static);
         assert!(!c.player_issued);
         let mut w = World::default();
-        let area = w.add(crate::world::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let cr = w.add(crate::world::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let area = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "a",
+            "a",
+            w.module(),
+            Vec3::ZERO,
+        );
+        let cr = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            area,
+            Vec3::ZERO,
+        );
         w.add_command(
             cr,
             CommandData {
@@ -6035,8 +6094,20 @@ mod subaction_tests {
         assert!(c.is_static);
         assert!(!c.player_issued);
         let mut w = World::default();
-        let area = w.add(crate::world::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let cr = w.add(crate::world::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let area = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "a",
+            "a",
+            w.module(),
+            Vec3::ZERO,
+        );
+        let cr = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            area,
+            Vec3::ZERO,
+        );
         w.add_command(
             cr,
             CommandData {
@@ -6118,8 +6189,20 @@ mod subaction_tests {
         assert!(!c.is_static);
         assert!(!c.player_issued);
         let mut w = World::default();
-        let area = w.add(crate::world::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let cr = w.add(crate::world::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let area = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "a",
+            "a",
+            w.module(),
+            Vec3::ZERO,
+        );
+        let cr = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            area,
+            Vec3::ZERO,
+        );
         w.add_command(
             cr,
             CommandData {

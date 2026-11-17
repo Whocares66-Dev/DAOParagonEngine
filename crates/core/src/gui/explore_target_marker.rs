@@ -44,7 +44,7 @@ pub fn update_selected_target_marker(world: &mut World, data: Option<&dyn Data>)
     }
     for (id, on) in [(target, true), (marked, false)] {
         if let Some(c) = id.and_then(|id| world.get_mut(id))
-            && c.kind == crate::world::ObjectType::Creature
+            && c.kind == crate::world::state::object::ObjectType::Creature
         {
             c.creature.cursor_targeted = on;
         }
@@ -109,7 +109,7 @@ mod tests {
     use crate::game::party::tests_support::party_of_three;
     use crate::math::Vec3;
     use crate::scripting::value::OBJECT_INVALID;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// A party of three with the hero and `a` selected, and two foes `x` and `y` in their area: (world, hero, a, b, x, y).
     fn marker_party() -> (World, u32, u32, u32, u32, u32) {

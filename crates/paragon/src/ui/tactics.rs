@@ -419,14 +419,14 @@ mod tests {
         let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
         let mut world = paragon_core::world::World::default();
         let area = world.add(
-            paragon_core::world::ObjectType::Area,
+            paragon_core::world::state::object::ObjectType::Area,
             "a",
             "a",
             world.module(),
             paragon_core::math::Vec3::ZERO,
         );
         let c = world.add(
-            paragon_core::world::ObjectType::Creature,
+            paragon_core::world::state::object::ObjectType::Creature,
             "c",
             "c",
             area,
@@ -511,7 +511,7 @@ mod tests {
     fn two_members() -> (paragon_core::world::World, Tree, u32, u32) {
         let mut world = paragon_core::world::World::default();
         let area = world.add(
-            paragon_core::world::ObjectType::Area,
+            paragon_core::world::state::object::ObjectType::Area,
             "a",
             "a",
             world.module(),
@@ -520,7 +520,7 @@ mod tests {
         let mut ids = [0; 2];
         for id in &mut ids {
             *id = world.add(
-                paragon_core::world::ObjectType::Creature,
+                paragon_core::world::state::object::ObjectType::Creature,
                 "c",
                 "c",
                 area,
@@ -724,7 +724,7 @@ mod tests {
     fn world_of_two() -> (crate::scripting::ScriptWorld, u32, u32) {
         let mut world = paragon_core::world::World::default();
         let area = world.add(
-            paragon_core::world::ObjectType::Area,
+            paragon_core::world::state::object::ObjectType::Area,
             "a",
             "a",
             world.module(),
@@ -733,7 +733,7 @@ mod tests {
         let mut made = Vec::new();
         for tag in ["c", "d"] {
             let c = world.add(
-                paragon_core::world::ObjectType::Creature,
+                paragon_core::world::state::object::ObjectType::Creature,
                 tag,
                 tag,
                 area,

@@ -150,7 +150,7 @@ use paragon_core::world::rooms::Door;
 /// The door a placeable is, if registered (0x0068C190; `paragon_core::world::rooms::door_of`). `kinds` keeps each
 /// (appearance, state)'s BlockVis.
 pub(crate) fn door_of(
-    o: &paragon_core::world::Object,
+    o: &paragon_core::world::state::object::Object,
     install: &daolib_sys::Index,
     kinds: &mut HashMap<(i32, i32), Option<bool>>,
 ) -> Option<Door> {
@@ -250,7 +250,8 @@ pub(crate) fn update_rooms(
         let Some(o) = script.0.get(object.0).filter(|o| {
             !matches!(
                 o.kind,
-                paragon_core::world::ObjectType::Creature | paragon_core::world::ObjectType::Placeable
+                paragon_core::world::state::object::ObjectType::Creature
+                    | paragon_core::world::state::object::ObjectType::Placeable
             )
         }) else {
             continue;
@@ -295,7 +296,7 @@ fn placeable_ai_updates(
         if !script
             .0
             .get(object.0)
-            .is_some_and(|o| o.kind == paragon_core::world::ObjectType::Placeable)
+            .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Placeable)
         {
             continue;
         }

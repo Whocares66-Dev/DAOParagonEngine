@@ -20,22 +20,34 @@ use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::multi_move::{MultiMoveWalker, Points, deliver_reached, first_goals};
 use crate::ai::pathfinding::grid::WalkGrid;
 use crate::game::approach::{self, Approach, Band, TIMEOUT};
+use crate::game::combat::attack::SightRay;
+use crate::game::combat::attack::TurnRun;
+use crate::game::commands::ATTACK;
+use crate::game::commands::CommandData;
+use crate::game::commands::FLY;
+use crate::game::commands::INTERACT;
+use crate::game::commands::JUMP_TO_LOCATION;
+use crate::game::commands::JUMP_TO_OBJECT;
+use crate::game::commands::MOVE_TO_LOCATION;
+use crate::game::commands::MOVE_TO_OBJECT;
+use crate::game::commands::MOVE_TO_POINTS;
+use crate::game::commands::PLAY_ANIMATION;
+use crate::game::commands::SHEATHING;
+use crate::game::commands::START_CONVERSATION;
+use crate::game::commands::SUCCESSFUL;
+use crate::game::commands::SWITCH_WEAPON_SETS;
+use crate::game::commands::TURN;
+use crate::game::commands::USE_ABILITY;
+use crate::game::commands::USE_OBJECT;
+use crate::game::commands::animation::PlayingAnimation;
 use crate::game::commands::interact::{self, AfterWalk};
 use crate::game::performing::{run_flag, runs};
 use crate::game::sync::Placement;
 use crate::math::{Vec2, Vec3};
-use crate::{
-    game::{
-        combat::attack::{SightRay, TurnRun},
-        commands::{
-            ATTACK, CommandData, FLY, INTERACT, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
-            MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN,
-            USE_ABILITY, USE_OBJECT, animation::PlayingAnimation,
-        },
-    },
-    scripting::functions::Functions,
-    world::{Object, World, placement::SafeProbe},
-};
+use crate::scripting::functions::Functions;
+use crate::world::World;
+use crate::world::placement::SafeProbe;
+use crate::world::state::object::Object;
 
 /// A move to an object's or a talk's flag 13: a dead target is valid (`ApproachTargetValid` 0x007A59C0).
 const FLAG_ALLOW_DEAD: usize = 13;
@@ -1311,7 +1323,7 @@ fn switch_weapon_sets_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHo
     let Some(drawn) =
         cx.f.world
             .get(object)
-            .filter(|o| o.kind == crate::world::ObjectType::Creature)
+            .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
             .map(crate::world::creature::weapons_drawn)
     else {
         cx.f.world.complete(object, SUCCESSFUL);
@@ -1348,7 +1360,7 @@ fn begin_flight<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comma
     let is_creature =
         cx.f.world
             .get(object)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     let mut answer = SUCCESSFUL;
     if let (true, Some(l)) = (is_creature, command.location) {
         let mover = mover_of(cx.ctx.data, cx.f.world, object);
@@ -1479,7 +1491,7 @@ fn begin_other<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comman
             .objects
             .first()
             .and_then(|o| world.get(*o))
-            .is_some_and(|t| t.kind == crate::world::ObjectType::Placeable);
+            .is_some_and(|t| t.kind == crate::world::state::object::ObjectType::Placeable);
     if command.kind == USE_OBJECT || to_placeable {
         begin_use(cx, host, command);
         return;
@@ -1541,7 +1553,7 @@ fn begin_use<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command:
     let creature =
         cx.f.world
             .get(object)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     if uses && !creature {
         use_placeable(cx, host, target);
         cx.f.world.complete(object, SUCCESSFUL);
@@ -2041,7 +2053,11 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     });
     if let Some(area) = jump_area {
         let world = &*cx.f.world;
-        if world.creature_dead(object) || world.get(area).is_none_or(|a| a.kind != crate::world::ObjectType::Area) {
+        if world.creature_dead(object)
+            || world
+                .get(area)
+                .is_none_or(|a| a.kind != crate::world::state::object::ObjectType::Area)
+        {
             cx.f.world.complete(object, crate::game::combat::attack::FAILED);
             return;
         }
@@ -2072,10 +2088,11 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
             // The area is the target's (`CCObject::Area` 0x00695180 of the target at 0x007A3EE4); one in none answers -1
             // (0x007A3EED).
             let world = &*cx.f.world;
-            let area = world
-                .get(to)
-                .map(|t| t.area)
-                .filter(|&a| world.get(a).is_some_and(|a| a.kind == crate::world::ObjectType::Area));
+            let area = world.get(to).map(|t| t.area).filter(|&a| {
+                world
+                    .get(a)
+                    .is_some_and(|a| a.kind == crate::world::state::object::ObjectType::Area)
+            });
             let Some(area) = area else {
                 cx.f.world.complete(object, crate::game::combat::attack::FAILED);
                 return;

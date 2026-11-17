@@ -1184,10 +1184,11 @@ mod cast_end_tests {
     use super::*;
     use paragon_core::game::cast::Impacts;
     use paragon_core::game::cast::use_ability::CastPhase;
-    use paragon_core::{
-        game::commands::{CLEARED, COMMAND_COMPLETE, EXECUTE_EFFECT, SUCCESSFUL},
-        world::ObjectType,
-    };
+    use paragon_core::game::commands::CLEARED;
+    use paragon_core::game::commands::COMMAND_COMPLETE;
+    use paragon_core::game::commands::EXECUTE_EFFECT;
+    use paragon_core::game::commands::SUCCESSFUL;
+    use paragon_core::world::state::object::ObjectType;
 
     fn install() -> Option<std::sync::Arc<daolib_sys::Index>> {
         crate::test_support::install()

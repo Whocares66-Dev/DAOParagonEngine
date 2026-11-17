@@ -71,7 +71,7 @@ pub fn within_approach_range(
     // The target's place and radius: its position and slot 39 (0x006A840B: a creature's `PersonalSpace`, any other object's
     // 0.0), else, for a creature (its slot 0x10 cast, 0x006A8418), its nearest usable ring from the creature (0x006A842B).
     let ring = match t.kind {
-        crate::world::ObjectType::Creature => {
+        crate::world::state::object::ObjectType::Creature => {
             crate::game::combat::melee_ring::nearest_usable_ring(f, target, o.position)
         }
         _ => None,
@@ -204,7 +204,7 @@ pub fn weights(st: Strafe) -> [f32; 6] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     #[test]
     fn moving_toward_the_target_is_forward_with_all_the_weight() {

@@ -634,13 +634,13 @@ fn update_sound_emitters(
         let w = &world.0;
         let Some(o) = w
             .get(so.0)
-            .filter(|o| o.kind == paragon_core::world::ObjectType::Creature)
+            .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
         else {
             continue;
         };
         let has_area = w
             .get(o.area)
-            .is_some_and(|a| a.kind == paragon_core::world::ObjectType::Area);
+            .is_some_and(|a| a.kind == paragon_core::world::state::object::ObjectType::Area);
         let controlled = so.0 == w.hero();
         // `InitMembers` makes the appearance object with the creature (0x006B4114), so `GetHeight(0)` is always asked.
         let height = paragon_core::world::objects::get_height(w, Some(&data), so.0, true); // 0x006AA61C
@@ -1425,7 +1425,7 @@ mod tests {
     /// preset `hall` and a reverb region of preset `cave` over the creature's place (outline (5, 15) to (15, 25)).
     fn emitter_app(install: Arc<Index>, controlled: bool) -> (App, Entity) {
         use paragon_core::math::Vec3 as CoreVec3;
-        use paragon_core::world::ObjectType;
+        use paragon_core::world::state::object::ObjectType;
         let mut w = paragon_core::world::World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), CoreVec3::ZERO);
         let creature = if controlled {

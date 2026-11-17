@@ -115,11 +115,10 @@ fn ccparty_load_0x00637d50_a_stored_item_record_is_put_or_replaced() {
 /// item, or one of an object that is no item, is passed over, and an item not listed keeps its mark off.
 #[test]
 fn ccparty_load_0x00637d50_marks_the_listed_items_newly_acquired() {
-    use paragon_core::{
-        game::items::{ItemData, ItemTemplate},
-        math::Vec3,
-        world::ObjectType,
-    };
+    use paragon_core::game::items::ItemData;
+    use paragon_core::game::items::ItemTemplate;
+    use paragon_core::math::Vec3;
+    use paragon_core::world::state::object::ObjectType;
     let mut world = World::default();
     let module = world.module();
     let item = |w: &mut World| {

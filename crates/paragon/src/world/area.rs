@@ -91,7 +91,7 @@ impl Placed {
 
     /// Its own VarTable set over a template's variables: ints, floats, strings and resources, each with its changed byte
     /// set as the instance's field reader stores them (`ScriptVariableTable::ReadFromGff3` 0x00704240).
-    pub fn set_vars(&self, locals: &mut paragon_core::world::Locals) {
+    pub fn set_vars(&self, locals: &mut paragon_core::world::state::script_variables::Locals) {
         use paragon_core::world::area::INSTANCE_VARS_CHANGED;
         paragon_core::world::area::set_vars(locals, &self.vars, &self.floats, &self.texts, INSTANCE_VARS_CHANGED);
     }
@@ -261,7 +261,7 @@ impl Area {
 
     /// The area object's variables as the area is made with them, before a save's are laid over: the `.are`'s whole
     /// VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...) and AREA_ID.
-    pub fn declared_locals(&self) -> paragon_core::world::Locals {
+    pub fn declared_locals(&self) -> paragon_core::world::state::script_variables::Locals {
         let v = &self.variables;
         paragon_core::world::area::declared_locals(&v.ints, &v.floats, &v.texts, self.area_id)
     }
@@ -331,7 +331,7 @@ impl Area {
 /// script functions read (creature.rs's keys).
 pub struct TemplateScript {
     pub script: String,
-    pub locals: paragon_core::world::Locals,
+    pub locals: paragon_core::world::state::script_variables::Locals,
     pub state: Vec<(&'static str, i32)>,
     /// The text the script functions read (a placeable's KeyName, which GetPlaceableKeyTag answers).
     pub strings: Vec<(&'static str, String)>,
@@ -425,8 +425,8 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
     }
 }
 
-fn locals_of(vars: Vec<(String, TemplateVar)>) -> paragon_core::world::Locals {
-    let mut locals = paragon_core::world::Locals::default();
+fn locals_of(vars: Vec<(String, TemplateVar)>) -> paragon_core::world::state::script_variables::Locals {
+    let mut locals = paragon_core::world::state::script_variables::Locals::default();
     for (name, value) in vars {
         match value {
             TemplateVar::Int(v) => _ = locals.ints.declare(name, v),
@@ -469,7 +469,10 @@ fn creature_script(file: &Creature) -> TemplateScript {
         ("package_ai", CreatureInt::PackageAI),
         // The template load reads CharType with the creature's own as its default (0x006C0A16, stored by 0x0069E480 at
         // 0x006C0A41), so a template without it leaves it unset (DAOLib dev/script_commands/players.md, IsHero).
-        (paragon_core::world::CHAR_TYPE, CreatureInt::CharType),
+        (
+            paragon_core::world::creature::char_type::CHAR_TYPE,
+            CreatureInt::CharType,
+        ),
     ]
     .into_iter()
     .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))

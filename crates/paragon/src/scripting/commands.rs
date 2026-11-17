@@ -685,7 +685,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
     fn use_spot(
         &self,
         grid: &WalkGrid,
-        target: &paragon_core::world::Object,
+        target: &paragon_core::world::state::object::Object,
         user: CoreVec3,
         personal_space: f32,
         eye: f32,

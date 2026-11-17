@@ -1198,7 +1198,7 @@ mod tests {
         let mut world = World::default();
         let area = world.module();
         let follower = world.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "morrigan",
             "morrigan",
             area,
@@ -2202,7 +2202,13 @@ mod tests {
 
     fn member(world: &mut World, tag: &str, state: i32) -> u32 {
         let area = world.module();
-        let o = world.add(crate::world::ObjectType::Creature, tag, tag, area, Vec3::ZERO);
+        let o = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            tag,
+            tag,
+            area,
+            Vec3::ZERO,
+        );
         crate::game::party::membership::set_follower_state(world, o, state);
         o
     }

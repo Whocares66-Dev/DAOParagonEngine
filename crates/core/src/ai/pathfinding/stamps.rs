@@ -57,7 +57,7 @@ impl CreatureStamp {
     /// `CCCreature::PlaceObstacle` (0x006A3BC0): the stamp a creature places, `stamp` as it stands (its place `+0x120`, its
     /// ghost flag `+0xC90` and soft where its movement state `+0xB20` is 1 or 2, [`crate::ai::movement::movement_controller::MovementController::stamps_soft`]),
     /// or none: a dead creature (`IsDead`, slot 0x1D0, at 0x006A3BCC) or an inactive one (its byte `+0x2C5`, 0x006A3BD2) places
-    /// nothing, and its stamp is left as it is. `active` is that byte alone ([`crate::world::Object::active`]), not
+    /// nothing, and its stamp is left as it is. `active` is that byte alone ([`crate::world::state::object::Object::active`]), not
     /// `CCObject::IsActive` (0x00699FA0), which also asks `+0x421`: a creature whose deactivation is pending places still. The
     /// stamp is written by `MovementPath::SetObstacle` (0x00A629F0, [`WalkGrid::place_creature`]), which lifts the old one
     /// first; its owner, the creature's area (`+0x254`), is the grid it is placed on.

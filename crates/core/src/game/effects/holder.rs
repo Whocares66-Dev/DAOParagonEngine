@@ -276,7 +276,8 @@ mod tests {
     /// until the creature's update).
     fn kept_after_remove_sync(effects: Vec<EffectData>) -> Vec<i32> {
         use crate::math::Vec3;
-        use crate::world::{ObjectType, World};
+        use crate::world::World;
+        use crate::world::state::object::ObjectType;
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
@@ -410,10 +411,10 @@ mod effects_save_game7_tests {
     #[test]
     fn set_visible_0x0069a950_applies_the_effects_again_once_the_host_drains_the_request() {
         use crate::scripting::functions::Functions;
-        use crate::world::HolderEffects;
-        use crate::world::ObjectType;
         use crate::world::World;
         use crate::world::objects::scene::set_visible;
+        use crate::world::state::effects_holder::HolderEffects;
+        use crate::world::state::object::ObjectType;
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);

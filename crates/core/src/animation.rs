@@ -356,7 +356,13 @@ mod tests {
     fn cc_object_is_animation_looping_0x00695390_asks_is_animation_looping_0x00a5e940() {
         let loops = |model: ClipNodeLoops, row: i32| {
             let mut world = crate::world::World::default();
-            let c = world.add(crate::world::ObjectType::Creature, "c", "", 0, crate::math::Vec3::ZERO);
+            let c = world.add(
+                crate::world::state::object::ObjectType::Creature,
+                "c",
+                "",
+                0,
+                crate::math::Vec3::ZERO,
+            );
             let d = rows(model);
             let mut f = crate::scripting::functions::Functions::new(&mut world);
             f.data = Some(&d);
@@ -883,12 +889,12 @@ mod animation_tests {
     use crate::animation::{
         StepRows, animation_step_length, event_time_ms, get_deathblow_attack_animation_id, get_killer_death_animation,
     };
+    use crate::game::effects::EffectData;
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
-    use crate::{
-        game::effects::EffectData,
-        world::{ObjectType, World, game::Data},
-    };
+    use crate::world::World;
+    use crate::world::game::Data;
+    use crate::world::state::object::ObjectType;
 
     /// anim_base's columns the play reads, by row: Type, Replacement, TransitionTo.
     struct Rows(Vec<(i32, i32, i32, i32)>);
@@ -1569,24 +1575,25 @@ mod animation_tests {
     /// (`Commands::ExecuteEffectEnd` 0x00747250).
     mod sync_effect_start {
         use crate::ai::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
+        use crate::game::commands::CommandData;
+        use crate::game::commands::EXECUTE_EFFECT;
+        use crate::game::effects::EffectData;
+        use crate::game::effects::EngineArguments;
+        use crate::game::effects::animation::SYNC_FLAG_STARTED;
+        use crate::game::effects::animation::SYNC_FLAG_TREE_ADDED;
+        use crate::game::effects::animation::SYNC_FLAG_UNCOLLIDED;
         use crate::math::Vec3;
         use crate::scripting::commands::ENGINE_APPLY_EFFECT_ON_OBJECT;
+        use crate::scripting::functions::Functions;
+        use crate::scripting::machine::Machine;
+        use crate::scripting::machine::Op;
+        use crate::scripting::machine::Script;
+        use crate::scripting::value::Engine;
+        use crate::scripting::value::Value;
         use crate::test_support::{creature, world};
-        use crate::{
-            game::{
-                commands::{CommandData, EXECUTE_EFFECT},
-                effects::{
-                    EffectData, EngineArguments,
-                    animation::{SYNC_FLAG_STARTED, SYNC_FLAG_TREE_ADDED, SYNC_FLAG_UNCOLLIDED},
-                },
-            },
-            scripting::{
-                functions::Functions,
-                machine::{Machine, Op, Script},
-                value::{Engine, Value},
-            },
-            world::{EngineData, World, game::Data},
-        };
+        use crate::world::World;
+        use crate::world::game::Data;
+        use crate::world::state::engine_structures::EngineData;
         use std::sync::Arc;
 
         /// Fixture: the sync ability (a row of syncabilityanimations, table 101, with a `Percentage`).

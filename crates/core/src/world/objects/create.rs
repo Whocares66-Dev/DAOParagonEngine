@@ -5,8 +5,8 @@ use crate::game::commands::Location;
 use crate::gui::GameMode;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::ObjectType;
 use crate::world::pool::PARKING;
+use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     /// `CCArea::CreateObject` (0x00687830) as the script's `CreateObject` handler (0x00669550) uses it; the remote's spawn is the same function with `no_perm_death` 0. The area asked is the

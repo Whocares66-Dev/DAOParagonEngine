@@ -91,7 +91,7 @@ pub fn handle_message_find_ability_chains_message(
     let is_creature = f
         .world
         .get(creature)
-        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     is_creature.then(|| ability_chains(f, creature, kind, mode))
 }
 

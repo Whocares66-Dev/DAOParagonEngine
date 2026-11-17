@@ -13,8 +13,8 @@ use crate::game::combat::{TOTAL, read_unsigned};
 use crate::scripting::events::EventData;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::ObjectType;
 use crate::world::game::Data;
+use crate::world::state::object::ObjectType;
 
 /// `itemprps.IPType` of a restriction ("Required: ...").
 pub const RESTRICTION: i32 = 3;

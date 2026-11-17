@@ -17,8 +17,9 @@ use crate::game::swing::AIM_LOOP;
 use crate::game::swing::FIRE;
 use crate::game::swing::WITHDRAW;
 use crate::math::Vec3;
+use crate::world::World;
 use crate::world::game::Data;
-use crate::world::{Object, World};
+use crate::world::state::object::Object;
 use std::collections::{HashMap, HashSet};
 
 /// The movement tree's transition clips (movement.anb's Transition node; lib-agent-2, animmove and
@@ -770,7 +771,7 @@ pub fn play_miss_evade_reaction(
     let o = f
         .world
         .get(target)
-        .filter(|o| o.kind == crate::world::ObjectType::Creature)?;
+        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)?;
     let (at, orientation, current) = (o.position, o.orientation, o.current.as_ref().map(|c| c.kind));
     let swinging = target_attack.is_some_and(|a| {
         a.target == attacker
@@ -993,7 +994,7 @@ pub fn band_distance(world: &World, id: u32, eye: Vec3, model: Option<Vec3>, siz
         return UNMEASURED_BAND_DISTANCE;
     };
     let mut d = eye.distance(model);
-    if o.kind == crate::world::ObjectType::Creature {
+    if o.kind == crate::world::state::object::ObjectType::Creature {
         d *= size_factor(size);
         if world.creature_dead(id) && !crate::game::party::membership::is_active_party_member(world, id) {
             d = (f64::from(d) * DEAD_BAND_FACTOR) as f32;
@@ -1187,7 +1188,7 @@ impl LodManager {
         }
         if world
             .get(id)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
             crate::rendering::lod_band::set_band(world, id, Some(band));
         }
@@ -1590,7 +1591,7 @@ mod tests {
     /// Puts an item of `base_item` in the creature's main hand.
     fn arm(w: &mut World, creature: u32, base_item: i32) {
         let item = w.add(
-            crate::world::ObjectType::Item,
+            crate::world::state::object::ObjectType::Item,
             "i",
             "i",
             crate::scripting::value::OBJECT_INVALID,
@@ -1930,7 +1931,13 @@ mod tests {
         let (mut w, attacker, target) = evade_pair();
         let area = w.get(target).unwrap().area;
         w.get_mut(target).unwrap().position = Vec3::new(9.0, 9.0, 0.0);
-        let place = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let place = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            Vec3::ZERO,
+        );
         w.get_mut(place).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
         let draws = std::cell::Cell::new(0);
         let draw = || {
@@ -2103,7 +2110,15 @@ mod tests {
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         (0..n)
-            .map(|_| w.add(crate::world::ObjectType::Creature, "c", "", here, Vec3::ZERO))
+            .map(|_| {
+                w.add(
+                    crate::world::state::object::ObjectType::Creature,
+                    "c",
+                    "",
+                    here,
+                    Vec3::ZERO,
+                )
+            })
             .collect()
     }
 
@@ -2552,7 +2567,8 @@ mod tests {
     /// figure drops what it asked.
     #[test]
     fn tree_orders_with_no_name_are_dropped() {
-        use crate::world::{ObjectType, properties::TreeOrder};
+        use crate::world::properties::TreeOrder;
+        use crate::world::state::object::ObjectType;
         let mut world = World::default();
         let module = world.module();
         let c = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
@@ -3237,7 +3253,7 @@ mod tests {
 
     /// A world with an area, the hero in it and inactive, and `n` creatures in the area.
     fn lod_world(n: usize) -> (World, Vec<u32>) {
-        use crate::world::ObjectType;
+        use crate::world::state::object::ObjectType;
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
@@ -3516,7 +3532,13 @@ mod tests {
     fn fade_out_finished_animation_reads_the_weapons_by_the_record() {
         let mut w = World::default();
         let module = w.module();
-        let c = w.add(crate::world::ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        let c = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            module,
+            Vec3::ZERO,
+        );
         let o = w.get_mut(c).unwrap();
         crate::world::creature::set_weapons_drawn(o, true, crate::world::creature::DrawnHand::Main);
         o.state.insert(crate::world::creature::WEAPON_RECORD, 1);
@@ -3656,7 +3678,13 @@ mod tests {
     fn done_creature(pending: bool) -> (World, u32) {
         let mut w = World::default();
         let module = w.module();
-        let c = w.add(crate::world::ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        let c = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            module,
+            Vec3::ZERO,
+        );
         let o = w.get_mut(c).unwrap();
         o.active = true;
         o.deactivating = pending;
@@ -4193,10 +4221,22 @@ mod lod_tests {
     fn band_distance_0x006170f0_another_area_is_unmeasured_with_no_factor() {
         use crate::game::performing::{UNMEASURED_BAND_DISTANCE, band_distance};
         let (mut w, _) = world();
-        let elsewhere = w.add(crate::world::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let elsewhere = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "b",
+            "b",
+            w.module(),
+            Vec3::ZERO,
+        );
         let c = creature(&mut w, elsewhere, 1, Vec3::ZERO);
         crate::test_support::set_health(&mut w, c, 0.0);
-        let door = w.add(crate::world::ObjectType::Placeable, "d", "d", elsewhere, Vec3::ZERO);
+        let door = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "d",
+            "d",
+            elsewhere,
+            Vec3::ZERO,
+        );
         assert_eq!(
             band_distance(&w, c, EYE, Some(MODEL), 1.0, false),
             UNMEASURED_BAND_DISTANCE
@@ -4224,7 +4264,7 @@ mod lod_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 1, Vec3::new(100.0, 0.0, 0.0));
         let p = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "p",
             "p",
             area,
@@ -4319,7 +4359,13 @@ mod lod_tests {
     fn band_distance_0x006170f0_halves_a_doors() {
         use crate::game::performing::band_distance;
         let (mut w, area) = world();
-        let door = w.add(crate::world::ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
+        let door = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "d",
+            "d",
+            area,
+            Vec3::ZERO,
+        );
         assert_eq!(band_distance(&w, door, EYE, Some(MODEL), 0.0, true), 2.5);
         assert_eq!(band_distance(&w, door, EYE, Some(MODEL), 0.0, false), 5.0);
     }

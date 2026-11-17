@@ -147,7 +147,7 @@ pub fn valid_target(w: &crate::world::World, id: u32, target_type: i32) -> bool 
     let Some(o) = w.get(id) else { return false };
     let bit = |b: i32| target_type & b != 0;
     match o.kind {
-        crate::world::ObjectType::Creature => {
+        crate::world::state::object::ObjectType::Creature => {
             let controlled = crate::game::party::selection::controlled(w);
             if id == controlled {
                 bit(TARGET_SELF)
@@ -161,8 +161,8 @@ pub fn valid_target(w: &crate::world::World, id: u32, target_type: i32) -> bool 
                 bit(TARGET_HOSTILE)
             }
         }
-        crate::world::ObjectType::Placeable => bit(TARGET_PLACEABLE),
-        crate::world::ObjectType::AreaOfEffect => bit(TARGET_AREA_OF_EFFECT),
+        crate::world::state::object::ObjectType::Placeable => bit(TARGET_PLACEABLE),
+        crate::world::state::object::ObjectType::AreaOfEffect => bit(TARGET_AREA_OF_EFFECT),
         _ => true,
     }
 }
@@ -190,7 +190,7 @@ pub fn order_off_caster(
         Order::Begin
     } else if !w
         .get(caster)
-        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
     {
         Order::Nothing
     } else {
@@ -265,7 +265,7 @@ pub fn handle_message_perform_ability_message(
     let is_creature = f
         .world
         .get(caster)
-        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     if is_creature {
         let tag = f.world.get(item).map(|o| o.tag.clone()).unwrap_or_default();
         if let Err(refusal) = crate::game::combat::ability::can_use_ability(f, caster, ability, &tag, conjuring) {
@@ -670,7 +670,7 @@ pub fn mark_aimed_area(
     let Some(home) = w.get(controlled).map(|o| o.area) else {
         return Vec::new();
     };
-    let hit = |o: &crate::world::Object, radius: f32| match area.shape {
+    let hit = |o: &crate::world::state::object::Object, radius: f32| match area.shape {
         AimShape::Cone => crate::world::objects::shapes::in_cone_2d(
             o.position,
             radius,
@@ -691,8 +691,9 @@ pub fn mark_aimed_area(
         .ids()
         .into_iter()
         .filter(|&id| {
-            w.get(id)
-                .is_some_and(|o| o.area == home && o.kind == crate::world::ObjectType::Placeable && hit(o, 0.0))
+            w.get(id).is_some_and(|o| {
+                o.area == home && o.kind == crate::world::state::object::ObjectType::Placeable && hit(o, 0.0)
+            })
         })
         .collect();
     // Pass 2 (0x00710DD7 to 0x00710F55): the room query's creatures.
@@ -785,7 +786,7 @@ mod tests {
         );
     }
     use crate::scripting::value::OBJECT_INVALID;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// A world with one placeable, which [`TARGET_PLACEABLE`] takes and [`TARGET_HOSTILE`] does not.
     fn with_placeable() -> (World, u32) {
@@ -1133,7 +1134,13 @@ mod tests {
     #[test]
     fn valid_target_takes_an_area_of_effect_object_only_by_the_0x10_bit() {
         let mut w = crate::world::World::default();
-        let aoe = w.add(crate::world::ObjectType::AreaOfEffect, "a", "a", w.module(), Vec3::ZERO);
+        let aoe = w.add(
+            crate::world::state::object::ObjectType::AreaOfEffect,
+            "a",
+            "a",
+            w.module(),
+            Vec3::ZERO,
+        );
         assert!(valid_target(&w, aoe, TARGET_AREA_OF_EFFECT));
         assert!(!valid_target(&w, aoe, TARGET_AREA_OF_EFFECT - 1));
         assert!(!valid_target(&w, aoe, EVERY_BIT & !TARGET_AREA_OF_EFFECT));
@@ -1284,15 +1291,27 @@ mod tests {
     fn perform_ability_message_0x00711b50_selected_target_and_missing_caster() {
         let mut w = crate::world::World::default();
         let module = w.module();
-        let caster = w.add(crate::world::ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        let caster = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            module,
+            Vec3::ZERO,
+        );
         let friend = w.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "f",
             "f",
             module,
             Vec3::new(1.0, 0.0, 0.0),
         );
-        let placeable = w.add(crate::world::ObjectType::Placeable, "p", "p", module, PLACEABLE_AT);
+        let placeable = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            module,
+            PLACEABLE_AT,
+        );
         // The selection is taken: the placeable is valid for the placeable bit, and AutoTarget is not asked.
         assert!(matches!(
             order_off_caster(&w, caster, Some(placeable), true, TARGET_PLACEABLE),

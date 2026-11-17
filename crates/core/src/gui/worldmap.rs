@@ -79,7 +79,8 @@ use crate::scripting::events::{EventData, Queued};
 use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// script.ldf's `WM_LOCATION_*`: a pin's status.
 pub const LOCATION_NOT_ACTIVE: i32 = 1;

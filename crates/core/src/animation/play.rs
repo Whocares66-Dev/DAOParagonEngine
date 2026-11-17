@@ -3,8 +3,9 @@
 //! (0x00697C90) starts and ends.
 
 use crate::game::commands::animation::TABLE_ANIMATIONS;
+use crate::world::World;
 use crate::world::game::Data;
-use crate::world::{ObjectType, World};
+use crate::world::state::object::ObjectType;
 
 /// The pause row, whose speed `Play` moves by `(rand() % 90) / 100 - 0.45` (0x0069B476).
 const PAUSE: i32 = 1;

@@ -40,12 +40,14 @@
 
 use super::tree::Tree;
 use crate::game::cast::{ActionBarSent, SubActionProgress, wants_action_bar};
+use crate::gui::FloatyRequest;
+use crate::gui::GameMode;
 use crate::gui::floaty_stats::{arrow_kind_and_shows, creature_height, distance_scale, is_door, near_alpha, plot_icon};
 use crate::math::Vec3;
-use crate::{
-    gui::{FloatyRequest, GameMode},
-    world::{Object, ObjectType, World, game::Data},
-};
+use crate::world::World;
+use crate::world::game::Data;
+use crate::world::state::object::Object;
+use crate::world::state::object::ObjectType;
 use std::collections::{BTreeMap, HashMap};
 
 /// A floaty's kind (+0x28): `IsKind`'s number (0x007645D0 1, 0x007645F0 2, 0x00764620 3, 0x00764640 4, 0x00764660 5,
@@ -993,7 +995,7 @@ impl FloatyLayer {
     }
 
     /// The markers, as the explore mode's update gives every object of the area its slot 106 each frame (0x0070D340, with
-    /// `HighlightObjects` held: `highlight_key`; the object's highlighted byte, +0x42D, [`crate::world::Object::highlighted`]),
+    /// `HighlightObjects` held: `highlight_key`; the object's highlighted byte, +0x42D, [`crate::world::state::object::Object::highlighted`]),
     /// the party's arrows as members join and leave, and the plot icons.
     ///
     /// - A creature's stats floaty (0x006A52C0, [`crate::gui::floaty_stats`]) while Tab is held, the pointer is over it or the whole selection attacks it (the

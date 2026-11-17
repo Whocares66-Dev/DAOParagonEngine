@@ -37,7 +37,7 @@ use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::ObjectType;
+use crate::world::state::object::ObjectType;
 
 /// The most the creature's height is taken as (0x0069EE10's cap, the double at 0x00B0F310 and the float at 0x00B0F30C).
 const HEIGHT_CAP: f32 = 1.7;

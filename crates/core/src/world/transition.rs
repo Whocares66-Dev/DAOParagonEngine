@@ -5,7 +5,8 @@
 
 use crate::game_modes::screens::SAVE_KIND_POST_CAMPAIGN;
 use crate::math::Vec3;
-use crate::world::{World, add_to_object_lists};
+use crate::world::World;
+use crate::world::area_objects::add_to_object_lists;
 
 /// A transition to the area the party is already in is dropped: the loading mode's state 7 (0x006C7236) finds the target's id
 /// equal to the controlled creature's area and sets no load. Nothing is saved, unloaded or loaded, the waypoint isn't read and the
@@ -148,9 +149,9 @@ pub fn area_named(world: &World, tag: &str) -> Option<u32> {
         .ids()
         .into_iter()
         .filter(|id| {
-            world
-                .get(*id)
-                .is_some_and(|o| o.kind == crate::world::ObjectType::Area && o.tag.eq_ignore_ascii_case(tag))
+            world.get(*id).is_some_and(|o| {
+                o.kind == crate::world::state::object::ObjectType::Area && o.tag.eq_ignore_ascii_case(tag)
+            })
         })
         .collect();
     found.sort_unstable();
@@ -225,13 +226,17 @@ pub fn areas_to_let_go(world: &World, target: &str) -> Vec<u32> {
             .filter(|id| {
                 world
                     .get(*id)
-                    .is_some_and(|o| o.kind == crate::world::ObjectType::Area && o.list == list)
+                    .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Area && o.list == list)
             })
             .collect(),
         None => world
             .get(world.hero())
             .map(|h| h.area)
-            .filter(|a| world.get(*a).is_some_and(|o| o.kind == crate::world::ObjectType::Area))
+            .filter(|a| {
+                world
+                    .get(*a)
+                    .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Area)
+            })
             .into_iter()
             .collect(),
     };
@@ -330,7 +335,7 @@ pub fn place_party(
         .collect();
     for m in rest {
         add_to_object_lists(world, m, area);
-        crate::world::set_object_active(world, m, false); // CCObject::SetActive 0x00698CD0
+        crate::world::state::object::set_object_active(world, m, false); // CCObject::SetActive 0x00698CD0
     }
     let swapped = world.party_state.follow.swapped;
     for member in members {
@@ -422,7 +427,7 @@ pub fn module_write_to_save_entry(
     let creature = crate::game::party::selection::controlled(world);
     let area = world
         .get(world.get(creature)?.area)
-        .filter(|a| a.kind == crate::world::ObjectType::Area)?
+        .filter(|a| a.kind == crate::world::state::object::ObjectType::Area)?
         .tag
         .clone();
     let mut entry = SavedEntry {
@@ -507,7 +512,7 @@ pub fn game_mode_loading_worker_hero_place(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     #[test]
     fn the_area_the_party_is_in_is_the_current_one_whatever_the_case() {
@@ -1397,13 +1402,12 @@ mod tests {
 /// effects holder (`CCArea::UpdateTimerAndEffects` 0x0067A050), the cursor back to 0 after the last.
 #[cfg(test)]
 mod area_list_step_tests {
+    use crate::frame::update_step;
+    use crate::game::effects::EffectData;
     use crate::math::Vec3;
-    use crate::{
-        frame::update_step,
-        game::effects::EffectData,
-        scripting::functions::Functions,
-        world::{ObjectType, World},
-    };
+    use crate::scripting::functions::Functions;
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// A world with two areas of the list "l", the party in the first, the second holding a timed effect that is due.
     fn two_areas() -> (World, u32, u32) {
@@ -1637,7 +1641,14 @@ mod area_list_step_tests {
     /// The area of the list made as `CSAreaList::LoadAreas` makes it: under the id asked for it.
     fn make(w: &mut World, tag: &str, saved: Option<u32>) -> u32 {
         let asked = crate::world::transition::area_id_asked(w, tag, saved);
-        crate::world::area::add_area_object(w, asked, tag, "", crate::world::Locals::default(), None)
+        crate::world::area::add_area_object(
+            w,
+            asked,
+            tag,
+            "",
+            crate::world::state::script_variables::Locals::default(),
+            None,
+        )
     }
 
     /// One entry a call from the cursor, which moves on by one (0x006FADB6): the areas are loaded in the entries' read

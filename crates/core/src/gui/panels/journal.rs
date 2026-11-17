@@ -94,7 +94,7 @@ impl Scene {
 
     /// `OnShow` (0x00708280): each group from what it is the group of, the codex's written as text into a string
     /// (`NotificationCodexGroup` +0x148, 0x004C2B10), the last codex's as the int it is.
-    pub fn on_show(&mut self, journal: &crate::world::Journal, codex: &[CodexGroupView]) {
+    pub fn on_show(&mut self, journal: &crate::world::plots::journal::Journal, codex: &[CodexGroupView]) {
         self.notification_quest_group = plot_group(journal, &self.notification_quest);
         self.notification_codex_group = codex_group(codex, &self.notification_codex).to_string();
         self.last_selected_quest_group = plot_group(journal, &self.last_selected_quest);
@@ -115,7 +115,7 @@ impl Scene {
 /// through 0x004C0DE0, read in Ghidra) in the active plots, else the completed; its group, else the same of its parent; none
 /// found, or a quest with neither, empty. (The exe has no guard against a parent chain that loops; a chain can be no longer
 /// than the lists, so here it ends there.)
-pub fn plot_group(journal: &crate::world::Journal, quest: &str) -> String {
+pub fn plot_group(journal: &crate::world::plots::journal::Journal, quest: &str) -> String {
     let mut key = quest;
     for _ in 0..=journal.active.len() + journal.completed.len() {
         let Some(entry) = journal
@@ -147,8 +147,8 @@ pub fn codex_group(codex: &[CodexGroupView], entry: &str) -> i32 {
 mod tests {
     use super::*;
 
-    fn entry(resref: &str, parent: &str, group: &str) -> crate::world::JournalEntry {
-        crate::world::JournalEntry {
+    fn entry(resref: &str, parent: &str, group: &str) -> crate::world::plots::journal::JournalEntry {
+        crate::world::plots::journal::JournalEntry {
             resref: resref.into(),
             parent: parent.into(),
             group: group.into(),
@@ -162,10 +162,10 @@ mod tests {
     }
 
     fn journal(
-        active: Vec<crate::world::JournalEntry>,
-        completed: Vec<crate::world::JournalEntry>,
-    ) -> crate::world::Journal {
-        crate::world::Journal {
+        active: Vec<crate::world::plots::journal::JournalEntry>,
+        completed: Vec<crate::world::plots::journal::JournalEntry>,
+    ) -> crate::world::plots::journal::Journal {
+        crate::world::plots::journal::Journal {
             active,
             completed,
             ..Default::default()
@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn a_parent_chain_that_loops_ends() {
-        let journal = crate::world::Journal {
+        let journal = crate::world::plots::journal::Journal {
             active: vec![entry("a", "b", ""), entry("b", "a", "")],
             ..Default::default()
         };
@@ -315,7 +315,7 @@ mod tests {
     /// Show fills the groups from what they are of (0x00708280); close clears the notices and keeps the selection (0x00707CB0).
     #[test]
     fn show_fills_the_groups_and_close_keeps_the_selection() {
-        let journal = crate::world::Journal {
+        let journal = crate::world::plots::journal::Journal {
             active: vec![entry("q", "", "g")],
             completed: vec![entry("done", "", "h")],
             ..Default::default()
@@ -349,7 +349,7 @@ mod tests {
         let mut s = Scene::default();
         s.go_to_codex("c".into());
         s.notification_codex_group = before.into();
-        s.on_show(&crate::world::Journal::default(), &codex);
+        s.on_show(&crate::world::plots::journal::Journal::default(), &codex);
         s.notification_codex_group
     }
 
@@ -440,7 +440,7 @@ mod tests {
     /// A close then a show (0x00707CB0, 0x00708280): the notices' groups are worked out again from the emptied notices.
     #[test]
     fn a_show_after_close_finds_no_notice_group() {
-        let journal = crate::world::Journal {
+        let journal = crate::world::plots::journal::Journal {
             active: vec![entry("q", "", "g")],
             ..Default::default()
         };
@@ -627,8 +627,8 @@ mod tests {
 
     /// A journal and codex for `OnShow` (0x00708280): quests q, lq and lc in groups g1, g2 and g3 (lc completed), codex
     /// entries c in group 4 and lx in group 6.
-    fn show_data() -> (crate::world::Journal, Vec<CodexGroupView>) {
-        let journal = crate::world::Journal {
+    fn show_data() -> (crate::world::plots::journal::Journal, Vec<CodexGroupView>) {
+        let journal = crate::world::plots::journal::Journal {
             active: vec![entry("q", "", "g1"), entry("lq", "", "g2")],
             completed: vec![entry("lc", "", "g3")],
             ..Default::default()

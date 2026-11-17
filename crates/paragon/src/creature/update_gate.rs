@@ -41,7 +41,7 @@ use bevy::prelude::*;
 use paragon_core::ai::ai_slice::get_microseconds;
 use paragon_core::game::creature_throttle::{UpdateThrottle, byte_0xcfc_set};
 use paragon_core::game::party::membership::members_in_order;
-use paragon_core::world::ObjectType;
+use paragon_core::world::state::object::ObjectType;
 use std::collections::HashSet;
 
 pub struct UpdateGatePlugin;
@@ -71,13 +71,13 @@ pub struct UpdateGateSet;
 /// time it gives 0.
 #[derive(Resource, Default)]
 pub struct ClientAiMaster {
-    timer: paragon_core::world::ObjectTimer,
+    timer: paragon_core::world::state::timer::ObjectTimer,
 }
 
 /// The client app's world timer made at its start (`EC::WorldTimer::WorldTimer` 0x00A35F30): the new-game date less the
 /// machine's `Clock::Microseconds` then, so the main menu's world time, and the gap a load from it gives, are vanilla's.
 fn start_world_timer(mut world: ResMut<ScriptWorld>) {
-    paragon_core::world::world_timer(&mut world.0, microseconds()); // CALL 0x00A35FA3 (SetDateTime in the constructor)
+    paragon_core::world::state::timer::world_timer(&mut world.0, microseconds()); // CALL 0x00A35FA3 (SetDateTime in the constructor)
 }
 
 /// `Clock::Microseconds` as `EngineServices::GetMicroseconds` (0x004BFF40) reads it: `QueryPerformanceCounter`

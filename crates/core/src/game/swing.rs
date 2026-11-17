@@ -258,7 +258,7 @@ pub fn attack_start(
     command: &crate::game::commands::CommandData,
     now: f32,
 ) -> Option<AttackState> {
-    if f.world.get(attacker)?.kind != crate::world::ObjectType::Creature {
+    if f.world.get(attacker)?.kind != crate::world::state::object::ObjectType::Creature {
         return None;
     }
     f.world.get(target)?;
@@ -1262,10 +1262,22 @@ mod tests {
     #[test]
     fn the_wait_fails_on_a_dead_target_and_past_the_cone_and_a_gone_one_falls_to_the_point() {
         let mut world = World::default();
-        let area = world.add(crate::world::ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-        let shooter = world.add(crate::world::ObjectType::Creature, "s", "", area, Vec3::ZERO);
+        let area = world.add(
+            crate::world::state::object::ObjectType::Area,
+            "a",
+            "a",
+            world.module(),
+            Vec3::ZERO,
+        );
+        let shooter = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "s",
+            "",
+            area,
+            Vec3::ZERO,
+        );
         let target = world.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "t",
             "",
             area,
@@ -1845,10 +1857,22 @@ mod tests {
     /// A shooter at the origin and a target `far` metres along x, in an area.
     fn shooter_and_target(far: f32) -> (World, u32, u32, u32) {
         let mut w = World::default();
-        let area = w.add(crate::world::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let shooter = w.add(crate::world::ObjectType::Creature, "s", "", area, Vec3::ZERO);
+        let area = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "a",
+            "a",
+            w.module(),
+            Vec3::ZERO,
+        );
+        let shooter = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "s",
+            "",
+            area,
+            Vec3::ZERO,
+        );
         let target = w.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "t",
             "",
             area,
@@ -1884,7 +1908,7 @@ mod tests {
     fn arrive_0x007e90b0_an_arrow_an_object_stopped_ends_on_that_object() {
         let (mut w, area, shooter, target) = shooter_and_target(30.0);
         let in_the_way = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "p",
             "",
             area,

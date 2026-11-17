@@ -103,7 +103,7 @@ impl Object {
         &self,
         world: &'w mut paragon_core::world::World,
         area: u32,
-    ) -> Option<&'w mut paragon_core::world::Object> {
+    ) -> Option<&'w mut paragon_core::world::state::object::Object> {
         world.sound_object_mut(self.object?, area)
     }
 
@@ -696,7 +696,7 @@ mod tests {
         let mut world = paragon_core::world::World::default();
         let module = world.module();
         let area = world.add(
-            paragon_core::world::ObjectType::Area,
+            paragon_core::world::state::object::ObjectType::Area,
             "tst100ar_audio",
             "tst100ar_audio",
             module,

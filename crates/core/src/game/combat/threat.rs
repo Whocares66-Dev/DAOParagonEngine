@@ -1,8 +1,8 @@
 //! A creature's threat table: each enemy's threat, kept in order, raised and decayed each frame.
 
 use crate::scripting::functions::Functions;
-use crate::world::ObjectType;
 use crate::world::properties::TOTAL;
+use crate::world::state::object::ObjectType;
 
 /// A threat entry's value to every reader and to the sort: the stored threat (+4, the scripts') plus the proximity
 /// bonus (+8, the engine's, rewritten each frame by `decay_threat`) (DAOLib dev/script_commands/threatsystem.md,
@@ -148,8 +148,9 @@ mod tests {
     use crate::math::Vec3;
     use crate::scripting::functions::Functions;
     use crate::scripting::value::OBJECT_INVALID;
+    use crate::world::World;
     use crate::world::properties::{BASE, Kind, MODIFIER, Row, Rows};
-    use crate::world::{ObjectType, World};
+    use crate::world::state::object::ObjectType;
 
     /// `ThreatTable::FindEntryIndex` at 0x00741908, `ThreatTable::RemoveAt` at 0x00741915: the enemy's entry is gone, the
     /// table one entry shorter.

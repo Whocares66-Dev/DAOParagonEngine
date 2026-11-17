@@ -250,7 +250,8 @@ mod tests {
     use crate::game::party::membership::AVAILABLE;
     use crate::game::party::membership::set_follower_state;
     use crate::math::Vec3;
-    use crate::world::{ObjectType, WEAPON_SET};
+    use crate::world::state::object::ObjectType;
+    use crate::world::state::object::WEAPON_SET;
     use crate::{game::items::SLOT_MAIN, world::World};
 
     /// A creature of the pool, its follower state given.

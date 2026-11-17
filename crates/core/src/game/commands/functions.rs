@@ -25,7 +25,9 @@ use crate::scripting::commands::{
 use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
-use crate::world::{EngineData, ObjectType, World};
+use crate::world::World;
+use crate::world::state::engine_structures::EngineData;
+use crate::world::state::object::ObjectType;
 
 /// Whether a name is a resource's as the exe's check 0x004C55F0 takes it (`GetEventResource`,
 /// DAOLib dev/script_commands/events.md): 1 to 32 characters, each a letter, a digit or one of
@@ -731,8 +733,10 @@ impl Functions<'_> {
                 let creature = m.pop_object()?;
                 let target = m.pop_object()?;
                 let ints = (0..5).map(|_| m.pop_int()).collect::<Result<Vec<_>, _>>()?;
-                let is_creature =
-                    |w: &World, o: u32| w.get(o).is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+                let is_creature = |w: &World, o: u32| {
+                    w.get(o)
+                        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
+                };
                 if is_creature(self.world, creature) {
                     self.interact_with_object(creature, target, true, &ints);
                     if is_creature(self.world, target) {
@@ -1186,7 +1190,7 @@ pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, positi
         // Then for an object taken out its area and `CCArea::AddObject` (0x0068BF90, CALL at 0x00697001; its flag
         // `mode != 1`, the controlled creature's ENTER; the area made current for it either way).
         if removed {
-            crate::world::add_to_object_lists(f.world, object, area);
+            crate::world::area_objects::add_to_object_lists(f.world, object, area);
             crate::scripting::events::area_add_object(f.world, object, area, mode != SET_LOCATION_MODE_READD);
             // An object active (slot 0x6C) and visible (+0x1AC) is put in the area's scene at once (slot 0x104 with the
             // area's scene, +0x62C, CALL at 0x0069702F): a creature joins the scene's creatures now, not at the frame's

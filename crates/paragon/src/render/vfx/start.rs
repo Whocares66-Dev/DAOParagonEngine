@@ -727,7 +727,7 @@ pub(crate) fn start_effects(
         let appearance = world
             .0
             .get(object)
-            .filter(|o| o.kind == paragon_core::world::ObjectType::Creature)
+            .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
             .map_or(0, |o| o.appearance);
         let size = if appearance > 0 {
             library.space_of(&install.0, appearance)
@@ -1355,7 +1355,13 @@ mod tests {
         /// Fixture: the id of the stopped effect.
         const STOPPED_ID: i32 = 2;
         let mut world = paragon_core::world::World::default();
-        let c = world.add(paragon_core::world::ObjectType::Creature, "c", "", 0, Vec3::ZERO.core());
+        let c = world.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "c",
+            "",
+            0,
+            Vec3::ZERO.core(),
+        );
         let mut shown = paragon_core::game::effects::EffectData {
             id: 1,
             kind: paragon_core::game::effects::TYPE_VISUAL_EFFECT,

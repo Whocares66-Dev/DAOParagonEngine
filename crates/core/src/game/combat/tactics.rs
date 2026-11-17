@@ -4,7 +4,8 @@
 use super::{CreatureData, hostile_to};
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// One of a creature's tactics: a `PartyTacticEntry` (0x160 bytes, ctor 0x007AD310; DAOLib dev/PARTY.md), saved as a
 /// PTE1. `SetTacticEntry` writes the first five; the screen writes those, the objects and `command_item`; the item
@@ -402,7 +403,8 @@ mod tests {
         functions::Functions,
         machine::{Machine, Op, Script},
     };
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
     use Value::{Int as I, Object as O};
     use std::collections::HashMap;
     use std::sync::Arc;

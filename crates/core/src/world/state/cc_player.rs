@@ -1,0 +1,344 @@
+//! `CCPlayer`'s making of the hero and the party, and the time played. To go to `game/party/`.
+
+use crate::math::Vec3;
+use crate::scripting::value::OBJECT_INVALID;
+use crate::world::World;
+use crate::world::creature::char_type::CHAR_TYPE;
+use crate::world::state::object::ObjectType;
+
+impl World {
+    /// The seconds played in this playthrough (GetPlayTime, the saves' `SavegamePlayerTimePlayed`).
+    pub fn play_time(&self) -> f64 {
+        self.now - self.play_zero
+    }
+
+    /// `CCPlayer::ResetPlayTime` (0x0069D2B0): the total played back to 0 (+0x88)
+    /// at 0x0069D2B3, and the frame clock's whole seconds kept as the last sample (+0x84, the clock `g_eclipseGame`+0xB4
+    /// truncated by `_ftol2_sse` at 0x0069D2CF).
+    /// GetPlayTime (0x0069D340) adds the whole seconds the clock has moved since its last sample, so what it reads after is
+    /// the clock's whole seconds less the sample's: `play_zero` stands where the play time's truncation gives that.
+    pub fn reset_play_time(&mut self) {
+        let clock = self.now + self.held_for;
+        self.play_zero = self.now - clock.fract();
+    }
+
+    /// `CCPlayer::CreateHero` (0x0069D910) as far as the world holds it, before its template is laid over: a new creature
+    /// (`CCCreature(-1, 1, 1)`, the next free id), made the hero, with CharType 1 (`SetIsPlayerCharacter(true)` 0x0069E480,
+    /// the call at 0x0069DA05). Its template (default_player, or the save record's resref) is the host's to load.
+    pub(crate) fn create_hero(&mut self) -> u32 {
+        self.hero = self.add(
+            ObjectType::Creature,
+            "player",
+            "default_player",
+            OBJECT_INVALID,
+            Vec3::ZERO,
+        );
+        // #34: the hero is in the party's pool from the start, so it has tactics, a new object's
+        // (combat.rs's `fresh_tactics`).
+        if let Some(h) = self.objects.get_mut(&self.hero) {
+            crate::game::combat::tactics::fresh_tactics(&mut h.creature);
+            h.state.insert(CHAR_TYPE, 1);
+            // The player's own group, GROUP_PC (0): the template's GroupId, which `ReadFields` reads over the constructor's -1.
+            h.state.insert("group", 0);
+        }
+        // `CCPlayer::CreateHero` puts the hero in the pool (`AddToPool` 0x0063A020), which makes its party data (0x0063A11C).
+        crate::gui::quickbar::ensure_party_data(self, self.hero);
+        self.hero
+    }
+
+    /// `CCPlayer::CreateParty` (0x0069D200): a new `CCParty` (0x4B0 bytes, its constructor 0x0063A3C0, a new object id)
+    /// at the player's +0x58, as the constructor starts every party: what Paragon keeps of it, its state (`PartyData`'s
+    /// default is the constructor's), the recipes of its inventory (+0x20C), its tracking (+0x414..+0x430) and the plot
+    /// manager it makes afresh (`EnsurePlotManager` 0x0062EBC0: +0x210 is 0 from the constructor), and the player's MapZoom
+    /// 1.0 and LegendVisible false (the Set calls through slot 0x54 after it).
+    pub(crate) fn create_party(&mut self) {
+        self.party = self.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
+        self.party_state = crate::game::party::PartyData::default();
+        self.recipes.clear();
+        self.survival = Default::default();
+        self.tracked.clear();
+        self.plots.clear();
+        // The alert container (+0x330) is built empty (`Notifications::Notifications` 0x00629520, the CALL at 0x0063A81E):
+        // an alert raised before this went into the old party's container, so what the host has not taken yet is not the
+        // new party's. What the host already took, `Tree::set_party` empties.
+        let interface = &mut self.interface;
+        interface.approval_notices.clear();
+        interface.level_up_notices.clear();
+        interface.alert_requests.clear();
+        interface.items_alert = false;
+        interface.quest_notices.clear();
+        interface.quest_banners.clear();
+        self.journal.codex.pending.clear();
+        // `push 0x3f800000` for MapZoom's Set, `push 0` for LegendVisible's (0x0069D200).
+        self.map_zoom = 1.0;
+        self.legend_visible = false;
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    /// `ResetPlayTime` (0x0069D2B0) clears the total played (+0x88, 0x0069D2B3) and samples the clock (+0x84, 0x0069D2D4):
+    /// whatever was played before, the play time reads 0 straight after.
+    #[test]
+    fn reset_play_time_0x0069d2b0_reads_zero_whatever_was_played() {
+        let mut w = World::default();
+        w.tick(30.0);
+        assert_eq!(w.play_time() as i32, 30);
+        w.reset_play_time();
+        assert_eq!(w.play_time() as i32, 0);
+    }
+
+    /// The sample is the clock truncated to whole seconds (`_ftol2_sse` at 0x0069D2CF), so the play time after counts the
+    /// clock's whole seconds crossed, not the seconds elapsed: reset at 10.7, 10.9 is still 0, 11.1 is 1, 12.2 is 2.
+    #[test]
+    fn reset_play_time_0x0069d2b0_counts_whole_seconds_crossed_from_the_sample() {
+        let mut w = World::default();
+        w.tick(10.7);
+        w.reset_play_time();
+        w.tick(10.9);
+        assert_eq!(w.play_time() as i32, 0);
+        w.tick(11.1);
+        assert_eq!(w.play_time() as i32, 1, "0.4 s elapsed, but a whole second crossed");
+        w.tick(12.2);
+        assert_eq!(w.play_time() as i32, 2);
+    }
+
+    /// The clock sampled is the frame's (`g_eclipseGame`+0xB4, slot +0x14 at 0x0069D2CD), not the world timer: held after
+    /// the reset, the world's time stands but the play time goes on.
+    #[test]
+    fn reset_play_time_0x0069d2b0_counts_on_while_the_world_is_held() {
+        let mut w = World::default();
+        w.tick(10.7);
+        w.reset_play_time();
+        w.set_held(true);
+        w.tick(13.1);
+        assert_eq!(w.now, 10.7, "the world's time stands");
+        assert_eq!(w.play_time() as i32, 3);
+    }
+
+    /// Reset while the world is held, and after it has been held a while: the sample is the frame clock's whole seconds
+    /// (10.7 + 2.5 held = 13.2, so 13), not the world's stood time's, and the count goes on from there held or let go.
+    #[test]
+    fn reset_play_time_0x0069d2b0_samples_the_frame_clock_when_held() {
+        let mut w = World::default();
+        w.tick(10.7);
+        w.set_held(true);
+        w.tick(13.2);
+        w.reset_play_time();
+        assert_eq!(w.play_time() as i32, 0);
+        w.tick(13.9);
+        assert_eq!(w.play_time() as i32, 0, "13.9 is still in the sampled second 13");
+        w.tick(14.1);
+        assert_eq!(w.play_time() as i32, 1);
+        w.set_held(false);
+        w.tick(16.05);
+        assert_eq!(
+            w.play_time() as i32,
+            3,
+            "let go, the frame clock's 16 less the sample's 13"
+        );
+    }
+
+    /// `ForScript_GetPlayTime` (0x0069D340) adds trunc(clock) less the last sample and keeps the new one (0x0069D35A..
+    /// 0x0069D368): the additions telescope, so reads in between change nothing a later read answers. Read at every
+    /// tick or only at the end, the answer at 12.6 after a reset at 10.7 is the same 2.
+    #[test]
+    fn get_play_time_0x0069d340_reads_in_between_change_nothing() {
+        let mut often = World::default();
+        let mut once = World::default();
+        for w in [&mut often, &mut once] {
+            w.tick(10.7);
+            w.reset_play_time();
+        }
+        for t in [10.9, 11.05, 11.8, 12.3, 12.6] {
+            often.tick(t);
+            let _ = often.play_time() as i32;
+            assert_eq!(
+                often.play_time() as i32,
+                often.play_time() as i32,
+                "two reads at one clock agree"
+            );
+        }
+        once.tick(12.6);
+        assert_eq!(often.play_time() as i32, 2);
+        assert_eq!(once.play_time() as i32, 2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `CCParty::CCParty` 0x0063A8A6: a new party runs (+0x4A8 = 1).
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_party_runs() {
+        let mut w = World::default();
+        w.party_state.run = false;
+        w.create_party();
+        assert!(w.party_state.run);
+    }
+
+    /// 0x0063A8AD: a new party's pack-full flag (+0x4A9) is clear.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_party_is_not_full() {
+        let mut w = World::default();
+        w.party_state.inventory_full = true;
+        w.create_party();
+        assert!(!w.party_state.inventory_full);
+    }
+
+    /// 0x0063A464-0x0063A4C9: AutoLevelDefault, QuickbarLocked and HoldPositions false, QuickbarExpandValue 0.0.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_partys_settings_are_off() {
+        let mut w = World::default();
+        let p = &mut w.party_state;
+        p.auto_level_default = true;
+        p.quickbar_locked = true;
+        p.hold = true;
+        p.quickbar_expand = 5.0;
+        w.create_party();
+        let p = &w.party_state;
+        assert!(!p.auto_level_default);
+        assert!(!p.quickbar_locked);
+        assert!(!p.hold);
+        assert_eq!(p.quickbar_expand, 0.0);
+    }
+
+    /// 0x0063A902-0x0063A90A: a new party's leader (+0x1E8) is -1.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_party_has_no_leader() {
+        let mut w = World::default();
+        w.party_state.leader = w.hero();
+        w.create_party();
+        assert_eq!(w.party_state.leader, OBJECT_INVALID);
+    }
+
+    /// 0x0063A5F2-0x0063A717: a new party's selection, active list, pool and non-party followers are empty.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_partys_lists_are_empty() {
+        let mut w = World::default();
+        let p = &mut w.party_state;
+        p.selection = vec![7];
+        p.joined = vec![7];
+        p.pooled = vec![7];
+        p.non_party = vec![8];
+        w.create_party();
+        let p = &w.party_state;
+        assert!(p.selection.is_empty());
+        assert!(p.joined.is_empty());
+        assert!(p.pooled.is_empty());
+        assert!(p.non_party.is_empty());
+    }
+
+    /// 0x0063A87E-0x0063A89E: a new party's first, last and dog names are empty.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_partys_names_are_empty() {
+        let mut w = World::default();
+        let n = &mut w.party_state.names;
+        n.first = "A".into();
+        n.last = "B".into();
+        n.dog = "C".into();
+        w.create_party();
+        assert_eq!(w.party_state.names, crate::game::party::names::PartyNames::default());
+        assert!(w.party_state.names.first.is_empty() && w.party_state.names.dog.is_empty());
+    }
+
+    /// 0x0063A904: the party's group id (+0x1E4) is 0, which a creature joining the active party of a new party takes.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_partys_group_is_0() {
+        assert_eq!(crate::game::party::membership::PARTY_GROUP, 0);
+        let mut w = World::default();
+        w.create_party();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("group", 3);
+        crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
+        assert_eq!(crate::game::combat::perception::group(&w, c), 0);
+    }
+
+    /// 0x0063A877 and 0x0063A6CC: the follow's sides are not swapped (+0x450 = 1) and its flip clock (+0x228) is 0.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_partys_follow_is_not_swapped() {
+        let mut w = World::default();
+        w.party_state.follow.swapped = true;
+        w.party_state.follow.since_flip = 3.0;
+        w.create_party();
+        assert!(!w.party_state.follow.swapped);
+        assert_eq!(w.party_state.follow.since_flip, 0.0);
+    }
+
+    /// 0x0063A995: a new party's Inventory is new: an empty purse, an empty backpack and no recipes.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_partys_inventory_is_empty() {
+        let mut w = World::default();
+        let old = w.party();
+        w.set_money(old, 40);
+        w.recipes.push(9);
+        w.create_party();
+        let party = w.party();
+        assert_eq!(w.money(party), 0);
+        assert!(w.get(party).unwrap().inventory.is_empty());
+        assert!(w.recipes.is_empty());
+    }
+
+    /// 0x0063A81E: a new party's alert container (+0x330) is built empty (`Notifications::Notifications` 0x00629520), so an
+    /// alert raised before the party was made, which went into the old party's container, does not reach the new one.
+    #[test]
+    fn ccparty_0x0063a3c0_alerts_raised_before_a_new_party_do_not_reach_it() {
+        let mut w = World::default();
+        let i = &mut w.interface;
+        i.approval_notices.push((7, 5));
+        i.level_up_notices.push((7, true));
+        i.alert_requests.push(crate::gui::AlertRequest::Money(5));
+        i.items_alert = true;
+        i.quest_notices.push(Default::default());
+        i.quest_banners.push_back(Default::default());
+        w.journal.codex.pending.push(crate::world::codex::CodexUpdate {
+            resref: "c".into(),
+            was_locked: true,
+            name: 1,
+            alert: None,
+        });
+        w.create_party();
+        assert!(crate::gui::interface_queues::take_approval_notices(&mut w).is_empty());
+        assert!(crate::gui::interface_queues::take_level_up_notices(&mut w).is_empty());
+        assert!(crate::gui::interface_queues::take_alert_requests(&mut w).is_empty());
+        assert!(!crate::gui::interface_queues::take_items_alert(&mut w));
+        assert!(w.interface.quest_notices.is_empty());
+        assert!(w.interface.quest_banners.is_empty());
+        assert!(w.journal.codex.pending.is_empty());
+    }
+
+    /// 0x0063A841-0x0063A869: a new party's PartyStoredItem map (+0x434) is empty.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_party_has_no_stored_items() {
+        let mut w = World::default();
+        w.party_state.stored_items.insert(5, Default::default());
+        w.create_party();
+        assert!(w.party_state.stored_items.is_empty());
+    }
+
+    /// ScriptBackend::ForScript_GetPlayTime 0x0069D340 after a load: the load's `ResetPlayTime` (0x0069D2B0) samples the clock's whole
+    /// seconds, so the time played is the save's total plus the whole seconds the clock has passed since, not the truncated difference:
+    /// loaded at 120.4 s, 121.2 s is 1 whole second on (121 - 120), where the difference of 0.8 s would have given none.
+    #[test]
+    fn get_play_time_0x0069d340_counts_the_clocks_whole_seconds_from_the_load() {
+        /// Fixture: the world's clock when the save is loaded.
+        const LOADED_AT: f64 = 120.4;
+        /// Fixture: a second later, in the next whole second.
+        const LATER: f64 = 121.2;
+        /// Fixture: the save's time played, seconds.
+        const PLAYED: f64 = 100.0;
+        /// Fixture: the save's world day and time of day.
+        const DAY_AND_TIME: (i32, i32) = (450_280, 5_610_030);
+        let mut w = crate::world::World {
+            now: LOADED_AT,
+            ..crate::world::World::default()
+        };
+        w.set_clocks(DAY_AND_TIME.0, DAY_AND_TIME.1, PLAYED);
+        assert_eq!(w.play_time().floor(), PLAYED);
+        w.now = LATER;
+        assert_eq!(w.play_time().floor(), PLAYED + 1.0);
+    }
+}

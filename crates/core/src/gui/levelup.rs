@@ -82,7 +82,7 @@ pub type Step = (i32, Vec<i32>);
 pub fn plan(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Result<Vec<Step>, String> {
     if f.world
         .get(creature)
-        .is_none_or(|o| o.kind != crate::world::ObjectType::Creature)
+        .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
     {
         return Err(format!("object {creature} is not a creature"));
     }
@@ -282,8 +282,9 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
     use crate::scripting::value::OBJECT_INVALID;
+    use crate::world::World;
     use crate::world::game::Data;
-    use crate::world::{ObjectType, World};
+    use crate::world::state::object::ObjectType;
 
     /// A talent line: 500 (level 2), 501 needing 500 and strength 14, a skill 600, a spell 700 of level 5, a hidden
     /// class row 12 that gates 800 (not had); a specialization 900 (level 2).

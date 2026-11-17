@@ -413,7 +413,7 @@ impl AttackState {
             let look_ahead = melee
                 && f.world
                     .get(target)
-                    .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+                    .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
             if let Some(status) = host.walk(f.world, &mut self.approach, object, goal, look_ahead, stop_left, melee) {
                 self.end(f, host, object, status);
                 return None;
@@ -744,10 +744,9 @@ impl AttackState {
 mod tests {
     use super::*;
     use crate::game::carrier::recorded::Recorded;
-    use crate::{
-        game::commands::{ATTACK, CommandData},
-        world::ObjectType,
-    };
+    use crate::game::commands::ATTACK;
+    use crate::game::commands::CommandData;
+    use crate::world::state::object::ObjectType;
 
     impl AttackHost for Recorded {
         fn stop_movement(&mut self) {

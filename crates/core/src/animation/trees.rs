@@ -1600,8 +1600,11 @@ mod weapon_tree_tests {
     use super::*;
     use crate::math::Vec3;
     use crate::scripting::commands::{EQUIP_ITEM, UNEQUIP_ITEM};
+    use crate::world::World;
+    use crate::world::creature::DrawnHand;
+    use crate::world::game::Data;
     use crate::world::properties::TreeOrder;
-    use crate::world::{ObjectType, World, creature::DrawnHand, game::Data};
+    use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
 
     /// A few rows of apr_base (table 2) and bitm_base (table 6), by column, as the exe's `GetString` and `GetInt` read them.

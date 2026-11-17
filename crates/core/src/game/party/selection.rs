@@ -22,9 +22,9 @@ use crate::game::party::party_bar::party_bar;
 use crate::game::party::player::set_controlled;
 use crate::game::party::selection;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::ObjectType;
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::state::object::ObjectType;
 
 /// The selection replaced by `ids` (`CCParty::SetSelection(list, clearFirst)` 0x00635630, the box select's release; its
 /// caller keeps the order of the list). Nothing happens, and false, for an empty list or when any id has no creature
@@ -121,9 +121,13 @@ pub fn current_area(world: &World) -> Option<u32> {
 pub fn get_controlled_creature_area(world: &World) -> Option<u32> {
     world
         .get(controlled(world))
-        .filter(|c| c.kind == crate::world::ObjectType::Creature)
+        .filter(|c| c.kind == crate::world::state::object::ObjectType::Creature)
         .map(|c| c.area)
-        .filter(|&a| world.get(a).is_some_and(|o| o.kind == crate::world::ObjectType::Area))
+        .filter(|&a| {
+            world
+                .get(a)
+                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Area)
+        })
 }
 
 /// `ScriptBackend::GetControlledArea` (0x0062FD10): the controlled creature's area, none with an empty party list (the
@@ -137,7 +141,7 @@ pub fn get_controlled_area(world: &World) -> Option<u32> {
     let creature = controlled(world);
     world
         .get(creature)
-        .filter(|c| c.kind == crate::world::ObjectType::Creature)?; // CALL 0x005D58C0 at 0x0062FD43
+        .filter(|c| c.kind == crate::world::state::object::ObjectType::Creature)?; // CALL 0x005D58C0 at 0x0062FD43
     world.area(creature) // JMP 0x00695180 at 0x0062FD51
 }
 
@@ -467,14 +471,14 @@ mod tests {
     use crate::scripting::functions::Functions;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// The hero and two more creatures in an area of their own, both made active members.
     fn hero_and_two(w: &mut World) -> (u32, u32, u32, u32) {
         use crate::math::Vec3;
         let hero = w.hero();
         let area = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
-        crate::world::add_to_object_lists(w, hero, area);
+        crate::world::area_objects::add_to_object_lists(w, hero, area);
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "", area, Vec3::ZERO);
         set_follower_state(w, a, ACTIVE);
@@ -487,7 +491,7 @@ mod tests {
         use crate::math::Vec3;
         let area = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
         let hero = w.hero();
-        crate::world::add_to_object_lists(w, hero, area);
+        crate::world::area_objects::add_to_object_lists(w, hero, area);
         w.party_state.selection = vec![hero];
         area
     }
@@ -528,7 +532,7 @@ mod tests {
         let mut w = World::default();
         let (hero, a, _, area) = hero_and_two(&mut w);
         let other = w.add(ObjectType::Area, "y", "y", w.module(), Vec3::ZERO);
-        crate::world::add_to_object_lists(&mut w, a, other);
+        crate::world::area_objects::add_to_object_lists(&mut w, a, other);
         w.party_state.selection = vec![hero];
         assert_eq!(get_controlled_area(&w), Some(area));
         w.party_state.selection = vec![a, hero];
@@ -1677,7 +1681,7 @@ mod tests {
         let area = w.get(hero).unwrap().area;
         assert_eq!(current_area(&w), Some(area));
         let stage = w.add(
-            crate::world::ObjectType::Area,
+            crate::world::state::object::ObjectType::Area,
             "char_stage",
             "char_stage",
             0,
@@ -2216,7 +2220,7 @@ mod party_tests {
         );
         let area = w.get(hero).unwrap().area;
         let chest = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "chest",
             "",
             area,

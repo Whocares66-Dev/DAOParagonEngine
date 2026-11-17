@@ -115,7 +115,9 @@ use std::sync::Arc;
 use crate::scripting::events::{EventData, Queued, Scripts, run_event};
 use crate::scripting::machine::{Host, Machine};
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
-use crate::world::{EngineData, ObjectType, World};
+use crate::world::World;
+use crate::world::state::engine_structures::EngineData;
+use crate::world::state::object::ObjectType;
 
 /// The type byte of an event's handle: ENGINE_STRUCTURE_0 (script.ldf), 0x10 and up as NWN's.
 const EVENT: u8 = 0x10;
@@ -1220,8 +1222,8 @@ impl Host for Functions<'_> {
                 // 0x00A35CF0, as DELAYEVENT 0x00657F30 passes them): a negative count is none, the milliseconds truncated, and exactly one day's
                 // seconds is one day and no milliseconds (both loops take an equal count off).
                 let (days, ms) = (
-                    crate::world::seconds_to_days(seconds),
-                    crate::world::seconds_to_day_milliseconds(seconds),
+                    crate::world::state::timer::seconds_to_days(seconds),
+                    crate::world::state::timer::seconds_to_day_milliseconds(seconds),
                 );
                 // An object id that is not a live game object queues nothing and the event is freed (0x00657FFA:
                 // GetGameObjectById answers null, 0x00658076); the script name is not assigned either. The party is
@@ -1243,7 +1245,7 @@ fn text(s: impl Into<Arc<str>>) -> Value {
 }
 
 /// A local variable set as the backends' setters do (create 0, 0x00703BF0): the name's record must already be there when
-/// `declared_first`; otherwise the name is made. A variable of the five saved types goes in as a setter's store (the changed byte set, [`crate::world::Vars`]); an event,
+/// `declared_first`; otherwise the name is made. A variable of the five saved types goes in as a setter's store (the changed byte set, [`crate::world::state::script_variables::Vars`]); an event,
 /// effect or command variable is not saved.
 pub(crate) fn store<T, V: VarTable<T>>(vars: &mut V, name: String, value: T, declared_first: bool) {
     if !declared_first || vars.has(&name) {
@@ -1266,7 +1268,7 @@ impl<T> VarTable<T> for std::collections::HashMap<String, T> {
     }
 }
 
-impl<T> VarTable<T> for crate::world::Vars<T> {
+impl<T> VarTable<T> for crate::world::state::script_variables::Vars<T> {
     fn has(&self, name: &str) -> bool {
         self.contains_key(name)
     }
@@ -1412,7 +1414,7 @@ mod tests {
     #[test]
     fn find_or_create_variable_0x00703bf0_writes_a_found_record() {
         for declared_first in [true, false] {
-            let mut l = crate::world::Locals::default();
+            let mut l = crate::world::state::script_variables::Locals::default();
             l.ints.declare("N".into(), 1);
             store(&mut l.ints, "N".into(), 7, declared_first);
             assert_eq!(l.ints.get("N"), Some(&7));
@@ -1424,7 +1426,7 @@ mod tests {
     /// lacks is not made (`JZ` at 0x00703C0C), and the value is dropped.
     #[test]
     fn find_or_create_variable_0x00703bf0_makes_nothing_with_create_0() {
-        let mut l = crate::world::Locals::default();
+        let mut l = crate::world::state::script_variables::Locals::default();
         store(&mut l.ints, "MISSING".into(), 7, true);
         store(
             &mut l.commands,
@@ -1440,7 +1442,7 @@ mod tests {
     /// 0x00703C12) and holds the value.
     #[test]
     fn find_or_create_variable_0x00703bf0_makes_a_missing_name_with_create() {
-        let mut l = crate::world::Locals::default();
+        let mut l = crate::world::state::script_variables::Locals::default();
         store(&mut l.floats, "NEW".into(), 2.5, false);
         assert_eq!(l.floats.get("NEW"), Some(&2.5));
     }
@@ -1450,7 +1452,7 @@ mod tests {
     /// float set writes nothing and the int is untouched.
     #[test]
     fn find_or_create_variable_0x00703bf0_finds_by_type_alone() {
-        let mut l = crate::world::Locals::default();
+        let mut l = crate::world::state::script_variables::Locals::default();
         l.ints.declare("N".into(), 3);
         store(&mut l.floats, "N".into(), 1.5, true);
         assert!(!l.floats.contains_key("N"));
@@ -4468,12 +4470,12 @@ mod tests {
         let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
         let l = &mut world.get_mut(c).unwrap().locals;
         l.ints.declare("D".to_owned(), 1);
-        assert!(!l.is_changed(crate::world::LocalKind::Int, "D"));
+        assert!(!l.is_changed(crate::world::state::script_variables::LocalKind::Int, "D"));
         set_local_int(&mut world, &[], O(c), st("D"), I(2)).0.unwrap();
         set_local_int(&mut world, &[], O(c), st("N"), I(3)).0.unwrap();
         let l = &world.get(c).unwrap().locals;
-        assert!(l.is_changed(crate::world::LocalKind::Int, "D"));
-        assert!(l.is_changed(crate::world::LocalKind::Int, "N"));
+        assert!(l.is_changed(crate::world::state::script_variables::LocalKind::Int, "D"));
+        assert!(l.is_changed(crate::world::state::script_variables::LocalKind::Int, "N"));
     }
 
     /// SetLocalInt (0x00656120): the int table alone; a name held as a float, string or object keeps it, and the int
@@ -4670,7 +4672,7 @@ mod tests {
     /// variable's too.
     #[test]
     fn set_local_float_0x00656420_marks_the_variable_changed() {
-        use crate::world::LocalKind;
+        use crate::world::state::script_variables::LocalKind;
         let mut world = World::default();
         let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
@@ -4882,7 +4884,7 @@ mod tests {
     /// (+0x10, 0x00703E5C), a declared variable's too.
     #[test]
     fn set_local_string_0x00656750_marks_the_variable_changed() {
-        use crate::world::LocalKind;
+        use crate::world::state::script_variables::LocalKind;
         let mut world = World::default();
         let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
@@ -5127,7 +5129,7 @@ mod tests {
     /// declared variable's too.
     #[test]
     fn set_local_object_0x00656a50_marks_the_variable_changed() {
-        use crate::world::LocalKind;
+        use crate::world::state::script_variables::LocalKind;
         let mut world = World::default();
         let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
@@ -5561,7 +5563,7 @@ mod tests {
     #[test]
     fn for_script_get_object_by_tag_0x005ff450_the_tag_is_cut_to_64_units() {
         let (mut world, area) = area_world();
-        let stem = "t".repeat(crate::world::TAG_INDEX_UNITS);
+        let stem = "t".repeat(crate::world::module::TAG_INDEX_UNITS);
         let o = world.add(ObjectType::Placeable, &stem, "", area, Vec3::ZERO);
         assert_eq!(
             get_object_by_tag(&mut world, &format!("{stem}_longer"), 0),
@@ -7801,7 +7803,13 @@ mod tests {
         #[test]
         fn get_team_0x0066e570_defaults_to_creatures_in_the_current_area() {
             let (mut w, area) = world();
-            let other = w.add(crate::world::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+            let other = w.add(
+                crate::world::state::object::ObjectType::Area,
+                "b",
+                "b",
+                w.module(),
+                Vec3::ZERO,
+            );
             let here = creature(&mut w, area, 0, Vec3::ZERO);
             let there = creature(&mut w, other, 0, Vec3::ZERO);
             for c in [here, there] {
@@ -7952,6 +7960,9 @@ mod tests {
     }
 
     mod script_sweep2 {
+        use crate::game::commands::CommandData;
+        use crate::game::commands::WAIT;
+        use crate::game::commands::queue::queue_player_command;
         use crate::math::Vec3;
         use crate::scripting::commands::{
             ADD_NON_PARTY_FOLLOWER, DELAY_EVENT, EFFECT as EFFECT_COMMAND, EVENT as EVENT_COMMAND, GET_AI_LEVEL,
@@ -7960,17 +7971,16 @@ mod tests {
             REMOVE_NON_PARTY_FOLLOWER, SET_CREATURE_GENDER, SET_GAME_COMPLETION_PERCENTAGE, SPAWN_BODY_BAG,
             SWITCH_WEAPON_SET,
         };
+        use crate::scripting::functions::Functions;
+        use crate::scripting::machine::Machine;
+        use crate::scripting::machine::Op;
+        use crate::scripting::machine::Script;
+        use crate::scripting::value::OBJECT_INVALID;
         use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
         use crate::test_support::{call, creature, events, world};
-        use crate::{
-            game::commands::{CommandData, WAIT, queue::queue_player_command},
-            scripting::{
-                functions::Functions,
-                machine::{Machine, Op, Script},
-                value::OBJECT_INVALID,
-            },
-            world::{ObjectType, World, game::Data},
-        };
+        use crate::world::World;
+        use crate::world::game::Data;
+        use crate::world::state::object::ObjectType;
         use std::sync::Arc;
 
         fn s(t: &str) -> crate::scripting::value::Value {
@@ -8292,14 +8302,15 @@ mod tests {
             ADD_TO_PARTY, DISPLAY_PORTRAIT_MESSAGE, DO_AREA_TRANSITION, EFFECT_AREA_OF_EFFECT, GET_PLOT_GUID,
             SAVE_GAME_POST_CAMPAIGN, SET_DEATH_HINT, SET_LOAD_HINT, SET_OBJECT_ACTIVE, SET_PARTY_LEADER,
         };
-        use crate::{
-            scripting::{
-                functions::Functions,
-                machine::{Machine, Op, Script},
-                value::Value,
-            },
-            world::{EngineData, World, game::Data, plots::PlotData},
-        };
+        use crate::scripting::functions::Functions;
+        use crate::scripting::machine::Machine;
+        use crate::scripting::machine::Op;
+        use crate::scripting::machine::Script;
+        use crate::scripting::value::Value;
+        use crate::world::World;
+        use crate::world::game::Data;
+        use crate::world::plots::PlotData;
+        use crate::world::state::engine_structures::EngineData;
         use std::sync::Arc;
 
         fn string(text: &str) -> Value {
@@ -8576,7 +8587,7 @@ mod tests {
         use crate::scripting::value::Engine;
         use crate::scripting::value::Value::{self, Float as F, Int as I, Object as O};
         use crate::test_support::{call, creature, world};
-        use crate::world::EngineData;
+        use crate::world::state::engine_structures::EngineData;
         use crate::{
             scripting::{
                 functions::Functions,
@@ -8716,7 +8727,7 @@ mod tests {
         use crate::scripting::value::Engine;
         use crate::scripting::value::Value::{self, Float as F, Int as I};
         use crate::test_support::{call, creature, world};
-        use crate::world::EngineData;
+        use crate::world::state::engine_structures::EngineData;
         use crate::{
             scripting::{
                 functions::Functions,
@@ -9127,7 +9138,7 @@ mod script_command_tests {
     use crate::scripting::events::EventData;
     use crate::scripting::value::Engine;
     use crate::scripting::value::Value::{Float as F, Int as I};
-    use crate::world::EngineData;
+    use crate::world::state::engine_structures::EngineData;
 
     /// A host whose DragonAge.ini holds a few entries of every kind ReadIniEntry meets.
     struct Ini;
@@ -9339,7 +9350,7 @@ mod script_command_tests {
     /// table lacks is made and takes the value.
     #[test]
     fn for_script_set_local_float_0x00703df0_makes_a_missing_name_with_create_1() {
-        let mut locals = crate::world::Locals::default();
+        let mut locals = crate::world::state::script_variables::Locals::default();
         locals.floats.set_local("NEW".into(), 2.5, false);
         assert_eq!(locals.floats.get("NEW"), Some(&2.5));
     }
@@ -9374,7 +9385,7 @@ mod script_command_tests {
     /// 0x00703E11): clear stays clear, set stays set.
     #[test]
     fn for_script_set_local_float_0x00703df0_flag_0_leaves_the_changed_byte() {
-        let mut locals = crate::world::Locals::default();
+        let mut locals = crate::world::state::script_variables::Locals::default();
         locals.floats.declare("CLEAR".into(), 1.0);
         locals.floats.insert("SET".into(), 1.0);
         locals.floats.set_local("CLEAR".into(), 2.0, false);
@@ -9460,7 +9471,7 @@ mod script_command_tests {
     /// clear stays clear, set stays set.
     #[test]
     fn for_script_set_local_string_0x00703e30_create_1_flag_0_makes_the_name_unchanged() {
-        let mut locals = crate::world::Locals::default();
+        let mut locals = crate::world::state::script_variables::Locals::default();
         locals.strings.insert("SET".into(), "a".into());
         locals.strings.set_local("NEW".into(), "b".into(), false);
         locals.strings.set_local("SET".into(), "c".into(), false);
@@ -9947,7 +9958,7 @@ mod script_command_tests {
         };
         assert_eq!(set_and_get(&mut world, hero), [Value::Int(2)]);
         let other = world.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "c",
             "c",
             world.get(hero).unwrap().area,
@@ -10555,7 +10566,8 @@ mod script_command_tests {
     /// create 0).
     #[test]
     fn set_local_player_0x00657070_writes_only_where_the_class_has_a_table() {
-        use crate::{scripting::value::Engine, world::ObjectType};
+        use crate::scripting::value::Engine;
+        use crate::world::state::object::ObjectType;
         let mut w = World::default();
         let hero = w.hero();
         let party = w.add(ObjectType::Party, "p", "p", w.module(), Vec3::ZERO);
@@ -10787,7 +10799,7 @@ mod script_command_tests {
         use crate::scripting::commands::{GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TYPE, SET_EVENT_INTEGER};
         use crate::scripting::value::Value::Object as O;
         use crate::test_support::call;
-        use crate::world::ObjectType;
+        use crate::world::state::object::ObjectType;
 
         fn current(w: &mut World, caller: u32) -> Value {
             let out = call(w, caller, GET_CURRENT_EVENT, &[]);
@@ -10897,7 +10909,7 @@ mod script_command_tests {
         use crate::scripting::commands::{EVENT as EVENT_COMMAND, GET_EVENT_CREATOR, SET_EVENT_CREATOR};
         use crate::scripting::value::Value::Object as O;
         use crate::test_support::call;
-        use crate::world::ObjectType;
+        use crate::world::state::object::ObjectType;
 
         /// The creator field (+0x24, 0x006582D5): Event() made by the hero answers the hero.
         #[test]
@@ -11045,7 +11057,7 @@ mod script_command_tests {
         };
         use crate::scripting::value::Value::Object as O;
         use crate::test_support::call;
-        use crate::world::ObjectType;
+        use crate::world::state::object::ObjectType;
 
         /// The one script the delivery test runs, by its name.
         struct One(&'static str, Arc<Script>);

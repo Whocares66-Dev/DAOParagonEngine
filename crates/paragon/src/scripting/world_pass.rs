@@ -163,7 +163,9 @@ impl Core<'_, '_> {
             .ids()
             .into_iter()
             .filter_map(|id| world.get(id))
-            .filter(|o| o.kind == paragon_core::world::ObjectType::Placeable && Some(o.area) == hero_area)
+            .filter(|o| {
+                o.kind == paragon_core::world::state::object::ObjectType::Placeable && Some(o.area) == hero_area
+            })
             .filter_map(|o| crate::world::rooms::door_of(o, &self.install.0, &mut self.door_kinds))
             .collect()
     }
@@ -350,7 +352,7 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
         if c.world
             .0
             .get(id)
-            .is_some_and(|o| o.kind != paragon_core::world::ObjectType::Creature)
+            .is_some_and(|o| o.kind != paragon_core::world::state::object::ObjectType::Creature)
         {
             c.turn(|f, done| paragon_core::frame::object_update(f, &frame, id, done));
             core.apply(world);

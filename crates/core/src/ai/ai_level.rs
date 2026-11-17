@@ -4,8 +4,8 @@ use crate::game::party::membership::in_party;
 use crate::game::party::membership::is_creature;
 use crate::game::party::selection::controlled;
 use crate::rendering::lod_band::AI_BAND;
-use crate::world::ObjectType;
 use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// `CSERVERAIMASTER_AI_LEVEL_*` of the chooser: very high for the controlled, normal for a party member.
 pub(crate) const AI_CONTROLLED: i32 = 4;
@@ -646,7 +646,7 @@ mod tests {
             w.get_mut(c).unwrap().state.insert("combat_state", 1);
         }
         if band.is_none() {
-            w.get_mut(c).unwrap().unavailable_levels = crate::world::MODEL_LEVELS;
+            w.get_mut(c).unwrap().unavailable_levels = crate::rendering::model_lod_level::MODEL_LEVELS;
         }
         set_band(&mut w, c, band);
         chosen_ai_level(&w, c)

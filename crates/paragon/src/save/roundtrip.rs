@@ -12,10 +12,9 @@
 use crate::save::capture::capture;
 use crate::save::savegame;
 use daolib_sys::save::{Save, SavedArea};
-use paragon_core::{
-    scripting::functions::Functions,
-    world::{ObjectType, World},
-};
+use paragon_core::scripting::functions::Functions;
+use paragon_core::world::World;
+use paragon_core::world::state::object::ObjectType;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

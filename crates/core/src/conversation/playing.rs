@@ -732,7 +732,7 @@ impl Playing {
 mod tests {
     use super::*;
     use crate::conversation::ReleaseShown;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     #[derive(Clone, Default)]
     struct C {
@@ -974,7 +974,11 @@ mod tests {
     }
 
     /// Ends `owner`'s conversation `playing`, begun, through its destructor's leave (`Playing::close`); the effects asked for.
-    fn close_begun(world: &mut World, owner: u32, playing: &mut Playing) -> Vec<(u32, crate::world::HolderEffects)> {
+    fn close_begun(
+        world: &mut World,
+        owner: u32,
+        playing: &mut Playing,
+    ) -> Vec<(u32, crate::world::state::effects_holder::HolderEffects)> {
         playing.begun = true;
         let mut scripts = Ran::default();
         let mut run = Run {
@@ -1002,7 +1006,7 @@ mod tests {
         let mut dialogue = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         assert_eq!(
             close_begun(&mut world, owner, &mut dialogue),
-            [(owner, crate::world::HolderEffects::Resume)]
+            [(owner, crate::world::state::effects_holder::HolderEffects::Resume)]
         );
     }
 
@@ -1195,7 +1199,8 @@ mod tests {
             playing.participants.add_participant(a);
             close_logged(&mut world, owner, &mut playing, "");
             assert_eq!(world.look_resumes, [owner, a], "begun {begun}");
-            let resumed = world.effects_requests == [(owner, crate::world::HolderEffects::Resume)];
+            let resumed =
+                world.effects_requests == [(owner, crate::world::state::effects_holder::HolderEffects::Resume)];
             assert_eq!(resumed, begun, "the owner's effects resumed only by a mode begun");
             assert_eq!(world.effects_requests.is_empty(), !begun);
         }

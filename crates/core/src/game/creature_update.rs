@@ -21,7 +21,8 @@
 use crate::game::commands::Location;
 use crate::math::Vec3;
 use crate::scripting::events::{EventData, Queued};
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EVENT_TYPE_HEARTBEAT2` and `EVENT_TYPE_ROAM_DIST_EXCEEDED`.
 pub const HEARTBEAT2: i32 = 81;
@@ -1203,7 +1204,13 @@ mod tests {
     #[test]
     fn a_creature_neither_medium_nor_small_always_plays_its_movement_sounds() {
         for size in ["Large", "Huge", ""] {
-            for level in [crate::world::NO_MODEL_LEVEL, 0, 1, 2, MOVEMENT_SOUND_QUIET_LEVEL] {
+            for level in [
+                crate::rendering::model_lod_level::NO_MODEL_LEVEL,
+                0,
+                1,
+                2,
+                MOVEMENT_SOUND_QUIET_LEVEL,
+            ] {
                 for mode in ALL_MODES {
                     assert!(should_play_movement_sound(size, level, mode), "{size} {level} {mode:?}");
                 }
@@ -1215,7 +1222,13 @@ mod tests {
     #[test]
     fn a_medium_or_small_creature_off_the_quiet_level_always_plays() {
         for size in ["Medium", "Small"] {
-            for level in [crate::world::NO_MODEL_LEVEL, 0, 1, 2, MOVEMENT_SOUND_QUIET_LEVEL + 1] {
+            for level in [
+                crate::rendering::model_lod_level::NO_MODEL_LEVEL,
+                0,
+                1,
+                2,
+                MOVEMENT_SOUND_QUIET_LEVEL + 1,
+            ] {
                 for mode in ALL_MODES {
                     assert!(should_play_movement_sound(size, level, mode), "{size} {level} {mode:?}");
                 }
@@ -1245,9 +1258,27 @@ mod tests {
     fn the_quiet_level_is_the_level_the_model_is_drawn_at() {
         use crate::gui::GameMode::Explore;
         let mut w = World::default();
-        let far = w.add(crate::world::ObjectType::Creature, "far", "far", 0, Vec3::ZERO);
-        let near = w.add(crate::world::ObjectType::Creature, "near", "near", 0, Vec3::ZERO);
-        let bare = w.add(crate::world::ObjectType::Creature, "bare", "bare", 0, Vec3::ZERO);
+        let far = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "far",
+            "far",
+            0,
+            Vec3::ZERO,
+        );
+        let near = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "near",
+            "near",
+            0,
+            Vec3::ZERO,
+        );
+        let bare = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "bare",
+            "bare",
+            0,
+            Vec3::ZERO,
+        );
         w.model_levels.insert(far, MOVEMENT_SOUND_QUIET_LEVEL);
         w.model_levels.insert(near, 2);
         assert!(!should_play_movement_sound(
@@ -1447,7 +1478,13 @@ mod tests {
     fn build_foot_down_sound_key_asks_of_the_controlled_creature_not_the_hero() {
         let mut w = World::default();
         let hero = w.hero();
-        let member = w.add(crate::world::ObjectType::Creature, "m", "m", 1, crate::math::Vec3::ZERO);
+        let member = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "m",
+            "m",
+            1,
+            crate::math::Vec3::ZERO,
+        );
         w.party_state.selection = vec![member];
         let controlled = crate::game::party::selection::controlled(&w);
         assert!(!build_foot_down_sound_key(

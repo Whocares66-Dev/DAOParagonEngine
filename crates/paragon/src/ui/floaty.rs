@@ -211,7 +211,7 @@ impl paragon_core::gui::floaty::Frame for Frame<'_> {
         let Some(o) = self.w.get(id) else { return false };
         match o.kind {
             // `CCCreature::CanGlow` 0x006AD200 (slot 0x19C at 0x006A532D).
-            paragon_core::world::ObjectType::Creature => {
+            paragon_core::world::state::object::ObjectType::Creature => {
                 crate::render::glow::creature_can_glow(self.w, self.install, id)
             }
             // `CCPlaceable::CanGlow` 0x0074BCF0 (slot 0x19C at 0x0074CA9B) of its +0x23C.

@@ -24,7 +24,10 @@ use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
-use crate::world::{EngineData, HolderEffects, ObjectType, World};
+use crate::world::World;
+use crate::world::state::effects_holder::HolderEffects;
+use crate::world::state::engine_structures::EngineData;
+use crate::world::state::object::ObjectType;
 
 /// Runs a script for a caller and returns what it left on the stack.
 fn run(world: &mut World, caller: u32, ops: Vec<Op>) -> Vec<Value> {
@@ -2401,7 +2404,7 @@ fn death_kills_and_hands_the_death_on() {
     assert_eq!((o.effects.len(), o.effects[0].duration_type), (1, DURATION_DEATH));
     assert_eq!(
         world.dying,
-        [crate::world::Dying {
+        [crate::world::state::death_effect::Dying {
             creature: victim,
             killer,
             due: Some(1.0 + DEATH_DELAY)
@@ -2548,7 +2551,7 @@ fn a_deathblow_kills_at_its_start_with_a_sync_death_effect() {
     assert_eq!(death_shown(&world, target), Some((321, true)));
     assert_eq!(
         world.dying[0],
-        crate::world::Dying {
+        crate::world::state::death_effect::Dying {
             creature: target,
             killer: attacker,
             due: Some(5.0 + DEATH_DELAY)
@@ -3493,13 +3496,13 @@ fn event_handler_0x00698a50_is_sent_the_individual_impact_as_a_named_script_even
     call(&mut world, me, 845, &[O(me), O(me), I(12), l, I(0)]);
     let written = world.write_event_queue();
     assert_eq!(written.len(), 1);
-    assert_eq!(written[0].id, crate::world::NAMED_SCRIPT_EVENT);
+    assert_eq!(written[0].id, crate::world::state::ai_master::NAMED_SCRIPT_EVENT);
     assert!(!written[0].script_template && written[0].data.is_none());
     world.now = 0.15;
     let q = world
         .next_due()
         .expect("it is not spent as a plain event with no handler");
-    assert_eq!(q.event.plain, Some(crate::world::NAMED_SCRIPT_EVENT));
+    assert_eq!(q.event.plain, Some(crate::world::state::ai_master::NAMED_SCRIPT_EVENT));
 }
 
 /// 845's due time is the world timer plus the delay (0x00A35B90): a negative delay is due at once while the time of
@@ -7809,10 +7812,10 @@ fn set_active_0x00698cd0_hands_the_host_each_change() {
     let mut world = World::default();
     let c = creature(&mut world, "");
     world.get_mut(c).unwrap().active = true;
-    assert!(!crate::world::set_object_active(&mut world, c, true));
+    assert!(!crate::world::state::object::set_object_active(&mut world, c, true));
     assert!(world.pictures.activity.is_empty());
-    assert!(crate::world::set_object_active(&mut world, c, false));
-    assert!(crate::world::set_object_active(&mut world, c, true));
+    assert!(crate::world::state::object::set_object_active(&mut world, c, false));
+    assert!(crate::world::state::object::set_object_active(&mut world, c, true));
     assert_eq!(world.pictures.activity, [(c, false), (c, true)]);
 }
 

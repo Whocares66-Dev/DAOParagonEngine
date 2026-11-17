@@ -5,7 +5,9 @@ use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::{Locals, ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
+use crate::world::state::script_variables::Locals;
 
 /// `SlotItemLocation::PositionToLocation` (0x00797420): an equipment item's saved `Position` as its slot and weapon set. Each
 /// float is converted with the x87 rounding mode set to toward zero (`FNSTCW`, `OR 0xC00` at 0x00797432, then `FISTP` for x and,
@@ -285,7 +287,7 @@ pub fn inventory_load(f: &mut Functions<'_>, party: u32, saved: &SavedInventory<
         restore_item(f, party, item, Holding::Pack);
     }
     if let Some(p) = f.world.get_mut(party) {
-        p.state.insert(crate::world::MONEY, saved.money);
+        p.state.insert(crate::game::items::money::MONEY, saved.money);
     }
     if let Some(recipes) = saved.recipes {
         f.world.recipes.clear();

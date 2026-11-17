@@ -5,7 +5,7 @@ use crate::math::Mat4;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::functions::Functions;
-use crate::world::ObjectType;
+use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     /// An object's state by key, or its default.
@@ -132,7 +132,7 @@ impl Functions<'_> {
 
     /// `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back (`OnModelReadyCallback` 0x007520E0) with
     /// whether it failed: a failed one does nothing. Else the model is placed at the placeable's place (+0x120, 0x00752007) and
-    /// turned by its loaded quaternion (+0x140, 0x00752015, [`crate::world::Object::rotation`]) and given its type's
+    /// turned by its loaded quaternion (+0x140, 0x00752015, [`crate::world::state::object::Object::rotation`]) and given its type's
     /// `BlendTree` (placeable_types, hash 0x70F463FA, AnimBase slot 0x8C at 0x00752068): the host's drawing. Then the stored
     /// state is applied again with the instant flag (0x00752076, [`Functions::for_script_set_placeable_state`]), the use
     /// points are collected (`CollectNodePoints` 0x00751EA0 at 0x0075207D, [`Functions::collect_node_points`]), the activity
@@ -303,7 +303,7 @@ pub(crate) fn placeable_action(
 
 /// `CCPlaceable::GetAction`'s plot test (0x0074C744): a Destroy (4) is no action for a plot object. The disassembly:
 /// `0074c744 CMP AX,0x4 / JNZ 0x0074c756 / CMP byte ptr [ESI+0x2c4],0x0 / JZ 0x0074c756 / XOR AX,AX`.
-pub fn action_unless_plot(o: Option<&crate::world::Object>, action: i32) -> i32 {
+pub fn action_unless_plot(o: Option<&crate::world::state::object::Object>, action: i32) -> i32 {
     let plot = o.is_some_and(|o| o.state.get("plot").copied().unwrap_or(0) != 0);
     // 0x0074C720: `0074c744 CMP AX,0x4 / JNZ 0x0074c756`.
     if action == 4 && plot { 0 } else { action }
@@ -364,13 +364,13 @@ pub(crate) fn anim_type_has_flag(data: &dyn crate::world::game::Data, row: i32, 
 /// `CCPlaceable::IsPickable` (slot 0x190, 0x00750ED0): the interactive byte (+0x42C) with its rooms' state (+0x6E4) in view
 /// ([`crate::world::rooms::placeable_room_in_view`]), which the pick asks of a placeable before slot 0x194 ([`is_usable_now`]). An
 /// absent interactive flag reads as interactive.
-pub fn is_pickable(o: &crate::world::Object) -> bool {
+pub fn is_pickable(o: &crate::world::state::object::Object) -> bool {
     o.state.get("interactive").copied().unwrap_or(1) != 0 && crate::world::rooms::placeable_room_in_view(o)
 }
 
 /// `CCPlaceable::IsUsableNow` (slot 0x194, 0x00750F90): the interactive byte (+0x42C) with the transition byte (+0x6CC) clear, which
 /// the pick asks of a placeable that passed its view test (slot 0x190). An absent interactive flag reads as interactive.
-pub fn is_usable_now(o: &crate::world::Object) -> bool {
+pub fn is_usable_now(o: &crate::world::state::object::Object) -> bool {
     o.state.get(PLACEABLE_TRANSITION).copied().unwrap_or(0) == 0
         && o.state.get("interactive").copied().unwrap_or(1) != 0
 }
@@ -546,7 +546,7 @@ impl Functions<'_> {
 }
 
 /// `CCPlaceable::IsInventoryEmpty` (0x006A4500): its item location holds no item.
-pub fn is_inventory_empty(p: &crate::world::Object) -> bool {
+pub fn is_inventory_empty(p: &crate::world::state::object::Object) -> bool {
     p.inventory.is_empty()
 }
 
@@ -719,7 +719,7 @@ pub const DARKNESS_TOLERANCE: f32 = 1e-6;
 
 /// A placeable's kept room darkness (+0x65C): 0.0 as `InitFields` (0x0074EA90, FLDZ at 0x0074EE0C) leaves it, until
 /// [`placeable_ai_update`] keeps another.
-pub fn room_darkness(p: &crate::world::Object) -> f32 {
+pub fn room_darkness(p: &crate::world::state::object::Object) -> f32 {
     p.state
         .get(ROOM_DARKNESS)
         .map_or(0.0, |bits| f32::from_bits(*bits as u32))
@@ -915,7 +915,11 @@ pub fn patch_covers(corners: &[Vec2; 4], cell: f32, orientation: Vec3, at: Vec2,
 /// The corners are the patch's cells (0, 0), (0, columns - 1), (rows - 1, columns - 1) and (rows - 1, 0) by
 /// `Pathfinding::Grid::CellPosition` (0x00A49B70: the index times the cell plus the padding plus the base, on the x87 stack,
 /// rounded once to a float); the place (+0x120) and facing (+0x130) are the placeable's own.
-pub fn covers(data: Option<&dyn crate::world::game::Data>, placeable: &crate::world::Object, point: Vec2) -> bool {
+pub fn covers(
+    data: Option<&dyn crate::world::game::Data>,
+    placeable: &crate::world::state::object::Object,
+    point: Vec2,
+) -> bool {
     let state = placeable.state.get(PLACEABLE_STATE).copied().unwrap_or(0);
     let Some(patch) = data.and_then(|d| d.walk_patch(placeable.appearance, state)) else {
         return false;
@@ -997,7 +1001,7 @@ pub fn shapes_of(active: bool, door: bool, door_blocks: bool) -> Shapes {
 /// which mask a dead door has is the order of those calls, which the health alone does not give; and no door type is
 /// removed when dead (DAOLib dev/PLACEABLES.md: every `StateCnt_Door` type has `RemoveWhenDead` 0).
 pub fn placeable_shapes(
-    o: &crate::world::Object,
+    o: &crate::world::state::object::Object,
     door: bool,
     door_blocks: bool,
     removed_when_dead: impl FnOnce() -> bool,
@@ -2811,22 +2815,22 @@ mod rules {
 mod placeable_rule_tests {
     use crate::math::Vec3;
     use crate::scripting::commands::SET_PLACEABLE_STATE;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::Value;
     use crate::test_support::world;
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::Value,
-        },
-        world::{
-            ObjectType, World, destroy,
-            game::{Data, PlaceableTransition},
-            objects::{
-                PLACEABLE_STATE, PLACEABLE_TRANSITION,
-                placeables::{can_perform_placeable_action, is_usable_now, placeable_animation_done},
-            },
-        },
-    };
+    use crate::world::World;
+    use crate::world::destroy;
+    use crate::world::game::Data;
+    use crate::world::game::PlaceableTransition;
+    use crate::world::objects::PLACEABLE_STATE;
+    use crate::world::objects::PLACEABLE_TRANSITION;
+    use crate::world::objects::placeables::can_perform_placeable_action;
+    use crate::world::objects::placeables::is_usable_now;
+    use crate::world::objects::placeables::placeable_animation_done;
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     /// A host with the tables these rules read: apr_base's PerSpace of row 7 (0.5), placeable_types' RemoveWhenDead of row 5, a state
@@ -3689,7 +3693,10 @@ mod placeable_rule_tests {
         let p = placeable(&mut w, area, 1);
         set_location(&mut w, p, area);
         assert_eq!(spawns(&w), vec![(p, p)]);
-        assert_eq!(w.get(p).unwrap().state.get(crate::world::SPAWNED), Some(&1));
+        assert_eq!(
+            w.get(p).unwrap().state.get(crate::world::area_objects::SPAWNED),
+            Some(&1)
+        );
     }
 
     /// 0x00750BBB: +0x6D0 is set to 1 whether or not SPAWN was queued: a second entry queues none, and a placeable whose
@@ -3705,7 +3712,10 @@ mod placeable_rule_tests {
         let off = placeable(&mut w, area, 1);
         w.get_mut(off).unwrap().disabled_events.insert(3);
         set_location(&mut w, off, other);
-        assert_eq!(w.get(off).unwrap().state.get(crate::world::SPAWNED), Some(&1));
+        assert_eq!(
+            w.get(off).unwrap().state.get(crate::world::area_objects::SPAWNED),
+            Some(&1)
+        );
         w.get_mut(off).unwrap().disabled_events.clear();
         set_location(&mut w, off, area);
         assert_eq!(spawns(&w), vec![(p, p)], "the disabled one never spawns");
@@ -3719,7 +3729,7 @@ mod placeable_rule_tests {
         let p = placeable(&mut w, area, 1);
         set_location(&mut w, p, crate::scripting::value::OBJECT_INVALID);
         assert!(spawns(&w).is_empty());
-        assert_eq!(w.get(p).unwrap().state.get(crate::world::SPAWNED), None);
+        assert_eq!(w.get(p).unwrap().state.get(crate::world::area_objects::SPAWNED), None);
         set_location(&mut w, p, area);
         assert_eq!(spawns(&w), vec![(p, p)]);
     }
@@ -4341,16 +4351,18 @@ mod placeable_rule_tests {
 mod tests {
     use super::{get_action_result, row_of};
     use crate::math::Vec3;
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     mod ai_update {
         use super::super::{DARKNESS_TOLERANCE, placeable_ai_update, room_darkness};
         use crate::math::Vec3;
+        use crate::world::World;
         use crate::world::rooms::{
             IN_VIEW, NEVER_SEEN, ROOM_1, ROOM_2, RoomVisibility, SEEN_BEFORE, SineFade, placeable_room_in_view,
             room_seen_state,
         };
-        use crate::world::{ObjectType, World};
+        use crate::world::state::object::ObjectType;
 
         /// Fixture: the rooms a test names, and a number no room of the area has.
         const A: i32 = 1;

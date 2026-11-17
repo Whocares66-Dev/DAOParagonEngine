@@ -295,7 +295,7 @@ mod tests {
     fn a_save_keeps_a_walk_through_places_at_its_place() {
         let mut script = World::default();
         let walker = script.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "walker",
             "walker",
             script.module(),

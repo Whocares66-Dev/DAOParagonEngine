@@ -25,8 +25,8 @@ use crate::scripting::commands::{
 use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
-use crate::world::ObjectType;
 use crate::world::properties::{BASE, CURRENT, TOTAL};
+use crate::world::state::object::ObjectType;
 
 /// How far `TriggerPerception` sees, on the ground (0x006A2BB0's double 60.0 at 0x00B03BF8; its doc comment: "the
 /// visual radius (about 60m)").

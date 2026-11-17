@@ -591,7 +591,7 @@ impl CreatureShapes<'_, '_> {
             .filter_map(|(entity, o, at, _)| {
                 let c = w
                     .get(o.0)
-                    .filter(|c| c.kind == paragon_core::world::ObjectType::Creature && c.active)?;
+                    .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature && c.active)?;
                 let (ps, height) = body_size(install, c);
                 // The creature's selection actor, posed by `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE).
                 let selection = (mask & paragon_core::input::pick::SELECTION != 0 && !w.creature_dead(o.0))
@@ -678,7 +678,7 @@ pub fn creature_under_ray(
 ) -> Option<u32> {
     let is_creature = |id: u32| {
         w.get(id)
-            .is_some_and(|o| o.kind == paragon_core::world::ObjectType::Creature)
+            .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
     };
     match cursor_pick(w, install, cast, &mut last, scene.scene()?, scene, creatures) {
         Picked::Object(id) if is_creature(id) => Some(id),
@@ -687,7 +687,7 @@ pub fn creature_under_ray(
 }
 
 /// A creature's PerSpace and Height (Height_F for a woman), the appearance's: what its selection capsule is made of.
-pub(crate) fn body_size(install: &daolib_sys::Index, c: &paragon_core::world::Object) -> (f32, f32) {
+pub(crate) fn body_size(install: &daolib_sys::Index, c: &paragon_core::world::state::object::Object) -> (f32, f32) {
     let number = |column: &str| {
         install
             .worksheet_cell(2, c.appearance, column)
@@ -725,7 +725,7 @@ pub(crate) fn selection_capsule(feet: Vec3, ps: f32, h: f32) -> (Vec3, Vec3, f32
 /// and drawn creatures only.
 fn creature_bodies<'a>(
     w: &paragon_core::world::World,
-    size: impl Fn(&paragon_core::world::Object) -> (f32, f32),
+    size: impl Fn(&paragon_core::world::state::object::Object) -> (f32, f32),
     body: impl Fn(Entity) -> Vec<(Vec3, Vec3, f32)>,
     faded: impl Fn(Entity) -> bool,
     ray: Ray3d,
@@ -737,7 +737,7 @@ fn creature_bodies<'a>(
         .filter_map(|(entity, o, at, _)| {
             let c = w
                 .get(o.0)
-                .filter(|c| c.kind == paragon_core::world::ObjectType::Creature && c.active)?;
+                .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature && c.active)?;
             let (ps, height) = size(c);
             let met = |(a, b, r): (Vec3, Vec3, f32)| body_hit(ray, a, b, r);
             let selection = (!w.creature_dead(o.0))
@@ -809,7 +809,7 @@ fn cursor_pick_traced(
         for (entity, o, at, v) in creatures.iter() {
             let Some(c) = w
                 .get(o.0)
-                .filter(|c| c.kind == paragon_core::world::ObjectType::Creature && c.active)
+                .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature && c.active)
             else {
                 continue;
             };
@@ -896,11 +896,13 @@ fn object_verdict(
 ) -> Verdict {
     let Some(o) = w.get(id) else { return Verdict::Stop };
     match o.kind {
-        paragon_core::world::ObjectType::Creature => creature_verdict(w, id, skips, aim_target_type, || {
-            // CALL 0x006ab100 at 0x0070eca1
-            crate::scripting::install_data::lootable_body_bag(w, install, id).is_some()
-        }),
-        paragon_core::world::ObjectType::Placeable => {
+        paragon_core::world::state::object::ObjectType::Creature => {
+            creature_verdict(w, id, skips, aim_target_type, || {
+                // CALL 0x006ab100 at 0x0070eca1
+                crate::scripting::install_data::lootable_body_bag(w, install, id).is_some()
+            })
+        }
+        paragon_core::world::state::object::ObjectType::Placeable => {
             // Slot 0x190 (`IsPickable` 0x00750ED0).
             if o.shown_in_room && paragon_core::world::objects::placeables::is_pickable(o) {
                 // Slot 0x194 (`IsUsableNow` 0x00750F90) after slot 0x190: with the transition byte (+0x6CC) set it answers
@@ -1183,7 +1185,8 @@ mod tests {
         );
     }
 
-    use paragon_core::world::{ObjectType, World};
+    use paragon_core::world::World;
+    use paragon_core::world::state::object::ObjectType;
 
     /// A 10 by 10 grid with one blocked cell (kind 9), a free spot, the blocked cell's spot, and a mover's probe of half 0.35.
     fn can_move_to_fixture() -> (
@@ -1292,7 +1295,7 @@ mod tests {
             Vec3::new(2.0, 0.0, 0.0).core(),
         );
         let (object, place) = (ScriptObject(friend), GlobalTransform::from(Transform::IDENTITY));
-        let size = |_: &paragon_core::world::Object| (0.4, 1.8);
+        let size = |_: &paragon_core::world::state::object::Object| (0.4, 1.8);
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
         let faded = Entity::from_raw_u32(FADED_CREATURE).unwrap();
         let pick = |ray: Ray3d, visible: Visibility| {

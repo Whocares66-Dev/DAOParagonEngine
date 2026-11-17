@@ -802,7 +802,13 @@ mod tests {
         assert_eq!(pick_skips(&w, true, false), crate::scripting::value::OBJECT_INVALID);
         assert_eq!(pick_skips(&w, false, true), crate::scripting::value::OBJECT_INVALID);
         assert_eq!(pick_skips(&w, true, true), crate::scripting::value::OBJECT_INVALID);
-        let other = w.add(crate::world::ObjectType::Creature, "m", "m", 1, Vec3::ZERO);
+        let other = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "m",
+            "m",
+            1,
+            Vec3::ZERO,
+        );
         w.party_state.selection = vec![hero, other];
         assert_eq!(pick_skips(&w, false, false), crate::scripting::value::OBJECT_INVALID);
         w.party_state.selection = Vec::new();
@@ -2348,8 +2354,20 @@ mod tests {
     fn containers() -> (crate::world::World, u32, u32, u32) {
         let mut w = crate::world::World::default();
         let hero = w.hero();
-        let chest = w.add(crate::world::ObjectType::Placeable, "chest", "", 0, Vec3::ZERO);
-        let store = w.add(crate::world::ObjectType::Store, "store", "", 0, Vec3::ZERO);
+        let chest = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "chest",
+            "",
+            0,
+            Vec3::ZERO,
+        );
+        let store = w.add(
+            crate::world::state::object::ObjectType::Store,
+            "store",
+            "",
+            0,
+            Vec3::ZERO,
+        );
         (w, hero, chest, store)
     }
 

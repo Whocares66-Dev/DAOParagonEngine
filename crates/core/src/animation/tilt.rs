@@ -392,7 +392,8 @@ mod tests {
     /// 0x9C, 0x006A76D4): the row's PerSpace, 0.6 where it has none (0x00AF7618).
     #[test]
     fn the_probes_take_the_creatures_own_height_and_personal_space() {
-        use crate::world::{ObjectType, World};
+        use crate::world::World;
+        use crate::world::state::object::ObjectType;
         struct Rows;
         impl crate::world::game::Data for Rows {
             fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {

@@ -265,7 +265,13 @@ mod tests {
         use crate::scripting::value::Value;
         use crate::test_support::{call, creature, world};
         let (mut w, area) = world();
-        let elsewhere = w.add(crate::world::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let elsewhere = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "b",
+            "b",
+            w.module(),
+            Vec3::ZERO,
+        );
         let a = creature(&mut w, area, 0, Vec3::ZERO);
         let b = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let c = creature(&mut w, elsewhere, 0, Vec3::new(1.0, 0.0, 0.0));

@@ -36,7 +36,7 @@ pub struct EventData {
     /// `CAIEvent::ReadBaseFromSave` 0x0079BF60; `World::restore_plain_event`), and 24, a save's script-event record (SCE1)
     /// that `CCCreature::EventHandler` (0x006A25C0) places a creature by (`World::restore_location_event`), which keeps its
     /// data. None for a script event (handler id 10). It runs no script, but for 0x1D
-    /// ([`crate::world::NAMED_SCRIPT_EVENT`]), whose `kind` is the script's event type and which runs the script its string
+    /// ([`crate::world::state::ai_master::NAMED_SCRIPT_EVENT`]), whose `kind` is the script's event type and which runs the script its string
     /// 0 names ([`event_handler_runs_named_script`]).
     pub plain: Option<i32>,
 }
@@ -253,8 +253,8 @@ fn dispatch_within(
         // budget's test above stood before.
         let (target, queued) = match world.next_due_event() {
             None => break,
-            Some(crate::world::Due::Handled) => continue,
-            Some(crate::world::Due::AreaOfEffectDestroy(aoe)) => {
+            Some(crate::world::state::ai_master::Due::Handled) => continue,
+            Some(crate::world::state::ai_master::Due::AreaOfEffectDestroy(aoe)) => {
                 let mut functions = Functions::new(world);
                 functions.scripts = Some(&mut *scripts);
                 functions.data = data;
@@ -262,7 +262,7 @@ fn dispatch_within(
                 done.log.append(&mut functions.log);
                 continue;
             }
-            Some(crate::world::Due::Script(target, queued)) => (target, *queued),
+            Some(crate::world::state::ai_master::Due::Script(target, queued)) => (target, *queued),
         };
         let kind = queued.event.kind;
         // An area's load at its step 5, between PRELOADEXIT (step 4) and POSTLOADEXIT (step 8): a new list's add-in
@@ -291,7 +291,7 @@ fn dispatch_within(
         if matches!(kind, 38 | 42)
             && world
                 .get(target)
-                .is_some_and(|o| o.kind == crate::world::ObjectType::Area)
+                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Area)
         {
             world.list_scripts.preload_ran();
             world.pools_due = true;
@@ -438,10 +438,10 @@ pub(crate) fn area_add_object(world: &mut World, object: u32, area: u32, enter: 
     if object != crate::game::party::selection::controlled(world)
         || !world
             .get(object)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         || !world
             .get(area)
-            .is_some_and(|a| a.kind == crate::world::ObjectType::Area)
+            .is_some_and(|a| a.kind == crate::world::state::object::ObjectType::Area)
     {
         return false;
     }
@@ -469,7 +469,7 @@ fn queue_exit_of(world: &mut World, controlled: u32, area: u32) -> bool {
     if world.creature_dead(controlled)
         || !world
             .get(area)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Area)
+            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Area)
     {
         return false;
     }
@@ -553,7 +553,7 @@ fn deliver_event(
     if world.get(target).is_none_or(|o| !o.kind.has_script_state()) {
         return;
     }
-    if queued.event.plain == Some(crate::world::NAMED_SCRIPT_EVENT) {
+    if queued.event.plain == Some(crate::world::state::ai_master::NAMED_SCRIPT_EVENT) {
         event_handler_runs_named_script(world, scripts, data, done, target, queued.event);
         return;
     }
@@ -589,7 +589,7 @@ fn deliver_event(
     let own_script_alone = world.get(target).is_some_and(|o| {
         matches!(
             o.kind,
-            crate::world::ObjectType::Area | crate::world::ObjectType::Module
+            crate::world::state::object::ObjectType::Area | crate::world::state::object::ObjectType::Module
         )
     });
     let name = if own_script_alone {
@@ -616,7 +616,7 @@ fn deliver_event(
     }
 }
 
-/// `CCObject::EventHandler` (0x00698A50), its case 0x1D ([`crate::world::NAMED_SCRIPT_EVENT`], `CMP EAX, 0x1d` at
+/// `CCObject::EventHandler` (0x00698A50), its case 0x1D ([`crate::world::state::ai_master::NAMED_SCRIPT_EVENT`], `CMP EAX, 0x1d` at
 /// 0x00698B2D): the event becomes the object's current one (`MOV [ESI+0x2A8], EDI` at 0x00698B36) and the script its
 /// string 0 names (`CDataArrays::GetString(0)`, 0x00698BDD) is run on the object at once (`CVirtualMachine::RunScript`
 /// 0x00A31E70 at 0x00698BE9). `RunEventScript` (0x00698960) has no part in it: the object's switched-off types are not
@@ -669,7 +669,7 @@ fn tell_listeners(
         let mut heard = EventData::new(LISTENER);
         heard.creator = target;
         match world.get(listener).map(|o| o.kind) {
-            Some(crate::world::ObjectType::Area | crate::world::ObjectType::Module) => {
+            Some(crate::world::state::object::ObjectType::Area | crate::world::state::object::ObjectType::Module) => {
                 let name = world.get(listener).map(|o| o.script.clone()).unwrap_or_default();
                 if !name.is_empty() {
                     run_logged(world, scripts, data, done, &name, listener, heard);
@@ -732,7 +732,7 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
     use crate::scripting::machine::{Op, Script};
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
 
     struct Table(HashMap<String, Arc<Script>>);
@@ -2108,15 +2108,17 @@ mod events_tests {
         SIGNAL_EVENT,
     };
 
-    use crate::{
-        scripting::{
-            events::{EventData, Scripts, dispatch},
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::Value,
-        },
-        world::{DAY_SECONDS, ObjectType, World},
-    };
+    use crate::scripting::events::EventData;
+    use crate::scripting::events::Scripts;
+    use crate::scripting::events::dispatch;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::Value;
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
+    use crate::world::state::timer::DAY_SECONDS;
 
     /// Scripts by name.
     #[derive(Default)]
@@ -2380,7 +2382,7 @@ mod events_tests {
         let mut e = EventData::new(1066);
         e.target = target;
         e.strings = script.map(str::to_owned).into_iter().collect();
-        e.plain = Some(crate::world::NAMED_SCRIPT_EVENT);
+        e.plain = Some(crate::world::state::ai_master::NAMED_SCRIPT_EVENT);
         let at = w.now;
         w.queue_to(
             to,

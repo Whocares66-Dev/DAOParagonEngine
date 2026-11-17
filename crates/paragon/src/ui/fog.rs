@@ -10,7 +10,7 @@
 //! `img://mapmask.dds` and blends the map's picture with it. The grid is saved as SavegameAreaMap (16016), taken on a load only
 //! when its size is the grid's own (0x007C9620), and the grids of the areas `LinkAreaMiniMaps` joined are OR-ed in (0x007C9640).
 
-use paragon_core::world::Object;
+use paragon_core::world::state::object::Object;
 
 /// A waypoint's map note set on its object, as the load does (`CCWayPoint::Load` 0x007C4520, from 0x007C4522: HasMapNote zero leaves the rest unread).
 pub fn set_map_note(o: &mut Object, note: Option<daolib_sys::MapNote>) {

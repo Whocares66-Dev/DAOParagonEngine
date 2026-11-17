@@ -702,7 +702,7 @@ pub(in crate::scripting) fn effect_poses(
         let creature = world
             .0
             .get(o)
-            .is_some_and(|x| x.kind == paragon_core::world::ObjectType::Creature);
+            .is_some_and(|x| x.kind == paragon_core::world::state::object::ObjectType::Creature);
         if !creature && paragon_core::game::effects::animation::begin_execute_effect(&mut world.0, o) {
             trace_lines.push(format!("{now:.2} s: object {o} begins command 32"));
         }

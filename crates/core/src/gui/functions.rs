@@ -37,7 +37,7 @@ use crate::scripting::commands::{
 use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
-use crate::world::ObjectType;
+use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
 /// The achievements table (`achievements.gda`, table 268, 0x10C): `InitializeOfflineAchievements` 0x00486B80 finds it by the
@@ -841,7 +841,7 @@ impl Functions<'_> {
             if self
                 .world
                 .get(creature)
-                .is_none_or(|c| c.kind != crate::world::ObjectType::Creature)
+                .is_none_or(|c| c.kind != crate::world::state::object::ObjectType::Creature)
             {
                 return Ok(());
             }
@@ -1700,17 +1700,16 @@ mod create_pool_tests {
 
     use crate::gui::GameMode;
     use crate::scripting::commands::CREATE_POOL;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::Value;
     use crate::scripting::value::Value::{Float as F, Int as I};
     use crate::test_support::world;
+    use crate::world::World;
     use crate::world::pool::EMPTY_SLOT;
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::Value,
-        },
-        world::{ObjectType, World},
-    };
+    use crate::world::state::object::ObjectType;
 
     /// CreatePool run by the hero with `args`: its result and what it leaves on the stack.
     fn run(w: &mut World, args: &[Value]) -> (Result<(), String>, Vec<Value>) {
@@ -3396,7 +3395,7 @@ mod tests {
 
     /// Fixture: a top-level entry of the journal's active list, filed under `group`.
     fn listed(w: &mut crate::world::World, resref: &str, group: &str) {
-        w.journal.active.push(crate::world::JournalEntry {
+        w.journal.active.push(crate::world::plots::journal::JournalEntry {
             resref: resref.into(),
             group: group.into(),
             ..Default::default()
@@ -3552,7 +3551,7 @@ mod tests {
         listed(&mut w, "quest", "");
         listed(&mut w, "QUEST", "");
         listed(&mut w, "other", "");
-        let entry = |resref: &str| crate::world::JournalEntry {
+        let entry = |resref: &str| crate::world::plots::journal::JournalEntry {
             resref: resref.into(),
             ..Default::default()
         };
@@ -3638,7 +3637,7 @@ mod tests {
     fn set_sound_set_0x00664350_does_nothing_for_an_object_that_is_no_creature() {
         let (mut w, _) = crate::test_support::world();
         let chest = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "chest",
             "",
             1,
@@ -4272,7 +4271,13 @@ mod tests {
     fn enable_weapon_trail_0x0065e420_does_nothing_for_no_creature() {
         use crate::math::Vec3;
         let (mut w, area) = crate::test_support::world();
-        let placeable = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let placeable = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            Vec3::ZERO,
+        );
         let (result, _) = enable_weapon_trail(&mut w, &[Value::Object(placeable), I(1)]);
         assert!(result.is_ok());
         assert!(!w.get(placeable).unwrap().creature.weapon_trail);
@@ -4896,7 +4901,7 @@ mod tests {
     /// MapNoteEnabled (+0x444) as given.
     fn pin_world(enabled: i32) -> (crate::world::World, u32) {
         use crate::math::Vec3;
-        use crate::world::ObjectType;
+        use crate::world::state::object::ObjectType;
         let mut w = crate::world::World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
@@ -4971,7 +4976,7 @@ mod tests {
         use crate::gui::panels::map::update_map_note_list;
         use crate::math::Vec3;
         use crate::scripting::commands::SET_MAP_PIN_STATE;
-        use crate::world::ObjectType;
+        use crate::world::state::object::ObjectType;
         let (mut w, noteless) = pin_world(0);
         w.get_mut(noteless).unwrap().state.insert("has_map_note", 0);
         let elsewhere_area = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
@@ -4992,7 +4997,7 @@ mod tests {
     fn set_map_pin_state_0x0065ed90_leaves_anything_not_a_waypoint() {
         use crate::math::Vec3;
         use crate::scripting::commands::SET_MAP_PIN_STATE;
-        use crate::world::ObjectType;
+        use crate::world::state::object::ObjectType;
         let mut w = crate::world::World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
@@ -5054,7 +5059,7 @@ mod tests {
     fn get_map_pin_state_0x0065ee00_answers_minus_one_for_anything_not_a_waypoint() {
         use crate::math::Vec3;
         use crate::scripting::commands::GET_MAP_PIN_STATE;
-        use crate::world::ObjectType;
+        use crate::world::state::object::ObjectType;
         let mut w = crate::world::World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
@@ -5485,7 +5490,7 @@ mod tests {
     /// waypoint take the name as a creature does.
     #[test]
     fn set_loc_name_0x00664440_names_any_kind_of_object() {
-        use crate::world::ObjectType;
+        use crate::world::state::object::ObjectType;
         let (mut w, area) = crate::test_support::world();
         for kind in [ObjectType::Placeable, ObjectType::Waypoint, ObjectType::Item] {
             let o = w.add(kind, "o", "o", area, crate::math::Vec3::ZERO);
@@ -5588,7 +5593,7 @@ mod tests {
     }
 
     /// An object of `kind` holding abilities 100 to 103 (talent, spell, skill, item).
-    fn holder(w: &mut crate::world::World, area: u32, kind: crate::world::ObjectType) -> u32 {
+    fn holder(w: &mut crate::world::World, area: u32, kind: crate::world::state::object::ObjectType) -> u32 {
         let o = w.add(kind, "o", "o", area, crate::math::Vec3::ZERO);
         for a in [100, 101, 102, 103] {
             w.get_mut(o).unwrap().abilities.add_ability(a);
@@ -5613,7 +5618,7 @@ mod tests {
             (SKILL, [100, 101, 103]),
         ] {
             let (mut w, area) = crate::test_support::world();
-            let c = holder(&mut w, area, crate::world::ObjectType::Creature);
+            let c = holder(&mut w, area, crate::world::state::object::ObjectType::Creature);
             let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), I(kind)]);
             assert!(ok);
             assert_eq!(held(&w, c), left, "kind {kind}");
@@ -5625,12 +5630,12 @@ mod tests {
     #[test]
     fn clear_ability_list_0x0066a0d0_without_a_kind_clears_as_kind_0() {
         let (mut w, area) = crate::test_support::world();
-        let c = holder(&mut w, area, crate::world::ObjectType::Creature);
+        let c = holder(&mut w, area, crate::world::state::object::ObjectType::Creature);
         let (ok, stack) = clear_ability_list_run(&mut w, &[Value::Object(c)]);
         assert!(ok);
         assert_eq!(stack, [I(5)], "the 5 below is not popped as the kind");
         assert_eq!(held(&w, c), [103]);
-        let d = holder(&mut w, area, crate::world::ObjectType::Creature);
+        let d = holder(&mut w, area, crate::world::state::object::ObjectType::Creature);
         let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(d), I(0)]);
         assert!(ok);
         assert_eq!(held(&w, d), [103], "an explicit 0 the same");
@@ -5641,8 +5646,8 @@ mod tests {
     #[test]
     fn clear_ability_list_0x0066a0d0_anything_not_a_creature_is_left_alone() {
         let (mut w, area) = crate::test_support::world();
-        let p = holder(&mut w, area, crate::world::ObjectType::Placeable);
-        let c = holder(&mut w, area, crate::world::ObjectType::Creature);
+        let p = holder(&mut w, area, crate::world::state::object::ObjectType::Placeable);
+        let c = holder(&mut w, area, crate::world::state::object::ObjectType::Creature);
         for o in [p, crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000] {
             let (ok, stack) = clear_ability_list_run(&mut w, &[Value::Object(o), I(0)]);
             assert!(ok, "{o:#x}");
@@ -5656,7 +5661,7 @@ mod tests {
     #[test]
     fn clear_ability_list_0x0066a0d0_a_first_cell_no_object_fails() {
         let (mut w, area) = crate::test_support::world();
-        let c = holder(&mut w, area, crate::world::ObjectType::Creature);
+        let c = holder(&mut w, area, crate::world::state::object::ObjectType::Creature);
         let (ok, _) = clear_ability_list_run(&mut w, &[I(c as i32), I(0)]);
         assert!(!ok);
         assert_eq!(held(&w, c), [100, 101, 102, 103]);
@@ -5666,7 +5671,7 @@ mod tests {
     #[test]
     fn clear_ability_list_0x0066a0d0_a_kind_no_int_fails() {
         let (mut w, area) = crate::test_support::world();
-        let c = holder(&mut w, area, crate::world::ObjectType::Creature);
+        let c = holder(&mut w, area, crate::world::state::object::ObjectType::Creature);
         let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), Value::Float(1.0)]);
         assert!(!ok);
         assert_eq!(held(&w, c), [100, 101, 102, 103]);
@@ -5679,7 +5684,7 @@ mod tests {
         use crate::game::combat::abilities::ITEM;
         for kind in [ITEM, 5, -1] {
             let (mut w, area) = crate::test_support::world();
-            let c = holder(&mut w, area, crate::world::ObjectType::Creature);
+            let c = holder(&mut w, area, crate::world::state::object::ObjectType::Creature);
             let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), I(kind)]);
             assert!(ok);
             assert_eq!(held(&w, c), [100, 101, 102, 103], "kind {kind}");
@@ -5709,7 +5714,7 @@ mod tests {
     fn clear_ability_list_0x0071f160_empties_the_removed_abilities_quickslots() {
         use crate::gui::quickbar::QuickSlot;
         let (mut w, area) = crate::test_support::world();
-        let c = holder(&mut w, area, crate::world::ObjectType::Creature);
+        let c = holder(&mut w, area, crate::world::state::object::ObjectType::Creature);
         let bar = w.interface.quickbars.entry(c).or_default();
         bar.slots.insert((0, 0), QuickSlot::ability(100));
         bar.slots.insert((0, 1), QuickSlot::ability(103));
@@ -5728,7 +5733,7 @@ mod tests {
     #[test]
     fn clear_ability_list_0x0066a0d0_pushes_nothing() {
         let (mut w, area) = crate::test_support::world();
-        let c = holder(&mut w, area, crate::world::ObjectType::Creature);
+        let c = holder(&mut w, area, crate::world::state::object::ObjectType::Creature);
         let (ok, stack) = clear_ability_list_run(&mut w, &[Value::Object(c), I(2)]);
         assert!(ok);
         assert_eq!(stack, [I(5)]);
@@ -5815,7 +5820,7 @@ mod tests {
     fn get_can_level_up_0x0066b8a0_anything_not_a_creature_answers_zero() {
         let (mut w, area) = crate::test_support::world();
         let p = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "p",
             "p",
             area,
@@ -5922,7 +5927,7 @@ mod tests {
     fn set_can_level_up_0x00662ea0_anything_not_a_creature_is_left_alone() {
         let (mut w, area) = crate::test_support::world();
         let p = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "p",
             "p",
             area,
@@ -6037,7 +6042,7 @@ mod tests {
     fn set_auto_level_up_0x0066b900_anything_not_a_creature_changes_nothing() {
         let (mut w, area) = crate::test_support::world();
         let p = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "p",
             "p",
             area,
@@ -6136,7 +6141,7 @@ mod tests {
     fn get_auto_level_up_0x0066b980_anything_not_a_creature_answers_zero() {
         let (mut w, area) = crate::test_support::world();
         let p = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "p",
             "p",
             area,
@@ -6203,7 +6208,7 @@ mod tests {
         (ran, machine.stack().to_vec(), log)
     }
 
-    fn add_object(w: &mut crate::world::World, kind: crate::world::ObjectType) -> u32 {
+    fn add_object(w: &mut crate::world::World, kind: crate::world::state::object::ObjectType) -> u32 {
         let module = w.module();
         w.add(kind, "o", "o", module, crate::math::Vec3::ZERO)
     }
@@ -6214,7 +6219,7 @@ mod tests {
     #[test]
     fn open_store_0x0065a8b0_opens_the_store_screen_over_a_store() {
         let mut w = crate::world::World::default();
-        let store = add_object(&mut w, crate::world::ObjectType::Store);
+        let store = add_object(&mut w, crate::world::state::object::ObjectType::Store);
         let (ran, _, log) = open_store_run(&mut w, Value::Object(store));
         assert!(ran);
         assert_eq!(w.interface.store, Some(store));
@@ -6226,8 +6231,8 @@ mod tests {
     #[test]
     fn handle_message_open_store_message_0x007eb9d0_a_later_store_rebinds_the_token() {
         let mut w = crate::world::World::default();
-        let first = add_object(&mut w, crate::world::ObjectType::Store);
-        let second = add_object(&mut w, crate::world::ObjectType::Store);
+        let first = add_object(&mut w, crate::world::state::object::ObjectType::Store);
+        let second = add_object(&mut w, crate::world::state::object::ObjectType::Store);
         open_store_run(&mut w, Value::Object(first));
         assert_eq!(w.interface.store, Some(first));
         let (ran, _, log) = open_store_run(&mut w, Value::Object(second));
@@ -6244,7 +6249,7 @@ mod tests {
     #[test]
     fn handle_message_open_store_message_0x007eb9d0_asks_for_the_screen_each_time() {
         let mut w = crate::world::World::default();
-        let store = add_object(&mut w, crate::world::ObjectType::Store);
+        let store = add_object(&mut w, crate::world::state::object::ObjectType::Store);
         for _ in 0..2 {
             let (ran, _, log) = open_store_run(&mut w, Value::Object(store));
             assert!(ran);
@@ -6258,9 +6263,9 @@ mod tests {
     #[test]
     fn open_store_0x0065a8b0_an_object_that_is_no_store_opens_nothing() {
         let mut w = crate::world::World::default();
-        let store = add_object(&mut w, crate::world::ObjectType::Store);
+        let store = add_object(&mut w, crate::world::state::object::ObjectType::Store);
         let hero = w.hero();
-        let chest = add_object(&mut w, crate::world::ObjectType::Placeable);
+        let chest = add_object(&mut w, crate::world::state::object::ObjectType::Placeable);
         for o in [hero, chest] {
             let (ran, _, log) = open_store_run(&mut w, Value::Object(o));
             assert!(ran, "{o:#x} does not fail the command");
@@ -6277,7 +6282,7 @@ mod tests {
     #[test]
     fn open_store_0x0065a8b0_an_id_with_no_object_opens_nothing() {
         let mut w = crate::world::World::default();
-        let gone = add_object(&mut w, crate::world::ObjectType::Store);
+        let gone = add_object(&mut w, crate::world::state::object::ObjectType::Store);
         w.destroy(gone);
         for o in [crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000, gone] {
             let (ran, _, _) = open_store_run(&mut w, Value::Object(o));
@@ -6303,7 +6308,7 @@ mod tests {
     #[test]
     fn open_store_0x0065a8b0_pops_its_object_and_pushes_nothing() {
         let mut w = crate::world::World::default();
-        let store = add_object(&mut w, crate::world::ObjectType::Store);
+        let store = add_object(&mut w, crate::world::state::object::ObjectType::Store);
         let hero = w.hero();
         for o in [store, hero, crate::scripting::value::OBJECT_INVALID] {
             let (ran, stack, _) = open_store_run(&mut w, Value::Object(o));

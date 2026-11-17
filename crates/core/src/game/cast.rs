@@ -329,7 +329,7 @@ pub fn wants_action_bar(progress: &SubActionProgress) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// AnimationStepLength (0x006957A0) over the arcane horror's casts, its nodes' lengths from its files: Cast Direct
     /// (246, 1300 ms) runs on into Cast Direct end (290, 767 ms), Cast Area (247, 2267 ms) into Cast Area end (291), which it

@@ -9,7 +9,8 @@
 //! `Decay(self, 1)` (the end) are one [`step`] with `atEnd` false or true.
 
 use crate::scripting::functions::Functions;
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// `[0x00C021C8]`: the fade's length.
 pub const FADE_MS: f64 = 2000.0;
@@ -112,7 +113,7 @@ pub fn set_decay_delay(world: &mut World, creature: u32, ms: f64) {
 /// Whether the creature came from an area pool (+0xB60, `SavegameCreaturePoolName`): such a creature escapes the
 /// NoPermDeath refusal, is never decayed (`Decay`, 0x006B98E0) and gets no body bag unforced: its pool reference
 /// (`creature.pool`, the area pool of `world::pool`).
-pub(crate) fn pooled(o: &crate::world::Object) -> bool {
+pub(crate) fn pooled(o: &crate::world::state::object::Object) -> bool {
     o.creature.pool.is_some()
 }
 
@@ -1612,7 +1613,13 @@ mod corpse_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(c).unwrap().appearance = MADE_AS;
-        let bag = w.add(crate::world::ObjectType::Placeable, "bag", "bag", area, Vec3::ZERO);
+        let bag = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "bag",
+            "bag",
+            area,
+            Vec3::ZERO,
+        );
         w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
         assert_eq!(
             w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE),
@@ -1629,7 +1636,13 @@ mod corpse_tests {
             Some(&AT_FIRST_ASK),
             "kept"
         );
-        let orphan = w.add(crate::world::ObjectType::Placeable, "bag2", "bag2", area, Vec3::ZERO);
+        let orphan = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "bag2",
+            "bag2",
+            area,
+            Vec3::ZERO,
+        );
         w.get_mut(orphan).unwrap().state.insert("body_bag_of", GONE);
         cache_body_bag_appearance_type(&mut w, orphan, None);
         assert_eq!(w.get(orphan).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&0));
@@ -1651,7 +1664,13 @@ mod corpse_tests {
         let passed = creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(held).unwrap().appearance = HELD;
         w.get_mut(passed).unwrap().appearance = WIDE;
-        let bag = w.add(crate::world::ObjectType::Placeable, "bag", "bag", area, Vec3::ZERO);
+        let bag = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "bag",
+            "bag",
+            area,
+            Vec3::ZERO,
+        );
         w.get_mut(bag).unwrap().state.insert("body_bag_of", held as i32);
         cache_body_bag_appearance_type(&mut w, bag, Some(passed));
         assert_eq!(w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&WORD));

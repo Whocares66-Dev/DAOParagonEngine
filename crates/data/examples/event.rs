@@ -3,14 +3,17 @@
 //! type). The creature is made from its .utc (its EventScript, VarTable and appearance), the
 //! scripts and tables are the install's.
 use daolib_sys::{Creature, CreatureInt, CreatureText, Index, Ncs, TemplateVar};
-use paragon_core::{
-    scripting::{
-        decode::{Fields, op_of},
-        events::{EventData, Queued, Scripts, dispatch},
-        machine::{Instruction, Script},
-    },
-    world::{ObjectType, World, game::Data},
-};
+use paragon_core::scripting::decode::Fields;
+use paragon_core::scripting::decode::op_of;
+use paragon_core::scripting::events::EventData;
+use paragon_core::scripting::events::Queued;
+use paragon_core::scripting::events::Scripts;
+use paragon_core::scripting::events::dispatch;
+use paragon_core::scripting::machine::Instruction;
+use paragon_core::scripting::machine::Script;
+use paragon_core::world::World;
+use paragon_core::world::game::Data;
+use paragon_core::world::state::object::ObjectType;
 use std::collections::HashMap;
 use std::sync::Arc;
 

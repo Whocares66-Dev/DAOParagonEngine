@@ -53,7 +53,7 @@ pub fn band_of(distance: f32, previous: Option<i32>, cutscene: bool) -> i32 {
 /// of g_modelLodOrder that the object's unavailable levels leave free
 /// ([`crate::rendering::model_node::lod_level_from_band`]), and answers whether that level is another than the one held
 /// (0x00A5D60A). Only then does the creature run `UpdateAILevel` (0x0069F1AC). So a band whose level is the one held, as
-/// any band of a cut actor pinned to one level, changes nothing. None is the band -1 (a kept [`crate::world::NO_MODEL_LEVEL`]
+/// any band of a cut actor pinned to one level, changes nothing. None is the band -1 (a kept [`crate::rendering::model_lod_level::NO_MODEL_LEVEL`]
 /// handed back by [`World::restore_lod_state`]): band 0's row, and the level -1, none stored, where no level of it is free.
 ///
 /// Left: the band replaced by 0 while `EclipseGame` +0x258 is set (0x00695E0C-0x00695E14). That byte is cleared by the
@@ -92,7 +92,7 @@ mod tests {
     use crate::game::party::tests_support::OTHER_AREA;
     use crate::game::party::tests_support::banded_creature;
     use crate::math::Vec3;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// The model stores the level the band draws, not the band (0x00A5D5F0-0x00A5D61B): the band itself with no level
     /// unavailable, and the one free level of a model pinned to it.
@@ -105,7 +105,7 @@ mod tests {
             assert_eq!(band(&w, c), Some(b));
         }
         let pinned = banded_creature(&mut w);
-        w.get_mut(pinned).unwrap().unavailable_levels = crate::world::forced_unavailable_levels(2);
+        w.get_mut(pinned).unwrap().unavailable_levels = crate::rendering::model_lod_level::forced_unavailable_levels(2);
         set_band(&mut w, pinned, Some(0));
         assert_eq!(band(&w, pinned), Some(2));
         // Band 1's row is 1, 0, 2, 3 and level 1 is never free (0x00A5CB10): level 0.
@@ -119,7 +119,7 @@ mod tests {
     fn set_model_lod_level_0x00695e00_a_band_of_the_level_held_changes_nothing() {
         let mut w = World::default();
         let c = banded_creature(&mut w);
-        w.get_mut(c).unwrap().unavailable_levels = crate::world::forced_unavailable_levels(2);
+        w.get_mut(c).unwrap().unavailable_levels = crate::rendering::model_lod_level::forced_unavailable_levels(2);
         set_band(&mut w, c, Some(0));
         assert_eq!(ai_level(&w, c), 2);
         w.get_mut(c).unwrap().area = OTHER_AREA;
@@ -146,7 +146,7 @@ mod tests {
         assert_eq!(ai_level(&w, c), 2);
         set_band(&mut w, c, Some(3));
         assert_eq!(ai_level(&w, c), 1);
-        w.get_mut(c).unwrap().unavailable_levels = crate::world::forced_unavailable_levels(0);
+        w.get_mut(c).unwrap().unavailable_levels = crate::rendering::model_lod_level::forced_unavailable_levels(0);
         set_band(&mut w, c, Some(3));
         assert_eq!(band(&w, c), Some(0));
         assert_eq!(ai_level(&w, c), 3);
@@ -157,7 +157,7 @@ mod tests {
     fn set_model_lod_level_0x00695e00_no_level_free_stores_the_band() {
         let mut w = World::default();
         let c = banded_creature(&mut w);
-        w.get_mut(c).unwrap().unavailable_levels = crate::world::MODEL_LEVELS;
+        w.get_mut(c).unwrap().unavailable_levels = crate::rendering::model_lod_level::MODEL_LEVELS;
         for b in [3, 2, 1, 0] {
             set_band(&mut w, c, Some(b));
             assert_eq!(band(&w, c), Some(b));
@@ -174,7 +174,7 @@ mod tests {
         assert_eq!(band(&w, c), Some(0));
         assert_eq!(ai_level(&w, c), 3);
         let pinned = banded_creature(&mut w);
-        w.get_mut(pinned).unwrap().unavailable_levels = crate::world::forced_unavailable_levels(3);
+        w.get_mut(pinned).unwrap().unavailable_levels = crate::rendering::model_lod_level::forced_unavailable_levels(3);
         set_band(&mut w, pinned, None);
         assert_eq!(band(&w, pinned), Some(3));
         assert_eq!(ai_level(&w, pinned), 1);
@@ -188,7 +188,7 @@ mod tests {
         let c = banded_creature(&mut w);
         set_band(&mut w, c, Some(0));
         assert_eq!(ai_level(&w, c), 3);
-        w.get_mut(c).unwrap().unavailable_levels = crate::world::MODEL_LEVELS;
+        w.get_mut(c).unwrap().unavailable_levels = crate::rendering::model_lod_level::MODEL_LEVELS;
         set_band(&mut w, c, None);
         assert_eq!(band(&w, c), None);
         assert_eq!(ai_level(&w, c), 1);
@@ -206,7 +206,7 @@ mod tests {
         set_band(&mut w, c, Some(3));
         assert_eq!(band(&w, c), Some(3));
         let pinned = banded_creature(&mut w);
-        w.get_mut(pinned).unwrap().unavailable_levels = crate::world::forced_unavailable_levels(3);
+        w.get_mut(pinned).unwrap().unavailable_levels = crate::rendering::model_lod_level::forced_unavailable_levels(3);
         set_band(&mut w, pinned, Some(0));
         assert_eq!(band(&w, pinned), Some(3));
     }
@@ -350,7 +350,9 @@ mod party_tests {
     /// 1 once removed from either (`RemoveNonPartyFollower` 0x00631E80, `CCParty::Remove` 0x0063791A).
     #[test]
     fn lod_class_0x00618a90_follows_the_party_and_follower_lists() {
-        use crate::world::{LOD_CLASS_CONSTRUCTED, LOD_CLASS_LEFT, LOD_CLASS_PARTY};
+        use crate::rendering::model_lod_level::LOD_CLASS_CONSTRUCTED;
+        use crate::rendering::model_lod_level::LOD_CLASS_LEFT;
+        use crate::rendering::model_lod_level::LOD_CLASS_PARTY;
         let (mut w, members) = party_of(1, Vec3::new(1.0, 0.0, 0.0));
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;

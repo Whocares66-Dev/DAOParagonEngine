@@ -783,7 +783,7 @@ impl Casting {
             let look_ahead = self.melee
                 && f.world
                     .get(target)
-                    .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+                    .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
             if let Some(status) = host.walk(f.world, &mut self.approach, object, goal, look_ahead, stop_left, true) {
                 self.end(f, host, object, status);
                 return (None, None);
@@ -1206,7 +1206,7 @@ impl Casting {
 mod tests {
     use super::*;
     use crate::game::carrier::recorded::Recorded;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     impl UseHost for Recorded {
         fn plays_clips(&self) -> bool {

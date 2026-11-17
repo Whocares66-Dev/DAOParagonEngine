@@ -17,8 +17,9 @@
 //!
 //! Slots are compared as the exe does: ids, -1 for none.
 
-use super::{ObjectType, World};
+use super::World;
 use crate::math::Vec3;
+use crate::world::state::object::ObjectType;
 
 /// A pool's slot not yet filled (`CCArea::CreatePool` writes -1).
 pub const EMPTY_SLOT: u32 = u32::MAX;

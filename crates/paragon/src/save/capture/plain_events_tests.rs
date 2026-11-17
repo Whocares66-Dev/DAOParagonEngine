@@ -82,7 +82,7 @@ fn plain_events_of_every_type_survive_a_save() {
     };
     let read: Vec<SavedEvent> = loaded
         .iter()
-        .filter(|e| e.script.is_some() || paragon_core::world::SAVED_PLAIN_EVENTS.contains(&e.id))
+        .filter(|e| e.script.is_some() || paragon_core::world::state::ai_master::SAVED_PLAIN_EVENTS.contains(&e.id))
         .cloned()
         .collect();
     assert_eq!(read.len(), loaded.len() - 1, "the type with no case is deleted on load");

@@ -12,7 +12,8 @@ use crate::math::Vec3;
 use crate::scripting::events::{EventData, Queued};
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// m2da_base's `VFX Persistent`, `persistent.gda`: an area's shape by its row.
 const TABLE_PERSISTENT: i32 = 96;
@@ -219,7 +220,7 @@ pub(crate) fn listed(world: &World, creature: u32, region: u32) -> bool {
 /// listed in the area of effect; none for an id that is not one. In the list's own order, the order the creatures joined
 /// the area (`AddToObjectLists` 0x00682450 adds a creature, type 6, 7 or 9, to it by 0x00682420, a push where absent: the call at 0x0068243f; the type switch
 /// of 0x00682450 reaches it at 0x00682480;
-/// the walk by index at 0x007E5E90, `GetCreaturesInside` 0x007E5E60, called at 0x00672DF9): [`crate::world::Object::area_joined`].
+/// the walk by index at 0x007E5E90, `GetCreaturesInside` 0x007E5E60, called at 0x00672DF9): [`crate::world::state::object::Object::area_joined`].
 pub(crate) fn creatures_in(world: &World, aoe: u32) -> Vec<u32> {
     let Some(area) = world.get(aoe).filter(|o| o.aoe.is_some()).map(|o| o.area) else {
         return Vec::new();
@@ -1046,7 +1047,7 @@ impl Functions<'_> {
     /// (its id is among the area's objects, 0x007E6100). Else it leaves its old area (`CCObject::SetLocation`'s slot
     /// 64, 0x007E5670: EXIT now to those listed and inside) and takes the place (`SetPosition` 0x00695540 at 0x00696FD4,
     /// in no area then, so its scan does nothing) and the area, joining its lists as the latest (`CCArea::AddObject`
-    /// 0x0068BF90 at 0x00697001, [`crate::world::add_to_object_lists`]); its rectangle's corners are laid again, and
+    /// 0x0068BF90 at 0x00697001, [`crate::world::area_objects::add_to_object_lists`]); its rectangle's corners are laid again, and
     /// the join's scan runs (ENTER to those inside). The cells one at a location counts on the area's walk grid
     /// (0x007E6286-0x007E63B5) are [`sync_walk_grid`]'s, which the host runs on the grid it holds.
     fn join_area(&mut self, aoe: u32, area: u32, at: Vec3) {
@@ -1057,7 +1058,7 @@ impl Functions<'_> {
         if let Some(o) = self.world.get_mut(aoe) {
             o.position = at;
         }
-        crate::world::add_to_object_lists(self.world, aoe, area);
+        crate::world::area_objects::add_to_object_lists(self.world, aoe, area);
         if let Some(o) = self.world.get_mut(aoe) {
             let facing = o.facing();
             if let Some(a) = o.aoe.as_mut() {
@@ -3641,7 +3642,7 @@ mod tests {
     /// An object of `kind` put in `area` at `at` (joining its list now, `AddToObjectLists` 0x00682450), alive.
     fn joined_at(w: &mut World, kind: ObjectType, area: u32, at: Vec3) -> u32 {
         let id = w.add(kind, "o", "o", OBJECT_INVALID, at);
-        crate::world::add_to_object_lists(w, id, area);
+        crate::world::area_objects::add_to_object_lists(w, id, area);
         w.set_dead_for_test(id, false);
         id
     }
@@ -4553,8 +4554,9 @@ mod trigger_membership_tests {
     use crate::math::Vec2;
     use crate::math::Vec3;
     use crate::scripting::commands::{IS_IN_TRIGGER, SET_CREATURE_PROPERTY, SET_OBJECT_ACTIVE, SET_POSITION};
+    use crate::scripting::value::Value;
     use crate::test_support::{call, call_counted, creature, events, set_health, world};
-    use crate::{scripting::value::Value, world::ObjectType};
+    use crate::world::state::object::ObjectType;
 
     /// script.ldf's `EVENT_TYPE_ENTER` and `EVENT_TYPE_EXIT`.
     const ENTER: i32 = 8;

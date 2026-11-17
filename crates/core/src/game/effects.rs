@@ -40,7 +40,8 @@ pub mod projectiles;
 mod tests;
 
 use crate::scripting::functions::Functions;
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 use death::finish_death;
 
 /// The type byte of an effect's handle (ENGINE_STRUCTURE_3, 0x10 up).
@@ -561,7 +562,7 @@ pub fn on_anim_event_deathblow_damage(f: &mut Functions<'_>, object: u32, text: 
     let Some(appearance) = f
         .world
         .get(object)
-        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         .map(|o| o.appearance)
     else {
         return;
@@ -595,7 +596,7 @@ pub fn on_anim_event_decapitate_vfx(f: &mut Functions<'_>, object: u32) {
     let Some(appearance) = f
         .world
         .get(object)
-        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         .map(|o| o.appearance)
     else {
         return;
@@ -823,8 +824,10 @@ pub fn held_pictures(world: &crate::world::World, object: u32) -> Vec<(i32, i64)
 pub fn s_effects_holder_create_visual(world: &crate::world::World, object: u32, graphics_placed: bool) -> bool {
     let Some(o) = world.get(object) else { return false };
     let area = match (o.kind, &o.item) {
-        (crate::world::ObjectType::Item, Some(item)) => world.object(item.owner).and_then(|_| world.area(item.owner)),
-        (crate::world::ObjectType::Item, None) => None,
+        (crate::world::state::object::ObjectType::Item, Some(item)) => {
+            world.object(item.owner).and_then(|_| world.area(item.owner))
+        }
+        (crate::world::state::object::ObjectType::Item, None) => None,
         _ => world.area(object),
     };
     area.is_some() && graphics_placed

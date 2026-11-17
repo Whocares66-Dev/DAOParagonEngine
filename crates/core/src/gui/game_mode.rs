@@ -415,14 +415,13 @@ mod gui_host_tests {
 //
 // The game mode controller's contracts: what a request does when it is made, and what a mode's enter or leave does.
 mod game_modes_tests {
+    use crate::game::effects::EffectData;
     use crate::game_modes::screens::saving_enabled;
+    use crate::gui::GameMode;
     use crate::gui::mode_effects::leave_resets_camera;
     use crate::math::Vec3;
-    use crate::{
-        game::effects::EffectData,
-        gui::GameMode,
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// `switch_mode_clears_the_stack_for_the_pregame_mode`: 0x00641EA7, the mode 8 test, then `ClearRequests`: the
     /// requests behind the one taken are dropped at the switch.

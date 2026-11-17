@@ -42,7 +42,7 @@ mod tests {
     use crate::scripting::commands::SET_CREATURE_MONEY;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// The money notice (`Notifications::AddMoney`) is raised for a member of the active party, with bNotify and a
     /// change: AddGold's amount (0x0066AC04), SetGold's difference (0x0066AB16); never for a creature outside the party.

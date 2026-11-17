@@ -36,8 +36,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::scripting::functions::Functions;
+use crate::world::World;
 use crate::world::game::Data;
-use crate::world::{Object, ObjectType, World};
+use crate::world::state::object::Object;
+use crate::world::state::object::ObjectType;
 
 /// script.ldf's `PROPERTY_VALUE_*`.
 pub(crate) const TOTAL: i32 = 1;
@@ -6630,7 +6632,10 @@ mod tests {
         }
         let mut w = World::default();
         let hero = w.hero();
-        w.get_mut(hero).unwrap().state.remove(crate::world::CHAR_TYPE);
+        w.get_mut(hero)
+            .unwrap()
+            .state
+            .remove(crate::world::creature::char_type::CHAR_TYPE);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Heroic);
         let rows = f.property_rows();
@@ -6639,7 +6644,11 @@ mod tests {
             (Kind::Depletable, 1)
         );
         assert!(!rows.contains_key(&PARTY_FIRST), "no hero set up: no party rows");
-        f.world.get_mut(hero).unwrap().state.insert(crate::world::CHAR_TYPE, 1);
+        f.world
+            .get_mut(hero)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::char_type::CHAR_TYPE, 1);
         assert!(f.property_rows().contains_key(&PARTY_FIRST));
     }
     /// Definitions tables whose row IDs are not their indices. properties.gda: four attributes, Min 0, Max 1000. HeroicStats
@@ -6707,7 +6716,10 @@ mod tests {
         let c = creature(&mut w);
         if !hero {
             let h = w.hero();
-            w.get_mut(h).unwrap().state.remove(crate::world::CHAR_TYPE);
+            w.get_mut(h)
+                .unwrap()
+                .state
+                .remove(crate::world::creature::char_type::CHAR_TYPE);
         }
         let mut f = Functions::new(&mut w);
         f.data = Some(&HeroicDefinitions);

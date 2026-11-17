@@ -5,14 +5,13 @@
 use crate::math::Vec3;
 use std::sync::Arc;
 
-use crate::{
-    scripting::{
-        functions::Functions,
-        machine::{Machine, Op, Script},
-        value::Value,
-    },
-    world::{ObjectType, World},
-};
+use crate::scripting::functions::Functions;
+use crate::scripting::machine::Machine;
+use crate::scripting::machine::Op;
+use crate::scripting::machine::Script;
+use crate::scripting::value::Value;
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// A world, its area, and the hero in it, inactive (it perceives and is perceived by none, and takes no turn of its own).
 pub(crate) fn world() -> (World, u32) {

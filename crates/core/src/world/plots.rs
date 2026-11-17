@@ -19,6 +19,9 @@ use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
+pub mod journal;
+pub mod plot_manager;
+
 /// script.ldf's `EVENT_TYPE_SET_PLOT` and `EVENT_TYPE_GET_PLOT`.
 pub const SET_PLOT: i32 = 27;
 pub const GET_PLOT: i32 = 28;
@@ -137,9 +140,9 @@ pub const PLOT_GROUP_TYPE: i32 = 14;
 /// marked resref (0x407E). The groups are the caller's, already in the journal.
 pub fn read_from_save(
     f: &mut Functions<'_>,
-    active: Vec<crate::world::JournalEntry>,
-    completed: Vec<crate::world::JournalEntry>,
-    bare: Vec<crate::world::JournalEntry>,
+    active: Vec<crate::world::plots::journal::JournalEntry>,
+    completed: Vec<crate::world::plots::journal::JournalEntry>,
+    bare: Vec<crate::world::plots::journal::JournalEntry>,
     story_text: u32,
     marked: &str,
 ) {
@@ -160,7 +163,7 @@ pub fn read_from_save(
     f.world
         .journal
         .bare
-        .extend(bare.into_iter().map(|e| crate::world::JournalEntry {
+        .extend(bare.into_iter().map(|e| crate::world::plots::journal::JournalEntry {
             resref: e.resref,
             title: e.title,
             text: e.text,
@@ -401,7 +404,7 @@ impl Functions<'_> {
             .unwrap_or_else(|| resref.clone());
         // `Journal::IsInPlotList` (0x006EBB70) compares each entry's resref with `std::operator==` (0x004C0DE0, the test at
         // 0x006EBBD3): exact, case and all.
-        let listed = |j: &crate::world::Journal, r: &str| j.active.iter().any(|e| e.resref == r);
+        let listed = |j: &crate::world::plots::journal::Journal, r: &str| j.active.iter().any(|e| e.resref == r);
         // `top` (0x0075FEB1 to 0x0075FED8): no parent, or the parent in the journal's PlotGroups (Journal::IsInPlotGroups
         // 0x006EBAC0, a case-insensitive name test). PlotGroups is filled by the plot manager's load (0x0075DB80, from
         // CCParty::EnsurePlotManager 0x0062EBC0) with every plot of entry type 14 (Plots::IsPlotGroupType 0x0075BCA0) through
@@ -524,8 +527,8 @@ impl Functions<'_> {
     /// 0x0076000E and 0x00760006, kept at the entry's +0x110 and +0x180), no group (UpdateEntry's new-entry branch makes a parent
     /// that is a plot group the group, [`Self::file_entry`]). It is marked updated: UpdateEntry's +0x170 is the ninth argument's byte,
     /// SetPlotFlag's 1 (`0075ffe8 MOV byte ptr [ESP+0x33],0x1`, pushed first at `0075fffb PUSH ECX`; the eighth, +0x138, its 0).
-    fn entry_of(&self, data: &PlotData, flag: &PlotFlagData) -> crate::world::JournalEntry {
-        crate::world::JournalEntry {
+    fn entry_of(&self, data: &PlotData, flag: &PlotFlagData) -> crate::world::plots::journal::JournalEntry {
+        crate::world::plots::journal::JournalEntry {
             resref: data.resref.clone(),
             parent: data.parent.clone(),
             title: Some(data.name).filter(|n| *n != u32::MAX),
@@ -552,7 +555,7 @@ impl Functions<'_> {
     /// neither is a literal text (+0x26 clear), else by the text, a plot whose name has no text being named by its resref
     /// (`SetPlotFlag` sets the LocString's text to it, 0x0075FE92..0x0075FEAC, which makes the compare one of texts). The
     /// byte +0x24 must be alike either way; the host keeps no such byte, every entry's being the same.
-    fn entry_name(&self, e: &crate::world::JournalEntry) -> Result<u32, String> {
+    fn entry_name(&self, e: &crate::world::plots::journal::JournalEntry) -> Result<u32, String> {
         match e.title.map(|t| (t, self.text_of(t))) {
             Some((id, text)) if !text.is_empty() => Ok(id),
             _ => Err(e.resref.clone()),
@@ -561,11 +564,15 @@ impl Functions<'_> {
 
     /// An entry's name text as `LocString::GetText` (0x004D1EB0) of its +0x80 gives it: the string id's text, or the resref
     /// for a name with none (the text `SetPlotFlag` gave the LocString, [`Self::entry_name`]).
-    fn entry_name_text(&self, e: &crate::world::JournalEntry) -> String {
+    fn entry_name_text(&self, e: &crate::world::plots::journal::JournalEntry) -> String {
         self.entry_name(e).map_or_else(|r| r, |id| self.text_of(id))
     }
 
-    fn same_name(&self, a: &crate::world::JournalEntry, b: &crate::world::JournalEntry) -> bool {
+    fn same_name(
+        &self,
+        a: &crate::world::plots::journal::JournalEntry,
+        b: &crate::world::plots::journal::JournalEntry,
+    ) -> bool {
         match (self.entry_name(a), self.entry_name(b)) {
             (Ok(x), Ok(y)) => x == y,
             _ => self.entry_name_text(a) == self.entry_name_text(b),
@@ -574,7 +581,11 @@ impl Functions<'_> {
 
     /// `Journal::FindEntryIndexByName` (0x006EB9B0): the index of the first entry in the list whose name (the LocString at
     /// +0x80) is the key's by [`Self::same_name`], scanning from the front; none (the exe's -1) when no entry matches.
-    fn find_by_name(&self, list: &[crate::world::JournalEntry], entry: &crate::world::JournalEntry) -> Option<usize> {
+    fn find_by_name(
+        &self,
+        list: &[crate::world::plots::journal::JournalEntry],
+        entry: &crate::world::plots::journal::JournalEntry,
+    ) -> Option<usize> {
         list.iter().position(|e| self.same_name(e, entry))
     }
 
@@ -592,7 +603,7 @@ impl Functions<'_> {
     /// `Journal::UpdateEntry` (0x006F5040) of an entry's nine fields, as its callers pass them (resref, name, text, parent,
     /// area tag, offer, group, completed and Updated: `006f5115..006f51cd`): nothing where the name is in CompletedPlots; the
     /// text and Updated set on the PlotList entry of that name (`006f50d7`, `006f50ea PUSH 0x1`); else filed anew.
-    fn update_or_file(&mut self, entry: crate::world::JournalEntry) {
+    fn update_or_file(&mut self, entry: crate::world::plots::journal::JournalEntry) {
         if self.find_by_name(&self.world.journal.completed, &entry).is_some() {
             return;
         }
@@ -616,7 +627,7 @@ impl Functions<'_> {
     /// (+0x148, `006f51ed`), whose id is assigned if unset (`FindGroup` 0x006F13B0, `PlotGroup::AssignIdIfUnset` 0x006EB5C0 at
     /// 0x006F5200), and the parent (+0xE8) is left the constructor's ""; any other parent is the entry's (`006f5207 MOV
     /// EDX,[ESI+0xe8]`), its group the one given. So an entry given a group and no parent, as a save's are, numbers no group.
-    pub fn file_entry(&mut self, mut entry: crate::world::JournalEntry) {
+    pub fn file_entry(&mut self, mut entry: crate::world::plots::journal::JournalEntry) {
         if !entry.parent.is_empty() && self.in_plot_groups(&entry.parent) {
             entry.group = std::mem::take(&mut entry.parent);
             self.world.journal.assign_id_if_unset(&entry.group);
@@ -633,7 +644,7 @@ impl Functions<'_> {
                 let part = self.world.journal.bare[at].clone();
                 // The sweep files it through UpdateEntry again with its resref, name, text, parent, area tag and offer, the
                 // group "" (`006f52c5`, the L"" at 0x00ADEF14), completed 0 (`006f52c0`) and Updated 1 (`006f52bb`).
-                self.update_or_file(crate::world::JournalEntry {
+                self.update_or_file(crate::world::plots::journal::JournalEntry {
                     group: String::new(),
                     completed: false,
                     updated: true,
@@ -680,7 +691,7 @@ impl Functions<'_> {
         let resref = journal.active[at].resref.clone();
         // The chain's root: `FindEntryIndexByResRef` of the parent, repeated while it finds one. (The exe has no bound; one
         // is kept so a list that names itself a parent can't hang the walk.)
-        let root_of = |list: &[crate::world::JournalEntry], mut e: usize| {
+        let root_of = |list: &[crate::world::plots::journal::JournalEntry], mut e: usize| {
             for _ in 0..list.len() {
                 match list.iter().position(|p| p.resref == list[e].parent) {
                     Some(p) => e = p,
@@ -836,9 +847,12 @@ impl Functions<'_> {
     }
 }
 
-impl crate::world::Journal {
+impl crate::world::plots::journal::Journal {
     /// `Journal::FindEntryIndexByResRef` (0x006EBA40): the first entry of the list whose resref is the one given, exactly.
-    pub fn find_entry_index_by_resref(list: &[crate::world::JournalEntry], resref: &str) -> Option<usize> {
+    pub fn find_entry_index_by_resref(
+        list: &[crate::world::plots::journal::JournalEntry],
+        resref: &str,
+    ) -> Option<usize> {
         list.iter().position(|e| e.resref == resref)
     }
 
@@ -902,7 +916,7 @@ pub fn load_plot_resources_takes(
 /// neither skipping the other. After the last resource the group with no resref is added (`AddPlotGroup("", 0x557F7)`,
 /// 0x0075E281) and the codex entries are sorted (`Journal::SortCodexEntries` 0x006F5750, CALL 0x0075E2AF).
 pub fn load_plot_resources<'a>(
-    journal: &mut crate::world::Journal,
+    journal: &mut crate::world::plots::journal::Journal,
     codex_types: &[i32],
     plots: impl IntoIterator<Item = &'a Arc<PlotData>>,
 ) {
@@ -914,7 +928,7 @@ pub fn load_plot_resources<'a>(
             journal.add_plot_group(&p.resref, p.name);
         }
     }
-    journal.add_plot_group("", crate::world::UNSORTED_QUESTS_NAME);
+    journal.add_plot_group("", crate::world::plots::journal::UNSORTED_QUESTS_NAME);
     journal.codex.sort_codex_entries();
 }
 
@@ -952,12 +966,12 @@ mod tests {
     use crate::scripting::events::Scripts;
     use crate::scripting::machine::{Op, Pair, Script};
     use crate::scripting::value::OBJECT_INVALID;
-    use crate::world::{
-        JournalEntry,
-        game::Data,
-        plots::{PlotData, PlotFlagData},
-    };
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::game::Data;
+    use crate::world::plots::PlotData;
+    use crate::world::plots::PlotFlagData;
+    use crate::world::plots::journal::JournalEntry;
+    use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -1289,7 +1303,8 @@ mod tests {
     mod load_plot_resources_0x0075db80 {
         use super::*;
         use crate::world::codex::Codex;
-        use crate::world::{Journal, UNSORTED_QUESTS_NAME};
+        use crate::world::plots::journal::Journal;
+        use crate::world::plots::journal::UNSORTED_QUESTS_NAME;
 
         /// A codex type of the tests' plottypes.
         const CODEX: i32 = 5;
@@ -1527,7 +1542,7 @@ mod tests {
     mod alerts {
         use super::*;
         use crate::gui::{QuestBanner, QuestNotice};
-        use crate::world::JournalEntry;
+        use crate::world::plots::journal::JournalEntry;
 
         /// Flags: 0 text; 1 text, ends; 2 text; 3 no text, ends; 5 text (the board's VisibleFlag of "board_top").
         /// (resref, entry type, parent, priority)
@@ -2930,7 +2945,9 @@ mod tests {
 #[cfg(test)]
 mod journal_tests {
     use crate::scripting::functions::Functions;
-    use crate::world::{Journal, JournalEntry, World};
+    use crate::world::World;
+    use crate::world::plots::journal::Journal;
+    use crate::world::plots::journal::JournalEntry;
 
     fn entry(resref: &str, group: &str) -> JournalEntry {
         JournalEntry {
@@ -3452,7 +3469,7 @@ mod journal_tests {
             u32::MAX,
             "",
         );
-        let kept = |e: &crate::world::JournalEntry| (e.area.clone(), e.offer_id.clone());
+        let kept = |e: &crate::world::plots::journal::JournalEntry| (e.area.clone(), e.offer_id.clone());
         assert_eq!(
             w.journal.active.iter().map(kept).collect::<Vec<_>>(),
             [(AREA.into(), OFFER.into())]
@@ -3840,7 +3857,10 @@ mod journal_tests {
             .map(|e| (e.resref.as_str(), e.parent.as_str(), e.group.as_str()))
             .collect();
         assert_eq!(filed, [("part", "quest", "grp"), ("q", "", "grp")]);
-        assert_eq!(w.journal.groups[0].priority, crate::world::PLOT_GROUP_UNSET);
+        assert_eq!(
+            w.journal.groups[0].priority,
+            crate::world::plots::journal::PLOT_GROUP_UNSET
+        );
     }
 
     /// `Journal::UpdateEntry` (0x006F5040): with no plot marked (+0xD8 null, 006f5238) the new entry's resref is marked
@@ -4171,7 +4191,8 @@ mod codex_flag_tests {
     mod get_flag_ends_plot {
         use super::*;
         use crate::scripting::value::OBJECT_INVALID;
-        use crate::world::{JournalEntry, game::Data};
+        use crate::world::game::Data;
+        use crate::world::plots::journal::JournalEntry;
 
         /// A quest "quest" (type 1, no parent), its flags 0, 1 and 2 all with journal text, flag 1 alone ending the plot.
         struct Ending;
@@ -4246,8 +4267,8 @@ mod codex_flag_tests {
         use crate::scripting::events::Scripts;
         use crate::scripting::machine::{Op, Script};
         use crate::scripting::value::OBJECT_INVALID;
-        use crate::world::ObjectType;
         use crate::world::game::Data;
+        use crate::world::state::object::ObjectType;
         use std::collections::HashMap;
 
         /// The scripts by name.
@@ -4967,7 +4988,7 @@ mod codex_flag_tests {
             set(&mut w, "quest", 0);
             assert_eq!(
                 w.journal.active,
-                [crate::world::JournalEntry {
+                [crate::world::plots::journal::JournalEntry {
                     resref: "quest".into(),
                     title: Some(7),
                     text: Some(20),
@@ -4995,7 +5016,7 @@ mod codex_flag_tests {
             assert!(w.journal.active.is_empty());
             assert_eq!(
                 w.journal.bare,
-                [crate::world::JournalEntry {
+                [crate::world::plots::journal::JournalEntry {
                     resref: "part".into(),
                     parent: "away".into(),
                     title: Some(7),

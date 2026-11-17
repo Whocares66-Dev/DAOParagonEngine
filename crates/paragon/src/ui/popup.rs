@@ -238,7 +238,7 @@ mod tests {
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         let a = w.add(
-            paragon_core::world::ObjectType::Creature,
+            paragon_core::world::state::object::ObjectType::Creature,
             "a",
             "",
             here,

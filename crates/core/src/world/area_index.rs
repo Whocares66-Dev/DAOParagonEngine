@@ -1889,7 +1889,7 @@ mod area_load_tests {
     fn read_creature_list_0x00683820_skips_a_saved_creature_the_world_holds() {
         let mut world = crate::world::World::default();
         let member = world.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "alistair",
             "gen00fl_alistair",
             0,

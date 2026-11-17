@@ -197,7 +197,7 @@ mod tests {
             let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
             let here = w.get(w.hero()).unwrap().area;
             w.add(
-                paragon_core::world::ObjectType::Creature,
+                paragon_core::world::state::object::ObjectType::Creature,
                 "wielder",
                 "",
                 here,

@@ -10,7 +10,7 @@
 //! `Location` and their kin map at the boundary ([`crate::game::commands::mirror_facing`], DAOLib
 //! dev/script_commands/posorient.md).
 //!
-//! `CCObject`, the base of every object, is held as [`crate::world::Object`] and these modules; its functions by address:
+//! `CCObject`, the base of every object, is held as [`crate::world::state::object::Object`] and these modules; its functions by address:
 //! - `GetNameText` 0x00640310: Object.strings["name"] (SetName/GetName).
 //! - `SetOrientation` 0x00694CE0: Object.facing in degrees, vector (-sin, cos) (objects.rs head, commands/interact.rs).
 //! - `CreateAnimBase` 0x00694DB0: host model/animation set; cited combat/functions.rs.
@@ -92,14 +92,14 @@ pub fn get_height(
 ) -> f32 {
     let Some(o) = world.get(id) else { return 0.0 };
     match o.kind {
-        crate::world::ObjectType::Creature => {
+        crate::world::state::object::ObjectType::Creature => {
             let gender = o.state.get("gender").copied().unwrap_or(0);
             crate::world::area::height_from_apr_base(
                 |column| data.and_then(|d| d.m2da_float(crate::TABLE_APPEARANCE, column, o.appearance, "")),
                 gender,
             )
         }
-        crate::world::ObjectType::Placeable if has_model => {
+        crate::world::state::object::ObjectType::Placeable if has_model => {
             // 0x0074CCC6 `PUSH 0x5d`: placeable_types.
             let table = data.and_then(|d| d.m2da_float(93, "Height", o.appearance, ""));
             placeables::model_top_height(table, None, o.position.z)
@@ -117,9 +117,9 @@ pub fn get_height(
 /// Left: the fourth float of the copy (+0x12C, the position vector's padding), which no caller reads, Paragon's position
 /// being three floats; and the re-ask of `ApproachMelee` after a barred path (0x007AA81E, the 5th argument 1), which only a
 /// target that is the walker's path blocker gets, and that is a placeable (`CCCreature::PathBlocker` 0x006A7E10).
-pub fn melee_ring_spot(target: &crate::world::Object) -> Option<crate::math::Vec3> {
+pub fn melee_ring_spot(target: &crate::world::state::object::Object) -> Option<crate::math::Vec3> {
     match target.kind {
-        crate::world::ObjectType::Creature | crate::world::ObjectType::Placeable => None,
+        crate::world::state::object::ObjectType::Creature | crate::world::state::object::ObjectType::Placeable => None,
         _ => Some(target.position),
     }
 }

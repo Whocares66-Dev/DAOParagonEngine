@@ -339,7 +339,7 @@ mod tests {
         let mut app = app();
         let mut script = app.world_mut().resource_mut::<crate::scripting::ScriptWorld>();
         let id = script.0.add(
-            paragon_core::world::ObjectType::Creature,
+            paragon_core::world::state::object::ObjectType::Creature,
             "c",
             "c",
             0,

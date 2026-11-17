@@ -39,7 +39,7 @@ use crate::scripting::events::EventData;
 use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
-use crate::world::ObjectType;
+use crate::world::state::object::ObjectType;
 
 /// `itemprps.IPType`: passive on the wearer, on hit.
 const IP_PASSIVE: i32 = 1;

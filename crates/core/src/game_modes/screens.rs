@@ -644,7 +644,7 @@ pub fn death_resurrect(world: &mut World) -> bool {
     let controlled = crate::game::party::selection::controlled(world);
     if !world
         .get(controlled)
-        .is_some_and(|c| c.kind == crate::world::ObjectType::Creature)
+        .is_some_and(|c| c.kind == crate::world::state::object::ObjectType::Creature)
     {
         return false;
     }
@@ -690,7 +690,7 @@ pub fn pushed_over_death(kept: bool, mode: GameMode, any_screen: bool) -> bool {
 mod tests {
     use super::*;
     use crate::math::Vec3;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     fn follower(world: &mut World, tag: &str, state: i32) -> u32 {
         let area = world.module();
@@ -2050,7 +2050,13 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let a = w.add(crate::world::ObjectType::Creature, "a", "", here, Vec3::ZERO);
+        let a = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "a",
+            "",
+            here,
+            Vec3::ZERO,
+        );
         assert!(crate::game::party::selection::set_selection(&mut w, a, false));
         let e = module_presave_event(&w).expect("a controlled creature");
         assert_eq!((e.kind, e.creator, e.target), (MODULE_PRESAVE, a, w.module()));

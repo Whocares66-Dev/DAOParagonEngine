@@ -1664,7 +1664,13 @@ mod tests {
     #[test]
     fn use_plot_action_message_0x006fc480_goes_to_the_creatures_area() {
         let (mut w, hero, _) = clicking();
-        let other = w.add(crate::world::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let other = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "b",
+            "b",
+            w.module(),
+            Vec3::ZERO,
+        );
         w.get_mut(hero).unwrap().area = other;
         let (to, _) = handle_message_use_plot_action_message(&w, 0).unwrap();
         assert_eq!(to, other);

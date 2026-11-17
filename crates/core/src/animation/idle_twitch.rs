@@ -637,7 +637,7 @@ mod idle_twitch_tests {
         elapsed_ms: i32,
         combat_trees: bool,
         data: &dyn crate::world::game::Data,
-        setup: impl FnOnce(&mut crate::world::Object),
+        setup: impl FnOnce(&mut crate::world::state::object::Object),
     ) -> Pass {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, at);

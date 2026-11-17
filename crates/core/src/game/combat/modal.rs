@@ -34,7 +34,7 @@
 
 use crate::scripting::events::EventData;
 use crate::scripting::functions::Functions;
-use crate::world::ObjectType;
+use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EFFECT_TYPE_SHAPECHANGE`.
 pub const TYPE_SHAPECHANGE: i32 = 1004;
@@ -126,7 +126,7 @@ impl crate::game::combat::CreatureData {
     }
 }
 
-impl crate::world::Object {
+impl crate::world::state::object::Object {
     /// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40): where the stats have their `CreatureAbilities` (`partyData`,
     /// `has_party_data`, [`crate::interface::quickbar::has_party_data`]) and `FindInstance` found an instance of the ability
     /// (`found`, [`crate::game::combat::ability::find_instance`]), the instance's Status (`Attribute<int>::Set`) is the value, which the

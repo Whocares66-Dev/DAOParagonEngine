@@ -178,7 +178,7 @@ pub struct PhaseClips {
 pub fn interact_with_object_partner(world: &crate::world::World, partner: u32) -> Result<bool, i32> {
     world
         .get(partner)
-        .map(|p| p.kind == crate::world::ObjectType::Creature)
+        .map(|p| p.kind == crate::world::state::object::ObjectType::Creature)
         .ok_or(crate::game::combat::attack::TARGET_DESTROYED)
 }
 
@@ -310,7 +310,7 @@ pub fn clip_rows(world: &crate::world::World, data: &dyn Data, command: &Command
         .objects
         .first()
         .and_then(|p| world.get(*p))
-        .is_some_and(|p| p.kind == crate::world::ObjectType::Creature);
+        .is_some_and(|p| p.kind == crate::world::state::object::ObjectType::Creature);
     let (id, ..) = asks(command);
     let first = first_side(command.flag(FLAG_INITIATOR), partner_creature);
     clips_of(data, table_of(partner_creature), first, id)
@@ -342,7 +342,7 @@ pub fn partner_rows(world: &crate::world::World, actor: u32, data: &dyn Data) ->
     if partner == actor
         || !world
             .get(partner)
-            .is_some_and(|p| p.kind == crate::world::ObjectType::Creature)
+            .is_some_and(|p| p.kind == crate::world::state::object::ObjectType::Creature)
     {
         return None;
     }
@@ -437,7 +437,7 @@ pub fn begin(
         return Err(crate::game::combat::attack::TARGET_DESTROYED);
     };
     let (id, ..) = asks(command);
-    let row = (p.kind == crate::world::ObjectType::Placeable)
+    let row = (p.kind == crate::world::state::object::ObjectType::Placeable)
         .then(|| data.and_then(|d| sync_placement(d, id)))
         .flatten()
         .map(|r| (r, p.position, p.orientation));
@@ -477,7 +477,7 @@ pub fn controller_off(world: &mut crate::world::World, object: u32) {
 pub fn interact_end(world: &mut crate::world::World, object: u32) {
     if world
         .get(object)
-        .is_none_or(|o| o.kind != crate::world::ObjectType::Creature)
+        .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
     {
         return;
     }
@@ -953,14 +953,14 @@ mod tests {
     fn interact_with_object_partner_gone_is_target_destroyed() {
         let mut w = crate::world::World::default();
         let creature = w.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "c",
             "c",
             crate::scripting::value::OBJECT_INVALID,
             Vec3::ZERO,
         );
         let placeable = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "p",
             "p",
             crate::scripting::value::OBJECT_INVALID,
@@ -1264,10 +1264,15 @@ mod tests {
 
     /// A world with the creature at `me` (appearance 9) and its partner of `kind` at the origin facing +y, and the interact
     /// command for interaction `id`, its skip flag `skip`.
-    fn start(kind: crate::world::ObjectType, me: Vec3, id: i32, skip: bool) -> (Interacting, Option<Vec3>) {
+    fn start(
+        kind: crate::world::state::object::ObjectType,
+        me: Vec3,
+        id: i32,
+        skip: bool,
+    ) -> (Interacting, Option<Vec3>) {
         let mut w = crate::world::World::default();
         let creature = w.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "c",
             "c",
             crate::scripting::value::OBJECT_INVALID,
@@ -1292,7 +1297,7 @@ mod tests {
     #[test]
     fn the_skip_flag_begins_the_animation_at_once() {
         let (st, goal) = start(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             Vec3::new(30.0, -40.0, 0.0),
             1,
             true,
@@ -1305,7 +1310,12 @@ mod tests {
     /// 0.1 m (the float at 0x00AE7BD8), then 42 to the facing, on the ground.
     #[test]
     fn a_placeable_with_a_row_is_walked_to_its_spot_then_faced() {
-        let (st, goal) = start(crate::world::ObjectType::Placeable, Vec3::new(5.0, 5.0, 0.0), 1, false);
+        let (st, goal) = start(
+            crate::world::state::object::ObjectType::Placeable,
+            Vec3::new(5.0, 5.0, 0.0),
+            1,
+            false,
+        );
         let (spot, facing) = compute_sync_placement(&row(2.0, 0.0, 0.0), Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
         assert!(near3(spot, Vec3::new(0.0, 2.0, 0.0)));
         assert_eq!((st.stage, goal, st.spot), (Stage::Walking, Some(spot), Some(spot)));
@@ -1317,9 +1327,19 @@ mod tests {
     /// 0.6 away it walks (FCOMP at 0x00743788, JP: PersonalSpace >= Distance2D skips).
     #[test]
     fn a_creature_within_its_personal_space_of_the_spot_is_not_moved() {
-        let (st, goal) = start(crate::world::ObjectType::Placeable, Vec3::new(0.0, 2.5, 30.0), 1, false);
+        let (st, goal) = start(
+            crate::world::state::object::ObjectType::Placeable,
+            Vec3::new(0.0, 2.5, 30.0),
+            1,
+            false,
+        );
         assert_eq!((st.stage, st.turn, goal), (Stage::Playing, None, None));
-        let (st, goal) = start(crate::world::ObjectType::Placeable, Vec3::new(0.0, 2.6, 0.0), 1, false);
+        let (st, goal) = start(
+            crate::world::state::object::ObjectType::Placeable,
+            Vec3::new(0.0, 2.6, 0.0),
+            1,
+            false,
+        );
         assert_eq!(st.stage, Stage::Walking);
         assert!(goal.is_some());
     }
@@ -1328,7 +1348,12 @@ mod tests {
     /// though its row of table 123 places.
     #[test]
     fn a_creature_partner_is_approached_then_turned_to() {
-        let (st, goal) = start(crate::world::ObjectType::Creature, Vec3::new(5.0, 5.0, 0.0), 1, false);
+        let (st, goal) = start(
+            crate::world::state::object::ObjectType::Creature,
+            Vec3::new(5.0, 5.0, 0.0),
+            1,
+            false,
+        );
         assert_eq!(
             (st.stage, st.turn, goal),
             (Stage::Walking, Some(Turn::Partner), Some(Vec3::ZERO))
@@ -1340,7 +1365,12 @@ mod tests {
     #[test]
     fn a_placeable_without_a_placing_row_is_approached() {
         for id in [0, 7] {
-            let (st, goal) = start(crate::world::ObjectType::Placeable, Vec3::new(5.0, 5.0, 0.0), id, false);
+            let (st, goal) = start(
+                crate::world::state::object::ObjectType::Placeable,
+                Vec3::new(5.0, 5.0, 0.0),
+                id,
+                false,
+            );
             assert_eq!(
                 (st.stage, st.turn, goal),
                 (Stage::Walking, Some(Turn::Partner), Some(Vec3::ZERO))
@@ -1350,7 +1380,8 @@ mod tests {
 
     #[test]
     fn a_creature_partner_is_given_the_rows_of_the_other_side() {
-        use crate::world::{ObjectType, World};
+        use crate::world::World;
+        use crate::world::state::object::ObjectType;
         /// Fixture: the Sync family's Enter row of the test's table.
         const ENTER_SYNC: i32 = 701;
         /// Fixture: the Sync family's Exit row of the test's table.
@@ -1479,7 +1510,13 @@ mod tests {
     fn interact_end_0x007472e0_leaves_a_non_creature_but_still_ends_shared() {
         use crate::ai::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
         let (mut w, area) = crate::test_support::world();
-        let o = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let o = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            Vec3::ZERO,
+        );
         let p = crate::test_support::creature(&mut w, area, 0, Vec3::X);
         w.get_mut(o).unwrap().state.insert(MANUAL_PLACEMENT, 1);
         w.command_ended(o, &interact_command(p), crate::game::combat::attack::FAILED, true);

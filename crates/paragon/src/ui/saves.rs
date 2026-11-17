@@ -1073,7 +1073,7 @@ mod tests {
         let mut tree = paragon_core::gui::tree::Tree::default();
         let mut world = paragon_core::world::World::default();
         let chest = world.add(
-            paragon_core::world::ObjectType::Placeable,
+            paragon_core::world::state::object::ObjectType::Placeable,
             "chest",
             "chest",
             world.module(),

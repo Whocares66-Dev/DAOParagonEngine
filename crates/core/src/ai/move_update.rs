@@ -37,7 +37,7 @@ pub struct PathContext<'a> {
 }
 
 /// The ghost flag a creature's `SetCreatureIsGhost` (property 643) leaves: `creature+0xC90`.
-fn is_ghost(o: &crate::world::Object) -> bool {
+fn is_ghost(o: &crate::world::state::object::Object) -> bool {
     o.state.get("ghost").is_some_and(|&g| g != 0)
 }
 
@@ -117,7 +117,7 @@ pub fn request_path(
             t != object
                 && world
                     .get(t)
-                    .is_some_and(|t| t.kind == crate::world::ObjectType::Creature)
+                    .is_some_and(|t| t.kind == crate::world::state::object::ObjectType::Creature)
         });
     let lift = world.slice.time_part(object, "lift");
     let lifted: Vec<(u32, CreatureStamp)> = std::iter::once(object)
@@ -185,7 +185,11 @@ pub fn path_blocker(world: &World, data: Option<&dyn Data>, object: u32, barred:
     };
     crate::world::creature::area_by_x(world, area)
         .into_iter()
-        .filter_map(|id| world.get(id).filter(|o| o.kind == crate::world::ObjectType::Placeable))
+        .filter_map(|id| {
+            world
+                .get(id)
+                .filter(|o| o.kind == crate::world::state::object::ObjectType::Placeable)
+        })
         .find(|p| {
             // SUBPS of the placeable's place from the position (0x006A7EAE), the products and sums on the x87 stack.
             let (dx, dy, dz) = (
@@ -846,9 +850,15 @@ mod search_tests {
     fn area_with_creature() -> (World, u32, u32) {
         let mut world = World::default();
         let module = world.module();
-        let area = world.add(crate::world::ObjectType::Area, "area", "area", module, Vec3::ZERO);
+        let area = world.add(
+            crate::world::state::object::ObjectType::Area,
+            "area",
+            "area",
+            module,
+            Vec3::ZERO,
+        );
         let creature = world.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "walker",
             "walker",
             area,
@@ -859,7 +869,7 @@ mod search_tests {
 
     /// A placeable of an appearance put in an area.
     fn placeable(world: &mut World, area: u32, appearance: i32, at: Vec3) -> u32 {
-        let id = world.add(crate::world::ObjectType::Placeable, "p", "p", area, at);
+        let id = world.add(crate::world::state::object::ObjectType::Placeable, "p", "p", area, at);
         world.get_mut(id).unwrap().appearance = appearance;
         id
     }
@@ -868,7 +878,13 @@ mod search_tests {
     #[test]
     fn path_blocker_0x006a7e10_answers_none_for_a_creature_with_no_area() {
         let mut world = World::default();
-        let creature = world.add(crate::world::ObjectType::Creature, "walker", "walker", 999, Vec3::ZERO);
+        let creature = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "walker",
+            "walker",
+            999,
+            Vec3::ZERO,
+        );
         placeable(&mut world, 999, BIG, Vec3::ZERO);
         assert_eq!(
             path_blocker(&world, Some(&Patches), creature, Vec3::ZERO),
@@ -994,9 +1010,21 @@ mod search_tests {
     fn path_blocker_0x006a7e10_tests_only_the_placeables_of_the_creatures_area() {
         let (mut world, area, creature) = area_with_creature();
         let module = world.module();
-        let other = world.add(crate::world::ObjectType::Area, "other", "other", module, Vec3::ZERO);
+        let other = world.add(
+            crate::world::state::object::ObjectType::Area,
+            "other",
+            "other",
+            module,
+            Vec3::ZERO,
+        );
         placeable(&mut world, other, BIG, Vec3::ZERO);
-        let bystander = world.add(crate::world::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let bystander = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            area,
+            Vec3::ZERO,
+        );
         world.get_mut(bystander).unwrap().appearance = BIG;
         assert_eq!(
             path_blocker(&world, Some(&Patches), creature, Vec3::ZERO),

@@ -28,8 +28,8 @@ pub fn gift_item(f: &mut Functions<'_>, follower: u32, item: u32) {
 mod tests {
     use super::*;
     use crate::math::Vec3;
-    use crate::world::ObjectType;
     use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// The gift screen's give is an EVENT_TYPE_GIFT_ITEM to the follower with the item as its object 0 (0x00718210); with no
     /// script runner it waits due now.

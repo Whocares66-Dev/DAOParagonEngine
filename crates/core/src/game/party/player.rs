@@ -6,8 +6,8 @@ use crate::game::party::membership::is_creature;
 use crate::game::party::membership::pool;
 use crate::game::party::selection::controlled;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::ObjectType;
 use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// `CCPlayer::DestroyParty` (0x0069DDA0): each creature of the pool (a copy of the list at +0x244) deleted, the areas of
 /// effect it owns first (its list +0xB9C, the ones `ReattachAreasOfEffect` 0x006B3070 carries with their owner), then the
@@ -660,8 +660,20 @@ mod party_tests {
     #[test]
     fn set_controlled_0x0069d540_updates_the_ai_levels_of_both_areas_when_the_area_changes() {
         let (mut w, here) = world();
-        let there = w.add(crate::world::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        let away = w.add(crate::world::ObjectType::Area, "c", "c", w.module(), Vec3::ZERO);
+        let there = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "b",
+            "b",
+            w.module(),
+            Vec3::ZERO,
+        );
+        let away = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "c",
+            "c",
+            w.module(),
+            Vec3::ZERO,
+        );
         let hero = w.hero();
         w.get_mut(hero).unwrap().area = away;
         let first = creature(&mut w, here, 0, Vec3::ZERO);

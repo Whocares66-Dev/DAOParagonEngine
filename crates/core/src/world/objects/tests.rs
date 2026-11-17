@@ -28,7 +28,8 @@ use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::World;
-use crate::world::{EngineData, ObjectType};
+use crate::world::state::engine_structures::EngineData;
+use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
 fn s(text: &str) -> Op {
@@ -97,7 +98,7 @@ fn deactivating_ends_a_death_under_way() {
     let area = area_with(&mut world);
     let ghost = world.add(ObjectType::Creature, "ghost", "g", area, Vec3::ZERO);
     let other = world.add(ObjectType::Creature, "other", "o", area, Vec3::ZERO);
-    let dying = |creature, killer| crate::world::Dying {
+    let dying = |creature, killer| crate::world::state::death_effect::Dying {
         creature,
         killer,
         due: Some(0.0),
@@ -117,7 +118,7 @@ fn deactivating_ends_a_death_under_way() {
     ];
     run(&mut world, ghost, ops);
     assert!(!world.get(ghost).unwrap().active);
-    let waiting = crate::world::Dying {
+    let waiting = crate::world::state::death_effect::Dying {
         due: None,
         ..dying(ghost, other)
     };
@@ -3288,7 +3289,7 @@ fn set_tag_0x006693e0_leaves_what_is_not_an_object() {
 /// old tag, and is put back in the index all the same (0x0066950B runs either way), first among that tag.
 #[test]
 fn set_tag_0x006693e0_player_only_for_a_creature_of_char_type_1() {
-    use crate::world::CHAR_TYPE;
+    use crate::world::creature::char_type::CHAR_TYPE;
     let mut world = World::default();
     let area = area_with(&mut world);
     let star = world.add(ObjectType::Creature, "star", "s", area, Vec3::ZERO);
@@ -3541,7 +3542,7 @@ impl crate::world::game::Data for Templates {
             });
         }
         (resref == "bhm600cr_demon.utc").then(|| {
-            let mut locals = crate::world::Locals::default();
+            let mut locals = crate::world::state::script_variables::Locals::default();
             locals.ints.insert("CREATURE_SPAWNED".into(), 0);
             crate::world::game::ObjectTemplate {
                 tag: "the_demon".into(),
@@ -3701,7 +3702,10 @@ fn spawn_on_the_first_entry_alone() {
     let item = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     world.add_to_area(item);
     assert!(world.take_due_for_test().iter().all(|(_, e)| e.kind != 3));
-    assert_eq!(world.get(off).unwrap().state.get(crate::world::SPAWNED), Some(&1));
+    assert_eq!(
+        world.get(off).unwrap().state.get(crate::world::area_objects::SPAWNED),
+        Some(&1)
+    );
 }
 
 #[test]
@@ -5284,7 +5288,7 @@ fn the_conversation_globals_are_the_last_actions() {
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     assert_eq!(call(&mut world, c, 344, &[]), [I(0)]);
     assert_eq!(call(&mut world, c, 443, &[]), [I(0)]);
-    world.conversation_globals = crate::world::ConversationGlobals {
+    world.conversation_globals = crate::conversation::globals::ConversationGlobals {
         parameter: 7,
         ambient: true,
     };
@@ -6172,7 +6176,7 @@ fn get_placeable_popup_text_0x0065f2e0_resolves_the_loc_string() {
         value::Value,
     };
     use crate::test_support::world;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
     let (mut w, area) = world();
     let hero = w.hero();
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
@@ -6490,9 +6494,11 @@ fn get_placeable_popup_text_0x0065f2e0_pops_one_object_and_pushes_one_string() {
 
 // A pooled creature taken for a created object (`CCCreature::ResetPooledCreature` 0x006AB900, from `CCArea::CreateObject` and the CREATEOBJECT handler).
 mod pooled_creature {
+    use crate::game::commands::Location;
     use crate::math::Vec3;
+    use crate::scripting::functions::Functions;
     use crate::test_support::world;
-    use crate::{game::commands::Location, scripting::functions::Functions, world::ObjectType};
+    use crate::world::state::object::ObjectType;
 
     /// A pool of one parked creature of team 2 in the hero's area, the hero its controlled creature.
     fn pooled_world() -> (crate::world::World, u32, u32) {

@@ -6,8 +6,9 @@ use crate::math::Vec3;
 use crate::scripting::events::EventData;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::world::World;
 use crate::world::game::Data;
-use crate::world::{ObjectType, World};
+use crate::world::state::object::ObjectType;
 
 /// The source position (+0x4D0..+0x4D8) the constructor (0x007E8410) leaves: 0.0 each, the stores at 0x007E84A6..0x007E84B9.
 pub(crate) const CONSTRUCTED_SOURCE: Vec3 = Vec3::ZERO;
@@ -196,7 +197,7 @@ impl Projectile {
 /// else the controlled creature's, which is a script's). One in no area is drawn too, for a host with no areas: the exe puts
 /// that model in no scene (the `JZ` at 0x007E69D9), a case play does not reach, a script firing only while a creature is
 /// controlled in an area. None for any other object.
-pub fn drawn_projectile(o: &crate::world::Object, shown: Option<u32>) -> Option<&Projectile> {
+pub fn drawn_projectile(o: &crate::world::state::object::Object, shown: Option<u32>) -> Option<&Projectile> {
     let shown = shown.unwrap_or(OBJECT_INVALID);
     o.projectile
         .as_ref()

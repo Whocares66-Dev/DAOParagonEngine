@@ -13,7 +13,7 @@
 
 use crate::game::items::{DELIVER_NOW, NO_ALERT};
 use crate::scripting::functions::Functions;
-use crate::world::ObjectType;
+use crate::world::state::object::ObjectType;
 
 /// A backpack's most entries by default, stacks counting one each: the base constructor `ListItemLocation`
 /// (0x007CAAE0) sets the attribute at +0x28 to 0x60. That attribute is what `can_add` tests
@@ -277,8 +277,9 @@ mod tests {
     use crate::scripting::commands::{
         COUNT_ITEMS_BY_TAG, GET_CURRENT_EVENT, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
     };
+    use crate::scripting::functions::Functions;
     use crate::test_support::{creature, world};
-    use crate::{scripting::functions::Functions, world::ObjectType};
+    use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -495,7 +496,7 @@ mod tests {
             .get_mut(s.world.party())
             .unwrap()
             .state
-            .insert(crate::world::MAX_SLOTS, size);
+            .insert(crate::game::items::list_item_location::MAX_SLOTS, size);
         let (loot, _) = s.with(|f| acquire_all_items(f, hero, chest));
         assert_eq!(loot.moved, [sword]);
         assert_eq!(s.world.backpack(follower).len(), BACKPACK_MAX + 1);
@@ -789,7 +790,7 @@ mod tests {
         let (hero, chest) = (s.hero, s.chest);
         let base = s.give(hero, "arrows", 10);
         let alike = s.give(chest, "arrows", 5);
-        let other = |s: &mut Scene, change: &dyn Fn(&mut crate::world::Object)| {
+        let other = |s: &mut Scene, change: &dyn Fn(&mut crate::world::state::object::Object)| {
             // Each in a holder of its own: made into the chest it would merge onto `alike`.
             let area = s.world.get(chest).unwrap().area;
             let holder = s.world.add(ObjectType::Placeable, "h", "h", area, Vec3::ZERO);

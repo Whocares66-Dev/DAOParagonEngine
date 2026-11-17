@@ -18,7 +18,8 @@ use crate::scripting::events::{EventData, Queued};
 use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
-use crate::world::{EngineData, World};
+use crate::world::World;
+use crate::world::state::engine_structures::EngineData;
 
 /// script.ldf's `EVENT_TYPE_COMMAND_PENDING` and `EVENT_TYPE_ATTACK_IMPACT`.
 pub const COMMAND_PENDING: i32 = 35;
@@ -127,7 +128,9 @@ pub const ARROW_SWEEP_BEYOND_SPACE: f32 = 1.2;
 /// never skips ([`Flying::update`]).
 pub fn arrow_sweep_skip(f: &Functions<'_>, caster: u32) -> f32 {
     match f.world.get(caster) {
-        Some(o) if o.kind == crate::world::ObjectType::Creature => per_space(f, caster) + ARROW_SWEEP_BEYOND_SPACE,
+        Some(o) if o.kind == crate::world::state::object::ObjectType::Creature => {
+            per_space(f, caster) + ARROW_SWEEP_BEYOND_SPACE
+        }
         _ => 0.0,
     }
 }
@@ -816,7 +819,7 @@ pub fn ranged_spaces(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
 /// (`CCObject` slot 39 = `0x0083A430`, `fldz`, which items, triggers and placeables inherit; DAOLib dev/TURN_BASED.md).
 pub(crate) fn space_of_target(f: &Functions<'_>, object: u32) -> f32 {
     match f.world.get(object) {
-        Some(o) if o.kind == crate::world::ObjectType::Creature => per_space(f, object),
+        Some(o) if o.kind == crate::world::state::object::ObjectType::Creature => per_space(f, object),
         _ => 0.0,
     }
 }
@@ -857,7 +860,7 @@ pub fn in_striking_reach(f: &Functions<'_>, attacker: u32, target: u32) -> bool 
     let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
         return false;
     };
-    if t.kind != crate::world::ObjectType::Creature {
+    if t.kind != crate::world::state::object::ObjectType::Creature {
         return true;
     }
     let point = crate::game::combat::melee_ring::striking_point(f, target, a.position);
@@ -940,7 +943,7 @@ pub fn turn_toward_run(f: &mut Functions<'_>, object: u32, way: Vec3, facing: f3
 /// toward its data's point.
 pub fn turn_goal(f: &Functions<'_>, owner: u32, target: u32) -> Option<Vec3> {
     let o = f.world.get(owner)?;
-    if o.kind != crate::world::ObjectType::Creature || f.world.is_dead(owner) {
+    if o.kind != crate::world::state::object::ObjectType::Creature || f.world.is_dead(owner) {
         return None;
     }
     let here = o.position;
@@ -998,7 +1001,7 @@ pub struct PendingTurn {
 /// (0x007A3614 `FLDZ; FCOMP`, `TEST AH, 0x5; JP`) picks 179 and `Cross(UnitZ, d)`; zero, less or NaN picks 180 and
 /// `Cross(d, UnitZ)` (0x007A363B).
 pub fn attack_pending_turn(f: &mut Functions<'_>, owner: u32, target: u32) -> Result<PendingTurn, i32> {
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
     if f.world.get(owner).is_none_or(|o| o.kind != ObjectType::Creature) {
         return Err(-3);
     }
@@ -1131,7 +1134,7 @@ pub fn swing_run_failure(f: &Functions<'_>, attacker: u32) -> Option<i32> {
     // 0x007A8809 `TEST EDI, EDI` / 0x007A8820 `CMP EAX, 0x1 (IsDead); JZ 0x007a8965` (`OR EAX, 0xffffffff`).
     if f.world
         .get(attacker)
-        .is_none_or(|o| o.kind != crate::world::ObjectType::Creature)
+        .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
         || f.world.creature_dead(attacker)
     {
         return Some(FAILED);
@@ -1240,7 +1243,7 @@ pub fn swing_lunge(
     };
     // 0x007A8AA5 `TEST EBX, EBX; JZ 0x007a8bac` (no creature target: no lunge); 0x007A8AAD-0x007A8AD2: the target's combat data
     // (+0xC60) with +4 the attacker (`CMP EAX, [ECX + 0x4]; JNZ`) and `IsRootMotionLunging` true (`JNZ 0x007a8bac`) skips it.
-    if t.kind != crate::world::ObjectType::Creature
+    if t.kind != crate::world::state::object::ObjectType::Creature
         || (t.creature.attack_target == Some(attacker) && t.creature.lunging)
     {
         return Ok(None);
@@ -1326,8 +1329,8 @@ pub const PLC_AT_DEST_AREA_TAG: &str = "PLC_AT_DEST_AREA_TAG";
 /// `Combat::LineOfSight` at it then takes static geometry too (0x0067C8EC), and its use spot's door extra is 0.25
 /// (`GetPatchUseSpot` 0x0074E3AC). The test of the embedded variable table at 0x0074D29C (this + 0x2E0 null, only for a null
 /// placeable) has no case in an object that exists. The door is the object's `base_type` state, where the host gives one.
-pub fn has_los_mask(o: &crate::world::Object) -> bool {
-    o.kind == crate::world::ObjectType::Placeable
+pub fn has_los_mask(o: &crate::world::state::object::Object) -> bool {
+    o.kind == crate::world::state::object::ObjectType::Placeable
         && o.state.get("base_type").copied() == Some(1)
         && o.locals
             .strings
@@ -1361,12 +1364,12 @@ pub struct SightRay {
 ///
 /// The heights are `GetHeight(1)` (`CCCreature::GetHeight` 0x006A1A30, [`head_height`]).
 pub fn sight_ray(
-    attacker: &crate::world::Object,
-    target: &crate::world::Object,
+    attacker: &crate::world::state::object::Object,
+    target: &crate::world::state::object::Object,
     start: Option<Vec3>,
     shift: f32,
 ) -> SightRay {
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
     let from = start.unwrap_or_else(|| {
         let a = attacker.position;
         if attacker.kind != ObjectType::Creature {
@@ -1383,8 +1386,8 @@ pub fn sight_ray(
 
 /// [`sight_ray`] from a start already raised by the attacker's `GetHeight(1)`: the target's end, its unraised end and the
 /// mask, by what the target is (0x0067C88C, 0x0067C8E1, 0x0067C8EC).
-pub fn sight_ray_from(from: Vec3, target: &crate::world::Object) -> SightRay {
-    use crate::world::ObjectType;
+pub fn sight_ray_from(from: Vec3, target: &crate::world::state::object::Object) -> SightRay {
+    use crate::world::state::object::ObjectType;
     if target.kind == ObjectType::Creature {
         let Vec3 { x, y, z } = target.position;
         return SightRay {
@@ -1416,8 +1419,8 @@ pub fn sight_ray_from(from: Vec3, target: &crate::world::Object) -> SightRay {
 /// [`DEFAULT_HEAD`] (no model, no animation base, no such node: 0x006A1A8F, 0x006A1A9D, 0x006A1AAE, 0x006A1AF6). An object that
 /// is no creature has no head (its own `GetHeight` ignores the argument; [`crate::world::objects::get_height`]): 0 here, as no
 /// caller asks it of one.
-pub fn head_height(o: &crate::world::Object) -> f32 {
-    if o.kind != crate::world::ObjectType::Creature {
+pub fn head_height(o: &crate::world::state::object::Object) -> f32 {
+    if o.kind != crate::world::state::object::ObjectType::Creature {
         return 0.0;
     }
     o.creature.head.unwrap_or(DEFAULT_HEAD)
@@ -1427,7 +1430,7 @@ pub fn head_height(o: &crate::world::Object) -> f32 {
 /// hook 1 (`Object::FindCrustHookNode(1)`, slot 0x7C at 0x0074D5C2: the first node of the hook), whose world place then
 /// replaces it ([`crate::world::doors::aim_point`]). The nodes are the host's (`CreatureData::crust_nodes`, as it last posed
 /// the model, by hook id in the model's order); with no model there are none (0x0074D5AF, 0x0074D5B9).
-pub fn placeable_strike_point(o: &crate::world::Object) -> Vec3 {
+pub fn placeable_strike_point(o: &crate::world::state::object::Object) -> Vec3 {
     let node = o
         .creature
         .crust_nodes
@@ -1708,7 +1711,7 @@ pub fn deathblow_choice(
     let victim = (target != attacker).then_some(target).filter(|&t| {
         f.world
             .get(t)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
     });
     let choice = |row: i32, placement: i32, victim: Option<u32>, why: String| DeathblowChoice {
         row,
@@ -2133,7 +2136,7 @@ mod tests {
     use crate::game::swing::SWING_SECONDS;
     use crate::scripting::events::Scripts;
     use crate::scripting::machine::{Op, Script};
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// An arrow's static ray (0x007E8C10) over `World::ClassifyHit` (0x00648B70): a placeable with an owner is struck as
     /// that object; static geometry is a wall sounding its surface, none with [`SILENT_SURFACE`]; a placeable with no
@@ -5696,7 +5699,7 @@ mod tests {
     }
 
     /// A placeable at (5, 6, 7) whose model's crust nodes are `nodes`, in the model's order.
-    fn placeable_with(nodes: Vec<(i32, Vec3)>) -> crate::world::Object {
+    fn placeable_with(nodes: Vec<(i32, Vec3)>) -> crate::world::state::object::Object {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let lever = world.add(ObjectType::Placeable, "lever", "lever", area, Vec3::new(5.0, 6.0, 7.0));
@@ -5851,7 +5854,7 @@ mod tests {
 
     /// The attacker's locals as its script left them.
     struct Recorded {
-        locals: crate::world::Locals,
+        locals: crate::world::state::script_variables::Locals,
     }
 
     /// 0x006A4063 `MOV [EAX + 0x20], 0x23`: the event is COMMAND_PENDING (35).
@@ -6160,25 +6163,28 @@ mod tests {
 #[cfg(test)]
 mod combat_tests {
     use super::{Hand, LEFT_SWING, Swing, attack_impact, impact_hand, swing_is_main_hand};
+    use crate::game::combat::attack::APPEARANCE_RADIUS;
+    use crate::game::combat::attack::FAILED;
+    use crate::game::combat::attack::TURN_DISABLED;
+    use crate::game::combat::attack::TurnRun;
+    use crate::game::combat::attack::attack_end;
+    use crate::game::combat::attack::per_space_of;
+    use crate::game::combat::attack::swing_run_failure;
+    use crate::game::combat::attack::turn_toward_run;
+    use crate::game::combat::melee_ring::melee_ring_spot;
+    use crate::game::commands::CommandData;
+    use crate::game::commands::SUCCESSFUL;
+    use crate::game::items::ItemData;
+    use crate::game::items::ItemTemplate;
+    use crate::game::swing::aim_wait_failure;
     use crate::math::Vec3;
     use crate::scripting::commands::{ADD_TACTIC_PRESET_ID, ENGINE_APPLY_EFFECT_ON_OBJECT, SET_TACTIC_PRESET_ID};
+    use crate::scripting::functions::Functions;
+    use crate::scripting::value::OBJECT_INVALID;
     use crate::test_support::{call, creature, set_health, world};
-    use crate::{
-        game::{
-            combat::{
-                attack::{
-                    APPEARANCE_RADIUS, FAILED, TURN_DISABLED, TurnRun, attack_end, per_space_of, swing_run_failure,
-                    turn_toward_run,
-                },
-                melee_ring::melee_ring_spot,
-            },
-            commands::{CommandData, SUCCESSFUL},
-            items::{ItemData, ItemTemplate},
-            swing::aim_wait_failure,
-        },
-        scripting::{functions::Functions, value::OBJECT_INVALID},
-        world::{ObjectType, World, game::Data},
-    };
+    use crate::world::World;
+    use crate::world::game::Data;
+    use crate::world::state::object::ObjectType;
 
     /// apr_base (2): appearance 1 a humanoid (`CombatModelTree` naming combat_humanoid), 2 a beast, 3 a humanoid of `PerSpace` 0,
     /// 4 a humanoid whose `DefaultEffectFlags` are `flags`; bitm_base (6): base item 10 a bow (Type 6, Range 45), 11 a bow with no
@@ -6975,12 +6981,20 @@ mod combat_tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        let item = w.add(crate::world::ObjectType::Item, "i", "i", area, Vec3::new(2.0, 0.0, 0.0));
+        let item = w.add(
+            crate::world::state::object::ObjectType::Item,
+            "i",
+            "i",
+            area,
+            Vec3::new(2.0, 0.0, 0.0),
+        );
         let apply = |w: &mut World, target: u32| {
-            let id = w.keep(crate::world::EngineData::Effect(crate::game::effects::EffectData {
-                kind: 1000,
-                ..Default::default()
-            }));
+            let id = w.keep(crate::world::state::engine_structures::EngineData::Effect(
+                crate::game::effects::EffectData {
+                    kind: 1000,
+                    ..Default::default()
+                },
+            ));
             let effect = E(crate::scripting::value::Engine { kind: 0x13, id });
             // The duration type, the effect, the target, the duration, the creator, the ability.
             call(
@@ -7112,14 +7126,13 @@ mod combat_tests {
 
     // An area of effect and the creatures in it: what a creature's placing does to the areas of effect attached to it (`CCCreature::ReattachAreasOfEffect` 0x006B3070).
     mod aoe {
+        use crate::game::combat::aoe::AoeData;
         use crate::math::Vec3;
         use crate::scripting::commands::GET_CREATURES_IN_AOE;
+        use crate::scripting::functions::Functions;
         use crate::test_support::{creature, set_health, world};
-        use crate::{
-            game::combat::aoe::AoeData,
-            scripting::functions::Functions,
-            world::{ObjectType, World},
-        };
+        use crate::world::World;
+        use crate::world::state::object::ObjectType;
 
         /// An owner at the origin with a spherical area of effect of its own attached at `[0, 0, 0]`, the owner then standing at 10.
         fn owner_with_area_of_effect() -> (World, u32, u32) {
@@ -7211,8 +7224,8 @@ mod combat_tests {
                 crate::scripting::value::OBJECT_INVALID,
                 Vec3::ZERO,
             );
-            crate::world::add_to_object_lists(&mut w, first, elsewhere);
-            crate::world::add_to_object_lists(&mut w, first, area);
+            crate::world::area_objects::add_to_object_lists(&mut w, first, elsewhere);
+            crate::world::area_objects::add_to_object_lists(&mut w, first, area);
             for c in [first, second] {
                 crate::game::combat::aoe::enter_regions(&mut w, c, vec![aoe]);
             }
@@ -7243,11 +7256,13 @@ mod combat_tests {
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let apply = |w: &mut World, creator: u32| {
-            let id = w.keep(crate::world::EngineData::Effect(crate::game::effects::EffectData {
-                kind: 5,
-                creator,
-                ..Default::default()
-            }));
+            let id = w.keep(crate::world::state::engine_structures::EngineData::Effect(
+                crate::game::effects::EffectData {
+                    kind: 5,
+                    creator,
+                    ..Default::default()
+                },
+            ));
             let effect = E(crate::scripting::value::Engine { kind: 0x13, id });
             call(
                 w,
@@ -7519,7 +7534,9 @@ mod sight_tests {
     use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::scripting::{functions::Functions, value::OBJECT_INVALID};
     use crate::test_support::{call, creature, world};
-    use crate::world::{ObjectType, World, doors};
+    use crate::world::World;
+    use crate::world::doors;
+    use crate::world::state::object::ObjectType;
 
     /// What `CCArea::LineOfSight`'s closest hit does to the sight (0x0067C3F0): a shape that is not a placeable's, the level's,
     /// blocks (0x0067C4B2); a placeable's lets it through when it is the one ignored (0x0067C4BB) or does not block sight

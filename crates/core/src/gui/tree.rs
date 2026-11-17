@@ -1477,9 +1477,21 @@ impl Tree {
             }
             ["Money", "Total"] => Some(self.money.to_string()),
             // The coins `Money::UpdateDenominations` (0x007C9F50) keeps of the total.
-            ["Money", "Gold"] => Some(crate::world::update_denominations(self.money).gold.to_string()),
-            ["Money", "Silver"] => Some(crate::world::update_denominations(self.money).silver.to_string()),
-            ["Money", "Copper"] => Some(crate::world::update_denominations(self.money).copper.to_string()),
+            ["Money", "Gold"] => Some(
+                crate::game::items::money::update_denominations(self.money)
+                    .gold
+                    .to_string(),
+            ),
+            ["Money", "Silver"] => Some(
+                crate::game::items::money::update_denominations(self.money)
+                    .silver
+                    .to_string(),
+            ),
+            ["Money", "Copper"] => Some(
+                crate::game::items::money::update_denominations(self.money)
+                    .copper
+                    .to_string(),
+            ),
             ["BackpackSize"] => Some(self.backpack.0.to_string()),
             ["BackpackMaxSize"] => Some(self.backpack.1.to_string()),
             ["SelectableMemberCount"] => Some(self.selectable_members.to_string()),
@@ -1905,7 +1917,7 @@ mod tests {
     /// nothing.
     #[test]
     fn the_journals_conversation_history_is_what_the_journal_keeps() {
-        let mut journal = crate::world::Journal::default();
+        let mut journal = crate::world::plots::journal::Journal::default();
         journal.begin_conversation();
         journal.add_conversation_line(100_912, 12_194);
         journal.begin_conversation();

@@ -28,7 +28,9 @@ use crate::scripting::commands::{
 use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
-use crate::world::{EngineData, ObjectType, World};
+use crate::world::World;
+use crate::world::state::engine_structures::EngineData;
+use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
 /// What `ScriptCommand::SETLOCATIONFACING` (0x0065B6F0) multiplies the direction's y by (`FMUL double ptr [0x00AF0E48]` at
@@ -572,7 +574,7 @@ impl Functions<'_> {
                 } else if tag.is_empty() {
                     // No tag: the area's own list, +0x690 (0x00672D8A: `objectVector = area + 0x690`), in its x order.
                     crate::world::creature::area_by_x(self.world, area) // the list `FindObjectIndexByX` keeps, CALL 0x006824AB
-                } else if tag.encode_utf16().count() > crate::world::TAG_INDEX_UNITS {
+                } else if tag.encode_utf16().count() > crate::world::module::TAG_INDEX_UNITS {
                     // `GetObjectsInAreaByTag` (0x00601860, called at 0x00672DAA) compares each index entry, which the index
                     // holds cut to its first 64 units, with the whole tag (`std::operator==`, the call at 0x00601954, the
                     // test at 0x0060195B): a longer tag is equal to none and the walk ends at the first entry.
@@ -1352,8 +1354,9 @@ impl Functions<'_> {
                 // 0x00657166: an object whose class has no variable table (the party, a world map, a pin) is left alone.
                 // SetLocalItemProperty (94) is another function (no implementation registered, DAOLib dev/script_commands.csv) and
                 // keeps the write it had.
-                let has_table =
-                    |o: &crate::world::Object| command == SET_LOCAL_ITEM_PROPERTY || o.kind.has_script_state();
+                let has_table = |o: &crate::world::state::object::Object| {
+                    command == SET_LOCAL_ITEM_PROPERTY || o.kind.has_script_state()
+                };
                 if let Some(o) = self.world.get_mut(o).filter(|o| has_table(o)) {
                     let locals = &mut o.locals;
                     let map = if command == SET_LOCAL_PLAYER {
@@ -1504,7 +1507,7 @@ impl World {
     /// - The scene-controlled list's `VectorIndexOf`, `push_back` and `VectorRemoveValue` (0x00698DB6, 0x00698DCA,
     ///   0x00698E01): the list is derived from the objects' activity ([`crate::world::objects::scene::scene_controlled_list`]).
     ///
-    /// [`HolderEffects::RemoveSync`]: crate::world::HolderEffects::RemoveSync
+    /// [`HolderEffects::RemoveSync`]: crate::world::state::effects_holder::HolderEffects::RemoveSync
     /// [`Functions::set_active`]: crate::vm::functions::Functions::set_active
     pub(crate) fn set_active(&mut self, o: u32, active: bool) {
         self.set_active_with(None, o, active);
@@ -1522,7 +1525,7 @@ impl World {
             x.deactivating = false;
         }
         if !kept {
-            changed = crate::world::set_object_active(self, o, active); // CCObject::SetActive 0x00698CD0
+            changed = crate::world::state::object::set_object_active(self, o, active); // CCObject::SetActive 0x00698CD0
             // Then, changed or not, the object's slot 0x154 (`CALL EDX` at 0x00698D5A), before its `SetVisible`: a creature's
             // or a placeable's `UpdateAILevel`, which reads the byte just written (a placeable's level is -1 while inactive),
             // any other class's `Stub::NoOp` (0x005BDCF0).
@@ -1544,7 +1547,8 @@ impl World {
                 f.data = data;
                 f.remove_sync_effects(o);
             } else {
-                self.effects_requests.push((o, crate::world::HolderEffects::RemoveSync));
+                self.effects_requests
+                    .push((o, crate::world::state::effects_holder::HolderEffects::RemoveSync));
             }
             self.clear_all_commands_with(o, true, true);
         }
@@ -1663,7 +1667,7 @@ impl World {
     /// The exe's list is the area's +0x690, here the objects whose area is this one (the same set unless an object's area
     /// field and that list differ, which nothing makes).
     ///
-    /// [`HolderEffects::StopType2Visuals`]: crate::world::HolderEffects::StopType2Visuals
+    /// [`HolderEffects::StopType2Visuals`]: crate::world::state::effects_holder::HolderEffects::StopType2Visuals
     pub(crate) fn clear_type2_effect_visuals_in_area(&mut self, area: u32) {
         let objects: Vec<(u32, ObjectType)> = self
             .objects
@@ -1678,7 +1682,7 @@ impl World {
                 }
                 ObjectType::Placeable if !crate::game::effects::apply::valid_type_2_effects(self, id).is_empty() => {
                     self.effects_requests
-                        .push((id, crate::world::HolderEffects::StopType2Visuals));
+                        .push((id, crate::world::state::effects_holder::HolderEffects::StopType2Visuals));
                 }
                 _ => {}
             }
@@ -1780,37 +1784,36 @@ mod tests {
     // `ISLOCATIONSAFE`'s first test, `Grid::CircleClear` 0x00A46FC0, reads a far off-grid point as clear is pinned over a real
     // grid in the host (`walkgrid.rs`, `a_location_far_off_the_grid_is_safe_and_its_cells_are_read_at_the_base`).
     use super::LOCATION_SAFE_RADIUS;
+    use crate::game::combat::aoe::AoeData;
     use crate::scripting::commands::{
         CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR, GET_AREA_FROM_LOCATION, GET_FACING_FROM_LOCATION,
         GET_POSITION_FROM_LOCATION, GET_SAFE_LOCATION, IS_LOCATION_SAFE, LOCATION as LOCATION_COMMAND,
     };
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{creature, world};
-    use crate::{
-        game::combat::aoe::AoeData,
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{
-            ObjectType, World,
-            game::Data,
-            placement::{SafeProbe, SafeSearch},
-        },
-    };
+    use crate::world::World;
+    use crate::world::game::Data;
+    use crate::world::placement::SafeProbe;
+    use crate::world::placement::SafeSearch;
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     // `ScriptCommand::GetObjectsInAreaOrAOE` (0x00672CC0): GetObjectsInArea (707, 0x2C3) and GetCreaturesInAOE (337).
     mod get_objects_in_area_or_aoe {
         use super::super::OBJECTS;
+        use crate::game::combat::aoe::AoeData;
         use crate::math::Vec3;
         use crate::scripting::commands::{GET_CREATURES_IN_AOE, GET_OBJECTS_IN_AREA};
+        use crate::scripting::value::OBJECT_INVALID;
+        use crate::scripting::value::Value;
         use crate::test_support::call;
-        use crate::{
-            game::combat::aoe::AoeData,
-            scripting::value::{OBJECT_INVALID, Value},
-            world::{ObjectType, World},
-        };
+        use crate::world::World;
+        use crate::world::state::object::ObjectType;
         use std::sync::Arc;
 
         /// The objects of the one array the command pushed.
@@ -2678,7 +2681,10 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.model_levels.remove(&c);
-        assert_eq!(w.get_model_lod_level(c), crate::world::NO_MODEL_LEVEL);
+        assert_eq!(
+            w.get_model_lod_level(c),
+            crate::rendering::model_lod_level::NO_MODEL_LEVEL
+        );
         Functions::new(&mut w).anim_event_vfx_instant(c, "5");
         assert_eq!(w.instant_visuals.len(), 1);
     }
@@ -3174,17 +3180,17 @@ mod tests {
 // (DAOLib dev/script_commands/posorient.md, "Who can leave a creature's +0x130 tilted or not unit"; dev/TURN_BASED.md,
 // "The angle's sign").
 mod orientation_tests {
+    use crate::game::combat::melee_ring::ring_facing;
     use crate::math::Vec3;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::Value;
     use crate::test_support::{call, call_counted, creature, world};
-    use crate::{
-        game::combat::melee_ring::ring_facing,
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::Value,
-        },
-        world::{ObjectType, game::Data, objects::placeables::placeable_update_turn},
-    };
+    use crate::world::game::Data;
+    use crate::world::objects::placeables::placeable_update_turn;
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     use crate::scripting::commands::{
@@ -3725,7 +3731,7 @@ mod orientation_tests {
 
     /// A placement saved and read again, as a save writes field 5 (`CCObject::SaveToStruct` 0x00697EE0, 0x00697F34 to
     /// 0x00697FAD) and a load reads it (`LoadPlacementFromStruct` 0x00697B50: `GetYAxis` 0x004CBD30 into +0x130).
-    fn saved_and_read(o: &crate::world::Object) -> Vec3 {
+    fn saved_and_read(o: &crate::world::state::object::Object) -> Vec3 {
         o.saved_rotation().y_axis()
     }
 
@@ -3735,7 +3741,13 @@ mod orientation_tests {
     #[test]
     fn save_to_struct_0x00697ee0_keeps_a_modelless_objects_vector_through_a_save() {
         let (mut w, area) = world();
-        let wp = w.add(crate::world::ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
+        let wp = w.add(
+            crate::world::state::object::ObjectType::Waypoint,
+            "wp",
+            "wp",
+            area,
+            Vec3::ZERO,
+        );
         let (s, k) = 30f32.to_radians().sin_cos();
         for v in [Vec3::new(-s, k, 0.0), Vec3::new(-s * 0.6, k * 0.6, 0.8)] {
             w.get_mut(wp).unwrap().orientation = v;
@@ -3787,7 +3799,13 @@ mod orientation_tests {
     fn save_to_struct_0x00697ee0_writes_a_placeables_model_turn() {
         use crate::math::Quat;
         let (mut w, area) = world();
-        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let p = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            Vec3::ZERO,
+        );
         let loaded = Quat::from_yaw_pitch_roll(40.0, 10.0, 20.0);
         w.get_mut(p).unwrap().load_rotation(loaded);
         assert_eq!(w.get(p).unwrap().saved_rotation(), loaded, "untouched: the file's bits");
@@ -3860,15 +3878,15 @@ mod set_location_area_tests {
         GET_AREA_FROM_LOCATION, GET_FACING_FROM_LOCATION, GET_ORIENTATION_FROM_LOCATION, GET_POSITION_FROM_LOCATION,
         LOCATION, SET_LOCATION_AREA,
     };
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{creature, world};
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     /// `read(SetLocationArea(Location(area, at, facing), to))` as a script runs it, or `read(Location(area, at, facing))`
@@ -3973,17 +3991,17 @@ mod set_location_position_tests {
     use crate::game::commands::{LOCATION as LOCATION_KIND, Location};
     use crate::math::Vec3;
     use crate::scripting::commands::SET_LOCATION_POSITION;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
     use crate::scripting::value::Engine;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{call_counted, world};
-    use crate::world::EngineData;
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::engine_structures::EngineData;
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     fn given(area: u32) -> Location {
@@ -4136,7 +4154,7 @@ mod set_location_facing_tests {
     use crate::scripting::commands::{GET_ORIENTATION_FROM_LOCATION, SET_LOCATION_FACING};
     use crate::scripting::value::Engine;
     use crate::test_support::{call, world};
-    use crate::world::EngineData;
+    use crate::world::state::engine_structures::EngineData;
     use crate::{
         scripting::{
             functions::Functions,
@@ -4272,7 +4290,7 @@ mod get_orientation_from_location_tests {
     use crate::scripting::commands::GET_ORIENTATION_FROM_LOCATION;
     use crate::scripting::value::Engine;
     use crate::test_support::{call, world};
-    use crate::world::EngineData;
+    use crate::world::state::engine_structures::EngineData;
     use crate::{
         scripting::{
             functions::Functions,
@@ -4379,7 +4397,7 @@ mod set_location_orientation_tests {
     use crate::scripting::commands::{GET_ORIENTATION_FROM_LOCATION, SET_LOCATION_ORIENTATION};
     use crate::scripting::value::Engine;
     use crate::test_support::{call, call_counted, world};
-    use crate::world::EngineData;
+    use crate::world::state::engine_structures::EngineData;
     use crate::{
         scripting::{
             functions::Functions,
@@ -4527,15 +4545,15 @@ mod set_location_orientation_tests {
 mod is_object_hostile_tests {
     use crate::math::Vec3;
     use crate::scripting::commands::{IS_OBJECT_HOSTILE, SET_REACTION_OVERRIDE};
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{call, creature, world};
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     fn hostile(w: &mut World, a: u32, b: u32) -> Vec<Value> {
@@ -4657,17 +4675,17 @@ mod get_local_location_tests {
     use crate::scripting::commands::{
         GET_FACING_FROM_LOCATION, GET_LOCAL_LOCATION, SET_LOCAL_LOCATION, SET_LOCATION_POSITION,
     };
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
     use crate::scripting::value::Engine;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{call, call_counted, creature, world};
-    use crate::world::EngineData;
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::engine_structures::EngineData;
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     /// What GetLocalLocation(o, name) pushes.
@@ -5114,11 +5132,10 @@ mod get_local_location_tests {
 /// deactivated (`DeactivateHostiles` 0x0068F6B0) activated again, through the mode switch as the game runs it.
 #[cfg(test)]
 mod reactivate_hostiles_tests {
+    use crate::gui::GameMode;
     use crate::math::Vec3;
-    use crate::{
-        gui::GameMode,
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// A world whose controlled creature is in an area, and the area.
     fn scene() -> (World, u32) {
@@ -5193,7 +5210,7 @@ mod reactivate_hostiles_tests {
     /// listed the objects in, so each activation's `ResumeEffects` request is filed in that order.
     #[test]
     fn reactivate_hostiles_0x0068f7a0_activates_in_the_lists_order() {
-        use crate::world::HolderEffects;
+        use crate::world::state::effects_holder::HolderEffects;
         let (mut w, area) = scene();
         let listed = [
             grouped(&mut w, area, 1),
@@ -5234,11 +5251,10 @@ mod reactivate_hostiles_tests {
 #[cfg(test)]
 mod deactivate_hostiles_tests {
     use crate::game::combat::perception::IS_HOSTILE;
+    use crate::gui::GameMode;
     use crate::math::Vec3;
-    use crate::{
-        gui::GameMode,
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// A world whose controlled creature is in an area, and the area.
     fn scene() -> (World, u32) {
@@ -5376,14 +5392,13 @@ mod deactivate_hostiles_tests {
 #[cfg(test)]
 mod clear_type2_effect_visuals_in_area_tests {
     use crate::game::effects::{EffectData, EngineArguments, TYPE_VISUAL_EFFECT};
+    use crate::gui::GameMode;
     use crate::math::Vec3;
+    use crate::scripting::functions::Functions;
     use crate::test_support::{creature, world};
-    use crate::world::HolderEffects;
-    use crate::{
-        gui::GameMode,
-        scripting::functions::Functions,
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::effects_holder::HolderEffects;
+    use crate::world::state::object::ObjectType;
 
     /// A host whose placeable state rows offer the placeable's appearance as Action0 and nothing else.
     struct Chests;
@@ -5631,14 +5646,14 @@ mod clear_type2_effect_visuals_in_area_tests {
 
 #[cfg(test)]
 mod set_active_tests {
+    use crate::game::commands::CommandData;
+    use crate::game::commands::WAIT;
+    use crate::gui::GameMode;
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
-    use crate::world::HolderEffects;
-    use crate::{
-        game::commands::{CommandData, WAIT},
-        gui::GameMode,
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::effects_holder::HolderEffects;
+    use crate::world::state::object::ObjectType;
 
     fn wait(is_static: bool) -> CommandData {
         CommandData {
@@ -5888,13 +5903,13 @@ mod set_active_tests {
 /// `CCCreature::SetActive` (0x006B5D90), the creature's slot 0x140, through `World::set_active` and `Functions::set_active`.
 #[cfg(test)]
 mod creature_set_active_tests {
+    use crate::game::commands::CommandData;
+    use crate::game::commands::WAIT;
+    use crate::gui::GameMode;
     use crate::math::{Vec2, Vec3};
     use crate::test_support::{creature, world};
-    use crate::{
-        game::commands::{CommandData, WAIT},
-        gui::GameMode,
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
     use std::cell::Cell;
 
     /// Fixture: the host's ground height.
@@ -6204,16 +6219,16 @@ mod get_local_player_tests {
     use super::{NO_TABLE_PLAYER, PLAYER};
     use crate::math::Vec3;
     use crate::scripting::commands::GET_LOCAL_PLAYER;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
     use crate::scripting::value::Engine;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{call, creature, world};
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     fn player(id: u64) -> Value {
@@ -6374,16 +6389,16 @@ mod set_local_player_tests {
     use super::PLAYER;
     use crate::math::Vec3;
     use crate::scripting::commands::{GET_LOCAL_PLAYER, SET_LOCAL_PLAYER};
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
     use crate::scripting::value::Engine;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{call, creature, world};
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     /// A host whose objects' locals are declared by their templates (`Data::locals_declared_first`).
@@ -6610,15 +6625,15 @@ mod set_local_player_tests {
 mod get_local_resource_tests {
     use crate::math::Vec3;
     use crate::scripting::commands::GET_LOCAL_RESOURCE;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{call, creature, world};
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     fn resource(r: &str) -> Value {
@@ -6785,15 +6800,15 @@ mod get_local_resource_tests {
 mod set_local_resource_tests {
     use crate::math::Vec3;
     use crate::scripting::commands::{GET_LOCAL_RESOURCE, SET_LOCAL_RESOURCE};
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{call, creature, world};
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     /// A host whose objects' locals are declared by their templates (`Data::locals_declared_first`).
@@ -6975,16 +6990,16 @@ mod destroy_object_tests {
     use crate::game::items::{ItemData, ItemTemplate};
     use crate::math::Vec3;
     use crate::scripting::commands::DESTROY_OBJECT;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{call, creature, world};
+    use crate::world::World;
     use crate::world::destroy::{DESTROY_EVENT, due_at};
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World},
-    };
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     /// DestroyObject(o, ms) run by the hero.
@@ -7218,15 +7233,15 @@ mod destroy_object_tests {
 mod is_destroyable_tests {
     use crate::math::Vec3;
     use crate::scripting::commands::{IS_DESTROYABLE, SET_DESTROYABLE};
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{call, creature, world};
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     fn is_destroyable(w: &mut World, o: u32) -> Vec<Value> {
@@ -7316,15 +7331,15 @@ mod is_destroyable_tests {
 mod set_destroyable_tests {
     use crate::math::Vec3;
     use crate::scripting::commands::{DESTROY_OBJECT, IS_DESTROYABLE, SET_DESTROYABLE};
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{call, creature, world};
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     fn set_destroyable(w: &mut World, o: u32, v: i32) -> Vec<Value> {
@@ -7460,16 +7475,16 @@ mod set_health_tests {
     use crate::game::effects::DURATION_DEATH;
     use crate::math::Vec3;
     use crate::scripting::commands::{GET_HEALTH, SET_PLACEABLE_HEALTH};
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{call, creature, world};
+    use crate::world::World;
     use crate::world::properties::{BASE, CURRENT, Kind, Row, Rows};
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World},
-    };
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     /// A world whose health is a depletable from 0 to 999, and a creature at 50 of 50.
@@ -7640,17 +7655,17 @@ mod get_max_health_tests {
     use crate::game::combat::HEALTH;
     use crate::math::Vec3;
     use crate::scripting::commands::DEPRECATED_GET_MAX_HEALTH;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{call, creature, world};
+    use crate::world::World;
     use crate::world::objects::MAX_HEALTH;
     use crate::world::properties::{BASE, CURRENT, Kind, MODIFIER, Row, Rows};
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World},
-    };
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     fn get_max_health(w: &mut World, o: u32) -> Vec<Value> {
@@ -7850,15 +7865,16 @@ mod get_m2da_rows_tests {
     use crate::game::effects::TYPE_VISUAL_EFFECT;
     use crate::math::Vec3;
     use crate::scripting::commands::{GET_M2DA_ROW_ID_FROM_ROW_INDEX, GET_M2DA_ROWS};
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{creature, world};
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World, game::Data},
-    };
+    use crate::world::World;
+    use crate::world::game::Data;
+    use crate::world::state::object::ObjectType;
     use std::cell::RefCell;
     use std::sync::Arc;
 
@@ -8383,12 +8399,14 @@ mod get_m2da_rows_tests {
 
     /// A visual effect (type 4) held by `objects` with `vectors`, as its handle.
     fn visual_effect(w: &mut World, kind: i32, objects: Vec<u32>, vectors: Vec<Vec3>) -> Value {
-        let id = w.keep(crate::world::EngineData::Effect(crate::game::effects::EffectData {
-            kind,
-            objects,
-            vectors,
-            ..crate::game::effects::EffectData::default()
-        }));
+        let id = w.keep(crate::world::state::engine_structures::EngineData::Effect(
+            crate::game::effects::EffectData {
+                kind,
+                objects,
+                vectors,
+                ..crate::game::effects::EffectData::default()
+            },
+        ));
         Value::Engine(crate::scripting::value::Engine {
             kind: crate::game::effects::EFFECT,
             id,
@@ -8420,7 +8438,7 @@ mod get_m2da_rows_tests {
         assert!(ok);
         match &stack[..] {
             [Value::Int(7), Value::Engine(crate::scripting::value::Engine { id, .. })] => match w.engine(*id) {
-                Some(crate::world::EngineData::Location(l)) => *l,
+                Some(crate::world::state::engine_structures::EngineData::Location(l)) => *l,
                 d => panic!("{d:?}"),
             },
             other => panic!("{other:?}"),
@@ -9457,15 +9475,14 @@ mod get_hashed_m2da_int_tests {
 mod do_area_transition_tests {
     use crate::math::Vec3;
     use crate::scripting::commands::DO_AREA_TRANSITION;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::Value;
     use crate::test_support::{call, call_counted, creature, world};
-    use crate::{
-        scripting::{
-            functions::Functions,
-            machine::{Machine, Op, Script},
-            value::Value,
-        },
-        world::{ObjectType, World},
-    };
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
     fn s(t: &str) -> Value {

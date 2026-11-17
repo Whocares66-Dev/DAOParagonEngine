@@ -217,7 +217,7 @@ mod tests {
         w.interface.game_mode = GameMode::Explore;
         let here = w.get(w.hero()).unwrap().area;
         let p = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "p",
             "",
             here,

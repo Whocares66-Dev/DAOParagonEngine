@@ -307,7 +307,7 @@ impl Rig {
     /// [`Self::update`] with the world's objects as the look-at finds them: `CameraRig::FindObject` (0x006C2850, called at
     /// 0x006C3027 of `UpdateLookAt` 0x006C3010) takes `CClientExoApp::GetGameObjectById` (0x005D5840) and its virtual +0x18
     /// (the object itself, none for the module, an area or the party: [`World::object`]), and the look-at reads that
-    /// object's place (+0x120, [`crate::world::Object::position`]; the fourth lane is not used by the aim).
+    /// object's place (+0x120, [`crate::world::state::object::Object::position`]; the fourth lane is not used by the aim).
     pub fn update_in_world(&mut self, dt: f32, world: &crate::world::World) {
         self.update(dt, &|id| {
             world.object(id).map(|o| {

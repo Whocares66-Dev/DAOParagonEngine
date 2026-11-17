@@ -1292,7 +1292,7 @@ fn start(
                     run.world
                         .0
                         .get(id)
-                        .filter(|o| o.kind == paragon_core::world::ObjectType::Creature)
+                        .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
                         .map(|o| o.position)
                 };
                 let steps = paragon_core::game_modes::staging::entry_steps(
@@ -2050,7 +2050,7 @@ fn voice_line(
         let creature = world
             .0
             .get(speaker)
-            .is_some_and(|o| o.kind == paragon_core::world::ObjectType::Creature);
+            .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature);
         if paragon_core::game_modes::staging::sends_enters_dialogue(false, creature) {
             let mut scripts = Installed {
                 install: &install.0,
@@ -2609,14 +2609,14 @@ mod tests {
     fn a_player_line_is_the_party_leaders() {
         let mut world = ScriptWorld(paragon_core::world::World::default());
         let area = world.0.add(
-            paragon_core::world::ObjectType::Area,
+            paragon_core::world::state::object::ObjectType::Area,
             "a",
             "a",
             world.0.module(),
             Vec3::ZERO.core(),
         );
         let sten = world.0.add(
-            paragon_core::world::ObjectType::Creature,
+            paragon_core::world::state::object::ObjectType::Creature,
             "gen00fl_sten",
             "gen00fl_sten",
             area,
@@ -2838,7 +2838,7 @@ mod tests {
             .run_system_once(move |mut c: Commands, mut v: BarkVoice| {
                 let mut script = paragon_core::world::World::default();
                 let area = script.add(
-                    paragon_core::world::ObjectType::Area,
+                    paragon_core::world::state::object::ObjectType::Area,
                     "a",
                     "a",
                     script.module(),
@@ -2846,7 +2846,7 @@ mod tests {
                 );
                 let add = |w: &mut paragon_core::world::World, tag: &str| {
                     w.add(
-                        paragon_core::world::ObjectType::Creature,
+                        paragon_core::world::state::object::ObjectType::Creature,
                         tag,
                         tag,
                         area,

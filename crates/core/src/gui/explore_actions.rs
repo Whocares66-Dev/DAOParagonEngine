@@ -30,9 +30,10 @@ use crate::game::commands::{ATTACK, CommandData, START_CONVERSATION};
 use crate::scripting::events::EventData;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::world::World;
 use crate::world::game::Data;
 use crate::world::interact::{interactive, use_order};
-use crate::world::{ObjectType, World};
+use crate::world::state::object::ObjectType;
 
 /// The kinds `GetPrimaryActionKind` and `GetSecondaryActionKind` answer, and `PerformActionOnTarget` switches on.
 pub const KIND_NONE: i32 = 0;
@@ -1496,7 +1497,13 @@ mod explore_mode_tests {
 
     /// An interactive placeable offering Action0 `a0` and Action1 `a1` under [`Cursors`].
     fn offering(w: &mut crate::world::World, area: u32, a0: i32, a1: i32) -> u32 {
-        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let p = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            Vec3::ZERO,
+        );
         w.get_mut(p).unwrap().appearance = a0 * 10 + a1;
         p
     }
@@ -1638,7 +1645,13 @@ mod explore_mode_tests {
     fn get_primary_action_kind_0x0070cad0_an_item_is_kind_7() {
         use crate::gui::explore_actions::{KIND_ITEM, get_primary_action_kind};
         let (mut w, area) = controlled_world();
-        let item = w.add(crate::world::ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        let item = w.add(
+            crate::world::state::object::ObjectType::Item,
+            "i",
+            "i",
+            area,
+            Vec3::ZERO,
+        );
         assert_eq!(get_primary_action_kind(&w, &Cursors::default(), item), KIND_ITEM);
     }
 
@@ -1789,7 +1802,13 @@ mod explore_mode_tests {
     fn get_secondary_action_kind_0x0070cc50_an_item_is_kind_7() {
         use crate::gui::explore_actions::{KIND_ITEM, get_secondary_action_kind};
         let (mut w, area) = controlled_world();
-        let item = w.add(crate::world::ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        let item = w.add(
+            crate::world::state::object::ObjectType::Item,
+            "i",
+            "i",
+            area,
+            Vec3::ZERO,
+        );
         assert_eq!(get_secondary_action_kind(&w, &Cursors::default(), item), KIND_ITEM);
     }
 
@@ -2097,7 +2116,13 @@ mod explore_mode_tests {
         use crate::gui::explore_actions::{CURSOR_CHEST, get_object_cursor_name};
         let (mut w, area) = controlled_world();
         let corpse = bystander(&mut w, area);
-        let bag = w.add(crate::world::ObjectType::Placeable, "bag", "bag", area, Vec3::ZERO);
+        let bag = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "bag",
+            "bag",
+            area,
+            Vec3::ZERO,
+        );
         w.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
         w.set_dead_for_test(corpse, true);
         let name = get_object_cursor_name(&mut w, &Cursors::default(), corpse, true, false);
@@ -2330,7 +2355,13 @@ mod explore_mode_tests {
     fn perform_use_object_0x0070bc60_orders_the_user_on_the_object_with_the_action() {
         let (mut w, area) = world();
         let user = creature(&mut w, area, 0, Vec3::ZERO);
-        let chest = w.add(crate::world::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let chest = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "chest",
+            "chest",
+            area,
+            Vec3::ZERO,
+        );
         perform_use_object(&mut Functions::new(&mut w), user, chest, 2);
         let queued = w.get(user).unwrap().commands.back().cloned().expect("a command queued");
         assert_eq!(queued.kind, crate::game::commands::USE_OBJECT);
@@ -2345,7 +2376,13 @@ mod explore_mode_tests {
     fn perform_use_object_0x0070bc60_a_user_that_is_no_creature_is_ordered_nothing() {
         let (mut w, area) = world();
         let creature_id = creature(&mut w, area, 0, Vec3::ZERO);
-        let chest = w.add(crate::world::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let chest = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "chest",
+            "chest",
+            area,
+            Vec3::ZERO,
+        );
         perform_use_object(&mut Functions::new(&mut w), chest, creature_id, 2);
         assert!(w.get(chest).unwrap().commands.is_empty());
         assert!(w.get(creature_id).unwrap().commands.is_empty());
@@ -2357,7 +2394,13 @@ mod explore_mode_tests {
     fn perform_use_object_0x0070bc60_passes_the_actions_low_word() {
         let (mut w, area) = world();
         let user = creature(&mut w, area, 0, Vec3::ZERO);
-        let chest = w.add(crate::world::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let chest = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "chest",
+            "chest",
+            area,
+            Vec3::ZERO,
+        );
         perform_use_object(&mut Functions::new(&mut w), user, chest, 0x0001_0002);
         let queued = w.get(user).unwrap().commands.back().cloned().expect("a command queued");
         assert_eq!(queued.kind, crate::game::commands::USE_OBJECT);
@@ -2370,7 +2413,13 @@ mod explore_mode_tests {
     fn perform_use_object_0x0070bc60_a_low_word_of_4_is_an_attack() {
         let (mut w, area) = world();
         let user = creature(&mut w, area, 0, Vec3::ZERO);
-        let chest = w.add(crate::world::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let chest = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "chest",
+            "chest",
+            area,
+            Vec3::ZERO,
+        );
         perform_use_object(&mut Functions::new(&mut w), user, chest, 0x0001_0004);
         let commands = &w.get(user).unwrap().commands;
         assert!(
@@ -2387,8 +2436,8 @@ mod explore_mode_tests {
     fn area_objects_iterator_collect_candidates_0x007c5430_takes_only_the_controlled_creatures_area() {
         use crate::game::party::selection::set_selection;
         use crate::gui::target_cycle::AreaObjectsIterator;
-        use crate::world::ObjectType;
         use crate::world::World;
+        use crate::world::state::object::ObjectType;
         let mut w = World::default();
         let here = w.add(ObjectType::Area, "here", "here", w.module(), Vec3::ZERO);
         let there = w.add(ObjectType::Area, "there", "there", w.module(), Vec3::ZERO);

@@ -258,7 +258,7 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
         o.save_lod_state(model_level);
     }
     let kind = world.get(object).map(|o| o.kind);
-    if kind == Some(crate::world::ObjectType::Creature) {
+    if kind == Some(crate::world::state::object::ObjectType::Creature) {
         enters_dialogue(world, scripts, object);
         // A creature's movement controller is turned off after the event (`MOV byte ptr [ESI+0xAA5], 0` at 0x007F25BD), so its
         // `IsMoving` (0x00A630E0) answers false until the release.
@@ -268,7 +268,7 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
     // none.
     if matches!(
         kind,
-        Some(crate::world::ObjectType::Creature | crate::world::ObjectType::Placeable)
+        Some(crate::world::state::object::ObjectType::Creature | crate::world::state::object::ObjectType::Placeable)
     ) {
         world.clear_all_commands_hard(object);
     }
@@ -332,7 +332,13 @@ mod tests {
     #[test]
     fn a_bind_keeps_static_commands() {
         let mut world = crate::world::World::default();
-        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let c = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO,
+        );
         let command = |is_static| crate::game::commands::CommandData {
             is_static,
             ..Default::default()
@@ -358,13 +364,28 @@ mod tests {
     #[test]
     fn a_bind_saves_the_model_level_the_world_draws() {
         let mut world = crate::world::World::default();
-        let drawn = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-        let bare = world.add(crate::world::ObjectType::Creature, "d", "d", 0, Vec3::ZERO);
+        let drawn = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO,
+        );
+        let bare = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "d",
+            "d",
+            0,
+            Vec3::ZERO,
+        );
         world.model_levels.insert(drawn, 2);
         bind_effects(&mut world, &mut Bare, drawn);
         bind_effects(&mut world, &mut Bare, bare);
         assert_eq!(world.get(drawn).unwrap().saved_model_level, 2);
-        assert_eq!(world.get(bare).unwrap().saved_model_level, crate::world::NO_MODEL_LEVEL);
+        assert_eq!(
+            world.get(bare).unwrap().saved_model_level,
+            crate::rendering::model_lod_level::NO_MODEL_LEVEL
+        );
     }
 
     /// `BindLookAt` turns a creature's movement controller off (`MOV byte ptr [ESI+0xAA5], 0` at 0x007F25BD), so its `IsMoving`
@@ -373,8 +394,20 @@ mod tests {
     #[test]
     fn a_bind_turns_the_movement_controller_off_until_the_release() {
         let mut world = crate::world::World::default();
-        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-        let chest = world.add(crate::world::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let c = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO,
+        );
+        let chest = world.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            0,
+            Vec3::ZERO,
+        );
         assert!(world.movement_enabled(c));
         let mut list = Participants::default();
         assert!(list.bind_participant(c));
@@ -395,7 +428,13 @@ mod tests {
     #[test]
     fn bind_look_at_0x007f2460_makes_the_object_active() {
         let mut world = crate::world::World::default();
-        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let c = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO,
+        );
         world.get_mut(c).unwrap().active = false;
         bind_effects(&mut world, &mut Bare, c);
         assert!(world.get(c).unwrap().active);
@@ -409,7 +448,13 @@ mod tests {
         let inactive = || {
             let mut world = crate::world::World::default();
             world.interface.game_mode = crate::gui::GameMode::Cutscene;
-            let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+            let c = world.add(
+                crate::world::state::object::ObjectType::Creature,
+                "c",
+                "c",
+                0,
+                Vec3::ZERO,
+            );
             // Deactivated outside the fading modes: hidden at once and out of the scene's list.
             world.set_active(c, false);
             assert!(!world.get(c).unwrap().scene.listed(), "fixture: out of the scene");
@@ -436,7 +481,13 @@ mod tests {
     fn bind_look_at_0x007f2460_shows_a_placeable_too() {
         let mut world = crate::world::World::default();
         world.interface.game_mode = crate::gui::GameMode::Cutscene;
-        let chest = world.add(crate::world::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let chest = world.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            0,
+            Vec3::ZERO,
+        );
         world.set_active(chest, false);
         assert!(!world.get(chest).unwrap().scene.shown(), "fixture: hidden");
         world.interface.game_mode = crate::gui::GameMode::Explore;
@@ -474,7 +525,13 @@ mod tests {
     #[test]
     fn bind_look_at_0x007f2460_clears_a_placeables_commands_and_tells_nothing() {
         let mut world = crate::world::World::default();
-        let chest = world.add(crate::world::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let chest = world.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            0,
+            Vec3::ZERO,
+        );
         let command = |is_static| crate::game::commands::CommandData {
             is_static,
             ..Default::default()
@@ -498,7 +555,7 @@ mod tests {
     #[test]
     fn bind_look_at_0x007f2460_clears_nothing_of_another_class() {
         let mut world = crate::world::World::default();
-        let item = world.add(crate::world::ObjectType::Item, "i", "i", 0, Vec3::ZERO);
+        let item = world.add(crate::world::state::object::ObjectType::Item, "i", "i", 0, Vec3::ZERO);
         world.set_active(item, false);
         assert!(!world.get(item).unwrap().scene.shown(), "fixture: hidden");
         world
@@ -520,7 +577,13 @@ mod tests {
     #[test]
     fn bind_object_with_a_conversation_activates_on_the_first_bind_only() {
         let mut world = crate::world::World::default();
-        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let c = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO,
+        );
         world.get_mut(c).unwrap().active = false;
         let mut list = Participants::default();
         assert!(bind_object(&mut world, &mut Bare, Some(&mut list), c));
@@ -595,7 +658,13 @@ mod tests {
     #[test]
     fn a_released_participant_is_released_in_the_same_call() {
         let mut world = crate::world::World::default();
-        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let c = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO,
+        );
         let o = world.get_mut(c).unwrap();
         o.state.insert(crate::animation::character::CUT_WORN, 1);
         o.locals.ints.insert("AMBIENT_SYSTEM_STATE".into(), 1);
@@ -621,7 +690,13 @@ mod tests {
     #[test]
     fn a_release_of_a_creature_with_no_saved_look_changes_nothing() {
         let mut world = crate::world::World::default();
-        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let c = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO,
+        );
         let before = world.get(c).unwrap().state.clone();
         let_go(
             &mut world,
@@ -641,8 +716,14 @@ mod tests {
     fn a_release_wears_every_equipped_item_again() {
         use crate::animation::character::{CUT_WORN, cut_keeps};
         let mut world = crate::world::World::default();
-        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-        let helmet = world.add(crate::world::ObjectType::Item, "h", "h", 0, Vec3::ZERO);
+        let c = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO,
+        );
+        let helmet = world.add(crate::world::state::object::ObjectType::Item, "h", "h", 0, Vec3::ZERO);
         let o = world.get_mut(c).unwrap();
         o.equipped.insert(5, helmet);
         // A cut that keeps everything but the head.
@@ -668,9 +749,15 @@ mod tests {
     fn a_release_wears_the_active_weapon_set_alone() {
         use crate::animation::character::CUT_WORN;
         let mut world = crate::world::World::default();
-        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-        let sword = world.add(crate::world::ObjectType::Item, "s", "s", 0, Vec3::ZERO);
-        let bow = world.add(crate::world::ObjectType::Item, "b", "b", 0, Vec3::ZERO);
+        let c = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO,
+        );
+        let sword = world.add(crate::world::state::object::ObjectType::Item, "s", "s", 0, Vec3::ZERO);
+        let bow = world.add(crate::world::state::object::ObjectType::Item, "b", "b", 0, Vec3::ZERO);
         let o = world.get_mut(c).unwrap();
         o.equipped.insert(0, sword);
         o.weapon_sets.insert((1, 0), bow);
@@ -703,7 +790,13 @@ mod tests {
     fn a_second_release_does_nothing() {
         use crate::animation::character::CUT_WORN;
         let mut world = crate::world::World::default();
-        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let c = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO,
+        );
         world.get_mut(c).unwrap().state.insert(CUT_WORN, 1);
         let r = Released {
             id: c,
@@ -750,9 +843,27 @@ mod tests {
     #[test]
     fn a_released_participant_takes_back_the_ambient_pattern_its_cut_gave() {
         let mut world = crate::world::World::default();
-        let given = world.add(crate::world::ObjectType::Creature, "g", "g", 0, Vec3::ZERO);
-        let none = world.add(crate::world::ObjectType::Creature, "n", "n", 0, Vec3::ZERO);
-        let zero = world.add(crate::world::ObjectType::Creature, "z", "z", 0, Vec3::ZERO);
+        let given = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "g",
+            "g",
+            0,
+            Vec3::ZERO,
+        );
+        let none = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "n",
+            "n",
+            0,
+            Vec3::ZERO,
+        );
+        let zero = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "z",
+            "z",
+            0,
+            Vec3::ZERO,
+        );
         let mut list = Participants::default();
         for id in [given, none, zero] {
             list.add_participant(id);
@@ -800,7 +911,13 @@ mod tests {
     }
 
     fn queued_creature(world: &mut crate::world::World) -> u32 {
-        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let c = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO,
+        );
         world
             .get_mut(c)
             .unwrap()
@@ -952,7 +1069,13 @@ mod tests {
     #[test]
     fn unbind_object_with_a_conversation_marks_only() {
         let mut world = crate::world::World::default();
-        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let c = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO,
+        );
         let mut list = Participants::default();
         bind_object(&mut world, &mut Told::default(), Some(&mut list), c);
         list.mark(c);
@@ -988,7 +1111,13 @@ mod tests {
     fn unbind_object_without_a_conversation_lets_it_go() {
         use crate::animation::character::CUT_WORN;
         let mut world = crate::world::World::default();
-        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let c = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO,
+        );
         let froze = bind_object(&mut world, &mut Told::default(), None, c);
         assert!(froze);
         world.get_mut(c).unwrap().state.insert(CUT_WORN, 1);
@@ -1090,7 +1219,13 @@ mod tests {
     #[test]
     fn release_participant_restores_a_creature_only() {
         let mut world = crate::world::World::default();
-        let chest = world.add(crate::world::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let chest = world.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            0,
+            Vec3::ZERO,
+        );
         let mut list = Participants::default();
         assert!(list.bind_participant(chest));
         list.set_ambient(chest, 3);
@@ -1135,7 +1270,13 @@ mod tests {
     #[test]
     fn release_participant_restores_before_release_look_at() {
         let mut world = crate::world::World::default();
-        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let c = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO,
+        );
         world
             .get_mut(c)
             .unwrap()
@@ -1200,8 +1341,20 @@ mod tests {
     #[test]
     fn release_all_participants_erases_no_record() {
         let mut world = crate::world::World::default();
-        let a = world.add(crate::world::ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
-        let b = world.add(crate::world::ObjectType::Creature, "b", "b", 0, Vec3::ZERO);
+        let a = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "a",
+            "a",
+            0,
+            Vec3::ZERO,
+        );
+        let b = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "b",
+            "b",
+            0,
+            Vec3::ZERO,
+        );
         let mut list = Participants::default();
         admit(&mut world, &mut list, a);
         admit(&mut world, &mut list, b);
@@ -1233,8 +1386,20 @@ mod tests {
     #[test]
     fn release_all_participants_releases_each_in_turn() {
         let mut world = crate::world::World::default();
-        let a = world.add(crate::world::ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
-        let b = world.add(crate::world::ObjectType::Creature, "b", "b", 0, Vec3::ZERO);
+        let a = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "a",
+            "a",
+            0,
+            Vec3::ZERO,
+        );
+        let b = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "b",
+            "b",
+            0,
+            Vec3::ZERO,
+        );
         let mut list = Participants::default();
         assert!(list.bind_participant(b));
         assert!(list.bind_participant(a));

@@ -256,7 +256,7 @@ mod tests {
     use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// A played approval alert given +3 then -3 between frames: AddApprovalChange (0x006298F0) takes each call alone, so
     /// the first makes it New with 3 (0x00629A5E) and the second sums it to 0 and removes it (0x00629A69).

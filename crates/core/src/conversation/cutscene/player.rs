@@ -5,7 +5,8 @@
 
 use super::{ActionKind, MovieStep, NEAR, step};
 use crate::math::{Quat, Vec3};
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
@@ -620,7 +621,7 @@ pub fn wanted_weapons(playing: &[(u32, (bool, bool))], bound: &[u32]) -> Vec<(u3
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// A conversation's cut puts the party's followers on its stage: the actors `HENCHMAN <n>` and `HENCH:<tag>` bind the
     /// party's members (`Conversation::ResolveObjectTag` 0x007F2D80), none of them the conversation's owner, so the party

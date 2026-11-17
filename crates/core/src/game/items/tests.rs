@@ -27,8 +27,9 @@ use crate::scripting::functions::{Functions, NO_PERM_DEATH_CLEAR};
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::world::World;
 use crate::world::game::Data;
-use crate::world::{ObjectType, World};
+use crate::world::state::object::ObjectType;
 
 #[test]
 fn inventory_size_kept_and_items_none() {
@@ -1369,7 +1370,10 @@ fn the_pool_join_merges_stacks_keeps_the_limit_and_events_go_to_the_party_and_th
         make(&mut w, f, "shield", 1),
     );
     // Room for one more entry: the arrows merge, the sword fits, the shield does not.
-    w.get_mut(party).unwrap().state.insert(crate::world::MAX_SLOTS, 2);
+    w.get_mut(party)
+        .unwrap()
+        .state
+        .insert(crate::game::items::list_item_location::MAX_SLOTS, 2);
     call(&mut w, &data, hero, SET_FOLLOWER_STATE, &[O(f), I(2)]);
     assert_eq!(w.get(party).unwrap().inventory, [quiver, a]);
     assert_eq!(w.get(quiver).unwrap().item.as_ref().unwrap().stack, 8);
@@ -3187,7 +3191,10 @@ fn two_chests(w: &mut World, room: i32) -> (u32, u32, u32) {
         let mut f = Functions::new(w);
         assert!(f.move_into(sword, from));
     }
-    w.get_mut(to).unwrap().state.insert(crate::world::MAX_SLOTS, room);
+    w.get_mut(to)
+        .unwrap()
+        .state
+        .insert(crate::game::items::list_item_location::MAX_SLOTS, room);
     (from, to, sword)
 }
 
@@ -3459,7 +3466,10 @@ fn for_script_move_all_items_0x00763570_moves_the_backpacks_items_before_the_plo
     let mut w = World::default();
     let c = creature(&mut w);
     let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
-    w.get_mut(chest).unwrap().state.insert(crate::world::MAX_SLOTS, 1);
+    w.get_mut(chest)
+        .unwrap()
+        .state
+        .insert(crate::game::items::list_item_location::MAX_SLOTS, 1);
     let plot = packed_item(&mut w, &data, c, 2, "b");
     w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
     let plain = packed_item(&mut w, &data, c, 2, "a");
@@ -3506,7 +3516,11 @@ fn can_add_checked_0x007611a0_answers_the_destinations_own_can_add() {
     assert!(f.world.get(to).unwrap().inventory.is_empty());
     assert_eq!(f.world.get(from).unwrap().inventory, [sword]);
     assert_eq!(f.item(sword).unwrap().owner, from);
-    f.world.get_mut(to).unwrap().state.insert(crate::world::MAX_SLOTS, 1);
+    f.world
+        .get_mut(to)
+        .unwrap()
+        .state
+        .insert(crate::game::items::list_item_location::MAX_SLOTS, 1);
     assert!(f.move_into(sword, to));
     assert_eq!(f.world.get(to).unwrap().inventory, [sword]);
     assert!(f.world.get(from).unwrap().inventory.is_empty());
@@ -3552,7 +3566,10 @@ fn move_item_to_0x00762990_refuses_a_missing_item_or_destination() {
 fn move_item_to_0x00762990_an_item_already_there_is_a_move_done_with_nothing_moved() {
     let mut w = World::default();
     let (from, _, sword) = two_chests(&mut w, 5);
-    w.get_mut(from).unwrap().state.insert(crate::world::MAX_SLOTS, 1);
+    w.get_mut(from)
+        .unwrap()
+        .state
+        .insert(crate::game::items::list_item_location::MAX_SLOTS, 1);
     w.take_due_for_test();
     let mut f = Functions::new(&mut w);
     assert!(f.move_into(sword, from));
@@ -7643,7 +7660,10 @@ fn a_corpse_with_loot_in_its_bag_keeps_its_weapon_style_through_an_unequip() {
 fn equipment_load_0x00797f70_sets_the_active_set_before_the_items() {
     let data = Tables::new();
     let (mut w, c) = rigged(&data);
-    w.get_mut(c).unwrap().state.insert(crate::world::WEAPON_SET, 1);
+    w.get_mut(c)
+        .unwrap()
+        .state
+        .insert(crate::world::state::object::WEAPON_SET, 1);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     let saved = SavedItem {
@@ -9132,7 +9152,11 @@ fn the_equip_and_unequip_clicks_follow_the_item_type_and_the_result() {
     // the inventory flashes its full overlay.
     assert!(equip_item_gui(&mut f, c, shield, SLOT_OFFHAND).done);
     let full = f.world.backpack_entries(c) as i32;
-    f.world.get_mut(c).unwrap().state.insert(crate::world::MAX_SLOTS, full);
+    f.world
+        .get_mut(c)
+        .unwrap()
+        .state
+        .insert(crate::game::items::list_item_location::MAX_SLOTS, full);
     let again = unequip_item_gui(&mut f, c, shield);
     assert!(!again.done && again.flash_full && again.sound_row.is_some());
 }
@@ -9249,7 +9273,10 @@ fn equip_item_message_0x006be330_for_no_item_does_nothing() {
 /// Fills a creature's backpack to its limit, so an unequip has nowhere to put the item.
 fn fill_backpack(w: &mut World, c: u32) {
     let full = w.backpack_entries(c) as i32;
-    w.get_mut(c).unwrap().state.insert(crate::world::MAX_SLOTS, full);
+    w.get_mut(c)
+        .unwrap()
+        .state
+        .insert(crate::game::items::list_item_location::MAX_SLOTS, full);
 }
 
 /// `GetItemById` (0x005D5870, at 0x006BC09D) finds items alone: an id with no object, or one of an object that is not an
@@ -10185,7 +10212,7 @@ fn load_from_struct_0x00758340_sizes_the_slots_by_the_material_before_the_runes(
     let mut data = Tables::new();
     data.ints.insert((BITM_BASE, "runecount".into(), 2), 0);
     data.ints.insert((MATERIAL_RULES, "runecount".into(), 2), 2);
-    let mut locals = crate::world::Locals::default();
+    let mut locals = crate::world::state::script_variables::Locals::default();
     locals.ints.insert(crate::game::items::runes::RUNE_ENABLED.into(), 1);
     data.items.insert(
         "blade".into(),
@@ -10336,7 +10363,7 @@ fn load_from_struct_0x00758340_loads_the_base_object_and_registers_the_item_unde
     let (mut w, c) = rigged(&data);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    let mut locals = crate::world::Locals::default();
+    let mut locals = crate::world::state::script_variables::Locals::default();
     locals.ints.insert("COUNTER".into(), 5);
     let saved = SavedItem {
         id: 0x00A0_0001,
@@ -11684,18 +11711,22 @@ fn set_appearance_0x006c1400_files_the_creature_under_lod_class_1_changed_or_not
     let mut w = World::default();
     let (c, sword) = built(&mut w, &data);
     let each = |w: &mut World, command: u16, args: &[Value]| {
-        w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+        w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
         call(w, &data, c, command, args);
-        assert_eq!(lod_class(w, c), crate::world::LOD_CLASS_LEFT, "command {command}");
+        assert_eq!(
+            lod_class(w, c),
+            crate::rendering::model_lod_level::LOD_CLASS_LEFT,
+            "command {command}"
+        );
     };
     each(&mut w, SET_APPEARANCE_TYPE, &[O(c), I(6), I(0)]);
     each(&mut w, SET_CREATURE_GENDER, &[O(c), I(2)]);
     each(&mut w, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
     each(&mut w, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(2)]);
     // SetAppearanceType to the row it has returns before SetAppearance (0x00674C80): the class stays.
-    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     call(&mut w, &data, c, SET_APPEARANCE_TYPE, &[O(c), I(6), I(0)]);
-    assert_eq!(lod_class(&w, c), crate::world::LOD_CLASS_PARTY);
+    assert_eq!(lod_class(&w, c), crate::rendering::model_lod_level::LOD_CLASS_PARTY);
 }
 
 /// A new gender (+0x50) with the row the same is a changed appearance to `SetAppearance` (0x006C1475 → 0x006C147F): the stuck
@@ -11783,9 +11814,9 @@ fn set_appearance_0x006c1400_a_heraldry_change_goes_straight_to_the_rebuild() {
     let (c, sword) = built(&mut w, &data);
     shown_visual(&mut w, c, 77);
     w.pictures.stops.clear();
-    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(sword), I(2)]);
-    assert_eq!(lod_class(&w, c), crate::world::LOD_CLASS_PARTY);
+    assert_eq!(lod_class(&w, c), crate::rendering::model_lod_level::LOD_CLASS_PARTY);
     assert!(!w.unstuck.contains(&c));
     assert!(!w.pictures.stops.iter().any(|s| s.0 == c));
 }
@@ -11809,7 +11840,7 @@ fn set_appearance_0x006c1400_an_equip_outside_the_weapon_slots_files_lod_class_1
     let [O(boots)] = made[..] else { panic!("{made:?}") };
     shown_visual(&mut w, c, 77);
     w.pictures.stops.clear();
-    let party = crate::world::LOD_CLASS_PARTY;
+    let party = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     let each = |w: &mut World, command: u16, args: &[Value]| {
         w.get_mut(c).unwrap().lod_class = party;
         assert_eq!(call(w, &data, c, command, args), [I(1)], "command {command}");
@@ -11819,7 +11850,7 @@ fn set_appearance_0x006c1400_an_equip_outside_the_weapon_slots_files_lod_class_1
     assert_eq!(each(&mut w, UNEQUIP_ITEM, &[O(c), O(sword)]), party);
     assert_eq!(each(&mut w, EQUIP_ITEM, &[O(c), O(sword), I(0), I(-1)]), party);
     // The boots, slot 6: on and off.
-    let left = crate::world::LOD_CLASS_LEFT;
+    let left = crate::rendering::model_lod_level::LOD_CLASS_LEFT;
     assert_eq!(each(&mut w, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]), left);
     assert_eq!(each(&mut w, UNEQUIP_ITEM, &[O(c), O(boots)]), left);
     assert!(!w.unstuck.contains(&c));
@@ -12933,12 +12964,12 @@ fn set_item_heraldry_0x0065d7d0_an_unworn_items_rebuild_is_unchanged() {
     held_by(&mut w, item, c);
     stale(&mut w, c);
     w.pictures.stops.clear();
-    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(2)]);
     assert_eq!(w.applied_visuals.len(), 1);
     assert_eq!(w.applied_visuals[0].0, sword);
     assert_eq!(record_and_style(&w, c), (Some(-1), Some(0)));
-    assert_eq!(lod_class(&w, c), crate::world::LOD_CLASS_PARTY);
+    assert_eq!(lod_class(&w, c), crate::rendering::model_lod_level::LOD_CLASS_PARTY);
     assert_eq!(crate::world::creature::sound_set(&w, c), "ss_scripted");
     assert!(!w.pictures.stops.iter().any(|s| s.0 == c));
     assert!(!w.unstuck.contains(&c));
@@ -12960,7 +12991,7 @@ fn two_sets(w: &mut World, active: i32) -> (u32, u32, u32, u32) {
     let c = creature(w);
     let (sword, armour, axe) = (made(w, 2), made(w, 2), made(w, 2));
     let o = w.get_mut(c).unwrap();
-    o.state.insert(crate::world::WEAPON_SET, active);
+    o.state.insert(crate::world::state::object::WEAPON_SET, active);
     o.equipped.insert(SLOT_MAIN, sword);
     o.equipped.insert(SLOT_CHEST, armour);
     o.weapon_sets.insert((1 - active, SLOT_MAIN), axe);

@@ -7,8 +7,10 @@ use super::clamp_armour;
 use crate::animation::character::{NO_BASE_ITEM, slot_of_inventory_slot};
 use crate::game::combat::attack::{RESULT_MISS, RESULT_NO_TARGET};
 use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND};
+use crate::world::World;
 use crate::world::game::Data;
-use crate::world::{Object, ObjectType, World};
+use crate::world::state::object::Object;
+use crate::world::state::object::ObjectType;
 use crate::{SPACE_AND_TAB, trim};
 
 /// The table number [`Data`]'s reads take for a table named by its file (`GetM2DA*`'s -1).

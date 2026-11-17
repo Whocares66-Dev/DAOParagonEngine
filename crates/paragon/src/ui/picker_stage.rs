@@ -273,7 +273,7 @@ fn clones(
             tag: world
                 .0
                 .get(entry.creature)
-                .filter(|o| o.kind == paragon_core::world::ObjectType::Creature)
+                .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
                 .map_or_else(String::new, |o| o.tag.clone()),
             stature: i64::from(entry.stature),
         })
@@ -571,7 +571,8 @@ fn animate(
             });
         // The poses' animations and sounds: `ReadEntryRows` (0x00767830), the creature's tag as it is (none where the id is
         // no creature, `GetCreatureById` at 0x00767989) in the module's table.
-        let tag = (object.kind == paragon_core::world::ObjectType::Creature).then_some(object.tag.as_str());
+        let tag =
+            (object.kind == paragon_core::world::state::object::ObjectType::Creature).then_some(object.tag.as_str());
         if let Some(read) = entry_row(&install.0, &world.0.interface.party_picker_table, tag) {
             row.add_animation = read.add_animation;
             row.remove_animation = read.remove_animation;

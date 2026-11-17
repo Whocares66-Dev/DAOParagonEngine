@@ -393,13 +393,13 @@ impl SliceState {
     /// Answers what it writes to +8, the whole milliseconds since the timer was last set (`SubtractTimes` 0x00A35ED0 at
     /// 0x006FA240), which the creature's update out of the pass reads (0x006BE59A, [`crate::world_update::update_out_of_turn`]);
     /// 0 for a timer not yet set, whose first branch writes no +8 (0x006FA211). Only the milliseconds of `SubtractTimes`'
-    /// (day, ms) difference are kept (+8 takes its `outMs` alone, 0x006FA252): whole world-timer days ([`crate::world::DAY_MS`])
-    /// apart drop out, as [`crate::world::ObjectTimer::update`] has them. The world clock here never runs back, so its
+    /// (day, ms) difference are kept (+8 takes its `outMs` alone, 0x006FA252): whole world-timer days ([`crate::world::state::timer::DAY_MS`])
+    /// apart drop out, as [`crate::world::state::timer::ObjectTimer::update`] has them. The world clock here never runs back, so its
     /// earlier-time answer (-2) is not reached.
     pub fn object_timer_update(&mut self, id: u32) -> f32 {
         let now = self.clock_ms;
         let dt = self.last_ms.get(&id).map_or(0.0, |last| {
-            (now.floor() - last.floor()).rem_euclid(crate::world::DAY_MS as f64) as f32
+            (now.floor() - last.floor()).rem_euclid(crate::world::state::timer::DAY_MS as f64) as f32
         });
         self.last_ms.insert(id, now);
         dt
@@ -981,7 +981,7 @@ mod tests {
         (0..n)
             .map(|i| {
                 let id = w.add(
-                    crate::world::ObjectType::Creature,
+                    crate::world::state::object::ObjectType::Creature,
                     &format!("c{level}_{i}"),
                     "",
                     area,
@@ -1102,7 +1102,13 @@ mod tests {
         fake_clock(&mut w);
         let c = unlevelled(&mut w, 1)[0];
         let area = w.get(w.hero()).unwrap().area;
-        let p = w.add(crate::world::ObjectType::Placeable, "p", "", area, Vec3::ZERO);
+        let p = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "",
+            area,
+            Vec3::ZERO,
+        );
         assert!(c < p, "fixture: the creature has the lower id");
         assert_eq!(w.slice.list(0), &[p], "listed as it is made, before any frame");
         crate::ai::ai_level::store_ai_level(&mut w, c, 0);
@@ -1136,8 +1142,17 @@ mod tests {
     fn clear_ai_level_0x0064b240_takes_a_destroyed_object_off_its_list_at_once() {
         let mut w = crate::world::World::default();
         let area = w.get(w.hero()).unwrap().area;
-        let kept = w.add(crate::world::ObjectType::Placeable, "k", "", area, Vec3::ZERO);
-        for kind in [crate::world::ObjectType::Placeable, crate::world::ObjectType::Trigger] {
+        let kept = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "k",
+            "",
+            area,
+            Vec3::ZERO,
+        );
+        for kind in [
+            crate::world::state::object::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Trigger,
+        ] {
             let gone = w.add(kind, "g", "", area, Vec3::ZERO);
             assert_eq!(w.slice.list(0), &[kept, gone], "{kind:?}: listed as it is made");
             w.destroy(gone);
@@ -1152,7 +1167,7 @@ mod tests {
         (0..n)
             .map(|i| {
                 let id = w.add(
-                    crate::world::ObjectType::Creature,
+                    crate::world::state::object::ObjectType::Creature,
                     &format!("u{i}"),
                     "",
                     area,
@@ -1317,7 +1332,12 @@ mod tests {
         assert_eq!(w.update_ms(in_pass, 16.0), 0.0, "the first update only sets the timer");
         // Held from here, so that only the out-of-turn call reads its timer.
         w.frozen.insert(out_of_turn);
-        run_pass(&mut w, (crate::world::DAY_MS + 250) as f32, false, &mut |_, _| {});
+        run_pass(
+            &mut w,
+            (crate::world::state::timer::DAY_MS + 250) as f32,
+            false,
+            &mut |_, _| {},
+        );
         assert_eq!(w.update_ms(in_pass, 16.0), 250.0);
         assert_eq!(w.slice.object_timer_update(out_of_turn), 250.0);
         assert_eq!(

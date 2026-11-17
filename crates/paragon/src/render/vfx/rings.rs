@@ -100,7 +100,7 @@ pub(crate) fn selection_rings(
     for (entity, object, ring, state, gate, figure) in &mut objects {
         let Some(o) = w
             .get(object.0)
-            .filter(|o| o.kind == paragon_core::world::ObjectType::Creature)
+            .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
         else {
             continue;
         };

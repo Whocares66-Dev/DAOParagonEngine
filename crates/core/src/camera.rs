@@ -1747,7 +1747,7 @@ pub fn collect_active_party_members(world: &crate::world::World) -> Vec<(u32, bo
         .filter(|&m| {
             world
                 .get(m)
-                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         })
         .map(|m| (m, selection.contains(&m)))
         .collect()
@@ -4738,7 +4738,8 @@ mod tests {
 
     /// A world whose active party is the hero and two followers `a` and `b`, made ACTIVE in that order.
     fn hero_and_two_followers() -> (crate::world::World, u32, u32, u32) {
-        use crate::world::{ObjectType, World};
+        use crate::world::World;
+        use crate::world::state::object::ObjectType;
         let mut w = World::default();
         let hero = w.hero();
         let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
@@ -4765,7 +4766,7 @@ mod tests {
     /// null) is skipped, the others kept in their order.
     #[test]
     fn collect_active_party_members_0x00770e80_skips_what_is_not_a_creature() {
-        use crate::world::ObjectType;
+        use crate::world::state::object::ObjectType;
         let (mut w, hero, a, b) = hero_and_two_followers();
         let p = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
         w.get_mut(p)
@@ -10377,7 +10378,8 @@ mod tests {
     /// leader's own group does not, and an object that is not a creature never does.
     #[test]
     fn is_hostile_target_in_centre_0x00770a10_only_hostile_creatures_count() {
-        use crate::world::{ObjectType, World};
+        use crate::world::World;
+        use crate::world::state::object::ObjectType;
         let mut world = World::default();
         let mut add = |kind, group: i32| {
             let o = world.add(kind, "o", "o", world.module(), Vec3::ZERO);
@@ -11122,7 +11124,8 @@ mod camera_tests {
     /// does (an object, not an area or the module) and aims at its place; an id the world has no object for aims at the focus.
     #[test]
     fn camera_rig_update_look_at_0x006c3010_aims_at_an_object_of_the_world() {
-        use crate::world::{ObjectType, World};
+        use crate::world::World;
+        use crate::world::state::object::ObjectType;
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "area", "", 0, Vec3::ZERO);
         let object = world.add(ObjectType::Placeable, "plc", "plc_x", area, Vec3::new(-10.0, 0.0, 0.0));

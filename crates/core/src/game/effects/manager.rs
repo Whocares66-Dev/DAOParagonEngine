@@ -344,7 +344,7 @@ impl World {
     /// another kind has the base's empty slot (0x00455850).
     fn set_movement_rate(&mut self, holder: u32, rate: f32) {
         if let Some(o) = self.get_mut(holder)
-            && o.kind == crate::world::ObjectType::Creature
+            && o.kind == crate::world::state::object::ObjectType::Creature
         {
             o.creature.speed_multiplier = Some(rate);
         }
@@ -407,7 +407,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::math::Vec3;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// Fixture: an effect of type `kind` with id `id`, invalid or not, carrying `float` as its engine float 1.
     fn effect(id: i32, kind: i32, invalid: bool, float: f32) -> EffectData {

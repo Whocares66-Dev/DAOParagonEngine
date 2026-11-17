@@ -1399,8 +1399,14 @@ mod tests {
     /// A world with one waypoint at `at` and a 60 by 30 m grid whose cell (5, 2), corner (30, 12), is explored.
     fn noted(at: Vec3) -> (crate::world::World, u32, Grid) {
         let mut w = crate::world::World::default();
-        let area = w.add(crate::world::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let note = w.add(crate::world::ObjectType::Waypoint, "n", "n", area, at);
+        let area = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "a",
+            "a",
+            w.module(),
+            Vec3::ZERO,
+        );
+        let note = w.add(crate::world::state::object::ObjectType::Waypoint, "n", "n", area, at);
         let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
         assert!(g.mark_position(30.0, 12.0));
         (w, note, g)
@@ -1459,7 +1465,7 @@ mod tests {
         let (mut w, near, g) = noted(Vec3::new(31.0, 13.0, 0.0));
         let area = w.get(near).unwrap().area;
         let far = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "f",
             "f",
             area,

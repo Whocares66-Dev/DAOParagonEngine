@@ -144,7 +144,7 @@ mod tests {
     use crate::math::Vec3;
     use crate::scripting::events::{EventData, Queued};
     use crate::scripting::machine::{Op, Script};
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
     use std::sync::Arc;
 

@@ -11,7 +11,9 @@ use super::{
 use crate::scripting::events::EventData;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::{HolderEffects, ObjectType, World};
+use crate::world::World;
+use crate::world::state::effects_holder::HolderEffects;
+use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EVENT_TYPE_APPLY_EFFECT` and `EVENT_TYPE_REMOVE_EFFECT`.
 pub(super) const EVENT_APPLY: i32 = 33;
@@ -327,7 +329,7 @@ pub(super) fn age_type_2_visual(world: &mut World, holder: u32, id: i32) {
 /// chosen over every effect listed, invalid ones too, is there (0x0079F4B4), of the death duration (0x0079F4BA, +0x28 == 6)
 /// and valid (0x0079F4C0, +0x48 == 0); with `require_flag3` (0x0079F4C9) its flag 3 must also be 1 (0x0079F4CB
 /// `CDataArrays::GetFlag(+0x54, 3)`), which the death's end sets as DEATH is raised ([`super::death::DEATH_RAISED_MARK`]).
-pub fn has_top_death_effect(o: &crate::world::Object, require_flag3: bool) -> bool {
+pub fn has_top_death_effect(o: &crate::world::state::object::Object, require_flag3: bool) -> bool {
     super::animation::top_animation_effect(o).is_some_and(|t| {
         t.duration_type == DURATION_DEATH
             && !t.invalid
@@ -337,7 +339,7 @@ pub fn has_top_death_effect(o: &crate::world::Object, require_flag3: bool) -> bo
 
 /// [`has_top_death_effect`] or a simulated death held: the apply of a SimulateDeath calls the holder's death hook only without
 /// them (0x007A0E30: `!HasTopDeathEffect(holder, false) && !HasSimulateDeath(0)`).
-fn holds_death_state(o: &crate::world::Object) -> bool {
+fn holds_death_state(o: &crate::world::state::object::Object) -> bool {
     has_top_death_effect(o, false)
         || o.effects
             .list

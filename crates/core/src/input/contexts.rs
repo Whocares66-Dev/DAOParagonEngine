@@ -246,7 +246,7 @@ pub fn explore_update_input_context(w: &crate::world::World, c: &ExploreCursor) 
         match object {
             None if c.walkable_ground => Group::CursorOverStaticGeometry,
             None => Group::CursorOverNull,
-            Some((id, o)) if o.kind == crate::world::ObjectType::Creature => {
+            Some((id, o)) if o.kind == crate::world::state::object::ObjectType::Creature => {
                 let controlled = crate::game::party::selection::controlled(w);
                 let party_group = if c.over_gui {
                     Group::CursorOverPortrait
@@ -263,7 +263,7 @@ pub fn explore_update_input_context(w: &crate::world::World, c: &ExploreCursor) 
                     Group::CursorOverFriendlyNPC
                 }
             }
-            Some((_, o)) if o.kind == crate::world::ObjectType::Placeable => {
+            Some((_, o)) if o.kind == crate::world::state::object::ObjectType::Placeable => {
                 if o.state.get("interactive").copied().unwrap_or(1) != 0 {
                     Group::CursorOverUsableObject
                 } else {
@@ -299,7 +299,8 @@ mod tests {
     }
 
     fn cast() -> Cast {
-        use crate::world::ObjectType::{Creature, Placeable};
+        use crate::world::state::object::ObjectType::Creature;
+        use crate::world::state::object::ObjectType::Placeable;
         let mut w = crate::world::World::default();
         let hero = w.hero();
         let area = w.get(hero).map_or(0, |o| o.area);
@@ -587,10 +588,15 @@ mod tests {
     fn update_input_context_0x00710120_any_other_object_is_null() {
         let mut c = cast();
         let area = c.w.module();
-        let item =
-            c.w.add(crate::world::ObjectType::Item, "i", "i", area, crate::math::Vec3::ZERO);
+        let item = c.w.add(
+            crate::world::state::object::ObjectType::Item,
+            "i",
+            "i",
+            area,
+            crate::math::Vec3::ZERO,
+        );
         let trigger = c.w.add(
-            crate::world::ObjectType::Trigger,
+            crate::world::state::object::ObjectType::Trigger,
             "t",
             "t",
             area,

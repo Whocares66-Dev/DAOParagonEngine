@@ -1414,9 +1414,9 @@ pub fn teardown_place(
 ) -> Option<TeardownPlace> {
     let o = world.get(object)?;
     match o.kind {
-        crate::world::ObjectType::Placeable => Some(TeardownPlace::Bound),
-        crate::world::ObjectType::Creature if put_back => Some(TeardownPlace::Bound),
-        crate::world::ObjectType::Creature => Some(match bound {
+        crate::world::state::object::ObjectType::Placeable => Some(TeardownPlace::Bound),
+        crate::world::state::object::ObjectType::Creature if put_back => Some(TeardownPlace::Bound),
+        crate::world::state::object::ObjectType::Creature => Some(match bound {
             Some(was) if (o.position, o.facing()) != was => TeardownPlace::Current,
             _ => TeardownPlace::Stage,
         }),
@@ -1592,14 +1592,14 @@ pub fn action_sound_destructor<T>(kept: &mut Vec<T>, stop: bool, loops: impl Fn(
 pub fn action_change_visibility_reset(world: &crate::world::World, object: Option<u32>) -> bool {
     object
         .and_then(|object| world.get(object))
-        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         .is_none_or(|o| o.is_active())
 }
 
 /// What a SetGore action's level is put on ([`action_set_gore_update`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GoreTaker {
-    /// The mapped creature's appearance, through `CAppearance::SetGore` (0x00747C40, [`crate::world::Object::set_gore`]: within 0
+    /// The mapped creature's appearance, through `CAppearance::SetGore` (0x00747C40, [`crate::world::state::object::Object::set_gore`]: within 0
     /// and 1), which its model then draws as `CCCreature::ApplyGoreLevel` (0x006B73C0) reads it back: 0 with the
     /// `ShowGore` option off ([`crate::rendering::gore::threshold`]).
     Appearance(u32),
@@ -1620,7 +1620,7 @@ pub enum GoreTaker {
 /// drew one (the template's model not made leaves +0x1E0 null, 0x007E3947).
 ///
 /// Left: the creature with no appearance (+0x7B0 null, the JZ at 0x007CFCBA), whose model would take the level
-/// straight: every creature of the world has its appearance's gore ([`crate::world::Object::set_gore`]).
+/// straight: every creature of the world has its appearance's gore ([`crate::world::state::object::Object::set_gore`]).
 pub fn action_set_gore_update(
     world: &crate::world::World,
     object: Option<u32>,
@@ -1630,7 +1630,7 @@ pub fn action_set_gore_update(
     match object {
         Some(object) => world
             .get(object)
-            .filter(|o| o.kind == crate::world::ObjectType::Creature)
+            .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
             .map(|_| GoreTaker::Appearance(object)),
         None => (model.is_empty() && !creature.is_empty()).then_some(GoreTaker::Model),
     }
@@ -2781,9 +2781,19 @@ mod tests {
 
     /// Fixture for `ActionChangeVisibility::Reset` (0x007D44D0): a world with one object of `kind` in an area, its active
     /// byte and its pending deactivation as given.
-    fn reset_world(kind: crate::world::ObjectType, active: bool, deactivating: bool) -> (crate::world::World, u32) {
+    fn reset_world(
+        kind: crate::world::state::object::ObjectType,
+        active: bool,
+        deactivating: bool,
+    ) -> (crate::world::World, u32) {
         let mut w = crate::world::World::default();
-        let area = w.add(crate::world::ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
+        let area = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "area",
+            "area",
+            w.module(),
+            Vec3::ZERO,
+        );
         let object = w.add(kind, "c", "c", area, Vec3::ZERO);
         let o = w.get_mut(object).unwrap();
         o.active = active;
@@ -2795,14 +2805,14 @@ mod tests {
     /// with no deactivation pending is set visible.
     #[test]
     fn action_change_visibility_reset_0x007d44d0_an_active_creature_is_visible() {
-        let (w, c) = reset_world(crate::world::ObjectType::Creature, true, false);
+        let (w, c) = reset_world(crate::world::state::object::ObjectType::Creature, true, false);
         assert!(action_change_visibility_reset(&w, Some(c)));
     }
 
     /// 0x007D44E7: a mapped creature whose active byte is clear (0x00699FA0 answers 0 at 0x00699FA7) is set not visible.
     #[test]
     fn action_change_visibility_reset_0x007d44d0_an_inactive_creature_is_not_visible() {
-        let (w, c) = reset_world(crate::world::ObjectType::Creature, false, false);
+        let (w, c) = reset_world(crate::world::state::object::ObjectType::Creature, false, false);
         assert!(!action_change_visibility_reset(&w, Some(c)));
     }
 
@@ -2810,7 +2820,7 @@ mod tests {
     /// with one pending is set not visible.
     #[test]
     fn action_change_visibility_reset_0x007d44d0_a_pending_deactivation_is_not_visible() {
-        let (w, c) = reset_world(crate::world::ObjectType::Creature, true, true);
+        let (w, c) = reset_world(crate::world::state::object::ObjectType::Creature, true, true);
         assert!(!action_change_visibility_reset(&w, Some(c)));
     }
 
@@ -2818,7 +2828,7 @@ mod tests {
     /// takes the level (`CAppearance::SetGore` at 0x007CFCC3), whatever names the actor's file gives it.
     #[test]
     fn action_set_gore_update_0x007cfca0_a_mapped_creatures_appearance_takes_the_level() {
-        let (w, c) = reset_world(crate::world::ObjectType::Creature, true, false);
+        let (w, c) = reset_world(crate::world::state::object::ObjectType::Creature, true, false);
         assert_eq!(
             action_set_gore_update(&w, Some(c), "", ""),
             Some(GoreTaker::Appearance(c))
@@ -2838,7 +2848,7 @@ mod tests {
     /// 0, above 1 as 1.
     #[test]
     fn action_set_gore_update_0x007cfca0_the_appearance_stores_the_level_within_0_and_1() {
-        let (mut w, c) = reset_world(crate::world::ObjectType::Creature, true, false);
+        let (mut w, c) = reset_world(crate::world::state::object::ObjectType::Creature, true, false);
         for (level, stored) in [(0.25, 0.25), (-0.5, 0.0), (2.0, 1.0), (1.0, 1.0)] {
             let Some(GoreTaker::Appearance(taker)) = action_set_gore_update(&w, Some(c), "", "") else {
                 panic!("the mapped creature takes it");
@@ -2853,7 +2863,7 @@ mod tests {
     /// actor's names would give.
     #[test]
     fn action_set_gore_update_0x007cfca0_an_id_that_names_no_creature_takes_nothing() {
-        let (w, placeable) = reset_world(crate::world::ObjectType::Placeable, true, false);
+        let (w, placeable) = reset_world(crate::world::state::object::ObjectType::Placeable, true, false);
         assert_eq!(action_set_gore_update(&w, Some(placeable), "", "template"), None);
         let missing = placeable + 1000;
         assert!(w.get(missing).is_none());
@@ -2865,7 +2875,7 @@ mod tests {
     /// model takes the level (`SetModelGoreThreshold` at 0x007CFCEF).
     #[test]
     fn action_set_gore_update_0x007cfca0_an_unmapped_actors_template_figure_takes_the_level() {
-        let (w, _) = reset_world(crate::world::ObjectType::Creature, true, false);
+        let (w, _) = reset_world(crate::world::state::object::ObjectType::Creature, true, false);
         assert_eq!(action_set_gore_update(&w, None, "", "template"), Some(GoreTaker::Model));
     }
 
@@ -2873,7 +2883,7 @@ mod tests {
     /// template or not (the JZ at 0x007E388D skips the template): `GetEntity` answers null and nothing takes the level.
     #[test]
     fn action_set_gore_update_0x007cfca0_an_unmapped_actor_that_names_a_model_takes_nothing() {
-        let (w, _) = reset_world(crate::world::ObjectType::Creature, true, false);
+        let (w, _) = reset_world(crate::world::state::object::ObjectType::Creature, true, false);
         assert_eq!(action_set_gore_update(&w, None, "model", ""), None);
         assert_eq!(action_set_gore_update(&w, None, "model", "template"), None);
     }
@@ -2882,7 +2892,7 @@ mod tests {
     /// takes the level.
     #[test]
     fn action_set_gore_update_0x007cfca0_an_unmapped_actor_with_no_names_takes_nothing() {
-        let (w, _) = reset_world(crate::world::ObjectType::Creature, true, false);
+        let (w, _) = reset_world(crate::world::state::object::ObjectType::Creature, true, false);
         assert_eq!(action_set_gore_update(&w, None, "", ""), None);
     }
 
@@ -2890,7 +2900,7 @@ mod tests {
     /// set visible.
     #[test]
     fn action_change_visibility_reset_0x007d44d0_nothing_mapped_is_visible() {
-        let (w, _) = reset_world(crate::world::ObjectType::Creature, false, false);
+        let (w, _) = reset_world(crate::world::state::object::ObjectType::Creature, false, false);
         assert!(action_change_visibility_reset(&w, None));
     }
 
@@ -2899,7 +2909,7 @@ mod tests {
     #[test]
     fn action_change_visibility_reset_0x007d44d0_an_object_that_is_no_creature_is_visible() {
         for (active, deactivating) in [(false, false), (true, true), (true, false)] {
-            let (w, p) = reset_world(crate::world::ObjectType::Placeable, active, deactivating);
+            let (w, p) = reset_world(crate::world::state::object::ObjectType::Placeable, active, deactivating);
             assert!(action_change_visibility_reset(&w, Some(p)));
         }
     }
@@ -2907,7 +2917,7 @@ mod tests {
     /// `GetCreatureById` (0x005D58C0) finds no object for the id (0x005D58EA): the actor is set visible (0x007D44F7).
     #[test]
     fn action_change_visibility_reset_0x007d44d0_an_id_of_no_object_is_visible() {
-        let (mut w, c) = reset_world(crate::world::ObjectType::Creature, false, false);
+        let (mut w, c) = reset_world(crate::world::state::object::ObjectType::Creature, false, false);
         w.destroy(c);
         assert!(action_change_visibility_reset(&w, Some(c)));
     }
@@ -2915,7 +2925,7 @@ mod tests {
     /// 0x007D44D0 writes nothing itself: the creature's activity is as it was after the ask, and no effects are asked for.
     #[test]
     fn action_change_visibility_reset_0x007d44d0_changes_nothing() {
-        let (w, c) = reset_world(crate::world::ObjectType::Creature, true, true);
+        let (w, c) = reset_world(crate::world::state::object::ObjectType::Creature, true, true);
         let asked = w.effects_requests.len();
         action_change_visibility_reset(&w, Some(c));
         let o = w.get(c).unwrap();
@@ -6941,7 +6951,8 @@ mod euler_tests {
 #[cfg(test)]
 mod teardown_tests {
     use super::*;
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// A world with an area and one object of `kind` in it at `at` facing `facing`.
     fn one(kind: ObjectType, at: Vec3, facing: f32) -> (World, u32) {

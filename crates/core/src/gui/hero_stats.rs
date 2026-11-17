@@ -11,7 +11,8 @@ use crate::game::combat::{HEALTH, MANA_STAMINA};
 use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO};
 use crate::scripting::functions::Functions;
 use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL, property};
-use crate::world::{Object, ObjectType};
+use crate::world::state::object::Object;
+use crate::world::state::object::ObjectType;
 
 /// The experience property, whose total is the file's `XP` (`PUSH 0x13` at 0x007B9232, its slot +0xC).
 const EXPERIENCE: i32 = 19;
@@ -842,7 +843,7 @@ mod tests {
             h.weapon_sets.insert((1, SLOT_MAIN), set1);
             h.weapon_sets.insert((0, SLOT_OFFHAND), set0);
             h.equipped.insert(5, worn);
-            h.state.insert(crate::world::WEAPON_SET, 1);
+            h.state.insert(crate::world::state::object::WEAPON_SET, 1);
         }
         let root = player(&mut w, &Tables::default());
         let equipped = root.child("EquippedItems").unwrap();
@@ -869,7 +870,7 @@ mod tests {
                 h.equipped.insert(SLOT_RANGEDAMMO, arrows);
                 h.equipped.insert(3, armour);
                 h.weapon_sets.insert((1 - active, SLOT_OFFHAND), bow);
-                h.state.insert(crate::world::WEAPON_SET, active);
+                h.state.insert(crate::world::state::object::WEAPON_SET, active);
             }
             let root = player(&mut w, &Tables::default());
             let equipped = root.child("EquippedItems").unwrap();

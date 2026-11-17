@@ -1519,7 +1519,7 @@ mod tests {
         };
         Value::Engine(crate::scripting::value::Engine {
             kind: crate::game::commands::LOCATION,
-            id: world.keep(crate::world::EngineData::Location(l)),
+            id: world.keep(crate::world::state::engine_structures::EngineData::Location(l)),
         })
     }
 

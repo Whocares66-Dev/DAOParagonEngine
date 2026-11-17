@@ -309,7 +309,7 @@ pub enum SyncRequest {
 impl crate::world::World {
     fn is_creature(&self, id: u32) -> bool {
         self.get(id)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
     }
 
     /// A creature's sync-align (creature +0x744), none for a creature that has not been bound or given a record.
@@ -1159,8 +1159,20 @@ mod tests {
     /// gives them.
     fn pair(hook: Vec3) -> (crate::world::World, u32, u32) {
         let mut w = crate::world::World::default();
-        let owner = w.add(crate::world::ObjectType::Creature, "owner", "owner", 0, Vec3::ZERO);
-        let partner = w.add(crate::world::ObjectType::Creature, "partner", "partner", 0, hook);
+        let owner = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "owner",
+            "owner",
+            0,
+            Vec3::ZERO,
+        );
+        let partner = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "partner",
+            "partner",
+            0,
+            hook,
+        );
         w.get_mut(partner).unwrap().creature.crust_nodes = vec![(HOOK_ID, hook)];
         w.get_mut(owner).unwrap().creature.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
         w.sync_bind(owner, partner);
@@ -1174,8 +1186,20 @@ mod tests {
     /// link (+4) and no record for the partner.
     fn refresh_pair() -> (crate::world::World, u32, u32) {
         let mut w = crate::world::World::default();
-        let owner = w.add(crate::world::ObjectType::Creature, "owner", "owner", 0, Vec3::ZERO);
-        let partner = w.add(crate::world::ObjectType::Creature, "partner", "partner", 0, HOOK);
+        let owner = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "owner",
+            "owner",
+            0,
+            Vec3::ZERO,
+        );
+        let partner = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "partner",
+            "partner",
+            0,
+            HOOK,
+        );
         for c in [owner, partner] {
             let o = w.get_mut(c).unwrap();
             o.creature.crust_nodes = vec![(HOOK_ID, HOOK)];
@@ -1207,7 +1231,13 @@ mod tests {
         assert!(w.sync_align(owner).unwrap().record().is_some());
 
         let mut w = crate::world::World::default();
-        let owner = w.add(crate::world::ObjectType::Creature, "owner", "owner", 0, Vec3::ZERO);
+        let owner = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "owner",
+            "owner",
+            0,
+            Vec3::ZERO,
+        );
         w.sync_align_mut(owner);
         attach_record(&mut w, owner, true);
         assert!(
@@ -1226,7 +1256,13 @@ mod tests {
 
         let (mut w, owner, partner) = pair(HOOK);
         w.sync_align_mut(owner).record_mut().creature = Some(partner);
-        let thing = w.add(crate::world::ObjectType::Placeable, "thing", "thing", 0, Vec3::ZERO);
+        let thing = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "thing",
+            "thing",
+            0,
+            Vec3::ZERO,
+        );
         w.sync_bind(owner, thing);
         attach_record(&mut w, owner, false);
         assert_eq!(
@@ -1291,7 +1327,13 @@ mod tests {
         assert_eq!(w.sync_align(partner).unwrap().partner, Some(owner));
 
         let (mut w, owner, partner) = pair(HOOK);
-        let thing = w.add(crate::world::ObjectType::Placeable, "thing", "thing", 0, Vec3::ZERO);
+        let thing = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "thing",
+            "thing",
+            0,
+            Vec3::ZERO,
+        );
         w.sync_bind(owner, thing);
         attach_record(&mut w, owner, false);
         assert!(w.sync_align(thing).is_none_or(|s| s.partner.is_none()));
@@ -1317,8 +1359,20 @@ mod tests {
     /// Two creatures, the owner's link (+4) naming the partner and the partner's record bound back to the owner; both rates 0.
     fn rates_pair() -> (crate::world::World, u32, u32) {
         let mut w = crate::world::World::default();
-        let owner = w.add(crate::world::ObjectType::Creature, "owner", "owner", 0, Vec3::ZERO);
-        let partner = w.add(crate::world::ObjectType::Creature, "partner", "partner", 0, HOOK);
+        let owner = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "owner",
+            "owner",
+            0,
+            Vec3::ZERO,
+        );
+        let partner = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "partner",
+            "partner",
+            0,
+            HOOK,
+        );
         w.sync_align_mut(owner).record_mut().creature = Some(partner);
         w.sync_align_mut(owner).partner = Some(partner);
         w.sync_align_mut(partner).record_mut().creature = Some(owner);
@@ -1335,7 +1389,13 @@ mod tests {
     #[test]
     fn are_both_rates_stopped_with_no_record_and_no_partner_is_true() {
         let mut w = crate::world::World::default();
-        let owner = w.add(crate::world::ObjectType::Creature, "owner", "owner", 0, Vec3::ZERO);
+        let owner = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "owner",
+            "owner",
+            0,
+            Vec3::ZERO,
+        );
         assert!(are_both_rates_stopped(&w, owner));
         w.sync_align_mut(owner);
         assert!(are_both_rates_stopped(&w, owner));
@@ -1392,7 +1452,13 @@ mod tests {
     #[test]
     fn are_both_rates_stopped_with_a_link_to_no_creature_rests_on_its_own_rate() {
         let (mut w, owner, _) = rates_pair();
-        let thing = w.add(crate::world::ObjectType::Placeable, "thing", "thing", 0, Vec3::ZERO);
+        let thing = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "thing",
+            "thing",
+            0,
+            Vec3::ZERO,
+        );
         let r = w.sync_align_mut(thing).record_mut();
         r.creature = Some(owner);
         r.rate = RATE;
@@ -1464,7 +1530,13 @@ mod tests {
     #[test]
     fn refresh_with_partner_with_a_link_to_no_creature_refreshes_only_the_owner() {
         let (mut w, owner, _) = refresh_pair();
-        let thing = w.add(crate::world::ObjectType::Placeable, "thing", "thing", 0, Vec3::ZERO);
+        let thing = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "thing",
+            "thing",
+            0,
+            Vec3::ZERO,
+        );
         w.get_mut(thing).unwrap().creature.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
         w.sync_align_mut(thing).record_mut().creature = Some(owner);
         w.sync_align_mut(owner).partner = Some(thing);
@@ -1512,7 +1584,13 @@ mod tests {
         let record = w.sync_align(owner).unwrap().record().unwrap();
         assert!(!record.attacker && record.rate == SLOW_RATE);
         // Bound to none: nothing, not even a record.
-        let loose = w.add(crate::world::ObjectType::Creature, "loose", "loose", 0, Vec3::ZERO);
+        let loose = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "loose",
+            "loose",
+            0,
+            Vec3::ZERO,
+        );
         on_attach_point_event(&mut w, loose, ATTACKER_ATTACH_EVENT, &text(RATE));
         assert!(w.sync_align(loose).is_none());
     }
@@ -1522,7 +1600,13 @@ mod tests {
     #[test]
     fn an_attach_point_event_on_a_creature_bound_to_none_does_nothing() {
         let (mut w, _, partner) = pair(HOOK);
-        let loose = w.add(crate::world::ObjectType::Creature, "loose", "loose", 0, Vec3::ZERO);
+        let loose = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "loose",
+            "loose",
+            0,
+            Vec3::ZERO,
+        );
         w.sync_align_mut(loose);
         w.sync_requests.clear();
         on_attach_point_event(&mut w, loose, ATTACKER_ATTACH_EVENT, &text(RATE));
@@ -1658,7 +1742,13 @@ mod tests {
     #[test]
     fn a_command_beginning_with_no_rate_running_changes_nothing() {
         let (mut w, owner, partner) = pair(HOOK);
-        let loose = w.add(crate::world::ObjectType::Creature, "loose", "loose", 0, Vec3::ZERO);
+        let loose = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "loose",
+            "loose",
+            0,
+            Vec3::ZERO,
+        );
         on_command_started(&mut w, loose, crate::game::commands::PLAY_ANIMATION);
         assert!(w.sync_align(loose).is_none_or(|s| s.record().is_none()));
         on_command_started(&mut w, owner, crate::game::commands::PLAY_ANIMATION);
@@ -1688,7 +1778,13 @@ mod tests {
         assert!(!w.sync_rate_runs(b) && w.sync_rate_runs(a));
         // b bound to someone else: a's stop does not reach it.
         on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
-        let other = w.add(crate::world::ObjectType::Creature, "other", "other", 0, Vec3::ZERO);
+        let other = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "other",
+            "other",
+            0,
+            Vec3::ZERO,
+        );
         w.sync_bind(b, other);
         w.sync_align_mut(b).record_mut().creature = Some(other);
         stop_partner_rate(&mut w, a);
@@ -1719,7 +1815,13 @@ mod tests {
         assert_eq!((w.sync_align(a).cloned(), w.sync_align(b).cloned()), before);
         assert!(w.sync_requests.is_empty());
         // A creature with no sync-align made has no link either.
-        let lone = w.add(crate::world::ObjectType::Creature, "lone", "lone", 0, Vec3::ZERO);
+        let lone = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "lone",
+            "lone",
+            0,
+            Vec3::ZERO,
+        );
         stop_partner_rate(&mut w, lone);
         assert!(w.sync_rate_runs(b) && w.sync_requests.is_empty());
     }
@@ -1729,7 +1831,13 @@ mod tests {
     #[test]
     fn stop_partner_rate_with_a_link_to_no_creature_changes_nothing() {
         let (mut w, a, _) = both_running();
-        let thing = w.add(crate::world::ObjectType::Placeable, "thing", "thing", 0, Vec3::ZERO);
+        let thing = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "thing",
+            "thing",
+            0,
+            Vec3::ZERO,
+        );
         {
             let s = w.sync_align_mut(thing);
             s.bound = Some(a);
@@ -1754,7 +1862,13 @@ mod tests {
     #[test]
     fn stop_partner_rate_with_a_linked_creature_without_a_record_changes_nothing() {
         let (mut w, a, b) = both_running();
-        let bare = w.add(crate::world::ObjectType::Creature, "bare", "bare", 0, Vec3::ZERO);
+        let bare = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "bare",
+            "bare",
+            0,
+            Vec3::ZERO,
+        );
         w.sync_bind(bare, a);
         w.sync_align_mut(a).partner = Some(bare);
         stop_partner_rate(&mut w, a);
@@ -1767,7 +1881,13 @@ mod tests {
     #[test]
     fn stop_partner_rate_leaves_a_partner_bound_to_another() {
         let (mut w, a, b) = both_running();
-        let other = w.add(crate::world::ObjectType::Creature, "other", "other", 0, Vec3::ZERO);
+        let other = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "other",
+            "other",
+            0,
+            Vec3::ZERO,
+        );
         w.sync_align_mut(b).record_mut().creature = Some(other);
         stop_partner_rate(&mut w, a);
         assert!(w.sync_rate_runs(b));
@@ -1870,7 +1990,13 @@ mod tests {
     #[test]
     fn a_creature_with_no_record_has_no_sync_pose() {
         let mut w = crate::world::World::default();
-        let loose = w.add(crate::world::ObjectType::Creature, "loose", "loose", 0, Vec3::ZERO);
+        let loose = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "loose",
+            "loose",
+            0,
+            Vec3::ZERO,
+        );
         let model = (Vec3::ZERO, Quat::IDENTITY);
         assert!(!w.sync_rate_runs(loose));
         assert_eq!(w.sync_root_pose(loose, SECOND, model, Vec3::ZERO, Vec3::Y), None);

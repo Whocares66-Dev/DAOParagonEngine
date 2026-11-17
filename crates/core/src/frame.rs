@@ -193,7 +193,7 @@ pub fn update_out_of_turn(world: &mut World, id: u32) {
     use crate::gui::GameMode;
     if !world
         .get(id)
-        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature && o.active)
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature && o.active)
     {
         return;
     }
@@ -223,7 +223,7 @@ pub fn owed_part(f: &mut Functions<'_>, frame: &Frame, owed: &Owed, done: &mut D
     if !f
         .world
         .get(id)
-        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature && o.active)
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature && o.active)
     {
         return None;
     }
@@ -335,7 +335,7 @@ pub fn after_statue_block(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &
 /// ([`crate::game::combat::aoe::update_area_of_effect`], then `StepCommands`). The step's head ends a finished command
 /// ([`crate::scripting::events::end_finished_command`]); no host runs these objects' sub-actions.
 pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
     match f.world.get(id).map(|o| o.kind) {
         Some(ObjectType::Placeable) => {
             // Its turn toward the angle `SetFacingAngle` was given (`UpdateTurn` 0x0074CE50, called by `CCPlaceable::AIUpdate`
@@ -418,7 +418,7 @@ pub fn update_creatures(
     while let Some(id) = crate::ai::ai_slice::next_creature(f.world) {
         if f.world
             .get(id)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
             // `CCCreature::Update` returns at its head (0x006BE4D9-0x006BE51C): none of it runs, its step included.
             let turn = ambient_part(f, &frame, id, &mut done); // CALL 0x0064B169
@@ -442,7 +442,7 @@ mod tests {
     use super::*;
     use crate::math::Vec2;
     use crate::math::Vec3;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// `GetCellHeight` (0x00A473A0): an area with no walk grid (`AreaGridMap::Find` null, 0x00A473AF) answers 0 (`FLDZ`
     /// 0x00A473EA) wherever the point: a host with no level reads every cell as ground at 0.

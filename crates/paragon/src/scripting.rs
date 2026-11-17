@@ -123,7 +123,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
             // list scripts' runner compares it without case (0x006FBC58 → 0x004C0350).
             world.module_name = SINGLE_PLAYER_MODULE.into();
             let module = world.module();
-            let mut declared = paragon_core::world::Locals::default();
+            let mut declared = paragon_core::world::state::script_variables::Locals::default();
             if let Some(m) = world.get_mut(module) {
                 m.script = campaign.script.clone();
                 for (name, kind, value) in campaign.variables {

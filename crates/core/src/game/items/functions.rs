@@ -21,7 +21,7 @@ use crate::scripting::commands::{
 use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
-use crate::world::ObjectType;
+use crate::world::state::object::ObjectType;
 
 /// The getters of an item's own values (one object, an int back): base type, stack size, equip
 /// slot, indestructible, material, value, unique, stealable, ability, material progression,
@@ -272,7 +272,10 @@ impl Functions<'_> {
                 if self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) {
                     let pack = self.world.pack_of(o);
                     if let Some(p) = self.world.get_mut(pack) {
-                        p.state.insert(crate::world::MAX_SLOTS, size.clamp(1, MAX_INVENTORY));
+                        p.state.insert(
+                            crate::game::items::list_item_location::MAX_SLOTS,
+                            size.clamp(1, MAX_INVENTORY),
+                        );
                     }
                 }
             }
@@ -293,7 +296,7 @@ impl Functions<'_> {
                 let base = m.pop_int()?;
                 let tag = m.pop_string()?;
                 let ignore_plot = m.pop_int()? != 0;
-                let matches_tag = |object: &crate::world::Object| tag.is_empty() || *object.tag == *tag;
+                let matches_tag = |object: &crate::world::state::object::Object| tag.is_empty() || *object.tag == *tag;
                 let found: Vec<u32> = match self.world.get(o).map(|o| o.kind) {
                     Some(ObjectType::Creature) => {
                         let equipped = if option > 0 {
@@ -791,14 +794,13 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
+    use crate::game::items::ItemData;
+    use crate::game::items::ItemTemplate;
     use crate::math::Vec3;
     use crate::scripting::commands::COUNT_ITEMS_BY_TAG;
     use crate::scripting::value::Value::{Int as I, Object as O, String as S};
     use crate::test_support::{call, creature, world};
-    use crate::{
-        game::items::{ItemData, ItemTemplate},
-        world::ObjectType,
-    };
+    use crate::world::state::object::ObjectType;
 
     /// 0x006A2EB7: the tag is matched exactly, by `std::operator==`.
     #[test]

@@ -300,7 +300,7 @@ mod tests {
         let mut world = World::default();
         let add = |w: &mut World, new: bool| {
             let id = w.add(
-                crate::world::ObjectType::Item,
+                crate::world::state::object::ObjectType::Item,
                 "gem",
                 "gem",
                 crate::scripting::value::OBJECT_INVALID,

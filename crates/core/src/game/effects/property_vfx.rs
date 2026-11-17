@@ -226,8 +226,9 @@ impl Functions<'_> {
 mod tests {
     use super::*;
     use crate::math::Vec3;
+    use crate::world::World;
     use crate::world::game::Data;
-    use crate::world::{ObjectType, World};
+    use crate::world::state::object::ObjectType;
 
     /// Property 10 is an on-hit property with a visual, 11 another (power compared), 12 a passive one with a visual, 13 an
     /// on-hit one with none; base item 1 suppresses property visuals.

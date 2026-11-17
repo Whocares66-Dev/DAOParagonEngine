@@ -90,7 +90,7 @@ mod tests {
     use crate::game::party::tests_support::party_of_three;
     use crate::math::Vec3;
     use crate::scripting::value::OBJECT_INVALID;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// 0x0060EE9A, 0x0060EF04: with nobody to walk, or the selected creature not in the list (`VectorIndexOf` -1), nothing
     /// is selected.

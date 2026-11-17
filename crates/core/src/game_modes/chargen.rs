@@ -392,7 +392,7 @@ pub fn handle_message_char_gen_end_message(
         steps.push(CharGenEndStep::DeliverNow(e));
         let hero_creature = world
             .get(hero)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
         if save_game && hero_creature {
             if creation {
                 // 0x007FCCB2: with the flag clear and the hero's own end (0x007FCC97 taken) or not (0x007FCCAC's mode 0).
@@ -818,7 +818,7 @@ pub fn set_portrait_background(world: &mut crate::world::World, value: f32) -> b
     let hero = world.hero();
     match world
         .get_mut(hero)
-        .filter(|h| h.kind == crate::world::ObjectType::Creature)
+        .filter(|h| h.kind == crate::world::state::object::ObjectType::Creature)
     {
         Some(h) => {
             h.creature.portrait_background = Some(value);
@@ -1238,7 +1238,7 @@ pub fn commit_head_morph(
         let c = f
             .world
             .get(id)
-            .filter(|c| c.kind == crate::world::ObjectType::Creature)?;
+            .filter(|c| c.kind == crate::world::state::object::ObjectType::Creature)?;
         Some((id, c.appearance))
     }) else {
         return true;
@@ -1383,7 +1383,7 @@ pub fn handle_message_char_gen_save_info_message(
     }
     let hero_name = world
         .get(world.hero())
-        .filter(|c| c.kind == crate::world::ObjectType::Creature)
+        .filter(|c| c.kind == crate::world::state::object::ObjectType::Creature)
         .map(|c| c.strings.get("name").map_or("", String::as_str));
     let path = chr_path(players, folder.as_deref().unwrap_or_default(), hero_name);
     steps.push(SaveInfoStep::WriteCharFile(path));
@@ -1943,7 +1943,7 @@ mod tests {
         let hero = world.create_hero();
         let h = world.get_mut(hero).unwrap();
         h.appearance = row;
-        h.lod_class = crate::world::LOD_CLASS_PARTY;
+        h.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
         h.strings.insert(crate::world::creature::SOUND_SET, "ss_other".into());
         h.strings
             .insert(crate::world::creature::DEFAULT_SOUND_SET, "ss_default".into());
@@ -2010,7 +2010,7 @@ mod tests {
     /// projectiles removed, 0x006C15AA; its default sound set taken up again, 0x006BE021).
     fn reset_and_changed(world: &crate::world::World, hero: u32) -> (bool, bool) {
         let h = world.get(hero).unwrap();
-        let reset = h.lod_class == crate::world::LOD_CLASS_LEFT;
+        let reset = h.lod_class == crate::rendering::model_lod_level::LOD_CLASS_LEFT;
         let unstuck = world.unstuck.contains(&hero);
         let default_again = crate::world::creature::sound_set(world, hero) == "ss_default";
         assert_eq!(unstuck, default_again, "the change's two marks go together");
@@ -2748,7 +2748,7 @@ mod tests {
     fn set_portrait_background_0x007ff4a8_without_a_hero_writes_no_creature() {
         let mut world = crate::world::World::default();
         let other = world.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "other",
             "other",
             crate::scripting::value::OBJECT_INVALID,
@@ -2769,7 +2769,7 @@ mod tests {
         let mut world = crate::world::World::default();
         let hero = world.create_hero();
         let other = world.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "other",
             "other",
             crate::scripting::value::OBJECT_INVALID,
@@ -4298,14 +4298,20 @@ mod tests {
         w.tick(30.0);
         let old = w.hero();
         let follower = w.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "alistair",
             "gen00fl_alistair",
             1,
             Vec3::ZERO,
         );
         crate::game::party::membership::restore_follower_state(&mut w, follower, 1);
-        let aoe = w.add(crate::world::ObjectType::AreaOfEffect, "aura", "", 1, Vec3::ZERO);
+        let aoe = w.add(
+            crate::world::state::object::ObjectType::AreaOfEffect,
+            "aura",
+            "",
+            1,
+            Vec3::ZERO,
+        );
         w.get_mut(aoe).unwrap().aoe.as_mut().unwrap().owner = follower;
         let party = w.party();
         w.get_mut(party).unwrap().state.insert("money", 250);
@@ -4485,7 +4491,10 @@ mod tests {
         reset_for_char_gen(&mut w, |_, _| true);
         let party = w.party();
         assert_ne!(party, old);
-        assert!(w.get(party).is_some_and(|p| p.kind == crate::world::ObjectType::Party));
+        assert!(
+            w.get(party)
+                .is_some_and(|p| p.kind == crate::world::state::object::ObjectType::Party)
+        );
         assert!(w.get(old).is_none());
     }
 
@@ -4829,7 +4838,7 @@ mod tests {
     fn reset_for_char_gen_0x0069e14f_deletes_followers_and_party() {
         let mut w = crate::world::World::default();
         let follower = w.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "follower",
             "follower",
             1,
@@ -4855,7 +4864,10 @@ mod tests {
         let hero = reset_for_char_gen(&mut w, |_, _| true);
         let new = w.party();
         assert_ne!(new, party);
-        assert!(w.get(new).is_some_and(|p| p.kind == crate::world::ObjectType::Party));
+        assert!(
+            w.get(new)
+                .is_some_and(|p| p.kind == crate::world::state::object::ObjectType::Party)
+        );
         assert_eq!(w.money(hero), 0);
         assert!(w.plots_stored().is_empty());
         assert_eq!((w.map_zoom, w.legend_visible), (1.0, false));
@@ -5334,8 +5346,8 @@ mod chargen_tests {
     use crate::gui::views::{HeroEntry, SaveView};
     use crate::math::Vec3;
     use crate::scripting::commands::{GET_BACKGROUND_DEFAULTS_INDEX, START_CHAR_GEN};
-    use crate::world::ObjectType;
     use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// `FOLLOWER_STATE_AVAILABLE` (script.ldf): in the pool, not in the active party.
     const AVAILABLE: i32 = 2;

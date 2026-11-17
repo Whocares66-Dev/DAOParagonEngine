@@ -36,7 +36,8 @@ use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{OBJECT_INVALID, Value};
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// Calls a script function with its arguments (the first first) as `caller`, and returns
 /// what it left on the stack.
@@ -4425,7 +4426,14 @@ fn has_lootable_items_0x006a90d0_a_pool_members_purse_and_backpack_are_the_party
     w.get_mut(party).unwrap().inventory.retain(|&x| x != shared);
     assert!(!super::body_bag::has_loot(&w, w.get(hero).unwrap()));
     w.set_money(hero, 3);
-    assert_eq!(w.get(party).unwrap().state.get(crate::world::MONEY).copied(), Some(3));
+    assert_eq!(
+        w.get(party)
+            .unwrap()
+            .state
+            .get(crate::game::items::money::MONEY)
+            .copied(),
+        Some(3)
+    );
     assert!(super::body_bag::has_loot(&w, w.get(hero).unwrap()));
 }
 
@@ -9690,7 +9698,8 @@ mod for_script_is_object_hostile_tests {
     use crate::scripting::commands::{RESET_REACTION, SET_REACTION_OVERRIDE};
     use crate::scripting::value::{OBJECT_INVALID, Value};
     use crate::test_support::{call, creature, world};
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     fn set_override(w: &mut World, c: u32, v: i32) {
         let hero = w.hero();
@@ -9815,11 +9824,14 @@ fn two_sets() -> (World, u32, u32, u32) {
     (w, c, first, second)
 }
 
-/// The active set (`crate::world::WEAPON_SET`, 0 when unset) and what the main hand holds.
+/// The active set (`crate::world::state::object::WEAPON_SET`, 0 when unset) and what the main hand holds.
 fn active_and_hand(w: &World, c: u32) -> (i32, Option<u32>) {
     let o = w.get(c).unwrap();
     (
-        o.state.get(crate::world::WEAPON_SET).copied().unwrap_or(0),
+        o.state
+            .get(crate::world::state::object::WEAPON_SET)
+            .copied()
+            .unwrap_or(0),
         o.equipped.get(&crate::game::items::SLOT_MAIN).copied(),
     )
 }
@@ -9886,7 +9898,10 @@ fn switch_weapon_set_0x0065ccc0_skips_an_object_not_a_creature() {
     for set in [1, -1] {
         call(&mut w, c, SWITCH_WEAPON_SET, &[O(p), I(set)]);
         assert!(
-            !w.get(p).unwrap().state.contains_key(crate::world::WEAPON_SET),
+            !w.get(p)
+                .unwrap()
+                .state
+                .contains_key(crate::world::state::object::WEAPON_SET),
             "set {set}"
         );
     }
@@ -10047,10 +10062,13 @@ fn set_appearance_type_0x00674c80_a_refused_row_set_as_original_is_still_the_ori
 fn set_appearance_type_0x00674c80_the_row_it_has_changes_nothing() {
     let mut w = World::default();
     let c = creature_of_row(&mut w, APR_HUMANOID);
-    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     set_appearance_type(&mut w, c, APR_HUMANOID, 0);
     assert_eq!(row_of(&w, c), APR_HUMANOID);
-    assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+    assert_eq!(
+        w.get(c).unwrap().lod_class,
+        crate::rendering::model_lod_level::LOD_CLASS_PARTY
+    );
 }
 
 /// The compare (MOVZX/CMP word at 0x00674D57) and SizeFromAprBase (0x00748A40) take the low 16 bits: 65536 + r is row r, and
@@ -10061,9 +10079,12 @@ fn set_appearance_type_0x00674c80_takes_the_low_16_bits_of_the_row() {
     let c = creature_of_row(&mut w, APR_HUMANOID);
     set_appearance_type(&mut w, c, 65536 + APR_OTHER_HUMANOID, 0);
     assert_eq!(row_of(&w, c), APR_OTHER_HUMANOID);
-    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     set_appearance_type(&mut w, c, 65536 + APR_OTHER_HUMANOID, 0);
-    assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+    assert_eq!(
+        w.get(c).unwrap().lod_class,
+        crate::rendering::model_lod_level::LOD_CLASS_PARTY
+    );
 }
 
 /// -1 (0x00674D9A): the copy takes the original row (+0x5A), the row the creature was made with where none was set.
@@ -10082,12 +10103,12 @@ fn set_appearance_type_0x00674c80_minus_one_goes_back_to_the_original() {
 fn set_appearance_type_0x00674c80_a_row_the_first_model_cannot_take_is_refused() {
     let mut w = World::default();
     let c = creature_of_row(&mut w, APR_HUMANOID);
-    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     set_appearance_type(&mut w, c, APR_UNFIT, 0);
     assert_eq!(row_of(&w, c), APR_HUMANOID);
     assert_eq!(
         w.get(c).unwrap().lod_class,
-        crate::world::LOD_CLASS_PARTY,
+        crate::rendering::model_lod_level::LOD_CLASS_PARTY,
         "no SetAppearance"
     );
 }
@@ -10118,14 +10139,20 @@ fn set_appearance_type_0x00674c80_a_creature_with_no_base_takes_any_row() {
 fn set_appearance_type_0x00674c80_a_taken_row_and_minus_one_call_set_appearance() {
     let mut w = World::default();
     let c = creature_of_row(&mut w, APR_HUMANOID);
-    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     set_appearance_type(&mut w, c, APR_OTHER_HUMANOID, 0);
-    assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_LEFT);
+    assert_eq!(
+        w.get(c).unwrap().lod_class,
+        crate::rendering::model_lod_level::LOD_CLASS_LEFT
+    );
     set_appearance_type(&mut w, c, -1, 0);
-    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     set_appearance_type(&mut w, c, -1, 0);
     assert_eq!(row_of(&w, c), APR_HUMANOID);
-    assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_LEFT);
+    assert_eq!(
+        w.get(c).unwrap().lod_class,
+        crate::rendering::model_lod_level::LOD_CLASS_LEFT
+    );
 }
 
 /// GetPerceivedCreatureList's answer: the object array it pushed.

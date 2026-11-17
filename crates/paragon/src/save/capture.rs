@@ -21,7 +21,10 @@ use daolib_sys::save::{
     SavedEvent, SavedItem, SavedMusic, SavedParty, SavedPlaceable, SavedPlot, SavedQuest, SavedScriptEvent, SavedSound,
     SavedStore, SavedSubaction, SavedTrigger, SavedWaypoint, Stat, Var, VarValue,
 };
-use paragon_core::world::{Locals, Object, ObjectType, World};
+use paragon_core::world::World;
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object::ObjectType;
+use paragon_core::world::state::script_variables::Locals;
 use std::path::{Path, PathBuf};
 
 /// The folder Paragon keeps its saves in: PARAGON_SAVES, else `%LOCALAPPDATA%\Paragon\saves`.
@@ -60,11 +63,11 @@ fn script_variable_table_write_to_save(l: &Locals) -> Vec<Var> {
         .map(|(name, value)| Var {
             name,
             value: match value {
-                paragon_core::world::SavedVar::Int(i) => VarValue::Int(i),
-                paragon_core::world::SavedVar::Float(f) => VarValue::Float(f),
-                paragon_core::world::SavedVar::Text(t) => VarValue::Text(t),
-                paragon_core::world::SavedVar::Object(o) => VarValue::Object(o),
-                paragon_core::world::SavedVar::Resource(r) => VarValue::Resource(r),
+                paragon_core::world::state::script_variables::SavedVar::Int(i) => VarValue::Int(i),
+                paragon_core::world::state::script_variables::SavedVar::Float(f) => VarValue::Float(f),
+                paragon_core::world::state::script_variables::SavedVar::Text(t) => VarValue::Text(t),
+                paragon_core::world::state::script_variables::SavedVar::Object(o) => VarValue::Object(o),
+                paragon_core::world::state::script_variables::SavedVar::Resource(r) => VarValue::Resource(r),
             },
         })
         .collect()
@@ -115,7 +118,7 @@ pub(super) fn effects_of(effects: &paragon_core::game::effects::EffectList, now:
 }
 
 /// A journal entry as `Journal::write_to_save` gives it (0x006ED770): Updated and the offer only where its list writes them.
-fn quest_of(w: &paragon_core::world::JournalWritten<'_>) -> SavedQuest {
+fn quest_of(w: &paragon_core::world::plots::journal::JournalWritten<'_>) -> SavedQuest {
     let e = w.entry;
     SavedQuest {
         resref: e.resref.clone(),
@@ -1231,8 +1234,8 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
     // An event due at the same moment, to the millisecond or so of the clocks' rounding, keeps the file's day and time.
     // An event already due when the file was saved keeps its own moment (`World::load`, 0x0064AAD0), and one the file has
     // that is still overdue keeps the file's moment.
-    let moment = |e: &SavedEvent| i64::from(e.day) * paragon_core::world::DAY_MS + i64::from(e.time);
-    let clock = |t: (i32, i32)| i64::from(t.0) * paragon_core::world::DAY_MS + i64::from(t.1);
+    let moment = |e: &SavedEvent| i64::from(e.day) * paragon_core::world::state::timer::DAY_MS + i64::from(e.time);
+    let clock = |t: (i32, i32)| i64::from(t.0) * paragon_core::world::state::timer::DAY_MS + i64::from(t.1);
     let (was, now) = (clock(base.world_timer), clock(save.world_timer));
     // The script's own target is the entry's where the file had none, and the caller the script's creator (`World::load`):
     // an event that is the file's still is written as the file has it, with its none and its caller.
@@ -1976,7 +1979,7 @@ mod tests {
     /// into, not the one it was set at.
     #[test]
     fn save_0x00a35fd0_writes_the_timers_day() {
-        let day_ms = paragon_core::world::DAY_MS as i32;
+        let day_ms = paragon_core::world::state::timer::DAY_MS as i32;
         assert_eq!(saved_timer(&timer_world(450_280, 1_000, 2.0)).0, 450_280);
         assert_eq!(saved_timer(&timer_world(450_280, day_ms - 1_000, 2.0)).0, 450_281);
         assert_eq!(saved_timer(&timer_world(7, 0, 3.0 * 7_200.0)).0, 10);
@@ -1986,7 +1989,7 @@ mod tests {
     /// day.
     #[test]
     fn save_0x00a35fd0_writes_the_timers_milliseconds_into_the_day() {
-        let day_ms = paragon_core::world::DAY_MS as i32;
+        let day_ms = paragon_core::world::state::timer::DAY_MS as i32;
         assert_eq!(saved_timer(&timer_world(450_280, 1_000, 2.5)).1, 3_500);
         assert_eq!(saved_timer(&timer_world(450_280, day_ms - 1_000, 2.0)).1, 1_000);
         assert_eq!(saved_timer(&timer_world(450_280, 0, 0.0)).1, 0);
@@ -2111,7 +2114,7 @@ mod tests {
     }
 
     /// A world with one area of the party's and one placeable in it, `plc_x` tagged `door`, captured: the placeable as saved.
-    fn captured_placeable(set: impl Fn(&mut paragon_core::world::Object)) -> SavedPlaceable {
+    fn captured_placeable(set: impl Fn(&mut paragon_core::world::state::object::Object)) -> SavedPlaceable {
         let mut world = World::default();
         let area = world.add(
             ObjectType::Area,
@@ -2499,7 +2502,7 @@ mod tests {
     fn saved_appearance(set: impl FnOnce(&mut World, u32)) -> SavedAppearance {
         let mut world = World::default();
         let c = world.add(
-            paragon_core::world::ObjectType::Creature,
+            paragon_core::world::state::object::ObjectType::Creature,
             "c",
             "c",
             u32::MAX,
@@ -2598,10 +2601,9 @@ mod tests {
     /// The engine's made ammunition is never written (item +0x5D0), a real item in the same slot is.
     #[test]
     fn made_ammunition_is_not_saved() {
-        use paragon_core::{
-            game::items::{ItemData, ItemTemplate},
-            world::ObjectType,
-        };
+        use paragon_core::game::items::ItemData;
+        use paragon_core::game::items::ItemTemplate;
+        use paragon_core::world::state::object::ObjectType;
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", u32::MAX, paragon_core::math::Vec3::ZERO);
         let mut item = |made: bool, slot: i32| {
@@ -2621,10 +2623,9 @@ mod tests {
     /// A creature with an item in `slot` of the active set (the creature's `weapon_set` `active`) and one in `stowed_slot` of
     /// the other set; the saved equipment by item id.
     fn saved_equipment(active: i32, slot: i32, stowed_slot: i32) -> (u32, u32, Vec<SavedItem>) {
-        use paragon_core::{
-            game::items::{ItemData, ItemTemplate},
-            world::ObjectType,
-        };
+        use paragon_core::game::items::ItemData;
+        use paragon_core::game::items::ItemTemplate;
+        use paragon_core::world::state::object::ObjectType;
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", u32::MAX, paragon_core::math::Vec3::ZERO);
         let mut item = || {
@@ -2693,10 +2694,9 @@ mod tests {
     /// 0x00761D10 at 0x00761E83), so a diff of the save against the engine's shows the same places.
     #[test]
     fn a_backpacks_items_are_saved_at_their_index_in_the_list() {
-        use paragon_core::{
-            game::items::{ItemData, ItemTemplate},
-            world::ObjectType,
-        };
+        use paragon_core::game::items::ItemData;
+        use paragon_core::game::items::ItemTemplate;
+        use paragon_core::world::state::object::ObjectType;
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", u32::MAX, paragon_core::math::Vec3::ZERO);
         let ids: Vec<u32> = (0..3)
@@ -2734,10 +2734,10 @@ mod tests {
         queue_event(&mut world, 81, None);
         queue_event(
             &mut world,
-            paragon_core::world::SCRIPT_EVENT,
-            Some(paragon_core::world::SCRIPT_EVENT),
+            paragon_core::world::state::ai_master::SCRIPT_EVENT,
+            Some(paragon_core::world::state::ai_master::SCRIPT_EVENT),
         );
-        let escr = (paragon_core::world::SCRIPT_EVENT, "ESCR".to_owned());
+        let escr = (paragon_core::world::state::ai_master::SCRIPT_EVENT, "ESCR".to_owned());
         assert_eq!(saved_kinds(&world), [escr.clone(), escr]);
     }
 
@@ -2763,21 +2763,24 @@ mod tests {
     #[test]
     fn the_location_event_is_saved_as_ebas_with_its_data() {
         let mut world = World::default();
-        queue_event(&mut world, 1001, Some(paragon_core::world::LOCATION_EVENT));
+        queue_event(
+            &mut world,
+            1001,
+            Some(paragon_core::world::state::ai_master::LOCATION_EVENT),
+        );
         let written = events_of(&world);
         assert_eq!(
             (written[0].id, written[0].kind.as_str()),
-            (paragon_core::world::LOCATION_EVENT, "EBAS")
+            (paragon_core::world::state::ai_master::LOCATION_EVENT, "EBAS")
         );
         assert!(written[0].script.is_some(), "its data kept");
     }
 
     /// Items for a list location, each (made, stacking group), in the order given.
     fn list_items(world: &mut World, items: &[(bool, f32)]) -> Vec<u32> {
-        use paragon_core::{
-            game::items::{ItemData, ItemTemplate},
-            world::ObjectType,
-        };
+        use paragon_core::game::items::ItemData;
+        use paragon_core::game::items::ItemTemplate;
+        use paragon_core::world::state::object::ObjectType;
         items
             .iter()
             .map(|&(made, group)| {
@@ -4131,7 +4134,7 @@ mod tests {
     #[test]
     fn only_active_journal_entries_save_updated_and_the_offer() {
         let (mut world, _) = party_world(&[]);
-        let entry = |resref: &str| paragon_core::world::JournalEntry {
+        let entry = |resref: &str| paragon_core::world::plots::journal::JournalEntry {
             resref: resref.into(),
             updated: true,
             offer_id: "offer".into(),
@@ -4172,17 +4175,17 @@ mod tests {
     fn the_plot_groups_are_saved_in_order_with_their_values() {
         let (mut world, _) = party_world(&[]);
         world.journal.groups = vec![
-            paragon_core::world::PlotGroup {
+            paragon_core::world::plots::journal::PlotGroup {
                 resref: "g2".into(),
                 name: 1,
                 priority: 3,
                 open_in_current: false,
                 open_in_completed: true,
             },
-            paragon_core::world::PlotGroup {
+            paragon_core::world::plots::journal::PlotGroup {
                 resref: "g1".into(),
                 name: 2,
-                priority: paragon_core::world::PLOT_GROUP_UNSET,
+                priority: paragon_core::world::plots::journal::PLOT_GROUP_UNSET,
                 open_in_current: true,
                 open_in_completed: false,
             },
@@ -4197,7 +4200,12 @@ mod tests {
             got,
             [
                 ("g2".to_owned(), 3, false, true),
-                ("g1".to_owned(), paragon_core::world::PLOT_GROUP_UNSET, true, false)
+                (
+                    "g1".to_owned(),
+                    paragon_core::world::plots::journal::PLOT_GROUP_UNSET,
+                    true,
+                    false
+                )
             ]
         );
     }
@@ -4882,7 +4890,10 @@ mod tests {
         let written = events_of(&w);
         assert_eq!(written.len(), 1);
         let e = &written[0];
-        assert_eq!((e.id, e.target), (paragon_core::world::SCRIPT_EVENT, 9));
+        assert_eq!(
+            (e.id, e.target),
+            (paragon_core::world::state::ai_master::SCRIPT_EVENT, 9)
+        );
         let s = e.script.as_ref().expect("written with its data");
         assert_eq!(
             (s.kind, s.creator, s.target, s.script.as_str()),
@@ -4940,7 +4951,10 @@ mod tests {
         let ids: Vec<i32> = events_of(&w).iter().map(|e| e.id).collect();
         assert_eq!(
             ids,
-            vec![paragon_core::world::SCRIPT_EVENT, paragon_core::world::LOCATION_EVENT]
+            vec![
+                paragon_core::world::state::ai_master::SCRIPT_EVENT,
+                paragon_core::world::state::ai_master::LOCATION_EVENT
+            ]
         );
     }
 }

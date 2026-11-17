@@ -236,7 +236,8 @@ fn mode_name(mode: GameMode) -> &'static str {
 /// locals, the object module, area, hero, controlled, a creature's key or an id, the type int, float, string or
 /// object; `file` writes it there as well. Not given: the events `cursor`, Paragon having no events bus.
 pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    use paragon_core::{scripting::value::OBJECT_INVALID, world::ObjectType};
+    use paragon_core::scripting::value::OBJECT_INVALID;
+    use paragon_core::world::state::object::ObjectType;
     use std::collections::HashMap;
     let paused = world.resource::<Time<Virtual>>().is_paused();
     let frame = world.resource::<bevy::diagnostic::FrameCount>().0;
@@ -252,7 +253,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     let script = &world.resource::<ScriptWorld>().0;
     let hero = script.hero();
     let area = script.get(hero).map_or(OBJECT_INVALID, |h| h.area);
-    let mut creatures: Vec<&paragon_core::world::Object> = script
+    let mut creatures: Vec<&paragon_core::world::state::object::Object> = script
         .ids()
         .into_iter()
         .filter_map(|id| script.get(id))
@@ -329,7 +330,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         "mode": mode_name(script.interface.game_mode),
         "paused": paused,
         // The world timer a save writes and a load restores, in seconds: a day is DAY_MS.
-        "gameTime": f64::from(day) * (paragon_core::world::DAY_MS / 1000) as f64 + f64::from(ms) / 1000.0,
+        "gameTime": f64::from(day) * (paragon_core::world::state::timer::DAY_MS / 1000) as f64 + f64::from(ms) / 1000.0,
         "worldTime": { "day": day, "ms": ms },
         "frame": frame,
         "creatures": listed,

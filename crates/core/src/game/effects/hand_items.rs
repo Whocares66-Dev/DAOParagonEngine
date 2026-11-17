@@ -187,7 +187,8 @@ pub(crate) fn refresh_hand_item_stealth(f: &mut Functions<'_>, creature: u32) {
 mod tests {
     use super::*;
     use crate::math::Vec3;
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     fn setup() -> (World, u32, u32) {
         let mut w = World::default();

@@ -268,7 +268,7 @@ pub(crate) mod recorded {
 mod tests {
     use super::recorded::Recorded;
     use super::*;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     fn creature(world: &mut World) -> u32 {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);

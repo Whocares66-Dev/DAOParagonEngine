@@ -28,8 +28,8 @@ use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{OBJECT_INVALID, Value};
-use crate::world::ObjectType;
 use crate::world::World;
+use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
 #[test]
@@ -1616,7 +1616,11 @@ fn a_game_mode_change_is_told_to_the_module() {
     let (to, q) = world.next_due_to().expect("event 60");
     assert_eq!(
         (to, q.event.kind, q.event.ints),
-        (module, crate::world::GAMEMODE_CHANGE, vec![1, 0])
+        (
+            module,
+            crate::game_modes::game_mode_controller::GAMEMODE_CHANGE,
+            vec![1, 0]
+        )
     );
     assert_eq!(world.interface.game_mode, GameMode::Combat);
 }
@@ -1669,7 +1673,7 @@ fn told(world: &mut World) -> Vec<(i32, GameMode, Vec<GameMode>)> {
 #[test]
 fn a_full_screen_screen_is_the_gui_mode() {
     let mut world = World::default();
-    let change = crate::world::GAMEMODE_CHANGE;
+    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
     world.switch_mode(GameMode::Combat, false);
     told(&mut world);
     world.enter_gui_mode(false);
@@ -1702,7 +1706,7 @@ fn a_full_screen_screen_is_the_gui_mode() {
 #[test]
 fn a_conversation_interrupts_the_gui_mode() {
     let mut world = World::default();
-    let change = crate::world::GAMEMODE_CHANGE;
+    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
     world.enter_gui_mode(false);
     told(&mut world);
     world.switch_mode(GameMode::Dialog, true);
@@ -1762,7 +1766,7 @@ fn set_finished_0x00717ba0_finishes_nothing_once_the_gui_mode_is_gone() {
 #[test]
 fn a_request_made_in_a_cutscene_waits_for_its_end() {
     let mut world = World::default();
-    let change = crate::world::GAMEMODE_CHANGE;
+    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
     world.switch_mode(GameMode::Explore, true);
     world.switch_mode(GameMode::Cutscene, true);
     told(&mut world);
@@ -2071,7 +2075,11 @@ fn accept_data_0x0068fda0_accepted_enters_dialogue_mode() {
     assert_eq!(world.interface.game_mode, GameMode::Dialog);
     assert_eq!(
         told(&mut world),
-        [(crate::world::GAMEMODE_CHANGE, GameMode::Dialog, vec![GameMode::Explore])]
+        [(
+            crate::game_modes::game_mode_controller::GAMEMODE_CHANGE,
+            GameMode::Dialog,
+            vec![GameMode::Explore]
+        )]
     );
 }
 
@@ -2102,7 +2110,7 @@ fn accept_data_0x0068fda0_accepts_a_forced_request_off_the_stack() {
     assert_eq!(
         told(&mut world),
         [(
-            crate::world::GAMEMODE_CHANGE,
+            crate::game_modes::game_mode_controller::GAMEMODE_CHANGE,
             GameMode::Dialog,
             vec![GameMode::Cutscene]
         )]
@@ -2139,7 +2147,7 @@ fn accept_data_0x0068fda0_refused_off_the_stack_takes_the_next() {
 #[test]
 fn end_conversation_0x0068f640_finished_mode_is_left_for_the_next_request() {
     let mut world = World::default();
-    let change = crate::world::GAMEMODE_CHANGE;
+    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
     world.switch_mode(GameMode::Explore, true);
     world.switch_mode(GameMode::Dialog, true);
     world.switch_mode(GameMode::Pregame, false);
@@ -2162,7 +2170,7 @@ fn end_conversation_0x0068f640_finished_mode_is_left_for_the_next_request() {
 fn conversations_and_modes_share_one_stack() {
     use crate::gui::ConversationRequest;
     let mut world = World::default();
-    let change = crate::world::GAMEMODE_CHANGE;
+    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
     let ask = |file: &str| ConversationRequest {
         file: file.into(),
         ..Default::default()
@@ -2369,7 +2377,7 @@ fn a_cutscene_asked_switches_no_mode_until_loaded() {
 #[test]
 fn a_request_made_in_a_conversation_waits_for_its_end() {
     let mut world = World::default();
-    let change = crate::world::GAMEMODE_CHANGE;
+    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
     world.switch_mode(GameMode::Explore, true);
     world.switch_mode(GameMode::Dialog, true);
     told(&mut world);
@@ -3144,7 +3152,7 @@ fn atmosphere_colours_clear_abilities_completion() {
     // The controlled creature in an area (`GetControlledArea` 0x0062FD10 finds it), for the sky commands to act.
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let controlled = crate::game::party::selection::controlled(&w);
-    crate::world::add_to_object_lists(&mut w, controlled, area);
+    crate::world::area_objects::add_to_object_lists(&mut w, controlled, area);
     // SetAtmosphereRGB: the sun's colour taken; any other parameter fails the script.
     call(&mut w, c, SET_ATMOSPHERE_RGB, &[I(20), F(1.0), F(0.5), F(0.0)]);
     let ops = [I(22), F(1.0), F(0.5), F(0.0)].into_iter().rev().map(Op::Const);
@@ -5156,8 +5164,20 @@ fn floaty_requests_queue_for_the_layer() {
     use crate::gui::FloatyRequest;
     let mut world = World::default();
     let hero = world.hero();
-    let foe = world.add(crate::world::ObjectType::Creature, "foe", "", 0, Vec3::ZERO);
-    let chest = world.add(crate::world::ObjectType::Placeable, "chest", "", 0, Vec3::ZERO);
+    let foe = world.add(
+        crate::world::state::object::ObjectType::Creature,
+        "foe",
+        "",
+        0,
+        Vec3::ZERO,
+    );
+    let chest = world.add(
+        crate::world::state::object::ObjectType::Placeable,
+        "chest",
+        "",
+        0,
+        Vec3::ZERO,
+    );
     run(
         &mut world,
         vec![
@@ -5747,7 +5767,7 @@ fn the_sky_takes_float_parameters_only_and_a_reset_restores_it() {
     w.party_state.selection.push(hero);
     // The controlled creature in that area (`GetControlledArea` 0x0062FD10 finds it), for the sky commands to act.
     let controlled = crate::game::party::selection::controlled(&w);
-    crate::world::add_to_object_lists(&mut w, controlled, area);
+    crate::world::area_objects::add_to_object_lists(&mut w, controlled, area);
     let set = |param: i32| {
         vec![
             Op::Const(Value::Float(0.5)),
@@ -6787,7 +6807,7 @@ fn a_lost_ability_is_emptied_from_the_current_quickbar_only() {
 #[test]
 fn a_second_cut_waits_for_the_first_and_follows_it_with_no_explore_between() {
     let mut world = World::default();
-    let change = crate::world::GAMEMODE_CHANGE;
+    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
     world.switch_mode(GameMode::Explore, true);
     world.load_cutscene("first".into(), Vec::new());
     world.tick(world.now); // the controller's update takes it (0x00641F9A)
@@ -6842,7 +6862,7 @@ fn play_movie_0x0065ecb0_fails_for_a_cell_that_is_no_resource() {
 #[test]
 fn a_movie_holds_no_clock_waits_out_requests_and_ends_into_the_stack_then_the_base() {
     let mut world = World::default();
-    let change = crate::world::GAMEMODE_CHANGE;
+    let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
     world.switch_mode(GameMode::Combat, false);
     world.enter_gui_mode(false);
     let play = |name: &str| {

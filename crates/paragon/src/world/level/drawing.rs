@@ -573,7 +573,7 @@ impl Drawing<'_, '_, '_, '_> {
 /// as the bag stops being a body bag, `SetIsBodyBag(0)` at 0x0075276D; a body bag still, +0x600, has none): apr_base's
 /// CorpseModel of the appearance cached on it (+0x668), or PLC_BonePile_01_0 where it is empty. The bag is drawn and met
 /// (ground.rs `placeable_shapes`: the model's `.phy`, plc_corpsehmn_01_0's Items box) by it.
-pub fn corpse_model_of(install: &daolib_sys::Index, o: &paragon_core::world::Object) -> Option<String> {
+pub fn corpse_model_of(install: &daolib_sys::Index, o: &paragon_core::world::state::object::Object) -> Option<String> {
     if o.state
         .get(paragon_core::world::objects::placeables::IS_BODY_BAG)
         .copied()
@@ -655,8 +655,8 @@ pub fn draw_made(
         .filter_map(|id| {
             let o = world.0.get(id)?;
             let creature = match o.kind {
-                paragon_core::world::ObjectType::Creature => true,
-                paragon_core::world::ObjectType::Placeable => false,
+                paragon_core::world::state::object::ObjectType::Creature => true,
+                paragon_core::world::state::object::ObjectType::Placeable => false,
                 _ => return None,
             };
             (o.area == area_object && !o.resref.is_empty()).then(|| {

@@ -25,9 +25,9 @@ const WEAPON_SET_COUNT: i32 = 2;
 use crate::scripting::events::EventData;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::ObjectType;
 use crate::world::creature::{WEAPON_RECORD, WEAPON_STYLE};
 use crate::world::properties::MODIFIER;
+use crate::world::state::object::ObjectType;
 
 /// bitm_base's Type: a melee weapon, a shield, a staff, ammunition.
 const TYPE_MELEE: i32 = 2;
@@ -67,7 +67,7 @@ pub(crate) fn set_appearance(f: &mut Functions<'_>, creature: u32, changed: bool
     let Some(c) = f.world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) else {
         return;
     };
-    c.lod_class = crate::world::LOD_CLASS_LEFT; // 0x006C1551
+    c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_LEFT; // 0x006C1551
     if changed {
         f.check_modal_abilities(creature, false, 0, true); // CALL 0x0071DEE0 at 0x006C1591
         f.remove_projectiles_stuck_in(creature); // CALL 0x00679A00 at 0x006C15AA
@@ -1131,7 +1131,7 @@ impl Functions<'_> {
             }
         }
         if let Some(o) = self.world.get_mut(creature) {
-            o.state.insert(crate::world::WEAPON_SET, next);
+            o.state.insert(crate::world::state::object::WEAPON_SET, next);
         }
         self.weapons_changed(creature);
     }

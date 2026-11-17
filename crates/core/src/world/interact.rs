@@ -6,7 +6,7 @@ use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::events::EventData;
 use crate::scripting::functions::Functions;
-use crate::world::Object;
+use crate::world::state::object::Object;
 
 /// Whether a point is inside a trigger's outline (`CCTrigger::ContainsPoint` 0x00799130): the count of the outline's edges
 /// above the point, a ray along +y at the point's x, is odd. A trigger's height is not looked at. Each edge runs from vertex i
@@ -164,11 +164,11 @@ pub fn update_hover_object(
         return None;
     }
     match o.kind {
-        crate::world::ObjectType::Creature => (o.shown_in_room
+        crate::world::state::object::ObjectType::Creature => (o.shown_in_room
             && o.is_active()
             && (!world.creature_dead(id) || crate::game::items::loot::lootable_body_bag(world, data, id).is_some()))
         .then_some(id),
-        crate::world::ObjectType::Placeable => can_glow(o, o.shown_in_room).then_some(id),
+        crate::world::state::object::ObjectType::Placeable => can_glow(o, o.shown_in_room).then_some(id),
         _ => None,
     }
 }
@@ -206,8 +206,8 @@ pub fn update_glow(o: &Object, can_glow: bool, in_view: bool, marks: GlowMarks) 
     if !can_glow || !in_view {
         return GlowLevel::None;
     }
-    let trapped =
-        o.kind == crate::world::ObjectType::Placeable && o.state.get("trap_detected").copied().unwrap_or(0) != 0;
+    let trapped = o.kind == crate::world::state::object::ObjectType::Placeable
+        && o.state.get("trap_detected").copied().unwrap_or(0) != 0;
     if trapped {
         GlowLevel::Trapped
     } else if marks.key || marks.mouse_over || marks.drag_select || marks.aimed_area {
@@ -229,11 +229,11 @@ pub fn set_mouse_over(world: &crate::world::World, hovered: u32, id: u32) -> boo
     }
     let is_creature = world
         .get(hovered)
-        .is_some_and(|h| h.kind == crate::world::ObjectType::Creature);
+        .is_some_and(|h| h.kind == crate::world::state::object::ObjectType::Creature);
     is_creature
         && crate::game::combat::body_bag::body_bag(world, hovered) == id
         && world.get(id).is_some_and(|b| {
-            b.kind == crate::world::ObjectType::Placeable
+            b.kind == crate::world::state::object::ObjectType::Placeable
                 && b.state
                     .get(crate::world::objects::placeables::IS_BODY_BAG)
                     .copied()
@@ -251,7 +251,7 @@ pub fn set_drag_select_highlight(world: &crate::world::World, marked: &[u32], id
     marked.contains(&id)
         && world
             .get(id)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
 }
 
 /// `CCCreature` slot 0x1B8's colour for a hostile creature (`SetGlow::s_glowColorHostile`, 0x00C0220C).
@@ -317,7 +317,7 @@ pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
     if !f
         .world
         .get(user)
-        .is_some_and(|u| u.kind == crate::world::ObjectType::Creature)
+        .is_some_and(|u| u.kind == crate::world::state::object::ObjectType::Creature)
     {
         return;
     }
@@ -348,7 +348,8 @@ const PLACEABLE_ONCLICK: i32 = 78;
 mod tests {
     use super::*;
     use crate::math::Vec3;
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// A living creature shown in its room, active and interactive, in combat mode: not controlled, not hostile, not in
     /// the party, its combat word 0, so `CCCreature::CanGlow` (0x006AD200) answers false for it until one of them changes.

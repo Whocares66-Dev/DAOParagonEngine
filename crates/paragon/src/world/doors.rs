@@ -465,7 +465,7 @@ fn placeable_patches(
 pub fn use_spot(
     install: &daolib_sys::Index,
     grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
-    target: &paragon_core::world::Object,
+    target: &paragon_core::world::state::object::Object,
     ground: Option<&crate::movement::ground::Ground>,
     user: Vec3,
     personal_space: f32,
@@ -690,7 +690,7 @@ mod tests {
         let (stairs, appearance, z) = stairs.expect("stairs");
         let mut world = paragon_core::world::World::default();
         let id = world.add(
-            paragon_core::world::ObjectType::Placeable,
+            paragon_core::world::state::object::ObjectType::Placeable,
             &stairs.tag,
             &stairs.template,
             0,
@@ -807,7 +807,7 @@ mod tests {
         let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
         let mut world = paragon_core::world::World::default();
         let id = world.add(
-            paragon_core::world::ObjectType::Placeable,
+            paragon_core::world::state::object::ObjectType::Placeable,
             &p.tag,
             &p.template,
             0,
@@ -1098,7 +1098,7 @@ mod tests {
         let mut app = App::new();
         for p in &area.placeables {
             let id = world.add(
-                paragon_core::world::ObjectType::Placeable,
+                paragon_core::world::state::object::ObjectType::Placeable,
                 &p.tag,
                 &p.template,
                 0,
@@ -1262,7 +1262,7 @@ mod tests {
             };
             let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
             let id = world.add(
-                paragon_core::world::ObjectType::Placeable,
+                paragon_core::world::state::object::ObjectType::Placeable,
                 &p.tag,
                 &p.template,
                 0,
@@ -1657,7 +1657,7 @@ mod haven_walk_tests {
         // The placeables' shapes, as ground.rs's `placeable_shapes` puts them in: a door's by its state, the rest on.
         for id in world.ids() {
             let Some(o) = world.get(id) else { continue };
-            if o.kind != paragon_core::world::ObjectType::Placeable || o.appearance <= 0 || !o.active {
+            if o.kind != paragon_core::world::state::object::ObjectType::Placeable || o.appearance <= 0 || !o.active {
                 continue;
             }
             let Some((phy, mmh)) = install

@@ -160,7 +160,7 @@ fn switch_stage(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
         world
             .0
             .get(a)
-            .is_some_and(|o| o.kind == paragon_core::world::ObjectType::Area)
+            .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Area)
     });
     if world.0.stage_area != area {
         world.0.stage_area = area;

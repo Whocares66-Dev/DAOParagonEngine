@@ -784,7 +784,7 @@ impl Ground {
         // 0x00695D8C `TEST EDI, EDI`: no area, no room.
         world
             .get(o.area)
-            .filter(|a| a.kind == paragon_core::world::ObjectType::Area)?;
+            .filter(|a| a.kind == paragon_core::world::state::object::ObjectType::Area)?;
         let at = o.position;
         let mut kept = self.0.rooms.lock().ok()?;
         if let Some((was, room)) = kept.get(&id)
@@ -794,7 +794,7 @@ impl Ground {
         }
         let height = self.0.install.as_deref().map_or(0.0, |install| {
             let data = crate::scripting::install_data::InstallData::new(install, None);
-            let has_model = o.kind != paragon_core::world::ObjectType::Placeable
+            let has_model = o.kind != paragon_core::world::state::object::ObjectType::Placeable
                 || crate::world::area::placeable_model(install, &o.resref).is_some();
             paragon_core::world::objects::get_height(world, Some(&data), id, has_model)
         });
@@ -1086,7 +1086,10 @@ pub(crate) fn placeable_shapes(
     }
     for id in world.0.ids() {
         let Some(o) = world.0.get(id) else { continue };
-        if o.kind != paragon_core::world::ObjectType::Placeable || o.appearance <= 0 || Some(o.area) != hero_area {
+        if o.kind != paragon_core::world::state::object::ObjectType::Placeable
+            || o.appearance <= 0
+            || Some(o.area) != hero_area
+        {
             continue;
         }
         // A bag whose corpse has decayed has a model now: its shapes are asked for again, once (a corpse model
@@ -1302,7 +1305,8 @@ fn apply_shapes(c: &mut Collision, prop: u32, shapes: Shapes, model: Option<&(Ve
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::world::{ObjectType, World};
+    use paragon_core::world::World;
+    use paragon_core::world::state::object::ObjectType;
 
     /// The camera's, the cursor's and the sound's rays share the sight rays' scene choice (0x00822B4E): the level's where it
     /// has one, else the placeables' alone, else none; no walk grid stands in.

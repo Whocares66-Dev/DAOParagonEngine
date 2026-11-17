@@ -218,7 +218,7 @@ fn set_slot_from_item(install: &Index, look: &Look) -> Look {
 use paragon_core::animation::character::{CUT_WORN, cut_keeps};
 
 /// What a creature wears of `equipment` as the cut that bound it has it (`CUT_WORN`).
-pub fn worn_in_cut(o: &paragon_core::world::Object, equipment: &mut Vec<LookItem>) {
+pub fn worn_in_cut(o: &paragon_core::world::state::object::Object, equipment: &mut Vec<LookItem>) {
     if let Some(inventory) = o.state.get(CUT_WORN) {
         equipment.retain(|item| cut_keeps(*inventory, item.slot));
     }
@@ -644,11 +644,11 @@ mod tests {
     /// What is worn is the item objects': a save's material over the template's, and ammunition with no template at all.
     #[test]
     fn worn_items_are_the_item_objects() {
-        use paragon_core::{
-            game::items::{ItemData, ItemTemplate},
-            scripting::value::OBJECT_INVALID,
-            world::{ObjectType, World},
-        };
+        use paragon_core::game::items::ItemData;
+        use paragon_core::game::items::ItemTemplate;
+        use paragon_core::scripting::value::OBJECT_INVALID;
+        use paragon_core::world::World;
+        use paragon_core::world::state::object::ObjectType;
         let mut world = World::default();
         let area = world.add(
             ObjectType::Area,
@@ -699,11 +699,11 @@ mod tests {
     /// add-ins) is not drawn: it was drawn as base item 0 in its slot, the helmet hiding the head and the chest a bare body.
     #[test]
     fn an_item_without_a_template_is_not_worn() {
-        use paragon_core::{
-            game::items::{ItemData, ItemTemplate},
-            scripting::value::OBJECT_INVALID,
-            world::{ObjectType, World},
-        };
+        use paragon_core::game::items::ItemData;
+        use paragon_core::game::items::ItemTemplate;
+        use paragon_core::scripting::value::OBJECT_INVALID;
+        use paragon_core::world::World;
+        use paragon_core::world::state::object::ObjectType;
         let mut world = World::default();
         let area = world.add(
             ObjectType::Area,

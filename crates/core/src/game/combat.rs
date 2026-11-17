@@ -27,7 +27,8 @@ use tactics::Tactic;
 
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 pub(crate) use crate::world::properties::{BASE, CURRENT, TOTAL};
 
@@ -389,7 +390,7 @@ pub(crate) fn conjuring(world: &World, o: u32) -> Option<i32> {
 /// properties.gda's rows at hand (properties.rs's stand-ins), for tests; the script functions
 /// have the rows (`Functions::property`).
 #[cfg(test)]
-pub(crate) fn property(o: &crate::world::Object, property: i32, kind: i32) -> f32 {
+pub(crate) fn property(o: &crate::world::state::object::Object, property: i32, kind: i32) -> f32 {
     crate::world::properties::get(&crate::world::properties::Rows::new(), o, property, kind)
 }
 
@@ -554,8 +555,8 @@ pub fn hostile_to(world: &World, a: u32, b: u32) -> bool {
     if x.kind != ObjectType::Creature || y.kind != ObjectType::Creature {
         return false;
     }
-    let group = |o: &crate::world::Object| o.state.get("group").copied().unwrap_or(-1);
-    let over = |o: &crate::world::Object| o.state.get("reaction_override").copied();
+    let group = |o: &crate::world::state::object::Object| o.state.get("group").copied().unwrap_or(-1);
+    let over = |o: &crate::world::state::object::Object| o.state.get("reaction_override").copied();
     let (gx, gy) = (group(x), group(y));
     if gx != gy && (over(x).is_some() || over(y).is_some()) {
         return over(x) == Some(1) || over(y) == Some(1);

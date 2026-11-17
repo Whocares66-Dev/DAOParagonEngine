@@ -31,7 +31,7 @@ pub(crate) fn on_show(tree: &SharedTree, world: &ScriptWorld, talks: &Talks) {
     t.journal = view;
 }
 
-fn quest(talks: &Talks, e: &paragon_core::world::JournalEntry) -> QuestView {
+fn quest(talks: &Talks, e: &paragon_core::world::plots::journal::JournalEntry) -> QuestView {
     QuestView {
         resref: e.resref.clone(),
         parent: e.parent.clone(),
@@ -88,7 +88,9 @@ fn view_of(w: &paragon_core::world::World, talks: &Talks) -> paragon_core::gui::
             name: name_of(&q.group),
             // The group's Priority (+0xD4): the id it was given when a quest was first filed under it
             // (`PlotGroup::AssignIdIfUnset` 0x006EB5C0) or the one a save set (0x006F73B0); unset (0xFFFF) for none.
-            priority: i32::from(group_of(&q.group).map_or(paragon_core::world::PLOT_GROUP_UNSET, |g| g.priority)),
+            priority: i32::from(
+                group_of(&q.group).map_or(paragon_core::world::plots::journal::PLOT_GROUP_UNSET, |g| g.priority),
+            ),
         });
     }
     // (The screen's own list sorts them, the highest priority first.)

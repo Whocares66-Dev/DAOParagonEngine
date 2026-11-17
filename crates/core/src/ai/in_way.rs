@@ -549,7 +549,7 @@ mod tests {
     use super::*;
     use crate::game::commands::{CommandData, FLAG_RUN, MOVE_TO_LOCATION};
     use crate::math::Vec2;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     fn disc(id: u32, at: Vec3, radius: f32) -> Near {
         Near { id, at, radius }

@@ -3,9 +3,9 @@
 use crate::game::party::membership::members_in_order;
 use crate::game::party::selection::selection;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::ObjectType;
 use crate::world::World;
 use crate::world::creature::pickable::is_pickable;
+use crate::world::state::object::ObjectType;
 
 /// The party bar's slots (CCParty+0xC8, built by 0x00635B60): the active party in its order, the first four (the four-entry
 /// arrays made at 0x00635B8F, the walk's `CMP dword ptr [ESP + 0x14], 0x4` at 0x00635CB7).

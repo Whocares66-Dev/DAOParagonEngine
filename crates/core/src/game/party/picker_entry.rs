@@ -86,7 +86,7 @@ mod tests {
     use crate::game::party::tests_support::party_of_three;
     use crate::math::Vec3;
     use crate::rendering::scene_object::ObjectTint;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// `PartyPickerEntry::SetTint` (0x00765470): the model's colour (slot +0x24, 0x00765493) and then its alpha (slot +0x28,
     /// 0x007654A4): the body's meshes hold (r, g, b, amount).

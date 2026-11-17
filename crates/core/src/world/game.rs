@@ -20,7 +20,7 @@ use crate::gui::GameMode;
 use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
-use crate::world::ObjectType;
+use crate::world::state::object::ObjectType;
 
 /// The game's data tables, as `GetM2DA*` read them: a cell of a table by its m2da_base number
 /// (with a table file's name for one of a group), its column and its row's id.
@@ -374,7 +374,7 @@ pub trait Data {
 pub struct ObjectTemplate {
     pub tag: String,
     pub script: String,
-    pub locals: crate::world::Locals,
+    pub locals: crate::world::state::script_variables::Locals,
     pub state: Vec<(&'static str, i32)>,
     pub abilities: Vec<i32>,
     pub perception_range: Option<f32>,
@@ -448,7 +448,7 @@ impl Functions<'_> {
             GET_NAME => {
                 let o = m.pop_object()?; // CALL StackPopObject at 0x0066BBF2
                 // The talk table's text of the name's strref, where it has one with text.
-                let text = |x: &crate::world::Object| {
+                let text = |x: &crate::world::state::object::Object| {
                     let strref = x.state.get("name_strref").copied().filter(|&id| id >= 0);
                     strref.and_then(|id| self.data.and_then(|d| d.string(id)))
                 };
@@ -3450,7 +3450,8 @@ mod tests {
     /// 0x0066BC5E), not its tag; one with no Name answers the LocString's default, "".
     #[test]
     fn get_name_0x0066bba0_an_area_answers_its_are_name() {
-        use crate::world::{Locals, area as area_rules};
+        use crate::world::area as area_rules;
+        use crate::world::state::script_variables::Locals;
         let mut w = World::default();
         let named = area_rules::add_area_object(&mut w, None, "ost100ar", "", Locals::default(), Some(43));
         let unnamed = area_rules::add_area_object(&mut w, None, "other", "", Locals::default(), None);
@@ -3463,7 +3464,8 @@ mod tests {
     /// nothing of its answer.
     #[test]
     fn get_name_0x0066bba0_an_area_reads_no_name_string() {
-        use crate::world::{Locals, area as area_rules};
+        use crate::world::area as area_rules;
+        use crate::world::state::script_variables::Locals;
         let mut w = World::default();
         let a = area_rules::add_area_object(&mut w, None, "ost100ar", "", Locals::default(), Some(42));
         w.get_mut(a).unwrap().strings.insert("name", "Other".into());

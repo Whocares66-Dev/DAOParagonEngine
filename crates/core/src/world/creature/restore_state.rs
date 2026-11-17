@@ -67,7 +67,13 @@ mod party_tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let item = |w: &mut crate::world::World, plot: bool| {
-            let id = w.add(crate::world::ObjectType::Item, "i", "i", area, Vec3::ZERO);
+            let id = w.add(
+                crate::world::state::object::ObjectType::Item,
+                "i",
+                "i",
+                area,
+                Vec3::ZERO,
+            );
             let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
                 base_item: 1,
                 stack: 1,

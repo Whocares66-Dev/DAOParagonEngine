@@ -87,8 +87,11 @@ use crate::scripting::commands::{
 use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
-use crate::world::ObjectType;
+use crate::world::state::object::ObjectType;
 
+pub mod appearance;
+pub mod char_type;
+pub mod group_hostility;
 pub mod pickable;
 pub mod restore_state;
 
@@ -170,7 +173,7 @@ pub const DRAWN_OFF: &str = "drawn_off";
 /// shield), 2 dual weapons, 3 two-handed; `SetWeaponSetRecord` (0x007C3600) writes it with the record.
 pub const WEAPON_STYLE: &str = "weapon_style";
 /// A creature's weapon style as it is now.
-pub fn weapon_style(o: &crate::world::Object) -> i32 {
+pub fn weapon_style(o: &crate::world::state::object::Object) -> i32 {
     o.state.get(WEAPON_STYLE).copied().unwrap_or(0)
 }
 /// The id of the weapon-set record the creature's weapons make (`CCCombatData` +0x1C, `SetWeaponSetRecord` 0x007C3600 from
@@ -182,7 +185,7 @@ pub const WEAPON_RECORD: &str = "weapon_record";
 /// 0x007C3611), and the weapon style made of it (+0x5C): OW (0) and WS (1) 1 (0x007C3666), DW (3) 2 (0x007C3641), TW (2)
 /// 3, any other (the none record, -1) 0 (the `SETNZ`/`SUB 1`/`AND 3` at 0x007C364E..0x007C365E). The record's tree names
 /// it copies (+0x20, +0x3C) are the id's ([`crate::animation::trees::weapon_set_trees`]).
-pub fn set_weapon_set_record(o: &mut crate::world::Object, record: i32) {
+pub fn set_weapon_set_record(o: &mut crate::world::state::object::Object, record: i32) {
     let style = match record {
         0 | 1 => 1,
         3 => 2,
@@ -206,7 +209,7 @@ pub enum DrawnHand {
 /// `CCCombatData::SetWeaponsDrawn` (0x007C33D0): the drawn byte of the hand (of both) set to `drawn`. Its callers are
 /// `CCCreature::UpdateWeaponTrees` (0x006A56B0: [`equip_animation_event`], [`refresh_wielded_weapons`]) and the
 /// Sheathing sub-action's change with no clip (`CSSubActionHandler::DrawOrSheathe` 0x007A26E0, at 0x007A28E8).
-pub fn set_weapons_drawn(o: &mut crate::world::Object, drawn: bool, which: DrawnHand) {
+pub fn set_weapons_drawn(o: &mut crate::world::state::object::Object, drawn: bool, which: DrawnHand) {
     let drawn = i32::from(drawn);
     if matches!(which, DrawnHand::Both | DrawnHand::Main) {
         o.state.insert(DRAWN_MAIN, drawn);
@@ -217,7 +220,7 @@ pub fn set_weapons_drawn(o: &mut crate::world::Object, drawn: bool, which: Drawn
 }
 
 /// Whether a hand's weapon is drawn (its byte).
-pub fn hand_drawn(o: &crate::world::Object, right: bool) -> bool {
+pub fn hand_drawn(o: &crate::world::state::object::Object, right: bool) -> bool {
     o.state
         .get(if right { DRAWN_MAIN } else { DRAWN_OFF })
         .copied()
@@ -227,7 +230,7 @@ pub fn hand_drawn(o: &crate::world::Object, right: bool) -> bool {
 
 /// `CCCombatData::WeaponsDrawn` (0x007C34C0), and so GetWeaponsUnsheathedStatus (160): by the weapon-set record, none (-1),
 /// OW (0) and TW (2) are drawn with the main hand, WS (1) and DW (3) when both hands are, and anything else never.
-pub fn weapons_drawn(o: &crate::world::Object) -> bool {
+pub fn weapons_drawn(o: &crate::world::state::object::Object) -> bool {
     let (main, off) = (hand_drawn(o, true), hand_drawn(o, false));
     match o.state.get(WEAPON_RECORD).copied().unwrap_or(-1) {
         -1 | 0 | 2 => main,
@@ -250,7 +253,7 @@ pub fn event_hand(id: i32) -> DrawnHand {
 /// 0x006AAC00, `HandleEquipAnimationEvent` 0x006A64B0), the creature's side: the event's hand drawn at an Equip (3, 4) and
 /// sheathed at an Unequip, whether or not that hand holds anything (`UpdateWeaponTrees` 0x006A56B0 sets the byte before it moves
 /// the trees). The weapon's model moving to its node, and the trees' order, are the host's.
-pub fn equip_animation_event(o: &mut crate::world::Object, id: i32) {
+pub fn equip_animation_event(o: &mut crate::world::state::object::Object, id: i32) {
     // Only these four reach the handler (`OnEquipAnimationEvent` 0x006AAC00): the clip's other events (the draw's BlendStart, 11,
     // at 0.23 s of a staff's 108) are not UnequipL's or anyone's to move the hands.
     if (3..=6).contains(&id) {
@@ -262,7 +265,7 @@ pub fn equip_animation_event(o: &mut crate::world::Object, id: i32) {
 /// 0x006A590D's two arms), then the animation set's trees moved ([`crate::animation::trees::TreeSet::update_weapon_trees`]),
 /// which the host that has the set does in its turn, in order with the creature's other tree orders
 /// ([`crate::world::properties::TreeOrder::WeaponTrees`]); a creature with no figure has nothing to move (0x006A591E).
-pub fn update_weapon_trees(o: &mut crate::world::Object, equip: bool, which: DrawnHand) {
+pub fn update_weapon_trees(o: &mut crate::world::state::object::Object, equip: bool, which: DrawnHand) {
     set_weapons_drawn(o, equip, which);
     o.creature
         .tree_orders
@@ -273,7 +276,7 @@ pub fn update_weapon_trees(o: &mut crate::world::Object, equip: bool, which: Dra
 /// `OnItemUnequipped` 0x006C19F0, the model having been rebuilt): a creature with its weapons drawn keeps them so for any slot
 /// but the weapon hands' (0 and 1), where the events 3 and 4 are raised again to hang them; otherwise both hands go to
 /// sheathed (`UpdateWeaponTrees(0, 0)`).
-pub fn refresh_wielded_weapons(o: &mut crate::world::Object, slot: i32) {
+pub fn refresh_wielded_weapons(o: &mut crate::world::state::object::Object, slot: i32) {
     if weapons_drawn(o) && !matches!(slot, 0 | 1) {
         equip_animation_event(o, 3);
         equip_animation_event(o, 4);
@@ -300,7 +303,7 @@ pub enum Recheck {
 /// `CCCreature::RecheckWeaponsDrawn(instant = 1, force)` (0x006A8580): when `WeaponsDrawn` (0x007C34C0) differs from the
 /// template's byte (+0x0A), or `force`, the events 3 and 4 at once for a template that is drawn (the creature's load, 0x006C04C0
 /// at 0x006C061C; a look change, `SetItemMaterialType` 0x00756540); nothing for one that is not.
-pub fn recheck_instant(o: &mut crate::world::Object, force: bool) -> Recheck {
+pub fn recheck_instant(o: &mut crate::world::state::object::Object, force: bool) -> Recheck {
     let template = o.state.get(TEMPLATE_DRAWN).copied().unwrap_or(0) != 0;
     if weapons_drawn(o) == template && !force {
         return Recheck::Same;
@@ -770,7 +773,7 @@ impl Functions<'_> {
             .filter(|o| o.kind == ObjectType::Creature)
             .map(|o| o.creature.perceived.clone())
             .unwrap_or_default();
-        let passes = |o: &crate::world::Object| {
+        let passes = |o: &crate::world::state::object::Object| {
             (o.is_active() || !what.tag.is_empty())
                 && (kind == -1 || o.kind.bit() & kind != 0)
                 && (what.tag.is_empty() || o.tag.eq_ignore_ascii_case(&what.tag))
@@ -838,7 +841,7 @@ impl Functions<'_> {
     pub(crate) fn creature_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let only_creatures = CREATURE_ONLY.contains(&command) || CREATURE_BY_ID_ONLY.contains(&command);
         let only_objects = OBJECT_ONLY.contains(&command);
-        let fits = |o: &crate::world::Object| {
+        let fits = |o: &crate::world::state::object::Object| {
             (!only_creatures || o.kind == ObjectType::Creature) && (!only_objects || o.kind.is_object())
         };
         if matches!(command, GET_CREATURE_GENDER | GET_CREATURE_RACIAL_TYPE) {
@@ -1017,7 +1020,7 @@ impl Functions<'_> {
             // the copy and again at 0x006A68CF by CCCreature::SetGender 0x006A68C0), the change test above having compared the
             // number as given (0x0065A50B).
             let v = if command == SET_CREATURE_GENDER {
-                crate::world::set_gender(v)
+                crate::world::creature::appearance::set_gender(v)
             } else {
                 v
             };
@@ -1783,7 +1786,8 @@ mod tests {
     };
     use crate::scripting::value::Value;
     use crate::scripting::value::Value::{Int as I, Object as O};
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// Runs `GetAILevel(object)` and answers the stack it leaves, or the script's failure.
     fn get_ai_level(world: &mut World, object: Value) -> Result<Vec<Value>, crate::scripting::machine::Error> {
@@ -2874,7 +2878,14 @@ mod tests {
         call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
         assert_eq!(call(&mut w, c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(1)]);
         assert_eq!(call(&mut w, c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(1)]);
-        assert_eq!(w.get(c).unwrap().state.get(crate::world::WEAPON_SET).copied(), Some(1));
+        assert_eq!(
+            w.get(c)
+                .unwrap()
+                .state
+                .get(crate::world::state::object::WEAPON_SET)
+                .copied(),
+            Some(1)
+        );
     }
 
     /// SetTeamID (0x0065BC30) with -1: `AddObjectToTeam` returns at once for team -1 (`CMP EBP, -1` at 0x006879AB), so
@@ -4203,9 +4214,12 @@ mod tests {
     fn setcreatureracialtype_0x0065a600_a_new_race_rebuilds_the_model() {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+        w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
         call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
-        assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_LEFT);
+        assert_eq!(
+            w.get(c).unwrap().lod_class,
+            crate::rendering::model_lod_level::LOD_CLASS_LEFT
+        );
     }
 
     /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600) hands `SetAppearance` the creature's own appearance (+0x7B0 at
@@ -4235,15 +4249,21 @@ mod tests {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
-        w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+        w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
         call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
-        assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+        assert_eq!(
+            w.get(c).unwrap().lod_class,
+            crate::rendering::model_lod_level::LOD_CLASS_PARTY
+        );
         assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(c)]), [I(3)]);
         // A creature never given a race answers 0 (`GetCreatureRacialType`), so 0 is no change either.
         let d = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
-        w.get_mut(d).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+        w.get_mut(d).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
         call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(d), I(0)]);
-        assert_eq!(w.get(d).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+        assert_eq!(
+            w.get(d).unwrap().lod_class,
+            crate::rendering::model_lod_level::LOD_CLASS_PARTY
+        );
     }
 
     /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600): for a found object that is not a creature, slot +0x10 (0x0065A650)
@@ -6342,7 +6362,7 @@ mod tests {
             panic!("{got:?}")
         };
         assert_eq!(*kind, crate::game::commands::LOCATION);
-        let Some(crate::world::EngineData::Location(l)) = w.engine(*id) else {
+        let Some(crate::world::state::engine_structures::EngineData::Location(l)) = w.engine(*id) else {
             panic!("no location")
         };
         *l
@@ -6457,7 +6477,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        let id = w.keep(crate::world::EngineData::Location(
+        let id = w.keep(crate::world::state::engine_structures::EngineData::Location(
             crate::game::commands::Location {
                 area: elsewhere,
                 position: Vec3::new(6.0, 2.0, 1.0),
@@ -6485,7 +6505,7 @@ mod tests {
 
     /// A location value kept in `w`: in `area`, at `position`, its orientation along x.
     fn place(w: &mut World, area: u32, position: Vec3) -> Value {
-        let id = w.keep(crate::world::EngineData::Location(
+        let id = w.keep(crate::world::state::engine_structures::EngineData::Location(
             crate::game::commands::Location {
                 area,
                 position,
@@ -8339,7 +8359,7 @@ mod tests {
         use crate::scripting::commands::{GET_COMBAT_STATE, SET_COMBAT_STATE};
         use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
-        use crate::world::ObjectType;
+        use crate::world::state::object::ObjectType;
         let (mut w, area) = world();
         let hero = w.hero();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
@@ -8588,7 +8608,7 @@ mod tests {
         use crate::scripting::commands::GET_CREATURE_TREASURE_CATEGORY;
         use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, world};
-        use crate::world::ObjectType;
+        use crate::world::state::object::ObjectType;
         let (mut w, area) = world();
         let hero = w.hero();
         for kind in [ObjectType::Placeable, ObjectType::Item, ObjectType::Trigger] {
@@ -8684,10 +8704,13 @@ mod tests {
         let (mut w, _) = world();
         let hero = w.hero();
         w.get_mut(hero).unwrap().state.insert("gender", GENDER_FEMALE);
-        w.get_mut(hero).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+        w.get_mut(hero).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
         call(&mut w, hero, SET_CREATURE_GENDER, &[O(hero), I(GENDER_FEMALE)]);
         assert!(!w.unstuck.contains(&hero));
-        assert_eq!(w.get(hero).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+        assert_eq!(
+            w.get(hero).unwrap().lod_class,
+            crate::rendering::model_lod_level::LOD_CLASS_PARTY
+        );
         assert_eq!(w.party_state.talk_female, None);
     }
 
@@ -8757,9 +8780,13 @@ mod tests {
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
         w.get_mut(c).unwrap().state.insert("gender", 1);
-        w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+        w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
         call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(2)]);
-        assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_LEFT, "rebuilt");
+        assert_eq!(
+            w.get(c).unwrap().lod_class,
+            crate::rendering::model_lod_level::LOD_CLASS_LEFT,
+            "rebuilt"
+        );
         assert!(w.unstuck.contains(&c), "a new gender is a change");
     }
 
@@ -8775,9 +8802,13 @@ mod tests {
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
         w.get_mut(c).unwrap().state.insert("gender", 1);
-        w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+        w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
         call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(9)]);
-        assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_LEFT, "rebuilt");
+        assert_eq!(
+            w.get(c).unwrap().lod_class,
+            crate::rendering::model_lod_level::LOD_CLASS_LEFT,
+            "rebuilt"
+        );
         assert!(!w.unstuck.contains(&c), "unchanged: the copy's gender is 1");
         assert_eq!(w.get(c).unwrap().state.get("gender"), Some(&1));
     }
@@ -8817,7 +8848,13 @@ mod tests {
         /// Fixture: script.ldf's EVENT_TYPE_SPAWN, the type the world queues for the first entry.
         const SPAWN: i32 = 3;
         let (mut w, area) = crate::test_support::world();
-        let elsewhere = w.add(crate::world::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let elsewhere = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "b",
+            "b",
+            w.module(),
+            Vec3::ZERO,
+        );
         let marker = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let c = crate::test_support::creature(&mut w, elsewhere, 0, Vec3::new(1.0, 0.0, 0.0));
         let here = crate::test_support::call(&mut w, marker, GET_LOCATION, &[O(marker)]).remove(0);
@@ -9323,13 +9360,14 @@ mod hands {
 mod creature_tests {
     use crate::math::Vec3;
     use crate::scripting::commands::{GET_NAME, SET_LOC_NAME, SET_STEALTH_ENABLED, UT_GET_NEAREST_OBJECT_BY_TAG};
-    use crate::world::{
-        ObjectType, World,
-        creature::{
-            refresh_shown_in_room, set_animation_paused, set_is_statue, set_shown_in_room, shown_in_room,
-            within_camera_range,
-        },
-    };
+    use crate::world::World;
+    use crate::world::creature::refresh_shown_in_room;
+    use crate::world::creature::set_animation_paused;
+    use crate::world::creature::set_is_statue;
+    use crate::world::creature::set_shown_in_room;
+    use crate::world::creature::shown_in_room;
+    use crate::world::creature::within_camera_range;
+    use crate::world::state::object::ObjectType;
 
     fn creature(w: &mut World) -> u32 {
         w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO)
@@ -9631,14 +9669,13 @@ mod creature_tests {
     /// no Name the LocString's default, "".
     #[test]
     fn get_name_of_an_area_is_its_are_name_not_its_tag() {
+        use crate::scripting::functions::Functions;
+        use crate::scripting::machine::Machine;
+        use crate::scripting::machine::Op;
+        use crate::scripting::machine::Script;
         use crate::scripting::value::Value::{Object as O, String as S};
-        use crate::{
-            scripting::{
-                functions::Functions,
-                machine::{Machine, Op, Script},
-            },
-            world::{Locals, area as area_rules},
-        };
+        use crate::world::area as area_rules;
+        use crate::world::state::script_variables::Locals;
         use std::sync::Arc;
         let mut w = World::default();
         let named = area_rules::add_area_object(
@@ -9779,7 +9816,13 @@ mod creature_tests {
     fn refresh_hand_item_stealth_runs_at_the_update_not_at_the_change() {
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
-        let item = w.add(crate::world::ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        let item = w.add(
+            crate::world::state::object::ObjectType::Item,
+            "i",
+            "i",
+            area,
+            Vec3::ZERO,
+        );
         w.get_mut(hero).unwrap().equipped.insert(0, item);
         w.get_mut(hero).unwrap().state.insert("follower_state", 1);
         w.get_mut(hero).unwrap().active = true;

@@ -20,7 +20,9 @@ use crate::scripting::events::EventData;
 use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
-use crate::world::{EngineData, ObjectType, World};
+use crate::world::World;
+use crate::world::state::engine_structures::EngineData;
+use crate::world::state::object::ObjectType;
 use Value::{Float as F, Int as I, Object as O};
 
 /// The script functions with the install's commands.gda add behaviours.
@@ -1944,7 +1946,7 @@ fn class_set_location_0x00696f90_applies_effects_whenever_an_area_is_given() {
     let mut w = World::default();
     let c = w.hero();
     let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-    crate::world::add_to_object_lists(&mut w, c, here);
+    crate::world::area_objects::add_to_object_lists(&mut w, c, here);
     let item = w.add(ObjectType::Item, "i", "i", here, Vec3::ZERO);
     w.get_mut(c).unwrap().equipped.insert(SLOT, item);
     for (holder, id) in [(c, IDS[0]), (item, IDS[1])] {
@@ -1987,7 +1989,7 @@ fn controlled_in_area(w: &mut World) -> (u32, u32, u32) {
     let c = w.hero();
     let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-    crate::world::add_to_object_lists(w, c, here);
+    crate::world::area_objects::add_to_object_lists(w, c, here);
     (c, here, there)
 }
 
@@ -7356,10 +7358,13 @@ fn creature_set_location_0x006b6bc0_spawns_on_the_first_entry_to_another_area() 
     use crate::scripting::events::SPAWN;
     let mut w = World::default();
     let (c, _, there) = creature_in_two_areas(&mut w);
-    w.get_mut(c).unwrap().state.remove(crate::world::SPAWNED);
+    w.get_mut(c).unwrap().state.remove(crate::world::area_objects::SPAWNED);
     place(&mut w, c, there, Vec3::ZERO);
     assert!(w.has_queued(SPAWN));
-    assert_eq!(w.get(c).unwrap().state.get(crate::world::SPAWNED), Some(&1));
+    assert_eq!(
+        w.get(c).unwrap().state.get(crate::world::area_objects::SPAWNED),
+        Some(&1)
+    );
     let spawn = std::iter::from_fn(|| w.next_due())
         .find(|q| q.event.kind == SPAWN)
         .unwrap();
@@ -7376,11 +7381,14 @@ fn creature_set_location_0x006b6bc0_a_disabled_spawn_still_sets_the_flag() {
     use crate::scripting::events::SPAWN;
     let mut w = World::default();
     let (c, _, there) = creature_in_two_areas(&mut w);
-    w.get_mut(c).unwrap().state.remove(crate::world::SPAWNED);
+    w.get_mut(c).unwrap().state.remove(crate::world::area_objects::SPAWNED);
     w.get_mut(c).unwrap().disabled_events.insert(SPAWN);
     place(&mut w, c, there, Vec3::ZERO);
     assert!(!w.has_queued(SPAWN));
-    assert_eq!(w.get(c).unwrap().state.get(crate::world::SPAWNED), Some(&1));
+    assert_eq!(
+        w.get(c).unwrap().state.get(crate::world::area_objects::SPAWNED),
+        Some(&1)
+    );
 }
 
 /// `CCCreature::SetLocation` (0x006B6BC0): the area it is in already (`CMP EAX, EDI; JZ` at 0x006B6C07) or no area
@@ -7390,12 +7398,17 @@ fn creature_set_location_0x006b6bc0_no_spawn_in_its_own_area_or_with_no_area() {
     use crate::scripting::events::SPAWN;
     let mut w = World::default();
     let (c, here, _) = creature_in_two_areas(&mut w);
-    w.get_mut(c).unwrap().state.remove(crate::world::SPAWNED);
+    w.get_mut(c).unwrap().state.remove(crate::world::area_objects::SPAWNED);
     place(&mut w, c, here, Vec3::new(1.0, 0.0, 0.0));
     place(&mut w, c, OBJECT_INVALID, Vec3::ZERO);
     assert!(!w.has_queued(SPAWN));
     assert_eq!(
-        w.get(c).unwrap().state.get(crate::world::SPAWNED).copied().unwrap_or(0),
+        w.get(c)
+            .unwrap()
+            .state
+            .get(crate::world::area_objects::SPAWNED)
+            .copied()
+            .unwrap_or(0),
         0
     );
 }

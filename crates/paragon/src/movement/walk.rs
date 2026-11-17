@@ -2118,14 +2118,14 @@ mod physics_tests {
     fn one_creature(at: [f32; 3]) -> (crate::scripting::ScriptWorld, u32) {
         let mut w = paragon_core::world::World::default();
         let area = w.add(
-            paragon_core::world::ObjectType::Area,
+            paragon_core::world::state::object::ObjectType::Area,
             "a",
             "a",
             w.module(),
             Vec3::ZERO.core(),
         );
         let id = w.add(
-            paragon_core::world::ObjectType::Creature,
+            paragon_core::world::state::object::ObjectType::Creature,
             "c",
             "c",
             area,

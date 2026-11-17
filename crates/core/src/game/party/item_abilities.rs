@@ -149,7 +149,7 @@ fn queue_ability_acquired_event(world: &mut World, creature: u32, ability: i32, 
 }
 
 /// `CCCreatureStats::AddAbility(ability, 4, item)` (0x0071EAC0, through `CCCreature::AddAbility`) for an item's ability:
-/// the creature's type-4 vector (stats +0x180, kept in [`crate::world::Object::abilities`] with the other types) gains
+/// the creature's type-4 vector (stats +0x180, kept in [`crate::world::state::object::Object::abilities`] with the other types) gains
 /// the ability once, whatever the item's tag; one already there with an item given goes on to the instance only. A
 /// creature with party data then has the instance of the ability and the item's tag made or given this item
 /// (`CreatureAbilities::AddOrUpdateInstance` 0x0062D760). Only an ability new to the vector is announced (the test of 0x0071EC77 on
@@ -162,7 +162,7 @@ fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32) {
     // An item id that resolves to no item still makes or finds the instance, with an empty tag (0x0062D7F1).
     let tag = world
         .get(item)
-        .filter(|i| i.kind == crate::world::ObjectType::Item)
+        .filter(|i| i.kind == crate::world::state::object::ObjectType::Item)
         .map(|i| i.tag.clone());
     let Some(o) = world.get_mut(creature) else {
         return;
@@ -342,7 +342,7 @@ mod tests {
     use super::*;
     use crate::game::items::ItemData;
     use crate::math::Vec3;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     const POULTICE: i32 = 200_011;
     /// Fixture: an item's object id.

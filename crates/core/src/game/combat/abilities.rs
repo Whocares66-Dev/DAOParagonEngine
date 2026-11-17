@@ -217,7 +217,7 @@ mod tests {
     fn creature() -> (crate::world::World, u32) {
         let mut world = crate::world::World::default();
         let id = world.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "c",
             "c",
             crate::scripting::value::OBJECT_INVALID,

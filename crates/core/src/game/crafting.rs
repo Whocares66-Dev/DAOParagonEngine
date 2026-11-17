@@ -295,7 +295,7 @@ mod tests {
     use super::*;
     use crate::game::items::ItemTemplate;
     use crate::math::Vec3;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// Recipe 1 (herbalism 1): 1 elfroot and 2 flasks make a poultice; recipe 2 has no product. Elfroot and flasks stack
     /// (base 30, StackSize 99); a trap trigger (base 31) does not.
@@ -1094,13 +1094,13 @@ mod tests {
 /// and takes by).
 #[cfg(test)]
 mod craft_ingredients_tests {
+    use crate::game::items::ItemData;
+    use crate::game::items::ItemTemplate;
     use crate::math::Vec3;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::value::OBJECT_INVALID;
     use crate::test_support::world;
-    use crate::{
-        game::items::{ItemData, ItemTemplate},
-        scripting::{functions::Functions, value::OBJECT_INVALID},
-        world::ObjectType,
-    };
+    use crate::world::state::object::ObjectType;
 
     /// `Backpack::CountByTag` walks the container's whole item list with no filter (0x0073FF6C): a plot item with the tag counts, and
     /// the tag is compared exactly (a tag that differs only in case does not).

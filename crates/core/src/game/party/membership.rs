@@ -11,8 +11,8 @@ use crate::game::party::selection::controlled;
 use crate::game::party::selection::set_selection;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::ObjectType;
 use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// script.ldf's `FOLLOWER_STATE_ACTIVE`, `_AVAILABLE` and `_LOCKEDACTIVE`.
 pub(crate) const ACTIVE: i32 = 1;
@@ -125,7 +125,7 @@ fn note_joined(world: &mut World, o: u32) {
 }
 
 /// Where `CCParty::Add` (0x006375E9) puts a creature in the active list: at the head for a creature whose CharType (+0x7D4,
-/// [`crate::world::NO_CHAR_TYPE`] where none is set) is 1 or that is the leader, at the end for CharType 0, else before the first member whose CharType
+/// [`crate::world::creature::char_type::NO_CHAR_TYPE`] where none is set) is 1 or that is the leader, at the end for CharType 0, else before the first member whose CharType
 /// is higher, at the end where none is. A listed id with no creature behind it is passed over, never the one to go before
 /// (`00637643 TEST EAX,EAX / JZ 0x00637653`).
 ///
@@ -141,8 +141,8 @@ fn join_at(world: &World, o: u32) -> usize {
     let rank = |id: u32| {
         world.get(id).map(|c| {
             c.state
-                .get(crate::world::CHAR_TYPE)
-                .map_or(crate::world::NO_CHAR_TYPE, |r| *r & 0xFF)
+                .get(crate::world::creature::char_type::CHAR_TYPE)
+                .map_or(crate::world::creature::char_type::NO_CHAR_TYPE, |r| *r & 0xFF)
         })
     };
     let joined = &world.party_state.joined;
@@ -181,7 +181,7 @@ pub fn travelling(world: &World) -> Vec<u32> {
 /// object lists, the call at 0x00682483 of 0x00682420), and the AI levels are worked out again.
 pub fn adopt_party(world: &mut World, area: u32) {
     for m in travelling(world) {
-        crate::world::add_to_object_lists(world, m, area); // CALL 0x00682420 at 0x00682483
+        crate::world::area_objects::add_to_object_lists(world, m, area); // CALL 0x00682420 at 0x00682483
     }
     update_all_ai_levels(world);
 }
@@ -193,7 +193,7 @@ fn with_states(world: &World, states: &[i32]) -> Vec<u32> {
     let mut found: Vec<u32> = world
         .objects
         .iter()
-        .filter(|(_, x)| x.kind == crate::world::ObjectType::Creature)
+        .filter(|(_, x)| x.kind == crate::world::state::object::ObjectType::Creature)
         .map(|(&o, _)| o)
         .filter(|&o| o != hero && states.contains(&follower_state(world, o)))
         .collect();
@@ -424,7 +424,7 @@ pub(crate) fn remove_destroyed(world: &mut World, o: u32) {
         }
         left_active_party(world, o, was_controlled);
         if let Some(c) = world.get_mut(o) {
-            c.lod_class = crate::world::LOD_CLASS_LEFT;
+            c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_LEFT;
             c.unavailable_levels = 0;
         }
         crate::game::combat::perception::refresh_survival(world, None);
@@ -452,7 +452,7 @@ pub fn add_non_party_follower(world: &mut World, o: u32) -> bool {
     if added {
         list.push(o);
         if let Some(c) = world.get_mut(o) {
-            c.lod_class = crate::world::LOD_CLASS_PARTY; // 0x00634352
+            c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY; // 0x00634352
         }
         update_ai_level(world, o); // 0x00634347
         let active = world.get(o).is_some_and(|c| c.is_active()); // IsActive, 0x00634360
@@ -488,7 +488,7 @@ pub fn restore_follower_state(world: &mut World, o: u32, state: i32) {
     if in_party(world, o) // 0x006A8B06: RestoreState's add
         && let Some(c) = world.get_mut(o)
     {
-        c.lod_class = crate::world::LOD_CLASS_PARTY;
+        c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     }
     note_joined(world, o);
 }
@@ -665,13 +665,13 @@ impl Functions<'_> {
         if was_member != in_party(self.world, o) {
             // `CCParty::Add` files the creature under class 0 (0x00637760), `Remove` under 1 (0x0063791A).
             let class = if in_party(self.world, o) {
-                crate::world::LOD_CLASS_PARTY
+                crate::rendering::model_lod_level::LOD_CLASS_PARTY
             } else {
-                crate::world::LOD_CLASS_LEFT
+                crate::rendering::model_lod_level::LOD_CLASS_LEFT
             };
             if let Some(c) = self.world.get_mut(o) {
                 c.lod_class = class;
-                if class == crate::world::LOD_CLASS_LEFT {
+                if class == crate::rendering::model_lod_level::LOD_CLASS_LEFT {
                     // `CCParty::Remove` also gives the model no unavailable levels (`SetUnavailableLevels(0)`, 0x00637913).
                     c.unavailable_levels = 0;
                 }
@@ -808,7 +808,10 @@ mod tests {
     fn joiner(w: &mut World, char_type: Option<i32>) -> u32 {
         let o = w.add(ObjectType::Creature, "j", "", w.module(), Vec3::ZERO);
         if let Some(t) = char_type {
-            w.get_mut(o).unwrap().state.insert(crate::world::CHAR_TYPE, t);
+            w.get_mut(o)
+                .unwrap()
+                .state
+                .insert(crate::world::creature::char_type::CHAR_TYPE, t);
         }
         o
     }
@@ -932,7 +935,7 @@ mod tests {
         set_follower_state(&mut w, five, ACTIVE);
         set_follower_state(&mut w, untyped, ACTIVE);
         assert_eq!(members(&w), [hero, five, untyped]);
-        assert_eq!(crate::world::NO_CHAR_TYPE, 0);
+        assert_eq!(crate::world::creature::char_type::NO_CHAR_TYPE, 0);
     }
 
     /// `CCCreature::InitMembers` (0x006B4070, 0 at 0x006B453E): an untyped member's CharType is 0, not above a joiner of 2
@@ -1002,10 +1005,16 @@ mod tests {
     fn add_0x00637560_files_the_joiner_under_class_0_and_asks_the_band_pass() {
         let mut w = World::default();
         let f = joiner(&mut w, None);
-        assert_eq!(w.get(f).unwrap().lod_class, crate::world::LOD_CLASS_CONSTRUCTED);
+        assert_eq!(
+            w.get(f).unwrap().lod_class,
+            crate::rendering::model_lod_level::LOD_CLASS_CONSTRUCTED
+        );
         w.band_pass_due = false;
         set_follower_state(&mut w, f, ACTIVE);
-        assert_eq!(w.get(f).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+        assert_eq!(
+            w.get(f).unwrap().lod_class,
+            crate::rendering::model_lod_level::LOD_CLASS_PARTY
+        );
         assert!(w.band_pass_due);
     }
 
@@ -1016,7 +1025,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let f = joiner(&mut w, None);
-        crate::world::set_object_active(&mut w, f, false);
+        crate::world::state::object::set_object_active(&mut w, f, false);
         assert!(!w.get(f).unwrap().is_active());
         set_follower_state(&mut w, f, ACTIVE);
         assert!(w.get(f).unwrap().is_active());
@@ -1679,7 +1688,10 @@ mod tests {
         assert_eq!(members(&w), [f]);
         assert_eq!(follower_state(&w, f), ACTIVE);
         assert_eq!(selection(&w), [f]);
-        assert_eq!(w.get(f).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+        assert_eq!(
+            w.get(f).unwrap().lod_class,
+            crate::rendering::model_lod_level::LOD_CLASS_PARTY
+        );
         assert!(w.interface.level_up_notices.is_empty());
     }
 
@@ -1757,7 +1769,7 @@ mod tests {
         set_follower_state(&mut w, f, SUSPENDED);
         let c = w.get(f).unwrap();
         assert_eq!(c.unavailable_levels, 0);
-        assert_eq!(c.lod_class, crate::world::LOD_CLASS_LEFT);
+        assert_eq!(c.lod_class, crate::rendering::model_lod_level::LOD_CLASS_LEFT);
     }
 
     /// Slot +0x154 on the creature (0x006378FA) is `UpdateAILevel`: out of the active list, a living creature of the
@@ -1782,7 +1794,10 @@ mod tests {
         restore_follower_state(&mut w, active, ACTIVE);
         restore_follower_state(&mut w, idle, AVAILABLE);
         assert!(in_party(&w, active));
-        assert_eq!(w.get(active).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+        assert_eq!(
+            w.get(active).unwrap().lod_class,
+            crate::rendering::model_lod_level::LOD_CLASS_PARTY
+        );
         assert!(in_pool(&w, idle));
         assert!(!in_party(&w, idle));
         assert_eq!(members(&w), [hero, active]);
@@ -2036,16 +2051,23 @@ mod tests {
     #[test]
     fn remove_non_party_follower_0x00631e00_gives_lod_class_1() {
         let (mut w, hero, dogs) = non_party_followers(1);
-        assert_eq!(w.get(dogs[0]).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+        assert_eq!(
+            w.get(dogs[0]).unwrap().lod_class,
+            crate::rendering::model_lod_level::LOD_CLASS_PARTY
+        );
         call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dogs[0])]);
-        assert_eq!(w.get(dogs[0]).unwrap().lod_class, crate::world::LOD_CLASS_LEFT);
+        assert_eq!(
+            w.get(dogs[0]).unwrap().lod_class,
+            crate::rendering::model_lod_level::LOD_CLASS_LEFT
+        );
     }
 
     /// The removed creature's model has no unavailable levels (`SetUnavailableLevels(0)`, CALL 0x00695220 at 0x00631E79).
     #[test]
     fn remove_non_party_follower_0x00631e00_clears_the_unavailable_levels() {
         let (mut w, hero, dogs) = non_party_followers(1);
-        w.get_mut(dogs[0]).unwrap().unavailable_levels = crate::world::forced_unavailable_levels(2);
+        w.get_mut(dogs[0]).unwrap().unavailable_levels =
+            crate::rendering::model_lod_level::forced_unavailable_levels(2);
         call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dogs[0])]);
         assert_eq!(w.get(dogs[0]).unwrap().unavailable_levels, 0);
     }
@@ -2086,15 +2108,18 @@ mod tests {
         for o in [stranger, removed] {
             {
                 let c = w.get_mut(o).unwrap();
-                c.lod_class = crate::world::LOD_CLASS_PARTY;
-                c.unavailable_levels = crate::world::forced_unavailable_levels(2);
+                c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
+                c.unavailable_levels = crate::rendering::model_lod_level::forced_unavailable_levels(2);
                 c.state.insert("combat_state", 1);
             }
             let held = ai_level(&w, o);
             call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(o)]);
             let c = w.get(o).unwrap();
-            assert_eq!(c.lod_class, crate::world::LOD_CLASS_PARTY);
-            assert_eq!(c.unavailable_levels, crate::world::forced_unavailable_levels(2));
+            assert_eq!(c.lod_class, crate::rendering::model_lod_level::LOD_CLASS_PARTY);
+            assert_eq!(
+                c.unavailable_levels,
+                crate::rendering::model_lod_level::forced_unavailable_levels(2)
+            );
             assert_eq!(ai_level(&w, o), held, "no UpdateAILevel");
             assert_eq!(w.party_state.non_party, [other]);
         }
@@ -2456,7 +2481,7 @@ mod add_to_pool_tests {
     use crate::game::party::membership::set_follower_state;
     use crate::math::Vec3;
     use crate::test_support::world;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// A creature tagged gen00fl_dog gives the party's dog name its own name (0x0063A172); another creature does not.
     #[test]
@@ -2583,10 +2608,10 @@ mod add_to_pool_tests {
         let party = w.party();
         w.set_money(party, 10);
         let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
-        w.get_mut(a).unwrap().state.insert(crate::world::MONEY, 50);
+        w.get_mut(a).unwrap().state.insert(crate::game::items::money::MONEY, 50);
         set_follower_state(&mut w, a, super::AVAILABLE);
         assert_eq!(w.money(party), 60);
-        assert_eq!(w.get(a).unwrap().state.get(crate::world::MONEY), None);
+        assert_eq!(w.get(a).unwrap().state.get(crate::game::items::money::MONEY), None);
     }
 
     /// A newcomer is given the hero's item-ability instances (GuiAbilitiesAddIfNotOwner(4, creature) on the hero's stats,
@@ -2617,12 +2642,18 @@ mod add_to_pool_tests {
         let (mut w, area) = world();
         let other = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
         w.get_mut(other).unwrap().strings.insert("name", "Other".to_string());
-        w.get_mut(other).unwrap().state.insert(crate::world::CHAR_TYPE, 2);
+        w.get_mut(other)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::char_type::CHAR_TYPE, 2);
         set_follower_state(&mut w, other, super::AVAILABLE);
         assert_eq!(w.party_state.names.first, "");
         let star = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
         w.get_mut(star).unwrap().strings.insert("name", "Star".to_string());
-        w.get_mut(star).unwrap().state.insert(crate::world::CHAR_TYPE, 1);
+        w.get_mut(star)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::char_type::CHAR_TYPE, 1);
         set_follower_state(&mut w, star, super::AVAILABLE);
         assert_eq!(w.party_state.names.first, "Star");
     }
@@ -2634,7 +2665,10 @@ mod add_to_pool_tests {
         let (mut w, area) = world();
         let dog = w.add(ObjectType::Creature, "gen00fl_dog", "x", area, Vec3::ZERO);
         w.get_mut(dog).unwrap().strings.insert("name", "Rex".to_string());
-        w.get_mut(dog).unwrap().state.insert(crate::world::CHAR_TYPE, 1);
+        w.get_mut(dog)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::char_type::CHAR_TYPE, 1);
         set_follower_state(&mut w, dog, super::AVAILABLE);
         assert_eq!(w.party_state.names.first, "Rex");
         assert_eq!(w.party_state.names.dog, "");
@@ -2651,8 +2685,8 @@ mod remove_from_party_pool_tests {
     use crate::game::party::membership::set_follower_state;
     use crate::math::Vec3;
     use crate::test_support::world;
-    use crate::world::ObjectType;
     use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// A pool member of `area`, AVAILABLE.
     fn pooled(w: &mut World, area: u32, tag: &str) -> u32 {
@@ -2696,7 +2730,10 @@ mod remove_from_party_pool_tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let a = pooled(&mut w, area, "a");
-        w.get_mut(a).unwrap().state.insert(crate::world::CHAR_TYPE, 1);
+        w.get_mut(a)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::char_type::CHAR_TYPE, 1);
         set_follower_state(&mut w, a, 0);
         assert_eq!(pool(&w), [hero, a]);
         assert_eq!(follower_state(&w, a), AVAILABLE);
@@ -2767,7 +2804,7 @@ mod remove_from_party_pool_tests {
         let (mut w, area) = world();
         let party = w.party();
         let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
-        w.get_mut(a).unwrap().state.insert(crate::world::MONEY, 50);
+        w.get_mut(a).unwrap().state.insert(crate::game::items::money::MONEY, 50);
         set_follower_state(&mut w, a, AVAILABLE);
         assert_eq!(w.money(a), 50, "a pool member's purse is the party's");
         set_follower_state(&mut w, a, 0);
@@ -2800,7 +2837,7 @@ mod party_tests {
     use crate::test_support::call;
     use crate::test_support::creature;
     use crate::test_support::world;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// `AddNonPartyFollower` (0x006342E0, script command 351): a creature in neither the follower list nor the pool joins the list
     /// (TRUE); the creature's UpdateAILevel runs at once (0x00634347) and it is made active if IsActive is false (0x0063436E,
@@ -2846,7 +2883,7 @@ mod party_tests {
         assert_eq!(w.party_state.non_party, [dog]);
         assert_eq!(
             w.get(dog).unwrap().lod_class,
-            crate::world::LOD_CLASS_PARTY,
+            crate::rendering::model_lod_level::LOD_CLASS_PARTY,
             "0x00634352"
         );
         assert!(w.get(dog).unwrap().is_active());
@@ -2917,10 +2954,13 @@ mod party_tests {
     fn add_non_party_follower_0x006342e0_gives_class_0_and_updates_the_ai_level() {
         let (mut w, area) = world();
         let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
-        w.get_mut(dog).unwrap().lod_class = crate::world::LOD_CLASS_LEFT;
+        w.get_mut(dog).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_LEFT;
         w.get_mut(dog).unwrap().state.remove("ai_level");
         assert!(add_non_party_follower(&mut w, dog));
-        assert_eq!(w.get(dog).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+        assert_eq!(
+            w.get(dog).unwrap().lod_class,
+            crate::rendering::model_lod_level::LOD_CLASS_PARTY
+        );
         assert!(w.get(dog).unwrap().state.contains_key("ai_level"));
     }
 
@@ -3018,7 +3058,10 @@ mod party_tests {
         let a = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let b = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
         let pc = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
-        w.get_mut(pc).unwrap().state.insert(crate::world::CHAR_TYPE, 1);
+        w.get_mut(pc)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::char_type::CHAR_TYPE, 1);
         for o in [a, b, pc] {
             crate::game::party::membership::set_follower_state(&mut w, o, 1);
         }
@@ -3130,8 +3173,14 @@ mod party_tests {
         let (mut w, area) = world();
         let late = creature(&mut w, area, 0, Vec3::ZERO);
         let early = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(late).unwrap().state.insert(crate::world::CHAR_TYPE, 5);
-        w.get_mut(early).unwrap().state.insert(crate::world::CHAR_TYPE, 2);
+        w.get_mut(late)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::char_type::CHAR_TYPE, 5);
+        w.get_mut(early)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::char_type::CHAR_TYPE, 2);
         restore_follower_state(&mut w, late, 1);
         restore_follower_state(&mut w, early, 1);
         let members = crate::game::party::membership::members(&w);

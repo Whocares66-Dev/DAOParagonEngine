@@ -8,7 +8,8 @@ use super::{
 use crate::scripting::events::{EventData, Queued};
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// commands.gda's number among the m2da tables.
 pub(crate) const TABLE_COMMANDS: i32 = 94;
@@ -38,7 +39,7 @@ fn drops_walk(kind: i32, status: i32) -> bool {
 fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
     let creature = world
         .get(object)
-        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     match c.kind {
         EQUIP_ITEM | UNEQUIP_ITEM => true,
         MOVE_TO_OBJECT => !creature || c.objects.first().is_none_or(|&t| world.get(t).is_none()),
@@ -198,7 +199,7 @@ impl World {
             // the vtable +0xEC call at 0x00742DD5), whose answer for any but ExecuteEffect is a sync rate of 0.
             if self
                 .get(object)
-                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
             {
                 crate::animation::sync_align::on_command_started(self, object, next.kind);
             }
@@ -218,7 +219,7 @@ impl World {
             let target = (next.kind == ATTACK).then(|| next.objects.first().copied()).flatten();
             let target = target.filter(|&t| self.get(t).is_some());
             let o = self.get_mut(object)?;
-            if let Some(t) = target.filter(|_| o.kind == crate::world::ObjectType::Creature) {
+            if let Some(t) = target.filter(|_| o.kind == crate::world::state::object::ObjectType::Creature) {
                 o.creature.attack_target = Some(t);
             }
             o.deactivating |= pending;
@@ -306,7 +307,8 @@ impl World {
         }
         match self.get_mut(object) {
             Some(o) => {
-                let ability = (command.kind == USE_ABILITY && o.kind == crate::world::ObjectType::Creature)
+                let ability = (command.kind == USE_ABILITY
+                    && o.kind == crate::world::state::object::ObjectType::Creature)
                     .then(|| command.ints.first().copied().unwrap_or(0));
                 o.commands.push_back(command);
                 if let Some(ability) = ability {
@@ -367,7 +369,7 @@ impl World {
             .and_then(|c| c.objects.first().copied());
         if let Some(t) = target.filter(|&t| self.get(t).is_some())
             && let Some(o) = self.get_mut(object)
-            && o.kind == crate::world::ObjectType::Creature
+            && o.kind == crate::world::state::object::ObjectType::Creature
         {
             o.creature.attack_target = Some(t);
         }
@@ -384,7 +386,7 @@ impl World {
         let target = Some(target).filter(|&t| self.get(t).is_some());
         if let Some(o) = self
             .get_mut(user)
-            .filter(|o| o.kind == crate::world::ObjectType::Creature)
+            .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
             o.creature.attack_target = target;
         }
@@ -415,7 +417,7 @@ impl World {
             .and_then(|o| {
                 o.creature
                     .attack_target
-                    .filter(|_| o.kind == crate::world::ObjectType::Creature)
+                    .filter(|_| o.kind == crate::world::state::object::ObjectType::Creature)
             })
             .is_some_and(|t| self.get(t).is_none() || self.is_dead(t));
         if gone && let Some(o) = self.get_mut(id) {
@@ -581,7 +583,7 @@ impl World {
         if member {
             return;
         }
-        crate::world::set_object_active(self, object, false); // CCObject::SetActive 0x00698CD0
+        crate::world::state::object::set_object_active(self, object, false); // CCObject::SetActive 0x00698CD0
         let Some(o) = self.get_mut(object) else { return };
         // ClearAllCommands(1, 1) (0x0073C930): nothing is under way now; what waits not static is dropped, silently
         // (0x0073C985), a static one kept.
@@ -697,7 +699,7 @@ impl World {
         if done.kind == PLAY_ANIMATION
             && self
                 .get(object)
-                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
             crate::animation::sync_align::reverse_if_positive(self, object);
         }
@@ -709,7 +711,7 @@ impl World {
         if done.kind == crate::game::commands::EXECUTE_EFFECT
             && self
                 .get(object)
-                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
             crate::ai::movement::set_controller_interaction_count(self, object, 1);
             self.end_manual_placement(object);
@@ -724,7 +726,7 @@ impl World {
         // pauses, is added for a creature alone: 0x00742B70).
         if done.kind == crate::game::commands::EXECUTE_EFFECT
             && self.get(object).is_some_and(|o| {
-                o.kind == crate::world::ObjectType::Creature
+                o.kind == crate::world::state::object::ObjectType::Creature
                     && crate::game::effects::animation::top_animation_effect(o)
                         .is_some_and(|top| top.kind == crate::game::effects::animation::TYPE_PARALYZE)
             })
@@ -753,7 +755,7 @@ impl World {
         if done.kind == USE_ABILITY
             && self
                 .get(object)
-                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
             self.ability_target_ended(object);
             // UseAbilityEnd (0x00746BA0) does nothing of the effects' and the item's part for a command that ended in success (its
@@ -778,7 +780,7 @@ impl World {
         if drops_walk(done.kind, status)
             && self
                 .get(object)
-                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
             self.walk_drops.push(object);
         }
@@ -874,7 +876,7 @@ impl Functions<'_> {
             ADD_BY_TARGET => self
                 .world
                 .get(object)
-                .filter(|o| o.kind == crate::world::ObjectType::Creature)
+                .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
                 .is_some_and(|o| {
                     let target = o.creature.attack_target.unwrap_or(OBJECT_INVALID);
                     command.objects.first().copied().unwrap_or(OBJECT_INVALID) != target
@@ -995,7 +997,7 @@ pub(crate) fn queue_command(
     let world = &mut *f.world;
     match world.get_mut(object) {
         Some(o) => {
-            let ability = (command.kind == USE_ABILITY && o.kind == crate::world::ObjectType::Creature)
+            let ability = (command.kind == USE_ABILITY && o.kind == crate::world::state::object::ObjectType::Creature)
                 .then(|| command.ints.first().copied().unwrap_or(0));
             if front {
                 o.commands.push_front(command);
@@ -1106,7 +1108,13 @@ mod commands_tests {
     #[test]
     fn execute_effect_start_0x00742b70_a_non_creature_starts_empty() {
         let (mut w, area) = world();
-        let p = w.add(crate::world::ObjectType::Placeable, "p", "", area, Vec3::ZERO);
+        let p = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "",
+            area,
+            Vec3::ZERO,
+        );
         w.add_command(
             p,
             CommandData {
@@ -1218,7 +1226,13 @@ mod commands_tests {
         const COUNT: i32 = 2;
         for status in [SUCCESSFUL, FAILED, CLEARED] {
             let (mut w, area) = world();
-            let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+            let p = w.add(
+                crate::world::state::object::ObjectType::Placeable,
+                "p",
+                "p",
+                area,
+                Vec3::ZERO,
+            );
             let o = w.get_mut(p).unwrap();
             o.state.insert(crate::ai::movement::INTERACTION_COUNT, COUNT);
             o.state.insert(crate::ai::movement::MANUAL_PLACEMENT, 1);
@@ -1248,7 +1262,13 @@ mod commands_tests {
         for status in [SUCCESSFUL, FAILED, CLEARED] {
             let (mut w, c) = flying();
             let area = w.get(c).unwrap().area;
-            let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+            let p = w.add(
+                crate::world::state::object::ObjectType::Placeable,
+                "p",
+                "p",
+                area,
+                Vec3::ZERO,
+            );
             let done = w.get_mut(c).unwrap().current.take().unwrap();
             for o in [c, p] {
                 w.command_ended(o, &done, status, false);
@@ -1764,8 +1784,9 @@ mod commands_tests {
     /// instance for its tag; an item tag no instance holds, or an ability the creature lacks, keeps no cooldown.
     #[test]
     fn set_cooldown_0x0066a150_writes_only_an_existing_entry() {
+        use crate::game::party::item_abilities::ItemInstance;
         use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
-        use crate::{game::party::item_abilities::ItemInstance, world::ObjectType};
+        use crate::world::state::object::ObjectType;
         let (mut w, _) = world();
         let hero = w.hero();
         assert_eq!(w.get(hero).unwrap().kind, ObjectType::Creature);
@@ -1813,7 +1834,13 @@ mod commands_tests {
         use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
         let (mut w, area) = world();
         let hero = w.hero();
-        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let p = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            Vec3::ZERO,
+        );
         w.get_mut(p).unwrap().abilities.add_ability(1);
         assert_eq!(
             call(&mut w, hero, SET_COOLDOWN, &[O(p), I(1), F(5.0), S("".into())]),
@@ -1907,11 +1934,13 @@ mod commands_tests {
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let shown = |w: &mut World, on: bool| {
             w.interface.loot_shimmer = on;
-            let id = w.keep(crate::world::EngineData::Effect(crate::game::effects::EffectData {
-                kind: 2,
-                ints: vec![77],
-                ..Default::default()
-            }));
+            let id = w.keep(crate::world::state::engine_structures::EngineData::Effect(
+                crate::game::effects::EffectData {
+                    kind: 2,
+                    ints: vec![77],
+                    ..Default::default()
+                },
+            ));
             let effect = E(crate::scripting::value::Engine { kind: 0x13, id });
             call(
                 w,
@@ -2082,7 +2111,13 @@ mod commands_tests {
 
     /// An item in `area` whose reservations (+0x6EC) are `held`.
     fn reserved_item(w: &mut World, area: u32, held: Vec<u32>) -> u32 {
-        let item = w.add(crate::world::ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        let item = w.add(
+            crate::world::state::object::ObjectType::Item,
+            "i",
+            "i",
+            area,
+            Vec3::ZERO,
+        );
         let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
             base_item: 1,
             stack: 1,
@@ -2098,7 +2133,13 @@ mod commands_tests {
     #[test]
     fn use_ability_end_0x00746ba0_does_nothing_of_its_own_for_a_non_creature() {
         let (mut w, area) = world();
-        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let p = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            Vec3::ZERO,
+        );
         let item = reserved_item(&mut w, area, vec![p]);
         w.get_mut(p).unwrap().creature.cast.item = item;
         w.command_completed(p, &use_of(7), FAILED, false);
@@ -2161,7 +2202,10 @@ mod commands_tests {
     /// success's and a failure's: the command is kept as the object's previous one and the end is told to the look-at.
     #[test]
     fn use_ability_end_0x00746ba0_chains_to_the_shared_end_whatever_the_object_and_status() {
-        for kind in [crate::world::ObjectType::Creature, crate::world::ObjectType::Placeable] {
+        for kind in [
+            crate::world::state::object::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Placeable,
+        ] {
             for status in [SUCCESSFUL, FAILED] {
                 let (mut w, area) = world();
                 let o = w.add(kind, "o", "o", area, Vec3::ZERO);
@@ -2640,7 +2684,8 @@ mod send_command_complete_tests {
     use crate::scripting::machine::{Op, Script};
     use crate::scripting::value::OBJECT_INVALID;
     use crate::test_support::{creature, world};
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
     use crate::{game::commands::CommandData, scripting::events::Queued};
     use std::sync::Arc;
 
@@ -2826,7 +2871,8 @@ mod send_command_complete_tests {
 mod clear_target_if_gone_tests {
     use crate::math::Vec3;
     use crate::test_support::{creature, set_health, world};
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// An attacker and its target, both alive (health 5), in one area.
     fn pair() -> (World, u32, u32) {
@@ -2923,7 +2969,8 @@ mod end_shared_tests {
     use crate::scripting::events::{Dispatched, Scripts, end_finished_command};
     use crate::scripting::machine::{Op, Script};
     use crate::test_support::{creature, world};
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
     use crate::{game::commands::CommandData, scripting::events::Queued};
     use std::sync::Arc;
 
@@ -3223,7 +3270,8 @@ mod execute_effect_end_tests {
     use crate::game::{combat::attack::FAILED, commands::CommandData, effects::EffectData};
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// The statuses an end can carry: an arrival, a failure, a clear.
     const STATUSES: [i32; 3] = [SUCCESSFUL, FAILED, CLEARED];
@@ -3384,7 +3432,8 @@ mod play_animation_end_tests {
     use crate::game::{combat::attack::FAILED, commands::CommandData};
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// The statuses an end can carry: an arrival, a failure, a clear.
     const STATUSES: [i32; 3] = [SUCCESSFUL, FAILED, CLEARED];

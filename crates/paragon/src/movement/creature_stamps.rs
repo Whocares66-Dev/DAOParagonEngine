@@ -36,7 +36,7 @@ use std::collections::{HashMap, HashSet};
 const DECAY_KEPT: i32 = 2;
 
 /// The `ghost` state a creature's `SetCreatureIsGhost` (property 643) leaves: `creature+0xC90`.
-pub fn is_ghost(o: &paragon_core::world::Object) -> bool {
+pub fn is_ghost(o: &paragon_core::world::state::object::Object) -> bool {
     o.state.get("ghost").is_some_and(|&g| g != 0)
 }
 
@@ -78,7 +78,7 @@ pub fn sync(
     for (object, mut walker) in &mut creatures {
         let id = object.0;
         let Some(o) = world.0.get(id) else { continue };
-        if o.kind != paragon_core::world::ObjectType::Creature {
+        if o.kind != paragon_core::world::state::object::ObjectType::Creature {
             continue;
         }
         seen.insert(id);

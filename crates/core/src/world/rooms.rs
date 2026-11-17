@@ -3,7 +3,7 @@
 //! room entities, the visibility resource and the materials; the install's reads (a state's BlockVis) come in as closures.
 
 use crate::math::ease::sine_ease;
-use crate::world::Object;
+use crate::world::state::object::Object;
 use std::collections::{HashMap, HashSet};
 
 /// The script object state keys of a placeable's RoomIDs (-1 for none).
@@ -1034,7 +1034,7 @@ mod tests {
         let fade = vis.dark[&2];
         assert_eq!((fade.from, fade.to, fade.elapsed, fade.level), (level, 0.0, 0.0, level));
     }
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
 
     struct Graph {

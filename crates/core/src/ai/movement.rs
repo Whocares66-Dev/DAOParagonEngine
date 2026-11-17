@@ -17,7 +17,7 @@ pub mod walksmooth;
 use crate::ai::ai_slice::SECONDS_PER_MS;
 use crate::animation::clip_set::WeightTween;
 use crate::scripting::functions::Functions;
-use crate::world::ObjectType;
+use crate::world::state::object::ObjectType;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -1062,7 +1062,7 @@ pub const CONTROLLER_INCLUDED: &str = "controller_included";
 pub fn apply_controller_interaction(world: &mut crate::world::World, creature: u32, argument: u8) {
     if let Some(o) = world
         .get_mut(creature)
-        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
     {
         let include = argument != 0 && o.scene.shown();
         o.state.insert(CONTROLLER_INCLUDED, i32::from(include));
@@ -1091,7 +1091,7 @@ pub fn refresh_controller_interaction(world: &mut crate::world::World, creature:
 pub const INITIAL_INTERACTION_COUNT: i32 = 1;
 
 /// The creature's interaction count (+0x778), the constructor's [`INITIAL_INTERACTION_COUNT`] before any is written.
-pub fn interaction_count(o: &crate::world::Object) -> i32 {
+pub fn interaction_count(o: &crate::world::state::object::Object) -> i32 {
     o.state
         .get(INTERACTION_COUNT)
         .copied()
@@ -1100,13 +1100,13 @@ pub fn interaction_count(o: &crate::world::Object) -> i32 {
 
 /// What the controller's creation applies (`RefreshControllerInteraction` 0x0069EBD0 at 0x006B21A4): the count above 0 and the
 /// creature shown (+0x1AC, 0x0069EB77).
-fn controller_included_now(o: &crate::world::Object) -> bool {
+fn controller_included_now(o: &crate::world::state::object::Object) -> bool {
     interaction_count(o) > 0 && o.scene.shown()
 }
 
 /// The controller's flag as last applied ([`CONTROLLER_INCLUDED`]), or, before any call, what the controller's creation applies
 /// (`RefreshControllerInteraction` at 0x006B21A4).
-pub fn controller_included(o: &crate::world::Object) -> bool {
+pub fn controller_included(o: &crate::world::state::object::Object) -> bool {
     o.state
         .get(CONTROLLER_INCLUDED)
         .map_or_else(|| controller_included_now(o), |v| *v != 0)
@@ -1156,7 +1156,7 @@ impl crate::scripting::functions::Functions<'_> {
 pub fn disable_controller_collision(world: &mut crate::world::World, creature: u32) {
     let Some(o) = world
         .get_mut(creature)
-        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
     else {
         return;
     };
@@ -1177,7 +1177,7 @@ pub const CONTROLLER_ON_EVENT: u32 = 0x24;
 pub fn enable_controller_collision(world: &mut crate::world::World, creature: u32) {
     if world
         .get(creature)
-        .is_none_or(|o| o.kind != crate::world::ObjectType::Creature)
+        .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
     {
         return;
     }
@@ -1603,7 +1603,13 @@ mod tests {
         let mut w = crate::world::World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let c = w.add(crate::world::ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        let c = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "",
+            here,
+            Vec3::ZERO,
+        );
         (w, c)
     }
 
@@ -3332,8 +3338,9 @@ mod controller_tests {
     };
     use crate::math::Vec2;
     use crate::math::Vec3;
+    use crate::scripting::functions::Functions;
     use crate::test_support::{creature, world};
-    use crate::{scripting::functions::Functions, world::ObjectType};
+    use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
 
     /// `Controller::move` (0x10005FC0) meets the controllers of the mover's own scene: the area's creatures (`SceneCreatures`,
@@ -3355,7 +3362,13 @@ mod controller_tests {
         // A placeable beside it is no creature of the scene.
         /// Fixture: where the placeable stands, within the walker's reach.
         const PLACEABLE_AT: Vec3 = Vec3::new(1.5, 0.0, 0.0);
-        w.add(crate::world::ObjectType::Placeable, "p", "p", area, PLACEABLE_AT);
+        w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            PLACEABLE_AT,
+        );
         crate::game::combat::perception::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| {
             crate::world::rooms::RoomMask::ALL
         });

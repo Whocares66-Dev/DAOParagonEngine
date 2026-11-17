@@ -6,7 +6,8 @@ use super::{DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, TY
 use crate::scripting::events::EventData;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// events_h's `EVENT_TYPE_DEATH`.
 const EVENT_DEATH: i32 = 4;
@@ -205,7 +206,7 @@ pub fn death_placement(
 /// where it holds none or the creator is no creature). The exe asks the object's slot 0x10 (0x0069584B, `CALL EDX` from `[vftable + 0x10]`) for the creature and takes the step
 /// as it is where that is none, so this is `None` for anything but a creature.
 pub fn killer_rows(world: &World, creature: u32) -> Option<(i32, i32)> {
-    let record = |o: &crate::world::Object| {
+    let record = |o: &crate::world::state::object::Object| {
         o.state
             .get(crate::world::creature::WEAPON_RECORD)
             .copied()
@@ -364,7 +365,7 @@ pub const SPAWN_DEAD: &str = "CREATURE_SPAWN_DEAD";
 pub const TYPE_SIMULATE_DEATH: i32 = 1045;
 /// `HasSimulateDeath` (0x0079FD80) of an object: a held SimulateDeath effect (type 0x415) not removed. A creature playing dead
 /// has its stamp lifted by `SEffectsHolder_OnDeath` (0x006B3620: `LiftObstacle`, `RefreshTriggerMembership`).
-pub fn has_simulate_death(o: &crate::world::Object) -> bool {
+pub fn has_simulate_death(o: &crate::world::state::object::Object) -> bool {
     o.effects
         .list
         .iter()
@@ -533,7 +534,7 @@ impl Functions<'_> {
         // 0x006B5D90 only clears +0x421), so it gets both DEATHs, the script's and the engine's.
         // Any object: the sub-action 51 raises DEATH for a placeable as for a creature (0x007AB313 on, `RunEventScript`).
         if !self.world.dying.iter().any(|d| d.creature == target) {
-            self.world.dying.push(crate::world::Dying {
+            self.world.dying.push(crate::world::state::death_effect::Dying {
                 creature: target,
                 killer,
                 due: Some(now + DEATH_DELAY),
@@ -675,7 +676,8 @@ mod tests {
     use crate::scripting::functions::Functions;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::test_support::{creature, events, world};
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// A living creature in the world's area with CREATURE_SPAWN_DEAD set to `value`.
     fn spawned(value: i32) -> (World, u32) {

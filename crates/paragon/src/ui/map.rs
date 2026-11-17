@@ -442,7 +442,7 @@ pub fn map_view(
 /// An object's name as the map shows it: what a script named it, its template's, else its tag.
 pub(crate) fn object_name(
     w: &paragon_core::world::World,
-    o: &paragon_core::world::Object,
+    o: &paragon_core::world::state::object::Object,
     install: &daolib_sys::Index,
     talks: &Talks,
     names: &mut HashMap<String, String>,
@@ -454,8 +454,8 @@ pub(crate) fn object_name(
         return n;
     }
     let file = match o.kind {
-        paragon_core::world::ObjectType::Creature => format!("{}.utc", o.resref),
-        paragon_core::world::ObjectType::Placeable => format!("{}.utp", o.resref),
+        paragon_core::world::state::object::ObjectType::Creature => format!("{}.utc", o.resref),
+        paragon_core::world::state::object::ObjectType::Placeable => format!("{}.utp", o.resref),
         _ => return o.tag.clone(),
     };
     names
@@ -463,7 +463,7 @@ pub(crate) fn object_name(
         .or_insert_with(|| {
             let bytes = install.read(&file).ok();
             let name = match o.kind {
-                paragon_core::world::ObjectType::Creature => bytes
+                paragon_core::world::state::object::ObjectType::Creature => bytes
                     .and_then(|b| daolib_sys::Creature::parse(&b).ok())
                     .and_then(|g| talks.text_of(|strings| g.name_text(strings))),
                 _ => bytes
@@ -500,7 +500,7 @@ fn pins(
     grid: Option<&Grid>,
     names: &mut HashMap<String, String>,
 ) -> (Vec<MapObject>, Vec<DestinationView>, Vec<NoteView>) {
-    use paragon_core::world::ObjectType;
+    use paragon_core::world::state::object::ObjectType;
     let mut givers = Vec::new();
     let mut destinations = Vec::new();
     let mut notes = Vec::new();

@@ -76,17 +76,19 @@ fn pending_can_glow(
     w: &paragon_core::world::World,
     install: &daolib_sys::Index,
     id: u32,
-    o: &paragon_core::world::Object,
+    o: &paragon_core::world::state::object::Object,
 ) -> bool {
     match o.kind {
-        paragon_core::world::ObjectType::Creature => crate::render::glow::creature_can_glow(w, install, id),
+        paragon_core::world::state::object::ObjectType::Creature => {
+            crate::render::glow::creature_can_glow(w, install, id)
+        }
         _ => paragon_core::world::interact::can_glow(o, o.shown_in_room),
     }
 }
 
 /// The name `SelectTarget`'s console line gives an object (`GetName` of its +0xB8, 0x0070D0D6): what a script named it, else its tag
 /// (the template's name is the interface's to read).
-fn object_name(o: &paragon_core::world::Object) -> String {
+fn object_name(o: &paragon_core::world::state::object::Object) -> String {
     o.strings.get("name").cloned().unwrap_or_else(|| o.tag.clone())
 }
 
@@ -141,7 +143,7 @@ pub fn cycle(
         let Some(o) = w.get(id) else { continue };
         // The rules ask the type themselves where they ask it: the hostile's (0x0070EF20) reads no type byte, so whatever
         // has a primary action kind is its candidate.
-        let is_creature = o.kind == paragon_core::world::ObjectType::Creature;
+        let is_creature = o.kind == paragon_core::world::state::object::ObjectType::Creature;
         // `GetPrimaryActionKind` (0x0070CAD0, called at 0x0070EF2A and 0x0070EFAA) is not 0: the core's kind for any type,
         // a placeable's 8 only where it is interactive and offers an action.
         let dialog = is_creature && paragon_core::conversation::conversation_resref(w, id).is_some();
@@ -257,7 +259,8 @@ pub fn perform_actions(
             // (0x0070D680, [`paragon_core::gui::target_cycle::handle_message_activate_analog_target_mode_message`]).
             KeyMessage::Other(text @ ("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage")) => {
                 let w = &world.0;
-                let can_glow = |id, o: &paragon_core::world::Object| pending_can_glow(w, &install.0, id, o);
+                let can_glow =
+                    |id, o: &paragon_core::world::state::object::Object| pending_can_glow(w, &install.0, id, o);
                 let line = if *text == "ActivateLinearTargetModeMessage" {
                     paragon_core::gui::target_cycle::handle_message_activate_linear_target_mode_message(
                         w,

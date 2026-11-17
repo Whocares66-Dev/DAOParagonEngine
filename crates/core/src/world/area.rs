@@ -7,7 +7,9 @@ use crate::gui::sound::{SOUND_ACTIVE, SOUND_PLAYING};
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::events::{EventData, Queued};
-use crate::world::{Locals, ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
+use crate::world::state::script_variables::Locals;
 
 /// A VarTable text's type for a resource (`GetLocalResource`'s); any other is a string's (3).
 pub const RESOURCE_TEXT: u8 = 12;
@@ -22,7 +24,7 @@ pub const AREA_VARS_CHANGED: bool = false;
 /// reader with flags 2: a creature's at 0x006ABFBD, a placeable's at 0x0074F0F4, a trigger's at 0x0079A362, a store's at
 /// 0x007EB948 and a waypoint's (`CCWayPoint::Load`, the call at 0x007C457E). So each variable the instance has is stored
 /// with its changed byte set, and the next save writes it. A template's load passes flags 1 or 9 (`LEA [reg*8 + 1]`:
-/// 0x0074C0BB, 0x006A286B, 0x00799DC5, 0x007EB4A3), which leaves the bytes clear: [`crate::world::Vars::declare`].
+/// 0x0074C0BB, 0x006A286B, 0x00799DC5, 0x007EB4A3), which leaves the bytes clear: [`crate::world::state::script_variables::Vars::declare`].
 pub const INSTANCE_VARS_CHANGED: bool = true;
 
 /// `ScriptVariableTable::ReadFromGff3` (0x00704240) for an area file's or an `.are` instance's VarTable, laid over what
@@ -135,7 +137,7 @@ pub fn creature_template_state(f: &CreatureTemplateBytes) -> Vec<(&'static str, 
 /// HasConversation's answer whether the name is set (`ForScript_HasConversation` 0x00A29F60 into +0x860, 0x006C0B98).
 /// `dialog` is empty for a template without the field or with an empty one, which on an object just made are the same:
 /// no dialog and no conversation.
-pub fn load_template_dialog(o: &mut crate::world::Object, dialog: &str) {
+pub fn load_template_dialog(o: &mut crate::world::state::object::Object, dialog: &str) {
     if dialog.is_empty() {
         return;
     }
@@ -782,7 +784,13 @@ mod tests {
     /// A world with one placed creature, the object whose listeners `EventListener::ReadFromGff3` (0x00706290) fills.
     fn listened() -> (crate::world::World, u32) {
         let mut world = crate::world::World::default();
-        let id = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let id = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO,
+        );
         (world, id)
     }
 
@@ -1395,7 +1403,10 @@ mod tests {
         assert!(l.ints.is_changed("SCRIPT_SET"));
         assert_eq!(
             l.write_to_save(),
-            [("SCRIPT_SET".to_owned(), crate::world::SavedVar::Int(4))]
+            [(
+                "SCRIPT_SET".to_owned(),
+                crate::world::state::script_variables::SavedVar::Int(4)
+            )]
         );
     }
 
@@ -1405,7 +1416,7 @@ mod tests {
     /// a template's variable the instance does not name stays unchanged and unwritten.
     #[test]
     fn read_from_gff3_0x0069b1e3_an_instances_variables_are_stored_changed_and_saved() {
-        use crate::world::SavedVar;
+        use crate::world::state::script_variables::SavedVar;
         let mut l = Locals::default();
         l.ints.declare("TEMPLATE_ONLY".into(), 7);
         l.ints.declare("I".into(), 0);
@@ -1710,7 +1721,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let area = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
-        crate::world::add_to_object_lists(&mut w, hero, area);
+        crate::world::area_objects::add_to_object_lists(&mut w, hero, area);
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
         (w, hero, a, area)
     }

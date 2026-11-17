@@ -566,10 +566,10 @@ pub fn striking_point(f: &Functions<'_>, target: u32, from: Vec3) -> Vec3 {
         return from;
     };
     match t.kind {
-        crate::world::ObjectType::Creature => {
+        crate::world::state::object::ObjectType::Creature => {
             nearest_usable_ring(f, target, from).map_or(t.position, |(centre, _)| centre)
         }
-        crate::world::ObjectType::Placeable => crate::game::combat::attack::placeable_strike_point(t),
+        crate::world::state::object::ObjectType::Placeable => crate::game::combat::attack::placeable_strike_point(t),
         _ => t.position,
     }
 }
@@ -692,7 +692,7 @@ pub fn wrap_angle(angle: f32) -> f32 {
 /// acos of the 3-D dot not normalized, so acos(y): the yaw only for a horizontal unit vector; a tilted or short one is
 /// another angle, and (0, 0, 0) is +90 (DAOLib dev/TURN_BASED.md, "The angle's sign"). The places wrap it to 0..360 as
 /// they use it (`WrapAngle` 0x007CAD20), so the range is not seen.
-pub fn ring_facing(o: &crate::world::Object) -> f32 {
+pub fn ring_facing(o: &crate::world::state::object::Object) -> f32 {
     // Wrapped as the places wrap it (`WrapAngle` 0x007CAD20).
     o.orientation.signed_angle_between(Vec3::Y).rem_euclid(360.0)
 }
@@ -785,7 +785,7 @@ pub fn melee_ring_place(
     let from = f
         .world
         .get(attacker)
-        .filter(|a| a.kind == crate::world::ObjectType::Creature)?
+        .filter(|a| a.kind == crate::world::state::object::ObjectType::Creature)?
         .position;
     let geoms = ring_geoms(f, target);
     if geoms.is_empty() {
@@ -1158,7 +1158,7 @@ pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'
             let o = f
                 .world
                 .get(who)
-                .filter(|o| o.kind == crate::world::ObjectType::Creature)?;
+                .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)?;
             Some((who, o.position, ring_data(f, who).space))
         })
         .collect();
@@ -1370,7 +1370,7 @@ pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostil
     // search (`JZ` at 0x006713DD) and the empty list is pushed.
     let Some(o) = world
         .get(owner)
-        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
     else {
         return Vec::new();
     };
@@ -2013,7 +2013,7 @@ mod tests {
         assert!(!place_covered_by_circle(centre, 10.0, 0, centre + out, 0.0));
     }
     use crate::game::commands::CommandData;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// `WrapAngle` (0x007CAD20) over `Angle::Wrap(v, 0, 360)`: an angle inside the closed range, both ends included, is
     /// kept to the bit (0x004EDD8B skips the adds, 0x004EDDBB the subtractions).
@@ -5489,18 +5489,18 @@ mod tests {
     }
 
     /// The object kinds that keep the base slot 29 (`CCObject::GetStrikePoint` 0x0069A090's inheritors).
-    const BASE_STRIKE_KINDS: [crate::world::ObjectType; 7] = [
-        crate::world::ObjectType::Item,
-        crate::world::ObjectType::Trigger,
-        crate::world::ObjectType::Waypoint,
-        crate::world::ObjectType::Sound,
-        crate::world::ObjectType::AreaOfEffect,
-        crate::world::ObjectType::Projectile,
-        crate::world::ObjectType::Store,
+    const BASE_STRIKE_KINDS: [crate::world::state::object::ObjectType; 7] = [
+        crate::world::state::object::ObjectType::Item,
+        crate::world::state::object::ObjectType::Trigger,
+        crate::world::state::object::ObjectType::Waypoint,
+        crate::world::state::object::ObjectType::Sound,
+        crate::world::state::object::ObjectType::AreaOfEffect,
+        crate::world::state::object::ObjectType::Projectile,
+        crate::world::state::object::ObjectType::Store,
     ];
 
     /// An object of `kind` at `at`, built on an appearance row whose ring 0 sits far along its facing (+Y).
-    fn base_object(world: &mut World, kind: crate::world::ObjectType, at: Vec3) -> u32 {
+    fn base_object(world: &mut World, kind: crate::world::state::object::ObjectType, at: Vec3) -> u32 {
         let o = built(world, FAR_FORWARD, at, vec![]);
         world.get_mut(o).unwrap().kind = kind;
         o
@@ -5524,7 +5524,7 @@ mod tests {
     fn get_strike_point_0x0069a090_ignores_the_asked_point() {
         let mut world = World::default();
         let at = Vec3::new(7.0, 2.0, -1.0);
-        let o = base_object(&mut world, crate::world::ObjectType::Waypoint, at);
+        let o = base_object(&mut world, crate::world::state::object::ObjectType::Waypoint, at);
         with_build(&mut world, |f| {
             for from in [Vec3::ZERO, Vec3::new(100.0, 0.0, 0.0), Vec3::new(-5.0, 9.0, 3.0), at] {
                 assert_eq!(striking_point(f, o, from), at, "from {from:?}");
@@ -5540,7 +5540,7 @@ mod tests {
         let creature_at = Vec3::new(0.0, 0.0, 0.0);
         let c = built(&mut world, FAR_FORWARD, creature_at, vec![]);
         let item_at = Vec3::new(20.0, 0.0, 0.0);
-        let item = base_object(&mut world, crate::world::ObjectType::Item, item_at);
+        let item = base_object(&mut world, crate::world::state::object::ObjectType::Item, item_at);
         let (creature_point, item_point) = with_build(&mut world, |f| {
             (
                 striking_point(f, c, Vec3::new(0.0, 5.0, 0.0)),

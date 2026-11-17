@@ -464,7 +464,8 @@ pub fn creator_dwarf_offset(world: &mut World, data: &dyn Data, holder: u32, e: 
     }
     let other = partner(holder, e);
     let kind_three = world.get(other).is_some_and(|o| {
-        o.kind == crate::world::ObjectType::Creature && o.appearance == crate::game::combat::deathblow::DWARF_APPEARANCE
+        o.kind == crate::world::state::object::ObjectType::Creature
+            && o.appearance == crate::game::combat::deathblow::DWARF_APPEARANCE
     });
     let value = data
         .m2da_float(
@@ -546,7 +547,7 @@ mod tests {
     fn degrees(quarter_turns: f32) -> f32 {
         (f64::from(std::f32::consts::FRAC_PI_2 * quarter_turns) * crate::math::angle::DEGREES_PER_RADIAN) as f32
     }
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// effects.gda (m2da 136).
     const TABLE_EFFECTS: i32 = 136;

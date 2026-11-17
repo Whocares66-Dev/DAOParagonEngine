@@ -16,8 +16,8 @@ use crate::scripting::value::Value::Int as I;
 use crate::scripting::value::Value::Object as O;
 use crate::test_support::creature;
 use crate::test_support::world;
-use crate::world::ObjectType;
 use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// Whether `a` stands before `b` in the active party.
 pub(crate) fn before(w: &World, a: u32, b: u32) -> bool {

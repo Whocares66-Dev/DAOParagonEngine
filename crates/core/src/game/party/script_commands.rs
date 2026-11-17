@@ -355,7 +355,7 @@ impl Functions<'_> {
                 if let Some(at) = list.iter().position(|&f| f == o) {
                     list.remove(at);
                     if let Some(c) = self.world.get_mut(o) {
-                        c.lod_class = crate::world::LOD_CLASS_LEFT; // 0x00631E80
+                        c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_LEFT; // 0x00631E80
                         c.unavailable_levels = 0; // SetUnavailableLevels(0), 0x00631E79
                     }
                     update_ai_level(self.world, o); // slot 0x154, 0x00631E60
@@ -524,8 +524,8 @@ mod tests {
     use crate::scripting::commands::SET_TACTIC_ENTRY;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;
-    use crate::world::ObjectType;
     use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// Runs SetPartyLeader on a machine holding `stack` (its last cell on top), as the exe's handler is entered.
     fn set_party_leader_on(w: &mut World, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
@@ -1333,7 +1333,7 @@ mod tests {
     fn remove_non_party_follower_0x006613e0_removes_nothing_with_no_party() {
         let (mut w, _, dogs) = non_party_followers(1);
         let dog = dogs[0];
-        w.get_mut(dog).unwrap().unavailable_levels = crate::world::forced_unavailable_levels(2);
+        w.get_mut(dog).unwrap().unavailable_levels = crate::rendering::model_lod_level::forced_unavailable_levels(2);
         let party = w.party();
         w.destroy(party);
         assert_eq!(get_party(&w), None);
@@ -1342,8 +1342,11 @@ mod tests {
         assert!(stack.is_empty());
         assert_eq!(w.party_state.non_party, [dog]);
         let c = w.get(dog).unwrap();
-        assert_eq!(c.lod_class, crate::world::LOD_CLASS_PARTY);
-        assert_eq!(c.unavailable_levels, crate::world::forced_unavailable_levels(2));
+        assert_eq!(c.lod_class, crate::rendering::model_lod_level::LOD_CLASS_PARTY);
+        assert_eq!(
+            c.unavailable_levels,
+            crate::rendering::model_lod_level::forced_unavailable_levels(2)
+        );
     }
 
     /// 0x00631E19: a pool member, a placeable, OBJECT_INVALID and an id of nothing are not in the list: nothing changes.
@@ -1363,7 +1366,7 @@ mod tests {
     /// 26th record lets the oldest go (Journal+0x19C = 25, 0x006F4A40).
     #[test]
     fn the_journal_keeps_25_conversations_newest_first() {
-        let mut j = crate::world::Journal::default();
+        let mut j = crate::world::plots::journal::Journal::default();
         j.add_conversation_line(5, 6);
         assert!(j.conversations.is_empty());
         j.begin_conversation();
@@ -3047,7 +3050,7 @@ mod tests {
         let Value::Engine(crate::scripting::value::Engine { id, .. }) = got[0] else {
             panic!("{got:?}")
         };
-        let Some(crate::world::EngineData::Location(l)) = w.engine(id) else {
+        let Some(crate::world::state::engine_structures::EngineData::Location(l)) = w.engine(id) else {
             panic!("no location")
         };
         *l
@@ -3169,7 +3172,7 @@ mod party_tests {
     use crate::test_support::call;
     use crate::test_support::creature;
     use crate::test_support::world;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// Runs AddNonPartyFollower on a machine holding `stack` (its last cell on top), as the exe's handler is entered.
     fn add_non_party_on(

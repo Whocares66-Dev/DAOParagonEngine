@@ -421,7 +421,7 @@ fn make_area_contents(
         // over them, usable with E.
         let object = world.0.add_as(
             placed.saved.as_ref().map(|s| s.id()),
-            paragon_core::world::ObjectType::Placeable,
+            paragon_core::world::state::object::ObjectType::Placeable,
             &placed.tag,
             &placed.template,
             area_object,
@@ -446,7 +446,7 @@ fn make_area_contents(
             o.state.insert(paragon_core::world::rooms::ROOM_1, placed.rooms.0);
             o.state.insert(paragon_core::world::rooms::ROOM_2, placed.rooms.1);
             if bare {
-                o.state.insert(paragon_core::world::NO_MODEL, 1);
+                o.state.insert(paragon_core::world::state::object::NO_MODEL, 1);
             }
         }
         // Its template's items, made by the template's load before the object is added to the area (exe 0x007503a0
@@ -622,7 +622,7 @@ fn make_area_contents(
         // wakes the inactive with SetObjectActive: the Fade's demons, Mouse's other shapes).
         let object = world.0.add_as(
             placed.saved.as_ref().map(|s| s.id()),
-            paragon_core::world::ObjectType::Creature,
+            paragon_core::world::state::object::ObjectType::Creature,
             &placed.tag,
             &placed.template,
             area_object,

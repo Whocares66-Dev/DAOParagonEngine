@@ -48,7 +48,8 @@ use crate::game::party::selection::controlled;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::functions::Functions;
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// The walking formation (0x00C0D240): each slot's offset from the leader, metres, x to its right
 /// and y ahead.

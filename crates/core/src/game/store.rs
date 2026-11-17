@@ -34,7 +34,8 @@ use crate::scripting::commands::{
 use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// What a store keeps (the `Store` object's fields, stores.md): MarkUp +0x454 and MarkDown +0x464 in percent, StoreGold
 /// +0x474 (-1 for infinite), MaxBuyPrice +0x478 (-1 for no limit), the base item rows of WillNotBuy +0x47C and

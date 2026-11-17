@@ -46,11 +46,14 @@
 // 0x0068f470 GameModeDialog::AbortConversation
 
 pub mod cutscene;
+pub mod dialog_participant;
+pub mod globals;
 pub mod participants;
 pub mod playing;
 pub mod text;
 
-use crate::world::{ConversationGlobals, World};
+use crate::conversation::globals::ConversationGlobals;
+use crate::world::World;
 use std::collections::HashSet;
 
 /// A condition or an action of a line (core's `PlotCheck`): a plot's flag tested or set, and a script with a parameter.
@@ -232,7 +235,7 @@ pub fn switch<L: Line>(world: &mut World, owner: u32, l: &L, at_start: bool) {
         if let Some(id) = found.filter(|&id| {
             world
                 .get(id)
-                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         }) {
             // 0x007F0719 `call [edx+0x140]` on the creature: `CCCreature::SetActive` (0x006B5D90), the whole of it.
             world.set_active(id, activate);
@@ -344,7 +347,7 @@ pub fn nearest_by_tag_of_owner_or_leader(world: &World, tag: &str, owner: u32, i
     let creature = |id: u32| {
         world
             .get(id)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
     };
     let reference = if creature(owner) {
         owner
@@ -677,7 +680,7 @@ pub fn near_hero(world: &World, speaker: u32) -> bool {
         world.get(speaker),
         world.get(crate::game::party::selection::controlled(world)),
     ) {
-        (Some(s), Some(h)) if s.kind == crate::world::ObjectType::Creature => {
+        (Some(s), Some(h)) if s.kind == crate::world::state::object::ObjectType::Creature => {
             let d = [
                 s.position.x - h.position.x,
                 s.position.y - h.position.y,
@@ -901,7 +904,7 @@ pub fn restore_ambient(world: &mut World, creature: u32, ambient: i32) -> bool {
     }
     let Some(o) = world
         .get_mut(creature)
-        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
     else {
         return false;
     };
@@ -956,7 +959,7 @@ impl crate::scripting::functions::Functions<'_> {
     pub fn release_look_at(&mut self, creature: u32, current: Option<i32>) -> Option<ReleaseShown> {
         // `CCObject::RestoreLodState` first, for any object (0x007F2839, before the creature test).
         self.world.restore_lod_state(creature);
-        if self.world.get(creature)?.kind == crate::world::ObjectType::Placeable {
+        if self.world.get(creature)?.kind == crate::world::state::object::ObjectType::Placeable {
             self.world.slice.object_timer_update(creature); // 0x007F2B50
             self.snap_to_current_state(creature); // 0x007F2B57
             return None;
@@ -964,7 +967,7 @@ impl crate::scripting::functions::Functions<'_> {
         let o = self
             .world
             .get(creature)
-            .filter(|o| o.kind == crate::world::ObjectType::Creature)?;
+            .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)?;
         let (place, state) = (
             o.position,
             o.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0),
@@ -1205,7 +1208,7 @@ pub fn abort_conversation(world: &mut World, owner: Option<u32>) {
     let Some(owner) = owner.filter(|&o| {
         world
             .get(o)
-            .is_some_and(|c| c.kind == crate::world::ObjectType::Creature)
+            .is_some_and(|c| c.kind == crate::world::state::object::ObjectType::Creature)
     }) else {
         return;
     };
@@ -1475,7 +1478,7 @@ pub fn conversation_end_look_ats(world: &mut World, participants: &[u32]) {
 fn is_creature(world: &World, id: u32) -> bool {
     world
         .get(id)
-        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
 }
 
 /// The speaker's name strref the journal records (`GameModeDialog::ShowLine` 0x0068E250: 0x0068E35A `call GetObjectById`,
@@ -1603,7 +1606,7 @@ mod tests {
         before.insert(held.len());
         assert_ne!(before, BarkBuckets::default(), "four held would take one");
     }
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// A world with two creatures and a placeable in one area: the three ids.
     fn bark_pair_world() -> (World, u32, u32, u32) {
@@ -1819,7 +1822,10 @@ mod tests {
         abort_conversation(&mut world, None);
         assert!(world.effects_requests.is_empty());
         abort_conversation(&mut world, Some(npc));
-        assert_eq!(world.effects_requests, [(npc, crate::world::HolderEffects::Resume)]);
+        assert_eq!(
+            world.effects_requests,
+            [(npc, crate::world::state::effects_holder::HolderEffects::Resume)]
+        );
     }
 
     /// `ReleaseParticipant` (0x007F0790) restores a cut actor's ambient pattern before the release, only when the record's
@@ -8269,7 +8275,7 @@ mod conversation_tests {
         let (mut w, area) = crate::test_support::world();
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let found = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "guard_1",
             "guard",
             area,
@@ -8288,8 +8294,20 @@ mod conversation_tests {
         const PLACE: Vec3 = Vec3::new(3.0, 2.0, 0.0);
         let (mut w, area) = crate::test_support::world();
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        let first = w.add(crate::world::ObjectType::Placeable, "chest", "chest", area, PLACE);
-        let second = w.add(crate::world::ObjectType::Placeable, "chest", "chest", area, PLACE);
+        let first = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "chest",
+            "chest",
+            area,
+            PLACE,
+        );
+        let second = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "chest",
+            "chest",
+            area,
+            PLACE,
+        );
         assert_ne!(first, second);
         assert_eq!(find_nearest_by_tag(&w, me, "chest", true), Some(first));
     }
@@ -8302,7 +8320,7 @@ mod conversation_tests {
         let (mut w, area) = crate::test_support::world();
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let blank = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "",
             "p",
             area,
@@ -8323,10 +8341,16 @@ mod conversation_tests {
         use crate::conversation::find_nearest_by_tag;
         let (mut w, area) = crate::test_support::world();
         // An area id naming an object that is not an area.
-        let not_an_area = w.add(crate::world::ObjectType::Placeable, "x", "x", area, Vec3::ZERO);
+        let not_an_area = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "x",
+            "x",
+            area,
+            Vec3::ZERO,
+        );
         let me = crate::test_support::creature(&mut w, not_an_area, 0, Vec3::ZERO);
         let _peer = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "box",
             "box",
             not_an_area,
@@ -8338,7 +8362,7 @@ mod conversation_tests {
         assert!(w.get(gone).is_none());
         let lost = crate::test_support::creature(&mut w, gone, 0, Vec3::ZERO);
         let _peer = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "crate",
             "crate",
             gone,
@@ -8356,14 +8380,14 @@ mod conversation_tests {
         let (mut w, area) = crate::test_support::world();
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let right = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "urn",
             "urn",
             area,
             Vec3::new(3.0, 0.0, 0.0),
         );
         let _left = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "urn",
             "urn",
             area,
@@ -8371,14 +8395,14 @@ mod conversation_tests {
         );
         assert_eq!(find_nearest_by_tag(&w, me, "urn", true), Some(right));
         let _left = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "pot",
             "pot",
             area,
             Vec3::new(-3.0, 0.0, 0.0),
         );
         let right = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "pot",
             "pot",
             area,
@@ -8393,24 +8417,30 @@ mod conversation_tests {
     fn find_nearest_by_tag_0x006973b0_takes_only_the_references_area() {
         use crate::conversation::find_nearest_by_tag;
         let (mut w, area) = crate::test_support::world();
-        let other = w.add(crate::world::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let other = w.add(
+            crate::world::state::object::ObjectType::Area,
+            "b",
+            "b",
+            w.module(),
+            Vec3::ZERO,
+        );
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let _there = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "door",
             "door",
             other,
             Vec3::new(1.0, 0.0, 0.0),
         );
         let here = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "door",
             "door",
             area,
             Vec3::new(8.0, 0.0, 0.0),
         );
         let _only_there = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "gate",
             "gate",
             other,
@@ -8428,7 +8458,7 @@ mod conversation_tests {
         let (mut w, area) = crate::test_support::world();
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let guard = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "guard",
             "g",
             area,
@@ -8447,7 +8477,7 @@ mod conversation_tests {
         let (mut w, area) = crate::test_support::world();
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let asleep = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "lamp",
             "l",
             area,
@@ -8455,7 +8485,7 @@ mod conversation_tests {
         );
         w.get_mut(asleep).unwrap().active = false;
         let awake = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "lamp",
             "l",
             area,
@@ -8476,21 +8506,21 @@ mod conversation_tests {
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         // Nearer in x and y alone, farther with its height.
         let _high = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "post",
             "p",
             area,
             Vec3::new(1.0, 0.0, 4.0),
         );
         let low = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "post",
             "p",
             area,
             Vec3::new(3.0, 0.0, 0.0),
         );
         let _far = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "post",
             "p",
             area,
@@ -8499,7 +8529,7 @@ mod conversation_tests {
         assert_eq!(find_nearest_by_tag(&w, me, "post", true), Some(low));
         // The reference's own tag: it is at no distance from itself.
         let tagged = w.add(
-            crate::world::ObjectType::Creature,
+            crate::world::state::object::ObjectType::Creature,
             "post",
             "c",
             area,
@@ -8515,7 +8545,7 @@ mod conversation_tests {
         let (mut w, area) = crate::test_support::world();
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let _other = w.add(
-            crate::world::ObjectType::Placeable,
+            crate::world::state::object::ObjectType::Placeable,
             "barrel",
             "b",
             area,

@@ -15,7 +15,7 @@ use paragon_core::gui::tree::{Member, Screen, Slot, effect_icons};
 /// A creature's name: the scripts' (SetName), else its template's (.utc LocName, a string reference), as GetName gives it
 /// (a follower hired by script, Ostagar's recruits, has no name of its own), else its tag; the templates' kept by resref.
 fn creature_name(
-    o: &paragon_core::world::Object,
+    o: &paragon_core::world::state::object::Object,
     install: &daolib_sys::Index,
     talks: &Talks,
     names: &mut std::collections::HashMap<String, Option<String>>,
@@ -128,10 +128,10 @@ pub(super) fn refresh_tree(
     // (A level shown alone has the hero in no area: the last one made is the area shown.)
     let hero_area = w.get(w.get(w.hero()).map_or(0, |h| h.area));
     let area = hero_area.or_else(|| {
-        w.ids()
-            .into_iter()
-            .rev()
-            .find_map(|id| w.get(id).filter(|o| o.kind == paragon_core::world::ObjectType::Area))
+        w.ids().into_iter().rev().find_map(|id| {
+            w.get(id)
+                .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Area)
+        })
     });
     if let Some(area) = area
         && area_names.0 != area.tag.to_ascii_lowercase()

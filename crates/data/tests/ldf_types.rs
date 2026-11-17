@@ -7,14 +7,14 @@
 //! name (`-- --nocapture`). Skipped where there is no install (PARAGON_GAME names another).
 
 use daolib_sys::{Index, LdfFunction, ldf_functions};
-use paragon_core::{
-    scripting::{
-        functions::{Functions, arity_of},
-        machine::{Host, Machine},
-        value::{Engine, Value},
-    },
-    world::{ObjectType, World},
-};
+use paragon_core::scripting::functions::Functions;
+use paragon_core::scripting::functions::arity_of;
+use paragon_core::scripting::machine::Host;
+use paragon_core::scripting::machine::Machine;
+use paragon_core::scripting::value::Engine;
+use paragon_core::scripting::value::Value;
+use paragon_core::world::World;
+use paragon_core::world::state::object::ObjectType;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;

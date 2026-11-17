@@ -148,7 +148,7 @@ pub fn area_load_minimap(
 pub fn update_map_note_list(world: &World, waypoint: u32) -> bool {
     let Some(o) = world
         .get(waypoint)
-        .filter(|o| o.kind == crate::world::ObjectType::Waypoint)
+        .filter(|o| o.kind == crate::world::state::object::ObjectType::Waypoint)
     else {
         return false;
     };
@@ -194,7 +194,7 @@ pub fn plot_pin_area(world: &crate::world::World) -> Option<u32> {
     // The hero is the player's creature: no such creature is no player.
     world
         .get(world.hero())
-        .filter(|h| h.kind == crate::world::ObjectType::Creature)?;
+        .filter(|h| h.kind == crate::world::state::object::ObjectType::Creature)?;
     Some(crate::game::party::player::controlled_area(world))
 }
 
@@ -594,7 +594,7 @@ pub fn update_shared_map_creatures(
     let controlled = crate::game::party::selection::controlled(w);
     for id in map_creatures(w, &members, controlled) {
         let Some(o) = w.get(id) else { continue };
-        if o.kind != crate::world::ObjectType::Creature || Some(o.area) != area {
+        if o.kind != crate::world::state::object::ObjectType::Creature || Some(o.area) != area {
             continue;
         }
         let at = update_map_icon_position(
@@ -1051,7 +1051,8 @@ mod creature_list_tests {
     use super::*;
     use crate::math::Vec3;
     use crate::scripting::commands::SHOW_AS_ALLY_ON_MAP;
-    use crate::world::{ObjectType, World};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// The maps list what the party perceives, not what is merely hostile and near: a hostile no member has perceived
     /// (asleep out of sight) shows no dot, the same one once perceived does, and the controlled creature is last
@@ -1473,7 +1474,7 @@ mod tests {
 
     use super::rebuild_plot_destinations;
     use crate::math::Vec3;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// A world whose hero (the controlled creature) stands in an area, and the journal's active plot "quest".
     fn plot_world() -> (World, u32) {

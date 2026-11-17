@@ -15,8 +15,9 @@ use crate::math::Vec3;
 use crate::scripting::events::{EventData, Queued, gated};
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::world::World;
 use crate::world::game::Data;
-use crate::world::{ObjectType, World};
+use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     pub(crate) fn item(&self, id: u32) -> Option<&ItemData> {
@@ -2673,7 +2674,10 @@ mod tests {
     fn on_item_added_0x006313a0_marks_the_pack_full_at_its_limit() {
         let (mut w, _) = crate::test_support::world();
         let party = w.party();
-        w.get_mut(party).unwrap().state.insert(crate::world::MAX_SLOTS, 2);
+        w.get_mut(party)
+            .unwrap()
+            .state
+            .insert(crate::game::items::list_item_location::MAX_SLOTS, 2);
         let (a, b) = (item(&mut w, NO_ITEM_ABILITY, "a"), item(&mut w, NO_ITEM_ABILITY, "b"));
         add(&mut w, a, NO_EVENTS | NO_ALERT | NO_NEW_MARK);
         assert!(!w.party_state.inventory_full);
@@ -3141,7 +3145,10 @@ mod tests {
     /// A chest whose list takes one entry and holds it: a stack two short of its maximum. (world, chest, the stack).
     fn full_chest() -> (World, u32, u32) {
         let (mut w, chest) = chest();
-        w.get_mut(chest).unwrap().state.insert(crate::world::MAX_SLOTS, 1);
+        w.get_mut(chest)
+            .unwrap()
+            .state
+            .insert(crate::game::items::list_item_location::MAX_SLOTS, 1);
         let held = held_stack(&mut w, chest, STACK_SIZE - 2);
         (w, chest, held)
     }

@@ -26,13 +26,14 @@ use daolib_sys::save::{
     Save, SavedArea, SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedStore, SavedTrigger, SavedWaypoint,
     Var, VarValue,
 };
+use paragon_core::game::effects::EffectData;
+use paragon_core::game::items::saved::Holding;
 use paragon_core::gui::GameMode;
+use paragon_core::scripting::functions::Functions;
+use paragon_core::world::World;
 use paragon_core::world::area::template_name;
-use paragon_core::{
-    game::{effects::EffectData, items::saved::Holding},
-    scripting::functions::Functions,
-    world::{Locals, ObjectType, World},
-};
+use paragon_core::world::state::object::ObjectType;
+use paragon_core::world::state::script_variables::Locals;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -186,9 +187,9 @@ pub fn open(name: &str) -> Result<Arc<Save>, String> {
 }
 
 /// The hero's turn in the scene from its saved quaternion: about z by the angle the loaded creature faces
-/// (`paragon_core::world::Object::loaded_facing`, degrees), made radians for Bevy's rotation.
+/// (`paragon_core::world::state::object::Object::loaded_facing`, degrees), made radians for Bevy's rotation.
 pub fn hero_turn(q: [f32; 4]) -> Quat {
-    let facing = paragon_core::world::Object::loaded_facing(paragon_core::math::Quat::from_array(q));
+    let facing = paragon_core::world::state::object::Object::loaded_facing(paragon_core::math::Quat::from_array(q));
     Quat::from_rotation_z(paragon_core::math::angle::degrees_to_radians(facing))
 }
 
@@ -206,11 +207,11 @@ fn locals_of(vars: &[Var]) -> Locals {
 pub(crate) fn set_vars(over: &mut Locals, vars: &[Var]) {
     for v in vars {
         let value = match &v.value {
-            VarValue::Int(i) => paragon_core::world::SavedVar::Int(*i),
-            VarValue::Float(f) => paragon_core::world::SavedVar::Float(*f),
-            VarValue::Text(t) => paragon_core::world::SavedVar::Text(t.clone()),
-            VarValue::Object(o) => paragon_core::world::SavedVar::Object(*o),
-            VarValue::Resource(r) => paragon_core::world::SavedVar::Resource(r.clone()),
+            VarValue::Int(i) => paragon_core::world::state::script_variables::SavedVar::Int(*i),
+            VarValue::Float(f) => paragon_core::world::state::script_variables::SavedVar::Float(*f),
+            VarValue::Text(t) => paragon_core::world::state::script_variables::SavedVar::Text(t.clone()),
+            VarValue::Object(o) => paragon_core::world::state::script_variables::SavedVar::Object(*o),
+            VarValue::Resource(r) => paragon_core::world::state::script_variables::SavedVar::Resource(r.clone()),
         };
         over.read_from_save(&v.name, value);
     }
@@ -492,7 +493,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         o.creature.items_scaled = c.items_scaled;
         // `CAppearance::SetGender` (0x0074A890 calls it at 0x0074A99A): 1 to 3 are kept, any other gender is 1.
         if let Some(gender) = c.appearance.gender {
-            o.state.insert("gender", paragon_core::world::set_gender(gender)); // CALL 0x0074A99A
+            o.state
+                .insert("gender", paragon_core::world::creature::appearance::set_gender(gender)); // CALL 0x0074A99A
         }
         if let Some(kind) = c.appearance.kind {
             o.appearance = kind;
@@ -903,7 +905,7 @@ pub fn world_from_save(
     restore_plots(&mut world, &save.party);
     world.lines_spoken.extend(save.party.seen_lines.iter().copied());
     // The journal, and the plot actions' states and counts.
-    let entry = |q: &daolib_sys::save::SavedQuest| paragon_core::world::JournalEntry {
+    let entry = |q: &daolib_sys::save::SavedQuest| paragon_core::world::plots::journal::JournalEntry {
         resref: q.resref.clone(),
         parent: q.parent.clone(),
         group: q.group.clone(),
@@ -917,7 +919,7 @@ pub fn world_from_save(
     // A save's journal does not say what the player has read: what was active is offered as new (as the game showed a save of
     // the original), what was finished is not.
     // A save that does keep the flag (the original's, and Paragon's since) restores it.
-    let fresh = |q: &daolib_sys::save::SavedQuest| paragon_core::world::JournalEntry {
+    let fresh = |q: &daolib_sys::save::SavedQuest| paragon_core::world::plots::journal::JournalEntry {
         updated: q.updated.unwrap_or(true),
         ..entry(q)
     };
@@ -935,7 +937,7 @@ pub fn world_from_save(
     // The plot manager's groups, made with the world (`world_of_campaign`, scripting/plots.rs `fill_journal`): the groups its
     // load adds, in the order it adds them, each with its name.
     let plot_manager_groups = std::mem::take(&mut world.journal.groups);
-    world.journal = paragon_core::world::Journal {
+    world.journal = paragon_core::world::plots::journal::Journal {
         // The plot manager's codex, made with the world.
         codex: std::mem::take(&mut world.journal.codex),
         ..Default::default()
@@ -1274,27 +1276,30 @@ const APPEARANCE_RACE_INDEX: i32 = 0;
 /// (its SetLocation slot called at 0x006A26AF)
 /// at its floats 0 to 2 in the receiver's area and runs no script ([`paragon_core::world::World::restore_location_event`]).
 pub fn restore_events(world: &mut World, save: &Save) {
-    let records = save.events.iter().map(|e| paragon_core::world::ReadEvent {
-        day: e.day,
-        time: e.time,
-        caller: e.caller,
-        target: e.target,
-        id: e.id,
-        data: e.script.as_ref().map(|s| {
-            let mut event = paragon_core::scripting::events::EventData::new(s.kind);
-            event.creator = s.creator;
-            // The event's own target, apart from the object it is delivered to (a perception event names another).
-            event.target = s.target;
-            event.ints = s.data.ints.clone();
-            event.floats = s.data.floats.clone();
-            event.objects = s.data.objects.clone();
-            event.strings = s.data.strings.clone();
-            paragon_core::world::ReadScriptEvent {
-                event,
-                script: (!s.script.is_empty()).then(|| s.script.clone()),
-            }
-        }),
-    });
+    let records = save
+        .events
+        .iter()
+        .map(|e| paragon_core::world::state::ai_master::ReadEvent {
+            day: e.day,
+            time: e.time,
+            caller: e.caller,
+            target: e.target,
+            id: e.id,
+            data: e.script.as_ref().map(|s| {
+                let mut event = paragon_core::scripting::events::EventData::new(s.kind);
+                event.creator = s.creator;
+                // The event's own target, apart from the object it is delivered to (a perception event names another).
+                event.target = s.target;
+                event.ints = s.data.ints.clone();
+                event.floats = s.data.floats.clone();
+                event.objects = s.data.objects.clone();
+                event.strings = s.data.strings.clone();
+                paragon_core::world::state::ai_master::ReadScriptEvent {
+                    event,
+                    script: (!s.script.is_empty()).then(|| s.script.clone()),
+                }
+            }),
+        });
     let queued = world.load(records);
     let skipped = save.events.len() - queued;
     if queued + skipped > 0 {
@@ -1966,7 +1971,7 @@ pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<St
 /// An area of effect as the save keeps it (0x007E4C70, DAOLib dev/script_commands/aoe.md): its object's place, facing
 /// and event script, and its own fields. Not the creatures inside: no field of the creature's keeps its +0xBA8, which
 /// its crossings build again after a load.
-pub fn aoe_of(o: &paragon_core::world::Object) -> Option<daolib_sys::save::SavedAoe> {
+pub fn aoe_of(o: &paragon_core::world::state::object::Object) -> Option<daolib_sys::save::SavedAoe> {
     let a = o.aoe.as_ref()?;
     Some(daolib_sys::save::SavedAoe {
         id: o.id,
@@ -2041,7 +2046,12 @@ pub fn restore_aoe(
 
 /// What the save tree kept of the area object, put on the object made for it: its variables over the
 /// file's, and its effects.
-pub fn apply_area_state(a: &mut paragon_core::world::Object, vars: &[Var], effects: &[SavedEffect], now: f64) {
+pub fn apply_area_state(
+    a: &mut paragon_core::world::state::object::Object,
+    vars: &[Var],
+    effects: &[SavedEffect],
+    now: f64,
+) {
     set_vars(&mut a.locals, vars);
     a.effects = effects.iter().map(|e| effect_of(e, now)).collect();
 }

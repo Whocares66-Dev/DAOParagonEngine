@@ -3493,7 +3493,8 @@ mod tests {
     /// the node found is the first in the model's order (0x00544CCB to 0x00544CCD), as the host wrote `crust_nodes`.
     #[test]
     fn at_0x00544cb0_the_first_node_of_a_hook_id_is_the_one_found() {
-        use crate::world::{ObjectType, World};
+        use crate::world::World;
+        use crate::world::state::object::ObjectType;
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let creature = world.add(ObjectType::Creature, "c", "", area, Vec3::new(9.0, 9.0, 0.0));
@@ -3534,7 +3535,8 @@ mod tests {
     /// crust nodes has no hook of any id and its eyes are its own place.
     #[test]
     fn at_0x00544cb0_a_model_with_no_nodes_finds_no_hook() {
-        use crate::world::{ObjectType, World};
+        use crate::world::World;
+        use crate::world::state::object::ObjectType;
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let creature = world.add(ObjectType::Creature, "c", "", area, Vec3::new(9.0, 9.0, 0.0));
@@ -3607,7 +3609,8 @@ mod tests {
     fn the_attack_slot_is_the_attack_target_or_the_loaded_shots() {
         use crate::game::combat::attack::Flying;
         use crate::game::effects::projectiles::Projectile;
-        use crate::world::{ObjectType, World};
+        use crate::world::World;
+        use crate::world::state::object::ObjectType;
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let archer = world.add(ObjectType::Creature, "archer", "", area, Vec3::ZERO);
@@ -4109,8 +4112,8 @@ mod look_at_tests {
     use crate::math::Quat;
     use crate::math::Vec3;
     use crate::scripting::value::OBJECT_INVALID;
-    use crate::world::ObjectType;
     use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     use super::tests::{EYE_TARGET, HEAD, placed_at, yaw_degrees};
     use crate::animation::look_at::{

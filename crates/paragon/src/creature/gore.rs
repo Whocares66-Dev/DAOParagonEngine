@@ -71,7 +71,7 @@ pub fn drive_gore(
         let Some(o) = world
             .0
             .get(object.0)
-            .filter(|o| o.kind == paragon_core::world::ObjectType::Creature)
+            .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
         else {
             continue;
         };

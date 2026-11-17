@@ -461,7 +461,7 @@ mod tests {
         );
         // A creature outside the pool has none, and a save's table for it is let go.
         let stranger = world.add(
-            paragon_core::world::ObjectType::Creature,
+            paragon_core::world::state::object::ObjectType::Creature,
             "x",
             "x",
             paragon_core::scripting::value::OBJECT_INVALID,

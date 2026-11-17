@@ -361,7 +361,7 @@ pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
             let placeable = script
                 .0
                 .get(to)
-                .is_some_and(|o| o.kind == paragon_core::world::ObjectType::Placeable);
+                .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Placeable);
             // The tags before the take: a merged item is gone after it.
             let tags: std::collections::HashMap<u32, String> = container
                 .into_iter()

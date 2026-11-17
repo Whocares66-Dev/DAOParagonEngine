@@ -5,9 +5,9 @@ use crate::game::party::membership::is_creature;
 use crate::game::party::membership::members;
 use crate::game::party::selection::controlled;
 use crate::rendering::lod_band::set_band;
-use crate::world::HolderEffects;
-use crate::world::ObjectType;
 use crate::world::World;
+use crate::world::state::effects_holder::HolderEffects;
+use crate::world::state::object::ObjectType;
 
 /// Where an object stands in the scene (CCObject +0x1A8 / +0x188 / +0x189, +0x18C..0x194, the fade's alpha; a creature's and a
 /// placeable's alike): one in it has its model animated, and so raises its animation events; one out of it raises none
@@ -1691,9 +1691,9 @@ mod tests {
 mod release_anim_controller_tests {
     use crate::math::Vec3;
     use crate::test_support::world;
-    use crate::world::ObjectType;
     use crate::world::objects::scene::controller_drawn;
     use crate::world::objects::scene::set_visible;
+    use crate::world::state::object::ObjectType;
 
     /// A creature shown and released holds nothing any more (+0x70 set to 0 at 0x00A630D2): it is gone from the world.
     #[test]

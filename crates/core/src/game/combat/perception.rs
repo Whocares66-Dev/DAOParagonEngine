@@ -7,8 +7,9 @@
 use crate::game::combat::hostile_to;
 use crate::math::Vec3;
 use crate::scripting::events::{EventData, Queued};
+use crate::world::World;
 use crate::world::rooms::RoomMask;
-use crate::world::{ObjectType, World};
+use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EVENT_TYPE_PERCEPTION_APPEAR` and `_DISAPPEAR`.
 pub const APPEAR: i32 = 25;
@@ -93,7 +94,7 @@ impl KdTree {
     /// gives the same two sets except where members tie on the split coordinate. The sorts (0x00680C00, 0x00680CF0) are MSVC 8's
     /// `std::sort` with a strict `<` on the coordinate alone ([`crate::msvc_sort::sort`]): up to 32 members an insertion sort,
     /// so ties keep the order of the area's member vector (+0x680, appended by `CCArea::AddToMobileObjectList` 0x00682420 as an
-    /// object joins), which `items` comes in ([`Object::area_joined`](crate::world::Object::area_joined)); over 32 the introsort's
+    /// object joins), which `items` comes in ([`Object::area_joined`](crate::world::state::object::Object::area_joined)); over 32 the introsort's
     /// own order of ties (0x00686D3D).
     /// DAOLib dev/script_commands/effect_access.md, "The area's creature tree" (fa36c8d).
     /// `room` is a creature's room's mask as the build finds it ([`RoomsSeen`]), which the branches keep.
@@ -239,7 +240,7 @@ pub type RoomsSeen<'a> = &'a dyn Fn(&World, u32) -> RoomMask;
 /// 0x00686C31; World_Update's own caller is 0x005D6B30): every other area keeps the tree it was last built with. The members are the creatures in a room (`view` of
 /// itself, +0x41C): items and projectiles in the area's member vector are no creature (`GetCreatureById`), and the dead and
 /// inactive are built in, as they shape its splits; each leaf keeps whether it is alive and active as of now. They are taken
-/// in the member vector's order, the order they joined the area ([`crate::world::Object::area_joined`]), which the sorts' ties keep.
+/// in the member vector's order, the order they joined the area ([`crate::world::state::object::Object::area_joined`]), which the sorts' ties keep.
 /// [`perceive_with`] does it at its head, and the host does it itself where it does not perceive (a conversation).
 /// `rooms` gives each member's room's mask as it stands now, which the branches keep until the next rebuild.
 pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32) -> bool, rooms: RoomsSeen<'_>) {
@@ -2682,7 +2683,7 @@ mod tests {
         assert!(creatures_near(&w, here, RoomMask::ALL, SPOT, REACH).contains(&near));
         assert!(creatures_near(&w, OTHER_AREA, RoomMask::ALL, SPOT, REACH).is_empty());
         // The hero goes to the other area: its tree is built, and the first area's is kept as it was.
-        crate::world::add_to_object_lists(&mut w, hero, OTHER_AREA);
+        crate::world::area_objects::add_to_object_lists(&mut w, hero, OTHER_AREA);
         w.get_mut(near).unwrap().position = AWAY;
         rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| RoomMask::ALL);
         assert!(creatures_near(&w, OTHER_AREA, RoomMask::ALL, SPOT, REACH).contains(&far));
@@ -2707,7 +2708,7 @@ mod tests {
         let here = w.get(hero).unwrap().area;
         let first_id = w.add(ObjectType::Creature, "a", "a", ELSEWHERE, SPOT);
         let second_id = w.add(ObjectType::Creature, "b", "b", here, SPOT);
-        crate::world::add_to_object_lists(&mut w, first_id, here);
+        crate::world::area_objects::add_to_object_lists(&mut w, first_id, here);
         /// Fixture: the hero's place, far from the two so the tree's split puts them alone on one side.
         const HERO_AWAY: Vec3 = Vec3::new(100.0, 0.0, 0.0);
         w.get_mut(hero).unwrap().position = HERO_AWAY;
@@ -4893,11 +4894,12 @@ mod tests {
 #[cfg(test)]
 // Contracts of the explore mode's marking of the aimed area, through core's public API (the exe's address in each name).
 mod mark_aimed_area_tests {
+    use crate::game::combat::perception::creatures_near;
+    use crate::game::combat::perception::rebuild_creature_trees;
     use crate::math::Vec3;
-    use crate::{
-        game::combat::perception::{creatures_near, rebuild_creature_trees},
-        world::{ObjectType, World, rooms::RoomMask},
-    };
+    use crate::world::World;
+    use crate::world::rooms::RoomMask;
+    use crate::world::state::object::ObjectType;
 
     /// GameModeExplore::MarkAimedArea 0x00710B90 (0x00710E09): the creatures of the second pass come only from the area's room query
     /// about the aim's centre, a sphere of radius + 5 in three dimensions, inclusive: a creature beyond it, or one in no room, is

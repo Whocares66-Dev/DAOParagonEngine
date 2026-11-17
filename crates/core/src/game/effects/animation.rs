@@ -4,7 +4,8 @@ use super::{DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, LA
 use crate::game::commands::EXECUTE_EFFECT;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::{ObjectType, World};
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// EFFECT_TYPE_PARALYZE, a native type: its handler (0x007A05B0) sets the effect's priority (+0x38) to 998 and its flags
 /// (+0x3C) to 0xFF (DAOLib dev/ANIMATION.md, "Paralysis plays no clip").
@@ -250,11 +251,11 @@ pub fn execute_effect_takes_sync_flags(world: &mut World, holder: u32, kind: i32
 /// (`HasTopDeathEffect` 0x0079F4C0, `CCCreature::Update` 0x006BE70A).
 /// (`EffectsHolder::GetTopEffectAnimation` 0x0079F240 and `GetTopEffectAnimationPriority` 0x0079F270 read its +0x34 and
 /// `GetAnimationPriority`; the holder's slot 17 gives the list.)
-pub fn top_animation_effect(o: &crate::world::Object) -> Option<&EffectData> {
+pub fn top_animation_effect(o: &crate::world::state::object::Object) -> Option<&EffectData> {
     top_animation_index(o).map(|at| &o.effects.list[at])
 }
 
-fn top_animation_index(o: &crate::world::Object) -> Option<usize> {
+fn top_animation_index(o: &crate::world::state::object::Object) -> Option<usize> {
     let mut top: Option<(usize, i32)> = None;
     for (at, e) in o.effects.list.iter().enumerate() {
         let p = animation_priority(e);
@@ -268,7 +269,7 @@ fn top_animation_index(o: &crate::world::Object) -> Option<usize> {
 /// `EffectList::RemoveEffect` (0x00A64840): the effect at `index` taken off the list; when it was the top, the top is found
 /// again by `FindTopAnimationEffect` (0x00A64640), which passes over no invalid effect, so the ones the listing skipped count
 /// again.
-pub(crate) fn remove_effect(o: &mut crate::world::Object, index: usize) -> EffectData {
+pub(crate) fn remove_effect(o: &mut crate::world::state::object::Object, index: usize) -> EffectData {
     let was_top = top_animation_index(o) == Some(index);
     let removed = o.effects.list.remove(index);
     if was_top {
@@ -278,7 +279,7 @@ pub(crate) fn remove_effect(o: &mut crate::world::Object, index: usize) -> Effec
 }
 
 /// Whether the object has an ExecuteEffect current or queued (0x0073C650(0x20)).
-fn has_execute_effect(o: &crate::world::Object) -> bool {
+fn has_execute_effect(o: &crate::world::state::object::Object) -> bool {
     o.current
         .iter()
         .chain(o.commands.iter())
@@ -834,7 +835,13 @@ mod tests {
     /// What `ReplayEffectAnimation` (0x006964D0) plays on a creature showing the effects given, over [`ChainRows`].
     fn replay(effects: Vec<EffectData>, tree: Option<bool>, play_pause: bool) -> Option<i32> {
         let mut world = World::default();
-        let c = world.add(crate::world::ObjectType::Creature, "c", "", 0, Vec3::ZERO);
+        let c = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "",
+            0,
+            Vec3::ZERO,
+        );
         world.get_mut(c).unwrap().effects = effects.into();
         let rows = ChainRows { tree };
         let mut f = Functions::new(&mut world);
@@ -915,7 +922,13 @@ mod tests {
         /// Fixture: the animation of both.
         const ANIMATION: i32 = 250;
         let mut world = World::default();
-        let holder = world.add(crate::world::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let holder = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "h",
+            "",
+            0,
+            Vec3::ZERO,
+        );
         let listed = effect(LISTED, KIND, ANIMATION);
         let refused = EffectData {
             invalid: true,
@@ -945,7 +958,13 @@ mod tests {
         /// Fixture: the animation of every effect.
         const ANIMATION: i32 = 250;
         let mut world = World::default();
-        let holder = world.add(crate::world::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let holder = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "h",
+            "",
+            0,
+            Vec3::ZERO,
+        );
         let o = world.get_mut(holder).unwrap();
         o.effects.push(effect(1, LOW, ANIMATION));
         o.effects.push(effect(2, HIGH, ANIMATION));
@@ -957,7 +976,13 @@ mod tests {
     /// A creature listing `effects`, in order, for `FindTopAnimationEffect` (0x00A64640) to scan.
     fn listing(effects: Vec<EffectData>) -> (World, u32) {
         let mut world = World::default();
-        let holder = world.add(crate::world::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let holder = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "h",
+            "",
+            0,
+            Vec3::ZERO,
+        );
         world.get_mut(holder).unwrap().effects = effects.into();
         (world, holder)
     }
@@ -1043,7 +1068,13 @@ mod tests {
         /// Fixture: the animation.
         const ANIMATION: i32 = 250;
         let mut world = World::default();
-        let holder = world.add(crate::world::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let holder = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "h",
+            "",
+            0,
+            Vec3::ZERO,
+        );
         let o = world.get_mut(holder).unwrap();
         assert!(top_animation_effect(o).is_none());
         o.effects.push(effect(1, NO_ROW, ANIMATION));
@@ -1156,7 +1187,13 @@ mod tests {
         /// Fixture: the animation.
         const ANIMATION: i32 = 250;
         let mut world = World::default();
-        let holder = world.add(crate::world::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let holder = world.add(
+            crate::world::state::object::ObjectType::Creature,
+            "h",
+            "",
+            0,
+            Vec3::ZERO,
+        );
         let o = world.get_mut(holder).unwrap();
         o.effects.push(effect(1, HIGH, ANIMATION));
         o.effects.push(effect(2, LOW, ANIMATION));

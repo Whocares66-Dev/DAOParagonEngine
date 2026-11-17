@@ -122,7 +122,7 @@ use paragon_core::world::interact::interactive;
 /// A placeable's action `n` (0 the primary, 1 the secondary) in its present state: `CCPlaceable` slot 0x100
 /// (0x0074C720), its state controller's row (+0x654, the state +0x658) through 0x00A3BAE0, Action0 or Action1. An
 /// action of 4 (Destroy) is 0 while the object's Plot byte (+0x2C4) is set (`paragon_core::world::objects::placeables::action_unless_plot`).
-pub fn placeable_action_of(install: &daolib_sys::Index, o: &paragon_core::world::Object, n: u8) -> i32 {
+pub fn placeable_action_of(install: &daolib_sys::Index, o: &paragon_core::world::state::object::Object, n: u8) -> i32 {
     let state = o
         .state
         .get(paragon_core::world::objects::PLACEABLE_STATE)

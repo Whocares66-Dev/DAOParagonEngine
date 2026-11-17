@@ -15,8 +15,9 @@ use crate::game::commands::Location;
 use crate::math::Vec3;
 use crate::scripting::events::{EventData, Queued, gated};
 use crate::scripting::value::OBJECT_INVALID;
+use crate::world::World;
 use crate::world::doors::facing_direction;
-use crate::world::{ObjectType, World};
+use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EVENT_TYPE_TRAP_TRIGGERED`.
 pub const TRAP_TRIGGERED: i32 = 16;

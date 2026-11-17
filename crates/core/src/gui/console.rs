@@ -161,7 +161,8 @@ mod tests {
     use crate::scripting::functions::Functions;
     use crate::scripting::machine::{Machine, Op, Script};
     use crate::scripting::value::{OBJECT_INVALID, Value};
-    use crate::world::{LocalKind, World};
+    use crate::world::World;
+    use crate::world::state::script_variables::LocalKind;
     use std::sync::Arc;
 
     fn text(s: &str) -> Op {

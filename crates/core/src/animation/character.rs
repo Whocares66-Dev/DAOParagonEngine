@@ -779,7 +779,7 @@ pub fn on_decapitate_event(
 ) -> bool {
     let Some(o) = world
         .get_mut(creature)
-        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
     else {
         return true;
     };
@@ -2627,8 +2627,20 @@ mod tests {
     /// A world with one creature and, apart, one placeable.
     fn decapitation_world() -> (crate::world::World, u32, u32) {
         let mut w = crate::world::World::default();
-        let c = w.add(crate::world::ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        let c = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            w.module(),
+            Vec3::ZERO,
+        );
+        let p = w.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "p",
+            w.module(),
+            Vec3::ZERO,
+        );
         (w, c, p)
     }
 

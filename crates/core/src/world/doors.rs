@@ -5,7 +5,7 @@
 
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::world::Object;
+use crate::world::state::object::Object;
 
 /// A placeable's aim point, `CCPlaceable` slot 29 (`0x0074D580`, the point `Combat::LineOfSight` `0x0067C750` rays to; DAOLib
 /// dev/PLACEABLES.md, "The placeable's aim point"): its place; but with a model whose crust hook 1 has a node (`node`, the
@@ -180,7 +180,7 @@ pub fn cache_body_bag_appearance_type(world: &mut crate::world::World, bag: u32,
     let appearance = creature
         .or_else(|| b.state.get("body_bag_of").map(|&id| id as u32))
         .and_then(|id| world.get(id))
-        .filter(|c| c.kind == crate::world::ObjectType::Creature)
+        .filter(|c| c.kind == crate::world::state::object::ObjectType::Creature)
         // The appearance record's word (+0x58) stored as a word (`MOV DX, word ptr [ECX + 0x58]` at 0x0074CB61).
         .map_or(0, |c| i32::from(c.appearance as u16));
     if let Some(b) = world.get_mut(bag) {
@@ -233,7 +233,7 @@ pub fn body_bag_radius(bag_space: f32, personal_space: f32) -> f32 {
 /// 0x0074F305), any other placeable [`no_patch_radius`].
 pub fn use_circle_radius(
     data: Option<&dyn crate::world::game::Data>,
-    target: &crate::world::Object,
+    target: &crate::world::state::object::Object,
     personal_space: f32,
 ) -> f32 {
     match target.state.get("body_bag_of") {
@@ -250,7 +250,7 @@ pub fn use_circle_radius(
 /// when it does not, unless the game mode is 4 or 5 (a conversation or a cutscene: 0x006403F0 hands it the mode's own
 /// test as the argument and applies it to every placeable as one begins or ends), when it is 1.0. The slot called
 /// (+0x5C of the object's +0x70 vtable, 0x00B1BF5C) is `SEffectsHolder::SetFadeScale` (0x00699F60), the object's own fade scale
-/// that an alpha effect also sets ([`crate::world::Object::fade_scale`]): one field, so each write replaces the other's, as in the
+/// that an alpha effect also sets ([`crate::world::state::object::Object::fade_scale`]): one field, so each write replaces the other's, as in the
 /// exe ([`set_door_fade_scale`]). The game's own draw of Redcliffe's open gate (state 2) is a
 /// blended Prop1 with mml_fOpacityMultiplier 0.6, and 1.0 opaque with the gate shut (Eluvian's frame_capture, 2026-10-24).
 pub const OPEN_DOOR_ALPHA: f32 = 0.6;
@@ -299,7 +299,7 @@ impl DoorFadeWrites {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// A table of three states whose cell [from][to] is 10 * from + to + 1, with [2][2] 0 and [1][0] -5.
     fn cell(from: i32, to: i32) -> Option<i32> {

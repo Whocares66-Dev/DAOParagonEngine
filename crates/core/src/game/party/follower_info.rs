@@ -95,7 +95,7 @@ mod tests {
     use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// SetFollowerSubState (0x00632880) on a pool member: its entry's sub-state (+4) is the value, which GetFollowerSubState
     /// (0x006328E0) answers (`MOV [EAX+4],ECX` at 0x006328D5).

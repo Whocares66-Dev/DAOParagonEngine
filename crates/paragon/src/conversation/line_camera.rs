@@ -94,7 +94,7 @@ pub(crate) fn dialogue_view(
     let creature = world
         .0
         .get(speaker)
-        .is_some_and(|o| o.kind == paragon_core::world::ObjectType::Creature);
+        .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature);
     // A creature's eyes (its nodes' bind places in the model); anything else is given none (its (0, 0, 1)).
     let eyes = creature.then(|| eyes_from(binds.get(speaker_entity).unwrap_or(&Default::default())));
     let (from, look) = paragon_core::game_modes::staging::dialogue_shot(

@@ -16,6 +16,7 @@ pub mod light_group;
 pub mod lod_band;
 pub mod material_instance;
 pub mod mesh_particle;
+pub mod model_lod_level;
 pub mod model_node;
 pub mod particle_orientation;
 pub mod particle_pull;

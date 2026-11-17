@@ -293,14 +293,14 @@ pub fn update_highlighted_object(world: &mut crate::world::World, cursor: Option
 fn set_highlighted(world: &mut crate::world::World, id: u32, on: bool) {
     let Some(o) = world.get_mut(id) else { return };
     o.highlighted = on;
-    if o.kind != crate::world::ObjectType::Creature {
+    if o.kind != crate::world::state::object::ObjectType::Creature {
         return;
     }
     let Some(bag) = o.state.get("body_bag").map(|&b| b as u32) else {
         return;
     };
     if let Some(b) = world.get_mut(bag).filter(|b| {
-        b.kind == crate::world::ObjectType::Placeable
+        b.kind == crate::world::state::object::ObjectType::Placeable
             && b.state
                 .get(crate::world::objects::placeables::IS_BODY_BAG)
                 .copied()
@@ -642,10 +642,9 @@ mod tests {
 
     use crate::game::combat::ability::TARGET_GROUND;
     use crate::gui::explore_targeting::{TARGET_HOSTILE, TARGET_SELF};
-    use crate::{
-        scripting::value::OBJECT_INVALID,
-        world::{ObjectType, World},
-    };
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// A world with its hero alive, active in the party and the one selected (so controlled), and a living creature
     /// outside the party.

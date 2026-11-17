@@ -1,5 +1,5 @@
 //! `DestroyObject`'s pending destroy as the exe keeps it, in two places that do not copy one another: the object's flag
-//! (`CCObject` +0x2BD, [`crate::world::Object::destroy_pending`]) and engine event 0xB in AIMaster's one queue, queued by
+//! (`CCObject` +0x2BD, [`crate::world::state::object::Object::destroy_pending`]) and engine event 0xB in AIMaster's one queue, queued by
 //! `CCObject` slot 0x198 (0x00696A60) through `AddEventDeltaTime(0, ms, self, self, 0xB, null)` (0x0064ACE0) and delivered
 //! to the object by its id as `AIMaster::ProcessEvent` (0x0064A8C0) does: an event whose object is not there (an area let go,
 //! or destroyed since) is freed when due (0x0064A9B5), and one not yet due waits for the object rebuilt under that id. The
@@ -63,7 +63,7 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
     use crate::test_support::world;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// `CCObject::EventHandler` (0x00698A50): the destroy event (0xB, `CMP EAX, 0xb` at 0x00698B41) on a destroyable object
     /// (+0x2BC set, 0x00698B46) takes it from its area (slot +0xFC at 0x00698B5B) and destroys it (slot 0 at 0x00698B65).

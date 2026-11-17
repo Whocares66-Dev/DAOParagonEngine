@@ -279,7 +279,7 @@ pub fn conjure_first_run(
 ) -> Result<bool, i32> {
     if world
         .get(caster)
-        .is_none_or(|o| o.kind != crate::world::ObjectType::Creature)
+        .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
     {
         return Err(NOT_A_CREATURE);
     }
@@ -473,7 +473,7 @@ pub fn check_use_why(
     }
     if f.world
         .get(caster)
-        .is_some_and(|o| o.kind != crate::world::ObjectType::Creature)
+        .is_some_and(|o| o.kind != crate::world::state::object::ObjectType::Creature)
     {
         return Err((FAILED, "the caster is not a creature".into()));
     }
@@ -755,7 +755,7 @@ pub const TARGET_FOLLOWER_VS_FOLLOWER: i32 = 0x80;
 /// allows it. A placeable (10) needs the placeable bit, an area of effect (12) its bit; any other object is valid. The
 /// scripts' `Ability_IsAbilityTargetValid` checks only death and dying (it is not a hostility test).
 pub fn target_valid(world: &World, caster: u32, target: u32, target_type: i32) -> bool {
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
     if target_type & TARGET_GROUND != 0 && target == OBJECT_INVALID {
         return true;
     }
@@ -946,7 +946,7 @@ pub fn cast_start(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32,
     // health of it.
     if f.world
         .get(caster)
-        .is_none_or(|o| o.kind != crate::world::ObjectType::Creature)
+        .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
     {
         return Err(crate::game::commands::INVALID_DATA);
     }
@@ -1097,7 +1097,7 @@ pub fn queue_ability_cast_impact(
     e.creator = caster;
     let receiver_is_creature = world
         .get(receiver)
-        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     let item_ability =
         data.and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "")) == Some(ITEM_TYPE);
     let item = if receiver_is_creature && item_ability {
@@ -1256,7 +1256,7 @@ mod tests {
     use crate::scripting::events::Scripts;
     use crate::scripting::machine::{Op, Script};
     use crate::scripting::value::Value;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     const ARCANE_BOLT: i32 = 200254;
 
@@ -2804,7 +2804,7 @@ mod tests {
 #[cfg(test)]
 mod target_tests {
     use super::*;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     fn creature(world: &mut World, group: i32, tag: &str) -> u32 {
         let o = world.add(ObjectType::Creature, tag, tag, world.module(), Vec3::ZERO);
@@ -3211,7 +3211,7 @@ mod item_tests {
     use crate::scripting::events::Scripts;
     use crate::scripting::machine::{Op, Script};
     use crate::scripting::value::Value;
-    use crate::world::ObjectType;
+    use crate::world::state::object::ObjectType;
 
     /// A health poultice's ability: any item ability's row will do.
     const POULTICE: i32 = 300_001;
@@ -3830,9 +3830,9 @@ mod abilities_tests {
     use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value;
     use crate::test_support::world;
-    use crate::world::ObjectType;
     use crate::world::World;
     use crate::world::game::Data;
+    use crate::world::state::object::ObjectType;
 
     /// A spell (type 2, hostile or ground, Range 1, a conjure of anim row 40 and its visual 12), an item ability (type 4), a
     /// talent asking melee and shield, one asking shield and two-handed, one asking ranged, dual, the appearance group, the
@@ -5011,9 +5011,15 @@ mod abilities_tests {
     fn event_handler_0x006a25c0_event_11_spares_char_type_1_and_destroys_any_other_creature() {
         let (mut w, area) = world();
         let hero = creature(&mut w, area);
-        w.get_mut(hero).unwrap().state.insert(crate::world::CHAR_TYPE, 1);
+        w.get_mut(hero)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::char_type::CHAR_TYPE, 1);
         let other = creature(&mut w, area);
-        w.get_mut(other).unwrap().state.insert(crate::world::CHAR_TYPE, 2);
+        w.get_mut(other)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::char_type::CHAR_TYPE, 2);
         let plain = creature(&mut w, area);
         let now = w.now;
         for c in [hero, other, plain] {
