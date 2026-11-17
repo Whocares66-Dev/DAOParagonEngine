@@ -70,7 +70,7 @@ use std::collections::BTreeMap;
 
 use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
-use crate::scripting::events::{EventData, Queued};
+use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -173,9 +173,9 @@ pub struct Pin {
     pub map: u32,
     pub def: PinDef,
     pub status: i32,
-    pub previous: i32,
-    /// `LastState` (+0x98): 0 from the constructor (0x007F7AE0), then what the Fade map's movie writes (a save's field 0x4199
-    /// also, 0x007F7090).
+    /// `LastState` (+0x98): the status before the last change (`MapLocation::SetStatus` 0x0066DA68), the file's status
+    /// until one (`MapLocation::LoadFromResource` copies `State` into it, 0x007F6D61); the Fade map's movie writes it back
+    /// and a save keeps it (field 0x4199).
     pub last_state: i32,
     /// Set when the pin became active the first time without the flash suppressed; the screen shows it.
     pub flash: bool,
@@ -195,7 +195,6 @@ pub const TRAVEL_STATE_EVENT: u8 = 2;
 pub struct Travel {
     /// 0 none, 1 to a random encounter's area, 2 to the destination.
     pub state: u8,
-    pub destination: u32,
     pub area: String,
     pub waypoint: String,
     /// The pre-transition message has been sent for this state (the screen's driver tests it; the exe's handler does not).
@@ -215,7 +214,7 @@ pub struct WorldMap {
     pub open: bool,
     pub travel: Travel,
     /// `WorldMap` +0xB8, `WorldMap.LastClickedPinIndex`: the index of the pin the movie last sent a travel to (the save's field
-    /// 16791, read at 0x00701445). [`Travel::destination`] is the pin it named when it was set.
+    /// 16791, read at 0x00701445), and the destination `WorldMapStartTravelling` routes to (0x007009DB).
     pub last_pin_clicked: u32,
     /// `WorldMap` +0x100 (`IsTravelInProgress` 0x006FFB20): set by the PreTransition handler (0x00700B90), cleared only by `WorldMapClosed` (0x00700610). While it
     /// is set every area load raises POSTTRANSITION (103).
@@ -245,7 +244,6 @@ impl Default for WorldMap {
             open: false,
             travel: Travel {
                 state: 0,
-                destination: OBJECT_INVALID,
                 area: String::new(),
                 waypoint: String::new(),
                 started: false,
@@ -427,8 +425,7 @@ impl World {
                         map,
                         def: p,
                         status,
-                        previous: status,
-                        last_state: 0,
+                        last_state: status,
                         flash: false,
                         activated: false,
                         name,
@@ -463,8 +460,7 @@ impl World {
     /// `details` is the rest of what the load reads (0x007F7090 and 0x00701250): each saved pin's flash is set to its saved byte
     /// (0x007F71FE: on for the pins listed, off for the others in `pins`), its name where the saved text was non-empty
     /// (0x007F7151), its `LastState` (+0x98) from field 0x4199 (0x007F7198, sign-extended: the value listed, 0 for the
-    /// others in `pins`), and the last pin clicked (0x00701445). The previous status (`Pin::previous`, +0xA4) is not written
-    /// by the load: 0x007F7090 sets only the status (+0x88), so a pin keeps the previous status it was made with. Field 0x17 (the attribute at +4) is the engine's object id,
+    /// others in `pins`), and the last pin clicked (0x00701445). Field 0x17 (the attribute at +4) is the engine's object id,
     /// which Paragon's own ids stand in for. The host's load of a save calls it, as `CCModule::ReadFromSave` 0x005FF8B0 calls
     /// `WorldMap::ReadFromSave` 0x00701250 (0x005FFB01) with the campaign's world map struct, when the module has a world map.
     pub fn restore_world_map(
@@ -562,7 +558,7 @@ impl World {
             }
         }
         if status != p.status {
-            p.previous = p.status;
+            p.last_state = p.status;
             p.status = status;
         }
     }
@@ -610,7 +606,7 @@ impl World {
         }
         let wm = &self.interface.world_map;
         let map = wm.maps.get(&wm.primary)?;
-        let (dest_id, dest) = map.pins.get(index).and_then(|id| wm.pins.get(id).map(|p| (*id, p)))?;
+        let dest = map.pins.get(index).and_then(|id| wm.pins.get(id))?;
         // The first pin by its area string, compared exactly (`MapObject::FindPinByString` 0x007C5E30, the wide-string ==
         // at 0x007C5E8F), else an empty location.
         let source = wm.primary_pins().find(|(_, p)| p.def.area == source_area);
@@ -632,7 +628,6 @@ impl World {
         event.objects = vec![source.map_or(OBJECT_INVALID, |(id, _)| id)];
         // +0xB8, `WorldMap.LastClickedPinIndex`: the movie sets it (`MapPinIcon.PinClicked`'s SetValue) just before it sends the
         // message, and 0x007006F0 writes nothing into the WorldMap; the host's click carries the index, so it is set with it.
-        self.interface.world_map.travel.destination = dest_id;
         self.interface.world_map.last_pin_clicked = index as u32;
         Some(event)
     }
@@ -647,7 +642,12 @@ impl World {
         let wm = &self.interface.world_map;
         let primary = wm.primary;
         let Some(map) = wm.maps.get(&primary) else { return };
-        let dest = wm.travel.destination;
+        // `StartTravelling` reads `LastClickedPinIndex` (0x007009DB) and `BuildTravelPath` takes the primary map's pin at it.
+        let dest = map
+            .pins
+            .get(wm.last_pin_clicked as usize)
+            .copied()
+            .unwrap_or(OBJECT_INVALID);
         let start = if wm.pins.contains_key(&start) {
             start
         } else {
@@ -794,9 +794,7 @@ impl World {
     /// with the world map the loading screen (the caller says so), `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) goes to the module with
     /// no arguments, at once: `WorldMap::RaisePostTransitionEvent` 0x007008D0 hands it to the module's handler itself (the CALL at
     /// 0x00700973), with no queue. So it is raised on an encounter's area load too, and on the destination's. The host calls it
-    /// before the area's AREALOAD_SPECIAL (step 3). Left: here it is a queued event due now, behind what the load
-    /// queued before it, which the loading mode's drain delivers; when it runs against the load's other events is the load
-    /// steps' sequencing (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, each step with its own drain), not this function's.
+    /// before the area's AREALOAD_SPECIAL (step 3); the module's script has run when this returns.
     pub fn world_map_area_load(&mut self) {
         if !self.interface.world_map.travelling {
             return;
@@ -804,13 +802,9 @@ impl World {
         let mut event = EventData::new(POST_TRANSITION);
         // Only the target is stored (0x00700936, `[ESI+0x28]`); the creator stays the constructor's invalid object, which the
         // module's script reads as GetEventCreator.
-        event.target = self.module();
-        let at = self.now;
-        self.queue(Queued {
-            at,
-            event,
-            script: None,
-        });
+        let module = self.module();
+        event.target = module;
+        self.deliver_now(module, event, None);
     }
 
     /// `WorldMapSwapMapsMessage` (0x00701240, calling 0x00700E00): with both maps set, `SetPrimary` (the secondary's id) and then
