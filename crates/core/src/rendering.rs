@@ -23,6 +23,7 @@ pub mod particle_pull;
 pub mod pillarbox;
 pub mod random_wave;
 pub mod remote_material;
+pub mod scene_camera;
 pub mod scene_object;
 pub mod screenshot;
 pub mod selection_ring;

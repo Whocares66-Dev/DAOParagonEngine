@@ -2,4 +2,5 @@
 
 pub mod client_exo_app;
 pub mod language;
+pub mod platform;
 pub mod time_scale;

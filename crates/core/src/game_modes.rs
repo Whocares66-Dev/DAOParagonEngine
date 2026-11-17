@@ -5,5 +5,6 @@ pub mod game_mode_controller;
 pub mod game_mode_explore;
 pub mod game_mode_loading;
 pub mod game_mode_movie;
+pub mod roof_fade;
 pub mod screens;
 pub mod staging;
