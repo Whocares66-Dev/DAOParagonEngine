@@ -160,11 +160,11 @@ mod tests {
     #[test]
     fn create_party_0x0069d200_makes_a_fresh_plot_manager() {
         let mut w = crate::world::World::default();
-        w.restore_plot("old_plot", [3, 0, 0, 0]);
+        w.plots.load(&[("old_plot".to_owned(), [3, 0, 0, 0])]);
         reset_for_char_gen(&mut w, |_, _| true);
-        assert!(w.plots_stored().is_empty());
-        w.restore_plot("new_plot", [1, 0, 0, 0]);
-        assert_eq!(w.plots_stored(), [("new_plot".to_owned(), [1, 0, 0, 0])]);
+        assert!(w.plots.write_to_save().is_empty());
+        w.plots.load(&[("new_plot".to_owned(), [1, 0, 0, 0])]);
+        assert_eq!(w.plots.write_to_save(), [("new_plot".to_owned(), [1, 0, 0, 0])]);
     }
 
     /// `CCPlayer::CreateParty` (0x0069D200): MapZoom 1.0 (FLD1 at 0x0069D26F) and LegendVisible false (push 0 at 0x0069D289).
@@ -415,7 +415,7 @@ mod tests {
         let mut w = crate::world::World::default();
         let party = w.party();
         w.get_mut(party).unwrap().state.insert("money", 250);
-        w.restore_plot("plot", [1, 0, 0, 0]);
+        w.plots.load(&[("plot".to_owned(), [1, 0, 0, 0])]);
         w.map_zoom = 0.5;
         w.legend_visible = true;
         let hero = reset_for_char_gen(&mut w, |_, _| true);
@@ -426,7 +426,7 @@ mod tests {
                 .is_some_and(|p| p.kind == crate::world::state::object::ObjectType::Party)
         );
         assert_eq!(w.money(hero), 0);
-        assert!(w.plots_stored().is_empty());
+        assert!(w.plots.write_to_save().is_empty());
         assert_eq!((w.map_zoom, w.legend_visible), (1.0, false));
     }
 
@@ -482,15 +482,15 @@ mod tests {
     #[test]
     fn load_from_save_0x0062f320_loads_the_plot_manager_into_the_new_party() {
         let mut w = crate::world::World::default();
-        w.restore_plot("old_plot", [1, 0, 0, 0]);
+        w.plots.load(&[("old_plot".to_owned(), [1, 0, 0, 0])]);
         assert!(create_hero_from_chargen(
             &mut w,
             saved(),
             false,
             |_, _| true,
-            |w| w.restore_plot("saved_plot", [5, 0, 0, 0])
+            |w| w.plots.load(&[("saved_plot".to_owned(), [5, 0, 0, 0])])
         ));
-        assert_eq!(w.plots_stored(), [("saved_plot".to_owned(), [5, 0, 0, 0])]);
+        assert_eq!(w.plots.write_to_save(), [("saved_plot".to_owned(), [5, 0, 0, 0])]);
     }
 
     /// `CCParty::LoadFromSave` (0x0062F320): the inventory (slot 0x70, 0x0062F378) loads into the new party whether or not the
@@ -514,7 +514,7 @@ mod tests {
         assert_ne!(loaded_into, old_party);
         assert_eq!(loaded_into, w.party());
         assert_eq!(w.recipes, [3]);
-        assert!(w.plots_stored().is_empty());
+        assert!(w.plots.write_to_save().is_empty());
     }
 
     /// A save without the hero's record or the party's (0x0069DF57, 0x0069DF70) changes nothing; a hero whose record

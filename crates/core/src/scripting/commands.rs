@@ -1790,8 +1790,8 @@ mod tests {
         use crate::math::Vec3;
         use crate::scripting::commands::Functions;
         use crate::scripting::commands::names::{
-            ADD_TO_PARTY, DISPLAY_PORTRAIT_MESSAGE, DO_AREA_TRANSITION, EFFECT_AREA_OF_EFFECT, GET_PLOT_GUID,
-            SAVE_GAME_POST_CAMPAIGN, SET_DEATH_HINT, SET_LOAD_HINT, SET_OBJECT_ACTIVE, SET_PARTY_LEADER,
+            ADD_TO_PARTY, DISPLAY_PORTRAIT_MESSAGE, DO_AREA_TRANSITION, EFFECT_AREA_OF_EFFECT, SAVE_GAME_POST_CAMPAIGN,
+            SET_DEATH_HINT, SET_LOAD_HINT, SET_OBJECT_ACTIVE, SET_PARTY_LEADER,
         };
         use crate::scripting::machine::Machine;
         use crate::scripting::machine::Op;
@@ -1799,7 +1799,6 @@ mod tests {
         use crate::scripting::value::Value;
         use crate::world::World;
         use crate::world::game::Data;
-        use crate::world::plots::PlotData;
         use crate::world::state::engine_structures::EngineData;
         use std::sync::Arc;
 
@@ -1807,21 +1806,10 @@ mod tests {
             Value::String(Arc::from(text))
         }
 
-        /// A host with one plot and a few hint table rows.
+        /// A host with a few hint table rows.
         struct Host;
 
         impl Data for Host {
-            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
-                let (guid, resref) = ("0123456789ABCDEF0123456789ABCDEF", "plt_test");
-                (plot.eq_ignore_ascii_case(resref) || plot == guid).then(|| {
-                    Arc::new(PlotData {
-                        guid: guid.into(),
-                        resref: resref.into(),
-                        ..PlotData::default()
-                    })
-                })
-            }
-
             fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
                 None
             }
@@ -1871,23 +1859,6 @@ mod tests {
             assert_eq!(stack, [Value::Int(1)]);
             assert_eq!(w.area_transition, Some(("A".into(), "start".into())));
             assert_eq!(w.area_transition_caller, hero);
-        }
-
-        /// ScriptCommand::GETPLOTGUID 0x0065FE60: the plot is found by its resref alone, in the case given (0x0065FEFF,
-        /// `ForScript_GetPlotGUID` 0x0075CB30); a GUID or another case answers "".
-        #[test]
-        fn get_plot_guid_0x0065fe60_matches_the_resref_exactly() {
-            let (mut w, _) = crate::test_support::world();
-            let guid = "0123456789ABCDEF0123456789ABCDEF";
-            assert_eq!(
-                call_with_host(&mut w, GET_PLOT_GUID, &[string("plt_test")]),
-                [string(guid)]
-            );
-            assert_eq!(
-                call_with_host(&mut w, GET_PLOT_GUID, &[string("PLT_TEST")]),
-                [string("")]
-            );
-            assert_eq!(call_with_host(&mut w, GET_PLOT_GUID, &[string(guid)]), [string("")]);
         }
 
         /// ScriptCommand::SETDEATHHINT 0x00660DC0: the row is looked up at the call, the table 205 where one argument is given

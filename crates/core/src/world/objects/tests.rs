@@ -6171,13 +6171,13 @@ fn reward_plots() -> crate::test_support::Plots {
     let plot = |guid: &str, resref: &str, flags: &[(i32, i32)]| {
         let flags = flags
             .iter()
-            .map(|&(id, reward)| crate::world::plots::PlotFlagData {
+            .map(|&(id, reward)| crate::world::plots::plot::PlotFlagData {
                 id,
                 reward,
                 ..Default::default()
             })
             .collect();
-        crate::world::plots::PlotData {
+        crate::world::plots::plot::PlotData {
             guid: guid.into(),
             resref: resref.into(),
             flags,
@@ -6192,7 +6192,7 @@ fn reward_plots() -> crate::test_support::Plots {
 /// GetPlotRewardId run over the int `under`, the flag and the plot's name: what the stack holds after.
 fn get_plot_reward_id(under: i32, plot: &str, flag: i32) -> Vec<Value> {
     let mut world = World::default();
-    let plots = reward_plots();
+    reward_plots().enter(&mut world);
     let ops = vec![
         int(under),
         int(flag),
@@ -6206,7 +6206,6 @@ fn get_plot_reward_id(under: i32, plot: &str, flag: i32) -> Vec<Value> {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     let mut functions = Functions::new(&mut world);
-    functions.data = Some(&plots);
     machine.run(&script, &mut functions).unwrap();
     machine.stack().to_vec()
 }

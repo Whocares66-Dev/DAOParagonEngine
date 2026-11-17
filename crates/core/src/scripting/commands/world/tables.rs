@@ -462,30 +462,33 @@ mod get_m2da_rows_tests {
                 _ => None,
             }
         }
-        fn plot(&self, plot: &str) -> Option<Arc<crate::world::plots::PlotData>> {
-            let flag = |id: i32, journal: u32| crate::world::plots::PlotFlagData {
-                id,
-                journal,
-                ..crate::world::plots::PlotFlagData::default()
-            };
-            let (guid, resref, flags) = match plot {
-                "GUIDX" | "plt_x" => ("GUIDX", "plt_x", vec![flag(1, 10), flag(2, u32::MAX), flag(3, 99)]),
-                "GUIDY" | "plt_y" => ("GUIDY", "plt_y", vec![flag(1, 20)]),
-                _ => return None,
-            };
-            Some(Arc::new(crate::world::plots::PlotData {
-                guid: guid.into(),
-                resref: resref.into(),
-                flags,
-                ..crate::world::plots::PlotData::default()
-            }))
-        }
+    }
+
+    /// The two plots GetPlotSummary is asked of: plt_x (flag 1 text 10, flag 2 none, flag 3 text 99) and plt_y (flag 1 text
+    /// 20).
+    fn summary_plots() -> [crate::world::plots::plot::PlotData; 2] {
+        let flag = |id: i32, journal: u32| crate::world::plots::plot::PlotFlagData {
+            id,
+            journal,
+            ..Default::default()
+        };
+        let plot = |guid: &str, resref: &str, flags| crate::world::plots::plot::PlotData {
+            guid: guid.into(),
+            resref: resref.into(),
+            flags,
+            ..Default::default()
+        };
+        [
+            plot("GUIDX", "plt_x", vec![flag(1, 10), flag(2, u32::MAX), flag(3, 99)]),
+            plot("GUIDY", "plt_y", vec![flag(1, 20)]),
+        ]
     }
 
     /// GetPlotSummary(`args`) run over `7` as a script calls it, the arguments pushed last first, flag 10's text `text`:
     /// whether the run succeeded, and the stack it leaves.
     fn get_plot_summary_run(text: &str, args: &[Value]) -> (bool, Vec<Value>) {
         let (mut w, _) = world();
+        crate::test_support::enter_plots(&mut w, summary_plots());
         let host = Plots { text: text.into() };
         let mut ops = vec![Op::Const(Value::Int(7))];
         ops.extend(args.iter().rev().cloned().map(Op::Const));

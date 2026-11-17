@@ -1509,7 +1509,7 @@ mod tests {
         w.get_mut(aoe).unwrap().aoe.as_mut().unwrap().owner = follower;
         let party = w.party();
         w.get_mut(party).unwrap().state.insert("money", 250);
-        w.restore_plot("plot", [1, 0, 0, 0]);
+        w.plots.load(&[("plot".to_owned(), [1, 0, 0, 0])]);
         w.map_zoom = 0.5;
         w.legend_visible = true;
         let mut laid_on = None;
@@ -1525,7 +1525,7 @@ mod tests {
         }
         assert!(w.is_hero(hero), "CharType 1 (0x0069DA05)");
         assert_eq!(w.money(hero), 0, "a new party's purse");
-        assert!(w.plots_stored().is_empty(), "a new party's plot manager");
+        assert!(w.plots.write_to_save().is_empty(), "a new party's plot manager");
         assert_eq!(
             (w.map_zoom, w.legend_visible),
             (1.0, false),

@@ -264,18 +264,34 @@ impl Strings {
     }
 }
 
-/// The plots as a test gives them, found by GUID or by resref as [`crate::world::plots::find_plot`] finds them.
+/// The plots as a test gives them: files the world's plot manager enters, each named for its plot, as a new game enters
+/// the install's ([`enter_plots`]).
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Plots(pub(crate) std::collections::BTreeMap<String, Arc<crate::world::plots::PlotData>>);
+pub(crate) struct Plots(pub(crate) Vec<crate::world::plots::plot::PlotData>);
 
 impl Plots {
-    pub(crate) fn plot(mut self, plot: crate::world::plots::PlotData) -> Self {
-        self.0.insert(plot.guid.clone(), Arc::new(plot));
+    pub(crate) fn plot(mut self, plot: crate::world::plots::plot::PlotData) -> Self {
+        self.0.push(plot);
         self
     }
-    fn get(&self, plot: &str) -> Option<Arc<crate::world::plots::PlotData>> {
-        crate::world::plots::find_plot(&self.0, plot).cloned()
+    /// The plots entered into the world's plot manager and the journal's headings.
+    pub(crate) fn enter(&self, world: &mut crate::world::World) {
+        enter_plots(world, self.0.iter().cloned());
     }
+}
+
+/// Plots entered as a new game enters the install's files (`Functions::load_plot_resources`, with no tables: no codex
+/// sections), each file named for its plot; the journal's headings kept.
+pub(crate) fn enter_plots(
+    world: &mut crate::world::World,
+    plots: impl IntoIterator<Item = crate::world::plots::plot::PlotData>,
+) {
+    let files = plots.into_iter().map(|plot| crate::world::plots::plot::PlotFile {
+        resource: format!("{}{}", plot.resref, crate::world::plots::plot::PLOT_RESOURCE_EXTENSION),
+        plot: Arc::new(plot),
+    });
+    let taken = world.plots.load_plot_resources(files);
+    world.journal.file_plot_resources(&taken, |_| false);
 }
 
 /// The placeables' state controllers as a test gives them: a state's row `(appearance, state, row)`, the first that fits
@@ -346,7 +362,7 @@ impl Clips {
     }
 }
 
-/// The game's data as a test gives it, one fixture a concern of [`Data`]: the tables, the talk table's strings, the plots,
+/// The game's data as a test gives it, one fixture a concern of [`Data`]: the tables, the talk table's strings,
 /// the placeables' states, the collision and placement answers, the clips' lengths. A test builds the concerns it needs and leaves the rest
 /// empty; every answer no concern gives is the trait's own.
 ///
@@ -355,7 +371,6 @@ impl Clips {
 pub(crate) struct Fixture {
     pub(crate) tables: TableRows,
     pub(crate) strings: Strings,
-    pub(crate) plots: Plots,
     pub(crate) placeables: Placeables,
     pub(crate) collision: Collision,
     pub(crate) clips: Clips,
@@ -368,10 +383,6 @@ impl Fixture {
     }
     pub(crate) fn strings(mut self, strings: Strings) -> Self {
         self.strings = strings;
-        self
-    }
-    pub(crate) fn plots(mut self, plots: Plots) -> Self {
-        self.plots = plots;
         self
     }
     pub(crate) fn placeables(mut self, placeables: Placeables) -> Self {
@@ -409,13 +420,6 @@ impl crate::world::game::Data for Strings {
     no_tables!();
     fn string(&self, id: i32) -> Option<String> {
         self.get(id)
-    }
-}
-
-impl crate::world::game::Data for Plots {
-    no_tables!();
-    fn plot(&self, plot: &str) -> Option<Arc<crate::world::plots::PlotData>> {
-        self.get(plot)
     }
 }
 
@@ -520,9 +524,6 @@ impl crate::world::game::Data for Fixture {
     }
     fn string(&self, id: i32) -> Option<String> {
         self.strings.get(id)
-    }
-    fn plot(&self, plot: &str) -> Option<Arc<crate::world::plots::PlotData>> {
-        self.plots.get(plot)
     }
     fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
         self.placeables.placeable_state(appearance, state)

@@ -307,55 +307,60 @@ mod tests {
     use super::*;
     use crate::scripting::commands::Functions;
     use crate::world::World;
-    use crate::world::plots::{PlotData, PlotFlagData};
+    use crate::world::plots::plot::{PlotData, PlotFlagData};
 
-    /// plottypes (worksheet 108): rows 13 and 15 are tutorials; and the plots "tut" (type 13, pausing), "calm" (a tutorial
-    /// plot, type 15, whose PlotAllowPausing (13023) is 0) and "quest" (type 1).
+    /// plottypes (worksheet 108): rows 13 and 15 are tutorials.
     fn tut() -> crate::test_support::Fixture {
+        crate::test_support::Fixture::default().tables(
+            crate::test_support::TableRows::default()
+                .int(108, "IsTutorial", 13, 1)
+                .int(108, "IsTutorial", 15, 1)
+                .int(108, "IsTutorial", crate::test_support::ANY, 0),
+        )
+    }
+
+    /// The plots "tut" (type 13, pausing), "calm" (a tutorial plot, type 15, whose PlotAllowPausing (13023) is 0) and
+    /// "quest" (type 1).
+    fn tut_plots() -> crate::test_support::Plots {
         let flag = |id: i32| PlotFlagData {
             id,
             name: format!("F{id}"),
             journal: 100 + id as u32,
             ..PlotFlagData::default()
         };
-        crate::test_support::Fixture::default()
-            .tables(
-                crate::test_support::TableRows::default()
-                    .int(108, "IsTutorial", 13, 1)
-                    .int(108, "IsTutorial", 15, 1)
-                    .int(108, "IsTutorial", crate::test_support::ANY, 0),
-            )
-            .plots(
-                crate::test_support::Plots::default()
-                    .plot(PlotData {
-                        resref: "tut".into(),
-                        guid: "AA".into(),
-                        name: 7,
-                        entry_type: 13,
-                        allow_pausing: true,
-                        flags: vec![flag(0), flag(1), flag(2), flag(4)],
-                        ..PlotData::default()
-                    })
-                    .plot(PlotData {
-                        resref: "calm".into(),
-                        guid: "CC".into(),
-                        name: 8,
-                        entry_type: 15,
-                        allow_pausing: false,
-                        flags: vec![flag(0)],
-                        ..PlotData::default()
-                    })
-                    .plot(PlotData {
-                        resref: "quest".into(),
-                        guid: "BB".into(),
-                        entry_type: 1,
-                        flags: vec![flag(0), flag(1)],
-                        ..PlotData::default()
-                    }),
-            )
+        crate::test_support::Plots::default()
+            .plot(PlotData {
+                resref: "tut".into(),
+                guid: "AA".into(),
+                name: 7,
+                entry_type: 13,
+                allow_pausing: true,
+                flags: vec![flag(0), flag(1), flag(2), flag(4)],
+                ..PlotData::default()
+            })
+            .plot(PlotData {
+                resref: "calm".into(),
+                guid: "CC".into(),
+                name: 8,
+                entry_type: 15,
+                allow_pausing: false,
+                flags: vec![flag(0)],
+                ..PlotData::default()
+            })
+            .plot(PlotData {
+                resref: "quest".into(),
+                guid: "BB".into(),
+                entry_type: 1,
+                flags: vec![flag(0), flag(1)],
+                ..PlotData::default()
+            })
     }
 
+    /// The flag set TRUE as a script sets it, the tutorial plots entered on the world's first set.
     fn set(world: &mut World, plot: &str, flag: i32) {
+        if world.plots.plot("tut").is_none() {
+            tut_plots().enter(world);
+        }
         let data = tut();
         let mut f = Functions::new(world);
         f.data = Some(&data);
@@ -375,8 +380,8 @@ mod tests {
         // Flag 0, 1 and 2 are pages (3 is not a flag of the plot: the chain stops).
         assert_eq!(pages, [(7, 100, "tut"), (7, 101, "tut"), (7, 102, "tut")]);
         assert!(list.paused);
-        assert!(crate::world::plots::stored(&world.plot_words("aa", [0; 4]), 2));
-        assert!(!crate::world::plots::stored(&world.plot_words("aa", [0; 4]), 4));
+        assert!(world.plots.stored_flag("AA", 2));
+        assert!(!world.plots.stored_flag("AA", 4));
         // A plot of another type adds nothing.
         set(&mut world, "quest", 0);
         assert_eq!(world.interface.tutorials.entries.len(), 3);
@@ -394,7 +399,7 @@ mod tests {
         assert!(world.interface.tutorials.entries.is_empty());
         assert!(!world.interface.tutorials.paused);
         // The flag read back as set.
-        assert!(crate::world::plots::stored(&world.plot_words("aa", [0; 4]), 0));
+        assert!(world.plots.stored_flag("AA", 0));
     }
 
     #[test]
@@ -404,12 +409,7 @@ mod tests {
         set(&mut world, "tut", 0);
         assert!(world.interface.tutorials.entries.is_empty());
         assert!(!world.interface.tutorials.paused);
-        let words = world.plot_words("aa", [0; 4]);
-        assert!(
-            crate::world::plots::stored(&words, 0)
-                && crate::world::plots::stored(&words, 1)
-                && crate::world::plots::stored(&words, 2)
-        );
+        assert!((0..=2).all(|flag| world.plots.stored_flag("AA", flag)));
     }
 
     #[test]
