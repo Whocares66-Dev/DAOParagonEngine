@@ -72,7 +72,7 @@ impl<'a> Offers<'a> {
         Offers { world, data }
     }
 
-    /// A cell of a table as an int, none where it does not read.
+    /// A cell of a table as an int, none where the cell is missing.
     fn cell(&self, table: i32, column: &str, row: i32) -> Option<i32> {
         self.data.m2da_int(table, column, row, "")
     }
@@ -87,7 +87,7 @@ impl<'a> Offers<'a> {
         (0..count).filter_map(|i| self.data.m2da_row_id(table, i, "")).collect()
     }
 
-    /// A target type's 140 `Type` bits, none where it does not read or is 0 (0x007AFED0).
+    /// A target type's 140 `Type` bits, none where the cell is missing or 0 (0x007AFED0).
     fn target_bits(&self, target: i32) -> Option<i32> {
         self.cell(TARGET_TYPES, "Type", target).filter(|&t| t != 0)
     }
@@ -308,12 +308,12 @@ impl<'a> Offers<'a> {
         }
     }
 
-    /// A condition's base (137 `ConditionBase`), 0 where it does not read.
+    /// A condition's base (137 `ConditionBase`), 0 where the cell is missing.
     pub fn base_of(&self, condition: i32) -> i32 {
         self.cell(CONDITIONS, "ConditionBase", condition).unwrap_or(0)
     }
 
-    /// Whether the follower AI may use a row of a table (`FollowerAI` non-zero; 0 where the cell does not read).
+    /// Whether the follower AI may use a row of a table (`FollowerAI` non-zero; 0 where the cell is missing).
     pub(super) fn follower_ai(&self, table: TacticsTable, row: i32) -> bool {
         self.cell(table.number(), "FollowerAI", row).is_some_and(|ai| ai != 0)
     }
