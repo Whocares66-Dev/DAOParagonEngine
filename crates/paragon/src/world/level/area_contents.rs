@@ -522,11 +522,7 @@ fn make_area_contents(
         // Its SPAWN (3), once, on the area's first visit (lib-agent-2: placed objects are added from the area's waiting list
         // before the party is placed; one restored gets none). Added after its load (0x0074EFE0) is done, as
         // `CCArea::ReadPlaceableList` (0x00683380) adds it: an instance whose EnabledEvents switches SPAWN off gets none.
-        if placed.saved.is_none() {
-            world.0.add_to_area(object);
-        } else {
-            world.0.mark_spawned(object);
-        }
+        world.0.enter_loaded(object, placed.saved.is_some());
         let (Some(d), Some(entity)) = (d.as_deref_mut(), entity) else {
             made.placeables += 1;
             continue;
@@ -765,6 +761,9 @@ fn make_area_contents(
                     .insert(crate::scripting::performer::play_rows::StartRow(row));
             }
         }
+        // Its team joined as its `SetLocation` joins it (`AddObjectToTeam` 0x00687980 at 0x0069703B), the team its instance or
+        // its save gave it.
+        world.0.add_to_team(object);
         // The load's last step (`CCCreature::OnCreated` 0x006C2010), after the equipment, whose equip events sheathe
         // (`refresh_wielded_weapons`): the PHYSICS_DISABLED local's controller count, its model loaded (`OnModelLoaded`
         // 0x006C04C0 in its first mode: a template with WeaponsDrawn raises the draws of both hands at once, with no clip, and

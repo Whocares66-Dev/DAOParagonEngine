@@ -7457,7 +7457,6 @@ gog,decision,note
 0x0067b3d0,replaced,"CCArea::GetRoomIdAt: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x0067b3f0,replaced,"CCArea::GetRoomByIndex: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x0067b4b0,replaced,CCArea::GetRoomCount: the rooms are core's world/rooms.rs graph (the room count is its length)
-0x0067b4f0,replaced,"KDCreatureTree::RemoveCreature: Removes a creature from the area's kd-tree of creatures (a spatial index for range queries): core's world scans its objects by id, with no tree to maintain."
 0x0067b810,replaced,"KDCreatureNode and KDCreatureBranch: the creature tree's node links, constructors and room masks (which only prune the walk); KdTree (combat/perception.rs) is built by recursion over a Vec and its room test is the creatures' view."
 0x0067b830,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067b900,not-needed,CResGFF::`scalar deleting destructor': destructor or thunk; Rust drops it.
@@ -7495,14 +7494,13 @@ gog,decision,note
 0x0067f420,replaced,CCArea::AddWaitingObjects: world/area.rs places the placeables then the creatures of the area as it loads
 0x0067f5c0,not-needed,CCArea::SetFocusObject: sets the render scene's focus object
 0x0067f5f0,replaced,CCArea::DestroyOwnedObjects: an area's owned objects are destroyed with it by World::destroy
-0x0067f660,left,"CCArea::ResortObjectByX: run by every kind's OnPositionChanged, so the list is always sorted by current x, which area_by_x rebuilds; differs only for a dangling id next to the moved object (a stale list the shipped game never builds) and for a moved object landing on exactly another's x, which keeps the side it came from where area_by_x keeps join order."
+0x0067f660,replaced,"CCArea::ResortObjectByX: the area keeps its x list (Area::by_x) and carries it to the objects' current x by a stable sort where it is read and once a frame (World::objects_by_x, carry_areas_by_x), since positions are written in many places; for one object's move the order is the exe's, an equal x never passed. A dangling id cannot be met: a destroyed object leaves the lists."
 0x0067f960,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067f9e0,not-needed,CCArea::RegisterMessageHandlers: registers the area's message handlers (the engine's message dispatch is Bevy messages)
 0x0067fb20,replaced,CCArea::DestroyMobileObject: World::destroy removes the object from its area
 0x0067fb70,replaced,CCArea::RemoveFromStaticObjectList: World::destroy and the index filter over the objects (in_index)
 0x0067fb90,replaced,CCArea::DestroyAllMobileObjects: World::destroy of every mobile object on an area's unload
 0x0067fbf0,replaced,CCArea::RemoveFromMobileObjectList: World::destroy and the index filter over the objects (in_index)
-0x0067fc10,replaced,CCArea::RemoveFromObjectLists: World::destroy and the index filter over the objects (in_index)
 0x0067fc80,replaced,"CCArea::MapTryFind<unsigned long long,std::vector<unsigned int>>: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x00680000,replaced,"StringMap<?>::FindOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006807b0,replaced,"Core::VectorReserveIfLarger<unsigned char>: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."

@@ -281,8 +281,7 @@ impl Functions<'_> {
     /// SetTeamId (`ScriptCommand::SETTEAMID` 0x0065BC30): the object and the int popped. Only where `GetObjectById`
     /// (0x005D5BE0) finds the object and its area (slot 0xA0) is found (`JZ` at 0x0065BC94: with none, no removal, no add and no store): the object is taken out
     /// of its area's team and put at the end of the new team's list (`CCArea::RemoveObjectFromTeam` 0x00687A50,
-    /// `AddObjectToTeam` 0x00687980, the CALL at 0x0065BCAD), which GetTeam lists in that order: the join's number,
-    /// kept in "team_seq". It writes the current team (+0x3C4) and not the original (+0x3C8), which a pooled
+    /// `AddObjectToTeam` 0x00687980, the CALL at 0x0065BCAD), which GetTeam lists in that order. It writes the current team (+0x3C4) and not the original (+0x3C8), which a pooled
     /// creature's reset (0x006AB900) puts back: the team the object had before its first change is kept.
     pub(crate) fn set_team_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
@@ -294,12 +293,11 @@ impl Functions<'_> {
         if !in_area {
             return Ok(());
         }
+        let before = self.world.team_of(o);
         if let Some(x) = self.world.get_mut(o) {
-            let before = x.state.get("team").copied().unwrap_or(-1);
             x.state.entry("team_original").or_insert(before);
-            x.state.insert("team", team);
         }
-        self.world.add_to_team(o);
+        self.world.change_team(o, team);
         Ok(())
     }
 
@@ -557,7 +555,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let party = w.party();
-        w.get_mut(party).unwrap().area = area;
+        w.put_in_area(party, area);
         assert!(call(&mut w, c, SET_TEAM_ID, &[O(party), I(4)]).is_empty());
         assert_eq!(w.get(party).unwrap().state.get("team"), None);
         assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(party)]), [I(-1)]);
@@ -660,7 +658,11 @@ mod tests {
         call(&mut w, outside, SET_TEAM_ID, &[O(outside), I(7)]);
         assert_eq!(call(&mut w, inside, GET_TEAM_ID, &[O(inside)]), [I(7)]);
         assert_eq!(call(&mut w, outside, GET_TEAM_ID, &[O(outside)]), [I(3)]);
-        assert!(w.get(outside).is_some_and(|o| !o.state.contains_key("team_seq")));
+        let module = w.module();
+        assert!(
+            w.area_lists(module)
+                .is_none_or(|a| a.team(ObjectType::Creature.type_byte(), 7).is_empty())
+        );
     }
 
     /// GetTeamId (0x0065BCD0): the object's current team (+0x3C4, read at 0x0065BD0F) as it is held, any int.

@@ -72,11 +72,13 @@ pub struct World {
     pub legend_visible: bool,
     /// What `now` was at the last perception update, for the stealth countdowns' milliseconds (perception.rs).
     pub perceive_clock: f64,
-    /// The areas' creature trees as the frame's rebuild left them (perception.rs's `rebuild_creature_trees`), which the
-    /// area's sphere query walks.
-    pub(crate) creature_trees: crate::game::combat::perception::CreatureTrees,
+    /// What each area keeps of the objects in it, by the area's id (`CCArea`'s lists, teams and creature tree:
+    /// [`crate::world::area_objects::Area`]).
+    pub(crate) areas: std::collections::BTreeMap<u32, crate::world::area_objects::Area>,
+    /// The module's tag index (`CCModule` +0x198): every tagged object, kept sorted by tag ([`crate::world::module::TagIndex`]).
+    pub(crate) tag_index: crate::world::module::TagIndex,
     /// Each area's creatures as the same rebuild found them (`SceneCreatures`): a walker's sweep meets its area's.
-    pub(crate) scene_creatures: crate::game::combat::perception::SceneCreatures,
+    pub(crate) scene_creatures: crate::world::area::creature_tree::SceneCreatures,
     /// The frame's number, moved on by `tick`: the objects' steps (`CCObject::StepCommands` 0x0073D320, once an update)
     /// are told apart by it, so a command whose sub-actions are done ends at a later step than the one that finished
     /// them (`World::complete`, `Object::finished`).
@@ -367,10 +369,6 @@ pub struct World {
     /// 0x006BAFE0 at 0x006BB37C, before its `~CCObject` finds none left). Taken by the host that draws them.
     pub vfx_removals: Vec<(u32, bool)>,
 
-    /// How many tag registrations there have been (`Object::registered`).
-    registrations: u64,
-    /// How many objects have joined an area (`Object::area_joined`).
-    area_joins: u64,
     /// The areas' creature pools (`CCArea` +0x1D0; pool.rs).
     pools: Vec<pool::AreaPool>,
     /// Whether an area's load has reached its step 5 (PRELOADEXIT delivered), where `CreatePoolCreatures` runs (0x006C9186).
@@ -529,7 +527,8 @@ impl Default for World {
             map_zoom: 0.0,
             legend_visible: false,
             perceive_clock: 0.0,
-            creature_trees: Default::default(),
+            areas: Default::default(),
+            tag_index: Default::default(),
             scene_creatures: Default::default(),
             step: 0,
             random: Randoms::default(),
@@ -622,8 +621,6 @@ impl Default for World {
             bark_clears: Vec::new(),
             vfx_removals: Vec::new(),
 
-            registrations: 0,
-            area_joins: 0,
             pools: Vec::new(),
             pools_due: false,
             area_lists: HashMap::new(),

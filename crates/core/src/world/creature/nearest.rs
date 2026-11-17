@@ -1,6 +1,4 @@
-//! `GetNearestObjects`' order and the area's creatures by x.
-
-use crate::world::state::object::ObjectType;
+//! What a GetNearestObject* asks for besides the type and the flags.
 
 /// What a GetNearestObject* asks for (the shared handler ScriptCommand::GetNearestObjects 0x00671510 serves 127 and 433
 /// to 436) besides the type and the flags: a tag (435; empty for the
@@ -21,33 +19,6 @@ impl Nearest {
             hostile: false,
         }
     }
-}
-
-/// Part of the nearest-object script commands: the ids of an area's objects in the order of its list sorted by x
-/// (CCArea +0x690, which those queries walk); equal x are in the reverse of the order they joined the area in: `AddToObjectLists`
-/// (0x00682450) inserts at `FindObjectIndexByX` (0x0067CD00), whose search goes right only of an element below the x (the
-/// `FCOMPP` at 0x0067CD7C and the `JP` at 0x0067CD83 take the right half for x above the element alone, so an equal one is
-/// gone left of), so a later one comes before an equal one. The list follows each object's current x, not its x when it
-/// joined: every kind's position change (`OnPositionChanged`: CCObject 0x00697AE0, CCCreature 0x006B5EF0, CCPlaceable
-/// 0x0074BB70, CCSoundObject 0x007C2010, CCAreaOfEffectObject 0x007E64A0) runs `ResortObjectByX` (0x0067F660), one insertion
-/// step that carries the object past each neighbour whose x is strictly beyond its own and stops at an equal one, so the
-/// list stays sorted. Only where a moved object lands on exactly another's x does history decide (it stays on the side it
-/// came from); the join order stands for it here. Core has no area type (an area is an id the world's objects carry), so
-/// the list is built from the world here, beside the commands that read it; every walk of +0x690 takes this order.
-///
-/// A projectile carries an area's id and is on no area's list: `CProjectile::Start` (0x007E8700) writes its +0x254
-/// (0x007E8728) and puts its model in the area's scene (`AddModelToArea` 0x007E69B0), and does not call `CCArea::AddObject`
-/// (0x0068BF90), the one caller of `AddToObjectLists`, itself called by `CCObject::SetLocation` (0x00696F90) alone.
-pub fn area_by_x(world: &crate::world::World, area: u32) -> Vec<u32> {
-    let mut sorted: Vec<(f32, u64, u32)> = world
-        .ids()
-        .into_iter()
-        .filter_map(|id| world.get(id))
-        .filter(|o| o.area == area && o.kind != ObjectType::Projectile)
-        .map(|o| (o.position.x, o.area_joined, o.id))
-        .collect();
-    sorted.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
-    sorted.into_iter().map(|(_, _, id)| id).collect()
 }
 
 #[cfg(test)]

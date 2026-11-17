@@ -468,7 +468,7 @@ pub fn add_area_object(
 /// there; the arrival's ENTER is the party's placement's ([`arrive`]), after the area's objects are in.
 pub fn enter_area(world: &mut World, area_object: u32) {
     let hero = world.hero();
-    crate::world::area_objects::add_to_object_lists(world, hero, area_object);
+    world.put_in_area(hero, area_object);
     world.enter(area_object);
 }
 
@@ -803,6 +803,7 @@ pub(crate) fn queue_handed_on(world: &mut World, area: u32, event: EventData) {
 
 #[cfg(test)]
 mod contract_tests;
+pub mod creature_tree;
 
 #[cfg(test)]
 mod tests {
@@ -1748,7 +1749,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let area = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
-        crate::world::area_objects::add_to_object_lists(&mut w, hero, area);
+        w.put_in_area(hero, area);
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
         (w, hero, a, area)
     }
@@ -1870,7 +1871,7 @@ mod tests {
     /// transition), what that queued taken off, and the hero controlled in `area`.
     fn at_the_load_steps(kind: i32) -> (World, u32, u32, u32) {
         let (mut w, hero, a, area) = area_with_two();
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         assert!(crate::game::party::selection::set_selection_list(&mut w, &[hero], true));
         w.begin_loading(kind);
         drained(&mut w);

@@ -1,17 +1,84 @@
-//! `CCModule`'s tag index: objects found by tag; and the module's own id.
+//! The module's tag index: every object in memory found by its tag, the latest registered first (GetObjectByTag, a
+//! transition's arrival waypoint); and the module's own id.
 
-use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
-use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
 
 /// The units of a tag the module's tag index holds (`CCModule::GetObjectsInAreaByTag` 0x00601860: `ECString::Left(tag, 0x40)` at
 /// 0x00601893; `ForScript_GetObjectByTag` 0x005FF450 cuts the same).
 pub const TAG_INDEX_UNITS: usize = 64;
 
+/// A tag as the index keeps it: its first [`TAG_INDEX_UNITS`] UTF-16 units.
+pub(crate) fn tag_units(tag: &str) -> Vec<u16> {
+    tag.encode_utf16().take(TAG_INDEX_UNITS).collect()
+}
+
+/// `ECString::EqualsNoCase` (0x004C0AA0) over two cut tags.
+pub(crate) fn units_equal_no_case(a: &[u16], b: &[u16]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(&x, &y)| {
+            let fold = |u: u16| u8::try_from(u).map_or(u, |b| u16::from(b.to_ascii_lowercase()));
+            fold(x) == fold(y)
+        })
+}
+
+/// The module's tag index (`CCModule` +0x198): every object's tag, cut to its first 64 UTF-16 units, with its id, kept
+/// sorted by tag with an ordinal, case-sensitive compare. An object is put in at the lower bound of its tag
+/// (`CCModule::SetNamedSlot` 0x00602650 through `FindTagIndex` 0x005FF370), so of equal tags the latest registered comes
+/// first. An object is registered as it is made or loaded (`CGameObjectArray::AddObject`), again at each SetTag (taken out,
+/// 0x00600270, and put back), and taken out as it is destroyed; a list swap destroys the old list's areas and objects, so
+/// the index holds what is in memory: the current list's areas and their objects, the party pool and what it holds, the
+/// module. The party object is never in it (`ForScript_GetObjectByTag` 0x005FF450 never answers it).
+#[derive(Clone, Debug, Default)]
+pub struct TagIndex {
+    entries: Vec<(Vec<u16>, u32)>,
+}
+
+impl TagIndex {
+    /// The first entry whose tag is not below `key`'s.
+    fn lower_bound(&self, key: &[u16]) -> usize {
+        self.entries.partition_point(|e| e.0.as_slice() < key)
+    }
+
+    /// `object` put in under `tag`, ahead of every other of that tag.
+    fn insert(&mut self, tag: &str, object: u32) {
+        let key = tag_units(tag);
+        let at = self.lower_bound(&key);
+        self.entries.insert(at, (key, object));
+    }
+
+    /// `object` taken out (`CCModule::RemoveObjectFromTagIndex`, 0x00600270's first half).
+    fn remove(&mut self, object: u32) {
+        self.entries.retain(|e| e.1 != object);
+    }
+
+    /// The objects registered under exactly `tag`, cut as the index holds it, in the index's order.
+    fn under(&self, tag: &str) -> impl Iterator<Item = u32> + '_ {
+        let key = tag_units(tag);
+        let at = self.lower_bound(&key);
+        self.entries[at..].iter().take_while(move |e| e.0 == key).map(|e| e.1)
+    }
+
+    /// The entries from the lower bound of `tag` on, as (tag units, id): the walk `GetObjectIdByTag` makes.
+    fn from(&self, tag: &str) -> (Vec<u16>, &[(Vec<u16>, u32)]) {
+        let key = tag_units(tag);
+        let at = self.lower_bound(&key);
+        (key, &self.entries[at..])
+    }
+
+    /// An object given another id (a load's rekey): its entry follows.
+    pub(crate) fn rekey(&mut self, old: u32, new: u32) {
+        for e in &mut self.entries {
+            if e.1 == old {
+                e.1 = new;
+            }
+        }
+    }
+}
+
 impl World {
-    /// An object's tag set as `SetTag` (0x006693E0) sets it: taken out of the module's tag index
-    /// and put back with the tag, so it is the latest of its tag (`register`).
+    /// An object's tag set as `SetTag` (0x006693E0) sets it: taken out of the module's tag index and put back with the tag,
+    /// so it is the latest of its tag ([`World::register`]).
     pub fn retag(&mut self, id: u32, tag: &str) {
         if let Some(o) = self.objects.get_mut(&id) {
             o.tag = tag.to_owned();
@@ -28,107 +95,32 @@ impl World {
         self.rekey(module, campaign_id); // 0x0060478C
     }
 
-    /// The `nth` object (from 0) with a tag, as GetObjectByTag (211) finds it in the module's tag
-    /// index (+0x198), read by lib-agent-2 (2026-10-18): the index is sorted by an ordinal,
-    /// case-sensitive compare of the tag, and an object is inserted at the lower bound of its tag
-    /// (0x005FF370, 0x00602650), before every entry of the same tag; the search answers entry
-    /// [lower bound + nth] (checked). So among equal tags the newest registration comes first:
-    /// one is made when an object is added and again at every SetTag, even to the same tag
-    /// (`Object::registered`). No active test and no type filter.
-    ///
-    /// The index holds the current area list's areas and their objects (a swap builds every area
-    /// of the new list, 0x006FABB0, and deletes the old list's, 0x006FBEE0, each object and area
-    /// leaving the index as it goes: checked for areas and creatures), and what outlives a swap:
-    /// the party pool's creatures and the items they hold (dev/PARTY.md, "A list swap"), and the
-    /// module. The host builds every area of the list at its load (`transition::areas_to_build`) and lets them all go at a
-    /// swap (`transition::areas_to_let_go`, then `unload`), so an object of an area of the list the party has not entered is
-    /// found as in the exe; the index is this filter over the objects there are: `in_index`. Where no list is known
-    /// (`current_list` none: a level shown alone, the tests) every object is searched.
+    /// The `nth` object (from 0) with a tag, as GetObjectByTag (211) finds it: entry [lower bound + nth] of the module's
+    /// tag index (`CCModule::ForScript_GetObjectByTag` 0x005FF450), so the latest registered first, whatever its type,
+    /// area or activity; none past the last of the tag.
     pub fn by_tag(&self, tag: &str, nth: usize) -> Option<u32> {
-        self.tagged(tag).get(nth).copied()
+        self.tag_index.under(tag).nth(nth)
     }
 
-    /// Every object `by_tag` finds with a tag, in its order.
-    /// The tag is compared exactly, case and all, each side cut to its first 64 UTF-16 units as
-    /// the index holds them, and the party is never found: it is not in the index
-    /// (`CCModule::ForScript_GetObjectByTag` 0x005FF450, DAOLib dev/script_commands/objects.md).
+    /// Every object [`World::by_tag`] finds with a tag, in its order.
     pub fn tagged(&self, tag: &str) -> Vec<u32> {
-        // Compared in place, with no copy of each object's tag: this runs over every object at each call (#333).
-        fn cut(t: &str) -> impl Iterator<Item = u16> + '_ {
-            t.encode_utf16().take(TAG_INDEX_UNITS)
-        }
-        let matching: Vec<&Object> = self
-            .objects
-            .values()
-            .filter(|o| o.kind != ObjectType::Party && cut(&o.tag).eq(cut(tag)))
-            .collect();
-        // The pool, a walk over every object too, only for a tag something has.
-        let pool = match &self.current_list {
-            Some(_) if !matching.is_empty() => crate::game::party::membership::pool(self),
-            _ => Vec::new(),
-        };
-        let mut found: Vec<(u64, u32)> = matching
-            .into_iter()
-            .filter(|o| self.in_index(o, &pool))
-            .map(|o| (o.registered, o.id))
-            .collect();
-        found.sort_unstable_by(|a, b| b.cmp(a));
-        found.into_iter().map(|(_, id)| id).collect()
-    }
-
-    /// Whether the exe's tag index would hold an object (`by_tag`): the module (and the party, which
-    /// `tagged` leaves out all the same); an
-    /// area of the current list; a creature of the party pool; an item by whoever holds it; any
-    /// other object by its area.
-    fn in_index(&self, o: &Object, pool: &[u32]) -> bool {
-        let Some(list) = &self.current_list else { return true };
-        let mut o = o;
-        // Bounded: an item held by an item is not expected, a cycle never.
-        for _ in 0..8 {
-            match o.kind {
-                ObjectType::Module | ObjectType::Party => return true,
-                ObjectType::Area => return o.list == *list,
-                _ if pool.contains(&o.id) => return true,
-                _ => {}
-            }
-            let holder = o.item.as_ref().map_or(OBJECT_INVALID, |i| i.owner);
-            let next = if holder != OBJECT_INVALID { holder } else { o.area };
-            match self.get(next) {
-                Some(n) => o = n,
-                None => return false,
-            }
-        }
-        false
+        self.tag_index.under(tag).collect()
     }
 
     /// `CCModule::GetObjectIdByTag` (0x005FF580): the `skip`th object (from 0) of type `kind` found by its tag without case
-    /// in the module's tag index (the objects `in_index` holds, sorted as `SetNamedSlot` 0x00602650 keeps them: by the cut
-    /// tag's units, case-sensitively, and of equal tags the newest registration first). The asked tag is cut as the index's
-    /// are (`ECString::Left` at 0x005FF5BF); the walk starts at its case-sensitive lower bound (`FindTagIndex`, 0x005FF5DC)
-    /// and stops at the first entry whose tag differs from it without case (`EqualsNoCase`, JZ at 0x005FF662), so an entry
-    /// that differs by case and sorts before the key is never reached, nor one past an entry of another tag. An entry of
-    /// another type is passed over and the walk goes on (0x005FF6CC); one of the type counts `skip` down (0x005FF6D5).
+    /// in the module's tag index. The asked tag is cut as the index's are (`ECString::Left` at 0x005FF5BF); the walk starts
+    /// at its case-sensitive lower bound (`FindTagIndex`, 0x005FF5DC) and stops at the first entry whose tag differs from
+    /// it without case (`EqualsNoCase`, JZ at 0x005FF662), so an entry that differs by case and sorts before the key is
+    /// never reached, nor one past an entry of another tag. An entry of another type is passed over and the walk goes on
+    /// (0x005FF6CC); one of the type counts `skip` down (0x005FF6D5).
     pub fn get_object_id_by_tag(&self, tag: &str, kind: ObjectType, skip: usize) -> Option<u32> {
-        use crate::world::transition::{tag_units, units_equal_no_case};
-        let pool = match &self.current_list {
-            Some(_) => crate::game::party::membership::pool(self),
-            None => Vec::new(),
-        };
-        let mut index: Vec<(Vec<u16>, u64, u32, ObjectType)> = self
-            .objects
-            .values()
-            .filter(|o| o.kind != ObjectType::Party && self.in_index(o, &pool))
-            .map(|o| (tag_units(&o.tag), o.registered, o.id, o.kind))
-            .collect();
-        index.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
-        let key = tag_units(tag);
-        let lower = index.partition_point(|e| e.0 < key);
-        index[lower..]
+        let (key, entries) = self.tag_index.from(tag);
+        entries
             .iter()
             .take_while(|e| units_equal_no_case(&e.0, &key))
-            .filter(|e| e.3 == kind)
+            .filter(|e| self.get(e.1).is_some_and(|o| o.kind == kind))
             .nth(skip)
-            .map(|e| e.2)
+            .map(|e| e.1)
     }
 
     /// `CCModule::GetWaypointIdByTag` (0x005FF890): the first waypoint of a tag ([`World::get_object_id_by_tag`] with the
@@ -137,14 +129,18 @@ impl World {
         self.get_object_id_by_tag(tag, ObjectType::Waypoint, 0)
     }
 
-    /// A tag registered again (SetTag, 0x00602650's insert after a removal): the object goes before
-    /// every other of its tag.
+    /// An object registered under its tag as it stands (`CCModule::AddObjectToTagIndex`, 0x00600270's second half): taken
+    /// out where it was and put in ahead of every other of its tag. The party is never registered.
     pub fn register(&mut self, id: u32) {
-        self.registrations += 1;
-        let at = self.registrations;
-        if let Some(o) = self.objects.get_mut(&id) {
-            o.registered = at;
+        self.tag_index.remove(id);
+        if let Some(o) = self.objects.get(&id).filter(|o| o.kind != ObjectType::Party) {
+            self.tag_index.insert(&o.tag, id);
         }
+    }
+
+    /// An object destroyed leaves the tag index.
+    pub(crate) fn unregister(&mut self, id: u32) {
+        self.tag_index.remove(id);
     }
 }
 
@@ -152,6 +148,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::math::Vec3;
+    use crate::scripting::value::OBJECT_INVALID;
 
     /// `CCModule::CCModule` (0x00604410): a loaded game's module takes the save's campaign ObjectID as its id (0x0060478C),
     /// and the world's module handle and the object under it follow.

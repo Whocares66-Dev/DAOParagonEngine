@@ -22,29 +22,16 @@ impl Functions<'_> {
         } else {
             1 << (crate::scripting::commands::GET_TEAM_DEFAULT_TYPE - 1)
         };
-        let wanted = (kind > 0).then(|| 1 << kind.ilog2());
+        let type_byte = crate::world::state::object::type_byte_of_bit(kind.max(0));
         // Only the module's current area's team (0x0066E638 CurrentArea, then CCArea::GetTeam 0x0066E3D0); none without one.
         let area = crate::game::party::selection::current_area(self.world); // CurrentArea called at 0x0066E631
-        let mut ids: Vec<(i32, u32)> = if team == -1 || area.is_none() {
-            Vec::new()
-        } else {
-            self.world
-                .ids()
-                .into_iter()
-                .filter_map(|id| {
-                    let o = self.world.get(id)?;
-                    (Some(o.kind.bit()) == wanted
-                        && Some(o.area) == area
-                        && o.state.get("team").copied().unwrap_or(-1) == team)
-                        .then(|| (o.state.get("team_seq").copied().unwrap_or(0), id))
-                })
-                .collect()
-        };
-        ids.sort_unstable();
-        m.push(Value::array(
-            OBJECTS,
-            ids.into_iter().map(|(_, id)| Value::Object(id)).collect(),
-        ));
+        let members: Vec<Value> = area
+            .and_then(|a| self.world.area_lists(a))
+            .map_or(&[][..], |a| a.team(type_byte, team))
+            .iter()
+            .map(|&id| Value::Object(id))
+            .collect();
+        m.push(Value::array(OBJECTS, members));
         Ok(())
     }
 

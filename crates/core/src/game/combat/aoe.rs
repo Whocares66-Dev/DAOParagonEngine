@@ -221,18 +221,17 @@ pub(crate) fn listed(world: &World, creature: u32, region: u32) -> bool {
 /// listed in the area of effect; none for an id that is not one. In the list's own order, the order the creatures joined
 /// the area (`AddToObjectLists` 0x00682450 adds a creature, type 6, 7 or 9, to it by 0x00682420, a push where absent: the call at 0x0068243f; the type switch
 /// of 0x00682450 reaches it at 0x00682480;
-/// the walk by index at 0x007E5E90, `GetCreaturesInside` 0x007E5E60, called at 0x00672DF9): [`crate::world::state::object::Object::area_joined`].
+/// the walk by index at 0x007E5E90, `GetCreaturesInside` 0x007E5E60, called at 0x00672DF9): [`World::mobile_objects`].
 pub(crate) fn creatures_in(world: &World, aoe: u32) -> Vec<u32> {
     let Some(area) = world.get(aoe).filter(|o| o.aoe.is_some()).map(|o| o.area) else {
         return Vec::new();
     };
-    let mut ids: Vec<u32> = world
-        .ids()
-        .into_iter()
-        .filter(|&c| world.get(c).is_some_and(|o| o.area == area) && listed(world, c, aoe))
-        .collect();
-    ids.sort_unstable_by_key(|&c| (world.get(c).map_or(0, |o| o.area_joined), c)); // 0x007E5E90: the list's order
-    ids
+    world
+        .mobile_objects(area)
+        .iter()
+        .copied()
+        .filter(|&c| listed(world, c, aoe))
+        .collect()
 }
 
 fn list_in(world: &mut World, creature: u32, region: u32, listed: bool) {
@@ -467,7 +466,7 @@ pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
 /// 0x007E64A0) takes the areas of effect attached to it to its new place inside the call ([`move_linked_objects`], CALL at
 /// 0x00697AE3); a placeable's does not follow it, as no list but a creature's holds any (`AttachToObject` 0x007E64D0). The rest of it is
 /// kept elsewhere: the area's list by x (`ResortObjectByX` 0x0067F660, the CALL at 0x00697B0C, only where `CCObject::Area`
-/// finds one) is [`crate::world::creature::nearest::area_by_x`], built from the current positions; the model's place (`AnimBase::SetPosition`
+/// finds one) is [`crate::world::World::objects_by_x`], built from the current positions; the model's place (`AnimBase::SetPosition`
 /// 0x00A5CD50) is the host's; the x and y attributes (+0x88, +0x98) are `Object::position` itself.
 ///
 /// `left` is the place the object was at before the move (`SetPosition` pushes it to slot 31, 0x00695540). For an area of
@@ -879,7 +878,7 @@ const SCAN_MARGIN: f32 = 0.5;
 /// The enter and exit scan (0x007E5950), run when an area of effect joins its area (0x007E63F9), moves (slot 31, +0x7C,
 /// 0x007E64A0, which `CCObject::SetPosition` 0x00695540 calls with the centre it left) and is attached again
 /// (0x007E5E46). Nothing for one in no area (`GetArea` slot 0xA0 null, 0x007E5977). It walks the area's list by x
-/// (+0x690, [`crate::world::creature::nearest::area_by_x`]) from the first index whose x is not below the least x of the centres
+/// (+0x690, [`crate::world::World::objects_by_x`]) from the first index whose x is not below the least x of the centres
 /// less the radius and 0.5 (`FindObjectIndexByX` 0x0067CD00, [`crate::world::area_index::find_index_by_x`]; where it finds none,
 /// every object below, the index stays the 0 it was set to at 0x007E59C7 and the whole list is walked), and stops after an
 /// object, not inside, whose x is more than the radius past the greatest (0x007E5CB3). An object not there, not active
@@ -900,7 +899,7 @@ pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<Vec3
     };
     let centre = centre.unwrap_or(own);
     let (low, high) = from.map_or((centre.x, centre.x), |f| (f.x.min(centre.x), f.x.max(centre.x)));
-    let list = crate::world::creature::nearest::area_by_x(world, area);
+    let list = world.objects_by_x(area);
     let x_of = |id: u32| world.get(id).map(|o| o.position.x);
     let start = crate::world::area_index::find_index_by_x(&list, low - radius - SCAN_MARGIN, x_of).unwrap_or(0);
     for &id in &list[start..] {
@@ -2543,7 +2542,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let mut e = aoe_effect(1);
         assert_eq!(apply_handler(&mut w, c, &mut e), AreaOfEffectApplied::Made);
-        w.get_mut(c).unwrap().area = module;
+        w.put_in_area(c, module);
         e.visual = crate::game::effects::Visual::None;
         assert_eq!(apply_handler(&mut w, c, &mut e), AreaOfEffectApplied::MadeAlready);
         assert!(!e.visual.is_made());
@@ -2749,7 +2748,7 @@ mod tests {
     fn area_0x00695180_none_makes_remove_from_area_raise_nothing() {
         let mut w = World::default();
         let (plate, c, aoe) = plate_stood_on(&mut w);
-        w.get_mut(aoe).unwrap().area = OBJECT_INVALID;
+        w.put_in_area(aoe, OBJECT_INVALID);
         assert!(leave(&mut w, plate).is_empty());
         assert!(w.get(c).unwrap().creature.regions.contains(&aoe));
     }
@@ -2761,7 +2760,7 @@ mod tests {
     fn area_0x00695180_naming_no_area_makes_remove_from_area_raise_nothing() {
         let mut w = World::default();
         let (plate, c, aoe) = plate_stood_on(&mut w);
-        w.get_mut(aoe).unwrap().area = plate;
+        w.put_in_area(aoe, plate);
         assert!(leave(&mut w, plate).is_empty());
         assert!(w.get(c).unwrap().creature.regions.contains(&aoe));
     }
@@ -2777,7 +2776,7 @@ mod tests {
         assert_eq!(w.get(aoe).unwrap().area, OBJECT_INVALID);
         let mut w = World::default();
         let (plate, _, aoe) = plate_stood_on(&mut w);
-        w.get_mut(aoe).unwrap().area = 0x7fff_0001;
+        w.put_in_area(aoe, 0x7fff_0001);
         leave(&mut w, plate);
         assert_eq!(w.get(aoe).unwrap().area, OBJECT_INVALID);
     }
@@ -2937,7 +2936,8 @@ mod tests {
         let (owner, near, aoe) = linked(&mut w, false);
         let area = w.get(aoe).unwrap().area;
         Functions::new(&mut w).set_position(aoe, Vec3::new(12.0, 0.0, 0.0), false);
-        let order: Vec<u32> = crate::world::creature::nearest::area_by_x(&w, area)
+        let order: Vec<u32> = w
+            .objects_by_x(area)
             .into_iter()
             .filter(|&id| [owner, near, aoe].contains(&id))
             .collect();
@@ -2951,7 +2951,7 @@ mod tests {
     fn on_position_changed_0x007e64a0_scans_nothing_in_no_area() {
         let mut w = World::default();
         let (_, near, aoe) = linked(&mut w, false);
-        w.get_mut(aoe).unwrap().area = OBJECT_INVALID;
+        w.put_in_area(aoe, OBJECT_INVALID);
         let waiting = w.waiting();
         Functions::new(&mut w).set_position(aoe, Vec3::new(10.0, 0.0, 0.0), false);
         assert!(!listed(&w, near, aoe));
@@ -3015,7 +3015,7 @@ mod tests {
         let mut w = World::default();
         let (area, plate, near, _) = placeable_with_aoe(&mut w);
         let order = |w: &World| {
-            crate::world::creature::nearest::area_by_x(w, area)
+            w.objects_by_x(area)
                 .into_iter()
                 .filter(|&id| id == plate || id == near)
                 .collect::<Vec<_>>()
@@ -3282,7 +3282,7 @@ mod tests {
         let aoe = the_aoe(&w).expect("an area of effect made");
         frame(&mut w, 16);
         assert_eq!(call(&mut w, c, IS_IN_AOE, &[O(c), O(aoe)]), [I(1)]);
-        w.get_mut(aoe).unwrap().area = 0x7fff_0001;
+        w.put_in_area(aoe, 0x7fff_0001);
         // The plate's update before the time passes: its timer's step counts from here.
         assert!(expire(&mut w).is_empty());
         w.now = 31.0;
@@ -3625,7 +3625,7 @@ mod tests {
         assert_eq!(got, vec![printed(ENTER, OBJECT_INVALID, near, 0, aoe, true)]);
 
         // Another area: the area of effect goes with it.
-        w.get_mut(owner).unwrap().area = elsewhere;
+        w.put_in_area(owner, elsewhere);
         {
             let mut scripts = Table;
             let mut f = Functions::new(&mut w);
@@ -3649,7 +3649,7 @@ mod tests {
                 objects: vec![aoe],
                 ..Default::default()
             });
-        w.get_mut(owner).unwrap().area = area;
+        w.put_in_area(owner, area);
         frame(&mut w, 16);
         let o = w.get(aoe).unwrap();
         assert_eq!(
@@ -3668,7 +3668,7 @@ mod tests {
     /// An object of `kind` put in `area` at `at` (joining its list now, `AddToObjectLists` 0x00682450), alive.
     fn joined_at(w: &mut World, kind: ObjectType, area: u32, at: Vec3) -> u32 {
         let id = w.add(kind, "o", "o", OBJECT_INVALID, at);
-        crate::world::area_objects::add_to_object_lists(w, id, area);
+        w.put_in_area(id, area);
         w.set_dead_for_test(id, false);
         id
     }
@@ -3723,7 +3723,7 @@ mod tests {
     fn scan_creatures_0x007e5950_in_no_area_scans_nothing() {
         let (mut w, _) = scan_world();
         let c = joined_at(&mut w, ObjectType::Creature, OBJECT_INVALID, Vec3::ZERO);
-        w.get_mut(c).unwrap().area = OBJECT_INVALID;
+        w.put_in_area(c, OBJECT_INVALID);
         let aoe = sphere_at(&mut w, OBJECT_INVALID, 0.0, 1.0);
         scan_area_of_effect(&mut w, aoe, None, None);
         assert!(!listed(&w, c, aoe));
@@ -4128,7 +4128,8 @@ mod tests {
         let (mut w, area, _, _, aoe) = placing(false);
         let later = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(4.0, 0.0, 0.0));
         place(&mut w, aoe);
-        let by_x: Vec<u32> = crate::world::creature::nearest::area_by_x(&w, area)
+        let by_x: Vec<u32> = w
+            .objects_by_x(area)
             .into_iter()
             .filter(|id| [aoe, later].contains(id))
             .collect();
@@ -4230,7 +4231,7 @@ mod tests {
         let aoe = at_location(&mut w, area, CELL_10, 1.0);
         sync_walk_grid(&w, &mut g, area);
         assert_eq!(g.placeable_count(10, 10), 1);
-        w.get_mut(aoe).unwrap().area = OBJECT_INVALID;
+        w.put_in_area(aoe, OBJECT_INVALID);
         assert!(walk_grid_stale(&w, &g, area));
         sync_walk_grid(&w, &mut g, area);
         assert!(!g.area_of_effect_marked(aoe));
@@ -4414,7 +4415,7 @@ mod tests {
     #[test]
     fn update_0x007e4af0_clears_the_placing_of_one_in_its_owners_area_already() {
         let (mut w, area, _, _, aoe) = pending_placing();
-        w.get_mut(aoe).unwrap().area = area;
+        w.put_in_area(aoe, area);
         let waiting = w.waiting();
         update(&mut w, aoe, 16.0);
         assert_eq!(w.get(aoe).unwrap().position, Vec3::ZERO);
@@ -4427,7 +4428,7 @@ mod tests {
     #[test]
     fn update_0x007e4af0_runs_the_heartbeat_once_at_its_first_update() {
         let (mut w, area, _, owner, aoe) = pending_placing();
-        w.get_mut(aoe).unwrap().area = area;
+        w.put_in_area(aoe, area);
         {
             let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
             a.heartbeat_pending = true;
@@ -4754,7 +4755,7 @@ mod trigger_membership_tests {
     #[test]
     fn refresh_trigger_membership_does_nothing_without_an_area_0x006b2fa6() {
         let (mut w, trigger, c) = plate(Vec3::new(0.5, 0.0, 0.0));
-        w.get_mut(c).unwrap().area = crate::scripting::value::OBJECT_INVALID;
+        w.put_in_area(c, crate::scripting::value::OBJECT_INVALID);
         set_position(&mut w, c, 0.4);
         assert!(kinds(&mut w, trigger).is_empty());
         assert!(!is_in(&mut w, c, trigger));

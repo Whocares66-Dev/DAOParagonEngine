@@ -246,18 +246,17 @@ impl Functions<'_> {
         // 0x006AB9F6: the creature's area (slot 0xA0), when it has one, takes it out of its team (RemoveObjectFromTeam) and the
         // current team becomes the original (0x006AB9FB, unconditional: a creature never changed has none recorded, its
         // original is its current team, so the copy is then no change) and puts it back at the end of that team's list
-        // (AddObjectToTeam), as `SetTeamId` renews the join's number.
+        // (AddObjectToTeam), as `SetTeamId` does.
         // With no area (slot 0xA0 null, `JZ 0x006ABA10` at 0x006AB9EA: `GetArea` 0x00695CD0 answers null too where the area
         // id names an object that is not an area) the team is left as it is: the copy of the original into the current
         // team is made inside the area's branch.
-        let in_area = self.world.area(id).is_some();
-        if let Some(o) = self.world.get_mut(id).filter(|_| in_area)
-            && let Some(&original) = o.state.get("team_original")
-        {
-            o.state.insert("team", original);
-        }
-        if in_area {
-            self.world.add_to_team(id);
+        if self.world.area(id).is_some() {
+            let original = self
+                .world
+                .get(id)
+                .and_then(|o| o.state.get("team_original").copied())
+                .unwrap_or_else(|| self.world.team_of(id));
+            self.world.change_team(id, original);
         }
         // 0x006ABA30: slot 0xB0, `Play(1, 1.0, -1.0, 1)`, after the reset whatever it did: the idle row at once, which the
         // host plays (`World::idle_plays`).

@@ -38,6 +38,11 @@ pub enum ObjectType {
     MapPatch,
 }
 
+/// The exe's type byte of an `OBJECT_TYPE_*` bit: the bit's place plus one; 0 for no bit.
+pub fn type_byte_of_bit(bit: i32) -> u8 {
+    if bit > 0 { (bit.ilog2() + 1) as u8 } else { 0 }
+}
+
 impl ObjectType {
     /// Whether the exe gives its class a script variable table and a current-event slot: an area and the module by their own
     /// type bytes, any other object by a cast that answers itself for `CCObject` and what derives from it and nothing for the
@@ -65,6 +70,12 @@ impl ObjectType {
             ObjectType::MapPatch => 65536,
             ObjectType::Map => 262144,
         }
+    }
+
+    /// Its type byte as the exe holds it (`CGameObject` +0x14): the `OBJECT_TYPE_*` bit's place plus one (a creature's 32 is
+    /// 6), which an area's team maps are keyed by (`CCArea::GetTeamMapForType` 0x006863C0).
+    pub fn type_byte(self) -> u8 {
+        type_byte_of_bit(self.bit())
     }
 
     /// Whether the exe's object is a `CCObject`, which `CClientExoApp::GetObjectById` (0x005D5BE0) answers through the
@@ -118,13 +129,6 @@ pub struct Object {
     /// at +0x2DC): a command under way whose list is empty is done and ends with success at the head of the object's
     /// next step (`StepCommands` 0x0073D320 at 0x0073D360), unless a clear takes it first.
     pub sub_actions: crate::game::carry_out::SubActionList,
-    /// Its place in the tag index's order (`World::by_tag`): the world's registration count when
-    /// it was added or last given a tag, the newest first among equal tags.
-    pub registered: u64,
-    /// The order it joined its area in: the world's join count when it was added or last put in another area
-    /// (`CCArea::AddToMobileObjectList` 0x00682420 pushes a creature on the area's +0x680 list where it is not, so the
-    /// list is in this order). [`add_to_object_lists`] gives it.
-    pub area_joined: u64,
     /// An area's area list, the campaign's group of areas it is built with (`World::by_tag`); empty
     /// for none known and for every other object.
     pub list: String,
@@ -818,9 +822,9 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let gone = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.destroy(gone);
-        w.get_mut(c).unwrap().area = OBJECT_INVALID;
+        w.put_in_area(c, OBJECT_INVALID);
         assert_eq!(w.area(c), None);
-        w.get_mut(c).unwrap().area = gone;
+        w.put_in_area(c, gone);
         assert_eq!(w.area(c), None);
         assert_eq!(w.area(gone), None);
         assert_eq!(w.area(OBJECT_INVALID), None);
@@ -835,11 +839,11 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().area = p;
+        w.put_in_area(c, p);
         assert_eq!(w.area(c), None);
-        w.get_mut(c).unwrap().area = other;
+        w.put_in_area(c, other);
         assert_eq!(w.area(c), None);
-        w.get_mut(c).unwrap().area = area;
+        w.put_in_area(c, area);
         assert_eq!(w.area(c), Some(area));
     }
 }

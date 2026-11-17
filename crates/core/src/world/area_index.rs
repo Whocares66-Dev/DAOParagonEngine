@@ -1,5 +1,5 @@
-//! An area's own indexes as rules on plain data (the exe's CCArea and WorldDatabase): the X-sorted object list that spatial queries
-//! walk, the team maps, the door pairs between rooms, the importance filter, and a world database's id pool. The host keeps the
+//! An area's own indexes as rules on plain data (the exe's CCArea and WorldDatabase): the search of the X-sorted object list that
+//! spatial queries walk, the team maps, the door pairs between rooms, the importance filter, and a world database's id pool. The host keeps the
 //! objects; these take what they need to read of them (an object's X, whether an id still names one) as closures.
 
 use crate::math::Vec3;
@@ -26,43 +26,6 @@ pub fn find_index_by_x(ids: &[u32], x: f32, x_of: impl Fn(u32) -> Option<f32>) -
             hi = mid;
         } else {
             lo = mid + 1; // 0x0067CD8D
-        }
-    }
-}
-
-/// An object whose X changed put back in order (`CCArea::ResortObjectByX` 0x0067F660): it moves one step at a time toward its place,
-/// and stops at an object the world no longer has (`GetCCObjectById` 0x0067AE90 null, 0x0067F74C and 0x0067F887). The first
-/// neighbour picks the side, and only one side is walked: where there is a next object and it is missing or its X is below the
-/// object's (0x0067F6FB to 0x0067F70C), the object goes right while the next one's X is below its own (0x0067F75C to 0x0067F763),
-/// and so a missing next one leaves it where it is; else it goes left while the previous one's X is above its own (0x0067F810 to
-/// 0x0067F89E). An equal X is never passed. Nothing if the id is not in the list (`VectorIndexOf` 0x0063C4B0, 0x0067F6AC).
-pub fn resort_by_x(ids: &mut [u32], id: u32, x_of: impl Fn(u32) -> Option<f32>) {
-    let Some(mut at) = ids.iter().position(|&i| i == id) else {
-        return;
-    };
-    let Some(x) = x_of(id) else { return };
-    let rightward = ids
-        .get(at + 1)
-        .is_some_and(|&next| x_of(next).is_none_or(|next| x > next));
-    if rightward {
-        while at + 1 < ids.len() {
-            match x_of(ids[at + 1]) {
-                Some(next) if x > next => {
-                    ids.swap(at, at + 1);
-                    at += 1;
-                }
-                _ => break,
-            }
-        }
-        return;
-    }
-    while at > 0 {
-        match x_of(ids[at - 1]) {
-            Some(prev) if prev > x => {
-                ids.swap(at, at - 1);
-                at -= 1;
-            }
-            _ => break,
         }
     }
 }
@@ -302,7 +265,7 @@ pub fn saved_creature_is_made(world: &crate::world::World, id: u32) -> bool {
 
 /// An area's team maps, one per object type: a team number to the objects on it (`CCArea::GetTeamMapForType` 0x006863C0,
 /// `AddObjectToTeam` 0x00687980, `RemoveObjectFromTeam` 0x00687A50). Team -1 is none and is never kept.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct TeamMaps {
     teams: HashMap<(u8, i32), Vec<u32>>,
 }
@@ -331,6 +294,13 @@ impl TeamMaps {
 
     pub fn members(&self, kind: u8, team: i32) -> &[u32] {
         self.teams.get(&(kind, team)).map_or(&[], Vec::as_slice)
+    }
+
+    /// An object given another id (a load's rekey): its entries follow.
+    pub fn rekey(&mut self, old: u32, new: u32) {
+        for id in self.teams.values_mut().flatten().filter(|id| **id == old) {
+            *id = new;
+        }
     }
 }
 
@@ -541,104 +511,6 @@ mod tests {
         assert_eq!(find_index_by_x(&[1], 1.0, xs(&table)), Some(0));
         assert_eq!(find_index_by_x(&[1], 0.5, xs(&table)), Some(0));
         assert_eq!(find_index_by_x(&[1], 1.5, xs(&table)), None);
-    }
-
-    // The X-sorted list is what spatial queries binary-search: resorting one moved object keeps it sorted.
-    #[test]
-    fn resort_restores_order_and_search_finds_first_not_below() {
-        let mut table = vec![(1, 0.0), (2, 1.0), (3, 2.0), (4, 3.0)];
-        let mut ids = vec![1, 2, 3, 4];
-        table[0].1 = 2.5;
-        resort_by_x(&mut ids, 1, xs(&table));
-        assert_eq!(ids, vec![2, 3, 1, 4]);
-        table[3].1 = -1.0;
-        resort_by_x(&mut ids, 4, xs(&table));
-        assert_eq!(ids, vec![4, 2, 3, 1]);
-        assert_eq!(find_index_by_x(&ids, 1.0, xs(&table)), Some(1));
-        assert_eq!(find_index_by_x(&ids, 9.0, xs(&table)), None);
-        assert_eq!(find_index_by_x(&[], 0.0, xs(&table)), None);
-    }
-
-    /// 0x0067F75C-0x0067F7F9: an object whose x grew moves right past each next one whose x is below its own, one swap at a
-    /// time, the others keeping their order.
-    #[test]
-    fn resort_object_by_x_0x0067f660_moves_right_past_smaller_x() {
-        let table = [(1, 5.0), (2, 1.0), (3, 2.0), (4, 3.0), (5, 6.0)];
-        let mut ids = vec![1, 2, 3, 4, 5];
-        resort_by_x(&mut ids, 1, xs(&table));
-        assert_eq!(ids, [2, 3, 4, 1, 5]);
-    }
-
-    /// 0x0067F893-0x0067F943: an object whose x shrank moves left past each previous one whose x is above its own.
-    #[test]
-    fn resort_object_by_x_0x0067f660_moves_left_past_greater_x() {
-        let table = [(1, 0.0), (2, 2.0), (3, 3.0), (4, 4.0), (5, 1.0)];
-        let mut ids = vec![1, 2, 3, 4, 5];
-        resort_by_x(&mut ids, 5, xs(&table));
-        assert_eq!(ids, [1, 5, 2, 3, 4]);
-    }
-
-    /// The strict compares at 0x0067F763 and 0x0067F89E: an equal x is not passed, so the object stays on the side it came from.
-    #[test]
-    fn resort_object_by_x_0x0067f660_never_passes_an_equal_x() {
-        let table = [(1, 3.0), (2, 1.0), (3, 3.0), (4, 5.0)];
-        let mut ids = vec![1, 2, 3, 4];
-        resort_by_x(&mut ids, 1, xs(&table));
-        assert_eq!(ids, [2, 1, 3, 4], "from the left: before the equal one");
-        let table = [(1, 1.0), (2, 3.0), (3, 5.0), (4, 3.0)];
-        let mut ids = vec![1, 2, 3, 4];
-        resort_by_x(&mut ids, 4, xs(&table));
-        assert_eq!(ids, [1, 2, 4, 3], "from the right: after the equal one");
-    }
-
-    /// 0x0067F6DF-0x0067F70C: the first neighbour picks one side. A missing next object sends the walk right, where it stops at
-    /// once (0x0067F74C), so the object does not go left even past a previous x above its own; with a next object at or above
-    /// it, it goes left.
-    #[test]
-    fn resort_object_by_x_0x0067f660_walks_the_side_its_next_neighbour_picks() {
-        let table = [(1, 0.0), (2, 4.0), (3, 2.0)];
-        let mut ids = vec![1, 2, 3, 99];
-        resort_by_x(&mut ids, 3, xs(&table));
-        assert_eq!(ids, [1, 2, 3, 99], "next missing: no move left");
-        let table = [(1, 0.0), (2, 4.0), (3, 2.0), (4, 7.0)];
-        let mut ids = vec![1, 2, 3, 4];
-        resort_by_x(&mut ids, 3, xs(&table));
-        assert_eq!(ids, [1, 3, 2, 4], "next above: left");
-    }
-
-    /// GetCCObjectById null at 0x0067F74C and 0x0067F887: the walk stops before an id the world no longer has, on either side.
-    #[test]
-    fn resort_object_by_x_0x0067f660_stops_at_a_missing_object() {
-        let table = [(1, 9.0), (2, 1.0), (4, 2.0)];
-        let mut ids = vec![1, 2, 99, 4];
-        resort_by_x(&mut ids, 1, xs(&table));
-        assert_eq!(ids, [2, 1, 99, 4], "right");
-        let table = [(1, 5.0), (3, 6.0), (4, 0.0), (5, 9.0)];
-        let mut ids = vec![1, 99, 3, 4, 5];
-        resort_by_x(&mut ids, 4, xs(&table));
-        assert_eq!(ids, [1, 99, 4, 3, 5], "left");
-    }
-
-    /// VectorIndexOf -1 (0x0067F6AC): an id not in the list leaves it as it is, whatever the x of the object it names.
-    #[test]
-    fn resort_object_by_x_0x0067f660_leaves_the_list_for_an_unlisted_id() {
-        let table = [(1, 0.0), (2, 9.0), (3, 2.0), (7, -5.0)];
-        let mut ids = vec![1, 2, 3];
-        resort_by_x(&mut ids, 7, xs(&table));
-        assert_eq!(ids, [1, 2, 3]);
-    }
-
-    /// 0x0067F70C then 0x0067F842: an object between a previous x below its own and a next x above it stays; 0x0067F6DF then
-    /// 0x0067F812: so does one alone in the list.
-    #[test]
-    fn resort_object_by_x_0x0067f660_leaves_a_placed_or_lone_object() {
-        let table = [(1, 0.0), (2, 9.0), (3, 2.0)];
-        let mut sorted = vec![1, 3, 2];
-        resort_by_x(&mut sorted, 3, xs(&table));
-        assert_eq!(sorted, [1, 3, 2]);
-        let mut alone = vec![2];
-        resort_by_x(&mut alone, 2, xs(&table));
-        assert_eq!(alone, [2]);
     }
 
     // A nearest-objects query returns the wanted kinds only, nearest first, and stops early without missing a nearer one.

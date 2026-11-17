@@ -35,8 +35,6 @@ impl World {
         let Some(id) = self.ids.take(wanted, |i| objects.contains_key(&i)) else {
             return OBJECT_INVALID;
         };
-        self.registrations += 1;
-        self.area_joins += 1;
         let list = if kind == ObjectType::Area {
             self.list_named(resref)
                 .or_else(|| self.list_named(tag))
@@ -58,8 +56,6 @@ impl World {
                 active: true,
                 deactivating: false,
                 sub_actions: Default::default(),
-                registered: self.registrations,
-                area_joined: self.area_joins,
                 list,
                 script: String::new(),
                 locals: Locals::default(),
@@ -106,6 +102,9 @@ impl World {
         if kind.is_object() {
             self.visible_order.push(id);
         }
+        // Registered under its tag as it is made (`CGameObjectArray::AddObject`), and in the lists of the area it is made in.
+        self.register(id);
+        self.join_lists(id, area);
         if kind == ObjectType::Placeable
             && let Some(p) = self.objects.get_mut(&id)
         {
@@ -154,6 +153,8 @@ impl World {
         self.objects.insert(new, o);
         self.ids.reserve(new);
         self.slice.rekey(old, new);
+        self.tag_index.rekey(old, new);
+        self.rekey_in_area(old, new);
         for slot in [&mut self.hero, &mut self.module, &mut self.party] {
             if *slot == old {
                 *slot = new;
@@ -294,6 +295,9 @@ impl World {
         for aoe in areas {
             crate::game::combat::aoe::area_of_effect_effect_ended(self, aoe);
         }
+        // Out of the module's tag index and its area's lists (`~CCObject` 0x0069A140: 0x00600270, `RemoveFromArea`).
+        self.unregister(id);
+        self.forget_in_area(id);
         let o = self.objects.remove(&id)?;
         self.destroyed.push(id);
         // ~CCObject (0x0069A140) ends every bark the object owns or takes part in, its voice's fade cut (`Clear(id, 0, 1)`).

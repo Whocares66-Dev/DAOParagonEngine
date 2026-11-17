@@ -5,7 +5,6 @@
 
 use crate::math::Vec3;
 use crate::world::World;
-use crate::world::area_objects::add_to_object_lists;
 
 /// A post-campaign save's kind as the loading state carries it ([`crate::save::ask::SaveKind::PostCampaign`]).
 const SAVE_KIND_POST_CAMPAIGN: i32 = crate::save::ask::SaveKind::PostCampaign as i32;
@@ -29,24 +28,6 @@ pub fn find_waypoint(world: &World, waypoint: &str) -> Option<(Vec3, crate::math
     }
     let found = world.get(world.get_waypoint_id_by_tag(waypoint)?)?;
     Some((found.position, found.rotation))
-}
-
-/// The tag index keeps the first 0x40 UTF-16 units of a tag (`ECString::Left` with 0x40 at 0x005FF5B2, 0x005FF5BF in
-/// `GetObjectIdByTag`; `SetNamedSlot` 0x00602650 stores its entry's tag the same way).
-const TAG_INDEX_UNITS: usize = 0x40;
-
-/// A tag as the index keeps it: its first [`TAG_INDEX_UNITS`] UTF-16 units.
-pub(crate) fn tag_units(tag: &str) -> Vec<u16> {
-    tag.encode_utf16().take(TAG_INDEX_UNITS).collect()
-}
-
-/// `ECString::EqualsNoCase` (0x004C0AA0) over two cut tags.
-pub(crate) fn units_equal_no_case(a: &[u16], b: &[u16]) -> bool {
-    a.len() == b.len()
-        && a.iter().zip(b).all(|(&x, &y)| {
-            let fold = |u: u16| u8::try_from(u).map_or(u, |b| u16::from(b.to_ascii_lowercase()));
-            fold(x) == fold(y)
-        })
 }
 
 /// The screen the engine shows: LightLoading when the area is in the list in memory (state 5), Loading when another list is
@@ -336,7 +317,7 @@ pub fn place_party(
         .filter(|m| *m != hero && !members.contains(m))
         .collect();
     for m in rest {
-        add_to_object_lists(world, m, area);
+        world.put_in_area(m, area);
         crate::world::state::object::set_object_active(world, m, false); // CCObject::SetActive 0x00698CD0
     }
     let swapped = world.party_state.follow.swapped;
@@ -360,7 +341,6 @@ pub fn place_party(
             spot = found;
             moved = true;
         }
-        add_to_object_lists(world, member, area);
         if let Some(o) = world.get_mut(member) {
             o.position = spot;
             o.set_facing(arrival.facing);
@@ -370,6 +350,7 @@ pub fn place_party(
             // silent, so it is cleared here.
             o.deactivating = false;
         }
+        world.put_in_area(member, area);
         // sf-creatures (#18): placed, so that a member already drawn (one the area itself places, entered again: the camp's
         // Alistair, Daveth and Jory back from the Wilds, drawn by spawn_area where the script world had them, in the area left)
         // is moved to its slot rather than its old place copied back from its entity (places_to_world).
@@ -702,7 +683,7 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let arrival = Arrival {
             at: Vec3::new(10.0, 20.0, 0.5),
             right: Vec3::new(1.0, 0.0, 0.0),
@@ -729,7 +710,7 @@ mod tests {
         let hero = world.hero();
         let old = world.add(ObjectType::Area, "old", "old", world.module(), Vec3::ZERO);
         let new = world.add(ObjectType::Area, "new", "new", world.module(), Vec3::ZERO);
-        world.get_mut(hero).unwrap().area = old;
+        world.put_in_area(hero, old);
         let mut ids = Vec::new();
         for (tag, state) in [("active", 1), ("away", 3)] {
             let id = world.add(ObjectType::Creature, tag, tag, old, Vec3::new(5.0, 5.0, 0.0));
@@ -740,7 +721,7 @@ mod tests {
             crate::game::party::membership::set_follower_state(&mut world, id, state);
             ids.push(id);
         }
-        world.get_mut(hero).unwrap().area = new;
+        world.put_in_area(hero, new);
         let arrival = Arrival {
             at: Vec3::new(10.0, 20.0, 0.0),
             right: Vec3::new(1.0, 0.0, 0.0),
@@ -762,10 +743,10 @@ mod tests {
         let hero = world.hero();
         let old = world.add(ObjectType::Area, "old", "old", world.module(), Vec3::ZERO);
         let new = world.add(ObjectType::Area, "new", "new", world.module(), Vec3::ZERO);
-        world.get_mut(hero).unwrap().area = old;
+        world.put_in_area(hero, old);
         let ally = world.add(ObjectType::Creature, "ally", "ally", old, Vec3::new(5.0, 5.0, 0.0));
         crate::game::party::membership::set_follower_state(&mut world, ally, 1);
-        world.get_mut(hero).unwrap().area = new;
+        world.put_in_area(hero, new);
         (world, hero, ally)
     }
 
@@ -830,7 +811,7 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let arrival = Arrival {
             at: Vec3::new(10.0, 20.0, 0.5),
             right: Vec3::new(1.0, 0.0, 0.0),
@@ -968,7 +949,7 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         world.begin_loading(LIGHT_LOADING);
         let arrival = Arrival {
             at: Vec3::new(4.0, 6.0, 1.0),
@@ -989,7 +970,7 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         world.begin_loading(LIGHT_LOADING);
         assert!(!world.should_update_lod(false));
         place_party(&mut world, arrival(), |_, _, spot| Some(spot));
@@ -1739,11 +1720,8 @@ mod area_list_step_tests {
     fn an_object_of_an_area_of_the_list_not_entered_is_found_by_tag() {
         let (mut w, _) = campaign();
         let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        let d = w.add(ObjectType::Area, "d", "d", w.module(), Vec3::ZERO);
         let in_b = w.add(ObjectType::Creature, "keeper", "keeper", b, Vec3::ZERO);
-        w.add(ObjectType::Creature, "far", "far", d, Vec3::ZERO);
         assert_eq!(w.by_tag("keeper", 0), Some(in_b));
-        assert_eq!(w.by_tag("far", 0), None, "another list's object is not in the index");
     }
 
     /// The light loading (state 5, 0x006C7080 finding the target in the list in memory) lets no area go: the area left is kept.

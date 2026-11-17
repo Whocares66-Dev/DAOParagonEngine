@@ -46,7 +46,7 @@ pub trait CreatureHost {
     fn views(&self, _world: &World, _a: u32, _b: u32) -> bool {
         true
     }
-    /// The rooms a creature's room sees ([`crate::game::combat::perception::RoomsSeen`]), which the creature trees' branches
+    /// The rooms a creature's room sees ([`crate::world::area::creature_tree::RoomsSeen`]), which the creature trees' branches
     /// keep at the rebuild (`KDCreatureBranch::GetNodeMasks` 0x0067E420) and a perceiver's query is made with (0x006B8674).
     fn rooms_seen(&self, _world: &World, _id: u32) -> crate::world::rooms::RoomMask {
         crate::world::rooms::RoomMask::ALL
@@ -103,12 +103,14 @@ pub fn begin(
     if world.world_held() {
         return None;
     }
+    // The areas' x lists kept to where their objects stand, as each move would have carried them.
+    world.carry_areas_by_x();
     let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
     let rooms = |w: &World, id: u32| host.rooms_seen(w, id);
     let perception = if perceives {
         crate::game::combat::perception::begin_perception(world, &view, &rooms)
     } else {
-        crate::game::combat::perception::rebuild_creature_trees(world, &view, &rooms);
+        crate::world::area::creature_tree::rebuild_creature_trees(world, &view, &rooms);
         None
     };
     crate::ai::ai_slice::begin_frame(world, frame_ms, loading).then_some(Frame { frame_ms, perception })
