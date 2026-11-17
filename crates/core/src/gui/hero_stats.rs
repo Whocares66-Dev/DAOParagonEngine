@@ -648,7 +648,7 @@ mod tests {
         let mut nowhere = World::default();
         let hero = nowhere.hero();
         nowhere.stage_area = None;
-        nowhere.get_mut(hero).unwrap().area = OBJECT_INVALID;
+        nowhere.put_in_area(hero, OBJECT_INVALID);
         assert_eq!(player(&mut nowhere, &data).attribute("Area"), Some(""));
     }
 

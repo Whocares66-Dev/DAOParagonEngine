@@ -4753,7 +4753,7 @@ mod abilities_tests {
         let (mut w, area) = world();
         let receiver = creature(&mut w, area);
         let mover = creature(&mut w, area);
-        w.get_mut(receiver).unwrap().area = OBJECT_INVALID;
+        w.put_in_area(receiver, OBJECT_INVALID);
         let before = w.get(mover).unwrap().position;
         let now = w.now;
         w.restore_location_event(receiver, location_event(now, Vec3::new(7.0, 8.0, 9.0), mover));

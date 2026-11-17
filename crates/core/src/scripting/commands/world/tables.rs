@@ -1455,7 +1455,7 @@ mod get_m2da_rows_tests {
         let controlled = crate::game::party::selection::controlled(&w);
         assert_eq!(crate::game::party::selection::current_area(&w), Some(area));
         assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [here]);
-        w.get_mut(controlled).unwrap().area = other;
+        w.put_in_area(controlled, other);
         assert_eq!(crate::game::party::selection::current_area(&w), Some(other));
         assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [there]);
     }

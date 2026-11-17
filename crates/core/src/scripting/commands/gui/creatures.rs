@@ -176,7 +176,7 @@ mod create_pool_tests {
 
         w.party_state.selection.put(&[hero]);
         let module = w.module();
-        w.get_mut(hero).unwrap().area = module; // an object that is no area
+        w.put_in_area(hero, module); // an object that is no area
         assert_ne!(w.get(module).map(|o| o.kind), Some(ObjectType::Area));
         let (ran, stack) = run(&mut w, &[res("wolf.utc"), I(3)]);
         assert!(ran.is_ok());

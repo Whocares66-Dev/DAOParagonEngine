@@ -419,7 +419,7 @@ fn released(at: Vec3, in_area: bool) -> (World, u32) {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let hero = world.hero();
-    world.get_mut(hero).unwrap().area = area;
+    world.put_in_area(hero, area);
     world.party_state.selection.put(&[hero]);
     let home = if in_area { area } else { world.module() };
     let npc = world.add(ObjectType::Creature, "npc", "npc", home, at);
@@ -525,7 +525,7 @@ fn release_look_at_0x007f2800_leaves_a_pool_member_with_no_safe_spot_where_it_is
 fn release_look_at_0x007f2800_places_nothing_without_a_controlled_area() {
     let (mut world, npc) = released(Vec3::new(4.0, 3.0, 9.0), true);
     let hero = world.hero();
-    world.get_mut(hero).unwrap().area = crate::scripting::value::OBJECT_INVALID;
+    world.put_in_area(hero, crate::scripting::value::OBJECT_INVALID);
     let mut f = crate::scripting::commands::Functions::new(&mut world);
     f.data = Some(&Slope);
     f.release_look_at(npc, None).unwrap();
@@ -2953,7 +2953,7 @@ fn resolve_object_tag_0x007f2d80_with_no_creature_to_measure_from_is_none() {
     let area = world.get(decoys[0]).unwrap().area;
     let sign = world.add(ObjectType::Placeable, "sign", "s", area, Vec3::ZERO);
     let leader = crate::game::party::membership::leader(&world);
-    world.get_mut(leader).unwrap().area = area;
+    world.put_in_area(leader, area);
     assert_eq!(resolve_object_tag(&world, "guard", sign, false), Some(decoys[0]));
     world.get_mut(leader).unwrap().kind = ObjectType::Placeable;
     assert_eq!(resolve_object_tag(&world, "guard", sign, false), None);
@@ -5014,8 +5014,8 @@ fn arm_world() -> (World, u32) {
     let module = world.module();
     let hero = world.hero();
     let area = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+    world.put_in_area(hero, area);
     if let Some(h) = world.get_mut(hero) {
-        h.area = area;
         h.position = Vec3::ZERO;
     }
     (world, area)

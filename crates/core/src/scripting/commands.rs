@@ -808,7 +808,7 @@ mod tests {
         }
         // The hero in the area: the mage's update runs (an AI level), where the validation and the party byte are made.
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         crate::ai::ai_level::update_all_ai_levels(&mut world);
         let target = |w: &mut World| call(w, area, 522, &[O(mage)]);
         // A cast replaces the target; a self-cast keeps it; a ground-target cast (no object) puts none.
@@ -1640,7 +1640,7 @@ mod tests {
             let here = creature(&mut w, area, 0, Vec3::ZERO);
             let there = creature(&mut w, other, 0, Vec3::ZERO);
             for c in [here, there] {
-                w.get_mut(c).unwrap().state.insert("team", TEAM);
+                w.change_team(c, TEAM);
             }
             let hero = w.hero();
             assert_eq!(ids(&call(&mut w, hero, GET_TEAM, &[I(TEAM)])), [here]);

@@ -160,7 +160,7 @@ impl Stage {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let owner = world.add(ObjectType::Creature, "owner", "owner", area, Vec3::new(1.0, 0.0, 0.0));
         let mut library = Library::default();
         library.0.insert("talk".into(), Arc::new(conversation));

@@ -4964,7 +4964,7 @@ pub(crate) mod tests {
     fn jump_to_object_0x007a3c80_a_target_in_no_area_fails() {
         let (mut w, c, t, _) = jumping(ObjectType::Waypoint, Vec3::new(3.0, 0.0, 0.0));
         let module = w.module();
-        w.get_mut(t).unwrap().area = module;
+        w.put_in_area(t, module);
         step(&mut w, &mut Bare::default(), c, 0.0);
         assert_eq!(
             jump_status(&mut w, c),
@@ -5026,8 +5026,8 @@ pub(crate) mod tests {
         let at = Vec3::new(3.0, -2.0, 0.0);
         let (mut w, c, t, _) = jumping(ObjectType::Waypoint, at);
         let elsewhere = w.add(ObjectType::Area, "elsewhere", "elsewhere", w.module(), Vec3::ZERO);
+        w.put_in_area(t, elsewhere);
         let o = w.get_mut(t).unwrap();
-        o.area = elsewhere;
         o.orientation = Vec3::new(0.0, -1.0, 0.0);
         let before = w.get(c).unwrap().orientation;
         step(&mut w, &mut Bare::default(), c, 0.0);
@@ -5087,7 +5087,7 @@ pub(crate) mod tests {
         let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
         let o = w.get_mut(c).unwrap();
         o.state.insert(crate::world::creature::char_type::CHAR_TYPE, 1);
-        o.area = 9999;
+        w.put_in_area(c, 9999);
         step(&mut w, &mut Bare::default(), c, 0.0);
         assert!(jump_status(&mut w, c).is_empty(), "not ended");
         let o = w.get(c).unwrap();

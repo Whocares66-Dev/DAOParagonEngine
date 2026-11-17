@@ -15,7 +15,7 @@ pub(crate) mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         (w, area)
     }
 
@@ -48,7 +48,7 @@ pub(crate) mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         w.get_mut(hero).unwrap().active = false;
         let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
         w.get_mut(me).unwrap().state.insert("group", GROUP_PC);
@@ -90,7 +90,7 @@ pub(crate) mod tests {
         w.property_rows = Some(std::sync::Arc::new(rows));
         // The hero in the same area: a creature in no AI level list is not updated (creature_update.rs).
         let (hero, module) = (w.hero(), w.module());
-        w.get_mut(hero).unwrap().area = module;
+        w.put_in_area(hero, module);
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         let mut f = crate::scripting::commands::Functions::new(&mut w);
         f.set_property(c, crate::game::combat::HEALTH, BASE, 50.0);

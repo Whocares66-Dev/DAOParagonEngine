@@ -519,7 +519,7 @@ mod tests {
         use crate::math::Vec3;
         let hero = w.hero();
         let area = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
-        crate::world::area_objects::add_to_object_lists(w, hero, area);
+        w.put_in_area(hero, area);
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "", area, Vec3::ZERO);
         set_follower_state(w, a, ACTIVE);
@@ -532,7 +532,7 @@ mod tests {
         use crate::math::Vec3;
         let area = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
         let hero = w.hero();
-        crate::world::area_objects::add_to_object_lists(w, hero, area);
+        w.put_in_area(hero, area);
         w.party_state.selection.put(&[hero]);
         area
     }
@@ -574,7 +574,7 @@ mod tests {
         let mut w = World::default();
         let (hero, a, _, area) = hero_and_two(&mut w);
         let other = w.add(ObjectType::Area, "y", "y", w.module(), Vec3::ZERO);
-        crate::world::area_objects::add_to_object_lists(&mut w, a, other);
+        w.put_in_area(a, other);
         w.party_state.selection.put(&[hero]);
         assert_eq!(get_controlled_area(&w), Some(area));
         w.party_state.selection.put(&[a, hero]);
@@ -590,7 +590,7 @@ mod tests {
         let hero = w.hero();
         let module = w.module();
         for not_an_area in [99_999, module] {
-            w.get_mut(hero).unwrap().area = not_an_area;
+            w.put_in_area(hero, not_an_area);
             assert_eq!(get_controlled_area(&w), None, "area id {not_an_area}");
         }
     }
@@ -654,7 +654,7 @@ mod tests {
         w.party_state.selection.put(&[hero]);
         assert_eq!(get_controlled_creature_area(&w), Some(area));
         let other = w.add(ObjectType::Area, "y", "y", w.module(), Vec3::ZERO);
-        w.get_mut(a).unwrap().area = other;
+        w.put_in_area(a, other);
         w.party_state.selection.put(&[a, hero]);
         assert_eq!(get_controlled_creature_area(&w), Some(other));
     }
@@ -679,14 +679,14 @@ mod tests {
         let mut w = World::default();
         let (hero, _, _, area) = hero_and_two(&mut w);
         w.party_state.selection.put(&[hero]);
-        w.get_mut(hero).unwrap().area = OBJECT_INVALID;
+        w.put_in_area(hero, OBJECT_INVALID);
         assert_eq!(get_controlled_creature_area(&w), None);
         let placeable = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
-        w.get_mut(hero).unwrap().area = placeable;
+        w.put_in_area(hero, placeable);
         assert_eq!(get_controlled_creature_area(&w), None);
         let unmade = placeable + 1000;
         assert!(w.get(unmade).is_none());
-        w.get_mut(hero).unwrap().area = unmade;
+        w.put_in_area(hero, unmade);
         assert_eq!(get_controlled_creature_area(&w), None);
     }
 
@@ -1648,7 +1648,7 @@ mod tests {
     fn set_selection_0x00635630_control_in_another_area_makes_it_current() {
         let (mut w, _, _, b) = party_of_three();
         let there = w.add(ObjectType::Area, "there", "there", 0, Vec3::ZERO);
-        w.get_mut(b).unwrap().area = there;
+        w.put_in_area(b, there);
         let p = w.add(ObjectType::Placeable, "p", "", there, Vec3::ZERO);
         w.get_mut(p).unwrap().state.insert("health", 1);
         w.get_mut(p).unwrap().state.insert("ai_level", 0);

@@ -682,7 +682,7 @@ mod party_tests {
             Vec3::ZERO,
         );
         let hero = w.hero();
-        w.get_mut(hero).unwrap().area = away;
+        w.put_in_area(hero, away);
         let first = creature(&mut w, here, 0, Vec3::ZERO);
         let near_first = creature(&mut w, here, 0, Vec3::new(5.0, 0.0, 0.0));
         let second = creature(&mut w, there, 0, Vec3::ZERO);

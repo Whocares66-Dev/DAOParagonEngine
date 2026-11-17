@@ -1155,7 +1155,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         let mut followers = Vec::new();
         for i in 0..n {
             let f = w.add(ObjectType::Creature, &format!("f{i}"), "", area, at);
@@ -1286,7 +1286,7 @@ mod tests {
         let ground = |_: Vec3, _: Vec3| Some(free);
         let grid = crate::game::commands::queue::CommandsGda;
         assert_eq!(would_be_with(&mut w, &grid, f[0], 0, false, Some(&ground)), Some(free));
-        w.get_mut(f[0]).unwrap().area = crate::scripting::value::OBJECT_INVALID;
+        w.put_in_area(f[0], crate::scripting::value::OBJECT_INVALID);
         let at = would_be_with(&mut w, &grid, f[0], 0, false, Some(&ground)).unwrap();
         assert!(near(at, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0)), "{at:?}");
     }
@@ -1308,7 +1308,7 @@ mod tests {
         let blocked = SlotGrid::new(None, false, crate::world::placement::SafeSearch::Found(safe));
         assert_eq!(would_be_with(&mut w, &blocked, f[0], 0, true, None), Some(safe));
         // A follower in no area: neither the walk test nor the safe place.
-        w.get_mut(f[0]).unwrap().area = crate::scripting::value::OBJECT_INVALID;
+        w.put_in_area(f[0], crate::scripting::value::OBJECT_INVALID);
         let at = would_be_with(&mut w, &blocked, f[0], 0, true, None).unwrap();
         assert!(near(at, Vec3::new(ARRIVAL[0].0, ARRIVAL[0].1, 0.0)), "{at:?}");
     }
@@ -1680,7 +1680,7 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
         party_byte(&mut w, f[0]);
-        w.get_mut(f[0]).unwrap().area = crate::scripting::value::OBJECT_INVALID;
+        w.put_in_area(f[0], crate::scripting::value::OBJECT_INVALID);
         let elsewhere = crate::world::placement::SafeSearch::Found(Vec3::new(7.0, 7.0, 0.0));
         let grid = SlotGrid::new(Some(Vec3::new(9.0, 9.0, 0.0)), false, elsewhere);
         let mut fns = Functions::new(&mut w);
@@ -2199,7 +2199,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         let camp = w.add(ObjectType::Creature, "camp", "", area, Vec3::new(50.0, 0.0, 0.0));
         crate::game::party::membership::set_follower_state(&mut w, camp, crate::game::party::membership::AVAILABLE);
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::new(0.0, -20.0, 0.0));
@@ -2711,7 +2711,7 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
         let hero = w.hero();
         w.get_mut(hero).unwrap().creature.perception.forget_all();
-        w.get_mut(f[0]).unwrap().area = crate::scripting::value::OBJECT_INVALID;
+        w.put_in_area(f[0], crate::scripting::value::OBJECT_INVALID);
         let grid = SlotGrid::new(
             None,
             false,
@@ -2948,7 +2948,7 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
         let other = w.add(ObjectType::Area, "other", "", w.module(), Vec3::ZERO);
-        w.get_mut(f[0]).unwrap().area = other;
+        w.put_in_area(f[0], other);
         assert!(!moves(&mut w, f[0]));
         w.get_mut(hero).unwrap().creature.perception.forget_all();
         assert!(moves(&mut w, f[0]));

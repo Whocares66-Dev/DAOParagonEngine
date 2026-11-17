@@ -258,7 +258,7 @@ fn a_saved_games_load_raises_module_load_the_heros_enter_the_saved_events_then_t
 /// A creature standing in `area` at `x`, alive and active.
 fn standing(w: &mut World, area: u32, x: f32) -> u32 {
     let c = w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, Vec3::new(x, 0.0, 0.0));
-    crate::world::area_objects::add_to_object_lists(w, c, area);
+    w.put_in_area(c, area);
     w.set_dead_for_test(c, false);
     c
 }

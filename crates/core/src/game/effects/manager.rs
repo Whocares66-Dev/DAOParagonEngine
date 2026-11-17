@@ -570,7 +570,7 @@ mod tests {
         let mut w = World::default();
         // The hero in the same area, as for any creature whose visuals are made (`ShouldStartEffectVisual`'s level).
         let (hero, module) = (w.hero(), w.module());
-        w.get_mut(hero).unwrap().area = module;
+        w.put_in_area(hero, module);
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         let death = EffectData {
             id: 4,

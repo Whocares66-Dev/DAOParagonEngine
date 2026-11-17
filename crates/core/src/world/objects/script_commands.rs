@@ -592,7 +592,7 @@ mod tests {
         let host = Sight::new(true);
         for id in [OBJECT_INVALID, other + 1000, other] {
             let c = creature(&mut w, area, 0, Vec3::ZERO);
-            w.get_mut(c).unwrap().area = id;
+            w.put_in_area(c, id);
             assert_eq!(
                 check_line_of_sight_vector(&mut w, c, FROM, TO, Some(&host)),
                 [Value::Int(0)],

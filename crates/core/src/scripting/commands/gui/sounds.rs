@@ -170,7 +170,7 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         let area = world.add(ObjectType::Area, "here", "here", world.module(), Vec3::ZERO);
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         world.party_state.selection.put(&[hero]);
         (world, area)
     }

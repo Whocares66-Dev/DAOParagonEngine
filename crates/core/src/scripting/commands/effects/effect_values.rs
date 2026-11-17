@@ -908,8 +908,8 @@ mod tests {
             let (mut w, hero, a, _) = party();
             let here = w.add(ObjectType::Area, "h", "h", w.module(), Vec3::ZERO);
             let elsewhere = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
-            w.get_mut(hero).unwrap().area = here;
-            w.get_mut(a).unwrap().area = elsewhere;
+            w.put_in_area(hero, here);
+            w.put_in_area(a, elsewhere);
             let e = handle(&mut w);
             apply(&mut w, hero, e, hero, 1);
             assert_eq!((held(&w, hero).len(), held(&w, a).len()), (0, 1));

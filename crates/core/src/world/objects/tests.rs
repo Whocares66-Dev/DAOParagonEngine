@@ -5,7 +5,6 @@ use super::script_commands::{ITEM_PROPERTY, OBJECTS, PLAYER, SAFE_POSITION_REACH
 use super::shapes::{CONE_WIDEST, foot_on_segment, in_cone_2d, in_shape, touches_edge};
 use super::shapes::{SHAPE_CONE, SHAPE_SPHERE, STEALTH_RADIUS};
 use super::*;
-use crate::game::combat::perception::rebuild_creature_trees;
 use crate::game::commands::Location;
 use crate::game::effects::EFFECT;
 use crate::gui::GameMode;
@@ -28,6 +27,7 @@ use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::World;
+use crate::world::area::creature_tree::rebuild_creature_trees;
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
@@ -3164,7 +3164,7 @@ fn tags_by_the_modules_index() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let hero = world.hero();
-    world.get_mut(hero).unwrap().area = area;
+    world.put_in_area(hero, area);
     let a = world.add(ObjectType::Creature, "guard", "a", area, Vec3::ZERO);
     let b = world.add(ObjectType::Creature, "guard", "b", area, Vec3::ZERO);
     let tag = |t: &str| Value::String(Arc::from(t));
@@ -3842,7 +3842,7 @@ fn placeables_teams_and_plot_actions() {
     let area = area_with(&mut world);
     let door = world.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    world.get_mut(c).unwrap().state.insert("team", 7);
+    world.change_team(c, 7);
     run(
         &mut world,
         door,
@@ -3936,7 +3936,7 @@ fn a_team_is_listed_in_the_order_of_its_joins() {
     let [a, b, c] = [1, 2, 3].map(|n| world.add(ObjectType::Creature, &format!("c{n}"), "c", area, Vec3::ZERO));
     let door = world.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
     for id in [a, b, c, door] {
-        world.get_mut(id).unwrap().state.insert("team", 7);
+        world.change_team(id, 7);
     }
     let team = |world: &mut World, kind: i32, id: i32| {
         run(
@@ -4573,7 +4573,8 @@ fn param1(r: f32) -> crate::test_support::TableRows {
 /// origin, so the walk from the creator meets them in `places`' order after the creator (checked here). Returns the
 /// world, the area, the creator and the creatures in `places`' order.
 fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, u32, Vec<u32>) {
-    use crate::game::combat::perception::{DEFAULT_RANGE, creatures_near};
+    use crate::game::combat::perception::DEFAULT_RANGE;
+    use crate::world::area::creature_tree::creatures_near;
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
@@ -4663,7 +4664,7 @@ fn no_creature_or_no_area_gets_the_default_location() {
     let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     assert_eq!(cluster_with(&mut world, &AREAS, p, 1, 0), no_cluster());
     assert_eq!(cluster_with(&mut world, &AREAS, me, 1, 0).area, area);
-    world.get_mut(me).unwrap().area = 9_999;
+    world.put_in_area(me, 9_999);
     assert_eq!(cluster_with(&mut world, &AREAS, me, 1, 0), no_cluster());
 }
 
@@ -5399,7 +5400,7 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     let later = creature(&mut world, "later", 3);
     let far_area = world.add(ObjectType::Area, "far", "far", world.module(), Vec3::ZERO);
     let afar = creature(&mut world, "afar", 3);
-    world.get_mut(afar).unwrap().area = far_area;
+    world.put_in_area(afar, far_area);
     world.set_hostile(0, 3, true);
     crate::game::combat::perception::group_hostility_changed(&mut world, 0, 3);
     world.set_dead_for_test(dead, true);
@@ -6421,23 +6422,23 @@ mod pooled_creature {
     fn reset_pooled_creature_renews_its_place_in_its_team_0x006ab9f6() {
         let (mut w, area, id) = pooled_world();
         let other = w.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
-        for (o, seq) in [(id, 1), (other, 2)] {
-            let x = w.get_mut(o).unwrap();
-            x.state.insert("team", 2);
-            x.state.insert("team_seq", seq);
+        for o in [id, other] {
+            w.change_team(o, 2);
         }
         let mut f = Functions::new(&mut w);
         assert_eq!(f.create_object(32, "hurlock.utc", here(area), "", true, 0), id);
-        let (team, seq) = {
-            let x = f.world.get(id).unwrap();
-            (x.state["team"], x.state["team_seq"])
-        };
         assert_eq!(
-            team, 2,
+            f.world.team_of(id),
+            2,
             "0x006AB9FB: the original is the current where none was recorded"
         );
-        assert!(
-            seq > f.world.get(other).unwrap().state["team_seq"],
+        let in_area = f.world.area(id).unwrap();
+        assert_eq!(
+            f.world
+                .area_lists(in_area)
+                .unwrap()
+                .team(ObjectType::Creature.type_byte(), 2),
+            [other, id],
             "the end of the list"
         );
     }
@@ -6553,19 +6554,23 @@ mod pooled_creature {
     /// (+0x3C4) set back to its original (+0x3C8), and joins that team's list anew (`AddObjectToTeam` at 0x006ABA0B).
     #[test]
     fn reset_pooled_creature_0x006aba05_puts_the_original_team_back_in_an_area() {
-        let (mut w, _, id) = pooled_world();
-        {
-            let x = w.get_mut(id).unwrap();
-            x.state.insert("team", 7);
-            x.state.insert("team_original", 2);
-            x.state.insert("team_seq", 4);
-        }
+        let (mut w, area, id) = pooled_world();
+        w.change_team(id, 7);
+        w.get_mut(id).unwrap().state.insert("team_original", 2);
         w.set_pool_available(id, false);
         let mut f = Functions::new(&mut w);
         f.reset_pooled_creature(id);
-        let x = f.world.get(id).unwrap();
-        assert_eq!(x.state["team"], 2);
-        assert!(x.state["team_seq"] > 4, "joined again, at the end");
+        assert_eq!(f.world.team_of(id), 2);
+        let teams = f.world.area_lists(area).unwrap();
+        assert_eq!(
+            teams.team(ObjectType::Creature.type_byte(), 2),
+            [id],
+            "joined the original team"
+        );
+        assert!(
+            teams.team(ObjectType::Creature.type_byte(), 7).is_empty(),
+            "out of the one it had"
+        );
     }
 
     /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006AB9EA): slot 0xA0 (`GetArea` 0x00695CD0) answers null where the
@@ -6575,18 +6580,16 @@ mod pooled_creature {
     fn reset_pooled_creature_0x006ab9ea_keeps_the_team_where_the_area_id_names_no_area() {
         let (mut w, _, id) = pooled_world();
         let hero = w.hero();
+        w.put_in_area(id, hero);
         {
             let x = w.get_mut(id).unwrap();
-            x.area = hero;
             x.state.insert("team", 7);
             x.state.insert("team_original", 2);
-            x.state.insert("team_seq", 4);
         }
         w.set_pool_available(id, false);
         let mut f = Functions::new(&mut w);
         f.reset_pooled_creature(id);
-        let x = f.world.get(id).unwrap();
-        assert_eq!((x.state["team"], x.state["team_seq"]), (7, 4));
+        assert_eq!(f.world.team_of(id), 7);
         assert_eq!(f.world.idle_plays, [id]);
     }
 
@@ -6606,18 +6609,16 @@ mod pooled_creature {
     #[test]
     fn reset_pooled_creature_0x006ab9ea_keeps_the_team_of_a_creature_in_no_area() {
         let (mut w, _, id) = pooled_world();
+        w.put_in_area(id, crate::scripting::value::OBJECT_INVALID);
         {
             let x = w.get_mut(id).unwrap();
-            x.area = crate::scripting::value::OBJECT_INVALID;
             x.state.insert("team", 7);
             x.state.insert("team_original", 2);
-            x.state.insert("team_seq", 4);
         }
         w.set_pool_available(id, false);
         let mut f = Functions::new(&mut w);
         f.reset_pooled_creature(id);
-        let x = f.world.get(id).unwrap();
-        assert_eq!((x.state["team"], x.state["team_seq"]), (7, 4));
+        assert_eq!(f.world.team_of(id), 7);
         assert!(f.world.idle_plays.contains(&id));
     }
 }

@@ -60,7 +60,7 @@ impl Functions<'_> {
     /// `source`. Its area is the one `CProjectile::Start` (0x007E8700, from `StartProjectile` 0x00679B10 at its load's end) writes
     /// at +0x254 (0x007E8728): `area` where it is one, else the controlled creature's (`GetControlledCreatureArea` 0x005D6B30 at
     /// 0x007E8717), else none, the constructor's. The start writes the id alone: the projectile joins no area's object list
-    /// ([`crate::world::creature::nearest::area_by_x`]).
+    /// ([`crate::world::World::objects_by_x`]).
     ///
     /// Left of the start, with the reason. Its model's part is the host's: into the area's scene (`AddModelToArea` 0x007E69B0
     /// at 0x007E8731, [`drawn_projectile`]), HideLaunch's fade to 0 (0x007E875E..0x007E8799), the weapon trails off

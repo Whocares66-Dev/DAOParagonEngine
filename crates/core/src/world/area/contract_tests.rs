@@ -1,6 +1,6 @@
 //! The areas' contract (the module, the area list, the area and its lists, rooms, the creature tree, teams): what a script,
 //! a player or a save can observe of where objects are, asked at core's boundary, each property with the exe's addresses.
-//! A property today's code does not meet is asserted as the exe has it and ignored with what must change.
+//! The last part asks the objects placed in an area (part B of the areas sheets): the triggers and the first SPAWN.
 
 use crate::game::commands::script_commands::{SET_LOCATION_MODE_MOVE, SET_LOCATION_MODE_READD, set_location};
 use crate::math::Vec3;
@@ -12,7 +12,9 @@ use crate::test_support::call;
 use crate::world::World;
 use crate::world::area::{AREALOAD_POSTLOADEXIT, AREALOAD_PRELOADEXIT, AREALOAD_SPECIAL, area_load_steps, arrive};
 use crate::world::area_objects::{ENTER, EXIT};
-use crate::world::rooms::{DARK_HIDDEN, DARK_SEEN_BEFORE, IN_VIEW, NEVER_SEEN, RoomVisibility, SEEN_BEFORE};
+use crate::world::rooms::{
+    DARK_HIDDEN, DARK_SEEN_BEFORE, RoomSeen::InView, RoomSeen::NeverSeen, RoomSeen::SeenBefore, RoomVisibility,
+};
 use crate::world::state::object::ObjectType;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -192,7 +194,7 @@ fn an_object_given_a_tag_is_found_first_under_it_and_tags_are_cut_to_64_characte
 /// The objects of `area` nearest `at` that the outward sweep over the x list finds, `count` asked
 /// (`CCArea::GetNearestObjectsToLocation` 0x00684DD0).
 fn nearest(w: &World, area: u32, at: Vec3, count: usize) -> Vec<u32> {
-    let sorted = crate::world::creature::nearest::area_by_x(w, area);
+    let sorted = w.objects_by_x(area);
     crate::world::area_index::nearest_objects(
         &sorted,
         at,
@@ -281,13 +283,12 @@ fn get_team_lists_the_current_areas_members_in_join_order_and_team_minus_one_has
 /// object moved; 0x00687980 pushes with no test for the id already listed): an object placed again in the area it is in is
 /// in its team's list twice. Exact.
 #[test]
-#[ignore = "a team must be the area's kept list of joins: today each object holds one join number (team_seq), so a second join moves it to the back instead of listing it twice"]
 fn an_object_placed_again_in_its_own_area_is_listed_twice_in_its_team() {
     let (mut w, _, a, _) = two_areas();
     let [x, y] = [0, 1].map(|_| w.add(ObjectType::Creature, "c", "c", a, Vec3::ZERO));
     join_team(&mut w, x, 7);
     join_team(&mut w, y, 7);
-    script_moves(&mut w, x, a);
+    set_location(&mut Functions::new(&mut w), x, a, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
     assert_eq!(team(&mut w, 7), [x, y, x]);
 }
 
@@ -323,15 +324,15 @@ fn rooms_are_in_view_seen_before_or_never_seen_and_a_closed_door_hides_only_what
     let mut rooms = three_rooms(false, Vec::new());
     frame(&mut rooms, &[1], &door, 0.0);
     let states = |r: &RoomVisibility| [1, 2, 3].map(|room| r.state_of(room));
-    assert_eq!(states(&rooms), [Some(IN_VIEW), Some(IN_VIEW), Some(NEVER_SEEN)]);
+    assert_eq!(states(&rooms), [Some(InView), Some(InView), Some(NeverSeen)]);
     frame(&mut rooms, &[3], &[], 0.0);
     frame(&mut rooms, &[1], &door, 0.0);
-    assert_eq!(states(&rooms), [Some(IN_VIEW), Some(IN_VIEW), Some(SEEN_BEFORE)]);
+    assert_eq!(states(&rooms), [Some(InView), Some(InView), Some(SeenBefore)]);
     let mut round = three_rooms(true, Vec::new());
     frame(&mut round, &[1], &door, 0.0);
-    assert_eq!(states(&round), [Some(IN_VIEW), Some(IN_VIEW), Some(IN_VIEW)]);
+    assert_eq!(states(&round), [Some(InView), Some(InView), Some(InView)]);
     assert_eq!(
-        [Some(IN_VIEW), Some(SEEN_BEFORE), Some(NEVER_SEEN)].map(crate::world::rooms::dark_target),
+        [Some(InView), Some(SeenBefore), Some(NeverSeen)].map(crate::world::rooms::dark_target),
         [0.0, DARK_SEEN_BEFORE, DARK_HIDDEN]
     );
     assert!(!crate::world::rooms::room_shown(DARK_HIDDEN));
@@ -356,26 +357,26 @@ fn rooms_change_only_when_the_partys_rooms_or_a_door_change_and_the_rooms_seen_a
         frame(&mut r, &[1], &door, 0.0);
         r.state_of(3)
     };
-    assert_eq!(restored, Some(SEEN_BEFORE));
+    assert_eq!(restored, Some(SeenBefore));
 }
 
 /// Property 7 (`CCArea::BuildCreatureTree` 0x00686C10, `KDCreatureTree` 0x00685B50, `RemoveCreature` 0x0067B4F0): a sphere
 /// query answers from the tree built at the frame's start, but each creature is measured where it stands now, and one
 /// that left the area since is not met. Exact.
 #[test]
-#[ignore = "the creature tree's leaf must hold the creature, measured where it stands now, and be cleared as it leaves: today it keeps the place of the build and the creature that left"]
 fn a_sphere_query_measures_each_creature_where_it_stands_now_and_never_meets_one_that_left() {
     let (mut w, hero, a, b) = two_areas();
     let walker = w.add(ObjectType::Creature, "c", "c", a, Vec3::ZERO);
-    let leaver = w.add(ObjectType::Creature, "c", "c", a, Vec3::new(1.0, 0.0, 0.0));
+    // Apart on both axes: `RemoveCreature` descends on the split, and a creature on a split's own coordinate goes left.
+    let leaver = w.add(ObjectType::Creature, "c", "c", a, Vec3::new(1.0, 1.0, 0.0));
     w.get_mut(hero).unwrap().position = Vec3::new(100.0, 0.0, 0.0);
-    crate::game::combat::perception::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| {
+    crate::world::area::creature_tree::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| {
         crate::world::rooms::RoomMask::ALL
     });
     w.get_mut(walker).unwrap().position = Vec3::new(50.0, 0.0, 0.0);
     script_moves(&mut w, leaver, b);
     let met =
-        crate::game::combat::perception::creatures_near(&w, a, crate::world::rooms::RoomMask::ALL, Vec3::ZERO, 5.0);
+        crate::world::area::creature_tree::creatures_near(&w, a, crate::world::rooms::RoomMask::ALL, Vec3::ZERO, 5.0);
     assert!(met.is_empty(), "met {met:?}");
 }
 
@@ -395,4 +396,76 @@ fn do_area_transition_answers_by_the_tag_and_drops_the_area_the_party_is_in() {
     );
     assert_eq!(go(&mut w, "b"), [Value::Int(1)]);
     assert_eq!(w.area_transition, Some(("b".into(), "wp".into())));
+}
+
+// Part B, the objects placed in an area (areas-sheets.md, "Candidate contract properties (half B)"): the triggers' enter
+// and exit, and the first entry's SPAWN.
+
+/// The trigger events due now, as (trigger, kind, creator), in the queue's order.
+fn trigger_events(w: &mut World) -> Vec<(u32, i32, u32)> {
+    std::iter::from_fn(|| w.next_due_to())
+        .filter(|(_, q)| matches!(q.event.kind, ENTER | EXIT))
+        .map(|(to, q)| (to, q.event.kind, q.event.creator))
+        .collect()
+}
+
+/// A square trigger of side 2 with its corner at (x, 0), in `area`'s list of script triggers.
+fn square_trigger(w: &mut World, area: u32, x: f32) -> u32 {
+    let id = w.add(ObjectType::Trigger, "t", "t", area, Vec3::new(x, 0.0, 0.0));
+    let outline = vec![
+        crate::math::Vec2::new(x, 0.0),
+        crate::math::Vec2::new(x + 2.0, 0.0),
+        crate::math::Vec2::new(x + 2.0, 2.0),
+        crate::math::Vec2::new(x, 2.0),
+    ];
+    w.triggers.push((id, outline));
+    id
+}
+
+/// Part B, property 7 (`CCCreature::RefreshTriggerMembership` 0x006B2F70, `UpdateTriggerSet` 0x006AE100,
+/// `CCObject::QueueEvent` 0x00698850): a creature that leaves one trigger and enters another makes the one left hear EXIT
+/// and then the one entered ENTER, each queued with the creature as creator; a dead creature is in no trigger, so the one
+/// it died in hears EXIT. Exact.
+#[test]
+fn a_creature_crossing_triggers_makes_the_one_left_hear_exit_before_the_one_entered_hears_enter() {
+    let (mut w, _, a, _) = two_areas();
+    let first = square_trigger(&mut w, a, 0.0);
+    let second = square_trigger(&mut w, a, 10.0);
+    let c = w.add(ObjectType::Creature, "c", "c", a, Vec3::new(1.0, 1.0, 0.0));
+    w.set_dead_for_test(c, false);
+    w.take_due_for_test();
+    crate::game::combat::aoe::refresh_trigger_membership(&mut w, c);
+    assert_eq!(trigger_events(&mut w), [(first, ENTER, c)]);
+    w.get_mut(c).unwrap().position = Vec3::new(11.0, 1.0, 0.0);
+    crate::game::combat::aoe::refresh_trigger_membership(&mut w, c);
+    assert_eq!(trigger_events(&mut w), [(first, EXIT, c), (second, ENTER, c)]);
+    w.set_dead_for_test(c, true);
+    crate::game::combat::aoe::refresh_trigger_membership(&mut w, c);
+    assert_eq!(trigger_events(&mut w), [(second, EXIT, c)]);
+}
+
+/// Part B, property 8 (a placeable's add-to-area 0x00750B10, a trigger's 0x0079B6B0, the loads 0x0074FE30 and 0x0079A7E0):
+/// a placeable or trigger placed in an area for the first time hears SPAWN once, queued, and not again when placed in
+/// another; one a save restored hears none. Exact.
+#[test]
+fn a_placed_object_hears_spawn_at_its_first_entry_alone_and_never_when_restored() {
+    let spawns = |w: &mut World, id: u32| {
+        std::iter::from_fn(|| w.next_due_to())
+            .filter(|(to, q)| *to == id && q.event.kind == crate::scripting::events::SPAWN)
+            .count()
+    };
+    for kind in [ObjectType::Placeable, ObjectType::Trigger] {
+        let (mut w, _, a, b) = two_areas();
+        let fresh = w.add(kind, "p", "p", OBJECT_INVALID, Vec3::ZERO);
+        w.get_mut(fresh).unwrap().disabled_events.clear();
+        script_moves(&mut w, fresh, a);
+        assert_eq!(spawns(&mut w, fresh), 1, "{kind:?}: its first entry");
+        script_moves(&mut w, fresh, b);
+        assert_eq!(spawns(&mut w, fresh), 0, "{kind:?}: placed again");
+        let restored = w.add(kind, "r", "r", OBJECT_INVALID, Vec3::ZERO);
+        w.get_mut(restored).unwrap().disabled_events.clear();
+        w.mark_spawned(restored);
+        script_moves(&mut w, restored, a);
+        assert_eq!(spawns(&mut w, restored), 0, "{kind:?}: restored from a save");
+    }
 }

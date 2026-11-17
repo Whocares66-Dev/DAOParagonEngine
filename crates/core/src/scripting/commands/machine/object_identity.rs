@@ -845,78 +845,32 @@ mod tests {
         assert!(run(&mut world, Value::Object(o), Value::Int(0)).is_err());
     }
 
-    /// GetObjectByTag's scope: the current area list's areas and their objects, the party pool
-    /// wherever it is with what it holds, and the module; another list's objects not.
+    /// GetObjectByTag's scope (the module's tag index, `CCModule` +0x198): what is in memory, the module, the areas of the
+    /// list and their objects, the party pool wherever it is and what it holds. A list swap destroys the old list's areas
+    /// and objects (`CSAreaList::~CSAreaList` 0x006FBEE0), each leaving the index (0x00600270) as it goes, so none of them is
+    /// found after; the pool's members and their items outlive it.
     #[test]
-    fn get_object_by_tag_scope() {
+    fn get_object_by_tag_finds_what_is_in_memory_and_not_what_a_swap_let_go() {
         let mut world = World::default();
-        world.set_area_lists([
-            ("pre100ar_kings_camp".to_owned(), "pre01al_kings_camp".to_owned()),
-            (
-                "pre100ar_kings_camp_night".to_owned(),
-                "pre04al_kings_camp_night".to_owned(),
-            ),
-            (
-                "charge_betrayal_ostagar".to_owned(),
-                "pre04al_kings_camp_night".to_owned(),
-            ),
-        ]);
         let module = world.module();
-        let day = world.add(
-            ObjectType::Area,
-            "pre100ar_kings_camp",
-            "pre100ar_kings_camp",
-            module,
-            Vec3::ZERO,
-        );
-        let night = world.add(
-            ObjectType::Area,
-            "pre100ar_kings_camp_night",
-            "pre100ar_kings_camp_night",
-            module,
-            Vec3::ZERO,
-        );
-        let charge = world.add(
-            ObjectType::Area,
-            "charge_betrayal_ostagar",
-            "charge_betrayal_ostagar",
-            module,
-            Vec3::ZERO,
-        );
-        let by_day = world.add(ObjectType::Creature, "pre100cr_duncan", "", day, Vec3::ZERO);
-        let by_night = world.add(ObjectType::Creature, "pre100cr_duncan", "", night, Vec3::ZERO);
-        let elsewhere = world.add(ObjectType::Placeable, "pre_charge", "", charge, Vec3::ZERO);
-        // A follower of the pool, in the day camp, and what it holds.
-        let alistair = world.add(ObjectType::Creature, "gen00fl_alistair", "", day, Vec3::ZERO);
+        let day = world.add(ObjectType::Area, "day_camp", "day_camp", module, Vec3::ZERO);
+        let night = world.add(ObjectType::Area, "night_camp", "night_camp", module, Vec3::ZERO);
+        let by_day = world.add(ObjectType::Creature, "duncan", "", day, Vec3::ZERO);
+        let by_night = world.add(ObjectType::Creature, "duncan", "", night, Vec3::ZERO);
+        let alistair = world.add(ObjectType::Creature, "alistair", "", day, Vec3::ZERO);
         crate::game::party::membership::set_follower_state(&mut world, alistair, 2);
-        let sword = world.add(ObjectType::Item, "gen_im_sword", "", OBJECT_INVALID, Vec3::ZERO);
-        world.get_mut(sword).unwrap().item = Some(crate::game::items::ItemData {
-            owner: alistair,
-            ..crate::game::items::ItemData::of(&Default::default())
-        });
-        world.get_mut(module).unwrap().tag = "sp_module".into();
-        // No list known yet: everything, the newest first.
-        assert_eq!(world.tagged("pre100cr_duncan"), [by_night, by_day]);
-        world.enter(day);
-        assert_eq!(world.current_list.as_deref(), Some("pre01al_kings_camp"));
-        assert_eq!(world.tagged("pre100cr_duncan"), [by_day]);
-        assert_eq!(world.by_tag("pre100ar_kings_camp_night", 0), None);
-        assert_eq!(world.by_tag("pre_charge", 0), None);
-        world.enter(night);
-        assert_eq!(world.tagged("pre100cr_duncan"), [by_night]);
-        // Another area of the list, not the one entered; the area itself by its tag.
-        assert_eq!(world.by_tag("pre_charge", 0), Some(elsewhere));
-        assert_eq!(world.by_tag("charge_betrayal_ostagar", 0), Some(charge));
-        assert_eq!(world.by_tag("pre100ar_kings_camp", 0), None);
-        // The pool's member left in the day camp, and its item, are found from the night's list.
-        assert_eq!(world.by_tag("gen00fl_alistair", 0), Some(alistair));
-        assert_eq!(world.by_tag("gen_im_sword", 0), Some(sword));
+        let sword = world.add(ObjectType::Item, "sword", "", OBJECT_INVALID, Vec3::ZERO);
+        world.retag(module, "sp_module");
+        assert_eq!(world.tagged("duncan"), [by_night, by_day], "the newest first");
+        // The swap lets the day camp's list go: its area and objects, not the pool's member nor what it holds.
+        world.unload(&[day, by_day]);
+        assert_eq!(world.tagged("duncan"), [by_night]);
+        assert_eq!(world.by_tag("day_camp", 0), None);
+        assert_eq!(world.by_tag("night_camp", 0), Some(night));
+        assert_eq!(world.by_tag("alistair", 0), Some(alistair));
+        assert_eq!(world.by_tag("sword", 0), Some(sword));
         assert_eq!(world.by_tag("player", 0), Some(world.hero()));
         assert_eq!(world.by_tag("sp_module", 0), Some(module));
-        // Out of the pool, it stays with its area.
-        crate::game::party::membership::set_follower_state(&mut world, alistair, 0);
-        assert_eq!(world.by_tag("gen00fl_alistair", 0), None);
-        assert_eq!(world.by_tag("gen_im_sword", 0), None);
     }
 
     /// `ScriptCommand::GETMODULE` (0x00669850): nothing popped, one object pushed (StackPushObject at 0x00669874).

@@ -640,7 +640,7 @@ fn a_perceived_creature_is_lost_only_as_the_rules_say() {
             "in another area",
             |w, _, _, b| {
                 let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-                w.get_mut(b).unwrap().area = elsewhere;
+                w.put_in_area(b, elsewhere);
             },
             true,
         ),

@@ -333,7 +333,7 @@ fn the_walk_patch_follows_the_state_and_the_placeables_life() {
     w.get_mut(p).unwrap().state.insert("health", 0);
     assert_eq!(stamp(&w, p), None, "dead, of a type removed when dead");
     w.get_mut(p).unwrap().state.insert("health", 1);
-    w.get_mut(p).unwrap().area = OBJECT_INVALID;
+    w.put_in_area(p, OBJECT_INVALID);
     assert_eq!(stamp(&w, p), None, "in no area");
 }
 

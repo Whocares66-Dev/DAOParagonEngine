@@ -1158,7 +1158,7 @@ mod tests {
     fn creature(world: &mut World) -> u32 {
         // The hero in the same area: a creature in no AI level list is not updated (creature_update.rs).
         let (hero, module) = (world.hero(), world.module());
-        world.get_mut(hero).unwrap().area = module;
+        world.put_in_area(hero, module);
         world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO)
     }
 

@@ -1411,9 +1411,9 @@ mod tests {
         let area = w.get(shown).unwrap().area;
         // The hero in the area: the hidden corpse is at an AI level, so its update runs.
         let hero = w.hero();
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         let hidden = corpse(&mut w, 0);
-        w.get_mut(hidden).unwrap().area = area;
+        w.put_in_area(hidden, area);
         w.get_mut(hidden).unwrap().scene = crate::world::objects::scene::Scene::gone();
         crate::ai::ai_level::update_all_ai_levels(&mut w);
         w.frozen.insert(shown);

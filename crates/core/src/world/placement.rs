@@ -1308,13 +1308,13 @@ mod tests {
     fn create_physics_controller_builds_none_outside_an_area() {
         let mut world = crate::world::World::default();
         let (_, other) = other_in_an_area(&mut world);
-        world.get_mut(other).unwrap().area = OBJECT_INVALID;
+        world.put_in_area(other, OBJECT_INVALID);
         assert!(!Functions::new(&mut world).has_controller(other));
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        world.get_mut(other).unwrap().area = placeable;
+        world.put_in_area(other, placeable);
         assert!(!Functions::new(&mut world).has_controller(other));
-        world.get_mut(other).unwrap().area = area;
+        world.put_in_area(other, area);
         assert!(Functions::new(&mut world).has_controller(other));
     }
 
@@ -1396,9 +1396,8 @@ mod tests {
     fn hero_in_an_area(world: &mut crate::world::World) -> (u32, u32) {
         let hero = world.hero();
         let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
-        let h = world.get_mut(hero).unwrap();
-        h.area = area;
-        h.active = true;
+        world.put_in_area(hero, area);
+        world.get_mut(hero).unwrap().active = true;
         (hero, area)
     }
 
@@ -1455,8 +1454,8 @@ mod tests {
         }
         let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
         let not_an_area = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        world.get_mut(hero).unwrap().area = not_an_area;
-        world.get_mut(other).unwrap().area = not_an_area;
+        world.put_in_area(hero, not_an_area);
+        world.put_in_area(other, not_an_area);
         let mut f = Functions::new(&mut world);
         f.data = Some(&EVERYTHING);
         assert!(!f.placement_overlaps(hero, Vec3::ZERO));
@@ -1514,7 +1513,7 @@ mod tests {
         );
         world.get_mut(other).unwrap().active = true;
         assert!(!Functions::new(&mut world).placement_overlaps(hero, Vec3::new(3.0, 0.0, 0.0)));
-        world.get_mut(other).unwrap().area = area;
+        world.put_in_area(other, area);
         assert!(Functions::new(&mut world).placement_overlaps(hero, Vec3::new(3.0, 0.0, 0.0)));
         world.get_mut(other).unwrap().active = false;
         assert!(!Functions::new(&mut world).placement_overlaps(hero, Vec3::new(3.0, 0.0, 0.0)));
@@ -1840,7 +1839,7 @@ mod tests {
         let mut w = crate::world::World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         w.get_mut(hero).unwrap().active = false;
         let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
         w.get_mut(trigger).unwrap().script = "plate".into();

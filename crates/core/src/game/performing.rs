@@ -3029,7 +3029,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         w.get_mut(hero).unwrap().active = false;
         let ids = (0..n)
             .map(|_| w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO))
@@ -3168,7 +3168,7 @@ mod tests {
         let (mut w, ids) = lod_world(1);
         w.layout_origin = Some(Vec3::new(1.0, 2.0, 3.0));
         let hero = w.hero();
-        w.get_mut(hero).unwrap().area = ids[0];
+        w.put_in_area(hero, ids[0]);
         assert_eq!(update_origin(&w), None, "an area id that names a creature is no area");
         let mut m = LodManager::default();
         let mut clock = ticking(0);
@@ -3837,13 +3837,13 @@ mod lod_tests {
         use crate::game::performing::{UNMEASURED_BAND_DISTANCE, band_distance};
         let (mut w, area) = world();
         let c = creature(&mut w, area, 1, Vec3::ZERO);
-        w.get_mut(c).unwrap().area = crate::scripting::value::OBJECT_INVALID;
+        w.put_in_area(c, crate::scripting::value::OBJECT_INVALID);
         assert_eq!(
             band_distance(&w, c, EYE, Some(MODEL), 0.0, false),
             UNMEASURED_BAND_DISTANCE
         );
         let hero = w.hero();
-        w.get_mut(hero).unwrap().area = crate::scripting::value::OBJECT_INVALID;
+        w.put_in_area(hero, crate::scripting::value::OBJECT_INVALID);
         assert_eq!(
             band_distance(&w, c, EYE, Some(MODEL), 0.0, false),
             UNMEASURED_BAND_DISTANCE

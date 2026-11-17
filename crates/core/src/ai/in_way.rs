@@ -275,7 +275,7 @@ pub fn in_the_way(at: Vec3, r: f32, probe: Vec3, near: &[Near]) -> Vec<u32> {
 /// are the creatures `CCArea::RebuildCreatureTree` (0x00686C10, each world update) keeps: those of the area's list with a
 /// room (+0x41C), flagged by `KDCreatureNode::SetCreature` (0x0067A2F0) dead (`CCCreature::IsDead` 0x006A3660, left out by
 /// 0x00685B50), party byte and active (`CCObject::IsActive`, required).
-/// The entries and their order are the tree walk's ([`crate::game::combat::perception::creatures_near`], `SpatialQueryNode`
+/// The entries and their order are the tree walk's ([`crate::world::area::creature_tree::creatures_near`], `SpatialQueryNode`
 /// 0x00685B50 over the tree `BuildCreatureTreeNode` 0x00685D20 made): the creatures alive and active, in their places, as the
 /// frame's rebuild saw them, the nearer side of each branch first; the sphere is centred on the mover's own position (+0x120,
 /// `MOVSS` of `param_1 + 0x120` into the sphere, 0x0073F0E0) and has the radius the caller gives (`param_2`); the party filter (0x0073F0E0's third argument) is 0.
@@ -292,7 +292,7 @@ pub fn near(f: &Functions<'_>, mover: u32, view: &dyn Fn(&World, u32, u32) -> bo
         .data
         .and_then(|d| d.rooms_seen(f.world, mover))
         .unwrap_or(crate::world::rooms::RoomMask::ALL);
-    crate::game::combat::perception::creatures_near(f.world, area, query, centre, reach)
+    crate::world::area::creature_tree::creatures_near(f.world, area, query, centre, reach)
         .into_iter()
         .filter(|&id| id != mover)
         .filter_map(|id| {
@@ -896,7 +896,7 @@ mod tests {
         world.party_state.selection.put(&[walker]);
         world.get_mut(walker).unwrap().state.insert("ghost", 1);
         let _ahead = creature(&mut world, Vec3::new(0.0, 0.5, 0.0));
-        crate::game::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
+        crate::world::area::creature_tree::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
             crate::world::rooms::RoomMask::ALL
         });
         let mut f = Functions::new(&mut world);
@@ -1365,7 +1365,7 @@ mod tests {
 
     /// The area's tree as the frame's rebuild makes it, every room seen.
     fn rebuild(world: &mut World) {
-        crate::game::combat::perception::rebuild_creature_trees(world, &|_, _, _| true, &|_, _| {
+        crate::world::area::creature_tree::rebuild_creature_trees(world, &|_, _, _| true, &|_, _| {
             crate::world::rooms::RoomMask::ALL
         });
     }
@@ -1749,7 +1749,7 @@ mod tests {
         world.party_state.selection.put(&[walker]);
         world.get_mut(walker).unwrap().state.insert("ghost", 1);
         let ahead = member(&mut world, Vec3::new(0.0, 0.3, 0.0));
-        crate::game::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
+        crate::world::area::creature_tree::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
             crate::world::rooms::RoomMask::ALL
         });
         let tables = Tables(std::cell::Cell::new(0.0));
@@ -2011,7 +2011,7 @@ mod tests {
             if stranger_too {
                 creature(&mut world, Vec3::new(-0.05, 0.3, 0.0));
             }
-            crate::game::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
+            crate::world::area::creature_tree::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
                 crate::world::rooms::RoomMask::ALL
             });
             let tables = Tables(std::cell::Cell::new(0.0));
@@ -2206,7 +2206,7 @@ mod tests {
         let walker = member(world, Vec3::ZERO);
         world.party_state.selection.put(&[walker]);
         let ahead = member(world, Vec3::new(0.0, 0.3, 0.0));
-        crate::game::combat::perception::rebuild_creature_trees(world, &|_, _, _| true, &|_, _| {
+        crate::world::area::creature_tree::rebuild_creature_trees(world, &|_, _, _| true, &|_, _| {
             crate::world::rooms::RoomMask::ALL
         });
         (walker, ahead)
@@ -2291,7 +2291,7 @@ mod tests {
         let walker = creature(&mut world, Vec3::ZERO);
         world.party_state.selection.put(&[walker]);
         let _ahead = creature(&mut world, Vec3::new(0.0, 0.3, 0.0));
-        crate::game::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
+        crate::world::area::creature_tree::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
             crate::world::rooms::RoomMask::ALL
         });
         let (want, streams) = rolled(&world, 1);

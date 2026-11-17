@@ -55,7 +55,7 @@ fn creature(world: &mut World) -> u32 {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     // The hero in the same area: a creature in no AI level list is not updated (creature_update.rs).
     let hero = world.hero();
-    world.get_mut(hero).unwrap().area = area;
+    world.put_in_area(hero, area);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     // The player's group, as a template gives it (a creature with none has -1).
     world.get_mut(c).unwrap().state.insert("group", 0);
@@ -2260,7 +2260,7 @@ fn perceiving_hostiles_alone_and_as_a_party() {
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
     let hero = w.hero();
-    w.get_mut(hero).unwrap().area = area;
+    w.put_in_area(hero, area);
     let foe = w.add(ObjectType::Creature, "foe", "foe", area, Vec3::new(5.0, 0.0, 0.0));
     let thing = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.get_mut(foe).unwrap().state.insert("group", 1);
@@ -3082,7 +3082,7 @@ fn a_creature_in_no_area_gets_no_bag_even_forced() {
     let c = creature(&mut w);
     item(&mut w, c, true);
     w.set_dead_for_test(c, true);
-    w.get_mut(c).unwrap().area = OBJECT_INVALID;
+    w.put_in_area(c, OBJECT_INVALID);
     assert_eq!(spawn(&mut w, c, 1), None);
     assert_eq!(spawn(&mut w, c, 0), None);
     assert_eq!(bags(&w), 0);
@@ -3097,9 +3097,8 @@ fn a_reused_bag_keeps_its_area_and_activity() {
     w.set_dead_for_test(c, true);
     let bag = spawn(&mut w, c, 0).unwrap();
     let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-    let b = w.get_mut(bag).unwrap();
-    b.area = elsewhere;
-    b.active = false;
+    w.put_in_area(bag, elsewhere);
+    w.get_mut(bag).unwrap().active = false;
     assert_eq!(spawn(&mut w, c, 0), Some(bag));
     let b = w.get(bag).unwrap();
     assert_eq!((b.area, b.active), (elsewhere, false));

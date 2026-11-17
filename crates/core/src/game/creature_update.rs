@@ -1871,7 +1871,7 @@ mod tests {
         let (mut w, _) = setup();
         let m = party_at(&mut w, &[Vec3::new(10.0, 0.0, 0.0)]);
         let other = w.module();
-        w.get_mut(m[0]).unwrap().area = other;
+        w.put_in_area(m[0], other);
         w.set_dead_for_test(m[0], true);
         assert_eq!(
             member_within_range_2d(&w, Vec3::ZERO, AMBIENT_RANGE_SQUARED),

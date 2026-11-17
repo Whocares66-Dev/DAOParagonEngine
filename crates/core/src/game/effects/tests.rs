@@ -1353,7 +1353,7 @@ fn expire(world: &mut World) -> Vec<String> {
 fn creature(world: &mut World, script: &str) -> u32 {
     // The hero in the same area: the creature is at an AI level, so its update runs and ages its effects.
     let (hero, module) = (world.hero(), world.module());
-    world.get_mut(hero).unwrap().area = module;
+    world.put_in_area(hero, module);
     let c = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
     world.get_mut(c).unwrap().script = script.into();
     c
@@ -2425,7 +2425,7 @@ fn start_world(hero_in: Option<usize>) -> (World, [u32; 2]) {
     ];
     let hero = w.hero();
     w.party_state.selection.put(&[hero]);
-    w.get_mut(hero).unwrap().area = hero_in.map_or(OBJECT_INVALID, |i| areas[i]);
+    w.put_in_area(hero, hero_in.map_or(OBJECT_INVALID, |i| areas[i]));
     (w, areas)
 }
 
@@ -2483,7 +2483,7 @@ fn start_0x007e8700_puts_the_projectile_on_no_areas_object_list() {
     let taken = f.add_projectile(5, OBJECT_INVALID, Vec3::new(2.0, 0.0, 0.0), |_| {});
     assert_eq!(w.get(given).unwrap().area, b);
     assert_eq!(w.get(taken).unwrap().area, b);
-    assert_eq!(crate::world::creature::nearest::area_by_x(&w, b), [hero, chest]);
+    assert_eq!(w.objects_by_x(b), [hero, chest]);
 }
 
 /// `CProjectile::ComputeStuckPosition` (0x007E6A80) draws the C runtime's `rand` (0x008E6A8E, the call at 0x007E6A90), once a
@@ -3832,7 +3832,7 @@ fn a_trap_bolt_hurts_a_creature_it_passes_through_without_a_static_hit() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let hero = world.hero();
-    world.get_mut(hero).unwrap().area = area;
+    world.put_in_area(hero, area);
     world.get_mut(hero).unwrap().position = Vec3::new(100.0, 100.0, 0.0);
     let trap = world.add(ObjectType::Placeable, "trap", "t", area, Vec3::ZERO);
     let in_way = world.add(ObjectType::Creature, "w", "w", area, Vec3::new(0.0, 10.0, 0.0));
@@ -3862,7 +3862,7 @@ fn sweep_collision_drops_the_projectiles_own_target_from_the_creatures_it_passes
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let hero = world.hero();
-    world.get_mut(hero).unwrap().area = area;
+    world.put_in_area(hero, area);
     world.get_mut(hero).unwrap().position = Vec3::new(100.0, 100.0, 0.0);
     let trap = world.add(ObjectType::Placeable, "trap", "t", area, Vec3::ZERO);
     let target = world.add(ObjectType::Creature, "w", "w", area, Vec3::new(0.0, 10.0, 0.0));
@@ -5575,7 +5575,7 @@ fn sweep_collision_casts_two_side_rays_for_a_wide_model() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         world.get_mut(hero).unwrap().position = APART;
         let trap = world.add(ObjectType::Placeable, "trap", "t", area, Vec3::ZERO);
         // Beside the path by the width: the step's own ray misses it, a side ray meets it.
@@ -6763,11 +6763,11 @@ fn holder_of_a_visual() -> (World, u32) {
 fn s_effects_holder_create_visual_0x00697830_an_object_with_no_area_makes_none() {
     let (mut world, c) = holder_of_a_visual();
     assert!(draws_its_visuals(&world, c, true));
-    world.get_mut(c).unwrap().area = OBJECT_INVALID;
+    world.put_in_area(c, OBJECT_INVALID);
     assert!(!draws_its_visuals(&world, c, true));
     // `CCObject::GetArea` (0x00695CD0) asks the object its area id names for its slot 8, which only an area answers.
     let other = world.add(ObjectType::Creature, "d", "d", OBJECT_INVALID, Vec3::ZERO);
-    world.get_mut(c).unwrap().area = other;
+    world.put_in_area(c, other);
     assert!(!draws_its_visuals(&world, c, true));
 }
 
@@ -6790,10 +6790,10 @@ fn s_effects_holder_create_visual_0x00697830_an_items_area_is_its_holders() {
     assert!(draws_its_visuals(&world, item, true));
     assert!(!draws_its_visuals(&world, item, false));
     // The holder in no area: none, though the item's own area id names one.
-    world.get_mut(item).unwrap().area = area;
-    world.get_mut(c).unwrap().area = OBJECT_INVALID;
+    world.put_in_area(item, area);
+    world.put_in_area(c, OBJECT_INVALID);
     assert!(!draws_its_visuals(&world, item, true));
-    world.get_mut(c).unwrap().area = area;
+    world.put_in_area(c, area);
     let party = world.party();
     world.get_mut(item).unwrap().item.as_mut().unwrap().owner = party;
     assert!(!draws_its_visuals(&world, item, true));

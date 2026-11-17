@@ -145,10 +145,11 @@ pub(crate) fn clear_ai_level(world: &mut World, o: u32) {
     ccobject_set_ai_level(world, o, -1); // slot 0x150, 0x0064B277
 }
 
-/// The objects of an area in the order of its object list (+0x694, [`crate::world::creature::nearest::area_by_x`]), the area itself
+/// The objects of an area in the order of its object list (+0x694, [`crate::world::World::objects_by_x`]), the area itself
 /// not among them (it is not in its own list).
 fn objects_of_area(world: &World, area: u32) -> Vec<u32> {
-    crate::world::creature::nearest::area_by_x(world, area)
+    world
+        .objects_by_x(area)
         .into_iter()
         .filter(|&id| world.get(id).is_some_and(|o| o.kind != ObjectType::Area))
         .collect()
@@ -370,8 +371,7 @@ mod tests {
     /// and its place on list 0 is kept.
     #[test]
     fn for_script_set_ai_level_0x0064b480_a_new_placeable_already_holds_0() {
-        let mut w = World::default();
-        let here = w.get(w.hero()).unwrap().area;
+        let (mut w, here) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         let q = w.add(ObjectType::Placeable, "q", "", here, Vec3::ZERO);
         crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
@@ -398,8 +398,7 @@ mod tests {
     /// -1 asked of a new placeable is not the level it holds (0, from its making), so ClearAILevel takes it off list 0.
     #[test]
     fn for_script_set_ai_level_0x0064b480_minus_1_takes_a_new_placeable_off_level_0() {
-        let mut w = World::default();
-        let here = w.get(w.hero()).unwrap().area;
+        let (mut w, here) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
         assert!(w.slice.list(0).contains(&p));
@@ -706,7 +705,7 @@ mod tests {
         let here = w.get(hero).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         assert_eq!(ai_level(&w, c), 1);
-        w.get_mut(c).unwrap().area = OTHER_AREA;
+        w.put_in_area(c, OTHER_AREA);
         assert_eq!(ai_level(&w, c), 1);
         update_ai_level(&mut w, c);
         assert_eq!(ai_level(&w, c), -1);
@@ -724,11 +723,11 @@ mod tests {
         w.get_mut(plate).unwrap().state.insert("health", 1);
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
         assert_eq!(w.get(plate).unwrap().state.get("ai_level"), Some(&1));
-        w.get_mut(plate).unwrap().area = OTHER_AREA;
+        w.put_in_area(plate, OTHER_AREA);
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
         assert_eq!(w.get(plate).unwrap().state.get("ai_level"), Some(&0));
         w.get_mut(plate).unwrap().state.insert(AI_LOCK, 1);
-        w.get_mut(plate).unwrap().area = here;
+        w.put_in_area(plate, here);
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
         assert_eq!(w.get(plate).unwrap().state.get("ai_level"), Some(&0));
     }
@@ -788,18 +787,17 @@ mod tests {
     /// controlled creature's area, 0 in another, a script's lock (+0x2B4) kept.
     #[test]
     fn request_ai_level_update_0x00695170_a_placeable_takes_1_here_and_0_elsewhere() {
-        let mut w = World::default();
-        let here = w.get(w.hero()).unwrap().area;
+        let (mut w, here) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         w.get_mut(p).unwrap().state.insert("health", 1);
         w.get_mut(p).unwrap().state.insert("ai_level", 0);
         request_ai_level_update(&mut w, p);
         assert_eq!(held_ai_level(&w, p), 1);
-        w.get_mut(p).unwrap().area = OTHER_AREA;
+        w.put_in_area(p, OTHER_AREA);
         request_ai_level_update(&mut w, p);
         assert_eq!(held_ai_level(&w, p), 0);
         w.get_mut(p).unwrap().state.insert(AI_LOCK, 1);
-        w.get_mut(p).unwrap().area = here;
+        w.put_in_area(p, here);
         request_ai_level_update(&mut w, p);
         assert_eq!(held_ai_level(&w, p), 0, "the lock holds");
     }
@@ -822,8 +820,7 @@ mod tests {
     /// 0x00695170): the area's placeable has its level chosen again as well as its creature.
     #[test]
     fn set_current_0x006880e0_updates_the_areas_placeables_too() {
-        let mut w = World::default();
-        let here = w.get(w.hero()).unwrap().area;
+        let (mut w, here) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         w.get_mut(p).unwrap().state.insert("health", 1);
@@ -838,8 +835,7 @@ mod tests {
     /// (0x006880E0) does the same for the new area's `true` and the old one's `false`: asking an area again changes nothing.
     #[test]
     fn request_ai_level_update_0x00695170_the_flag_makes_no_difference() {
-        let mut w = World::default();
-        let here = w.get(w.hero()).unwrap().area;
+        let (mut w, here) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         w.get_mut(p).unwrap().state.insert("health", 1);
@@ -952,8 +948,7 @@ mod tests {
     /// `AIMaster::ClearAILevel` (0x0064B240) takes it off list 0 and leaves it at -1.
     #[test]
     fn clear_ai_level_0x0064b240_takes_a_new_placeable_off_level_0() {
-        let mut w = World::default();
-        let here = w.get(w.hero()).unwrap().area;
+        let (mut w, here) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
         assert_eq!(held_ai_level(&w, p), 0);
@@ -987,8 +982,7 @@ mod tests {
     /// the same +0x2B0: a new placeable moved to level 2 leaves list 0, on which it was made.
     #[test]
     fn clear_ai_level_0x0064b240_set_ai_level_moves_a_new_placeable_off_level_0() {
-        let mut w = World::default();
-        let here = w.get(w.hero()).unwrap().area;
+        let (mut w, here) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
         assert!(w.slice.list(0).contains(&p), "made at level 0");

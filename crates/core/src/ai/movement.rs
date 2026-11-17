@@ -3372,7 +3372,7 @@ mod controller_tests {
             area,
             PLACEABLE_AT,
         );
-        crate::game::combat::perception::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| {
+        crate::world::area::creature_tree::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| {
             crate::world::rooms::RoomMask::ALL
         });
         let after = met(&mut w);
@@ -3388,7 +3388,7 @@ mod controller_tests {
         let walker = creature(&mut w, area, 0, Vec3::ZERO);
         let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let blocking = |w: &mut crate::world::World| {
-            crate::game::combat::perception::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| {
+            crate::world::area::creature_tree::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| {
                 crate::world::rooms::RoomMask::ALL
             });
             let f = Functions::new(w);

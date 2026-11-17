@@ -1862,7 +1862,7 @@ mod approach_tests {
             w.get_mut(c).unwrap().active = true;
         }
         let see = |_: &crate::world::World, _: u32, _: u32| true;
-        crate::game::combat::perception::rebuild_creature_trees(&mut w, &see, &|_, _| {
+        crate::world::area::creature_tree::rebuild_creature_trees(&mut w, &see, &|_, _| {
             crate::world::rooms::RoomMask::ALL
         });
         let f = crate::scripting::commands::Functions::new(&mut w);

@@ -534,7 +534,7 @@ mod tests {
     fn remove_from_area_0x00750a60_leaves_a_placeable_in_no_area_as_it_is() {
         let mut world = crate::world::World::default();
         let (id, _) = placeable_in_area(&mut world);
-        world.get_mut(id).unwrap().area = crate::scripting::value::OBJECT_INVALID;
+        world.put_in_area(id, crate::scripting::value::OBJECT_INVALID);
         set_location(
             &mut world,
             id,

@@ -1439,8 +1439,8 @@ mod tests {
         } else {
             w.add(ObjectType::Creature, "c", "c", area, CoreVec3::ZERO)
         };
+        w.put_in_area(creature, area);
         let o = w.get_mut(creature).unwrap();
-        o.area = area;
         o.position = CoreVec3::new(10.0, 20.0, 0.0);
         o.appearance = 1;
         let mut app = App::new();

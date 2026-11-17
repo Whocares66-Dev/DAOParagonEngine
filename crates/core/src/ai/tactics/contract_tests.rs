@@ -101,7 +101,7 @@ pub(super) fn party() -> (World, u32, u32, u32) {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let hero = w.hero();
-    w.get_mut(hero).unwrap().area = area;
+    w.put_in_area(hero, area);
     crate::game::party::membership::set_follower_state(&mut w, hero, 1);
     let mut follower = |tag| {
         let c = w.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);

@@ -294,7 +294,7 @@ mod tests {
             AreaObjectsIterator::new(&w).collect_candidates(&w).is_empty(),
             "the hero is in no area"
         );
-        w.get_mut(hero).unwrap().area = a;
+        w.put_in_area(hero, a);
         let ids = AreaObjectsIterator::new(&w).collect_candidates(&w);
         assert!(ids.contains(&here) && ids.contains(&hero) && !ids.contains(&there));
     }
@@ -306,7 +306,7 @@ mod tests {
         let mut w = crate::world::World::default();
         let a = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = w.hero();
-        w.get_mut(hero).unwrap().area = a;
+        w.put_in_area(hero, a);
         w.add(ObjectType::Creature, "h", "h", a, Vec3::ZERO);
         assert!(!AreaObjectsIterator::new(&w).collect_candidates(&w).is_empty());
         // Nobody controlled, as before anyone is selected.
@@ -321,7 +321,7 @@ mod tests {
         let mut w = crate::world::World::default();
         let a = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = w.hero();
-        w.get_mut(hero).unwrap().area = a;
+        w.put_in_area(hero, a);
         let near = w.add(ObjectType::Creature, "n", "n", a, Vec3::ZERO);
         let ids = AreaObjectsIterator::new(&w).collect_candidates(&w);
         let cs: Vec<Candidate> = ids

@@ -243,7 +243,7 @@ fn the_player_pins_follow_the_current_area() {
     );
     w.stage_area = None;
     let hero = w.hero();
-    w.get_mut(hero).unwrap().area = OBJECT_INVALID;
+    w.put_in_area(hero, OBJECT_INVALID);
     w.refresh_player_pins();
     assert_eq!(
         w.world_map.map(c.map).unwrap().player(),

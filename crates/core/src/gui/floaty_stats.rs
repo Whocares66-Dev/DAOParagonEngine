@@ -310,7 +310,7 @@ mod tests {
             crate::scripting::value::OBJECT_INVALID,
             Vec3::ZERO,
         );
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         world.get_mut(hero).unwrap().position = FAR_AT;
         assert!(!is_object_near_camera_focus(&world, hero), "no layout");
         world.layout_origin = Some(Vec3::new(0.0, 0.0, 0.0));

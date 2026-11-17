@@ -558,7 +558,7 @@ mod tests {
     fn camp(w: &mut World, who: u32) {
         let module = w.module();
         let area = w.add(ObjectType::Area, "camp", "camp", module, Vec3::ZERO);
-        w.get_mut(who).unwrap().area = area;
+        w.put_in_area(who, area);
         crate::game::party::selection::set_selection(w, who, false);
         w.get_mut(area).unwrap().locals.ints.insert("AREA_PARTY_CAMP".into(), 1);
         assert!(crate::game::party::membership::in_camp(w));

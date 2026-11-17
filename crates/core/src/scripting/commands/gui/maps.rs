@@ -177,7 +177,7 @@ mod tests {
         let mut w = crate::world::World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         let pin = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
         let o = w.get_mut(pin).unwrap();
         o.state.insert("has_map_note", 1);

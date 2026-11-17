@@ -1662,7 +1662,7 @@ mod tests {
             w.module(),
             Vec3::ZERO,
         );
-        w.get_mut(hero).unwrap().area = other;
+        w.put_in_area(hero, other);
         let (to, _) = handle_message_use_plot_action_message(&w, 0).unwrap();
         assert_eq!(to, other);
     }

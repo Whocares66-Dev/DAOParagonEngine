@@ -409,7 +409,7 @@ mod tests {
             );
             area_id = area;
             let hero = w.hero();
-            w.get_mut(hero).unwrap().area = area;
+            w.put_in_area(hero, area);
             w.add(
                 ObjectType::Store,
                 "store_tst",

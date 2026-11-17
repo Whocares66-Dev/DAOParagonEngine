@@ -812,7 +812,7 @@ mod items_tests {
         let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let holder = creature(&mut w, area, 0, Vec3::ZERO);
         let item = held_item(&mut w, holder, area);
-        w.get_mut(holder).unwrap().area = other;
+        w.put_in_area(holder, other);
         assert_eq!(call(&mut w, holder, 223, &[O(item)]), [O(area)]);
         let party = w.party();
         let pooled = held_item(&mut w, party, area);

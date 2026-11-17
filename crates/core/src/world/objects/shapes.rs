@@ -194,7 +194,7 @@ pub(super) fn kind_of(bit: i32) -> Option<ObjectType> {
 impl Functions<'_> {
     /// `ScriptCommand::FilterOrGetObjectsInShape` (0x00670EB0): the objects of `among` (FilterObjectsInShape, the array
     /// given, in its order, repeats kept, whatever area each is in: the location's area is not asked) or, with none
-    /// (GetObjectsInShape), of the location's area's list (+0x690, in its x order, [`crate::world::creature::nearest::area_by_x`];
+    /// (GetObjectsInShape), of the location's area's list (+0x690, in its x order, [`crate::world::World::objects_by_x`];
     /// none where the location's area is no area, `GetAreaById` 0x00671040) that are in the shape. An id is kept when it
     /// names an object (`GetObjectById` 0x006710B5), active (slot 0x6C of +0x70, 0x006710CD, `CCObject::IsActive`
     /// 0x00699FA0: active with no deactivation pending, [`crate::world::state::object::Object::is_active`]), of the type mask
@@ -212,9 +212,7 @@ impl Functions<'_> {
         exclude_dead: bool,
     ) -> Vec<Value> {
         let mut ids = among.unwrap_or_else(|| match self.world.get(l.area) {
-            Some(area) if area.kind == ObjectType::Area => {
-                crate::world::creature::nearest::area_by_x(self.world, l.area)
-            }
+            Some(area) if area.kind == ObjectType::Area => self.world.objects_by_x(l.area),
             _ => Vec::new(),
         });
         ids.retain(|&id| {
@@ -277,7 +275,7 @@ impl Functions<'_> {
             .and_then(|d| d.rooms_seen(self.world, creator))
             .unwrap_or(crate::world::rooms::RoomMask::ALL);
         let found: Vec<(u32, Vec3, bool, bool)> =
-            crate::game::combat::perception::creatures_near(self.world, area, query, at, range)
+            crate::world::area::creature_tree::creatures_near(self.world, area, query, at, range)
                 .into_iter()
                 .filter_map(|id| self.world.get(id).map(|o| (id, o)))
                 .filter(|&(_, o)| {

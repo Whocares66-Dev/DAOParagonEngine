@@ -166,7 +166,7 @@ pub fn travelling(world: &World) -> Vec<u32> {
 /// 0x00682483 of 0x00682420), and the AI levels are worked out again.
 pub fn adopt_party(world: &mut World, area: u32) {
     for m in travelling(world) {
-        crate::world::area_objects::add_to_object_lists(world, m, area); // CALL 0x00682420 at 0x00682483
+        world.put_in_area(m, area); // CALL 0x00682420 at 0x00682483
     }
     update_all_ai_levels(world);
 }

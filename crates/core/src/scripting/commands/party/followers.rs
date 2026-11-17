@@ -1433,7 +1433,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "", area, Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
@@ -1477,7 +1477,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
         (w, hero, area, a)
@@ -1503,11 +1503,8 @@ mod tests {
         let (mut w, hero, area, a) = hero_and_follower_in_area();
         w.get_mut(hero).unwrap().orientation = LEADER_ORIENTATION;
         let elsewhere = w.add(ObjectType::Area, "elsewhere", "", w.module(), Vec3::ZERO);
-        {
-            let f = w.get_mut(a).unwrap();
-            f.area = elsewhere;
-            f.orientation = Vec3::new(1.0, 0.0, 0.0);
-        }
+        w.put_in_area(a, elsewhere);
+        w.get_mut(a).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
         let l = kept_location(&w, &got);
         assert_eq!((l.area, l.orientation), (area, Some(LEADER_ORIENTATION)));
@@ -1601,7 +1598,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::new(10.0, 0.0, 0.0));
         let b = w.add(ObjectType::Creature, "b", "", area, Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
@@ -1628,7 +1625,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
         w.party_state.selection.put(&[]);

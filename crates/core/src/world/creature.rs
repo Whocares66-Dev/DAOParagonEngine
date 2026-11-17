@@ -18,7 +18,6 @@ use crate::scripting::commands::Functions;
 use crate::scripting::value::Value;
 use crate::world::creature::drawn_weapons::DRAWN_MAIN;
 use crate::world::creature::nearest::Nearest;
-use crate::world::creature::nearest::area_by_x;
 use crate::world::state::object::ObjectType;
 
 pub mod appearance;
@@ -107,7 +106,7 @@ impl Functions<'_> {
     ///   creature dereferences null in the exe; here it perceives nothing.
     ///
     /// The source itself only with `include_self`. Equal distances keep the exe's scan order, the
-    /// area's list sorted by x walked outward from the source (0x006849C0, as `area_by_x` holds it).
+    /// area's list sorted by x walked outward from the source (0x006849C0, as `World::objects_by_x` holds it).
     pub(crate) fn get_nearest_objects(
         &self,
         area: u32,
@@ -139,7 +138,7 @@ impl Functions<'_> {
         // the source first at distance 0 with include_self when it passes the filter, then the list walked outward from the
         // source's index. An id already held is skipped, an id the world no longer has is skipped, and an object that fails the
         // filter is skipped without a stop test.
-        let sorted = area_by_x(self.world, area);
+        let sorted = self.world.objects_by_x(area);
         let Some(start) = sorted.iter().position(|&id| id == from) else {
             return Vec::new();
         };

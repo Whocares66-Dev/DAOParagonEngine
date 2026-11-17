@@ -159,7 +159,7 @@ pub trait Data {
         None
     }
     /// The rooms a creature's room sees, the mask a query of the area's creature tree is made with
-    /// ([`crate::game::combat::perception::RoomsSeen`]: `CCArea::SpatialQuerySphere` 0x00686F70's first argument, a room's
+    /// ([`crate::world::area::creature_tree::RoomsSeen`]: `CCArea::SpatialQuerySphere` 0x00686F70's first argument, a room's
     /// +0x278). None where the host has no rooms (every room is then taken as seen).
     fn rooms_seen(&self, _world: &crate::world::World, _id: u32) -> Option<crate::world::rooms::RoomMask> {
         None
@@ -1175,7 +1175,7 @@ mod tests {
         };
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         world.get_mut(c).unwrap().state.insert("group", 0);
         let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);

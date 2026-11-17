@@ -1523,9 +1523,7 @@ mod tests {
         );
         // The tag is resolved nearest the hero, in the hero's area.
         let hero = world.0.hero();
-        if let Some(h) = world.0.get_mut(hero) {
-            h.area = area;
-        }
+        world.0.put_in_area(hero, area);
         let object = world.0.add(kind, tag, tag, area, Vec3::X.core());
         ecs.spawn((ScriptObject(object), Transform::default()));
         let cut = Cutscene {

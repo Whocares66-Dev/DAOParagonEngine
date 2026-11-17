@@ -1131,7 +1131,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         // The hero in the area: the creature is at an AI level, so its update runs.
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let c = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         world.get_mut(c).unwrap().effects.push(effect(1, 1041, 250));
         assert!(start_execute_effect(&mut world, c, &ROWS, None));
@@ -1151,7 +1151,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         // The hero in the area: the creature is at an AI level, so its update runs.
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let c = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         world.add_command(
             c,

@@ -122,14 +122,14 @@ mod tests {
         w.get_mut(c).unwrap().unavailable_levels = crate::rendering::model_lod_level::forced_unavailable_levels(2);
         set_band(&mut w, c, Some(0));
         assert_eq!(ai_level(&w, c), 2);
-        w.get_mut(c).unwrap().area = OTHER_AREA;
+        w.put_in_area(c, OTHER_AREA);
         set_band(&mut w, c, Some(3));
         assert_eq!(band(&w, c), Some(2));
         assert_eq!(ai_level(&w, c), 2);
         // The same band again, with no level unavailable.
         let free = banded_creature(&mut w);
         set_band(&mut w, free, Some(0));
-        w.get_mut(free).unwrap().area = OTHER_AREA;
+        w.put_in_area(free, OTHER_AREA);
         set_band(&mut w, free, Some(0));
         assert_eq!(ai_level(&w, free), 3);
     }
@@ -192,7 +192,7 @@ mod tests {
         set_band(&mut w, c, None);
         assert_eq!(band(&w, c), None);
         assert_eq!(ai_level(&w, c), 1);
-        w.get_mut(c).unwrap().area = OTHER_AREA;
+        w.put_in_area(c, OTHER_AREA);
         set_band(&mut w, c, None);
         assert_eq!(ai_level(&w, c), 1);
     }
@@ -224,7 +224,7 @@ mod tests {
         set_band(&mut w, c, Some(3));
         assert_eq!(ai_level(&w, c), 1);
         // The area written behind the engine's back is seen at the next change of level.
-        w.get_mut(c).unwrap().area = OTHER_AREA;
+        w.put_in_area(c, OTHER_AREA);
         set_band(&mut w, c, Some(0));
         assert_eq!(ai_level(&w, c), -1);
     }
@@ -236,7 +236,7 @@ mod tests {
         let mut w = World::default();
         let c = banded_creature(&mut w);
         set_band(&mut w, c, Some(2));
-        w.get_mut(c).unwrap().area = OTHER_AREA;
+        w.put_in_area(c, OTHER_AREA);
         set_band(&mut w, c, Some(2));
         assert_eq!(band(&w, c), Some(2));
         assert_eq!(ai_level(&w, c), 2);
@@ -250,7 +250,7 @@ mod tests {
         let c = banded_creature(&mut w);
         set_band(&mut w, c, Some(0));
         assert_eq!(ai_level(&w, c), 3);
-        w.get_mut(c).unwrap().area = OTHER_AREA;
+        w.put_in_area(c, OTHER_AREA);
         set_band(&mut w, c, Some(1));
         assert_eq!(band(&w, c), Some(0));
         assert_eq!(ai_level(&w, c), 3);

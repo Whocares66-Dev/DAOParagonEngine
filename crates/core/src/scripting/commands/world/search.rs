@@ -55,7 +55,7 @@ impl Functions<'_> {
             Vec::new()
         } else if tag.is_empty() {
             // No tag: the area's own list, +0x690 (0x00672D8A: `objectVector = area + 0x690`), in its x order.
-            crate::world::creature::nearest::area_by_x(self.world, area) // the list `FindObjectIndexByX` keeps, CALL 0x006824AB
+            self.world.objects_by_x(area) // the list `FindObjectIndexByX` keeps, CALL 0x006824AB
         } else if tag.encode_utf16().count() > crate::world::module::TAG_INDEX_UNITS {
             // `GetObjectsInAreaByTag` (0x00601860, called at 0x00672DAA) compares each index entry, which the index
             // holds cut to its first 64 units, with the whole tag (`std::operator==`, the call at 0x00601954, the
@@ -324,8 +324,8 @@ mod tests {
         let (mut w, area) = crate::test_support::world();
         let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(a).unwrap().area = OBJECT_INVALID;
-        w.get_mut(b).unwrap().area = OBJECT_INVALID;
+        w.put_in_area(a, OBJECT_INVALID);
+        w.put_in_area(b, OBJECT_INVALID);
         let out = crate::test_support::call(
             &mut w,
             a,
@@ -441,8 +441,8 @@ mod tests {
         for id in [other + 1000, other] {
             let a = creature(&mut w, area, 0, Vec3::ZERO);
             let b = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-            w.get_mut(a).unwrap().area = id;
-            w.get_mut(b).unwrap().area = id;
+            w.put_in_area(a, id);
+            w.put_in_area(b, id);
             let out = check_line_of_sight_object(&mut w, &[Value::Object(b), Value::Object(a)], Some(&host));
             assert_eq!(out, Some(vec![Value::Int(0)]), "area id {id}");
         }

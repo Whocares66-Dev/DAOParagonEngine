@@ -2535,7 +2535,7 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
     let mut world = World::default();
     let hero = world.hero();
     let area = world.add(ObjectType::Area, "here", "here", world.module(), Vec3::ZERO);
-    world.get_mut(hero).unwrap().area = area;
+    world.put_in_area(hero, area);
     let other = world.add(ObjectType::Area, "other", "other", world.module(), Vec3::ZERO);
     let fire = world.add(ObjectType::Sound, "fire", "fire", area, Vec3::new(1.0, 2.0, 3.0));
     let far = world.add(ObjectType::Sound, "fire", "fire", other, Vec3::ZERO);
@@ -2665,7 +2665,7 @@ fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
     let mut world = World::default();
     let hero = world.hero();
     let area = world.add(ObjectType::Area, "here", "here", world.module(), Vec3::ZERO);
-    world.get_mut(hero).unwrap().area = area;
+    world.put_in_area(hero, area);
     let sound = |id, active| crate::world::area::SoundObject {
         id: Some(id),
         tag: "amb_fire",
@@ -3193,7 +3193,7 @@ fn atmosphere_colours_clear_abilities_completion() {
     // The controlled creature in an area (`GetControlledArea` 0x0062FD10 finds it), for the sky commands to act.
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let controlled = crate::game::party::selection::controlled(&w);
-    crate::world::area_objects::add_to_object_lists(&mut w, controlled, area);
+    w.put_in_area(controlled, area);
     // SetAtmosphereRGB: the sun's colour taken; any other parameter fails the script.
     call(&mut w, c, SET_ATMOSPHERE_RGB, &[I(20), F(1.0), F(0.5), F(0.0)]);
     let ops = [I(22), F(1.0), F(0.5), F(0.0)].into_iter().rev().map(Op::Const);
@@ -3953,7 +3953,7 @@ fn revealcurrentmap_0x00665030_reveals_the_controlled_creatures_area() {
     let mut world = World::default();
     let hero = world.hero();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-    world.get_mut(hero).unwrap().area = area;
+    world.put_in_area(hero, area);
     reveal_current_map(&mut world);
     assert_eq!(world.interface.revealed_maps, [area]);
 }
@@ -3965,7 +3965,7 @@ fn revealcurrentmap_0x00665030_reveals_the_controlled_not_the_heros_area() {
     let hero = world.hero();
     let heros = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let theirs = world.add(ObjectType::Area, "b", "b", world.module(), Vec3::ZERO);
-    world.get_mut(hero).unwrap().area = heros;
+    world.put_in_area(hero, heros);
     let alf = world.add(ObjectType::Creature, "alf", "alf", theirs, Vec3::ZERO);
     crate::game::party::selection::set_selection(&mut world, alf, false);
     assert_eq!(crate::game::party::selection::controlled(&world), alf);
@@ -3980,14 +3980,14 @@ fn revealcurrentmap_0x00665030_needs_a_controlled_creature_in_an_area() {
     let hero = world.hero();
     // The hero's area id names a placeable: no area.
     let chest = world.add(ObjectType::Placeable, "chest", "chest", world.module(), Vec3::ZERO);
-    world.get_mut(hero).unwrap().area = chest;
+    world.put_in_area(hero, chest);
     reveal_current_map(&mut world);
     // An id that is no object.
-    world.get_mut(hero).unwrap().area = 9999;
+    world.put_in_area(hero, 9999);
     reveal_current_map(&mut world);
     // Nobody controlled.
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-    world.get_mut(hero).unwrap().area = area;
+    world.put_in_area(hero, area);
     world.party_state.selection.put(&[]);
     assert_eq!(crate::game::party::selection::controlled(&world), OBJECT_INVALID);
     reveal_current_map(&mut world);
@@ -4020,7 +4020,7 @@ fn revealcurrentmap_0x00665030_is_idempotent() {
     let mut world = World::default();
     let hero = world.hero();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-    world.get_mut(hero).unwrap().area = area;
+    world.put_in_area(hero, area);
     reveal_current_map(&mut world);
     reveal_current_map(&mut world);
     assert_eq!(world.interface.revealed_maps, [area]);
@@ -5767,7 +5767,7 @@ fn the_sky_commands_do_nothing_without_a_controlled_area() {
     let controlled = w.hero();
     w.party_state.selection.put(&[controlled]);
     let module = w.module();
-    w.get_mut(controlled).unwrap().area = module;
+    w.put_in_area(controlled, module);
     assert_eq!(crate::game::party::selection::get_controlled_area(&w), None);
     w.interface.atmosphere.push((3, [0.25, 0.0, 0.0]));
     let before = w.interface.atmosphere.clone();
@@ -5822,7 +5822,7 @@ fn the_sky_takes_float_parameters_only_and_a_reset_restores_it() {
     w.party_state.selection.put(&[hero]);
     // The controlled creature in that area (`GetControlledArea` 0x0062FD10 finds it), for the sky commands to act.
     let controlled = crate::game::party::selection::controlled(&w);
-    crate::world::area_objects::add_to_object_lists(&mut w, controlled, area);
+    w.put_in_area(controlled, area);
     let set = |param: i32| {
         vec![
             Op::Const(Value::Float(0.5)),

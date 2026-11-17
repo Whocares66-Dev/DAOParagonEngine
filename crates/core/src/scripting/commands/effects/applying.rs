@@ -150,9 +150,9 @@ impl Functions<'_> {
         else {
             return Ok(());
         };
-        // The area's list (+0x690, `LEA ESI,[EAX+0x690]` at 0x0067471F) walked in its order, by x (`area_by_x`), so
+        // The area's list (+0x690, `LEA ESI,[EAX+0x690]` at 0x0067471F) walked in its order, by x (`World::objects_by_x`), so
         // the holders' removals, and the REMOVE_EFFECT events they raise, come in that order.
-        let here = crate::world::creature::nearest::area_by_x(self.world, area);
+        let here = self.world.objects_by_x(area);
         for id in here {
             self.remove_effects_where(id, |e| e.creator == creator && (ability == 0 || e.ability == ability));
         }
@@ -168,7 +168,7 @@ impl Functions<'_> {
         // The area: the creator itself where it is one (slot +0x8 at 0x00674073), else a `CCObject`'s (slot +0x18 at
         // 0x00674087) area id +0x254 through `GetAreaById` (0x005D5960 at 0x0067409E), which answers only an area; the
         // module, or an object in no area, has none and the array is empty (`JZ` at 0x0067408B, 0x006740A7). The
-        // area's objects are walked in its list's order (+0x690 at 0x006740AD, `area_by_x`), its own holder (+0xCC
+        // area's objects are walked in its list's order (+0x690 at 0x006740AD, `World::objects_by_x`), its own holder (+0xCC
         // at 0x00674135) last.
         // nType is popped only with more than 2 arguments (`JLE` at 0x00674044), else 0. A creator that is no game object is called through
         // unchecked (0x0067406C), a crash; here the array is empty. The -0x27F and -0x27E of a failed pop or
@@ -185,9 +185,7 @@ impl Functions<'_> {
                 _ => None,
             })
             .filter(|&a| self.world.get(a).is_some_and(|a| a.kind == ObjectType::Area));
-        let mut holders: Vec<u32> = area.map_or_else(Vec::new, |area| {
-            crate::world::creature::nearest::area_by_x(self.world, area)
-        });
+        let mut holders: Vec<u32> = area.map_or_else(Vec::new, |area| self.world.objects_by_x(area));
         holders.extend(area);
         let found: Vec<EffectData> = holders
             .into_iter()
@@ -386,7 +384,7 @@ mod tests {
         fn creature(w: &mut World) -> u32 {
             let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
             let hero = w.hero();
-            w.get_mut(hero).unwrap().area = area;
+            w.put_in_area(hero, area);
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
             w.get_mut(c).unwrap().state.insert("group", 0);
             c
@@ -2022,8 +2020,8 @@ mod tests {
             let held = creature(&mut w, area, 0, Vec3::ZERO);
             let lost = creature(&mut w, area, 0, Vec3::ZERO);
             let other = creature(&mut w, area, 0, Vec3::ZERO);
-            w.get_mut(lost).unwrap().area = OBJECT_INVALID;
-            w.get_mut(other).unwrap().area = OBJECT_INVALID;
+            w.put_in_area(lost, OBJECT_INVALID);
+            w.put_in_area(other, OBJECT_INVALID);
             put(&mut w, held, vec![by(1, module), by(2, lost)]);
             put(&mut w, other, vec![by(3, lost)]);
             put(&mut w, area, vec![by(4, module)]);

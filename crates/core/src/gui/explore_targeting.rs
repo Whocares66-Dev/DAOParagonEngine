@@ -702,7 +702,7 @@ pub fn mark_aimed_area(
         _ => area.size,
     } + AIM_QUERY_MARGIN;
     let queried = query.map_or_else(Vec::new, |q| {
-        crate::game::combat::perception::creatures_near(w, home, q, area.centre, reach)
+        crate::world::area::creature_tree::creatures_near(w, home, q, area.centre, reach)
     });
     for id in queried {
         let Some(o) = w.get(id) else { continue };
@@ -1453,7 +1453,7 @@ mod tests {
 
     /// The area's creatures put in its tree, every one in a room.
     fn build_trees(w: &mut World) {
-        crate::game::combat::perception::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| {
+        crate::world::area::creature_tree::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| {
             crate::world::rooms::RoomMask::ALL
         });
     }

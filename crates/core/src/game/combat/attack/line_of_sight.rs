@@ -427,7 +427,7 @@ mod combat_tests {
         assert_eq!(run(&w, true), None, "a point seen, within the cone");
         assert_eq!(run(&w, false), Some(FAILED), "a point not seen");
         // Out of any area the sight is false without a ray cast.
-        w.get_mut(shooter).unwrap().area = OBJECT_INVALID;
+        w.put_in_area(shooter, OBJECT_INVALID);
         let unseen = aim_wait_failure(
             &w,
             shooter,
@@ -535,7 +535,7 @@ mod sight_tests {
         let a = creature(&mut w, area, 0, Vec3::ZERO);
         let point = Vec3::new(3.0, 4.0, 0.0);
         assert!(point_sight_ray(&w, a, point).is_some(), "in an area");
-        w.get_mut(a).unwrap().area = OBJECT_INVALID;
+        w.put_in_area(a, OBJECT_INVALID);
         assert!(point_sight_ray(&w, a, point).is_none(), "in no area");
         assert!(point_sight_ray(&w, 9999, point).is_none(), "no such object");
     }
@@ -774,7 +774,7 @@ mod sight_tests {
         let (mut w, area) = world();
         let me = creature(&mut w, area, 0, Vec3::ZERO);
         let foe = creature(&mut w, area, 1, Vec3::new(3.0, 0.0, 0.0));
-        w.get_mut(me).unwrap().area = OBJECT_INVALID;
+        w.put_in_area(me, OBJECT_INVALID);
         assert!(attack_sight_ray(&Functions::new(&mut w), me, foe).is_none());
     }
 

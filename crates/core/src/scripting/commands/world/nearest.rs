@@ -7,7 +7,7 @@ use crate::scripting::commands::names::{
 };
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
-use crate::world::creature::nearest::{Nearest, area_by_x};
+use crate::world::creature::nearest::Nearest;
 
 impl Functions<'_> {
     pub(crate) fn get_distance_between(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -85,7 +85,7 @@ impl Functions<'_> {
         };
         let count = count as usize;
         let sorted = if self.world.get(l.area).is_some() {
-            area_by_x(self.world, l.area)
+            self.world.objects_by_x(l.area)
         } else {
             Vec::new()
         };

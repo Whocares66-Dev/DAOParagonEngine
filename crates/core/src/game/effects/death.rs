@@ -1242,7 +1242,7 @@ mod tests {
     #[test]
     fn on_death_with_no_area_leaves_the_region_set() {
         let (mut w, c, trigger) = standing_in_a_trigger();
-        w.get_mut(c).unwrap().area = OBJECT_INVALID;
+        w.put_in_area(c, OBJECT_INVALID);
         kill(&mut w, c);
         assert_eq!(w.get(c).unwrap().creature.regions, [trigger]);
         assert!(kinds_for(&mut w, trigger).is_empty());
@@ -1263,7 +1263,7 @@ mod tests {
     #[test]
     fn on_death_with_no_area_still_chooses_the_ai_level() {
         let (mut w, c, _) = standing_in_a_trigger();
-        w.get_mut(c).unwrap().area = OBJECT_INVALID;
+        w.put_in_area(c, OBJECT_INVALID);
         assert_eq!(crate::ai::ai_level::ai_level(&w, c), 1);
         kill(&mut w, c);
         assert_eq!(crate::ai::ai_level::ai_level(&w, c), -1);

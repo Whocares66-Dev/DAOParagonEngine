@@ -140,7 +140,7 @@ pub(crate) fn add_area(w: &mut World, tag: &str) -> u32 {
 pub(crate) fn party_in(w: &mut World, tag: &str) {
     let area = add_area(w, tag);
     let hero = w.hero();
-    w.get_mut(hero).expect("the hero").area = area;
+    w.put_in_area(hero, area);
 }
 
 /// A script command run as a script's ACTION runs it, `cells` pushed last first (the first is the first popped);

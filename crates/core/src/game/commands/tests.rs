@@ -1887,32 +1887,30 @@ fn set_location_0x00696f90_applies_the_creatures_and_its_items_effects_again_in_
     assert!(w.get(item).unwrap().effects[0].visual.is_made());
 }
 
-/// `CCObject::SetLocation` (0x00696F90) puts the object back at the end of its team's list (`CCArea::AddObjectToTeam`, CALL
-/// 0x0069703B) for a team other than -1, in the area it is in as well as another. The script's SetLocation within the area
-/// does not reach it (0x0065B41F).
+/// `CCObject::SetLocation` (0x00696F90) puts the object at the back of its team's list (`CCArea::AddObjectToTeam`, CALL
+/// 0x0069703B) for a team other than -1, in the area it is in as well as another, with no test for the id already there:
+/// placed again in its own area, it is listed twice. The script's SetLocation within the area does not reach it
+/// (0x0065B41F).
 #[test]
-fn set_location_0x00696f90_joins_the_team_again_at_the_back() {
+fn set_location_joins_the_team_again_at_the_back() {
     /// Fixture: a team id.
     const TEAM: i32 = 7;
-    /// Fixture: the join numbers the two members hold.
-    const FIXTURE_JOINS: [i32; 2] = [1, 2];
     let mut w = World::default();
     let first = creature(&mut w);
     let here = w.get(first).unwrap().area;
     let second = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
     let loner = w.add(ObjectType::Creature, "e", "e", here, Vec3::ZERO);
-    for (id, seq) in [(first, FIXTURE_JOINS[0]), (second, FIXTURE_JOINS[1])] {
-        let o = w.get_mut(id).unwrap();
-        o.state.insert("team", TEAM);
-        o.state.insert("team_seq", seq);
+    for id in [first, second] {
+        w.change_team(id, TEAM);
     }
-    w.get_mut(loner).unwrap().state.insert("team", -1);
+    let team = |w: &World| {
+        w.area_lists(here)
+            .unwrap()
+            .team(ObjectType::Creature.type_byte(), TEAM)
+            .to_vec()
+    };
     Functions::new(&mut w).set_location(first, here, Vec3::new(1.0, 1.0, 0.0), None);
-    assert_eq!(
-        w.get(first).unwrap().state["team_seq"],
-        FIXTURE_JOINS[0],
-        "the script's move within the area"
-    );
+    assert_eq!(team(&w), [first, second], "the script's move within the area");
     crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         first,
@@ -1920,7 +1918,7 @@ fn set_location_0x00696f90_joins_the_team_again_at_the_back() {
         Vec3::new(1.0, 1.0, 0.0),
         SET_LOCATION_MODE_MOVE,
     );
-    assert!(w.get(first).unwrap().state["team_seq"] > w.get(second).unwrap().state["team_seq"]);
+    assert_eq!(team(&w), [first, second, first]);
     crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         loner,
@@ -1929,7 +1927,10 @@ fn set_location_0x00696f90_joins_the_team_again_at_the_back() {
         SET_LOCATION_MODE_MOVE,
     );
     assert!(
-        !w.get(loner).unwrap().state.contains_key("team_seq"),
+        w.area_lists(here)
+            .unwrap()
+            .team(ObjectType::Creature.type_byte(), -1)
+            .is_empty(),
         "team -1 is no team"
     );
 }
@@ -1960,7 +1961,7 @@ fn class_set_location_0x00696f90_applies_effects_whenever_an_area_is_given() {
     let mut w = World::default();
     let c = w.hero();
     let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-    crate::world::area_objects::add_to_object_lists(&mut w, c, here);
+    w.put_in_area(c, here);
     let item = w.add(ObjectType::Item, "i", "i", here, Vec3::ZERO);
     w.get_mut(c).unwrap().equipped.insert(SLOT, item);
     for (holder, id) in [(c, IDS[0]), (item, IDS[1])] {
@@ -2009,7 +2010,7 @@ fn controlled_in_area(w: &mut World) -> (u32, u32, u32) {
     let c = w.hero();
     let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-    crate::world::area_objects::add_to_object_lists(w, c, here);
+    w.put_in_area(c, here);
     (c, here, there)
 }
 
@@ -2035,10 +2036,9 @@ fn set_location_0x00696f90_takes_the_object_out_of_another_area_and_adds_it() {
 /// `CCObject::SetLocation` (0x00696F90) with mode 0 into the area the object is in: it is not taken out (0x00696FB0 `JNZ`
 /// past slot 0xFC) nor added again (0x00696FDC): no EXIT, no ENTER, and its place in the area's list kept.
 #[test]
-fn set_location_0x00696f90_keeps_an_object_in_its_own_area_with_mode_0() {
+fn set_location_keeps_an_object_in_its_own_area_with_mode_0() {
     let mut w = World::default();
     let (c, here, _) = controlled_in_area(&mut w);
-    let joined = w.get(c).unwrap().area_joined;
     let later = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
     crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
@@ -2049,9 +2049,8 @@ fn set_location_0x00696f90_keeps_an_object_in_its_own_area_with_mode_0() {
     );
     assert!(!w.has_queued(crate::world::area_objects::EXIT));
     assert!(!w.has_queued(crate::world::area_objects::ENTER));
-    let o = w.get(c).unwrap();
-    assert_eq!((o.area, o.area_joined), (here, joined));
-    assert!(o.area_joined < w.get(later).unwrap().area_joined);
+    assert_eq!(w.get(c).unwrap().area, here);
+    assert!(listed_at(&w, here, c) < listed_at(&w, here, later));
 }
 
 /// `CCObject::SetLocation` (0x00696F90) with mode 1 ([`SET_LOCATION_MODE_READD`], the `CMP EBP, 1` at 0x00696FAD): the object is
@@ -2077,11 +2076,11 @@ fn set_location_0x00696f90_mode_1_takes_the_object_out_of_its_own_area_with_no_e
 /// to +0x254 at 0x00697079, `RemoveFromObjectLists` at 0x0068B07B), so `AddObject` puts it back at the end of the area's list
 /// (`AddToObjectLists` 0x00682450): a mode-1 re-add in its own area puts it after an object that joined after it.
 #[test]
-fn set_location_0x00696f90_mode_1_puts_the_object_at_the_end_of_its_areas_list() {
+fn set_location_mode_1_puts_the_object_at_the_end_of_its_areas_list() {
     let mut w = World::default();
     let (c, here, _) = controlled_in_area(&mut w);
     let later = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
-    assert!(w.get(c).unwrap().area_joined < w.get(later).unwrap().area_joined);
+    assert!(listed_at(&w, here, c) < listed_at(&w, here, later));
     crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         c,
@@ -2089,7 +2088,7 @@ fn set_location_0x00696f90_mode_1_puts_the_object_at_the_end_of_its_areas_list()
         Vec3::new(1.0, 1.0, 0.0),
         SET_LOCATION_MODE_READD,
     );
-    assert!(w.get(c).unwrap().area_joined > w.get(later).unwrap().area_joined);
+    assert!(listed_at(&w, here, c) > listed_at(&w, here, later));
 }
 
 /// `CCObject::SetLocation` (0x00696F90) with no area (`TEST EDI, EDI; JZ` at 0x00696FC5): only the removal is done, which leaves
@@ -2117,7 +2116,7 @@ fn set_location_0x00696f90_with_no_area_leaves_the_object_in_none() {
 fn remove_from_area_0x00697060_leaves_an_object_in_no_area_as_it_is() {
     let mut w = World::default();
     let c = w.hero();
-    w.get_mut(c).unwrap().area = OBJECT_INVALID;
+    w.put_in_area(c, OBJECT_INVALID);
     crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         c,
@@ -2158,7 +2157,7 @@ fn remove_from_area_0x00697060_takes_the_object_off_its_team() {
     let mut w = World::default();
     let (c, here, _) = controlled_in_area(&mut w);
     let d = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
-    w.get_mut(d).unwrap().state.insert("team", TEAM);
+    w.change_team(d, TEAM);
     let team = |w: &mut World| call(w, c, crate::scripting::commands::names::GET_TEAM, &[I(TEAM)]);
     assert!(matches!(&team(&mut w)[..], [Value::Array(_, l)] if l.to_vec() == [O(d)]));
     crate::game::commands::script_commands::set_location(
@@ -2194,7 +2193,12 @@ fn remove_from_area_0x00697060_puts_the_object_back_at_the_end_of_the_list() {
         Vec3::ZERO,
         SET_LOCATION_MODE_MOVE,
     );
-    assert!(w.get(d).unwrap().area_joined > w.get(e).unwrap().area_joined);
+    assert!(listed_at(&w, here, d) > listed_at(&w, here, e));
+}
+
+/// Where an object stands in its area's mobile list (+0x680), the order its creatures entered in.
+fn listed_at(w: &World, area: u32, id: u32) -> Option<usize> {
+    w.mobile_objects(area).iter().position(|&o| o == id)
 }
 
 /// `CCObject::RemoveFromArea` (0x00697060) -> `CCArea::RemoveObject` (0x0068B050): the area left is queued EXIT for the
@@ -2279,7 +2283,7 @@ fn remove_from_area_0x006b6e60_clears_the_commands_hard_in_an_area() {
 fn remove_from_area_0x006b6e60_keeps_the_commands_of_a_creature_in_no_area() {
     let mut w = World::default();
     let c = playing(&mut w);
-    w.get_mut(c).unwrap().area = OBJECT_INVALID;
+    w.put_in_area(c, OBJECT_INVALID);
     assert!(!crate::game::commands::script_commands::remove_from_area(
         &mut Functions::new(&mut w),
         c
@@ -2354,7 +2358,7 @@ fn remove_from_area_0x006b6e60_switches_off_the_equipped_items_effects() {
         let mut w = World::default();
         let c = creature(&mut w);
         if !in_area {
-            w.get_mut(c).unwrap().area = OBJECT_INVALID;
+            w.put_in_area(c, OBJECT_INVALID);
         }
         let item = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
         w.get_mut(c).unwrap().equipped.insert(SLOT, item);
@@ -2809,7 +2813,7 @@ fn get_event_location_0x00658470_takes_the_creators_area_now() {
     let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
     let ev = vectorless_event(&mut w, c);
     let ev = set_event_vector(&mut w, c, ev, 0, Vec3::new(1.0, 2.0, 3.0));
-    w.get_mut(c).unwrap().area = elsewhere;
+    w.put_in_area(c, elsewhere);
     let got = call(&mut w, c, GET_EVENT_LOCATION, &[ev, I(0)]).remove(0);
     assert_eq!(location(&w, &got).area, elsewhere);
 }
@@ -6947,7 +6951,7 @@ fn setlocation_0x0065b3b0_sets_the_position_unforced_running_the_position_handle
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         w.get_mut(hero).unwrap().active = false;
         let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
         w.get_mut(trigger).unwrap().script = "plate".into();

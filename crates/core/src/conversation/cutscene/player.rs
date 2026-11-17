@@ -702,8 +702,8 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
         let hero = world.hero();
+        world.put_in_area(hero, area);
         if let Some(h) = world.get_mut(hero) {
-            h.area = area;
             h.position = Vec3::ZERO;
         }
         let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
@@ -1182,8 +1182,8 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
         let hero = world.hero();
+        world.put_in_area(hero, area);
         if let Some(h) = world.get_mut(hero) {
-            h.area = area;
             h.position = Vec3::ZERO;
         }
         let mut follower = |tag: &str| {

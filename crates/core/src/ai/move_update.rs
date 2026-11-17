@@ -175,7 +175,7 @@ const PATH_BLOCKER_REACH_SQUARED: f64 = 25.0;
 
 /// `CCCreature::PathBlocker` (0x006A7E10): the placeable barring a creature's path at `barred` (the path's barred position,
 /// `Pathfinding::Path::GetBarredPosition` 0x00A476B0). The creature's area's objects are walked in its list's order (+0x690,
-/// [`crate::world::creature::nearest::area_by_x`]); the first placeable (`GetPlaceableById` 0x005D5B40) within 5 m of the position
+/// [`crate::world::World::objects_by_x`]); the first placeable (`GetPlaceableById` 0x005D5B40) within 5 m of the position
 /// (in x, y and z: the squares summed on the x87 stack and stored as a float, 0x006A7ED2, then at most 25, 0x006A7EE5) whose
 /// patch covers it (`CCPlaceable::Covers` 0x0074DC40, [`crate::world::objects::placeables::covers`]) is the answer, its id
 /// (+0x4). `OBJECT_INVALID` where the creature has no area (0x006A7E2F) or no placeable is found.
@@ -183,7 +183,8 @@ pub fn path_blocker(world: &World, data: Option<&dyn Data>, object: u32, barred:
     let Some(area) = world.area(object) else {
         return crate::scripting::value::OBJECT_INVALID;
     };
-    crate::world::creature::nearest::area_by_x(world, area)
+    world
+        .objects_by_x(area)
         .into_iter()
         .filter_map(|id| {
             world

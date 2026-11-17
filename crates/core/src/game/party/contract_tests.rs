@@ -36,7 +36,7 @@ fn hero_alone() -> (World, u32) {
     let mut w = World::default();
     let hero = w.hero();
     let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
-    w.get_mut(hero).unwrap().area = area;
+    w.put_in_area(hero, area);
     (w, hero)
 }
 

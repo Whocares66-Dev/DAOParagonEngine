@@ -12,7 +12,6 @@ use crate::scripting::machine::{Error, Machine, Script};
 use crate::world::World;
 
 /// script.ldf's `EVENT_TYPE_SPAWN`.
-#[cfg(test)]
 pub(crate) const SPAWN: i32 = 3;
 
 /// An event's contents.
@@ -799,13 +798,13 @@ mod tests {
     /// `CCArea::RemoveObject` (0x0068B050): the controlled creature's removal also makes the area not current (`SetCurrent(false)`,
     /// CALL 0x006880E0), which asks each of its objects its AI level again: a stale level of one is put right.
     #[test]
-    fn remove_object_0x0068b050_asks_the_areas_objects_their_ai_level() {
+    fn the_controlled_creature_leaving_asks_the_areas_objects_their_ai_level() {
         /// Fixture: a level the update would never leave on a creature of the area (the controlled creature's level).
         const STALE_LEVEL: i32 = 4;
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         crate::ai::ai_level::update_ai_level(&mut world, other);
         let fresh = crate::ai::ai_level::ai_level(&world, other);
@@ -822,13 +821,13 @@ mod tests {
     /// RemoveObject: another object's removal, a creature not controlled or a placeable, queues no EXIT and leaves the area
     /// current, its objects not asked their AI level (the id compared at 0x0068B115, JNZ to the return 0x0068B195).
     #[test]
-    fn remove_object_0x0068b050_tells_the_area_nothing_for_another_object() {
+    fn another_object_leaving_tells_the_area_nothing() {
         /// Fixture: a level the update would not leave on the creature.
         const STALE_LEVEL: i32 = 4;
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
@@ -845,13 +844,13 @@ mod tests {
     /// RemoveObject: the controlled creature dead (slot 0x1D0 answering nonzero, JNZ at 0x0068B0DC) queues no EXIT and the area
     /// is not made not current: its objects keep their AI level.
     #[test]
-    fn remove_object_0x0068b050_a_dead_controlled_creature_tells_the_area_nothing() {
+    fn a_dead_controlled_creature_leaving_tells_the_area_nothing() {
         /// Fixture: a level the update would not leave on the creature.
         const STALE_LEVEL: i32 = 4;
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
         world.set_dead_for_test(hero, true);
@@ -867,14 +866,14 @@ mod tests {
     /// RemoveObject takes the object off the area's lists before any test (`RemoveFromObjectLists` at 0x0068B07B): the
     /// script's SetLocation of any creature into another area leaves it in the area it left no longer, EXIT or not.
     #[test]
-    fn remove_object_0x0068b050_takes_any_object_out_of_the_area() {
+    fn any_object_leaving_is_in_no_area_after() {
         let mut world = World::default();
         let (a, b) = (
             world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO),
             world.add(ObjectType::Area, "b", "b", 0, Vec3::ZERO),
         );
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = a;
+        world.put_in_area(hero, a);
         let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
         crate::scripting::commands::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
         assert_eq!(world.get(other).unwrap().area, b);
@@ -889,7 +888,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         world.get_mut(area).unwrap().script = "rec".into();
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         assert_eq!(crate::game::party::selection::controlled(&world), hero);
         let done = controlled_exits_area(&mut world, &mut table(), None);
         assert_eq!(
@@ -901,7 +900,7 @@ mod tests {
         world.get_mut(area).unwrap().disabled_events.insert(9);
         assert!(controlled_exits_area(&mut world, &mut table(), None).ran.is_empty());
         // A hero in no area, as a new game's before its first transition, tells none.
-        world.get_mut(hero).unwrap().area = crate::scripting::value::OBJECT_INVALID;
+        world.put_in_area(hero, crate::scripting::value::OBJECT_INVALID);
         assert!(controlled_exits_area(&mut world, &mut table(), None).ran.is_empty());
     }
 
@@ -913,7 +912,7 @@ mod tests {
         const STALE_LEVEL: i32 = 4;
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         crate::ai::ai_level::update_ai_level(world, other);
         let fresh = crate::ai::ai_level::ai_level(world, other);
@@ -926,7 +925,7 @@ mod tests {
     /// from the creature to the area (0x0068C0A4, 0x0068C0AB, the call at 0x0068C0C5), and the area is made current after it
     /// (SetCurrent(true) at 0x0068C0CE): its objects are asked their AI level.
     #[test]
-    fn area_add_object_0x0068bf90_queues_enter_then_makes_the_area_current() {
+    fn the_controlled_creature_entering_queues_enter_and_makes_the_area_current() {
         let mut world = World::default();
         let (area, hero, other, fresh) = area_with_a_stale_level(&mut world);
         assert!(world.add_object(hero, area, crate::world::area_objects::Entry::Arrival));
@@ -942,7 +941,7 @@ mod tests {
 
     /// AddObject: ENTER disabled in the area (0x0068C06F JNZ to 0x0068C0CA) queues no ENTER, but the area is made current.
     #[test]
-    fn area_add_object_0x0068bf90_enter_disabled_still_makes_the_area_current() {
+    fn an_area_with_enter_switched_off_is_still_made_current() {
         let mut world = World::default();
         let (area, hero, other, fresh) = area_with_a_stale_level(&mut world);
         world.set_event_enabled(area, ENTER, false);
@@ -958,7 +957,7 @@ mod tests {
     /// AddObject: the flag not 1 (SetLocation's re-add, 0x0068C061 JNZ to 0x0068C0CA) queues no ENTER, the area enabling it,
     /// but the area is made current.
     #[test]
-    fn area_add_object_0x0068bf90_without_the_flag_makes_the_area_current_and_queues_no_enter() {
+    fn an_entry_without_the_arrival_flag_queues_no_enter() {
         let mut world = World::default();
         let (area, hero, other, fresh) = area_with_a_stale_level(&mut world);
         assert!(!world.add_object(hero, area, crate::world::area_objects::Entry::ReAdd));
@@ -973,7 +972,7 @@ mod tests {
     /// AddObject: another object's add, a creature not controlled or a placeable (slot 0x10 at 0x0068C020, the id at
     /// 0x0068C05A, both to 0x0068C0D3), queues no ENTER and leaves the area's objects' levels alone.
     #[test]
-    fn area_add_object_0x0068bf90_another_object_tells_the_area_nothing() {
+    fn another_object_entering_tells_the_area_nothing() {
         let mut world = World::default();
         let (area, _, other, fresh) = area_with_a_stale_level(&mut world);
         let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
@@ -991,10 +990,10 @@ mod tests {
     /// creature, in no area before (so no RemoveObject and its SetCurrent(false) run first), is added with no ENTER and the
     /// area made current, its objects asked their level.
     #[test]
-    fn area_add_object_0x0068bf90_set_location_mode_readd_makes_the_area_current_without_enter() {
+    fn a_readd_makes_the_area_current_without_enter() {
         let mut world = World::default();
         let (area, hero, other, fresh) = area_with_a_stale_level(&mut world);
-        world.get_mut(hero).unwrap().area = crate::scripting::value::OBJECT_INVALID;
+        world.put_in_area(hero, crate::scripting::value::OBJECT_INVALID);
         crate::game::commands::script_commands::set_location(
             &mut crate::scripting::commands::Functions::new(&mut world),
             hero,
@@ -1013,26 +1012,26 @@ mod tests {
     /// AddObject puts any object in the area's lists, before any test (AddToObjectLists at 0x0068C00E): a creature not
     /// controlled moved by SetLocation is listed in the area it is added to.
     #[test]
-    fn area_add_object_0x0068bf90_lists_any_object_in_the_area() {
+    fn any_object_entering_is_listed_in_the_area() {
         let mut world = World::default();
         let (a, b) = (
             world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO),
             world.add(ObjectType::Area, "b", "b", 0, Vec3::ZERO),
         );
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = a;
+        world.put_in_area(hero, a);
         let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
         crate::scripting::commands::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
         assert_eq!(world.get(other).unwrap().area, b);
-        assert!(crate::world::creature::nearest::area_by_x(&world, b).contains(&other));
-        assert!(!crate::world::creature::nearest::area_by_x(&world, a).contains(&other));
+        assert!(world.objects_by_x(b).contains(&other));
+        assert!(!world.objects_by_x(a).contains(&other));
         assert!(!world.has_queued(ENTER));
     }
 
     /// `CCArea::IsEventTypeEnabled` (0x006800F0): a type not in the area's disabled set counts 0 and answers enabled
     /// (SETZ at 0x00680139), so AddObject queues ENTER to the area from the controlled creature.
     #[test]
-    fn is_event_type_enabled_0x006800f0_a_type_not_disabled_is_enabled() {
+    fn an_areas_event_type_never_switched_off_is_enabled() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
@@ -1050,11 +1049,11 @@ mod tests {
     /// IsEventTypeEnabled looks up the one type asked (equal_range on it, 0x00680103): EXIT disabled leaves ENTER enabled,
     /// and ENTER disabled leaves EXIT enabled.
     #[test]
-    fn is_event_type_enabled_0x006800f0_answers_for_the_type_asked_alone() {
+    fn an_areas_event_switch_is_for_its_own_type_alone() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         world.set_event_enabled(area, EXIT, false);
         assert!(world.add_object(hero, area, crate::world::area_objects::Entry::Arrival));
         assert!(world.has_queued(ENTER));
@@ -1073,7 +1072,7 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let o = world.get_mut(hero).unwrap();
         o.current = Some(CommandData {
             kind: USE_OBJECT,
@@ -1108,11 +1107,11 @@ mod tests {
     /// `GameModeLoading::RemovePartyFromArea` (0x006C8720): with no party (`GetParty` 0x005D57C0 answering 0, the JZ at
     /// 0x006C8752) no creature is taken out of its area: the hero's and a pool member's orders stay.
     #[test]
-    fn remove_party_from_area_0x006c8720_does_nothing_with_no_party() {
+    fn taking_the_party_out_does_nothing_with_no_party() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let f = ordered(&mut world, "f", area);
         crate::game::party::membership::set_follower_state(&mut world, f, crate::game::party::membership::ACTIVE);
         world.get_mut(hero).unwrap().current = Some(crate::game::commands::CommandData {
@@ -1130,11 +1129,11 @@ mod tests {
     /// RemovePartyFromArea walks the party pool (party+0x244), not the active party: a follower AVAILABLE in the pool but not
     /// in the party is taken out of its area (slot 0xFC at 0x006C87CD) as an active one is, its orders cleared hard.
     #[test]
-    fn remove_party_from_area_0x006c8720_takes_every_pool_member_out_of_its_area() {
+    fn taking_the_party_out_takes_every_pool_member_out_of_its_area() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let active = ordered(&mut world, "active", area);
         let parked = ordered(&mut world, "parked", area);
         crate::game::party::membership::set_follower_state(&mut world, active, crate::game::party::membership::ACTIVE);
@@ -1164,11 +1163,11 @@ mod tests {
     /// Only the pool's ids are looked up (`GetCreatureById` at 0x006C87BA on each entry of party+0x244): a creature of the
     /// same area that is not in the pool is not walked, and keeps its area and its order.
     #[test]
-    fn remove_party_from_area_0x006c8720_leaves_a_creature_not_in_the_pool() {
+    fn taking_the_party_out_leaves_a_creature_not_in_the_pool() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let stranger = ordered(&mut world, "stranger", area);
         assert!(!crate::game::party::membership::pool(&world).contains(&stranger));
         controlled_exits_area(&mut world, &mut table(), None);
@@ -1179,11 +1178,11 @@ mod tests {
     /// A pool creature in no area goes through slot 0xFC too, but `CCCreature::RemoveFromArea` clears commands only where it has
     /// an area (slot 0xA0, 0x006B6EA6): its order stays.
     #[test]
-    fn remove_party_from_area_0x006c8720_leaves_the_orders_of_a_pool_member_in_no_area() {
+    fn taking_the_party_out_leaves_the_orders_of_a_member_in_no_area() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let away = ordered(&mut world, "away", crate::scripting::value::OBJECT_INVALID);
         crate::game::party::membership::set_follower_state(&mut world, away, crate::game::party::membership::AVAILABLE);
         assert!(crate::game::party::membership::pool(&world).contains(&away));
@@ -1194,11 +1193,11 @@ mod tests {
     /// A non-party follower (party+0x260) is never in the pool (`AddNonPartyFollower` 0x006342E0 refuses a pool member), so
     /// RemovePartyFromArea does not walk it: it stays in its area with its orders.
     #[test]
-    fn remove_party_from_area_0x006c8720_leaves_a_non_party_follower_its_orders() {
+    fn taking_the_party_out_leaves_a_follower_its_orders() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         let dog = ordered(&mut world, "dog", area);
         assert!(crate::game::party::membership::add_non_party_follower(&mut world, dog));
         assert!(!crate::game::party::membership::pool(&world).contains(&dog));
@@ -1214,7 +1213,7 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = area;
+        world.put_in_area(hero, area);
         crate::game::party::selection::set_selection(&mut world, hero, false);
         world
             .game_mode_controller
@@ -1246,7 +1245,7 @@ mod tests {
         let hero = world.hero();
         let follower = world.add(ObjectType::Creature, "f", "f", 0, Vec3::ZERO);
         for o in [hero, follower] {
-            world.get_mut(o).unwrap().area = area;
+            world.put_in_area(o, area);
         }
         crate::game::party::selection::set_selection(&mut world, follower, false);
         assert!(queue_controlled_exit(&mut world));

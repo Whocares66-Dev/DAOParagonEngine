@@ -13,7 +13,7 @@ use crate::world::World;
 /// objects in `reference`'s area whose tag is `tag` exactly (case and all), active ones (`IsActive`, slot 0x6C of +0x70,
 /// 0x00697531) or any with `include_inactive`, the nearest to `reference` in 3D (x, y and z of +0x120), the reference itself
 /// not left out. The walk is the area's list (+0x690: `GetFirstObjectId` 0x0067CC00, `GetNextObjectId` 0x0067CC80), in its
-/// order ([`crate::world::creature::nearest::area_by_x`]: by current x, a later joiner before an equal x); a later one at the same
+/// order ([`crate::world::World::objects_by_x`]: by current x, a later joiner before an equal x); a later one at the same
 /// distance replaces the one found (`best < d` skips it, `fcompp; test ah, 1` at 0x00697613), so of two at one place the
 /// earlier joiner is found. None for an empty tag (0x0069748C) or a reference with no area ([`World::area`], `CCObject::Area`
 /// 0x00695180 answering 0: `JZ` at 0x0069742F to the same `return -1`), its area id naming nothing or no area included.
@@ -26,10 +26,7 @@ pub fn find_nearest_by_tag(world: &World, reference: u32, tag: &str, include_ina
     // 0x00697564: `operator==(obj+0xB8, FUN_004c3bc0(tag))`; the empty test above (0x0069748C) is on the tag as given.
     let filtered = filter_tag(tag);
     let mut best: Option<(f32, u32)> = None;
-    for o in crate::world::creature::nearest::area_by_x(world, area)
-        .into_iter()
-        .filter_map(|id| world.get(id))
-    {
+    for o in world.objects_by_x(area).into_iter().filter_map(|id| world.get(id)) {
         if o.tag != filtered || !(o.is_active() || include_inactive) {
             continue;
         }

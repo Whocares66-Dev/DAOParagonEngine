@@ -1122,7 +1122,7 @@ mod tests {
     fn plot_pin_area_is_the_controlled_creatures() {
         let mut world = World::default();
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = AREA;
+        world.put_in_area(hero, AREA);
         assert_eq!(plot_pin_area(&world), Some(AREA));
         assert_ne!(plot_pin_area(&world), Some(OBJECT_INVALID));
     }
@@ -1217,7 +1217,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         w.journal.active_quest = "quest".to_owned();
         crate::test_support::enter_plots(&mut w, map_plots());
         (w, area)
@@ -1460,7 +1460,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
-        w.get_mut(hero).unwrap().area = area;
+        w.put_in_area(hero, area);
         w.get_mut(hero).unwrap().position = Vec3::new(200.0, 200.0, 0.0);
         w.party_state.selection.put(&[hero]);
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(300.0, 200.0, 0.0));

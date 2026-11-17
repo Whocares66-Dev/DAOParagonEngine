@@ -537,8 +537,8 @@ mod combat_tests {
                 crate::scripting::value::OBJECT_INVALID,
                 Vec3::ZERO,
             );
-            crate::world::area_objects::add_to_object_lists(&mut w, first, elsewhere);
-            crate::world::area_objects::add_to_object_lists(&mut w, first, area);
+            w.put_in_area(first, elsewhere);
+            w.put_in_area(first, area);
             for c in [first, second] {
                 crate::game::combat::aoe::enter_regions(&mut w, c, vec![aoe]);
             }

@@ -879,7 +879,7 @@ impl Ground {
         RoomMask(listed.fold(own.0, |mask, i| mask | RoomMask::from_index(i).0))
     }
 
-    /// [`Ground::seen_from`] a creature's room as it stands now ([`paragon_core::game::combat::perception::RoomsSeen`]); no room for a creature in
+    /// [`Ground::seen_from`] a creature's room as it stands now ([`paragon_core::world::area::creature_tree::RoomsSeen`]); no room for a creature in
     /// none (`GetNodeMasks` 0x0067E499).
     pub fn rooms_seen(&self, world: &paragon_core::world::World, id: u32) -> paragon_core::world::rooms::RoomMask {
         if self.0.sees.is_empty() {
@@ -2505,7 +2505,7 @@ mod tests {
             (module, "the module is not an area"),
             (other, "a creature is not an area"),
         ] {
-            w.get_mut(a).unwrap().area = area;
+            w.put_in_area(a, area);
             let g = scene(&[]);
             assert_eq!(g.room_of(&w, a), None, "{why}");
         }
@@ -2519,9 +2519,9 @@ mod tests {
         let area = w.get(a).unwrap().area;
         let g = scene(&[]);
         assert_eq!(g.room_of(&w, a), Some(paragon_core::world::rooms::LAYOUT_CHUNK));
-        w.get_mut(a).unwrap().area = paragon_core::scripting::value::OBJECT_INVALID;
+        w.put_in_area(a, paragon_core::scripting::value::OBJECT_INVALID);
         assert_eq!(g.room_of(&w, a), None);
-        w.get_mut(a).unwrap().area = area;
+        w.put_in_area(a, area);
         assert_eq!(g.room_of(&w, a), Some(paragon_core::world::rooms::LAYOUT_CHUNK));
     }
 
