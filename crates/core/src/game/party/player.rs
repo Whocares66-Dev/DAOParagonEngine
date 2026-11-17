@@ -4,7 +4,6 @@ use crate::ai::ai_level::set_current;
 use crate::ai::ai_level::update_ai_level;
 use crate::game::party::membership::is_creature;
 use crate::game::party::membership::pool;
-use crate::game::party::selection::controlled;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -42,16 +41,18 @@ pub fn destroy_party(world: &mut World) {
 }
 
 /// `CCPlayer::SetControlled` (0x0069D540), as the selection's observer runs it on every change of the selection with the
-/// selection's first (`CCParty::OnSelectionChanged` 0x00637220 -> `CCParty::SetControlled` 0x0062F260): `old` is the
-/// creature controlled before the change. Nothing for a null creature (0x0069D554: the selection left with none, so no AI
-/// level is refreshed and no area made current) or the one already controlled (0x0069D55C). Else the old and the new
-/// creature's AI levels are given again (slot 0x154, 0x0069D5C2 and 0x0069D5CE), and where their areas differ (0x0069D5D2)
-/// the new area is made the current one (CALL 0x006880E0 at 0x0069D5DC) and the old one not (0x0069D5E9).
-pub(super) fn set_controlled(world: &mut World, old: u32) {
-    let new = controlled(world);
+/// selection's first (`CCParty::OnSelectionChanged` 0x00637220 -> `CCParty::SetControlled` 0x0062F260). Nothing for no
+/// creature (0x0069D554: an emptied selection leaves the controlled id as it was, the id never cleared) or the one already
+/// controlled (0x0069D55C). Else the id is stored (+0x5C, 0x0069D58E), the old and the new creature's AI levels are given
+/// again (slot 0x154, 0x0069D5C2 and 0x0069D5CE), and where their areas differ (0x0069D5D2) the new area is made the
+/// current one (CALL 0x006880E0 at 0x0069D5DC) and the old one not (0x0069D5E9). The camera's focus on the new one is the
+/// host's, which watches the controlled creature.
+pub(super) fn set_controlled(world: &mut World, new: u32) {
+    let old = world.party_state.selection.controlled();
     if new == old || !is_creature(world, new) {
         return;
     }
+    world.party_state.selection.store_controlled(new);
     let area_of = |world: &World, o: u32| {
         world
             .get(o)
@@ -132,9 +133,14 @@ pub fn hero_template(record_template: Option<&str>) -> String {
 /// `CCCreature::Load` succeeds (0x0069D8DC) and 0xF917 when the template cannot be opened or loaded (0x0069D8E8). On a failure
 /// the hero is deleted (its deleting destructor, slot 0, at 0x0069DA38) and none is answered (0x0069DA3A). The
 /// `SetControlled(NULL)` before it (0x0069DA2B) does nothing: `SetControlled` returns at once for no creature (0x0069D554).
+/// The template's load ends in the creature's `RestoreState` (0x006A8AC0, from `LoadCreatureFromTemplate` 0x0069D87B),
+/// which joins a hero its record left outside the pool as ACTIVE (0x006A8B38): so a new hero leads the empty party.
 pub fn create_hero(world: &mut World, load: impl FnOnce(&mut World, u32) -> bool) -> Option<u32> {
     let hero = world.create_hero();
     if load(world, hero) {
+        if !crate::game::party::membership::in_pool(world, hero) {
+            crate::game::party::membership::set_follower_state(world, hero, crate::game::party::membership::ACTIVE);
+        }
         Some(hero)
     } else {
         world.destroy(hero);
@@ -179,7 +185,8 @@ mod tests {
     use crate::math::Vec3;
 
     /// `CCPlayer::SetControlled` (0x0069D540) returns at once for a null creature (0x0069D554): a selection left with no
-    /// creature refreshes no AI level, so the creature that was controlled keeps the level it had.
+    /// creature refreshes no AI level, so the creature that was controlled keeps the level it had, and stays the controlled
+    /// one.
     #[test]
     fn set_controlled_0x0069d540_does_nothing_for_no_creature() {
         let mut w = World::default();
@@ -187,7 +194,7 @@ mod tests {
         update_ai_level(&mut w, hero);
         let before = ai_level(&w, hero);
         set_selection(&mut w, OBJECT_INVALID, false);
-        assert_eq!(controlled(&w), OBJECT_INVALID);
+        assert_eq!(crate::game::party::selection::controlled(&w), hero);
         assert_eq!(ai_level(&w, hero), before);
     }
 

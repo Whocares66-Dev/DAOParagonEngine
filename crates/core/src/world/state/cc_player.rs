@@ -33,15 +33,14 @@ impl World {
             OBJECT_INVALID,
             Vec3::ZERO,
         );
-        // #34: the hero is in the party's pool from the start, so it has tactics, a new object's
-        // (combat.rs's `fresh_tactics`).
+        // A new creature's tactics (combat.rs's `fresh_tactics`), which its join to the pool makes again.
         if let Some(h) = self.objects.get_mut(&self.hero) {
             crate::game::combat::tactics::fresh_tactics(&mut h.creature);
             h.state.insert(CHAR_TYPE, 1);
             // The player's own group, GROUP_PC (0): the template's GroupId, which `ReadFields` reads over the constructor's -1.
             h.state.insert("group", 0);
         }
-        // `CCPlayer::CreateHero` puts the hero in the pool (`AddToPool` 0x0063A020), which makes its party data (0x0063A11C).
+        // Its party data, which its join to the pool (`AddToPool` 0x0063A020, CALL at 0x0063A11C) makes where it has none.
         crate::gui::quickbar::ensure_party_data(self, self.hero);
         self.hero
     }
@@ -219,17 +218,15 @@ mod tests {
     #[test]
     fn ccparty_0x0063a3c0_a_new_partys_lists_are_empty() {
         let mut w = World::default();
-        let p = &mut w.party_state;
-        p.selection = vec![7];
-        p.joined = vec![7];
-        p.pooled = vec![7];
-        p.non_party = vec![8];
+        let dog = w.add(ObjectType::Creature, "dog", "", w.module(), Vec3::ZERO);
+        crate::game::party::membership::add_non_party_follower(&mut w, dog);
+        assert!(!w.party_state.membership.active().is_empty());
         w.create_party();
         let p = &w.party_state;
-        assert!(p.selection.is_empty());
-        assert!(p.joined.is_empty());
-        assert!(p.pooled.is_empty());
-        assert!(p.non_party.is_empty());
+        assert!(p.selection.ids().is_empty());
+        assert!(p.membership.active().is_empty());
+        assert!(p.membership.pool().is_empty());
+        assert!(p.membership.non_party().is_empty());
     }
 
     /// 0x0063A87E-0x0063A89E: a new party's first, last and dog names are empty.

@@ -168,6 +168,9 @@ pub fn world_from_save(
     world.restore_hostility(&save.campaign.groups);
     let hero = world.hero();
     let party = world.party();
+    // The load's party is a new one, made before the hero is read (`CreateParty` at the load's step 10): each creature the
+    // load reads joins it by its saved state, the hero first.
+    paragon_core::game::party::membership::empty_for_load(&mut world);
     // With the scripts: a restored creature's equipment delivers EQUIP at once to its script (0x00797D10 -> 0x006C16E0), and
     // player_core's handler puts a worn item set's bonus on it (#422).
     let mut cache = crate::scripting::ScriptCache::default();
@@ -205,7 +208,7 @@ pub fn world_from_save(
             // Joining the pool first, so that its items go where a pool member's go.
             // The state as saved (SavegamePartyMembers); a record without one is the camp's, AVAILABLE.
             let state = if m.follower_state == 0 { 2 } else { m.follower_state };
-            paragon_core::game::party::membership::restore_follower_state(f.world, id, state);
+            paragon_core::game::party::membership::set_follower_state(f.world, id, state);
             apply_creature(f, id, m);
             barred.push((id, m));
             if let Some(o) = f.world.get_mut(id) {
@@ -218,13 +221,14 @@ pub fn world_from_save(
             restore_quickbars(f.world, id, c);
         }
         // The approvals (PRTY's APRV list), after the pool is placed: the follower's state in the world is the one copy.
-        let approvals: Vec<(i32, i32, Option<u32>)> = save
+        let approvals: Vec<paragon_core::game::party::approval::ApprovalRecord> = save
             .party
             .approval
             .iter()
-            .map(|&(id, level)| {
-                let desc = save.party.approval_desc.iter().find(|d| d.0 == id).map(|d| d.1);
-                (id, level, desc)
+            .map(|&(id, level)| paragon_core::game::party::approval::ApprovalRecord {
+                follower: id as u32,
+                approval: level,
+                description: save.party.approval_desc.iter().find(|d| d.0 == id).map(|d| d.1),
             })
             .collect();
         paragon_core::game::party::approval::restore_approval(f.world, &approvals);
@@ -266,10 +270,13 @@ pub fn world_from_save(
 fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
     // The hero's follower state as saved (SavegamePartyMembers 16203, as any creature's: each creature's restore
     // calls SetFollowerState at 0x006BEAA1): UNAVAILABLE keeps it out of the active party, as Fort Drakon's rescue
-    // and the Fade leave it (#240). A save without one leaves it ACTIVE.
-    if h.follower_state != 0 {
-        paragon_core::game::party::membership::restore_follower_state(f.world, hero, h.follower_state);
-    }
+    // and the Fade leave it (#240). A save without one leaves it outside the pool, which its `RestoreState` (0x006A8AC0)
+    // then joins ACTIVE.
+    let state = match h.follower_state {
+        0 => paragon_core::game::party::membership::ACTIVE,
+        saved => saved,
+    };
+    paragon_core::game::party::membership::set_follower_state(f.world, hero, state);
     // Its active flag as saved, as any object's (`apply_creature`; the common object read 0x00698ED0, CCObject slot
     // 34, reads `SavegameObjectActive` 16201 for every kind, the hero's CRP1 too: DAOLib dev/SAVES.md): a hero the
     // area put out of play, the city gates' reserve standing in for it (#297), stays out after a load, unless it was saved

@@ -698,14 +698,11 @@ impl Default for World {
         // start; the hero is placed where the player is.
         world.create_party();
         world.create_hero();
-        // Stand-in for a load (a level or an area started directly, no chargen): the load restores
-        // the saved selected character (0x00638560) and leader, here the hero's both. A new game's
-        // join (`party::join_new_game`) does it again at chargen's end, as the exe's does. The talk table's
-        // gender is a real load's to set (`party::restore_selected`, 0x00637EDD): the hero made here has no
-        // gender yet, so it stays unset and the tables follow the hero's as it is given.
+        // The hero's making ends in its `RestoreState` (0x006A8AC0), whose `SetFollowerState(hero, 1)` joins it to the
+        // empty party, which makes it the leader and the selection (`CCParty::Add` 0x006376A3). A save's load starts again
+        // from an empty party (`membership::empty_for_load`).
         let hero = world.hero;
-        crate::game::party::membership::set_leader(&mut world, hero);
-        crate::game::party::selection::set_selection(&mut world, hero, false);
+        crate::game::party::membership::set_follower_state(&mut world, hero, crate::game::party::membership::ACTIVE);
         world
     }
 }

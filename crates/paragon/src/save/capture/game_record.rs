@@ -194,8 +194,16 @@ pub fn capture_of_kind(
         recipes: world.recipes.clone(),
         selected: written.selected,
         leader: written.leader,
-        approval: written.approval.iter().map(|r| (r.0, r.1)).collect(),
-        approval_desc: written.approval.iter().filter_map(|r| r.2.map(|d| (r.0, d))).collect(),
+        approval: written
+            .approval
+            .iter()
+            .map(|r| (r.follower as i32, r.approval))
+            .collect(),
+        approval_desc: written
+            .approval
+            .iter()
+            .filter_map(|r| r.description.map(|d| (r.follower as i32, d)))
+            .collect(),
         picker_gui_status: written.picker_gui_status,
         hold_positions: Some(written.hold_positions),
         run_in_drive_mode: Some(written.run),
@@ -226,11 +234,8 @@ pub fn capture_of_kind(
         unread_codex: world.journal.codex.get_unread_codex_entry_names(),
         seen_lines: written.seen_lines,
     };
-    let mut hero_saved = creature_of(world, hero, true, live).ok_or("no hero")?;
-    // The hero is in the party unless a script made it a follower of another state (the Fade).
-    if hero_saved.follower_state == 0 {
-        hero_saved.follower_state = 1;
-    }
+    // The hero's own save carries its record's state as any member's does (0x006B2470).
+    let hero_saved = creature_of(world, hero, true, live).ok_or("no hero")?;
     let area_tags = areas.iter().map(|a| a.tag.clone()).collect();
     // The first id pool's cursor: the last object id the world handed out (`WorldDatabase::WriteToSave` 0x004D5AD0).
     let mut next = world.id_cursors()[0];
@@ -958,8 +963,15 @@ mod tests {
             area,
             Vec3::new(1.0, 2.0, 0.0).core(),
         );
-        paragon_core::game::party::membership::restore_follower_state(&mut world, id, 1);
-        paragon_core::game::party::approval::restore_approval(&mut world, &[(id as i32, 37, Some(555))]);
+        paragon_core::game::party::membership::set_follower_state(&mut world, id, 1);
+        paragon_core::game::party::approval::restore_approval(
+            &mut world,
+            &[paragon_core::game::party::approval::ApprovalRecord {
+                follower: id,
+                approval: 37,
+                description: Some(555),
+            }],
+        );
         let tree = savegame::SaveTree::default();
         let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         assert_eq!(first.party.approval, vec![(id as i32, 37)]);
@@ -987,11 +999,15 @@ mod tests {
             Vec3::new(1.0, 2.0, 0.0).core(),
         );
         assert_eq!(id2, id);
-        let records: Vec<(i32, i32, Option<u32>)> = read
+        let records: Vec<paragon_core::game::party::approval::ApprovalRecord> = read
             .party
             .approval
             .iter()
-            .map(|&(i, l)| (i, l, read.party.approval_desc.iter().find(|d| d.0 == i).map(|d| d.1)))
+            .map(|&(i, l)| paragon_core::game::party::approval::ApprovalRecord {
+                follower: i as u32,
+                approval: l,
+                description: read.party.approval_desc.iter().find(|d| d.0 == i).map(|d| d.1),
+            })
             .collect();
         paragon_core::game::party::approval::restore_approval(&mut again, &records);
         assert_eq!(
@@ -1016,7 +1032,7 @@ mod tests {
         let states = [("sten", 1), ("morrigan", 2), ("wynne", 7)];
         for (tag, state) in states {
             let id = world.add(ObjectType::Creature, tag, tag, area, Vec3::new(1.0, 2.0, 0.0).core());
-            paragon_core::game::party::membership::restore_follower_state(&mut world, id, state);
+            paragon_core::game::party::membership::set_follower_state(&mut world, id, state);
             if tag == "sten" {
                 world.get_mut(id).unwrap().creature.modal.extend([200, 201]);
             }
@@ -1055,7 +1071,7 @@ mod tests {
                 area2,
                 paragon_core::math::Vec3::from_array(m.position),
             );
-            paragon_core::game::party::membership::restore_follower_state(&mut again, id, m.follower_state);
+            paragon_core::game::party::membership::set_follower_state(&mut again, id, m.follower_state);
             again
                 .get_mut(id)
                 .unwrap()
@@ -1708,15 +1724,16 @@ mod tests {
     #[test]
     fn the_saved_selection_is_the_controlled_creature() {
         let (mut world, ids) = party_world(&[("sten", 1)]);
-        world.party_state.selection = vec![ids[0]];
+        paragon_core::game::party::selection::set_selection(&mut world, ids[0], false);
         assert_eq!(captured(&world).party.selected, ids[0]);
     }
 
-    /// With none controlled the saved selection is -1 (0x0063462D), never the hero in its place.
+    /// With none ever controlled (a party a load has just made) the saved selection is -1 (0x0063462D), never the hero in
+    /// its place.
     #[test]
     fn no_controlled_creature_saves_an_invalid_selection() {
         let (mut world, _) = party_world(&[("sten", 1)]);
-        world.party_state.selection.clear();
+        paragon_core::game::party::membership::empty_for_load(&mut world);
         let saved = captured(&world);
         assert_eq!(saved.party.selected, paragon_core::scripting::value::OBJECT_INVALID);
         assert_ne!(saved.party.selected, world.hero());
@@ -1931,10 +1948,14 @@ mod tests {
     #[test]
     fn approval_records_keep_id_value_and_description() {
         let (mut world, ids) = party_world(&[("sten", 2)]);
-        let state = &mut world.get_mut(ids[0]).unwrap().state;
-        state.insert("approval_enabled", 1);
-        state.insert("approval", -12);
-        state.insert("approval_description", 371);
+        paragon_core::game::party::approval::restore_approval(
+            &mut world,
+            &[paragon_core::game::party::approval::ApprovalRecord {
+                follower: ids[0],
+                approval: -12,
+                description: Some(371),
+            }],
+        );
         let p = captured(&world).party;
         assert!(p.approval.contains(&(ids[0] as i32, -12)));
         assert!(p.approval_desc.contains(&(ids[0] as i32, 371)));

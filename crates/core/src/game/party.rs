@@ -1,11 +1,20 @@
-//! Script functions of the party (dev/plan.md, workstream 3): who is in it and who leads it, the
-//! followers' states and approval, those who follow outside it, a creature's money and its
-//! heartbeat. The party is the hero and the followers whose state is active; a follower's state,
-//! sub-state and approval are kept on it (its `state`), who the player controls in the world.
+//! The party: which creatures are the player's, and which of them the player controls right now (`CCParty`, with the
+//! controlled id `CCPlayer` keeps). Its mechanisms, a file each:
+//! - membership.rs: the pool, the active party, the follower records, the non-party followers, the leader, the save's list;
+//! - follower_info.rs: a pool member's record and the script accessors of its fields;
+//! - selection.rs: the selection and the controlled creature derived from it, the cycling, the click's select;
+//! - party_bar.rs: the bar's four slots the interface reads;
+//! - approval.rs: the approval records;
+//! - follow.rs: the followers planned behind the controlled creature every half second, hold-positions, the click's move;
+//! - item_abilities.rs, names.rs, options.rs, stored_items.rs, member_gui_stats.rs: what the party holds for the pool;
+//! - player.rs: `CCPlayer`'s making of the party and the hero;
+//! - picker_entry.rs, picker_stage.rs: the picker's rows and stage (the party's other half, its screens).
 
 use crate::scripting::value::OBJECT_INVALID;
 
 pub mod approval;
+#[cfg(test)]
+mod contract_tests;
 pub mod follow;
 pub mod follower_info;
 pub mod item_abilities;
@@ -24,45 +33,23 @@ pub mod stored_items;
 #[cfg(test)]
 pub(crate) mod tests_support;
 
-/// Who the player has selected and controls, who leads, the creatures following outside the party,
-/// and the follow's state (follow.rs).
+/// The party (`CCParty`): who is in it ([`membership::Membership`]), who is selected and controlled
+/// ([`selection::Selection`]), who leads, the approval records, and the words the party keeps for following, the options
+/// and the interface.
 #[derive(Clone, Debug)]
 pub struct PartyData {
-    /// The approval records a load found no creature for (a follower of an area not entered yet): kept as loaded and written
-    /// again while still none has one (`restore_approval`, `approval_records`).
-    pub approval_unplaced: Vec<(i32, (i32, i32, Option<u32>))>,
-    /// #34: the selection (party +0x184), in the order selected; the controlled creature is its
-    /// first (the observer 0x00637220), and `IsControlled` answers for any in it. Empty means
-    /// nobody is controlled (the engine's -1), not the hero: the hero enters it by the new game's
-    /// join (`join_new_game`) or the load's restore (`restore_selected`).
-    pub selection: Vec<u32>,
-    /// The selection changed since the app last asked: set wherever the selection is edited, taken by the app, which sends
-    /// the interface its `SelectionChanged` message. The exe's observer of the selection (`CCParty::OnSelectionChanged`
-    /// 0x00637220) runs on each change and ends by resetting the screens' selected character (0x00637430).
-    pub selection_changed: bool,
-    /// How many times `CCParty::SetSelection` (0x006368F0) has changed the selection: the host's music regions leave and
-    /// enter again by it (the exe's loops over the old and the new first creature's triggers, 0x00636A1B and 0x00636B05),
-    /// which a count of changes tells it without a flag it would have to take.
-    pub selection_serial: u64,
-    /// The creatures `CCCreature::RefreshInputEffectGroups` (0x0069F200) is to be run on, in order, until the host takes them
-    /// ([`take_input_group_refreshes`]): `SetSelection`'s call for the creature it selected (CALL after 0x00636B05) and
-    /// `RefreshPoolMemberState`'s for a pool member that is the controlled one (0x006BBDCB).
-    pub input_group_refreshes: Vec<u32>,
-    /// #34: the party's leader (+0x1E8), `SetPartyLeader`'s, apart from control (a switch of control
-    /// leaves it); none for the hero, the first to join the party.
+    /// The pool, the active party, the follower records and the non-party followers (membership.rs).
+    pub membership: membership::Membership,
+    /// The selection and the controlled creature (selection.rs).
+    pub selection: selection::Selection,
+    /// The approval records (+0x300) in the order they were made (approval.rs).
+    pub approval: Vec<approval::ApprovalRecord>,
+    /// The party's leader (+0x1E8): the first member to join the empty active party, or whom `SetPartyLeader` named;
+    /// apart from control (a switch of control leaves it). OBJECT_INVALID in a new party.
     pub leader: u32,
-    /// `AddNonPartyFollower`'s, in order.
-    pub non_party: Vec<u32>,
     /// The gender the talk tables were last ordered by `SetPartyLeader` (`CTlkTable::SetGender`, 0x006361D5): whether the new
     /// leader is female. None until it is called: the tables follow the hero's gender, as the campaign's load set them.
     pub talk_female: Option<bool>,
-    /// The active party's order (+0x234), the order its members joined in: the active list keeps it, not the creatures'
-    /// ids. The hero, ACTIVE until a state is set, is first where it is not here.
-    pub joined: Vec<u32>,
-    /// The pool's order (+0x244): a creature is appended when its first state is set (0x0063A020) and taken out with
-    /// state 0 (0x0063B8B0). A save lists the pool in it (CCParty::WriteToSave 0x006347B8 after the active list); a
-    /// creature whose entry was not seen (none in a fresh world) comes after these, by id.
-    pub pooled: Vec<u32>,
     /// Each pool member's item abilities (the `CreatureAbilities` instance list, +0x168 of its stats; `item_abilities.rs`).
     pub item_abilities: std::collections::BTreeMap<u32, Vec<item_abilities::ItemInstance>>,
     /// #34: the party's HoldPositions (+0xA4, ToggleHoldPartyMessage 0x0062F1F0): the follow and
@@ -115,16 +102,11 @@ pub struct PartyData {
 impl Default for PartyData {
     fn default() -> Self {
         Self {
-            approval_unplaced: Vec::new(),
-            selection: Vec::new(),
-            selection_changed: false,
-            selection_serial: 0,
-            input_group_refreshes: Vec::new(),
+            membership: Default::default(),
+            selection: Default::default(),
+            approval: Vec::new(),
             leader: OBJECT_INVALID,
-            non_party: Vec::new(),
             talk_female: None,
-            joined: Vec::new(),
-            pooled: Vec::new(),
             item_abilities: Default::default(),
             hold: false,
             inventory_full: false,

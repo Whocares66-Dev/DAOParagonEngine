@@ -161,16 +161,8 @@ impl World {
             }
         }
         let p = &mut self.party_state;
-        for id in p
-            .selection
-            .iter_mut()
-            .chain(p.non_party.iter_mut())
-            .chain(p.joined.iter_mut())
-        {
-            if *id == old {
-                *id = new;
-            }
-        }
+        p.membership.rekey(old, new);
+        p.selection.rekey(old, new);
         if p.leader == old {
             p.leader = new;
         }
@@ -236,9 +228,7 @@ impl World {
         self.additive_animations.retain(|(o, ..)| !gone.contains(o));
         self.effect_poses.retain(|(o, ..)| !gone.contains(o));
         self.party_state.motion.retain(|o, _| !gone.contains(o));
-        // A non-party follower stays with its area (RemovePartyFromArea 0x006C8720 takes only the pool): unloaded with it, it
-        // leaves the list, and the area's load lists it again.
-        self.party_state.non_party.retain(|o| !gone.contains(o));
+        self.party_state.membership.forget_unloaded(&gone);
         for id in ids {
             self.melee.forget(*id);
         }

@@ -49,8 +49,7 @@ pub struct SavedHero {
 ///   `CreateHero` deletes a hero that failed, and 0x0069DFCA tests what it answered).
 /// - A party left with no member (`CCParty` 0x0062F9D0 at 0x0069DFC1: the record's follower state did not make the hero
 ///   one) gets the hero as one: its script player_core (0x0069DFCE, creature +0x26C) and `SetFollowerState(hero, ACTIVE)`
-///   (0x0069E015); one still empty fails (0x0069E023). The world's hero counts as ACTIVE until a state is set, which the
-///   exe's new party does not: a hero with no state set is the exe's empty party.
+///   (0x0069E015); one still empty fails (0x0069E023).
 /// - The whole import (`appearance_only` false, 0x0069E02E) loads the save's party (`CCParty::LoadFromSave` 0x0062F320:
 ///   `load_party`, the plot manager and the inventory), then raises the hero's entry events (`RaiseEntryEvents`
 ///   0x0069DA70) and, where there is a module (0x0069E090), queues IMPORT_HERO to it from the hero through
@@ -74,12 +73,8 @@ pub fn create_hero_from_chargen(
     world.create_party();
     let made = crate::game::party::player::create_hero(world, load_hero).is_some();
     let hero = world.hero();
-    let joined = |w: &crate::world::World| {
-        let set = w.get(hero).is_some_and(|h| h.state.contains_key("follower_state"));
-        crate::game::party::membership::members(w)
-            .into_iter()
-            .any(|m| w.get(m).is_some() && (m != hero || set))
-    };
+    // The active party's count (0x0062F9D0 at 0x0069DFC1).
+    let joined = |w: &crate::world::World| !crate::game::party::membership::members(w).is_empty();
     if !joined(world) {
         if made {
             if let Some(h) = world.get_mut(hero) {
@@ -268,7 +263,7 @@ mod tests {
             saved(),
             true,
             |w, h| {
-                crate::game::party::membership::restore_follower_state(w, h, STATE_AVAILABLE);
+                crate::game::party::membership::set_follower_state(w, h, STATE_AVAILABLE);
                 w.get_mut(h).unwrap().script = "other".into();
                 true
             },
@@ -288,7 +283,7 @@ mod tests {
             saved(),
             true,
             |w, h| {
-                crate::game::party::membership::restore_follower_state(w, h, STATE_ACTIVE);
+                crate::game::party::membership::set_follower_state(w, h, STATE_ACTIVE);
                 w.get_mut(h).unwrap().script = "other".into();
                 true
             },

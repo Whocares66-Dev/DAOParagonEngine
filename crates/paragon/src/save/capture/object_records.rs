@@ -240,7 +240,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         position: o.position.to_array(),
         orientation: o.saved_rotation().to_array(),
         active: o.active,
-        follower_state: state("follower_state").unwrap_or(0),
+        follower_state: paragon_core::game::party::membership::follower_state(world, id),
         event_script: o.script.clone(),
         name_strref: None,
         name: o.strings.get("name").cloned(),
@@ -266,9 +266,10 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         interactive: state("interactive").unwrap_or(1) != 0,
         trackable: state("can_be_tracked").unwrap_or(1) != 0,
         non_party: paragon_core::game::party::membership::is_non_party_follower(world, id),
-        follower_substate: state("follower_substate").unwrap_or(0),
-        follower_locked: state("follower_locked").unwrap_or(0) != 0,
-        follower_follow: state("follow_party_leader").unwrap_or(1) != 0,
+        // The record's fields, 0, 0 and 1 for a creature with none (0x006B2470).
+        follower_substate: paragon_core::game::party::follower_info::for_script_get_follower_sub_state(world, id),
+        follower_locked: paragon_core::game::party::follower_info::for_script_is_follower_locked(world, id),
+        follower_follow: paragon_core::game::party::follower_info::for_script_get_follow_party_leader(world, id),
         roam_radius: o.roam_radius,
         roam_center: o.roam.as_ref().map_or([0.0; 3], |r| r.position.to_array()),
         // The pool reference (+0xB60): the name (0x405E) is the resource's, with its extension, as the exe's CreatePool keeps it.
@@ -559,7 +560,7 @@ mod tests {
             area,
             Vec3::new(1.0, 2.0, 0.0).core(),
         );
-        paragon_core::game::party::membership::restore_follower_state(&mut world, id, 1);
+        paragon_core::game::party::membership::set_follower_state(&mut world, id, 1);
         let saved = SavedCreature {
             follower_state: 1,
             follower_locked: true,
