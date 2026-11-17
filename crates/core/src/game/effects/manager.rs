@@ -1,11 +1,21 @@
-//! The effects manager's own parts (`EffectsManager`, 0x007A.... and 0x0079F...): its one walk over a holder's effects with
-//! matchers (`ForEachMatchingEffect` 0x0079F5D0, `CGameEffect::MatchesAll` 0x00A64770; `EffectList::CollectEffectsMatchingPattern` 0x00A64A80 keeps those it accepts, `EffectList::RemoveEffect` 0x00A64840 takes one out of the list and refreshes the top animation effect, which is found on demand here, `effects/animation.rs`), the three callbacks it is given to
-//! remove effects with.
+//! The walk over a holder's effects: one way to do something to each effect a filter picks.
 //!
-//! An ended effect is the exe's: `EndEffect` (0x007A0A90, [`Functions::end_effect`]) marks the effect invalid and runs its
-//! remove handler, and the effect then stays listed, invalid, until its holder's next update drops it (`AgeEffect` 0x007A0B10
-//! answers 1 for an invalid one), or goes at once where the holder's immediate byte (+5) is set or the walk's callback drops
-//! it. Every query passes over an invalid effect; the list's top animation effect does not, until the list drops it.
+//! Ending the effects a script names, emptying a holder, applying or removing every effect of a holder made active or
+//! suspended, and a holder's update are all the same walk with a different thing done at each effect. This module holds
+//! the walk ([`Functions::for_each_matching_effect`]), what can be done at each effect ([`Callback`]), what that answers
+//! ([`Walked`]: the effect leaves the list now, or stays), and the filter that picks the effects ([`EffectFilter`], a
+//! list of [`Test`]s that must all pass).
+//!
+//! What happens, in order: the walk takes the holder's list as it stands when it begins; each effect still listed when
+//! its turn comes is tested as earlier steps have left it; the callback runs on one that passes; an effect the callback
+//! answers [`Walked::Drop`] for is taken off the list at once, with its visual stopped; and if any was dropped the
+//! holder is told its effects changed, once, after the walk.
+//!
+//! In the exe: `EffectsManager::ForEachMatchingEffect` 0x0079F5D0 with `CGameEffect::MatchesAll` 0x00A64770 and
+//! `EffectList::RemoveEffect` 0x00A64840; the matchers `EffectMatcher::*` (0x00651810 and its kin) in an
+//! `EffectMatcherVector`; the callbacks `EndEffect` 0x007A0A90, `RemoveEffectAndDrop` 0x007A0C20, `RemoveEffectKeep`
+//! 0x007A0C50, `ApplyEffect` 0x007A0E30 and `AgeEffect` 0x007A0B10; `SEffectsHolder::RemoveAllEffects` 0x007A1710 and
+//! `RemoveAllEffectsAndDropQuiet` 0x007A16F0, which are the walk over every effect.
 
 #[cfg(test)]
 use super::DURATION_TEMPORARY;
@@ -199,8 +209,8 @@ impl Functions<'_> {
                 Walked::Keep
             }
             Callback::RemoveKeep => {
-                // 0x007A0C50: the handler alone, not the invalid mark; a scripted type's REMOVE_EFFECT is raised still.
-                self.run_remove_handlers(holder, id, at, events);
+                // 0x007A0C50: the removal alone, not the invalid mark; a scripted type's REMOVE_EFFECT is raised still.
+                self.remove(holder, id, at, events);
                 // `RemoveEffect` answers 1 on every path a listed effect takes (its native path at 0x007A0A6E; each handler
                 // of the table, 0x007A0150, 0x007A05F0, 0x007A0520, 0x007A0690, 0x0079FA30, 0x007A1410, answers 1), so
                 // the holder's slot 0x34 runs (CMP at 0x007A0C64, CALL EDX at 0x007A0C70) before the answer 3.
@@ -208,71 +218,6 @@ impl Functions<'_> {
                 Walked::Keep
             }
         }
-    }
-
-    /// `RemoveEffectKeep`'s `EffectsManager::RemoveEffect` (0x007A08E0) for an effect that stays: the REMOVE_EFFECT of a
-    /// scripted type, the native handler (movement rate, alpha without the effect, an area of effect asked to end, the death
-    /// effect's innate visuals started again), and the upkeep sum without it; the effect is not marked invalid and not
-    /// taken from the list.
-    fn run_remove_handlers(&mut self, holder: u32, id: i32, at: usize, events: bool) {
-        let Some(e) = place_of(self.world, holder, id, at)
-            .and_then(|p| self.world.get(holder).map(|o| o.effects.list[p].clone()))
-        else {
-            return;
-        };
-        self.raise_remove_effect(holder, &e, events);
-        // The holder's slot 0x74 (0x007A0983) for a type with no handler, `SEffectsHolder_OnSyncEffectRemoved` (0x006B9330) on a
-        // creature: the flags it clears are the kept effect's.
-        let mut e = e;
-        if !super::apply::has_handler(e.kind) {
-            super::animation::s_effects_holder_on_sync_effect_removed(self.world, self.data, holder, &mut e);
-            if let Some(p) = place_of(self.world, holder, id, at)
-                && let Some(o) = self.world.get_mut(holder)
-            {
-                o.effects.list[p].marks.clone_from(&e.marks);
-            }
-        }
-        if super::apply::has_handler(e.kind) {
-            super::totals::recompute(self.world, holder, &e, super::totals::Change::Removed);
-        }
-        // The remove handlers of types 2, 4, 5 and 8 (`RemoveVisualEffect` 0x007A0150, directly or from `RemoveAreaOfEffect` 0x007A0520
-        // and `RemoveParalyze` 0x007A05F0; the table at 0x007A1820): the visual made is stopped and its handle (+0x74) put back to
-        // -1, while the effect stays listed and valid.
-        if super::apply::VISUAL_REMOVE_HANDLER_TYPES.contains(&e.kind) {
-            super::apply::remove_visual_effect(self.world, holder, id); // RemoveVisualEffect 0x007A0150 (CALL 0x007A021A)
-        }
-        if e.kind == super::TYPE_UPKEEP {
-            super::totals::recompute(self.world, holder, &e, super::totals::Change::Removed);
-        }
-        // The follow list and the revive (0x007A0928, 0x007A09B0), as an ended effect has them. The kept effect is still held,
-        // so a simulated death of this very effect counts in `HasSimulateDeath` as the exe's list still has it (0x007A09B0).
-        super::apply::remove_effect_tail(self.world, holder, &e);
-        if e.kind == super::TYPE_DEATH {
-            self.restart_innate_visuals(holder, events);
-        }
-        // `RemoveAreaOfEffect` (0x007A0520): its area of effect ended and the kept effect's object 0 put back to -1.
-        if e.kind == super::TYPE_AOE {
-            self.remove_area_of_effect(&mut e);
-            if let Some(p) = place_of(self.world, holder, id, at)
-                && let Some(o) = self.world.get_mut(holder)
-            {
-                o.effects.list[p].objects.clone_from(&e.objects);
-            }
-        }
-    }
-
-    /// `EffectsHolder::RemoveMatchingEffects` (0x007A0C90): the manager's `EndMatchingEffects` (0x007A0AF0) over the matching
-    /// effects, with the equipped (4), innate (5) and death (6) effects excluded unless `include_protected`.
-    pub(crate) fn remove_matching_effects(&mut self, holder: u32, filter: EffectFilter<'_>, include_protected: bool) {
-        let filter = if include_protected {
-            filter
-        } else {
-            filter
-                .exclude(Test::DurationType(6))
-                .exclude(Test::DurationType(5))
-                .exclude(Test::DurationType(4))
-        };
-        self.for_each_matching_effect(holder, &filter, Callback::End, true);
     }
 
     /// `SEffectsHolder::RemoveAllEffectsAndDropQuiet` (0x007A16F0, from `CCObject`'s destructor): the holder's events off, every
@@ -309,7 +254,7 @@ pub(super) fn place_of(world: &World, holder: u32, id: i32, at: usize) -> Option
 
 #[cfg(test)]
 mod tests {
-    use super::super::apply::TYPE_CAMERA_SHAKE;
+    use super::super::life::TYPE_CAMERA_SHAKE;
     use super::super::totals::{self, Change, TYPE_ALPHA, TYPE_MOVEMENT_RATE, TYPE_MOVEMENT_RATE_DEBUFF};
     use super::*;
     use crate::math::Vec3;

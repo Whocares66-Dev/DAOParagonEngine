@@ -1,28 +1,18 @@
-//! An effect applied to its holder and removed: made, kept, its events raised, its properties modified, and an item's
-//! visual effects.
+//! What sits beside an effect's life and has not yet a module of its own: the visual an effect shows (made, stopped,
+//! chosen for the holder's remote material), a holder's effects applied again or removed as a whole (a holder made
+//! active, shown, placed or suspended), the making of a new effect, an item's visual effects and a modify-property
+//! effect's changes. An effect's apply, end and removal are [`super::life`].
 
-use super::animation::{DEATH_PRIORITY, PARALYZE_FLAGS, PARALYZE_PRIORITY, TYPE_PARALYZE};
-use super::death::{TYPE_SIMULATE_DEATH, get_death_animation};
-use super::manager::{EffectFilter, Test, Walked};
-use super::shimmer::{self, MarkerApplied, TYPE_INTERACTIVE_MARKER};
-use super::totals::{self, Change};
+use super::manager::{EffectFilter, Test};
+use super::shimmer::{self, TYPE_INTERACTIVE_MARKER};
 use super::{
-    DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData, LAST_NATIVE,
-    TABLE_EFFECTS, TYPE_AOE, TYPE_DEATH, TYPE_UPKEEP, TYPE_VISUAL_EFFECT, VALUE_MODIFIER, put,
+    DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, EffectData, LAST_NATIVE, TABLE_EFFECTS, TYPE_VISUAL_EFFECT,
+    VALUE_MODIFIER, put,
 };
 use crate::scripting::commands::Functions;
-use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::effects_holder::HolderEffects;
-use crate::world::state::object::ObjectType;
-
-/// script.ldf's `EVENT_TYPE_APPLY_EFFECT` and `EVENT_TYPE_REMOVE_EFFECT`.
-pub(crate) const EVENT_APPLY: i32 = 33;
-pub(crate) const EVENT_REMOVE: i32 = 34;
-
-/// How deep effect events may raise one another before the next is dropped.
-const DEPTH: u32 = 32;
 
 /// effect_modify_property_h's `EFFECT_MODIFY_PROPERTY_ATTRIBUTE_ALL`: the six attributes, 1 to 6.
 pub(crate) const ALL_ATTRIBUTES: i32 = -1000;
@@ -146,7 +136,7 @@ pub(crate) fn stop_all_effect_visuals(world: &mut World, holder: u32) {
 
 /// Whether an effect taken off its holder had a picture made (its visual handle +0x74 not -1, [`visual_started`], for a valid
 /// or invalid one): `EffectsManager::RemoveEffect` (0x007A08E0) then stops it (0x007A0150 from the remove handler of types 2, 4, 5
-/// and 8, [`VISUAL_REMOVE_HANDLER_TYPES`], and from `RaiseRemoveEffect` 0x007A0840 for the death and the types with no handler).
+/// and 8, and from `RaiseRemoveEffect` 0x007A0840 for the death and the types with no handler).
 pub(crate) fn had_picture(e: &EffectData) -> bool {
     visual_started(e)
 }
@@ -154,14 +144,6 @@ pub(crate) fn had_picture(e: &EffectData) -> bool {
 /// The types whose remove handler is `RemoveVisualEffect` (0x007A0150), in the manager's table (`InitHandlerTables` 0x007A1820): 2
 /// and the visual effect, 4.
 pub(super) const VISUAL_HANDLER_TYPES: [i32; 2] = [TYPE_INTERACTIVE_MARKER, TYPE_VISUAL_EFFECT];
-
-/// The types whose remove handler in the manager's table (`InitHandlerTables` 0x007A1820) stops the effect's visual
-/// (`RemoveVisualEffect` 0x007A0150): 2 (0x007A0200, a jump to it, stored at 0x007A187A), 4 (0x007A188D), the area of effect, 5
-/// (`RemoveAreaOfEffect` 0x007A0520, CALL at 0x007A0598, stored at 0x007A18A0) and the paralysis, 8 (`RemoveParalyze` 0x007A05F0,
-/// CALL at 0x007A05FA, stored at 0x007A18D9). Types 1 and 6 have `ReturnTrue` (0x007A1867, 0x007A18B3), 7 the death's
-/// 0x007A1410, 9 and 11 `RemoveMovementRate` and 10 `RemoveAlpha`, none of which stops a visual.
-pub(super) const VISUAL_REMOVE_HANDLER_TYPES: [i32; 4] =
-    [TYPE_INTERACTIVE_MARKER, TYPE_VISUAL_EFFECT, TYPE_AOE, TYPE_PARALYZE];
 
 /// The engine int that holds the row of an effect's visual (`CDataArrays::SetInteger(2, row)`, `ApplyVisualEffect` 0x007A00A0;
 /// `EffectData::visual_row`).
@@ -255,54 +237,6 @@ pub fn has_top_death_effect(o: &crate::world::state::object::Object, require_fla
             && !t.invalid
             && (!require_flag3 || t.marks.get(super::death::DEATH_RAISED_MARK) == Some(&1))
     })
-}
-
-/// [`has_top_death_effect`] or a simulated death held: the apply of a SimulateDeath calls the holder's death hook only without
-/// them (0x007A0E30: `!HasTopDeathEffect(holder, false) && !HasSimulateDeath(0)`).
-fn holds_death_state(o: &crate::world::state::object::Object) -> bool {
-    has_top_death_effect(o, false)
-        || o.effects
-            .list
-            .iter()
-            .any(|x| x.kind == TYPE_SIMULATE_DEATH && !x.invalid)
-}
-
-/// script.ldf's `EFFECT_TYPE_CAMERA_SHAKE`.
-pub(super) const TYPE_CAMERA_SHAKE: i32 = 6;
-
-/// A screen shake's apply, the manager's handler for type 6 (`EffectsManager::ApplyCameraShake` 0x0079F300): whether the
-/// shake stands. Only a temporary shake is carried out: it is handed to the camera with the effect (the holder's slot
-/// 0x48; the host plays `World::camera_shakes`). A shake of any other duration type is refused, and its apply lists it
-/// invalid. A shake has no removal: it runs for its own time.
-fn apply_camera_shake(world: &mut World, holder: u32, e: &EffectData) -> bool {
-    if e.duration_type != DURATION_TEMPORARY {
-        return false;
-    }
-    world.camera_shakes.push((holder, e.clone()));
-    true
-}
-
-/// Whether the effects manager has handlers for a type (`InitHandlerTables` 0x007A1820: apply and remove entries for 1, 2 and
-/// 4 to 11; 0 and 3 have none, and a type above 11 is a script's). A type with a handler is applied by it (RaiseApplyEffect
-/// is that handler's own business) and removed by it alone; one without raises APPLY_EFFECT and REMOVE_EFFECT.
-pub(super) fn has_handler(kind: i32) -> bool {
-    matches!(kind, 1 | 2 | 4..=11)
-}
-
-/// What `EffectsManager::RemoveEffect` (0x007A08E0) does around the handler for any effect removed, kept or ended: the
-/// follow list and the revive.
-pub(super) fn remove_effect_tail(world: &mut World, holder: u32, e: &EffectData) {
-    // `EffectsManager::RemoveEffect` (0x007A08E0): an effect with its flag 3 set (a death's, once DEATH was raised) takes its
-    // holder off the explore camera's follow list (0x007A0928, `SetObjectFollowed(id, false)`).
-    if e.marks.get(super::death::DEATH_RAISED_MARK) == Some(&1) {
-        world.interface.camera_followed.retain(|&c| c != holder);
-    }
-    // A SIMULATE_DEATH effect removed with no top death effect and no other simulated death left calls the holder's slot 0x7C
-    // (0x007A09B0, the holder's OnRevive 0x006B3690): the look-at enabled and the AI level chosen again, as the revive of a
-    // health change has it (combat.rs `creature_revived`).
-    if e.kind == TYPE_SIMULATE_DEATH && world.get(holder).is_some_and(|o| !holds_death_state(o)) {
-        super::death::on_revive(world, holder);
-    }
 }
 
 /// `SEffectsHolder::ApplyAllEffects` (0x007A17D0, holder slot 0x14) on a holder, with the events byte (+4) set to the argument
@@ -475,264 +409,6 @@ impl Functions<'_> {
         }
     }
 
-    /// The tail of the script command ApplyEffectOnObject (handler 0x0065CA20, 0x0065CAFB..0x0065CB07): the object's type
-    /// gate, then the effect given to its holder ([`Self::hold_effect`], `EffectsManager::AddEffect` 0x007A1920). Not the
-    /// exe's `EffectsManager::ApplyEffect` (0x007A0E30, [`Self::apply_effect`]), which hold_effect calls: that one runs the
-    /// effect's handler, this one chooses whether the holder takes it. Callers that apply an effect without the command (an
-    /// item's property, a party member) use it too. Puts an effect on an object: on a creature, placeable, item or area of effect
-    /// alone, the rest dropped. Given its id; a
-    /// scripted type's APPLY_EFFECT run on the target's script, and dropped if that marked it
-    /// invalid; a native type handled here. An instant effect is then gone, the rest kept.
-    pub(crate) fn apply_effect_on_object(&mut self, target: u32, e: EffectData) {
-        let Some(o) = self.world.get(target) else { return };
-        if !matches!(
-            o.kind,
-            ObjectType::Creature | ObjectType::Placeable | ObjectType::Item | ObjectType::AreaOfEffect
-        ) {
-            return;
-        }
-        self.hold_effect(target, e);
-    }
-
-    /// Puts an effect on whatever holds it (an object, or an area for one applied at a location), as
-    /// `EffectsManager::AddEffect` (0x007A1920) does: its result `r` starts as the effect's invalid word (+0x48); a second
-    /// valid effect of duration type 6 makes it 1 (`EffectList::CollectMatchingEffects` 0x00A64950 over duration type 6, the
-    /// invalid ones left out: includeInvalid 0); with `r` still 0 the effect is applied ([`Self::apply_effect`],
-    /// `EffectsManager::ApplyEffect` 0x007A0E30); a 1 marks it invalid (`SetInvalidWord(1)`); and then, whatever the result,
-    /// it is put in the holder's list (`EffectList::AddEffect` 0x00A64900). So a refused or instant effect is listed too,
-    /// invalid or not, until the holder's next age drops it ([`crate::game::effects::age::expire_effects`], `AgeEffect` 0x007A0B10).
-    /// The type-6 test comes before the death's rewrite of the duration type below: it is the duration the caller gave.
-    pub(crate) fn hold_effect(&mut self, target: u32, mut e: EffectData) {
-        if self.world.get(target).is_none() {
-            return;
-        }
-        let death_held = e.duration_type == DURATION_DEATH
-            && self.world.get(target).is_some_and(|o| {
-                o.effects
-                    .list
-                    .iter()
-                    .any(|x| x.duration_type == DURATION_DEATH && !x.invalid)
-            });
-        let kept = if e.invalid || death_held {
-            e.invalid = true;
-            false
-        } else {
-            self.apply_effect(target, &mut e, true, false)
-        };
-        let id = e.id;
-        let Some(o) = self.world.get_mut(target) else { return };
-        e.top_skipped = e.invalid; // `EffectList::AddEffect` (0x00A64900): no top for an invalid effect (0x00A6492B)
-        o.effects.list.push(e);
-        crate::game::creature_update::mark_effects_dirty(self.world, target); // the holder's slot 0x34 (0x0069EB30)
-        // What follows the add for an effect the apply kept: the host's visual and pose (the upkeep sum is the apply's own).
-        if kept {
-            self.world.effect_poses.push((target, id, true));
-        }
-    }
-
-    /// `EffectsManager::ApplyEffect` (0x007A0E30) on an effect about to be listed: whether it was applied and stands (its
-    /// answer 0 on a valid effect that is not INSTANT; an instant one is played and listed, then dropped by its first age).
-    /// Its first test (0x007A0E58..0x007A0E85): an effect already invalid, or of type 0, is marked invalid and answers 3,
-    /// applied in no part. Then a type whose row has effects.gda's `CameraFollow` (the column hash 0xB996F185, read with
-    /// `CRules::GetBool(0x88, …)` at 0x007A0EA4) has its holder put on the explore camera's follow list (`SetObjectFollowed`,
-    /// 0x007A0ED7) and the effect's flag 3 set (`CDataArrays::SetFlag(3, 1)`, 0x007A0EE3).
-    ///
-    /// `events` is the holder's events byte (+4): off, the APPLY_EFFECT is not raised (`RaiseApplyEffect` 0x0079FE90 tests it at
-    /// 0x0079FEB2). `listed` is an effect already on the holder's list, applied again ([`apply_listed_effect`]): its visual starts only if it has none
-    /// ([`start_unmade_visual`]), and its death's natives are the crust stopped alone (the dying is the first apply's).
-    fn apply_effect(&mut self, target: u32, e: &mut EffectData, events: bool, listed: bool) -> bool {
-        // 0x007A0E6B: the invalid word first, then the type (0x007A0E74), which marks it (0x007A0E80); both answer 3.
-        if e.invalid || e.kind == 0 {
-            e.invalid = true;
-            return false;
-        }
-        let follows = self
-            .data
-            .and_then(|d| d.m2da_int(TABLE_EFFECTS, "CameraFollow", e.kind, ""))
-            .is_some_and(|f| f != 0);
-        if follows {
-            // The holder's id (slot 0x20) onto the explore camera's follow list (`SetObjectFollowed(id, true)`, CALL 0x007EED00 at
-            // 0x007A0ED7), then the flag that has the effect's removal take it off again (0x007A0EE3; `remove_effect_tail`).
-            self.world.interface.camera_followed.push(target);
-            put(&mut e.marks, super::death::DEATH_RAISED_MARK, 0, 1);
-        }
-        // A type with a handler in the manager's table is given to it only where the holder's slot 27 (+0x6C) answers that
-        // the holder is active; where it does not, nothing more is done and the apply answers 0: the effect is listed, valid,
-        // and its handler runs when the holder's effects are applied again (`ApplyAllEffects` 0x007A17D0).
-        if has_handler(e.kind) && !self.holder_is_active(target) {
-            return false;
-        }
-        if e.kind == TYPE_PARALYZE {
-            // The paralysis handler (`EffectsManager::ApplyParalyze` 0x007A05B0) sets the effect's flags and priority itself, the
-            // constructor having read no row for a native type.
-            e.flags = PARALYZE_FLAGS; // 0x007A05C9
-            e.priority = PARALYZE_PRIORITY; // 0x007A05D0
-        }
-        if e.kind == TYPE_DEATH {
-            e.priority = DEATH_PRIORITY; // `EffectsManager::ApplyDeathEffectHandler` 0x007A1326
-            // The exe's native death handler (0x007A12E0) makes it a death effect first, then
-            // raises its APPLY_EFFECT itself, so the scripts' Effects_HandleApplyEffectDeath runs.
-            e.duration_type = DURATION_DEATH;
-            // Its step 2 (DAOLib dev/COMBAT.md, "The type-7 apply handler"): the death's animation (+0x34) from
-            // 0x005CA740(int 0, int 1 == 0); an unsync death (int 1 is 0) has its engine int 3 (the +0x54 array) set to
-            // 1, which sub-action 51 (0x007AAC10) reads to tell it from a deathblow's sync death.
-            let row = e.ints.first().copied().unwrap_or(0);
-            let unsync = e.ints.get(1).copied().unwrap_or(0) == 0;
-            e.animation = get_death_animation(self.data, row, unsync, false); // CALL 0x005CA740 at 0x007A134E
-            if unsync {
-                put(&mut e.engine.ints, super::death::ENGINE_INT_UNSYNC, 0, 1);
-            }
-        }
-        let mut visual_made = true;
-        if e.kind == TYPE_VISUAL_EFFECT {
-            if listed {
-                // `ApplyVisualEffect` (0x007A00A0, the table's entry 4) answers 3 for a visual already made (+0x74 not -1) and
-                // makes nothing else: the handler's answer is the apply's, so it ends here.
-                start_unmade_visual(self, target, e);
-                return false;
-            }
-            match VISUAL_EFFECT_HANDLER(self.world, target, e) {
-                VisualApplied::Refused => {
-                    e.invalid = true;
-                    return false;
-                }
-                VisualApplied::Answered(made) => visual_made = made,
-                VisualApplied::Kept => {}
-            }
-        }
-        let scripted = !has_handler(e.kind) || e.kind == TYPE_DEATH;
-        // A refused sync effect is marked invalid (0x007A0F21..0x007A10FA) and raises no APPLY_EFFECT (the raise is gated on
-        // +0x48 at 0x007A1104); a script that marks it invalid in its APPLY_EFFECT leaves it so. Either way the apply goes on
-        // to the lengthening below (the refused sync effect past the upkeep sum, JNZ 0x007A11DC at 0x007A1103) and answers 3 at
-        // the invalid test (0x007A1260). The death's handler runs no sync rule (`crate::game::sync::refusal` passes the native types).
-        if scripted && self.sync_refused(target, e) {
-            e.invalid = true;
-        } else if scripted {
-            if events && !self.raise_effect_event(EVENT_APPLY, target, e) {
-                e.invalid = true;
-            }
-            // `EffectsHolder::RaiseApplyEffect` (0x0079FE90, called at 0x007A110F) ends in `StartEffectVisual` (CALL at 0x007A0078)
-            // for every effect it is handed, straight after the event and whether or not the script left it invalid: an
-            // invalid one has its engine int 2 written 0 there (0x0079FC55). A sync refusal never reaches it (the call is gated
-            // on +0x48 at 0x007A1104).
-            self.start_effect_visual(target, e);
-            // An upkeep effect (0x3F8, `CMP EBX, 0x3f8` at 0x007A1114) then has the float 0 of every upkeep effect the holder lists
-            // under another id summed with its own and handed to the holder's slot 0x80 (0x007A1120..0x007A11C9), with the events
-            // on or off and whether or not the script left it invalid: the word is not tested again after the raise.
-            if e.kind == TYPE_UPKEEP {
-                totals::recompute(self.world, target, e, Change::Applied);
-            }
-        } else if e.kind == TYPE_PARALYZE {
-            // The handlers that call it themselves, run through the table at 0x007A0F18 before anything below: a paralysis's
-            // (`ApplyParalyze` 0x007A05B0, CALL at 0x007A05D7), whatever the effect's duration type. An area of effect's
-            // (`ApplyAreaOfEffect` 0x007A0230) only where it finds an area: [`Functions::apply_area_of_effect`].
-            self.start_effect_visual(target, e);
-        }
-        // A type with a handler in the manager's table has the apply answer that handler's result at once (CALL EDX at
-        // 0x007A0F18, then JMP 0x007A12C0): the clip's lengthening, the simulated death's hook, the holder's slot 0x1C and the
-        // sync animation's start below (0x007A11DC..0x007A12BC) are only for a type without one. The paralysis's and the
-        // death's handlers call slot 0x1C themselves (0x007A05E4, 0x007A13EC).
-        let handled = has_handler(e.kind);
-        if e.invalid {
-            if !handled {
-                self.animate_effect(target, e);
-            }
-            return false;
-        }
-        if e.kind == TYPE_DEATH {
-            if listed {
-                // The handler (0x007A12E0) stops the crust again; the creature's dying (the sub-action 51's DEATH) is not its.
-                super::death::stop_innate_visuals(self.world, target);
-            } else {
-                self.apply_death_natively(target, e.creator);
-            }
-        }
-        // The handler's result for a type with a handler in the manager's table (0x007A0E30 returns it, and
-        // `EffectsManager::AddEffect` 0x007A1920 marks the effect invalid on a 1 and lists it all the same): a screen shake
-        // answers 1 unless it is temporary (`ApplyCameraShake` 0x0079F300); the other handlers answer 0. The handlers that
-        // change a holder's numbers (movement rate, alpha: 0x007A0610, 0x007A06F0) or hand the host a shake run
-        // here, before the effect is listed; type 2's (0x007A01A0) sets its int 0 and starts its visual as type 4's does.
-        // The interactive marker's handler (type 2): the shimmer's row and, the option on, its visual.
-        if e.kind == TYPE_INTERACTIVE_MARKER && shimmer::apply_marker(self.world, target, e) == MarkerApplied::Refused {
-            e.invalid = true;
-            return false;
-        }
-        // The screen shake's handler (type 6), and the handlers of the types that give their holder a total (9, 10, 11).
-        if e.kind == TYPE_CAMERA_SHAKE && !apply_camera_shake(self.world, target, e) {
-            e.invalid = true;
-            return false;
-        }
-        if handled {
-            totals::recompute(self.world, target, e, Change::Applied);
-        }
-        // An instant effect with an animation whose type the holder already holds is marked invalid (0x007A11F0..0x007A1203).
-        if !handled && !self.animate_effect(target, e) {
-            e.invalid = true;
-            return false;
-        }
-        // EFFECT_TYPE_SIMULATE_DEATH (0x415), with no top death effect and no simulated death held: the holder's slot 0x78,
-        // `SEffectsHolder_OnDeath` 0x006B3620 (the look-at neutral, the movement stopped, the corpse no obstacle: the host's, from
-        // `World::death_notices`), before the effect is queued (0x007A1226).
-        if e.kind == TYPE_SIMULATE_DEATH && self.world.get(target).is_some_and(|o| !holds_death_state(o)) {
-            super::death::on_death(self.world, target);
-        }
-        // The apply's last step for an effect still valid (0x007A0E30: +0x48 tested at 0x007A1260, the call at 0x007A129E), and
-        // the death handler's (0x007A12E0, at 0x007A13EC): the holder's slot 0x1C, which may queue ExecuteEffect. It comes
-        // before the effect is listed: the manager's apply 0x007A0E30 has no list add; the add is the caller's
-        // (`EffectsManager::AddEffect` 0x007A1920, after the apply returns), so the top effect it compares with is another.
-        if !handled || matches!(e.kind, TYPE_PARALYZE | TYPE_DEATH) {
-            self.execute_effect(target, e);
-        }
-        // Then `TryStartEffectAnimation` (CALL 0x0079F180 at 0x007A12A2) and, where it passes with the holder's events byte set
-        // (`CMP byte ptr [EDI + 0x4], 0x0` at 0x007A12AE), the holder's slot 0x70 (0x007A12BC). The handlers (the death's 0x007A12E0
-        // and the paralysis's 0x007A05B0 end at their own slot 0x1C call) ask neither.
-        if events
-            && !handled
-            && let Some(data) = self.data
-            && super::animation::try_start_effect_animation(self.world, data, target, e)
-        {
-            super::animation::s_effects_holder_on_sync_effect_applied(self.world, data, target, e);
-        }
-        // EFFECT_TYPE_AOE's native handler (0x007A0230): its area of effect made, its id in the effect's object 0 (aoe.rs).
-        // Its answer is the apply's (JMP 0x007A12C0): 1, where it found no area, marks the effect invalid (`AddEffect`
-        // 0x007A1920).
-        if e.kind == TYPE_AOE && self.apply_area_of_effect(target, e, events) == 1 {
-            e.invalid = true;
-            return false;
-        }
-        // An instant effect is listed like any other and dropped silently by the holder's first age after it (`AgeEffect`
-        // 0x007A0B10 answers 1 for an INSTANT effect started); its visual is the host's to play once, never held.
-        if e.duration_type == DURATION_INSTANT {
-            if e.kind == TYPE_VISUAL_EFFECT && visual_made {
-                self.world.instant_visuals.push((target, e.clone()));
-            }
-            return false;
-        }
-        // A visual effect's own row (its int 0), else the row any held effect carries in its engine int 2
-        // (EffectsHolder::RaiseApplyEffect 0x0079FE90, `EffectData::visual_row`).
-        let row = if e.kind == TYPE_VISUAL_EFFECT {
-            e.ints.first().copied().filter(|_| visual_made)
-        } else {
-            // 0x0079FC10 cleared engine int 2 where it made no visual (0x0079FCD5), above: right after a scripted type's event
-            // (RaiseApplyEffect's CALL at 0x007A0078) or in the handler of an area of effect or a paralysis.
-            e.visual_row()
-        };
-        if let Some(row) = row {
-            self.world.applied_visuals.push((target, e.id, row));
-        }
-        true
-    }
-
-    /// The effects holder's slot 27 (+0x6C), which `EffectsManager::ApplyEffect` (0x007A0E30) asks before a type's handler:
-    /// `CCObject::IsActive` (0x00699FA0) in the vtable of every object class's holder (`CCObject` 0x00B0ED8C, and the same
-    /// function for a creature, placeable, item and area of effect: the active byte +0x2C5 set and no deactivation pending,
-    /// +0x421), `Stub::ReturnTrue` (0x004137C0) in an area's (`CCArea` 0x00B0DE7C).
-    fn holder_is_active(&self, holder: u32) -> bool {
-        self.world
-            .get(holder)
-            .is_some_and(|o| o.kind == ObjectType::Area || o.is_active())
-    }
-
     /// `EffectsManager::StartEffectVisual` (0x0079FC10) on `holder`'s effect: `ShouldStartEffectVisual` (CALL 0x0079FC5D) is asked
     /// of the holder's model level (`GetModelLodLevel` 0x00695DE0, the holder's slot 0x64), and its refusal (an INSTANT effect
     /// above level 2) writes engine int 2 as 0 like a row of 0 or less or an invalid effect ([`EffectData::start_effect_visual`]).
@@ -742,133 +418,8 @@ impl Functions<'_> {
         e.start_effect_visual(!super::should_start_effect_visual(e.duration_type, level))
     }
 
-    /// Ends a holder's valid effect of an id as a removal by filter ends one (`EffectsManager::EndEffect` 0x007A0A90 from the
-    /// walk of `RemoveMatchingEffects` 0x007A0C90), its REMOVE_EFFECT run on the holder's script: the effect is invalid from
-    /// then on and stays listed until its holder's next update, or is dropped at once on a holder whose immediate byte (+5) is
-    /// set. One not there, already invalid, or whose REMOVE_EFFECT is already running, is left alone.
-    pub(crate) fn remove_effect(&mut self, holder: u32, id: i32) {
-        if self.end_effect(holder, id, true) == Walked::Drop {
-            self.drop_ended_effect(holder, id);
-        }
-    }
-
-    /// The list's removal of an ended effect its `EndEffect` answered 1 for (`EffectList::RemoveEffect` 0x00A64840, the walk's
-    /// CALL at 0x0079F67C), then the holder's slot 0x34 (0x0079F694).
-    pub(crate) fn drop_ended_effect(&mut self, holder: u32, id: i32) {
-        let Some(o) = self.world.get_mut(holder) else { return };
-        let Some(at) = o.effects.list.iter().position(|x| x.id == id && x.invalid) else {
-            return;
-        };
-        super::animation::remove_effect(o, at);
-        crate::game::creature_update::mark_effects_dirty(self.world, holder);
-    }
-
-    /// `EffectsManager::EndEffect` (0x007A0A90) on the holder's valid effect of the id (the first listed: an invalid one is left
-    /// alone, the test of +0x48 at 0x007A0A9E), with the holder's events byte given: `events` off (a holder being destroyed,
-    /// 0x007A16F0) raises no REMOVE_EFFECT, the native handler still running. The effect is marked invalid (0x007A0AA6) and
-    /// its remove run (`RemoveEffect` 0x007A08E0), then the holder's slot 0x34 (0x007A0ABE). It stays listed: the answer is
-    /// [`Walked::Drop`] (1) only on a holder whose immediate byte (+5) is set (0x007A0AC1), and the caller's walk drops it
-    /// then; else [`Walked::Keep`] (3), and the holder's next update drops it (`AgeEffect` 0x007A0B10, +0x48 == 1).
-    ///
-    /// Not ported: the undo (a remove answering other than 1 puts the invalid word back to 0, 0x007A0AD8), since every remove
-    /// handler of the table (0x007A1820) and the path of a type without one answer 1.
-    pub(super) fn end_effect(&mut self, holder: u32, id: i32, events: bool) -> Walked {
-        if self.world.effect_events.removing.contains(&(holder, id)) {
-            return Walked::Keep;
-        }
-        let Some(at) = self
-            .world
-            .get(holder)
-            .and_then(|o| o.effects.list.iter().position(|e| e.id == id && !e.invalid))
-        else {
-            return Walked::Keep;
-        };
-        // Its invalid word set as its removal begins (0x007A0AA6, effect_access.md): in its
-        // REMOVE_EFFECT it reads invalid, and GetHasEffects passes over it.
-        let Some(o) = self.world.get_mut(holder) else {
-            return Walked::Keep;
-        };
-        o.effects.list[at].invalid = true;
-        let mut e = o.effects.list[at].clone();
-        let place_of = super::manager::place_of;
-        // RemoveEffect (0x007A08E0, at 0x007A0950-0x007A096C): a type with a handler in the manager's table (1, 2, 4 to 11) is
-        // removed by that handler alone and raises nothing (the stubs of 1 and 6 answer 1; 2, 4, 5 and 8 stop the visual,
-        // 0x007A0150; 5 also asks its area of effect to end, below; 9 to 11 recompute the movement rate or the alpha without
-        // the effect, 0x007A0690, 0x0079FA30, whose holder slots are the host's here). The death effect's handler
-        // (0x007A1410) raises REMOVE_EFFECT itself, first. Any other type, type 3 included, has the event raised
-        // (RaiseRemoveEffect 0x007A0840, at 0x007A0975).
-        self.raise_remove_effect(holder, &e, events);
-        // The holder's slot 0x74 after the event (0x007A0983), for a type with no handler whatever the events byte:
-        // `SEffectsHolder_OnSyncEffectRemoved` (0x006B9330) on a creature.
-        if !has_handler(e.kind) {
-            super::animation::s_effects_holder_on_sync_effect_removed(self.world, self.data, holder, &mut e);
-            // The flags the slot cleared are the listed effect's (the engine set's +0xC).
-            if let Some(p) = place_of(self.world, holder, id, at)
-                && let Some(o) = self.world.get_mut(holder)
-            {
-                o.effects.list[p].marks.clone_from(&e.marks);
-            }
-        }
-        if has_handler(e.kind) {
-            totals::recompute(self.world, holder, &e, Change::Removed);
-        }
-        // The remove handlers of types 2, 4, 5 and 8 stop the visual made (`RemoveVisualEffect` 0x007A0150, [`VISUAL_REMOVE_HANDLER_TYPES`]);
-        // `RaiseRemoveEffect` stopped that of a type without a handler and of the death (0x007A08C0), above.
-        if VISUAL_REMOVE_HANDLER_TYPES.contains(&e.kind) {
-            remove_visual_effect(self.world, holder, id);
-        }
-        crate::game::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30), CALL 0x007A0ABE
-        self.world.effect_poses.push((holder, id, false));
-        // The upkeep sum over the list without the ended effect, which is still listed (0x007A09B2: its id left out).
-        if e.kind == TYPE_UPKEEP {
-            totals::recompute(self.world, holder, &e, Change::Removed);
-        }
-        remove_effect_tail(self.world, holder, &e);
-        // The death effect's remove handler (0x007A1410, table entry 7) walks the three matchers (duration type 5, type 4,
-        // not invalid) with the apply 0x007A0E30 as callback: each innate visual effect applied again, its start
-        // (0x007A00A0, since +0x74 is -1) making a new visual. The removal 0x007A0A90 marked the death effect invalid
-        // first (above), so the "dead" refusal 0x0079F4A0 does not hold. The handler raises REMOVE_EFFECT first, then
-        // restarts the visuals. The apply 0x007A0E30 of each starts it (0x007A00A0 makes the visual, its handle at +0x74): here that is `start_visual` and a new `applied_visuals` entry for the host.
-        if e.kind == TYPE_DEATH {
-            self.restart_innate_visuals(holder, events);
-        }
-        // EFFECT_TYPE_AOE's remove handler (0x007A0520, from the manager's table at 0x007A1840; DAOLib
-        // dev/script_commands/aoe.md) asks the area of effect its apply made, the effect's object 0, to be destroyed.
-        if e.kind == TYPE_AOE {
-            self.remove_area_of_effect(&mut e);
-            // Its object 0 put back to -1 on the listed effect (0x007A0588).
-            if let Some(p) = place_of(self.world, holder, id, at)
-                && let Some(o) = self.world.get_mut(holder)
-            {
-                o.effects.list[p].objects.clone_from(&e.objects);
-            }
-        }
-        // 0x007A0AC1: the holder's immediate byte (+5) set, the answer is 1 and the caller's walk drops the effect.
-        if self.world.effect_events.keeping.contains(&holder) {
-            Walked::Drop
-        } else {
-            Walked::Keep
-        }
-    }
-
-    /// `EffectsManager::RaiseRemoveEffect` (0x007A0840): the event raised for a type the manager has no handler for (the death
-    /// effect's own handler, 0x007A1410, raises it as well): REMOVE_EFFECT run unless the holder's events byte is off (+4,
-    /// 0x007A0874), then, events or not, the effect's visual stopped (`RemoveVisualEffect` 0x007A0150, CALL at 0x007A08C0).
-    pub(super) fn raise_remove_effect(&mut self, holder: u32, e: &EffectData, events: bool) {
-        // RemoveEffect's dispatch (0x007A0950): a type with a handler other than the death effect's does not come here.
-        if has_handler(e.kind) && e.kind != TYPE_DEATH {
-            return;
-        }
-        if events {
-            self.world.effect_events.removing.push((holder, e.id));
-            self.raise_effect_event(EVENT_REMOVE, holder, e);
-            self.world.effect_events.removing.retain(|&r| r != (holder, e.id));
-        }
-        remove_visual_effect(self.world, holder, e.id); // CALL 0x007A0150
-    }
-
     /// The death effect's removal putting a creature's crust back (`EffectsManager::RemoveDeathEffectHandler` 0x007A1410, after
-    /// its REMOVE_EFFECT, [`Self::raise_remove_effect`]): each valid innate visual effect applied again, by its walk over the
+    /// its REMOVE_EFFECT, `Functions::raise_remove_effect`): each valid innate visual effect applied again, by its walk over the
     /// effects of duration type 5 and type 4 that are not invalid (the matchers pushed at 0x007A1460..0x007A14BC), with the
     /// apply 0x007A0E30 as the callback (PUSH at 0x007A14C1; [`apply_listed_effect`]: a visual stopped by the death's apply is
     /// made again, 0x007A00A0). The apply reads the holder's events byte (`events`, +4) as any apply does: a quiet removal's
@@ -879,41 +430,6 @@ impl Functions<'_> {
             .require(Test::Type(TYPE_VISUAL_EFFECT))
             .require(Test::Invalid(false));
         self.for_each_matching_effect(holder, &filter, super::manager::Callback::Apply, events);
-    }
-
-    /// The apply's sync rules (`crate::game::sync::refusal`, 0x007A0E30 at 0x007A0F21..0x007A10FA), before the APPLY_EFFECT:
-    /// a refused sync effect is made invalid, not kept and raises nothing, and its creator's effects of its ability by it
-    /// are removed (0x007A0C90; a victim's GRABBED refused ends the grabber's GRABBING, and with it the grab).
-    fn sync_refused(&mut self, holder: u32, e: &EffectData) -> bool {
-        let Some(data) = self.data else { return false };
-        let Some((why, outranked)) = crate::game::sync::refusal(self.world, data, holder, e) else {
-            return false;
-        };
-        self.log.push(format!(
-            "effect {} of ability {} on {holder} refused: {why}",
-            e.kind, e.ability
-        ));
-        // The two refusals end the same pair of effects from different ends (0x007A0E30): an effect outranked by the
-        // holder's top has its creator's effects of its ability and creator removed (0x007A0FD1: the object of +0x40); one
-        // whose partner stands too far has the partner's (0x007A1096: the object of `SyncPartner`).
-        let (creator, ability) = (e.creator, e.ability);
-        let ends = if outranked {
-            creator
-        } else {
-            crate::game::sync::partner(holder, e)
-        };
-        self.remove_effects_where(ends, |x| x.ability == ability && x.creator == creator);
-        true
-    }
-
-    /// Takes off an object's effects a test picks, each with its REMOVE_EFFECT: never one the
-    /// removals by filter leave be (`remove_matching_effects`: not one ended already, nor an equipped, innate or death effect).
-    pub(crate) fn remove_effects_where(&mut self, holder: u32, pick: impl Fn(&EffectData) -> bool) {
-        let pick = |e: &EffectData| pick(e);
-        let filter = EffectFilter::default()
-            .require(Test::Invalid(false))
-            .require(Test::When(&pick));
-        self.remove_matching_effects(holder, filter, false);
     }
 
     /// AddItemVisualEffect (0x0065D4A0, DAOLib dev/script_commands/effect_access.md, read 2026-10-29 by lib-agent-2): a
@@ -966,56 +482,6 @@ impl Functions<'_> {
         }
     }
 
-    /// Runs an APPLY_EFFECT or REMOVE_EFFECT event at once on an object's own script, the effect
-    /// as its effect 0, and says whether the effect still holds after (TRUE unless the script
-    /// called `SetIsCurrentEffectValid(FALSE)`). A failing script is logged, not passed on: the
-    /// script that applied or removed the effect goes on. Too deep, the event is dropped and the
-    /// effect does not hold.
-    pub(super) fn raise_effect_event(&mut self, kind: i32, object: u32, effect: &EffectData) -> bool {
-        if self.world.effect_events.depth >= DEPTH {
-            self.log.push(format!(
-                "effect {} ({}) on {object}: event {kind} raised {DEPTH} deep, not run",
-                effect.id, effect.kind
-            ));
-            return false;
-        }
-        let mut event = EventData::new(kind);
-        // The exe's APPLY_EFFECT and REMOVE_EFFECT (0x0079FE90, 0x007A0840) are made by the CScriptEvent
-        // constructor (0x0069BAC0), whose creator and target are OBJECT_INVALID: the effect's creator is
-        // not copied (a script reads it with GetEffectCreator). The runner, slot 0x28 of the holder (the object's
-        // +0x70: 0x0069A130, a thunk to CCObject::RunEventScript 0x00698960), ends in 0x006985F0, which sets an
-        // OBJECT_INVALID target to the object before the script runs (events.md), as `deliver` does.
-        event.creator = OBJECT_INVALID;
-        event.target = OBJECT_INVALID;
-        event.effects = vec![effect.clone()];
-        let previous = self.world.effect_events.valid.replace(true);
-        self.world.effect_events.depth += 1;
-        let result = self.run_on_object(object, event);
-        self.world.effect_events.depth -= 1;
-        let valid = std::mem::replace(&mut self.world.effect_events.valid, previous).unwrap_or(true);
-        if let Err(error) = result {
-            self.log.push(format!(
-                "effect {} ({}) on {object}: event {kind}: {error}",
-                effect.id, effect.kind
-            ));
-        }
-        valid
-    }
-
-    /// The running object's current effect, as `ScriptCommand::GETCURRENTEFFECT` (0x006604D0) and
-    /// `SETISCURRENTEFFECTVALID` (0x00660580) find it: the caller's own current event (`GetGameObjectById` 0x005D5840 on
-    /// the command's +8; a `CCObject`'s +0x2A8, an area's +0x3C4, the module's +0x390; none for the party, a world map or a
-    /// pin, `ObjectType::has_script_state`), where it is an APPLY_EFFECT (0x21) or REMOVE_EFFECT (0x22) one (0x00660545), its
-    /// effect 0 (`CScriptEvent::GetIntegerAt(0)` 0x0069BDB0 on the event's effect list +0x4C, null for an empty one).
-    pub(crate) fn current_effect(&self, caller: u32) -> Option<&EffectData> {
-        self.world
-            .get(caller)
-            .filter(|o| o.kind.has_script_state())
-            .and_then(|o| o.current_event.as_ref())
-            .filter(|e| e.kind == EVENT_APPLY || e.kind == EVENT_REMOVE)
-            .and_then(|e| e.effects.first())
-    }
-
     /// A modify property effect's changes made to (or, `sign` -1, taken from) a creature's
     /// property modifiers, as the exe's ApplyEffectModifyProperty does: the first pair always,
     /// the second and third while their property is not 0; -1000 for all six attributes. The
@@ -1053,15 +519,6 @@ impl Functions<'_> {
                 .collect()
         })
     }
-}
-
-/// `SEffectsHolder::RemoveEffectById` (0x007A1740): `RemoveMatchingEffects` with `IdIs(id)` and includeProtected false (the
-/// `PUSH 0x0` at 0x007A179C before the CALL at 0x007A17AD), so the matchers that spare the protected durations are added
-/// (`EffectsHolder::RemoveMatchingEffects` 0x007A0C90): an effect of that id that is equipped, innate or the death's
-/// (durations 4, 5 and 6) stays, and so does the holder; any other is ended by the walk's `EndEffect` (0x007A0A90), which passes
-/// over one already invalid (its REMOVE_EFFECT and native handler not run a second time).
-pub(crate) fn remove_effect_by_id(f: &mut Functions<'_>, holder: u32, id: i32) {
-    f.remove_matching_effects(holder, EffectFilter::default().require(Test::Id(id)), false);
 }
 
 #[cfg(test)]
@@ -1168,7 +625,7 @@ mod tests {
     /// `RemoveEffectById` (0x007A1740) of `id` on `holder`: the log of the removal.
     fn remove_by_id(w: &mut World, holder: u32, id: i32) -> Vec<String> {
         let mut f = Functions::new(w);
-        super::remove_effect_by_id(&mut f, holder, id);
+        crate::game::effects::life::remove_effect_by_id(&mut f, holder, id);
         f.log
     }
 
@@ -1208,9 +665,9 @@ mod tests {
     fn remove_effect_by_id_0x007a1740_raises_remove_effect() {
         let (mut w, a, _) = two();
         let id = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
-        w.effect_events.depth = super::DEPTH;
+        w.effect_events.depth = crate::game::effects::life::DEPTH;
         let log = remove_by_id(&mut w, a, id);
-        let raised = format!("event {} raised", super::EVENT_REMOVE);
+        let raised = format!("event {} raised", crate::game::effects::life::EVENT_REMOVE);
         assert!(log.iter().any(|l| l.contains(&raised)), "{log:?}");
     }
 
@@ -1220,7 +677,7 @@ mod tests {
         let (mut w, a, _) = two();
         let id = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
         w.get_mut(a).unwrap().effects[0].invalid = true;
-        w.effect_events.depth = super::DEPTH;
+        w.effect_events.depth = crate::game::effects::life::DEPTH;
         let log = remove_by_id(&mut w, a, id);
         assert!(log.is_empty(), "{log:?}");
         assert_eq!(listed(&w, a), [(id, true)]);

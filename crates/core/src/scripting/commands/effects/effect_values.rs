@@ -1500,7 +1500,7 @@ mod tests {
     mod get_current_effect {
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
-        use crate::game::effects::apply::{EVENT_APPLY, EVENT_REMOVE};
+        use crate::game::effects::life::{EVENT_APPLY, EVENT_REMOVE};
         use crate::game::effects::script_commands::null_effect;
         use crate::math::Vec3;
         use crate::scripting::commands::names::{
@@ -1681,7 +1681,7 @@ mod tests {
     mod set_is_current_effect_valid {
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
-        use crate::game::effects::apply::{EVENT_APPLY, EVENT_REMOVE};
+        use crate::game::effects::life::{EVENT_APPLY, EVENT_REMOVE};
         use crate::math::Vec3;
         use crate::scripting::commands::names::{GET_CURRENT_EFFECT, IS_EFFECT_VALID, SET_IS_CURRENT_EFFECT_VALID};
         use crate::scripting::events::EventData;

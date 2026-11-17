@@ -3,8 +3,9 @@
 use super::animation::{
     PARALYZE_FLAGS, PARALYZE_PRIORITY, TYPE_PARALYZE, animation_priority, effect_start_row, update_execute_effect,
 };
-use super::apply::{ALL_ATTRIBUTES, EVENT_APPLY, EVENT_REMOVE};
+use super::apply::ALL_ATTRIBUTES;
 use super::death::{SPAWN_DEAD, SPAWNED_DEAD_MARK, TYPE_SIMULATE_DEATH, death_shown, play_death};
+use super::life::{EVENT_APPLY, EVENT_REMOVE};
 use super::script_commands::null_effect;
 use crate::math::Vec3;
 use crate::scripting::commands::names::{
@@ -3447,7 +3448,7 @@ fn remove_effect_by_id_0x007a1740_spares_the_protected_durations() {
     .into();
     let mut f = Functions::new(&mut world);
     for id in [TIMED_ID, EQUIPPED_ID, INNATE_ID, DEATH_ID] {
-        super::apply::remove_effect_by_id(&mut f, c, id);
+        super::life::remove_effect_by_id(&mut f, c, id);
     }
     let left: Vec<_> = world
         .get(c)
@@ -4575,7 +4576,7 @@ fn a_placeables_movement_rate_slot_changes_nothing() {
 fn apply_camera_shake_0x0079f300_hands_a_temporary_shake_to_its_holder() {
     let mut world = World::default();
     let c = creature(&mut world, "");
-    let mut shake = held(super::apply::TYPE_CAMERA_SHAKE, DURATION_TEMPORARY, 0, c, 2);
+    let mut shake = held(super::life::TYPE_CAMERA_SHAKE, DURATION_TEMPORARY, 0, c, 2);
     shake.duration = 1.5;
     shake.floats = vec![1.0, 2.0, 0.5, 0.25];
     Functions::new(&mut world).hold_effect(c, shake);
@@ -4593,7 +4594,7 @@ fn apply_camera_shake_0x0079f300_hands_a_temporary_shake_to_its_holder() {
 fn apply_camera_shake_0x0079f300_a_temporary_shake_stays_valid_and_listed() {
     let mut world = World::default();
     let c = creature(&mut world, "");
-    let mut shake = held(super::apply::TYPE_CAMERA_SHAKE, DURATION_TEMPORARY, 0, c, 2);
+    let mut shake = held(super::life::TYPE_CAMERA_SHAKE, DURATION_TEMPORARY, 0, c, 2);
     shake.duration = 1.0;
     Functions::new(&mut world).hold_effect(c, shake);
     let effects = &world.get(c).unwrap().effects;

@@ -747,7 +747,7 @@ impl Functions<'_> {
                 o.destroy_pending = false;
             }
             if self.world.get(owner).is_some() {
-                crate::game::effects::apply::remove_effect_by_id(self, owner, effect); // CALL 0x007E4A91
+                crate::game::effects::life::remove_effect_by_id(self, owner, effect); // CALL 0x007E4A91
                 return;
             }
             // Neither an area nor an object (JZ at 0x007E4AAA): on to CCObject::EventHandler (0x007E4AD8).
@@ -2650,7 +2650,7 @@ mod tests {
         apply_on(&mut w, plate, plate, 1, 2, 30.0);
         let aoe = the_aoe(&w).unwrap();
         let id = w.get(plate).unwrap().effects[0].id;
-        crate::game::effects::apply::remove_effect_by_id(&mut Functions::new(&mut w), plate, id);
+        crate::game::effects::life::remove_effect_by_id(&mut Functions::new(&mut w), plate, id);
         assert!(w.get(plate).unwrap().effects.iter().all(|e| e.invalid));
         assert_eq!(w.get(aoe).unwrap().aoe.as_ref().unwrap().effect, -1);
         frame(&mut w, 16);

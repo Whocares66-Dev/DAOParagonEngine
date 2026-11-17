@@ -3,7 +3,7 @@
 //! and its setters and kept on the object it is applied to.
 //!
 //! Applying and removing, as the exe does it (DAOLib's dev/COMBAT.md, "Effects"): an effect of the
-//! engine's own types with a handler in the manager's table (1, 2 and 4 to 11; `apply::has_handler`) is handled natively and
+//! engine's own types with a handler in the manager's table (1, 2 and 4 to 11; `life::EngineType`) is handled natively and
 //! raises no event (the death effect, 7, raises its own); any other type, 3 included, raises
 //! `EVENT_TYPE_APPLY_EFFECT` (33) at once on the target's own event script, the effect as the
 //! event's effect 0 (`GetCurrentEffect`), and is kept on the target's list after it unless the
@@ -37,6 +37,7 @@ pub(crate) mod shimmer;
 pub(crate) mod totals;
 
 pub mod holder;
+pub(crate) mod life;
 pub mod projectiles;
 
 #[cfg(test)]
