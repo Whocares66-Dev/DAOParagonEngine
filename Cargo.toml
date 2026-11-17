@@ -45,9 +45,9 @@ opt-level = 1
 [profile.dev.package.paragon-core]
 opt-level = 3
 
-# The tests of paragon-core are built at opt-level 1, not the game's 3 (#350, measured 2026-11-16 under load, one touched
-# file, a warm directory: the test build about 4 to 5 minutes at 3, 105 s at 0, 60 s at 1; the 23,069 tests then run in
-# 3 s at 1 and 10 to 13 s at 0). The game itself keeps core at 3.
+# The tests of paragon-core are built at opt-level 1, not the game's 3 (#350): the gate's test step, measured 2026-11-16
+# over the day's trains, went from 246 to 336 s at 3 to about 30 s warm at 1 for a patch touching one file of core. The
+# per-level figures of a single quiet run are still to be measured. The game itself keeps core at 3.
 [profile.test.package.paragon-core]
 opt-level = 1
 
