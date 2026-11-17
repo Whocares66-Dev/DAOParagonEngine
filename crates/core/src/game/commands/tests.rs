@@ -100,16 +100,16 @@ fn a_finished_command_ends_at_the_next_step() {
     let next = call(&mut w, c, COMMAND_WAIT, &[F(2.0)]).remove(0);
     add(&mut w, c, &wait);
     add(&mut w, c, &next);
-    assert_eq!(w.start_next(c).map(|c| c.kind), Some(WAIT));
+    assert_eq!(w.start_next(c, None).map(|c| c.kind), Some(WAIT));
     w.complete(c, SUCCESSFUL);
     // Still current, and nothing begins behind it in this step.
     assert!(w.finished(c) && w.under_way(c).is_none());
-    assert!(w.start_next(c).is_none());
+    assert!(w.start_next(c, None).is_none());
     assert_eq!(w.get(c).unwrap().commands.len(), 1);
     assert!(completions(&mut w).is_empty());
     w.advance_step();
     assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
-    assert_eq!(w.start_next(c).map(|c| c.floats.clone()), Some(vec![2.0]));
+    assert_eq!(w.start_next(c, None).map(|c| c.floats.clone()), Some(vec![2.0]));
 }
 
 /// A command with no sub-actions left: `RunCurrentCommand` (0x0073CB60) answers 1, its result before any handler (EBX = 1
@@ -121,7 +121,7 @@ fn a_command_with_no_sub_actions_answers_success_and_ends_at_the_next_step() {
     let c = creature(&mut w);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     add(&mut w, c, &wait);
-    assert!(w.start_next(c).is_some());
+    assert!(w.start_next(c, None).is_some());
     w.complete(c, START_REFUSED_END);
     assert!(w.finished(c));
     assert!(completions(&mut w).is_empty(), "nothing ends in the step that answered");
@@ -138,7 +138,7 @@ fn a_failed_sub_action_ends_its_command_in_the_same_step() {
     let c = creature(&mut w);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     add(&mut w, c, &wait);
-    assert!(w.start_next(c).is_some());
+    assert!(w.start_next(c, None).is_some());
     w.complete(c, crate::game::combat::attack::FAILED);
     assert!(w.under_way(c).is_none() && !w.finished(c));
     assert_eq!(completions(&mut w), [(WAIT, crate::game::combat::attack::FAILED)]);
@@ -152,7 +152,7 @@ fn a_finished_command_cleared_before_its_end_ends_cleared() {
     let c = creature(&mut w);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     add(&mut w, c, &wait);
-    assert!(w.start_next(c).is_some());
+    assert!(w.start_next(c, None).is_some());
     w.complete(c, SUCCESSFUL);
     w.clear_all_commands(c);
     assert_eq!(completions(&mut w), [(WAIT, CLEARED)]);
@@ -171,7 +171,7 @@ fn a_commands_end_resets_the_cast_and_attack_records() {
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     for cleared in [false, true] {
         add(&mut w, c, &wait);
-        assert!(w.start_next(c).is_some());
+        assert!(w.start_next(c, None).is_some());
         let o = w.get_mut(c).unwrap();
         o.creature.cast.ability = 9;
         o.creature.attack.hands[0].result = 1;
@@ -203,7 +203,7 @@ fn a_failure_end_delivers_its_event_then_resets() {
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     add(&mut w, c, &wait);
     add(&mut w, c, &wait);
-    assert!(w.start_next(c).is_some());
+    assert!(w.start_next(c, None).is_some());
     w.get_mut(c).unwrap().creature.cast.ability = 9;
     w.take_raised_now();
     w.complete(c, -3);
@@ -214,7 +214,7 @@ fn a_failure_end_delivers_its_event_then_resets() {
         "delivered inside the end"
     );
     assert_eq!(w.get(c).unwrap().creature.cast, crate::game::combat::CastRecord::RESET);
-    assert!(w.start_next(c).is_some());
+    assert!(w.start_next(c, None).is_some());
 }
 
 /// COMMAND_COMPLETE names the owner as object 0 and the command's own object 0 as object 1, -1 for a command without
@@ -240,7 +240,7 @@ fn command_complete_names_the_owner_and_the_target() {
     let _ = w.take_due_for_test();
     let mut objects = Vec::new();
     for _ in 0..2 {
-        assert!(w.start_next(c).is_some());
+        assert!(w.start_next(c, None).is_some());
         w.complete(c, SUCCESSFUL);
         w.advance_step();
         objects.extend(
@@ -268,7 +268,7 @@ fn a_clear_before_the_next_step_wins() {
         // A PlayAnimation's step does not give way to a soft clear while it runs (`interruptible`).
         let play = call(&mut w, c, COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
         add(&mut w, c, &play);
-        w.start_next(c);
+        w.start_next(c, None);
         w.complete(c, SUCCESSFUL);
         call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(hard)]);
         w.advance_step();
@@ -287,7 +287,7 @@ fn a_finished_command_waits_out_a_held_update() {
     let c = creature(&mut w);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     add(&mut w, c, &wait);
-    w.start_next(c);
+    w.start_next(c, None);
     w.complete(c, SUCCESSFUL);
     w.frozen.insert(c);
     w.advance_step();
@@ -316,7 +316,7 @@ fn other_objects_end_their_finished_commands_at_the_next_step() {
             ..CommandData::default()
         };
         w.add_command(o, wait);
-        assert_eq!(w.start_next(o).map(|c| c.kind), Some(WAIT));
+        assert_eq!(w.start_next(o, None).map(|c| c.kind), Some(WAIT));
         w.complete(o, SUCCESSFUL);
         assert!(w.finished(o) && completions(&mut w).is_empty());
         w.advance_step();
@@ -332,7 +332,7 @@ fn a_failure_ends_at_once() {
     let c = creature(&mut w);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     add(&mut w, c, &wait);
-    w.start_next(c);
+    w.start_next(c, None);
     w.complete(c, -4);
     assert!(w.get(c).unwrap().current.is_none());
     assert_eq!(completions(&mut w), [(WAIT, -4)]);
@@ -367,7 +367,7 @@ fn equip_and_unequip_start_with_nothing_to_do() {
     let unequip = call(&mut w, c, COMMAND_UNEQUIP_ITEM, &[O(item)]).remove(0);
     for (v, kind) in [(&equip, EQUIP_ITEM), (&unequip, UNEQUIP_ITEM)] {
         add(&mut w, c, v);
-        assert!(w.start_next(c).is_none());
+        assert!(w.start_next(c, None).is_none());
         assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(kind));
         assert!(w.finished(c) && w.under_way(c).is_none());
         assert!(w.get(c).unwrap().equipped.is_empty());
@@ -392,12 +392,12 @@ fn equip_and_unequip_succeed_at_the_next_step() {
     for v in [&equip, &unequip, &wait] {
         add(&mut w, c, v);
     }
-    assert!(w.start_next(c).is_none());
+    assert!(w.start_next(c, None).is_none());
     w.advance_step();
-    assert!(w.start_next(c).is_none());
+    assert!(w.start_next(c, None).is_none());
     assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(UNEQUIP_ITEM));
     w.advance_step();
-    assert_eq!(w.start_next(c).map(|c| c.kind), Some(WAIT));
+    assert_eq!(w.start_next(c, None).map(|c| c.kind), Some(WAIT));
     assert_eq!(
         completions(&mut w),
         [(EQUIP_ITEM, SUCCESSFUL), (UNEQUIP_ITEM, SUCCESSFUL)]
@@ -417,7 +417,7 @@ fn get_current_command_0x0073c5f0_answers_the_command_under_way() {
     let next = call(&mut w, c, COMMAND_WAIT, &[F(2.0)]).remove(0);
     add(&mut w, c, &wait);
     add(&mut w, c, &next);
-    w.start_next(c);
+    w.start_next(c, None);
     let begun = w.get(c).unwrap().current.clone().unwrap();
     let v = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
     let got = command(&w, &v);
@@ -475,7 +475,7 @@ fn removed_by_its_number_the_current_cleared_unless_static() {
     let c = creature(&mut w);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     add(&mut w, c, &wait);
-    w.start_next(c);
+    w.start_next(c, None);
     // The current command, by a copy of it (GetCurrentCommand keeps its number).
     let current = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
     call(&mut w, c, REMOVE_COMMAND, &[O(c), current]);
@@ -494,12 +494,12 @@ fn removed_by_its_number_the_current_cleared_unless_static() {
     let flown = call(&mut w, c, COMMAND_FLY, &[here, I(1)]).remove(0);
     assert_eq!(command(&w, &flown).flags, [true]);
     add(&mut w, c, &fly);
-    w.start_next(c);
+    w.start_next(c, None);
     call(&mut w, c, REMOVE_COMMAND, &[O(c), fly.clone()]);
     assert!(w.idle(c));
     assert_eq!(completions(&mut w), [(FLY, CLEARED)]);
     call(&mut w, c, ADD_COMMAND, &[O(c), fly.clone(), I(0), I(1), I(0)]);
-    w.start_next(c);
+    w.start_next(c, None);
     call(&mut w, c, REMOVE_COMMAND, &[O(c), fly]);
     assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(FLY));
     // A null command removes nothing (the exe faults).
@@ -528,7 +528,7 @@ fn removecommand_0x0066eb20_the_current_matched_is_cleared_and_the_queue_left() 
     let id = command(&w, &wait).id;
     add(&mut w, c, &wait);
     add(&mut w, c, &wait);
-    w.start_next(c);
+    w.start_next(c, None);
     assert_eq!(w.get(c).unwrap().current.as_ref().map(|q| q.id), Some(id));
     completions(&mut w);
     call(&mut w, c, REMOVE_COMMAND, &[O(c), wait]);
@@ -547,7 +547,7 @@ fn removecommand_0x0066eb20_a_static_current_stays_and_the_queue_is_left() {
     for _ in 0..2 {
         call(&mut w, c, ADD_COMMAND, &[O(c), wait.clone(), I(0), I(1), I(0)]);
     }
-    w.start_next(c);
+    w.start_next(c, None);
     completions(&mut w);
     let stack = call(&mut w, c, REMOVE_COMMAND, &[O(c), wait]);
     assert!(stack.is_empty(), "{stack:?}");
@@ -589,7 +589,7 @@ fn removecommand_0x0066eb20_a_number_matching_nothing_changes_nothing() {
     let second = call(&mut w, c, COMMAND_WAIT, &[F(2.0)]).remove(0);
     add(&mut w, c, &first);
     add(&mut w, c, &second);
-    w.start_next(c);
+    w.start_next(c, None);
     let other = call(&mut w, c, COMMAND_WAIT, &[F(3.0)]).remove(0);
     completions(&mut w);
     call(&mut w, c, REMOVE_COMMAND, &[O(c), other]);
@@ -738,7 +738,7 @@ fn getcommandpriority_0x0066ec10_is_0_for_any_command() {
     let here = call(&mut w, c, GET_LOCATION, &[O(c)]).remove(0);
     let fly = call(&mut w, c, COMMAND_FLY, &[here]).remove(0);
     call(&mut w, c, ADD_COMMAND, &[O(c), fly, I(0), I(1), I(0)]);
-    w.start_next(c);
+    w.start_next(c, None);
     let current = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
     assert!(command(&w, &current).is_static);
     queue_player_command(
@@ -930,7 +930,7 @@ fn setcommandint_0x0066ed10_a_queued_or_current_command_is_unchanged() {
         let wait = call(&mut w, c, COMMAND_WAIT, &[F(seconds)]).remove(0);
         add(&mut w, c, &wait);
     }
-    w.start_next(c);
+    w.start_next(c, None);
     let current_before = w.get(c).unwrap().current.clone();
     let queued_before = w.get(c).unwrap().commands.clone();
     let current = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
@@ -1003,7 +1003,7 @@ fn get_command_by_index_0x0073c6d0_index_0_is_the_queue_front_not_the_current() 
         let wait = call(&mut w, c, COMMAND_WAIT, &[F(seconds)]).remove(0);
         add(&mut w, c, &wait);
     }
-    w.start_next(c);
+    w.start_next(c, None);
     let v = call(&mut w, c, GET_COMMAND_BY_INDEX, &[O(c), I(0)]).remove(0);
     assert_eq!(command(&w, &v).floats, [2.0]);
 }
@@ -1104,7 +1104,7 @@ fn queue_seconds(w: &World, c: u32) -> Vec<f32> {
 fn for_script_remove_command_by_index_0x0073ca90_index_0_is_the_queue_front_not_the_current() {
     let mut w = World::default();
     let c = queued_waits(&mut w, &[1.0, 2.0, 3.0]);
-    w.start_next(c);
+    w.start_next(c, None);
     call(&mut w, c, REMOVE_COMMAND_BY_INDEX, &[O(c), I(0)]);
     assert_eq!(queue_seconds(&w, c), [3.0]);
     assert_eq!(
@@ -1682,7 +1682,7 @@ fn interactwithobject_0x0065c110_one_interacting_takes_the_values_with_no_new_co
         INTERACT_WITH_OBJECT,
         &interact_args(c, chair, [3, 1, -1, 0, 0]),
     );
-    w.start_next(c);
+    w.start_next(c, None);
     call(
         &mut w,
         c,
@@ -1710,7 +1710,7 @@ fn for_script_interact_with_object_0x006a9390_one_interacting_keeps_its_queue() 
         INTERACT_WITH_OBJECT,
         &interact_args(c, chair, [3, 1, -1, 0, 0]),
     );
-    w.start_next(c);
+    w.start_next(c, None);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(5.0)]).remove(0);
     wr_add(&mut w, c, &wait, 0);
     call_with(
@@ -1740,7 +1740,7 @@ fn for_script_interact_with_object_0x006a9390_one_interacting_keeps_its_party_an
         INTERACT_WITH_OBJECT,
         &interact_args(c, chair, [3, 1, -1, 1, 1]),
     );
-    w.start_next(c);
+    w.start_next(c, None);
     call_with(
         &mut w,
         c,
@@ -1785,7 +1785,7 @@ fn queue_interact_command_0x006a3920_clears_by_the_interacts_add_behaviour() {
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(5.0)]).remove(0);
     wr_add(&mut w, c, &wait, 0);
     wr_add(&mut w, c, &wait, 0);
-    w.start_next(c);
+    w.start_next(c, None);
     call_with(
         &mut w,
         c,
@@ -2228,7 +2228,7 @@ fn playing(w: &mut World) -> u32 {
     let c = creature(w);
     let play = call(w, c, COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
     add(w, c, &play);
-    w.start_next(c);
+    w.start_next(c, None);
     assert!(w.get(c).unwrap().current.is_some());
     c
 }
@@ -2400,7 +2400,7 @@ fn remove_from_area_0x006b6e60_clears_the_commands_before_leaving_the_area() {
     let (c, _, _) = controlled_in_area(&mut w);
     let play = call(&mut w, c, COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
     add(&mut w, c, &play);
-    w.start_next(c);
+    w.start_next(c, None);
     assert!(w.get(c).unwrap().current.is_some());
     crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
@@ -3670,7 +3670,7 @@ fn an_idle_twitch_gives_way_to_a_soft_clear_and_a_scripts_animation_does_not() {
     let c = creature(&mut w);
     let twitch = queued_commands(false, crate::animation::idle_twitch::TWITCH_FIRST + 1).remove(0);
     w.add_command(c, twitch);
-    w.start_next(c);
+    w.start_next(c, None);
     let wait = call_with(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     wr_add(&mut w, c, &wait, 1);
     // Cleared, so ended (its end keeps it as the previous command), with no COMMAND_COMPLETE: the twitch is queued with
@@ -3684,7 +3684,7 @@ fn an_idle_twitch_gives_way_to_a_soft_clear_and_a_scripts_animation_does_not() {
     let c = creature(&mut w);
     let script = call_with(&mut w, c, COMMAND_PLAY_ANIMATION, &[I(650), I(-1), I(1), I(1)]).remove(0);
     wr_add(&mut w, c, &script, 0);
-    w.start_next(c);
+    w.start_next(c, None);
     let again = call_with(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     wr_add(&mut w, c, &again, 1);
     assert!(completions(&mut w).is_empty());
@@ -3701,7 +3701,7 @@ fn the_add_behaviour_soft_hard_and_overridden() {
     let (w1, w2) = (wait(&mut w, 1.0), wait(&mut w, 2.0));
     wr_add(&mut w, c, &w1, 0);
     wr_add(&mut w, c, &w2, 0);
-    w.start_next(c);
+    w.start_next(c, None);
     let a = anim(&mut w);
     wr_add(&mut w, c, &a, -1);
     assert_eq!(completions(&mut w), [(WAIT, CLEARED)]);
@@ -3710,7 +3710,7 @@ fn the_add_behaviour_soft_hard_and_overridden() {
     assert_eq!(o.commands.iter().map(|c| c.kind).collect::<Vec<_>>(), [PLAY_ANIMATION]);
     // The animation under way: a wait added soft-clears, the animation (not interruptible)
     // goes on and the wait waits behind it.
-    w.start_next(c);
+    w.start_next(c, None);
     let w3 = wait(&mut w, 3.0);
     wr_add(&mut w, c, &w3, -1);
     assert!(completions(&mut w).is_empty());
@@ -3727,14 +3727,14 @@ fn the_add_behaviour_soft_hard_and_overridden() {
     let jump = call_with(&mut w, c, COMMAND_JUMP_TO_LOCATION, &[here]).remove(0);
     wr_add(&mut w, c, &jump, -1);
     assert_eq!(completions(&mut w), [(PLAY_ANIMATION, CLEARED)]);
-    assert_eq!(w.start_next(c).map(|c| c.kind), Some(JUMP_TO_LOCATION));
+    assert_eq!(w.start_next(c, None).map(|c| c.kind), Some(JUMP_TO_LOCATION));
     assert!(w.get(c).unwrap().commands.is_empty());
     // Overridden with 2 on a wait: hard, the jump under way cleared.
     let w5 = wait(&mut w, 5.0);
     wr_add(&mut w, c, &w5, 2);
     assert_eq!(completions(&mut w), [(JUMP_TO_LOCATION, CLEARED)]);
     // A static command under way stays through a hard clear.
-    w.start_next(c);
+    w.start_next(c, None);
     w.get_mut(c).unwrap().current.as_mut().unwrap().is_static = true;
     wr_add(&mut w, c, &jump, -1);
     assert!(completions(&mut w).is_empty());
@@ -3753,7 +3753,7 @@ fn the_add_behaviour_of_the_same_kind_and_with_no_tables() {
             ..CommandData::default()
         },
     );
-    w.start_next(c);
+    w.start_next(c, None);
     let mut f = Functions::new(&mut w);
     f.data = Some(&TABLES);
     assert_eq!(f.add_behaviour(c, USE_ABILITY, -1), 1);
@@ -3789,7 +3789,7 @@ fn the_players_order_clears_the_ais_wait() {
             ..CommandData::default()
         },
     );
-    w.start_next(c);
+    w.start_next(c, None);
     let ability = |n| CommandData {
         kind: USE_ABILITY,
         ints: vec![n],
@@ -3813,7 +3813,7 @@ fn the_players_order_clears_the_ais_wait() {
     assert!(o.current.is_none());
     let order = o.commands.front().unwrap();
     assert!(order.kind == USE_ABILITY && order.player_issued);
-    assert_eq!(w.start_next(c).map(|c| c.ints[0]), Some(10000));
+    assert_eq!(w.start_next(c, None).map(|c| c.ints[0]), Some(10000));
     // Behind one of its own kind: the ability under way goes on, the second queued.
     assert!(queue_player_command(&mut gda(&mut w), c, ability(10001), false));
     let o = w.get(c).unwrap();
@@ -4064,7 +4064,7 @@ fn restored_commands_are_a_queue_with_new_ids() {
     let ids: Vec<u64> = o.commands.iter().map(|q| q.id).collect();
     assert_eq!(o.commands.iter().map(|q| q.floats[0]).collect::<Vec<_>>(), [1.0, 2.0]);
     assert!(ids.iter().all(|&i| i != 999 && i != 0) && ids[0] != ids[1]);
-    let first = w.start_next(c).cloned().expect("the front begins");
+    let first = w.start_next(c, None).cloned().expect("the front begins");
     assert_eq!(first.floats, [1.0]);
     assert_eq!(w.get(c).unwrap().commands.len(), 1);
     assert!(!w.restore_commands(OBJECT_INVALID, None, Vec::new(), None));
@@ -4093,14 +4093,14 @@ fn a_restored_command_under_way_resumes_with_its_sub_actions() {
     assert_eq!(o.commands.len(), 1);
     // The wait's own list, as saved (`CurrentActionQueue::Read` 0x00747100 appends it as read).
     assert!(o.resumed.is_none());
-    let list = o.sub_actions.saved();
+    let list = o.sub_actions.saved(o.current.as_ref().expect("under way"));
     assert_eq!(
         (list[0].kind, list[0].elapsed_ms, list[0].length_ms),
         (sub.kind, 400, 1000)
     );
     assert_ne!(o.current.as_ref().unwrap().id, o.commands[0].id);
     // The host's step takes the current command as it is, not the queue's front.
-    assert_eq!(w.start_next(c).map(|q| q.floats[0]), Some(1.0));
+    assert_eq!(w.start_next(c, None).map(|q| q.floats[0]), Some(1.0));
     assert_eq!(w.get(c).unwrap().commands.len(), 1);
     // No command under way: the list is still kept on the object (0x00747199 reads it apart), where nothing takes it up.
     assert!(w.restore_commands(c, None, Vec::new(), Some(vec![Subaction::default()])));
@@ -4162,7 +4162,7 @@ fn a_held_party_members_ai_move_fails_but_the_players_order_does_not() {
                 ..CommandData::default()
             },
         );
-        w.start_next(o);
+        w.start_next(o, None);
     }
     let data: Option<&dyn crate::world::game::Data> = Some(&RESPECTS);
     let filter = |w: &World, o, r| queue::filter_move_result(w, data, o, r);
@@ -4199,9 +4199,9 @@ fn a_failed_or_cleared_move_and_any_turn_drop_the_walk_but_an_arrival_does_not()
         (MOVE_TO_OBJECT, SUCCESSFUL, false),
         (WAIT, CLEARED, false),
     ] {
-        w.walk_drops.clear();
-        w.command_completed(c, &done(kind), status, status != CLEARED);
-        assert_eq!(w.walk_drops == [c], drops, "kind {kind} status {status}");
+        w.command_ends.clear();
+        w.command_ended(c, &done(kind), status, status != CLEARED);
+        assert_eq!(w.walk_dropped(c), drops, "kind {kind} status {status}");
     }
 }
 
@@ -4332,7 +4332,7 @@ fn end_move(w: &mut World, o: u32, kind: i32, status: i32) {
             ..CommandData::default()
         },
     );
-    w.start_next(o);
+    w.start_next(o, None);
     if status == CLEARED {
         // A hard clear (ClearAllCommands(o, TRUE)) ends the move under way as cleared.
         call(w, o, CLEAR_ALL_COMMANDS, &[O(o), I(1)]);
@@ -4361,7 +4361,7 @@ fn moving_with_a_queue(w: &mut World) -> u32 {
             ..CommandData::default()
         },
     );
-    w.start_next(c);
+    w.start_next(c, None);
     let o = w.get_mut(c).unwrap();
     o.commands.push_back(waiting(false));
     o.commands.push_back(waiting(true));
@@ -4376,7 +4376,7 @@ fn move_to_location_end_0x00746d60_drops_a_creatures_walk_unless_it_succeeded() 
         let mut w = World::default();
         let c = creature(&mut w);
         end_move(&mut w, c, MOVE_TO_LOCATION, status);
-        assert_eq!(w.walk_drops, [c], "status {status}");
+        assert!(w.walk_dropped(c), "status {status}");
     }
 }
 
@@ -4387,7 +4387,7 @@ fn move_to_location_end_0x00746d60_keeps_the_walk_of_an_arrival() {
     let mut w = World::default();
     let c = creature(&mut w);
     end_move(&mut w, c, MOVE_TO_LOCATION, SUCCESSFUL);
-    assert!(w.walk_drops.is_empty());
+    assert!(!w.walk_dropped(c));
 }
 
 /// `Commands::MoveToLocationEnd` (0x00746D60): an object whose creature cast (slot +0x10, 0x00746D6F) is null drops no
@@ -4403,7 +4403,7 @@ fn move_to_location_end_0x00746d60_drops_no_walk_of_an_object_not_a_creature() {
             ..CommandData::default()
         };
         w.command_ended(p, &done, status, status != CLEARED);
-        assert!(w.walk_drops.is_empty(), "status {status}");
+        assert!(!w.walk_dropped(p), "status {status}");
     }
 }
 
@@ -4472,7 +4472,7 @@ fn get_previous_command_0x0073c5e0_is_empty_before_any_end() {
     assert_eq!(command(&w, &v).kind, 0);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     add(&mut w, c, &wait);
-    w.start_next(c);
+    w.start_next(c, None);
     assert!(w.get(c).unwrap().current.is_some());
     let v = call(&mut w, c, GET_PREVIOUS_COMMAND, &[O(c)]).remove(0);
     assert_eq!(command(&w, &v).kind, 0);
@@ -4569,7 +4569,7 @@ fn move_to_points_end_0x00746dc0_ends_as_a_move_to_a_location() {
         };
         w.get_mut(c).unwrap().deactivating = true;
         w.command_ended(c, &done, status, status != CLEARED);
-        assert_eq!(w.walk_drops == [c], drops, "status {status}");
+        assert_eq!(w.walk_dropped(c), drops, "status {status}");
         let o = w.get(c).unwrap();
         assert!(!o.active && !o.deactivating, "status {status}");
     }
@@ -5392,7 +5392,7 @@ fn get_current_command_type_0x0073c600_answers_0_for_an_empty_list() {
     assert_eq!(current_command_type(&w, p), 0);
     // A command begun and done leaves the list empty again.
     w.get_mut(c).unwrap().commands.push_back(of_kind(WAIT));
-    w.start_next(c);
+    w.start_next(c, None);
     w.get_mut(c).unwrap().current = None;
     assert_eq!(current_command_type(&w, c), 0);
 }
@@ -5404,7 +5404,7 @@ fn get_current_command_type_0x0073c600_answers_the_command_under_way() {
     let c = creature(&mut w);
     w.get_mut(c).unwrap().commands.push_back(of_kind(WAIT));
     w.get_mut(c).unwrap().commands.push_back(of_kind(ATTACK));
-    w.start_next(c);
+    w.start_next(c, None);
     assert_eq!(w.get(c).unwrap().current.as_ref().map(|k| k.kind), Some(WAIT));
     assert_eq!(current_command_type(&w, c), WAIT);
 }
@@ -7871,7 +7871,7 @@ fn get_command_queue_size_0x0066d1c0_does_not_count_the_command_under_way() {
         let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
         add(&mut w, c, &wait);
     }
-    w.start_next(c);
+    w.start_next(c, None);
     assert!(w.get(c).unwrap().current.is_some());
     assert_eq!(call(&mut w, c, GET_COMMAND_QUEUE_SIZE, &[O(c)]), [I(1)]);
     let _ = completions(&mut w);
@@ -7997,7 +7997,7 @@ fn add_command_0x0066e0e0_passes_the_behaviour_given_to_queue_command() {
         let c = creature(w);
         let first = wait_for(w, c, 1.0);
         add(w, c, &first);
-        w.start_next(c);
+        w.start_next(c, None);
         let second = wait_for(w, c, 2.0);
         add(w, c, &second);
         let _ = completions(w);

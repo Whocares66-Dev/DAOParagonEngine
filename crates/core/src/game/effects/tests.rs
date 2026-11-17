@@ -1551,7 +1551,7 @@ fn an_effect_with_an_animation_priority_queues_execute_effect_and_clears_the_use
     let o = world.get(caster).unwrap();
     assert_eq!(o.commands.iter().filter(|c| c.kind == EXECUTE_EFFECT).count(), 1);
     // Taken as current, the 32 is static: a hard clear (a command queued in front with add behaviour 2) leaves it (ClearCurrentCommand 0x0073C730).
-    world.start_next(caster);
+    world.start_next(caster, None);
     let wait = crate::game::commands::CommandData {
         kind: crate::game::commands::WAIT,
         ..Default::default()
@@ -1626,7 +1626,7 @@ fn an_instant_effect_that_ranks_with_the_top_queues_another_with_its_data() {
     let target = creature(&mut world, "keeper");
     let rows = overwhelm_rows();
     apply_with_data(&mut world, target, target, 1027, DURATION_TEMPORARY, 4.0, Some(&rows));
-    world.start_next(target);
+    world.start_next(target, None);
     let mut f = Functions::new(&mut world);
     f.data = Some(&rows);
     let mut knock = f.new_effect(1014, 77);
@@ -1648,7 +1648,7 @@ fn a_creature_in_execute_effect_keeps_its_queue_as_it_dies() {
     let victim = creature(&mut world, "keeper");
     let rows = overwhelm_rows();
     apply_with_data(&mut world, victim, victim, 1027, DURATION_TEMPORARY, 4.0, Some(&rows));
-    world.start_next(victim);
+    world.start_next(victim, None);
     world.add_command(
         victim,
         crate::game::commands::CommandData {
@@ -1710,7 +1710,7 @@ fn an_update_queues_execute_effect_again_while_the_effect_stands() {
     assert!(!update_execute_effect(&mut world, c));
     apply_with_data(&mut world, c, c, 1027, DURATION_TEMPORARY, 4.0, Some(&rows));
     assert!(!update_execute_effect(&mut world, c));
-    world.start_next(c);
+    world.start_next(c, None);
     world.get_mut(c).unwrap().current = None;
     world.add_command(
         c,
@@ -1971,7 +1971,7 @@ fn death_kills_and_hands_the_death_on() {
         };
         world.add_command(victim, wait);
     }
-    world.start_next(victim);
+    world.start_next(victim, None);
     // Immortal: the death effect makes it mortal first (dev/COMBAT.md, corrected).
     world.get_mut(victim).unwrap().state.insert("immortal", 1);
     let log = apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
@@ -4655,13 +4655,13 @@ fn a_deaths_command_cleared_before_death_waits_for_it_and_death_comes_once() {
     let victim = creature(&mut world, "keeper");
     world.now = 1.0;
     apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
-    world.start_next(victim);
+    world.start_next(victim, None);
     expire(&mut world);
     world.clear_all_commands(victim);
     world.now = 1.0 + 10.0 * DEATH_DELAY;
     assert!(expire(&mut world).is_empty(), "no DEATH with its command gone");
     assert!(update_execute_effect(&mut world, victim));
-    world.start_next(victim);
+    world.start_next(victim, None);
     assert_eq!(std::mem::take(&mut world.death_restarts), [victim]);
     assert!(expire(&mut world).is_empty(), "the step starts afresh");
     world.now += DEATH_DELAY;
@@ -4672,7 +4672,7 @@ fn a_deaths_command_cleared_before_death_waits_for_it_and_death_comes_once() {
     // Cleared and begun again after its DEATH: none more.
     world.clear_all_commands(victim);
     assert!(update_execute_effect(&mut world, victim));
-    world.start_next(victim);
+    world.start_next(victim, None);
     assert!(world.death_restarts.is_empty() && world.dying.is_empty());
     world.now += 10.0;
     assert!(expire(&mut world).iter().all(|l| l != "4"));

@@ -6728,7 +6728,7 @@ fn set_combat_state_0x006ae0a0_queues_no_draw_with_a_command_under_way_or_drawn_
     w.get_mut(c).unwrap().state.insert("humanoid", 1);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     call(&mut w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
-    assert!(w.start_next(c).is_some(), "the creature's step starts the wait");
+    assert!(w.start_next(c, None).is_some(), "the creature's step starts the wait");
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
     assert!(w.get(c).unwrap().commands.is_empty());
     assert_eq!(
