@@ -1455,7 +1455,7 @@ mod set_and_read {
         let (mut world, mut scripts) = setup();
         let hero = world.hero();
         let s = |t: &str| Op::Const(Value::String(t.into()));
-        // SetPartyPlotFlag(OBJECT_INVALID, "nope", 6, TRUE, FALSE): oParty not read, the plot not
+        // SetPartyPlotFlag(OBJECT_INVALID, "nope", 6, TRUE, FALSE): the party argument is ignored, the plot not
         // known: nothing kept.
         let ops = vec![
             Op::Const(Value::Int(0)),
