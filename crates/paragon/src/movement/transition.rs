@@ -15,9 +15,10 @@
 //!   `runpausefr` at 0.80), a start clip names `shuffle` and then `runpausefr`, a stop clip `pause` (none).
 
 use crate::creature::root_motion::GadTotals;
-use crate::world::level::{creature_spawn::ClipTree, hero::Walker};
+use crate::world::level::creature_spawn::ClipTree;
 use bevy::prelude::*;
 use daolib_sys::{Gad, Index};
+use paragon_core::ai::movement::movement_controller::MovementController;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
@@ -27,7 +28,7 @@ use paragon_core::ai::movement::transition::Kind;
 /// The id the chooser gives `StopClipTravelLeft` and `StopTriggerGuard` (`GetTransitionClipId` 0x00A69BA0 with argument 0,
 /// called at 0x00A636B0 and 0x00A6ACF0): while a stop clip is held (mode 8) that clip's row (+0x5C), else the last one event
 /// 25 named (+0x60).
-fn travel_query_row(walker: &Walker) -> Option<i32> {
+fn travel_query_row(walker: &MovementController<AnimationNodeIndex>) -> Option<i32> {
     let (mode, playing) = match walker.held {
         Some(held) if held.kind == Kind::Stop => (paragon_core::ai::movement::ANIM_MODE_STOP, held.row),
         _ => (0, 0),
@@ -45,7 +46,7 @@ pub fn stop_clip_travel_left(
     install: &Index,
     tree: Option<&ClipTree>,
     in_combat: bool,
-    walker: &Walker,
+    walker: &MovementController<AnimationNodeIndex>,
     player: Option<&AnimationPlayer>,
 ) -> f32 {
     let (Some(tree), Some(player)) = (tree, player) else {
@@ -76,7 +77,12 @@ pub fn stop_clip_travel_left(
 /// `FollowPath` (0x00A64350, `paragon_core::ai::movement::follow_path`) counts the stop clip's travel left
 /// ([`stop_clip_travel_left`]) only while this is under the distance left, so for a human's run stops (0.0958 m) the stop's
 /// band is 0.024 to 0.096 m.
-pub fn stop_trigger_guard(install: &Index, tree: Option<&ClipTree>, in_combat: bool, walker: &Walker) -> f32 {
+pub fn stop_trigger_guard(
+    install: &Index,
+    tree: Option<&ClipTree>,
+    in_combat: bool,
+    walker: &MovementController<AnimationNodeIndex>,
+) -> f32 {
     let end = tree.filter(|_| !in_combat).and_then(|tree| {
         let file = install.anim_clip(tree.appearance, tree.gender, travel_query_row(walker)?)?;
         crate::creature::root_motion::gad(install, &file)
@@ -176,6 +182,7 @@ impl ClipMotions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::level::hero::Walker;
     use paragon_core::ai::movement::movement_controller::MovementController;
     use paragon_core::ai::movement::transition::Held;
 

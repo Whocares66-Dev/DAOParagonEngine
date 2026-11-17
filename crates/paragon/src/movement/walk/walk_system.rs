@@ -13,13 +13,31 @@ use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use crate::world::level::{ClipTree, Install, Walker};
 use bevy::prelude::*;
+use paragon_core::ai::movement::frame_step::{Frame, StopClip};
+use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::ai::movement::transition::{
     EndsIn, Held, Kind, NoMotion, TurnClip, end_transition, enter_turn_in_place, restarts_start, turn_row,
 };
-use paragon_core::ai::movement::{
-    FollowPathInput, Motion, MoveFlags, MoveShare, compute_move_flags, controller_ms, follow_path, move_rate,
-    step_length, step_position,
-};
+use paragon_core::ai::movement::{Motion, MoveFlags, MoveShare, compute_move_flags, controller_ms, move_rate};
+
+/// A drawn creature's stop clip as `FollowPath` (0x00A64350) asks its anim controller of it, answered from the creature's
+/// clip files and its animation player (movement/transition.rs).
+struct WalkerStopClip<'a> {
+    install: &'a daolib_sys::Index,
+    tree: Option<&'a ClipTree>,
+    in_combat: bool,
+    player: &'a AnimationPlayer,
+}
+
+impl StopClip<AnimationNodeIndex> for WalkerStopClip<'_> {
+    fn stop_trigger_guard(&self, controller: &MovementController<AnimationNodeIndex>) -> f32 {
+        stop_trigger_guard(self.install, self.tree, self.in_combat, controller)
+    }
+
+    fn stop_clip_travel_left(&self, controller: &MovementController<AnimationNodeIndex>) -> f32 {
+        stop_clip_travel_left(self.install, self.tree, self.in_combat, controller, Some(self.player))
+    }
+}
 
 /// The walkers a clip event reaches, with the creature each is.
 pub(super) type EventWalkers<'w, 's> =
@@ -129,17 +147,9 @@ pub(super) fn walk(
         let ms = controller_ms(gated_dt);
         // The byte +0x74 (`CCCreature::SetVisible`) `SetDesiredFacing` 0x00A638B0 reads with the root-motion clip held.
         let drawn = object.is_some_and(|o| paragon_core::world::objects::scene::controller_drawn(&script.0, o.0));
-        // A driven controller steps along its desired direction (`MovementController::Update` 0x00A644E0: `StepPosition` where
-        // +0xF4 is set, `FollowPath` where not); the drive has no path.
-        let drive = walker.driving().glam();
-        let mut moving = walker.next < walker.path.len() || drive.is_some();
-        let here = at.translation.truncate();
-        // The path's points over the ground, for the follower (`AdvanceAlongPath` 0x00A63F40).
-        let points: Vec<paragon_core::math::Vec2> = if drive.is_some() {
-            Vec::new()
-        } else {
-            walker.path.iter().map(|p| p.xy()).collect()
-        };
+        // A way to go: a path left, or a drive (`MovementController::Update` 0x00A644E0 steps a driven controller along its
+        // desired direction, `StepPosition`, and any other along its path, `FollowPath`).
+        let mut moving = walker.is_walking();
         // #34: its run (speed and cycle) where its move runs and it has one, else its walk.
         let run = walker.running && walker.run.is_some();
         // With a move target in combat (`GetSpeed` 0x00A63120: the combat flag +0xF9 and hasMoveTarget +0xF8) the speed is
@@ -309,192 +319,93 @@ pub(super) fn walk(
             }
         }
 
-        // The speed: toward the walking (or running) speed while there is a way to go; at once while a start clip plays;
-        // 0 at once when it stops or stands. A mover in state 1 whose path was dropped by a retarget (`StopMovement(false)`,
-        // 0x006A9430, flag 3 of the move update 0x007A9130) has no way to go for the updates its new search takes: the
-        // controller's Update (0x00A644E0) calls FollowPath, which calls UpdateSpeed (0x00A635D0), only with a path
-        // point, so the speed it had is kept and the new path goes on from it, not from a standstill.
-        // `FollowPath` (0x00A64350) asks its anim controller (+0x74: a creature with an animation player) for the stop's guard
-        // (`StopTriggerGuard` 0x00A6ACF0) and the stop clip's travel left (`StopClipTravelLeft` 0x00A636B0) before it calls
-        // `UpdateSpeed`, so with the speed the last frame left.
-        let following = moving && walker.motion == Motion::Moving && drive.is_none();
-        let (guard, travel_left) = match (following, install.as_deref(), player.as_deref()) {
-            (true, Some(install), Some(anim)) => (
-                Some(stop_trigger_guard(&install.0, tree, in_combat, &walker)),
-                stop_clip_travel_left(&install.0, tree, in_combat, &walker, Some(anim)),
-            ),
-            _ => (None, 0.0),
-        };
-        // `UpdateSpeed` (0x00A635D0), before this frame's step sets the move direction and the desired facing: the dot of last
-        // frame's two, which the drive and the follower give one vector, is 1, so a reversal (W then S) changes no speed. A
-        // start held from an earlier frame gives the pace at once; the frame that sets off climbs.
-        walker.step_speed(moving, pace, ms, drawn);
-        // The target speed given to the anim controller (`PushAnimInput` 0x00A63520 -> `SetInput` 0x00A6B180), last frame's
-        // kept beside it.
-        let previous_target = walker.push_anim_target();
         // A start clip held from an earlier frame (the anim controller in mode 4) as the path's stop is tested below.
         let starting = walker.held.is_some_and(|h| h.kind == Kind::Start);
         // The distance to the path's end as the step begins (`FollowPath`'s `DistanceToEnd`, the anim input's +0x130).
         let remaining_at_step = distance_to_end(&walker, at.translation);
-        // A run out of combat climbs slower: `MovementController::SlopeFactor` 0x00A63450 (from `FollowPath` 0x00A64350, or
-        // `StepPosition` 0x00A63D50) is the ground's slope under its facing, its step and the speed the animation is given times
-        // it (core's `MovementController::slope_factor`: reset to 1 at each call and cut only in state 2 out of combat); a frame
-        // the controller does not step in leaves the last (`PushAnimInput` 0x00A63520 multiplies the speed by it whatever the
-        // state).
-        let slope_kept = walker.slope;
-        // `StepLength` (0x00A63100) of the speed `UpdateSpeed` has just set, and `SlopeFactor`'s answer for it: the step.
-        let length = step_length(walker.speed, ms);
-        let step = if moving && walker.motion == Motion::Moving {
-            let normal = ground
+        // The controller's step (core's `step_frame`, `MovementController::Update` 0x00A644E0 up to its anim update): the
+        // speed, one step along the path or the driven direction, the stop at the path's end, the frame's turn. The frame
+        // holds the creature's place and facing, the ground's normal under a mover (`CCObject::RefreshGroundCache`, the
+        // frame's +0x20, for a run's slope) and the way to the move target's strike point (`DirectionToTarget` 0x00A63770).
+        // The creature takes the frame's place and facing after the anim update below.
+        let ground_normal = if walker.motion == Motion::Moving {
+            ground
                 .as_deref()
                 .and_then(|g| g.ground_height(at.translation.to_array()))
-                .map_or(Vec3::Z, |hit| Vec3::from_array(hit.normal));
-            // `FollowPath`'s heading is the creature's facing; `StepPosition`'s the desired direction it steps along.
-            let heading = drive.unwrap_or_else(|| walker.orientation.xy().glam());
-            walker.slope_factor(length, normal.core(), heading.extend(0.0).core(), in_combat)
+                .map_or(Vec3::Z, |hit| Vec3::from_array(hit.normal))
         } else {
-            length
+            Vec3::Z
         };
-        let slope = walker.slope.unwrap_or(1.0);
+        let (frame_position, stepped) = {
+            let f = paragon_core::scripting::commands::Functions::new(&mut script.bypass_change_detection().0);
+            let move_target = walker.move_target;
+            let aim = |from: paragon_core::math::Vec3| {
+                move_target.map(|target| {
+                    paragon_core::ai::strafe::direction_to_target(
+                        from,
+                        paragon_core::ai::strafe::aim_point(&f, target, from),
+                    )
+                })
+            };
+            // `FollowPath` asks the anim controller (a creature with an animation player) for its stop clip's guard and
+            // travel left (`StopTriggerGuard` 0x00A6ACF0, `StopClipTravelLeft` 0x00A636B0) before its `UpdateSpeed`.
+            let stop_clip = match (install.as_deref(), player.as_deref()) {
+                (Some(install), Some(player)) => Some(WalkerStopClip {
+                    install: &install.0,
+                    tree,
+                    in_combat,
+                    player,
+                }),
+                _ => None,
+            };
+            let mut frame = Frame {
+                ms,
+                position: at.translation.core(),
+                orientation: walker.orientation,
+                ground_normal: ground_normal.core(),
+                pace,
+                in_combat,
+                drawn,
+                aim: &aim,
+            };
+            let stepped = walker.step_frame(&mut frame, stop_clip.as_ref().map(|c| c as &dyn StopClip<_>));
+            (frame.position, stepped)
+        };
+        let next = frame_position.xy().glam();
+        let turned = stepped.and_then(|s| s.turned);
+        // The target speed given to the anim controller (`PushAnimInput` 0x00A63520 -> `SetInput` 0x00A6B180), last frame's
+        // kept beside it.
+        let previous_target = walker.push_anim_target();
         // The combat tree's (the anim controller's combat byte +0x6C): its run is not the exploring tree's.
         let combat =
             performer.is_some_and(|p| p.exploring.as_ref().and_then(|s| s.run).map(|(node, _)| node) != walker.run);
 
-        // The step along the way, toward its next waypoint: the movement controller's target for the frame, which the
-        // creature's controller then moves it toward (0x006B6880); the stop's band tested first (`FollowPath`), against
-        // the straight distance left before the step.
-        let mut stopped = false;
-        let (next, reaches) = if moving && walker.motion == Motion::Moving {
-            match drive {
-                // `StepPosition` (0x00A63D50, core's `step_position`): the position moves by `StepLength` (0x00A63100: speed x
-                // the frame's ms x 0.001) times `SlopeFactor` (0x00A63450, `slope_factor`, called with the desired direction,
-                // +0x80, as its heading) along the desired direction; no waypoint is reached, and what the step meets (a wall,
-                // a creature) is the capsule controller's below. With a move target the desired facing is `SetDesiredFacing`'s
-                // (0x00A638B0) of the direction to it from the position stepped to (`DirectionToTarget` 0x00A63770).
-                Some(direction) => {
-                    let z = at.translation.z;
-                    let move_target = walker.move_target;
-                    let stepped = step_position(here.core(), direction.core(), step, |position| {
-                        move_target.map(|target| {
-                            let from = position.extend(z);
-                            let f = paragon_core::scripting::commands::Functions::new(
-                                &mut script.bypass_change_detection().0,
-                            );
-                            paragon_core::ai::strafe::direction_to_target(
-                                from,
-                                paragon_core::ai::strafe::aim_point(&f, target, from),
-                            )
-                        })
-                    });
-                    if let Some(facing) = stepped.desired_facing {
-                        walker.desired_facing = facing.extend(0.0);
-                    }
-                    (stepped.position.glam(), false)
-                }
-                // `FollowPath` (0x00A64350, core's `follow_path`): the stop's band first; then, while there is a distance left,
-                // `AdvanceAlongPath` (0x00A63F40) steps along the path by `StepLength` times the slope factor and gives the
-                // direction, blended into the last one; its normalised copy is the move direction (+0x80), and the desired
-                // facing is `SetDesiredFacing`'s (0x00A638B0) of the direction to the move target where the controller has one
-                // (`DirectionToTarget` 0x00A63770), else of the direction. A path new to the follower (its first call, which
-                // only a frame that steps makes) takes its aim whole.
-                None => {
-                    let first = walker.path.first().copied();
-                    let fresh = walker.followed != first;
-                    let from = at.translation.core();
-                    let target_direction = walker.move_target.map(|target| {
-                        let f =
-                            paragon_core::scripting::commands::Functions::new(&mut script.bypass_change_detection().0);
-                        paragon_core::ai::strafe::direction_to_target(
-                            from,
-                            paragon_core::ai::strafe::aim_point(&f, target, from),
-                        )
-                    });
-                    let follow = follow_path(FollowPathInput {
-                        remaining: distance_to_end(&walker, at.translation),
-                        guard,
-                        travel_left,
-                        here: here.core(),
-                        path: &points,
-                        next: walker.next,
-                        // The path's stop radius (`MovementPath` +0x90): no writer is known, the exe's object is not cleared
-                        // (core's `aim_along_path`).
-                        stop_radius: 0.0,
-                        step: length,
-                        slope,
-                        previous: walker.move_dir,
-                        fresh: fresh || walker.move_dir == paragon_core::math::Vec2::ZERO,
-                        target_direction,
-                    });
-                    stopped = follow.stop;
-                    match follow.step {
-                        Some(followed) => {
-                            walker.followed = first;
-                            walker.move_dir = followed.move_dir;
-                            walker.desired_facing = followed.desired_facing.extend(0.0);
-                            // `SlopeFactor` (0x00A63450) leaves 1 on the frame the band stopped the controller.
-                            walker.slope = Some(followed.slope);
-                            (followed.position.glam(), followed.passed)
-                        }
-                        // `SlopeFactor` is not called: the factor of the last frame that stepped stays.
-                        None => {
-                            walker.slope = slope_kept;
-                            (here, false)
-                        }
-                    }
-                }
+        // The path's end (`SetState(3)` by the stop's band, 0x00A643E6, or on the last waypoint, 0x00A644B4): the anim
+        // controller's stop. A start clip under way is let end first while it is locked (its event 23, `MvmtLock`, until its
+        // 24 keeps mode 4 from the stop, `UpdateNoMotion` 0x00A6BCC0); one not locked is cut for the stop below. A path that
+        // ends in the frame it sets off plays no stop: the anim controller is still in its idle (mode 1), where
+        // `UpdateNoMotion` enters none, and no start, the state 3 giving no move flags (`Update` 0x00A6BF00).
+        if stepped.is_some_and(|s| s.stopped) {
+            if !starting && !setting_off {
+                let stop = clip_of(stop_row_of(&walker));
+                began |= enter_stop(
+                    &mut commands,
+                    entity,
+                    &mut walker,
+                    &at,
+                    stop.map(|s| (s, remaining_at_step)),
+                    performer,
+                    player.as_deref_mut(),
+                    transitions.as_deref_mut(),
+                );
             }
-        } else {
-            (here, false)
-        };
-        if moving && walker.motion == Motion::Moving && drive.is_none() {
-            let remaining = distance_to_end(&walker, at.translation);
-            let stop = clip_of(stop_row_of(&walker));
-            // `SetState(3)`: by the stop's band (0x00A643E6) or by `AdvanceAlongPath`'s done (0x00A644B4), whether or not a
-            // waypoint was passed.
-            if stopped {
-                // State 3: the path done, speed 0, the heading kept for the fast turn. A start clip under way is let end
-                // first while it is locked (its event 23, `MvmtLock`, until its 24 keeps mode 4 from the stop, `UpdateNoMotion`
-                // 0x00A6BCC0); one not locked is cut for the stop below. A path that ends in the frame it sets off plays no
-                // stop: the anim controller is still in its idle (mode 1), where `UpdateNoMotion` enters none, and no start,
-                // the state 3 giving no move flags (`Update` 0x00A6BF00).
-                walker.stop_at_end();
-                if !starting && !setting_off {
-                    began |= enter_stop(
-                        &mut commands,
-                        entity,
-                        &mut walker,
-                        &at,
-                        stop.map(|s| (s, remaining)),
-                        performer,
-                        player.as_deref_mut(),
-                        transitions.as_deref_mut(),
-                    );
-                }
-                // With a clip its root motion carries the creature the rest of the way; without one the controller's
-                // own step puts it at the path's end (`AdvanceAlongPath` 0x00A63F40).
-                if began || starting {
-                    walker.finish_path();
-                }
-                moving = walker.next < walker.path.len();
+            // With a clip its root motion carries the creature the rest of the way; without one the controller's own step
+            // puts it at the path's end (`AdvanceAlongPath` 0x00A63F40).
+            if began || starting {
+                walker.finish_path();
             }
+            moving = walker.next < walker.path.len();
         }
-
-        // The frame's turn, at the end of `FollowPath` (0x00A644C4) or `StepPosition` (0x00A63DF4), or for a stop or a standing
-        // turn at the update's head (core's `frame_turn`): toward the way, toward the way it was going while it stops, toward
-        // the facing asked while it turns. It goes to the frame, which the creature takes after the update; the anim
-        // controller's update below reads the facing the update began with.
-        let aim = walker.move_target.filter(|_| strafe.is_some()).map(|target| {
-            let f = paragon_core::scripting::commands::Functions::new(&mut script.bypass_change_detection().0);
-            // The frame's position, which the step has written its target to before the turn is called with the frame
-            // (`StepPosition` 0x00A63DD1 then 0x00A63DF4, `FollowPath` 0x00A64476 then 0x00A644C4); a frame with no step has
-            // the creature's.
-            let from = next.extend(at.translation.z).core();
-            paragon_core::ai::strafe::direction_to_target(from, paragon_core::ai::strafe::aim_point(&f, target, from))
-        });
-        // `TurnTowardMovement` (0x00A63B20) with a move target faces `DirectionToTarget` (0x00A63770: the target's strike point
-        // from the frame's position), whichever way it steps; else the desired facing (+0x8C), which `FollowPath` set from the
-        // blended heading, the drive from its facing and the standing ask from the facing asked.
-        let turned = walker.frame_turn(aim, ms);
 
         // The anim controller's `UpdateMotion` (0x00A6BD80), run by its `Update` (0x00A6BF00) after the step with a motion bit
         // in the flags: in state 1 or 2, the speed above 0 (`ComputeMoveFlags` 0x00A6A0B0). Each start reads the move
@@ -935,13 +846,6 @@ pub(super) fn walk(
             }
         }
 
-        // Passed where [`follow`] says, whatever the controller made of the step (a clip's root motion too).
-        // `AdvanceWaypoint` (0x00A63E10) moves the index on and at the last waypoint refuses (0x00A63E4A); the refusal is the
-        // path's end (`AdvanceAlongPath` answers `done` at the last waypoint), which this walker marks by its index
-        // past the path.
-        if reaches {
-            walker.pass_waypoint();
-        }
         // A clip holds the creature: its root motion places it, not the controller.
         if !controlled || held_now {
             continue;
@@ -961,7 +865,7 @@ pub(super) fn walk(
                 gated_dt,
             ),
             // A walker outside the script world (a level shown alone) takes the ray.
-            (Some(g), None) => next.extend(g.walk_height([here.x, here.y, at.translation.z], [next.x, next.y])),
+            (Some(g), None) => next.extend(g.walk_height(at.translation.to_array(), [next.x, next.y])),
             (None, _) => {
                 let (row, column) = grid.0.cell_of(next.core());
                 next.extend(grid.0.height(row, column))

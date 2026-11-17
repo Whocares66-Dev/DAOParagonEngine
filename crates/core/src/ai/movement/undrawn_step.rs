@@ -7,42 +7,31 @@
 //! capsule in the scene, yet it must still get where its commands send it: its own command steps update its
 //! controller, on the creature's own clock, and put it where the controller says. That update is this file.
 //!
-//! What it holds: nothing of its own. The state is the controller's ([`MovementController`]); a step is handed the
+//! What it holds: nothing of its own. The state is the controller's ([`MovementController`]); an update is handed the
 //! creature's [`UndrawnFrame`] and writes the creature's new place into it.
 //!
 //! What happens, in order ([`MovementController::update_undrawn`]):
 //! 1. a controller given a way and not yet moving sets off;
-//! 2. a controller with no state does nothing, and says so;
-//! 3. stopping or turning where it stands: the facing turns toward the desired facing and the speed is zero;
-//! 4. moving along a path (`follow_path_undrawn`): the speed eases toward the creature's pace; the creature steps
-//!    along the path, never past a waypoint in one step, onto the last one at the path's end, which stops it; the facing
-//!    turns toward the way, or toward the move target;
-//! 5. moving as it is driven (`step_driven_undrawn`): the same speed, a step along the driven direction, the same
-//!    turn;
-//! 6. the ends: with no clip to wait for, a stop is over in the update that began it, and a standing turn once the
+//! 2. the frame's step, the one a drawn creature takes too ([`MovementController::step_frame`]): nothing for a
+//!    controller with no state, which says so; else the speed, one step along the path or the driven direction, the
+//!    stop at the path's end, the turn toward the way, the move target or the facing asked;
+//! 3. the creature takes the frame's facing;
+//! 4. the ends: with no clip to wait for, a stop is over in the update that began it, and a standing turn once the
 //!    creature faces the way asked.
 //!
-//! In the exe: `MovementController::Update` 0x00A644E0 for a controller whose drawn byte (+0x74) is clear, with
-//! `FollowPath` 0x00A64350, `StepPosition` 0x00A63D50, `TurnTowardMovement` 0x00A63B20, `UpdateSpeed` 0x00A635D0 and
-//! `SlopeFactor` 0x00A63450. Its callers for such a creature are the command steps: `CSSubActionHandler::MoveUpdate`
-//! 0x007A9130 (the call at 0x007A950A, [`crate::game::carry_out`]'s move) and `TurnToward` 0x007A51F0 (0x007A53D6,
-//! [`MovementController::turn_toward_update`]).
+//! In the exe: `MovementController::Update` 0x00A644E0 for a controller whose drawn byte (+0x74) is clear: no anim
+//! controller is updated between the step and the ends. Its callers for such a creature are the command steps:
+//! `CSSubActionHandler::MoveUpdate` 0x007A9130 (the call at 0x007A950A, [`crate::game::carry_out`]'s move) and
+//! `TurnToward` 0x007A51F0 (0x007A53D6, [`MovementController::turn_toward_update`]).
 //!
-//! Not here: the same update for a creature that is drawn. It runs in the client pass
-//! (`CCCreature::UpdateMovement` 0x006BB890), with the movement's animation between its steps
-//! (`UpdateAnimController` 0x00A63CE0: the start, stop and turn clips and their root motion, the loops' weights) and
-//! the capsule after it (`UpdateController` 0x006B6880). The app's walk system composes it from the same controller
-//! methods (crates/paragon/src/movement/walk/walk_system.rs); it joins this file when the animation controller's
-//! update and the capsule are behind a body trait.
+//! Not here: what a drawn creature's update has between the step and the ends, the movement's animation
+//! (`UpdateAnimController` 0x00A63CE0: the start, stop and turn clips and their root motion, the loops' weights), and the
+//! capsule after it (`UpdateController` 0x006B6880). The app's walk system runs those around the same step
+//! (crates/paragon/src/movement/walk/walk_system.rs).
 
-use crate::ai::movement::FollowPathInput;
 use crate::ai::movement::Motion;
-use crate::ai::movement::follow_path;
+use crate::ai::movement::frame_step::Frame;
 use crate::ai::movement::movement_controller::MovementController;
-use crate::ai::movement::step_length;
-use crate::ai::movement::step_position;
-use crate::ai::movement::transition::fast_turn;
-use crate::math::Vec2;
 use crate::math::Vec3;
 
 /// The creature this update moves is not drawn (the controller's byte +0x74 clear): no anim controller is asked.
@@ -73,116 +62,41 @@ impl<N> MovementController<N> {
     ///
     /// A way given and not yet set off sets off first: the exe's move update sets the moving state itself before it
     /// makes the frame (`SetMoving`, 0x007A93D0), where ours leaves it to whichever update steps the controller.
-    pub fn update_undrawn(&mut self, frame: &mut UndrawnFrame<'_>) -> bool {
+    pub fn update_undrawn(&mut self, undrawn: &mut UndrawnFrame<'_>) -> bool {
         let has_way = self.next < self.path.len() || self.driving().is_some();
         if has_way && self.motion != Motion::Moving {
             self.set_off();
         }
-        match (self.motion, self.driving()) {
-            (Motion::Idle, _) => return false,
-            (Motion::Stopping | Motion::Turning, _) => {
-                self.turn_toward_movement_undrawn(frame);
-                self.speed = 0.0;
-            }
-            (Motion::Moving, Some(direction)) => self.step_driven_undrawn(frame, direction),
-            (Motion::Moving, None) if !self.path.is_empty() => self.follow_path_undrawn(frame),
-            (Motion::Moving, None) => {}
+        let mut frame = Frame {
+            ms: undrawn.ms,
+            position: undrawn.position,
+            orientation: self.orientation,
+            ground_normal: Vec3::ZERO,
+            pace: undrawn.pace,
+            in_combat: undrawn.in_combat,
+            drawn: NOT_DRAWN,
+            aim: undrawn.aim,
+        };
+        if self.step_frame(&mut frame, None).is_none() {
+            return false;
         }
+        undrawn.position = frame.position;
+        // The creature's facing is the frame's (the move update's `SetOrientation`).
+        self.orientation = frame.orientation;
         self.end_stop_or_turn_undrawn();
         true
-    }
-
-    /// A step along the path (`FollowPath` 0x00A64350 with no anim controller to ask, so no stop clip's band,
-    /// 0x00A6436B): the speed toward the pace (`UpdateSpeed`), a step of that speed's length along the path
-    /// (`AdvanceAlongPath` 0x00A63F40 through [`follow_path`]), the move direction and the desired facing it leaves,
-    /// the stop at the path's end, then the turn. The step moves over the ground and keeps the creature's height;
-    /// reaching a waypoint puts the creature on it whole, height and all (0x00A640D2).
-    fn follow_path_undrawn(&mut self, frame: &mut UndrawnFrame<'_>) {
-        let remaining = self.distance_to_end(frame.position);
-        self.step_speed(true, frame.pace, frame.ms, NOT_DRAWN);
-        let length = step_length(self.speed, frame.ms);
-        let slope_kept = self.slope;
-        self.slope_factor(length, Vec3::ZERO, self.orientation, frame.in_combat);
-        let slope = self.slope.unwrap_or(1.0);
-        let points: Vec<Vec2> = self.path.iter().map(|p| p.xy()).collect();
-        let first = self.path.first().copied();
-        let walked_to = self.path.get(self.next).copied();
-        let target_direction = self.move_target.and_then(|_| (frame.aim)(frame.position));
-        let follow = follow_path(FollowPathInput {
-            remaining,
-            guard: None,
-            travel_left: 0.0,
-            here: frame.position.xy(),
-            path: &points,
-            next: self.next,
-            // The path's stop radius (`MovementPath` +0x90): as the walk system gives it for a creature drawn.
-            stop_radius: 0.0,
-            step: length,
-            slope,
-            previous: self.move_dir,
-            fresh: self.followed != first || self.move_dir == Vec2::ZERO,
-            target_direction,
-        });
-        match follow.step {
-            Some(followed) => {
-                self.followed = first;
-                self.move_dir = followed.move_dir;
-                self.desired_facing = followed.desired_facing.extend(0.0);
-                self.slope = Some(followed.slope);
-                let height = walked_to.filter(|_| followed.passed).map_or(frame.position.z, |w| w.z);
-                frame.position = followed.position.extend(height);
-                if followed.passed {
-                    self.pass_waypoint();
-                }
-            }
-            // `SlopeFactor` is not called: the factor of the last update that stepped stays.
-            None => self.slope = slope_kept,
-        }
-        if follow.stop {
-            self.stop_at_end();
-        }
-        self.turn_toward_movement_undrawn(frame);
-    }
-
-    /// A step along the driven direction (`StepPosition` 0x00A63D50): the speed toward the pace, a step of its length
-    /// times the slope factor along the direction, the desired facing turned to the move target where there is one,
-    /// then the turn.
-    fn step_driven_undrawn(&mut self, frame: &mut UndrawnFrame<'_>, direction: Vec2) {
-        self.step_speed(true, frame.pace, frame.ms, NOT_DRAWN);
-        let length = step_length(self.speed, frame.ms);
-        let step = self.slope_factor(length, Vec3::ZERO, direction.extend(0.0), frame.in_combat);
-        let (height, aim, has_target) = (frame.position.z, frame.aim, self.move_target.is_some());
-        let stepped = step_position(frame.position.xy(), direction, step, |to| {
-            has_target.then(|| aim(to.extend(height))).flatten()
-        });
-        if let Some(facing) = stepped.desired_facing {
-            self.desired_facing = facing.extend(0.0);
-        }
-        frame.position = stepped.position.extend(height);
-        self.turn_toward_movement_undrawn(frame);
-    }
-
-    /// The facing turned toward the way (`TurnTowardMovement` 0x00A63B20): toward the move target from the frame's
-    /// place where the controller has one, else the desired facing; by the fast turn's share for the frame's time,
-    /// never past it; nothing with no way to face.
-    fn turn_toward_movement_undrawn(&mut self, frame: &UndrawnFrame<'_>) {
-        let aim = self.move_target.and_then(|_| (frame.aim)(frame.position));
-        if let Some(toward) = self.turn_target(aim) {
-            self.orientation = fast_turn(self.orientation, toward, frame.ms);
-        }
     }
 
     /// The update's tail for a creature not drawn (0x00A64575 on): a stop is over at once, the drawn byte being
     /// clear (0x00A64580), and its desired facing is asked again, which begins a standing turn where the stop left
     /// the creature off it; a standing turn is over once the creature faces the way asked.
     fn end_stop_or_turn_undrawn(&mut self) {
-        const DRAWN: bool = false;
         // No clip is held for a creature that plays none.
         const CLIP_HELD: bool = false;
-        if self.stop_over(DRAWN, CLIP_HELD) {
-            self.end_stop(DRAWN, CLIP_HELD);
+        if self.stop_over(NOT_DRAWN, CLIP_HELD) {
+            self.end_stop(NOT_DRAWN, CLIP_HELD);
         } else {
-            self.end_turn_when_faced(DRAWN, CLIP_HELD, self.orientation);
+            self.end_turn_when_faced(NOT_DRAWN, CLIP_HELD, self.orientation);
         }
     }
 }
