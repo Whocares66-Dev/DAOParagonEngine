@@ -936,7 +936,7 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
     let usable = |w: &mut World, slot: i32| {
         let mut f = crate::scripting::commands::Functions::new(w);
         f.data = Some(&POTION_ROW);
-        quickslot_usable(&mut f, hero, slot, None)
+        quickslot_usable(&mut f, hero, slot)
     };
     assert_eq!(usable(&mut world, 7), Ok(()));
     world.destroy(item);
@@ -950,7 +950,7 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
     // The item gone, its instance with it: no source of the ability for the slot's tag (`HasAbilitySource` 0x0071C0A0).
     assert_eq!(
         usable(&mut world, 7),
-        Err(Some(crate::game::combat::ability::REASON_NO_ITEM))
+        Err(Some(crate::game::abilities::gate::REASON_NO_ITEM))
     );
     // Another of the tag in the pack gives the pool its instance again; the slot is asked by its tag (the record's, pushed
     // by 0x0071D1B0), not its item id, so it is usable.
@@ -3206,10 +3206,13 @@ fn atmosphere_colours_clear_abilities_completion() {
     let hero = w.hero();
     call(&mut w, c, SET_AUTO_LEVEL_UP, &[O(hero), I(1)]);
     assert_eq!(call(&mut w, c, GET_AUTO_LEVEL_UP, &[O(hero)]), [I(1)]);
-    // CharGen_ClearAbilityList with no tables: no ability's type known, all kept.
-    w.get_mut(c).unwrap().abilities.add_ability(10500);
+    // CharGen_ClearAbilityList: kind 0 empties the talents' list.
+    w.get_mut(c)
+        .unwrap()
+        .abilities
+        .give(crate::game::abilities::held::AbilityType::Talent, 10500);
     call(&mut w, c, CHAR_GEN_CLEAR_ABILITY_LIST, &[O(c), I(0)]);
-    assert!(w.get(c).unwrap().abilities.contains(&10500));
+    assert!(!w.get(c).unwrap().abilities.holds(10500));
 }
 
 /// StartCharGen's bImportEnabled is the creation screen's import button alone (0x0066B0E0 stores it only for mode 0): a

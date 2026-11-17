@@ -3508,8 +3508,9 @@ fn get_pc_speaker_0x00661870_pops_nothing_and_pushes_one_object() {
 struct Templates;
 
 impl crate::world::game::Data for Templates {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        // The demon's two abilities are talents (abi_base AbilityType), which `AddAbility` files.
+        (table == crate::TABLE_ABILITIES && column == "AbilityType" && matches!(row, 90081 | 90102)).then_some(1)
     }
     fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
         None
@@ -3634,7 +3635,7 @@ fn create_reads_its_template_and_spawns() {
         ("bhm600cr_demon", 27, false)
     );
     assert_eq!((o.state["group"], o.state["team"], o.state["rank"]), (3, 2, 3));
-    assert!(o.abilities.contains(&90081) && o.abilities.contains(&90102));
+    assert!(o.abilities.holds(90081) && o.abilities.holds(90102));
     assert_eq!(o.creature.perception.range(), 30.0);
     assert_eq!(o.locals.ints.get("CREATURE_SPAWNED"), Some(&0));
     assert_eq!(o.strings.get("dialog").map(String::as_str), Some("bhm600_demon_new"));

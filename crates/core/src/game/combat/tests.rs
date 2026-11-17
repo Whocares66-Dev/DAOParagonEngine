@@ -62,6 +62,10 @@ fn creature(world: &mut World) -> u32 {
     c
 }
 
+use crate::game::abilities::gate::{
+    REASON_APPEARANCE_GROUP, REASON_DUAL, REASON_MELEE, REASON_MODE, REASON_RANGED, REASON_SHIELD, REASON_TWO_HANDED,
+    class_refusal, use_conditions,
+};
 use Value::{Float as F, Int as I, Object as O};
 
 /// abi_base (m2da 1) as the ability tests need it: 100 a talent (GUIType 5) at level 3 and
@@ -132,7 +136,7 @@ impl crate::world::game::Data for AbilityRows {
     fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
         match table {
             1 => Some(ABILITY_ROW_IDS.len() as i32),
-            crate::world::properties::PROPERTIES_TABLE => Some(super::ability::CURRENT_CLASS + 1),
+            crate::world::properties::PROPERTIES_TABLE => Some(crate::game::abilities::gate::CURRENT_CLASS + 1),
             _ => None,
         }
     }
@@ -152,7 +156,9 @@ impl crate::world::game::Data for AbilityRows {
             (98, "Type", 1) => "ATTRIBUTE",
             (98, "Type", 7) => "DEPLETABLE",
             (98, "Type", 15) => "SIMPLE",
-            (crate::world::properties::PROPERTIES_TABLE, "Type", super::ability::CURRENT_CLASS) => "SIMPLE",
+            (crate::world::properties::PROPERTIES_TABLE, "Type", crate::game::abilities::gate::CURRENT_CLASS) => {
+                "SIMPLE"
+            }
             _ => return None,
         };
         Some(kind.into())
@@ -184,8 +190,14 @@ fn has_active_modal_ability_a_mode_switched_on_passes() {
 /// reason (0x4BE85).
 #[test]
 fn has_active_modal_ability_a_mode_not_on_fails_with_the_mode_reason() {
-    assert_eq!(mode_condition(&[]), (false, Some(crate::game::combat::REASON_MODE)));
-    assert_eq!(mode_condition(&[7, 9]), (false, Some(crate::game::combat::REASON_MODE)));
+    assert_eq!(
+        mode_condition(&[]),
+        (false, Some(crate::game::abilities::gate::REASON_MODE))
+    );
+    assert_eq!(
+        mode_condition(&[7, 9]),
+        (false, Some(crate::game::abilities::gate::REASON_MODE))
+    );
 }
 
 /// The search walks every element (0x008663E4..0x008663E9): the mode found last of several, or among others, counts.
@@ -201,7 +213,7 @@ fn has_active_modal_ability_finds_the_mode_anywhere_in_the_list() {
 fn has_active_modal_ability_compares_the_whole_id() {
     assert_eq!(
         mode_condition(&[MODE_OF_102 | 0x100, MODE_OF_102 | 0x1_0000, MODE_OF_102 - 256]),
-        (false, Some(crate::game::combat::REASON_MODE))
+        (false, Some(crate::game::abilities::gate::REASON_MODE))
     );
 }
 
@@ -1006,7 +1018,7 @@ fn chargen_clear_ability_list_removes_each_ability_of_the_vectors() {
     let c = creature(&mut w);
     let give = |w: &mut World| {
         for a in [100, 101, 102] {
-            w.get_mut(c).unwrap().abilities.add_ability(a);
+            w.get_mut(c).unwrap().abilities.give_by_table(&AbilityRows, a);
         }
     };
     let left = |w: &World| -> Vec<i32> { w.get(c).unwrap().abilities.iter().copied().collect() };
@@ -1118,7 +1130,9 @@ fn abilities_available_counted_removed_and_conditioned() {
     );
     w.interface.quickbars.insert(c, kept);
     assert_eq!(call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(101)]), [I(0)]);
-    w.get_mut(c).unwrap().abilities.extend([100, 101, 102, 103]);
+    for a in [100, 101, 102, 103] {
+        w.get_mut(c).unwrap().abilities.give_by_table(&AbilityRows, a);
+    }
     assert_eq!(call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(101)]), [I(1)]);
     assert_eq!(call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(103)]), [I(0)]);
     assert_eq!(
@@ -1172,15 +1186,26 @@ fn abilities_available_counted_removed_and_conditioned() {
     let avail = |w: &mut World, ability| call_abi(w, IS_ABILITY_AVAILABLE, &[O(t), I(ability)]);
     assert_eq!(avail(&mut w2, 110), [I(0)], "a root is depth 1: rank 0 is too low");
     assert_eq!(avail(&mut w2, 113), [I(0)], "its prerequisite 110 is not had");
-    w2.get_mut(t).unwrap().abilities.extend([110, 111]);
+    for a in [110, 111] {
+        w2.get_mut(t).unwrap().abilities.give_by_table(&AbilityRows, a);
+    }
     assert_eq!(avail(&mut w2, 113), [I(1)], "no combat training in its GUI type");
-    w2.get_mut(t).unwrap().abilities.add_ability(100_100);
+    w2.get_mut(t)
+        .unwrap()
+        .abilities
+        .give(crate::game::abilities::held::AbilityType::Skill, 100_100);
     assert_eq!(avail(&mut w2, 110), [I(1)], "rank 1");
     assert_eq!(avail(&mut w2, 111), [I(0)], "depth 2 with rank 1");
-    w2.get_mut(t).unwrap().abilities.add_ability(100_101);
+    w2.get_mut(t)
+        .unwrap()
+        .abilities
+        .give(crate::game::abilities::held::AbilityType::Skill, 100_101);
     assert_eq!(avail(&mut w2, 111), [I(1)], "rank 2");
     assert_eq!(avail(&mut w2, 112), [I(0)], "depth 3 with rank 2");
-    w2.get_mut(t).unwrap().abilities.add_ability(100_102);
+    w2.get_mut(t)
+        .unwrap()
+        .abilities
+        .give(crate::game::abilities::held::AbilityType::Skill, 100_102);
     assert_eq!(avail(&mut w2, 112), [I(1)], "rank 3");
     // The appearance group (0x100): Condition_AppGroup & the appearance row's group, non-zero.
     let group = |w: &mut World| call_abi(w, CAN_USE_CONDITIONED_ABILITY, &[O(t), I(114), I(0x100)]);
@@ -2227,425 +2252,6 @@ fn get_threat_table_size_0x0066cba0_drops_an_enemy_cleared() {
     assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]), [I(1)]);
 }
 
-/// A cooldown is kept only for an ability the creature has: `CooldownManager::SetCooldown` (0x0071D630) acts on the entry
-/// `AddAbility` made (0x0071EAC0) and does nothing without one, so an AI's or a script's SetCooldown for an ability the
-/// creature lacks leaves GetRemainingCooldown at 0.
-#[test]
-fn a_cooldown_is_kept_only_for_an_ability_the_creature_has() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
-    w.get_mut(c).unwrap().abilities.add_ability(10);
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
-}
-
-/// `CooldownManager::FindOrCreate` (0x0071D6D0), from AddAbility: an ability with no entry gets a new one
-/// (`CooldownEntry` 0x0071A8F0, both timers 0.0), so it has no cooldown left once given.
-#[test]
-fn find_or_create_gives_a_new_ability_no_cooldown() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
-}
-
-/// FindOrCreate puts the entry on the abilities list (push_back 0x0071D784), the entry SetCooldown (0x0071D630) needs:
-/// before AddAbility a SetCooldown does nothing, after it the cooldown is kept.
-#[test]
-fn find_or_create_makes_the_entry_set_cooldown_needs() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
-}
-
-/// FindOrCreate reuses the entry `Find` (0x0071C250) finds, the cooling list's too, with its timers as they are: an
-/// ability removed (`Remove` 0x0071C7E0 leaves a cooling entry) and given back still cooling keeps what was left.
-#[test]
-fn find_or_create_keeps_a_cooling_entry_of_an_ability_given_back() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
-    w.now = 2.0;
-    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(10)]);
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(4.0)]);
-    // Given back after it ran out: none left.
-    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(10)]);
-    w.now = 10.0;
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
-}
-
-/// An ability given while its entry is already listed is not listed again (`Contains` 0x0071D774): its cooldown is left
-/// as it was, not started over.
-#[test]
-fn find_or_create_leaves_a_listed_entry_as_it_is() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
-    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(10)]);
-    assert_eq!(call(&mut w, c, HAS_ABILITY, &[O(c), I(10)]), [I(0)]);
-}
-
-/// The entry is the ability's exactly and its tag's without case (`Find` 0x0071C288, `EqualsNoCase` 0x0071C292): an item
-/// ability's cooldown set under one case of its tag is read under another, and is not the empty tag's or another tag's.
-#[test]
-fn find_or_create_matches_the_tag_without_case() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    w.party_state.item_abilities.insert(
-        c,
-        vec![crate::game::party::item_abilities::ItemInstance {
-            ability: 10,
-            tag: "Ring".into(),
-            item: 1,
-        }],
-    );
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("RING")]);
-    assert_eq!(
-        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("ring")]),
-        [F(6.0)]
-    );
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
-    assert_eq!(
-        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("amulet")]),
-        [F(0.0)]
-    );
-    assert_eq!(
-        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(11), s("ring")]),
-        [F(0.0)]
-    );
-}
-
-/// `CooldownManager::SetCooldown` (0x0071D630) acts only on an entry on the abilities list (`Contains` 0x0071D656): an
-/// ability removed while cooling (its entry left on the cooling list alone) takes no new cooldown, its old one runs on.
-#[test]
-fn set_cooldown_skips_a_removed_ability_still_cooling() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
-    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(10)]);
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(20.0), s("")]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
-    w.now = 2.0;
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(4.0)]);
-}
-
-/// A duration under 0 is stored as 0 (0x0071D663-0x0071D674): a negative SetCooldown ends a cooldown under way.
-#[test]
-fn set_cooldown_stores_a_negative_time_as_zero() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(-3.0), s("")]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
-}
-
-/// A second SetCooldown replaces the first (the store at 0x0071D67F), from now, shorter or longer.
-#[test]
-fn set_cooldown_replaces_what_was_left() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(10.0), s("")]);
-    w.now = 1.0;
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(3.0), s("")]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(3.0)]);
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(8.0), s("")]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(8.0)]);
-}
-
-/// `CooldownManager::Find` 0x0071C250 matches the ability exactly (`CMP [ESI], ECX` at 0x0071C288): another ability under
-/// the same tag is not the cooling one.
-#[test]
-fn find_0x0071c250_matches_the_ability_exactly() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(11), I(0)]);
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(11), s("")]), [F(0.0)]);
-}
-
-/// Find matches the tag without case (`EqualsNoCase` 0x004C0A50 at 0x0071C292): a cooldown set under one case of a tag
-/// is read under any other.
-#[test]
-fn find_0x0071c250_matches_the_tag_without_case() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    w.party_state.item_abilities.insert(
-        c,
-        vec![crate::game::party::item_abilities::ItemInstance {
-            ability: 10,
-            tag: "Ring".into(),
-            item: 1,
-        }],
-    );
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("RING")]);
-    for tag in ["ring", "Ring", "RING", "rInG"] {
-        assert_eq!(
-            call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s(tag)]),
-            [F(6.0)],
-            "{tag}"
-        );
-    }
-}
-
-/// Another tag is another entry: the ability's own entry (empty tag) and its item instance's (tag "ring") cool apart.
-#[test]
-fn find_0x0071c250_another_tag_is_another_entry() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    w.party_state.item_abilities.insert(
-        c,
-        vec![crate::game::party::item_abilities::ItemInstance {
-            ability: 10,
-            tag: "ring".into(),
-            item: 1,
-        }],
-    );
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
-    assert_eq!(
-        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("ring")]),
-        [F(0.0)]
-    );
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(3.0), s("ring")]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
-    assert_eq!(
-        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("ring")]),
-        [F(3.0)]
-    );
-    assert_eq!(
-        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("amulet")]),
-        [F(0.0)]
-    );
-}
-
-/// Find walks the cooling list (+0x10, from 0x0071C2B3) after the abilities' list: an ability taken away while it cools
-/// (`Remove` 0x0071C7E0) is still found, its time running on.
-#[test]
-fn find_0x0071c250_reads_the_cooling_list() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
-    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(10)]);
-    assert_eq!(call(&mut w, c, HAS_ABILITY, &[O(c), I(10)]), [I(0)]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
-    w.now = 2.0;
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(4.0)]);
-}
-
-/// Neither list holding the (ability, tag) gives null (0x0071C2F8): no cooldown, 0 left.
-#[test]
-fn find_0x0071c250_finds_nothing_without_an_entry() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
-    assert_eq!(
-        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("ring")]),
-        [F(0.0)]
-    );
-    assert!(w.get(c).unwrap().creature.cooldowns.is_empty());
-}
-
-/// The cooldown under (ability, tag) of `c`.
-fn cooldown(w: &World, c: u32, ability: i32, tag: &str) -> Option<Cooldown> {
-    w.get(c)
-        .unwrap()
-        .creature
-        .cooldowns
-        .get(&(ability, tag.to_string()))
-        .copied()
-}
-
-/// `CooldownManager::SetCooldown` 0x0071D630: a creature's own ability it holds, under an empty tag, is set cooling for the
-/// time given (+0x24 slot 0x54 at 0x0071D68C), from now.
-#[test]
-fn set_cooldown_0x0071d630_sets_a_held_ability_cooling() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    w.get_mut(c).unwrap().abilities.add_ability(10);
-    w.now = 3.0;
-    set_cooldown(&mut w, c, 10, "", 6.0);
-    let cd = cooldown(&w, c, 10, "").unwrap();
-    assert_eq!(cd.end, 9.0);
-    assert_eq!(cd.remaining(w.now), 6.0);
-}
-
-/// `CooldownManager::SetCooldown` 0x0071D64D: `Find` (0x0071C250) finding no entry sets nothing: an ability the creature does
-/// not have, or an item tag no instance holds.
-#[test]
-fn set_cooldown_0x0071d630_sets_nothing_without_an_entry() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    w.party_state.item_abilities.insert(
-        c,
-        vec![crate::game::party::item_abilities::ItemInstance {
-            ability: 20,
-            tag: "ring".into(),
-            item: 5,
-        }],
-    );
-    set_cooldown(&mut w, c, 11, "", 6.0);
-    set_cooldown(&mut w, c, 20, "belt", 6.0);
-    set_cooldown(&mut w, c, 20, "", 6.0);
-    assert!(w.get(c).unwrap().creature.cooldowns.is_empty());
-}
-
-/// `CooldownManager::SetCooldown` 0x0071D656: an ability taken away while it cools keeps its entry on the cooling list but
-/// off the abilities' list (`Remove` 0x0071C7E0), so `Find` finds it and `Contains` refuses it: it is not set again and its
-/// cooldown runs on as it was.
-#[test]
-fn set_cooldown_0x0071d630_does_not_set_an_ability_taken_away() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    w.get_mut(c).unwrap().abilities.add_ability(12);
-    set_cooldown(&mut w, c, 12, "", 5.0);
-    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(12)]);
-    set_cooldown(&mut w, c, 12, "", 20.0);
-    let cd = cooldown(&w, c, 12, "").unwrap();
-    assert_eq!((cd.end, cd.duration), (5.0, 5.0));
-}
-
-/// `CooldownManager::Remove` 0x0071C7E0: an entry not cooling when its ability is taken away (`Contains` on +0x10 false,
-/// 0x0071C816) is destroyed (0x0071C81E, 0x0071C824): the ability given back has nothing left, and is set anew.
-#[test]
-fn remove_0x0071c7e0_leaves_nothing_of_an_entry_not_cooling() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    // Never cooled.
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(10)]);
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
-    // Ran out before it was taken away.
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(3.0), s("")]);
-    w.now = 5.0;
-    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(10)]);
-    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(8.0), s("")]);
-    let cd = cooldown(&w, c, 10, "").unwrap();
-    assert_eq!((cd.end, cd.duration), (13.0, 8.0));
-}
-
-/// `CooldownManager::SetCooldown` 0x0071D640: `Find` matches an item ability's instance by its tag without case
-/// (`EqualsNoCase`), and the cooldown is kept under that tag.
-#[test]
-fn set_cooldown_0x0071d630_finds_an_item_instance_by_its_tag_without_case() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    w.party_state.item_abilities.insert(
-        c,
-        vec![crate::game::party::item_abilities::ItemInstance {
-            ability: 20,
-            tag: "ring".into(),
-            item: 5,
-        }],
-    );
-    set_cooldown(&mut w, c, 20, "RING", 4.0);
-    assert_eq!(cooldown(&w, c, 20, "ring").map(|cd| cd.end), Some(4.0));
-}
-
-/// `CooldownManager::SetCooldown` 0x0071D663-0x0071D674: a time under 0 is stored as 0; one of 0 or more is kept, and a NaN
-/// too (`TEST AH, 0x5` / `JP` at 0x0071D66E jumps past the zeroing for an unordered compare).
-#[test]
-fn set_cooldown_0x0071d630_stores_a_time_under_0_as_0_and_keeps_a_nan() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    w.get_mut(c).unwrap().abilities.add_ability(10);
-    w.now = 2.0;
-    set_cooldown(&mut w, c, 10, "", -3.0);
-    let cd = cooldown(&w, c, 10, "").unwrap();
-    assert_eq!((cd.end, cd.duration), (2.0, 0.0));
-    set_cooldown(&mut w, c, 10, "", 0.0);
-    assert_eq!(cooldown(&w, c, 10, "").unwrap().duration, 0.0);
-    set_cooldown(&mut w, c, 10, "", f32::NAN);
-    assert!(cooldown(&w, c, 10, "").unwrap().duration.is_nan());
-}
-
-/// `CooldownManager::SetCooldown` 0x0071D67F, 0x0071D691: the duration is kept (+0x20) and the fraction left (+0x34) starts
-/// at 1.0; `CooldownManager::Tick` (0x0071C840) then makes it the remaining time over that duration, 0 for a duration not
-/// above 0. The fraction is measured against the time set, whatever the ability's table says.
-#[test]
-fn set_cooldown_0x0071d630_starts_the_fraction_left_at_1_against_the_time_set() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    w.get_mut(c).unwrap().abilities.add_ability(10);
-    set_cooldown(&mut w, c, 10, "", 4.0);
-    let cd = cooldown(&w, c, 10, "").unwrap();
-    assert_eq!(cd.duration, 4.0);
-    assert_eq!(cd.fraction(w.now), 1.0);
-    assert_eq!(cd.fraction(w.now + 1.0), 0.75);
-    assert_eq!(cd.fraction(w.now + 5.0), 0.0);
-    set_cooldown(&mut w, c, 10, "", 0.0);
-    assert_eq!(cooldown(&w, c, 10, "").unwrap().fraction(w.now), 0.0);
-}
-
-/// `CooldownManager::SetCooldown` 0x0071D6A9-0x0071D6B9: an entry already cooling is set anew, its time and duration
-/// replaced, and is not put on the cooling list twice.
-#[test]
-fn set_cooldown_0x0071d630_sets_a_cooling_entry_anew_once() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    w.get_mut(c).unwrap().abilities.add_ability(10);
-    set_cooldown(&mut w, c, 10, "", 10.0);
-    w.now = 1.0;
-    set_cooldown(&mut w, c, 10, "", 2.0);
-    let cd = cooldown(&w, c, 10, "").unwrap();
-    assert_eq!((cd.end, cd.duration), (3.0, 2.0));
-    assert_eq!(w.get(c).unwrap().creature.cooldowns.len(), 1);
-}
-
-#[test]
-fn cooldowns_expire() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let s = |t: &str| Value::String(Arc::from(t));
-    w.get_mut(c).unwrap().abilities.add_ability(10);
-    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
-    // Another item's is its own.
-    assert_eq!(
-        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("ring")]),
-        [F(0.0)]
-    );
-    w.now = 4.0;
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(2.0)]);
-    w.now = 7.0;
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
-}
-
 /// IsPerceivingHostiles counts a dead hostile still in the list; IsPartyPerceivingHostiles
 /// answers the active party's for any creature, nothing for anything else (get_nearest.md).
 #[test]
@@ -2809,7 +2415,9 @@ const ABILITIES: crate::test_support::Tables = crate::test_support::Tables {
 fn ability_lists_by_type_and_cooldown() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().abilities.extend([10, 20, 30]);
+    for a in [10, 20, 30] {
+        w.get_mut(c).unwrap().abilities.give_by_table(&ABILITIES, a);
+    }
     w.interface.quickbars.insert(c, Default::default()); // party data, or GetStats is 0 (0x00673144)
     let list = |w: &mut World, kind: i32, cooling: i32| {
         let script = Arc::new(Script::assemble(
@@ -2842,7 +2450,7 @@ fn ability_lists_by_type_and_cooldown() {
         &[O(c), I(10), F(5.0), Value::String("".into())],
     );
     assert_eq!(list(&mut w, 0, 1), [Value::array(INTS, vec![I(10)])]);
-    w.now = 5.0;
+    w.get_mut(c).unwrap().abilities.cooldowns_mut().tick(5.0);
     assert_eq!(list(&mut w, 0, 1), [Value::array(INTS, vec![])]);
 }
 
@@ -2865,7 +2473,9 @@ const ABILITY_TYPES: crate::test_support::Tables = crate::test_support::Tables {
 /// A creature with the party's data (GetStats is 0 without it, 0x00673144) holding `held`, in that order.
 fn ability_holder(w: &mut World, held: &[i32]) -> u32 {
     let c = creature(w);
-    w.get_mut(c).unwrap().abilities.extend(held.iter().copied());
+    for a in held.iter().copied() {
+        w.get_mut(c).unwrap().abilities.give_by_table(&ABILITY_TYPES, a);
+    }
     w.interface.quickbars.insert(c, Default::default());
     c
 }
@@ -2969,7 +2579,7 @@ fn get_ability_list_0x0071d920_filter_keeps_only_those_cooling_under_the_empty_t
     cool(&mut w, c, 12, 10.0, "potion");
     cool(&mut w, c, 20, 5.0, "");
     cool(&mut w, c, 21, 10.0, "");
-    w.now = 5.0;
+    w.get_mut(c).unwrap().abilities.cooldowns_mut().tick(5.0);
     assert_eq!(ability_list(&mut w, c, 0, 1), [10, 21]);
     assert_eq!(
         ability_list(&mut w, c, 0, 0),
@@ -2996,7 +2606,12 @@ fn get_ability_list_0x0071d920_filter_leaves_the_swap_removals_order() {
 fn ability_list_cooldown_filter_drops_the_last_in_place() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().abilities.extend([10, 11, 12]);
+    for a in [10, 11, 12] {
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, a);
+    }
     w.interface.quickbars.insert(c, Default::default()); // party data, or GetStats is 0 (0x00673144)
     for a in [10, 11] {
         call(&mut w, c, SET_COOLDOWN, &[O(c), I(a), F(5.0), Value::String("".into())]);
@@ -3027,7 +2642,9 @@ fn ability_list_cooldown_filter_drops_the_last_in_place() {
 fn ability_list_keeps_each_types_order() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().abilities.extend([21, 12, 20, 10, 11]);
+    for a in [21, 12, 20, 10, 11] {
+        w.get_mut(c).unwrap().abilities.give_by_table(&ABILITIES, a);
+    }
     w.interface.quickbars.insert(c, Default::default()); // party data, or GetStats is 0 (0x00673144)
     let list = |w: &mut World, kind: i32, cooling: i32| {
         let script = Arc::new(Script::assemble(
@@ -5342,7 +4959,10 @@ fn has_ability_pre_requisites_0x00715e10_answers_false_when_a_prerequisite_is_no
     let c = creature(&mut w);
     assert_eq!(pre_requisites(&mut w, &AbilityRows, &format!("{c} 100")), Some(false));
     assert_eq!(pre_requisites(&mut w, &AbilityRows, &format!("{c} 101")), Some(false));
-    w.get_mut(c).unwrap().abilities.add_ability(100);
+    w.get_mut(c)
+        .unwrap()
+        .abilities
+        .give(crate::game::abilities::held::AbilityType::Talent, 100);
     assert_eq!(pre_requisites(&mut w, &AbilityRows, &format!("{c} 101")), Some(true));
 }
 
@@ -5622,11 +5242,11 @@ const COUNT_ROWS: crate::test_support::Tables = crate::test_support::Tables {
     ints: &[
         (0x6F, "CombatTraining", 5, 0),
         (0x6F, "CombatTraining", 6, 0),
-        (1, "AbilityType", 1, abilities::TALENT),
-        (1, "AbilityType", 8, abilities::TALENT),
-        (1, "AbilityType", 2, abilities::SPELL),
-        (1, "AbilityType", 3, abilities::SKILL),
-        (1, "AbilityType", 4, abilities::ITEM),
+        (1, "AbilityType", 1, crate::game::abilities::held::TALENT),
+        (1, "AbilityType", 8, crate::game::abilities::held::TALENT),
+        (1, "AbilityType", 2, crate::game::abilities::held::SPELL),
+        (1, "AbilityType", 3, crate::game::abilities::held::SKILL),
+        (1, "AbilityType", 4, crate::game::abilities::held::ITEM),
         (1, "AbilityType", 5, 9),
         (1, "AbilityType", 6, 0),
         (1, "GUIType", 1, 5),
@@ -5663,7 +5283,9 @@ fn count_abilities_of(w: &mut World, o: u32, kind: i32, gui: i32) -> Vec<Value> 
 /// A creature holding the abilities given, in that order.
 fn creature_holding(w: &mut World, held: &[i32]) -> u32 {
     let c = creature(w);
-    w.get_mut(c).unwrap().abilities.extend(held);
+    for &a in held {
+        w.get_mut(c).unwrap().abilities.give_by_table(&COUNT_ROWS, a);
+    }
     c
 }
 
@@ -5679,10 +5301,22 @@ fn count_abilities_of_type_0_counts_all_four_vectors() {
 fn count_abilities_of_one_type_counts_its_vector_alone() {
     let mut w = World::default();
     let c = creature_holding(&mut w, &[1, 2, 3, 4, 5, 6, 7, 8]);
-    assert_eq!(count_abilities_of(&mut w, c, abilities::TALENT, 0), [I(3)]);
-    assert_eq!(count_abilities_of(&mut w, c, abilities::SPELL, 0), [I(1)]);
-    assert_eq!(count_abilities_of(&mut w, c, abilities::SKILL, 0), [I(1)]);
-    assert_eq!(count_abilities_of(&mut w, c, abilities::ITEM, 0), [I(1)]);
+    assert_eq!(
+        count_abilities_of(&mut w, c, crate::game::abilities::held::TALENT, 0),
+        [I(3)]
+    );
+    assert_eq!(
+        count_abilities_of(&mut w, c, crate::game::abilities::held::SPELL, 0),
+        [I(1)]
+    );
+    assert_eq!(
+        count_abilities_of(&mut w, c, crate::game::abilities::held::SKILL, 0),
+        [I(1)]
+    );
+    assert_eq!(
+        count_abilities_of(&mut w, c, crate::game::abilities::held::ITEM, 0),
+        [I(1)]
+    );
 }
 
 #[test]
@@ -5699,10 +5333,19 @@ fn count_abilities_of_a_type_outside_0_to_4_counts_the_talents() {
 fn count_abilities_counts_an_ability_type_above_4_as_a_talent() {
     let mut w = World::default();
     let c = creature_holding(&mut w, &[5]);
-    assert_eq!(count_abilities_of(&mut w, c, abilities::TALENT, 0), [I(1)]);
+    assert_eq!(
+        count_abilities_of(&mut w, c, crate::game::abilities::held::TALENT, 0),
+        [I(1)]
+    );
     assert_eq!(count_abilities_of(&mut w, c, 0, 0), [I(1)]);
-    assert_eq!(count_abilities_of(&mut w, c, abilities::SPELL, 0), [I(0)]);
-    assert_eq!(count_abilities_of(&mut w, c, abilities::ITEM, 0), [I(0)]);
+    assert_eq!(
+        count_abilities_of(&mut w, c, crate::game::abilities::held::SPELL, 0),
+        [I(0)]
+    );
+    assert_eq!(
+        count_abilities_of(&mut w, c, crate::game::abilities::held::ITEM, 0),
+        [I(0)]
+    );
 }
 
 #[test]
@@ -5710,7 +5353,10 @@ fn count_abilities_counts_no_ability_without_a_type() {
     let mut w = World::default();
     let c = creature_holding(&mut w, &[6, 7]);
     assert_eq!(count_abilities_of(&mut w, c, 0, 0), [I(0)]);
-    assert_eq!(count_abilities_of(&mut w, c, abilities::TALENT, 0), [I(0)]);
+    assert_eq!(
+        count_abilities_of(&mut w, c, crate::game::abilities::held::TALENT, 0),
+        [I(0)]
+    );
     assert_eq!(count_abilities_of(&mut w, c, 9, 0), [I(0)]);
 }
 
@@ -5720,9 +5366,18 @@ fn count_abilities_with_a_gui_type_counts_only_records_of_it() {
     let c = creature_holding(&mut w, &[1, 2, 3, 4, 5, 6, 7, 8]);
     // GUIType 5: 1, 2, 4, 5 (6 has no vector though its row's GUIType is 5).
     assert_eq!(count_abilities_of(&mut w, c, 0, 5), [I(4)]);
-    assert_eq!(count_abilities_of(&mut w, c, abilities::TALENT, 5), [I(2)]);
-    assert_eq!(count_abilities_of(&mut w, c, abilities::SKILL, 5), [I(0)]);
-    assert_eq!(count_abilities_of(&mut w, c, abilities::SKILL, 6), [I(1)]);
+    assert_eq!(
+        count_abilities_of(&mut w, c, crate::game::abilities::held::TALENT, 5),
+        [I(2)]
+    );
+    assert_eq!(
+        count_abilities_of(&mut w, c, crate::game::abilities::held::SKILL, 5),
+        [I(0)]
+    );
+    assert_eq!(
+        count_abilities_of(&mut w, c, crate::game::abilities::held::SKILL, 6),
+        [I(1)]
+    );
     assert_eq!(count_abilities_of(&mut w, c, 0, 6), [I(1)]);
     assert_eq!(
         count_abilities_of(&mut w, c, 9, 5),
@@ -5736,10 +5391,16 @@ fn count_abilities_with_a_gui_type_skips_an_ability_with_no_gui_record() {
     let mut w = World::default();
     let c = creature_holding(&mut w, &[8]);
     // 8's GUIType 7 has no guitypes row: `GuiAbilityRecords::Find` (0x0062C730) finds no record (0x0071A379).
-    assert_eq!(count_abilities_of(&mut w, c, abilities::TALENT, 7), [I(0)]);
+    assert_eq!(
+        count_abilities_of(&mut w, c, crate::game::abilities::held::TALENT, 7),
+        [I(0)]
+    );
     assert_eq!(count_abilities_of(&mut w, c, 0, 7), [I(0)]);
     // With GUIType 0 no record is asked: the vector's size.
-    assert_eq!(count_abilities_of(&mut w, c, abilities::TALENT, 0), [I(1)]);
+    assert_eq!(
+        count_abilities_of(&mut w, c, crate::game::abilities::held::TALENT, 0),
+        [I(1)]
+    );
 }
 
 #[test]
@@ -5748,7 +5409,10 @@ fn count_abilities_of_anything_not_a_creature_is_0() {
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().abilities.extend([1]);
+    w.get_mut(p)
+        .unwrap()
+        .abilities
+        .give(crate::game::abilities::held::AbilityType::Talent, 1);
     assert_eq!(count_abilities_of(&mut w, p, 0, 0), [I(0)]);
     assert_eq!(count_abilities_of(&mut w, OBJECT_INVALID, 0, 0), [I(0)]);
 }
@@ -6943,8 +6607,10 @@ fn tracking_member(w: &mut World, c: u32) -> u32 {
     let m = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
     crate::game::party::membership::set_follower_state(w, m, crate::game::party::membership::ACTIVE);
     let o = w.get_mut(m).unwrap();
-    o.abilities
-        .extend([crate::game::combat::perception::SURVIVAL_ABILITY + 3]);
+    o.abilities.give(
+        crate::game::abilities::held::AbilityType::Talent,
+        crate::game::combat::perception::SURVIVAL_ABILITY + 3,
+    );
     o.properties.insert((HEALTH, crate::world::properties::BASE), 50.0);
     o.properties.insert((HEALTH, crate::world::properties::CURRENT), 50.0);
     Functions::new(w).refresh_survival();
@@ -6970,10 +6636,10 @@ fn on_health_changed_0x006bc4b0_works_a_members_tracking_out_again_at_death_and_
 fn on_health_changed_0x006bc4b0_leaves_the_tracking_for_a_creature_outside_the_party() {
     let (mut w, c) = health_handler_world();
     let m = tracking_member(&mut w, c);
-    w.get_mut(m)
-        .unwrap()
-        .abilities
-        .extend([crate::game::combat::perception::SURVIVAL_ABILITY + 4]);
+    w.get_mut(m).unwrap().abilities.give(
+        crate::game::abilities::held::AbilityType::Talent,
+        crate::game::combat::perception::SURVIVAL_ABILITY + 4,
+    );
     write_health(&mut w, c, 0.0, false);
     assert_eq!(w.survival.rank, 3, "death");
     write_health(&mut w, c, 20.0, false);
@@ -7171,7 +6837,7 @@ const APPEARANCE_GROUP_CONDITION: i32 = 0x100;
 
 /// `use_conditions` of `ability` for `c`, asked the appearance group, with [`GROUP_ROWS`].
 fn group_conditions(w: &World, c: u32, ability: i32, asked: i32) -> (bool, Option<i32>) {
-    super::use_conditions(
+    use_conditions(
         w,
         Some(&GROUP_ROWS),
         &crate::world::properties::Rows::default(),
@@ -7640,7 +7306,7 @@ fn creature_stats_0x0071e940_start_with_race_0() {
 #[test]
 fn creature_stats_0x0071e940_start_with_no_abilities() {
     let (mut w, c) = new_stats_creature();
-    assert!(w.get(c).unwrap().abilities.is_empty());
+    assert!(w.get(c).unwrap().abilities.iter().next().is_none());
     assert_eq!(call(&mut w, c, HAS_ABILITY, &[O(c), I(100)]), [I(0)]);
 }
 
@@ -7655,7 +7321,7 @@ fn creature_stats_0x0071e940_start_with_no_active_modes() {
 #[test]
 fn creature_stats_0x0071e940_start_with_no_cooldowns() {
     let (w, c) = new_stats_creature();
-    assert!(w.get(c).unwrap().creature.cooldowns.is_empty());
+    assert!(w.get(c).unwrap().abilities.cooldowns().entries().is_empty());
 }
 
 /// The properties are freshly made (`CreatureProperties::CreatureProperties` 0x00796AD0 at 0x0071EA7D): nothing stored, so
@@ -7684,11 +7350,14 @@ fn creature_stats_0x0071e940_start_with_no_party_data() {
     assert!(!w.interface.quickbars.contains_key(&c));
 }
 
-/// The weapon condition the passives were applied for (+0x1B8) starts at 0xFF, none (0x0071EA8F): `None` stands for it.
+/// The weapon style the passives were applied for (+0x1B8) starts at 0xFF, no style (0x0071EA8F).
 #[test]
 fn creature_stats_0x0071e940_start_with_the_passives_for_no_condition() {
     let (w, c) = new_stats_creature();
-    assert_eq!(w.get(c).unwrap().creature.passive_condition, None);
+    assert_eq!(
+        w.get(c).unwrap().abilities.weapon_style(),
+        crate::game::abilities::passives::WeaponStyle::NoStyle
+    );
 }
 
 /// The quickbar cursor (+0x1BC) starts at 0 (0x0071EA99): no entry, which answers 0.
@@ -7711,9 +7380,9 @@ fn creature_stats_0x0071e940_start_without_mana() {
     use crate::world::properties::BASE;
     let (mut w, c) = new_stats_creature();
     let class = |w: &World| crate::world::properties::property(w, c, 27, BASE) as i32;
-    assert!(!crate::game::combat::ability::uses_mana(Some(&MANA_CLASSES), class(&w)));
+    assert!(!crate::game::abilities::gate::uses_mana(Some(&MANA_CLASSES), class(&w)));
     call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(27), F(2.0), I(BASE)]);
-    assert!(crate::game::combat::ability::uses_mana(Some(&MANA_CLASSES), class(&w)));
+    assert!(crate::game::abilities::gate::uses_mana(Some(&MANA_CLASSES), class(&w)));
 }
 
 /// Every asked test passing answers TRUE (0x0071C34E, 0x0071C609), nothing written.
@@ -7723,88 +7392,16 @@ fn can_use_conditioned_ability_0x0071c310_passes_when_every_test_does() {
     assert_eq!(cond(&w, c, 0x1 | 0x2 | 0x100 | 0x800 | 0x10), (true, None));
 }
 
-/// A creature's data with `ability`'s cooldown under `tag`, ending at 5 on the world's clock, set for 4 seconds.
-fn cooling_data(ability: i32, tag: &str) -> CreatureData {
-    let mut c = CreatureData::default();
-    c.cooldowns.insert(
-        (ability, tag.to_string()),
-        Cooldown {
-            end: 5.0,
-            duration: 4.0,
-        },
-    );
-    c
-}
-
-/// `Find` (0x0071C250) finding no entry answers 0 (`FLDZ` at 0x0071CE85).
-#[test]
-fn for_script_get_remaining_cooldown_0x0071ce60_answers_0_without_an_entry() {
-    let c = CreatureData::default();
-    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "", 1.0), 0.0);
-    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "ring", 1.0), 0.0);
-}
-
-/// The entry found answers its remaining time (+0x24, read at 0x0071CE7A).
-#[test]
-fn for_script_get_remaining_cooldown_0x0071ce60_answers_the_entry_s_remaining_time() {
-    let c = cooling_data(10, "");
-    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "", 1.0), 4.0);
-    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "", 3.5), 1.5);
-}
-
-/// The ability is matched exactly (`CMP [ESI], ECX` at 0x0071C288): another ability under the tag is not found.
-#[test]
-fn for_script_get_remaining_cooldown_0x0071ce60_matches_the_ability_exactly() {
-    let c = cooling_data(10, "");
-    assert_eq!(for_script_get_remaining_cooldown(&c, 11, "", 1.0), 0.0);
-}
-
-/// The tag is matched without case (`EqualsNoCase` 0x004C0A50, called at 0x0071C292).
-#[test]
-fn for_script_get_remaining_cooldown_0x0071ce60_matches_the_tag_without_case() {
-    let c = cooling_data(10, "ring");
-    for tag in ["ring", "RING", "Ring"] {
-        assert_eq!(for_script_get_remaining_cooldown(&c, 10, tag, 1.0), 4.0, "{tag}");
-    }
-}
-
-/// An entry under another tag is another entry: a cooldown under "ring" leaves the empty tag and "amulet" at 0.
-#[test]
-fn for_script_get_remaining_cooldown_0x0071ce60_another_tag_is_another_entry() {
-    let c = cooling_data(10, "ring");
-    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "", 1.0), 0.0);
-    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "amulet", 1.0), 0.0);
-}
-
-/// A run-out entry answers 0, not a time below it (the tick's floor, 0x0071C88A).
-#[test]
-fn for_script_get_remaining_cooldown_0x0071ce60_a_run_out_entry_answers_0() {
-    let c = cooling_data(10, "");
-    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "", 5.0), 0.0);
-    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "", 9.0), 0.0);
-}
-
-/// The script command (0x0066A280, calling 0x0071CE60) answers what the function does, the tag without case.
-#[test]
-fn for_script_get_remaining_cooldown_0x0071ce60_is_the_script_command_s_answer() {
-    let (mut w, c) = new_stats_creature();
-    w.now = 1.0;
-    w.get_mut(c).unwrap().creature = cooling_data(10, "ring");
-    let s = |t: &str| Value::String(Arc::from(t));
-    assert_eq!(
-        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("RING")]),
-        [F(4.0)]
-    );
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
-}
-
 /// GetRemainingCooldown (0x0066A280) pops the object (0x0066A2C1), the ability (0x0066A2DD), then the tag (0x0066A309),
 /// and leaves one float alone on the stack (0x0066A36E).
 #[test]
 fn get_remaining_cooldown_0x0066a280_pops_object_ability_tag_and_pushes_one_float() {
     let (mut w, c) = new_stats_creature();
-    w.now = 2.0;
-    w.get_mut(c).unwrap().creature = cooling_data(10, "ring");
+    w.get_mut(c)
+        .unwrap()
+        .abilities
+        .cooldowns_mut()
+        .running(10, "ring", 5.0 - 2.0, 4.0);
     let s = |t: &str| Value::String(Arc::from(t));
     assert_eq!(
         call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("ring")]),
@@ -7816,19 +7413,29 @@ fn get_remaining_cooldown_0x0066a280_pops_object_ability_tag_and_pushes_one_floa
 #[test]
 fn get_remaining_cooldown_0x0066a280_with_two_arguments_asks_the_empty_tag() {
     let (mut w, c) = new_stats_creature();
-    w.now = 1.0;
-    w.get_mut(c).unwrap().creature = cooling_data(10, "");
-    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10)]), [F(4.0)]);
-    w.get_mut(c).unwrap().creature = cooling_data(10, "ring");
+    w.get_mut(c)
+        .unwrap()
+        .abilities
+        .cooldowns_mut()
+        .running(10, "ring", 4.0, 4.0);
     assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10)]), [F(0.0)]);
+    w.get_mut(c)
+        .unwrap()
+        .abilities
+        .cooldowns_mut()
+        .running(10, "", 4.0, 4.0);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10)]), [F(4.0)]);
 }
 
 /// A creature answers the backend's (0x0071CE60, called at 0x0066A357) remaining time, the tag without case.
 #[test]
 fn get_remaining_cooldown_0x0066a280_answers_the_creature_s_remaining_time() {
     let (mut w, c) = new_stats_creature();
-    w.now = 1.0;
-    w.get_mut(c).unwrap().creature = cooling_data(10, "ring");
+    w.get_mut(c)
+        .unwrap()
+        .abilities
+        .cooldowns_mut()
+        .running(10, "ring", 5.0 - 1.0, 4.0);
     let s = |t: &str| Value::String(Arc::from(t));
     assert_eq!(
         call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("Ring")]),
@@ -7840,8 +7447,11 @@ fn get_remaining_cooldown_0x0066a280_answers_the_creature_s_remaining_time() {
 #[test]
 fn get_remaining_cooldown_0x0066a280_answers_0_without_the_entry() {
     let (mut w, c) = new_stats_creature();
-    w.now = 1.0;
-    w.get_mut(c).unwrap().creature = cooling_data(10, "ring");
+    w.get_mut(c)
+        .unwrap()
+        .abilities
+        .cooldowns_mut()
+        .running(10, "ring", 5.0 - 1.0, 4.0);
     let s = |t: &str| Value::String(Arc::from(t));
     assert_eq!(
         call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("amulet")]),
@@ -7858,9 +7468,12 @@ fn get_remaining_cooldown_0x0066a280_answers_0_without_the_entry() {
 #[test]
 fn get_remaining_cooldown_0x0066a280_answers_0_for_a_non_creature() {
     let (mut w, c) = new_stats_creature();
-    w.now = 1.0;
     let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
-    w.get_mut(p).unwrap().creature = cooling_data(10, "");
+    w.get_mut(p)
+        .unwrap()
+        .abilities
+        .cooldowns_mut()
+        .running(10, "", 4.0, 4.0);
     let s = |t: &str| Value::String(Arc::from(t));
     assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(p), I(10), s("")]), [F(0.0)]);
     assert_eq!(
@@ -8574,7 +8187,12 @@ fn get_ability_list_0x00673080_is_empty_for_anything_not_a_creature() {
     let c = ability_holder(&mut w, &[10]);
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().abilities.extend([10, 20]);
+    for a in [10, 20] {
+        w.get_mut(p)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, a);
+    }
     w.interface.quickbars.insert(p, Default::default());
     for o in [p, OBJECT_INVALID, 0x7777] {
         assert_eq!(ability_list(&mut w, o, 0, 0), Vec::<i32>::new(), "object {o}");

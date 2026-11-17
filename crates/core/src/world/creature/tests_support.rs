@@ -23,7 +23,7 @@ impl crate::world::game::Data for AddRows {
             (10, "AbilityType") => Some(1),
             (11, "AbilityType") => Some(2),
             (12, "AbilityType") => Some(0),
-            (13, "AbilityType") => Some(crate::game::combat::abilities::ITEM),
+            (13, "AbilityType") => Some(crate::game::abilities::held::ITEM),
             (14, "AbilityType") => Some(1),
             (100_051..=100_054, "AbilityType") => Some(3),
             (10 | 11, "GUIType") => Some(5),

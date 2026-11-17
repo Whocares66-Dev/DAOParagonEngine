@@ -6253,7 +6253,7 @@ fn can_equip_item_in_slot_0x006af630_an_unusable_item_is_2_in_any_slot_it_fits()
 #[test]
 fn can_equip_item_in_slot_0x006af630_a_heavy_off_hand_needs_the_pool_and_no_talent_to_refuse() {
     use crate::game::items::equipment::{EQUIP_OK, EQUIP_UNUSABLE};
-    let data = slot_tables(Some(crate::game::combat::abilities::TALENT));
+    let data = slot_tables(Some(crate::game::abilities::held::TALENT));
     let (mut w, c) = rigged(&data);
     let heavy = made(&mut w, HEAVY_BASE);
     let light = made(&mut w, LIGHT_BASE);
@@ -6272,11 +6272,14 @@ fn can_equip_item_in_slot_0x006af630_a_heavy_off_hand_needs_the_pool_and_no_tale
 #[test]
 fn can_equip_item_in_slot_0x006af630_the_talent_lets_a_pool_member_hold_a_heavy_off_hand() {
     use crate::game::items::equipment::{EQUIP_OK, HEAVY_OFF_HAND_ABILITY};
-    let data = slot_tables(Some(crate::game::combat::abilities::TALENT));
+    let data = slot_tables(Some(crate::game::abilities::held::TALENT));
     let (mut w, c) = rigged(&data);
     let heavy = made(&mut w, HEAVY_BASE);
     crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
-    w.get_mut(c).unwrap().abilities.add_ability(HEAVY_OFF_HAND_ABILITY);
+    w.get_mut(c).unwrap().abilities.give(
+        crate::game::abilities::held::AbilityType::Talent,
+        HEAVY_OFF_HAND_ABILITY,
+    );
     assert_eq!(slot_reason(&mut w, &data, c, heavy, SLOT_OFFHAND), EQUIP_OK);
 }
 
@@ -6285,14 +6288,17 @@ fn can_equip_item_in_slot_0x006af630_the_talent_lets_a_pool_member_hold_a_heavy_
 /// not let a pool member hold a heavy one-hander in the off hand.
 #[test]
 fn can_equip_item_in_slot_0x006af630_only_the_talent_vector_is_searched_for_3036() {
-    use crate::game::combat::abilities::ITEM;
+    use crate::game::abilities::held::ITEM;
     use crate::game::items::equipment::{EQUIP_UNUSABLE, HEAVY_OFF_HAND_ABILITY};
     for kind in [Some(ITEM), None] {
         let data = slot_tables(kind);
         let (mut w, c) = rigged(&data);
         let heavy = made(&mut w, HEAVY_BASE);
         crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
-        w.get_mut(c).unwrap().abilities.add_ability(HEAVY_OFF_HAND_ABILITY);
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give_by_table(&data, HEAVY_OFF_HAND_ABILITY);
         assert_eq!(
             slot_reason(&mut w, &data, c, heavy, SLOT_OFFHAND),
             EQUIP_UNUSABLE,
