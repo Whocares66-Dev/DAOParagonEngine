@@ -8,6 +8,16 @@ use crate::world::World;
 
 pub const GAMEMODE_CHANGE: i32 = 60;
 
+/// What the second take of a switch gave (`TakeRequest` 0x00640C60 called again at 0x00641DE9).
+enum SecondTake {
+    /// A request from the stack that replaces the first: its mode.
+    Request(GameMode),
+    /// A conversation the host is to accept and enter.
+    Conversation,
+    /// The take ended with nothing taken at a data mode's request with no data: the first request stands.
+    Ended,
+}
+
 impl World {
     pub fn switch_mode(&mut self, mode: GameMode, force: bool) {
         // -1 (GM_INVALID) asks for no mode: it goes straight to the base slot's store (0x0064165A), replacing a waiting base
@@ -103,8 +113,7 @@ impl World {
         self.interface.mode_requests.push_back(crate::gui::ModeRequest {
             mode,
             force,
-            cutscene: None,
-            conversation: None,
+            data: None,
         });
     }
 
@@ -120,8 +129,7 @@ impl World {
             self.interface.mode_requests.push_back(crate::gui::ModeRequest {
                 mode: GameMode::Dialog,
                 force: true,
-                cutscene: None,
-                conversation: Some(request),
+                data: Some(crate::gui::ModeData::Conversation(request)),
             });
         } else {
             self.conversation = Some(request);
@@ -149,7 +157,9 @@ impl World {
     pub fn drop_conversations(&mut self) {
         self.conversation = None;
         self.conversation_taken = false;
-        self.interface.mode_requests.retain(|r| r.conversation.is_none());
+        self.interface
+            .mode_requests
+            .retain(|r| !matches!(r.data, Some(crate::gui::ModeData::Conversation(_))));
     }
 
     /// A script's LoadCutscene (0x0066D3BF) asks for a cut to be loaded: the host reads it, and only a cut that loaded
@@ -169,8 +179,7 @@ impl World {
         self.interface.mode_requests.push_back(crate::gui::ModeRequest {
             mode: GameMode::Cutscene,
             force: true,
-            cutscene: Some((name, replacements)),
-            conversation: None,
+            data: Some(crate::gui::ModeData::Cutscene { name, replacements }),
         });
     }
 
@@ -277,22 +286,26 @@ impl World {
             if !request.force && request.mode == self.interface.game_mode {
                 continue;
             }
-            // A conversation's data is accepted by the host before the mode is entered (AcceptData runs ahead of the switch).
-            if let Some(conversation) = request.conversation {
-                self.conversation = Some(conversation);
-                self.conversation_taken = true;
+            // A mode that takes data (slot 0x24, the CALL at 0x00640DA4) and a request with none: the take answers 0 (0x00640DB4),
+            // the request already popped, and no switch is made by this take.
+            if request.mode.takes_request_data() && request.data.is_none() {
                 return;
             }
-            // A cutscene's data is its player (`GameModeCutsceneData::Create` 0x00692150 builds it, and a cut that fails to load
-            // asks for no mode: `Self::ask_cutscene`); `GameModeCutscene::AcceptData` (0x00691D20) takes data that is not one,
-            // or holds no player, as refused, and the take goes on to the next request.
-            match (request.mode, request.cutscene) {
-                (GameMode::Cutscene, None) => continue,
-                (_, Some((name, replacements))) => {
+            match request.data {
+                // A conversation's data is accepted by the host before the mode is entered (`AcceptData` runs ahead of the
+                // switch, the CALL at 0x00640DC6).
+                Some(crate::gui::ModeData::Conversation(conversation)) => {
+                    self.conversation = Some(conversation);
+                    self.conversation_taken = true;
+                    return;
+                }
+                // A cutscene's data is its player (`GameModeCutsceneData::Create` 0x00692150 builds it, and a cut that fails
+                // to load asks for no mode: `Self::ask_cutscene`).
+                Some(crate::gui::ModeData::Cutscene { name, replacements }) => {
                     self.cutscene = Some(name);
                     self.cutscene_replacements = replacements;
                 }
-                _ => {}
+                None => {}
             }
             self.switch_taken(request.mode, request.force, leave, false);
             return;
@@ -303,29 +316,33 @@ impl World {
     /// `TakeRequest` 0x00640C60 at 0x00641DE9):
     /// after the old mode's leave, a request that the leave put on the stack (a conversation's end action loading a cut)
     /// replaces the base request. The take is the same one (0x00640C60): the oldest on the stack, a request for the mode
-    /// being left unforced dropped, a cut with no player refused, a conversation accepted by the host before the enter. It
-    /// answers the mode and force of the request from the stack that replaces the first, `Some(None)` where a conversation
-    /// was accepted, which the host enters, or `None` where the stack gave none: the take's fall to the base slot is
+    /// being left unforced dropped, a data mode's request with no data ending the take, a conversation accepted by the host before the enter. It
+    /// answers what the stack gave ([`SecondTake`]): the request that replaces the first, the conversation the host is to enter where one
+    /// was accepted, the take's end, or `None` where every request was dropped: the take's fall to the base slot is
     /// [`Self::switch_taken`]'s.
-    fn second_take(&mut self, old: GameMode) -> Option<Option<(GameMode, bool)>> {
+    fn second_take(&mut self, old: GameMode) -> Option<SecondTake> {
         while let Some(request) = self.interface.mode_requests.pop_front() {
             if !request.force && request.mode == old {
                 continue;
             }
-            if let Some(conversation) = request.conversation {
-                self.conversation = Some(conversation);
-                self.conversation_taken = true;
-                return Some(None);
+            // The same take (0x00640C60): a data mode's request with no data ends it with 0, so the first request stands
+            // (0x00641DF0) and, the second take having read the stack, the base slot's force word is left (0x00641EB0).
+            if request.mode.takes_request_data() && request.data.is_none() {
+                return Some(SecondTake::Ended);
             }
-            match (request.mode, request.cutscene) {
-                (GameMode::Cutscene, None) => continue,
-                (_, Some((name, replacements))) => {
+            match request.data {
+                Some(crate::gui::ModeData::Conversation(conversation)) => {
+                    self.conversation = Some(conversation);
+                    self.conversation_taken = true;
+                    return Some(SecondTake::Conversation);
+                }
+                Some(crate::gui::ModeData::Cutscene { name, replacements }) => {
                     self.cutscene = Some(name);
                     self.cutscene_replacements = replacements;
                 }
-                _ => {}
+                None => {}
             }
-            return Some(Some((request.mode, request.force)));
+            return Some(SecondTake::Request(request.mode));
         }
         None
     }
@@ -415,15 +432,14 @@ impl World {
             }
             self.interface.base_force = false; // 0x00641EB7
         }
-        if let Some(second) = second {
-            match second {
-                Some((second_mode, _)) => mode = second_mode,
-                // The host accepts the conversation and enters the mode (`Self::enter_conversation`), the old mode already left.
-                None => {
-                    self.dialog_left = old == GameMode::Dialog;
-                    return;
-                }
+        match second {
+            Some(SecondTake::Request(second_mode)) => mode = second_mode,
+            // The host accepts the conversation and enters the mode (`Self::enter_conversation`), the old mode already left.
+            Some(SecondTake::Conversation) => {
+                self.dialog_left = old == GameMode::Dialog;
+                return;
             }
+            Some(SecondTake::Ended) | None => {}
         }
         self.interface.game_mode = mode;
         // A switch into a mode clears the camera rig's records (`ClearBehaviours` 0x006C4410 at 0x00641E7E), the explore
@@ -1152,14 +1168,13 @@ mod tests {
         w.interface.mode_requests.push_back(crate::gui::ModeRequest {
             mode: GameMode::Dialog,
             force: true,
-            cutscene: None,
-            conversation: Some(crate::gui::ConversationRequest {
+            data: Some(crate::gui::ModeData::Conversation(crate::gui::ConversationRequest {
                 owner: 7,
                 other: crate::scripting::value::OBJECT_INVALID,
                 tag: "talker".to_owned(),
                 file: "talk".to_owned(),
                 forced: false,
-            }),
+            })),
         });
         w.tick(1.0);
         assert!(w.conversation.is_some(), "the conversation is the host's to start");
@@ -1341,10 +1356,11 @@ mod tests {
         let mut w = World::default();
         w.switch_mode(GameMode::Explore, true);
         w.switch_mode(GameMode::Cutscene, true);
-        w.switch_mode(GameMode::Dialog, true);
+        crate::world::state::tests_support::ask_conversation(&mut w);
         w.switch_mode(GameMode::Combat, false);
         assert_eq!(w.interface.game_mode, GameMode::Cutscene);
         w.leave_cutscene();
+        w.enter_conversation(); // the host accepts the conversation the take handed it
         assert_eq!(w.interface.game_mode, GameMode::Dialog);
         assert!(w.interface.mode_requests.is_empty());
         assert_eq!(w.interface.base_mode, GameMode::Combat, "the base slot still waits");

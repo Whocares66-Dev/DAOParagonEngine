@@ -99,16 +99,38 @@ pub struct Notice {
     pub callback: String,
 }
 
-/// A request on the game-mode controller's stack (16 bytes: the mode, the mode it was asked in, the force, the mode's data;
-/// `GameModeController::SetGameMode` 0x006414A0): the mode and its force, and for a script's cutscene its data
-/// (`GameModeCutsceneData`: here the cut's name and LoadCutscene's replacements), which the take hands to the mode.
+/// A request on the game-mode controller's stack (`GameModeRequest`, 16 bytes: the mode, the mode it was asked in, the
+/// force, the mode's data; `GameModeController::SetGameMode` 0x006414A0). The request owns its one datum until the take
+/// hands it to the mode (`AcceptData`, slot 0x14, in `TakeRequest` 0x00640C60) or drops it with the request.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModeRequest {
     pub mode: GameMode,
     pub force: bool,
-    pub cutscene: Option<(String, Vec<(String, u32)>)>,
-    /// For a conversation, its data (`GameModeDialogData`): the host starts it as it is taken.
-    pub conversation: Option<ConversationRequest>,
+    /// The mode's data (the request's +0xC, a `GameModeData`), none where the request carries none.
+    pub data: Option<ModeData>,
+}
+
+/// What a request for a mode that takes data carries (`GameModeData` and its derived records). The front end's and the
+/// loading mode's records are not here: their popup and load kind are still fields of the interface, so a request for
+/// either is taken without a datum.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModeData {
+    /// `GameModeCutsceneData` (made by 0x00692150): the cut's name and LoadCutscene's replacements, which the host plays.
+    Cutscene {
+        name: String,
+        replacements: Vec<(String, u32)>,
+    },
+    /// `GameModeDialogData`: the conversation, which the host starts as the request is taken.
+    Conversation(ConversationRequest),
+}
+
+impl GameMode {
+    /// Whether a request for the mode must carry the datum this record models (slot 0x24, `TakesData`, asked in
+    /// `TakeRequest` at 0x00640DA4): the conversation and the cutscene. The front end and the loading mode take data in
+    /// the exe too; theirs is not in the request here ([`ModeData`]).
+    pub fn takes_request_data(self) -> bool {
+        matches!(self, GameMode::Dialog | GameMode::Cutscene)
+    }
 }
 
 /// A conversation asked for: its owner, its other party (`Conversation::Open`'s second id, 0x007EF310: +0x2C), the owner's
@@ -666,8 +688,7 @@ impl Interface {
         self.mode_requests.push_back(ModeRequest {
             mode,
             force,
-            cutscene: None,
-            conversation: None,
+            data: None,
         });
     }
 

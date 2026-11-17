@@ -201,7 +201,6 @@ fn entering_the_front_end_discards_the_queued_requests() {
 /// Property 3's data rule (`TakeRequest` 0x00640C60, the `return 0` after slot 0x24): a request for a mode that takes
 /// data, filed with none, is dropped and no switch is made that update; the request behind it is the next update's.
 #[test]
-#[ignore = "closed by the reshape: the take ends at a data mode's request with no data (take_mode_request_with goes on to the next request in the same take)"]
 fn a_data_modes_request_with_no_data_is_dropped_and_ends_the_take() {
     let mut w = World::default();
     w.interface.set_game_mode(GameMode::Cutscene, true);

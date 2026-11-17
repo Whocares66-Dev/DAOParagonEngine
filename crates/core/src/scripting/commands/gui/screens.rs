@@ -542,7 +542,7 @@ mod tests {
         assert_eq!(w.interface.mode_requests.len(), 1);
         let request = w.interface.mode_requests.front().unwrap();
         assert_eq!((request.mode, request.force), (GameMode::PartyPicker, false));
-        assert!(request.cutscene.is_none() && request.conversation.is_none());
+        assert!(request.data.is_none());
         assert!(
             !w.interface.base_pending,
             "the picker is no base mode: the base slot is untouched"
@@ -918,7 +918,7 @@ mod tests {
         assert_eq!(w.interface.game_mode, GameMode::Explore);
         let request = w.interface.mode_requests.front().expect("the request filed");
         assert_eq!((request.mode, request.force), (GameMode::PartyPicker, false));
-        assert!(request.cutscene.is_none() && request.conversation.is_none());
+        assert!(request.data.is_none());
     }
 
     /// `XOR EAX,EAX` at 0x0065E516: 0, nothing pushed, the cell beneath the mode untouched.

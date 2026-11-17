@@ -1956,9 +1956,10 @@ mod tests {
         let mut w = World::default();
         w.switch_mode(GameMode::Explore, true);
         w.switch_mode(GameMode::Cutscene, true);
-        w.switch_mode(GameMode::Dialog, true);
+        crate::world::state::tests_support::ask_conversation(&mut w);
         assert!(w.world_held());
         w.leave_cutscene();
+        w.enter_conversation(); // the host accepts the conversation the take handed it
         assert_eq!(w.interface.game_mode, GameMode::Dialog);
         assert!(!w.world_held());
     }

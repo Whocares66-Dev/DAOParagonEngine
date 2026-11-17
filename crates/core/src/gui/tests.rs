@@ -1772,13 +1772,14 @@ fn a_request_made_in_a_cutscene_waits_for_its_end() {
     told(&mut world);
     // A second cut waits too (C5: `IsFinished` 0x006922D0 holds the take until the first has ended).
     assert!(world.mode_request_waits(GameMode::Dialog) && world.mode_request_waits(GameMode::Cutscene));
-    world.switch_mode(GameMode::Dialog, true);
+    crate::world::state::tests_support::ask_conversation(&mut world);
     world.switch_mode(GameMode::Combat, false);
     assert_eq!(world.interface.game_mode, GameMode::Cutscene);
     assert!(world.world_held(), "the hold stands");
     assert!(told(&mut world).is_empty());
     // The cut's end (the host's).
     world.switch_mode(GameMode::Explore, true);
+    world.enter_conversation(); // the host accepts the conversation the take handed it
     assert_eq!(world.interface.game_mode, GameMode::Dialog);
     assert!(!world.world_held());
     assert_eq!(told(&mut world), [(change, GameMode::Dialog, vec![GameMode::Cutscene])]);

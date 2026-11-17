@@ -24,3 +24,17 @@ pub(crate) fn due(w: &World, kind: i32) -> f64 {
         .map(|(_, q)| q.at)
         .unwrap()
 }
+
+/// A conversation asked for with its data, as `GameModeController::SetGameMode(4, force, data)` files one (0x006414A0):
+/// under a mode that takes no request it waits on the stack, and the take hands it to the host, which enters the mode
+/// with `World::enter_conversation`.
+pub(crate) fn ask_conversation(w: &mut crate::world::World) {
+    let owner = w.hero();
+    w.ask_conversation(crate::gui::ConversationRequest {
+        owner,
+        other: crate::scripting::value::OBJECT_INVALID,
+        tag: "talker".to_owned(),
+        file: "talk".to_owned(),
+        forced: false,
+    });
+}
