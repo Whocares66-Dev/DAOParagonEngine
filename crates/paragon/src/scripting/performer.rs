@@ -1416,7 +1416,7 @@ pub(super) fn idle_twitch(
 ) {
     let frame_ms = paragon_core::ai::ai_slice::ms_of(time.delta_secs());
     let party = paragon_core::animation::idle_twitch::Party {
-        controlled: paragon_core::game::party::controlled(&world.0),
+        controlled: paragon_core::game::party::selection::controlled(&world.0),
         mode: world.0.interface.game_mode,
     };
     // The creature's command ends since its last turn (`EndShared` rolls the countdown again at once).
@@ -1626,7 +1626,7 @@ pub(crate) const MOVE_BLEND: Duration = Duration::from_millis(250);
 /// a camera's (0x007D3A10, `Playing::lod_position`; the player has set the layout's +0x580, 0x007E3DFE, so nothing else writes it), and in play the explore camera's focus, not its eye (seen in play,
 /// 2026-10-23, Eluvian's frame capture in the camp: in the tactical view Bodahn, 2 m from the hero and 19 m from the
 /// eye, kept his level 0 models, and Shale, 13 m from the panned focus and 6 m from the hero, had his level 2 head;
-/// its copy is the module update's, after the pass, so the pass reads the previous frame's focus: `ChunkOrigin`, ChunkManager::Update 0x005CA1B0), the band of it (`paragon_core::game::party::band_of`: 10 and 29 m, a cutscene 19 and 39), stored on the
+/// its copy is the module update's, after the pass, so the pass reads the previous frame's focus: `ChunkOrigin`, ChunkManager::Update 0x005CA1B0), the band of it (`paragon_core::rendering::lod_band::band_of`: 10 and 29 m, a cutscene 19 and 39), stored on the
 /// creature; a change runs UpdateAILevel at once (`set_band`), and the band is the level of detail its models are drawn
 /// at (model_lod.rs). The distance (0x006170F0, read 2026-10-23) is x1.5 for a creature under 0.7 of a man's size and
 /// x0.5 over 2, the size sqrt((2 PerSpace)^2 + Height^2) of its apr_base row (Height_F for a woman: CAppearance
@@ -1638,7 +1638,7 @@ pub(crate) const MOVE_BLEND: Duration = Duration::from_millis(250);
 /// band 2's outer edge is band 0 whatever its distance (0x00618A90). A placeable is in the pass too (it is scene-controlled, `CCObject::SetSceneControlled` 0x00698E50, as its
 /// model loads, `CCPlaceable::LoadModel` 0x00752600, and an inactive object leaves the list, `CCObject::SetActive`
 /// 0x00698CD0): its distance is the same 3-D one to its model, a door's x0.5 (the placeable's BaseType +0x638 is 1,
-/// 0x00617240), and the pass only shows or hides it (`paragon_core::game::party::shown_at`); the band an object is put in is used for a
+/// 0x00617240), and the pass only shows or hides it (`paragon_core::world::objects::scene::shown_at`); the band an object is put in is used for a
 /// creature alone here. Not modelled: the bands' cost cap.
 pub(super) fn lod_bands(
     time: Res<Time>,
@@ -1697,7 +1697,7 @@ pub(super) fn lod_bands(
         let mut list = Vec::new();
         // A placeable with no model drawn is not in the list (it is scene-controlled as its model loads), nor is an inactive
         // object, so the pass gives it no band and no AI level change while it is inactive.
-        for id in paragon_core::game::party::scene_controlled_list(w, |id| shown.contains_key(&id)) {
+        for id in paragon_core::world::objects::scene::scene_controlled_list(w, |id| shown.contains_key(&id)) {
             let Some(o) = w.get(id) else { continue };
             let creature = o.kind == paragon_core::world::ObjectType::Creature;
             let (look, model) = shown
@@ -1814,9 +1814,9 @@ pub(super) fn lod_bands(
 
 /// The fades of the scene's objects each frame (`CCObject::UpdateFade` 0x00695A90, from the client AI master's update, paused
 /// or not): an object the band pass hid leaves the scene when its half second is over. The render clock's, not the
-/// game's (`paragon_core::game::party::tick_scene`).
+/// game's (`paragon_core::world::objects::scene::tick_scene`).
 pub(super) fn scene_fades(time: Res<Time>, real: Res<Time<Real>>, mut world: ResMut<ScriptWorld>) {
-    paragon_core::game::party::tick_scene(&mut world.0, real.delta_secs(), time.delta_secs());
+    paragon_core::world::objects::scene::tick_scene(&mut world.0, real.delta_secs(), time.delta_secs());
 }
 
 /// PARAGON_ANIM_TRACE: each creature's main clip as it changes, by its anim_base row, in the log ("anim <t> s: object <id>

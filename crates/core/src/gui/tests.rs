@@ -1088,12 +1088,12 @@ fn autosave_0x00660b20_pops_and_pushes_nothing() {
 #[test]
 fn autosave_0x00660b20_asks_the_host_once_per_call() {
     let mut world = World::default();
-    assert!(!crate::game::party::take_autosave(&mut world));
+    assert!(!crate::gui::interface_queues::take_autosave(&mut world));
     do_auto_save(&mut world, vec![]);
-    assert!(crate::game::party::take_autosave(&mut world));
-    assert!(!crate::game::party::take_autosave(&mut world));
+    assert!(crate::gui::interface_queues::take_autosave(&mut world));
+    assert!(!crate::gui::interface_queues::take_autosave(&mut world));
     do_auto_save(&mut world, vec![]);
-    assert!(crate::game::party::take_autosave(&mut world));
+    assert!(crate::gui::interface_queues::take_autosave(&mut world));
 }
 
 /// The proxy asks the mode controller at once (0x006CB740), which refuses no mode but loading's states 2 and 3: combat,
@@ -1104,11 +1104,11 @@ fn autosave_0x00660b20_is_taken_in_every_mode_away_from_a_load() {
     for mode in [GameMode::Combat, GameMode::Dead, GameMode::Dialog, GameMode::Cutscene] {
         world.switch_mode(mode, true);
         do_auto_save(&mut world, vec![]);
-        assert!(crate::game::party::take_autosave(&mut world), "mode {mode:?}");
+        assert!(crate::gui::interface_queues::take_autosave(&mut world), "mode {mode:?}");
     }
     world.begin_loading(7);
     do_auto_save(&mut world, vec![]);
-    assert!(crate::game::party::take_autosave(&mut world));
+    assert!(crate::gui::interface_queues::take_autosave(&mut world));
 }
 
 /// DisplayPortraitMessage (`ScriptCommand::DISPLAYPORTRAITMESSAGE` 0x00661F40) over the given cells (pushed in order, so the
@@ -1319,12 +1319,15 @@ fn autosave_0x00660b20_is_refused_around_a_load() {
     for kind in [2, 3] {
         world.begin_loading(kind);
         do_auto_save(&mut world, vec![]);
-        assert!(!crate::game::party::take_autosave(&mut world), "loading state {kind}");
+        assert!(
+            !crate::gui::interface_queues::take_autosave(&mut world),
+            "loading state {kind}"
+        );
     }
     world.switch_mode(GameMode::Explore, true);
     world.area_transition = Some(("a".into(), "w".into()));
     do_auto_save(&mut world, vec![]);
-    assert!(!crate::game::party::take_autosave(&mut world));
+    assert!(!crate::gui::interface_queues::take_autosave(&mut world));
 }
 
 #[test]
@@ -3140,7 +3143,7 @@ fn atmosphere_colours_clear_abilities_completion() {
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     // The controlled creature in an area (`GetControlledArea` 0x0062FD10 finds it), for the sky commands to act.
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-    let controlled = crate::game::party::controlled(&w);
+    let controlled = crate::game::party::selection::controlled(&w);
     crate::world::add_to_object_lists(&mut w, controlled, area);
     // SetAtmosphereRGB: the sun's colour taken; any other parameter fails the script.
     call(&mut w, c, SET_ATMOSPHERE_RGB, &[I(20), F(1.0), F(0.5), F(0.0)]);
@@ -3912,8 +3915,8 @@ fn revealcurrentmap_0x00665030_reveals_the_controlled_not_the_heros_area() {
     let theirs = world.add(ObjectType::Area, "b", "b", world.module(), Vec3::ZERO);
     world.get_mut(hero).unwrap().area = heros;
     let alf = world.add(ObjectType::Creature, "alf", "alf", theirs, Vec3::ZERO);
-    crate::game::party::set_selection(&mut world, alf, false);
-    assert_eq!(crate::game::party::controlled(&world), alf);
+    crate::game::party::selection::set_selection(&mut world, alf, false);
+    assert_eq!(crate::game::party::selection::controlled(&world), alf);
     reveal_current_map(&mut world);
     assert_eq!(world.interface.revealed_maps, [theirs]);
 }
@@ -3934,7 +3937,7 @@ fn revealcurrentmap_0x00665030_needs_a_controlled_creature_in_an_area() {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     world.get_mut(hero).unwrap().area = area;
     world.party_state.selection.clear();
-    assert_eq!(crate::game::party::controlled(&world), OBJECT_INVALID);
+    assert_eq!(crate::game::party::selection::controlled(&world), OBJECT_INVALID);
     reveal_current_map(&mut world);
     assert!(world.interface.revealed_maps.is_empty());
 }
@@ -5690,7 +5693,7 @@ fn the_sky_commands_do_nothing_without_a_controlled_area() {
     w.party_state.selection = vec![controlled];
     let module = w.module();
     w.get_mut(controlled).unwrap().area = module;
-    assert_eq!(crate::game::party::get_controlled_area(&w), None);
+    assert_eq!(crate::game::party::selection::get_controlled_area(&w), None);
     w.interface.atmosphere.push((3, [0.25, 0.0, 0.0]));
     let before = w.interface.atmosphere.clone();
     run(
@@ -5743,7 +5746,7 @@ fn the_sky_takes_float_parameters_only_and_a_reset_restores_it() {
     let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
     w.party_state.selection.push(hero);
     // The controlled creature in that area (`GetControlledArea` 0x0062FD10 finds it), for the sky commands to act.
-    let controlled = crate::game::party::controlled(&w);
+    let controlled = crate::game::party::selection::controlled(&w);
     crate::world::add_to_object_lists(&mut w, controlled, area);
     let set = |param: i32| {
         vec![

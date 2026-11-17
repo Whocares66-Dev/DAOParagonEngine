@@ -197,7 +197,7 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
     if !has_party_data(f.world, o) {
         return;
     }
-    let controlled = crate::game::party::controlled(f.world);
+    let controlled = crate::game::party::selection::controlled(f.world);
     if controlled != o && f.world.interface.selected_char != Some(o) {
         return;
     }
@@ -273,10 +273,10 @@ pub fn update_quickbars_in_client_update(f: &mut Functions<'_>, seconds: f32) {
 /// last pass (`AbilityChains::RefreshReadyFlags` 0x0062E7D0, `CollectEntriesNotIn` 0x0062E2C0). Neither is ported and the
 /// instances' IsWarning (+0x98) is not kept, so the tree answers `PendingActivation` 0 (tree.rs).
 pub fn update_quickbars(f: &mut Functions<'_>) {
-    let members = if crate::game::party::in_camp(f.world) {
-        crate::game::party::pool(f.world)
+    let members = if crate::game::party::membership::in_camp(f.world) {
+        crate::game::party::membership::pool(f.world)
     } else {
-        crate::game::party::members_in_order(f.world)
+        crate::game::party::membership::members_in_order(f.world)
     };
     // The once flag of the money event (0x0062FEBB): set at the first member whose purse was written.
     let mut money_told = false;
@@ -289,9 +289,9 @@ pub fn update_quickbars(f: &mut Functions<'_>) {
             // stands still, takes a member's changed effects here.
             crate::game::creature_update::refresh_pool_member_state(f.world, f.data, o);
             // 0x0062FE98: the Money attribute's change byte, cleared as it is tested; the event once per pass.
-            if crate::game::party::selection::take_money_changed(f.world, o) && !money_told {
+            if crate::game::party::member_gui_stats::take_money_changed(f.world, o) && !money_told {
                 money_told = true;
-                crate::game::party::selection::announce_money(f.world, o);
+                crate::game::party::member_gui_stats::announce_money(f.world, o);
             }
         }
     }
@@ -1082,7 +1082,7 @@ mod tests {
         fn new() -> Self {
             let (mut w, _) = world();
             let hero = w.hero();
-            crate::game::party::set_selection(&mut w, hero, false);
+            crate::game::party::selection::set_selection(&mut w, hero, false);
             w.interface.quickbars.insert(hero, Quickbar::default());
             let module = w.module();
             let ops = vec![
@@ -1956,7 +1956,7 @@ mod tests {
     fn refresh_bar(current: i32, slots: &[((i32, i32), QuickSlot)]) -> (World, u32) {
         let (mut w, _) = world();
         let hero = w.hero();
-        crate::game::party::set_selection(&mut w, hero, false);
+        crate::game::party::selection::set_selection(&mut w, hero, false);
         let bar = Quickbar {
             current,
             slots: slots.iter().cloned().collect(),
@@ -2337,11 +2337,15 @@ mod tests {
         let (mut w, area) = world();
         let hero = w.hero();
         w.get_mut(hero).unwrap().active = true;
-        crate::game::party::restore_follower_state(&mut w, hero, crate::game::party::ACTIVE);
+        crate::game::party::membership::restore_follower_state(&mut w, hero, crate::game::party::membership::ACTIVE);
         let member = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
-        crate::game::party::restore_follower_state(&mut w, member, crate::game::party::ACTIVE);
+        crate::game::party::membership::restore_follower_state(&mut w, member, crate::game::party::membership::ACTIVE);
         let benched = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
-        crate::game::party::restore_follower_state(&mut w, benched, crate::game::party::AVAILABLE);
+        crate::game::party::membership::restore_follower_state(
+            &mut w,
+            benched,
+            crate::game::party::membership::AVAILABLE,
+        );
         (w, hero, member, benched)
     }
 
@@ -2353,7 +2357,7 @@ mod tests {
     /// The money events queued, as (target, creator, ints).
     fn money_events(w: &mut World) -> Vec<(u32, u32, Vec<i32>)> {
         std::iter::from_fn(|| w.next_due_to())
-            .filter(|(_, q)| q.event.kind == crate::game::party::selection::PARTY_MONEY_CHANGED)
+            .filter(|(_, q)| q.event.kind == crate::game::party::member_gui_stats::PARTY_MONEY_CHANGED)
             .map(|(to, q)| (to, q.event.creator, q.event.ints))
             .collect()
     }
@@ -2451,9 +2455,9 @@ mod tests {
     fn update_member_gui_stats_0x0062fd60_skips_an_id_that_is_no_creature() {
         let (mut w, hero, member, _) = gui_party();
         let gone = w.add(ObjectType::Creature, "g", "g", w.get(hero).unwrap().area, Vec3::ZERO);
-        crate::game::party::restore_follower_state(&mut w, gone, crate::game::party::ACTIVE);
+        crate::game::party::membership::restore_follower_state(&mut w, gone, crate::game::party::membership::ACTIVE);
         let late = w.add(ObjectType::Creature, "l", "l", w.get(hero).unwrap().area, Vec3::ZERO);
-        crate::game::party::restore_follower_state(&mut w, late, crate::game::party::ACTIVE);
+        crate::game::party::membership::restore_follower_state(&mut w, late, crate::game::party::membership::ACTIVE);
         w.destroy(gone);
         w.set_money(hero, 3);
         update_quickbars(&mut Functions::new(&mut w));

@@ -2738,7 +2738,7 @@ fn of_group(w: &mut World, c: u32, group: i32, at: f32) -> u32 {
 fn the_party_perceives_no_hostile_when_no_member_lists_one() {
     let mut w = World::default();
     let c = creature(&mut w);
-    crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
+    crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
     let hero = w.hero();
     let friend = of_group(&mut w, c, 0, 3.0);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
@@ -2753,7 +2753,7 @@ fn the_party_perceives_no_hostile_when_no_member_lists_one() {
 fn any_active_member_perceiving_a_hostile_holds_the_party() {
     let mut w = World::default();
     let c = creature(&mut w);
-    crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
+    crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
     let hero = w.hero();
     let foe = of_group(&mut w, c, 1, 5.0);
     w.get_mut(c).unwrap().creature.perceived.push(foe);
@@ -2772,7 +2772,7 @@ fn any_active_member_perceiving_a_hostile_holds_the_party() {
 fn only_the_active_party_s_perception_counts() {
     let mut w = World::default();
     let c = creature(&mut w);
-    crate::game::party::set_follower_state(&mut w, c, crate::game::party::AVAILABLE);
+    crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::AVAILABLE);
     let hero = w.hero();
     let foe = of_group(&mut w, c, 1, 5.0);
     let outsider = of_group(&mut w, c, 0, 2.0);
@@ -2780,7 +2780,7 @@ fn only_the_active_party_s_perception_counts() {
     w.get_mut(outsider).unwrap().creature.perceived.push(foe);
     assert_eq!(call(&mut w, hero, IS_PERCEIVING_HOSTILES, &[O(outsider)]), [I(1)]);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
-    crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
+    crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(1)]);
 }
 
@@ -2861,7 +2861,7 @@ fn each_number_answered_once() {
         crate::world::game::arity,
         crate::world::creature::arity,
         crate::game::combat::functions::arity,
-        crate::game::party::arity,
+        crate::game::party::script_commands::arity,
     ];
     for command in 0..=1000u16 {
         let n = modules.iter().filter(|a| a(command).is_some()).count();
@@ -3379,7 +3379,7 @@ fn tactics_of_no_object_is_none() {
     w.get_mut(c)
         .unwrap()
         .state
-        .insert("follower_state", crate::game::party::AVAILABLE);
+        .insert("follower_state", crate::game::party::membership::AVAILABLE);
     w.destroy(c);
     assert_eq!(tactics_of(&w, c), None);
     assert_eq!(tactics_of(&w, OBJECT_INVALID), None);
@@ -3395,8 +3395,8 @@ fn tactics_of_a_non_creature_is_none() {
     w.get_mut(i)
         .unwrap()
         .state
-        .insert("follower_state", crate::game::party::AVAILABLE);
-    assert!(crate::game::party::in_pool(&w, i));
+        .insert("follower_state", crate::game::party::membership::AVAILABLE);
+    assert!(crate::game::party::membership::in_pool(&w, i));
     assert_eq!(tactics_of(&w, i), None);
 }
 
@@ -3410,7 +3410,7 @@ fn tactics_of_a_pool_creature_is_its_own() {
         w.get_mut(o)
             .unwrap()
             .state
-            .insert("follower_state", crate::game::party::AVAILABLE);
+            .insert("follower_state", crate::game::party::membership::AVAILABLE);
     }
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(2), I(0)]);
     call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(2), I(1), I(3), I(5), I(4), I(6)]);
@@ -3427,7 +3427,7 @@ fn tactics_of_a_pool_creature_is_its_own() {
 fn tactics_of_a_creature_outside_the_pool_is_none() {
     let mut w = World::default();
     let c = creature(&mut w);
-    assert!(!crate::game::party::in_pool(&w, c));
+    assert!(!crate::game::party::membership::in_pool(&w, c));
     assert_eq!(tactics_of(&w, c), None);
 }
 
@@ -4417,7 +4417,7 @@ fn has_lootable_items_0x006a90d0_a_pool_members_purse_and_backpack_are_the_party
     let mut w = World::default();
     let hero = w.hero();
     let party = w.party();
-    assert!(crate::game::party::in_pool(&w, hero));
+    assert!(crate::game::party::membership::in_pool(&w, hero));
     assert!(w.get(hero).unwrap().inventory.is_empty());
     assert!(!super::body_bag::has_loot(&w, w.get(hero).unwrap()));
     let shared = item(&mut w, party, true);
@@ -6280,7 +6280,7 @@ fn get_can_die_permanently_no_perm_death_answers_zero() {
     w.get_mut(c)
         .unwrap()
         .state
-        .insert("follower_state", crate::game::party::AVAILABLE);
+        .insert("follower_state", crate::game::party::membership::AVAILABLE);
     assert_eq!(can_die_permanently(&mut w, c, c), [I(0)]);
 }
 
@@ -6293,7 +6293,7 @@ fn get_can_die_permanently_a_pool_member_cannot() {
     w.get_mut(c)
         .unwrap()
         .state
-        .insert("follower_state", crate::game::party::ACTIVE);
+        .insert("follower_state", crate::game::party::membership::ACTIVE);
     assert_eq!(can_die_permanently(&mut w, c, c), [I(0)]);
 }
 
@@ -6311,7 +6311,11 @@ fn get_can_die_permanently_the_hero_cannot() {
 /// Every pool state answers 0; a follower taken out of the pool (state 0) answers 1 again.
 #[test]
 fn get_can_die_permanently_every_pool_state_cannot_and_out_of_it_can() {
-    use crate::game::party::{ACTIVE, AVAILABLE, LOCKED_ACTIVE, SUSPENDED, UNAVAILABLE};
+    use crate::game::party::membership::ACTIVE;
+    use crate::game::party::membership::AVAILABLE;
+    use crate::game::party::membership::LOCKED_ACTIVE;
+    use crate::game::party::membership::SUSPENDED;
+    use crate::game::party::membership::UNAVAILABLE;
     let mut w = World::default();
     let c = creature(&mut w);
     for state in [ACTIVE, AVAILABLE, UNAVAILABLE, SUSPENDED, LOCKED_ACTIVE] {
@@ -6357,14 +6361,14 @@ fn get_can_die_permanently_changes_nothing() {
     w.get_mut(a)
         .unwrap()
         .state
-        .insert("follower_state", crate::game::party::AVAILABLE);
+        .insert("follower_state", crate::game::party::membership::AVAILABLE);
     w.get_mut(c).unwrap().state.insert("no_perm_death", 1);
     let states = |w: &World| [c, a].map(|o| w.get(o).unwrap().state.clone());
-    let before = (states(&w), crate::game::party::pool(&w));
+    let before = (states(&w), crate::game::party::membership::pool(&w));
     for o in [c, a, w.hero()] {
         can_die_permanently(&mut w, c, o);
     }
-    assert_eq!((states(&w), crate::game::party::pool(&w)), before);
+    assert_eq!((states(&w), crate::game::party::membership::pool(&w)), before);
 }
 
 /// A save's tactics put back: refused for a creature with no tactics object (outside the pool), else the scripts read
@@ -6844,7 +6848,7 @@ fn tactics_slots_and_abilities_tell_the_party_when_asked() {
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(3), I(1)]);
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(8), I(1)]);
     assert_eq!(
-        crate::game::party::take_alert_requests(&mut w),
+        crate::gui::interface_queues::take_alert_requests(&mut w),
         [
             TacticsSlots { creature: c, gained: 2 },
             TacticsSlots { creature: c, gained: 5 }
@@ -6854,7 +6858,7 @@ fn tactics_slots_and_abilities_tell_the_party_when_asked() {
     let hero = w.hero();
     call_abi(&mut w, ADD_ABILITY, &[O(hero), I(100), I(0)]);
     assert!(
-        crate::game::party::take_alert_requests(&mut w).is_empty(),
+        crate::gui::interface_queues::take_alert_requests(&mut w).is_empty(),
         "no banner without the flag"
     );
     call_abi(&mut w, ADD_ABILITY, &[O(hero), I(101), I(1)]);
@@ -6862,7 +6866,7 @@ fn tactics_slots_and_abilities_tell_the_party_when_asked() {
     call_abi(&mut w, ADD_ABILITY, &[O(hero), I(103), I(1)]);
     let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO);
     call_abi(&mut w, ADD_ABILITY, &[O(stranger), I(110), I(1)]);
-    let banners = crate::game::party::take_alert_requests(&mut w);
+    let banners = crate::gui::interface_queues::take_alert_requests(&mut w);
     assert!(
         matches!(banners[..], [UberAbility { creature, ability: 101, kind: 2, name: 777, .. }] if creature == hero),
         "{banners:?}"
@@ -8733,7 +8737,7 @@ fn tracking_member(w: &mut World, c: u32) -> u32 {
     let area = w.get(c).unwrap().area;
     let m = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
     let o = w.get_mut(m).unwrap();
-    o.state.insert("follower_state", crate::game::party::ACTIVE);
+    o.state.insert("follower_state", crate::game::party::membership::ACTIVE);
     o.abilities
         .extend([crate::game::combat::perception::SURVIVAL_ABILITY + 3]);
     o.properties.insert((HEALTH, crate::world::properties::BASE), 50.0);

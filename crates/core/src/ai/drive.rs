@@ -200,14 +200,14 @@ pub fn drive(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
     let started = live.flag(FLAG_STARTED);
     let refreshed = live.flag(FLAG_REFRESHED);
     let mut apply = refreshed || !started || matches!(mover, Mover::Moving);
-    if crate::game::party::in_party(f.world, object) {
-        apply &= crate::game::party::controlled(f.world) == object;
+    if crate::game::party::membership::in_party(f.world, object) {
+        apply &= crate::game::party::selection::controlled(f.world) == object;
     }
     if let Some(c) = f.world.get_mut(object).and_then(|o| o.current.as_mut()) {
         c.set_flag(FLAG_REFRESHED, false);
         c.set_flag(FLAG_STARTED, true);
     }
-    let in_party = crate::game::party::in_party(f.world, object);
+    let in_party = crate::game::party::membership::in_party(f.world, object);
     let weapon_mode = (!started).then(|| live.ints.get(MOVEMENT_MODE).copied().unwrap_or(0));
     if !started {
         f.cancel_auto_modals(object);
@@ -723,8 +723,8 @@ mod tests {
     /// A creature in the party (ACTIVE) that the player controls (the selection's first).
     fn controlled_member(world: &mut World) -> u32 {
         let c = creature(world);
-        crate::game::party::set_follower_state(world, c, crate::game::party::ACTIVE);
-        crate::game::party::set_selection(world, c, false);
+        crate::game::party::membership::set_follower_state(world, c, crate::game::party::membership::ACTIVE);
+        crate::game::party::selection::set_selection(world, c, false);
         c
     }
 
@@ -913,10 +913,10 @@ mod tests {
         let mut w = World::default();
         let c = controlled_member(&mut w);
         let other = creature(&mut w);
-        crate::game::party::set_follower_state(&mut w, other, crate::game::party::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, other, crate::game::party::membership::ACTIVE);
         steer_drive(&mut w, c, 0.0, steer(0.0, false));
         started(&mut w, c);
-        crate::game::party::set_selection(&mut w, other, false);
+        crate::game::party::selection::set_selection(&mut w, other, false);
         let mut f = Functions::new(&mut w);
         let first = drive(&mut f, c, Mover::Moving).unwrap();
         assert!(first.apply.is_none(), "first run, not controlled");

@@ -1396,9 +1396,9 @@ pub fn handle_message_char_gen_save_info_message(
 /// hero deleted where there is one (its deleting destructor, slot 0, at 0x0069E14B; none skips it, 0x0069E141), the pool and
 /// the party deleted (`DestroyParty` 0x0069DDA0) and a new party made (`CreateParty(-1)` 0x0069D200), then the hero made
 /// afresh as a new game makes it (`LoadFromSavegame(NULL)` 0x0069DBB0 with no game loading: `CreateHero(-1, no record,
-/// NULL)` 0x0069D910, [`crate::game::party::selection::create_hero`]: `load_template` lays [`crate::game::party::selection::DEFAULT_PLAYER`]
+/// NULL)` 0x0069D910, [`crate::game::party::player::create_hero`]: `load_template` lays [`crate::game::party::player::DEFAULT_PLAYER`]
 /// over the new creature and answers whether it could, the hero deleted where it could not; then
-/// [`crate::game::party::selection::load_from_savegame`]: `RaiseEntryEvents` 0x0069DA70 where the party's hero is there, none
+/// [`crate::game::party::player::load_from_savegame`]: `RaiseEntryEvents` 0x0069DA70 where the party's hero is there, none
 /// where the template's load left none). Answers the new hero's id, which is no object once a failed load has deleted it.
 pub fn reset_for_char_gen(
     world: &mut crate::world::World,
@@ -1409,13 +1409,13 @@ pub fn reset_for_char_gen(
     if world.get(old).is_some() {
         world.destroy(old);
     }
-    crate::game::party::destroy_party(world);
+    crate::game::party::player::destroy_party(world);
     world.create_party();
-    crate::game::party::selection::create_hero(world, load_template);
+    crate::game::party::player::create_hero(world, load_template);
     let hero = world.hero();
     // The rest of `LoadFromSavegame(NULL)` (0x0069E161): the party's hero must be there for its entry events; the answer
     // is dropped (the exe's call returns nothing, 0x0069E166).
-    crate::game::party::selection::load_from_savegame(world);
+    crate::game::party::player::load_from_savegame(world);
     hero
 }
 
@@ -1670,8 +1670,8 @@ pub struct SavedHero {
 /// - The save must have the hero's record and the party's (0x0069DF57, 0x0069DF70), else nothing is done.
 /// - The hero is deleted where there is one (0x0069DF90), the pool and the party deleted and a new party made
 ///   (`DestroyParty` 0x0069DDA0, `CreateParty(-1)` 0x0069D200), and the hero made from the record (`CreateHero(-1, record,
-///   NULL)` 0x0069D910, [`crate::game::party::selection::create_hero`]: `load_hero` lays the template, the record's
-///   ([`crate::game::party::selection::hero_template`]), and the saved creature over the new one and answers whether that worked;
+///   NULL)` 0x0069D910, [`crate::game::party::player::create_hero`]: `load_hero` lays the template, the record's
+///   ([`crate::game::party::player::hero_template`]), and the saved creature over the new one and answers whether that worked;
 ///   `CreateHero` deletes a hero that failed, and 0x0069DFCA tests what it answered).
 /// - A party left with no member (`CCParty` 0x0062F9D0 at 0x0069DFC1: the record's follower state did not make the hero
 ///   one) gets the hero as one: its script player_core (0x0069DFCE, creature +0x26C) and `SetFollowerState(hero, ACTIVE)`
@@ -1696,13 +1696,13 @@ pub fn create_hero_from_chargen(
     if world.get(old).is_some() {
         world.destroy(old);
     }
-    crate::game::party::destroy_party(world);
+    crate::game::party::player::destroy_party(world);
     world.create_party();
-    let made = crate::game::party::selection::create_hero(world, load_hero).is_some();
+    let made = crate::game::party::player::create_hero(world, load_hero).is_some();
     let hero = world.hero();
     let joined = |w: &crate::world::World| {
         let set = w.get(hero).is_some_and(|h| h.state.contains_key("follower_state"));
-        crate::game::party::members(w)
+        crate::game::party::membership::members(w)
             .into_iter()
             .any(|m| w.get(m).is_some() && (m != hero || set))
     };
@@ -1711,7 +1711,7 @@ pub fn create_hero_from_chargen(
             if let Some(h) = world.get_mut(hero) {
                 h.script = "player_core".into();
             }
-            crate::game::party::set_follower_state(world, hero, crate::game::party::ACTIVE);
+            crate::game::party::membership::set_follower_state(world, hero, crate::game::party::membership::ACTIVE);
         }
         if !joined(world) {
             return false;
@@ -1728,7 +1728,7 @@ pub fn create_hero_from_chargen(
     if appearance_only {
         return true;
     }
-    crate::game::party::selection::raise_entry_events(world, hero);
+    crate::game::party::player::raise_entry_events(world, hero);
     // No module: no IMPORT_HERO (0x0069E090).
     let module = world.module();
     if world.get(module).is_none() {
@@ -4304,7 +4304,7 @@ mod tests {
             1,
             Vec3::ZERO,
         );
-        crate::game::party::restore_follower_state(&mut w, follower, 1);
+        crate::game::party::membership::restore_follower_state(&mut w, follower, 1);
         let aoe = w.add(crate::world::ObjectType::AreaOfEffect, "aura", "", 1, Vec3::ZERO);
         w.get_mut(aoe).unwrap().aoe.as_mut().unwrap().owner = follower;
         let party = w.party();
@@ -4331,7 +4331,7 @@ mod tests {
             (1.0, false),
             "a new party's map settings (0x0069D200)"
         );
-        assert_eq!(crate::game::party::members(&w), [hero]);
+        assert_eq!(crate::game::party::membership::members(&w), [hero]);
         assert_eq!(w.play_time() as i32, 0, "ResetPlayTime");
         assert!(w.has_queued(8), "ENTER to the module");
     }
@@ -4655,14 +4655,14 @@ mod tests {
             saved(),
             true,
             |w, h| {
-                crate::game::party::restore_follower_state(w, h, STATE_AVAILABLE);
+                crate::game::party::membership::restore_follower_state(w, h, STATE_AVAILABLE);
                 w.get_mut(h).unwrap().script = "other".into();
                 true
             },
             |_| {}
         ));
         let hero = w.hero();
-        assert_eq!(crate::game::party::members(&w), [hero]);
+        assert_eq!(crate::game::party::membership::members(&w), [hero]);
         assert_eq!(w.get(hero).unwrap().script, "player_core");
     }
 
@@ -4675,14 +4675,14 @@ mod tests {
             saved(),
             true,
             |w, h| {
-                crate::game::party::restore_follower_state(w, h, STATE_ACTIVE);
+                crate::game::party::membership::restore_follower_state(w, h, STATE_ACTIVE);
                 w.get_mut(h).unwrap().script = "other".into();
                 true
             },
             |_| {}
         ));
         let hero = w.hero();
-        assert_eq!(crate::game::party::members(&w), [hero]);
+        assert_eq!(crate::game::party::membership::members(&w), [hero]);
         assert_eq!(w.get(hero).unwrap().script, "other");
     }
 
@@ -4835,7 +4835,7 @@ mod tests {
             1,
             Vec3::ZERO,
         );
-        crate::game::party::restore_follower_state(&mut w, follower, STATE_ACTIVE);
+        crate::game::party::membership::restore_follower_state(&mut w, follower, STATE_ACTIVE);
         let party = w.party();
         reset_for_char_gen(&mut w, |_, _| true);
         assert!(w.get(follower).is_none());
@@ -4873,7 +4873,7 @@ mod tests {
         });
         assert_eq!(laid_on, Some(hero));
         assert_eq!(w.hero(), hero);
-        assert_eq!(crate::game::party::members(&w), [hero]);
+        assert_eq!(crate::game::party::membership::members(&w), [hero]);
         assert!(w.is_hero(hero));
     }
 
@@ -4989,7 +4989,11 @@ mod tests {
             saved(),
             true,
             |w, hero| {
-                crate::game::party::restore_follower_state(w, hero, crate::game::party::AVAILABLE);
+                crate::game::party::membership::restore_follower_state(
+                    w,
+                    hero,
+                    crate::game::party::membership::AVAILABLE,
+                );
                 w.get_mut(hero).unwrap().script = "other".into();
                 true
             },
@@ -4997,7 +5001,7 @@ mod tests {
         );
         assert!(made);
         let hero = w.hero();
-        assert_eq!(crate::game::party::members(&w), [hero]);
+        assert_eq!(crate::game::party::membership::members(&w), [hero]);
         assert_eq!(w.get(hero).unwrap().script, "player_core");
     }
 
@@ -5324,14 +5328,14 @@ mod tests {
 /// through their handlers' steps and answers, and what they call at the handler's call.
 #[cfg(test)]
 mod chargen_tests {
+    use crate::game::party::membership::members as party_members;
+    use crate::game::party::membership::restore_follower_state;
     use crate::game_modes::chargen::{IMPORT_HERO, SavedHero, create_hero_from_chargen, reset_for_char_gen};
     use crate::gui::views::{HeroEntry, SaveView};
     use crate::math::Vec3;
     use crate::scripting::commands::{GET_BACKGROUND_DEFAULTS_INDEX, START_CHAR_GEN};
-    use crate::{
-        game::party::{members as party_members, restore_follower_state},
-        world::{ObjectType, World},
-    };
+    use crate::world::ObjectType;
+    use crate::world::World;
 
     /// `FOLLOWER_STATE_AVAILABLE` (script.ldf): in the pool, not in the active party.
     const AVAILABLE: i32 = 2;

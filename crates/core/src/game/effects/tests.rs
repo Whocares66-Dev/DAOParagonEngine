@@ -2844,7 +2844,7 @@ fn start_world(hero_in: Option<usize>) -> (World, [u32; 2]) {
 #[test]
 fn start_0x007e8700_puts_the_projectile_in_the_area_given() {
     let (mut w, [a, b]) = start_world(Some(1));
-    assert_eq!(crate::game::party::selection::controlled_area(&w), b);
+    assert_eq!(crate::game::party::player::controlled_area(&w), b);
     let id = Functions::new(&mut w).add_projectile(5, a, Vec3::ZERO, |_| {});
     assert_eq!(w.get(id).unwrap().area, a);
 }
@@ -5469,29 +5469,32 @@ fn a_selected_hero_stays_selected_until_the_death_event_is_raised() {
     let mut world = World::default();
     let hero = world.hero();
     world.party_state.selection.clear();
-    crate::game::party::join_new_game(&mut world);
+    crate::game::party::membership::join_new_game(&mut world);
     let friend = world.add(ObjectType::Creature, "friend", "", world.module(), Vec3::ZERO);
     call(
         &mut world,
         hero,
         706,
-        &[Value::Object(friend), Value::Int(crate::game::party::ACTIVE)],
+        &[
+            Value::Object(friend),
+            Value::Int(crate::game::party::membership::ACTIVE),
+        ],
     );
-    assert_eq!(crate::game::party::selection(&world), [hero]);
+    assert_eq!(crate::game::party::selection::selection(&world), [hero]);
     let mut functions = Functions::new(&mut world);
     functions.apply_death_effect(hero);
     world.now += 0.5;
     expire(&mut world);
     assert!(world.is_dead(hero));
     assert_eq!(
-        crate::game::party::selection(&world),
+        crate::game::party::selection::selection(&world),
         [hero],
         "still selected through the fall"
     );
     assert!(world.physics_released.is_empty());
     world.now += DEATH_DELAY;
     expire(&mut world);
-    assert_eq!(crate::game::party::selection(&world), [friend]);
+    assert_eq!(crate::game::party::selection::selection(&world), [friend]);
     assert_eq!(world.physics_released, [hero]);
 }
 
@@ -6359,8 +6362,8 @@ fn set_active_stops_the_visuals_of_a_deactivated_holder_and_resumes_them() {
     let e = world.get(c).unwrap().effects[0].clone();
     assert!(e.visual_stopped && !e.invalid);
     assert_eq!(
-        crate::game::party::band(&world, c),
-        Some(crate::game::party::DEACTIVATED_BAND)
+        crate::rendering::lod_band::band(&world, c),
+        Some(crate::world::objects::scene::DEACTIVATED_BAND)
     );
     world.set_active(c, true);
     super::apply_requested_effects(&mut Functions::new(&mut world));

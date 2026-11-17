@@ -805,7 +805,7 @@ pub fn update_can_level_up(world: &mut World, creature: u32) {
     }
     // A change tells the party's alerts (SetLevelUp with the flag for a member of the active party, else with 0), then
     // stores the flag.
-    let marked = flag && crate::game::party::in_party(world, creature);
+    let marked = flag && crate::game::party::membership::in_party(world, creature);
     world.interface.level_up_notices.push((creature, marked));
     if flag {
         world.interface.can_level_up.insert(creature);
@@ -7805,8 +7805,11 @@ mod tests {
         use crate::gui::levelup::ATTRIBUTE_POINTS;
         let mut w = World::default();
         let member = with_points(&mut w, [1.0, 0.0, 0.0]);
-        crate::game::party::set_follower_state(&mut w, member, crate::game::party::ACTIVE);
-        assert!(crate::game::party::in_party(&w, member), "fixture: a member");
+        crate::game::party::membership::set_follower_state(&mut w, member, crate::game::party::membership::ACTIVE);
+        assert!(
+            crate::game::party::membership::in_party(&w, member),
+            "fixture: a member"
+        );
         let outsider = with_points(&mut w, [1.0, 0.0, 0.0]);
         w.interface.level_up_notices.clear();
         update_can_level_up(&mut w, member);

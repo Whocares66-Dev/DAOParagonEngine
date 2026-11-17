@@ -231,13 +231,13 @@ pub(super) fn screen_pause(
         {
             let mut t = tree.0.lock().unwrap();
             // With none asked for, the controlled creature unless it is a summon (0x0060C906: `GetSummonEffectObject`).
-            let controlled = paragon_core::game::party::controlled(&world.0);
+            let controlled = paragon_core::game::party::selection::controlled(&world.0);
             let redirect = world.0.get(controlled).and_then(|o| {
                 // The summon link is collected by its type alone (`GetSummonEffectObject` 0x006BCE50): no validity asked.
                 paragon_core::game::effects::holder::summon_redirect(
                     o.effects.with_invalid(),
                     controlled,
-                    paragon_core::game::party::in_pool(&world.0, controlled),
+                    paragon_core::game::party::membership::in_pool(&world.0, controlled),
                     world.0.interface.game_mode == GameMode::Gui,
                 )
             });
@@ -313,7 +313,7 @@ pub(super) fn front_end(
                 Some(&talks),
             ); // CALL 0x00605430 at 0x006C7B83
             // Step 0xB of the load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER.
-            if !paragon_core::game::party::selection::load_from_savegame(&mut world.0) {
+            if !paragon_core::game::party::player::load_from_savegame(&mut world.0) {
                 // `FailLoad(0x23)`, the CALL of 0x006C5A60 in `UpdateGameLoad` (0x006C76F0).
                 let failure = world.0.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER);
                 warn!(

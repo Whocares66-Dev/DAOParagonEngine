@@ -42,7 +42,7 @@ impl Functions<'_> {
         let Some(mode) = self.world.interface.tutorials.send_event(mode, kind, event) else {
             return false;
         };
-        let controlled = crate::game::party::controlled(self.world);
+        let controlled = crate::game::party::selection::controlled(self.world);
         if self.world.get(controlled).is_none() {
             return false;
         }
@@ -207,7 +207,7 @@ pub fn queue_training_event(world: &mut World, kind: i32) {
     else {
         return;
     };
-    let controlled = crate::game::party::controlled(world);
+    let controlled = crate::game::party::selection::controlled(world);
     if world.get(controlled).is_none() {
         return;
     }

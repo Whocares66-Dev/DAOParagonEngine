@@ -432,11 +432,12 @@ mod tests {
             rgb: [0.3; 3],
             alpha: 0.0,
         };
-        let mut applied = crate::game::party::selection::refresh_tint(&mut held, crate::game::party::UNAVAILABLE);
+        let mut applied =
+            crate::game::party::picker_entry::refresh_tint(&mut held, crate::game::party::membership::UNAVAILABLE);
         let given = applied;
         set_tint_color(&mut applied);
         assert_eq!(applied, given);
-        assert_eq!(applied[3], crate::game::party::selection::PICKER_UNAVAILABLE_TINT);
+        assert_eq!(applied[3], crate::game::party::picker_entry::PICKER_UNAVAILABLE_TINT);
     }
 
     fn params() -> Vec<(String, [f32; 4])> {

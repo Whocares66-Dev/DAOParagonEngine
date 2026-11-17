@@ -98,7 +98,7 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/load", load)
             .with_method_main("paragon/save", save)
             .with_method_main("paragon/give", give)
-            // The gift screen's give: an item of the party's backpack to a follower (paragon_core::game::party::gift_item).
+            // The gift screen's give: an item of the party's backpack to a follower (paragon_core::gui::gift::gift_item).
             .with_method_main("paragon/gift", gift)
             // #154: a store's state, and a trade with it as the store screen makes one.
             .with_method_main("paragon/store", store)

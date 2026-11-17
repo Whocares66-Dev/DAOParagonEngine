@@ -783,7 +783,7 @@ impl Functions<'_> {
         }
         // The caller is the controlled creature (`CClientExoApp::GetControlledCreatureId` 0x005D5CA0, the player's +0x5C, resolved
         // at 0x0075BEEB): none, with no party (the player's +0x58 null, 0x0075BED9) or none controlled (0x0075BEF4), runs nothing.
-        let caller = crate::game::party::controlled(self.world);
+        let caller = crate::game::party::selection::controlled(self.world);
         if self.world.get(caller).is_none() {
             return true;
         }
@@ -2471,7 +2471,7 @@ mod tests {
         let (mut world, mut scripts) = setup();
         let (hero, party) = (world.hero(), world.party());
         world.destroy(party);
-        assert_eq!(crate::game::party::get_party(&world), None);
+        assert_eq!(crate::game::party::membership::get_party(&world), None);
         for (flag, call) in [(3, 0), (3, 1), (256, 1)] {
             let (ran, stack, log) = get_party_plot_flag(
                 &mut world,

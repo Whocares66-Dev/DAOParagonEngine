@@ -120,7 +120,7 @@ pub fn move_blocked_by_hold_position(world: &World, data: Option<&dyn crate::wor
         return false;
     };
     !command.player_issued
-        && crate::game::party::is_active_party_member(world, object)
+        && crate::game::party::membership::is_active_party_member(world, object)
         && world.party_state.hold
         && respects_hold_position(data, command.kind)
 }
@@ -575,7 +575,7 @@ impl World {
         if !pending {
             return;
         }
-        let member = crate::game::party::in_party(self, object);
+        let member = crate::game::party::membership::in_party(self, object);
         let Some(o) = self.get_mut(object) else { return };
         o.deactivating = false;
         if member {
@@ -2335,7 +2335,7 @@ mod filter_move_result_tests {
     fn mover(hold: bool) -> (World, u32) {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
         w.add_command(
             c,
             CommandData {
@@ -2425,7 +2425,7 @@ mod move_blocked_by_hold_position_tests {
     fn held() -> (World, u32) {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
         w.add_command(
             c,
             CommandData {
@@ -2493,7 +2493,7 @@ mod move_blocked_by_hold_position_tests {
     #[test]
     fn move_blocked_by_hold_position_0x007a2ae0_is_false_out_of_the_party() {
         let (mut w, c) = held();
-        crate::game::party::set_follower_state(&mut w, c, crate::game::party::AVAILABLE);
+        crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::AVAILABLE);
         assert!(!blocked(&w, c));
     }
 
@@ -2542,7 +2542,7 @@ mod move_blocked_by_hold_position_tests {
                 assert!(!command.player_issued);
                 assert_eq!(o.effects.len(), usize::from(disabled));
                 assert!(w.party_state.hold);
-                assert!(crate::game::party::is_active_party_member(&w, c));
+                assert!(crate::game::party::membership::is_active_party_member(&w, c));
             }
         }
     }
@@ -2592,7 +2592,7 @@ mod respects_hold_position_tests {
     fn held_party_member(kind: i32) -> (World, u32) {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
         w.add_command(
             c,
             CommandData {
@@ -3500,7 +3500,7 @@ mod play_animation_end_tests {
         let (mut w, area) = world();
         let c = queued(&mut w, area);
         let o = w.get_mut(c).unwrap();
-        o.state.insert("follower_state", crate::game::party::ACTIVE);
+        o.state.insert("follower_state", crate::game::party::membership::ACTIVE);
         o.deactivating = true;
         w.command_ended(c, &play(), SUCCESSFUL, false);
         let o = w.get(c).unwrap();

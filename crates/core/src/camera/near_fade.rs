@@ -20,27 +20,27 @@ pub const NEAR_FADE_ALPHA: f32 = 0.05;
 pub const NEAR_FADE_RATE: f32 = 5.0;
 
 /// `CameraRig::GetObjectFade` (0x006C2550): the fade the object's model was last given (`CCObject::GetAppliedFade`
-/// 0x00695140, [`crate::game::party::scene_alpha`]), 1 for an id `CClientExoApp::GetObjectById` (0x005D5BE0) finds no
+/// 0x00695140, [`crate::world::objects::scene::scene_alpha`]), 1 for an id `CClientExoApp::GetObjectById` (0x005D5BE0) finds no
 /// object for (the `FLD1` at 0x006C2555).
 pub fn get_object_fade(world: &World, object: u32) -> f32 {
     if world.object(object).is_some() {
-        crate::game::party::scene_alpha(world, object)
+        crate::world::objects::scene::scene_alpha(world, object)
     } else {
         1.0
     }
 }
 
 /// `CameraRig::SetObjectFade` (0x006C2520): the alpha stored as the object's fade (`CCObject::SetFade` 0x00695060,
-/// [`crate::game::party::set_fade`]), nothing for an id `GetObjectById` finds no object for. The flag it passes, false
+/// [`crate::world::objects::scene::set_fade`]), nothing for an id `GetObjectById` finds no object for. The flag it passes, false
 /// (+0x1A4), is not modelled.
 ///
-/// Left: an object out of the scene (hidden, its fade ended at nothing: [`crate::game::party::in_scene`]) is not
+/// Left: an object out of the scene (hidden, its fade ended at nothing: [`crate::world::objects::scene::in_scene`]) is not
 /// written. The exe's write there moves a number no model draws, the hide having taken the model out of the scene
 /// (`CCObject::SetVisible` 0x0069A950, 0x0069AA2D-0x0069AA58; `UpdateFade` 0x00695A90's end, slot 67); here an alpha
 /// above 0 is what keeps a model in the scene, so the write would bring a hidden object back into the picture.
 pub fn set_object_fade(world: &mut World, object: u32, alpha: f32) {
-    if world.object(object).is_some() && crate::game::party::in_scene(world, object) {
-        crate::game::party::set_fade(world, object, alpha);
+    if world.object(object).is_some() && crate::world::objects::scene::in_scene(world, object) {
+        crate::world::objects::scene::set_fade(world, object, alpha);
     }
 }
 
@@ -245,7 +245,9 @@ mod tests {
     /// step left it; neither starts again from 1.
     #[test]
     fn fade_nearby_objects_0x006c4130_moves_the_objects_one_fade_which_a_hide_goes_on_from() {
-        use crate::game::party::{scene_alpha, set_visible, tick_scene};
+        use crate::world::objects::scene::scene_alpha;
+        use crate::world::objects::scene::set_visible;
+        use crate::world::objects::scene::tick_scene;
         let (mut w, p) = fading_world();
         let mut near = NearFade::<u32>::default();
         pass_world(&mut near, &mut w, 0.1, &[p]);
@@ -268,7 +270,8 @@ mod tests {
     /// camera's sphere goes back up from that alpha at the near fade's rate, and leaves the list at 1.
     #[test]
     fn fade_nearby_objects_0x006c4130_takes_a_held_object_back_up_from_the_fade_it_has() {
-        use crate::game::party::{scene_alpha, set_fade};
+        use crate::world::objects::scene::scene_alpha;
+        use crate::world::objects::scene::set_fade;
         let (mut w, p) = fading_world();
         let mut near = NearFade::<u32>::default();
         pass_world(&mut near, &mut w, 0.1, &[p]);
@@ -286,7 +289,10 @@ mod tests {
     /// put it back in the picture.
     #[test]
     fn set_object_fade_0x006c2520_does_not_bring_a_hidden_object_back_into_the_scene() {
-        use crate::game::party::{in_scene, scene_alpha, set_visible, tick_scene};
+        use crate::world::objects::scene::in_scene;
+        use crate::world::objects::scene::scene_alpha;
+        use crate::world::objects::scene::set_visible;
+        use crate::world::objects::scene::tick_scene;
         let (mut w, p) = fading_world();
         let mut near = NearFade::<u32>::default();
         near.set_near_fade_target(NEAR_FADE_ALPHA, Some(p));

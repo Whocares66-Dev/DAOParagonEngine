@@ -128,7 +128,7 @@ pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
     let state = |key: &str| o.state.get(key).copied().unwrap_or(0);
     if (state("no_perm_death") != 0 && !pooled(o))
         || state("combatant") != 0
-        || crate::game::party::pool(f.world).contains(&creature)
+        || crate::game::party::membership::pool(f.world).contains(&creature)
         || o.locals
             .ints
             .get(crate::game::effects::death::SPAWN_DEAD)
@@ -772,9 +772,9 @@ mod tests {
         );
         w.get_mut(bag).unwrap().active = true;
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
-        assert!(!crate::game::party::drawn(&w, bag));
+        assert!(!crate::world::objects::scene::drawn(&w, bag));
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 0);
-        assert!(crate::game::party::drawn(&w, bag));
+        assert!(crate::world::objects::scene::drawn(&w, bag));
     }
 
     /// Fixture: the corpse's money, what the loot's move takes.
@@ -1215,7 +1215,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "box", "box", area, Vec3::ZERO);
         w.get_mut(p).unwrap().active = true;
-        assert!(crate::game::party::scene_controlled_list(&w, |id| id == p).contains(&p));
+        assert!(crate::world::objects::scene::scene_controlled_list(&w, |id| id == p).contains(&p));
     }
 
     /// A placeable is scene-controlled only by `LoadModel` (0x00752679): none before its model loads; and an inactive one is
@@ -1228,7 +1228,7 @@ mod tests {
         let inactive = w.add(ObjectType::Placeable, "box2", "box2", area, Vec3::ZERO);
         w.get_mut(unloaded).unwrap().active = true;
         w.get_mut(inactive).unwrap().active = false;
-        let list = crate::game::party::scene_controlled_list(&w, |id| id == inactive);
+        let list = crate::world::objects::scene::scene_controlled_list(&w, |id| id == inactive);
         assert!(!list.contains(&unloaded));
         assert!(!list.contains(&inactive));
     }
@@ -1282,7 +1282,10 @@ mod tests {
         let c = corpse(&mut w, 0);
         let bag = bagged(&mut w, c);
         w.get_mut(bag).unwrap().active = true;
-        assert!(!crate::game::party::drawn(&w, bag), "fixture: a body bag is hidden");
+        assert!(
+            !crate::world::objects::scene::drawn(&w, bag),
+            "fixture: a body bag is hidden"
+        );
         let mut f = Functions::new(&mut w);
         init_body_bag_from_creature(&mut f, bag, c);
         assert_eq!(
@@ -1292,7 +1295,7 @@ mod tests {
                 .get(crate::world::objects::placeables::IS_BODY_BAG),
             Some(&0)
         );
-        assert!(crate::game::party::drawn(&w, bag));
+        assert!(crate::world::objects::scene::drawn(&w, bag));
         w.destroy(c);
         assert!(w.get(bag).is_some());
     }
@@ -1410,8 +1413,8 @@ mod tests {
         w.get_mut(hero).unwrap().area = area;
         let hidden = corpse(&mut w, 0);
         w.get_mut(hidden).unwrap().area = area;
-        w.get_mut(hidden).unwrap().scene = crate::game::party::Scene::gone();
-        crate::game::party::update_all_ai_levels(&mut w);
+        w.get_mut(hidden).unwrap().scene = crate::world::objects::scene::Scene::gone();
+        crate::ai::ai_level::update_all_ai_levels(&mut w);
         w.frozen.insert(shown);
         w.frozen.insert(hidden);
         let ms = |w: &World, c: u32| w.get(c).unwrap().creature.decay.dead_ms;
@@ -1580,12 +1583,12 @@ mod corpse_tests {
         let c = corpse(&mut w, area, vec![death_effect(true, false)]);
         run(&mut w, 1.0, 59);
         assert!(crate::game::combat::decay::corpse_fade(&w, c).is_some());
-        crate::game::party::set_visible(&mut w, c, false, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut w, c, false, 0.0, 0.0);
         assert!(
             crate::game::combat::decay::corpse_fade(&w, c).is_some(),
             "hiding writes no alpha of the corpse's"
         );
-        crate::game::party::set_visible(&mut w, c, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut w, c, true, 0.0, 0.0);
         assert_eq!(
             crate::game::combat::decay::corpse_fade(&w, c),
             None,

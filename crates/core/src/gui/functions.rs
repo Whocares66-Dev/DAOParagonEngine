@@ -253,7 +253,7 @@ impl Functions<'_> {
     pub(super) fn in_players_area(&self, kind: ObjectType, tag: &str) -> Vec<u32> {
         let Some(area) = self
             .world
-            .get(crate::game::party::controlled(self.world))
+            .get(crate::game::party::selection::controlled(self.world))
             .map(|o| o.area)
         else {
             return Vec::new();
@@ -337,7 +337,7 @@ impl Functions<'_> {
             self.world.set_paused(true); // `SetPaused(1, 0)`, 0x00692F9B
         }
         self.world.interface.training_mode = mode; // 0x00692FD0
-        let controlled = crate::game::party::controlled(self.world);
+        let controlled = crate::game::party::selection::controlled(self.world);
         if self.world.get(controlled).is_some() {
             let mut event = crate::scripting::events::EventData::new(TRAINING_BEGIN);
             event.ints = vec![mode];
@@ -355,7 +355,7 @@ impl Functions<'_> {
     /// by the handlers at 0x00664A52, 0x00664DCA and 0x00664E8D): the controlled creature's, 0 with an empty party list, no
     /// such creature or a creature in no area, and the handlers then do nothing.
     fn set_atmosphere(&mut self, param: i32, value: [f32; 3]) {
-        let area = crate::game::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664A52
+        let area = crate::game::party::selection::get_controlled_area(self.world); // GetControlledArea's call, 0x00664A52
         if area.is_none() {
             return;
         }
@@ -378,7 +378,7 @@ impl Functions<'_> {
                 *c = m.pop_float()?;
             }
             // The area test comes first (GetControlledArea's call at 0x00664DCA, JZ at 0x00664DD1): with none, any parameter returns 0.
-            let area = crate::game::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664DCA
+            let area = crate::game::party::selection::get_controlled_area(self.world); // GetControlledArea's call, 0x00664DCA
             if area.is_none() {
                 return Ok(());
             }
@@ -456,7 +456,7 @@ impl Functions<'_> {
             // RevealCurrentMap (0x00665030): the explored-map bitmap of the controlled creature's area filled with 0xFF; nothing
             // without a controlled creature (the host owns the bitmap and the minimap refresh 0x007C9D70).
             // `GetControlledCreatureArea` CALL 0x00665036, JZ at 0x0066503D: no area of the controlled creature, nothing.
-            if let Some(area) = crate::game::party::get_controlled_creature_area(self.world)
+            if let Some(area) = crate::game::party::selection::get_controlled_creature_area(self.world)
                 && !self.world.interface.revealed_maps.contains(&area)
             {
                 self.world.interface.revealed_maps.push(area);
@@ -526,7 +526,7 @@ impl Functions<'_> {
             let param = m.pop_int()?;
             let value = m.pop_float()?;
             // The area test comes first (GetControlledArea's call at 0x00664A52, JZ at 0x00664A59): with none, any parameter returns 0.
-            let area = crate::game::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664A52
+            let area = crate::game::party::selection::get_controlled_area(self.world); // GetControlledArea's call, 0x00664A52
             if area.is_none() {
                 return Ok(());
             }
@@ -541,7 +541,7 @@ impl Functions<'_> {
         if command == RESET_ATMOSPHERE {
             // ResetAtmosphere (0x00664E80): the live sky restored from the area's own block, undoing every set.
             // Nothing without a controlled area (GetControlledArea's call at 0x00664E8D, JZ at 0x00664E94).
-            let area = crate::game::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664E8D
+            let area = crate::game::party::selection::get_controlled_area(self.world); // GetControlledArea's call, 0x00664E8D
             if area.is_some() {
                 self.world.interface.atmosphere.clear();
             }
@@ -1143,7 +1143,7 @@ impl Functions<'_> {
             // 0x005D57C0, `JZ` at 0x00663E1A) or a journal, the module's (`GetJournal` 0x005D5810 null without a
             // module, `JZ` at 0x00663E31).
             let plot = m.pop_string()?; // StackPopString, CALL 0x00A2F4C0 at 0x00663DEC
-            let party = crate::game::party::get_party(self.world); // CALL 0x005D57C0 at 0x00663E13
+            let party = crate::game::party::membership::get_party(self.world); // CALL 0x005D57C0 at 0x00663E13
             let journal = self.world.get(self.world.module()).is_some(); // CALL 0x005D5810 at 0x00663E28
             if party.is_none() || !journal {
                 return Ok(());
@@ -1495,7 +1495,7 @@ impl Functions<'_> {
             CREATE_POOL => {
                 let template = m.stack_pop_resource()?; // StackPopResource, 0x0065991D
                 let size = m.pop_int()?; // StackPopInteger, 0x0065994D
-                let area = crate::game::party::get_controlled_creature_area(self.world); // CALL 0x005D6B30 at 0x0065995C
+                let area = crate::game::party::selection::get_controlled_creature_area(self.world); // CALL 0x005D6B30 at 0x0065995C
                 let made = area.is_some_and(|area| self.create_pool(area, &template, size)); // CALL 0x00687410 at 0x00659981
                 m.push(Value::Int(made.into())); // StackPushInteger, 0x00659992
             }

@@ -28,7 +28,7 @@ impl Functions<'_> {
         // there is no fallback to the location's area.
         let Some(area) = self
             .world
-            .object(crate::game::party::controlled(self.world))
+            .object(crate::game::party::selection::controlled(self.world))
             .map(|c| c.area)
             .filter(|&a| self.world.get(a).is_some())
         else {
@@ -143,7 +143,7 @@ impl Functions<'_> {
                 // yet (+0x254 is the constructor's none until SetLocation, so `StampPlaceablePatch` 0x00A46E60 finds no
                 // grid): nothing to do here (`WalkGrid::restore_state`).
                 if k == ObjectType::Creature {
-                    crate::game::party::restore_state(self.world, id);
+                    crate::world::creature::restore_state::restore_state(self.world, id);
                 }
                 // AddToArea (SetLocation 0x006B6BC0) makes the physics controller (CreatePhysicsController 0x006B1ED0),
                 // which outside the loading mode calls SnapToGround(1) (0x006B1790): the overlap test skipped, the
@@ -159,7 +159,7 @@ impl Functions<'_> {
                 // SPAWN on its first entry (DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry").
                 self.world.add_to_area(id);
                 if made_active {
-                    crate::game::party::active_changed(self.world, id, true);
+                    crate::world::objects::scene::active_changed(self.world, id, true);
                 }
                 id
             }

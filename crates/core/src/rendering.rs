@@ -13,6 +13,7 @@ pub mod light;
 pub mod light_camera;
 pub mod light_choice;
 pub mod light_group;
+pub mod lod_band;
 pub mod material_instance;
 pub mod mesh_particle;
 pub mod model_node;

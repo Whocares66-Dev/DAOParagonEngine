@@ -225,7 +225,7 @@ pub(crate) fn update_rooms(
     if suspended {
         return; // the test of +0x3FC at 0x0068AF68
     }
-    let members = paragon_core::game::party::members_in_order(&script.0); // CALL 0x005D57C0 at 0x0068AF78
+    let members = paragon_core::game::party::membership::members_in_order(&script.0); // CALL 0x005D57C0 at 0x0068AF78
     if members.is_empty() {
         // A level shown alone, with no party (a Paragon view the game has no state for): everything is shown.
         vis.disengage();

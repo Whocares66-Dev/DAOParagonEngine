@@ -279,7 +279,7 @@ pub const PLAYER_TAG: &str = "PLAYER";
 /// listener (0x007F02F0) and its switches (0x007F0620, includeInactive 1), every comparison exact:
 /// - `OWNER`: the conversation's owner; `PLAYER`: the party's leader (party +0x1E8, so the city gates' reserve answers for the
 ///   hero it stands in for, #297);
-/// - ten units or more beginning `HENCH`: through the active party in its order (+0x234, [`crate::game::party::members_in_order`]):
+/// - ten units or more beginning `HENCH`: through the active party in its order (+0x234, [`crate::game::party::membership::members_in_order`]):
 ///   `HENCH:<tag>` is the first member from index 1 (the leader at 0 passed over) whose tag is `<tag>`; any other (the toolset's
 ///   `HENCHMAN_<n>`) the member at index `<n>` unless it is the owner (none then), the number read from the tenth unit on
 ///   (`ForScript_StringToInt`, 0 for none);
@@ -307,12 +307,12 @@ pub fn resolve_object_tag_at(
         return Some(owner);
     }
     if tag == PLAYER_TAG {
-        return Some(crate::game::party::leader(world));
+        return Some(crate::game::party::membership::leader(world));
     }
     let units: Vec<u16> = tag.encode_utf16().collect();
     // ResolveObjectTag 0x007F2D80: 0x007F2DFF `cmp eax, 9; jbe` (the length, +0x14), 0x007F2E08 `push 5` (StartsWith "HENCH").
     if units.len() > 9 && tag.starts_with("HENCH") {
-        let party = crate::game::party::members_in_order(world);
+        let party = crate::game::party::membership::members_in_order(world);
         // ResolveObjectTag 0x007F2D80: 0x007F2E38 `push 5` (operator[]), 0x007F2E49 `cmp ax, 0x3a`; 0x007F2E55 `push 6` (substr).
         if units[5] == u16::from(b':') {
             let wanted = String::from_utf16_lossy(&units[6..]);
@@ -349,7 +349,7 @@ pub fn nearest_by_tag_of_owner_or_leader(world: &World, tag: &str, owner: u32, i
     let reference = if creature(owner) {
         owner
     } else {
-        let leader = crate::game::party::leader(world);
+        let leader = crate::game::party::membership::leader(world);
         if !creature(leader) {
             return None;
         }
@@ -673,7 +673,10 @@ pub fn speaker_in_dialogue(world: &World, speaker: u32) -> bool {
 /// `GetControlledCreature`, the areas through slot 0xA0 compared, then `|controlled - speaker| <= 35`); a speaker that is not a
 /// creature (vslot 0x18 null, 0x006FF36F) is never near: the line answers true, unarmed.
 pub fn near_hero(world: &World, speaker: u32) -> bool {
-    match (world.get(speaker), world.get(crate::game::party::controlled(world))) {
+    match (
+        world.get(speaker),
+        world.get(crate::game::party::selection::controlled(world)),
+    ) {
         (Some(s), Some(h)) if s.kind == crate::world::ObjectType::Creature => {
             let d = [
                 s.position.x - h.position.x,
@@ -800,7 +803,7 @@ pub fn request_bark_line<L: Line>(
 pub fn begin_conversation_initiator(world: &World, initiator: u32, target: u32) -> Option<u32> {
     // 0x0065DA99 `cmp edx, [esp+0x14]; jnz`: initiator == target -> 0x0065DAA5 `call 0x005D5CA0` (GetControlledCreatureId).
     let initiator = if initiator == target {
-        crate::game::party::controlled(world)
+        crate::game::party::selection::controlled(world)
     } else {
         initiator
     };
@@ -967,8 +970,8 @@ impl crate::scripting::functions::Functions<'_> {
             o.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0),
         );
         let crate::math::Vec3 { x, y, z } = place;
-        let pooled = crate::game::party::in_pool(self.world, creature);
-        let area = crate::game::party::selection::controlled_area(self.world);
+        let pooled = crate::game::party::membership::in_pool(self.world, creature);
+        let area = crate::game::party::player::controlled_area(self.world);
         if self.world.get(area).is_some() {
             let to = if pooled {
                 self.data
@@ -2666,7 +2669,10 @@ mod tests {
             spoken(&mut world, &mut once, i as u32, &line);
         }
         assert_eq!(world.lines_spoken, [30, 10, 20]);
-        assert_eq!(crate::game::party::write_to_save(&world).seen_lines, [30, 10, 20]);
+        assert_eq!(
+            crate::game::party::membership::write_to_save(&world).seen_lines,
+            [30, 10, 20]
+        );
     }
 
     /// A line shown once is not offered again in its conversation (1) or in the game (2).
@@ -4126,7 +4132,10 @@ mod tests {
         let guard = world.add(ObjectType::Creature, "guard", "g", area, Vec3::ZERO);
         assert_eq!(speaker_of(&world, owner, ""), owner);
         assert_eq!(speaker_of(&world, owner, "OWNER"), owner);
-        assert_eq!(speaker_of(&world, owner, "PLAYER"), crate::game::party::leader(&world));
+        assert_eq!(
+            speaker_of(&world, owner, "PLAYER"),
+            crate::game::party::membership::leader(&world)
+        );
         assert_eq!(speaker_of(&world, owner, "guard"), guard);
         world.get_mut(guard).unwrap().active = false;
         assert_eq!(speaker_of(&world, owner, "guard"), owner);
@@ -4141,7 +4150,10 @@ mod tests {
         let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         let guard = world.add(ObjectType::Creature, "guard", "g", area, Vec3::ZERO);
         assert_eq!(speaker_of(&world, owner, "OWNER"), owner);
-        assert_eq!(speaker_of(&world, owner, "PLAYER"), crate::game::party::leader(&world));
+        assert_eq!(
+            speaker_of(&world, owner, "PLAYER"),
+            crate::game::party::membership::leader(&world)
+        );
         assert_eq!(speaker_of(&world, owner, "guard"), guard);
         assert_eq!(
             speaker_of(&world, owner, "guard"),
@@ -4201,7 +4213,7 @@ mod tests {
         assert_eq!(listener_of(&world, owner, "OWNER", other), owner);
         assert_eq!(
             listener_of(&world, owner, PLAYER_TAG, other),
-            crate::game::party::leader(&world)
+            crate::game::party::membership::leader(&world)
         );
         assert_eq!(listener_of(&world, owner, "guard", other), near_owner);
     }
@@ -4281,7 +4293,7 @@ mod tests {
         );
         // A placeable owner: measured from the leader, in the leader's area.
         let sign = world.add(ObjectType::Placeable, "sign", "sign", here, Vec3::new(9.0, 0.0, 0.0));
-        let leader = crate::game::party::leader(&world);
+        let leader = crate::game::party::membership::leader(&world);
         if let Some(l) = world.get_mut(leader) {
             l.area = here;
             l.position = Vec3::new(1.5, 0.0, 0.0);
@@ -4302,8 +4314,12 @@ mod tests {
             0,
             Vec3::new(50.0, 0.0, 0.0),
         );
-        crate::game::party::set_follower_state(&mut world, alistair, crate::game::party::ACTIVE);
-        let party = crate::game::party::members_in_order(&world);
+        crate::game::party::membership::set_follower_state(
+            &mut world,
+            alistair,
+            crate::game::party::membership::ACTIVE,
+        );
+        let party = crate::game::party::membership::members_in_order(&world);
         assert_eq!(party.len(), 2);
         assert_eq!(speaker_of(&world, owner, "HENCH:gen00fl_alistair"), alistair);
         assert_eq!(speaker_of(&world, owner, "HENCHMAN_1"), party[1]);
@@ -4332,7 +4348,11 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         let follower = world.add(ObjectType::Creature, "follower", "f", area, Vec3::new(50.0, 0.0, 0.0));
-        crate::game::party::set_follower_state(&mut world, follower, crate::game::party::ACTIVE);
+        crate::game::party::membership::set_follower_state(
+            &mut world,
+            follower,
+            crate::game::party::membership::ACTIVE,
+        );
         let ids = decoys
             .iter()
             .map(|tag| world.add(ObjectType::Creature, tag, "d", area, Vec3::new(1.0, 0.0, 0.0)))
@@ -4345,7 +4365,7 @@ mod tests {
     #[test]
     fn starts_with_0x004c2e50_is_true_for_the_prefix() {
         let (world, owner, follower, decoys) = starts_with_world(&["HENCHMAN_1"]);
-        assert_eq!(crate::game::party::members_in_order(&world)[1], follower);
+        assert_eq!(crate::game::party::membership::members_in_order(&world)[1], follower);
         let found = resolve_object_tag(&world, "HENCHMAN_1", owner, false);
         assert_eq!(found, Some(follower));
         assert_ne!(found, Some(decoys[0]));
@@ -4449,7 +4469,7 @@ mod tests {
     #[test]
     fn resolve_object_tag_0x007f2d80_player_answers_the_leader() {
         let (world, owner, _, decoys) = starts_with_world(&[PLAYER_TAG]);
-        let leader = crate::game::party::leader(&world);
+        let leader = crate::game::party::membership::leader(&world);
         assert_ne!(leader, decoys[0]);
         assert_eq!(resolve_object_tag(&world, PLAYER_TAG, owner, false), Some(leader));
     }
@@ -4487,7 +4507,7 @@ mod tests {
         let (mut world, _, _, decoys) = starts_with_world(&["guard"]);
         let area = world.get(decoys[0]).unwrap().area;
         let sign = world.add(ObjectType::Placeable, "sign", "s", area, Vec3::ZERO);
-        let leader = crate::game::party::leader(&world);
+        let leader = crate::game::party::membership::leader(&world);
         world.get_mut(leader).unwrap().area = area;
         assert_eq!(resolve_object_tag(&world, "guard", sign, false), Some(decoys[0]));
         world.get_mut(leader).unwrap().kind = ObjectType::Placeable;
@@ -4627,7 +4647,7 @@ mod tests {
             .get_mut(member)
             .unwrap()
             .state
-            .insert("follower_state", crate::game::party::ACTIVE);
+            .insert("follower_state", crate::game::party::membership::ACTIVE);
         world
             .get_mut(b)
             .unwrap()
@@ -6618,10 +6638,10 @@ mod tests {
     fn begin_conversation_0x0065d9a0_target_as_initiator_is_the_controlled_creature() {
         let mut world = World::default();
         let target = live_target(&mut world);
-        assert_ne!(target, crate::game::party::controlled(&world));
+        assert_ne!(target, crate::game::party::selection::controlled(&world));
         assert_eq!(
             begin_conversation_initiator(&world, target, target),
-            Some(crate::game::party::controlled(&world))
+            Some(crate::game::party::selection::controlled(&world))
         );
     }
 
@@ -7969,10 +7989,10 @@ mod conversation_tests {
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
         w.get_mut(hero).unwrap().active = true;
-        crate::game::party::restore_follower_state(&mut w, hero, 1);
+        crate::game::party::membership::restore_follower_state(&mut w, hero, 1);
         let member = crate::test_support::creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
-        crate::game::party::restore_follower_state(&mut w, member, 1);
-        let order = crate::game::party::members_in_order(&w);
+        crate::game::party::membership::restore_follower_state(&mut w, member, 1);
+        let order = crate::game::party::membership::members_in_order(&w);
         let at = order
             .iter()
             .position(|&m| m == member)

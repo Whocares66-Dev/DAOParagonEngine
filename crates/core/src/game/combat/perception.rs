@@ -252,7 +252,10 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
         }
     }
     world.scene_creatures = SceneCreatures(scenes);
-    let Some(area) = world.get(crate::game::party::controlled(world)).map(|o| o.area) else {
+    let Some(area) = world
+        .get(crate::game::party::selection::controlled(world))
+        .map(|o| o.area)
+    else {
         return; // no controlled creature's area: no rebuild (0x00686C31)
     };
     let mut joined: Vec<(u64, u32)> = world
@@ -404,7 +407,7 @@ pub fn survival(world: &World) -> Survival {
 /// at hand nothing is tracked.
 pub fn refresh_survival(world: &mut World, data: Option<&dyn crate::world::game::Data>) {
     let (mut rank, mut max_level, mut darkspawn) = (0, 0, false);
-    for m in crate::game::party::members(world) {
+    for m in crate::game::party::membership::members(world) {
         if world.creature_dead(m) {
             continue;
         }
@@ -488,7 +491,7 @@ const ATTRIBUTE_LEVEL: i32 = 15;
 fn tracked(world: &World, s: &Survival, o: u32) -> bool {
     let Some(x) = world.get(o) else { return false };
     let trackable = x.state.get("can_be_tracked").copied().unwrap_or(1) != 0;
-    let level = if crate::game::party::in_party(world, o) {
+    let level = if crate::game::party::membership::in_party(world, o) {
         crate::world::properties::property(world, o, ATTRIBUTE_LEVEL, crate::world::properties::TOTAL) as i32
     } else {
         0
@@ -509,7 +512,8 @@ fn arm(world: &mut World, data: Option<&dyn crate::world::game::Data>, perceiver
     if !force && *c > 0.0 {
         return;
     }
-    if crate::game::party::in_party(world, perceiver) != crate::game::party::in_party(world, other)
+    if crate::game::party::membership::in_party(world, perceiver)
+        != crate::game::party::membership::in_party(world, other)
         && let Some(o) = world.get_mut(perceiver)
     {
         let ms = crate::global_float(data, STEALTH_CHECK_INTERVAL_ROW, GLOBAL_VALUE_COLUMN, 0.0) as i32;
@@ -554,7 +558,7 @@ fn send_perception_appear(world: &mut World, perceiver: u32, other: u32, a3: boo
             .and_then(|x| x.state.get("combatant").copied())
             .unwrap_or(0)
     };
-    let suppressed = !crate::game::party::is_active_party_member(world, other)
+    let suppressed = !crate::game::party::membership::is_active_party_member(world, other)
         && (combatant(perceiver) == 1 || combatant(other) == 1);
     if suppressed || crate::scripting::events::gated(world, perceiver, APPEAR) {
         return;
@@ -596,7 +600,7 @@ fn put_pending(world: &mut World, perceiver: u32, other: u32) {
 /// `ECDynArray`'s default element (0x0064B7BD) is never the one read.
 pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
     let area = world
-        .get(crate::game::party::controlled(world))
+        .get(crate::game::party::selection::controlled(world))
         .map(|o| o.area)
         .filter(|&area| world.get(area).is_some_and(|o| o.kind == ObjectType::Area));
     let Some(area) = area else { return };
@@ -635,7 +639,7 @@ pub(crate) fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32
     for p in queued {
         put_pending(world, creature, p);
     }
-    if of == crate::game::party::PARTY_GROUP {
+    if of == crate::game::party::membership::PARTY_GROUP {
         let hostile = crate::game::combat::hostile_to_group(world, of, creature);
         if let Some(o) = world.get_mut(creature) {
             o.state.insert(IS_HOSTILE, i32::from(hostile));
@@ -651,7 +655,7 @@ pub(crate) fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32
 /// 0x006B8450), `CCParty::Add` and the creature's load (`ReadFields` 0x006C0833, `RestoreState` 0x006A8B06): a host that
 /// gives a creature its group by a load calls this.
 pub fn cache_hostility(world: &mut World, creature: u32) {
-    let hostile = world.hostile(crate::game::party::PARTY_GROUP, group(world, creature));
+    let hostile = world.hostile(crate::game::party::membership::PARTY_GROUP, group(world, creature));
     if let Some(o) = world.get_mut(creature) {
         o.state.insert(IS_HOSTILE, i32::from(hostile));
     }
@@ -731,7 +735,7 @@ fn add_perceived(world: &mut World, perceiver: u32, other: u32, skip_insert: boo
     }
     send_perception_appear(world, perceiver, other, false, false);
     // 0x006B328F: nothing for a missing `other`.
-    if crate::game::party::is_active_party_member(world, perceiver)
+    if crate::game::party::membership::is_active_party_member(world, perceiver)
         && let Some(o) = world.get_mut(other)
     {
         o.creature.seen_by_party = true;
@@ -925,7 +929,7 @@ fn update(
     let range = own_range(world, perceiver);
     let perceived = me.creature.perceived.clone();
     // The party's leader perceives out to the Survival range (+0x1E8 is the leader, not the controlled creature).
-    let leader = perceiver == crate::game::party::leader(world) && party.range > 0.0;
+    let leader = perceiver == crate::game::party::membership::leader(world) && party.range > 0.0;
     let query_range = if leader { party.range } else { range };
     // The stealth countdown (+0xC38) counts down by the update's `ObjectTimer` milliseconds (`UpdatePerception` 0x006B89B0
     // takes `[+0x2B8]+8` off it), all the time since the perceiver's last update; +0xC3C is that it has run out.
@@ -999,7 +1003,7 @@ fn update(
         let exists = world.get(o).is_some();
         let combatant = |id: u32| world.get(id).map(|x| x.state.get("combatant").copied().unwrap_or(0));
         let suppressed = exists
-            && !crate::game::party::is_active_party_member(world, o)
+            && !crate::game::party::membership::is_active_party_member(world, o)
             && (combatant(perceiver) == Some(1) || combatant(o) == Some(1));
         if !suppressed && !crate::scripting::events::gated(world, perceiver, DISAPPEAR) {
             let hostile = exists && hostile_to(world, perceiver, o);
@@ -1011,7 +1015,7 @@ fn update(
             arm(world, data, perceiver, o, true);
         }
         // The controlled creature's loss of it takes the mark away (0x006B8C1D, 0x006B8C2D).
-        if crate::game::party::controlled(world) == perceiver
+        if crate::game::party::selection::controlled(world) == perceiver
             && let Some(x) = world.get_mut(o)
         {
             x.creature.seen_by_party = false;
@@ -1395,8 +1399,8 @@ mod tests {
             }
         }
         let (mut w, _, b, a) = setup(0, Vec3::new(5.0, 0.0, 0.0));
-        crate::game::party::store_ai_level(&mut w, a, 4);
-        crate::game::party::store_ai_level(&mut w, b, 3);
+        crate::ai::ai_level::store_ai_level(&mut w, a, 4);
+        crate::ai::ai_level::store_ai_level(&mut w, b, 3);
         w.get_mut(a).unwrap().script = "a_handler".into();
         fn frame<'a>(w: &'a mut World, scripts: Option<&'a mut (dyn crate::scripting::events::Scripts + 'a)>) {
             let mut f = crate::scripting::functions::Functions::new(w);
@@ -1560,7 +1564,7 @@ mod tests {
         let (mut w, _, _, other, _) = perceiving(0);
         set_group(&mut w, other, 1);
         assert_eq!(w.get(other).unwrap().state.get(IS_HOSTILE), Some(&1));
-        set_group(&mut w, other, crate::game::party::PARTY_GROUP);
+        set_group(&mut w, other, crate::game::party::membership::PARTY_GROUP);
         assert_eq!(w.get(other).unwrap().state.get(IS_HOSTILE), Some(&0));
     }
 
@@ -1737,7 +1741,7 @@ mod tests {
             w.get_mut(id).unwrap().area = crate::scripting::value::OBJECT_INVALID;
         }
         group_hostility_changed(&mut w, 0, 2);
-        group_hostility_changed(&mut w, crate::game::party::PARTY_GROUP, 2);
+        group_hostility_changed(&mut w, crate::game::party::membership::PARTY_GROUP, 2);
         for id in [me, other, third] {
             assert!(pending(&w, id).is_empty());
             assert_eq!(w.get(id).unwrap().state.get(IS_HOSTILE), None);
@@ -1814,11 +1818,11 @@ mod tests {
             Some(&7),
             "not the party's group"
         );
-        w.set_hostile(crate::game::party::PARTY_GROUP, 2, true);
-        queue_perceived_of_group(&mut w, other, crate::game::party::PARTY_GROUP);
+        w.set_hostile(crate::game::party::membership::PARTY_GROUP, 2, true);
+        queue_perceived_of_group(&mut w, other, crate::game::party::membership::PARTY_GROUP);
         assert_eq!(w.get(other).unwrap().state.get(IS_HOSTILE), Some(&1), "the matrix");
         call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(0)]);
-        queue_perceived_of_group(&mut w, other, crate::game::party::PARTY_GROUP);
+        queue_perceived_of_group(&mut w, other, crate::game::party::membership::PARTY_GROUP);
         assert_eq!(
             w.get(other).unwrap().state.get(IS_HOSTILE),
             Some(&0),
@@ -3370,7 +3374,7 @@ mod tests {
         w.get_mut(member)
             .unwrap()
             .state
-            .insert("follower_state", crate::game::party::ACTIVE);
+            .insert("follower_state", crate::game::party::membership::ACTIVE);
         w.get_mut(hero).unwrap().creature.stealth_countdown_ms = ms;
         (w, hero, outsider, member)
     }
@@ -3526,7 +3530,7 @@ mod tests {
         let area = w.get(w.hero()).unwrap().area;
         let m = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
         let o = w.get_mut(m).unwrap();
-        o.state.insert("follower_state", crate::game::party::ACTIVE);
+        o.state.insert("follower_state", crate::game::party::membership::ACTIVE);
         o.properties
             .insert((ATTRIBUTE_LEVEL, crate::world::properties::BASE), level);
         o.abilities.extend(abilities.iter().copied());
@@ -3596,7 +3600,7 @@ mod tests {
         let m = member(&mut w, 10.0, &[SURVIVAL_ABILITY + 3]);
         refresh_survival(&mut w, Some(&Tables));
         assert_eq!(survival(&w).rank, 3);
-        crate::game::party::set_follower_state(&mut w, m, crate::game::party::AVAILABLE);
+        crate::game::party::membership::set_follower_state(&mut w, m, crate::game::party::membership::AVAILABLE);
         assert_eq!(survival(&w).rank, 1);
     }
 
@@ -3827,7 +3831,7 @@ mod tests {
             w.get_mut(member)
                 .unwrap()
                 .state
-                .insert("follower_state", crate::game::party::ACTIVE);
+                .insert("follower_state", crate::game::party::membership::ACTIVE);
             hero_has(&mut w, 10.0, &[100_051]);
             assert_eq!(survival(&w).detect, 8);
             perceive(&mut w, BLIND);
@@ -3959,7 +3963,7 @@ mod tests {
         w.get_mut(me)
             .unwrap()
             .state
-            .insert("follower_state", crate::game::party::ACTIVE);
+            .insert("follower_state", crate::game::party::membership::ACTIVE);
         w.party_state.selection = vec![me];
         perceive(&mut w, SEE);
         assert!(w.get(foe).unwrap().creature.seen_by_party);
@@ -4798,7 +4802,11 @@ mod tests {
             if controlled {
                 w.party_state.selection = vec![me];
             }
-            assert_eq!(crate::game::party::controlled(&w) == me, controlled, "fixture");
+            assert_eq!(
+                crate::game::party::selection::controlled(&w) == me,
+                controlled,
+                "fixture"
+            );
             scan(&mut w, me, SEE);
             assert!(!perceives(&w, me, foe));
             assert_eq!(

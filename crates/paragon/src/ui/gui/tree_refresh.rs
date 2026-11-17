@@ -63,7 +63,7 @@ pub(super) fn quickbars_update(
         });
     }
     let w = &mut world.0;
-    w.interface.selected_char = Some(selected.unwrap_or_else(|| paragon_core::game::party::controlled(w)));
+    w.interface.selected_char = Some(selected.unwrap_or_else(|| paragon_core::game::party::selection::controlled(w)));
     use paragon_core::gui::GameMode;
     if !matches!(
         w.interface.game_mode,
@@ -394,7 +394,7 @@ pub(super) fn refresh_tree(
         paragon_core::gui::views::command_strings(c, &number, &text, &|string| talks.string(string), &mut icon) // 0x006AE58A, 0x006AE5C0, 0x00743BC8
     };
     // The bar `CCParty::RebuildBar` builds (0x00635B60), called at 0x0063623B by `SetPartyLeader` and at 0x006373B5 by `OnSelectionChanged`.
-    let bar = paragon_core::game::party::party_bar(w); // 0x0063623B, 0x006373B5
+    let bar = paragon_core::game::party::party_bar::party_bar(w); // 0x0063623B, 0x006373B5
     let ids = bar.members.clone();
     let data = crate::scripting::install_data::InstallData::new(&install.0, Some(&talks));
     let mut view = |id: u32| -> Option<Member> {
@@ -519,10 +519,10 @@ pub(super) fn refresh_tree(
     if tree.module_name != module_name {
         tree.module_name = module_name;
     }
-    let controlled = paragon_core::game::party::controlled(w);
-    tree.in_camp = paragon_core::game::party::in_camp(w);
+    let controlled = paragon_core::game::party::selection::controlled(w);
+    tree.in_camp = paragon_core::game::party::membership::in_camp(w);
     // A selection's change makes the screens' creature the controlled one (`CCParty::OnSelectionChanged` 0x00637220).
-    let selection_now = paragon_core::game::party::selection(w);
+    let selection_now = paragon_core::game::party::selection::selection(w);
     let selection_changed = selection_changes.read().count() > 0;
     if tree.last_controlled != controlled || selection_changed {
         tree.on_selection_changed(controlled);
@@ -538,14 +538,14 @@ pub(super) fn refresh_tree(
     // The GUI elements a tutorial's script marked (`HighlightGuiElement`), the movies' `GUI.GuiHighlights`.
     tree.gui_highlights = w.interface.gui_highlights;
     // The party's pool (+0x244), the tactics screen's per-follower targets and conditions, with their names.
-    tree.pool = paragon_core::game::party::pool(w)
+    tree.pool = paragon_core::game::party::membership::pool(w)
         .into_iter()
         .filter_map(|id| Some((id, creature_name(w.get(id)?, &install.0, &talks, creature_names))))
         .collect();
     // `GuiFSCommand::GetObjectNameByID` (0x007160B0) answers any object's name (`GetObjectById`, its +0xD4 attribute): the movie asks
     // for the objects a row's TargetID and ConditionID name, which a follower that left the pool may still be.
     tree.object_names = tree.pool.clone();
-    for member in paragon_core::game::party::pool(w) {
+    for member in paragon_core::game::party::membership::pool(w) {
         for e in w
             .get(member)
             .map_or_else(Vec::new, |o| o.creature.tactics.values().cloned().collect())

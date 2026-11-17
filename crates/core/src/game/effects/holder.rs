@@ -409,11 +409,11 @@ mod effects_save_game7_tests {
     /// once on the show, through the public requests the host drains.
     #[test]
     fn set_visible_0x0069a950_applies_the_effects_again_once_the_host_drains_the_request() {
-        use crate::{
-            game::party::set_visible,
-            scripting::functions::Functions,
-            world::{HolderEffects, ObjectType, World},
-        };
+        use crate::scripting::functions::Functions;
+        use crate::world::HolderEffects;
+        use crate::world::ObjectType;
+        use crate::world::World;
+        use crate::world::objects::scene::set_visible;
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);

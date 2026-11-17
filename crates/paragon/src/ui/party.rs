@@ -372,7 +372,7 @@ fn close(world: &mut ScriptWorld) {
     w.interface.finish_party_picker();
     info!(
         "party picker: closed, the party {:?}",
-        paragon_core::game::party::members(w)
+        paragon_core::game::party::membership::members(w)
     );
 }
 

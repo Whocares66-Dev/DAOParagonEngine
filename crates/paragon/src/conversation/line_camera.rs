@@ -57,7 +57,7 @@ pub(crate) fn dialogue_view(
         .then(|| dialogue.speaker(&world))
         .flatten()
         .and_then(|id| Some((id, place(id)?)));
-    let controlled = paragon_core::game::party::controlled(&world.0);
+    let controlled = paragon_core::game::party::selection::controlled(&world.0);
     let partner_id = paragon_core::game_modes::staging::partner_is(
         controlled,
         dialogue

@@ -1165,7 +1165,7 @@ impl Functions<'_> {
                 // error codes, -639 for a failed pop (0x0065FEC4), which is `pop_string`'s `Err` here, and -638 for a
                 // failed push (0x0065FF6C), which `Machine::push` cannot give. The wide strings' constructors,
                 // assignment and destructors (0x004C0D90, 0x004C4140, 0x004C2AB0, 0x004C0DB0) are the `Arc<str>`'s.
-                let guid = crate::game::party::get_party(self.world)
+                let guid = crate::game::party::membership::get_party(self.world)
                     .and_then(|_| self.for_script_get_plot_guid(&plot))
                     .unwrap_or_default();
                 m.push(Value::String(Arc::from(guid)));
@@ -1193,7 +1193,7 @@ impl Functions<'_> {
             GET_PC_SPEAKER => m.push(Value::Object(if m.caller == OBJECT_INVALID {
                 OBJECT_INVALID
             } else {
-                crate::game::party::controlled(self.world)
+                crate::game::party::selection::controlled(self.world)
             })),
             // BeginConversation 0x0065D9A0: handler (DAOLib dev/script_commands)
             BEGIN_CONVERSATION => {
@@ -1483,13 +1483,13 @@ impl World {
     ///
     /// Left:
     /// - The activation's snap for the callers that hold no tables ([`World::reactivate_hostiles`], 0x0068F7A0,
-    ///   [`crate::game::party::add_non_party_follower`], 0x006342E0, and a cut's bind,
+    ///   [`crate::game::party::membership::add_non_party_follower`], 0x006342E0, and a cut's bind,
     ///   [`crate::conversation::participants::bind_effects`], 0x007F2460): the ground and the safe places are the host's physics scene
     ///   and walk grid, which only a caller with the tables can ask, so their creature stands where it was
     ///   deactivated, on the ground the host's capsule finds it.
     /// - `PlaceObstacle` (0x006A3BC0 at 0x006B5E27) and `MovementPath::LiftObstacle` (0x00A627D0 at 0x006B5E30) of
     ///   0x006B5D90: the walk grid's stamps are the host's, which lifts an inactive creature's and places an active one's
-    ///   from the active byte ([`crate::ai::movement::walkgrid::CreatureStamp::place_obstacle`]). An activation of a
+    ///   from the active byte ([`crate::ai::pathfinding::CreatureStamp::place_obstacle`]). An activation of a
     ///   creature already active, which the exe stamps again, places none until its next move or stop.
     /// - `SetSelectionVfx` (0x006A5F90 at 0x006B5E67) of 0x006B5D90, with the mode's gate (slot 0x40 at 0x006B5E4C): the
     ///   ring is the host's, from the object's activity ([`crate::rendering::selection_ring::set_active`]).
@@ -1502,7 +1502,7 @@ impl World {
     /// - `ObjectTimer::Update` on a change (0x00698E17): the timer of an inactive object is held at the frame's clock
     ///   ([`crate::ai::ai_slice::begin_frame`]), which reads the same after the reactivation.
     /// - The scene-controlled list's `VectorIndexOf`, `push_back` and `VectorRemoveValue` (0x00698DB6, 0x00698DCA,
-    ///   0x00698E01): the list is derived from the objects' activity ([`crate::game::party::scene_controlled_list`]).
+    ///   0x00698E01): the list is derived from the objects' activity ([`crate::world::objects::scene::scene_controlled_list`]).
     ///
     /// [`HolderEffects::RemoveSync`]: crate::world::HolderEffects::RemoveSync
     /// [`Functions::set_active`]: crate::vm::functions::Functions::set_active
@@ -1516,7 +1516,7 @@ impl World {
             x.deactivating = false;
             return;
         }
-        let kept = !active && crate::game::party::in_party(self, o);
+        let kept = !active && crate::game::party::membership::in_party(self, o);
         let mut changed = false;
         if let Some(x) = self.get_mut(o) {
             x.deactivating = false;
@@ -1526,7 +1526,7 @@ impl World {
             // Then, changed or not, the object's slot 0x154 (`CALL EDX` at 0x00698D5A), before its `SetVisible`: a creature's
             // or a placeable's `UpdateAILevel`, which reads the byte just written (a placeable's level is -1 while inactive),
             // any other class's `Stub::NoOp` (0x005BDCF0).
-            crate::game::party::request_ai_level_update(self, o);
+            crate::ai::ai_level::request_ai_level_update(self, o);
         }
         // A change to inactive ends in `ForScript_ClearAllCommands(1, 1)` (`CCObject::SetActive` 0x00698CD0, after the
         // active byte is written): what waits not static is freed, a static queued command kept, and the command under
@@ -1556,7 +1556,7 @@ impl World {
         }
         if !kept {
             // `CCObject::SetActive` goes on to `SetVisible` (0x00698D87): the scene follows the activity.
-            crate::game::party::active_changed(self, o, active);
+            crate::world::objects::scene::active_changed(self, o, active);
             // Then the creature's triggers, inside the call (`RefreshTriggerMembership`, CALL 0x006B2F70 at 0x006B5E86, when it has an area):
             // activating finds those it stands in, deactivating none, their ENTER and EXIT queued (`AddEventNow`, run when
             // `AIMaster::Update` 0x0064AF00 drains the list), the set itself at once, so `IsInTrigger` and `IsInAOE` read it
@@ -5125,7 +5125,7 @@ mod reactivate_hostiles_tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-        crate::game::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
+        crate::game::party::selection::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
         (w, area)
     }
 
@@ -5245,7 +5245,7 @@ mod deactivate_hostiles_tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-        crate::game::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
+        crate::game::party::selection::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
         (w, area)
     }
 
@@ -5336,7 +5336,7 @@ mod deactivate_hostiles_tests {
         w.get_mut(ally)
             .unwrap()
             .state
-            .insert("follower_state", crate::game::party::ACTIVE);
+            .insert("follower_state", crate::game::party::membership::ACTIVE);
         w.deactivate_hostiles();
         assert!(active(&w, ally));
         assert_eq!(w.dialog_deactivated, [ally]);
@@ -5695,19 +5695,19 @@ mod set_active_tests {
         let (mut w, area) = world();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.set_active(p, false);
-        assert_eq!(crate::game::party::held_ai_level(&w, p), -1);
+        assert_eq!(crate::ai::ai_level::held_ai_level(&w, p), -1);
         w.set_active(p, true);
-        assert!(crate::game::party::held_ai_level(&w, p) >= 0);
+        assert!(crate::ai::ai_level::held_ai_level(&w, p) >= 0);
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.party_state.selection = vec![c];
         w.get_mut(c).unwrap().state.insert("ai_level", -1);
         assert!(w.get(c).unwrap().active);
         w.set_active(c, true);
         assert_eq!(
-            crate::game::party::ai_level(&w, c),
-            crate::game::party::chosen_ai_level(&w, c)
+            crate::ai::ai_level::ai_level(&w, c),
+            crate::ai::ai_level::chosen_ai_level(&w, c)
         );
-        assert_ne!(crate::game::party::ai_level(&w, c), -1);
+        assert_ne!(crate::ai::ai_level::ai_level(&w, c), -1);
     }
 
     /// 0x00698D85: a deactivation is `SetVisible(0)`, for any kind of object.
@@ -5755,12 +5755,12 @@ mod set_active_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.set_active(c, false);
         assert_eq!(
-            crate::game::party::band(&w, c),
-            Some(crate::game::party::DEACTIVATED_BAND)
+            crate::rendering::lod_band::band(&w, c),
+            Some(crate::world::objects::scene::DEACTIVATED_BAND)
         );
-        assert!(!crate::game::party::scene_controlled_list(&w, |_| true).contains(&c));
+        assert!(!crate::world::objects::scene::scene_controlled_list(&w, |_| true).contains(&c));
         w.set_active(c, true);
-        assert!(crate::game::party::scene_controlled_list(&w, |_| true).contains(&c));
+        assert!(crate::world::objects::scene::scene_controlled_list(&w, |_| true).contains(&c));
     }
 
     /// `ResumeEffects` (0x006978F0 at 0x00698E22) for an activation that changes the byte; none for one that does not.
@@ -5994,7 +5994,7 @@ mod creature_set_active_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let o = w.get_mut(c).unwrap();
-        o.state.insert("follower_state", crate::game::party::ACTIVE);
+        o.state.insert("follower_state", crate::game::party::membership::ACTIVE);
         o.deactivating = true;
         o.commands.push_back(wait());
         o.creature.pool = Some(crate::world::pool::PoolRef {
@@ -6035,7 +6035,7 @@ mod creature_set_active_tests {
         w.get_mut(a)
             .unwrap()
             .state
-            .insert("follower_state", crate::game::party::ACTIVE);
+            .insert("follower_state", crate::game::party::membership::ACTIVE);
         w.set_active(a, false);
         assert!(w.sync_rate_runs(a), "a party member returns before the pair");
         w.get_mut(a).unwrap().state.insert("follower_state", 0);
@@ -9209,7 +9209,7 @@ mod get_m2da_rows_tests {
         let there = creature(&mut w, other, 0, Vec3::ZERO);
         join_team(&mut w, here, 7);
         join_team(&mut w, there, 7);
-        let controlled = crate::game::party::controlled(&w);
+        let controlled = crate::game::party::selection::controlled(&w);
         assert_eq!(crate::game::party::selection::current_area(&w), Some(area));
         assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [here]);
         w.get_mut(controlled).unwrap().area = other;
@@ -9653,7 +9653,7 @@ mod get_plot_guid_tests {
     #[test]
     fn get_plot_guid_0x0065fe60_answers_the_guid_of_the_plot_named_by_resref() {
         let mut w = World::default();
-        assert!(crate::game::party::get_party(&w).is_some());
+        assert!(crate::game::party::membership::get_party(&w).is_some());
         assert_eq!(get_plot_guid(&mut w, s("plt_bears")).1[1], s(GUID));
     }
 
@@ -9677,7 +9677,7 @@ mod get_plot_guid_tests {
         let mut w = World::default();
         let party = w.party();
         w.destroy(party);
-        assert_eq!(crate::game::party::get_party(&w), None);
+        assert_eq!(crate::game::party::membership::get_party(&w), None);
         assert_eq!(
             get_plot_guid(&mut w, s("plt_bears")),
             (true, vec![Value::Int(7), s("")])

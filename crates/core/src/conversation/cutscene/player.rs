@@ -632,7 +632,7 @@ mod tests {
         let hero = world.hero();
         let mut follower = |tag: &str| {
             let o = world.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);
-            crate::game::party::set_follower_state(&mut world, o, 1);
+            crate::game::party::membership::set_follower_state(&mut world, o, 1);
             o
         };
         let (first, second) = (follower("gen00fl_alistair"), follower("gen00fl_wynne"));
@@ -675,7 +675,7 @@ mod tests {
         // and no object here has it.
         assert_eq!(
             bound_object(&world, "PLAYER", &owner, &mut Henchmen::default()),
-            Some(crate::game::party::leader(&world))
+            Some(crate::game::party::membership::leader(&world))
         );
         assert_eq!(bound_object(&world, "Player", &owner, &mut Henchmen::default()), None);
         // A tag of another case is no party tag: an ordinary one, and no object here has it.
@@ -1177,7 +1177,7 @@ mod tests {
         }
         let mut follower = |tag: &str| {
             let o = world.add(ObjectType::Creature, tag, tag, area, Vec3::new(50.0, 0.0, 0.0));
-            crate::game::party::set_follower_state(&mut world, o, 1);
+            crate::game::party::membership::set_follower_state(&mut world, o, 1);
             o
         };
         let (first, second) = (follower("gen00fl_alistair"), follower("gen00fl_wynne"));
@@ -1212,14 +1212,14 @@ mod tests {
         let (mut world, area, _, _) = resolve_world();
         assert_eq!(
             resolve_tag(&world, crate::conversation::PLAYER_TAG, &[], 0),
-            Some(crate::game::party::leader(&world))
+            Some(crate::game::party::membership::leader(&world))
         );
         assert_eq!(resolve_tag(&world, "Player", &[], 0), None);
         let named = world.add(ObjectType::Creature, "Player", "named", area, Vec3::new(1.0, 0.0, 0.0));
         assert_eq!(resolve_tag(&world, "Player", &[], 0), Some(named));
         assert_eq!(
             resolve_tag(&world, crate::conversation::PLAYER_TAG, &[], 0),
-            Some(crate::game::party::leader(&world))
+            Some(crate::game::party::membership::leader(&world))
         );
     }
 

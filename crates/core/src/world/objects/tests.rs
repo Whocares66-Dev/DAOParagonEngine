@@ -461,7 +461,7 @@ fn area_with(world: &mut World) -> u32 {
 /// The party's controlled creature in an area, as CreateObject needs one for its area (0x00669550 makes nothing without).
 fn controlled_in(world: &mut World, area: u32) -> u32 {
     let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-    crate::game::party::select(&mut crate::scripting::functions::Functions::new(world), hero, false);
+    crate::game::party::selection::select(&mut crate::scripting::functions::Functions::new(world), hero, false);
     hero
 }
 
@@ -3455,7 +3455,7 @@ fn get_pc_speaker(world: &mut World, caller: u32, under: i32) -> Vec<Value> {
 fn get_pc_speaker_0x00661870_answers_the_controlled_creature() {
     let mut world = World::default();
     let hero = world.hero();
-    crate::game::party::set_selection(&mut world, hero, false);
+    crate::game::party::selection::set_selection(&mut world, hero, false);
     assert_eq!(
         get_pc_speaker(&mut world, hero, 4),
         [Value::Int(4), Value::Object(hero)]
@@ -3471,7 +3471,7 @@ fn get_pc_speaker_0x00661870_a_controlled_follower_is_answered_whoever_asks() {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let follower = world.add(ObjectType::Creature, "f", "f", area, Vec3::ZERO);
     let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    crate::game::party::set_selection(&mut world, follower, false);
+    crate::game::party::selection::set_selection(&mut world, follower, false);
     let module = world.module();
     for caller in [hero, follower, p, module] {
         assert_eq!(
@@ -3489,7 +3489,7 @@ fn get_pc_speaker_0x00661870_a_controlled_follower_is_answered_whoever_asks() {
 fn get_pc_speaker_0x00661870_a_script_on_no_object_answers_invalid() {
     let mut world = World::default();
     let hero = world.hero();
-    crate::game::party::set_selection(&mut world, hero, false);
+    crate::game::party::selection::set_selection(&mut world, hero, false);
     assert_eq!(
         get_pc_speaker(&mut world, OBJECT_INVALID, 4),
         [Value::Int(4), Value::Object(OBJECT_INVALID)]
@@ -3501,7 +3501,7 @@ fn get_pc_speaker_0x00661870_a_script_on_no_object_answers_invalid() {
 fn get_pc_speaker_0x00661870_pops_nothing_and_pushes_one_object() {
     let mut world = World::default();
     let hero = world.hero();
-    crate::game::party::set_selection(&mut world, hero, false);
+    crate::game::party::selection::set_selection(&mut world, hero, false);
     let got = run(
         &mut world,
         hero,
@@ -3626,7 +3626,7 @@ fn read_fields_0x006c06f0_the_templates_group_caches_the_creatures_hostility() {
         let mut world = World::default();
         let area = area_with(&mut world);
         // The demon's template is of group 3.
-        world.set_hostile(crate::game::party::PARTY_GROUP, 3, hostile);
+        world.set_hostile(crate::game::party::membership::PARTY_GROUP, 3, hostile);
         let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 1);
         world.get(demon).unwrap().state.get("is_hostile").copied()
     };
@@ -5491,11 +5491,11 @@ fn the_visible_list_keeps_registration_order_and_drops_what_has_faded_out() {
     let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
     let position = |w: &World, id| w.visible_order().iter().position(|&x| x == id).unwrap();
     assert!(position(&world, a) < position(&world, b));
-    crate::game::party::set_visible(&mut world, a, false, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(&mut world, a, false, 0.0, 0.0);
     assert!(world.visible_order().contains(&a), "fading out, still listed");
-    crate::game::party::tick_scene(&mut world, 1.0, 1.0);
+    crate::world::objects::scene::tick_scene(&mut world, 1.0, 1.0);
     assert!(!world.visible_order().contains(&a), "faded out, off the list");
-    crate::game::party::set_visible(&mut world, a, true, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(&mut world, a, true, 0.0, 0.0);
     assert!(position(&world, b) < position(&world, a), "re-registered at the end");
     world.destroy(b);
     assert!(!world.visible_order().contains(&b));
@@ -5510,13 +5510,13 @@ fn a_made_creature_fades_in_when_the_band_pass_shows_it() {
     let area = area_with(&mut w);
     w.interface.game_mode = GameMode::Explore;
     let id = Functions::new(&mut w).create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR);
-    assert_eq!(crate::game::party::scene_alpha(&w, id), 0.0);
+    assert_eq!(crate::world::objects::scene::scene_alpha(&w, id), 0.0);
     assert!(w.band_pass_due, "the activation asks for the pass at once");
-    crate::game::party::set_visible(&mut w, id, true, 0.1, 0.1);
-    let partway = crate::game::party::scene_alpha(&w, id);
+    crate::world::objects::scene::set_visible(&mut w, id, true, 0.1, 0.1);
+    let partway = crate::world::objects::scene::scene_alpha(&w, id);
     assert!(partway > 0.0 && partway < 1.0, "fading in, not shown at once");
-    crate::game::party::tick_scene(&mut w, 1.0, 1.0);
-    assert_eq!(crate::game::party::scene_alpha(&w, id), 1.0);
+    crate::world::objects::scene::tick_scene(&mut w, 1.0, 1.0);
+    assert_eq!(crate::world::objects::scene::scene_alpha(&w, id), 1.0);
 }
 
 /// `ClientAIMaster::AddObject` (0x00649BE0) has one caller, `CCObject::SetVisible` (0x0069A950, the call at 0x0069A9A6),
@@ -5531,7 +5531,7 @@ fn set_visible_0x0069a950_lists_a_made_object_at_its_first_show() {
     let made = Functions::new(&mut w).create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR);
     assert!(!w.visible_order().contains(&made), "made, not yet shown: not listed");
     let later = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    crate::game::party::set_visible(&mut w, made, true, 0.1, 0.1);
+    crate::world::objects::scene::set_visible(&mut w, made, true, 0.1, 0.1);
     let order = w.visible_order();
     assert_eq!(order.iter().filter(|&&v| v == made).count(), 1, "listed once");
     assert_eq!(order.last(), Some(&made), "behind the object listed before its show");
@@ -5551,8 +5551,8 @@ fn ccobject_0x00699670_makes_every_object_unshown_and_unlisted() {
     assert!(!w.get(made).unwrap().scene.shown(), "made: not shown");
     assert!(!w.visible_order().contains(&made), "made: not listed");
     let later = w.add(ObjectType::Placeable, "later", "later", area, Vec3::ZERO);
-    crate::game::party::set_visible(&mut w, later, true, 0.0, 0.0);
-    crate::game::party::set_visible(&mut w, made, true, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(&mut w, later, true, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(&mut w, made, true, 0.0, 0.0);
     let order = w.visible_order();
     let at = |o: u32| order.iter().position(|&v| v == o);
     assert!(at(later).is_some() && at(later) < at(made), "listed in the order shown");
@@ -5737,13 +5737,13 @@ fn a_visibility_target_of_hidden_fades_the_object_out() {
     let mut w = World::default();
     let area = area_with(&mut w);
     let id = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    assert_eq!(crate::game::party::scene_alpha(&w, id), 1.0);
-    crate::game::party::set_visibility_target(&mut w, id, false);
-    crate::game::party::tick_scene(&mut w, 0.25, 0.25);
-    let partway = crate::game::party::scene_alpha(&w, id);
+    assert_eq!(crate::world::objects::scene::scene_alpha(&w, id), 1.0);
+    crate::world::objects::scene::set_visibility_target(&mut w, id, false);
+    crate::world::objects::scene::tick_scene(&mut w, 0.25, 0.25);
+    let partway = crate::world::objects::scene::scene_alpha(&w, id);
     assert!(partway > 0.0 && partway < 1.0, "fading out, not gone at once");
-    crate::game::party::tick_scene(&mut w, 1.0, 1.0);
-    assert_eq!(crate::game::party::scene_alpha(&w, id), 0.0);
+    crate::world::objects::scene::tick_scene(&mut w, 1.0, 1.0);
+    assert_eq!(crate::world::objects::scene::scene_alpha(&w, id), 0.0);
 }
 
 /// A data double whose install holds the conversations named, and no other.
@@ -5915,7 +5915,7 @@ fn begin_conversation_0x006976b0_with_no_name_opens_the_targets_own() {
 fn begin_conversation_0x006976b0_asks_for_what_opens_with_its_owner_and_initiator() {
     let mut world = World::default();
     let (talker, initiator) = talker_and_initiator(&mut world);
-    assert_ne!(initiator, crate::game::party::controlled(&world));
+    assert_ne!(initiator, crate::game::party::selection::controlled(&world));
     assert_eq!(
         begin_conversation(&mut world, &["own"], initiator, talker, ""),
         [Value::Int(1)]
@@ -5944,7 +5944,7 @@ fn game_mode_dialog_data_create_0x0068cee0_files_a_begin_conversation_unforced()
 fn begin_conversation_0x0065d9a0_of_the_target_itself_asks_with_the_controlled_creature() {
     let mut world = World::default();
     let (talker, _) = talker_and_initiator(&mut world);
-    let controlled = crate::game::party::controlled(&world);
+    let controlled = crate::game::party::selection::controlled(&world);
     assert_ne!(controlled, talker);
     assert_eq!(
         begin_conversation(&mut world, &["own"], talker, talker, ""),
@@ -6498,7 +6498,7 @@ mod pooled_creature {
     fn pooled_world() -> (crate::world::World, u32, u32) {
         let (mut w, area) = world();
         let hero = w.hero();
-        crate::game::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
+        crate::game::party::selection::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
         let id = w.add(
             ObjectType::Creature,
             "pool_hurlock0",

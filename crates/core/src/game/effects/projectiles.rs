@@ -81,7 +81,7 @@ impl Functions<'_> {
         let marked_for_removal = self.data.and_then(|d| d.projectile_model_loads(kind)) == Some(false);
         let last = self.world.now;
         let is_area = |id: u32| self.world.get(id).is_some_and(|a| a.kind == ObjectType::Area);
-        let controlled = crate::game::party::selection::controlled_area(self.world);
+        let controlled = crate::game::party::player::controlled_area(self.world);
         let area = if is_area(area) {
             area
         } else if is_area(controlled) {

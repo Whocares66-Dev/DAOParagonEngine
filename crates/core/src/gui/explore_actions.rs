@@ -166,7 +166,7 @@ pub fn get_object_cursor_name(
                 (placeable_action(world, data, object, 1), CURSOR_ID_COLUMN)
             } else {
                 let action = placeable_action(world, data, object, 0);
-                let controlled = crate::game::party::controlled(world);
+                let controlled = crate::game::party::selection::controlled(world);
                 if can_perform_placeable_action(world, data, controlled, object, action) {
                     (action, CURSOR_ID_COLUMN)
                 } else {
@@ -192,7 +192,7 @@ pub fn get_object_cursor_name(
 /// 4 is "attack", or "standard" where bit 4 ([`crate::game::effects::FLAG_DISABLE_COMBAT`], `test bl, 4` 0x0070CE4A) is set in the party's
 /// common effect flags (0x0070CE34: with no party object the flags are 0, so "attack"); 3 is "examine" for a creature whose
 /// byte +0xC94 is set (the state "statue"), else "converse"; 8 is "chest"; -1 is "invalid" where the creature's byte +0x4F8
-/// (`Stub::GetByte_0xC`, 0x0070CEC0; set from `CCParty::IsInParty`, [`crate::game::party::in_party`]) is clear; anything else
+/// (`Stub::GetByte_0xC`, 0x0070CEC0; set from `CCParty::IsInParty`, [`crate::game::party::membership::in_party`]) is clear; anything else
 /// "standard".
 pub fn creature_cursor_name(world: &World, data: Option<&dyn Data>, creature: u32, kind: i32) -> &'static str {
     match kind {
@@ -217,7 +217,7 @@ pub fn creature_cursor_name(world: &World, data: Option<&dyn Data>, creature: u3
         }
         KIND_TALK => CURSOR_CONVERSE,
         KIND_USE => CURSOR_CHEST,
-        KIND_INVALID if !crate::game::party::in_party(world, creature) => CURSOR_INVALID,
+        KIND_INVALID if !crate::game::party::membership::in_party(world, creature) => CURSOR_INVALID,
         _ => CURSOR_STANDARD,
     }
 }
@@ -247,11 +247,11 @@ fn kind(world: &World, host: &dyn ActionHost, object: u32, which: Which) -> i32 
 }
 
 fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Which) -> i32 {
-    let controlled = crate::game::party::controlled(world);
+    let controlled = crate::game::party::selection::controlled(world);
     if creature == controlled {
         return KIND_NONE;
     }
-    if crate::game::party::members_in_order(world).contains(&creature) {
+    if crate::game::party::membership::members_in_order(world).contains(&creature) {
         return match which {
             Which::Secondary => KIND_INVALID,
             // A member talks only while the controlled creature's combat word is 0: the click swaps control to it.
@@ -319,9 +319,9 @@ pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, s
             }
         }
         KIND_SELECT => {
-            crate::game::party::select(f, target, false);
+            crate::game::party::selection::select(f, target, false);
         }
-        KIND_DESELECT => crate::game::party::deselect(f.world, target),
+        KIND_DESELECT => crate::game::party::selection::deselect(f.world, target),
         KIND_USE => {
             let mut used = target;
             if f.world.get(target).is_some_and(|o| o.kind == ObjectType::Creature)
@@ -525,7 +525,7 @@ fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
         .get(target)
         .is_some_and(|t| t.state.get("ai_level").copied().unwrap_or(0) == 0)
     {
-        crate::game::party::for_script_set_ai_level(f.world, target, 1);
+        crate::ai::ai_level::for_script_set_ai_level(f.world, target, 1);
     }
     let order = CommandData {
         kind: START_CONVERSATION,
@@ -580,7 +580,7 @@ pub fn hostile_target_of_creature(world: &World, creature: u32) -> Option<u32> {
 /// member's attack target is the cursor's object.
 pub fn select_hostile_under_cursor(f: &mut Functions<'_>, host: &dyn ActionHost, cursor_object: u32) {
     for member in crate::game::party::selection::selection_filtered(f.world, f.data, BARS_ORDERS) {
-        let controlled = crate::game::party::controlled(f.world);
+        let controlled = crate::game::party::selection::controlled(f.world);
         if hostile_target_of_creature(f.world, controlled).is_some() {
             perform_primary_action(f, host, cursor_object);
         }
@@ -640,7 +640,7 @@ mod tests {
         let mut w = World::default();
         let area = w.module();
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
-        crate::game::party::set_follower_state(&mut w, hero, 1);
+        crate::game::party::membership::set_follower_state(&mut w, hero, 1);
         crate::game::party::selection::set_selection_list(&mut w, &[hero], true);
         (w, hero)
     }
@@ -701,7 +701,7 @@ mod tests {
     fn a_party_member_is_swapped_to_only_out_of_combat() {
         let (mut w, hero) = party_of_one();
         let member = creature(&mut w, "member", 0);
-        crate::game::party::set_follower_state(&mut w, member, 1);
+        crate::game::party::membership::set_follower_state(&mut w, member, 1);
         let h = host();
         assert_eq!(get_primary_action_kind(&w, &h, member), KIND_TALK);
         assert_eq!(get_secondary_action_kind(&w, &h, member), KIND_INVALID);
@@ -714,7 +714,7 @@ mod tests {
     fn an_attack_is_ordered_of_every_selected_member() {
         let (mut w, hero) = party_of_one();
         let second = creature(&mut w, "second", 0);
-        crate::game::party::set_follower_state(&mut w, second, 1);
+        crate::game::party::membership::set_follower_state(&mut w, second, 1);
         crate::game::party::selection::set_selection_list(&mut w, &[hero, second], true);
         let foe = creature(&mut w, "foe", 5);
         act(&mut w, foe, KIND_ATTACK);
@@ -765,7 +765,7 @@ mod tests {
         assert!(!raised.contains(&crate::game::commands::PLAYER_COMMAND_ADDED));
         // A pinned level stays.
         let pinned = creature(&mut w, "pinned", 0);
-        crate::game::party::set_ai_level(&mut w, pinned, 0);
+        crate::ai::ai_level::set_ai_level(&mut w, pinned, 0);
         act(&mut w, pinned, KIND_TALK);
         assert_eq!(w.get(pinned).unwrap().state.get("ai_level"), Some(&0));
     }
@@ -820,7 +820,7 @@ mod tests {
     fn a_talk_is_one_conversation_of_the_first_member() {
         let (mut w, hero) = party_of_one();
         let second = creature(&mut w, "second", 0);
-        crate::game::party::set_follower_state(&mut w, second, 1);
+        crate::game::party::membership::set_follower_state(&mut w, second, 1);
         crate::game::party::selection::set_selection_list(&mut w, &[hero, second], true);
         let npc = creature(&mut w, "npc", 0);
         for _ in 0..2 {
@@ -835,12 +835,12 @@ mod tests {
     fn select_and_deselect_move_the_selection() {
         let (mut w, hero) = party_of_one();
         let second = creature(&mut w, "second", 0);
-        crate::game::party::set_follower_state(&mut w, second, 1);
+        crate::game::party::membership::set_follower_state(&mut w, second, 1);
         act(&mut w, second, KIND_SELECT);
-        assert_eq!(crate::game::party::selection(&w), vec![second]);
+        assert_eq!(crate::game::party::selection::selection(&w), vec![second]);
         crate::game::party::selection::set_selection_list(&mut w, &[hero, second], true);
         act(&mut w, second, KIND_DESELECT);
-        assert_eq!(crate::game::party::selection(&w), vec![hero]);
+        assert_eq!(crate::game::party::selection::selection(&w), vec![hero]);
     }
 
     /// A creature is going for a hostile one by its queue (newest first) or the command under way; a dead one for none
@@ -875,13 +875,13 @@ mod tests {
         let (mut w, hero) = party_of_one();
         let hero_group = w.get(hero).unwrap().state.get("group").copied().unwrap_or(-1);
         let second = creature(&mut w, "second", hero_group);
-        crate::game::party::set_follower_state(&mut w, second, 1);
+        crate::game::party::membership::set_follower_state(&mut w, second, 1);
         crate::game::party::selection::set_selection_list(&mut w, &[hero, second], true);
         let foe = creature(&mut w, "foe", hero_group + 1);
         let other = creature(&mut w, "other", hero_group + 1);
         w.set_hostile(hero_group, hero_group + 1, true);
         recache(&mut w);
-        assert_eq!(crate::game::party::controlled(&w), hero);
+        assert_eq!(crate::game::party::selection::controlled(&w), hero);
         (w, hero, second, foe, other)
     }
 
@@ -1374,16 +1374,14 @@ mod explore_mode_tests {
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
 
-    use crate::{
-        game::party::restore_follower_state,
-        gui::{
-            Interface,
-            explore_actions::{
-                CURSOR_INVALID, CURSOR_STANDARD, KIND_INVALID, creature_cursor_name, perform_use_object,
-            },
-        },
-        scripting::functions::Functions,
-    };
+    use crate::game::party::membership::restore_follower_state;
+    use crate::gui::Interface;
+    use crate::gui::explore_actions::CURSOR_INVALID;
+    use crate::gui::explore_actions::CURSOR_STANDARD;
+    use crate::gui::explore_actions::KIND_INVALID;
+    use crate::gui::explore_actions::creature_cursor_name;
+    use crate::gui::explore_actions::perform_use_object;
+    use crate::scripting::functions::Functions;
 
     /// GameModeExplore::BeginTargeting 0x0070BA30 (0x0070BA69): with the option byte at ClientOptions +0x614 set the order shows
     /// "Target Required" (colour 0xFF1493) and begins no aim; with it clear nothing is shown.
@@ -2387,11 +2385,10 @@ mod explore_mode_tests {
     /// is collected; with one, only the objects of its area.
     #[test]
     fn area_objects_iterator_collect_candidates_0x007c5430_takes_only_the_controlled_creatures_area() {
-        use crate::{
-            game::party::set_selection,
-            gui::target_cycle::AreaObjectsIterator,
-            world::{ObjectType, World},
-        };
+        use crate::game::party::selection::set_selection;
+        use crate::gui::target_cycle::AreaObjectsIterator;
+        use crate::world::ObjectType;
+        use crate::world::World;
         let mut w = World::default();
         let here = w.add(ObjectType::Area, "here", "here", w.module(), Vec3::ZERO);
         let there = w.add(ObjectType::Area, "there", "there", w.module(), Vec3::ZERO);

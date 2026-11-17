@@ -416,7 +416,7 @@ pub fn arity_of(command: u16) -> Option<u8> {
         .or_else(|| crate::gui::functions::arity(command))
         .or_else(|| crate::world::objects::functions::arity(command))
         .or_else(|| crate::game::combat::functions::arity(command))
-        .or_else(|| crate::game::party::arity(command))
+        .or_else(|| crate::game::party::script_commands::arity(command))
 }
 
 /// GetTeam's default object type number, the creature's (0x0066E5D6 keeps 6): floor(log2(mask)) + 1 of OBJECT_TYPE_CREATURE.
@@ -676,7 +676,7 @@ impl Host for Functions<'_> {
         if crate::game::combat::functions::arity(command).is_some() {
             return self.combat_function(m, command);
         }
-        if crate::game::party::arity(command).is_some() {
+        if crate::game::party::script_commands::arity(command).is_some() {
             return self.party_function(m, command);
         }
         match command {
@@ -5425,7 +5425,7 @@ mod tests {
         // The hero in the area: the mage's update runs (an AI level), where the validation and the party byte are made.
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
-        crate::game::party::update_all_ai_levels(&mut world);
+        crate::ai::ai_level::update_all_ai_levels(&mut world);
         let target = |w: &mut World| call(w, area, 522, &[O(mage)]);
         // A cast replaces the target; a self-cast keeps it; a ground-target cast (no object) puts none.
         world.ability_target_written(mage, foe);
@@ -8433,8 +8433,8 @@ mod tests {
             let (mut w, _) = crate::test_support::world();
             let hero = w.hero();
             assert!(crate::test_support::call(&mut w, hero, SAVE_GAME_POST_CAMPAIGN, &[]).is_empty());
-            assert!(crate::game::party::take_post_campaign_save(&mut w));
-            assert!(!crate::game::party::take_post_campaign_save(&mut w));
+            assert!(crate::gui::interface_queues::take_post_campaign_save(&mut w));
+            assert!(!crate::gui::interface_queues::take_post_campaign_save(&mut w));
         }
 
         /// ScriptCommand::DISPLAYPORTRAITMESSAGE 0x00661F40: an InvokeCallbackMessage for the Portraits movie, its argument
@@ -8526,11 +8526,11 @@ mod tests {
             for c in [a, b] {
                 crate::test_support::call(&mut w, hero, ADD_TO_PARTY, &[Value::Object(c), Value::Object(hero)]);
             }
-            assert_eq!(crate::game::party::members_in_order(&w), [hero, a, b]);
+            assert_eq!(crate::game::party::membership::members_in_order(&w), [hero, a, b]);
             crate::test_support::call(&mut w, hero, SET_PARTY_LEADER, &[Value::Object(a)]);
             crate::test_support::call(&mut w, hero, SET_PARTY_LEADER, &[Value::Object(b)]);
             // A stays where B's move left it, second: the order is stored, not rebuilt from the leader.
-            assert_eq!(crate::game::party::members_in_order(&w), [b, a, hero]);
+            assert_eq!(crate::game::party::membership::members_in_order(&w), [b, a, hero]);
         }
     }
 

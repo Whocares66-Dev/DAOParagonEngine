@@ -728,7 +728,7 @@ impl Functions<'_> {
                 // 0x006722D4, past the members' walk).
                 let Some(mut e) = e else { return Ok(()) };
                 prepare(self.world, &mut e, duration_type, duration, creator, ability);
-                for member in crate::game::party::members(self.world) {
+                for member in crate::game::party::membership::members(self.world) {
                     if self.world.get(member).is_some() && !(exclude_creator && member == creator) {
                         self.apply_effect_on_object(member, e.clone()); // ApplyEffectOnParty: CALL 0x007A1A20 at 0x006723C5
                     }
@@ -1476,7 +1476,8 @@ mod tests {
     mod apply_effect_on_party {
         use super::super::super::{DURATION_TEMPORARY, EFFECT, EffectData};
         use super::super::null_effect;
-        use crate::game::party::{ACTIVE, AVAILABLE};
+        use crate::game::party::membership::ACTIVE;
+        use crate::game::party::membership::AVAILABLE;
         use crate::math::Vec3;
         use crate::scripting::commands::{ENGINE_APPLY_EFFECT_ON_PARTY, SET_FOLLOWER_STATE};
         use crate::scripting::value::Engine;

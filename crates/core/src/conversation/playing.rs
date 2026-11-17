@@ -184,7 +184,7 @@ impl Playing {
         start: Option<u32>,
         barks: &mut dyn ClearBarks,
     ) -> bool {
-        self.player = crate::game::party::leader(run.world);
+        self.player = crate::game::party::membership::leader(run.world);
         admit(run.world, &mut self.participants, self.owner);
         admit(run.world, &mut self.participants, self.player);
         match start {
@@ -2596,7 +2596,7 @@ mod tests {
         let player = world.add(ObjectType::Creature, "p", "p", area, Vec3::ZERO);
         let leader = world.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
         world.party_state.leader = leader;
-        assert_eq!(crate::game::party::leader(&world), leader);
+        assert_eq!(crate::game::party::membership::leader(&world), leader);
         let mut playing = playing_of(owner, player);
         for id in [owner, player, leader] {
             playing.participants.bind_participant(id);

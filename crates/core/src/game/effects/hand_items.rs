@@ -81,7 +81,7 @@ impl Functions<'_> {
                 .and_then(|o| o.state.get(key).copied())
                 .is_some_and(|v| v != 0)
         };
-        if crate::game::party::in_party(self.world, creature) && flag(self.world, "stealth") {
+        if crate::game::party::membership::in_party(self.world, creature) && flag(self.world, "stealth") {
             self.apply_hand_item_stealth(item);
         }
         if flag(self.world, "ghost") {
@@ -123,7 +123,7 @@ pub(crate) fn reapply_hand_item_effects(f: &mut Functions<'_>, creature: u32) {
 /// mode's number 9 is the loading mode, `GM_LOADING`; 0x006BE09F compares it): the creature's own effects applied again
 /// (holder slot 0x14 with 0, the CALL at 0x006BE0AF) and those of each item in its equipment (the CALL at 0x006BE0F0), the events off. The equipment
 /// location's count (`Equipment::GetItemCount`, `ItemLocation::GetItemCount`) is that of the active
-/// set's slots, which `equipped` holds. A load reaches the effects when the object is shown ([`crate::game::party::set_visible`]).
+/// set's slots, which `equipped` holds. A load reaches the effects when the object is shown ([`crate::world::objects::scene::set_visible`]).
 pub(crate) fn build_model_effects(f: &mut Functions<'_>, creature: u32) {
     if f.world.interface.game_mode == crate::gui::GameMode::Loading {
         return;
@@ -166,7 +166,7 @@ pub(crate) fn refresh_hand_item_stealth(f: &mut Functions<'_>, creature: u32) {
         return;
     }
     let stealth = o.state.get("stealth").copied().unwrap_or(0) != 0;
-    let in_party = crate::game::party::in_party(f.world, creature); // the byte: CALL 0x006BC432 (0x00838210)
+    let in_party = crate::game::party::membership::in_party(f.world, creature); // the byte: CALL 0x006BC432 (0x00838210)
     if in_party {
         for item in f.hand_items(creature) {
             if stealth {

@@ -90,8 +90,8 @@ pub(crate) fn selection_rings(
             // `Input::IsDown(0x3A)` (0x0070B573), input 58.
             inputs.is_down(paragon_core::input::tables::NumberedInput::RadialPartySelectMode),
         );
-    let members = paragon_core::game::party::members(w);
-    let controlled = paragon_core::game::party::controlled(w);
+    let members = paragon_core::game::party::membership::members(w);
+    let controlled = paragon_core::game::party::selection::controlled(w);
     let controlled_has_ability = w
         .get(controlled)
         .is_some_and(|c| c.abilities.contains(&selection_ring::ABILITY));

@@ -251,7 +251,7 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
     // 0x0074F200 over `CCObject::SetActive` 0x00698CD0), then `SetVisible(1)` (slot 0x13C, `CALL EDX` at 0x007F24C5) whatever the
     // activation did with the scene: the bound object is drawn at once. No frame's step is given (as `party::active_changed`).
     world.set_active(object, true);
-    crate::game::party::set_visible(world, object, true, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(world, object, true, 0.0, 0.0);
     // `CCObject::SaveLodState` (CALL 0x006952A0 at 0x007F24C9), before the module is told.
     let model_level = world.get_model_lod_level(object);
     if let Some(o) = world.get_mut(object) {

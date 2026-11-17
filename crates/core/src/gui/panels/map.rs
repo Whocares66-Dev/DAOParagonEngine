@@ -156,7 +156,7 @@ pub fn update_map_note_list(world: &World, waypoint: u32) -> bool {
     flag("has_map_note")
         && flag("map_note_enabled")
         && o.area != crate::scripting::value::OBJECT_INVALID
-        && o.area == crate::game::party::selection::controlled_area(world)
+        && o.area == crate::game::party::player::controlled_area(world)
 }
 
 /// The tooltip and active mark of a plot destination's pins (`Journal::RebuildPlotDestinations` 0x006F20E0): `root` gives a
@@ -195,7 +195,7 @@ pub fn plot_pin_area(world: &crate::world::World) -> Option<u32> {
     world
         .get(world.hero())
         .filter(|h| h.kind == crate::world::ObjectType::Creature)?;
-    Some(crate::game::party::selection::controlled_area(world))
+    Some(crate::game::party::player::controlled_area(world))
 }
 
 /// `Journal::RebuildPlotDestinations` (0x006F20E0): the plot destination pins, each an object id with its tag's tooltip and
@@ -590,8 +590,8 @@ pub fn update_shared_map_creatures(
         flags: vec![0],
         serial: 0,
     };
-    let members = crate::game::party::members(w);
-    let controlled = crate::game::party::controlled(w);
+    let members = crate::game::party::membership::members(w);
+    let controlled = crate::game::party::selection::controlled(w);
     for id in map_creatures(w, &members, controlled) {
         let Some(o) = w.get(id) else { continue };
         if o.kind != crate::world::ObjectType::Creature || Some(o.area) != area {
@@ -1535,7 +1535,7 @@ mod tests {
     fn update_map_note_list_drops_a_note_in_area_minus_one_with_none_controlled() {
         let (mut w, _) = plot_world();
         w.party_state.selection.clear();
-        assert_eq!(crate::game::party::selection::controlled_area(&w), OBJECT_INVALID);
+        assert_eq!(crate::game::party::player::controlled_area(&w), OBJECT_INVALID);
         let wp = waypoint(&mut w, OBJECT_INVALID, 1, 1);
         assert!(!update_map_note_list(&w, wp));
     }
@@ -1548,7 +1548,7 @@ mod tests {
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let companion = w.add(ObjectType::Creature, "c", "c", elsewhere, Vec3::ZERO);
         w.party_state.selection = vec![companion];
-        assert_eq!(crate::game::party::selection::controlled_area(&w), elsewhere);
+        assert_eq!(crate::game::party::player::controlled_area(&w), elsewhere);
         let there = waypoint(&mut w, elsewhere, 1, 1);
         let here = waypoint(&mut w, area, 1, 1);
         assert!(update_map_note_list(&w, there));

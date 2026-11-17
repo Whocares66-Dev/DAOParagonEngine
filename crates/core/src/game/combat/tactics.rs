@@ -73,7 +73,7 @@ impl Tactic {
 /// 0x007532E0: the screen's to show). Any other row: `CommandItem` -1 and the strings emptied. The name and the icon
 /// (+0xD8, +0x100) are the screen's, from the item or the resref. False for a creature with no tactics object.
 pub fn refresh_tactic_items(world: &mut World, o: u32) -> bool {
-    if !crate::game::party::in_pool(world, o) {
+    if !crate::game::party::membership::in_pool(world, o) {
         return false;
     }
     let Some(mut rows) = world.get(o).map(|c| c.creature.tactics.clone()) else {
@@ -140,7 +140,7 @@ const CUSTOM_SLOTS: usize = 3;
 /// id, its +0xC00 attribute, null for no creature or none made). `GetCreatureById` (0x005D58C0) answers only an object
 /// whose kind is creature (the type byte +0x14 compared at 0x005D58EF), so any other object has none.
 pub fn tactics_of(world: &World, o: u32) -> Option<TacticsData> {
-    if !crate::game::party::in_pool(world, o) {
+    if !crate::game::party::membership::in_pool(world, o) {
         return None;
     }
     let c = &world.get(o).filter(|c| c.kind == ObjectType::Creature)?.creature;
@@ -167,7 +167,7 @@ pub fn tactics_of(world: &World, o: u32) -> Option<TacticsData> {
 /// struct without its list (0x41B8, 0x007AF43E) keeps its rows unresized; here those read as zeros and an empty list.
 /// The game's own save writes every one of these fields.
 pub fn restore_tactics(world: &mut World, o: u32, t: TacticsData) -> bool {
-    if !crate::game::party::in_pool(world, o) {
+    if !crate::game::party::membership::in_pool(world, o) {
         return false;
     }
     let Some(obj) = world.get_mut(o) else { return false };
@@ -241,7 +241,7 @@ impl Functions<'_> {
     /// follower map, the pool's (DAOLib dev/PARTY.md: "non-followers have no object: every getter
     /// answers its default, and GetNumTactics answers 0"; a monster runs its package table).
     pub(super) fn has_tactics(&self, o: u32) -> bool {
-        self.is_creature(o) && crate::game::party::in_pool(self.world, o)
+        self.is_creature(o) && crate::game::party::membership::in_pool(self.world, o)
     }
 
     /// The tactics data of a creature with a tactics object, to change.
@@ -507,7 +507,7 @@ mod tests {
     fn follower(w: &mut World) -> u32 {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        crate::game::party::restore_follower_state(w, c, 2);
+        crate::game::party::membership::restore_follower_state(w, c, 2);
         c
     }
 
@@ -876,7 +876,7 @@ mod tests {
         let mut w = World::default();
         let c = follower(&mut w);
         assert!(tactics_of(&w, c).unwrap().enabled);
-        assert!(crate::game::party::party_ai(&w, c));
+        assert!(crate::game::party::party_ai::party_ai(&w, c));
     }
 
     /// 0x007B162E: SetNumTactics(TACTICS_AT_FIRST) gives the list that many rows, each a new row (0x007AD310).
@@ -942,9 +942,9 @@ mod tests {
                 custom: vec![vec![row(5)]; 3],
             }
         ));
-        crate::game::party::set_follower_state(&mut w, c, 0);
+        crate::game::party::membership::set_follower_state(&mut w, c, 0);
         assert_eq!(tactics_of(&w, c), None);
-        crate::game::party::restore_follower_state(&mut w, c, 2);
+        crate::game::party::membership::restore_follower_state(&mut w, c, 2);
         assert_eq!(tactics_of(&w, c), Some(new_object()));
     }
 
@@ -968,9 +968,9 @@ mod tests {
         let c = follower(&mut w);
         assert!(restore_tactics(&mut w, c, saved(|t| t.enabled = false)));
         assert!(!tactics_of(&w, c).unwrap().enabled);
-        assert!(!crate::game::party::party_ai(&w, c));
+        assert!(!crate::game::party::party_ai::party_ai(&w, c));
         assert!(restore_tactics(&mut w, c, saved(|t| t.enabled = true)));
-        assert!(crate::game::party::party_ai(&w, c));
+        assert!(crate::game::party::party_ai::party_ai(&w, c));
     }
 
     /// Dirty (0x41C0), PresetType (0x41C1) and PresetIndex (0x41C2) take the saved values (0x007AFC99, 0x007AFCCC, 0x007AFCFF).
@@ -1060,7 +1060,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         assert!(!restore_tactics(&mut w, c, saved(|_| {})));
         assert_eq!(tactics_of(&w, c), None);
-        crate::game::party::restore_follower_state(&mut w, c, 2);
+        crate::game::party::membership::restore_follower_state(&mut w, c, 2);
         assert_eq!(tactics_of(&w, c), Some(new_object()));
     }
 

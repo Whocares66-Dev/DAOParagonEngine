@@ -51,6 +51,7 @@ pub mod placeables;
 pub mod plot_actions;
 pub mod shapes;
 
+pub mod scene;
 #[cfg(test)]
 mod tests;
 

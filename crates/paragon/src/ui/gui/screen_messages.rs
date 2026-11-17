@@ -31,9 +31,9 @@ pub(super) fn portrait_talk(
     // Another member than the one controlled, the controlled creature having no order (the engine's rule), and no
     // conversation playing.
     if dialogue.is_playing()
-        || member == paragon_core::game::party::controlled(&world.0)
-        || !world.0.idle(paragon_core::game::party::controlled(&world.0))
-        || !paragon_core::game::party::members(&world.0).contains(&member)
+        || member == paragon_core::game::party::selection::controlled(&world.0)
+        || !world.0.idle(paragon_core::game::party::selection::controlled(&world.0))
+        || !paragon_core::game::party::membership::members(&world.0).contains(&member)
     {
         return;
     }
@@ -64,7 +64,7 @@ pub(super) fn screen_message(
     let name = name.strip_prefix("GUI.").unwrap_or(name);
     let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
     // The creature a `GUI.SelectedChar` message goes to.
-    let controlled = paragon_core::game::party::controlled(&world.0);
+    let controlled = paragon_core::game::party::selection::controlled(&world.0);
     let who = tree.0.lock().unwrap().selected_char.unwrap_or(controlled);
     match name {
         // `ToggleFullScreenGUI <scene>` (HandleMessage_ToggleFullScreenGUIMessage 0x0060F2A0): the scene's id from its name
@@ -227,7 +227,7 @@ pub(super) fn screen_message(
         // `GoToGuiWithFollowerMessage <screen> <follower>` (handler 0x0060B430): a follower of the party's pool only
         // (`CCParty::IsInPartyPool`), then its screen full screen; the next GUI mode opens on it (0x00606C60, `screen_pause`).
         "GoToGuiWithFollower" | "GoToGuiWithFollowerMessage" => {
-            let pool = paragon_core::game::party::pool(&world.0);
+            let pool = paragon_core::game::party::membership::pool(&world.0);
             let Some((screen, follower)) = paragon_core::gui::system::go_to_gui_with_follower(args, &pool) else {
                 return true;
             };
@@ -339,7 +339,7 @@ pub(super) fn screen_message(
         // The portraits' select-all toggle (Portraits.as SelectAllToggle_mc: both buttons send it), as `=` does
         // (follow.rs): ToggleFullPartySelectMessage (0x00636E40).
         "Party.ToggleFullPartySelectMessage" | "ToggleFullPartySelectMessage" => {
-            paragon_core::game::party::select_all(&mut world.0);
+            paragon_core::game::party::selection::select_all(&mut world.0);
         }
         // The portraits' hold toggle writes the party's HoldPositions (Portraits.as HoldPositionToggle_mc: SetValue
         // Party.HoldPositions true, the second button false; party +0xA4, as H toggles it, 0x0062F1F0).
@@ -376,7 +376,7 @@ pub(super) fn screen_message(
             }
         }
         // `SelectAdjacentCharacter` (0x0060EE60; next 0x0060F3B0, previous 0x0060F3C0): the screens' creature steps from the
-        // one selected (`paragon_core::game::party::selection::select_adjacent_character`), and the controlled creature stays who it is
+        // one selected (`paragon_core::gui::adjacent_character::select_adjacent_character`), and the controlled creature stays who it is
         // (`SetSelectedChar` 0x0060C830). With the record up the module is told at once (`char_record_opened`).
         "SelectNextCharacterMessage"
         | "SelectPreviousCharacterMessage"
@@ -384,7 +384,7 @@ pub(super) fn screen_message(
         | "SelectPreviousCharacter" => {
             let in_camp = tree.0.lock().unwrap().in_camp;
             // The call at 0x0060F3B2 (the next one's handler).
-            let next = paragon_core::game::party::selection::select_adjacent_character(
+            let next = paragon_core::gui::adjacent_character::select_adjacent_character(
                 &world.0,
                 in_camp,
                 who,
@@ -396,7 +396,8 @@ pub(super) fn screen_message(
                     t.set_selected_char(Some(next));
                     t.up(Screen::CharacterRecord)
                 };
-                if let Some(event) = paragon_core::game::party::selection::char_record_opened(&world.0, record_up, next)
+                if let Some(event) =
+                    paragon_core::gui::adjacent_character::char_record_opened(&world.0, record_up, next)
                 {
                     run_event(world, install, cache, talks, event);
                 }
@@ -467,7 +468,7 @@ pub(super) fn screen_message(
             info!("gui: gift {item} to {follower}");
             // The gift screen's GiftItemMessage handler (0x00718210, run by the message, no CALL of it); its DeliverNow CALL is 0x007182A6.
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::game::party::gift_item(f, follower as u32, item as u32) // the handler's work, 0x007182A6
+                paragon_core::gui::gift::gift_item(f, follower as u32, item as u32) // the handler's work, 0x007182A6
             });
         }
         // An alert faded out or clicked (notifications.gfx's `Alert.Hide`).
@@ -703,11 +704,11 @@ fn run_chargen(
 }
 
 /// `GUICharacterRecord::OnShow` (0x0073C1D0), the record's scene hook: the module told at once of the record's creature, the
-/// screens' selected one (+0x15C: the tree's, else the controlled creature), by `paragon_core::game::party::selection::gui_character_record_on_show`.
+/// screens' selected one (+0x15C: the tree's, else the controlled creature), by `paragon_core::gui::adjacent_character::gui_character_record_on_show`.
 /// The paperdoll it makes anew is the paperdoll system's (ui/paperdoll.rs).
 pub(crate) fn character_record_show(cx: &mut Cx) {
     let selected = cx.tree.0.lock().unwrap().selected_char;
-    let event = paragon_core::game::party::selection::gui_character_record_on_show(&cx.world.0, selected);
+    let event = paragon_core::gui::adjacent_character::gui_character_record_on_show(&cx.world.0, selected);
     run_event(cx.world, cx.install, cx.cache, cx.talks, event);
 }
 

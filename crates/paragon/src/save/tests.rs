@@ -73,7 +73,7 @@ fn ccparty_load_0x00637d50_the_pickers_status_is_always_taken() {
 #[test]
 fn ccparty_load_0x00637d50_a_stored_item_record_is_put_or_replaced() {
     let mut world = World::default();
-    let old = paragon_core::game::party::selection::StoredItem {
+    let old = paragon_core::game::party::stored_items::StoredItem {
         owner: 1,
         slot: 2,
         weapon_set: 0,
@@ -94,7 +94,7 @@ fn ccparty_load_0x00637d50_a_stored_item_record_is_put_or_replaced() {
     let at = |item| world.party_state.stored_items.get(&item).copied();
     assert_eq!(
         at(10),
-        Some(paragon_core::game::party::selection::StoredItem {
+        Some(paragon_core::game::party::stored_items::StoredItem {
             owner: 7,
             slot: 3,
             weapon_set: 1
@@ -103,7 +103,7 @@ fn ccparty_load_0x00637d50_a_stored_item_record_is_put_or_replaced() {
     assert_eq!(at(11), Some(old));
     assert_eq!(
         at(12),
-        Some(paragon_core::game::party::selection::StoredItem {
+        Some(paragon_core::game::party::stored_items::StoredItem {
             owner: 8,
             slot: 4,
             weapon_set: 0

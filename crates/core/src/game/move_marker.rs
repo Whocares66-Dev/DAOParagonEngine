@@ -51,8 +51,8 @@ pub struct Slot {
 impl AreaSlots {
     /// `UpdatePartyAreaSlot` for one creature: its slot after the update, none where it holds none.
     pub fn update(&mut self, world: &World, creature: u32) -> Option<Slot> {
-        let wanted = (crate::game::party::in_party(world, creature)
-            && crate::game::party::controlled(world) == creature
+        let wanted = (crate::game::party::membership::in_party(world, creature)
+            && crate::game::party::selection::controlled(world) == creature
             && !world.creature_dead(creature))
         .then(|| get_move_to_location_target(world, creature))
         .flatten();
@@ -78,7 +78,7 @@ impl AreaSlots {
     /// `CCParty::RemoveMembersAreaEntries` (0x006300B0): the slot of each member of the active party let go.
     pub fn remove_members_area_entries(&mut self, world: &World) {
         for id in world.ids() {
-            if crate::game::party::in_party(world, id) {
+            if crate::game::party::membership::in_party(world, id) {
                 self.release_area_slot(id);
             }
         }

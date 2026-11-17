@@ -444,7 +444,7 @@ pub(super) fn chargen_message(
             let steps = paragon_core::game_modes::chargen::handle_message_char_gen_reset_creature_message(
                 &mut world.0,
                 |w, hero| {
-                    let template = paragon_core::game::party::selection::hero_template(None);
+                    let template = paragon_core::game::party::player::hero_template(None);
                     if !crate::scripting::hero_template_script(w, install, hero, &template) {
                         return false;
                     }

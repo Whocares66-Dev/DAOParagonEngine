@@ -4,7 +4,7 @@ use super::inventory::InventoryList;
 use super::{
     BITM_BASE, NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, SLOT_INVALID, active_set,
 };
-use crate::game::party::selection::StoredItem;
+use crate::game::party::stored_items::StoredItem;
 use crate::scripting::commands::{
     ADD_ITEM_PROPERTY, ADD_ITEM_SUB_ITEM, ADD_ITEM_VISUAL_EFFECT, CAN_USE_ITEM, COUNT_ITEMS_BY_TAG,
     CREATE_ITEM_ON_OBJECT, EQUIP_ITEM, GET_BASE_ITEM_TYPE, GET_ITEM_ABILITY_ID, GET_ITEM_ATTACK_RATING,
@@ -248,7 +248,7 @@ impl Functions<'_> {
                 // controlled the -1 it answers is no creature, and the command -1.
                 let o = m.pop_object()?;
                 let o = if o == OBJECT_INVALID {
-                    crate::game::party::controlled(self.world)
+                    crate::game::party::selection::controlled(self.world)
                 } else {
                     o
                 };
@@ -265,7 +265,7 @@ impl Functions<'_> {
                 let size = m.pop_int()?;
                 let o = m.pop_object()?;
                 let o = if o == OBJECT_INVALID {
-                    crate::game::party::controlled(self.world)
+                    crate::game::party::selection::controlled(self.world)
                 } else {
                     o
                 };

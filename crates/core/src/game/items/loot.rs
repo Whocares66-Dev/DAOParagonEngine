@@ -1072,10 +1072,16 @@ mod tests {
         let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
         s.world.get_mut(bag).unwrap().state.insert("body_bag_of", corpse as i32);
         s.world.set_money(corpse, 250);
-        assert!(crate::game::party::selection::take_money_changed(&mut s.world, corpse));
+        assert!(crate::game::party::member_gui_stats::take_money_changed(
+            &mut s.world,
+            corpse
+        ));
         s.with(|f| fill_body_bag(f, bag));
         assert_eq!(s.world.money(corpse), 0);
-        assert!(crate::game::party::selection::take_money_changed(&mut s.world, corpse));
+        assert!(crate::game::party::member_gui_stats::take_money_changed(
+            &mut s.world,
+            corpse
+        ));
         let copper = *s.world.get(bag).unwrap().inventory.last().unwrap();
         assert_eq!(s.stack(copper), 250);
     }
@@ -1769,13 +1775,13 @@ mod tests {
         s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
         // Without the flags, an item added to the member raises the alert.
         s.give(hero, "vial", 1);
-        assert!(crate::game::party::take_items_alert(&mut s.world));
+        assert!(crate::gui::interface_queues::take_items_alert(&mut s.world));
         let sword = s.give(chest, "sword", 1);
         s.world.inventory_flags = super::super::NO_MERGE;
         let (loot, _) = s.with(|f| acquire_all_items(f, hero, chest));
         assert_eq!(loot.moved, [sword]);
         assert!(s.world.backpack(s.world.pack_of(hero)).contains(&sword));
-        assert!(!crate::game::party::take_items_alert(&mut s.world));
+        assert!(!crate::gui::interface_queues::take_items_alert(&mut s.world));
         assert_eq!(s.world.inventory_flags, super::super::NO_MERGE);
     }
 }

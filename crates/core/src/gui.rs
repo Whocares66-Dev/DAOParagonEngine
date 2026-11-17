@@ -32,7 +32,12 @@ pub mod views;
 use views::Invoke;
 pub mod worldmap;
 
+pub mod adjacent_character;
+pub mod explore_drag_select;
+pub mod explore_target_marker;
 pub mod floaty_stats;
+pub mod gift;
+pub mod interface_queues;
 #[cfg(test)]
 mod tests;
 pub mod tutorials;
@@ -228,7 +233,7 @@ pub struct Interface {
     /// The current mode (`SetGameMode`'s), [`GameMode::Explore`] at first.
     pub game_mode: GameMode,
     /// The creature `UpdateSelectedTargetMarker` (0x00712700) last marked as the party's common attack target, its static
-    /// `s_markedTargetId` (0x00C06798); none for -1 ([`crate::game::party::selection::update_selected_target_marker`]).
+    /// `s_markedTargetId` (0x00C06798); none for -1 ([`crate::gui::explore_target_marker::update_selected_target_marker`]).
     pub marked_target: Option<u32>,
     /// The object the explore mode last highlighted (`GameModeExplore` +0x6F0, -1 for none), which
     /// [`crate::input::pick::update_highlighted_object`] (0x0070D6E0) moves to the cursor object; an object since gone stays
@@ -415,7 +420,7 @@ pub struct Interface {
     /// only above 0. Until the host sets it, 3, the game's highest ([I]: CClientOptions' own default is not read).
     pub graphics_detail_level: i32,
     /// How far from the camera a creature is shown (`g_creatureShowDistance`, 0x00BFD440), which `SetGraphicsDetailLevel`
-    /// (0x00458EB0, the store at 0x00459042) writes for the level it applies ([`crate::game::party::creature_show_distance`]);
+    /// (0x00458EB0, the store at 0x00459042) writes for the level it applies ([`crate::world::objects::scene::creature_show_distance`]);
     /// the host sets it from the level applied. Until then, the highest level's.
     pub creature_show_distance: f32,
     /// StartCharGen's creature and mode (0 creation, 1 level-up), for the host's screen: creation's is the creation screen
@@ -853,7 +858,7 @@ impl Default for Interface {
             show_gore: true,
             loot_shimmer: true,
             graphics_detail_level: 3,
-            creature_show_distance: crate::game::party::creature_show_distance(
+            creature_show_distance: crate::world::objects::scene::creature_show_distance(
                 crate::rendering::shadow_maps::DETAIL_MOST,
             ),
             start_chargen: None,

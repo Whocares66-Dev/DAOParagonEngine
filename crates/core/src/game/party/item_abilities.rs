@@ -23,8 +23,9 @@
 //! own instances (the creature's possessor, 0x006A2EE0) do not exist: equipping makes no instance, so a worn item's
 //! ability is refused as the exe does.
 
-use super::{members, pool};
 use crate::game::items::can_use::has_item_ability;
+use crate::game::party::membership::members;
+use crate::game::party::membership::pool;
 use crate::world::World;
 
 /// One item ability a creature holds: the ability, the tag of the item that gives it (lower case: tags compare without
@@ -167,7 +168,7 @@ fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32) {
         return;
     };
     let new = o.abilities.add_ability(ability);
-    if new && crate::game::party::in_party(world, creature) {
+    if new && crate::game::party::membership::in_party(world, creature) {
         crate::game::combat::perception::refresh_survival(world, None);
     }
     if crate::gui::quickbar::has_party_data(world, creature) {
@@ -212,7 +213,7 @@ pub(crate) fn remove_ability(world: &mut World, creature: u32, ability: i32, tag
             o.abilities.remove(&ability);
         }
         // `CCParty::UpdateSurvival` for a creature in the party (`IsInParty`, tested at 0x0071EFF6).
-        if crate::game::party::in_party(world, creature) {
+        if crate::game::party::membership::in_party(world, creature) {
             crate::game::combat::perception::refresh_survival(world, None);
         }
     }
@@ -489,8 +490,8 @@ mod tests {
         let hero = world.hero();
         let active = world.add(ObjectType::Creature, "active", "active", area, Vec3::ZERO);
         let idle = world.add(ObjectType::Creature, "idle", "idle", area, Vec3::ZERO);
-        crate::game::party::restore_follower_state(&mut world, active, 1);
-        crate::game::party::restore_follower_state(&mut world, idle, 2);
+        crate::game::party::membership::restore_follower_state(&mut world, active, 1);
+        crate::game::party::membership::restore_follower_state(&mut world, idle, 2);
         (world, hero, active, idle)
     }
 
@@ -896,7 +897,11 @@ mod tests {
         let area = world.add(ObjectType::Area, "b", "b", 2, Vec3::ZERO);
         let late = world.add(ObjectType::Creature, "late", "late", area, Vec3::ZERO);
         assert!(instance_of(&world, late, POULTICE, "pot").is_none());
-        crate::game::party::restore_follower_state(&mut world, late, crate::game::party::AVAILABLE);
+        crate::game::party::membership::restore_follower_state(
+            &mut world,
+            late,
+            crate::game::party::membership::AVAILABLE,
+        );
         on_join_pool(&mut world, late);
         assert_eq!(instance_of(&world, late, POULTICE, "pot").map(|i| i.item), Some(it));
         on_leave_pool(&mut world, late);
@@ -907,7 +912,7 @@ mod tests {
     fn newcomer(world: &mut World) -> u32 {
         let area = world.add(ObjectType::Area, "b", "b", 2, Vec3::ZERO);
         let late = world.add(ObjectType::Creature, "late", "late", area, Vec3::ZERO);
-        crate::game::party::restore_follower_state(world, late, crate::game::party::AVAILABLE);
+        crate::game::party::membership::restore_follower_state(world, late, crate::game::party::membership::AVAILABLE);
         late
     }
 
@@ -993,7 +998,7 @@ mod tests {
             world.interface.auto_level_up.insert(who, 1);
         }
         assert!(instance_of(&world, active, POULTICE, "pot").is_some());
-        crate::game::party::set_follower_state(&mut world, active, 0);
+        crate::game::party::membership::set_follower_state(&mut world, active, 0);
         assert!(!world.party_state.item_abilities.contains_key(&active));
         assert!(!world.interface.quickbars.contains_key(&active));
         assert!(!world.interface.auto_level_up.contains_key(&active));
@@ -1011,7 +1016,7 @@ mod tests {
         let it = item(&mut world, "pot", POULTICE);
         on_item_added(&mut world, it);
         assert!(world.get(active).unwrap().abilities.contains(&POULTICE));
-        crate::game::party::set_follower_state(&mut world, active, 0);
+        crate::game::party::membership::set_follower_state(&mut world, active, 0);
         assert!(world.get(active).unwrap().abilities.contains(&POULTICE));
     }
 
@@ -1031,7 +1036,7 @@ mod tests {
             heroic_properties_saved(&world, world.get(active).unwrap()),
             [(1, 7.0, 2.0)]
         );
-        crate::game::party::set_follower_state(&mut world, active, 0);
+        crate::game::party::membership::set_follower_state(&mut world, active, 0);
         assert!(heroic_properties_saved(&world, world.get(active).unwrap()).is_empty());
         assert!(saved_own_properties(&world, world.get(active).unwrap()).contains(&1));
         assert_eq!(
@@ -1048,7 +1053,7 @@ mod tests {
         use crate::world::properties::{party_properties_saved, restore_party_property};
         let (mut world, _, active, _) = party();
         restore_party_property(&mut world, 3, 5.0);
-        crate::game::party::set_follower_state(&mut world, active, 0);
+        crate::game::party::membership::set_follower_state(&mut world, active, 0);
         assert_eq!(party_properties_saved(&world), [(3, 5.0)]);
     }
 }

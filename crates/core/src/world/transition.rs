@@ -305,18 +305,18 @@ pub fn place_party(
     let Some(area) = world.get(hero).map(|h| h.area) else {
         return Vec::new();
     };
-    let plays: Vec<u32> = crate::game::party::members(world)
+    let plays: Vec<u32> = crate::game::party::membership::members(world)
         .into_iter()
         .filter(|m| world.get(*m).is_some())
         .collect();
-    let controlled = crate::game::party::controlled(world);
+    let controlled = crate::game::party::selection::controlled(world);
     // The loop walks the whole pool, the hero too (0x006C7476): the controlled creature is put at the arrival point (its id
     // against `GetControlledCreatureId`'s, 0x006C7588) and every other member of the party at its slot (0x006C75BF), the hero
     // among them where another creature is controlled; each is then run through GetSafeLocation as any active member is
     // (0x006C762F, the CALL at 0x006C7636's fall-through). The app has put the hero on the point already (`put_hero`), so a
     // controlled hero is moved only where the search finds another spot.
     let members = plays.clone();
-    let pool = crate::game::party::pool(world);
+    let pool = crate::game::party::membership::pool(world);
     // Every creature of the pool, in the party or out of it, is stopped before it is placed: its movement controller hard
     // (`MovementController::HardStop` 0x00A63AF0 at 0x006C74C9) and its path cleared (`MovementPath::Clear` 0x00A62F30 at
     // 0x006C74D7); the host does both on the creature's walker.
@@ -371,7 +371,7 @@ pub fn place_party(
         }
     }
     // The area changed under the party: UpdateAILevel for every creature (the show/hide pass, 0x006AA890).
-    crate::game::party::update_all_ai_levels(world);
+    crate::ai::ai_level::update_all_ai_levels(world);
     plays
 }
 
@@ -419,7 +419,7 @@ pub fn module_write_to_save_entry(
     data: Option<&dyn crate::world::game::Data>,
 ) -> Option<SavedEntry> {
     let area_list = world.current_list()?.to_owned();
-    let creature = crate::game::party::controlled(world);
+    let creature = crate::game::party::selection::controlled(world);
     let area = world
         .get(world.get(creature)?.area)
         .filter(|a| a.kind == crate::world::ObjectType::Area)?
@@ -730,7 +730,7 @@ mod tests {
             o.state.insert("immortal", 1);
             o.state.insert("plot", 1);
             o.locals.ints.insert("MY_LOCAL".into(), 7);
-            crate::game::party::set_follower_state(&mut world, id, state);
+            crate::game::party::membership::set_follower_state(&mut world, id, state);
             ids.push(id);
         }
         world.get_mut(hero).unwrap().area = new;
@@ -757,7 +757,7 @@ mod tests {
         let new = world.add(ObjectType::Area, "new", "new", world.module(), Vec3::ZERO);
         world.get_mut(hero).unwrap().area = old;
         let ally = world.add(ObjectType::Creature, "ally", "ally", old, Vec3::new(5.0, 5.0, 0.0));
-        crate::game::party::set_follower_state(&mut world, ally, 1);
+        crate::game::party::membership::set_follower_state(&mut world, ally, 1);
         world.get_mut(hero).unwrap().area = new;
         (world, hero, ally)
     }
@@ -778,10 +778,10 @@ mod tests {
         let (mut world, hero, ally) = world_with_party();
         let area = world.get(hero).unwrap().area;
         let away = world.add(ObjectType::Creature, "away", "away", area, Vec3::new(1.0, 1.0, 0.0));
-        crate::game::party::set_follower_state(&mut world, away, 3);
+        crate::game::party::membership::set_follower_state(&mut world, away, 3);
         let mut plays = place_party(&mut world, arrival(), |_, _, spot| Some(spot));
         plays.sort_unstable();
-        let mut expected = crate::game::party::members(&world);
+        let mut expected = crate::game::party::membership::members(&world);
         expected.sort_unstable();
         assert!(expected.contains(&hero) && expected.contains(&ally));
         assert_eq!(plays, expected);
@@ -871,8 +871,8 @@ mod tests {
     #[test]
     fn place_party_0x006c7588_puts_the_hero_at_its_slot_when_another_is_controlled() {
         let (mut world, hero, ally) = world_with_party();
-        crate::game::party::set_selection(&mut world, ally, false);
-        assert_eq!(crate::game::party::controlled(&world), ally);
+        crate::game::party::selection::set_selection(&mut world, ally, false);
+        assert_eq!(crate::game::party::selection::controlled(&world), ally);
         let hero_at = slot_spot(&world, hero, ally);
         assert_ne!(hero_at, arrival().at);
         let mut asked = Vec::new();
@@ -894,7 +894,7 @@ mod tests {
         let area = world.get(hero).unwrap().area;
         let old = world.add(ObjectType::Area, "old3", "old3", world.module(), Vec3::ZERO);
         let away = world.add(ObjectType::Creature, "away", "away", old, Vec3::new(1.0, 2.0, 0.0));
-        crate::game::party::set_follower_state(&mut world, away, 3);
+        crate::game::party::membership::set_follower_state(&mut world, away, 3);
         world.get_mut(away).unwrap().set_facing(45.0);
         let mut asked = Vec::new();
         place_party(&mut world, arrival(), |_, member, spot| {
@@ -935,7 +935,7 @@ mod tests {
         let (mut world, hero, ally) = world_with_party();
         let area = world.get(hero).unwrap().area;
         let away = world.add(ObjectType::Creature, "away", "away", area, Vec3::new(1.0, 1.0, 0.0));
-        crate::game::party::set_follower_state(&mut world, away, 3);
+        crate::game::party::membership::set_follower_state(&mut world, away, 3);
         let follower = world.add(ObjectType::Creature, "f", "f", area, Vec3::new(3.0, 4.0, 0.0));
         world.party_state.non_party.push(follower);
         world.hard_stops.clear();

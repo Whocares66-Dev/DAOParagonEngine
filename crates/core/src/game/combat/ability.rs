@@ -773,7 +773,9 @@ pub fn target_valid(world: &World, caster: u32, target: u32, target_type: i32) -
             if !crate::game::combat::hostile_to(world, target, caster) {
                 return target_type & TARGET_FRIENDLY != 0;
             }
-            if crate::game::party::in_party(world, caster) && crate::game::party::in_party(world, target) {
+            if crate::game::party::membership::in_party(world, caster)
+                && crate::game::party::membership::in_party(world, target)
+            {
                 return target_type & TARGET_FOLLOWER_VS_FOLLOWER != 0;
             }
             target_type & TARGET_HOSTILE != 0
@@ -1046,7 +1048,7 @@ pub fn cast_impact(f: &mut Functions<'_>, caster: u32) {
         facing: 0.0,
         orientation: None,
     }];
-    let active_member = crate::game::party::is_active_party_member(f.world, caster);
+    let active_member = crate::game::party::membership::is_active_party_member(f.world, caster);
     if !(item_ability && active_member) || f.scripts.is_none() {
         queue_impact(f.world, caster, e);
         if item_ability && active_member {
@@ -2875,7 +2877,11 @@ mod target_tests {
         let followers = (0..n)
             .map(|i| {
                 let f = world.add(ObjectType::Creature, &format!("f{i}"), "", world.module(), Vec3::ZERO);
-                crate::game::party::set_follower_state(&mut world, f, crate::game::party::ACTIVE);
+                crate::game::party::membership::set_follower_state(
+                    &mut world,
+                    f,
+                    crate::game::party::membership::ACTIVE,
+                );
                 world.set_dead_for_test(f, false);
                 f
             })
@@ -3013,8 +3019,12 @@ mod target_tests {
     fn is_valid_ability_target_0x00742e00_a_pooled_follower_out_of_the_party_needs_the_hostile_bit() {
         let (mut world, hero, f) = party(1);
         let reserve = f[0];
-        crate::game::party::set_follower_state(&mut world, reserve, crate::game::party::AVAILABLE);
-        assert!(crate::game::party::in_pool(&world, reserve));
+        crate::game::party::membership::set_follower_state(
+            &mut world,
+            reserve,
+            crate::game::party::membership::AVAILABLE,
+        );
+        assert!(crate::game::party::membership::in_pool(&world, reserve));
         world.get_mut(reserve).unwrap().state.insert("group", 1);
         world.get_mut(reserve).unwrap().state.insert("reaction_override", 1);
         assert!(target_valid(&world, hero, reserve, TARGET_HOSTILE));
@@ -3370,7 +3380,7 @@ mod item_tests {
     /// 0x006A2CE0 at 0x007A85F4), and refused (-1) to one that is not (the `JZ` at 0x007A85FB).
     #[test]
     fn use_ability_pending_0x007a83f0_a_party_item_needs_an_active_party_member() {
-        for (state, answer) in [(crate::game::party::ACTIVE, Ok(())), (0, Err(FAILED))] {
+        for (state, answer) in [(crate::game::party::membership::ACTIVE, Ok(())), (0, Err(FAILED))] {
             let (mut world, hero, item) = scene(3);
             let party = world.party();
             world.get_mut(item).unwrap().item.as_mut().unwrap().owner = party;
@@ -3774,37 +3784,55 @@ mod abilities_tests {
     };
     use std::sync::Arc;
 
+    use crate::game::combat::ability::AbilityRow;
+    use crate::game::combat::ability::NOT_A_CREATURE;
+    use crate::game::combat::ability::REASON_CASTING;
+    use crate::game::combat::ability::REASON_DISABLED;
+    use crate::game::combat::ability::REASON_NO_ITEM;
+    use crate::game::combat::ability::REASON_NO_MANA;
+    use crate::game::combat::ability::Refusal;
+    use crate::game::combat::ability::UseMoves;
+    use crate::game::combat::ability::approach_kind;
+    use crate::game::combat::ability::can_use_ability;
+    use crate::game::combat::ability::cast_impact;
+    use crate::game::combat::ability::cast_start;
+    use crate::game::combat::ability::check_use_why;
+    use crate::game::combat::ability::conjure_disabled;
+    use crate::game::combat::ability::conjure_effect_ms;
+    use crate::game::combat::ability::conjure_first_run;
+    use crate::game::combat::ability::conjure_seconds;
+    use crate::game::combat::ability::conjure_speed;
+    use crate::game::combat::ability::target_valid;
+    use crate::game::combat::ability::turn_kind;
+    use crate::game::combat::ability::use_moves;
+    use crate::game::combat::ability::use_target;
+    use crate::game::commands::SUBACTION_APPROACH_MELEE;
+    use crate::game::commands::SUBACTION_APPROACH_OBJECT;
+    use crate::game::commands::SUBACTION_APPROACH_POINT;
+    use crate::game::commands::SUBACTION_TURN_OBJECT;
+    use crate::game::commands::SUBACTION_TURN_POINT;
+    use crate::game::effects::EffectData;
+    use crate::game::effects::add_conjure_effect;
+    use crate::game::effects::remove_visual_effects;
+    use crate::game::effects::start_held_visual_effect;
+    use crate::game::items::ItemData;
+    use crate::game::items::ItemTemplate;
+    use crate::game::items::saved::Holding;
+    use crate::game::items::saved::SavedItem;
+    use crate::game::items::saved::restore_item;
+    use crate::game::party::item_abilities::ItemInstance;
+    use crate::game::party::item_abilities::has_ability_source;
+    use crate::game::party::membership::set_follower_state;
+    use crate::scripting::events::Scripts;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Op;
+    use crate::scripting::machine::Script;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::world;
-    use crate::{
-        game::{
-            combat::ability::{
-                AbilityRow, NOT_A_CREATURE, REASON_CASTING, REASON_DISABLED, REASON_NO_ITEM, REASON_NO_MANA, Refusal,
-                UseMoves, approach_kind, can_use_ability, cast_impact, cast_start, check_use_why, conjure_disabled,
-                conjure_effect_ms, conjure_first_run, conjure_seconds, conjure_speed, target_valid, turn_kind,
-                use_moves, use_target,
-            },
-            commands::{
-                SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT, SUBACTION_TURN_OBJECT,
-                SUBACTION_TURN_POINT,
-            },
-            effects::{EffectData, add_conjure_effect, remove_visual_effects, start_held_visual_effect},
-            items::{
-                ItemData, ItemTemplate,
-                saved::{Holding, SavedItem, restore_item},
-            },
-            party::{
-                item_abilities::{ItemInstance, has_ability_source},
-                set_follower_state,
-            },
-        },
-        scripting::{
-            events::Scripts,
-            functions::Functions,
-            machine::{Op, Script},
-            value::{OBJECT_INVALID, Value},
-        },
-        world::{ObjectType, World, game::Data},
-    };
+    use crate::world::ObjectType;
+    use crate::world::World;
+    use crate::world::game::Data;
 
     /// A spell (type 2, hostile or ground, Range 1, a conjure of anim row 40 and its visual 12), an item ability (type 4), a
     /// talent asking melee and shield, one asking shield and two-handed, one asking ranged, dual, the appearance group, the
@@ -4113,7 +4141,7 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         set_follower_state(&mut w, c, 1);
-        assert!(crate::game::party::in_pool(&w, c));
+        assert!(crate::game::party::membership::in_pool(&w, c));
         w.get_mut(c).unwrap().abilities.add_ability(ITEM);
         let instance = ItemInstance {
             ability: ITEM,

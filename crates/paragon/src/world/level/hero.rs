@@ -721,8 +721,10 @@ pub fn spawn_character(
             kept.refigure(state);
             // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): the controller takes the model's level now.
             kept.model_lod = script_world.as_ref().map(|w| {
-                paragon_core::rendering::model_node::lod_of_band(paragon_core::game::party::band(&w.0, w.0.hero()))
-                    as i32
+                paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(
+                    &w.0,
+                    w.0.hero(),
+                )) as i32
             });
             // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop`
             // 0x00A63AF0): a shape taken ends the walk; a new figure of the same row walks on.

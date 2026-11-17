@@ -359,7 +359,7 @@ pub(crate) fn place(
         .next()
         .map_or(Vec2::new(1920.0, 1080.0), |w| Vec2::new(w.width(), w.height()));
     let party: Vec<u32> = collected.iter().map(|&(m, _)| m).collect();
-    let controlled = paragon_core::game::party::controlled(&world.0);
+    let controlled = paragon_core::game::party::selection::controlled(&world.0);
     // The hostile targets are only the tactical view's (`TacticalStep` returns before them otherwise).
     let hostile_targets = if game.setting > -1.0 {
         Vec::new()

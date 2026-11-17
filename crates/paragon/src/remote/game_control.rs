@@ -177,7 +177,7 @@ pub(super) fn script_command(In(params): In<Option<Value>>, world: &mut World) -
     let script = std::sync::Arc::new(Script::assemble("remote", ops));
     let caller = world
         .get_resource::<ScriptWorld>()
-        .map(|w| paragon_core::game::party::controlled(&w.0))
+        .map(|w| paragon_core::game::party::selection::controlled(&w.0))
         .unwrap_or(0);
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let result = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {

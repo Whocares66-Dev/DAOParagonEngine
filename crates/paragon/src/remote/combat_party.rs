@@ -53,8 +53,8 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
     if kind == "move"
         && param(&params, "player")
             .and_then(Value::as_bool)
-            .unwrap_or_else(|| paragon_core::game::party::controlled(script) == object)
-        && paragon_core::game::party::controlled(script) == object
+            .unwrap_or_else(|| paragon_core::game::party::selection::controlled(script) == object)
+        && paragon_core::game::party::selection::controlled(script) == object
         && let Some(to) = float3(param(&params, "to"))
     {
         if param(&params, "clear").and_then(Value::as_bool).unwrap_or(false) {
@@ -91,7 +91,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             let player = kind == "move"
                 && param(&params, "player")
                     .and_then(Value::as_bool)
-                    .unwrap_or_else(|| paragon_core::game::party::controlled(script) == object);
+                    .unwrap_or_else(|| paragon_core::game::party::selection::controlled(script) == object);
             let run = kind == "move"
                 && param(&params, "run")
                     .and_then(Value::as_bool)
@@ -214,7 +214,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             // (94) and its order line; any other creature's is a script's CommandUseAbility. `player` says otherwise.
             let player = param(&params, "player")
                 .and_then(Value::as_bool)
-                .unwrap_or_else(|| paragon_core::game::party::selection(script).contains(&object));
+                .unwrap_or_else(|| paragon_core::game::party::selection::selection(script).contains(&object));
             let mut c = CommandData {
                 kind: paragon_core::game::commands::USE_ABILITY,
                 ints: vec![ability],
@@ -299,17 +299,21 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let grid = world.get_resource::<crate::movement::walk::Grid>().map(|g| g.0.clone());
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     if let Some(o) = control {
-        paragon_core::game::party::select(
+        paragon_core::game::party::selection::select(
             &mut paragon_core::scripting::functions::Functions::new(script),
             o,
             false,
         );
     }
     if let Some(o) = add {
-        paragon_core::game::party::select(&mut paragon_core::scripting::functions::Functions::new(script), o, true);
+        paragon_core::game::party::selection::select(
+            &mut paragon_core::scripting::functions::Functions::new(script),
+            o,
+            true,
+        );
     }
     if param(&params, "all").and_then(Value::as_bool).unwrap_or(false) {
-        paragon_core::game::party::select_all(script);
+        paragon_core::game::party::selection::select_all(script);
     }
     if let Some(hold) = param(&params, "hold").and_then(Value::as_bool) {
         script.party_state.hold = hold;
@@ -323,12 +327,12 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         c.state.insert("follow_party_leader", on.into());
     }
     if let Some((o, on)) = ai {
-        paragon_core::game::party::set_party_ai(script, o, on);
+        paragon_core::game::party::party_ai::set_party_ai(script, o, on);
     }
     if let Some(point) = order {
         // What each mover was doing is hard-cleared by its new move's add behaviour (issue_move, commands.gda row 20).
         let z = script
-            .get(paragon_core::game::party::controlled(script))
+            .get(paragon_core::game::party::selection::controlled(script))
             .map_or(0.0, |o| o.position.z);
         let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
             crate::movement::follow::free_toward(grid.as_ref()?, spot, toward)
@@ -350,12 +354,12 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         });
     }
     let script = &mut world.resource_mut::<ScriptWorld>().0;
-    let controlled = paragon_core::game::party::controlled(script);
+    let controlled = paragon_core::game::party::selection::controlled(script);
     let perceived = script
         .get(controlled)
         .map(|o| o.creature.perceived.clone())
         .unwrap_or_default();
-    let mut members = paragon_core::game::party::members_in_order(script);
+    let mut members = paragon_core::game::party::membership::members_in_order(script);
     let outside: Vec<u32> = script
         .party_state
         .non_party
@@ -384,9 +388,9 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         })
         .collect();
     Ok(json!({
-        "selection": paragon_core::game::party::selection(script),
+        "selection": paragon_core::game::party::selection::selection(script),
         "controlled": controlled,
-        "leader": paragon_core::game::party::leader(script),
+        "leader": paragon_core::game::party::membership::leader(script),
         "hold": script.party_state.hold,
         "run": script.party_state.run,
         "swapped": script.party_state.follow.swapped,
@@ -406,7 +410,7 @@ pub(super) fn follower(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         (None, None) => return Err(bad("follower wants a tag or an id")),
     };
     let state = param(&params, "state").and_then(Value::as_i64).unwrap_or(1) as i32;
-    paragon_core::game::party::set_follower_state(&mut world.resource_mut::<ScriptWorld>().0, id, state);
+    paragon_core::game::party::membership::set_follower_state(&mut world.resource_mut::<ScriptWorld>().0, id, state);
     Ok(json!({ "object": id, "state": state }))
 }
 

@@ -245,7 +245,7 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
             .iter()
             .filter_map(|((s, slot), item)| item_of(world, *item, [*slot as f32, *s as f32, 0.0])),
     );
-    let pooled = paragon_core::game::party::pool(world).contains(&id) || id == world.hero();
+    let pooled = paragon_core::game::party::membership::pool(world).contains(&id) || id == world.hero();
     let (plot, plain): (Vec<u32>, Vec<u32>) = o
         .inventory
         .iter()
@@ -298,7 +298,7 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
         controllable: state("controllable").unwrap_or(1) != 0,
         interactive: state("interactive").unwrap_or(1) != 0,
         trackable: state("can_be_tracked").unwrap_or(1) != 0,
-        non_party: paragon_core::game::party::is_non_party_follower(world, id),
+        non_party: paragon_core::game::party::membership::is_non_party_follower(world, id),
         follower_substate: state("follower_substate").unwrap_or(0),
         follower_locked: state("follower_locked").unwrap_or(0) != 0,
         follower_follow: state("follow_party_leader").unwrap_or(1) != 0,
@@ -486,7 +486,7 @@ pub(crate) fn area_of(
     live: Live<'_>,
 ) -> Option<SavedArea> {
     let a = world.get(area)?;
-    let travelling = paragon_core::game::party::travelling(world);
+    let travelling = paragon_core::game::party::membership::travelling(world);
     let whole = fixtures.areas.contains(&area);
     let mut out = SavedArea {
         whole,
@@ -861,7 +861,7 @@ pub fn capture_of_kind(
     let lead = entry
         .as_ref()
         .and_then(|e| world.get(e.creature))
-        .or_else(|| world.get(paragon_core::game::party::controlled(world)))
+        .or_else(|| world.get(paragon_core::game::party::selection::controlled(world)))
         .unwrap_or(h);
     let here = world.get(h.area).map(|a| a.tag.clone()).unwrap_or_default();
     // The areas the script world has objects of: each as a saved struct; the base's others kept.
@@ -1063,7 +1063,7 @@ pub fn capture_of_kind(
         .into_iter()
         .partition(|id| world.get(*id).and_then(|o| o.item.as_ref()).is_some_and(|i| i.plot));
     // The party's own part, as `CCParty::WriteToSave` (0x006343A0) writes it.
-    let written = paragon_core::game::party::write_to_save(world);
+    let written = paragon_core::game::party::membership::write_to_save(world);
     let party = SavedParty {
         id: party_id,
         // The active party in its order, then the rest of the pool in the pool's: a load joins them in this order.
@@ -1549,7 +1549,7 @@ use paragon_core::gui::panels::saves::{autosave_name, post_campaign_name};
 pub fn post_campaign_save(world: &mut bevy::ecs::world::World) {
     let asked = world
         .get_resource_mut::<crate::scripting::ScriptWorld>()
-        .is_some_and(|mut w| paragon_core::game::party::take_post_campaign_save(&mut w.0));
+        .is_some_and(|mut w| paragon_core::gui::interface_queues::take_post_campaign_save(&mut w.0));
     if !asked {
         return;
     }
@@ -1594,7 +1594,7 @@ pub fn autosave_slot(character: &str, file: impl Fn(&str) -> PathBuf) -> u32 {
 pub fn autosave(world: &mut bevy::ecs::world::World) {
     let asked = world
         .get_resource_mut::<crate::scripting::ScriptWorld>()
-        .is_some_and(|mut w| paragon_core::game::party::take_autosave(&mut w.0));
+        .is_some_and(|mut w| paragon_core::gui::interface_queues::take_autosave(&mut w.0));
     if !asked || crate::ui::options::load().number("GameOptions.AutoSave") == 0.0 {
         return;
     }
@@ -1895,11 +1895,11 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut world, area);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
         // The selection and the leader, as the host restores them (savegame.rs).
         let known = |id: u32| if world.get(id).is_some() { id } else { world.hero() };
         let (selected, leader) = (known(save.party.selected), known(save.party.leader));
-        paragon_core::game::party::restore_selected(&mut world, selected, leader);
+        paragon_core::game::party::selection::restore_selected(&mut world, selected, leader);
         let again = capture(
             &world,
             Some(&save),
@@ -1959,7 +1959,7 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         world.hero();
-        paragon_core::game::party::adopt_party(&mut world, area);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
         world.now = 10.0 + run;
         world
     }
@@ -2031,7 +2031,7 @@ mod tests {
             ("tst100ar".to_owned(), "al_tst".to_owned()),
             ("tst200ar".to_owned(), "al_tst".to_owned()),
         ]);
-        paragon_core::game::party::adopt_party(&mut world, area);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
         world.enter(area);
         capture(&world, None, tree, &Default::default(), &|_, _| None)
             .expect("capture")
@@ -2120,7 +2120,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut world, area);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
         // `World::add` takes the tag before the resref.
         let door = world.add(
             ObjectType::Placeable,
@@ -2187,7 +2187,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut world, area);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
         let door = world.add(
             ObjectType::Placeable,
             "door",
@@ -2277,7 +2277,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut again, area2);
+        paragon_core::game::party::membership::adopt_party(&mut again, area2);
         crate::save::savecommand::restore_commands(
             &mut again,
             hero2,
@@ -2328,7 +2328,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut world, area);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
         let id = world.add(
             ObjectType::Creature,
             "alistair",
@@ -2336,8 +2336,8 @@ mod tests {
             area,
             Vec3::new(1.0, 2.0, 0.0).core(),
         );
-        paragon_core::game::party::restore_follower_state(&mut world, id, 1);
-        paragon_core::game::party::restore_approval(&mut world, &[(id as i32, 37, Some(555))]);
+        paragon_core::game::party::membership::restore_follower_state(&mut world, id, 1);
+        paragon_core::game::party::approval::restore_approval(&mut world, &[(id as i32, 37, Some(555))]);
         let tree = savegame::SaveTree::default();
         let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         assert_eq!(first.party.approval, vec![(id as i32, 37)]);
@@ -2356,7 +2356,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut again, area2);
+        paragon_core::game::party::membership::adopt_party(&mut again, area2);
         let id2 = again.add(
             ObjectType::Creature,
             "alistair",
@@ -2371,10 +2371,10 @@ mod tests {
             .iter()
             .map(|&(i, l)| (i, l, read.party.approval_desc.iter().find(|d| d.0 == i).map(|d| d.1)))
             .collect();
-        paragon_core::game::party::restore_approval(&mut again, &records);
+        paragon_core::game::party::approval::restore_approval(&mut again, &records);
         assert_eq!(
-            paragon_core::game::party::approval_records(&again),
-            paragon_core::game::party::approval_records(&world)
+            paragon_core::game::party::approval::approval_records(&again),
+            paragon_core::game::party::approval::approval_records(&world)
         );
     }
 
@@ -2390,7 +2390,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut world, area);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
         let id = world.add(
             ObjectType::Creature,
             "sten",
@@ -2398,7 +2398,7 @@ mod tests {
             area,
             Vec3::new(1.0, 2.0, 0.0).core(),
         );
-        paragon_core::game::party::restore_follower_state(&mut world, id, 1);
+        paragon_core::game::party::membership::restore_follower_state(&mut world, id, 1);
         let saved = SavedCreature {
             follower_state: 1,
             follower_locked: true,
@@ -2427,11 +2427,11 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut world, area);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
         let states = [("sten", 1), ("morrigan", 2), ("wynne", 7)];
         for (tag, state) in states {
             let id = world.add(ObjectType::Creature, tag, tag, area, Vec3::new(1.0, 2.0, 0.0).core());
-            paragon_core::game::party::restore_follower_state(&mut world, id, state);
+            paragon_core::game::party::membership::restore_follower_state(&mut world, id, state);
             if tag == "sten" {
                 world.get_mut(id).unwrap().creature.modal.extend([200, 201]);
             }
@@ -2461,7 +2461,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut again, area2);
+        paragon_core::game::party::membership::adopt_party(&mut again, area2);
         for m in &read.party.pool {
             let id = again.add(
                 ObjectType::Creature,
@@ -2470,7 +2470,7 @@ mod tests {
                 area2,
                 paragon_core::math::Vec3::from_array(m.position),
             );
-            paragon_core::game::party::restore_follower_state(&mut again, id, m.follower_state);
+            paragon_core::game::party::membership::restore_follower_state(&mut again, id, m.follower_state);
             again
                 .get_mut(id)
                 .unwrap()
@@ -2488,7 +2488,7 @@ mod tests {
             );
         }
         assert_eq!(
-            paragon_core::game::party::members(&again).len(),
+            paragon_core::game::party::membership::members(&again).len(),
             3,
             "the hero, Sten and Wynne"
         );
@@ -2843,7 +2843,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut world, area);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
         let store = world.add(
             ObjectType::Store,
             "store_tst",
@@ -2907,7 +2907,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut again, area2);
+        paragon_core::game::party::membership::adopt_party(&mut again, area2);
         let store2 = again.add(
             ObjectType::Store,
             "store_tst",
@@ -2946,7 +2946,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut world, area);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
         let store = world.add(
             ObjectType::Store,
             "store_tst",
@@ -3056,7 +3056,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut world, area);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
         let aoe = world.add(ObjectType::AreaOfEffect, "", "", area, Vec3::new(4.0, 5.0, 0.5).core());
         let pad = world.add(
             ObjectType::Placeable,
@@ -3117,7 +3117,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut again, area2);
+        paragon_core::game::party::membership::adopt_party(&mut again, area2);
         let id = savegame::restore_aoe(
             &mut paragon_core::scripting::functions::Functions::new(&mut again),
             area2,
@@ -3177,7 +3177,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut world, area);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
         let store = world.add(
             ObjectType::Store,
             "store_tst",
@@ -3234,7 +3234,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut again, area2);
+        paragon_core::game::party::membership::adopt_party(&mut again, area2);
         let store2 = again.add(
             ObjectType::Store,
             "store_tst",
@@ -3379,8 +3379,10 @@ mod tests {
         let pooled = here(&mut world, 1.0);
         let follower = here(&mut world, 2.0);
         let stranger = here(&mut world, 3.0);
-        paragon_core::game::party::set_follower_state(&mut world, pooled, FOLLOWER_AVAILABLE);
-        assert!(paragon_core::game::party::add_non_party_follower(&mut world, follower));
+        paragon_core::game::party::membership::set_follower_state(&mut world, pooled, FOLLOWER_AVAILABLE);
+        assert!(paragon_core::game::party::membership::add_non_party_follower(
+            &mut world, follower
+        ));
         let saved = area_of(&world, area, &Default::default(), &|_, _| None).unwrap();
         assert_eq!(
             saved.creatures.iter().map(|c| c.id).collect::<Vec<_>>(),
@@ -3633,7 +3635,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut world, area);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
         let hero = world.hero();
         let (new, old) = pack(&mut world);
         world.get_mut(new).unwrap().item.as_mut().unwrap().newly_acquired = true;
@@ -3641,7 +3643,7 @@ mod tests {
         world.party_state.quickbar_expand = 94.0;
         world.party_state.backpack_sort = 1;
         world.party_state.auto_level_default = true;
-        let stored = paragon_core::game::party::selection::StoredItem {
+        let stored = paragon_core::game::party::stored_items::StoredItem {
             owner: hero,
             slot: 3,
             weapon_set: 1,
@@ -3669,7 +3671,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut again, area);
+        paragon_core::game::party::membership::adopt_party(&mut again, area);
         let party = again.party();
         {
             let mut f = paragon_core::scripting::functions::Functions::new(&mut again);
@@ -3710,12 +3712,12 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut world, area);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
         let ids = members
             .iter()
             .map(|&(tag, state)| {
                 let id = world.add(ObjectType::Creature, tag, tag, area, paragon_core::math::Vec3::ZERO);
-                paragon_core::game::party::restore_follower_state(&mut world, id, state);
+                paragon_core::game::party::membership::restore_follower_state(&mut world, id, state);
                 id
             })
             .collect();
@@ -3877,7 +3879,7 @@ mod tests {
     fn save_to_struct_0x006b2470_writes_the_non_party_byte() {
         assert!(!written(|_, _| {}).non_party);
         let saved = written(|w, c| {
-            assert!(paragon_core::game::party::add_non_party_follower(w, c));
+            assert!(paragon_core::game::party::membership::add_non_party_follower(w, c));
         });
         assert!(saved.non_party);
     }
@@ -3917,7 +3919,7 @@ mod tests {
     #[test]
     fn save_to_struct_0x006b2470_writes_the_controllable_byte() {
         assert!(written(|_, _| {}).controllable);
-        let saved = written(|w, c| paragon_core::game::party::for_script_set_controllable(w, c, false));
+        let saved = written(|w, c| paragon_core::game::party::selection::for_script_set_controllable(w, c, false));
         assert!(!saved.controllable);
     }
 
@@ -4028,7 +4030,11 @@ mod tests {
     fn the_pool_is_the_active_party_in_order_then_the_rest() {
         let (mut world, ids) = party_world(&[("sten", 1), ("morrigan", 2), ("wynne", 1)]);
         // The leader set, the selection left (`restore_selected` with a saved -1).
-        paragon_core::game::party::restore_selected(&mut world, paragon_core::scripting::value::OBJECT_INVALID, ids[2]);
+        paragon_core::game::party::selection::restore_selected(
+            &mut world,
+            paragon_core::scripting::value::OBJECT_INVALID,
+            ids[2],
+        );
         let saved = captured(&world);
         let tags: Vec<&str> = saved.party.pool.iter().map(|m| m.tag.as_str()).collect();
         assert_eq!(tags, ["wynne", "sten", "morrigan"]);
@@ -4038,7 +4044,11 @@ mod tests {
     #[test]
     fn the_saved_leader_is_the_partys() {
         let (mut world, ids) = party_world(&[("sten", 1), ("wynne", 1)]);
-        paragon_core::game::party::restore_selected(&mut world, paragon_core::scripting::value::OBJECT_INVALID, ids[1]);
+        paragon_core::game::party::selection::restore_selected(
+            &mut world,
+            paragon_core::scripting::value::OBJECT_INVALID,
+            ids[1],
+        );
         assert_eq!(captured(&world).party.leader, ids[1]);
     }
 
@@ -4048,7 +4058,7 @@ mod tests {
         let (mut world, _) = party_world(&[]);
         let hero = world.hero();
         for (item, slot) in [(30, 3), (10, 1), (20, 2)] {
-            let stored = paragon_core::game::party::selection::StoredItem {
+            let stored = paragon_core::game::party::stored_items::StoredItem {
                 owner: hero,
                 slot,
                 weapon_set: 1,
@@ -4245,7 +4255,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut world, area);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
         let door = world.add(
             ObjectType::Placeable,
             "door",
@@ -4278,7 +4288,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut again, area);
+        paragon_core::game::party::membership::adopt_party(&mut again, area);
         savegame::restore_events(&mut again, &first);
         let kept = capture(&again, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         assert!(

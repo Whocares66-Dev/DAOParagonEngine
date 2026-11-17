@@ -28,6 +28,7 @@ pub mod loot;
 pub mod runes;
 pub mod saved;
 
+pub mod purse;
 #[cfg(test)]
 mod tests;
 
@@ -687,7 +688,7 @@ pub fn unequip_item(f: &mut Functions<'_>, creature: u32, item: u32) -> bool {
 /// looked at (0x00731872), and the equip is the plain one (its flags 0x52, 0x006BC83B, not the wrappers' bypass 0x100): a
 /// main hand that does not take the item leaves it in the backpack.
 pub fn move_lone_off_hands(f: &mut Functions<'_>) {
-    for member in crate::game::party::members_in_order(f.world) {
+    for member in crate::game::party::membership::members_in_order(f.world) {
         let set = active_set(f.world, member);
         let (main, off) = (
             in_slot(f.world, member, SLOT_MAIN, set),
@@ -1060,7 +1061,7 @@ mod items_tests {
         /// The hero, the controlled creature, in a training mode whose step waits for `kind` (and the one event `event`).
         fn training(&mut self, kind: i32, event: Option<u64>) -> u32 {
             let hero = self.w.hero();
-            crate::game::party::set_selection(&mut self.w, hero, false);
+            crate::game::party::selection::set_selection(&mut self.w, hero, false);
             self.w.interface.training_mode = 2;
             self.w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting { step: 1, kind, event });
             hero
@@ -1342,7 +1343,7 @@ mod items_tests {
     fn equip_0x006bc7f0_steps_the_quickbar_done_or_not() {
         let mut r = Rig::new();
         let hero = r.w.hero();
-        crate::game::party::set_selection(&mut r.w, hero, false);
+        crate::game::party::selection::set_selection(&mut r.w, hero, false);
         let mut bar = crate::gui::quickbar::Quickbar::default();
         // Enough slots that no step in the test reaches the bar's end and wraps the cursor.
         for n in 0..8 {
@@ -1738,7 +1739,7 @@ mod items_tests {
     fn unequip_0x006b7690_steps_the_quickbar_done_or_not() {
         let mut r = Rig::new();
         let hero = r.w.hero();
-        crate::game::party::set_selection(&mut r.w, hero, false);
+        crate::game::party::selection::set_selection(&mut r.w, hero, false);
         let mut bar = crate::gui::quickbar::Quickbar::default();
         // Enough slots that no step in the test reaches the bar's end and wraps the cursor.
         for n in 0..8 {
@@ -2142,7 +2143,7 @@ mod items_tests {
     fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
         let mut r = Rig::new();
         let hero = r.w.hero();
-        crate::game::party::set_selection(&mut r.w, hero, false);
+        crate::game::party::selection::set_selection(&mut r.w, hero, false);
         let mut bar = crate::gui::quickbar::Quickbar::default();
         for n in 0..3 {
             let mut slot = QuickSlot::ability(POTION_ABILITY);
@@ -2205,7 +2206,7 @@ mod items_tests {
     fn rebuild_movie_quick_slots_0x0062e680_makes_an_item_instance_only_for_a_slot_with_a_resref_while_dirty() {
         let mut r = Rig::new();
         let hero = r.w.hero();
-        crate::game::party::set_selection(&mut r.w, hero, false);
+        crate::game::party::selection::set_selection(&mut r.w, hero, false);
         let mut bar = crate::gui::quickbar::Quickbar::default();
         for n in 0..2 {
             let mut slot = QuickSlot::ability(POTION_ABILITY);
@@ -3511,7 +3512,7 @@ mod items_tests {
     fn drop_item_0x006a72e0_steps_the_quickbar() {
         let mut r = Rig::new();
         let hero = r.w.hero();
-        crate::game::party::set_selection(&mut r.w, hero, false);
+        crate::game::party::selection::set_selection(&mut r.w, hero, false);
         let mut bar = crate::gui::quickbar::Quickbar::default();
         for n in 0..3 {
             bar.slots.insert((0, n), QuickSlot::ability(POTION_ABILITY));

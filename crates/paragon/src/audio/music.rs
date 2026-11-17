@@ -263,7 +263,7 @@ fn regions(
         return;
     }
     let at = if let Some(c) = switched
-        .then(|| w.get(paragon_core::game::party::controlled(w)))
+        .then(|| w.get(paragon_core::game::party::selection::controlled(w)))
         .flatten()
     {
         c.position.glam()

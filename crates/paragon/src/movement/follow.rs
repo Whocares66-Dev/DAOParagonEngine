@@ -29,16 +29,21 @@ use bevy::prelude::*;
 /// `WalkGrid::find_route_on` does for this host's (RequestPath's ends). None where nothing is free within 2 m. On
 /// the grid's height.
 pub fn free_toward(
-    grid: &paragon_core::ai::movement::walkgrid::WalkGrid,
+    grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
     spot: paragon_core::math::Vec3,
     toward: paragon_core::math::Vec3,
 ) -> Option<paragon_core::math::Vec3> {
     let (from, to) = (spot.xy(), toward.xy());
-    let mover = paragon_core::ai::movement::walkgrid::Mover::default();
+    let mover = paragon_core::ai::pathfinding::Mover::default();
     let at = if grid.is_free(from, mover.stamp_radius()) {
         from
     } else {
-        grid.nearest_free(from, to - from, paragon_core::ai::movement::walkgrid::GOAL_REACH, mover)?
+        grid.nearest_free(
+            from,
+            to - from,
+            paragon_core::ai::pathfinding::request_path::GOAL_REACH,
+            mover,
+        )?
     };
     // The spot's z as the engine puts a creature there (SetPosition's snap, 0x006B1790): GroundHeight,
     // seeded by the grid's height as GetSafeLocation seeds its candidates; never the grid's alone
@@ -90,27 +95,27 @@ fn party_keys(mut messages: MessageReader<KeyMessage>, mut world: ResMut<ScriptW
     for m in messages.read() {
         match *m {
             KeyMessage::SelectPartyMember { index, inclusive } => {
-                paragon_core::game::party::handle_message_select_party_member_index_message(
+                paragon_core::game::party::selection::handle_message_select_party_member_index_message(
                     &mut paragon_core::scripting::functions::Functions::new(w),
                     u16::from(index),
                     inclusive,
                 );
             }
-            KeyMessage::ToggleFullPartySelect => paragon_core::game::party::select_all(w),
+            KeyMessage::ToggleFullPartySelect => paragon_core::game::party::selection::select_all(w),
             // JMP 0x00636CD0 at 0x00636E28 (next) and 0x00636E38 (previous).
-            KeyMessage::SelectAdjacentCharacter(next) => paragon_core::game::party::select_next(
+            KeyMessage::SelectAdjacentCharacter(next) => paragon_core::game::party::selection::select_next(
                 w,
                 if next {
-                    paragon_core::game::party::CYCLE_NEXT
+                    paragon_core::game::party::selection::CYCLE_NEXT
                 } else {
-                    paragon_core::game::party::CYCLE_PREVIOUS
+                    paragon_core::game::party::selection::CYCLE_PREVIOUS
                 },
             ),
             KeyMessage::ToggleHoldParty => {
-                paragon_core::game::party::handle_message_toggle_hold_party_message(w);
+                paragon_core::game::party::options::handle_message_toggle_hold_party_message(w);
             }
             KeyMessage::ToggleRunWalk => {
-                paragon_core::game::party::handle_message_toggle_run_walk_message(w);
+                paragon_core::game::party::options::handle_message_toggle_run_walk_message(w);
             }
             _ => {}
         }
@@ -131,7 +136,7 @@ pub(crate) fn mark_controlled(
     players: Query<Entity, With<Player>>,
     mut marked: Query<(Entity, &Transform, &mut Walker), With<Controlled>>,
 ) {
-    let controlled = paragon_core::game::party::controlled(&world.0);
+    let controlled = paragon_core::game::party::selection::controlled(&world.0);
     // Nobody controlled (the engine's -1: a load's saved none, SetControllable(false) leaving none):
     // nothing is the one the camera follows or the orders move.
     if controlled == paragon_core::scripting::value::OBJECT_INVALID {

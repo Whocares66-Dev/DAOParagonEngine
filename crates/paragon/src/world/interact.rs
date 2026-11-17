@@ -55,7 +55,7 @@ fn placeable_collisions(
         return;
     };
     let paused = time.is_paused() || script.0.world_held();
-    let who = paragon_core::game::party::controlled(&script.0);
+    let who = paragon_core::game::party::selection::controlled(&script.0);
     let moving = script.0.moving.contains(&who);
     let mut overlapping = std::collections::HashSet::new();
     if !paused && let Some(feet) = script.0.get(who).map(|o| o.position) {

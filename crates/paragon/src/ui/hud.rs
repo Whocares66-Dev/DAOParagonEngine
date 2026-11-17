@@ -223,7 +223,7 @@ pub fn quickbar(
     world: &ScriptWorld,
 ) -> Vec<QuickSlot> {
     let w = &world.0;
-    let controlled = paragon_core::game::party::controlled(w);
+    let controlled = paragon_core::game::party::selection::controlled(w);
     let Some(bar) = w.interface.quickbars.get(&controlled) else {
         return Vec::new();
     };
@@ -296,7 +296,7 @@ pub fn pick(
     else {
         return;
     };
-    let hero = paragon_core::game::party::controlled(&world.0);
+    let hero = paragon_core::game::party::selection::controlled(&world.0);
     let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, last.0, &scene, &creatures); // 0x0070F27B
     if let Some(object) = hit {
         // A party member is selected (Party::Select, Shift adding); any other creature is marked.
@@ -312,8 +312,9 @@ pub fn pick(
         // answers (0x0070C0D2), so a member it refuses is not marked.
         if paragon_core::input::contexts::is_cursor_party_member(&world.0, object) {
             let mut f = paragon_core::scripting::functions::Functions::new(&mut world.0);
-            taken.0 =
-                paragon_core::game::party::handle_message_select_party_member_under_cursor_message(&mut f, object, add);
+            taken.0 = paragon_core::game::party::selection::handle_message_select_party_member_under_cursor_message(
+                &mut f, object, add,
+            );
             return;
         }
         // A hostile one (`SelectHostileUnderCursorMessage` 0x00712DE0, bound under the cursor over a hostile, 0x00710120):
@@ -377,7 +378,7 @@ fn double_click(
     // The snap follows the select whatever the select answers (0x0070C116 to 0x0070C12E: no test between them), so a
     // member the select refuses (dead, or not controllable) still has the camera snapped to the controlled creature.
     if let Some(object) = hit
-        && paragon_core::game::party::members_in_order(&world.0).contains(&object)
+        && paragon_core::game::party::membership::members_in_order(&world.0).contains(&object)
     {
         center_on_object(&mut world.0, object, &mut targets);
     }
@@ -406,7 +407,7 @@ pub fn center_on_object(
     id: u32,
     targets: &mut MessageWriter<crate::camera::CameraTarget>,
 ) {
-    paragon_core::game::party::select(
+    paragon_core::game::party::selection::select(
         &mut paragon_core::scripting::functions::Functions::new(world),
         id,
         false,
@@ -443,7 +444,7 @@ fn quickbar_keys(
     let slot = usize::from(n.saturating_sub(1));
     let Some(talks) = talks else { return };
     // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
-    let caster = paragon_core::game::party::controlled(&world.0);
+    let caster = paragon_core::game::party::selection::controlled(&world.0);
     let conjuring = crate::scripting::abilities::conjuring_of(&casts, caster);
     let Some(s) = quickbar(&install.0, &talks, &world)
         .into_iter()

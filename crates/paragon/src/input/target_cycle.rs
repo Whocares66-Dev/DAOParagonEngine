@@ -62,8 +62,8 @@ pub fn track_pending_target(
         return;
     }
     // `GameModeExplore::Update` (0x00712F90): `AttackTargetById(controlled) != -1` is stored (0x007130E4).
-    let controlled = paragon_core::game::party::controlled(w); // 0x007130C0 and 0x007130D7
-    let attack = paragon_core::game::party::selection::attack_target(w, controlled); // 0x007130C8, 0x007130DF
+    let controlled = paragon_core::game::party::selection::controlled(w); // 0x007130C0 and 0x007130D7
+    let attack = paragon_core::gui::explore_target_marker::attack_target(w, controlled); // 0x007130C8, 0x007130DF
     if let Some(target) = attack {
         pending.0 = Some(target);
     }

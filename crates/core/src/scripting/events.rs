@@ -281,7 +281,7 @@ fn dispatch_within(
         // and the list's scripts): the pools its scripts opened (`CreatePool`, loading mode only) get their creatures.
         if matches!(kind, 39 | 43) && std::mem::take(&mut world.pools_due) {
             let area = world
-                .object(crate::game::party::controlled(world))
+                .object(crate::game::party::selection::controlled(world))
                 .map_or(crate::scripting::value::OBJECT_INVALID, |c| c.area);
             let mut functions = Functions::new(world);
             functions.data = data;
@@ -391,11 +391,11 @@ pub fn controlled_exits_area(
 /// floor above). Nothing where the client has no party (`GetParty` 0x005D57C0, the JZ at 0x006C8752). Whether anything was
 /// cleared.
 fn party_leaves_area(world: &mut World) -> bool {
-    if crate::game::party::get_party(world).is_none() {
+    if crate::game::party::membership::get_party(world).is_none() {
         return false;
     }
     let mut cleared = false;
-    for o in crate::game::party::pool(world) {
+    for o in crate::game::party::membership::pool(world) {
         // `CCCreature::RemoveFromArea` (0x006B6E60) up to the items' effects: the barks, the path, the commands, the areas of effect.
         cleared |= crate::game::commands::functions::remove_from_area(
             &mut crate::scripting::functions::Functions::new(world),
@@ -411,7 +411,7 @@ fn party_leaves_area(world: &mut World) -> bool {
 /// `controlled_exits_area`'s EXIT queued, due now: false where nobody is controlled (0x0069D2E0 null) or the controlled
 /// creature is in no area (0x00697060 tests `CCObject::Area` first).
 fn queue_controlled_exit(world: &mut World) -> bool {
-    let controlled = crate::game::party::controlled(world);
+    let controlled = crate::game::party::selection::controlled(world);
     let Some(area) = world.get(controlled).map(|c| c.area) else {
         return false;
     };
@@ -422,7 +422,7 @@ fn queue_controlled_exit(world: &mut World) -> bool {
 /// `SetLocation` takes a creature out of the area it is in (`CCObject::SetLocation` 0x00696F90 -> `RemoveFromArea` 0x00697060), so
 /// the controlled creature's leaving by it queues the same EXIT (the id compared at 0x0068B115). Whether one was queued.
 pub(crate) fn queue_exit_of_removed(world: &mut World, object: u32, area: u32) -> bool {
-    object == crate::game::party::controlled(world) && queue_exit_of(world, object, area)
+    object == crate::game::party::selection::controlled(world) && queue_exit_of(world, object, area)
 }
 
 /// The other half of `CCArea::AddObject` (0x0068BF90), reached from `CCObject::SetLocation` (0x00696F90 at 0x00697001) as the
@@ -433,9 +433,9 @@ pub(crate) fn queue_exit_of_removed(world: &mut World, object: u32, area: u32) -
 /// 0x006A26AF) and ENTER enabled in the area (`IsEventTypeEnabled` 0x006800F0 with 8, called at 0x0068C067, tested at
 /// 0x0068C06F), `EVENT_TYPE_ENTER` is queued to the area from the creature, due now (`AIMaster::AddEventDeltaTime(0, 0, ..)`,
 /// the call at 0x0068C0C5). Then, ENTER queued or not, the area is made current (`CCArea::SetCurrent(true)`, CALL 0x006880E0
-/// at 0x0068C0CE): its objects asked their AI level ([`crate::game::party::set_current`]). Whether ENTER was queued.
+/// at 0x0068C0CE): its objects asked their AI level ([`crate::ai::ai_level::set_current`]). Whether ENTER was queued.
 pub(crate) fn area_add_object(world: &mut World, object: u32, area: u32, enter: bool) -> bool {
-    if object != crate::game::party::controlled(world)
+    if object != crate::game::party::selection::controlled(world)
         || !world
             .get(object)
             .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
@@ -456,7 +456,7 @@ pub(crate) fn area_add_object(world: &mut World, object: u32, area: u32, enter: 
             script: None,
         }); // CALL 0x0064ACE0 at 0x0068C0C5
     }
-    crate::game::party::set_current(world, area); // CALL 0x006880E0 at 0x0068C0CE
+    crate::ai::ai_level::set_current(world, area); // CALL 0x006880E0 at 0x0068C0CE
     queued
 }
 
@@ -486,7 +486,7 @@ fn queue_exit_of(world: &mut World, controlled: u32, area: u32) -> bool {
     }
     // Then the area is no longer the current one: `CCArea::SetCurrent(false)` (CALL 0x006880E0 after 0x0068B123), on the same
     // branch as the EXIT, the controlled creature alive, whether EXIT was queued or not; its objects are asked their AI level.
-    crate::game::party::set_current(world, area); // CALL 0x006880E0 at 0x0068B190
+    crate::ai::ai_level::set_current(world, area); // CALL 0x006880E0 at 0x0068B190
     queued
 }
 
@@ -937,16 +937,16 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
         let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
-        crate::game::party::update_ai_level(&mut world, other);
-        let fresh = crate::game::party::ai_level(&world, other);
+        crate::ai::ai_level::update_ai_level(&mut world, other);
+        let fresh = crate::ai::ai_level::ai_level(&world, other);
         world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
         assert!(queue_exit_of_removed(&mut world, hero, area));
-        assert_eq!(crate::game::party::ai_level(&world, other), fresh);
+        assert_eq!(crate::ai::ai_level::ai_level(&world, other), fresh);
         // EXIT switched off on the area: none is queued, but the area is still made not current (both ways reach 0x006880E0).
         world.get_mut(area).unwrap().disabled_events.insert(EXIT);
         world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
         assert!(!queue_exit_of_removed(&mut world, hero, area));
-        assert_eq!(crate::game::party::ai_level(&world, other), fresh);
+        assert_eq!(crate::ai::ai_level::ai_level(&world, other), fresh);
     }
 
     /// `CCArea::RemoveObject` (0x0068B050): the controlled creature's removal queues EXIT (9, written at 0x0068B14C) due now,
@@ -981,7 +981,7 @@ mod tests {
         assert!(!queue_exit_of_removed(&mut world, placeable, area));
         assert!(!world.has_queued(EXIT));
         assert_eq!(
-            crate::game::party::ai_level(&world, other),
+            crate::ai::ai_level::ai_level(&world, other),
             STALE_LEVEL,
             "SetCurrent(false) not reached"
         );
@@ -1003,7 +1003,7 @@ mod tests {
         assert!(!queue_exit_of_removed(&mut world, hero, area));
         assert!(!world.has_queued(EXIT));
         assert_eq!(
-            crate::game::party::ai_level(&world, other),
+            crate::ai::ai_level::ai_level(&world, other),
             STALE_LEVEL,
             "SetCurrent(false) not reached"
         );
@@ -1035,7 +1035,7 @@ mod tests {
         world.get_mut(area).unwrap().script = "rec".into();
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
-        assert_eq!(crate::game::party::controlled(&world), hero);
+        assert_eq!(crate::game::party::selection::controlled(&world), hero);
         let done = controlled_exits_area(&mut world, &mut table(), None);
         assert_eq!(
             done.ran.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(),
@@ -1104,8 +1104,8 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
         let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
-        crate::game::party::update_ai_level(world, other);
-        let fresh = crate::game::party::ai_level(world, other);
+        crate::ai::ai_level::update_ai_level(world, other);
+        let fresh = crate::ai::ai_level::ai_level(world, other);
         assert_ne!(fresh, STALE_LEVEL);
         world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
         (area, hero, other, fresh)
@@ -1123,7 +1123,7 @@ mod tests {
         let enter = queued.iter().find(|(_, e)| e.kind == ENTER).expect("ENTER queued");
         assert_eq!((enter.0, enter.1.creator, enter.1.target), (area, hero, area));
         assert_eq!(
-            crate::game::party::ai_level(&world, other),
+            crate::ai::ai_level::ai_level(&world, other),
             fresh,
             "SetCurrent(true) reached"
         );
@@ -1138,7 +1138,7 @@ mod tests {
         assert!(!area_add_object(&mut world, hero, area, true));
         assert!(!world.has_queued(ENTER));
         assert_eq!(
-            crate::game::party::ai_level(&world, other),
+            crate::ai::ai_level::ai_level(&world, other),
             fresh,
             "SetCurrent(true) reached"
         );
@@ -1153,7 +1153,7 @@ mod tests {
         assert!(!area_add_object(&mut world, hero, area, false));
         assert!(!world.has_queued(ENTER));
         assert_eq!(
-            crate::game::party::ai_level(&world, other),
+            crate::ai::ai_level::ai_level(&world, other),
             fresh,
             "SetCurrent(true) reached"
         );
@@ -1170,7 +1170,7 @@ mod tests {
         assert!(!area_add_object(&mut world, placeable, area, true));
         assert!(!world.has_queued(ENTER));
         assert_ne!(
-            crate::game::party::ai_level(&world, other),
+            crate::ai::ai_level::ai_level(&world, other),
             fresh,
             "SetCurrent(true) not reached"
         );
@@ -1193,7 +1193,7 @@ mod tests {
         );
         assert!(!world.has_queued(ENTER));
         assert_eq!(
-            crate::game::party::ai_level(&world, other),
+            crate::ai::ai_level::ai_level(&world, other),
             fresh,
             "SetCurrent(true) reached"
         );
@@ -1333,14 +1333,14 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
         let f = ordered(&mut world, "f", area);
-        crate::game::party::set_follower_state(&mut world, f, crate::game::party::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut world, f, crate::game::party::membership::ACTIVE);
         world.get_mut(hero).unwrap().current = Some(crate::game::commands::CommandData {
             kind: crate::game::commands::WAIT,
             ..crate::game::commands::CommandData::default()
         });
         let party = world.party();
         world.destroy(party);
-        assert_eq!(crate::game::party::get_party(&world), None);
+        assert_eq!(crate::game::party::membership::get_party(&world), None);
         controlled_exits_area(&mut world, &mut table(), None);
         assert!(world.get(hero).unwrap().current.is_some());
         assert!(world.get(f).unwrap().current.is_some());
@@ -1356,11 +1356,15 @@ mod tests {
         world.get_mut(hero).unwrap().area = area;
         let active = ordered(&mut world, "active", area);
         let parked = ordered(&mut world, "parked", area);
-        crate::game::party::set_follower_state(&mut world, active, crate::game::party::ACTIVE);
-        crate::game::party::set_follower_state(&mut world, parked, crate::game::party::AVAILABLE);
-        assert!(crate::game::party::pool(&world).contains(&parked));
+        crate::game::party::membership::set_follower_state(&mut world, active, crate::game::party::membership::ACTIVE);
+        crate::game::party::membership::set_follower_state(
+            &mut world,
+            parked,
+            crate::game::party::membership::AVAILABLE,
+        );
+        assert!(crate::game::party::membership::pool(&world).contains(&parked));
         assert!(
-            !crate::game::party::members(&world).contains(&parked),
+            !crate::game::party::membership::members(&world).contains(&parked),
             "in the pool, not the party"
         );
         world.get_mut(hero).unwrap().current = Some(crate::game::commands::CommandData {
@@ -1385,7 +1389,7 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
         let stranger = ordered(&mut world, "stranger", area);
-        assert!(!crate::game::party::pool(&world).contains(&stranger));
+        assert!(!crate::game::party::membership::pool(&world).contains(&stranger));
         controlled_exits_area(&mut world, &mut table(), None);
         assert!(world.get(stranger).unwrap().current.is_some());
         assert_eq!(world.get(stranger).unwrap().area, area);
@@ -1400,8 +1404,8 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
         let away = ordered(&mut world, "away", crate::scripting::value::OBJECT_INVALID);
-        crate::game::party::set_follower_state(&mut world, away, crate::game::party::AVAILABLE);
-        assert!(crate::game::party::pool(&world).contains(&away));
+        crate::game::party::membership::set_follower_state(&mut world, away, crate::game::party::membership::AVAILABLE);
+        assert!(crate::game::party::membership::pool(&world).contains(&away));
         controlled_exits_area(&mut world, &mut table(), None);
         assert!(world.get(away).unwrap().current.is_some());
     }
@@ -1415,8 +1419,8 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
         let dog = ordered(&mut world, "dog", area);
-        assert!(crate::game::party::add_non_party_follower(&mut world, dog));
-        assert!(!crate::game::party::pool(&world).contains(&dog));
+        assert!(crate::game::party::membership::add_non_party_follower(&mut world, dog));
+        assert!(!crate::game::party::membership::pool(&world).contains(&dog));
         controlled_exits_area(&mut world, &mut table(), None);
         assert!(world.get(dog).unwrap().current.is_some());
         assert_eq!(world.get(dog).unwrap().area, area);
@@ -1430,7 +1434,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
-        crate::game::party::set_selection(&mut world, hero, false);
+        crate::game::party::selection::set_selection(&mut world, hero, false);
         world.interface.game_mode = crate::gui::GameMode::Loading;
         assert!(world.create_pool(area, "arl101cr_undead.utc", 4));
         for kind in [38, 39] {
@@ -1461,7 +1465,7 @@ mod tests {
         for o in [hero, follower] {
             world.get_mut(o).unwrap().area = area;
         }
-        crate::game::party::set_selection(&mut world, follower, false);
+        crate::game::party::selection::set_selection(&mut world, follower, false);
         assert!(queue_controlled_exit(&mut world));
         let queued = world.next_due().expect("an EXIT");
         assert_eq!(
@@ -2004,7 +2008,7 @@ mod tests {
         world.get_mut(module).unwrap().script = "rec".into();
         let hero = world.hero();
         world.set_held(true);
-        crate::game::party::selection::announce_money(&mut world, hero);
+        crate::game::party::member_gui_stats::announce_money(&mut world, hero);
         picker_submit(&mut world, &[], &[]);
         assert!(
             dispatch(&mut world, &mut table(), None).ran.is_empty(),
@@ -2015,7 +2019,7 @@ mod tests {
         assert_eq!(
             done.ran.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(),
             [
-                (module, crate::game::party::selection::PARTY_MONEY_CHANGED),
+                (module, crate::game::party::member_gui_stats::PARTY_MONEY_CHANGED),
                 (module, PARTYPICKER_CLOSED)
             ]
         );
@@ -2795,7 +2799,7 @@ mod events_tests {
     fn set_tactic_preset_id_0x006516b0_load_event_names_the_creature_its_target() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        crate::game::party::restore_follower_state(&mut w, c, 1);
+        crate::game::party::membership::restore_follower_state(&mut w, c, 1);
         w.get_mut(c).unwrap().script = "t".into();
         let mut scripts = Table::default().with("t", keep_target(c, "target"));
         let ops = vec![

@@ -661,7 +661,7 @@ fn update_aim(
                 pointed(&pick.under),
                 portrait,
             );
-            let me = w.get(paragon_core::game::party::controlled(w))?;
+            let me = w.get(paragon_core::game::party::selection::controlled(w))?;
             let at = pick
                 .object()
                 .and_then(|id| w.get(id))

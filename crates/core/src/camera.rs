@@ -1738,11 +1738,11 @@ pub struct Watched {
 /// fails (0x00770F37, 0x00770F40), and the default element (0x00C313C0, 0x00770F05) read for an index past the list's
 /// end, which the loop's index, kept under the list's size (0x00770F78), never is.
 pub fn collect_active_party_members(world: &crate::world::World) -> Vec<(u32, bool)> {
-    if crate::game::party::get_party(world).is_none() {
+    if crate::game::party::membership::get_party(world).is_none() {
         return Vec::new();
     }
     let selection = &world.party_state.selection;
-    crate::game::party::members_in_order(world)
+    crate::game::party::membership::members_in_order(world)
         .into_iter()
         .filter(|&m| {
             world
@@ -4743,8 +4743,8 @@ mod tests {
         let hero = w.hero();
         let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
-        crate::game::party::set_follower_state(&mut w, a, crate::game::party::ACTIVE);
-        crate::game::party::set_follower_state(&mut w, b, crate::game::party::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, a, crate::game::party::membership::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, b, crate::game::party::membership::ACTIVE);
         (w, hero, a, b)
     }
 
@@ -4757,7 +4757,7 @@ mod tests {
             collect_active_party_members(w).into_iter().map(|(m, _)| m).collect()
         };
         assert_eq!(ids(&w), vec![hero, a, b]);
-        crate::game::party::set_leader(&mut w, b);
+        crate::game::party::membership::set_leader(&mut w, b);
         assert_eq!(ids(&w), vec![b, hero, a]);
     }
 
@@ -4771,9 +4771,9 @@ mod tests {
         w.get_mut(p)
             .unwrap()
             .state
-            .insert("follower_state", crate::game::party::ACTIVE);
+            .insert("follower_state", crate::game::party::membership::ACTIVE);
         w.party_state.joined.insert(1, p);
-        assert!(crate::game::party::members_in_order(&w).contains(&p));
+        assert!(crate::game::party::membership::members_in_order(&w).contains(&p));
         let ids: Vec<u32> = collect_active_party_members(&w).into_iter().map(|(m, _)| m).collect();
         assert_eq!(ids, vec![hero, a, b]);
     }
@@ -4800,7 +4800,7 @@ mod tests {
         assert_eq!(collect_active_party_members(&w).len(), 3);
         let party = w.party();
         w.destroy(party);
-        assert!(crate::game::party::get_party(&w).is_none());
+        assert!(crate::game::party::membership::get_party(&w).is_none());
         assert!(collect_active_party_members(&w).is_empty());
     }
 
@@ -4813,8 +4813,8 @@ mod tests {
         w.get_mut(hero)
             .unwrap()
             .state
-            .insert("follower_state", crate::game::party::UNAVAILABLE);
-        assert!(crate::game::party::get_party(&w).is_some());
+            .insert("follower_state", crate::game::party::membership::UNAVAILABLE);
+        assert!(crate::game::party::membership::get_party(&w).is_some());
         assert!(collect_active_party_members(&w).is_empty());
     }
 

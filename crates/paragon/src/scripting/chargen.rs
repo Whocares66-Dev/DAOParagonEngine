@@ -116,7 +116,7 @@ pub fn end_character(
         // (`RestoreState` 0x006A8AC0's SetFollowerState(hero, 1) after `CreateHero` 0x0069D910's template load), not at
         // creation's end: `CreateHeroFromChargen` 0x0069DF10, whose 0x0069E015 this was taken from, is an import's alone (its
         // one caller `ImportHeroFromSave`, 0x006D19E4). Where creation's figure was dressed (stage.rs) the join is made already.
-        paragon_core::game::party::join_new_game(&mut world.0);
+        paragon_core::game::party::membership::join_new_game(&mut world.0);
         // The party's hero set (`CCParty::SetHero` 0x00630240): its first name, and the dog's by the hero's background.
         let data = super::install_data::InstallData::new(install, talks);
         let hero = world.0.hero();
@@ -372,7 +372,7 @@ mod chargen_tests {
             start: w.area_transition.clone(),
             name: o.strings.get("name").cloned().unwrap_or_default(),
             tag: o.tag.clone(),
-            party: paragon_core::game::party::members(w),
+            party: paragon_core::game::party::membership::members(w),
             appearance: o.appearance,
         }
     }

@@ -362,8 +362,8 @@ fn update(
     };
     let names = &mut *names;
     let w = &world.0;
-    let controlled = paragon_core::game::party::controlled(w);
-    let members = paragon_core::game::party::members(w);
+    let controlled = paragon_core::game::party::selection::controlled(w);
+    let members = paragon_core::game::party::membership::members(w);
     let area = w.get(controlled).or_else(|| w.get(w.hero())).map(|o| o.area);
     let mut frame = Frame {
         w,

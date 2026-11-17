@@ -2433,8 +2433,8 @@ fn set_location_0x00696f90_puts_an_active_visible_object_in_the_new_areas_scene(
     let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
     let shown = w.add(ObjectType::Creature, "c", "c", here, Vec3::ZERO);
     let hidden = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
-    crate::game::party::set_visible(&mut w, shown, true, 0.0, 0.0);
-    crate::game::party::set_visible(&mut w, hidden, false, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(&mut w, shown, true, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(&mut w, hidden, false, 0.0, 0.0);
     for c in [shown, hidden] {
         w.get_mut(c).unwrap().active = true;
         crate::game::commands::functions::set_location(
@@ -2514,8 +2514,8 @@ fn set_location_0x00696f90_works_out_the_ai_level_of_a_creature_placed() {
     let mut w = World::default();
     let (_, here, there) = controlled_in_area(&mut w);
     let d = w.add(ObjectType::Creature, "d", "d", there, Vec3::ZERO);
-    crate::game::party::clear_ai_level(&mut w, d);
-    assert_eq!(crate::game::party::ai_level(&w, d), -1);
+    crate::ai::ai_level::clear_ai_level(&mut w, d);
+    assert_eq!(crate::ai::ai_level::ai_level(&w, d), -1);
     crate::game::commands::functions::set_location(
         &mut Functions::new(&mut w),
         d,
@@ -2523,7 +2523,7 @@ fn set_location_0x00696f90_works_out_the_ai_level_of_a_creature_placed() {
         Vec3::ZERO,
         SET_LOCATION_MODE_MOVE,
     );
-    assert!(crate::game::party::ai_level(&w, d) >= 0);
+    assert!(crate::ai::ai_level::ai_level(&w, d) >= 0);
 }
 
 /// The orientation as a vector (locations.md): a default location's is empty (invalid at the origin, a facing of -90), a
@@ -4086,7 +4086,7 @@ fn hold_positions_holds_back_the_ai_moves_of_a_party_member_only() {
     w.get_mut(c)
         .unwrap()
         .state
-        .insert("follower_state", crate::game::party::ACTIVE);
+        .insert("follower_state", crate::game::party::membership::ACTIVE);
     assert!(blocked(&w));
     w.get_mut(c).unwrap().current = go(MOVE_TO_LOCATION, true);
     assert!(!blocked(&w), "the player's own order");
@@ -4117,7 +4117,7 @@ fn a_held_party_members_ai_move_fails_but_the_players_order_does_not() {
     let mut w = World::default();
     let member = creature(&mut w);
     let stranger = creature(&mut w);
-    crate::game::party::set_follower_state(&mut w, member, crate::game::party::ACTIVE);
+    crate::game::party::membership::set_follower_state(&mut w, member, crate::game::party::membership::ACTIVE);
     for o in [member, stranger] {
         w.add_command(
             o,
@@ -4547,7 +4547,7 @@ fn move_to_location_end_0x00746d60_only_clears_a_party_members_mark() {
     let mut w = World::default();
     let c = creature(&mut w);
     let o = w.get_mut(c).unwrap();
-    o.state.insert("follower_state", crate::game::party::ACTIVE);
+    o.state.insert("follower_state", crate::game::party::membership::ACTIVE);
     o.deactivating = true;
     o.commands.push_back(waiting(false));
     let done = CommandData {
@@ -7431,8 +7431,8 @@ fn creature_set_location_0x006b6bc0_sets_up_the_movement_path_with_the_models_le
     let (c, here, there) = creature_in_two_areas(&mut w);
     place(&mut w, c, here, Vec3::ZERO);
     assert_eq!(w.movement_path_setups, [(c, None)]);
-    crate::game::party::set_band(&mut w, c, Some(BAND));
-    let level = crate::game::party::band(&w, c);
+    crate::rendering::lod_band::set_band(&mut w, c, Some(BAND));
+    let level = crate::rendering::lod_band::band(&w, c);
     assert!(level.is_some());
     w.movement_path_setups.clear();
     place(&mut w, c, there, Vec3::ZERO);

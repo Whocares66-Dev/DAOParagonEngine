@@ -1280,7 +1280,7 @@ fn start(
                 playing.begin_due = false;
                 // The rest of the mode's begin (BeginConversation 0x006913E0): the controlled creature stops, and the owner's
                 // commands are cleared, it plays its pause, stops and turns to the camera partner.
-                let controlled = paragon_core::game::party::controlled(&run.world.0);
+                let controlled = paragon_core::game::party::selection::controlled(&run.world.0);
                 let hero = run.world.0.hero();
                 let partner = paragon_core::game_modes::staging::partner_is(
                     controlled,

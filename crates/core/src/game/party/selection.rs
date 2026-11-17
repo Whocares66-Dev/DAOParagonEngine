@@ -7,11 +7,22 @@
 //!
 //! The exe keeps the selection twice (+0x184 the ids, +0x194 the creatures) and keeps them in step with
 //! `RebuildSelectionIds` (0x00634260), `RebuildSelectedCreatures` (0x00635B40), `FillSelectedCreatures` (0x00635A90) and
-//! `VectorUniqueDifference` (0x006353D0); here the selection is one list of ids ([`crate::game::party::selection`] drops
+//! `VectorUniqueDifference` (0x006353D0); here the selection is one list of ids ([`crate::game::party::selection::selection`] drops
 //! the ones that no longer exist), so those four have nothing left to do.
 
-use super::{is_creature, members_in_order, selectable};
+use crate::game::party::follow;
+use crate::game::party::membership::for_script_set_party_leader;
+use crate::game::party::membership::in_party;
+use crate::game::party::membership::is_creature;
+use crate::game::party::membership::leader;
+use crate::game::party::membership::members;
+use crate::game::party::membership::members_in_order;
+use crate::game::party::party_bar::BAR_SLOTS;
+use crate::game::party::party_bar::party_bar;
+use crate::game::party::player::set_controlled;
+use crate::game::party::selection;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::world::ObjectType;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -21,12 +32,12 @@ use crate::world::game::Data;
 /// appended once, in the list's order. Then the selected creatures' observer runs (slot +0x24 of +0x194 at 0x00635849,
 /// `CCParty::OnSelectionChanged` 0x00637220), whether or not the list changed anything: control is the selection's first,
 /// with the old and new creature's AI levels given again and the new one's area made current where it differs
-/// ([`super::set_controlled`]). No ON_SELECT is raised.
+/// ([`crate::game::party::player::set_controlled`]). No ON_SELECT is raised.
 pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> bool {
     if ids.is_empty() || ids.iter().any(|&o| !is_creature(world, o)) {
         return false;
     }
-    let old = super::controlled(world);
+    let old = crate::game::party::selection::controlled(world);
     if clear_first {
         world.party_state.selection.clear();
     }
@@ -36,166 +47,8 @@ pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> 
         }
     }
     world.party_state.selection_changed = true;
-    super::set_controlled(world, old);
+    crate::game::party::player::set_controlled(world, old);
     true
-}
-
-/// The box select's list while a drag lasts (`GameModeExplore::RebuildDragSelection` 0x007121E0): the living members of the
-/// active party, in its order (+0x234; `ForScript_IsDead` false, no controllable test), whose origin (+0x120), as `project`
-/// puts it on the screen in whole pixels (the camera's slot +0x48 at 0x0071238E, its two ints; `None` where its flag is
-/// clear, 0x007123A5: a point not in front of the camera, which is in no box), is in the box between the drag's `start` (`s_dragSelectStart` 0x00C36010) and the `cursor`
-/// (`AxisPair(CursorPosition)` at 0x0071224C): its left and top the two points' least, its width and height their spans
-/// (0x00712251-0x00712297), half-open ([`crate::camera::contains_point_with_margin`] with no margin, 0x007123B4). With
-/// `inclusive` (input 49, `InclusiveDragSelect`: IsDown at 0x0071220F) those already selected are taken too
-/// (`ForScript_IsControlled` 0x007123D0, a vector-contains on the selection), wherever they are. The host marks each one for
-/// the glow (`SetDragSelectHighlight` 0x0070C900). The list is the answer: the caller's is replaced, as the exe clears it
-/// first (0x0071222E), and with no party (0x007122A2) it is empty, as with no members here.
-///
-/// Left: the scratch vector reserved to 9 (0x007122DC-0x007122EB, freed at 0x00712431), never read; the `s_default`
-/// element for an index past the list (0x00712319), the index being under the list's own size (0x00712425); the skip of
-/// a member id with no creature (0x00712330), [`super::members_in_order`] holding only creatures that exist.
-pub fn rebuild_drag_selection(
-    world: &World,
-    start: [i32; 2],
-    cursor: [i32; 2],
-    project: impl Fn(u32) -> Option<[i32; 2]>,
-    inclusive: bool,
-) -> Vec<u32> {
-    let corner = [start[0].min(cursor[0]), start[1].min(cursor[1])];
-    let size = [
-        (start[0].max(cursor[0]) - corner[0]) as f32,
-        (start[1].max(cursor[1]) - corner[1]) as f32,
-    ];
-    let corner = [corner[0] as f32, corner[1] as f32];
-    // The exe's test is all in ints; whole numbers keep the floats' sums as exact.
-    let in_box = |m| {
-        project(m).is_some_and(|[x, y]| {
-            crate::camera::contains_point_with_margin(corner, size, [x as f32, y as f32], [0.0; 2])
-        })
-    };
-    let selected = super::selection(world);
-    super::members_in_order(world)
-        .into_iter()
-        .filter(|&m| !world.creature_dead(m) && (in_box(m) || (inclusive && selected.contains(&m))))
-        .collect()
-}
-
-/// The most twice the select hold's horizontal distance from its start may be without a box (`UpdateDragSelect`
-/// 0x00712450: `CMP EAX, 0x7` at 0x00712589, `JLE` past the call at 0x0071258C).
-pub const DRAG_SELECT_BEGIN: i32 = 7;
-
-/// Whether the select hold, begun at `start` (`s_dragSelectStart` 0x00C36010) and now at `cursor`
-/// (`AxisPair(CursorPosition)` at 0x00712575), begins the box: `UpdateDragSelect` (0x00712450) calls
-/// `GameModeExplore::BeginDragSelect` (0x0070BDB0) once twice the horizontal distance exceeds [`DRAG_SELECT_BEGIN`] (4
-/// pixels); x alone is loaded and compared (0x0071257A). BeginDragSelect sets the dragging flag (0x00C35E75), which holds until
-/// the release (0x00712613); the box it puts at the start (0x0070BDE3) is given its corners ([`drag_select_corners`]) in the
-/// same frame (0x00712654 -> 0x007126F2).
-///
-/// Left: the moved flag 0x00C35E76 it clears (0x0070BDBC), read only to set itself (0x007126B4-0x007126DF); the null box
-/// test (0x0070BDD5), its one caller having returned on a null box (0x00712470).
-pub fn begin_drag_select(start: [i32; 2], cursor: [i32; 2]) -> bool {
-    (cursor[0] - start[0]).abs() * 2 > DRAG_SELECT_BEGIN
-}
-
-/// The drag box's corners while it lasts (`UpdateDragSelect` 0x00712450, 0x0071267C-0x007126BF, handed
-/// `SelectionBox::SetCorners` 0x00554E80 at 0x007126F2): the least and the greatest of the drag's `start` and the `cursor`
-/// on each axis, top-left then bottom-right.
-pub fn drag_select_corners(start: [i32; 2], cursor: [i32; 2]) -> ([i32; 2], [i32; 2]) {
-    (
-        [start[0].min(cursor[0]), start[1].min(cursor[1])],
-        [start[0].max(cursor[0]), start[1].max(cursor[1])],
-    )
-}
-
-/// The drag's start while it has none (`UpdateDragSelect::s_noDragStart`, 0x00C361D0 and 0x00C361D4, both set to -1 at
-/// 0x007124EB on the first call). A cursor at it (`AxisPair(CursorPosition)` with no pointer) is no start either
-/// (0x0071251B-0x0071252E).
-pub const NO_DRAG_START: [i32; 2] = [-1, -1];
-
-/// The explore mode's box select between frames (`GameModeExplore`'s statics): the drag's start (`s_dragSelectStart`
-/// 0x00C36010), the dragging flag (`s_dragSelecting` 0x00C35E75), the list (`s_dragSelection` 0x00C36018) and whether
-/// its members' drag-select byte (+0x430, `SetDragSelectHighlight` 0x0070C900) is set.
-#[derive(Clone, Debug, PartialEq)]
-pub struct DragSelect {
-    start: [i32; 2],
-    dragging: bool,
-    list: Vec<u32>,
-    marked: bool,
-}
-
-impl Default for DragSelect {
-    fn default() -> Self {
-        Self {
-            start: NO_DRAG_START,
-            dragging: false,
-            list: Vec::new(),
-            marked: false,
-        }
-    }
-}
-
-impl DragSelect {
-    /// A box being dragged (the dragging flag 0x00C35E75).
-    pub fn dragging(&self) -> bool {
-        self.dragging
-    }
-
-    /// The members whose drag-select byte is set (for the glow): the list as last marked, none once cleared.
-    pub fn inside(&self) -> &[u32] {
-        if self.marked { &self.list } else { &[] }
-    }
-
-    /// Whether the hold has a start (the start not [`NO_DRAG_START`]).
-    pub fn has_start(&self) -> bool {
-        self.start != NO_DRAG_START
-    }
-
-    /// One frame of `GameModeExplore::UpdateDragSelect` (0x00712450), given whether `DragSelect` (input 0x30) or
-    /// `InclusiveDragSelect` (0x31) is `held`, the `cursor` (`AxisPair(CursorPosition)`, input 0x2B), whether the
-    /// inclusive input is down and the members' screen pixels (`project`, for [`rebuild_drag_selection`]). Answers the
-    /// box's corners where it is shown this frame (visible byte +0x78 set, 0x00712668), `None` where hidden (0x00712625).
-    ///
-    /// With no drag on, a hold with no start takes the cursor as its start (0x0071254C); one with a start begins the drag
-    /// when [`begin_drag_select`] says so; no hold drops the start and clears the marks (0x00712630-0x0071264F). With a
-    /// drag on, the hold rebuilds the list and marks it (0x007125AB-0x007125C5); the release clears the marks, gives the
-    /// list to [`set_selection_list`] with the old selection dropped (0x00712603; an empty list changes nothing) and ends
-    /// the drag with no start (0x00712608-0x0071261F). The list is kept after the release: a drag that begins and is
-    /// released the next frame, never rebuilt, hands the last drag's list again.
-    ///
-    /// Left: the null selection box (0x00712470), the GUI system's constructor 0x00524240 always making it; the null party
-    /// (0x007125E1), which [`set_selection_list`] meets as ids with no creature; the moved flag 0x00C35E76
-    /// (0x007126B4-0x007126DF), set but never read to any end; the gate that only hides the box (0x0071248A-0x00712497:
-    /// the camera controller's slot 0x40 false in a mode that is not combat), the explore controller's slot answering
-    /// true and the caller running this in the explore and combat modes alone.
-    pub fn update_drag_select(
-        &mut self,
-        world: &mut World,
-        held: bool,
-        cursor: [i32; 2],
-        inclusive: bool,
-        project: impl Fn(u32) -> Option<[i32; 2]>,
-    ) -> Option<([i32; 2], [i32; 2])> {
-        if !self.dragging {
-            if !held {
-                self.marked = false;
-                self.start = NO_DRAG_START;
-            } else if !self.has_start() {
-                self.start = cursor;
-            } else if begin_drag_select(self.start, cursor) {
-                self.dragging = true;
-            }
-        } else if held {
-            self.list = rebuild_drag_selection(world, self.start, cursor, project, inclusive);
-            self.marked = true;
-        } else {
-            self.marked = false;
-            set_selection_list(world, &self.list, true);
-            self.dragging = false;
-            self.start = NO_DRAG_START;
-            return None;
-        }
-        self.dragging.then(|| drag_select_corners(self.start, cursor))
-    }
 }
 
 /// One creature appended to the selection unless it is there (`CCParty::AppendToSelection` 0x006355A0): false for an id
@@ -225,58 +78,10 @@ pub fn select_all_controllable(world: &mut World) {
 /// +0x194; `EffectsHolder::GetEffectsFlags` 0x00A64740): the movers of a group order (mask 0x81) and the primary click's
 /// (0x80).
 pub fn selection_filtered(world: &World, data: Option<&dyn Data>, mask: i32) -> Vec<u32> {
-    super::selection(world)
+    crate::game::party::selection::selection(world)
         .into_iter()
         .filter(|&o| crate::game::effects::effects_flags(world, data, o) & mask == 0)
         .collect()
-}
-
-/// The effects flag `GameModeExplore::UpdateSelectedTargetMarker` (0x00712700) leaves a selected member out for
-/// (`CCParty::GetSelectionFiltered(0x80, ..)`, `PUSH 0x80` at 0x00712747).
-pub const MARKER_FILTER: i32 = 0x80;
-
-/// `GameModeExplore::AttackTarget` (0x0070B980): a creature's attack target (`[[creature+0xC60]+4]`), -1 (none here) for a dead one.
-pub fn attack_target(world: &World, creature: u32) -> Option<u32> {
-    if world.is_dead(creature) {
-        None
-    } else {
-        world.get(creature).and_then(|o| o.creature.attack_target)
-    }
-}
-
-/// The target every selected member attacks, as `UpdateSelectedTargetMarker` (0x00712700) finds it: over the selection with the members
-/// that [`MARKER_FILTER`] bars left out (0x00712747), the first member's [`attack_target_unless_dead`] (0x00712787), none (-1)
-/// as soon as any other's differs (0x007127A6), a dead member's counting as -1 so that it breaks the agreement; none with no
-/// member left or no party.
-pub fn common_attack_target(world: &World, data: Option<&dyn Data>) -> Option<u32> {
-    let members = selection_filtered(world, data, MARKER_FILTER);
-    let first = attack_target(world, *members.first()?);
-    if members.iter().all(|&m| attack_target(world, m) == first) {
-        first
-    } else {
-        None
-    }
-}
-
-/// `GameModeExplore::UpdateSelectedTargetMarker` (0x00712700), each explore (and combat) update: where the
-/// [`common_attack_target`] is not the one marked before (the static `s_markedTargetId` 0x00C06798, `marked_target`,
-/// 0x007127D8), the new one, where it names a creature (`GetCreatureById` 0x005D58C0), has its cursor-targeted byte set
-/// (`SetCursorTargeted(1)` 0x006AAE00, +0xA10, 0x007127FE), then the old one, where it names a creature, has it cleared
-/// (0x0071280B), and the new is kept (0x00712810). The byte holds while no explore update runs.
-pub fn update_selected_target_marker(world: &mut World, data: Option<&dyn Data>) {
-    let target = common_attack_target(world, data);
-    let marked = world.interface.marked_target;
-    if marked == target {
-        return;
-    }
-    for (id, on) in [(target, true), (marked, false)] {
-        if let Some(c) = id.and_then(|id| world.get_mut(id))
-            && c.kind == crate::world::ObjectType::Creature
-        {
-            c.creature.cursor_targeted = on;
-        }
-    }
-    world.interface.marked_target = target;
 }
 
 /// The rooms the active members stand in, each once and none of -1 (`CCParty::GatherMemberRooms` 0x00635FD0; with its
@@ -299,746 +104,1418 @@ pub fn is_object_in_member_room(world: &World, data: &dyn Data, o: u32) -> bool 
     data.object_rooms(world, o).iter().any(|r| rooms.contains(r))
 }
 
-/// The area the player's controlled creature is in (`CCPlayer::GetControlledCreatureAreaId` 0x0069D320, creature
-/// +0x254), OBJECT_INVALID (-1) where none is controlled. `ScriptBackend::GetControlledArea` 0x0062FD10 (SetAtmosphere and its
-/// kin, the arrival area, the portraits) answers 0 for no party or no creature, where this is -1: neither names an area.
-pub fn controlled_area(world: &World) -> u32 {
-    world.get(super::controlled(world)).map_or(OBJECT_INVALID, |c| c.area)
-}
-
 /// `CCModule::CurrentArea` (0x005FE470): the module's shared character stage while it is switched to ([`World::stage_area`]: +0x388 set
 /// and its byte +0x45C nonzero, 0x005FE481), else the area of the player's controlled creature (0x005FE49A through slot 0xA0), and 0
 /// (none) with no player or no controlled creature (0x005FE4A7).
 pub fn current_area(world: &World) -> Option<u32> {
+    world.stage_area.or_else(|| {
+        world
+            .get(crate::game::party::selection::controlled(world))
+            .map(|c| c.area)
+    })
+}
+
+/// `CClientExoApp::GetControlledCreatureArea` (0x005D6B30): the controlled creature (`GetControlledCreature` 0x005D5CC0,
+/// a creature alone), its area id (+0x254, `GetControlledCreatureAreaId` 0x005D5CD0) and that id as an area
+/// (`GetAreaById` 0x005D5960: an object of the area type, else null). None where any of them is missing.
+pub fn get_controlled_creature_area(world: &World) -> Option<u32> {
     world
-        .stage_area
-        .or_else(|| world.get(super::controlled(world)).map(|c| c.area))
+        .get(controlled(world))
+        .filter(|c| c.kind == crate::world::ObjectType::Creature)
+        .map(|c| c.area)
+        .filter(|&a| world.get(a).is_some_and(|o| o.kind == crate::world::ObjectType::Area))
 }
 
-/// One row of the party picker's list (`PartyPickerEntry`, 0xE4 bytes): the creature (-1 for an empty seat), its tag,
-/// its follower state (the hero's 7, an empty seat's 0).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PickerEntry {
-    pub creature: u32,
-    pub tag: String,
-    pub state: i32,
-}
-
-/// The party picker's list (`CCParty::BuildPartyPickerList` 0x00638580): the hero first (state 7, LOCKED_ACTIVE), then for
-/// each tag the module's picker table names, in its order, the entry of every pool member whose tag it is with that
-/// member's follower state, or, if no pool member has it, an empty seat (creature -1, state 0). The table's tags (the
-/// module's `PartyPicker` table, column 2) are the caller's.
-pub fn party_picker_entries(world: &World, tags: &[String]) -> Vec<PickerEntry> {
-    let mut entries = Vec::new();
-    let hero = world.hero();
-    if let Some(h) = world.get(hero) {
-        entries.push(PickerEntry {
-            creature: hero,
-            tag: h.tag.clone(),
-            state: super::LOCKED_ACTIVE,
-        });
+/// `ScriptBackend::GetControlledArea` (0x0062FD10): the controlled creature's area, none with an empty party list (the
+/// active list's `JZ`s at 0x0062FD19 and 0x0062FD26), no such creature (`GetCreatureById` 0x005D58C0, a creature alone:
+/// `JZ` at 0x0062FD4A) or a creature in no area (`CCObject::Area` 0x00695180, the tail jump at 0x0062FD51: [`World::area`]).
+/// The exe answers 0 for each, and the script commands then do nothing.
+pub fn get_controlled_area(world: &World) -> Option<u32> {
+    if members(world).is_empty() {
+        return None;
     }
-    let pool = super::pool(world);
-    for tag in tags {
-        let mut found = false;
-        for &o in &pool {
-            if let Some(c) = world.get(o).filter(|c| c.tag == *tag) {
-                found = true;
-                entries.push(PickerEntry {
-                    creature: o,
-                    tag: c.tag.clone(),
-                    state: super::follower_state(world, o),
-                });
-            }
-        }
-        if !found {
-            entries.push(PickerEntry {
-                creature: OBJECT_INVALID,
-                tag: tag.clone(),
-                state: 0,
-            });
-        }
-    }
-    entries
+    let creature = controlled(world);
+    world
+        .get(creature)
+        .filter(|c| c.kind == crate::world::ObjectType::Creature)?; // CALL 0x005D58C0 at 0x0062FD43
+    world.area(creature) // JMP 0x00695180 at 0x0062FD51
 }
 
-/// The colour `PartyPickerEntry::RefreshTint` (0x00765830) and `GameModePartyPicker::RedrawMouseOverTint` (0x007658E0, for an
-/// entry in state 3 or 5) tint an entry with: the three floats at 0x00C374B0, which nothing writes (black).
-pub const PICKER_TINT_COLOUR: [f32; 3] = [0.0; 3];
+// #34: control and selection, as lib-agent-2 read the exe (DAOLib dev/PARTY.md, "Control and
+// selection, as the engine runs it", 2026-10-18): the selection is a list on the party (+0x184);
+// control is its first entry, derived on every change (CCParty::SetSelection 0x006368F0 and its
+// observer 0x00637220); the leader (+0x1E8) is apart and doesn't move with a switch. SetSelection
+// takes any creature, in the party or not (SetPrimaryControlled's). A switch gives the new
+// controlled creature AI level 4 and the old one 3 (2 in a fight) through
+// CCCreature::UpdateAILevel, keeps both command queues, and focuses the camera (the host's).
+// EVENT_TYPE_ON_SELECT (89) comes only from a click's select (Party::Select 0x00639E50). The
+// selection is replaced where the engine replaces it: the controlled creature leaving the active
+// party (0x006377E0: the first active member made the selection), a selected one dying (Deselect
+// 0x00639DB0), made uncontrollable (0x00636C00).
+// Departures: a destroyed creature drops out when the selection is read. An empty selection is the
+// engine's: nobody controlled (-1), no hero in its place (lib-agent-2, 2026-10-19,
+// scratch/lib-agent-2-sel-start.md: the selection starts as [hero] at a new game's join, the hero's
+// SetFollowerState(hero, ACTIVE) -> 0x00637560 -> SetSelection 0x006376BB (`RestoreState` 0x006A8AC0 as the hero is made;
+// 0x0069E015 in `CreateHeroFromChargen` 0x0069DF10 is the import's alone, its one caller 0x006D19E4), and at a load
+// as the saved SavegameSelectedCharacter, 0x00638560 from 0x006C8276).
 
-/// `PartyPickerEntry::SetTint` (0x00765470): the entry's clone's model (its slot +0x60) is given the colour, unforced (slot
-/// +0x24 with 0: `AnimBaseWield::SetTintColor` 0x00A67010 hands it to the two wielded models, then `AnimBase::SetTintColor`
-/// 0x00A5D730 to the body), then the alpha `amount` (slot +0x28: `AnimBaseWield::SetColorAlpha` 0x00A67080 to the wielded
-/// models, then `AnimBase::SetColorAlpha` 0x00A5D780 to the body). So every mesh node of the body and the weapons
-/// (`ApplyTintColor` 0x005452C0) holds `rgb` and `amount`. `held` is a model's tint before; the four floats applied after are
-/// returned.
-pub fn set_tint(held: &mut crate::rendering::scene_object::ObjectTint, rgb: [f32; 3], amount: f32) -> [f32; 4] {
-    held.anim_base_set_tint_color(rgb);
-    held.set_tint_alpha(amount)
+/// script.ldf's `EVENT_TYPE_ON_SELECT`.
+pub const ON_SELECT: i32 = 89;
+
+/// The selection as it stands: the selected creatures that still exist, in the order selected;
+/// empty where none is (nobody controlled).
+pub fn selection(world: &World) -> Vec<u32> {
+    world
+        .party_state
+        .selection
+        .iter()
+        .copied()
+        .filter(|&o| is_creature(world, o))
+        .collect()
 }
 
-/// The tint amount an unavailable picker entry is given (the float 0.85 at 0x00C0D700).
-pub const PICKER_UNAVAILABLE_TINT: f32 = 0.85;
-
-/// `PartyPickerEntry::RefreshTint` (0x00765830): an entry in state 3 (UNAVAILABLE) is tinted [`PICKER_UNAVAILABLE_TINT`],
-/// any other (state 1 by its own test, 0x00765839) 0, both with [`PICKER_TINT_COLOUR`], through [`set_tint`]
-/// (`PartyPickerEntry::SetTint` 0x00765470). `held` is a model's tint before; the four floats applied after are returned.
-pub fn refresh_tint(held: &mut crate::rendering::scene_object::ObjectTint, state: i32) -> [f32; 4] {
-    let amount = if state == super::UNAVAILABLE {
-        PICKER_UNAVAILABLE_TINT
-    } else {
-        0.0
-    };
-    set_tint(held, PICKER_TINT_COLOUR, amount)
+/// The creature the player controls (`GetMainControlled`, the observer's CCPlayer+0x5C 0x00637329; `ControlledCreatureId` 0x00606F10,
+/// -1 with no client app, reads the same):
+/// the selection's first, OBJECT_INVALID (the engine's -1) where none is selected. It is the party
+/// follow's leader.
+pub fn controlled(world: &World) -> u32 {
+    selection(world).first().copied().unwrap_or(OBJECT_INVALID)
 }
 
-/// The sort key of a stage entry whose creature has no row in the `partypicker` table (`GameModePartyPicker::BuildEntries`
-/// 0x0076C170 starts the entry's key at 0x7FFFFFFF and the row's ID replaces it).
-pub const STAGE_NO_ROW_KEY: i32 = 0x7FFF_FFFF;
-
-/// The order the picker's stage places its figures in (`GameModePartyPicker::SortAndPlaceEntries` 0x0076AE90 sorts the entries
-/// by key before it gives each its mark; `operator<(PartyPickerEntry, PartyPickerEntry)` 0x007657C0 is `a.key < b.key`, and the
-/// sort 0x00769F60 is an insertion sort for the few entries a pool has, so entries of one key keep their order). Each entry is
-/// (creature, key), the key its `partypicker` row's ID or [`STAGE_NO_ROW_KEY`].
-pub fn order_stage_entries(entries: &mut [(u32, i32)]) {
-    entries.sort_by_key(|e| e.1);
-}
-
-/// Where a stored item came from (`PartyStoredItem`; the save's PTIT: owner, slot, weapon set), to be put back there.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct StoredItem {
-    pub owner: u32,
-    pub slot: u32,
-    pub weapon_set: u32,
-}
-
-/// An item forgotten by the party (`CCParty::ForgetStoredItem` 0x00636250): its entry in the stored-items map erased if
-/// it has one.
-pub fn forget_stored_item(world: &mut World, item: u32) {
-    world.party_state.stored_items.remove(&item);
-}
-
-/// script.ldf's `EVENT_TYPE_ENTER` and `EVENT_TYPE_DEATH`.
-const ENTER: i32 = 8;
-const DEATH: i32 = 4;
-
-/// `CCPlayer::RaiseEntryEvents` (0x0069DA70), for the hero as a game's load or a new game places it: ENTER (8) to the
-/// module, from the creature, unless the module has the event disabled (`CCModule::IsEventEnabled`), and the engine's own
-/// DEATH (4) to the controlled creature when the creature is already dead and has its DEATH enabled (DAOLib dev/COMBAT.md
-/// :304). Both go through `AIMaster::AddEventDeltaTime(0, 0, ..)` (0x0069DB18, 0x0069DB92): due now, behind the events
-/// due with them, and waiting while the world is held. The DEATH has no creator (the event's own -1, `CScriptEvent`
-/// 0x0069BAC0). The area's ENTER is the area's (`CCArea::AddObject` 0x0068BF90), not this function's.
-pub fn raise_entry_events(world: &mut World, creature: u32) {
-    let module = world.module();
-    // No module: the exe's JZ at 0x0069DAA7 leaves the function, the DEATH check (0x0069DB27) with it.
-    let Some(module_object) = world.get(module) else {
-        return;
-    };
-    if !module_object.disabled_events.contains(&ENTER) {
-        let mut event = crate::scripting::events::EventData::new(ENTER);
-        event.creator = creature;
-        event.target = module;
-        world.add_event_delta_time(module, 0, 0, event, None);
-    }
-    if world.creature_dead(creature) && world.get(creature).is_some_and(|c| !c.disabled_events.contains(&DEATH)) {
-        let to = super::controlled(world);
-        let mut event = crate::scripting::events::EventData::new(DEATH);
-        event.target = to;
-        world.add_event_delta_time(to, 0, 0, event, None);
+/// A load's restore of the selected character (0x00638560, from 0x006C8276 after the party is
+/// placed): SetSelection(saved) unless it is -1, with no controllable or alive test; a saved -1
+/// leaves what the roster's joins selected. The leader is `SavegamePartyLeader`'s, given to
+/// `ForScript_SetPartyLeader` as a script's is (`CCParty::Load`, 0x00637ED3-0x00637EDD): an id naming no creature
+/// changes nothing, and the talk table follows the restored leader's gender.
+pub fn restore_selected(world: &mut World, saved: u32, leader: u32) {
+    for_script_set_party_leader(world, leader); // CALL 0x00636180 at 0x00637EDD
+    if saved != OBJECT_INVALID {
+        set_selection(world, saved, false);
     }
 }
 
-/// The template a hero is made from when it has no saved record: `CCPlayer::CreateHero`'s `L"default_player"` (the wide
-/// string at 0x00B0F21C, pushed at 0x0069D953).
-pub const DEFAULT_PLAYER: &str = "default_player";
-
-/// The resref of the template `CCPlayer::CreateHero` (0x0069D910) makes the hero from. With no record it is
-/// [`DEFAULT_PLAYER`] (0x0069D968 taken). With a record it is the record's string field 3, empty included, made a `CResRef`
-/// and lowered (`GetStringById` at 0x0069D97C, `CResRef::FromWString` 0x00A2A2B0, `CopyLowered` 0x00A2A090): lower case, at
-/// most 32 characters, as [`crate::world::pool::pool_key`] makes it.
-pub fn hero_template(record_template: Option<&str>) -> String {
-    match record_template {
-        None => DEFAULT_PLAYER.to_owned(),
-        Some(t) => crate::world::pool::pool_key(t),
-    }
-}
-
-/// `CCPlayer::CreateHero` (0x0069D910): a new creature made the hero ([`World::create_hero`]: `CCCreature(id, 1, 1)`,
-/// `SetIsPlayerCharacter(true)` at 0x0069DA05), then `load` lays its template, and the record where there is one, over it
-/// (`LoadCreatureFromTemplate` 0x0069D790, called at 0x0069DA1E), answering whether that worked. That load answers 0 when
-/// `CCCreature::Load` succeeds (0x0069D8DC) and 0xF917 when the template cannot be opened or loaded (0x0069D8E8). On a failure
-/// the hero is deleted (its deleting destructor, slot 0, at 0x0069DA38) and none is answered (0x0069DA3A). The
-/// `SetControlled(NULL)` before it (0x0069DA2B) does nothing: `SetControlled` returns at once for no creature (0x0069D554).
-pub fn create_hero(world: &mut World, load: impl FnOnce(&mut World, u32) -> bool) -> Option<u32> {
-    let hero = world.create_hero();
-    if load(world, hero) {
-        Some(hero)
-    } else {
-        world.destroy(hero);
-        None
-    }
-}
-
-/// `CCPlayer::LoadFromSavegame` (0x0069DBB0), the game load's step 0xB (`GameModeLoading::UpdateGameLoad` 0x006C76F0, the
-/// call at 0x006C7F2B), after the module's load (`CCModule::Load` 0x00605430, step 8) and the new party (`CreateParty`
-/// 0x0069D200, step 10), before any area is loaded; once a game load, not on an area's.
-/// - A saved game's PlayerChar struct gives the hero's id (field 0x17, 0x0069DC3C), the map's zoom and legend (16295,
-///   16296: `restore_map_settings` in the app's savegame.rs) and the time played (16298, 0 where unset, with the clock's
-///   whole seconds as its sample: [`World::set_clocks`]); a new game's load reads none of them (0x0069DBD9).
-/// - The hero is made (`CreateHero` 0x0069D910, the world's hero with its template and save laid over it). It must be
-///   the party's hero (`CCParty::GetHero` 0x0062F390 as an object, 0x0069DD3D and 0x0069DD41), else the load fails
-///   (false; `UpdateGameLoad`'s `FailLoad(0x23)`) with no event raised.
-/// - The hero's name is made its own plain text (`LocString::GetText` then `SetText` 0x004D1BB0 at 0x0069DD61), and its
-///   observers told (slot +0x24, 0x0069DD6D): the name's string is the host's, not done here.
-/// - The hero's entry events are raised ([`raise_entry_events`], 0x0069DD72) and the load goes on (true).
-pub fn load_from_savegame(world: &mut World) -> bool {
-    let hero = world.hero();
-    if world.get(hero).is_none() {
+/// The selection made one creature (`CCParty::SetSelection` 0x006368F0): false where it already is just that. Control passes
+/// to it, each AI level given; no command is cleared, no event raised. With `click` (the callers `CycleSelection` 0x00636CD0, its
+/// call at 0x00636DFB, and `Select` 0x00639E50, its call at 0x00639F02, pass 1) and the id's creature found, the Click is played
+/// (`PlayGUISound(`[`SELECTION_CLICK`]`, "Click")`, 0x00636B9D: the found byte is 1 and the click argument is 1; a selection
+/// that was already just that creature returns before it, 0x00636A41), asked of the host as the scripts' sounds are.
+pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
+    if world.party_state.selection == [o] {
         return false;
     }
-    raise_entry_events(world, hero);
+    let old = controlled(world);
+    // Any creature (step 4: id not -1 and a creature), in the party or not.
+    world.party_state.selection = if is_creature(world, o) { vec![o] } else { Vec::new() };
+    world.party_state.selection_changed = true;
+    // The old first creature's triggers are told it is no longer the controlled (slot 0x1E8 with 1, 0x00636A1B) and the new
+    // one's that it is (slot 0x1E4 with 1, 0x00636B05): of the triggers a creature holds (+0xBA8) only the music volumes act
+    // on it (`CCTriggerAudioMusicVolume` 0x00799A80 and 0x00799380; the script, trap and transition triggers' slots are
+    // no-ops, 0x00455850), and those the host keeps, so it is told by this count.
+    world.party_state.selection_serial += 1;
+    // `RefreshInputEffectGroups` (0x0069F200) on the creature selected: only where the id's creature was found.
+    if is_creature(world, o) {
+        world.party_state.input_group_refreshes.push(o);
+    }
+    // The training session's step for taking another character (`TutorialControl::SendEvent(0x424, 0)`, CALL at 0x00636B73), when
+    // the id is not -1 and not the leader (0x00636B4C-0x00636B6A).
+    if o != crate::scripting::value::OBJECT_INVALID && o != leader(world) {
+        crate::gui::tutorials::queue_training_event(world, SELECTED_ANOTHER);
+    }
+    set_controlled(world, old);
+    // The follow's catch-up is reset (`PartyFollow::ResetCatchUp`, at 0x00636B91), whatever the id.
+    follow::reset_catch_up(world);
+    // 1 only where the id's creature was found (the byte set at 0x00636B1B, after 0x00636A9F; the answer returned at
+    // 0x00636B9D): -1 or a non-creature clears the selection and answers 0.
+    let found = is_creature(world, o);
+    if found && click {
+        world.interface.sounds.push(crate::gui::sound::SoundRequest::Gui {
+            row: SELECTION_CLICK,
+            column: "Click",
+        });
+    }
+    found
+}
+
+/// The creatures `RefreshInputEffectGroups` (0x0069F200) was called on since the host last asked, in order: the host runs
+/// [`crate::game::creature_update::refresh_input_effect_groups`] on its input modes for each.
+pub fn take_input_group_refreshes(world: &mut World) -> Vec<u32> {
+    std::mem::take(&mut world.party_state.input_group_refreshes)
+}
+
+/// The interface sound row `SetSelection` (0x006368F0) plays: `PlayGUISound(0x2B, "Click")`.
+pub const SELECTION_CLICK: i32 = 0x2B;
+
+/// `EVENT_TYPE_TRAINING_SELECT_CHARACTER`'s number (1060): what a selection other than the leader's sends the training mode.
+const SELECTED_ANOTHER: i32 = 0x424;
+
+/// Whether a creature may be selected (Party::Select's test, and the cycling's): controllable
+/// (+0x7F9) and alive. Who is offered (the party's members) is the callers'.
+fn selectable(world: &World, o: u32) -> bool {
+    world.get(o).is_some_and(|c| {
+        c.kind == ObjectType::Creature
+            && !world.creature_dead(o)
+            && c.state.get("controllable").copied().unwrap_or(1) != 0
+    })
+}
+
+/// #34: a creature dead (the death's Deselect, 0x00639DB0, DAOLib dev/COMBAT.md): out of the
+/// selection where several are selected; the only one selected gives way to the next character
+/// (`select_next`), and with none such stays selected, the corpse controlled. The engine's gate
+/// (0x007AB49D-0x007AB4C2) is the creature's `IsInParty` byte +0x504, set at 0x006BD51E-0x006BD52E to
+/// `CCParty::IsInParty(id)` (0x00631830) == 1, the follower state ACTIVE (DAOLib dev/PARTY.md, "The run/walk
+/// toggle, the creature flag byte +0x504 ..." 4d425e0): here [`in_party`] (the hero, ACTIVE and LOCKED_ACTIVE:
+/// `IsInParty` is only "the active party's list +0x234 holds the id" (0x00631835-0x0063183B), and SetFollowerState
+/// 0x0063B9A0 puts states 1 and 7 alike into that list, 0x00637560; DAOLib dev/PARTY.md, the follower states).
+pub fn on_death(world: &mut World, o: u32) {
+    if in_party(world, o) {
+        deselect(world, o);
+    }
+}
+
+/// A click's select (Party::Select 0x00639E50; `SelectCharacterMessage`'s handler 0x00639F90 is `Select(id, 0)`), of a controllable living creature: `add` false makes
+/// it the selection, so controlled, and sends it ON_SELECT (89, the id its creator and its target, no object); `add`
+/// true (Shift) appends it (`AppendToSelection` 0x006355A0), or takes it out where others are selected, control kept.
+pub fn select(f: &mut crate::scripting::functions::Functions<'_>, o: u32, add: bool) -> bool {
+    let world = &mut *f.world;
+    // The Shift path takes a selected creature out whether or not it is still selectable (0x00639EB9, then 0x00639ED7),
+    // where more than one is selected (+0x184's size, 0x00639EBB-0x00639ED4): the selection as read, the exe's list holding
+    // no id whose creature is gone ([`deselect`]).
+    let selected = selection(world);
+    if add && selected.contains(&o) {
+        if selected.len() > 1 {
+            deselect(world, o);
+        }
+        return true;
+    }
+    if !selectable(world, o) {
+        return false;
+    }
+    if add {
+        selection::append_to_selection(world, o); // CALL 0x006355A0 at 0x00639EF0
+        return true;
+    }
+    // SetSelection answering nonzero (0x00639F09 not taken) sends ON_SELECT, a new `CScriptEvent` (0x0069BAC0) with its
+    // type (+0x20), creator (+0x24) and target (+0x28) set (0x00639F34-0x00639F4A) and its data arrays left empty.
+    if set_selection(world, o, true) {
+        let mut event = crate::scripting::events::EventData::new(ON_SELECT);
+        event.creator = o;
+        event.target = o;
+        // `CCObject::RunEventScript` (0x00639F58, `CALL 0x00698960`): the script runs inside the select, not at the frame.
+        f.run_event_script(o, event);
+    }
     true
 }
 
-/// script.ldf's `EVENT_TYPE_PARTY_MONEY_CHANGED`: module_core.nss tracks the new money value (`STATS_HandleMaxMoney`,
-/// `STATS_TrackMoneySpent`) from the event's integer 0.
-pub const PARTY_MONEY_CHANGED: i32 = 99;
-
-/// Takes the change byte of a member's purse (`CCParty::UpdateMemberGuiStats` 0x0062FD60 at 0x0062FE98: the Money
-/// attribute's +0x5C, tested and cleared): whether it was written since the pass last looked.
-pub fn take_money_changed(world: &mut World, member: u32) -> bool {
-    let purse = world.pack_of(member);
-    world.party_state.money_changed.remove(&purse)
+/// `GameModeExplore::HandleMessage_SelectPartyMemberUnderCursorMessage` (0x0070C0B0): the cursor's object (explore+0xCC,
+/// the hover `UpdateCursor` 0x0070F270 keeps) is selected as a click selects it ([`select`], `CALL 0x00639E50`), the
+/// message's byte (+4, the `1` of `SelectPartyMemberUnderCursorMessage 1`, bound with Shift) as `add`. The message is
+/// handled whatever the select answers (`MOV AL,0x1` at 0x0070C0D2), so a member the select refuses is not passed on.
+pub fn handle_message_select_party_member_under_cursor_message(
+    f: &mut crate::scripting::functions::Functions<'_>,
+    object: u32,
+    add: bool,
+) -> bool {
+    select(f, object, add);
+    true
 }
 
-/// The money event of `CCParty::UpdateMemberGuiStats` (0x0062FD60, 0x0062FEEC onward): `EVENT_TYPE_PARTY_MONEY_CHANGED` (99)
-/// queued to the module, created by it, with the member's purse as its integer 0 (the Money record's +0x90), as
-/// `AddEventDeltaTime(0, 0, module, module, 10, event)` (the call at 0x0062FF57): a queued event, which waits for
-/// `AIMaster::Update` (0x0064AF00), so money changed in a screen that pauses the game is told to the module's script once
-/// the game runs again. The pass makes it once however many members have a change byte set (the once flag at 0x0062FEBB);
-/// the caller keeps that flag.
-pub fn announce_money(world: &mut World, member: u32) {
-    let module = world.module();
-    let mut event = crate::scripting::events::EventData::new(PARTY_MONEY_CHANGED);
-    event.creator = module;
-    event.target = module;
-    event.ints = vec![world.money(member)];
-    let at = world.now;
-    world.queue_delayed(crate::scripting::events::Queued {
-        at,
-        event,
-        script: None,
-    });
-}
-
-/// The follower state that lets the walk stop on an entry of -1 (`GetFollowerState` at 0x0060EFE4, `CMP EAX, 0x3` at
-/// 0x0060EFE9): script.ldf's `FOLLOWER_STATE_UNAVAILABLE`.
-pub const WALK_STOPS_ON_FOLLOWER_STATE: i32 = 3;
-
-/// The next or previous of the list from the one given, wrapping; nothing where it is not in the list (`SelectAdjacentCharacter`
-/// 0x0060EE60). A step lands again on the next when the entry is one of the party's summons (`VectorContains` of `summons`, the
-/// party's +0x100, 0x0060EF64); an entry of -1 is taken only when it is the selected creature (0x0060EFBB) or its follower
-/// state is [`WALK_STOPS_ON_FOLLOWER_STATE`] (0x0060EFE9), any other entry at once (0x0060EF8A). The exe loops until one is
-/// taken (back to 0x0060EF34), for ever where none is; the walk here goes round the list once and gives none.
-pub fn adjacent_member(
-    members: &[u32],
-    from: u32,
-    next: bool,
-    summons: &[u32],
-    follower_state: impl Fn(u32) -> i32,
-) -> Option<u32> {
-    let mut at = members.iter().position(|&m| m == from)?;
-    let step = if next { 1 } else { members.len() - 1 };
-    for _ in 0..members.len() {
-        at = (at + step) % members.len();
-        let candidate = members[at];
-        if summons.contains(&candidate) {
-            continue;
-        }
-        if candidate != u32::MAX || candidate == from || follower_state(candidate) == WALK_STOPS_ON_FOLLOWER_STATE {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-/// script.ldf's `EVENT_TYPE_CHAR_RECORD_OPENED`: the event `SelectAdjacentCharacter` sends with the record up
-/// (`MOV dword ptr [EBX + 0x20], 0x5f` at 0x0060F07D) and the record's `OnShow` sends as it shows
-/// (`MOV dword ptr [EDI + 0x20], 0x5f` at 0x0073C2AD).
-pub const CHAR_RECORD_OPENED: i32 = 0x5F;
-
-/// `GUI::DragonAgeGUISystem::SelectAdjacentCharacter` (0x0060EE60): the creature the screens' arrows select from `from`, the
-/// one selected (+0x15C). In camp (`IsInCamp` 0x0062F250) the walk is the party's pool (+0x244), else the active party in
-/// its order (+0x234); the summons it steps over are the bar's four slots (+0x100, [`super::PartyBar::summon_slots`]).
-/// The rule of the walk is [`adjacent_member`].
-pub fn select_adjacent_character(world: &World, in_camp: bool, from: u32, next: bool) -> Option<u32> {
-    let members = if in_camp {
-        super::pool(world)
-    } else {
-        members_in_order(world)
-    };
-    let summons = super::party_bar(world).summon_slots();
-    adjacent_member(&members, from, next, &summons, |c| super::follower_state(world, c))
-}
-
-/// The module's event after `SelectAdjacentCharacter`'s `SetSelectedChar` (0x0060F01C-0x0060F0AD): with the character
-/// record's scene (scene 0) shown, [`CHAR_RECORD_OPENED`] delivered at once to the module, created by it, object 0 the
-/// creature selected; with the record not shown, none.
-pub fn char_record_opened(
-    world: &World,
-    record_up: bool,
-    selected: u32,
-) -> Option<crate::scripting::events::EventData> {
-    record_up.then(|| gui_character_record_on_show(world, Some(selected)))
-}
-
-/// `GUI::GUICharacterRecord::OnShow` (0x0073C1D0): the module's event as the record shows. The creature is the GUI
-/// system's selected one (+0x15C, read at 0x0073C204): `selected_char`, the screens' creature where one was picked apart
-/// from the controlled one, else the controlled creature. [`CHAR_RECORD_OPENED`] (0x0073C2AD) goes to the module at once,
-/// created by it, object 0 that creature (`SetObject(0, …)` 0x0073C2B7, `DeliverNow` 0x0073C2D1): the same event the
-/// arrows send with the record up ([`char_record_opened`]). The rest of the show (the paperdoll made anew, refreshed with
-/// the creature, bound to the movie, mode 0) is the app's paperdoll (ui/paperdoll.rs, ui/stage.rs).
-pub fn gui_character_record_on_show(world: &World, selected_char: Option<u32>) -> crate::scripting::events::EventData {
-    let selected = selected_char.unwrap_or_else(|| super::controlled(world));
-    let module = world.module();
-    let mut event = crate::scripting::events::EventData::new(CHAR_RECORD_OPENED);
-    event.creator = module;
-    event.target = module;
-    event.objects = vec![selected];
-    event
-}
-
-/// The party picker's stage (the app's ui/picker_stage.rs): whether an event at `at` seconds was passed as a clip's time went from `before` to `after` (a looping clip's wrapping past its
-/// end passes the events on both sides of it; one at the very start fires with the first step).
-pub fn event_passed(before: f32, after: f32, len: f32, repeat: bool, at: f32) -> bool {
-    if after > before {
-        (before < at && at <= after) || (before == 0.0 && at == 0.0)
-    } else {
-        repeat && after < before && (at > before || at <= after) && at <= len
-    }
-}
-
-/// What the entry's effect asks this frame.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct CrustStep {
-    /// `PlaceEffect` (0x00765F90): make the entry's effect on the clone, held unstarted, if it has none.
-    pub place: bool,
-    /// `EndEffect` (0x00765400) of a picked or locked entry: `StartHeldEffect` (0x0079D810), starting it at its first phase.
-    pub start: bool,
-    /// `EndEffect` of any other state: the effect removed.
-    pub remove: bool,
-}
-
-/// The effect's rules for one frame. `opening`: the clone's first frame (`SetOpeningPoses`, 0x00766AB0: a picked or locked entry
-/// places its effect and ends it at once, `EndEffect(immediate)`). Else a pick places it (`SelectEntry`, 0x007660FD; a let-go
-/// does nothing to it), and `flag` (+0xCF4, set by the pose's event 8) has the update call `EndEffect`, which starts it for a
-/// picked entry and removes it for any other.
-pub fn crust_step(
-    has_row: bool,
-    opening: bool,
-    picked: bool,
-    was_picked: bool,
-    has_effect: bool,
-    flag: bool,
-) -> CrustStep {
-    let mut step = CrustStep::default();
-    if !has_row {
-        return step;
-    }
-    if opening && picked {
-        step.place = !has_effect;
-        step.start = true;
-    } else if picked && !was_picked {
-        step.place = !has_effect;
-    }
-    if flag && (has_effect || step.place) {
-        if picked {
-            step.start = true;
-        } else {
-            step.remove = true;
-        }
-    }
-    step
-}
-
-/// `GameModePartyPicker::SetOpeningPoses` (0x00766AB0), for one entry: the anim_base row its clone opens in. A chosen (1) or
-/// locked (7) entry rests in the `TransitionTo` of its row's AddAnimation (+0x14, 0x00766B72), any other in that of its
-/// RemoveAnimation (+0x18, 0x00766B4B), each read once (`GdaTables::GetAnimTransitionTo` 0x005CA6B0,
-/// [`crate::game::performing::row_transition`]); a row with no `TransitionTo` (0) opens in the pause (0x00766BCC). The clone plays
-/// the row at once (slot 0xB0 at 0x00766BF5: speed 1.0, blend -1.0 from 0x00AE2E00), which is the caller's. The tint
-/// (`RefreshTint`, [`refresh_tint`]) and a chosen or locked entry's effect, placed and ended at once ([`crust_step`]'s
-/// `opening`), are its other work.
+/// `CCParty::Deselect` (0x00639DB0): nothing for a creature not selected (its own `VectorContains` test at 0x00639DC5, then
+/// the creature looked up, 0x00639DD9); with more than one selected (0x00639DF5) it is taken out (0x00639E13, 0x00639E2C),
+/// else the selection cycles to the next character (`CycleSelection(1)`, 0x00639DFE). Its callers need not test the
+/// selection first. Taken out, the selected creatures' observer runs (slot +0x24 at 0x00639E38, `OnSelectionChanged`
+/// 0x00637220): where it was the first, control passes to the next first ([`set_controlled`]).
 ///
-/// Left: the move of the row's root tree to the front of the clone's tree list (`AnimBase::MoveTreeToPosition`, 0x00766BC7),
-/// with the AddAnimation 100 that names the tree by itself rather than by its TransitionTo (0x00766B8B): a picker clone
-/// here has no tree list, its rows 673 to 676 are read from the picker row's own blend tree and the pause from the
-/// creature's clips, so which tree answers a row is fixed. The `ECDynArray` default entry (0x00766B32) is behind the bounds
-/// test the loop has already passed (0x00766AF7).
-pub fn set_opening_poses(data: &dyn Data, state: i32, add_animation: i32, remove_animation: i32) -> i32 {
-    let from = if matches!(state, super::ACTIVE | super::LOCKED_ACTIVE) {
-        add_animation
+/// The selection counted and kept is the one read ([`selection`]: the creatures that exist). The exe's two lists hold no
+/// id whose creature is gone: a member destroyed is taken out of them (`~CCCreature` 0x006BAFE0 -> `CCParty::Remove`
+/// 0x006377E0, [`remove_destroyed`]), and the observer rebuilds the ids from the creatures (`RebuildSelectionIds`
+/// 0x00634260). Paragon's stored list drops the id of a selected creature outside the active party, which `Remove` does not
+/// touch, only when read, so it is not counted here and goes as the list is written.
+///
+/// Not ported: its answer (AL 1 where it acted, 0x00639E05 and 0x00639E3C, else 0), which no caller reads (0x00639EE0,
+/// 0x006A5F6A, 0x00712D81, 0x007AB4C7); the second list (+0x194, 0x00639E2C), the selection being kept once.
+pub fn deselect(world: &mut World, o: u32) {
+    let s = selection(world);
+    if !s.contains(&o) {
+        return;
+    }
+    if s.len() > 1 {
+        let old = controlled(world);
+        world.party_state.selection = s.into_iter().filter(|&c| c != o).collect();
+        world.party_state.selection_changed = true;
+        set_controlled(world, old);
     } else {
-        remove_animation
+        select_next(world, 1);
+    }
+}
+
+/// The step `SelectNextCharacterMessage`'s handler hands `CCParty::CycleSelection` (`MOV dword ptr [ESP + 0x4], 0x1` at 0x00636E20).
+pub const CYCLE_NEXT: i32 = 1;
+/// The step `SelectPreviousCharacterMessage`'s handler hands it (`MOV dword ptr [ESP + 0x4], 0xffffffff` at 0x00636E30).
+pub const CYCLE_PREVIOUS: i32 = -1;
+
+/// The next (`step` 1) or previous (-1) character made the selection (0x00636CD0, `CycleSelection(1)` / `(-1)` by the handlers of
+/// `SelectNextCharacterMessage` 0x00636E20 and `SelectPreviousCharacterMessage` 0x00636E30), from the
+/// controlled creature along the bar, past the uncontrollable and the dead; nothing where the
+/// controlled creature is not on the bar (nobody controlled, or a fifth member), as the exe's
+/// index of -1 (0x00636D35) returns. Wrapping round to the controlled creature itself changes
+/// nothing: it stays selected, a corpse if it is one.
+pub fn select_next(world: &mut World, step: i32) {
+    let mut party = members_in_order(world);
+    party.truncate(BAR_SLOTS);
+    let n = party.len() as i32;
+    let Some(at) = party.iter().position(|&o| o == controlled(world)) else {
+        return;
     };
-    match crate::game::performing::row_transition(data, from) {
-        0 => crate::game::performing::PAUSE_ROW,
-        row => row,
+    let at = at as i32;
+    // Wrapping round reaches the controlled creature itself, taken before any test (0x00636D98): the selection collapses to it.
+    let controlled = controlled(world);
+    if let Some(next) = (1..=n)
+        .map(|i| party[(at + step * i).rem_euclid(n) as usize])
+        .find(|&o| o == controlled || selectable(world, o))
+    {
+        set_selection(world, next, true);
+    }
+}
+
+/// Select all, a toggle (`CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40): where as many are selected
+/// as the active party has living members, the selection collapses to its first (`SetSelection(first, 0, 1)`, no
+/// Click), or stays empty where both are none; else every controllable living member is appended
+/// (`SelectAllControllable` 0x00635860).
+pub fn select_all(world: &mut World) {
+    let living = members_in_order(world)
+        .into_iter()
+        .filter(|&o| world.get(o).is_some() && !world.creature_dead(o))
+        .count();
+    let s = selection(world);
+    // The toggle compares the selection's size with the living count, not membership (CMP at 0x00636ECB, JNZ to
+    // SelectAllControllable): a dead member selected, or no living member with someone selected, gives the append branch.
+    if s.len() == living {
+        if let Some(&first) = s.first() {
+            set_selection(world, first, false); // ToggleFullPartySelect's call, 0x00636F0D
+        }
+        return;
+    }
+    selection::select_all_controllable(world); // 0x00636F39
+}
+
+/// F1 to F4 (`CCParty::HandleMessage_SelectPartyMemberIndexMessage` 0x00639FB0): the message's slot (its word at +4,
+/// 0x00639FBA) names the party bar's member there (+0xC8, [`party_bar`]: a summoned creature or a missing one takes no
+/// slot), which is selected as a click selects it ([`select`], `CALL 0x00639E50` at 0x0063A00C), the message's byte at +6
+/// (0x0063A002, Shift's "Inclusive" bindings) adding it. A slot past the bar's members selects no one (`JNC` at
+/// 0x00639FE3; the exe's empty slot holds -1, which `Select` finds no creature for). The message is always taken
+/// (`MOV AL, 0x1` at 0x0063A014).
+pub fn handle_message_select_party_member_index_message(
+    f: &mut crate::scripting::functions::Functions<'_>,
+    index: u16,
+    add: bool,
+) -> bool {
+    if let Some(&member) = party_bar(&*f.world).members.get(usize::from(index)) {
+        select(f, member, add);
+    }
+    true
+}
+
+/// `CCCreature::ForScript_SetControllable` (0x006A5F40), which the script command (0x00660FF0) and a save's load of a
+/// creature (`CCCreature::LoadFromStruct` 0x006BE980, the call at 0x006BEEA1 with SavegameCreatureControllable) both call:
+/// the creature's controllable byte (+0x7F9), and for one made uncontrollable the party's Deselect of it (0x006A5F65), then,
+/// where nobody is controlled after it (0x006A5F79), the first living controllable member of the active party selected
+/// (`SelectFirstControllable` 0x00636C00).
+pub fn for_script_set_controllable(world: &mut World, o: u32, controllable: bool) {
+    let Some(c) = world.get_mut(o) else { return };
+    c.state.insert("controllable", controllable.into());
+    if controllable {
+        return;
+    }
+    // CCParty::Deselect with the id whenever the party exists: it tests the selection itself.
+    deselect(world, o); // CALL 0x006A5F65
+    if controlled(world) == OBJECT_INVALID {
+        // SelectFirstControllable 0x00636C00: with none found the loop ends and returns at 0x00636C2B; the
+        // SetSelection(-1) tail (0x00636CAE) cannot be reached, so nothing is selected or reset.
+        if let Some(first) = members_in_order(world) // 0x00636C00, called at 0x006A5F80
+            .into_iter()
+            .find(|&p| selectable(world, p))
+        {
+            set_selection(world, first, true); // 0x00636CA6, SelectFirstControllable's SetSelection(id, 1, 1)
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::ai_level::AI_CONTROLLED;
+    use crate::ai::ai_level::AI_MEMBER;
+    use crate::ai::ai_level::ai_level;
+    use crate::ai::ai_level::update_all_ai_levels;
+    use crate::game::combat::tests::call;
+    use crate::game::party::membership::ACTIVE;
+    use crate::game::party::membership::AVAILABLE;
+    use crate::game::party::membership::in_pool;
+    use crate::game::party::membership::join_new_game;
+    use crate::game::party::membership::set_follower_state;
+    use crate::game::party::player::controlled_area;
+    use crate::game::party::tests_support::hero_a_b;
+    use crate::game::party::tests_support::party_of_three;
     use crate::math::Vec3;
+    use crate::scripting::commands::GET_MAIN_CONTROLLED;
+    use crate::scripting::commands::GET_PARTY_LEADER;
+    use crate::scripting::commands::IS_CONTROLLED;
+    use crate::scripting::commands::SET_CONTROLLABLE;
+    use crate::scripting::commands::SET_FOLLOWER_STATE;
+    use crate::scripting::commands::SET_PARTY_LEADER;
+    use crate::scripting::commands::SET_PRIMARY_CONTROLLED;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::value::Value::Int as I;
+    use crate::scripting::value::Value::Object as O;
     use crate::world::ObjectType;
 
-    use crate::rendering::scene_object::ObjectTint;
-
-    /// `PartyPickerEntry::SetTint` (0x00765470): the model's colour (slot +0x24, 0x00765493) and then its alpha (slot +0x28,
-    /// 0x007654A4): the body's meshes hold (r, g, b, amount).
-    #[test]
-    fn set_tint_0x00765470_gives_the_body_the_colour_and_the_amount() {
-        let mut body = ObjectTint {
-            rgb: [0.5, 0.5, 0.5],
-            alpha: 0.25,
-        };
-        assert_eq!(set_tint(&mut body, [0.1, 0.2, 0.3], 0.85), [0.1, 0.2, 0.3, 0.85]);
-        assert_eq!(
-            body,
-            ObjectTint {
-                rgb: [0.1, 0.2, 0.3],
-                alpha: 0.85
-            }
-        );
+    /// The hero and two more creatures in an area of their own, both made active members.
+    fn hero_and_two(w: &mut World) -> (u32, u32, u32, u32) {
+        use crate::math::Vec3;
+        let hero = w.hero();
+        let area = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
+        crate::world::add_to_object_lists(w, hero, area);
+        let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", area, Vec3::ZERO);
+        set_follower_state(w, a, ACTIVE);
+        set_follower_state(w, b, ACTIVE);
+        (hero, a, b, area)
     }
 
-    /// 0x00765495 `FLD [ESP+0x14]`: the alpha is the fourth argument, `amount`, not `g` (as the decompile reads it).
-    #[test]
-    fn set_tint_0x00765470_the_alpha_is_the_amount_not_g() {
-        let mut body = ObjectTint {
-            rgb: [0.0; 3],
-            alpha: 0.0,
-        };
-        let applied = set_tint(&mut body, [0.1, 0.2, 0.3], 0.85);
-        assert_eq!(applied[3], 0.85);
-        assert_ne!(applied[3], 0.2);
+    /// The hero controlled alone, in an area of its own: the area.
+    fn hero_in_an_area(w: &mut World) -> u32 {
+        use crate::math::Vec3;
+        let area = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
+        let hero = w.hero();
+        crate::world::add_to_object_lists(w, hero, area);
+        w.party_state.selection = vec![hero];
+        area
     }
 
-    /// `AnimBaseWield::SetTintColor` (0x00A67010) and `SetColorAlpha` (0x00A67080) hand the colour and the amount to both
-    /// wielded models (+0x230) before the body: each weapon, whatever it held, ends as the body does.
+    /// `ScriptBackend::GetControlledArea` (0x0062FD10): with the party's active list empty (`JZ`s at 0x0062FD19 and
+    /// 0x0062FD26) there is no area, though the controlled creature stands in one.
     #[test]
-    fn set_tint_0x00765470_reaches_both_wielded_weapons() {
-        let mut body = ObjectTint {
-            rgb: [0.5; 3],
-            alpha: 1.0,
-        };
-        let mut weapons = [
-            ObjectTint {
-                rgb: [0.9, 0.1, 0.1],
-                alpha: 0.5,
-            },
-            ObjectTint {
-                rgb: [0.0; 3],
-                alpha: 0.0,
-            },
-        ];
-        let body_applied = set_tint(&mut body, PICKER_TINT_COLOUR, 0.85);
-        for weapon in &mut weapons {
-            assert_eq!(set_tint(weapon, PICKER_TINT_COLOUR, 0.85), body_applied);
-        }
-        assert!(weapons.iter().all(|w| *w == body));
+    fn get_controlled_area_0x0062fd10_is_none_with_an_empty_party() {
+        let mut w = World::default();
+        hero_in_an_area(&mut w);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().state.insert("follower_state", 0);
+        assert!(members(&w).is_empty());
+        assert_eq!(controlled(&w), hero);
+        assert_eq!(get_controlled_area(&w), None);
     }
 
-    /// The colour is given unforced (0 pushed at 0x0076548A): a colour held already is not handed on (0x00A5D74E), but the
-    /// alpha is set all the same, so a second call changing only the amount changes only the alpha.
+    /// `ScriptBackend::GetControlledArea` (0x0062FD10): a controlled id that names no creature (`GetCreatureById`
+    /// 0x005D58C0, `JZ` at 0x0062FD4A), gone or an object of another kind, gives no area.
     #[test]
-    fn set_tint_0x00765470_a_held_colour_still_takes_the_new_amount() {
-        let mut body = ObjectTint {
-            rgb: PICKER_TINT_COLOUR,
-            alpha: 0.85,
-        };
-        assert_eq!(set_tint(&mut body, PICKER_TINT_COLOUR, 0.0), [0.0, 0.0, 0.0, 0.0]);
-        assert_eq!(body.rgb, PICKER_TINT_COLOUR);
-        assert_eq!(body.alpha, 0.0);
-    }
-
-    /// `Object::SetTintColor` (0x00546920) keeps the alpha and `SetTintAlpha` (0x00546970) the colour: a call leaves nothing
-    /// but the four floats given, and calling again with the same values changes nothing.
-    #[test]
-    fn set_tint_0x00765470_each_half_keeps_the_other() {
-        let mut body = ObjectTint {
-            rgb: [0.4, 0.4, 0.4],
-            alpha: 0.6,
-        };
-        set_tint(&mut body, [0.4, 0.4, 0.4], 0.1);
-        assert_eq!(
-            body,
-            ObjectTint {
-                rgb: [0.4, 0.4, 0.4],
-                alpha: 0.1
-            }
-        );
-        set_tint(&mut body, [0.7, 0.8, 0.9], 0.1);
-        assert_eq!(
-            body,
-            ObjectTint {
-                rgb: [0.7, 0.8, 0.9],
-                alpha: 0.1
-            }
-        );
-        let again = body;
-        set_tint(&mut body, [0.7, 0.8, 0.9], 0.1);
-        assert_eq!(body, again);
-    }
-
-    fn untinted() -> ObjectTint {
-        ObjectTint {
-            rgb: [0.5, 0.6, 0.7],
-            alpha: 0.25,
+    fn get_controlled_area_0x0062fd10_is_none_without_a_controlled_creature() {
+        use crate::math::Vec3;
+        let mut w = World::default();
+        let area = hero_in_an_area(&mut w);
+        let placeable = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
+        for id in [placeable, 99_999, OBJECT_INVALID] {
+            w.party_state.selection = vec![id];
+            assert!(!members(&w).is_empty());
+            assert_eq!(get_controlled_area(&w), None, "controlled {id}");
         }
     }
 
-    /// `PartyPickerEntry::RefreshTint` (0x00765830): an entry in state 3 (UNAVAILABLE) takes the amount at 0x00C0D700
-    /// (0x00765842).
+    /// `ScriptBackend::GetControlledArea` (0x0062FD10): with a party and a controlled creature, the area its area id
+    /// names (`CCObject::Area` 0x00695180, the tail jump at 0x0062FD51), the controlled one's and not the hero's.
     #[test]
-    fn refresh_tint_0x00765830_an_unavailable_entry_takes_the_unavailable_amount() {
-        let mut body = untinted();
-        let applied = refresh_tint(&mut body, crate::game::party::UNAVAILABLE);
-        assert_eq!(applied[3], PICKER_UNAVAILABLE_TINT);
-        assert_eq!(body.alpha, PICKER_UNAVAILABLE_TINT);
+    fn get_controlled_area_0x0062fd10_is_the_controlled_creatures_area() {
+        use crate::math::Vec3;
+        let mut w = World::default();
+        let (hero, a, _, area) = hero_and_two(&mut w);
+        let other = w.add(ObjectType::Area, "y", "y", w.module(), Vec3::ZERO);
+        crate::world::add_to_object_lists(&mut w, a, other);
+        w.party_state.selection = vec![hero];
+        assert_eq!(get_controlled_area(&w), Some(area));
+        w.party_state.selection = vec![a, hero];
+        assert_eq!(get_controlled_area(&w), Some(other));
     }
 
-    /// 0x00765839: state 1 (ACTIVE, chosen) jumps straight to the FLDZ at 0x0076584C: amount 0.
+    /// `ScriptBackend::GetControlledArea` (0x0062FD10): a controlled creature whose area id names nothing, or an object
+    /// that is not an area, is in no area (`CCObject::Area`'s `JZ` at 0x0069518C).
     #[test]
-    fn refresh_tint_0x00765830_a_chosen_entry_takes_no_amount() {
-        let mut body = untinted();
-        assert_eq!(refresh_tint(&mut body, crate::game::party::ACTIVE)[3], 0.0);
-        assert_eq!(body.alpha, 0.0);
-    }
-
-    /// 0x0076583B-0x00765840: any state but 3 (available, suspended, locked, an empty seat's 0) falls to the FLDZ: amount 0.
-    #[test]
-    fn refresh_tint_0x00765830_every_other_state_takes_no_amount() {
-        for state in [
-            0,
-            crate::game::party::AVAILABLE,
-            crate::game::party::SUSPENDED,
-            crate::game::party::LOCKED_ACTIVE,
-        ] {
-            let mut body = untinted();
-            assert_eq!(refresh_tint(&mut body, state)[3], 0.0, "state {state}");
-            assert_eq!(body.alpha, 0.0, "state {state}");
+    fn get_controlled_area_0x0062fd10_is_none_for_a_creature_in_no_area() {
+        let mut w = World::default();
+        hero_in_an_area(&mut w);
+        let hero = w.hero();
+        let module = w.module();
+        for not_an_area in [99_999, module] {
+            w.get_mut(hero).unwrap().area = not_an_area;
+            assert_eq!(get_controlled_area(&w), None, "area id {not_an_area}");
         }
     }
 
-    /// 0x00765852-0x0076586C: whatever the state, the colour handed to `SetTint` (0x00765470) is the three floats at
-    /// 0x00C374B0, and the model ends holding that colour and the amount, the four floats returned.
+    /// `CCPlayer::GetControlledCreature` (0x0069D2E0): the object behind the player's controlled id (+0x5C, read at
+    /// 0x0069D2E0), the selection's first.
     #[test]
-    fn refresh_tint_0x00765830_always_gives_the_picker_colour_through_set_tint() {
-        for state in [
-            0,
-            crate::game::party::ACTIVE,
-            crate::game::party::AVAILABLE,
-            crate::game::party::UNAVAILABLE,
-            crate::game::party::SUSPENDED,
-            crate::game::party::LOCKED_ACTIVE,
-        ] {
-            let mut body = untinted();
-            let applied = refresh_tint(&mut body, state);
-            let amount = if state == crate::game::party::UNAVAILABLE {
-                PICKER_UNAVAILABLE_TINT
-            } else {
-                0.0
+    fn get_controlled_creature_0x0069d2e0_is_the_selections_first() {
+        let mut w = World::default();
+        let (_, a, b, _) = hero_and_two(&mut w);
+        assert!(crate::game::party::selection::set_selection_list(&mut w, &[b, a], true));
+        assert_eq!(controlled(&w), b);
+        assert!(crate::game::party::selection::set_selection_list(&mut w, &[a, b], true));
+        assert_eq!(controlled(&w), a);
+    }
+
+    /// `CCPlayer::GetControlledCreature` (0x0069D2E0): with no controlled id, or one no object answers (`GetGameObjectById`
+    /// null, `JZ` at 0x0069D2F4), there is none; a caller then does nothing for it: `CCArea::RemoveObject` (0x0068B050)
+    /// queues no EXIT (0x0068B0FE).
+    #[test]
+    fn get_controlled_creature_0x0069d2e0_is_none_without_an_object() {
+        let mut w = World::default();
+        let (hero, _, _, area) = hero_and_two(&mut w);
+        w.party_state.selection.clear();
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+        w.party_state.selection.push(0x7fff_0000);
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+        assert!(w.get(controlled(&w)).is_none());
+        assert!(!crate::scripting::events::queue_exit_of_removed(&mut w, hero, area));
+    }
+
+    /// `CClientExoApp::GetControlledCreatureId` (0x005D5CA0): the player's controlled id (+0x5C, read at 0x005D5CAA),
+    /// the controlled creature and not the hero where another member is controlled.
+    #[test]
+    fn get_controlled_creature_id_0x005d5ca0_is_the_controlled_creature() {
+        let mut w = World::default();
+        let (hero, a, _, _) = hero_and_two(&mut w);
+        w.party_state.selection = vec![a, hero];
+        assert_eq!(controlled(&w), a);
+        w.party_state.selection = vec![hero];
+        assert_eq!(controlled(&w), hero);
+    }
+
+    /// `CClientExoApp::GetControlledCreatureId` (0x005D5CA0): with none controlled, OBJECT_INVALID (`OR EAX, -1` at
+    /// 0x005D5CAE), never the hero in its place, though the hero is in the party.
+    #[test]
+    fn get_controlled_creature_id_0x005d5ca0_is_invalid_with_none_controlled() {
+        let mut w = World::default();
+        let (hero, _, _, _) = hero_and_two(&mut w);
+        w.party_state.selection.clear();
+        assert!(w.get(hero).is_some());
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+    }
+
+    /// `CClientExoApp::GetControlledCreatureArea` (0x005D6B30): the area named by the controlled creature's +0x254
+    /// (`GetControlledCreatureAreaId` 0x005D5CD0), that of the controlled member and not the hero's.
+    #[test]
+    fn get_controlled_creature_area_0x005d6b30_is_the_controlled_creatures_area() {
+        use crate::math::Vec3;
+        let mut w = World::default();
+        let (hero, a, _, area) = hero_and_two(&mut w);
+        w.party_state.selection = vec![hero];
+        assert_eq!(get_controlled_creature_area(&w), Some(area));
+        let other = w.add(ObjectType::Area, "y", "y", w.module(), Vec3::ZERO);
+        w.get_mut(a).unwrap().area = other;
+        w.party_state.selection = vec![a, hero];
+        assert_eq!(get_controlled_creature_area(&w), Some(other));
+    }
+
+    /// `CClientExoApp::GetControlledCreatureArea` (0x005D6B30): with none controlled, the id is -1 (`OR ESI, -1` at
+    /// 0x005D5CD1) and `GetAreaById` (0x005D5960) finds no object for it: none, though the hero stands in an area.
+    #[test]
+    fn get_controlled_creature_area_0x005d6b30_is_none_with_none_controlled() {
+        let mut w = World::default();
+        let (hero, _, _, area) = hero_and_two(&mut w);
+        w.party_state.selection.clear();
+        assert_eq!(w.get(hero).unwrap().area, area);
+        assert_eq!(get_controlled_creature_area(&w), None);
+    }
+
+    /// `CClientExoApp::GetControlledCreatureArea` (0x005D6B30): `GetAreaById` (0x005D5960) answers 0 where the
+    /// creature's area id names no object (0x005D598A) or an object of another type (+0x14 against the area type at
+    /// 0x005D598F): none for an invalid id, an id never made and a placeable's.
+    #[test]
+    fn get_controlled_creature_area_0x005d6b30_is_none_where_the_id_names_no_area() {
+        use crate::math::Vec3;
+        let mut w = World::default();
+        let (hero, _, _, area) = hero_and_two(&mut w);
+        w.party_state.selection = vec![hero];
+        w.get_mut(hero).unwrap().area = OBJECT_INVALID;
+        assert_eq!(get_controlled_creature_area(&w), None);
+        let placeable = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
+        w.get_mut(hero).unwrap().area = placeable;
+        assert_eq!(get_controlled_creature_area(&w), None);
+        let unmade = placeable + 1000;
+        assert!(w.get(unmade).is_none());
+        w.get_mut(hero).unwrap().area = unmade;
+        assert_eq!(get_controlled_creature_area(&w), None);
+    }
+
+    /// `CCPlayer::GetControlledCreature` (0x0069D2E0) answers the controlled creature, not the hero: with another member
+    /// selected first, `CCArea::RemoveObject` (0x0068B050) queues EXIT for that member's leaving (the id compared at
+    /// 0x0068B115) and none for the hero's.
+    #[test]
+    fn get_controlled_creature_0x0069d2e0_is_the_controlled_member_not_the_hero() {
+        let mut w = World::default();
+        let (hero, a, _, area) = hero_and_two(&mut w);
+        assert!(crate::game::party::selection::set_selection_list(&mut w, &[a], true));
+        assert_eq!(controlled(&w), a);
+        assert!(!crate::scripting::events::queue_exit_of_removed(&mut w, hero, area));
+        assert!(crate::scripting::events::queue_exit_of_removed(&mut w, a, area));
+    }
+
+    /// The ON_SELECT events waiting (with no script runner `RunEventScript` leaves them queued, due now).
+    fn on_selects(w: &World) -> Vec<crate::scripting::events::EventData> {
+        w.pending_events()
+            .into_iter()
+            .filter(|(_, q)| q.event.kind == ON_SELECT)
+            .map(|(_, q)| q.event.clone())
+            .collect()
+    }
+
+    /// `CCParty::Select` 0x00639E50 (0x00639E83-0x00639EA6): an uncontrollable creature (+0x7F9 clear), a dead one (slot
+    /// 0x1D0) and an id with no creature are neither selected nor appended, and nothing is sent.
+    #[test]
+    fn select_0x00639e50_refuses_what_cannot_be_selected() {
+        let (mut w, hero, a, b) = hero_a_b();
+        w.get_mut(a).unwrap().state.insert("controllable", 0);
+        w.set_dead_for_test(b, true);
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        w.truncate_queue(0);
+        for o in [a, b, GONE] {
+            for add in [false, true] {
+                select(&mut Functions::new(&mut w), o, add);
+                assert_eq!(selection(&w), [hero], "{o} add {add}");
+            }
+        }
+        assert!(on_selects(&w).is_empty());
+    }
+
+    /// 0x00639F02: a plain click makes the creature the whole selection, controlled, with the Click (SetSelection's click 1).
+    #[test]
+    fn select_0x00639e50_a_click_makes_the_creature_the_selection_with_a_click() {
+        use crate::game::party::selection::SELECTION_CLICK;
+        use crate::gui::sound::SoundRequest;
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, b],
+            true
+        ));
+        w.interface.sounds.clear();
+        select(&mut Functions::new(&mut w), a, false);
+        assert_eq!(selection(&w), [a]);
+        assert_eq!(controlled(&w), a);
+        assert_eq!(
+            w.interface.sounds,
+            [SoundRequest::Gui {
+                row: SELECTION_CLICK,
+                column: "Click"
+            }]
+        );
+    }
+
+    /// 0x00639F34-0x00639F58: ON_SELECT (89) to the creature, it the creator (+0x24) and the target (+0x28), no data at all.
+    #[test]
+    fn select_0x00639e50_on_select_names_the_creature_creator_and_target_with_no_data() {
+        let (mut w, _, a, _) = hero_a_b();
+        w.truncate_queue(0);
+        select(&mut Functions::new(&mut w), a, false);
+        let events = on_selects(&w);
+        assert_eq!(events.len(), 1);
+        let e = &events[0];
+        assert_eq!((e.creator, e.target), (a, a));
+        assert!(e.objects.is_empty());
+        assert!(e.ints.is_empty());
+        assert!(e.strings.is_empty());
+    }
+
+    /// `SelectPartyMemberUnderCursorMessage 0` (0x0070C0B0): the cursor's object selected alone (`Select(id, 0)`), so
+    /// controlled and sent ON_SELECT; the message handled.
+    #[test]
+    fn select_party_member_under_cursor_0x0070c0b0_byte_0_selects_the_object_alone() {
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, b],
+            true
+        ));
+        w.truncate_queue(0);
+        assert!(handle_message_select_party_member_under_cursor_message(
+            &mut Functions::new(&mut w),
+            a,
+            false
+        ));
+        assert_eq!(selection(&w), [a]);
+        assert_eq!(controlled(&w), a);
+        let events = on_selects(&w);
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0].creator, events[0].target), (a, a));
+    }
+
+    /// `SelectPartyMemberUnderCursorMessage 1` (0x0070C0B0, the byte at +4 as Select's add): an unselected member is
+    /// appended with control kept and no ON_SELECT; again on it, with others selected, it is taken out.
+    #[test]
+    fn select_party_member_under_cursor_0x0070c0b0_byte_1_appends_then_takes_out() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.truncate_queue(0);
+        assert!(handle_message_select_party_member_under_cursor_message(
+            &mut Functions::new(&mut w),
+            a,
+            true
+        ));
+        assert_eq!(selection(&w), [hero, a]);
+        assert_eq!(controlled(&w), hero);
+        assert!(on_selects(&w).is_empty());
+        assert!(handle_message_select_party_member_under_cursor_message(
+            &mut Functions::new(&mut w),
+            a,
+            true
+        ));
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+    }
+
+    /// 0x0070C0D2 (`MOV AL,0x1`, Select's answer untested): a member Select refuses (not controllable) leaves the
+    /// selection as it is, nothing sent, and the message is still handled.
+    #[test]
+    fn select_party_member_under_cursor_0x0070c0b0_is_handled_whatever_select_answers() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.get_mut(a).unwrap().state.insert("controllable", 0);
+        w.truncate_queue(0);
+        for add in [false, true] {
+            assert!(handle_message_select_party_member_under_cursor_message(
+                &mut Functions::new(&mut w),
+                a,
+                add
+            ));
+            assert_eq!(selection(&w), [hero], "add {add}");
+            assert_eq!(controlled(&w), hero);
+        }
+        assert!(on_selects(&w).is_empty());
+    }
+
+    /// 0x00639F09: a click on the creature that is already the whole selection: SetSelection answers 0, no ON_SELECT.
+    #[test]
+    fn select_0x00639e50_no_on_select_for_the_selection_already_made() {
+        let (mut w, hero, _, _) = hero_a_b();
+        assert_eq!(w.party_state.selection, [hero]);
+        w.truncate_queue(0);
+        select(&mut Functions::new(&mut w), hero, false);
+        assert_eq!(selection(&w), [hero]);
+        assert!(on_selects(&w).is_empty());
+    }
+
+    /// 0x00639EE7-0x00639EF0: Shift on a creature not selected appends it after the others; control stays with the first,
+    /// and no ON_SELECT.
+    #[test]
+    fn select_0x00639e50_shift_appends_control_kept() {
+        let (mut w, hero, a, b) = hero_a_b();
+        w.truncate_queue(0);
+        select(&mut Functions::new(&mut w), b, true);
+        select(&mut Functions::new(&mut w), a, true);
+        assert_eq!(selection(&w), [hero, b, a]);
+        assert_eq!(controlled(&w), hero);
+        assert!(on_selects(&w).is_empty());
+    }
+
+    /// 0x00639ED7 (`JBE`): Shift on the only one selected does nothing: no cycle to the next, as a Deselect would make,
+    /// and no ON_SELECT.
+    #[test]
+    fn select_0x00639e50_shift_on_the_only_one_selected_does_nothing() {
+        let (mut w, hero, _, _) = hero_a_b();
+        w.truncate_queue(0);
+        select(&mut Functions::new(&mut w), hero, true);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+        assert!(on_selects(&w).is_empty());
+    }
+
+    /// `GameModeExplore::HandleMessage_CenterOnObjectUnderCursorMessage` 0x0070C100 is `Select(hover, 0)` (0x0070C106
+    /// `PUSH 0x0`) and then the controller's slot 0x20 (`SnapToTarget` 0x0076FCE0): the member under the cursor replaces a
+    /// selection of several, is controlled, and the camera's pan is cleared.
+    #[test]
+    fn center_on_object_under_cursor_0x0070c100_selects_the_hovered_member_alone_and_snaps() {
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, b],
+            true
+        ));
+        let mut cam = crate::camera::Camera {
+            pan: crate::math::Vec2::new(3.0, -4.0),
+            ..Default::default()
+        };
+        assert!(select(&mut Functions::new(&mut w), a, false));
+        cam.snap_to_target(w.get(controlled(&w)).unwrap().position);
+        assert_eq!(selection(&w), [a]);
+        assert_eq!(controlled(&w), a);
+        assert_eq!(cam.focus, w.get(a).map(|o| o.position));
+        assert_eq!(cam.pan, crate::math::Vec2::ZERO);
+    }
+
+    /// 0x0070C116-0x0070C12E: nothing tests the select's answer before the snap, so a member the select refuses (dead,
+    /// slot 0x1D0) leaves the selection with the controlled creature and the camera still snaps to it.
+    #[test]
+    fn center_on_object_under_cursor_0x0070c100_a_refused_member_still_snaps_to_the_controlled() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.set_dead_for_test(a, true);
+        w.truncate_queue(0);
+        let mut cam = crate::camera::Camera {
+            pan: crate::math::Vec2::new(1.0, 2.0),
+            ..Default::default()
+        };
+        assert!(!select(&mut Functions::new(&mut w), a, false));
+        cam.snap_to_target(w.get(controlled(&w)).unwrap().position);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+        assert!(on_selects(&w).is_empty());
+        assert_eq!(cam.focus, w.get(hero).map(|o| o.position));
+        assert_eq!(cam.pan, crate::math::Vec2::ZERO);
+    }
+
+    /// 0x0070C130 (`MOV AL, 0x1`): the message is handled every time, even when the hovered creature is already the whole
+    /// selection; the select sends no ON_SELECT then (0x00639F09), and the snap is made all the same.
+    #[test]
+    fn center_on_object_under_cursor_0x0070c100_the_selection_already_made_is_handled_and_snaps() {
+        let (mut w, hero, _, _) = hero_a_b();
+        w.truncate_queue(0);
+        let mut cam = crate::camera::Camera {
+            pan: crate::math::Vec2::new(-2.0, 5.0),
+            ..Default::default()
+        };
+        assert!(select(&mut Functions::new(&mut w), hero, false));
+        cam.snap_to_target(w.get(controlled(&w)).unwrap().position);
+        assert_eq!(selection(&w), [hero]);
+        assert!(on_selects(&w).is_empty());
+        assert_eq!(cam.pan, crate::math::Vec2::ZERO);
+    }
+
+    /// `GameModeExplore::HandleMessage_CenterOnObjectMessage` 0x0070C140 is `Select(message +4, 0)` (0x0070C147 `PUSH 0x0`)
+    /// and then the controller's slot 0x20 (`SnapToTarget` 0x0076FCE0): the member named replaces a selection of several,
+    /// never joins it, is controlled, and the camera's pan is cleared.
+    #[test]
+    fn center_on_object_0x0070c140_selects_the_member_alone_and_snaps() {
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, a],
+            true
+        ));
+        let mut cam = crate::camera::Camera {
+            pan: crate::math::Vec2::new(3.0, 1.0),
+            ..Default::default()
+        };
+        assert!(select(&mut Functions::new(&mut w), b, false));
+        cam.snap_to_target(w.get(controlled(&w)).unwrap().position);
+        assert_eq!(selection(&w), [b]);
+        assert_eq!(controlled(&w), b);
+        assert_eq!(cam.pan, crate::math::Vec2::ZERO);
+    }
+
+    /// 0x0070C15C-0x0070C170: the select's answer is not tested before the snap, so an object it refuses (an
+    /// uncontrollable member, or an id with no creature) leaves the selection and no ON_SELECT, and the camera still snaps
+    /// to the controlled creature.
+    #[test]
+    fn center_on_object_0x0070c140_a_refused_object_still_snaps_to_the_controlled() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.get_mut(a).unwrap().state.insert("controllable", 0);
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        w.truncate_queue(0);
+        for o in [a, GONE] {
+            let mut cam = crate::camera::Camera {
+                pan: crate::math::Vec2::new(1.0, 2.0),
+                ..Default::default()
             };
-            let mut expected = untinted();
-            assert_eq!(
-                applied,
-                set_tint(&mut expected, PICKER_TINT_COLOUR, amount),
-                "state {state}"
-            );
-            assert_eq!(body, expected, "state {state}");
-            assert_eq!(body.rgb, PICKER_TINT_COLOUR, "state {state}");
-            assert_eq!(&applied[..3], &PICKER_TINT_COLOUR[..], "state {state}");
+            assert!(!select(&mut Functions::new(&mut w), o, false));
+            cam.snap_to_target(w.get(controlled(&w)).unwrap().position);
+            assert_eq!(selection(&w), [hero], "{o}");
+            assert_eq!(controlled(&w), hero, "{o}");
+            assert_eq!(cam.pan, crate::math::Vec2::ZERO, "{o}");
         }
+        assert!(on_selects(&w).is_empty());
     }
 
-    /// The callers (`SelectEntry` 0x00766040, `DeselectEntry` 0x007661B0) refresh after the state changes: an entry tinted
-    /// while unavailable that is refreshed in another state loses the amount, and its weapons with it.
+    /// 0x0070C172 (`MOV AL, 0x1`): handled every time, also for the creature already the whole selection, where the select
+    /// sends no ON_SELECT (0x00639F09) and the snap is made all the same.
     #[test]
-    fn refresh_tint_0x00765830_a_later_refresh_clears_the_unavailable_amount() {
-        let mut body = untinted();
-        let mut weapon = untinted();
-        refresh_tint(&mut body, crate::game::party::UNAVAILABLE);
-        refresh_tint(&mut weapon, crate::game::party::UNAVAILABLE);
-        assert_eq!(body.alpha, PICKER_UNAVAILABLE_TINT);
-        assert_eq!(
-            refresh_tint(&mut body, crate::game::party::AVAILABLE),
-            [0.0, 0.0, 0.0, 0.0]
-        );
-        refresh_tint(&mut weapon, crate::game::party::AVAILABLE);
-        assert_eq!(body.alpha, 0.0);
-        assert_eq!(weapon, body);
+    fn center_on_object_0x0070c140_the_selection_already_made_is_handled_and_snaps() {
+        let (mut w, hero, _, _) = hero_a_b();
+        w.truncate_queue(0);
+        let mut cam = crate::camera::Camera {
+            pan: crate::math::Vec2::new(0.0, -6.0),
+            ..Default::default()
+        };
+        assert!(select(&mut Functions::new(&mut w), hero, false));
+        cam.snap_to_target(w.get(controlled(&w)).unwrap().position);
+        assert_eq!((selection(&w), controlled(&w)), (vec![hero], hero));
+        assert!(on_selects(&w).is_empty());
+        assert_eq!(cam.pan, crate::math::Vec2::ZERO);
     }
 
-    fn party_of_three() -> (World, u32, u32, u32) {
+    /// `CCParty::HandleMessage_SelectCharacterMessage` 0x00639F90 is `Select(id, 0)` (0x00639F97 `PUSH 0x0`): the message's
+    /// creature replaces a selection of several, never joins it, and is controlled.
+    #[test]
+    fn select_character_message_0x00639f90_replaces_the_selection() {
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, a],
+            true
+        ));
+        select(&mut Functions::new(&mut w), b, false);
+        assert_eq!(selection(&w), [b]);
+        assert_eq!(controlled(&w), b);
+    }
+
+    /// 0x00639F90 takes Select's plain path every time: one ON_SELECT to the message's creature, it the creator and the
+    /// target, even where others were selected with it.
+    #[test]
+    fn select_character_message_0x00639f90_sends_one_on_select() {
+        let (mut w, hero, a, _) = hero_a_b();
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, a],
+            true
+        ));
+        w.truncate_queue(0);
+        select(&mut Functions::new(&mut w), a, false);
+        assert_eq!(selection(&w), [a]);
+        let events = on_selects(&w);
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0].creator, events[0].target), (a, a));
+    }
+
+    /// 0x00639EBB-0x00639ED7: Shift's count is of the selected creatures. The exe's list holds no id whose creature is gone
+    /// (`~CCCreature` 0x006BAFE0 -> `CCParty::Remove`; `RebuildSelectionIds` 0x00634260), so an id left in Paragon's stored
+    /// list by a destroyed creature is not counted: the one creature selected stays, with no Deselect and no cycle.
+    #[test]
+    fn select_0x00639e50_shift_does_not_count_an_id_with_no_creature() {
+        let (mut w, _, a, _) = hero_a_b();
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        w.party_state.selection = vec![a, GONE];
+        select(&mut Functions::new(&mut w), a, true);
+        assert_eq!(selection(&w), [a]);
+        assert_eq!(controlled(&w), a);
+    }
+
+    /// `CCParty::HandleMessage_SelectPartyMemberIndexMessage` 0x00639FB0 with the message's slot and its add byte.
+    fn select_slot(w: &mut World, slot: u16, add: bool) -> bool {
+        handle_message_select_party_member_index_message(&mut Functions::new(w), slot, add)
+    }
+
+    /// 0x0063A00C (`Select(bar[k], 0)`): slot k without add makes the bar's k-th member the whole selection, controlled,
+    /// with one ON_SELECT naming it creator and target.
+    #[test]
+    fn select_party_member_index_message_0x00639fb0_selects_the_slots_member() {
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, a],
+            true
+        ));
+        w.truncate_queue(0);
+        select_slot(&mut w, 2, false);
+        assert_eq!(selection(&w), [b]);
+        assert_eq!(controlled(&w), b);
+        let events = on_selects(&w);
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0].creator, events[0].target), (b, b));
+    }
+
+    /// The add byte (+6, 0x0063A002) set: the slot's member is appended to the selection, control kept, no ON_SELECT.
+    #[test]
+    fn select_party_member_index_message_0x00639fb0_add_appends_the_slots_member() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.truncate_queue(0);
+        select_slot(&mut w, 1, true);
+        assert_eq!(selection(&w), [hero, a]);
+        assert_eq!(controlled(&w), hero);
+        assert!(on_selects(&w).is_empty());
+    }
+
+    /// Add on a slot whose member is selected with others takes it out (Select's Shift path, 0x00639EB9-0x00639ED7).
+    #[test]
+    fn select_party_member_index_message_0x00639fb0_add_on_a_selected_member_takes_it_out() {
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, a, b],
+            true
+        ));
+        select_slot(&mut w, 1, true);
+        assert_eq!(selection(&w), [hero, b]);
+        assert_eq!(controlled(&w), hero);
+    }
+
+    /// The slot indexes the bar (+0xC8, `RebuildBar` 0x00635B60), not the active list: a summoned member
+    /// (`IsSummonedCreature`, 0x00635D32) takes no slot, so slot 1 is the member after it.
+    #[test]
+    fn select_party_member_index_message_0x00639fb0_a_summoned_member_takes_no_slot() {
+        let (mut w, hero, a, b) = hero_a_b();
+        w.get_mut(a)
+            .unwrap()
+            .state
+            .insert(crate::game::creature_update::IS_SUMMONED_CREATURE, 1);
+        assert_eq!(members_in_order(&w), [hero, a, b]);
+        select_slot(&mut w, 1, false);
+        assert_eq!(selection(&w), [b]);
+        assert_eq!(controlled(&w), b);
+    }
+
+    /// `JNC` at 0x00639FE3: a slot at or past the bar's members selects no one, with or without add, and sends nothing;
+    /// with a summoned member the bar is one shorter than the active list.
+    #[test]
+    fn select_party_member_index_message_0x00639fb0_a_slot_past_the_bar_selects_no_one() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.truncate_queue(0);
+        for add in [false, true] {
+            select_slot(&mut w, 3, add);
+            assert_eq!(selection(&w), [hero]);
+        }
+        w.get_mut(a)
+            .unwrap()
+            .state
+            .insert(crate::game::creature_update::IS_SUMMONED_CREATURE, 1);
+        select_slot(&mut w, 2, false);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+        assert!(on_selects(&w).is_empty());
+    }
+
+    /// A dead member keeps its slot (`RebuildBar` skips only a missing or summoned one): its slot selects no one, as
+    /// `Select` refuses it, and the slot does not pass to the member after it.
+    #[test]
+    fn select_party_member_index_message_0x00639fb0_a_dead_members_slot_selects_no_one() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.set_dead_for_test(a, true);
+        select_slot(&mut w, 1, false);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+    }
+
+    /// `MOV AL, 0x1` at 0x0063A014: the message is taken whether a member was selected or none was.
+    #[test]
+    fn select_party_member_index_message_0x00639fb0_always_takes_the_message() {
+        let (mut w, ..) = hero_a_b();
+        assert!(select_slot(&mut w, 0, false));
+        assert!(select_slot(&mut w, 3, true));
+    }
+
+    /// `CCParty::RestoreSelection` 0x00638560: a saved -1 (0x00638566 `CMP EAX,-1 / JZ`) calls nothing: a selection of
+    /// several, its control and its serial stay as the joins left them.
+    #[test]
+    fn restore_selection_0x00638560_a_saved_none_changes_nothing() {
+        let (mut w, hero, a, _) = hero_a_b();
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[a, hero],
+            true
+        ));
+        let serial = w.party_state.selection_serial;
+        restore_selected(&mut w, OBJECT_INVALID, hero);
+        assert_eq!(selection(&w), [a, hero]);
+        assert_eq!(controlled(&w), a);
+        assert_eq!(w.party_state.selection_serial, serial);
+    }
+
+    /// 0x00638570: any other id is SetSelection's, which takes any creature, in the active party or not: a creature out of
+    /// the party is made the whole selection and controlled.
+    #[test]
+    fn restore_selection_0x00638560_takes_a_creature_outside_the_party() {
+        let (mut w, hero, _, _) = hero_a_b();
+        let area = w.get(hero).unwrap().area;
+        let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::ZERO);
+        assert!(!in_party(&w, stranger));
+        restore_selected(&mut w, stranger, hero);
+        assert_eq!(selection(&w), [stranger]);
+        assert_eq!(controlled(&w), stranger);
+    }
+
+    /// 0x0063856D: the click argument pushed is 0, so a restored selection plays no Click.
+    #[test]
+    fn restore_selection_0x00638560_plays_no_click() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.interface.sounds.clear();
+        restore_selected(&mut w, a, hero);
+        assert_eq!(selection(&w), [a]);
+        assert!(w.interface.sounds.is_empty());
+    }
+
+    /// A saved id no creature has is still SetSelection's, which then leaves the selection empty: nobody is controlled.
+    #[test]
+    fn restore_selection_0x00638560_an_id_with_no_creature_empties_the_selection() {
+        let (mut w, hero, _, _) = hero_a_b();
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        restore_selected(&mut w, GONE, hero);
+        assert!(selection(&w).is_empty());
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+    }
+
+    /// A saved id already the whole selection: SetSelection returns at once (0x00636A41), so nothing is told of a change.
+    #[test]
+    fn restore_selection_0x00638560_the_selection_already_made_is_left() {
+        let (mut w, hero, _, _) = hero_a_b();
+        assert_eq!(w.party_state.selection, [hero]);
+        let serial = w.party_state.selection_serial;
+        restore_selected(&mut w, hero, hero);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(w.party_state.selection_serial, serial);
+    }
+
+    /// `CCParty::Deselect` (0x00639DB0): a creature not selected changes nothing, even where one other is selected (its own
+    /// `VectorContains` test); a selected one is taken out of several, and the only one selected cycles to the next.
+    #[test]
+    fn deselect_0x00639db0_tests_the_selection_itself() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        assert_eq!(selection(&w), [hero]);
+        w.party_state.selection_changed = false;
+        deselect(&mut w, a);
+        assert_eq!(selection(&w), [hero], "not selected: the selection stays");
+        assert!(!w.party_state.selection_changed);
+        // SetControllable(FALSE) on an unselected creature leaves the one selected (Deselect at 0x006A5F6A).
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(a), I(0)]);
+        assert_eq!(selection(&w), [hero]);
+    }
+
+    /// 0x00639DD9: a selected id whose creature is gone (`GetCreatureById` null) changes nothing: the stored list keeps it
+    /// and the others.
+    #[test]
+    fn deselect_0x00639db0_an_id_with_no_creature_changes_nothing() {
+        let (mut w, hero, a, _) = hero_a_b();
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        w.party_state.selection = vec![a, GONE, hero];
+        w.party_state.selection_changed = false;
+        deselect(&mut w, GONE);
+        assert_eq!(w.party_state.selection, [a, GONE, hero]);
+        assert!(!w.party_state.selection_changed);
+    }
+
+    /// 0x00639E0C-0x00639E13: one of several selected, not the first, is taken out, the rest in their order; control stays
+    /// with the first and the change is marked.
+    #[test]
+    fn deselect_0x00639db0_takes_one_of_several_out() {
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, a, b],
+            true
+        ));
+        w.party_state.selection_changed = false;
+        deselect(&mut w, a);
+        assert_eq!(selection(&w), [hero, b]);
+        assert_eq!(controlled(&w), hero);
+        assert!(w.party_state.selection_changed);
+    }
+
+    /// 0x00639E38: the observer run after the removal (`OnSelectionChanged` 0x00637220 -> `CCPlayer::SetControlled`
+    /// 0x0069D540) passes control to the new first when the first was taken out: both AI levels are chosen again (slot 0x154
+    /// at 0x0069D5C2 and 0x0069D5CE), the new first the controlled one's and the old a member's.
+    #[test]
+    fn deselect_0x00639db0_the_first_taken_out_passes_control_and_the_ai_levels() {
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, a, b],
+            true
+        ));
+        update_all_ai_levels(&mut w);
+        assert_eq!(ai_level(&w, hero), AI_CONTROLLED);
+        assert_eq!(ai_level(&w, a), AI_MEMBER);
+        deselect(&mut w, hero);
+        assert_eq!(selection(&w), [a, b]);
+        assert_eq!(controlled(&w), a);
+        assert_eq!(ai_level(&w, a), AI_CONTROLLED);
+        assert_eq!(ai_level(&w, hero), AI_MEMBER);
+    }
+
+    /// 0x00639DFA-0x00639DFE: the only one selected is not dropped: `CycleSelection(1)` gives the selection to the next
+    /// character; with none other it stays.
+    #[test]
+    fn deselect_0x00639db0_the_only_one_selected_cycles_on() {
+        let (mut w, hero, a, _) = hero_a_b();
+        deselect(&mut w, hero);
+        assert_eq!(selection(&w), [a]);
+        let mut alone = World::default();
+        let h = alone.hero();
+        deselect(&mut alone, h);
+        assert_eq!(selection(&alone), [h]);
+    }
+
+    /// 0x00639DE6-0x00639DFE: the count is of the selected creatures. The exe's list holds no id whose creature is gone
+    /// (`~CCCreature` 0x006BAFE0 -> `CCParty::Remove`; `RebuildSelectionIds` 0x00634260), so an id left in Paragon's stored
+    /// list by a destroyed creature is not counted: the one creature selected cycles on, and somebody stays controlled.
+    #[test]
+    fn deselect_0x00639db0_does_not_count_an_id_with_no_creature() {
+        let (mut w, _, a, b) = hero_a_b();
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        w.party_state.selection = vec![a, GONE];
+        deselect(&mut w, a);
+        assert_eq!(selection(&w), [b]);
+        assert_eq!(controlled(&w), b);
+    }
+
+    /// The death's sub-action (0x007AAC10, CALL at 0x007AB4C2) deselects a creature of the party: [`on_death`] for the hero,
+    /// the only one selected, hands control to the next character; a creature outside the party is left selected.
+    #[test]
+    fn deselect_0x00639db0_a_party_death_hands_control_on() {
+        let (mut w, hero, a, _) = hero_a_b();
+        on_death(&mut w, hero);
+        assert_eq!(selection(&w), [a]);
+        assert_eq!(controlled(&w), a);
+        let area = w.get(hero).unwrap().area;
+        let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::ZERO);
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[a, stranger],
+            true
+        ));
+        on_death(&mut w, stranger);
+        assert_eq!(selection(&w), [a, stranger]);
+    }
+
+    #[test]
+    fn selection_control_and_the_leader() {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "", here, Vec3::ZERO);
-        super::super::set_follower_state(&mut w, a, super::super::ACTIVE);
-        super::super::set_follower_state(&mut w, b, super::super::ACTIVE);
-        (w, hero, a, b)
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
+        assert_eq!(selection(&w), [hero]);
+        // A click's select: control to it, AI levels 4 and 3, ON_SELECT to it; queues kept.
+        w.add_command(hero, crate::game::commands::CommandData::default());
+        assert!(select(
+            &mut crate::scripting::functions::Functions::new(&mut w),
+            a,
+            false
+        ));
+        assert_eq!(controlled(&w), a);
+        assert_eq!(w.get(a).unwrap().state.get("ai_level"), Some(&4));
+        assert_eq!(w.get(hero).unwrap().state.get("ai_level"), Some(&3));
+        assert_eq!(w.get(hero).unwrap().commands.len(), 1);
+        let (to, q) = w.next_due_to().unwrap();
+        assert_eq!(
+            (to, q.event.kind, q.event.creator, q.event.target),
+            (a, ON_SELECT, a, a)
+        );
+        assert!(
+            q.event.objects.is_empty(),
+            "no data: creator and target alone (0x00639F34-0x00639F4A)"
+        );
+        // SetPrimaryControlled: no ON_SELECT.
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(b)]);
+        assert_eq!(controlled(&w), b);
+        assert!(w.next_due_to().is_none());
+        // Shift adds without moving control; IsControlled answers for every one selected.
+        select(&mut crate::scripting::functions::Functions::new(&mut w), hero, true);
+        assert_eq!(selection(&w), [b, hero]);
+        assert_eq!(call(&mut w, hero, IS_CONTROLLED, &[O(hero)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, IS_CONTROLLED, &[O(a)]), [I(0)]);
+        select(&mut crate::scripting::functions::Functions::new(&mut w), hero, true);
+        assert_eq!(selection(&w), [b]);
+        // Select all, and back to the first selected.
+        select_all(&mut w);
+        assert_eq!(selection(&w), [b, hero, a]);
+        select_all(&mut w);
+        assert_eq!(selection(&w), [b]);
+        // The next character, past the uncontrollable; the only one deselected gives way.
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(hero), I(0)]);
+        select_next(&mut w, 1);
+        assert_eq!(controlled(&w), a);
+        deselect(&mut w, a);
+        assert_eq!(controlled(&w), b);
+        // SetPartyLeader leads without control, and heads the party's order.
+        call(&mut w, hero, SET_PARTY_LEADER, &[O(a)]);
+        assert_eq!(call(&mut w, hero, GET_PARTY_LEADER, &[]), [O(a)]);
+        assert_eq!(controlled(&w), b);
+        assert_eq!(members_in_order(&w), [a, hero, b]);
     }
 
-    /// A party of three with the hero and `a` selected, and two foes `x` and `y` in their area: (world, hero, a, b, x, y).
-    fn marker_party() -> (World, u32, u32, u32, u32, u32) {
-        let (mut w, hero, a, b) = party_of_three();
-        let here = w.get(hero).unwrap().area;
-        let x = w.add(ObjectType::Creature, "x", "", here, Vec3::ZERO);
-        let y = w.add(ObjectType::Creature, "y", "", here, Vec3::ZERO);
-        assert!(set_selection_list(&mut w, &[hero, a], true));
-        (w, hero, a, b, x, y)
-    }
-
-    fn attack(w: &mut World, member: u32, target: u32) {
-        w.get_mut(member).unwrap().creature.attack_target = Some(target);
-    }
-
-    fn marked(w: &World, c: u32) -> bool {
-        w.get(c).unwrap().creature.cursor_targeted
-    }
-
-    /// 0x007127FE, 0x00712810: every selected member attacking one creature sets its +0xA10 and keeps it as the marked id.
     #[test]
-    fn update_selected_target_marker_0x00712700_marks_the_common_target() {
-        let (mut w, hero, a, _, x, y) = marker_party();
-        attack(&mut w, hero, x);
-        attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
-        assert!(marked(&w, x));
-        assert!(!marked(&w, y));
-        assert_eq!(w.interface.marked_target, Some(x));
-    }
-
-    /// 0x007127FE then 0x0071280B: a new common target is marked and the old one cleared.
-    #[test]
-    fn update_selected_target_marker_0x00712700_moves_the_mark_to_a_new_target() {
-        let (mut w, hero, a, _, x, y) = marker_party();
-        attack(&mut w, hero, x);
-        attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
-        attack(&mut w, hero, y);
-        attack(&mut w, a, y);
-        update_selected_target_marker(&mut w, None);
-        assert!(marked(&w, y));
-        assert!(!marked(&w, x));
-        assert_eq!(w.interface.marked_target, Some(y));
-    }
-
-    /// 0x007127BA (the targets differ): the common target is -1, the old mark is cleared and none is set.
-    #[test]
-    fn update_selected_target_marker_0x00712700_differing_targets_clear_the_mark() {
-        let (mut w, hero, a, _, x, y) = marker_party();
-        attack(&mut w, hero, x);
-        attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
-        attack(&mut w, a, y);
-        update_selected_target_marker(&mut w, None);
-        assert!(!marked(&w, x) && !marked(&w, y), "they differ");
-        assert_eq!(w.interface.marked_target, None);
-    }
-
-    /// 0x00712775 (no one selected): the common target is -1, the old mark is cleared and none is set.
-    #[test]
-    fn update_selected_target_marker_0x00712700_no_selection_clears_the_mark() {
-        let (mut w, hero, a, _, x, _) = marker_party();
-        attack(&mut w, hero, x);
-        attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
-        assert!(marked(&w, x), "fixture: marked");
+    fn the_selection_starts_as_the_hero_and_is_never_the_hero_by_default() {
+        // A world started directly (the load's stand-in) selects the hero, led by it.
+        let mut w = World::default();
+        let hero = w.hero();
+        assert_eq!(w.party_state.selection, [hero]);
+        assert_eq!(controlled(&w), hero);
+        assert_eq!(leader(&w), hero);
+        // A new game's join, as chargen's end makes it, from an empty selection: [hero], leader hero.
         w.party_state.selection.clear();
-        update_selected_target_marker(&mut w, None);
-        assert!(!marked(&w, x), "no one selected");
-        assert_eq!(w.interface.marked_target, None);
+        w.party_state.leader = OBJECT_INVALID;
+        assert_eq!(selection(&w), Vec::<u32>::new());
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(OBJECT_INVALID)]);
+        join_new_game(&mut w);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+        assert_eq!(w.party_state.leader, hero);
+        // A load's restore: the saved character, with none (-1) leaving the selection alone.
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        restore_selected(&mut w, OBJECT_INVALID, hero);
+        assert_eq!(selection(&w), [hero]);
+        restore_selected(&mut w, a, hero);
+        assert_eq!(selection(&w), [a]);
+        assert_eq!(leader(&w), hero);
     }
 
-    /// `AttackTarget` (0x0070B980): a dead member's target is -1, which breaks the agreement.
     #[test]
-    fn update_selected_target_marker_0x00712700_a_dead_members_target_is_none() {
-        let (mut w, hero, a, _, x, _) = marker_party();
-        attack(&mut w, hero, x);
-        attack(&mut w, a, x);
-        crate::test_support::set_health(&mut w, a, 0.0);
-        update_selected_target_marker(&mut w, None);
-        assert!(!marked(&w, x));
-        assert_eq!(w.interface.marked_target, None);
+    fn the_hero_dying_selected_passes_control() {
+        // A new game: the hero selected by the join. The hero falling with a member standing
+        // gives the member control (the Korcari Wilds); the leader stays the hero.
+        let mut w = World::default();
+        let hero = w.hero();
+        w.party_state.selection.clear();
+        join_new_game(&mut w);
+        let jory = w.add(ObjectType::Creature, "pre100cr_jory", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(jory), I(ACTIVE)]);
+        assert_eq!(selection(&w), [hero]);
+        w.set_dead_for_test(hero, true);
+        on_death(&mut w, hero);
+        assert_eq!(selection(&w), [jory]);
+        assert_eq!(controlled(&w), jory);
+        assert_eq!(leader(&w), hero);
     }
 
-    /// `GetSelectionFiltered(MARKER_FILTER)` (0x00712750): a member whose effects carry the flag is left out, so the rest's
-    /// target is marked though it attacks another.
     #[test]
-    fn update_selected_target_marker_0x00712700_a_filtered_member_is_left_out() {
-        let (mut w, hero, a, _, x, y) = marker_party();
-        attack(&mut w, hero, x);
-        attack(&mut w, a, y);
-        update_selected_target_marker(&mut w, None);
-        assert!(!marked(&w, x), "fixture: they differ");
-        w.get_mut(a).unwrap().effects.push(crate::game::effects::EffectData {
-            flags: MARKER_FILTER,
-            ..crate::game::effects::EffectData::default()
-        });
-        update_selected_target_marker(&mut w, None);
-        assert!(marked(&w, x));
-        assert!(!marked(&w, y));
+    fn with_everyone_dead_the_corpse_stays_selected() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let jory = w.add(ObjectType::Creature, "pre100cr_jory", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(jory), I(ACTIVE)]);
+        // A member that is uncontrollable is passed over, so no one qualifies.
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(jory), I(0)]);
+        w.set_dead_for_test(hero, true);
+        on_death(&mut w, hero);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+        // Both dead, the last selected one stays selected.
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(jory), I(1)]);
+        w.set_dead_for_test(jory, true);
+        on_death(&mut w, hero);
+        assert_eq!(controlled(&w), hero);
+        // Several selected: the dead one is only taken out.
+        w.party_state.selection = vec![hero, jory];
+        on_death(&mut w, hero);
+        assert_eq!(selection(&w), [jory]);
     }
 
-    /// 0x007127DA: the target already marked writes nothing, so a byte cleared elsewhere stays clear.
     #[test]
-    fn update_selected_target_marker_0x00712700_the_same_target_writes_nothing() {
-        let (mut w, hero, a, _, x, _) = marker_party();
-        attack(&mut w, hero, x);
-        attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
-        w.get_mut(x).unwrap().creature.cursor_targeted = false;
-        update_selected_target_marker(&mut w, None);
-        assert!(!marked(&w, x));
-        assert_eq!(w.interface.marked_target, Some(x));
+    fn controlled_creature_id_0x00606f10_is_the_controlled_creature_not_the_hero() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        set_selection(&mut w, a, false);
+        assert_eq!(controlled(&w), a);
+        // GetMainControlled reads the same field the callers of 0x00606F10 do.
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(a)]);
+        // Several selected: the first is the controlled one.
+        w.party_state.selection = vec![a, hero];
+        assert_eq!(controlled(&w), a);
     }
 
-    /// 0x007127F8 (`GetCreatureById` null): a placeable target sets no byte but is kept as the marked id, the creature
-    /// before cleared; back to that creature, it is marked again.
     #[test]
-    fn update_selected_target_marker_0x00712700_a_placeable_target_is_kept_but_not_marked() {
-        let (mut w, hero, a, _, x, _) = marker_party();
-        let here = w.get(hero).unwrap().area;
-        let chest = w.add(ObjectType::Placeable, "chest", "", here, Vec3::ZERO);
-        attack(&mut w, hero, x);
-        attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
-        attack(&mut w, hero, chest);
-        attack(&mut w, a, chest);
-        update_selected_target_marker(&mut w, None);
-        assert!(!marked(&w, x));
-        assert!(!marked(&w, chest));
-        assert_eq!(w.interface.marked_target, Some(chest));
-        attack(&mut w, hero, x);
-        attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
-        assert!(marked(&w, x));
+    fn controlled_creature_id_0x00606f10_is_minus_one_with_nobody_controlled() {
+        let mut w = World::default();
+        let hero = w.hero();
+        w.party_state.selection.clear();
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+        assert_eq!(controlled(&w), u32::MAX); // the engine's -1
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(OBJECT_INVALID)]);
     }
 
-    /// The byte is written only by the update (0x007127FE, 0x0071280B): between updates it holds, though the targets change.
     #[test]
-    fn update_selected_target_marker_0x00712700_the_mark_holds_between_updates() {
-        let (mut w, hero, a, _, x, y) = marker_party();
-        attack(&mut w, hero, x);
-        attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
-        attack(&mut w, hero, y);
-        attack(&mut w, a, y);
-        assert!(marked(&w, x));
-        assert!(!marked(&w, y));
+    fn get_controlled_creature_0x00694990_is_the_selected_creature_not_the_hero() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        w.party_state.selection = vec![a, hero];
+        assert_eq!(controlled(&w), a);
+    }
+
+    #[test]
+    fn get_controlled_creature_0x00694990_is_null_with_nobody_selected() {
+        let mut w = World::default();
+        w.party_state.selection.clear();
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+    }
+
+    #[test]
+    fn get_controlled_creature_0x00694990_is_a_creature_alone() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
+        // An id naming no creature (GetCreatureById 0x005D58C0 gives null for it): nobody.
+        w.party_state.selection = vec![p];
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+        // A selected creature since destroyed: nobody either.
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        w.party_state.selection = vec![a];
+        w.destroy(a);
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+    }
+
+    #[test]
+    fn an_empty_selection_means_nobody_is_controlled() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        // Both uncontrollable: the sole selected hero is kept by Deselect (it is the only one left).
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(a), I(0)]);
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(hero), I(0)]);
+        assert_eq!(controlled(&w), hero);
+        // A selection set empty (a load's saved none with no joiner): nobody, and no cycling.
+        w.party_state.selection.clear();
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+        assert!(selection(&w).is_empty());
+        select_next(&mut w, 1);
+        select_all(&mut w);
+        assert_eq!(call(&mut w, hero, IS_CONTROLLED, &[O(hero)]), [I(0)]);
+        // SetControllable(FALSE) on the sole selected: Deselect passes control to the next living controllable.
+        let mut w = World::default();
+        let hero = w.hero();
+        w.party_state.selection = vec![hero];
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(hero), I(0)]);
+        // a is controllable and alive: it is the controlled.
+        assert_eq!(controlled(&w), a);
+    }
+
+    #[test]
+    fn control_passes_on_leaving_the_party_and_dying() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
+        // The controlled creature leaving the active party: the active party's first is selected.
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(a)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(AVAILABLE)]);
+        assert_eq!(selection(&w), [hero]);
+        // A selected one dying is deselected; the only one selected gives way to the next.
+        select(&mut crate::scripting::functions::Functions::new(&mut w), b, false);
+        select(&mut crate::scripting::functions::Functions::new(&mut w), hero, true);
+        on_death(&mut w, hero);
+        assert_eq!(selection(&w), [b]);
+        w.set_dead_for_test(b, true);
+        on_death(&mut w, b);
+        // The only one selected, dead: the next character alive (the hero) is selected.
+        assert_eq!(controlled(&w), hero);
+        // Joining the active party activates; the sole member can't be made INVALID.
+        w.get_mut(a).unwrap().active = false;
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        assert!(w.get(a).unwrap().active);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(hero), I(0)]);
+        assert!(in_pool(&w, hero));
     }
 
     /// A box select replaces the whole selection in the order given, and a list naming something that is no creature
@@ -1047,11 +1524,11 @@ mod tests {
     fn a_box_select_replaces_the_selection_whole_or_not_at_all() {
         let (mut w, hero, a, b) = party_of_three();
         assert!(set_selection_list(&mut w, &[b, a, b], true));
-        assert_eq!(super::super::selection(&w), [b, a]);
-        assert_eq!(super::super::controlled(&w), b);
+        assert_eq!(crate::game::party::selection::selection(&w), [b, a]);
+        assert_eq!(crate::game::party::selection::controlled(&w), b);
         assert!(!set_selection_list(&mut w, &[hero, 0x7fff_0000], true));
         assert!(!set_selection_list(&mut w, &[], true));
-        assert_eq!(super::super::selection(&w), [b, a]);
+        assert_eq!(crate::game::party::selection::selection(&w), [b, a]);
     }
 
     /// 0x0063563C-0x00635657: an empty list answers false and touches neither list nor control, even with clearFirst.
@@ -1062,8 +1539,8 @@ mod tests {
         w.party_state.selection_changed = false;
         assert!(!set_selection_list(&mut w, &[], true));
         assert!(!set_selection_list(&mut w, &[], false));
-        assert_eq!(super::super::selection(&w), [b, a]);
-        assert_eq!(super::super::controlled(&w), b);
+        assert_eq!(crate::game::party::selection::selection(&w), [b, a]);
+        assert_eq!(crate::game::party::selection::controlled(&w), b);
         assert!(!w.party_state.selection_changed);
     }
 
@@ -1078,8 +1555,8 @@ mod tests {
         w.party_state.selection_changed = false;
         assert!(!set_selection_list(&mut w, &[b, GONE], true));
         assert!(!set_selection_list(&mut w, &[hero, b, GONE], false));
-        assert_eq!(super::super::selection(&w), [a]);
-        assert_eq!(super::super::controlled(&w), a);
+        assert_eq!(crate::game::party::selection::selection(&w), [a]);
+        assert_eq!(crate::game::party::selection::controlled(&w), a);
         assert!(!w.party_state.selection_changed);
     }
 
@@ -1090,7 +1567,7 @@ mod tests {
         let (mut w, hero, a, b) = party_of_three();
         assert!(set_selection_list(&mut w, &[hero, a], true));
         assert!(set_selection_list(&mut w, &[b, a, b, a], true));
-        assert_eq!(super::super::selection(&w), [b, a]);
+        assert_eq!(crate::game::party::selection::selection(&w), [b, a]);
     }
 
     /// 0x006356AC (clearFirst 0 skips the clear): the old selection stays in front and only the ids not already selected
@@ -1100,8 +1577,8 @@ mod tests {
         let (mut w, hero, a, b) = party_of_three();
         assert!(set_selection_list(&mut w, &[a], true));
         assert!(set_selection_list(&mut w, &[b, a, hero], false));
-        assert_eq!(super::super::selection(&w), [a, b, hero]);
-        assert_eq!(super::super::controlled(&w), a);
+        assert_eq!(crate::game::party::selection::selection(&w), [a, b, hero]);
+        assert_eq!(crate::game::party::selection::controlled(&w), a);
     }
 
     /// 0x00635849 (slot +0x24 of +0x194, `OnSelectionChanged` 0x00637220 -> `CCPlayer::SetControlled` 0x0069D540): control
@@ -1110,13 +1587,16 @@ mod tests {
     fn set_selection_0x00635630_control_passes_to_the_first_with_the_ai_levels() {
         let (mut w, hero, a, _) = party_of_three();
         w.set_dead_for_test(a, false);
-        super::super::update_all_ai_levels(&mut w);
-        assert_eq!(super::super::ai_level(&w, hero), super::super::AI_CONTROLLED);
-        assert_eq!(super::super::ai_level(&w, a), super::super::AI_MEMBER);
+        crate::ai::ai_level::update_all_ai_levels(&mut w);
+        assert_eq!(
+            crate::ai::ai_level::ai_level(&w, hero),
+            crate::ai::ai_level::AI_CONTROLLED
+        );
+        assert_eq!(crate::ai::ai_level::ai_level(&w, a), crate::ai::ai_level::AI_MEMBER);
         assert!(set_selection_list(&mut w, &[a, hero], true));
-        assert_eq!(super::super::controlled(&w), a);
-        assert_eq!(super::super::ai_level(&w, a), super::super::AI_CONTROLLED);
-        assert_eq!(super::super::ai_level(&w, hero), super::super::AI_MEMBER);
+        assert_eq!(crate::game::party::selection::controlled(&w), a);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, a), crate::ai::ai_level::AI_CONTROLLED);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, hero), crate::ai::ai_level::AI_MEMBER);
     }
 
     /// The observer's `SetControlled` (0x0069D5D2-0x0069D5DC): where the new first stands in another area, that area is made
@@ -1130,8 +1610,8 @@ mod tests {
         w.get_mut(p).unwrap().state.insert("health", 1);
         w.get_mut(p).unwrap().state.insert("ai_level", 0);
         assert!(set_selection_list(&mut w, &[b], true));
-        assert_eq!(super::super::controlled(&w), b);
-        assert_eq!(super::super::ai_level(&w, p), 1);
+        assert_eq!(crate::game::party::selection::controlled(&w), b);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, p), 1);
     }
 
     /// 0x0063583A-0x00635849 runs on every list that passed the lookup: one that adds nothing still runs the observer
@@ -1143,8 +1623,8 @@ mod tests {
         w.party_state.selection_changed = false;
         assert!(set_selection_list(&mut w, &[a, hero], false));
         assert!(w.party_state.selection_changed);
-        assert_eq!(super::super::selection(&w), [hero, a]);
-        assert_eq!(super::super::controlled(&w), hero);
+        assert_eq!(crate::game::party::selection::selection(&w), [hero, a]);
+        assert_eq!(crate::game::party::selection::controlled(&w), hero);
     }
 
     /// 0x0063584D: a list whose every id is a creature answers true.
@@ -1161,7 +1641,7 @@ mod tests {
     fn rebuild_selected_creatures_0x00635b40_keeps_the_ids_order() {
         let (mut w, hero, a, b) = party_of_three();
         assert!(set_selection_list(&mut w, &[b, hero, a], true));
-        assert_eq!(super::super::selection(&w), [b, hero, a]);
+        assert_eq!(crate::game::party::selection::selection(&w), [b, hero, a]);
     }
 
     /// An id whose creature is gone is left out, and the ids after it still come through (0x00635AF5 skips the push).
@@ -1170,7 +1650,7 @@ mod tests {
         let (mut w, hero, a, b) = party_of_three();
         assert!(set_selection_list(&mut w, &[a, b, hero], true));
         w.destroy(b);
-        assert_eq!(super::super::selection(&w), [a, hero]);
+        assert_eq!(crate::game::party::selection::selection(&w), [a, hero]);
     }
 
     /// The list is rebuilt whole, not added to: a creature no longer selected is not in it (the Clear at 0x00635AA5).
@@ -1179,7 +1659,7 @@ mod tests {
         let (mut w, hero, a, b) = party_of_three();
         assert!(set_selection_list(&mut w, &[a, b], true));
         assert!(set_selection_list(&mut w, &[hero], true));
-        assert_eq!(super::super::selection(&w), [hero]);
+        assert_eq!(crate::game::party::selection::selection(&w), [hero]);
     }
 
     /// With no ids selected the creatures are none (the size test at 0x00635AB9 after the Clear).
@@ -1187,424 +1667,7 @@ mod tests {
     fn rebuild_selected_creatures_0x00635b40_of_no_ids_is_empty() {
         let (mut w, _, _, _) = party_of_three();
         w.party_state.selection.clear();
-        assert!(super::super::selection(&w).is_empty());
-    }
-
-    /// 0x00712589: the box begins once twice the horizontal distance exceeds 7, 4 pixels either way across.
-    #[test]
-    fn begin_drag_select_0x0070bdb0_begins_four_pixels_across() {
-        assert_eq!(DRAG_SELECT_BEGIN, 7);
-        assert!(begin_drag_select([100, 50], [104, 50]));
-        assert!(begin_drag_select([100, 50], [96, 50]));
-        assert!(begin_drag_select([100, 50], [140, 90]));
-    }
-
-    /// 0x0071258C: three pixels across (twice is 6) is no drag, and the vertical distance is never read (0x0071257A).
-    #[test]
-    fn begin_drag_select_0x0070bdb0_not_under_four_pixels_nor_up_or_down() {
-        assert!(!begin_drag_select([100, 50], [100, 50]));
-        assert!(!begin_drag_select([100, 50], [103, 50]));
-        assert!(!begin_drag_select([100, 50], [97, 50]));
-        assert!(!begin_drag_select([100, 50], [100, 500]));
-        assert!(!begin_drag_select([100, 50], [103, -400]));
-    }
-
-    /// The box begun is given its corners the same frame (0x007126F2): the least and greatest of the start and the cursor,
-    /// whichever way the drag goes, not the zero-size box at the start BeginDragSelect sets (0x0070BDE3).
-    #[test]
-    fn begin_drag_select_0x0070bdb0_box_spans_the_start_and_cursor_the_same_frame() {
-        let (start, cursor) = ([100, 50], [104, 20]);
-        assert!(begin_drag_select(start, cursor));
-        assert_eq!(drag_select_corners(start, cursor), ([100, 20], [104, 50]));
-        assert_eq!(drag_select_corners([10, 90], [60, 30]), ([10, 30], [60, 90]));
-        assert_eq!(drag_select_corners([60, 30], [10, 90]), ([10, 30], [60, 90]));
-        // Through the caller: the frame that begins shows the box between the two points, and rebuilds no list
-        // (0x00712599 jumps past 0x007125B7), a member inside it or not.
-        let (mut w, hero, ..) = party_of_three();
-        let points = [(hero, [102, 30])];
-        let mut d = DragSelect::default();
-        assert_eq!(d.update_drag_select(&mut w, true, start, false, seen_at(&points)), None);
-        assert_eq!(
-            d.update_drag_select(&mut w, true, cursor, false, seen_at(&points)),
-            Some(([100, 20], [104, 50]))
-        );
-        assert!(d.dragging());
-        assert!(d.inside().is_empty());
-    }
-
-    /// The dragging flag set (0x0070BDB5) holds while the hold lasts, the cursor back at the start or not: only the
-    /// release clears it (0x00712613).
-    #[test]
-    fn begin_drag_select_0x0070bdb0_drag_holds_until_the_release() {
-        let (mut w, ..) = party_of_three();
-        let mut d = DragSelect::default();
-        d.update_drag_select(&mut w, true, [100, 50], false, |_| None);
-        assert!(!d.dragging());
-        d.update_drag_select(&mut w, true, [104, 50], false, |_| None);
-        assert!(d.dragging());
-        assert!(!begin_drag_select([100, 50], [100, 50]));
-        assert_eq!(
-            d.update_drag_select(&mut w, true, [100, 50], false, |_| None),
-            Some(([100, 50], [100, 50]))
-        );
-        assert!(d.dragging());
-        assert_eq!(d.update_drag_select(&mut w, false, [100, 50], false, |_| None), None);
-        assert!(!d.dragging());
-    }
-
-    /// The box the drag begins holds what `RebuildDragSelection` (0x007121E0) takes between the same two points.
-    #[test]
-    fn begin_drag_select_0x0070bdb0_box_is_the_one_the_list_is_built_from() {
-        let (w, hero, a, b) = party_of_three();
-        let (start, cursor) = ([90, 120], [10, 20]);
-        assert!(begin_drag_select(start, cursor));
-        let (low, high) = drag_select_corners(start, cursor);
-        let points = [(hero, low), (a, [high[0] - 1, high[1] - 1]), (b, high)];
-        assert_eq!(
-            rebuild_drag_selection(&w, start, cursor, seen_at(&points), false),
-            [hero, a]
-        );
-    }
-
-    /// One frame of the box select, the inclusive input up.
-    fn drag_frame(
-        d: &mut DragSelect,
-        w: &mut World,
-        held: bool,
-        cursor: [i32; 2],
-        points: &[(u32, [i32; 2])],
-    ) -> Option<([i32; 2], [i32; 2])> {
-        d.update_drag_select(w, held, cursor, false, seen_at(points))
-    }
-
-    /// 0x0071254C: the first held frame with no start takes the cursor; the box stays hidden and, the start being that same
-    /// cursor, no drag begins.
-    #[test]
-    fn update_drag_select_0x00712450_first_hold_takes_the_start() {
-        let (mut w, ..) = party_of_three();
-        let mut d = DragSelect::default();
-        assert!(!d.has_start());
-        assert_eq!(drag_frame(&mut d, &mut w, true, [100, 50], &[]), None);
-        assert!(d.has_start() && !d.dragging());
-        // The start is the first frame's cursor: 3 across from it is no drag, 4 is.
-        assert_eq!(drag_frame(&mut d, &mut w, true, [103, 50], &[]), None);
-        assert!(!d.dragging());
-        assert_eq!(
-            drag_frame(&mut d, &mut w, true, [104, 70], &[]),
-            Some(([100, 50], [104, 70]))
-        );
-    }
-
-    /// 0x00712589: once twice the horizontal distance exceeds 7 the drag begins, and the box is shown that frame between
-    /// the start and the cursor (0x007126F2); under it, hidden with the start kept, x alone compared (0x0071257A).
-    #[test]
-    fn update_drag_select_0x00712450_begins_and_shows_the_box_four_pixels_across() {
-        let (mut w, ..) = party_of_three();
-        let mut d = DragSelect::default();
-        drag_frame(&mut d, &mut w, true, [100, 50], &[]);
-        assert_eq!(drag_frame(&mut d, &mut w, true, [101, 400], &[]), None);
-        assert_eq!(drag_frame(&mut d, &mut w, true, [97, 0], &[]), None);
-        assert!(!d.dragging());
-        assert_eq!(
-            drag_frame(&mut d, &mut w, true, [96, 10], &[]),
-            Some(([96, 10], [100, 50]))
-        );
-        assert!(d.dragging());
-        // The drag holds as the pointer comes back within the 4 pixels.
-        assert_eq!(
-            drag_frame(&mut d, &mut w, true, [100, 60], &[]),
-            Some(([100, 50], [100, 60]))
-        );
-        assert!(d.dragging());
-    }
-
-    /// The begin frame takes the start-less branch (0x00712507 not taken): no rebuild, nothing marked; the next held frame
-    /// rebuilds (0x007125B7) and marks (0x007125C5).
-    #[test]
-    fn update_drag_select_0x00712450_begin_frame_marks_nothing() {
-        let (mut w, hero, a, _) = party_of_three();
-        let points = [(hero, [10, 10]), (a, [20, 20])];
-        let mut d = DragSelect::default();
-        drag_frame(&mut d, &mut w, true, [0, 0], &points);
-        assert!(drag_frame(&mut d, &mut w, true, [50, 50], &points).is_some());
-        assert!(d.dragging());
-        assert!(d.inside().is_empty());
-        drag_frame(&mut d, &mut w, true, [50, 50], &points);
-        assert_eq!(d.inside(), [hero, a]);
-    }
-
-    /// While held the list is rebuilt each frame from the start and the cursor, the old marks replaced (0x007125AB-0x007125C5).
-    #[test]
-    fn update_drag_select_0x00712450_rebuilds_and_marks_while_held() {
-        let (mut w, hero, a, b) = party_of_three();
-        let points = [(hero, [10, 10]), (a, [30, 30]), (b, [200, 200])];
-        let mut d = DragSelect::default();
-        drag_frame(&mut d, &mut w, true, [0, 0], &points);
-        drag_frame(&mut d, &mut w, true, [20, 20], &points);
-        drag_frame(&mut d, &mut w, true, [20, 20], &points);
-        assert_eq!(d.inside(), [hero]);
-        drag_frame(&mut d, &mut w, true, [40, 40], &points);
-        assert_eq!(d.inside(), [hero, a]);
-        // Back over a smaller box: the one left out is no longer marked.
-        drag_frame(&mut d, &mut w, true, [5, 5], &points);
-        assert!(d.inside().is_empty());
-    }
-
-    /// The release: marks cleared (0x007125CF), the list replaces the selection (0x00712603), the drag ends with no start
-    /// (0x00712608-0x0071261F) and the box is hidden (0x00712625).
-    #[test]
-    fn update_drag_select_0x00712450_release_replaces_the_selection() {
-        let (mut w, hero, a, b) = party_of_three();
-        assert!(set_selection_list(&mut w, &[hero], true));
-        let points = [(hero, [500, 500]), (a, [10, 10]), (b, [20, 20])];
-        let mut d = DragSelect::default();
-        drag_frame(&mut d, &mut w, true, [0, 0], &points);
-        drag_frame(&mut d, &mut w, true, [50, 50], &points);
-        drag_frame(&mut d, &mut w, true, [50, 50], &points);
-        assert_eq!(drag_frame(&mut d, &mut w, false, [50, 50], &points), None);
-        assert_eq!(super::super::selection(&w), [a, b]);
-        assert_eq!(super::super::controlled(&w), a);
-        assert!(!d.dragging() && !d.has_start());
-        assert!(d.inside().is_empty());
-    }
-
-    /// An empty list at the release changes nothing (0x007125F8): a box never deselects.
-    #[test]
-    fn update_drag_select_0x00712450_empty_release_keeps_the_selection() {
-        let (mut w, hero, a, _) = party_of_three();
-        assert!(set_selection_list(&mut w, &[hero, a], true));
-        let mut d = DragSelect::default();
-        drag_frame(&mut d, &mut w, true, [0, 0], &[]);
-        drag_frame(&mut d, &mut w, true, [50, 50], &[]);
-        drag_frame(&mut d, &mut w, true, [50, 50], &[]);
-        assert_eq!(drag_frame(&mut d, &mut w, false, [50, 50], &[]), None);
-        assert_eq!(super::super::selection(&w), [hero, a]);
-        assert!(!d.dragging());
-    }
-
-    /// The list outlives the release: a drag begun and released the next frame, never rebuilt, hands the last drag's list
-    /// to SetSelection again (0x00712603 with 0x00C36018 as it was).
-    #[test]
-    fn update_drag_select_0x00712450_drag_released_unbuilt_gives_the_last_list() {
-        let (mut w, hero, a, b) = party_of_three();
-        let points = [(hero, [500, 500]), (a, [10, 10]), (b, [500, 500])];
-        let mut d = DragSelect::default();
-        drag_frame(&mut d, &mut w, true, [0, 0], &points);
-        drag_frame(&mut d, &mut w, true, [50, 50], &points);
-        drag_frame(&mut d, &mut w, true, [50, 50], &points);
-        drag_frame(&mut d, &mut w, false, [50, 50], &points);
-        assert_eq!(super::super::selection(&w), [a]);
-        assert!(set_selection_list(&mut w, &[hero, b], true));
-        // A second drag over nobody, begun and at once released.
-        drag_frame(&mut d, &mut w, true, [300, 300], &[]);
-        drag_frame(&mut d, &mut w, true, [350, 350], &[]);
-        assert!(d.dragging());
-        drag_frame(&mut d, &mut w, false, [350, 350], &[]);
-        assert_eq!(super::super::selection(&w), [a]);
-    }
-
-    /// No drag and no hold: the marks are cleared (0x00712639) and the start dropped (0x0071263E-0x0071264F), so the next
-    /// hold takes a new start.
-    #[test]
-    fn update_drag_select_0x00712450_no_hold_drops_the_start() {
-        let (mut w, ..) = party_of_three();
-        let mut d = DragSelect::default();
-        drag_frame(&mut d, &mut w, true, [100, 50], &[]);
-        assert_eq!(drag_frame(&mut d, &mut w, false, [100, 50], &[]), None);
-        assert!(!d.has_start());
-        // A new hold at 200: 4 across from the old start is now no drag.
-        drag_frame(&mut d, &mut w, true, [200, 50], &[]);
-        assert_eq!(
-            drag_frame(&mut d, &mut w, true, [104, 50], &[]),
-            Some(([104, 50], [200, 50]))
-        );
-        let mut e = DragSelect::default();
-        drag_frame(&mut e, &mut w, true, [100, 50], &[]);
-        drag_frame(&mut e, &mut w, false, [100, 50], &[]);
-        drag_frame(&mut e, &mut w, true, [200, 50], &[]);
-        assert_eq!(drag_frame(&mut e, &mut w, true, [202, 50], &[]), None);
-        assert!(!e.dragging());
-    }
-
-    /// A start at the sentinel is no start (0x0071251B-0x0071252E): the next held frame takes the cursor again.
-    #[test]
-    fn update_drag_select_0x00712450_a_start_at_the_sentinel_is_taken_again() {
-        let (mut w, ..) = party_of_three();
-        let mut d = DragSelect::default();
-        drag_frame(&mut d, &mut w, true, NO_DRAG_START, &[]);
-        assert!(!d.has_start());
-        // Taken as the start, not tested against the sentinel (which would begin: 2 * 101 > 7).
-        assert_eq!(drag_frame(&mut d, &mut w, true, [100, -1], &[]), None);
-        assert!(d.has_start() && !d.dragging());
-    }
-
-    /// With the inclusive input the rebuild keeps those already selected, wherever they are (0x007125B7 ->
-    /// `RebuildDragSelection`'s IsDown(0x31) at 0x0071220F), and the release keeps them.
-    #[test]
-    fn update_drag_select_0x00712450_inclusive_keeps_the_selected() {
-        let (mut w, hero, a, b) = party_of_three();
-        assert!(set_selection_list(&mut w, &[b], true));
-        let points = [(hero, [10, 10]), (a, [500, 500]), (b, [500, 500])];
-        let mut d = DragSelect::default();
-        for cursor in [[0, 0], [50, 50], [50, 50]] {
-            d.update_drag_select(&mut w, true, cursor, true, seen_at(&points));
-        }
-        assert_eq!(d.inside(), [hero, b]);
-        d.update_drag_select(&mut w, false, [50, 50], true, seen_at(&points));
-        assert_eq!(super::super::selection(&w), [hero, b]);
-    }
-
-    /// A projection of the listed creatures to the given pixels; any other is unseen.
-    fn seen_at(points: &[(u32, [i32; 2])]) -> impl Fn(u32) -> Option<[i32; 2]> + '_ {
-        move |m| points.iter().find(|(o, _)| *o == m).map(|(_, p)| *p)
-    }
-
-    /// 0x0071222E clears the list before it is filled: with no member in the box and no inclusive key, the list is empty.
-    #[test]
-    fn rebuild_drag_selection_0x007121e0_with_none_in_the_box_is_empty() {
-        let (mut w, hero, a, b) = party_of_three();
-        assert!(set_selection_list(&mut w, &[hero, a, b], true));
-        let far = [(hero, [500, 500]), (a, [600, 600]), (b, [700, 700])];
-        assert!(rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&far), false).is_empty());
-    }
-
-    /// The members come in the party's order (+0x234), not the order they are projected or selected, each once.
-    #[test]
-    fn rebuild_drag_selection_0x007121e0_keeps_the_partys_order_once_each() {
-        let (mut w, hero, a, b) = party_of_three();
-        assert!(set_selection_list(&mut w, &[b, a], true));
-        let points = [(b, [10, 10]), (a, [20, 20]), (hero, [30, 30])];
-        assert_eq!(
-            rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), true),
-            [hero, a, b]
-        );
-    }
-
-    /// A dead member (ForScript_IsDead, 0x00712338) is never taken: not in the box, not selected with the inclusive key.
-    #[test]
-    fn rebuild_drag_selection_0x007121e0_never_takes_a_dead_member() {
-        let (mut w, hero, a, b) = party_of_three();
-        assert!(set_selection_list(&mut w, &[a], true));
-        w.set_dead_for_test(a, true);
-        w.set_dead_for_test(b, true);
-        let points = [(hero, [10, 10]), (a, [10, 10]), (b, [10, 10])];
-        assert_eq!(
-            rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), true),
-            [hero]
-        );
-    }
-
-    /// The box is the two points' least corner and their spans (0x00712251-0x00712297): a drag in any direction makes it.
-    #[test]
-    fn rebuild_drag_selection_0x007121e0_makes_the_same_box_in_every_direction() {
-        let (w, hero, a, b) = party_of_three();
-        let points = [(hero, [50, 50]), (a, [5, 50]), (b, [50, 150])];
-        for (start, cursor) in [
-            ([10, 20], [90, 120]),
-            ([90, 120], [10, 20]),
-            ([10, 120], [90, 20]),
-            ([90, 20], [10, 120]),
-        ] {
-            assert_eq!(
-                rebuild_drag_selection(&w, start, cursor, seen_at(&points), false),
-                [hero],
-                "{start:?} to {cursor:?}"
-            );
-        }
-    }
-
-    /// The box is half-open (0x007123B4, no margin): the left and top edges are in it, left + width and top + height not.
-    #[test]
-    fn rebuild_drag_selection_0x007121e0_box_is_half_open() {
-        let (w, hero, a, b) = party_of_three();
-        let edges = [(hero, [10, 20]), (a, [90, 50]), (b, [50, 120])];
-        assert_eq!(
-            rebuild_drag_selection(&w, [90, 120], [10, 20], seen_at(&edges), false),
-            [hero]
-        );
-        let inside = [(a, [89, 119]), (b, [89, 20])];
-        assert_eq!(
-            rebuild_drag_selection(&w, [10, 20], [90, 120], seen_at(&inside), false),
-            [a, b]
-        );
-    }
-
-    /// A box with no width or no height holds nothing (0x0070A9B0: left <= x < left + 0 is never so), its own corner neither.
-    #[test]
-    fn rebuild_drag_selection_0x007121e0_an_empty_box_holds_nothing() {
-        let (w, hero, a, b) = party_of_three();
-        let points = [(hero, [40, 40]), (a, [40, 60]), (b, [60, 40])];
-        assert!(rebuild_drag_selection(&w, [40, 40], [40, 40], seen_at(&points), false).is_empty());
-        assert!(rebuild_drag_selection(&w, [40, 40], [40, 90], seen_at(&points), false).is_empty());
-        assert!(rebuild_drag_selection(&w, [40, 40], [90, 40], seen_at(&points), false).is_empty());
-    }
-
-    /// A living member seen in the box is taken (0x007123B4 to 0x007123F3), selected or not, with the inclusive input or
-    /// without.
-    #[test]
-    fn rebuild_drag_selection_0x007121e0_takes_a_living_member_seen_in_the_box() {
-        let (mut w, hero, a, b) = party_of_three();
-        assert!(set_selection_list(&mut w, &[a], true));
-        let points = [(hero, [500, 500]), (a, [30, 40]), (b, [50, 60])];
-        for inclusive in [false, true] {
-            assert_eq!(
-                rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), inclusive),
-                [a, b],
-                "inclusive {inclusive}"
-            );
-        }
-    }
-
-    /// A member the camera does not see (the projection's flag false, 0x007123A5) is in no box, wherever the box is.
-    #[test]
-    fn rebuild_drag_selection_0x007121e0_an_unseen_member_is_in_no_box() {
-        let (w, hero, a, _) = party_of_three();
-        let points = [(hero, [10, 10])];
-        assert_eq!(
-            rebuild_drag_selection(
-                &w,
-                [i32::MIN / 2, i32::MIN / 2],
-                [i32::MAX / 2, i32::MAX / 2],
-                seen_at(&points),
-                false
-            ),
-            [hero]
-        );
-        assert!(!rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), false).contains(&a));
-    }
-
-    /// With the inclusive input (49, 0x00712220) a selected member is kept off the box or unseen (ForScript_IsControlled,
-    /// 0x007123EA); without it, it is not.
-    #[test]
-    fn rebuild_drag_selection_0x007121e0_the_inclusive_input_keeps_the_selected() {
-        let (mut w, hero, a, b) = party_of_three();
-        assert!(set_selection_list(&mut w, &[a, b], true));
-        let points = [(hero, [10, 10]), (a, [500, 500])];
-        assert_eq!(
-            rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), false),
-            [hero]
-        );
-        assert_eq!(
-            rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), true),
-            [hero, a, b],
-            "a off the box, b unseen"
-        );
-    }
-
-    /// A member neither selected nor in the box is not taken, with the inclusive input or without.
-    #[test]
-    fn rebuild_drag_selection_0x007121e0_skips_an_unselected_member_off_the_box() {
-        let (mut w, hero, a, b) = party_of_three();
-        assert!(set_selection_list(&mut w, &[hero], true));
-        let points = [(hero, [500, 500]), (a, [500, 500]), (b, [10, 10])];
-        for inclusive in [false, true] {
-            let got = rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), inclusive);
-            assert!(!got.contains(&a), "inclusive {inclusive}");
-        }
-        assert_eq!(
-            rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), true),
-            [hero, b]
-        );
+        assert!(crate::game::party::selection::selection(&w).is_empty());
     }
 
     /// `CCModule::CurrentArea` 0x005FE470: the switched-to character stage first (0x005FE481), else the controlled creature's area.
@@ -1632,513 +1695,10 @@ mod tests {
         let (mut w, hero, a, b) = party_of_three();
         w.get_mut(a).unwrap().state.insert("controllable", 0);
         select_all_controllable(&mut w);
-        assert_eq!(super::super::selection(&w), [hero, b]);
+        assert_eq!(crate::game::party::selection::selection(&w), [hero, b]);
         select_all_controllable(&mut w);
-        assert_eq!(super::super::selection(&w), [hero, b]);
+        assert_eq!(crate::game::party::selection::selection(&w), [hero, b]);
         assert_eq!(controlled_area(&w), w.get(hero).unwrap().area);
-    }
-
-    /// The events waiting, as (to, kind, creator, target), front first.
-    fn waiting(w: &World) -> Vec<(u32, i32, u32, u32)> {
-        w.pending_events()
-            .iter()
-            .map(|(to, q)| (*to, q.event.kind, q.event.creator, q.event.target))
-            .collect()
-    }
-
-    /// `RaiseEntryEvents` 0x0069DA70: with no module (`GetModule` null, the JZ at 0x0069DAA7) nothing is raised, not even
-    /// the DEATH of a dead creature.
-    #[test]
-    fn raise_entry_events_0x0069da70_raises_nothing_without_a_module() {
-        let (mut w, hero, _, _) = party_of_three();
-        let module = w.module();
-        w.destroy(module);
-        w.set_dead_for_test(hero, true);
-        let before = w.queue_len();
-        raise_entry_events(&mut w, hero);
-        assert_eq!(w.queue_len(), before);
-    }
-
-    /// 0x0069DAB6..0x0069DAF8: where the module has ENTER enabled, ENTER is queued to the module, the creature its creator.
-    #[test]
-    fn raise_entry_events_0x0069da70_queues_enter_to_the_module_from_the_creature() {
-        let (mut w, hero, _, _) = party_of_three();
-        w.truncate_queue(0);
-        let module = w.module();
-        raise_entry_events(&mut w, hero);
-        assert_eq!(waiting(&w), [(module, ENTER, hero, module)]);
-    }
-
-    /// 0x0069DABD: a module with ENTER disabled gets none, and the DEATH test still runs (the jump goes to 0x0069DB1D).
-    #[test]
-    fn raise_entry_events_0x0069da70_skips_a_disabled_enter_but_not_the_death() {
-        let (mut w, hero, _, _) = party_of_three();
-        let module = w.module();
-        w.get_mut(module).unwrap().disabled_events.insert(ENTER);
-        w.truncate_queue(0);
-        raise_entry_events(&mut w, hero);
-        assert!(waiting(&w).is_empty(), "a living creature: nothing");
-        w.set_dead_for_test(hero, true);
-        raise_entry_events(&mut w, hero);
-        assert_eq!(
-            waiting(&w),
-            [(hero, DEATH, crate::scripting::value::OBJECT_INVALID, hero)]
-        );
-    }
-
-    /// `CCModule::IsEventEnabled` 0x005FFE90, asked with ENTER at 0x0069DAB6: enabled when the module's set at +0x178
-    /// holds no entry of that exact type (`_Distance` over `equal_range` is 0). Other types switched off on the module
-    /// leave ENTER enabled.
-    #[test]
-    fn is_event_enabled_0x005ffe90_tests_the_exact_type() {
-        let (mut w, hero, _, _) = party_of_three();
-        let module = w.module();
-        w.set_event_enabled(module, DEATH, false);
-        w.set_event_enabled(module, ENTER + 1, false);
-        w.set_event_enabled(module, ENTER - 1, false);
-        w.truncate_queue(0);
-        raise_entry_events(&mut w, hero);
-        assert_eq!(waiting(&w), [(module, ENTER, hero, module)]);
-    }
-
-    /// `CCModule::IsEventEnabled` 0x005FFE90 over the set `SetEventEnabled` 0x00601610 keeps: bEnable 0 inserts the
-    /// type, so ENTER is disabled; bEnable nonzero erases it, so ENTER is enabled again.
-    #[test]
-    fn is_event_enabled_0x005ffe90_follows_set_event_enabled() {
-        let (mut w, hero, _, _) = party_of_three();
-        let module = w.module();
-        w.set_event_enabled(module, ENTER, false);
-        w.truncate_queue(0);
-        raise_entry_events(&mut w, hero);
-        assert!(waiting(&w).is_empty(), "switched off");
-        w.set_event_enabled(module, ENTER, true);
-        raise_entry_events(&mut w, hero);
-        assert_eq!(waiting(&w), [(module, ENTER, hero, module)], "switched on again");
-    }
-
-    /// 0x0069DB1D..0x0069DB92: a dead creature with DEATH enabled gets DEATH queued to the controlled creature
-    /// (`GetControlledCreature` 0x0069D2E0), not to itself, with no creator (`CScriptEvent` 0x0069BAC0's -1), after ENTER.
-    #[test]
-    fn raise_entry_events_0x0069da70_queues_death_to_the_controlled_creature() {
-        let (mut w, hero, a, _) = party_of_three();
-        let module = w.module();
-        assert!(set_selection_list(&mut w, &[a], true));
-        w.set_dead_for_test(hero, true);
-        w.truncate_queue(0);
-        raise_entry_events(&mut w, hero);
-        assert_eq!(
-            waiting(&w),
-            [
-                (module, ENTER, hero, module),
-                (a, DEATH, crate::scripting::value::OBJECT_INVALID, a)
-            ]
-        );
-    }
-
-    /// 0x0069DB27 and 0x0069DB35: no DEATH for a living creature, nor for a dead one with DEATH disabled; it is the
-    /// creature's own DEATH that is tested (`MOV ECX, EBX` at 0x0069DB2B), not the controlled one's.
-    #[test]
-    fn raise_entry_events_0x0069da70_raises_no_death_for_the_living_or_a_disabled_death() {
-        let (mut w, hero, a, _) = party_of_three();
-        let module = w.module();
-        assert!(set_selection_list(&mut w, &[a], true));
-        w.truncate_queue(0);
-        raise_entry_events(&mut w, hero);
-        assert_eq!(waiting(&w), [(module, ENTER, hero, module)], "alive");
-        w.truncate_queue(0);
-        w.set_dead_for_test(hero, true);
-        w.get_mut(hero).unwrap().disabled_events.insert(DEATH);
-        raise_entry_events(&mut w, hero);
-        assert_eq!(
-            waiting(&w),
-            [(module, ENTER, hero, module)],
-            "DEATH disabled on the creature"
-        );
-        w.truncate_queue(0);
-        w.get_mut(hero).unwrap().disabled_events.remove(&DEATH);
-        w.get_mut(a).unwrap().disabled_events.insert(DEATH);
-        raise_entry_events(&mut w, hero);
-        assert_eq!(
-            waiting(&w).len(),
-            2,
-            "IsEventEnabled(4) is asked of the entering creature (ECX = EBX at 0x0069DB2B), whose DEATH is enabled"
-        );
-    }
-
-    /// 0x0069DB18 and 0x0069DB92: both go through `AddEventDeltaTime(0, 0, ..)` (0x0064ACE0): due now, behind an event
-    /// already due (`AddEventNow`), and held while the world is held, not delivered at once; ENTER comes out before DEATH.
-    #[test]
-    fn raise_entry_events_0x0069da70_queues_through_add_event_delta_time() {
-        let (mut w, hero, _, _) = party_of_three();
-        let module = w.module();
-        w.truncate_queue(0);
-        let at = w.now;
-        let mut earlier = crate::scripting::events::EventData::new(1);
-        earlier.target = module;
-        w.queue(crate::scripting::events::Queued {
-            at,
-            event: earlier,
-            script: None,
-        });
-        w.set_dead_for_test(hero, true);
-        w.set_held(true);
-        raise_entry_events(&mut w, hero);
-        assert!(w.pending_events().iter().all(|(_, q)| q.at == at), "due now");
-        let (_, first) = w.next_due_to().unwrap();
-        assert_eq!(first.event.kind, 1, "the event queued earlier, not held");
-        assert!(
-            w.next_due_to().is_none(),
-            "ENTER and DEATH wait while the world is held"
-        );
-        w.set_held(false);
-        let (to, q) = w.next_due_to().unwrap();
-        assert_eq!((to, q.event.kind), (module, ENTER));
-        let (to, q) = w.next_due_to().unwrap();
-        assert_eq!((to, q.event.kind), (hero, DEATH));
-    }
-
-    /// `CCPlayer::CreateHero` 0x0069D910 with no record (0x0069D968 taken): the template is default_player (0x00B0F21C).
-    #[test]
-    fn create_hero_0x0069d910_without_a_record_uses_default_player() {
-        assert_eq!(hero_template(None), DEFAULT_PLAYER);
-        assert_eq!(DEFAULT_PLAYER, "default_player");
-    }
-
-    /// With a record, its field 3 (0x0069D97C) made a `CResRef` and lowered (0x00A2A2B0, 0x00A2A090): lower case, at most
-    /// 32 characters (`SetFromWString` 0x00A2A220 copies no more).
-    #[test]
-    fn create_hero_0x0069d910_takes_the_records_template_lowered() {
-        assert_eq!(hero_template(Some("My_Hero")), "my_hero");
-        let long = "A".repeat(40);
-        assert_eq!(hero_template(Some(&long)), "a".repeat(crate::world::pool::RESREF_LEN));
-    }
-
-    /// A record whose field 3 is empty gives an empty template (the resref's bytes all 0, 0x00A2A230): default_player,
-    /// made before the record is read (0x0069D95F), is written over, not kept.
-    #[test]
-    fn create_hero_0x0069d910_an_empty_record_template_stays_empty() {
-        assert_eq!(hero_template(Some("")), "");
-        assert_ne!(hero_template(Some("")), DEFAULT_PLAYER);
-    }
-
-    /// A load that works (`LoadCreatureFromTemplate` answers 0, 0x0069DA25 taken) answers the creature the load was given
-    /// (0x0069DA3E), which stays the world's hero with what the load laid on it.
-    #[test]
-    fn create_hero_0x0069d910_answers_the_hero_whose_load_works() {
-        let mut w = World::default();
-        let mut given = None;
-        let made = create_hero(&mut w, |w, h| {
-            given = Some(h);
-            w.get_mut(h).unwrap().script = "laid".into();
-            true
-        });
-        assert_eq!(made, given);
-        let hero = made.unwrap();
-        assert_eq!(w.hero(), hero);
-        assert_eq!(w.get(hero).map(|c| c.script.as_str()), Some("laid"));
-    }
-
-    /// A new creature (0x0069D9E6), made the world's hero with CharType 1 (0x0069DA05) before its template is loaded
-    /// (0x0069DA1E): the load sees it as the hero already. A load that works answers it (0x0069DA3E).
-    #[test]
-    fn create_hero_0x0069d910_makes_a_new_creature_the_hero_before_the_load() {
-        let mut w = World::default();
-        let old = w.hero();
-        let mut seen = None;
-        let made = create_hero(&mut w, |w, h| {
-            seen = Some((w.hero() == h, w.is_hero(h)));
-            true
-        });
-        let hero = made.expect("a load that works answers the hero");
-        assert_ne!(hero, old, "a new creature");
-        assert_eq!(w.get(hero).map(|c| c.kind), Some(ObjectType::Creature));
-        assert_eq!(w.hero(), hero);
-        assert_eq!(
-            seen,
-            Some((true, true)),
-            "the hero, with CharType 1, as its template is laid"
-        );
-    }
-
-    /// A load that fails (0xF917 from `LoadCreatureFromTemplate`, 0x0069D8E8; tested at 0x0069DA25): the new hero is deleted
-    /// (slot 0 at 0x0069DA38) and none is answered (0x0069DA3A).
-    #[test]
-    fn create_hero_0x0069d910_deletes_the_hero_whose_load_fails() {
-        let mut w = World::default();
-        let mut tried = None;
-        let made = create_hero(&mut w, |_, h| {
-            tried = Some(h);
-            false
-        });
-        assert_eq!(made, None);
-        let tried = tried.unwrap();
-        assert!(w.get(tried).is_none(), "the hero made is deleted");
-    }
-
-    /// The callers after a failed load: creation's reset raises no ENTER (`LoadFromSavegame` 0x0069DD3D finds no hero), and
-    /// an import answers false without giving the deleted hero player_core or ACTIVE (0x0069DFCA).
-    #[test]
-    fn create_hero_0x0069d910_failed_hero_leaves_its_callers_none() {
-        let mut w = World::default();
-        w.truncate_queue(0);
-        let hero = crate::game_modes::chargen::reset_for_char_gen(&mut w, |_, _| false);
-        assert!(w.get(hero).is_none());
-        assert!(waiting(&w).iter().all(|e| e.1 != ENTER), "no ENTER");
-
-        let mut w = World::default();
-        w.truncate_queue(0);
-        let saved = crate::game_modes::chargen::SavedHero {
-            has_hero: true,
-            has_party: true,
-        };
-        let mut party_loaded = false;
-        let made = crate::game_modes::chargen::create_hero_from_chargen(
-            &mut w,
-            saved,
-            false,
-            |_, _| false,
-            |_| party_loaded = true,
-        );
-        assert!(!made);
-        assert!(
-            !party_loaded,
-            "an empty party fails before the party's load (0x0069E023)"
-        );
-        assert!(w.get(w.hero()).is_none());
-        assert!(
-            crate::game::party::members(&w).iter().all(|&m| w.get(m).is_none()),
-            "no member made"
-        );
-        assert!(
-            waiting(&w)
-                .iter()
-                .all(|e| e.1 != ENTER && e.1 != crate::game_modes::chargen::IMPORT_HERO),
-            "no ENTER and no IMPORT_HERO"
-        );
-    }
-
-    /// `CCPlayer::LoadFromSavegame` 0x0069DBB0: with the party's hero made (0x0069DD3D, 0x0069DD41) the load goes on (true,
-    /// 0x0069DD7A) and the hero's entry events are raised (0x0069DD72): ENTER to the module, the hero its creator.
-    #[test]
-    fn load_from_savegame_0x0069dbb0_raises_the_heros_entry_and_succeeds() {
-        let (mut w, hero, _, _) = party_of_three();
-        w.truncate_queue(0);
-        let module = w.module();
-        assert!(load_from_savegame(&mut w));
-        assert_eq!(waiting(&w), [(module, ENTER, hero, module)]);
-    }
-
-    /// 0x0069DD3D: no hero made, so no party's hero to match, fails the load (false, 0x0069DD89) and raises nothing.
-    #[test]
-    fn load_from_savegame_0x0069dbb0_fails_with_no_hero_and_raises_nothing() {
-        let (mut w, hero, _, _) = party_of_three();
-        w.destroy(hero);
-        w.truncate_queue(0);
-        assert!(!load_from_savegame(&mut w));
-        assert!(waiting(&w).is_empty());
-    }
-
-    /// 0x0069DD6F: the entrant is the party's hero (`GetHero` 0x0062F390), not the controlled creature: with a follower
-    /// controlled, ENTER's creator is the hero, and a dead hero's DEATH (DEATH enabled) goes to the controlled one, after ENTER.
-    #[test]
-    fn load_from_savegame_0x0069dbb0_enters_the_party_hero_not_the_controlled() {
-        let (mut w, hero, a, _) = party_of_three();
-        assert!(set_selection_list(&mut w, &[a], true));
-        w.set_dead_for_test(hero, true);
-        w.truncate_queue(0);
-        let module = w.module();
-        assert!(load_from_savegame(&mut w));
-        assert_eq!(
-            waiting(&w),
-            [
-                (module, ENTER, hero, module),
-                (a, DEATH, crate::scripting::value::OBJECT_INVALID, a)
-            ]
-        );
-    }
-
-    /// 0x0069DBD9: a new game's load reads no save: the map's zoom, its legend and the time played are left as they were.
-    #[test]
-    fn load_from_savegame_0x0069dbb0_leaves_the_maps_settings_and_play_time() {
-        let (mut w, _, _, _) = party_of_three();
-        w.map_zoom = 0.5;
-        w.legend_visible = true;
-        w.tick(30.0);
-        let played = w.play_time();
-        assert!(load_from_savegame(&mut w));
-        assert_eq!((w.map_zoom, w.legend_visible), (0.5, true));
-        assert_eq!(w.play_time(), played);
-    }
-
-    /// A forgotten item is no longer stored; one never stored changes nothing (0x00636250).
-    #[test]
-    fn a_forgotten_item_is_no_longer_stored() {
-        let (mut w, _, a, _) = party_of_three();
-        w.party_state.stored_items.insert(
-            5,
-            StoredItem {
-                owner: a,
-                slot: 1,
-                weapon_set: 0,
-            },
-        );
-        forget_stored_item(&mut w, 9);
-        assert_eq!(w.party_state.stored_items.len(), 1);
-        forget_stored_item(&mut w, 5);
-        assert!(w.party_state.stored_items.is_empty());
-    }
-
-    /// The picker lists the hero locked, then a seat per tag of the table: filled by a pool member with that tag, else empty.
-    #[test]
-    fn the_picker_fills_a_seat_from_the_pool_or_leaves_it_empty() {
-        let (w, hero, a, _) = party_of_three();
-        let tag_a = w.get(a).unwrap().tag.clone();
-        let rows = party_picker_entries(&w, &[tag_a.clone(), "nobody_here".into()]);
-        assert_eq!(rows[0].creature, hero);
-        assert_eq!(rows[0].state, super::super::LOCKED_ACTIVE);
-        assert_eq!((rows[1].creature, rows[1].state), (a, super::super::ACTIVE));
-        assert_eq!((rows[2].creature, rows[2].state), (OBJECT_INVALID, 0));
-    }
-
-    /// The table's tags as plain strings.
-    fn tags(t: &[&str]) -> Vec<String> {
-        t.iter().map(|s| (*s).to_owned()).collect()
-    }
-
-    /// `party_of_three` with tags "a" and "b" on the two followers.
-    fn tagged_party() -> (World, u32, u32, u32) {
-        let (mut w, hero, a, b) = party_of_three();
-        w.get_mut(a).unwrap().tag = "a".into();
-        w.get_mut(b).unwrap().tag = "b".into();
-        (w, hero, a, b)
-    }
-
-    /// 0x006385B8 (`ClearAttribute_0x270` 0x00636090): each build starts from an empty list, so building twice lists the
-    /// same entries once.
-    #[test]
-    fn build_party_picker_list_0x00638580_starts_from_empty() {
-        let (w, _, _, _) = tagged_party();
-        let once = party_picker_entries(&w, &tags(&["a", "b"]));
-        assert_eq!(party_picker_entries(&w, &tags(&["a", "b"])), once);
-        assert_eq!(once.len(), 3);
-    }
-
-    /// 0x0063861C-0x00638684: the hero's entry is first, with its tag and state 7 (`PUSH 0x7` at 0x0063863F) whatever its
-    /// own follower state.
-    #[test]
-    fn build_party_picker_list_0x00638580_lists_the_hero_first_locked_active() {
-        let (mut w, hero, _, _) = tagged_party();
-        w.get_mut(hero).unwrap().tag = "player".into();
-        super::super::set_follower_state(&mut w, hero, super::super::ACTIVE);
-        let rows = party_picker_entries(&w, &tags(&["b", "a"]));
-        assert_eq!(
-            rows[0],
-            PickerEntry {
-                creature: hero,
-                tag: "player".into(),
-                state: super::super::LOCKED_ACTIVE,
-            }
-        );
-    }
-
-    /// The hero is a pool member too (+0x244), and the walk at 0x00638790 leaves nobody out: a row with the hero's tag lists
-    /// the hero a second time, with its own follower state from the map (0x00638869) and not the first entry's 7, and no
-    /// empty seat.
-    #[test]
-    fn build_party_picker_list_0x00638580_lists_the_hero_again_under_its_own_row() {
-        let (mut w, hero, _, _) = tagged_party();
-        w.get_mut(hero).unwrap().tag = "player".into();
-        super::super::set_follower_state(&mut w, hero, super::super::ACTIVE);
-        let rows = party_picker_entries(&w, &tags(&["player"]));
-        let seats: Vec<(u32, &str, i32)> = rows.iter().map(|e| (e.creature, e.tag.as_str(), e.state)).collect();
-        assert_eq!(
-            seats,
-            [
-                (hero, "player", super::super::LOCKED_ACTIVE),
-                (hero, "player", super::super::ACTIVE)
-            ]
-        );
-    }
-
-    /// 0x00638790-0x006388D4: after the hero, the rows in the table's order, each filled by the pooled member of that tag
-    /// with its own follower state (the map at +0x2A8).
-    #[test]
-    fn build_party_picker_list_0x00638580_fills_each_row_with_its_member_and_state() {
-        let (mut w, hero, a, b) = tagged_party();
-        super::super::set_follower_state(&mut w, b, super::super::AVAILABLE);
-        let rows = party_picker_entries(&w, &tags(&["b", "a"]));
-        let seats: Vec<(u32, &str, i32)> = rows.iter().map(|e| (e.creature, e.tag.as_str(), e.state)).collect();
-        assert_eq!(seats[0].0, hero);
-        assert_eq!(
-            seats[1..],
-            [(b, "b", super::super::AVAILABLE), (a, "a", super::super::ACTIVE)]
-        );
-    }
-
-    /// 0x006388C9: the pool walk goes on after a match, so two pooled members of one tag each have an entry under its row,
-    /// in the pool's order, and no empty seat follows.
-    #[test]
-    fn build_party_picker_list_0x00638580_lists_every_member_of_a_shared_tag() {
-        let (mut w, _, a, b) = tagged_party();
-        w.get_mut(b).unwrap().tag = "a".into();
-        let rows = party_picker_entries(&w, &tags(&["a"]));
-        let pool: Vec<u32> = super::super::pool(&w)
-            .into_iter()
-            .filter(|&o| o == a || o == b)
-            .collect();
-        assert_eq!(rows[1..].iter().map(|e| e.creature).collect::<Vec<_>>(), pool);
-        assert_eq!(rows.len(), 3);
-    }
-
-    /// 0x006388ED-0x0063897C: a row whose tag no pooled member has is an empty seat: -1, the row's tag, state 0.
-    #[test]
-    fn build_party_picker_list_0x00638580_leaves_an_unmatched_row_an_empty_seat() {
-        let (w, _, a, _) = tagged_party();
-        let rows = party_picker_entries(&w, &tags(&["nobody", "a"]));
-        assert_eq!(
-            rows[1],
-            PickerEntry {
-                creature: OBJECT_INVALID,
-                tag: "nobody".into(),
-                state: 0,
-            }
-        );
-        assert_eq!(rows[2].creature, a);
-    }
-
-    /// `std::operator==` (0x004C0DE0 at 0x006387DF) compares the tags exactly: a member whose tag differs in case matches
-    /// no row, which stays an empty seat.
-    #[test]
-    fn build_party_picker_list_0x00638580_compares_tags_with_case() {
-        let (w, _, _, _) = tagged_party();
-        let rows = party_picker_entries(&w, &tags(&["A"]));
-        assert_eq!(rows.len(), 2);
-        assert_eq!(
-            (rows[1].creature, rows[1].tag.as_str(), rows[1].state),
-            (OBJECT_INVALID, "A", 0)
-        );
-    }
-
-    /// Only the pool (+0x244) is walked, and only for a row's tag: a creature with a row's tag but no follower state is not
-    /// listed, nor is a pooled member whose tag has no row.
-    #[test]
-    fn build_party_picker_list_0x00638580_lists_only_pooled_members_of_a_row() {
-        let (mut w, hero, a, b) = tagged_party();
-        let here = w.get(hero).unwrap().area;
-        let stranger = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
-        w.get_mut(stranger).unwrap().tag = "c".into();
-        let rows = party_picker_entries(&w, &tags(&["c", "a"]));
-        let listed: Vec<u32> = rows.iter().map(|e| e.creature).collect();
-        assert_eq!(listed, [hero, OBJECT_INVALID, a]);
-        assert!(!listed.contains(&b));
-    }
-
-    /// 0x00638705 and 0x00638720: with no table (or no rows) the list is the hero alone.
-    #[test]
-    fn build_party_picker_list_0x00638580_with_no_tags_is_the_hero_alone() {
-        let (w, hero, _, _) = tagged_party();
-        let rows = party_picker_entries(&w, &[]);
-        assert_eq!(rows.iter().map(|e| e.creature).collect::<Vec<_>>(), [hero]);
     }
 
     struct Rooms(Vec<(u32, Vec<i32>)>);
@@ -2189,527 +1749,6 @@ mod tests {
         assert!(!is_object_in_member_room(&w, &none, creature));
     }
 
-    /// Figures go to the stage's marks in table order, those without a row last, and creatures with equal keys in the order
-    /// they were given (0x0076AE90 sorting by 0x007657C0).
-    #[test]
-    fn the_stage_places_figures_by_their_table_row_and_the_unlisted_last() {
-        let mut entries = [
-            (10, STAGE_NO_ROW_KEY),
-            (11, 3),
-            (12, 0),
-            (13, STAGE_NO_ROW_KEY),
-            (14, 1),
-        ];
-        order_stage_entries(&mut entries);
-        assert_eq!(entries.map(|e| e.0), [12, 14, 11, 10, 13]);
-    }
-
-    /// 0x0060EE9A, 0x0060EF04: with nobody to walk, or the selected creature not in the list (`VectorIndexOf` -1), nothing
-    /// is selected.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_selects_nobody_where_the_selected_is_not_listed() {
-        let state = |_: u32| 0;
-        assert_eq!(adjacent_member(&[], 1, true, &[], state), None);
-        assert_eq!(adjacent_member(&[1, 2, 3], 9, true, &[], state), None);
-        let (w, _, _, _) = party_of_three();
-        assert_eq!(select_adjacent_character(&w, false, 0x7fff_0000, true), None);
-    }
-
-    /// 0x0060EF34-0x0060EF45: `(count + direction + index) % count`, one forward for next and one back for previous,
-    /// wrapping past either end.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_steps_one_either_way_and_wraps() {
-        let state = |_: u32| 0;
-        assert_eq!(adjacent_member(&[1, 2, 3], 2, true, &[], state), Some(3));
-        assert_eq!(adjacent_member(&[1, 2, 3], 2, false, &[], state), Some(1));
-        assert_eq!(adjacent_member(&[1, 2, 3], 3, true, &[], state), Some(1));
-        assert_eq!(adjacent_member(&[1, 2, 3], 1, false, &[], state), Some(3));
-        assert_eq!(
-            adjacent_member(&[1], 1, true, &[], state),
-            Some(1),
-            "a list of one wraps to itself"
-        );
-    }
-
-    /// `HandleMessage_SelectNextCharacterMessage` (0x0060F3B0) is `SelectAdjacentCharacter(1)` (`PUSH 0x1` at 0x0060F3B0):
-    /// the next of the active party from the one selected, never the previous, wrapping from the last to the first.
-    #[test]
-    fn handle_message_select_next_character_message_0x0060f3b0_steps_forward() {
-        let (w, hero, a, b) = party_of_three();
-        assert_eq!(select_adjacent_character(&w, false, hero, true), Some(a));
-        assert_eq!(select_adjacent_character(&w, false, a, true), Some(b));
-        assert_eq!(
-            select_adjacent_character(&w, false, b, true),
-            Some(hero),
-            "the last wraps to the first"
-        );
-        assert_ne!(
-            select_adjacent_character(&w, false, a, true),
-            select_adjacent_character(&w, false, a, false),
-            "next is not previous"
-        );
-    }
-
-    /// 0x0060F3B7: the handler answers 1 whatever the step found; with the selected creature not in the walk, the step
-    /// selects nobody (0x0060EF04) and nothing else changes.
-    #[test]
-    fn handle_message_select_next_character_message_0x0060f3b0_selects_nobody_off_the_list() {
-        let (w, _, _, _) = party_of_three();
-        assert_eq!(select_adjacent_character(&w, false, 0x7fff_0000, true), None);
-    }
-
-    /// 0x0060EF64-0x0060EF6B: an entry in the party's summons is stepped over, and the next one tried, whichever the way.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_steps_over_a_summon() {
-        let state = |_: u32| 0;
-        assert_eq!(adjacent_member(&[1, 2, 3, 4], 1, true, &[2], state), Some(3));
-        assert_eq!(adjacent_member(&[1, 2, 3, 4], 1, true, &[2, 3], state), Some(4));
-        assert_eq!(adjacent_member(&[1, 2, 3, 4], 1, false, &[4], state), Some(3));
-    }
-
-    /// 0x0060EF8A: an entry that is not -1 (and no summon) is taken at once, whatever its follower state.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_takes_any_other_entry_at_once() {
-        let asked = std::cell::Cell::new(0);
-        let state = |_: u32| {
-            asked.set(asked.get() + 1);
-            0
-        };
-        assert_eq!(adjacent_member(&[1, 2, 3], 1, true, &[], state), Some(2));
-        assert_eq!(asked.get(), 0, "no follower state is asked of it");
-    }
-
-    /// 0x0060EFBB: an entry of -1 is taken where it is the selected creature itself, its follower state not asked.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_takes_a_hole_that_is_the_selected_creature() {
-        let state = |_: u32| 0;
-        assert_eq!(
-            adjacent_member(&[OBJECT_INVALID, 5], OBJECT_INVALID, true, &[5], state),
-            Some(OBJECT_INVALID)
-        );
-    }
-
-    /// 0x0060EFE4-0x0060EFEC: any other entry of -1 is taken only where `GetFollowerState` of the entry (-1 itself) answers
-    /// [`WALK_STOPS_ON_FOLLOWER_STATE`]; else the walk goes on.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_takes_a_hole_only_by_its_follower_state() {
-        let stops = |c: u32| {
-            if c == OBJECT_INVALID {
-                WALK_STOPS_ON_FOLLOWER_STATE
-            } else {
-                0
-            }
-        };
-        assert_eq!(
-            adjacent_member(&[1, OBJECT_INVALID, 3], 1, true, &[], stops),
-            Some(OBJECT_INVALID)
-        );
-        assert_eq!(adjacent_member(&[1, OBJECT_INVALID, 3], 1, true, &[], |_| 0), Some(3));
-        assert_eq!(adjacent_member(&[1, OBJECT_INVALID, 3], 1, true, &[], |_| 2), Some(3));
-    }
-
-    /// The summons stepped over are the party's +0x100 as `RebuildBar` stores it (0x00635C27, 0x00635DB1): four slots,
-    /// -1 in those with no summon, so a hole of -1 is stepped over as a summon though its follower state would stop the
-    /// walk; only with all four slots holding a summon does the follower state decide.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_steps_over_a_hole_while_a_bar_slot_has_no_summon() {
-        let stops = |_: u32| WALK_STOPS_ON_FOLLOWER_STATE;
-        let some = crate::game::party::PartyBar {
-            summons: vec![7],
-            ..Default::default()
-        }
-        .summon_slots();
-        assert_eq!(adjacent_member(&[1, OBJECT_INVALID, 3], 1, true, &some, stops), Some(3));
-        let full = crate::game::party::PartyBar {
-            summons: vec![7, 8, 9, 10],
-            ..Default::default()
-        }
-        .summon_slots();
-        assert_eq!(
-            adjacent_member(&[1, OBJECT_INVALID, 3], 1, true, &full, stops),
-            Some(OBJECT_INVALID)
-        );
-    }
-
-    /// A member's `SummonedCreatureID` (+0x614) puts its summon on the bar's +0x100, and the walk steps over it, the arrows
-    /// going from the member to the one after the summon.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_steps_over_a_members_summon_on_the_bar() {
-        let (mut w, hero, a, b) = party_of_three();
-        assert_eq!(
-            select_adjacent_character(&w, false, a, true),
-            Some(b),
-            "no summon yet: b is the next"
-        );
-        w.get_mut(a)
-            .unwrap()
-            .state
-            .insert(crate::game::creature_update::SUMMONED_CREATURE_ID, b as i32);
-        assert_eq!(select_adjacent_character(&w, false, a, true), Some(hero));
-        assert_eq!(
-            select_adjacent_character(&w, false, hero, false),
-            Some(a),
-            "going back from the hero, the summon at the end is stepped over"
-        );
-    }
-
-    /// 0x0060EEAF: in camp the walk is the party's pool (+0x244), which holds a follower available but not in the active
-    /// party; out of camp it is the active party (+0x234), which does not.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_walks_the_pool_in_camp_and_the_active_party_elsewhere() {
-        let (mut w, _, a, _) = party_of_three();
-        let here = w.get(a).unwrap().area;
-        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
-        super::super::set_follower_state(&mut w, c, super::super::AVAILABLE);
-        let walk = |in_camp: bool| {
-            let mut seen = Vec::new();
-            let mut at = a;
-            for _ in 0..8 {
-                at = select_adjacent_character(&w, in_camp, at, true).unwrap();
-                seen.push(at);
-            }
-            seen
-        };
-        assert!(walk(true).contains(&c));
-        assert!(!walk(false).contains(&c));
-    }
-
-    /// 0x0060F003: the creature taken goes to `SetSelectedChar` (0x0060C830), the screens' creature; the controlled creature
-    /// is not changed.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_selects_for_the_screens_and_leaves_control() {
-        let (w, hero, _, _) = party_of_three();
-        let controlled = super::super::controlled(&w);
-        let next = select_adjacent_character(&w, false, hero, true).unwrap();
-        let mut tree = crate::gui::tree::Tree::default();
-        tree.on_selection_changed(controlled);
-        tree.set_selected_char(Some(next));
-        assert_eq!(tree.selected_char, Some(next));
-        assert_ne!(next, hero);
-        assert_eq!(super::super::controlled(&w), controlled);
-    }
-
-    /// 0x0060F01C-0x0060F0AD: with the character record shown, event 0x5F goes to the module at once, created by it,
-    /// object 0 the creature selected; with the record not shown, none.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_tells_the_module_only_with_the_record_up() {
-        let (w, _, a, _) = party_of_three();
-        let event = char_record_opened(&w, true, a).unwrap();
-        assert_eq!(event.kind, CHAR_RECORD_OPENED);
-        assert_eq!(event.kind, 95);
-        assert_eq!((event.creator, event.target), (w.module(), w.module()));
-        assert_eq!(event.objects, vec![a]);
-        assert!(char_record_opened(&w, false, a).is_none());
-    }
-
-    /// `GUICharacterRecord::OnShow` (0x0073C2AD-0x0073C2D1): the show tells the module at once with event 0x5F
-    /// (`EVENT_TYPE_CHAR_RECORD_OPENED`), created by the module and delivered to it.
-    #[test]
-    fn gui_character_record_on_show_0x0073c1d0_tells_the_module_its_own_event_0x5f() {
-        let (w, _, a, _) = party_of_three();
-        let event = gui_character_record_on_show(&w, Some(a));
-        assert_eq!(event.kind, CHAR_RECORD_OPENED);
-        assert_eq!(event.kind, 0x5F);
-        assert_ne!(w.module(), crate::scripting::value::OBJECT_INVALID);
-        assert_eq!(event.creator, w.module(), "created by the module");
-        assert_eq!(event.target, w.module(), "delivered to the module");
-    }
-
-    /// 0x0073C204, 0x0073C2B7: object 0 is the GUI system's selected creature (+0x15C), the one the screens picked, not the
-    /// controlled one, and it is the event's only object.
-    #[test]
-    fn gui_character_record_on_show_0x0073c1d0_object_0_is_the_selected_creature() {
-        let (mut w, hero, a, b) = party_of_three();
-        assert!(set_selection_list(&mut w, &[hero], true));
-        assert_eq!(super::super::controlled(&w), hero);
-        assert_eq!(gui_character_record_on_show(&w, Some(a)).objects, vec![a]);
-        assert_eq!(gui_character_record_on_show(&w, Some(b)).objects, vec![b]);
-    }
-
-    /// 0x0073C250: `GetCreatureById`'s answer goes only to the paperdoll's `Refresh` (0x0073C37E). The event's object 0 is
-    /// the id as +0x15C holds it (EBP, pushed at 0x0073C2A0), sent whether or not a creature has it.
-    #[test]
-    fn gui_character_record_on_show_0x0073c1d0_sends_the_selected_id_with_no_creature_found() {
-        /// Fixture: an id no object has.
-        const GONE: u32 = 0x7FFF_0000;
-        let (w, _, _, _) = party_of_three();
-        assert!(w.get(GONE).is_none());
-        let event = gui_character_record_on_show(&w, Some(GONE));
-        assert_eq!(event.kind, CHAR_RECORD_OPENED);
-        assert_eq!(event.target, w.module());
-        assert_eq!(event.objects, vec![GONE]);
-    }
-
-    /// With nobody picked apart from the controlled creature, +0x15C is the controlled creature, and so is object 0.
-    #[test]
-    fn gui_character_record_on_show_0x0073c1d0_with_nobody_picked_object_0_is_the_controlled() {
-        let (mut w, hero, a, _) = party_of_three();
-        assert!(set_selection_list(&mut w, &[hero], true));
-        assert_eq!(gui_character_record_on_show(&w, None).objects, vec![hero]);
-        assert!(set_selection_list(&mut w, &[a], true));
-        assert_eq!(super::super::controlled(&w), a);
-        assert_eq!(gui_character_record_on_show(&w, None).objects, vec![a]);
-    }
-
-    /// The record's show (0x0073C2AD) and the arrows with the record up (0x0060F07D) send the same event.
-    #[test]
-    fn gui_character_record_on_show_0x0073c1d0_is_the_event_the_arrows_send_with_the_record_up() {
-        let (w, _, a, _) = party_of_three();
-        let shown = gui_character_record_on_show(&w, Some(a));
-        let stepped = char_record_opened(&w, true, a).unwrap();
-        assert_eq!(
-            (shown.kind, shown.creator, shown.target, shown.objects),
-            (stepped.kind, stepped.creator, stepped.target, stepped.objects)
-        );
-    }
-
-    #[test]
-    fn event_is_passed_once_per_crossing() {
-        assert!(event_passed(0.1, 0.2, 1.0, false, 0.15));
-        assert!(!event_passed(0.2, 0.3, 1.0, false, 0.15));
-        // An event at the very start fires with the first step.
-        assert!(event_passed(0.0, 0.016, 1.0, false, 0.0));
-        // A loop's wrap passes events on both sides.
-        assert!(event_passed(0.95, 0.02, 1.0, true, 0.98));
-        assert!(event_passed(0.95, 0.02, 1.0, true, 0.01));
-        assert!(!event_passed(0.95, 0.02, 1.0, true, 0.5));
-        // A one-shot held at its end passes nothing.
-        assert!(!event_passed(0.99, 0.99, 1.0, false, 0.99));
-    }
-
-    #[test]
-    fn effect_follows_the_entry() {
-        let place_start = CrustStep {
-            place: true,
-            start: true,
-            remove: false,
-        };
-        let place_only = CrustStep {
-            place: true,
-            start: false,
-            remove: false,
-        };
-        // Opening picked or locked: placed and started at once (SetOpeningPoses).
-        assert_eq!(crust_step(true, true, true, true, false, false), place_start);
-        // Opening available: nothing.
-        assert_eq!(crust_step(true, true, false, false, false, false), CrustStep::default());
-        // Picked later: placed, held until the event.
-        assert_eq!(crust_step(true, false, true, false, false, false), place_only);
-        // The event with a picked entry starts it; with a let-go entry removes it.
-        assert!(crust_step(true, false, true, true, true, true).start);
-        assert!(crust_step(true, false, false, true, true, true).remove);
-        // The event with no effect does nothing (EndEffect on handle -1).
-        assert_eq!(crust_step(true, false, false, false, false, true), CrustStep::default());
-        // A row without a VFX has no effect.
-        assert_eq!(crust_step(false, true, true, true, false, true), CrustStep::default());
-        // A let-go alone leaves the effect until the event.
-        assert_eq!(crust_step(true, false, false, true, true, false), CrustStep::default());
-    }
-
-    /// `PartyPickerEntry::PlaceEffect` (0x00765F90): an entry already holding an effect (+0x30 not -1, the JNZ at
-    /// 0x00765FBA) places none, on a pick or on the opening frame.
-    #[test]
-    fn place_effect_places_nothing_over_an_effect_held() {
-        assert!(!crust_step(true, false, true, false, true, false).place);
-        assert!(!crust_step(true, true, true, true, true, false).place);
-    }
-
-    /// `PartyPickerEntry::PlaceEffect` (0x00765F90): a row naming no effect (+0x2C zero, the JZ at 0x00765FC1) places
-    /// nothing, whatever the entry's state.
-    #[test]
-    fn place_effect_places_nothing_for_a_row_without_one() {
-        for opening in [false, true] {
-            for picked in [false, true] {
-                for was_picked in [false, true] {
-                    for flag in [false, true] {
-                        assert_eq!(
-                            crust_step(false, opening, picked, was_picked, false, flag),
-                            CrustStep::default()
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    /// `PartyPickerEntry::PlaceEffect` (0x00765F90): a row's effect with none held is placed and its id kept in +0x30
-    /// (0x00766013), so the next call, with the effect held, places no second one.
-    #[test]
-    fn place_effect_places_once_and_keeps_it() {
-        assert!(crust_step(true, false, true, false, false, false).place);
-        assert!(crust_step(true, true, true, true, false, false).place);
-        assert!(!crust_step(true, false, true, true, true, false).place);
-    }
-
-    /// `PartyPickerEntry::PlaceEffect` (0x00765F90): the effect placed is held unstarted. A pick (`SelectEntry`
-    /// 0x00766040) leaves it held until the pose's event 8, while the opening frame (`SetOpeningPoses` 0x00766AB0)
-    /// starts it at once by `EndEffect` (0x00765400).
-    #[test]
-    fn place_effect_holds_the_effect_until_end_effect() {
-        let held = crust_step(true, false, true, false, false, false);
-        assert!(held.place && !held.start && !held.remove);
-        let opening = crust_step(true, true, true, true, false, false);
-        assert!(opening.place && opening.start);
-        assert!(crust_step(true, false, true, true, true, true).start);
-    }
-
-    /// The Animations table of the tests: TransitionTo sends 10 to 11, 11 to 12 and 20 to 21, row 40's cell is 0, row 30
-    /// has other columns only and row 50 a TransitionTo in another table only.
-    struct Transitions;
-
-    impl Data for Transitions {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            use crate::game::commands::animation::TABLE_ANIMATIONS;
-            match (table, column, row) {
-                (TABLE_ANIMATIONS, "TransitionTo", 10) => Some(11),
-                (TABLE_ANIMATIONS, "TransitionTo", 11) => Some(12),
-                (TABLE_ANIMATIONS, "TransitionTo", 20) => Some(21),
-                (TABLE_ANIMATIONS, "TransitionTo", 40) => Some(0),
-                (TABLE_ANIMATIONS, "Type" | "State", 30) => Some(31),
-                (t, "TransitionTo", 50) if t != TABLE_ANIMATIONS => Some(51),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
-
-    /// `GameModePartyPicker::SetOpeningPoses` (0x00766AB0): a chosen or locked entry opens in its AddAnimation's (+0x14)
-    /// TransitionTo (0x00766B72).
-    #[test]
-    fn set_opening_poses_a_chosen_or_locked_entry_rests_after_its_add_animation() {
-        for state in [crate::game::party::ACTIVE, crate::game::party::LOCKED_ACTIVE] {
-            assert_eq!(set_opening_poses(&Transitions, state, 10, 20), 11);
-            assert_eq!(set_opening_poses(&Transitions, state, 10, 0), 11);
-        }
-    }
-
-    /// 0x00766B4B: any other state opens in its RemoveAnimation's (+0x18) TransitionTo, whatever its AddAnimation.
-    #[test]
-    fn set_opening_poses_any_other_entry_rests_after_its_remove_animation() {
-        for state in [
-            0,
-            crate::game::party::AVAILABLE,
-            crate::game::party::UNAVAILABLE,
-            crate::game::party::SUSPENDED,
-        ] {
-            assert_eq!(set_opening_poses(&Transitions, state, 10, 20), 21);
-            assert_eq!(set_opening_poses(&Transitions, state, 0, 20), 21);
-        }
-    }
-
-    /// 0x00766BCC: a row with no TransitionTo (`GetAnimTransitionTo` 0x005CA6B0 answers 0: a 0 cell, no cell, no row) opens
-    /// in the pause, picked or not.
-    #[test]
-    fn set_opening_poses_a_row_without_a_transition_opens_in_the_pause() {
-        use crate::game::party::{ACTIVE, AVAILABLE};
-        use crate::game::performing::PAUSE_ROW;
-        for none in [40, 30, 999, 0] {
-            assert_eq!(set_opening_poses(&Transitions, ACTIVE, none, 20), PAUSE_ROW);
-            assert_eq!(set_opening_poses(&Transitions, AVAILABLE, 10, none), PAUSE_ROW);
-        }
-    }
-
-    /// One call of 0x005CA6B0 per entry, on the entry's own column (+0x14 or +0x18): the TransitionTo of the row played is
-    /// not followed further, and only the Animations table's TransitionTo column answers.
-    #[test]
-    fn set_opening_poses_reads_one_transition_of_the_animations_table() {
-        use crate::game::party::{ACTIVE, AVAILABLE};
-        assert_eq!(set_opening_poses(&Transitions, ACTIVE, 10, 0), 11);
-        assert_eq!(set_opening_poses(&Transitions, AVAILABLE, 0, 10), 11);
-        assert_eq!(
-            set_opening_poses(&Transitions, ACTIVE, 50, 0),
-            crate::game::performing::PAUSE_ROW
-        );
-    }
-
-    /// 0x00766BA3-0x00766BAC: a chosen or locked entry with an effect row places it and ends it at once on the opening
-    /// frame, `EndEffect(1)` starting it then, with no event 8; an entry in any other state gets none.
-    #[test]
-    fn set_opening_poses_places_and_starts_a_picked_entrys_effect() {
-        let step = crust_step(true, true, true, true, false, false);
-        assert!(step.place && step.start && !step.remove);
-        assert_eq!(crust_step(true, true, false, false, false, false), CrustStep::default());
-    }
-
-    /// 0x00766B39: every entry's tint is refreshed as its pose is set: an unavailable one tinted, a chosen one not.
-    #[test]
-    fn set_opening_poses_refreshes_every_entrys_tint() {
-        let mut unavailable = untinted();
-        assert_eq!(
-            refresh_tint(&mut unavailable, crate::game::party::UNAVAILABLE)[3],
-            PICKER_UNAVAILABLE_TINT
-        );
-        let mut chosen = untinted();
-        assert_eq!(refresh_tint(&mut chosen, crate::game::party::ACTIVE)[3], 0.0);
-    }
-
-    /// An effect placed by a pick on the frame of the event 8 is the one `EndEffect` (0x00765400) starts: the place's
-    /// id is in +0x30 before the update reads it.
-    #[test]
-    fn place_effect_on_the_events_frame_is_started() {
-        let step = crust_step(true, false, true, false, false, true);
-        assert!(step.place && step.start && !step.remove);
-    }
-
-    /// `PartyPickerEntry::Update` (0x00765880): a set +0xCF4 with a chosen or locked entry ends its effect by
-    /// `EndEffect` (0x007658D4), which starts the held effect and neither places nor removes it.
-    #[test]
-    fn the_update_with_the_flag_set_starts_a_picked_entrys_effect() {
-        let start = CrustStep {
-            place: false,
-            start: true,
-            remove: false,
-        };
-        assert_eq!(crust_step(true, false, true, true, true, true), start);
-    }
-
-    /// `PartyPickerEntry::Update` (0x00765880): with the flag set, an entry in any state but chosen or locked has its
-    /// effect removed by `EndEffect` (0x00765400).
-    #[test]
-    fn the_update_with_the_flag_set_removes_a_let_go_entrys_effect() {
-        let remove = CrustStep {
-            place: false,
-            start: false,
-            remove: true,
-        };
-        assert_eq!(crust_step(true, false, false, true, true, true), remove);
-        assert_eq!(crust_step(true, false, false, false, true, true), remove);
-    }
-
-    /// `PartyPickerEntry::Update` (0x00765880): a clear flag skips `EndEffect` (the JZ at 0x007658C4), so a held
-    /// effect is neither started nor removed, picked or not.
-    #[test]
-    fn the_update_with_the_flag_clear_leaves_the_effect() {
-        assert_eq!(crust_step(true, false, true, true, true, false), CrustStep::default());
-        assert_eq!(crust_step(true, false, false, true, true, false), CrustStep::default());
-        assert_eq!(crust_step(true, false, false, false, true, false), CrustStep::default());
-    }
-
-    /// `PartyPickerEntry::Update` (0x00765880) zeroes +0xCF4 as it takes it (0x007658CA): the event's frame ends the
-    /// effect, and the next frame, with no new event, asks nothing.
-    #[test]
-    fn the_flag_ends_the_effect_once() {
-        assert!(crust_step(true, false, false, true, true, true).remove);
-        assert_eq!(crust_step(true, false, false, false, true, false), CrustStep::default());
-        assert!(crust_step(true, false, true, true, true, true).start);
-        assert_eq!(crust_step(true, false, true, true, true, false), CrustStep::default());
-    }
-
-    /// `PartyPickerEntry::Update` (0x00765880) advances the clone's animation by dt (slot +0x110); an event 8 the
-    /// advance passes sets the flag, one ahead of the new time or behind the old does not.
-    #[test]
-    fn the_advance_by_dt_passes_the_event_it_crosses() {
-        let dt = 0.1;
-        assert!(event_passed(0.5, 0.5 + dt, 2.0, false, 0.55));
-        assert!(!event_passed(0.5, 0.5 + dt, 2.0, false, 0.7));
-        assert!(!event_passed(0.5, 0.5 + dt, 2.0, false, 0.4));
-    }
-
     /// `CCCreature::OnAnimationEvent` (0x006C0BF0, case 8) files the event string's integer at +0xCF4: a string reading
     /// 0 leaves the flag clear, so `PartyPickerEntry::Update` does not end the effect; any other sets it.
     #[test]
@@ -2719,79 +1758,693 @@ mod tests {
         assert_ne!(crate::scripting::strings::wcstol("1"), 0);
         assert_ne!(crate::scripting::strings::wcstol("0x10"), 0);
     }
+}
 
-    /// A living creature and a foe in one area, the creature's attack target set to the foe.
-    fn attacker_and_foe() -> (World, u32, u32) {
-        let mut w = World::default();
-        let area = w.module();
-        let attacker = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
-        let foe = w.add(ObjectType::Creature, "f", "", area, Vec3::ZERO);
-        w.set_dead_for_test(attacker, false);
-        w.set_dead_for_test(foe, false);
-        w.get_mut(attacker).unwrap().creature.attack_target = Some(foe);
-        (w, attacker, foe)
+#[cfg(test)]
+// The party's contracts: a follower's slot behind its leader (`CCParty::GetFollowerSlot` 0x00631D90) and the place the
+// party asks for it (`GetFollowerWouldBeLocation` 0x00632640); when a follower sets off (`PartyFollow::ShouldMove`
+// 0x00760980, `PartyFollow::Update` 0x00760DC0); and a player's group move (`CCParty::MoveGroupTo` 0x006389F0).
+mod party_tests {
+    use crate::game::party::party_bar::party_bar;
+    use crate::game::party::selection::select_all;
+    use crate::game::party::selection::selection;
+    use crate::game::party::tests_support::party_of;
+    use crate::math::Vec3;
+    use crate::scripting::commands::SET_CONTROLLABLE;
+    use crate::scripting::commands::SET_LOCAL_INT;
+    use crate::scripting::functions::Functions;
+    use crate::scripting::value::Value::Int as I;
+    use crate::scripting::value::Value::Object as O;
+    use crate::test_support::call;
+    use crate::test_support::creature;
+    use crate::test_support::world;
+
+    /// `CCParty::Select` 0x00639E50 (0x00639EB9, 0x00639ED7): Shift on a selected creature takes it out of a larger selection
+    /// whether or not it is still selectable (dead here), and does nothing where it is the only one selected.
+    #[test]
+    fn select_0x00639e50_shift_takes_a_selected_creature_out_even_if_dead() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        select_all(&mut w);
+        assert_eq!(selection(&w).len(), 3);
+        crate::test_support::set_health(&mut w, members[0], 0.0);
+        crate::game::party::selection::select(&mut Functions::new(&mut w), members[0], true);
+        assert!(!selection(&w).contains(&members[0]));
+        assert_eq!(selection(&w), vec![hero, members[1]]);
     }
 
-    /// `GameModeExplore::AttackTargetById` 0x0070C970: an id `GetCreatureById` (0x005D58C0) finds nothing for answers -1,
-    /// none (the JZ at 0x0070C985 to `OR EAX,-1` at 0x0070C993).
+    /// `CCParty::CycleSelection` 0x00636CD0 (0x00636D98): with several selected and no other bar member selectable, the cycle
+    /// wraps to the controlled creature itself and SetSelection collapses the selection to it.
     #[test]
-    fn attack_target_by_id_0x0070c970_answers_none_for_no_object() {
-        let (mut w, attacker, _) = attacker_and_foe();
-        assert_eq!(attack_target(&w, OBJECT_INVALID), None);
-        w.destroy(attacker);
-        assert_eq!(attack_target(&w, attacker), None);
+    fn cycle_selection_0x00636cd0_wraps_to_the_controlled_creature_and_collapses_the_selection() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        select_all(&mut w);
+        crate::test_support::set_health(&mut w, members[0], 0.0);
+        crate::game::party::selection::select_next(&mut w, 1);
+        assert_eq!(selection(&w), vec![hero]);
     }
 
-    /// 0x0070C970: a living creature's id answers its attack target, the combat data's +4 (`AttackTarget` 0x0070B980, called
-    /// at 0x0070C98A).
+    /// `SelectNextCharacterMessage` (0x00636E20) and `SelectPreviousCharacterMessage` (0x00636E30): `CCParty::CycleSelection` with 1
+    /// or -1 (written over the message at 0x00636E20 and 0x00636E30), the next or the previous character along the bar, wrapping.
     #[test]
-    fn attack_target_by_id_0x0070c970_answers_a_living_creatures_attack_target() {
-        let (w, attacker, foe) = attacker_and_foe();
-        assert_eq!(attack_target(&w, attacker), Some(foe));
+    fn select_next_and_previous_character_0x00636e20_cycle_along_the_bar() {
+        /// Fixture: the members besides the hero.
+        const MEMBERS: usize = 2;
+        /// Fixture: where they stand.
+        const AT: Vec3 = Vec3::new(0.0, -2.0, 0.0);
+        let (mut w, members) = party_of(MEMBERS, AT);
+        let hero = w.hero();
+        crate::game::party::selection::select_next(&mut w, crate::game::party::selection::CYCLE_NEXT);
+        assert_eq!(selection(&w), vec![members[0]]);
+        crate::game::party::selection::select_next(&mut w, crate::game::party::selection::CYCLE_PREVIOUS);
+        assert_eq!(selection(&w), vec![hero]);
+        crate::game::party::selection::select_next(&mut w, crate::game::party::selection::CYCLE_PREVIOUS);
+        assert_eq!(
+            selection(&w),
+            vec![members[1]],
+            "the previous of the bar's first is its last"
+        );
     }
 
-    /// 0x0070C970: a dead creature answers -1 whatever attack target it last had (`AttackTarget` 0x0070B980).
+    /// `SelectNextCharacterMessage` 0x00636E20: `CycleSelection` with a step of 1 (`MOV [ESP + 0x4], 0x1`; `JMP 0x00636CD0`),
+    /// forward along the bar one member at a time, the bar's last wrapping round to its first.
     #[test]
-    fn attack_target_by_id_0x0070c970_answers_none_for_a_dead_creature() {
-        let (mut w, attacker, _) = attacker_and_foe();
-        w.set_dead_for_test(attacker, true);
-        assert_eq!(attack_target(&w, attacker), None);
+    fn select_next_character_message_0x00636e20_steps_forward_along_the_bar_and_wraps() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        assert_eq!(crate::game::party::selection::CYCLE_NEXT, 1);
+        crate::game::party::selection::select_next(&mut w, crate::game::party::selection::CYCLE_NEXT);
+        assert_eq!(selection(&w), vec![members[0]]);
+        crate::game::party::selection::select_next(&mut w, crate::game::party::selection::CYCLE_NEXT);
+        assert_eq!(selection(&w), vec![members[1]]);
+        crate::game::party::selection::select_next(&mut w, crate::game::party::selection::CYCLE_NEXT);
+        assert_eq!(selection(&w), vec![hero], "the next of the bar's last is its first");
     }
 
-    /// 0x0070C970: a living creature with no attack target (the combat data's +4 at -1) answers -1.
+    /// `SelectPreviousCharacterMessage` 0x00636E30: `CycleSelection` with a step of -1 (`MOV [ESP + 0x4], 0xffffffff`;
+    /// `JMP 0x00636CD0`), backward along the bar one member at a time, the bar's first wrapping round to its last.
     #[test]
-    fn attack_target_by_id_0x0070c970_answers_none_with_no_attack_target() {
-        let (mut w, attacker, _) = attacker_and_foe();
-        w.get_mut(attacker).unwrap().creature.attack_target = None;
-        assert_eq!(attack_target(&w, attacker), None);
+    fn select_previous_character_message_0x00636e30_steps_backward_along_the_bar_and_wraps() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        assert_eq!(crate::game::party::selection::CYCLE_PREVIOUS, -1);
+        crate::game::party::selection::select_next(&mut w, crate::game::party::selection::CYCLE_PREVIOUS);
+        assert_eq!(
+            selection(&w),
+            vec![members[1]],
+            "the previous of the bar's first is its last"
+        );
+        crate::game::party::selection::select_next(&mut w, crate::game::party::selection::CYCLE_PREVIOUS);
+        assert_eq!(selection(&w), vec![members[0]]);
+        crate::game::party::selection::select_next(&mut w, crate::game::party::selection::CYCLE_PREVIOUS);
+        assert_eq!(selection(&w), vec![hero]);
     }
 
-    /// `GameModeExplore::AttackTarget` 0x0070B980: a living creature (slot 0x1D0 answering 0, the JZ at 0x0070B993) answers
-    /// its combat data's +4 (0x0070B99C-0x0070B9A2), and none where that holds none.
+    /// `CCParty::CycleSelection` 0x00636CD0 (0x00636DFB): the member reached is selected through `SetSelection(id, 1, 1)`: it is
+    /// the selection alone and the Click (row `SELECTION_CLICK`) plays.
     #[test]
-    fn attack_target_0x0070b980_answers_a_living_creatures_combat_target() {
-        let (mut w, attacker, foe) = attacker_and_foe();
-        assert_eq!(attack_target(&w, attacker), Some(foe));
-        w.get_mut(attacker).unwrap().creature.attack_target = None;
-        assert_eq!(attack_target(&w, attacker), None);
+    fn cycle_selection_0x00636cd0_selects_the_next_member_with_a_click() {
+        use crate::game::party::selection::SELECTION_CLICK;
+        use crate::gui::sound::SoundRequest;
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        assert_eq!(crate::game::party::selection::controlled(&w), w.hero());
+        w.interface.sounds.clear();
+        crate::game::party::selection::select_next(&mut w, crate::game::party::selection::CYCLE_NEXT);
+        assert_eq!(selection(&w), vec![members[0]]);
+        assert_eq!(
+            w.interface.sounds,
+            vec![SoundRequest::Gui {
+                row: SELECTION_CLICK,
+                column: "Click"
+            }]
+        );
     }
 
-    /// 0x0070B980: a dead creature (slot 0x1D0 answering nonzero) answers -1 (`OR EAX,-1` at 0x0070B995) though its combat
-    /// data still holds a target, and that target is its answer again once it lives.
+    /// 0x00636DCE (+0x7F9 controllable byte 0) and 0x00636DE2 (slot 0x1D0, dead): such a member is passed over for the one after
+    /// it, in either direction.
     #[test]
-    fn attack_target_0x0070b980_answers_none_for_a_dead_creature() {
-        let (mut w, attacker, foe) = attacker_and_foe();
-        w.set_dead_for_test(attacker, true);
-        assert_eq!(attack_target(&w, attacker), None);
-        w.set_dead_for_test(attacker, false);
-        assert_eq!(attack_target(&w, attacker), Some(foe));
+    fn cycle_selection_0x00636cd0_passes_over_the_uncontrollable_and_the_dead() {
+        let (mut w, members) = party_of(3, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        crate::test_support::set_health(&mut w, members[0], 0.0);
+        w.get_mut(members[1]).unwrap().state.insert("controllable", 0);
+        crate::game::party::selection::select_next(&mut w, crate::game::party::selection::CYCLE_NEXT);
+        assert_eq!(selection(&w), vec![members[2]]);
+        crate::game::party::selection::select_next(&mut w, crate::game::party::selection::CYCLE_PREVIOUS);
+        assert_eq!(selection(&w), vec![hero], "back past both to the hero");
     }
 
-    /// 0x0070B980 tests only the creature asked about: a dead target is still answered, as the combat data holds it.
+    /// 0x00636D35: a controlled creature not on the bar (a fifth member), or nobody controlled, gives an index of -1 and the
+    /// cycle returns: nothing is selected or changed, no Click.
     #[test]
-    fn attack_target_0x0070b980_does_not_judge_the_target() {
-        let (mut w, attacker, foe) = attacker_and_foe();
-        w.set_dead_for_test(foe, true);
-        assert_eq!(attack_target(&w, attacker), Some(foe));
+    fn cycle_selection_0x00636cd0_does_nothing_when_the_controlled_creature_is_off_the_bar() {
+        let (mut w, members) = party_of(4, Vec3::new(0.0, -2.0, 0.0));
+        let off_bar = members[3];
+        assert!(!party_bar(&w).members.contains(&off_bar));
+        w.party_state.selection = vec![off_bar];
+        w.party_state.selection_changed = false;
+        w.interface.sounds.clear();
+        crate::game::party::selection::select_next(&mut w, crate::game::party::selection::CYCLE_NEXT);
+        assert_eq!(selection(&w), vec![off_bar]);
+        assert!(!w.party_state.selection_changed);
+        assert!(w.interface.sounds.is_empty());
+        w.party_state.selection.clear();
+        crate::game::party::selection::select_next(&mut w, crate::game::party::selection::CYCLE_PREVIOUS);
+        assert!(selection(&w).is_empty());
+        assert!(!w.party_state.selection_changed);
+    }
+
+    /// The cycle walks the bar (+0xC8) alone: with the bar's other members dead, the fifth member, living and controllable, is
+    /// not reached; the walk wraps to the controlled creature.
+    #[test]
+    fn cycle_selection_0x00636cd0_never_reaches_a_member_off_the_bar() {
+        let (mut w, members) = party_of(4, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        for &m in &members[..3] {
+            crate::test_support::set_health(&mut w, m, 0.0);
+        }
+        w.party_state.selection = vec![hero, members[3]];
+        crate::game::party::selection::select_next(&mut w, crate::game::party::selection::CYCLE_NEXT);
+        assert_eq!(selection(&w), vec![hero]);
+    }
+
+    /// `CCParty::SetSelection` 0x006368F0 (0x00636B91): a changed selection resets the follow's catch-up, and the answer is 1
+    /// only where the creature was found (0x00636A9F, set at 0x00636B1B, returned at 0x00636B9D); each change is counted for the
+    /// host's music regions, which the old and the new creature's trigger loops (0x00636A1B, 0x00636B05) tell; the same
+    /// selection again is not (0x0063697E returns 0).
+    #[test]
+    fn set_selection_0x006368f0_resets_the_catch_up_and_answers_for_a_found_creature() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        w.party_state.catch_up.insert(members[0], 1.0);
+        let serial = w.party_state.selection_serial;
+        assert!(crate::game::party::selection::set_selection(&mut w, members[0], false));
+        assert_eq!(w.party_state.selection_serial, serial + 1);
+        assert!(!crate::game::party::selection::set_selection(&mut w, members[0], false));
+        assert_eq!(w.party_state.selection_serial, serial + 1);
+        assert!(w.party_state.catch_up.is_empty());
+        assert!(
+            !crate::game::party::selection::set_selection(&mut w, u32::MAX, false),
+            "not a creature: selection cleared, answer 0"
+        );
+        assert!(selection(&w).is_empty());
+        let _ = hero;
+    }
+
+    /// `CCParty::SetSelection` 0x00636B73: taking a creature other than the leader tells the training mode
+    /// (`TutorialControl::SendEvent(0x424, 0)`), which, waiting for it, gets the event on the controlled creature for `genev_tutorial`.
+    #[test]
+    fn set_selection_0x006368f0_sends_the_training_mode_its_select_another_event() {
+        let (mut w, area) = world();
+        let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        crate::game::party::membership::set_follower_state(&mut w, other, 1);
+        w.interface.training_mode = 2;
+        w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
+            step: 1,
+            kind: 0x424,
+            event: None,
+        });
+        let hero = w.hero();
+        crate::game::party::selection::set_selection(&mut w, hero, false);
+        assert_eq!(
+            crate::test_support::events(&mut w)
+                .iter()
+                .filter(|e| e.1 == 0x424)
+                .count(),
+            0,
+            "the leader is not another character"
+        );
+        crate::game::party::selection::set_selection(&mut w, other, false);
+        let sent = crate::test_support::events(&mut w);
+        assert_eq!(
+            sent.iter()
+                .filter(|e| e.1 == 0x424)
+                .map(|e| (e.0, e.3.clone()))
+                .collect::<Vec<_>>(),
+            [(other, vec![2])]
+        );
+    }
+
+    /// `CCPlayer::RaiseEntryEvents`: with no module the JZ at 0x0069DAA7 leaves the function, so the dead entrant's DEATH
+    /// (0x0069DB27, 0x0069DB35) is not raised either. With a module (0x0069DABD not taken) ENTER is queued.
+    #[test]
+    fn raise_entry_events_raises_nothing_without_a_module_0x0069daa7() {
+        let (mut w, _) = world();
+        let hero = w.hero();
+        crate::test_support::set_health(&mut w, hero, 0.0);
+        let module = w.module();
+        crate::game::party::player::raise_entry_events(&mut w, hero);
+        assert!(w.next_due_to().is_some(), "with the module: ENTER");
+        while w.next_due_to().is_some() {}
+        w.destroy(module);
+        crate::game::party::player::raise_entry_events(&mut w, hero);
+        assert!(w.next_due_to().is_none(), "no module, no DEATH");
+    }
+
+    /// `CCCreature::IsControlled` (0x006A7D30), the term `CanGlow` ORs in: the creature's id equals the one controlled creature's
+    /// (the selection's first), `controlled` answers OBJECT_INVALID, the engine's -1, where none is selected.
+    #[test]
+    fn is_controlled_is_the_one_controlled_creatures_id_0x006a7d30() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let other = creature(&mut w, area, 0, Vec3::ZERO);
+        crate::game::party::selection::select(&mut Functions::new(&mut w), hero, false);
+        let is_controlled = |w: &crate::world::World, id: u32| id == crate::game::party::selection::controlled(w);
+        assert!(is_controlled(&w, hero));
+        assert!(!is_controlled(&w, other));
+        assert_ne!(crate::game::party::selection::controlled(&w), other);
+    }
+
+    /// `CCParty::SelectFirstControllable` 0x00636C00: with no living controllable member the loop ends at 0x00636C2B and
+    /// returns; no SetSelection runs, so the selection is not marked changed and the follow's catch-up is not reset.
+    #[test]
+    fn select_first_controllable_0x00636c00_selects_nothing_when_no_member_can_be() {
+        let (mut w, _) = world();
+        let hero = w.hero();
+        w.party_state.selection.clear();
+        w.party_state.selection_changed = false;
+        w.party_state.catch_up.insert(hero, 1.0);
+        w.interface.sounds.clear();
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(hero), I(0)]);
+        assert!(!w.party_state.selection_changed);
+        assert!(w.party_state.catch_up.contains_key(&hero));
+        assert!(w.party_state.selection.is_empty(), "the selection is left as it was");
+        assert!(w.interface.sounds.is_empty(), "no SetSelection, no Click");
+    }
+
+    /// 0x00636C04-0x00636CA6: the walk starts at the active party's first; with all of them selectable the first is chosen,
+    /// not a later one nor the creature made uncontrollable.
+    #[test]
+    fn select_first_controllable_0x00636c00_takes_the_first_member_in_the_partys_order() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        assert_eq!(crate::game::party::membership::members_in_order(&w)[0], hero);
+        w.party_state.selection.clear();
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(members[1]), I(0)]);
+        assert_eq!(selection(&w), vec![hero]);
+    }
+
+    /// 0x00636C62: a member whose controllable byte (+0x7F9) is 0 is passed over, though it is first: the next is chosen.
+    #[test]
+    fn select_first_controllable_0x00636c00_passes_over_an_uncontrollable_member() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        w.party_state.selection.clear();
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(hero), I(0)]);
+        assert_eq!(selection(&w), vec![members[0]]);
+    }
+
+    /// 0x00636C77: a dead member (slot 0x1D0) is passed over, though it is first and controllable.
+    #[test]
+    fn select_first_controllable_0x00636c00_passes_over_a_dead_member() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        crate::test_support::set_health(&mut w, hero, 0.0);
+        w.party_state.selection.clear();
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(members[1]), I(0)]);
+        assert_eq!(selection(&w), vec![members[0]]);
+    }
+
+    /// 0x00636C9F-0x00636CA6: the choice goes through `SetSelection(id, 1, 1)`: it is the selection alone, controlled, the change
+    /// flagged and the Click (row `SELECTION_CLICK`) played.
+    #[test]
+    fn select_first_controllable_0x00636c00_selects_with_a_click() {
+        use crate::game::party::selection::SELECTION_CLICK;
+        use crate::gui::sound::SoundRequest;
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        w.party_state.selection.clear();
+        w.party_state.selection_changed = false;
+        w.interface.sounds.clear();
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(members[0]), I(0)]);
+        assert_eq!(selection(&w), vec![hero]);
+        assert_eq!(crate::game::party::selection::controlled(&w), hero);
+        assert!(w.party_state.selection_changed);
+        assert_eq!(
+            w.interface.sounds,
+            vec![SoundRequest::Gui {
+                row: SELECTION_CLICK,
+                column: "Click"
+            }]
+        );
+    }
+
+    /// `CCParty::Select` 0x00639E50 (0x00639F58, `CALL 0x00698960`): the ON_SELECT script runs inside the select call, so what
+    /// it writes is there when select returns, not at the next dispatch.
+    #[test]
+    fn select_0x00639e50_runs_on_select_inside_the_call() {
+        struct Table(std::sync::Arc<crate::scripting::machine::Script>);
+        impl crate::scripting::events::Scripts for Table {
+            fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
+                (name == "sel").then(|| self.0.clone())
+            }
+        }
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let member = members[0];
+        // SetLocalInt(member, "picked", 1): command 64.
+        let ops = vec![
+            crate::scripting::machine::Op::Const(I(1)),
+            crate::scripting::machine::Op::Const(crate::scripting::value::Value::String("picked".into())),
+            crate::scripting::machine::Op::Const(O(member)),
+            crate::scripting::machine::Op::Action {
+                command: SET_LOCAL_INT,
+                args: 3,
+            },
+            crate::scripting::machine::Op::Retn,
+        ];
+        let mut table = Table(std::sync::Arc::new(crate::scripting::machine::Script::assemble(
+            "sel", ops,
+        )));
+        w.get_mut(member).unwrap().script = "sel".into();
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut table);
+        assert!(crate::game::party::selection::select(&mut f, member, false));
+        assert_eq!(w.get(member).unwrap().locals.ints.get("picked").copied(), Some(1));
+    }
+
+    /// `CCParty::SetSelection` 0x006368F0: a click's select (`Select` 0x00639E50) and a cycle
+    /// (`CycleSelection` 0x00636CD0) that take a creature play `PlayGUISound(0x2B, "Click")`; a selection that is already just
+    /// that creature, and a Shift's append (`AppendToSelection`), play none.
+    #[test]
+    fn set_selection_0x006368f0_clicks_when_the_selection_took_a_creature() {
+        use crate::game::party::selection::SELECTION_CLICK;
+        use crate::gui::sound::SoundRequest;
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let click = SoundRequest::Gui {
+            row: SELECTION_CLICK,
+            column: "Click",
+        };
+        assert_eq!(SELECTION_CLICK, 0x2B);
+        crate::game::party::selection::select(
+            &mut crate::scripting::functions::Functions::new(&mut w),
+            members[0],
+            false,
+        );
+        assert_eq!(w.interface.sounds, vec![click.clone()]);
+        // Already just it: no second click.
+        w.interface.sounds.clear();
+        crate::game::party::selection::select(
+            &mut crate::scripting::functions::Functions::new(&mut w),
+            members[0],
+            false,
+        );
+        assert!(w.interface.sounds.is_empty());
+        // The cycle takes the hero: a click.
+        crate::game::party::selection::select_next(&mut w, 1);
+        assert_eq!(w.interface.sounds, vec![click]);
+        // Shift appends, with no SetSelection.
+        w.interface.sounds.clear();
+        crate::game::party::selection::select(
+            &mut crate::scripting::functions::Functions::new(&mut w),
+            members[0],
+            true,
+        );
+        assert!(w.interface.sounds.is_empty());
+    }
+
+    /// `CCParty::SetSelection` 0x006368F0 (0x00636955-0x00636982): a selection that is exactly the id asked for returns 0 at once:
+    /// no Click though `click` is 1, no input-group refresh, no change flagged, the catch-up kept.
+    #[test]
+    fn set_selection_0x006368f0_of_the_selection_already_made_changes_nothing() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let m = members[0];
+        assert!(crate::game::party::selection::set_selection(&mut w, m, false));
+        w.interface.sounds.clear();
+        w.party_state.input_group_refreshes.clear();
+        w.party_state.selection_changed = false;
+        w.party_state.catch_up.insert(m, 1.0);
+        let serial = w.party_state.selection_serial;
+        assert!(!crate::game::party::selection::set_selection(&mut w, m, true));
+        assert!(w.interface.sounds.is_empty());
+        assert!(w.party_state.input_group_refreshes.is_empty());
+        assert!(!w.party_state.selection_changed);
+        assert_eq!(w.party_state.selection_serial, serial);
+        assert_eq!(w.party_state.catch_up.get(&m), Some(&1.0));
+        assert_eq!(selection(&w), vec![m]);
+    }
+
+    /// 0x00636A7D (the selection emptied) and 0x00636AAC (the id pushed): a creature selected is the whole selection, the others
+    /// dropped, and so the controlled creature; the answer is 1 (0x00636B1B).
+    #[test]
+    fn set_selection_0x006368f0_replaces_the_whole_selection_with_the_creature() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        w.party_state.selection = vec![hero, members[0]];
+        assert!(crate::game::party::selection::set_selection(&mut w, members[1], false));
+        assert_eq!(selection(&w), vec![members[1]]);
+        assert_eq!(crate::game::party::selection::controlled(&w), members[1]);
+        assert!(w.party_state.selection_changed);
+    }
+
+    /// 0x00636A89 (-1 skips the push) and 0x00636A9F (no creature found): the selection is left empty, nobody controlled, and the
+    /// answer is 0; an object that is no creature is no creature found.
+    #[test]
+    fn set_selection_0x006368f0_of_no_creature_empties_the_selection() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        w.party_state.selection = vec![hero, members[0]];
+        assert!(!crate::game::party::selection::set_selection(
+            &mut w,
+            crate::scripting::value::OBJECT_INVALID,
+            false
+        ));
+        assert!(selection(&w).is_empty());
+        assert_eq!(
+            crate::game::party::selection::controlled(&w),
+            crate::scripting::value::OBJECT_INVALID
+        );
+        let area = w.get(hero).unwrap().area;
+        let chest = w.add(
+            crate::world::ObjectType::Placeable,
+            "chest",
+            "",
+            area,
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        w.party_state.selection = vec![hero];
+        assert!(!crate::game::party::selection::set_selection(&mut w, chest, false));
+        assert!(w.party_state.selection.is_empty());
+    }
+
+    /// 0x00636952: the early return asks for a selection of one; where the id is selected among others, it is not refused but
+    /// made the selection alone, answering 1.
+    #[test]
+    fn set_selection_0x006368f0_of_one_among_several_selected_narrows_to_it() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        w.party_state.selection = vec![members[0], hero];
+        w.party_state.input_group_refreshes.clear();
+        assert!(crate::game::party::selection::set_selection(&mut w, members[0], false));
+        assert_eq!(selection(&w), vec![members[0]]);
+        assert_eq!(w.party_state.input_group_refreshes, vec![members[0]]);
+    }
+
+    /// 0x00636B20: `RefreshInputEffectGroups` is run on the creature selected, once a call; for -1 on nobody.
+    #[test]
+    fn set_selection_0x006368f0_refreshes_the_input_groups_of_the_creature_found() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        w.party_state.input_group_refreshes.clear();
+        crate::game::party::selection::set_selection(&mut w, members[0], false);
+        crate::game::party::selection::set_selection(&mut w, hero, false);
+        assert_eq!(
+            crate::game::party::selection::take_input_group_refreshes(&mut w),
+            vec![members[0], hero]
+        );
+        crate::game::party::selection::set_selection(&mut w, crate::scripting::value::OBJECT_INVALID, false);
+        assert!(crate::game::party::selection::take_input_group_refreshes(&mut w).is_empty());
+    }
+
+    /// 0x00636B25-0x00636B73: the training event goes by the party's leader (+0x1E8), not by the hero: with a follower made
+    /// leader, selecting the hero is selecting another character and sends `SendEvent(0x424, 0)`.
+    #[test]
+    fn set_selection_0x006368f0_sends_the_training_event_for_anyone_but_the_leader() {
+        let (mut w, area) = world();
+        let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        crate::game::party::membership::set_follower_state(&mut w, other, 1);
+        crate::game::party::membership::set_leader(&mut w, other);
+        w.interface.training_mode = 2;
+        w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
+            step: 1,
+            kind: super::SELECTED_ANOTHER,
+            event: None,
+        });
+        crate::game::party::selection::set_selection(&mut w, other, false);
+        assert_eq!(
+            crate::test_support::events(&mut w)
+                .iter()
+                .filter(|e| e.1 == super::SELECTED_ANOTHER)
+                .count(),
+            0,
+            "the leader is not another character"
+        );
+        let hero = w.hero();
+        crate::game::party::selection::set_selection(&mut w, hero, false);
+        let sent: Vec<u32> = crate::test_support::events(&mut w)
+            .iter()
+            .filter(|e| e.1 == super::SELECTED_ANOTHER)
+            .map(|e| e.0)
+            .collect();
+        assert_eq!(sent, vec![hero]);
+    }
+
+    /// 0x00636B9D-0x00636BA6: the Click wants both the creature found and `click` 1: a found creature with `click` 0, and -1
+    /// with `click` 1, play nothing.
+    #[test]
+    fn set_selection_0x006368f0_clicks_only_for_a_found_creature_and_a_click() {
+        use crate::game::party::selection::SELECTION_CLICK;
+        use crate::gui::sound::SoundRequest;
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        w.interface.sounds.clear();
+        crate::game::party::selection::set_selection(&mut w, members[0], false);
+        assert!(w.interface.sounds.is_empty());
+        crate::game::party::selection::set_selection(&mut w, crate::scripting::value::OBJECT_INVALID, true);
+        assert!(w.interface.sounds.is_empty());
+        let hero = w.hero();
+        assert!(crate::game::party::selection::set_selection(&mut w, hero, true));
+        assert_eq!(
+            w.interface.sounds,
+            vec![SoundRequest::Gui {
+                row: SELECTION_CLICK,
+                column: "Click"
+            }]
+        );
+    }
+
+    /// 0x00636B94: the follow's catch-up is reset whatever the id, -1 too.
+    #[test]
+    fn set_selection_0x006368f0_resets_the_catch_up_for_any_id() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        w.party_state.catch_up.insert(members[0], 1.0);
+        assert!(!crate::game::party::selection::set_selection(
+            &mut w,
+            crate::scripting::value::OBJECT_INVALID,
+            false
+        ));
+        assert!(!w.party_state.catch_up.contains_key(&members[0]));
+    }
+
+    /// `CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40 (0x00636EFE-0x00636F0D): as many selected as there are
+    /// living members collapses the selection to its first, through `SetSelection(first, 0, 1)`: no Click.
+    #[test]
+    fn toggle_full_party_select_0x00636e40_collapses_to_the_first_selected_without_a_click() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.party_state.selection = vec![members[1], hero, members[0]];
+        w.interface.sounds.clear();
+        select_all(&mut w);
+        assert_eq!(selection(&w), [members[1]]);
+        assert!(w.interface.sounds.is_empty(), "click 0: no Click");
+    }
+
+    /// `CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40 (0x00636F39): a selection smaller than the living count
+    /// runs `SelectAllControllable`: the unselected members are appended in the party's order behind those already selected.
+    #[test]
+    fn toggle_full_party_select_0x00636e40_appends_every_controllable_member_when_sizes_differ() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.party_state.selection = vec![members[1]];
+        select_all(&mut w);
+        assert_eq!(selection(&w), [members[1], hero, members[0]]);
+    }
+
+    /// `CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40 (CMP at 0x00636ECB): sizes, not membership. With a dead
+    /// member selected beside every living one, 3 selected differ from 2 living: no collapse, and the append adds nobody.
+    #[test]
+    fn toggle_full_party_select_0x00636e40_a_dead_member_selected_keeps_it_from_collapsing() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        crate::test_support::set_health(&mut w, members[0], 0.0);
+        w.party_state.selection = vec![hero, members[0], members[1]];
+        select_all(&mut w);
+        assert_eq!(selection(&w), [hero, members[0], members[1]]);
+    }
+
+    /// `CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40 (0x00636E50-0x00636EAA): the living count has no
+    /// controllable test, so a living uncontrollable member keeps every controllable one selected from collapsing (2 != 3),
+    /// and the append (`SelectAllControllable`) passes it over.
+    #[test]
+    fn toggle_full_party_select_0x00636e40_counts_an_uncontrollable_living_member() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.get_mut(members[1]).unwrap().state.insert("controllable", 0);
+        w.party_state.selection = vec![hero, members[0]];
+        select_all(&mut w);
+        assert_eq!(selection(&w), [hero, members[0]]);
+    }
+
+    /// `CCParty::OnSelectionChanged` 0x00637220 (0x00637329-0x0063736F): control is the selection's first, whatever order the
+    /// selection was made in, and nobody (-1) once the selection is empty.
+    #[test]
+    fn on_selection_changed_0x00637220_controls_the_selections_first_or_nobody() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[members[1], hero],
+            true
+        ));
+        assert_eq!(crate::game::party::selection::controlled(&w), members[1]);
+        w.party_state.selection.clear();
+        assert_eq!(
+            crate::game::party::selection::controlled(&w),
+            crate::scripting::value::OBJECT_INVALID
+        );
+    }
+
+    /// `CCParty::OnSelectionChanged` 0x00637220 (+0xB70 slot +0x54: 1 at 0x006372BD for each selected, 0 at 0x00637322 for each
+    /// active member outside the selection): the flag `IsControlled` answers is exactly membership of the selection.
+    #[test]
+    fn on_selection_changed_0x00637220_marks_the_selected_and_unmarks_the_rest() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        select_all(&mut w);
+        for o in [hero, members[0], members[1]] {
+            assert_eq!(
+                call(&mut w, hero, crate::scripting::commands::IS_CONTROLLED, &[O(o)]),
+                [I(1)]
+            );
+        }
+        crate::game::party::selection::set_selection(&mut w, members[0], false);
+        assert_eq!(
+            call(
+                &mut w,
+                hero,
+                crate::scripting::commands::IS_CONTROLLED,
+                &[O(members[0])]
+            ),
+            [I(1)]
+        );
+        for o in [hero, members[1]] {
+            assert_eq!(
+                call(&mut w, hero, crate::scripting::commands::IS_CONTROLLED, &[O(o)]),
+                [I(0)]
+            );
+        }
+    }
+
+    /// `CCParty::OnSelectionChanged` 0x00637220 (`RebuildBar` at 0x006373B5): the bar's selected count follows each change.
+    #[test]
+    fn on_selection_changed_0x00637220_rebuilds_the_bars_selected_count() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
+        crate::game::party::selection::set_selection(&mut w, members[0], false);
+        assert_eq!(party_bar(&w).selected, 1);
+        select_all(&mut w);
+        assert_eq!(party_bar(&w).selected, 3);
+    }
+
+    /// `CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40 (JZ at 0x00636ED3): nobody selected and nobody living,
+    /// 0 == 0, neither collapses nor appends: the selection stays empty.
+    #[test]
+    fn toggle_full_party_select_0x00636e40_does_nothing_with_nobody_selected_or_living() {
+        let (mut w, _) = party_of(0, Vec3::ZERO);
+        let hero = w.hero();
+        crate::test_support::set_health(&mut w, hero, 0.0);
+        w.party_state.selection.clear();
+        w.party_state.selection_changed = false;
+        select_all(&mut w);
+        assert!(selection(&w).is_empty());
+        assert!(!w.party_state.selection_changed);
     }
 }

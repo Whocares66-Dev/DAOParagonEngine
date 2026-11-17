@@ -12,7 +12,7 @@ use crate::vector::{ToCore, ToGlam};
 use bevy::animation::graph::AnimationNodeIndex;
 use bevy::prelude::*;
 use paragon_core::ai::movement::movement_controller::MovementController;
-use paragon_core::ai::movement::walkgrid::WalkGrid;
+use paragon_core::ai::pathfinding::grid::WalkGrid;
 use paragon_core::game::carry_out::{self, Carrying, CommandHost, Outcome, StepCx, step_commands};
 use paragon_core::game::commands::CommandData;
 use paragon_core::math::Vec3 as CoreVec3;
@@ -281,8 +281,8 @@ pub(crate) fn show_active(
     // Every frame: a cut's ChangeVisibility (CutHidden) comes and goes without the world changing.
     for (object, mut visibility, cut_hidden, shot_hidden, gate) in &mut objects {
         // Out of the scene (the band pass's show distance, or a deactivation, `SetActive` 0x00698CD0 hiding it as the pass does,
-        // once its fade is over: `paragon_core::game::party::drawn`), or hidden by its room, it is not drawn; its scripts and AI run on.
-        let wanted = if paragon_core::game::party::drawn(&world.0, object.0)
+        // once its fade is over: `paragon_core::world::objects::scene::drawn`), or hidden by its room, it is not drawn; its scripts and AI run on.
+        let wanted = if paragon_core::world::objects::scene::drawn(&world.0, object.0)
             && paragon_core::world::creature::shown_in_its_room(&world.0, &rooms, object.0)
             && !cut_hidden
             && !shot_hidden

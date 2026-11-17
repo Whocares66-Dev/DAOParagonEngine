@@ -121,7 +121,7 @@ pub(crate) fn run_due(
     let list = world.list_scripts.made_for.clone().unwrap_or_default();
     let names = list_scripts_of(&data.list_scripts(), &list, &world.module_name);
     // OBJECT_SELF the controlled creature, read once before the first (0x006FA4C1).
-    let caller = crate::game::party::controlled(world);
+    let caller = crate::game::party::selection::controlled(world);
     for name in names {
         let Some(script) = scripts.load_list_script(&name) else {
             done.log.push(format!("no list script {name}"));
@@ -358,7 +358,7 @@ mod tests {
             world.get_mut(area).unwrap().script = "area_script".into();
         }
         let hero = world.hero();
-        crate::game::party::join_new_game(&mut world);
+        crate::game::party::membership::join_new_game(&mut world);
         let rec = Arc::new(Script::assemble("rec", vec![Op::Retn]));
         let mut scripts = Scripted(
             ["area_script", "mem000_additem", "only_two"]
@@ -439,7 +439,7 @@ mod tests {
     #[test]
     fn run_prc_scripts_0x006fa480_runs_every_script_of_the_list_once_in_order() {
         let mut world = World::default();
-        crate::game::party::join_new_game(&mut world);
+        crate::game::party::membership::join_new_game(&mut world);
         let mut scripts = recording(&["s1", "s2", "s3", "x"]);
         let table = table(&[(1, "any", "s1"), (2, "other", "x"), (3, "l", "s2"), (4, "any", "s3")]);
         let ran = run_list(&mut world, &mut scripts, &table, "l");
@@ -452,7 +452,7 @@ mod tests {
     #[test]
     fn run_prc_scripts_0x006fa480_reads_the_controlled_creature_once_before_the_first() {
         let mut world = World::default();
-        crate::game::party::join_new_game(&mut world);
+        crate::game::party::membership::join_new_game(&mut world);
         let hero = world.hero();
         let module = world.module();
         let f = world.add(ObjectType::Creature, "f", "f", module, Vec3::ZERO);
@@ -471,7 +471,7 @@ mod tests {
         scripts.0.insert("switch".to_owned(), switch);
         let table = table(&[(1, "any", "switch"), (2, "any", "after")]);
         let ran = run_list(&mut world, &mut scripts, &table, "l");
-        assert_eq!(crate::game::party::controlled(&world), f);
+        assert_eq!(crate::game::party::selection::controlled(&world), f);
         assert_eq!(
             ran,
             [
@@ -487,8 +487,8 @@ mod tests {
         let mut world = World::default();
         let invalid = crate::scripting::value::OBJECT_INVALID;
         // A default world has the hero selected: empty the selection, so nobody is controlled.
-        crate::game::party::set_selection(&mut world, invalid, false);
-        assert_eq!(crate::game::party::controlled(&world), invalid);
+        crate::game::party::selection::set_selection(&mut world, invalid, false);
+        assert_eq!(crate::game::party::selection::controlled(&world), invalid);
         let mut scripts = recording(&["s"]);
         let ran = run_list(&mut world, &mut scripts, &table(&[(1, "any", "s")]), "l");
         assert_eq!(ran, [("s".to_owned(), invalid, LOG_TYPE)]);
@@ -499,7 +499,7 @@ mod tests {
     fn run_prc_scripts_0x006fa480_runs_each_with_log_type_0x50() {
         assert_eq!(LOG_TYPE, 0x50);
         let mut world = World::default();
-        crate::game::party::join_new_game(&mut world);
+        crate::game::party::membership::join_new_game(&mut world);
         let mut scripts = recording(&["a", "b"]);
         let ran = run_list(&mut world, &mut scripts, &table(&[(1, "any", "a"), (2, "l", "b")]), "l");
         assert_eq!(ran.len(), 2);
@@ -510,7 +510,7 @@ mod tests {
     #[test]
     fn run_prc_scripts_0x006fa480_a_missing_script_does_not_stop_those_after_it() {
         let mut world = World::default();
-        crate::game::party::join_new_game(&mut world);
+        crate::game::party::membership::join_new_game(&mut world);
         let mut scripts = recording(&["b"]);
         let table = table(&[(1, "any", "missing"), (2, "any", "b")]);
         world.list_scripts.entered(Some("l".to_owned()));
@@ -526,7 +526,7 @@ mod tests {
     #[test]
     fn run_prc_scripts_0x006fa480_a_list_of_no_scripts_runs_nothing() {
         let mut world = World::default();
-        crate::game::party::join_new_game(&mut world);
+        crate::game::party::membership::join_new_game(&mut world);
         let mut scripts = recording(&["x"]);
         let ran = run_list(&mut world, &mut scripts, &table(&[(1, "other", "x")]), "l");
         assert!(ran.is_empty());
@@ -537,7 +537,7 @@ mod tests {
     #[test]
     fn run_prc_scripts_0x006fa480_runs_once_for_a_list_not_on_its_next_step() {
         let mut world = World::default();
-        crate::game::party::join_new_game(&mut world);
+        crate::game::party::membership::join_new_game(&mut world);
         let mut scripts = recording(&["s"]);
         let table = table(&[(1, "any", "s")]);
         assert_eq!(run_list(&mut world, &mut scripts, &table, "l").len(), 1);
@@ -553,7 +553,7 @@ mod tests {
             world.get_mut(o).unwrap().list = list.into();
             o
         });
-        crate::game::party::join_new_game(&mut world);
+        crate::game::party::membership::join_new_game(&mut world);
         (world, areas)
     }
 
@@ -621,7 +621,7 @@ mod tests {
         for area in [a, stage] {
             world.get_mut(area).unwrap().script = "area_script".into();
         }
-        crate::game::party::join_new_game(&mut world);
+        crate::game::party::membership::join_new_game(&mut world);
         let rec = Arc::new(Script::assemble("rec", vec![Op::Retn]));
         let scripts = Scripted(
             ["area_script", "rec"]

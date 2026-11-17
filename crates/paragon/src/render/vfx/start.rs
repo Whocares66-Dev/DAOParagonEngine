@@ -680,9 +680,9 @@ pub(crate) fn start_effects(
         .filter_map(|(target, e)| {
             // `ShouldStartEffectVisual` (0x007C4A60, CALL 0x007A00DA): an instant effect's visual is refused for a holder whose
             // model level of detail (`GetModelLodLevel`, as `lod_of_band` draws it) is above 2.
-            let level =
-                paragon_core::rendering::model_node::lod_of_band(paragon_core::game::party::band(&world.0, target))
-                    as i32; // 0x007A00DA
+            let level = paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(
+                &world.0, target,
+            )) as i32; // 0x007A00DA
             let refused = !paragon_core::game::effects::should_start_effect_visual(e.duration_type, level); // CALL 0x007A00DA
             if refused {
                 return None;

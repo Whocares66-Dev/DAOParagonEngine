@@ -184,7 +184,7 @@ impl AttackState {
         let s = self.swing.as_mut()?;
         // The clip's events are the animation's: it does not advance while the creature is out of the scene (the band
         // pass's show distance), so they wait for its return, while the command's own time goes on.
-        s.wait_for_scene(crate::game::party::away(f.world, object));
+        s.wait_for_scene(crate::world::objects::scene::away(f.world, object));
         while let Some(&(at, row, repeat, blend)) = s.steps.first()
             && now >= at
         {
@@ -556,7 +556,7 @@ impl AttackState {
             steps: Vec::new(),
             aim_wait: None,
             shot: None,
-            away: crate::game::party::away(f.world, object),
+            away: crate::world::objects::scene::away(f.world, object),
         });
         Some(self)
     }
@@ -642,7 +642,7 @@ impl AttackState {
             steps: Vec::new(),
             aim_wait: None,
             shot: None,
-            away: crate::game::party::away(f.world, object),
+            away: crate::world::objects::scene::away(f.world, object),
         });
         Some(self)
     }
@@ -715,7 +715,7 @@ impl AttackState {
             }],
             until,
             steps,
-            away: crate::game::party::away(f.world, object),
+            away: crate::world::objects::scene::away(f.world, object),
             aim_wait: Some((now + aim_seconds, fire_at)),
             shot: row.map(|row| Shot {
                 row,
@@ -803,9 +803,9 @@ mod tests {
     const HERE: Vec3 = Vec3::new(10.0, 10.0, 0.0);
 
     /// A walk grid of open ground, 20 m a side in half-metre cells.
-    fn open_ground() -> crate::ai::movement::walkgrid::WalkGrid {
+    fn open_ground() -> crate::ai::pathfinding::grid::WalkGrid {
         let side = 40;
-        crate::ai::movement::walkgrid::WalkGrid::test_grid(vec![0u8; (side * side) as usize], side)
+        crate::ai::pathfinding::grid::WalkGrid::test_grid(vec![0u8; (side * side) as usize], side)
     }
 
     /// A host whose body stands at [`HERE`].

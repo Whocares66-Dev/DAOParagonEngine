@@ -874,7 +874,7 @@ mod tests {
     /// A world whose hero has a race's appearance, so it has looks.
     fn world_with_hero() -> paragon_core::world::World {
         let mut world = paragon_core::world::World::default();
-        let hero = paragon_core::game::party::selection::create_hero(&mut world, |_, _| true).expect("a hero");
+        let hero = paragon_core::game::party::player::create_hero(&mut world, |_, _| true).expect("a hero");
         world.get_mut(hero).unwrap().appearance = 1;
         world
     }

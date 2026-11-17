@@ -435,7 +435,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // LoadFromStruct 0x006BF5E0..: the name (0x405E) ensures the reference, and the byte (0x405F), where the save has one,
     // sets it (its constructor leaves it available); then SetLocation adds it to its area's pool.
     if !pool_name.is_empty()
-        && !paragon_core::game::party::pool(f.world).contains(&id)
+        && !paragon_core::game::party::membership::pool(f.world).contains(&id)
         && let Some(area) = f.world.get(id).map(|o| o.area)
     {
         f.world.ensure_pool_ref(id, pool_name);
@@ -452,12 +452,12 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // The saved non-party byte (0x3F97) goes through AddNonPartyFollower (0x006342E0, called from CCCreature::LoadFromStruct
     // 0x006BE980 at 0x006BEB09), after the follower state: a pool member is refused, as the exe refuses it.
     if *non_party {
-        paragon_core::game::party::add_non_party_follower(f.world, id); // CALL 0x006BEB09 in 0x006BE980
+        paragon_core::game::party::membership::add_non_party_follower(f.world, id); // CALL 0x006BEB09 in 0x006BE980
     }
     let data = f.data;
     if let Some(o) = f.world.get_mut(id) {
         // Its saved Active, which a follower saved ACTIVE or LOCKED_ACTIVE overrides (0x006BEA6D).
-        o.set_loaded_active(paragon_core::game::party::load_from_struct_active(
+        o.set_loaded_active(paragon_core::game::party::membership::load_from_struct_active(
             c.active,
             c.follower_state,
         ));
@@ -543,14 +543,14 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     }
     // SavegameFollowerSubState (0x3F98) through `ForScript_SetFollowerSubState`: kept only where the creature's restored state
     // gave it a follower-map entry.
-    paragon_core::game::party::for_script_set_follower_sub_state(f.world, id, c.follower_substate); // CALL 0x00632880 at 0x006BEC1B
+    paragon_core::game::party::follower_info::for_script_set_follower_sub_state(f.world, id, c.follower_substate); // CALL 0x00632880 at 0x006BEC1B
     // SavegameFollowerLocked (0x3F99), its byte made a bool (`SETNZ` at 0x006BEC47), through `ForScript_SetFollowerLocked`.
-    paragon_core::game::party::for_script_set_follower_locked(f.world, id, c.follower_locked); // CALL 0x00632950 at 0x006BEC55
+    paragon_core::game::party::follower_info::for_script_set_follower_locked(f.world, id, c.follower_locked); // CALL 0x00632950 at 0x006BEC55
     // SavegameFollowerFollow, its byte made a bool (`SETNZ` at 0x006BEC7B), through `ForScript_SetFollowPartyLeader`.
-    paragon_core::game::party::for_script_set_follow_party_leader(f.world, id, c.follower_follow); // CALL 0x00632A20 at 0x006BEC89
+    paragon_core::game::party::follower_info::for_script_set_follow_party_leader(f.world, id, c.follower_follow); // CALL 0x00632A20 at 0x006BEC89
     // SavegameCreatureControllable (0x404A) through `ForScript_SetControllable` (0x006A5F40), read whether the save has the
     // field or not: one saved uncontrollable is deselected as a script's call leaves it.
-    paragon_core::game::party::for_script_set_controllable(f.world, id, *controllable); // CALL 0x006BEEA1
+    paragon_core::game::party::selection::for_script_set_controllable(f.world, id, *controllable); // CALL 0x006BEEA1
     // The stats' abilities and modes (`CCCreatureStats::LoadFromStruct` 0x0071EDC0): the save's load fills the list
     // IsModalAbilityActive reads (SavegameCreatureModalAbilityList, through 0x0071DA90(id, 1, 1), quiet: the caller's call
     // at 0x0071DC47 still queues the mode's blend tree, its value 0; DAOLib dev/ABILITIES.md): the upkeep effects restored
@@ -625,7 +625,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         let heraldry: Vec<u8> = c.appearance.heraldry.iter().map(|&h| h as u8).collect(); // GetListElementByte: one byte
         o.creature.slot_looks.load_from_struct(&heraldry);
     }
-    if !paragon_core::game::party::pool(f.world).contains(&id) && id != f.world.hero() {
+    if !paragon_core::game::party::membership::pool(f.world).contains(&id) && id != f.world.hero() {
         for item in c.backpack.iter().chain(&c.plot_items) {
             let saved = item_of(item, f.world.now);
             paragon_core::game::items::saved::restore_item(f, id, &saved, Holding::Pack);
@@ -644,7 +644,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     }
     // `RestoreState` (0x006A8AC0, from `CCArea::RestoreStateOnObjects`): the player's character's items droppable, and
     // the creature's IsHostile cached (`OnGroupChanged` 0x006B8250).
-    paragon_core::game::party::restore_state(f.world, id);
+    paragon_core::world::creature::restore_state::restore_state(f.world, id);
     f.world.truncate_queue(queued);
 }
 
@@ -1060,7 +1060,7 @@ pub fn world_from_save(
             // Joining the pool first, so that its items go where a pool member's go.
             // The state as saved (SavegamePartyMembers); a record without one is the camp's, AVAILABLE.
             let state = if m.follower_state == 0 { 2 } else { m.follower_state };
-            paragon_core::game::party::restore_follower_state(f.world, id, state);
+            paragon_core::game::party::membership::restore_follower_state(f.world, id, state);
             apply_creature(f, id, m);
             barred.push((id, m));
             if let Some(o) = f.world.get_mut(id) {
@@ -1082,7 +1082,7 @@ pub fn world_from_save(
                 (id, level, desc)
             })
             .collect();
-        paragon_core::game::party::restore_approval(f.world, &approvals);
+        paragon_core::game::party::approval::restore_approval(f.world, &approvals);
         restore_party_settings(f.world, &save.party);
         // The selection is the raw id (`controlledIdAcrossLoad`, +0x208, -1 where the save has none: 0x00637EDD), and
         // `restore_selected` leaves what the joins selected for -1 (0x00638560). A leader the world lacks is no change:
@@ -1098,7 +1098,7 @@ pub fn world_from_save(
         } else {
             f.world.party_state.leader
         };
-        paragon_core::game::party::restore_selected(f.world, selected, leader);
+        paragon_core::game::party::selection::restore_selected(f.world, selected, leader);
         // The party's names (`CCParty::Load` sets the hero through `SetHero` 0x00630240): the hero's first name, the dog's by
         // its background.
         paragon_core::game::party::names::set_hero(f.world, f.data, hero);
@@ -1123,7 +1123,7 @@ fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
     // calls SetFollowerState at 0x006BEAA1): UNAVAILABLE keeps it out of the active party, as Fort Drakon's rescue
     // and the Fade leave it (#240). A save without one leaves it ACTIVE.
     if h.follower_state != 0 {
-        paragon_core::game::party::restore_follower_state(f.world, hero, h.follower_state);
+        paragon_core::game::party::membership::restore_follower_state(f.world, hero, h.follower_state);
     }
     // Its active flag as saved, as any object's (`apply_creature`; the common object read 0x00698ED0, CCObject slot
     // 34, reads `SavegameObjectActive` 16201 for every kind, the hero's CRP1 too: DAOLib dev/SAVES.md): a hero the
@@ -1189,7 +1189,7 @@ pub fn import_hero(
     let mut cache = crate::scripting::ScriptCache::default();
     let load_hero = |w: &mut World, hero: u32| {
         // The record's template (`CreateHero` 0x0069D910 with the record), empty included.
-        let template = paragon_core::game::party::selection::hero_template(Some(&save.hero.template));
+        let template = paragon_core::game::party::player::hero_template(Some(&save.hero.template));
         if !crate::scripting::hero_template_script(w, install, hero, &template) {
             return false;
         }
@@ -1235,7 +1235,7 @@ pub(crate) fn restore_party_settings(world: &mut World, p: &daolib_sys::save::Sa
     world.party_state.quickbar_expand = p.quickbar_expand;
     world.party_state.backpack_sort = p.backpack_sort;
     for s in &p.stored_items {
-        let at = paragon_core::game::party::selection::StoredItem {
+        let at = paragon_core::game::party::stored_items::StoredItem {
             owner: s.owner,
             slot: s.slot,
             weapon_set: s.weapon_set,
@@ -1919,7 +1919,7 @@ pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<St
             let (created, placeables) = (saved.creatures.len(), saved.placeables.len());
             tree.write(saved);
             // Let go: everything the area holds that is not the party's.
-            let travelling = paragon_core::game::party::travelling(w);
+            let travelling = paragon_core::game::party::membership::travelling(w);
             let mut gone: Vec<u32> = w
                 .ids()
                 .into_iter()
@@ -2407,8 +2407,8 @@ mod tests {
             state_of(&world, id, paragon_core::world::objects::placeables::IS_BODY_BAG),
             Some(1)
         );
-        assert!(!paragon_core::game::party::drawn(&world, id));
-        assert_eq!(paragon_core::game::party::scene_alpha(&world, id), 0.0);
+        assert!(!paragon_core::world::objects::scene::drawn(&world, id));
+        assert_eq!(paragon_core::world::objects::scene::scene_alpha(&world, id), 0.0);
     }
 
     /// 0x0074FF0F `MOVZX EDX, AL` then the call with no test: a clear flag goes through `SetIsBodyBag(0)` too, the flag 0 and
@@ -2427,8 +2427,8 @@ mod tests {
             state_of(&world, id, paragon_core::world::objects::placeables::IS_BODY_BAG),
             Some(0)
         );
-        assert!(paragon_core::game::party::drawn(&world, id));
-        assert_eq!(paragon_core::game::party::scene_alpha(&world, id), 1.0);
+        assert!(paragon_core::world::objects::scene::drawn(&world, id));
+        assert_eq!(paragon_core::world::objects::scene::scene_alpha(&world, id), 1.0);
     }
 
     /// 0x0074FE62: the saved state (0x3EE4) is stored as the current state (+0x658), not set through SetPlaceableState: no
@@ -2790,7 +2790,7 @@ mod tests {
             ..Default::default()
         };
         apply_creature(&mut Functions::new(&mut world), id, &saved);
-        assert!(paragon_core::game::party::is_non_party_follower(&world, id));
+        assert!(paragon_core::game::party::membership::is_non_party_follower(&world, id));
     }
 
     /// 0x006BEEF3 to 0x006BEF54: each saved class and rank goes through SetClassRank in the list's order, so a later 0 takes
@@ -2915,7 +2915,7 @@ mod tests {
     #[test]
     fn load_from_struct_0x006be980_the_follower_sub_state_locked_and_follow_come_back() {
         let (mut world, id, _) = creature_in_area();
-        paragon_core::game::party::set_follower_state(&mut world, id, 2); // AVAILABLE, as the caller restores it first
+        paragon_core::game::party::membership::set_follower_state(&mut world, id, 2); // AVAILABLE, as the caller restores it first
         let saved = SavedCreature {
             follower_substate: 4,
             follower_locked: true,
@@ -2968,11 +2968,11 @@ mod tests {
         }
         let hero = world.hero();
         let member = world.add(ObjectType::Creature, "m", "m", area, paragon_core::math::Vec3::ZERO);
-        paragon_core::game::party::set_follower_state(&mut world, member, 1);
-        paragon_core::game::party::set_selection(&mut world, hero, false);
-        assert_eq!(paragon_core::game::party::controlled(&world), hero);
+        paragon_core::game::party::membership::set_follower_state(&mut world, member, 1);
+        paragon_core::game::party::selection::set_selection(&mut world, hero, false);
+        assert_eq!(paragon_core::game::party::selection::controlled(&world), hero);
         apply_creature(&mut Functions::new(&mut world), hero, &SavedCreature::default());
-        assert_eq!(paragon_core::game::party::controlled(&world), member);
+        assert_eq!(paragon_core::game::party::selection::controlled(&world), member);
     }
 
     /// 0x006BF699: SavegameCreatureNoPermDeath (+0xBD8) comes back as saved.

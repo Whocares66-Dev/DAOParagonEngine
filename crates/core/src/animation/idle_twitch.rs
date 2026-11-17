@@ -194,7 +194,12 @@ pub fn update(
     let base = |world: &World| {
         let hostile = crate::game::combat::hostile_to(world, object, party.controlled);
         (
-            base_ms(data, party.mode, crate::game::party::in_party(world, object), hostile),
+            base_ms(
+                data,
+                party.mode,
+                crate::game::party::membership::in_party(world, object),
+                hostile,
+            ),
             hostile,
         )
     };
@@ -223,7 +228,7 @@ pub fn update(
     // Below AI level 2, a party member within 50 m on the ground (`CCParty::FindMemberWithinRange2D` 0x00630120, CALL at
     // 0x006AB777): the party's list is read here, the one place the twitch needs it.
     let at = o.position;
-    let near = crate::game::party::ai_level(world, object) >= TWITCH_ALWAYS_LEVEL
+    let near = crate::ai::ai_level::ai_level(world, object) >= TWITCH_ALWAYS_LEVEL
         || crate::game::creature_update::member_within_range_2d(world, at, TWITCH_RANGE_SQUARED).is_some(); // CALL 0x006AB777
     if !near {
         return;

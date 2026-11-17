@@ -220,7 +220,7 @@ pub fn update_cursor(
     }
     // CanMoveTo's mover: the controlled creature's safe-location probe (its movement parameters' +4 and the other creatures'
     // controllers). Read through the script functions, which borrow the world mutably; nothing in it changes.
-    let controlled = paragon_core::game::party::controlled(&world.0);
+    let controlled = paragon_core::game::party::selection::controlled(&world.0);
     let probe = crate::scripting::with_functions(world.bypass_change_detection(), &install.0, &mut cache, None, |f| {
         f.safe_probe(controlled, false)
     });
@@ -295,7 +295,7 @@ fn can_move_to(
     mover_exists: bool,
     at: [f32; 3],
     probe: &paragon_core::world::placement::SafeProbe,
-    grid: Option<&paragon_core::ai::movement::walkgrid::WalkGrid>,
+    grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
 ) -> bool {
     walkable_byte && mover_exists && grid.is_none_or(|g| crate::movement::walk::is_location_safe(g, at, probe))
 }
@@ -372,7 +372,7 @@ pub(crate) fn act_button(
         return;
     }
     let w = &world.0;
-    let controlled = paragon_core::game::party::controlled(w);
+    let controlled = paragon_core::game::party::selection::controlled(w);
     if w.get(controlled).is_none() || w.creature_dead(controlled) {
         return;
     }
@@ -1003,7 +1003,7 @@ pub fn creature_kind(
 #[derive(Resource, Default)]
 pub struct DragBox {
     /// The box select's state, its points in the window's pixels as `AxisPair(CursorPosition)` gives them.
-    select: paragon_core::game::party::selection::DragSelect,
+    select: paragon_core::gui::explore_drag_select::DragSelect,
     /// The interface took the press this hold began with, so the game's input never saw it: the hold is not a drag's until
     /// the button is up (the exe's GUI input context keeps the press from the explore mode's `IsDown`, #253).
     interface_hold: bool,
@@ -1187,7 +1187,7 @@ mod tests {
 
     /// A 10 by 10 grid with one blocked cell (kind 9), a free spot, the blocked cell's spot, and a mover's probe of half 0.35.
     fn can_move_to_fixture() -> (
-        paragon_core::ai::movement::walkgrid::WalkGrid,
+        paragon_core::ai::pathfinding::grid::WalkGrid,
         [f32; 3],
         [f32; 3],
         paragon_core::world::placement::SafeProbe,
@@ -1267,7 +1267,11 @@ mod tests {
     fn with_hero() -> (World, u32, u32) {
         let mut w = World::default();
         let hero = w.hero();
-        paragon_core::game::party::restore_selected(&mut w, hero, paragon_core::scripting::value::OBJECT_INVALID);
+        paragon_core::game::party::selection::restore_selected(
+            &mut w,
+            hero,
+            paragon_core::scripting::value::OBJECT_INVALID,
+        );
         let area = w.get(hero).map_or(0, |o| o.area);
         (w, hero, area)
     }

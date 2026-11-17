@@ -160,13 +160,13 @@ pub fn game_mode(
 }
 
 /// Runs `CCCreature::RefreshInputEffectGroups` (0x0069F200, [`paragon_core::game::creature_update::refresh_input_effect_groups`]) on the input
-/// modes for each creature core asks it of ([`paragon_core::game::party::take_input_group_refreshes`]). Between the asks the groups stay.
+/// modes for each creature core asks it of ([`paragon_core::game::party::selection::take_input_group_refreshes`]). Between the asks the groups stay.
 pub fn effect_groups(
     mut world: ResMut<ScriptWorld>,
     install: Option<Res<crate::world::level::Install>>,
     mut modes: ResMut<InputModes>,
 ) {
-    let refreshes = paragon_core::game::party::take_input_group_refreshes(&mut world.0);
+    let refreshes = paragon_core::game::party::selection::take_input_group_refreshes(&mut world.0);
     let w = &world.0;
     let data = install
         .as_ref()

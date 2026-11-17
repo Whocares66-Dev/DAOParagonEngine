@@ -7,7 +7,7 @@
 //! and the scene about it (the level's rays, the walk grid, the clips' files); the app answers with Bevy's players and the
 //! install.
 
-use crate::ai::movement::walkgrid::WalkGrid;
+use crate::ai::pathfinding::grid::WalkGrid;
 use crate::game::approach::Approach;
 use crate::game::combat::attack::{TURN_NO_WAY_SQUARED, TurnRun, turn_toward_run};
 use crate::math::{Vec2, Vec3};
@@ -122,7 +122,7 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
     if wait || *turning {
         *turning = true;
         let (drawn, ms) = (
-            crate::game::party::controller_drawn(f.world, object),
+            crate::world::objects::scene::controller_drawn(f.world, object),
             f.world.update_ms(object, host.ms()),
         );
         host.turn_toward(way, drawn, ms);

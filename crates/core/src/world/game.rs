@@ -118,7 +118,7 @@ pub trait Data {
     /// A placeable's walk-grid patch for a state (`CCPlaceable` +0x690, its `.pwk`'s patches by state, indexed by the state
     /// +0x658): what `CCPlaceable::Covers` (0x0074DC40) tests a point against, whether or not the appearance is ever stamped
     /// on the grid. None where the appearance has no patches, the state is past them, or the host cannot say.
-    fn walk_patch(&self, _appearance: i32, _state: i32) -> Option<crate::ai::movement::walkgrid::WalkPatch> {
+    fn walk_patch(&self, _appearance: i32, _state: i32) -> Option<crate::ai::pathfinding::placeable_patch::WalkPatch> {
         None
     }
     /// The transition animation of a state change (`PlaceableStateTable::GetTransitionAnimation(from, to)` 0x00A3BA80): none
@@ -207,7 +207,7 @@ pub trait Data {
     /// `MovementPath::Direct(1, 1)` (0x00A626F0, which is `Pathfinding::World::CanWalkStraight` 0x00A46710 with flags 1 and 1:
     /// creature stamps and the placeable counter ignored) on the walk grid of the area shown, from `from` to `to` for
     /// `mover`. None where the host has no walk grid.
-    fn walk_straight(&self, _from: Vec3, _to: Vec3, _mover: crate::ai::movement::walkgrid::Mover) -> Option<bool> {
+    fn walk_straight(&self, _from: Vec3, _to: Vec3, _mover: crate::ai::pathfinding::Mover) -> Option<bool> {
         None
     }
     /// `CCArea::GetSafeLocation` (0x0073E370) the way `PartyFollow::SlotLocation` calls it (0x007607CD): about `at`, rings from
@@ -427,8 +427,8 @@ impl Functions<'_> {
             // (`CClientExoApp::GetParty` 0x005D57C0, the JZ at 0x0066AC31: `get_party`), else OBJECT_INVALID (`OR ESI,-1` at
             // 0x0066AC27).
             GET_PARTY_LEADER => {
-                let leader = match crate::game::party::get_party(self.world) {
-                    Some(_) => crate::game::party::leader(self.world),
+                let leader = match crate::game::party::membership::get_party(self.world) {
+                    Some(_) => crate::game::party::membership::leader(self.world),
                     None => OBJECT_INVALID,
                 };
                 m.push(Value::Object(leader)); // CALL 0x00A2D980 at 0x0066AC47
@@ -484,8 +484,8 @@ impl Functions<'_> {
                 // party.rs. Asked only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at
                 // 0x00660D20 and 0x00660D27); with none, 0 is pushed (`XOR ESI,ESI` at 0x00660CFD).
                 let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00660CFF
-                let v =
-                    crate::game::party::get_party(self.world).is_some() && crate::game::party::in_party(self.world, o); // CALL 0x00631830 at 0x00660D2E
+                let v = crate::game::party::membership::get_party(self.world).is_some()
+                    && crate::game::party::membership::in_party(self.world, o); // CALL 0x00631830 at 0x00660D2E
                 m.push(Value::Int(v.into())); // CALL 0x00A2D650 at 0x00660D3C
             }
             // GetFollowerState 0x0065E670 (ForScript_GetFollowerState 0x00632810: the party's follower map's entry, 0 for none)
@@ -499,8 +499,8 @@ impl Functions<'_> {
                 // (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065E6A8 and 0x0065E6AF: `get_party`); with none,
                 // 0 is pushed (`XOR ESI,ESI` at 0x0065E685).
                 let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E687
-                let v = if crate::game::party::get_party(self.world).is_some() {
-                    crate::game::party::follower_state(self.world, o) // CALL 0x00632810 at 0x0065E6B6
+                let v = if crate::game::party::membership::get_party(self.world).is_some() {
+                    crate::game::party::membership::follower_state(self.world, o) // CALL 0x00632810 at 0x0065E6B6
                 } else {
                     0
                 };
@@ -518,8 +518,8 @@ impl Functions<'_> {
                 // only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00672C11 and
                 // 0x00672C18: `get_party`); else the empty vector made at 0x00672BF6 is pushed as an object array (0x00672C5E).
                 m.pop_object()?; // CALL 0x00A2F6D0 at 0x00672BCF
-                let party = match crate::game::party::get_party(self.world) {
-                    Some(_) => crate::game::party::members(self.world)
+                let party = match crate::game::party::membership::get_party(self.world) {
+                    Some(_) => crate::game::party::membership::members(self.world)
                         .into_iter()
                         .map(Value::Object)
                         .collect(),
@@ -532,15 +532,17 @@ impl Functions<'_> {
             // length of the party's member list (the one GetPartyList copies); 0 with no party.
             GET_PARTY_SIZE => {
                 m.pop_object()?;
-                m.push(Value::Int(crate::game::party::members(self.world).len() as i32));
+                m.push(Value::Int(
+                    crate::game::party::membership::members(self.world).len() as i32
+                ));
             }
             // GetPartyPoolList: the party and every follower in its pool (party.rs).
             // GetPartyPoolList 0x00672AC0: nothing popped; the party's pool vector (+0x244, copied at 0x00672B1C) where the client
             // has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00672B03 and 0x00672B0A: `get_party`), else the
             // empty vector made at 0x00672AE9; pushed as an object array (0x00672B3F).
             GET_PARTY_POOL_LIST => {
-                let pool = match crate::game::party::get_party(self.world) {
-                    Some(_) => crate::game::party::pool(self.world)
+                let pool = match crate::game::party::membership::get_party(self.world) {
+                    Some(_) => crate::game::party::membership::pool(self.world)
                         .into_iter()
                         .map(Value::Object)
                         .collect(),
@@ -686,7 +688,7 @@ impl Functions<'_> {
                 let plot = m.pop_string()?;
                 let flag = m.pop_int()?;
                 let call_script = m.pop_int()? != 0;
-                let set = crate::game::party::get_party(self.world).is_some()
+                let set = crate::game::party::membership::get_party(self.world).is_some()
                     && self.plot_flag(&plot, flag, m.caller, call_script); // CALL 0x0075EA60 at 0x00660337
                 m.push(Value::Int(set.into())); // CALL 0x00A2D650 at 0x00660346
             }
@@ -848,7 +850,10 @@ mod tests {
     /// A world with the hero and three followers set ACTIVE, UNAVAILABLE and SUSPENDED, in that order, and a creature with
     /// no follower state.
     fn world_with_pool() -> (World, [u32; 4]) {
-        use crate::game::party::{ACTIVE, SUSPENDED, UNAVAILABLE, set_follower_state};
+        use crate::game::party::membership::ACTIVE;
+        use crate::game::party::membership::SUSPENDED;
+        use crate::game::party::membership::UNAVAILABLE;
+        use crate::game::party::membership::set_follower_state;
         let (mut w, area) = world();
         let hero = w.hero();
         let a = creature(&mut w, area, 0, Vec3::ZERO);
@@ -893,7 +898,7 @@ mod tests {
         let (mut w, _) = world_with_pool();
         let party = w.party();
         w.destroy(party);
-        assert_eq!(crate::game::party::get_party(&w), None);
+        assert_eq!(crate::game::party::membership::get_party(&w), None);
         assert_eq!(party_pool_list(&mut w, &[]), [Value::array(0x43, Vec::new())]);
     }
 
@@ -945,7 +950,7 @@ mod tests {
         let (mut w, [hero, ..]) = world_with_pool();
         let party = w.party();
         w.destroy(party);
-        assert_eq!(crate::game::party::get_party(&w), None);
+        assert_eq!(crate::game::party::membership::get_party(&w), None);
         assert_eq!(
             party_list(&mut w, &[Value::Object(hero)]),
             [Value::array(0x43, Vec::new())]
@@ -3051,8 +3056,8 @@ mod tests {
             world.module(),
             Vec3::ZERO,
         );
-        crate::game::party::set_leader(&mut world, follower);
-        assert_eq!(crate::game::party::leader(&world), follower);
+        crate::game::party::membership::set_leader(&mut world, follower);
+        assert_eq!(crate::game::party::membership::leader(&world), follower);
         let stack = get_hero(&mut world);
         assert_eq!(stack[1], Value::Object(hero));
         assert!(world.is_hero(hero));
@@ -3172,7 +3177,7 @@ mod tests {
         let hero = world.hero();
         assert_eq!(get_party_leader(&mut world)[1], Value::Object(hero));
         let follower = world.add(ObjectType::Creature, "follower", "", world.module(), Vec3::ZERO);
-        crate::game::party::set_leader(&mut world, follower);
+        crate::game::party::membership::set_leader(&mut world, follower);
         assert_eq!(get_party_leader(&mut world)[1], Value::Object(follower));
     }
 
@@ -3183,7 +3188,7 @@ mod tests {
         let mut world = crate::world::World::default();
         let hero = world.hero();
         let follower = world.add(ObjectType::Creature, "follower", "", world.module(), Vec3::ZERO);
-        crate::game::party::set_selection(&mut world, follower, false);
+        crate::game::party::selection::set_selection(&mut world, follower, false);
         assert_eq!(get_party_leader(&mut world)[1], Value::Object(hero));
     }
 
@@ -3194,7 +3199,7 @@ mod tests {
         let mut world = crate::world::World::default();
         let party = world.party();
         world.destroy(party);
-        assert!(crate::game::party::get_party(&world).is_none());
+        assert!(crate::game::party::membership::get_party(&world).is_none());
         assert_ne!(world.hero(), OBJECT_INVALID);
         assert_eq!(
             get_party_leader(&mut world),

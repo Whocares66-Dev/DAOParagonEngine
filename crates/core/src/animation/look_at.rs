@@ -4103,13 +4103,14 @@ mod tests {
 #[cfg(test)]
 // The look-at's contracts, through core's public API. Each test is named for the exe function whose behaviour it holds.
 mod look_at_tests {
+    use crate::game::combat::attack::Flying;
+    use crate::game::effects::projectiles::Projectile;
+    use crate::game::party::selection::current_area;
     use crate::math::Quat;
     use crate::math::Vec3;
-    use crate::{
-        game::{combat::attack::Flying, effects::projectiles::Projectile, party::selection::current_area},
-        scripting::value::OBJECT_INVALID,
-        world::{ObjectType, World},
-    };
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::world::ObjectType;
+    use crate::world::World;
 
     use super::tests::{EYE_TARGET, HEAD, placed_at, yaw_degrees};
     use crate::animation::look_at::{

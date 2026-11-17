@@ -29,10 +29,10 @@ pub(super) fn gift(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
             if script.0.get(item).is_none() {
                 return Err(bad("no such item"));
             }
-            let before = paragon_core::game::party::for_script_get_follower_approval(&script.0, follower); // 0x006341C0
+            let before = paragon_core::game::party::approval::for_script_get_follower_approval(&script.0, follower); // 0x006341C0
             // GiftItemMessage's handler (0x00718210), as the screen's message runs it; its DeliverNow CALL is 0x007182A6.
             crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                paragon_core::game::party::gift_item(f, follower, item) // the handler's work, 0x007182A6
+                paragon_core::gui::gift::gift_item(f, follower, item) // the handler's work, 0x007182A6
             });
             Ok(json!({ "follower": follower, "item": item, "approval_before": before }))
         })
@@ -87,7 +87,7 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
                     d.markup = markup.unwrap_or(d.markup);
                     d.markdown = markdown.unwrap_or(d.markdown);
                 }
-                let buyer = paragon_core::game::party::controlled(f.world);
+                let buyer = paragon_core::game::party::selection::controlled(f.world);
                 let sold = sell.map(|i| format!("{:?}", paragon_core::game::store::sell(f, store, buyer, i, count)));
                 let bought = buy.map(|i| format!("{:?}", paragon_core::game::store::buy(f, store, buyer, i, count)));
                 (sold, bought)
@@ -183,7 +183,7 @@ pub(super) fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let o = match param(&params, "tag").and_then(Value::as_str) {
         Some(t) => object_of(world, t)?,
-        None => paragon_core::game::party::controlled(&world.resource::<ScriptWorld>().0),
+        None => paragon_core::game::party::selection::controlled(&world.resource::<ScriptWorld>().0),
     };
     let conjuring = {
         let mut casts = world.query::<(&ScriptObject, &crate::scripting::abilities::Casting)>();
@@ -349,7 +349,7 @@ pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         Some(v) if !selected => Some(who(world, v)?),
         _ => None,
     };
-    let to_default = paragon_core::game::party::controlled(&world.resource::<ScriptWorld>().0);
+    let to_default = paragon_core::game::party::selection::controlled(&world.resource::<ScriptWorld>().0);
     if into.is_none() && to_default == paragon_core::scripting::value::OBJECT_INVALID {
         return Err(bad("nobody is controlled, give `into`"));
     }

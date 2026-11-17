@@ -105,7 +105,7 @@ pub fn can_glow(o: &Object, shown_in_room: bool) -> bool {
 /// 0x006A3660, answering 1 at 0x006AD21A) glows when it has a lootable body bag (the tail jump to
 /// `CCCreature::HasLootableBodyBag` 0x006AB100, [`crate::game::items::loot::lootable_body_bag`]). A living one glows when it is the controlled
 /// creature (`IsControlled` 0x006A7D30), its cached IsHostile byte is set (+0x4E8,
-/// [`crate::interface::explore_actions::is_hostile`]), it is in the party (+0x4F8, [`crate::game::party::in_party`]), the game mode
+/// [`crate::interface::explore_actions::is_hostile`]), it is in the party (+0x4F8, [`crate::game::party::membership::in_party`]), the game mode
 /// (`CClientExoApp::GetGameMode` 0x005D5E70) is not combat (the CMP with 1 at 0x006AD27E), or its combat word (`[[+0xC60]]`,
 /// the state `combat_state`) is not 0: in combat a creature out of the fight, not hostile and not of the party, does not.
 /// The two bytes are read a second time at 0x006AD25F and 0x006AD26A, a set one there answering false; the first reads
@@ -122,9 +122,9 @@ pub fn creature_can_glow(
     if world.creature_dead(creature) {
         return crate::game::items::loot::lootable_body_bag(world, data, creature).is_some();
     }
-    creature == crate::game::party::controlled(world)
+    creature == crate::game::party::selection::controlled(world)
         || crate::gui::explore_actions::is_hostile(world, creature)
-        || crate::game::party::in_party(world, creature)
+        || crate::game::party::membership::in_party(world, creature)
         || world.interface.game_mode != crate::gui::GameMode::Combat
         || o.state.get("combat_state").copied().unwrap_or(0) != 0
 }
@@ -382,10 +382,10 @@ mod tests {
     /// Every reason a living creature glows at once: controlled, hostile (+0x4E8), in the party (+0x4F8), the combat
     /// word set, outside combat mode.
     fn every_reason(w: &mut World, c: u32) {
-        crate::game::party::set_selection(w, c, false);
+        crate::game::party::selection::set_selection(w, c, false);
         let o = w.get_mut(c).unwrap();
         o.state.insert(crate::game::combat::perception::IS_HOSTILE, 1);
-        o.state.insert("follower_state", crate::game::party::ACTIVE);
+        o.state.insert("follower_state", crate::game::party::membership::ACTIVE);
         o.state.insert("combat_state", 1);
         w.interface.game_mode = crate::gui::GameMode::Explore;
     }
@@ -631,8 +631,8 @@ mod tests {
     fn creature_can_glow_0x006ad200_the_controlled_creature_glows_in_combat() {
         let (mut w, c) = glow_world();
         assert!(!creature_can_glow(&w, None, c));
-        crate::game::party::set_selection(&mut w, c, false);
-        assert_eq!(crate::game::party::controlled(&w), c);
+        crate::game::party::selection::set_selection(&mut w, c, false);
+        assert_eq!(crate::game::party::selection::controlled(&w), c);
         assert!(creature_can_glow(&w, None, c));
     }
 
@@ -656,7 +656,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .state
-            .insert("follower_state", crate::game::party::ACTIVE);
+            .insert("follower_state", crate::game::party::membership::ACTIVE);
         assert!(creature_can_glow(&w, None, c));
     }
 

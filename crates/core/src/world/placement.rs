@@ -353,7 +353,7 @@ impl Functions<'_> {
         let space = crate::game::combat::attack::per_space_of(self.data, appearance);
         // The "big kind": a member of the active party has floors on both (0x006A2CE0 at 0x006B1FE5), each the exe's compare
         // (the JPs at 0x006B1FFD and 0x006B2018): a NaN is kept.
-        if crate::game::party::is_active_party_member(self.world, object) {
+        if crate::game::party::membership::is_active_party_member(self.world, object) {
             let floor = |v: f32, least: f32| if v < least { least } else { v };
             return Controller::new(floor(height, PARTY_HEIGHT), floor(space, PARTY_SPACE));
         }

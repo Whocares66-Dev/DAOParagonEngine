@@ -69,7 +69,7 @@ pub struct AreaObjectsIterator {
 impl AreaObjectsIterator {
     /// The iterator over the controlled creature's area.
     pub fn new(world: &crate::world::World) -> Self {
-        let area = crate::game::party::get_controlled_creature_area(world); // GetControlledCreature called at 0x007C5439
+        let area = crate::game::party::selection::get_controlled_creature_area(world); // GetControlledCreature called at 0x007C5439
         Self { area }
     }
 
@@ -117,7 +117,7 @@ pub fn get_targeting_start_object_id(
     can_glow: impl FnOnce(u32, &crate::world::Object) -> bool,
 ) -> Option<u32> {
     let live_pending = pending.filter(|&id| world.get(id).is_some_and(|o| can_glow(id, o)) && !world.is_dead(id));
-    let controlled = Some(crate::game::party::controlled(world)).filter(|&id| world.get(id).is_some());
+    let controlled = Some(crate::game::party::selection::controlled(world)).filter(|&id| world.get(id).is_some());
     live_pending.or(selected).or(controlled)
 }
 
@@ -310,7 +310,7 @@ mod tests {
         w.add(ObjectType::Creature, "h", "h", a, Vec3::ZERO);
         assert!(!AreaObjectsIterator::new(&w).collect_candidates(&w).is_empty());
         // A selection of a non-creature leaves nobody controlled.
-        crate::game::party::set_selection(&mut w, a, false);
+        crate::game::party::selection::set_selection(&mut w, a, false);
         assert!(AreaObjectsIterator::new(&w).collect_candidates(&w).is_empty());
     }
 
@@ -555,7 +555,7 @@ mod tests {
         let before = w.party_state.selection.clone();
         get_targeting_start_object_id(&w, Some(pending), Some(77), |_, _| true);
         assert_eq!(w.party_state.selection, before);
-        assert_eq!(crate::game::party::controlled(&w), hero);
+        assert_eq!(crate::game::party::selection::controlled(&w), hero);
     }
 
     /// 0x0070D09B (`CMP ESI, [0x00C06794] / JZ 0x0070D159`): the id already selected changes nothing and calls nothing,

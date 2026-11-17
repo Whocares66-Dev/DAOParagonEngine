@@ -107,7 +107,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
             .lock()
             .unwrap()
             .selected_char
-            .unwrap_or_else(|| paragon_core::game::party::controlled(&world.0));
+            .unwrap_or_else(|| paragon_core::game::party::selection::controlled(&world.0));
         let loot = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
             paragon_core::game::items::loot::acquire_all_items(f, to, id)
         });
@@ -122,7 +122,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
             .lock()
             .unwrap()
             .selected_char
-            .unwrap_or_else(|| paragon_core::game::party::controlled(&world.0));
+            .unwrap_or_else(|| paragon_core::game::party::selection::controlled(&world.0));
         let loot = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
             paragon_core::game::items::loot::acquire_item(f, to, id)
         });
@@ -232,7 +232,7 @@ pub(super) fn actions(
             let caster = word(1)
                 .map(|c| c as u32)
                 .filter(|c| world.0.get(*c).is_some())
-                .unwrap_or_else(|| paragon_core::game::party::controlled(&world.0));
+                .unwrap_or_else(|| paragon_core::game::party::selection::controlled(&world.0));
             let item = word(2)
                 .map(|i| i as u32)
                 .filter(|i| world.0.get(*i).is_some_and(|o| o.item.is_some()))

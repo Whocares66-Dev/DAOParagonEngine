@@ -339,7 +339,7 @@ fn bump_level(f: &Functions<'_>, o: u32) -> i32 {
 /// an active party member or a non-party follower, as its last update made it) with no command queued (+0x2D4)
 /// whose current command is none, a Wait or a PlayAnimation, unless it is the controlled creature in combat.
 pub fn pushable(f: &Functions<'_>, b: u32, in_combat: &dyn Fn(&World, u32) -> bool) -> bool {
-    if b == crate::game::party::controlled(f.world) && in_combat(f.world, b) {
+    if b == crate::game::party::selection::controlled(f.world) && in_combat(f.world, b) {
         return false;
     }
     if !crate::game::creature_update::party_byte(f.world, b) {
@@ -424,7 +424,7 @@ pub fn judge(
 ) -> Verdict {
     let mover_in_party = crate::game::creature_update::party_byte(f.world, mover);
     let mover_bump = bump_level(f, mover);
-    let controlled = crate::game::party::controlled(f.world);
+    let controlled = crate::game::party::selection::controlled(f.world);
     let mut blocked = false;
     for &b in list {
         if ghost(f.world, b) {
@@ -462,8 +462,8 @@ pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32])
         return;
     }
     let wait = |world: &mut World| Blocked::Waiting(world.random.random_wait_ms());
-    if crate::game::party::in_party(world, mover) && crate::game::party::in_party(world, b) {
-        let controlled = crate::game::party::controlled(world);
+    if crate::game::party::membership::in_party(world, mover) && crate::game::party::membership::in_party(world, b) {
+        let controlled = crate::game::party::selection::controlled(world);
         *blocked = if mover == controlled {
             Blocked::Repath
         } else if b == controlled {
@@ -828,7 +828,7 @@ mod tests {
 
     fn member(world: &mut World, at: Vec3) -> u32 {
         let o = creature(world, at);
-        crate::game::party::restore_follower_state(world, o, 1);
+        crate::game::party::membership::restore_follower_state(world, o, 1);
         // Its party byte (+0xC95), as its update makes it.
         crate::game::creature_update::refresh_party_byte(world, o);
         o
@@ -936,7 +936,7 @@ mod tests {
         let hero = world.hero();
         let follower = member(&mut world, Vec3::ZERO);
         let stranger = creature(&mut world, Vec3::new(0.0, 0.5, 0.0));
-        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::selection::restore_selected(&mut world, hero, hero);
         crate::game::creature_update::refresh_party_byte(&mut world, hero);
         let mut f = Functions::new(&mut world);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
@@ -967,7 +967,7 @@ mod tests {
         let hero = world.hero();
         let one = member(&mut world, Vec3::ZERO);
         let two = member(&mut world, Vec3::ZERO);
-        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::selection::restore_selected(&mut world, hero, hero);
         let mut blocked = Blocked::Clear;
         react(&mut world, &mut blocked, hero, &[one]);
         assert_eq!(blocked, Blocked::Repath);
@@ -1023,7 +1023,7 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().active = true;
         let one = member(&mut world, Vec3::new(0.1, 0.5, 0.0));
-        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::selection::restore_selected(&mut world, hero, hero);
         crate::game::creature_update::refresh_party_byte(&mut world, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
@@ -1058,7 +1058,7 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().active = true;
         let one = member(&mut world, Vec3::new(0.1, 0.5, 0.0));
-        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::selection::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
@@ -1265,7 +1265,7 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().active = true;
         let one = member(&mut world, Vec3::new(0.3, 0.4, 0.0));
-        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::selection::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
@@ -1298,7 +1298,7 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().active = true;
         let one = member(&mut world, Vec3::new(0.0, 0.5, 0.0));
-        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::selection::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
@@ -1326,7 +1326,7 @@ mod tests {
         world.get_mut(one).unwrap().appearance = 1;
         let wolf = creature(&mut world, Vec3::ZERO);
         world.get_mut(wolf).unwrap().appearance = 1;
-        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::selection::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
@@ -1343,7 +1343,7 @@ mod tests {
         world2.get_mut(member2).unwrap().appearance = 2;
         let man = creature(&mut world2, Vec3::ZERO);
         world2.get_mut(man).unwrap().appearance = 1;
-        crate::game::party::restore_selected(&mut world2, hero2, hero2);
+        crate::game::party::selection::restore_selected(&mut world2, hero2, hero2);
         let mut f = Functions::new(&mut world2);
         f.data = Some(&tables);
         // A lower bump level does not push.
@@ -1458,7 +1458,7 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         let one = member(&mut world, Vec3::ZERO);
-        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::selection::restore_selected(&mut world, hero, hero);
         crate::game::creature_update::refresh_party_byte(&mut world, hero);
         (world, hero, one)
     }
@@ -1589,7 +1589,7 @@ mod tests {
         world.get_mut(hero).unwrap().appearance = 1;
         let one = member(world, there);
         world.get_mut(one).unwrap().appearance = 2;
-        crate::game::party::restore_selected(world, hero, hero);
+        crate::game::party::selection::restore_selected(world, hero, hero);
         crate::game::creature_update::refresh_party_byte(world, hero);
         (hero, one)
     }
@@ -1833,7 +1833,7 @@ mod tests {
         let other = creature(&mut world, Vec3::new(-0.1, 0.5, 0.0));
         let tall = member(&mut world, Vec3::new(0.2, 0.5, 0.0));
         world.get_mut(tall).unwrap().appearance = 2;
-        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::selection::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
@@ -2081,7 +2081,7 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         let one = member(&mut world, Vec3::ZERO);
-        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::selection::restore_selected(&mut world, hero, hero);
         let streams = world.random;
         let mut blocked = Blocked::Clear;
         react(&mut world, &mut blocked, hero, &[one]);
@@ -2096,7 +2096,7 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         let one = member(&mut world, Vec3::ZERO);
-        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::selection::restore_selected(&mut world, hero, hero);
         let mut streams = world.random;
         let wait = streams.random_wait_ms();
         let mut blocked = Blocked::Clear;
@@ -2114,7 +2114,7 @@ mod tests {
         let hero = world.hero();
         let one = member(&mut world, Vec3::ZERO);
         let two = member(&mut world, Vec3::ZERO);
-        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::selection::restore_selected(&mut world, hero, hero);
         let (s1, s2) = (
             crate::game::party::follow::slot_raw(&world, one, hero),
             crate::game::party::follow::slot_raw(&world, two, hero),
@@ -2151,8 +2151,8 @@ mod tests {
         let escort = member(&mut world, Vec3::ZERO);
         world.party_state.non_party.push(escort);
         let others = [(); 3].map(|_| creature(&mut world, Vec3::ZERO));
-        crate::game::party::restore_selected(&mut world, hero, hero);
-        assert!(!crate::game::party::in_party(&world, escort));
+        crate::game::party::selection::restore_selected(&mut world, hero, hero);
+        assert!(!crate::game::party::membership::in_party(&world, escort));
         for b in [stranger, escort] {
             for n in 1..=4 {
                 for _ in 0..20 {
@@ -2181,7 +2181,7 @@ mod tests {
         let stranger = creature(&mut world, Vec3::ZERO);
         let ghost_one = creature(&mut world, Vec3::ZERO);
         world.get_mut(ghost_one).unwrap().state.insert("ghost", 1);
-        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::selection::restore_selected(&mut world, hero, hero);
         for _ in 0..20 {
             let (want, streams) = rolled(&world, 2);
             let mut blocked = Blocked::Clear;

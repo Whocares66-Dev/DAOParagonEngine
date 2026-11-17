@@ -232,7 +232,7 @@ pub fn map_view(
     if let Some(grid) = fog.grid.as_mut() {
         let place = {
             let w = &world.0;
-            w.get(paragon_core::game::party::controlled(w))
+            w.get(paragon_core::game::party::selection::controlled(w))
                 .map(|c| (c.position.x, c.position.y))
         };
         // RevealCurrentMap (0x00665030) asked for the area: every byte of its grid 0xFF.

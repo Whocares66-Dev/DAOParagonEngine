@@ -4,14 +4,14 @@
 //!
 //! The function's shape, read in the exe: nothing at all unless the creature is active (+0x2C5) and, in the dialogue
 //! mode, not a participant of the conversation. `World_Update` (0x0064B010) runs it only for the objects of the AI
-//! level lists, so a creature at level -1 is not updated ([`crate::game::party::updated`]). Then, in order: the idle-twitch
+//! level lists, so a creature at level -1 is not updated ([`crate::ai::ai_level::updated`]). Then, in order: the idle-twitch
 //! and ambient timers; the effects' ageing; corpse decay; **if `Combatant` (+0xBD4) is 0**: `UpdatePerception`, and
 //! **if the statue byte (+0xC94) is 0**: the threat table, the approach timer, `CheckRoamDistance`, regeneration, the
 //! melee rings and the party's update; then, outside both, the heartbeat; then the commands' step.
 //!
 //! The creature's other per-frame function, vtable slot 0x160 (`CCCreature` 0x006BD4D0, which the address library names
 //! `RefreshIsInParty`), runs in the same frames: the throttle, then (outside the Combatant block) the in-party attribute
-//! (+0x4F8, from `CCParty::IsInParty`: [`crate::game::party::in_party`]), the movement-sound state ([`movement_sound_gait`]),
+//! (+0x4F8, from `CCParty::IsInParty`: [`crate::game::party::membership::in_party`]), the movement-sound state ([`movement_sound_gait`]),
 //! the animation events, the body tilt and look-at ([`crate::animation::tilt`], [`crate::animation::look_at`]), the corpse decay
 //! ([`crate::game::combat::decay`]), the melee rings' centres ([`crate::game::combat::melee_ring`]), and, for a Combatant of 0, the combat
 //! attribute (+0x508), the target (+0x518), the stats' cooldowns (`TickCooldowns`, properties.rs), the quickbar, the selection
@@ -102,21 +102,21 @@ pub fn refresh_pool_member_state_in_update(world: &mut World, data: Option<&dyn 
 /// `SummonedCreatureID` -1 where its object 0 is not the creature, else 0 and its object 1; with none or several, 0 and -1.
 /// The paralysis and poison marks (+0x5D4, +0x5E4, `HasParalyzeEffect`, `HasPoisonEffect`), the effect list's refresh and `RebuildBar`
 /// are read from the effects where they are used, not kept; the controlled creature's input groups
-/// ([`refresh_input_effect_groups`]) are asked of the host by [`crate::game::party::take_input_group_refreshes`]. The flags are those of the effects alone
+/// ([`refresh_input_effect_groups`]) are asked of the host by [`crate::game::party::selection::take_input_group_refreshes`]. The flags are those of the effects alone
 /// (`GetEffectsFlags` 0x00A64740 adds the appearance's default word, bits 0 and 1).
 pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::world::game::Data>, id: u32) {
     let Some(o) = world.get_mut(id) else { return };
     if !std::mem::take(&mut o.creature.timers.effects_dirty) {
         return;
     }
-    if world.get(world.party()).is_none() || !crate::game::party::in_pool(world, id) {
+    if world.get(world.party()).is_none() || !crate::game::party::membership::in_pool(world, id) {
         return;
     }
     // `GetEffectsFlags` (0x00A64740) starts from the holder's base flags, slot 0xC at 0x00A64749 (the appearance's
     // DefaultEffectFlags, read from the data), whatever its caller.
     let flags = crate::game::effects::effects_flags(world, data, id);
     // `RefreshInputEffectGroups` (0x0069F200), called at 0x006BBDCB..0x006BBDD0 where the controlled creature (-1 with none) is this one.
-    if crate::game::party::controlled(world) == id {
+    if crate::game::party::selection::controlled(world) == id {
         world.party_state.input_group_refreshes.push(id);
     }
     if let Some(bar) = world.interface.quickbars.get_mut(&id) {
@@ -141,7 +141,7 @@ pub(crate) fn updates(world: &World, id: u32) -> bool {
     world
         .get(id)
         .is_some_and(|o| o.kind == ObjectType::Creature && o.active)
-        && crate::game::party::updated(world, id)
+        && crate::ai::ai_level::updated(world, id)
         && !world.update_skipped(id)
 }
 
@@ -159,7 +159,7 @@ pub(crate) fn object_updates(world: &World, id: u32) -> bool {
 /// Whether the client update (slot 0x160, `CCCreature::RefreshIsInParty` 0x006BD4D0), once past its throttle, gets into its
 /// `Combatant` (+0xBD4) = 0 block (`CMP [ESI+0xBD4], 0` / `JNZ` at 0x006BD600): the combat and target attributes, the
 /// cooldowns, the quickbar, the selection ring, the pool member's state and the hand items' stealth. That is the creature's
-/// Combatant alone: the client pass is `ClientAIMaster`'s, over its id list ([`crate::game::party::client_listed`]), not
+/// Combatant alone: the client pass is `ClientAIMaster`'s, over its id list ([`crate::world::objects::scene::client_listed`]), not
 /// `CCCreature::Update`'s, so none of [`updates`]' tests (the AI level list, active, the slice's budget, a hold) applies.
 pub fn client_update_combatant_block(world: &World, id: u32) -> bool {
     world.get(id).is_some_and(|o| o.kind == ObjectType::Creature) && state(world, id, "combatant") == 0
@@ -194,7 +194,8 @@ pub fn party_byte(world: &World, id: u32) -> bool {
 
 /// The statue block's refresh of [`party_byte`] for one creature.
 pub(crate) fn refresh_party_byte(world: &mut World, id: u32) {
-    let on = crate::game::party::in_party(world, id) || crate::game::party::is_non_party_follower(world, id);
+    let on = crate::game::party::membership::in_party(world, id)
+        || crate::game::party::membership::is_non_party_follower(world, id);
     if let Some(o) = world.get_mut(id) {
         o.creature.timers.party_byte = on;
     }
@@ -302,7 +303,7 @@ const AMBIENT_RANGE_SQUARED: f32 = 2500.0;
 /// they joined), whose flat squared distance from `at` is strictly below `range_squared`; any area, alive or dead. A member
 /// id that is no creature (`CClientExoApp::GetCreatureById` 0x005D58C0 answers null, 0x0063018E) is passed over.
 pub fn member_within_range_2d(world: &World, at: Vec3, range_squared: f32) -> Option<u32> {
-    crate::game::party::members(world).into_iter().find(|&m| {
+    crate::game::party::membership::members(world).into_iter().find(|&m| {
         world.get(m).is_some_and(|m| {
             // 0x0063018C `TEST EAX, EAX; JZ`: no creature by that id, the next member.
             if m.kind != ObjectType::Creature {
@@ -319,7 +320,7 @@ pub fn member_within_range_2d(world: &World, at: Vec3, range_squared: f32) -> Op
 /// == 1) and its AMBIENT_SYSTEM_STATE local with ENABLED (0x01). Such a creature twitches from there, whatever its
 /// Combatant and statue bytes, and not from the statue block.
 pub fn ambient_branch(world: &World, id: u32) -> bool {
-    !crate::game::party::in_party(world, id)
+    !crate::game::party::membership::in_party(world, id)
         && world
             .get(id)
             .and_then(|o| o.locals.ints.get("AMBIENT_SYSTEM_STATE"))
@@ -370,7 +371,7 @@ pub fn ambient(
     crate::scripting::events::run_event_now(world, scripts, data, done, id, event);
 }
 
-/// `CCCreature::RefreshInputEffectGroups` (0x0069F200), run on the creatures [`crate::game::party::take_input_group_refreshes`] gives
+/// `CCCreature::RefreshInputEffectGroups` (0x0069F200), run on the creatures [`crate::game::party::selection::take_input_group_refreshes`] gives
 /// (`RefreshPoolMemberState` 0x006BBCB0 for the controlled creature whose effects changed, `CCParty::SetSelection`
 /// 0x006368F0 for the creature selected): `Effect_DisableInput` and `Effect_DisableMovement` are popped from the input
 /// modes (`Pop` 0x0088F8B0 at 0x0069F24A and 0x0069F281), whatever the creature, then, by the creature's effects' flags
@@ -670,7 +671,7 @@ mod tests {
     fn refresh_pool_member_state_0x006bbcb0_does_nothing_while_clean() {
         let (mut w, hero, other) = pool_world();
         refresh_pool_member_state(&mut w, None, hero);
-        crate::game::party::take_input_group_refreshes(&mut w);
+        crate::game::party::selection::take_input_group_refreshes(&mut w);
         w.get_mut(hero).unwrap().state.insert(CAN_CHANGE_EQUIPMENT, 0);
         w.interface.quickbars.get_mut(&hero).unwrap().locked = true;
         w.get_mut(hero).unwrap().effects.push(link(1, vec![other, hero]));
@@ -678,7 +679,7 @@ mod tests {
         assert_eq!(attribute(&w, hero, CAN_CHANGE_EQUIPMENT), Some(0));
         assert!(w.interface.quickbars[&hero].locked);
         assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), Some(0));
-        assert!(crate::game::party::take_input_group_refreshes(&mut w).is_empty());
+        assert!(crate::game::party::selection::take_input_group_refreshes(&mut w).is_empty());
     }
 
     /// 0x006BBCE6: the dirty byte is cleared ahead of the party and pool tests, so a creature outside the pool loses it
@@ -704,7 +705,7 @@ mod tests {
         assert!(!w.get(hero).unwrap().creature.timers.effects_dirty);
         assert_eq!(attribute(&w, hero, CAN_CHANGE_EQUIPMENT), None);
         assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), None);
-        assert!(crate::game::party::take_input_group_refreshes(&mut w).is_empty());
+        assert!(crate::game::party::selection::take_input_group_refreshes(&mut w).is_empty());
     }
 
     /// 0x006BBD6D-0x006BBD78: the bar's lock is the effects' flag bit 8, set and cleared with it.
@@ -750,15 +751,18 @@ mod tests {
     #[test]
     fn refresh_pool_member_state_0x006bbcb0_refreshes_input_groups_for_the_controlled_one_only() {
         let (mut w, hero, other) = pool_world();
-        crate::game::party::restore_follower_state(&mut w, other, crate::game::party::ACTIVE);
-        assert!(crate::game::party::in_pool(&w, other));
+        crate::game::party::membership::restore_follower_state(&mut w, other, crate::game::party::membership::ACTIVE);
+        assert!(crate::game::party::membership::in_pool(&w, other));
         w.party_state.input_group_refreshes.clear();
         mark_effects_dirty(&mut w, other);
         refresh_pool_member_state(&mut w, None, other);
         assert_eq!(attribute(&w, other, CAN_CHANGE_EQUIPMENT), Some(1), "a pool member");
-        assert!(crate::game::party::take_input_group_refreshes(&mut w).is_empty());
+        assert!(crate::game::party::selection::take_input_group_refreshes(&mut w).is_empty());
         refresh_pool_member_state(&mut w, None, hero);
-        assert_eq!(crate::game::party::take_input_group_refreshes(&mut w), [hero]);
+        assert_eq!(
+            crate::game::party::selection::take_input_group_refreshes(&mut w),
+            [hero]
+        );
     }
 
     /// 0x006BBEAF-0x006BBED1: one link whose first object is another creature: summoned, no id.
@@ -1026,8 +1030,8 @@ mod tests {
             let o = w.get_mut(hero).unwrap();
             o.roam_radius = 5.0;
         }
-        crate::game::party::restore_selected(&mut w, hero, hero);
-        crate::game::party::update_all_ai_levels(&mut w);
+        crate::game::party::selection::restore_selected(&mut w, hero, hero);
+        crate::ai::ai_level::update_all_ai_levels(&mut w);
         crate::ai::ai_slice::run_pass(&mut w, 16.0, false, &mut |_, _| {});
         crate::ai::ai_slice::run_pass(&mut w, 1000.0, false, &mut |w, id| {
             if id == hero {
@@ -1376,25 +1380,31 @@ mod tests {
         w.party_state.selection.clear();
         mark_effects_dirty(&mut w, hero);
         refresh_pool_member_state(&mut w, None, hero);
-        assert!(crate::game::party::take_input_group_refreshes(&mut w).is_empty());
+        assert!(crate::game::party::selection::take_input_group_refreshes(&mut w).is_empty());
         // The selection of the hero asks for it, once; the same selection again does not.
-        assert!(crate::game::party::set_selection(&mut w, hero, false));
-        assert!(!crate::game::party::set_selection(&mut w, hero, false));
-        assert_eq!(crate::game::party::take_input_group_refreshes(&mut w), [hero]);
+        assert!(crate::game::party::selection::set_selection(&mut w, hero, false));
+        assert!(!crate::game::party::selection::set_selection(&mut w, hero, false));
+        assert_eq!(
+            crate::game::party::selection::take_input_group_refreshes(&mut w),
+            [hero]
+        );
         // The controlled creature's refresh asks (dirty only); another creature's does not.
         refresh_pool_member_state(&mut w, None, hero);
         assert!(
-            crate::game::party::take_input_group_refreshes(&mut w).is_empty(),
+            crate::game::party::selection::take_input_group_refreshes(&mut w).is_empty(),
             "not dirty: nothing"
         );
         mark_effects_dirty(&mut w, hero);
         mark_effects_dirty(&mut w, other);
         refresh_pool_member_state(&mut w, None, other);
         refresh_pool_member_state(&mut w, None, hero);
-        assert_eq!(crate::game::party::take_input_group_refreshes(&mut w), [hero]);
+        assert_eq!(
+            crate::game::party::selection::take_input_group_refreshes(&mut w),
+            [hero]
+        );
         // A selection of no creature (-1) asks nothing: the groups stay as they were.
-        crate::game::party::set_selection(&mut w, crate::scripting::value::OBJECT_INVALID, false);
-        assert!(crate::game::party::take_input_group_refreshes(&mut w).is_empty());
+        crate::game::party::selection::set_selection(&mut w, crate::scripting::value::OBJECT_INVALID, false);
+        assert!(crate::game::party::selection::take_input_group_refreshes(&mut w).is_empty());
     }
 
     /// 0x006AAB15: the controlled creature of appearance 12 with its gait above 0 builds no key.
@@ -1439,7 +1449,7 @@ mod tests {
         let hero = w.hero();
         let member = w.add(crate::world::ObjectType::Creature, "m", "m", 1, crate::math::Vec3::ZERO);
         w.party_state.selection = vec![member];
-        let controlled = crate::game::party::controlled(&w);
+        let controlled = crate::game::party::selection::controlled(&w);
         assert!(!build_foot_down_sound_key(
             member == controlled,
             FOOT_DOWN_SILENT_APPEARANCE,
@@ -1840,8 +1850,8 @@ mod tests {
         let area = w.get(hero).unwrap().area;
         let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::ZERO);
         let m = member(&mut w, Vec3::ZERO);
-        crate::game::party::restore_selected(&mut w, hero, hero);
-        crate::game::party::update_all_ai_levels(&mut w);
+        crate::game::party::selection::restore_selected(&mut w, hero, hero);
+        crate::ai::ai_level::update_all_ai_levels(&mut w);
         for c in [hero, stranger, m] {
             w.get_mut(c).unwrap().creature.heartbeat = Some(0.5);
         }
@@ -1876,12 +1886,12 @@ mod tests {
     fn in_party_byte_0x0069f140_answers_the_kept_byte_not_the_party_now() {
         let (mut w, _) = setup();
         let m = member(&mut w, Vec3::ZERO);
-        assert!(crate::game::party::in_party(&w, m));
+        assert!(crate::game::party::membership::in_party(&w, m));
         assert!(!party_byte(&w, m), "joined, not yet updated");
         raise_update_events(&mut w, 16.0);
         assert!(party_byte(&w, m));
         w.get_mut(m).unwrap().state.insert("follower_state", 0);
-        assert!(!crate::game::party::in_party(&w, m));
+        assert!(!crate::game::party::membership::in_party(&w, m));
         assert!(party_byte(&w, m), "left, not yet updated");
         raise_update_events(&mut w, 16.0);
         assert!(!party_byte(&w, m));

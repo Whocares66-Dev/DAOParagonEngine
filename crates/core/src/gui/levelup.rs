@@ -199,7 +199,7 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         // its call at 0x0071EB7F works the party's tracking out again for a creature in the party (`CCParty::IsInParty`,
         // tested at 0x0071EB71). AddAbility returns early for an ability already held (type 4 excepted, 0x0071EB1C), so
         // there is no refresh then (DAOLib dev/COMBAT.md, "When 0x00631F30 runs", COMBAT.md:113, f437faf: a level-up refreshes only through the abilities it adds or removes).
-        if added && crate::game::party::in_party(f.world, creature) {
+        if added && crate::game::party::membership::in_party(f.world, creature) {
             f.refresh_survival();
         }
         steps.push((CHARGEN_ASSIGN_ABILITIES, vec![ability, 0]));
@@ -239,7 +239,7 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         // its call at 0x0071EB7F works the party's tracking out again for a creature in the party (`CCParty::IsInParty`,
         // tested at 0x0071EB71). AddAbility returns early for an ability already held (type 4 excepted, 0x0071EB1C), so
         // there is no refresh then (DAOLib dev/COMBAT.md, "When 0x00631F30 runs", COMBAT.md:113, f437faf: a level-up refreshes only through the abilities it adds or removes).
-        if added && crate::game::party::in_party(f.world, creature) {
+        if added && crate::game::party::membership::in_party(f.world, creature) {
             f.refresh_survival();
         }
         steps.push((CHARGEN_ASSIGN_ABILITIES, vec![ability, 1]));

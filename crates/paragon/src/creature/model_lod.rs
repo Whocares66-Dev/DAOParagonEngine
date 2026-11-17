@@ -6,7 +6,7 @@
 //! - **The level is the creature's band**, the LodManager's (0x00C33B20; DAOLib dev/PARTY.md:529 on), which the band
 //!   pass hands each object (0x006184E0, through object slot 0x144) and its model holder stores at +0x150 (`AnimBase`
 //!   slot 0x44, 0x00A5D5D0). Paragon's band is `scripting/performer.rs`'s `lod_bands`, kept on the script world
-//!   (`paragon_core::game::party::band`), the one the AI level is made from too.
+//!   (`paragon_core::rendering::lod_band::band`), the one the AI level is made from too.
 //! - **The band gives the level** by the fallback order g_modelLodOrder (0x00B03B98, via 0x00617020: a band's row,
 //!   no band taken as 0's) and the holder's unavailable levels (0x00A5CB10: holder +0x15C, with bit 1 always set):
 //!   the first of the row not unavailable. So band 0 draws level 0, band 2 level 2, band 3 level 3; level 1 is never
@@ -138,7 +138,7 @@ fn show_lod(
         let forced = cut_figures.get(of.0).ok().and_then(|f| f.level);
         let lod = forced.unwrap_or_else(|| {
             lod_of_band_unavailable(
-                object.and_then(|o| paragon_core::game::party::band(&world.0, o.0)),
+                object.and_then(|o| paragon_core::rendering::lod_band::band(&world.0, o.0)),
                 unavailable,
             ) // CALL 0x00A5CB10 at 0x00A5D5D5
         });
@@ -230,7 +230,7 @@ mod tests {
 
     impl Fixture {
         fn band(&mut self, band: i32) {
-            paragon_core::game::party::set_band(
+            paragon_core::rendering::lod_band::set_band(
                 &mut self.app.world_mut().resource_mut::<ScriptWorld>().0,
                 self.object,
                 Some(band),

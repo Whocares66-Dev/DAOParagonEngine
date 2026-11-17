@@ -33,7 +33,8 @@ use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use paragon_core::game::party::selection::{crust_step, event_passed};
+use paragon_core::game::party::picker_stage::crust_step;
+use paragon_core::game::party::picker_stage::event_passed;
 
 /// Where the stage is in the game's frame, from the camp (the camp's areas are a few hundred metres across).
 const OFFSET: Vec3 = Vec3::new(3000.0, 0.0, 0.0);
@@ -628,7 +629,7 @@ fn animate(
         };
         // `SetOpeningPoses` (0x00766AB0, core's `set_opening_poses`).
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-        let opening = paragon_core::game::party::selection::set_opening_poses(
+        let opening = paragon_core::game::party::picker_stage::set_opening_poses(
             &data,
             state,
             row.add_animation,
@@ -867,7 +868,7 @@ fn lighting(
     static_materials: Query<&MeshMaterial3d<crate::render::material::static_mesh::DaoStatic>>,
     mut statics: ResMut<Assets<crate::render::material::static_mesh::DaoStatic>>,
 ) {
-    use paragon_core::game::party::selection::refresh_tint;
+    use paragon_core::game::party::picker_entry::refresh_tint;
     use paragon_core::rendering::scene_object::ObjectTint;
     let tinted = |held: Vec4, state: i32| {
         let mut tint = ObjectTint {

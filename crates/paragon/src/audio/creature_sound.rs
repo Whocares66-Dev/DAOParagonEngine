@@ -808,7 +808,7 @@ fn clip_sounds(
         // The footsteps and the foley play in the movement slots (`PlayMovementSoundInstance` 0x006AA940), whose `IsControlled`
         // (0x006A7D30) is the party's controlled creature.
         let movement = matches!(ev.id, 14 | 17) && !new_step;
-        let party_controlled = so.0 == paragon_core::game::party::controlled(w);
+        let party_controlled = so.0 == paragon_core::game::party::selection::controlled(w);
         // The parameter block the other sounds are started with by `PlayOnEmitter` (0x005BC940); a slot's start and a
         // spider's step pass the cutscene scale (0x006AAA39, 0x006B6596) and leave the occlusion to the slot's own rule.
         let emitter_start =
@@ -884,7 +884,7 @@ fn clip_sounds(
                 // gait is up (0x006AAB15); the sound is not played. `IsControlled` (0x006A7D30) is the party's controlled
                 // creature, not the hero.
                 if !paragon_core::game::creature_update::build_foot_down_sound_key(
-                    so.0 == paragon_core::game::party::controlled(w),
+                    so.0 == paragon_core::game::party::selection::controlled(w),
                     w.get(so.0).map_or(0, |o| o.appearance),
                     state.gait,
                 ) {

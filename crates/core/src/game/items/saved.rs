@@ -501,14 +501,14 @@ mod tests {
         let mut w = World::default();
         let party = w.party();
         w.set_money(party, 7);
-        assert!(crate::game::party::selection::take_money_changed(&mut w, party));
+        assert!(crate::game::party::member_gui_stats::take_money_changed(&mut w, party));
         let saved = SavedInventory {
             money: 1234,
             ..SavedInventory::default()
         };
         inventory_load(&mut Functions::new(&mut w), party, &saved);
         assert_eq!(w.money(party), 1234);
-        assert!(!crate::game::party::selection::take_money_changed(&mut w, party));
+        assert!(!crate::game::party::member_gui_stats::take_money_changed(&mut w, party));
     }
 
     /// `Inventory::Load` (0x00740790): the backpack's load (`Backpack::Load` 0x0080D160) sets the limit to the saved MaxItems

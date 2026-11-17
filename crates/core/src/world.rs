@@ -782,7 +782,7 @@ pub struct Object {
     pub saved_model_level: i32,
     /// Whether its model is in the scene, and the fade between (the band pass's show and hide, `party::set_shown`): a
     /// creature's and a placeable's alike (`CCObject::SetVisible` 0x0069A950 is the one body, 0x00695A90 the fade).
-    pub scene: crate::game::party::Scene,
+    pub scene: crate::world::objects::scene::Scene,
     /// Its state by name (group, team, combat state, rank, ...: creature.rs), the template's
     /// where the host gives it.
     pub state: HashMap<&'static str, i32>,
@@ -814,7 +814,7 @@ pub struct Object {
     /// How far from its edge a user stands to use it, metres: `CCObject` +0x3CC, `GetInteractionRadius` 0x006953D0 (the
     /// constructor's 0, `ReadFields` 0x0069AAD0 over the instance's or the template's `InteractRadius`, saved as
     /// `SavegameInteractionRadius` 16262). A placeable's approach adds it to the user's PersonalSpace
-    /// ([`crate::ai::movement::walkgrid::WalkGrid::melee_ring_spot`]).
+    /// ([`crate::ai::pathfinding::grid::WalkGrid::melee_ring_spot`]).
     pub interaction_radius: f32,
     /// The abilities it has, in the order given (abilities.rs: the exe's per-type vectors).
     pub abilities: crate::game::combat::abilities::Abilities,
@@ -996,7 +996,7 @@ impl Object {
         if !active {
             // The list's entry goes with the next frame's fade pass (`tick_scene`), which sees the two differ.
             let listed = self.scene.listed();
-            self.scene = crate::game::party::Scene::gone();
+            self.scene = crate::world::objects::scene::Scene::gone();
             self.scene.set_listed(listed);
         }
     }
@@ -1651,7 +1651,7 @@ pub struct World {
     /// The objects a cut's suspension or release turned the shown-in-room flag on for ([`crate::world::creature::suspend_for_cutscene`]), since the
     /// host last took them: it wakes their update throttles (`CCCreature::SetShownInRoom` 0x006A0EA0 stores the wake-up value).
     pub shown_on: Vec<u32>,
-    /// The creatures whose visible byte changed ([`crate::game::party::set_visible`], `CCCreature::SetVisible` 0x006AA890), in order,
+    /// The creatures whose visible byte changed ([`crate::world::objects::scene::set_visible`], `CCCreature::SetVisible` 0x006AA890), in order,
     /// with what it changed to, since the host last took them: it stores their update throttles' wake-up value for a show and 0
     /// for a hide (+0xD00, [`crate::game::creature_throttle::UpdateThrottle`]).
     pub visible_changed: Vec<(u32, bool)>,
@@ -1713,7 +1713,7 @@ pub struct World {
     pub death_notices: Vec<u32>,
     /// The holders whose effects the exe applies again (`SEffectsHolder::ApplyAllEffects` 0x007A17D0 with its argument 0, holder
     /// slot 0x14) or removes with their handlers run and kept (`SEffectsHolder::RemoveAllEffects` 0x007A1710, slot 0x18), in the
-    /// order asked: an object shown (`CCObject::SetVisible` 0x0069A950, [`crate::game::party::set_visible`]), one activated or whose
+    /// order asked: an object shown (`CCObject::SetVisible` 0x0069A950, [`crate::world::objects::scene::set_visible`]), one activated or whose
     /// conversation was left (`CCObject::ResumeEffects` 0x006978F0, [`crate::game::effects::resume_effects`]), a creature's equipped items' on its show, hide and
     /// removal from an area (`CCCreature::SetEquippedItemsEffectsActive` 0x006A00D0) and a cutscene actor's hide and show
     /// (`CCCreature::SetEffectsActive` 0x006A0F10), and a placeable's shimmer at a conversation's or a cutscene's enter
@@ -2198,8 +2198,8 @@ impl Default for World {
         // gender is a real load's to set (`party::restore_selected`, 0x00637EDD): the hero made here has no
         // gender yet, so it stays unset and the tables follow the hero's as it is given.
         let hero = world.hero;
-        crate::game::party::set_leader(&mut world, hero);
-        crate::game::party::set_selection(&mut world, hero, false);
+        crate::game::party::membership::set_leader(&mut world, hero);
+        crate::game::party::selection::set_selection(&mut world, hero, false);
         world
     }
 }
@@ -2321,7 +2321,7 @@ impl World {
         // (a controller made with it joins the scene's list then, not at the next frame's rebuild).
         if kind == ObjectType::Creature {
             self.scene_creatures.join(area, id);
-            crate::game::party::update_ai_level(self, id);
+            crate::ai::ai_level::update_ai_level(self, id);
         }
         id
     }
@@ -2443,7 +2443,7 @@ impl World {
     /// ([`Self::track_visible`]).
     pub(crate) fn make_unshown(&mut self, id: u32) {
         let Some(o) = self.objects.get_mut(&id) else { return };
-        o.scene = crate::game::party::Scene::gone();
+        o.scene = crate::world::objects::scene::Scene::gone();
         self.visible_order.retain(|&v| v != id);
     }
 
@@ -2599,14 +2599,14 @@ impl World {
     /// `CCObject::RestoreLodState` (0x006952C0), called by `Conversation::ReleaseLookAt` (0x007F2839): the object's kept levels
     /// set back and its keeping cleared ([`Object::restore_lod_state`]), and between the two the kept model level handed to
     /// slot 0x144 (CALL at 0x006952E0: `CCCreature::SetModelLodLevel` 0x0069F180 for a creature, which hands it to the model as
-    /// a band, [`crate::game::party::set_band`], as the band pass does). The model level comes back on the restored levels; an
+    /// a band, [`crate::rendering::lod_band::set_band`], as the band pass does). The model level comes back on the restored levels; an
     /// object with no model ([`World::model_levels`] without it) takes nothing (the null model at 0x00695E2B). A kept
     /// [`NO_MODEL_LEVEL`] is handed as no band: the model's choice reads it as band 0's row (`LodManager::LevelOrderRow`
     /// 0x00617024), as [`crate::rendering::model_node::lod_of_band`] reads no band.
     ///
     /// Left: slot 0x144 of an object that is not a creature (`CCObject::SetModelLodLevel` 0x00695E00, a bound placeable's),
     /// which sets its model's level with no AI level to choose. Paragon keeps no band for a placeable
-    /// ([`crate::game::party::set_band`] stores a creature's only, as in [`crate::game::party::active_changed`]) and draws its model at
+    /// ([`crate::rendering::lod_band::set_band`] stores a creature's only, as in [`crate::world::objects::scene::active_changed`]) and draws its model at
     /// one level, so nothing would read it.
     pub fn restore_lod_state(&mut self, object: u32) {
         let Some(model_level) = self.get_mut(object).map(Object::restore_lod_state) else {
@@ -2614,7 +2614,7 @@ impl World {
         };
         if self.model_levels.contains_key(&object) {
             let band = (model_level != NO_MODEL_LEVEL).then_some(model_level);
-            crate::game::party::set_band(self, object, band);
+            crate::rendering::lod_band::set_band(self, object, band);
         }
     }
 
@@ -2632,7 +2632,7 @@ impl World {
             self.placed.push(object);
         }
         // CCObject::SetLocation (0x00696F90) runs UpdateAILevel.
-        crate::game::party::update_ai_level(self, object);
+        crate::ai::ai_level::update_ai_level(self, object);
         crate::world::objects::placeables::update_ai_level(self, object); // slot 0x154, 0x00697042
     }
 
@@ -2684,7 +2684,9 @@ impl World {
     /// the flag), its state "money" the purse (+0x28, copper), its state `MAX_SLOTS` the backpack's +0x28.
     /// Equipment stays on each creature (+0xBE0).
     pub fn pack_of(&self, o: u32) -> u32 {
-        if self.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && crate::game::party::in_pool(self, o) {
+        if self.get(o).is_some_and(|c| c.kind == ObjectType::Creature)
+            && crate::game::party::membership::in_pool(self, o)
+        {
             self.party
         } else {
             o
@@ -2791,7 +2793,7 @@ impl World {
             return vec![holder];
         }
         let mut to = vec![self.party];
-        let controlled = crate::game::party::controlled(self);
+        let controlled = crate::game::party::selection::controlled(self);
         if self.get(controlled).is_some() && controlled != self.party {
             to.push(controlled);
         }
@@ -4502,7 +4504,7 @@ impl World {
         let creature = self.objects.get(&id).is_some_and(|o| o.kind == ObjectType::Creature);
         // Before that it leaves the party (`CCParty::Remove` and `RemoveFromPartyPool` forced, 0x006BB120 and 0x006BB131).
         if creature {
-            crate::game::party::remove_destroyed(self, id);
+            crate::game::party::membership::remove_destroyed(self, id);
         }
         let in_area = creature
             && self
@@ -4520,7 +4522,7 @@ impl World {
             // besides the decay's own end.
             self.decay.forget(id);
             // Off its AI level's list (`AIMaster::ClearAILevel` 0x0064B240, CALL 0x006BB20F, with the AI master app+0x1AC).
-            crate::game::party::clear_ai_level(self, id);
+            crate::ai::ai_level::clear_ai_level(self, id);
         }
         // An item's destructor (`CCItem::~CCItem` 0x00755F60) clears its AI level too (`AIMaster::ClearAILevel` 0x0064B240,
         // CALL 0x0075607A): an item holds none (-1) unless a script gave it one (`ForScript_SetAILevel` 0x0064B480), and
@@ -4537,7 +4539,7 @@ impl World {
                 ObjectType::Item | ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect
             )
         }) {
-            crate::game::party::clear_ai_level(self, id);
+            crate::ai::ai_level::clear_ai_level(self, id);
         }
         // An object's destructor ends all its effects with the script events off (the effects holder's 0x007A16F0, called
         // from the object destructors at 0x0069A297 and 0x0068AADF: each valid effect through EndEffect 0x007A0A90): no
@@ -4754,7 +4756,7 @@ impl World {
             .collect();
         // The pool, a walk over every object too, only for a tag something has.
         let pool = match &self.current_list {
-            Some(_) if !matching.is_empty() => crate::game::party::pool(self),
+            Some(_) if !matching.is_empty() => crate::game::party::membership::pool(self),
             _ => Vec::new(),
         };
         let mut found: Vec<(u64, u32)> = matching
@@ -4801,7 +4803,7 @@ impl World {
     pub fn get_object_id_by_tag(&self, tag: &str, kind: ObjectType, skip: usize) -> Option<u32> {
         use crate::world::transition::{tag_units, units_equal_no_case};
         let pool = match &self.current_list {
-            Some(_) => crate::game::party::pool(self),
+            Some(_) => crate::game::party::membership::pool(self),
             None => Vec::new(),
         };
         let mut index: Vec<(Vec<u16>, u64, u32, ObjectType)> = self
@@ -5120,9 +5122,9 @@ mod lod_state_tests {
             let c = modelled_creature(&mut w, kept);
             let level = w.get_model_lod_level(c);
             w.get_mut(c).unwrap().save_lod_state(level);
-            crate::game::party::set_band(&mut w, c, Some(if kept == 3 { 0 } else { 3 }));
+            crate::rendering::lod_band::set_band(&mut w, c, Some(if kept == 3 { 0 } else { 3 }));
             w.restore_lod_state(c);
-            assert_eq!(crate::game::party::band(&w, c), Some(kept), "kept {kept}");
+            assert_eq!(crate::rendering::lod_band::band(&w, c), Some(kept), "kept {kept}");
         }
     }
 
@@ -5135,14 +5137,14 @@ mod lod_state_tests {
         let c = modelled_creature(&mut w, 0);
         let level = w.get_model_lod_level(c);
         w.get_mut(c).unwrap().save_lod_state(level);
-        crate::game::party::set_band(&mut w, c, Some(3));
-        let far = crate::game::party::ai_level(&w, c);
+        crate::rendering::lod_band::set_band(&mut w, c, Some(3));
+        let far = crate::ai::ai_level::ai_level(&w, c);
         assert_eq!(far, 2);
         w.restore_lod_state(c);
-        assert_eq!(crate::game::party::ai_level(&w, c), 4);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), 4);
         assert_eq!(
-            crate::game::party::ai_level(&w, c),
-            crate::game::party::chosen_ai_level(&w, c)
+            crate::ai::ai_level::ai_level(&w, c),
+            crate::ai::ai_level::chosen_ai_level(&w, c)
         );
     }
 
@@ -5160,7 +5162,7 @@ mod lod_state_tests {
         w.restore_lod_state(c);
         let o = w.get(c).unwrap();
         let drawn = crate::rendering::model_node::lod_of_band_unavailable(
-            crate::game::party::band(&w, c),
+            crate::rendering::lod_band::band(&w, c),
             o.unavailable_levels,
         );
         assert_eq!(drawn, 2);
@@ -5180,7 +5182,7 @@ mod lod_state_tests {
         assert_eq!(o.saved_unavailable_levels, 0);
         assert_eq!(o.saved_model_level, NO_MODEL_LEVEL);
         assert_eq!(o.unavailable_levels, 0b1000 | LEVEL_1_UNAVAILABLE);
-        assert_eq!(crate::game::party::band(&w, c), Some(2));
+        assert_eq!(crate::rendering::lod_band::band(&w, c), Some(2));
     }
 
     /// An object with no model takes no level (the null model at 0x00695E2B, so no `UpdateAILevel`, 0x0069F1AE): the band
@@ -5191,12 +5193,12 @@ mod lod_state_tests {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.set_dead_for_test(c, false);
         w.get_mut(c).unwrap().state.insert("combat_state", 1);
-        crate::game::party::set_band(&mut w, c, Some(3));
-        let ai = crate::game::party::ai_level(&w, c);
+        crate::rendering::lod_band::set_band(&mut w, c, Some(3));
+        let ai = crate::ai::ai_level::ai_level(&w, c);
         w.get_mut(c).unwrap().save_lod_state(0);
         w.restore_lod_state(c);
-        assert_eq!(crate::game::party::band(&w, c), Some(3));
-        assert_eq!(crate::game::party::ai_level(&w, c), ai);
+        assert_eq!(crate::rendering::lod_band::band(&w, c), Some(3));
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), ai);
         assert_eq!(w.get(c).unwrap().saved_model_level, NO_MODEL_LEVEL);
         assert_eq!(w.get(c).unwrap().saved_unavailable_levels, 0);
     }
@@ -5208,11 +5210,11 @@ mod lod_state_tests {
     fn restore_lod_state_0x006952c0_a_kept_minus_1_draws_band_0s_level() {
         let mut w = World::default();
         let c = modelled_creature(&mut w, 3);
-        crate::game::party::set_band(&mut w, c, Some(3));
+        crate::rendering::lod_band::set_band(&mut w, c, Some(3));
         assert_eq!(w.get(c).unwrap().saved_model_level, NO_MODEL_LEVEL);
         w.restore_lod_state(c);
-        assert_eq!(crate::game::party::band(&w, c), Some(0));
-        assert_eq!(crate::game::party::ai_level(&w, c), 4);
+        assert_eq!(crate::rendering::lod_band::band(&w, c), Some(0));
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), 4);
     }
 
     /// `Conversation::ReleaseLookAt` (0x007F2800) restores at 0x007F2839: the band kept by the bind is the creature's again.
@@ -5222,9 +5224,9 @@ mod lod_state_tests {
         let c = modelled_creature(&mut w, 2);
         let level = w.get_model_lod_level(c);
         w.get_mut(c).unwrap().save_lod_state(level);
-        crate::game::party::set_band(&mut w, c, Some(3));
+        crate::rendering::lod_band::set_band(&mut w, c, Some(3));
         crate::scripting::functions::Functions::new(&mut w).release_look_at(c, None);
-        assert_eq!(crate::game::party::band(&w, c), Some(2));
+        assert_eq!(crate::rendering::lod_band::band(&w, c), Some(2));
     }
 
     /// A constructed object keeps -1 at +0x428 (`CCObject::CCObject` 0x006999A5), and `RestoreLodState` (0x006952EC) puts
@@ -7099,12 +7101,12 @@ mod tests {
     /// 0x0063A904: the party's group id (+0x1E4) is 0, which a creature joining the active party of a new party takes.
     #[test]
     fn ccparty_0x0063a3c0_a_new_partys_group_is_0() {
-        assert_eq!(crate::game::party::PARTY_GROUP, 0);
+        assert_eq!(crate::game::party::membership::PARTY_GROUP, 0);
         let mut w = World::default();
         w.create_party();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.get_mut(c).unwrap().state.insert("group", 3);
-        crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
         assert_eq!(crate::game::combat::perception::group(&w, c), 0);
     }
 
@@ -7152,10 +7154,10 @@ mod tests {
             alert: None,
         });
         w.create_party();
-        assert!(crate::game::party::take_approval_notices(&mut w).is_empty());
-        assert!(crate::game::party::take_level_up_notices(&mut w).is_empty());
-        assert!(crate::game::party::take_alert_requests(&mut w).is_empty());
-        assert!(!crate::game::party::take_items_alert(&mut w));
+        assert!(crate::gui::interface_queues::take_approval_notices(&mut w).is_empty());
+        assert!(crate::gui::interface_queues::take_level_up_notices(&mut w).is_empty());
+        assert!(crate::gui::interface_queues::take_alert_requests(&mut w).is_empty());
+        assert!(!crate::gui::interface_queues::take_items_alert(&mut w));
         assert!(w.interface.quest_notices.is_empty());
         assert!(w.interface.quest_banners.is_empty());
         assert!(w.journal.codex.pending.is_empty());
@@ -9187,18 +9189,18 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.set_money(c, 5);
-        assert!(crate::game::party::selection::take_money_changed(&mut w, c));
+        assert!(crate::game::party::member_gui_stats::take_money_changed(&mut w, c));
         assert!(
-            !crate::game::party::selection::take_money_changed(&mut w, c),
+            !crate::game::party::member_gui_stats::take_money_changed(&mut w, c),
             "tested and cleared"
         );
         w.purse_add(c, 0);
         assert!(
-            crate::game::party::selection::take_money_changed(&mut w, c),
+            crate::game::party::member_gui_stats::take_money_changed(&mut w, c),
             "an amount of 0 sets it too"
         );
         w.purse_add(c, -7);
-        assert!(crate::game::party::selection::take_money_changed(&mut w, c));
+        assert!(crate::game::party::member_gui_stats::take_money_changed(&mut w, c));
         assert_eq!(w.money(c), -2);
     }
 
@@ -9238,9 +9240,9 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        assert!(!crate::game::party::selection::take_money_changed(&mut w, c));
+        assert!(!crate::game::party::member_gui_stats::take_money_changed(&mut w, c));
         w.purse_add(c, 1);
-        assert!(crate::game::party::selection::take_money_changed(&mut w, c));
+        assert!(crate::game::party::member_gui_stats::take_money_changed(&mut w, c));
     }
 
     /// `Money::Subtract` (0x007CA020) writes the old total minus the amount (`SUB EAX, [ESP+0x10]` at 0x007CA038) with no
@@ -9284,15 +9286,15 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.set_money(c, 9);
-        assert!(crate::game::party::selection::take_money_changed(&mut w, c));
+        assert!(crate::game::party::member_gui_stats::take_money_changed(&mut w, c));
         w.purse_add(c, 0i32.wrapping_neg());
         assert!(
-            crate::game::party::selection::take_money_changed(&mut w, c),
+            crate::game::party::member_gui_stats::take_money_changed(&mut w, c),
             "an amount of 0 sets it too"
         );
         w.purse_add(c, -4);
-        assert!(crate::game::party::selection::take_money_changed(&mut w, c));
-        assert!(!crate::game::party::selection::take_money_changed(&mut w, c));
+        assert!(crate::game::party::member_gui_stats::take_money_changed(&mut w, c));
+        assert!(!crate::game::party::member_gui_stats::take_money_changed(&mut w, c));
         assert_eq!(w.money(c), 5);
     }
 
@@ -12656,7 +12658,7 @@ mod tests {
             .map(|i| cc_item(&mut w, &format!("i{i}"), OBJECT_INVALID))
             .collect();
         for &id in &ids {
-            crate::game::party::set_ai_level(&mut w, id, 2);
+            crate::ai::ai_level::set_ai_level(&mut w, id, 2);
         }
         assert_eq!(w.slice.list(2), ids.as_slice(), "fixture: listed");
         w.destroy(ids[1]);
@@ -12669,7 +12671,7 @@ mod tests {
     fn cc_item_destructor_0x00755f60_an_unlevelled_item_changes_no_list() {
         let mut w = World::default();
         let listed = cc_item(&mut w, "listed", OBJECT_INVALID);
-        crate::game::party::set_ai_level(&mut w, listed, 0);
+        crate::ai::ai_level::set_ai_level(&mut w, listed, 0);
         let lists: Vec<Vec<u32>> = (0..5).map(|l| w.slice.list(l).to_vec()).collect();
         let plain = cc_item(&mut w, "plain", OBJECT_INVALID);
         w.destroy(plain);
@@ -13018,7 +13020,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-        crate::game::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
+        crate::game::party::selection::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.get_mut(c).unwrap().state.insert("group", 1);
         crate::game::combat::perception::cache_hostility(&mut w, c);

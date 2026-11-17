@@ -117,7 +117,7 @@ mod game_mode_explore {
             let data = install
                 .as_ref()
                 .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-            paragon_core::game::party::selection::update_selected_target_marker(
+            paragon_core::gui::explore_target_marker::update_selected_target_marker(
                 &mut world.0,
                 data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
             );

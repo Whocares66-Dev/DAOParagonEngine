@@ -330,7 +330,7 @@ pub(crate) fn open_container_sound(data: Option<&dyn crate::world::game::Data>, 
 /// When a dead placeable of a type removed when dead goes (#296; DAOLib dev/PLACEABLES.md, "A dead placeable is removed only by
 /// its type"): `CCPlaceable::OnAnimEventAnimationDone` (vtable slot 51, 0x0074D200, ID 17873), the handler of the end of
 /// the placeable's animation, clears its transition byte (+0x6CC) and, with its health (+0x66C) at or below 0 and a type
-/// that is removed when dead (0x0074D1B0), fades it (`SetVisibilityTarget(0)`, [`crate::game::party::set_visibility_target`]) and destroys it 3000 ms on
+/// that is removed when dead (0x0074D1B0), fades it (`SetVisibilityTarget(0)`, [`crate::world::objects::scene::set_visibility_target`]) and destroys it 3000 ms on
 /// (slot +0x198, `CCObject::ForScript_DestroyObject` 0x00696A60). So the 3 s run from the end of the state's transition
 /// animation (a door's closing, a chest's opening), not from `SetPlaceableState` (0x0074F9D0), whose only own destroy is its
 /// instant flag's (0x0074FAB2), which no script command passes. The host calls this where the placeable's animation
@@ -346,7 +346,7 @@ pub fn placeable_animation_done(world: &mut crate::world::World, data: Option<&d
     }
     if crate::world::properties::health_of(world, o) <= 0 && removed_when_dead(data, appearance) {
         // The fade out the 3 s run under (`SetVisibilityTarget(0)`, 0x00695C00), done on every animation-done (0x0074D227).
-        crate::game::party::set_visibility_target(world, o, false);
+        crate::world::objects::scene::set_visibility_target(world, o, false);
         // Slot 0x198 with 3000 (`CCObject::ForScript_DestroyObject` 0x00696A60): with a destroy already pending it does nothing,
         // so the first delay wins (as the script command's, `functions.rs`), and the fade alone is done again.
         let at = world.now + 3.0;
@@ -803,13 +803,13 @@ pub fn update_ai_level(world: &mut crate::world::World, o: u32) {
     let Some(p) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return;
     };
-    let controlled = crate::game::party::controlled(world);
+    let controlled = crate::game::party::selection::controlled(world);
     let in_controlled_area = world.get(controlled).is_some_and(|c| c.area == p.area);
     let level = chosen_ai_level(p.active, world.is_dead(o), in_controlled_area);
     if let Some(p) = world.get_mut(o) {
         p.state.entry("ai_level").or_insert(INITIAL_AI_LEVEL);
     }
-    crate::game::party::for_script_set_ai_level(world, o, level);
+    crate::ai::ai_level::for_script_set_ai_level(world, o, level);
 }
 
 /// The level a placeable is made at (`CCPlaceable::InitFields`, `SetAILevel(this, 0)`, the push of 0 at 0x0074EF7A).
@@ -834,9 +834,9 @@ pub fn set_is_body_bag(world: &mut crate::world::World, o: u32, flag: i32) {
     if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
         return;
     }
-    crate::game::party::set_visibility_target(world, o, flag == 0);
+    crate::world::objects::scene::set_visibility_target(world, o, flag == 0);
     // 0x00695C34: SetVisibilityImmediate stores the shown state and its target alpha at once.
-    crate::game::party::set_visibility_immediate(world, o, flag == 0);
+    crate::world::objects::scene::set_visibility_immediate(world, o, flag == 0);
     if let Some(p) = world.get_mut(o) {
         p.state.insert(IS_BODY_BAG, flag);
     }
@@ -893,7 +893,7 @@ pub fn model_top_height(table: Option<f32>, corner_z: Option<[f32; 8]>, z: f32) 
 /// Left: the corners' height. `CellPosition` gives each corner its cell's height (`Grid::CellHeight` 0x00A492D0 at 0x00A49BC9), 0
 /// for a grid with no heights (0x00A492DD); the exe reads a patch with the area grid's own loader (`CCPlaceable::LoadWalkPatches`
 /// 0x007500E0 -> `AreaGridEntry::AreaGridEntry` 0x00A48D90), so a `.pwk` that held heights would give them. The corners are
-/// taken at 0 here: the host's reader hands over no heights ([`crate::ai::movement::walkgrid::WalkPatch`] holds none), and a
+/// taken at 0 here: the host's reader hands over no heights ([`crate::ai::pathfinding::placeable_patch::WalkPatch`] holds none), and a
 /// height reaches x and y only through a tilted orientation, a turn about z leaving them as they are.
 pub fn patch_covers(corners: &[Vec2; 4], cell: f32, orientation: Vec3, at: Vec2, point: Vec2) -> bool {
     let h = cell * 0.5;
@@ -2242,7 +2242,11 @@ mod rules {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn walk_patch(&self, appearance: i32, state: i32) -> Option<crate::ai::movement::walkgrid::WalkPatch> {
+        fn walk_patch(
+            &self,
+            appearance: i32,
+            state: i32,
+        ) -> Option<crate::ai::pathfinding::placeable_patch::WalkPatch> {
             if state != 0 {
                 return None;
             }
@@ -2253,7 +2257,7 @@ mod rules {
                 4 => (0, 9),
                 _ => return None,
             };
-            Some(crate::ai::movement::walkgrid::WalkPatch {
+            Some(crate::ai::pathfinding::placeable_patch::WalkPatch {
                 columns,
                 rows,
                 cell: 1.0,
@@ -3982,9 +3986,9 @@ mod placeable_rule_tests {
     fn set_is_body_bag_0x0074bd70_a_flag_hides_the_bag() {
         let mut w = World::default();
         let bag = bag(&mut w);
-        assert!(crate::game::party::drawn(&w, bag));
+        assert!(crate::world::objects::scene::drawn(&w, bag));
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
-        assert!(!crate::game::party::drawn(&w, bag));
+        assert!(!crate::world::objects::scene::drawn(&w, bag));
         assert!(!w.get(bag).unwrap().scene.shown());
     }
 
@@ -3995,7 +3999,7 @@ mod placeable_rule_tests {
         let bag = bag(&mut w);
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 0);
-        assert!(crate::game::party::drawn(&w, bag));
+        assert!(crate::world::objects::scene::drawn(&w, bag));
         assert!(w.get(bag).unwrap().scene.shown());
     }
 
@@ -4007,9 +4011,9 @@ mod placeable_rule_tests {
         w.interface.game_mode = crate::gui::GameMode::Explore;
         let bag = bag(&mut w);
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
-        assert_eq!(crate::game::party::scene_alpha(&w, bag), 0.0);
+        assert_eq!(crate::world::objects::scene::scene_alpha(&w, bag), 0.0);
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 0);
-        assert_eq!(crate::game::party::scene_alpha(&w, bag), 1.0);
+        assert_eq!(crate::world::objects::scene::scene_alpha(&w, bag), 1.0);
     }
 
     /// `SetIsBodyBag` (0x0074BD70): the flag is kept as given (+0x600 = EDI, 0x0074BD8C and 0x0074BDA7), any non-zero value as

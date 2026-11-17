@@ -152,7 +152,7 @@ pub(super) fn keep_through_redress(
         .map(|o| o.0)
         .zip(e.world().get_resource::<crate::scripting::ScriptWorld>())
         .map(|(id, w)| {
-            paragon_core::rendering::model_node::lod_of_band(paragon_core::game::party::band(&w.0, id)) as i32
+            paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(&w.0, id)) as i32
         });
     if let Some(mut walker) = e.get_mut::<Walker>() {
         let new = std::mem::replace(&mut *walker, old_walk);

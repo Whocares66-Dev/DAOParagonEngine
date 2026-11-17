@@ -237,7 +237,7 @@ impl Functions<'_> {
             return true;
         };
         if !ignores_requirements(Some(d), &properties) {
-            let in_pool = crate::game::party::in_pool(self.world, creature);
+            let in_pool = crate::game::party::membership::in_pool(self.world, creature);
             for index in 0..requirement_count(d, base) {
                 let has_magic = self
                     .world
@@ -419,7 +419,8 @@ pub(crate) fn reserve_for_use(world: &mut crate::world::World, creature: u32, it
     let Some(i) = world.get(item).and_then(|o| o.item.as_ref()) else {
         return true;
     };
-    let owned = i.owner == creature || (i.owner == world.party() && crate::game::party::in_party(world, creature));
+    let owned =
+        i.owner == creature || (i.owner == world.party() && crate::game::party::membership::in_party(world, creature));
     if !owned || !stack_free_to(i.stack, &i.reservations, creature) {
         return false;
     }
@@ -724,7 +725,7 @@ mod tests {
             .get_mut(other)
             .unwrap()
             .state
-            .insert("follower_state", crate::game::party::ACTIVE);
+            .insert("follower_state", crate::game::party::membership::ACTIVE);
         let item = world.add(ObjectType::Item, "poultice", "", OBJECT_INVALID, Vec3::ZERO);
         let mut data = crate::game::items::ItemData::of(&Default::default());
         data.owner = world.party();
@@ -1367,7 +1368,7 @@ mod tests {
     #[test]
     fn creature_can_use_item_0x00715180_answers_a_creature_outside_the_party() {
         let (mut world, creature, item) = creature_and_item();
-        assert!(!crate::game::party::in_party(&world, creature));
+        assert!(!crate::game::party::membership::in_party(&world, creature));
         assert_eq!(ask(&mut world, &format!("{creature} {item}")), Some(true));
         let hero = world.hero();
         assert_eq!(ask(&mut world, &format!("{hero} {item}")), Some(true));

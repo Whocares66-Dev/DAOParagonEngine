@@ -270,7 +270,7 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
                 let yes = creature
-                    && crate::game::party::members_in_order(self.world)
+                    && crate::game::party::membership::members_in_order(self.world)
                         .into_iter()
                         .any(|p| self.perceives_hostiles(p));
                 m.push(Value::Int(yes.into()));
@@ -839,7 +839,7 @@ impl Functions<'_> {
                 // `CCParty::IsInPartyPool` (0x006316F0, called at 0x0066460B), which holds the hero too.
                 let o = m.pop_object()?;
                 let can = self.is_creature(o)
-                    && !crate::game::party::in_pool(self.world, o)
+                    && !crate::game::party::membership::in_pool(self.world, o)
                     && self
                         .world
                         .get(o)

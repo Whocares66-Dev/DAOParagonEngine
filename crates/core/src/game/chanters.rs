@@ -160,7 +160,7 @@ impl Functions<'_> {
         entry.accepted = true;
         let (plot, flag) = (entry.plot_res_ref.clone(), entry.accepted_flag);
         if let Some(guid) = self.for_script_get_plot_guid(&plot) {
-            let owner = crate::game::party::controlled(self.world);
+            let owner = crate::game::party::selection::controlled(self.world);
             self.set_plot_flag(&guid, flag, true, owner, true);
         }
         true

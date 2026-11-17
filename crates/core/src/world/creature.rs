@@ -89,6 +89,9 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::ObjectType;
 
+pub mod pickable;
+pub mod restore_state;
+
 /// A state's getter and setter by their script.ldf numbers (0 for none), its key in the
 /// object's state and its default.
 const STATES: &[(u16, u16, &str, i32)] = &[
@@ -719,7 +722,7 @@ pub(crate) fn remove_ability(f: &mut Functions<'_>, o: u32, ability: i32) {
     if held {
         // The party's tracking worked out again (`CCParty::UpdateSurvival`, 0x0071F002) only for a creature in the party
         // (`IsInParty`, tested at 0x0071EFF6).
-        let member = crate::game::party::in_party(f.world, o); // CALL 0x00631830 at 0x0071EFEF
+        let member = crate::game::party::membership::in_party(f.world, o); // CALL 0x00631830 at 0x0071EFEF
         if member {
             f.refresh_survival();
         }
@@ -916,7 +919,7 @@ impl Functions<'_> {
             // other object answers the level its `CCObject` holds at +0x2B0 (0x00659E14), a placeable's, a trigger's or an
             // area of effect's as well as a creature's (`held_ai_level`).
             let v = if self.world.object(o).is_some() {
-                crate::game::party::held_ai_level(self.world, o)
+                crate::ai::ai_level::held_ai_level(self.world, o)
             } else {
                 -1
             };
@@ -928,7 +931,7 @@ impl Functions<'_> {
             let v = m.pop_int()?;
             // SETAILEVEL (0x00659E40) finds its object with `GetObjectById` (CALL 0x005D5BE0 at 0x00659E80): any class but an
             // area, the module or the party, which `set_ai_level` tests.
-            crate::game::party::set_ai_level(self.world, o, v);
+            crate::ai::ai_level::set_ai_level(self.world, o, v);
             return Ok(());
         }
         if let Some(&(_, _, key, default)) = STATES.iter().find(|s| s.0 == command) {
@@ -1093,7 +1096,7 @@ impl Functions<'_> {
                     let entered = (v == 1).then(|| crate::game::carry_out::enter_combat_commands(self, o)); // CALL 0x006AE0B9
                     self.world.combat_changes.push((o, v, entered)); // CALL 0x006AE0B9 / 0x006AE0C0
                 }
-                crate::game::party::update_ai_level(self.world, o);
+                crate::ai::ai_level::update_ai_level(self.world, o);
             }
             if appearance {
                 crate::game::items::equipment::set_appearance(self, o, appearance_changed); // CALL 0x006C1400 at 0x0065A562
@@ -1110,7 +1113,7 @@ impl Functions<'_> {
                 // creature or any other the player has selected with it (party.rs).
                 let o = m.pop_object()?;
                 m.push(Value::Int(
-                    crate::game::party::selection(self.world).contains(&o).into(),
+                    crate::game::party::selection::selection(self.world).contains(&o).into(),
                 ));
             }
             GET_DISTANCE_BETWEEN => {
@@ -1218,7 +1221,7 @@ impl Functions<'_> {
                 let added = typed && self.world.get_mut(o).is_some_and(|c| c.abilities.add_ability(ability));
                 // The third argument set and the creature in the party's pool (`CCParty::IsInPartyPool`):
                 // `Notifications::AddUberAbilityAlert(creature, type, ability)` (0x006291C0), the banner of an ability given.
-                if uber && crate::game::party::in_pool(self.world, o) {
+                if uber && crate::game::party::membership::in_pool(self.world, o) {
                     self.alert_ability_given(o, ability, kind.flatten().unwrap_or(0));
                 }
                 // Its passive on the creature's properties (properties.rs).
@@ -1227,7 +1230,7 @@ impl Functions<'_> {
                 // tracking out again (0x0071EB7F) for a creature in the party (`CCParty::IsInParty`, tested at 0x0071EB71);
                 // it returns early for an ability already held (type 4 excepted, 0x0071EB1C), so only an ability newly given
                 // refreshes.
-                if added && crate::game::party::in_party(self.world, o) {
+                if added && crate::game::party::membership::in_party(self.world, o) {
                     self.refresh_survival();
                 }
             }
@@ -1438,7 +1441,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 /// the party's leader (party +0x1E8 against the creature's id, 0x006A68F2), the talk tables are ordered by its gender
 /// (`CTlkTable::SetGender`, 0x006A6904 and 0x006A691A), female for 2, as `SetPartyLeader` orders them.
 pub(crate) fn set_gender(world: &mut crate::world::World, o: u32) {
-    if crate::game::party::leader(world) != o {
+    if crate::game::party::membership::leader(world) != o {
         return; // JNZ at 0x006A68F5
     }
     let female = world.get(o).and_then(|c| c.state.get("gender")).copied() == Some(crate::gui::portrait::GENDER_FEMALE); // CMP [ECX + 0x50], 2 at 0x006A68FD
@@ -1500,7 +1503,7 @@ pub fn set_class_rank(world: &mut crate::world::World, creature: u32, class: i32
 /// the party (+0x4F8, which the creature's update sets from `CCParty::IsInParty`, 0x006BD4D0), 4 shown as an ally on the map
 /// (+0xCB4, ShowAsAllyOnMap), 8 the controlled creature itself (`CClientExoApp::GetControlledCreatureId`). The hostile byte
 /// +0x4E8 is the cached IsHostile, which `CCCreature::OnGroupChanged` (0x006B8250) writes as `GetGroupHostility(party+0x1E4, group+0x3C0) == 1`
-/// ([`crate::game::combat::perception::cache_hostility`]; party+0x1E4 is the party's group, [`crate::game::party::PARTY_GROUP`]), not the hostility to
+/// ([`crate::game::combat::perception::cache_hostility`]; party+0x1E4 is the party's group, [`crate::game::party::membership::PARTY_GROUP`]), not the hostility to
 /// the controlled creature. `0` for a creature that is not there.
 pub fn get_minimap_flags(world: &crate::world::World, creature: u32, controlled: u32) -> i32 {
     let Some(o) = world.get(creature) else {
@@ -1511,7 +1514,7 @@ pub fn get_minimap_flags(world: &crate::world::World, creature: u32, controlled:
     flag(
         crate::gui::explore_actions::is_hostile(world, creature),
         MINIMAP_HOSTILE,
-    ) | flag(crate::game::party::in_party(world, creature), MINIMAP_PARTY)
+    ) | flag(crate::game::party::membership::in_party(world, creature), MINIMAP_PARTY)
         | flag(ally, MINIMAP_ALLY)
         | flag(creature == controlled, MINIMAP_CONTROLLED)
 }
@@ -1536,8 +1539,8 @@ pub const MINIMAP_CONTROLLED: i32 = 8;
 /// raises it as before.
 pub(crate) fn raises_item_removed(world: &crate::world::World, holder: u32) -> bool {
     !world.get(holder).is_some_and(|h| h.kind == ObjectType::Creature)
-        || crate::game::party::get_party(world).is_none()
-        || crate::game::party::in_party(world, holder)
+        || crate::game::party::membership::get_party(world).is_none()
+        || crate::game::party::membership::in_party(world, holder)
 }
 
 /// Whether a holder's adding an item tells the holder INVENTORY_ADDED (the possessor's slot 7, `CCCreature::OnItemAdded`
@@ -1550,7 +1553,7 @@ pub(crate) fn raises_item_added(world: &crate::world::World, holder: u32) -> boo
     let possessor = world.pack_of(holder);
     possessor != holder
         || !world.get(holder).is_some_and(|h| h.kind == ObjectType::Creature)
-        || crate::game::party::is_active_party_member(world, holder)
+        || crate::game::party::membership::is_active_party_member(world, holder)
 }
 
 /// `CCCreature::GetShownInRoom` (0x006A0E70, vtable +0x138; the safe-location discs ask it; `GETISVISIBLE` does not, it reads the byte +0x23C itself): the object's room
@@ -1559,7 +1562,8 @@ pub(crate) fn raises_item_added(world: &crate::world::World, holder: u32) -> boo
 pub fn shown_in_room(world: &crate::world::World, creature: u32) -> bool {
     world.get(creature).is_some_and(|o| {
         o.shown_in_room
-            && (crate::game::party::in_party(world, creature) || o.state.get("stealth").copied().unwrap_or(0) == 0)
+            && (crate::game::party::membership::in_party(world, creature)
+                || o.state.get("stealth").copied().unwrap_or(0) == 0)
     })
 }
 
@@ -1654,7 +1658,7 @@ pub fn suspend_for_cutscene(world: &mut crate::world::World, area: u32, emit: bo
         if !world.get(id).is_some_and(|o| o.kind.is_object() && o.area == area) {
             continue;
         }
-        let party = crate::game::party::in_party(world, id);
+        let party = crate::game::party::membership::in_party(world, id);
         if set_shown_in_room(world, id, if party { false } else { emit }) {
             world.shown_on.push(id);
         }
@@ -1807,7 +1811,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         for level in [0, 2, 4] {
-            crate::game::party::ccobject_set_ai_level(&mut w, c, level);
+            crate::ai::ai_level::ccobject_set_ai_level(&mut w, c, level);
             assert_eq!(get_ai_level(&mut w, O(c)).unwrap(), [I(level)], "{level}");
         }
     }
@@ -1830,7 +1834,7 @@ mod tests {
         for kind in [ObjectType::Placeable, ObjectType::Trigger, ObjectType::AreaOfEffect] {
             let o = w.add(kind, "o", "o", area, Vec3::ZERO);
             assert_eq!(get_ai_level(&mut w, O(o)).unwrap(), [I(0)], "{kind:?}");
-            crate::game::party::ccobject_set_ai_level(&mut w, o, 3);
+            crate::ai::ai_level::ccobject_set_ai_level(&mut w, o, 3);
             assert_eq!(get_ai_level(&mut w, O(o)).unwrap(), [I(3)], "{kind:?}");
         }
     }
@@ -1844,7 +1848,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
         let party = w.party();
         for o in [area, module, party] {
-            crate::game::party::ccobject_set_ai_level(&mut w, o, 2);
+            crate::ai::ai_level::ccobject_set_ai_level(&mut w, o, 2);
             assert_eq!(get_ai_level(&mut w, O(o)).unwrap(), [I(-1)], "{o:x}");
         }
     }
@@ -1855,7 +1859,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        crate::game::party::ccobject_set_ai_level(&mut w, c, 2);
+        crate::ai::ai_level::ccobject_set_ai_level(&mut w, c, 2);
         assert_eq!(
             get_ai_level(&mut w, O(crate::scripting::value::OBJECT_INVALID)).unwrap(),
             [I(-1)]
@@ -2110,7 +2114,7 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         ability_command(&mut w, crate::scripting::commands::ADD_ABILITY, &[O(p), I(10), I(1)]).unwrap();
         assert!(held(&w, p).is_empty());
-        assert!(crate::game::party::take_alert_requests(&mut w).is_empty());
+        assert!(crate::gui::interface_queues::take_alert_requests(&mut w).is_empty());
     }
 
     /// AddAbility raises `AddUberAbilityAlert(creature, type, ability)` (0x006291C0 at 0x00669C12) only with its third
@@ -2123,19 +2127,19 @@ mod tests {
         let hero = w.hero();
         add(&mut w, hero, 10);
         assert!(
-            crate::game::party::take_alert_requests(&mut w).is_empty(),
+            crate::gui::interface_queues::take_alert_requests(&mut w).is_empty(),
             "no banner without the flag"
         );
         let s = stranger(&mut w);
         ability_command(&mut w, crate::scripting::commands::ADD_ABILITY, &[O(s), I(11), I(1)]).unwrap();
         assert!(
-            crate::game::party::take_alert_requests(&mut w).is_empty(),
+            crate::gui::interface_queues::take_alert_requests(&mut w).is_empty(),
             "none outside the pool"
         );
         assert!(held(&w, s).contains(&11), "given all the same");
         for _ in 0..2 {
             ability_command(&mut w, crate::scripting::commands::ADD_ABILITY, &[O(hero), I(11), I(1)]).unwrap();
-            let banners = crate::game::party::take_alert_requests(&mut w);
+            let banners = crate::gui::interface_queues::take_alert_requests(&mut w);
             assert!(
                 matches!(banners[..], [UberAbility { creature, ability: 11, kind: 2, .. }] if creature == hero),
                 "{banners:?}"
@@ -2151,9 +2155,9 @@ mod tests {
         let hero = w.hero();
         ability_command(&mut w, crate::scripting::commands::ADD_ABILITY, &[O(hero), I(14), I(1)]).unwrap();
         assert!(held(&w, hero).contains(&14));
-        assert!(crate::game::party::take_alert_requests(&mut w).is_empty());
+        assert!(crate::gui::interface_queues::take_alert_requests(&mut w).is_empty());
         ability_command(&mut w, crate::scripting::commands::ADD_ABILITY, &[O(hero), I(99), I(1)]).unwrap();
-        assert!(crate::game::party::take_alert_requests(&mut w).is_empty());
+        assert!(crate::gui::interface_queues::take_alert_requests(&mut w).is_empty());
     }
 
     /// `Notifications::AddUberAbilityAlert` 0x006291C0: a shown ability's banner carries the creature, the ability, the
@@ -2164,7 +2168,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         ability_command(&mut w, crate::scripting::commands::ADD_ABILITY, &[O(hero), I(11), I(1)]).unwrap();
-        let banners = crate::game::party::take_alert_requests(&mut w);
+        let banners = crate::gui::interface_queues::take_alert_requests(&mut w);
         assert_eq!(
             banners,
             [UberAbility {
@@ -5530,8 +5534,8 @@ mod tests {
     fn iscontrolled_0x00660c90_answers_1_for_the_controlled_creature() {
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        crate::game::party::set_selection(&mut w, c, false);
-        assert_eq!(crate::game::party::controlled(&w), c);
+        crate::game::party::selection::set_selection(&mut w, c, false);
+        assert_eq!(crate::game::party::selection::controlled(&w), c);
         assert_eq!(is_controlled(&mut w, c), [I(1)]);
     }
 
@@ -5543,7 +5547,7 @@ mod tests {
         let a = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let b = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         assert!(crate::game::party::selection::set_selection_list(&mut w, &[a, b], true));
-        assert_eq!(crate::game::party::controlled(&w), a);
+        assert_eq!(crate::game::party::selection::controlled(&w), a);
         assert_eq!(is_controlled(&mut w, a), [I(1)]);
         assert_eq!(is_controlled(&mut w, b), [I(1)]);
     }
@@ -5555,7 +5559,7 @@ mod tests {
         let hero = w.hero();
         let a = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let b = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        crate::game::party::set_selection(&mut w, a, false);
+        crate::game::party::selection::set_selection(&mut w, a, false);
         assert_eq!(is_controlled(&mut w, b), [I(0)]);
         assert_eq!(is_controlled(&mut w, hero), [I(0)]);
     }
@@ -5567,7 +5571,7 @@ mod tests {
         let (mut w, area) = crate::test_support::world();
         assert_eq!(is_controlled(&mut w, crate::scripting::value::OBJECT_INVALID), [I(0)]);
         let a = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        crate::game::party::set_selection(&mut w, a, false);
+        crate::game::party::selection::set_selection(&mut w, a, false);
         assert_eq!(is_controlled(&mut w, crate::scripting::value::OBJECT_INVALID), [I(0)]);
     }
 
@@ -5577,7 +5581,7 @@ mod tests {
         let (mut w, area) = crate::test_support::world();
         let a = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let b = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        crate::game::party::set_selection(&mut w, a, false);
+        crate::game::party::selection::set_selection(&mut w, a, false);
         for o in [a, b, crate::scripting::value::OBJECT_INVALID] {
             let v = is_controlled(&mut w, o);
             assert!(v == [I(0)] || v == [I(1)], "{o}: {v:?}");
@@ -5592,7 +5596,7 @@ mod tests {
         let b = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         assert!(crate::game::party::selection::set_selection_list(&mut w, &[a, b], true));
         assert_eq!(is_controlled(&mut w, b), [I(1)]);
-        crate::game::party::set_selection(&mut w, a, false);
+        crate::game::party::selection::set_selection(&mut w, a, false);
         assert_eq!(is_controlled(&mut w, a), [I(1)]);
         assert_eq!(is_controlled(&mut w, b), [I(0)]);
     }
@@ -5606,7 +5610,7 @@ mod tests {
         let a = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         w.party_state.selection.clear();
         assert_eq!(
-            crate::game::party::controlled(&w),
+            crate::game::party::selection::controlled(&w),
             crate::scripting::value::OBJECT_INVALID
         );
         assert_eq!(is_controlled(&mut w, a), [I(0)]);
@@ -5619,7 +5623,7 @@ mod tests {
     fn iscontrolled_0x006316d0_answers_0_for_a_non_creature() {
         let (mut w, area) = crate::test_support::world();
         let a = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        crate::game::party::set_selection(&mut w, a, false);
+        crate::game::party::selection::set_selection(&mut w, a, false);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         assert_eq!(is_controlled(&mut w, p), [I(0)]);
         assert_eq!(is_controlled(&mut w, area), [I(0)]);
@@ -7221,7 +7225,7 @@ mod tests {
     #[test]
     fn get_minimap_flags_the_in_party_byte_adds_two() {
         let (mut w, hero, other) = minimap_world();
-        crate::game::party::set_follower_state(&mut w, other, crate::game::party::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, other, crate::game::party::membership::ACTIVE);
         assert_eq!(super::get_minimap_flags(&w, other, hero), super::MINIMAP_PARTY);
     }
 
@@ -7246,7 +7250,7 @@ mod tests {
     #[test]
     fn get_minimap_flags_all_bits_add_together() {
         let (mut w, _, other) = minimap_world();
-        crate::game::party::set_follower_state(&mut w, other, crate::game::party::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, other, crate::game::party::membership::ACTIVE);
         w.get_mut(other)
             .unwrap()
             .state
@@ -7467,8 +7471,8 @@ mod tests {
         w.get_mut(member)
             .unwrap()
             .state
-            .insert("follower_state", crate::game::party::AVAILABLE);
-        assert!(!crate::game::party::in_party(&w, member));
+            .insert("follower_state", crate::game::party::membership::AVAILABLE);
+        assert!(!crate::game::party::membership::in_party(&w, member));
         assert!(super::raises_item_added(&w, member));
         let (item, told) = told_of_add(&mut w, member);
         assert!(told.contains(&party), "{told:?}");
@@ -8367,9 +8371,9 @@ mod tests {
         let hero = w.hero();
         let c = creature_elsewhere(&mut w);
         call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(1)]);
-        assert_eq!(crate::game::party::ai_level(&w, c), 2);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), 2);
         call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(0)]);
-        assert_eq!(crate::game::party::ai_level(&w, c), -1);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), -1);
     }
 
     /// `SetCombatState` (0x006AE0A0) returns at once for the value held (`JZ` at 0x006AE0B0): no `UpdateAILevel`, so a level
@@ -8385,7 +8389,7 @@ mod tests {
         // The state a creature starts with is 0.
         call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(0)]);
         assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(0)]);
-        assert_eq!(crate::game::party::ai_level(&w, c), 3);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), 3);
         assert_eq!(w.get(c).unwrap().creature.attack_target, Some(7));
         assert!(w.combat_changes.is_empty());
     }
@@ -8793,7 +8797,7 @@ mod tests {
         assert_eq!(w.party_state.talk_female, None, "not the leader");
         call(&mut w, hero, SET_CREATURE_GENDER, &[O(hero), I(GENDER_FEMALE)]);
         assert_eq!(w.party_state.talk_female, Some(true));
-        crate::game::party::set_leader(&mut w, c);
+        crate::game::party::membership::set_leader(&mut w, c);
         call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(1)]);
         assert_eq!(w.party_state.talk_female, Some(false));
         call(&mut w, hero, SET_CREATURE_GENDER, &[O(hero), I(1)]);
@@ -9759,12 +9763,12 @@ mod creature_tests {
     fn set_visible_0x006aa890_files_each_change_for_the_throttle() {
         let mut w = World::default();
         let c = creature(&mut w);
-        crate::game::party::set_visible(&mut w, c, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut w, c, true, 0.0, 0.0);
         w.visible_changed.clear();
-        crate::game::party::set_visible(&mut w, c, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(w.visible_changed.is_empty(), "as asked already");
-        crate::game::party::set_visible(&mut w, c, false, 0.0, 0.0);
-        crate::game::party::set_visible(&mut w, c, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut w, c, false, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut w, c, true, 0.0, 0.0);
         assert_eq!(w.visible_changed, [(c, false), (c, true)]);
     }
 

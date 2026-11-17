@@ -317,7 +317,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
             }),
         );
     }
-    let party: Vec<Value> = paragon_core::game::party::members(script)
+    let party: Vec<Value> = paragon_core::game::party::membership::members(script)
         .into_iter()
         .map(key_of)
         .collect();
@@ -334,7 +334,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         "frame": frame,
         "creatures": listed,
         "party": party,
-        "controlled": key_of(paragon_core::game::party::controlled(script)),
+        "controlled": key_of(paragon_core::game::party::selection::controlled(script)),
     });
     if let Some(plots) = plots {
         answer["plots"] = plots;
@@ -357,7 +357,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                 "module" => script.module(),
                 "area" => area,
                 "hero" => hero,
-                "controlled" => paragon_core::game::party::controlled(script),
+                "controlled" => paragon_core::game::party::selection::controlled(script),
                 _ => by_key
                     .get(object)
                     .copied()

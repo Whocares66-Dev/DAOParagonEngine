@@ -236,9 +236,9 @@ impl crate::world::World {
             o.state.insert("group", group as i32);
         }
         if let Some(level) = r.ai_level {
-            crate::game::party::ccobject_set_ai_level(self, object, level); // CALL [EDX + 0x150] at 0x0069B18B
+            crate::ai::ai_level::ccobject_set_ai_level(self, object, level); // CALL [EDX + 0x150] at 0x0069B18B
             if let Some(o) = self.get_mut(object) {
-                o.state.insert(crate::game::party::AI_LOCK, 1);
+                o.state.insert(crate::ai::ai_level::AI_LOCK, 1);
             }
         }
         if let Some(dialog) = r.conversation.as_ref()
@@ -489,7 +489,7 @@ pub const AREALOAD_SPECIAL: i32 = 0x28;
 /// (0x0067F1EC) is never taken: that one caller passes the client's player, which the load always has.
 pub fn raise_area_load_special_event(world: &mut World, area: u32, saved: bool) {
     let mut e = EventData::new(AREALOAD_SPECIAL + i32::from(saved)); // MOV [ESI+0x20], ECX at 0x0067F252
-    let controlled = crate::game::party::controlled(world);
+    let controlled = crate::game::party::selection::controlled(world);
     if world.get(controlled).is_some() {
         e.creator = controlled; // MOV [ESI+0x24], EAX at 0x0067F25F
     }
@@ -565,7 +565,7 @@ pub fn area_load_steps(world: &mut World, area: u32, saved: bool) {
     let saved_step = SAVED_LOAD_STEP * i32::from(saved);
     for kind in [AREALOAD_PRELOADEXIT + saved_step, AREALOAD_POSTLOADEXIT + saved_step] {
         let mut e = EventData::new(kind); // MOV [EDI+0x20], ECX at 0x006C90D1 and 0x006C92E0
-        let controlled = crate::game::party::controlled(world);
+        let controlled = crate::game::party::selection::controlled(world);
         if world.get(controlled).is_some() {
             e.creator = controlled; // MOV [EDI+0x24], EAX at 0x006C90DC and 0x006C92EB
         }
@@ -1155,10 +1155,10 @@ mod tests {
     #[test]
     fn read_fields_0x0069b179_no_ai_level_leaves_it_unlocked() {
         let (mut w, c) = listened();
-        let before = crate::game::party::ai_level(&w, c);
+        let before = crate::ai::ai_level::ai_level(&w, c);
         w.read_instance_reactions(c, &InstanceReactions::default());
-        assert_eq!(crate::game::party::ai_level(&w, c), before);
-        assert!(!w.get(c).unwrap().state.contains_key(crate::game::party::AI_LOCK));
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), before);
+        assert!(!w.get(c).unwrap().state.contains_key(crate::ai::ai_level::AI_LOCK));
     }
 
     /// The instance's AILevel with nothing else written.
@@ -1175,7 +1175,7 @@ mod tests {
         let (mut w, c) = listened();
         w.get_mut(c).unwrap().state.insert("ai_level", 2);
         w.read_instance_reactions(c, &ai_level_only(3));
-        assert_eq!(crate::game::party::ai_level(&w, c), 3);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), 3);
     }
 
     /// 0x00699FC4: the value is stored as given, with none of `AIMaster::SetAILevel`'s 0..=4 guard (0x0064B40C): a level
@@ -1185,11 +1185,11 @@ mod tests {
         let (mut w, c) = listened();
         w.get_mut(c).unwrap().state.insert("ai_level", 2);
         w.read_instance_reactions(c, &ai_level_only(7));
-        assert_eq!(crate::game::party::ai_level(&w, c), 7);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), 7);
         let (mut w, c) = listened();
         w.get_mut(c).unwrap().state.insert("ai_level", 2);
         w.read_instance_reactions(c, &ai_level_only(-1));
-        assert_eq!(crate::game::party::ai_level(&w, c), -1);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), -1);
     }
 
     /// 0x00699FC0 reads no lock (+0x2B4): an object already locked still takes the level, and stays locked (0x0069B18D).
@@ -1199,11 +1199,11 @@ mod tests {
         {
             let o = w.get_mut(c).unwrap();
             o.state.insert("ai_level", 1);
-            o.state.insert(crate::game::party::AI_LOCK, 1);
+            o.state.insert(crate::ai::ai_level::AI_LOCK, 1);
         }
         w.read_instance_reactions(c, &ai_level_only(3));
-        assert_eq!(crate::game::party::ai_level(&w, c), 3);
-        assert_eq!(w.get(c).unwrap().state.get(crate::game::party::AI_LOCK), Some(&1));
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), 3);
+        assert_eq!(w.get(c).unwrap().state.get(crate::ai::ai_level::AI_LOCK), Some(&1));
     }
 
     /// 0x00699FC0 has no test of the level held (unlike ForScript_SetAILevel's at 0x0064B491): the same level is stored
@@ -1213,8 +1213,8 @@ mod tests {
         let (mut w, c) = listened();
         w.get_mut(c).unwrap().state.insert("ai_level", 2);
         w.read_instance_reactions(c, &ai_level_only(2));
-        assert_eq!(crate::game::party::ai_level(&w, c), 2);
-        assert_eq!(w.get(c).unwrap().state.get(crate::game::party::AI_LOCK), Some(&1));
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), 2);
+        assert_eq!(w.get(c).unwrap().state.get(crate::ai::ai_level::AI_LOCK), Some(&1));
     }
 
     /// The object's instance block with these EventListeners records, in the file's order.
@@ -2040,7 +2040,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         w.get_mut(area).unwrap().list = "list_one".into();
         w.get_mut(area).unwrap().script = "area_script".into();
-        crate::game::party::join_new_game(&mut w);
+        crate::game::party::membership::join_new_game(&mut w);
         enter_area(&mut w, area);
         area_load_steps(&mut w, area, false);
         let mut scripts = Scripted(std::sync::Arc::new(crate::scripting::machine::Script::assemble(
@@ -2392,7 +2392,7 @@ mod object_read_fields {
         assert_eq!(o.state.get("immortal"), Some(&1));
         assert!(o.disabled_events.contains(&TEMPLATE_OFF) && o.disabled_events.contains(&INSTANCE_OFF));
         assert_eq!(o.state.get("group"), Some(&(INSTANCE_GROUP as i32)));
-        assert_eq!(crate::game::party::ai_level(&w, c), INSTANCE_AI_LEVEL);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), INSTANCE_AI_LEVEL);
         assert_eq!(o.state.get("ai_level_lock"), Some(&1));
         assert_eq!(o.strings.get("dialog").map(String::as_str), Some("instance_dlg"));
         assert_eq!(o.state.get("has_conversation"), Some(&1));

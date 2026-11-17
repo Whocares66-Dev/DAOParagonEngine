@@ -704,10 +704,10 @@ fn items_made_for_the_party_raise_the_items_received_alert_unless_suppressed_or_
             CREATE_ITEM_ON_OBJECT,
             &[r("boots.uti"), O(to), I(1), s(""), I(suppress), I(1)],
         );
-        crate::game::party::take_items_alert(w)
+        crate::gui::interface_queues::take_items_alert(w)
     };
     assert!(make(&mut w, hero, 0));
-    assert!(!crate::game::party::take_items_alert(&mut w), "taken once");
+    assert!(!crate::gui::interface_queues::take_items_alert(&mut w), "taken once");
     assert!(!make(&mut w, hero, 1));
     assert!(!make(&mut w, stranger, 0));
     w.interface.game_mode = GameMode::Loading;
@@ -1570,7 +1570,7 @@ fn store_party_inventory_0x00638d10_moves_the_backpack_into_the_placeable() {
 /// (0x00638DF5..0x00638DFC); operator[] answers the entry already there, so an old note is overwritten.
 #[test]
 fn store_party_inventory_0x00638d10_notes_each_item_as_the_partys_overwriting_an_old_note() {
-    use crate::game::party::selection::StoredItem;
+    use crate::game::party::stored_items::StoredItem;
     let (mut w, data, hero, chest) = store_party_fixture();
     let sword = give(&mut w, &data, hero, "sword");
     let shield = give(&mut w, &data, hero, "shield");
@@ -1790,7 +1790,7 @@ fn store_follower_inventory_0x00638eb0_moves_every_sets_equipment_into_the_place
 /// 0x00638FAF) and the slot and set the iterator gives (0x00638FB4..0x00638FC1); an old note for the item is overwritten.
 #[test]
 fn store_follower_inventory_0x00638eb0_notes_each_item_with_the_follower_its_slot_and_set() {
-    use crate::game::party::selection::StoredItem;
+    use crate::game::party::stored_items::StoredItem;
     let data = Tables::new();
     let (mut w, c, chest, worn, stored, _) = store_follower_fixture(&data);
     let party = w.party();
@@ -1853,7 +1853,7 @@ fn store_follower_inventory_0x00638eb0_makes_the_placeable_interactive_with_noth
 /// The hero's sword stored by StorePartyInventory into the chest, which then also holds an item put in it (no note) and one
 /// noted as a creature's; the ids (sword, added, theirs, owner).
 fn restore_party_fixture(w: &mut World, data: &Tables, chest: u32) -> (u32, u32, u32, u32) {
-    use crate::game::party::selection::StoredItem;
+    use crate::game::party::stored_items::StoredItem;
     let hero = w.hero();
     let sword = give(w, data, hero, "sword");
     call(w, data, hero, STORE_PARTY_INVENTORY, &[O(chest)]);
@@ -1886,7 +1886,7 @@ fn restore_party_inventory_0x00639070_does_nothing_for_an_object_not_a_placeable
 /// holds stays in it, its note kept.
 #[test]
 fn restore_party_inventory_0x00665df0_restores_nothing_from_a_store() {
-    use crate::game::party::selection::StoredItem;
+    use crate::game::party::stored_items::StoredItem;
     let (mut w, data, hero, _) = store_party_fixture();
     let shop = w.add(ObjectType::Store, "shop", "shop", w.module(), Vec3::ZERO);
     let sword = give(&mut w, &data, shop, "sword");
@@ -2007,7 +2007,7 @@ fn restore_follower_inventory_0x00665e50_pops_the_follower_then_the_chest() {
 /// that a store holds stays in it, its note kept.
 #[test]
 fn restore_follower_inventory_0x00665e50_restores_nothing_from_a_store() {
-    use crate::game::party::selection::StoredItem;
+    use crate::game::party::stored_items::StoredItem;
     let data = Tables::new();
     let (mut w, c) = rigged(&data);
     let shop = w.add(ObjectType::Store, "shop", "shop", w.module(), Vec3::ZERO);
@@ -2055,7 +2055,7 @@ fn restore_follower_inventory_0x00639290_puts_each_item_back_in_its_slot_and_set
 /// chest with its note.
 #[test]
 fn restore_follower_inventory_0x00639290_leaves_unnoted_and_other_owners_items() {
-    use crate::game::party::selection::StoredItem;
+    use crate::game::party::stored_items::StoredItem;
     let data = Tables::new();
     let (mut w, c, chest, _, _) = restore_follower_fixture(&data);
     let added = give(&mut w, &data, chest, "shield");
@@ -2092,7 +2092,7 @@ fn restore_follower_inventory_0x00639290_forgets_each_restored_items_note() {
 /// item whose base item fits no slot still goes back to the slot noted; the flags are then put back (0x006394FB).
 #[test]
 fn restore_follower_inventory_0x00639290_puts_back_an_item_the_slot_would_refuse() {
-    use crate::game::party::selection::StoredItem;
+    use crate::game::party::stored_items::StoredItem;
     let data = Tables::new();
     let (mut w, c, chest, worn, _) = restore_follower_fixture(&data);
     let set = w.party_state.stored_items[&worn].weapon_set;
@@ -2756,7 +2756,7 @@ fn a_created_creature_has_its_templates_appearance_and_items() {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
     let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-    crate::game::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
+    crate::game::party::selection::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     let l = crate::game::commands::Location {
@@ -5350,7 +5350,7 @@ fn scale_equipped_items_0x006a88f0_a_party_member_is_left_and_not_marked() {
     let data = columned_tables();
     let mut w = World::default();
     let hero = w.hero();
-    assert!(crate::game::party::in_party(&w, hero));
+    assert!(crate::game::party::membership::in_party(&w, hero));
     let boots = boots_in_slot(&mut w, &data, hero, 6);
     scale(&mut w, &data, hero, 2);
     assert_eq!(material_of(&mut w, &data, hero, boots), BOOTS_MADE_OF);
@@ -6112,7 +6112,7 @@ fn a_slot_takes_an_item_by_the_reasons_of_can_equip_item_in_slot() {
         EQUIP_OK,
         "not in the pool"
     );
-    crate::game::party::set_follower_state(f.world, c, 1);
+    crate::game::party::membership::set_follower_state(f.world, c, 1);
     assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_OFFHAND,), EQUIP_UNUSABLE);
     assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_MAIN,), EQUIP_OK);
     // Whatever is in the slot must be removable.
@@ -6233,7 +6233,7 @@ fn can_equip_item_in_slot_0x006af630_a_heavy_off_hand_needs_the_pool_and_no_tale
         EQUIP_OK,
         "not in the pool"
     );
-    crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
+    crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
     assert_eq!(slot_reason(&mut w, &data, c, heavy, SLOT_OFFHAND), EQUIP_UNUSABLE);
     assert_eq!(slot_reason(&mut w, &data, c, heavy, SLOT_MAIN), EQUIP_OK);
     assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_OFFHAND), EQUIP_OK);
@@ -6246,7 +6246,7 @@ fn can_equip_item_in_slot_0x006af630_the_talent_lets_a_pool_member_hold_a_heavy_
     let data = slot_tables(Some(crate::game::combat::abilities::TALENT));
     let (mut w, c) = rigged(&data);
     let heavy = made(&mut w, HEAVY_BASE);
-    crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
+    crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
     w.get_mut(c).unwrap().abilities.add_ability(HEAVY_OFF_HAND_ABILITY);
     assert_eq!(slot_reason(&mut w, &data, c, heavy, SLOT_OFFHAND), EQUIP_OK);
 }
@@ -6262,7 +6262,7 @@ fn can_equip_item_in_slot_0x006af630_only_the_talent_vector_is_searched_for_3036
         let data = slot_tables(kind);
         let (mut w, c) = rigged(&data);
         let heavy = made(&mut w, HEAVY_BASE);
-        crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
         w.get_mut(c).unwrap().abilities.add_ability(HEAVY_OFF_HAND_ABILITY);
         assert_eq!(
             slot_reason(&mut w, &data, c, heavy, SLOT_OFFHAND),
@@ -6296,7 +6296,7 @@ fn heavy_tables() -> Tables {
 /// one-handers for.
 fn pool_member(data: &Tables) -> (World, u32) {
     let (mut w, c) = rigged(data);
-    crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
+    crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
     (w, c)
 }
 
@@ -6382,7 +6382,7 @@ fn an_equip_asks_the_slot_unless_the_wrappers_are_bypassed() {
     let heavy = made(&mut w, 200);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    crate::game::party::set_follower_state(f.world, c, 1);
+    crate::game::party::membership::set_follower_state(f.world, c, 1);
     assert!(
         !f.equip(c, heavy, SLOT_OFFHAND, -1),
         "refused: the pool member lacks the ability"
@@ -7900,7 +7900,10 @@ fn a_rune_goes_into_an_empty_slot_and_back_to_the_party() {
     assert!(f.world.backpack(party).contains(&rune));
     // The add under the flags 0x14 (0x00759C60): no "Items received" alert, the flags put back, INVENTORY_ADDED
     // queued to the party and the controlled creature (0x006313A0 tests 0x2 alone for those).
-    assert!(!crate::game::party::take_items_alert(f.world), "no items alert");
+    assert!(
+        !crate::gui::interface_queues::take_items_alert(f.world),
+        "no items alert"
+    );
     assert_eq!(f.world.inventory_flags, 0);
     // The rune's own ability, new to the pool again as the item re-enters the pack, is announced too
     // (ABILITY_ACQUIRED, `QueueAbilityAcquiredEvent` 0x0071A450), which is not one of those two.
@@ -8253,8 +8256,8 @@ fn held(w: &World, o: u32, slot: i32) -> Option<u32> {
 fn two_members(data: &Tables) -> (World, u32, u32) {
     let (mut w, c) = rigged(data);
     let d = w.add(ObjectType::Creature, "d", "d", w.get(c).unwrap().area, Vec3::ZERO);
-    crate::game::party::set_follower_state(&mut w, c, 1);
-    crate::game::party::set_follower_state(&mut w, d, 1);
+    crate::game::party::membership::set_follower_state(&mut w, c, 1);
+    crate::game::party::membership::set_follower_state(&mut w, d, 1);
     (w, c, d)
 }
 
@@ -9404,8 +9407,8 @@ fn a_restored_player_character_has_every_item_droppable_and_others_do_not() {
         f.put_in(hero, packed);
         f.put_in(other, theirs);
     }
-    crate::game::party::restore_state(&mut w, hero);
-    crate::game::party::restore_state(&mut w, other);
+    crate::world::creature::restore_state::restore_state(&mut w, hero);
+    crate::world::creature::restore_state::restore_state(&mut w, other);
     let droppable = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().droppable;
     assert!(droppable(&w, worn) && droppable(&w, packed));
     assert!(!droppable(&w, theirs));
@@ -11413,7 +11416,10 @@ fn load_equip_item_list_adds_a_refused_item_as_backpack_add_item_does() {
     let pack = w.backpack(hero).to_vec();
     assert_eq!(resrefs(&w, &pack), ["boots"]);
     assert!(marked(&w, pack[0]), "newly acquired");
-    assert!(crate::game::party::take_items_alert(&mut w), "the items alert");
+    assert!(
+        crate::gui::interface_queues::take_items_alert(&mut w),
+        "the items alert"
+    );
     let mut added = 0;
     while let Some((_, q)) = w.next_due_to() {
         if q.event.kind == EVENT_INVENTORY_ADDED && q.event.objects == [pack[0]] {
@@ -13496,7 +13502,7 @@ fn create_item_on_object_0x00673630_suppresses_the_alert_with_the_flag_0x4() {
             &[r("sword"), O(hero), I(1), s(""), I(suppress), I(1)],
         );
         assert_eq!(
-            crate::game::party::take_items_alert(&mut w),
+            crate::gui::interface_queues::take_items_alert(&mut w),
             alert,
             "suppress {suppress}"
         );

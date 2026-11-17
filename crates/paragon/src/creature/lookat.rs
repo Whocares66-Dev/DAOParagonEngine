@@ -628,7 +628,7 @@ pub(crate) fn look_at(
         // `UpdateLookAt` (0x0069EAF0) is the client update's (slot 0x160), which `ClientAIMaster::Update` (0x0064A2D0) runs only
         // for the objects on its list: a creature out of the scene keeps its look where it was.
         // What was written to its look-at meanwhile was written to it all the same (`Self::take_writes`).
-        if let Some(o) = object.filter(|&o| !paragon_core::game::party::client_listed(&world.0, o)) {
+        if let Some(o) = object.filter(|&o| !paragon_core::world::objects::scene::client_listed(&world.0, o)) {
             look.take_writes(&world.0, o);
             continue;
         }

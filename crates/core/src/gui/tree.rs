@@ -295,7 +295,7 @@ pub struct Tree {
     /// `Cutscene.SubtitleText`: what a script's cutscene says now.
     pub subtitle: String,
     pub members: Vec<Member>,
-    /// `Party.SelectableMemberCount` and `Party.SelectedCount` (`CCParty::RebuildBar` 0x00635B60; `crate::game::party::PartyBar`).
+    /// `Party.SelectableMemberCount` and `Party.SelectedCount` (`CCParty::RebuildBar` 0x00635B60; `crate::game::party::party_bar::PartyBar`).
     pub selectable_members: usize,
     pub selected_count: usize,
     /// The member whose screen it is (`GUI.SelectedChar`), an index into `members`.
@@ -364,7 +364,7 @@ pub struct Tree {
     pub outsider: Option<Member>,
     /// The creature controlled when the tree was last made, for that change.
     pub last_controlled: u32,
-    /// `CCParty::IsInCamp` (0x0062F250): the controlled area is the party's camp (`crate::game::party::in_camp`).
+    /// `CCParty::IsInCamp` (0x0062F250): the controlled area is the party's camp (`crate::game::party::membership::in_camp`).
     pub in_camp: bool,
     /// The follower the next GUI mode opens on (`SetFollowerForGui` 0x00606C60, +0x1F4; taken by `SelectDefaultCharacter`
     /// 0x0060C890 as the mode enters).

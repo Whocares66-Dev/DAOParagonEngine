@@ -77,7 +77,7 @@ pub fn spawn_area(
     // The hero in it, and its area list the current one, which GetObjectByTag searches (World::by_tag).
     paragon_core::world::area::enter_area(&mut world.0, area_object);
     if module_loaded.from_save {
-        paragon_core::game::party::adopt_party(&mut world.0, area_object);
+        paragon_core::game::party::membership::adopt_party(&mut world.0, area_object);
         // The load runs in mode 9 (Loading), state 2 (a saved game's load), until the area's last load event has run
         // (savegame::end_loading).
         world.0.begin_loading(2);
@@ -89,7 +89,7 @@ pub fn spawn_area(
         let (from_save, cache) = (module_loaded.from_save, &mut *script_cache);
         send_module_events(&mut world.0, from_save, &install.0, cache, None); // CALL 0x00605430 at 0x006C7B83
         // The game load's step 0xB, once a load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER (and DEATH).
-        if !paragon_core::game::party::selection::load_from_savegame(&mut world.0) {
+        if !paragon_core::game::party::player::load_from_savegame(&mut world.0) {
             // `FailLoad(0x23)`, the CALL of 0x006C5A60 in `UpdateGameLoad` (0x006C76F0).
             let failure = world.0.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER);
             warn!(
@@ -239,7 +239,7 @@ pub fn spawn_area(
         // ENTER's creator is the controlled creature, as CCArea::AddObject 0x0068BF90 queues it for that one alone
         // (CCPlayer::GetControlledCreature 0x0069D2E0, the field GetControlledCreatureId 0x005D5CA0 does; paragon-agent-2's
         // reading with #292); at a first load it is the hero.
-        e.creator = paragon_core::game::party::controlled(&world.0);
+        e.creator = paragon_core::game::party::selection::controlled(&world.0);
         let at = world.0.now;
         // AddEventDeltaTime(0, 0, creature, area, 10, event), the CALL at 0x0068C0C5: a queued event, to its target the area.
         world.0.queue_delayed(paragon_core::scripting::events::Queued {
@@ -728,7 +728,7 @@ fn make_area_contents(
                 crate::scripting::with_functions(world, &install.0, script_cache, None, |f| {
                     paragon_core::game::items::give_template_items(f, object, &placed.template);
                     // `CCArea::CreateObjectFromTemplate` (0x0068631A) ends in `RestoreState` (0x006A8AC0).
-                    paragon_core::game::party::restore_state(f.world, object);
+                    paragon_core::world::creature::restore_state::restore_state(f.world, object);
                 });
             }
             // CREATURE_SPAWN_DEAD read after the instance (0x006BF710), before its SPAWN is delivered.

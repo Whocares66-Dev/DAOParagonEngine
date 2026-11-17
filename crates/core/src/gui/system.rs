@@ -661,7 +661,7 @@ pub fn bar_value(world: &crate::world::World, id: u32, property: i32) -> (f32, f
 /// targeting attribute `g_abilityTargeting` 0x00C35F60 reads 0, 0x0070EC81); no creature at all (`OBJECT_INVALID`)
 /// otherwise.
 pub fn pick_skips(world: &crate::world::World, tactical: bool, aiming: bool) -> u32 {
-    let alone = crate::game::party::selection(world);
+    let alone = crate::game::party::selection::selection(world);
     match alone.as_slice() {
         [only] if !tactical && !aiming => *only,
         _ => crate::scripting::value::OBJECT_INVALID,
@@ -969,7 +969,7 @@ mod tests {
         let module = w.module();
         w.get_mut(module).unwrap().script = MODULE_SCRIPT.into();
         let hero = w.hero();
-        crate::game::party::set_selection(&mut w, hero, false);
+        crate::game::party::selection::set_selection(&mut w, hero, false);
         if let Some(kind) = training {
             w.interface.training_mode = 2;
             w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {

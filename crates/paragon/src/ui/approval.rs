@@ -44,11 +44,11 @@ pub fn refresh(
     install: Res<Install>,
     portraits: Res<crate::ui::portrait::PortraitNames>,
 ) {
-    let notices = paragon_core::game::party::take_approval_notices(&mut world.0);
-    let items_received = paragon_core::game::party::take_items_alert(&mut world.0);
-    let level_ups = paragon_core::game::party::take_level_up_notices(&mut world.0);
+    let notices = paragon_core::gui::interface_queues::take_approval_notices(&mut world.0);
+    let items_received = paragon_core::gui::interface_queues::take_items_alert(&mut world.0);
+    let level_ups = paragon_core::gui::interface_queues::take_level_up_notices(&mut world.0);
     // The gold, tactics-slot and ability commands' alerts (paragon-core `AlertRequest`), in the order raised.
-    let requests = paragon_core::game::party::take_alert_requests(&mut world.0);
+    let requests = paragon_core::gui::interface_queues::take_alert_requests(&mut world.0);
     // SetPlotFlag's quest alerts and banners (paragon-core `journal_flag`), in the order raised.
     let quest_notices = std::mem::take(&mut world.0.interface.quest_notices);
     let quest_banners = std::mem::take(&mut world.0.interface.quest_banners);
@@ -72,7 +72,7 @@ pub fn refresh(
             })
             .unwrap_or_else(|| o.tag.clone())
     };
-    let approvals: Vec<ApprovalView> = paragon_core::game::party::approval_records(w)
+    let approvals: Vec<ApprovalView> = paragon_core::game::party::approval::approval_records(w)
         .into_iter()
         .map(|(id, approval, desc)| {
             let id = id as u32;

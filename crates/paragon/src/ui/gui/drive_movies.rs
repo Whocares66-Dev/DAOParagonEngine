@@ -1022,8 +1022,8 @@ pub(super) fn drive(
     }
     if let Some(member) = portrait_clicked {
         let add = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-        if paragon_core::game::party::members(&world.0).contains(&member) {
-            let changed = paragon_core::game::party::select(
+        if paragon_core::game::party::membership::members(&world.0).contains(&member) {
+            let changed = paragon_core::game::party::selection::select(
                 &mut paragon_core::scripting::functions::Functions::new(&mut world.0),
                 member,
                 add,

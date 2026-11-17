@@ -161,7 +161,7 @@ pub fn apply(
     }
     // `g_creatureShowDistance`, written by `SetGraphicsDetailLevel` (0x00459042) for the level it applied (a new world, a
     // load, takes it again).
-    let show = paragon_core::game::party::creature_show_distance(shadows.0.detail());
+    let show = paragon_core::world::objects::scene::creature_show_distance(shadows.0.detail());
     if world.0.interface.creature_show_distance != show {
         world.0.interface.creature_show_distance = show;
     }

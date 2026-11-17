@@ -217,7 +217,7 @@ pub struct CreatureData {
     pub seen_by_party: bool,
     /// The byte at creature +0xA10, the cursor-targeted flag (`CCCreature::SetCursorTargeted` 0x006AAE00): set on the party's
     /// common attack target and cleared on the one before by `UpdateSelectedTargetMarker` (0x00712700,
-    /// [`crate::game::party::selection::update_selected_target_marker`]); it holds between the explore updates. Its stats floaty
+    /// [`crate::gui::explore_target_marker::update_selected_target_marker`]); it holds between the explore updates. Its stats floaty
     /// (0x006A52CA) and its selection ring (0x006AAD8A) read it.
     pub cursor_targeted: bool,
     /// Those perceived whose hostility a change of group or of group hostility may have changed,
@@ -724,7 +724,7 @@ impl Functions<'_> {
             self.apply_death_effect(o); // slot 0x50 at 0x006BC512
         }
         self.clear_perception_list(o); // CALL 0x006B8D20 at 0x006BC516
-        if crate::game::party::in_party(self.world, o) {
+        if crate::game::party::membership::in_party(self.world, o) {
             self.refresh_survival(); // CALL 0x00631F30 at 0x006BC533
         }
         if !self
@@ -754,7 +754,7 @@ impl Functions<'_> {
         if let Some(x) = self.world.get_mut(o) {
             x.creature.decay.dead_ms = 0.0; // +0xC88 at 0x006BC5A9
         }
-        if crate::game::party::in_party(self.world, o) {
+        if crate::game::party::membership::in_party(self.world, o) {
             self.refresh_survival(); // CALL 0x00631F30 at 0x006BC5C5
         }
         crate::game::combat::aoe::refresh_trigger_membership(self.world, o); // CALL 0x006B2F70 at 0x006BC5E4

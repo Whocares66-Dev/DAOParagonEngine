@@ -322,7 +322,7 @@ pub fn game_mode_char_gen_enter(
     if enter.unpause_animations {
         world.interface.animation_pause.set_paused(false);
     }
-    tree.set_selected_char(Some(crate::game::party::controlled(world)));
+    tree.set_selected_char(Some(crate::game::party::selection::controlled(world)));
     enter
 }
 

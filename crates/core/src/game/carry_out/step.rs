@@ -17,8 +17,8 @@ use crate::ai::in_way::{self, Blocked, Verdict};
 use crate::ai::move_update::{PathContext, mover_of};
 use crate::ai::movement::Motion;
 use crate::ai::movement::movement_controller::MovementController;
-use crate::ai::movement::walkgrid::WalkGrid;
 use crate::ai::multi_move::{MultiMoveWalker, Points, deliver_reached, first_goals};
+use crate::ai::pathfinding::grid::WalkGrid;
 use crate::game::approach::{self, Approach, Band, TIMEOUT};
 use crate::game::commands::interact::{self, AfterWalk};
 use crate::game::performing::{run_flag, runs};
@@ -762,7 +762,7 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
     // `ApproachRanged` 0x007AA200 at 0x007AA546) and a move to several places (sub-action 52, 0x007A9BD0) call 0x007A9130 with
     // the parameter 7, as `MoveToLocation` does (0x007A9BB9).
     let quick = approach::quick_stall(cx.f.world, object);
-    let level = crate::game::party::ai_level(cx.f.world, object);
+    let level = crate::ai::ai_level::ai_level(cx.f.world, object);
     let (c, w) = host.parts();
     if (c.band.is_some() || w.next < w.path.len()) && c.stall.stood(here.xy(), update_ms, quick, level) {
         c.approach_timer = None;
@@ -787,7 +787,7 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
             // A turn already under way (flag 0 set) found within a degree: the controller is given the way and stepped
             // once more (0x007A5336 to 0x007A53E2) before its goal is let go (0x007A53FC, 0x007A5403).
             TurnRun::Done => {
-                let drawn = crate::game::party::controller_drawn(cx.f.world, object);
+                let drawn = crate::world::objects::scene::controller_drawn(cx.f.world, object);
                 w.turn_toward_update(drawn, target, update_ms as i32);
                 w.turning = None;
             }
@@ -802,7 +802,7 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
             TurnRun::Turning => {}
         }
     }
-    let drawn = crate::game::party::controller_drawn(cx.f.world, object);
+    let drawn = crate::world::objects::scene::controller_drawn(cx.f.world, object);
     let (c, w) = host.parts();
     if let Some(target) = w.turning {
         w.turn_toward_update(drawn, target, update_ms as i32);
@@ -837,7 +837,7 @@ fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
         // ends here; a use's sub-action 21 follows.
         use_placeable(cx, host, using.target);
     }
-    let drawn = crate::game::party::controller_drawn(cx.f.world, object);
+    let drawn = crate::world::objects::scene::controller_drawn(cx.f.world, object);
     let c = host.parts().0;
     if let Some(target) = c.talking.take() {
         match c.talk_face.take() {
@@ -1278,7 +1278,7 @@ fn begin_turn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command
     let object = cx.object;
     // CommandTurn's angle is a script facing (0x0066E9D0 builds (-sin a, -cos a)): the walker's is the engine's.
     let target = super::turn_to(command);
-    let drawn = crate::game::party::controller_drawn(cx.f.world, object);
+    let drawn = crate::world::objects::scene::controller_drawn(cx.f.world, object);
     let (c, w) = host.parts();
     // Sub-action 42's first run (`TurnToward` 0x007A51F0, `turn_run`): done within a degree, -8 over it disabled.
     match turn_run(cx.f, object, w.orientation, target) {
@@ -1815,7 +1815,7 @@ fn fail_use_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, stat
 
 /// A move to an object that is no placeable (0x00746F00, commands.md; a placeable's is the use spot's walk): within float 0's
 /// range of it (ApproachRanged, sub-action 15), or, where float 4 is set (MoveAwayFromObject), to the point
-/// [`crate::game::party::flee::flee_goal`] finds (0x007A5450, read: a straight walk to a point float 4 from the target, else no path).
+/// [`crate::game::approach::away_goal::flee_goal`] finds (0x007A5450, read: a straight walk to a point float 4 from the target, else no path).
 fn begin_move_to_object<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) {
     let (object, now) = (cx.object, cx.now);
     let Some(target) = command.objects.first().and_then(|o| cx.f.world.get(*o)) else {
@@ -1882,7 +1882,7 @@ fn begin_move_to_object<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         // (DAOLib dev/PATHFINDING.md "The away goal"). Without it a class 0 mover's start cell is kind 6 and the straight walk
         // (Direct 0x00A626F0) fails at its first sample.
         let goal = g.with_lifted(object, |grid| {
-            crate::game::party::flee::choose_away_goal(
+            crate::game::approach::away_goal::choose_away_goal(
                 here.xy(),
                 there,
                 away,

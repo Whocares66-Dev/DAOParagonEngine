@@ -41,7 +41,10 @@ use crate::game::combat::perception::distance_2d;
 use crate::game::commands::{
     CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_REGOAL, FLAG_RUN, Location, MOVE_TO_LOCATION, PLAY_ANIMATION,
 };
-use crate::game::party::{controlled, for_script_get_follow_party_leader, members_in_order};
+
+use crate::game::party::follower_info::for_script_get_follow_party_leader;
+use crate::game::party::membership::members_in_order;
+use crate::game::party::selection::controlled;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::functions::Functions;
@@ -180,7 +183,7 @@ pub fn forward(facing: f32) -> Vec2 {
 /// (`VectorIndexOf` 0x0063C4B0 at 0x00631DDD); -1 in neither (0x00631DE4 `JL` on that index, then `OR EAX, -1`).
 /// Negative is past the table, as the exe's unsigned compare takes it. A creature in both lists (the exe would count it
 /// by its party index, 0x00631DAF and 0x00631DBA returning before the search) is not a case here: the list takes no
-/// pool member (`add_non_party_follower`, 0x006342E0) and one in it is no party member ([`crate::game::party::in_party`]).
+/// pool member (`add_non_party_follower`, 0x006342E0) and one in it is no party member ([`crate::game::party::membership::in_party`]).
 pub(crate) fn slot_raw(world: &World, follower: u32, leader: u32) -> i32 {
     let party = members_in_order(world);
     let index = |list: &[u32], o: u32| list.iter().position(|&m| m == o).map_or(-1, |i| i as i32);
@@ -385,7 +388,9 @@ const ARRIVAL_SAFE_REACH: f32 = 5.0;
 /// spaces out to 5 m, whose point is taken where it writes one.
 pub fn place_in_party_formation(f: &Functions<'_>, creature: u32, controlled: u32) -> Option<Vec3> {
     let world = &*f.world;
-    if !crate::game::creature_update::party_byte(world, creature) || creature == crate::game::party::controlled(world) {
+    if !crate::game::creature_update::party_byte(world, creature)
+        || creature == crate::game::party::selection::controlled(world)
+    {
         return None;
     }
     let (leader_at, orientation) = world.get(controlled).map(|l| (l.position, l.orientation))?;
@@ -1126,10 +1131,16 @@ pub fn party_after_conversation(
 }
 
 #[cfg(test)]
+// The party's contracts: a follower's slot behind its leader (`CCParty::GetFollowerSlot` 0x00631D90) and the place the
+// party asks for it (`GetFollowerWouldBeLocation` 0x00632640); when a follower sets off (`PartyFollow::ShouldMove`
+// 0x00760980, `PartyFollow::Update` 0x00760DC0); and a player's group move (`CCParty::MoveGroupTo` 0x006389F0).
+mod party_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::game::commands::JUMP_TO_LOCATION;
-    use crate::game::party::set_selection;
+    use crate::game::party::selection::set_selection;
     use crate::gui::GameMode;
     use crate::scripting::commands::SET_LOCAL_INT;
 
@@ -1145,7 +1156,7 @@ mod tests {
         let mut followers = Vec::new();
         for i in 0..n {
             let f = w.add(ObjectType::Creature, &format!("f{i}"), "", area, at);
-            crate::game::party::restore_follower_state(&mut w, f, ACTIVE);
+            crate::game::party::membership::restore_follower_state(&mut w, f, ACTIVE);
             w.get_mut(hero).unwrap().creature.perceived.push(f);
             followers.push(f);
         }
@@ -1396,7 +1407,7 @@ mod tests {
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;
         let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::ZERO);
-        assert!(crate::game::party::add_non_party_follower(&mut w, dog));
+        assert!(crate::game::party::membership::add_non_party_follower(&mut w, dog));
         // The party is the hero and two: the dog's slot is 3 - 1 + 0.
         assert_eq!(would_be_of(&mut w, dog, hero, None), would_be(&w, hero, 2, false, None));
     }
@@ -1479,7 +1490,7 @@ mod tests {
         fn free_formation_spot(&self, _: Vec3, _: Vec3) -> Option<Vec3> {
             self.free
         }
-        fn walk_straight(&self, from: Vec3, to: Vec3, _: crate::ai::movement::walkgrid::Mover) -> Option<bool> {
+        fn walk_straight(&self, from: Vec3, to: Vec3, _: crate::ai::pathfinding::Mover) -> Option<bool> {
             self.walked.set(Some((from, to)));
             Some(self.straight)
         }
@@ -2184,11 +2195,11 @@ mod tests {
         let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
         w.get_mut(hero).unwrap().area = area;
         let camp = w.add(ObjectType::Creature, "camp", "", area, Vec3::new(50.0, 0.0, 0.0));
-        crate::game::party::restore_follower_state(&mut w, camp, crate::game::party::AVAILABLE);
+        crate::game::party::membership::restore_follower_state(&mut w, camp, crate::game::party::membership::AVAILABLE);
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::new(0.0, -20.0, 0.0));
         let b = w.add(ObjectType::Creature, "b", "", area, Vec3::new(0.0, -20.0, 0.0));
         for f in [a, b] {
-            crate::game::party::restore_follower_state(&mut w, f, ACTIVE);
+            crate::game::party::membership::restore_follower_state(&mut w, f, ACTIVE);
         }
         assert_eq!(slot_of(&w, a, hero), Some(0));
         assert_eq!(slot_of(&w, b, hero), Some(1));
@@ -3102,10 +3113,10 @@ mod tests {
         w.get_mut(f[0]).unwrap().creature.perceived.push(hero);
         set_selection(&mut w, f[0], false);
         assert_eq!(controlled(&w), f[0]);
-        crate::game::party::for_script_set_follow_party_leader(&mut w, hero, false);
+        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, hero, false);
         follow_update(&mut commands(&mut w), None);
         assert_eq!(goal(&w, hero), None);
-        crate::game::party::for_script_set_follow_party_leader(&mut w, hero, true);
+        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, hero, true);
         follow_update(&mut commands(&mut w), None);
         assert!(goal(&w, hero).is_some());
     }
@@ -3115,10 +3126,10 @@ mod tests {
     #[test]
     fn get_follow_party_leader_0x00632a80_the_follow_update_leaves_a_member_with_it_cleared() {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        crate::game::party::for_script_set_follow_party_leader(&mut w, f[0], false);
+        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, f[0], false);
         follow_update(&mut commands(&mut w), None);
         assert_eq!(goal(&w, f[0]), None);
-        crate::game::party::for_script_set_follow_party_leader(&mut w, f[0], true);
+        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, f[0], true);
         follow_update(&mut commands(&mut w), None);
         assert!(goal(&w, f[0]).is_some());
     }
@@ -3576,7 +3587,7 @@ mod tests {
         assert_eq!(goal(&w, f[0]), None);
         // The same point again within a second: nothing; another, all selected: each to its slot
         // about it, 300 ms more apart each.
-        crate::game::party::select_all(&mut w);
+        crate::game::party::selection::select_all(&mut w);
         group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), false, None);
         assert_eq!(goal(&w, f[1]), None);
         group_move(&mut commands(&mut w), Vec3::new(0.0, 12.0, 0.0), false, None);
@@ -3596,7 +3607,7 @@ mod tests {
     fn a_group_move_s_delays() {
         let (mut w, f) = party(2, Vec3::new(0.0, 2.0, 0.0));
         let hero = w.hero();
-        crate::game::party::select_all(&mut w);
+        crate::game::party::selection::select_all(&mut w);
         // The members nearer the point than the controlled creature: 300 ms more each; in a fight
         // a fifth of it.
         w.get_mut(hero).unwrap().state.insert("combat_state", 1);
@@ -3623,7 +3634,7 @@ mod tests {
         let hero = w.hero();
         w.get_mut(hero).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
         w.party_state.follow.since_flip = 1.0;
-        crate::game::party::select_all(&mut w);
+        crate::game::party::selection::select_all(&mut w);
         (w, f)
     }
 
@@ -4269,7 +4280,7 @@ mod tests {
         }
         let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
         let hero = w.hero();
-        crate::game::party::select_all(&mut w);
+        crate::game::party::selection::select_all(&mut w);
         w.interface.training_mode = 2;
         w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
             step: 1,
@@ -4376,7 +4387,7 @@ mod tests {
     fn move_character_to_location_0x0070c9a0_a_dead_creature_tells_the_training_nothing() {
         let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
         let hero = w.hero();
-        crate::game::party::select_all(&mut w);
+        crate::game::party::selection::select_all(&mut w);
         w.set_dead_for_test(hero, true);
         assert!(!click_tells_the_training(&mut w, Vec3::new(0.0, 10.0, 0.0)));
         assert_eq!(goal(&w, hero), None);
@@ -4401,7 +4412,7 @@ mod tests {
     fn move_character_to_location_0x0070c9a0_a_living_creature_moves_and_tells_the_training() {
         let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
         let hero = w.hero();
-        crate::game::party::select_all(&mut w);
+        crate::game::party::selection::select_all(&mut w);
         let at = move_destination(Vec3::new(0.0, 10.0, 0.0), true).expect("walkable ground is the destination");
         assert!(click_tells_the_training(&mut w, at));
         assert_eq!(goal(&w, hero).map(|g| g.1), Some(at));

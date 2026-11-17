@@ -244,7 +244,7 @@ mod tests {
             here,
             paragon_core::math::Vec3::ZERO,
         );
-        assert!(paragon_core::game::party::set_selection(&mut w, a, false));
+        assert!(paragon_core::game::party::selection::set_selection(&mut w, a, false));
         (tree, ScriptWorld(w), a)
     }
 

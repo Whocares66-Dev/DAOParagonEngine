@@ -25,7 +25,7 @@ pub(crate) fn on_death(world: &mut World, creature: u32) {
     world.death_notices.push(creature);
     // `refresh_trigger_membership` itself returns for a creature with no area (slot 0xA0).
     crate::game::combat::aoe::refresh_trigger_membership(world, creature); // CALL 0x006B367D
-    crate::game::party::update_ai_level(world, creature); // JMP EDX at 0x006B368E, slot 0x154
+    crate::ai::ai_level::update_ai_level(world, creature); // JMP EDX at 0x006B368E, slot 0x154
 }
 
 /// A creature's revive hook, the holder's slot 0x7C (`CCCreature::SEffectsHolder_OnRevive` 0x006B3690), from both its callers
@@ -40,7 +40,7 @@ pub(crate) fn on_revive(world: &mut World, creature: u32) {
         return;
     }
     world.look_at_switches.push((creature, true)); // LookAt::Enable CALL 0x006CAB00 at 0x006B369D
-    crate::game::party::update_ai_level(world, creature); // JMP EDX at 0x006B36CB, slot 0x154
+    crate::ai::ai_level::update_ai_level(world, creature); // JMP EDX at 0x006B36CB, slot 0x154
 }
 
 /// A death's animation begun by the host, `seconds` long: the death is finished
@@ -90,7 +90,7 @@ pub(crate) fn death_command_started(world: &mut World, creature: u32) {
 /// `World::dying`. `expire_effects` calls this when the death is due (after [`DEATH_DELAY`], or
 /// when the animation the host gave [`play_death`] ends); a creature not there is finished with no
 /// killer. Then, as sub-action 51 does after raising it (0x007AAC10, read): a creature in the party (`IsInParty`, +0x504) is
-/// deselected (`CCParty::Deselect` 0x00639DB0, [`crate::game::party::on_death`]: control passes on where it was the only one
+/// deselected (`CCParty::Deselect` 0x00639DB0, [`crate::game::party::selection::on_death`]: control passes on where it was the only one
 /// selected), so a dying hero stays selected and controlled through the fall; and unless its decay behaviour is 2 its physics
 /// controller is destroyed (`DestroyPhysicsController`: its id is put in `World::physics_released` for the host to take its
 /// collision body away, which from here on stops blocking rays and the projectiles' mask).
@@ -121,7 +121,7 @@ pub fn finish_death(functions: &mut Functions<'_>, creature: u32) {
         .get(creature)
         .is_some_and(|o| o.kind == ObjectType::Creature)
     {
-        crate::game::party::on_death(functions.world, creature);
+        crate::game::party::selection::on_death(functions.world, creature);
         if crate::game::combat::decay::behaviour(functions, creature) != 2 {
             functions.world.physics_released.push(creature);
         }
@@ -879,7 +879,7 @@ mod tests {
         w.start_next(c);
         assert!(crate::game::effects::animation::executing_effect(&w, c));
         if !shown {
-            w.get_mut(c).unwrap().scene = crate::game::party::Scene::gone();
+            w.get_mut(c).unwrap().scene = crate::world::objects::scene::Scene::gone();
         }
         (w, c)
     }
@@ -941,7 +941,7 @@ mod tests {
             },
         );
         w.start_next(c);
-        w.get_mut(c).unwrap().scene = crate::game::party::Scene::gone();
+        w.get_mut(c).unwrap().scene = crate::world::objects::scene::Scene::gone();
         assert!(crate::game::effects::animation::executing_effect(&w, c));
         assert!(!super::execute_effect_holds_dead(&mut w, &HoldRows, c, 20));
 
@@ -1213,7 +1213,7 @@ mod tests {
         let c = creature(&mut w, area, 0, Vec3::new(0.5, 0.0, 0.0));
         w.set_dead_for_test(c, false);
         refresh_trigger_membership(&mut w, c);
-        crate::game::party::update_ai_level(&mut w, c);
+        crate::ai::ai_level::update_ai_level(&mut w, c);
         assert_eq!(w.get(c).unwrap().creature.regions, [trigger]);
         events(&mut w);
         (w, c, trigger)
@@ -1264,9 +1264,9 @@ mod tests {
     #[test]
     fn on_death_chooses_the_ai_level_again() {
         let (mut w, c, _) = standing_in_a_trigger();
-        assert_eq!(crate::game::party::ai_level(&w, c), 1);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), 1);
         kill(&mut w, c);
-        assert_eq!(crate::game::party::ai_level(&w, c), 0);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), 0);
     }
 
     /// 0x006B3682 is reached from both sides of the area test: a creature with no area has its level chosen again too,
@@ -1275,9 +1275,9 @@ mod tests {
     fn on_death_with_no_area_still_chooses_the_ai_level() {
         let (mut w, c, _) = standing_in_a_trigger();
         w.get_mut(c).unwrap().area = OBJECT_INVALID;
-        assert_eq!(crate::game::party::ai_level(&w, c), 1);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), 1);
         kill(&mut w, c);
-        assert_eq!(crate::game::party::ai_level(&w, c), -1);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), -1);
     }
 
     /// The creature's health written above 0 by a notifying writer: the health handler's revive (0x006BC586).
@@ -1303,9 +1303,9 @@ mod tests {
     fn on_revive_0x006b3690_chooses_the_ai_level_again() {
         let (mut w, c, _) = standing_in_a_trigger();
         kill(&mut w, c);
-        assert_eq!(crate::game::party::ai_level(&w, c), 0);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), 0);
         revive(&mut w, c);
-        assert_eq!(crate::game::party::ai_level(&w, c), 1);
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), 1);
     }
 
     /// The health handler's revive calls slot 0x7C only when no SimulateDeath is held (`HasSimulateDeath` 0x0079FD80 on
@@ -1318,7 +1318,7 @@ mod tests {
         w.look_at_switches.clear();
         revive(&mut w, c);
         assert!(w.look_at_switches.is_empty(), "no look-at enable");
-        assert_eq!(crate::game::party::ai_level(&w, c), 0, "the AI level not chosen again");
+        assert_eq!(crate::ai::ai_level::ai_level(&w, c), 0, "the AI level not chosen again");
     }
 
     /// `EffectsManager::RemoveEffect` (0x007A08E0) of a SimulateDeath, with no top death effect and no other SimulateDeath left,

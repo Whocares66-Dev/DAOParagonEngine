@@ -50,7 +50,7 @@ impl ScriptTarget {
     /// ([`Self::own_script`], 0x0070D966), which the host delivers with it at once.
     pub fn build_target_event(&self, world: &World, target: u32, point: Vec3) -> EventData {
         let mut e = EventData::new(self.event);
-        e.creator = crate::game::party::controlled(world);
+        e.creator = crate::game::party::selection::controlled(world);
         e.target = self.receiver;
         e.objects = vec![target];
         e.locations = vec![Location {
@@ -114,7 +114,7 @@ impl super::Interface {
 /// `GameModeExplore::AutoLevelUpParty` (0x0070D760): the party members, in the party's order, that the mode's enter sends the
 /// auto level-up to: one that can level up (+0xB84) and whose auto level-up setting (the party data's, `GetAutoLevelUp`) is not 0.
 pub fn auto_level_up_party(world: &World) -> Vec<u32> {
-    crate::game::party::members_in_order(world)
+    crate::game::party::membership::members_in_order(world)
         .into_iter()
         .filter(|o| {
             world.interface.can_level_up.contains(o) && world.interface.auto_level_up.get(o).is_some_and(|a| *a != 0)
@@ -148,14 +148,14 @@ pub fn valid_target(w: &crate::world::World, id: u32, target_type: i32) -> bool 
     let bit = |b: i32| target_type & b != 0;
     match o.kind {
         crate::world::ObjectType::Creature => {
-            let controlled = crate::game::party::controlled(w);
+            let controlled = crate::game::party::selection::controlled(w);
             if id == controlled {
                 bit(TARGET_SELF)
             } else if w.creature_dead(id) {
                 bit(TARGET_BODY)
             } else if !crate::gui::explore_actions::is_hostile(w, id) {
                 bit(TARGET_FRIENDLY)
-            } else if crate::game::party::members_in_order(w).contains(&id) {
+            } else if crate::game::party::membership::members_in_order(w).contains(&id) {
                 bit(TARGET_PARTY_HOSTILE)
             } else {
                 bit(TARGET_HOSTILE)
@@ -194,7 +194,7 @@ pub fn order_off_caster(
     {
         Order::Nothing
     } else {
-        let target = crate::game::party::selection::attack_target(w, caster).filter(|t| valid(*t));
+        let target = crate::gui::explore_target_marker::attack_target(w, caster).filter(|t| valid(*t));
         target.map_or(Order::Begin, Order::Use)
     }
 }
@@ -305,8 +305,8 @@ pub fn handle_message_perform_ability_message_gui(
     if !in_targeting_mode {
         return false;
     }
-    let selected = selected_char.unwrap_or_else(|| crate::game::party::controlled(f.world));
-    crate::game::party::select(f, selected, false);
+    let selected = selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(f.world));
+    crate::game::party::selection::select(f, selected, false);
     true
 }
 
@@ -460,7 +460,7 @@ pub fn check_targeting<A>(
     if ability == 0 {
         return None;
     }
-    let keeps = crate::game::party::controlled(&*f.world) == caster
+    let keeps = crate::game::party::selection::controlled(&*f.world) == caster
         && f.world.get(caster).is_some()
         && crate::game::combat::ability::usable(f, caster, ability).is_ok();
     (!keeps).then(|| end_targeting(aim))
@@ -666,7 +666,7 @@ pub fn mark_aimed_area(
     if !good || area.shape == AimShape::Creature {
         return Vec::new();
     }
-    let controlled = crate::game::party::controlled(w);
+    let controlled = crate::game::party::selection::controlled(w);
     let Some(home) = w.get(controlled).map(|o| o.area) else {
         return Vec::new();
     };
@@ -934,8 +934,8 @@ mod tests {
         let area = w.module();
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
         let other = w.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
-        crate::game::party::set_follower_state(&mut w, hero, 1);
-        crate::game::party::set_follower_state(&mut w, other, 1);
+        crate::game::party::membership::set_follower_state(&mut w, hero, 1);
+        crate::game::party::membership::set_follower_state(&mut w, other, 1);
         crate::game::party::selection::set_selection_list(&mut w, &[hero], true);
         let foe = w.add(ObjectType::Creature, "foe", "foe", area, Vec3::new(3.0, 0.0, 0.0));
         let ask = ScriptTarget {
@@ -963,10 +963,10 @@ mod tests {
     #[test]
     fn deliver_target_event_0x0070d8d0_is_made_by_the_controlled_creature() {
         let (mut w, hero, other, foe, ask) = with_request();
-        assert_eq!(crate::game::party::controlled(&w), hero);
+        assert_eq!(crate::game::party::selection::controlled(&w), hero);
         assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).creator, hero);
         crate::game::party::selection::set_selection_list(&mut w, &[other], true);
-        assert_eq!(crate::game::party::controlled(&w), other);
+        assert_eq!(crate::game::party::selection::controlled(&w), other);
         assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).creator, other);
         let not_caller = ScriptTarget { caller: foe, ..ask };
         assert_eq!(not_caller.build_target_event(&w, foe, Vec3::ZERO).creator, other);
@@ -1034,7 +1034,7 @@ mod tests {
             .map(|i| {
                 let tag = format!("m{i}");
                 let c = w.add(ObjectType::Creature, &tag, &tag, area, Vec3::ZERO);
-                crate::game::party::set_follower_state(&mut w, c, 1);
+                crate::game::party::membership::set_follower_state(&mut w, c, 1);
                 c
             })
             .collect::<Vec<_>>();
@@ -1075,7 +1075,7 @@ mod tests {
             w.interface.can_level_up.insert(c);
             w.interface.auto_level_up.insert(c, 1);
         }
-        assert!(!crate::game::party::members_in_order(&w).contains(&outsider));
+        assert!(!crate::game::party::membership::members_in_order(&w).contains(&outsider));
         assert_eq!(auto_level_up_party(&w), vec![m[0]]);
     }
 
@@ -1088,8 +1088,8 @@ mod tests {
             w.interface.auto_level_up.insert(c, 1);
         }
         assert_eq!(auto_level_up_party(&w), m);
-        crate::game::party::set_leader(&mut w, m[2]);
-        let order: Vec<u32> = crate::game::party::members_in_order(&w)
+        crate::game::party::membership::set_leader(&mut w, m[2]);
+        let order: Vec<u32> = crate::game::party::membership::members_in_order(&w)
             .into_iter()
             .filter(|c| m.contains(c))
             .collect();
@@ -1149,13 +1149,13 @@ mod tests {
         let hero = w.hero();
         let area = w.get(hero).map_or(0, |o| o.area);
         let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
-        crate::game::party::set_follower_state(&mut w, hero, 1);
+        crate::game::party::membership::set_follower_state(&mut w, hero, 1);
         w.party_state.selection = vec![hero];
         crate::test_support::set_health(&mut w, hero, 10.0);
         crate::test_support::set_health(&mut w, other, 10.0);
         w.get_mut(hero).unwrap().state.insert("group", 0);
         w.get_mut(other).unwrap().state.insert("group", 1);
-        assert_eq!(crate::game::party::controlled(&w), hero);
+        assert_eq!(crate::game::party::selection::controlled(&w), hero);
         (w, hero, other)
     }
 
@@ -1197,7 +1197,7 @@ mod tests {
         let (mut w, _, other) = with_controlled();
         crate::test_support::set_health(&mut w, other, 0.0);
         for (hostile, member) in [(false, false), (true, false), (true, true)] {
-            crate::game::party::set_follower_state(&mut w, other, if member { 1 } else { 0 });
+            crate::game::party::membership::set_follower_state(&mut w, other, if member { 1 } else { 0 });
             set_hostile_byte(&mut w, other, hostile);
             assert!(valid_target(&w, other, TARGET_BODY), "{hostile} {member}");
             assert!(!valid_target(&w, other, EVERY_BIT & !TARGET_BODY), "{hostile} {member}");
@@ -1220,8 +1220,8 @@ mod tests {
     #[test]
     fn valid_target_0x0070d550_a_hostile_party_member_needs_the_0x80_bit() {
         let (mut w, _, other) = with_controlled();
-        crate::game::party::set_follower_state(&mut w, other, 1);
-        assert!(crate::game::party::members_in_order(&w).contains(&other));
+        crate::game::party::membership::set_follower_state(&mut w, other, 1);
+        assert!(crate::game::party::membership::members_in_order(&w).contains(&other));
         set_hostile_byte(&mut w, other, true);
         assert!(valid_target(&w, other, TARGET_PARTY_HOSTILE));
         assert!(!valid_target(&w, other, EVERY_BIT & !TARGET_PARTY_HOSTILE));
@@ -2639,7 +2639,7 @@ mod tests {
     fn on_selects(w: &World) -> Vec<(u32, u32)> {
         w.pending_events()
             .into_iter()
-            .filter(|(_, q)| q.event.kind == crate::game::party::ON_SELECT)
+            .filter(|(_, q)| q.event.kind == crate::game::party::selection::ON_SELECT)
             .map(|(_, q)| (q.event.creator, q.event.target))
             .collect()
     }
@@ -2657,9 +2657,9 @@ mod tests {
     fn perform_ability_message_gui_0x00718110_no_aim_selects_nothing_and_hides_nothing() {
         let (mut w, caster, friend) = gui_world();
         assert!(!gui_order(&mut w, false, Some(friend)));
-        assert_eq!(crate::game::party::selection(&w), [caster, friend]);
+        assert_eq!(crate::game::party::selection::selection(&w), [caster, friend]);
         assert!(!gui_order(&mut w, false, None));
-        assert_eq!(crate::game::party::selection(&w), [caster, friend]);
+        assert_eq!(crate::game::party::selection::selection(&w), [caster, friend]);
         assert!(on_selects(&w).is_empty());
     }
 
@@ -2678,8 +2678,8 @@ mod tests {
     fn perform_ability_message_gui_0x00718110_selects_the_screens_character() {
         let (mut w, _, friend) = gui_world();
         gui_order(&mut w, true, Some(friend));
-        assert_eq!(crate::game::party::selection(&w), [friend]);
-        assert_eq!(crate::game::party::controlled(&w), friend);
+        assert_eq!(crate::game::party::selection::selection(&w), [friend]);
+        assert_eq!(crate::game::party::selection::controlled(&w), friend);
         assert_eq!(on_selects(&w), [(friend, friend)]);
     }
 
@@ -2689,8 +2689,8 @@ mod tests {
     fn perform_ability_message_gui_0x00718110_none_selects_the_controlled_creature_alone() {
         let (mut w, caster, _) = gui_world();
         gui_order(&mut w, true, None);
-        assert_eq!(crate::game::party::selection(&w), [caster]);
-        assert_eq!(crate::game::party::controlled(&w), caster);
+        assert_eq!(crate::game::party::selection::selection(&w), [caster]);
+        assert_eq!(crate::game::party::selection::controlled(&w), caster);
         assert_eq!(on_selects(&w), [(caster, caster)]);
     }
 
@@ -2706,7 +2706,7 @@ mod tests {
         ));
         w.truncate_queue(0);
         assert!(gui_order(&mut w, true, Some(caster)));
-        assert_eq!(crate::game::party::selection(&w), [caster]);
+        assert_eq!(crate::game::party::selection::selection(&w), [caster]);
         assert!(on_selects(&w).is_empty());
     }
 
@@ -2718,11 +2718,11 @@ mod tests {
         let performed = order(&mut w, (TARGET_HOSTILE | TARGET_PLACEABLE, 0, 0), caster, false, None);
         assert!(begun(&performed));
         assert!(gui_order(&mut w, begun(&performed), Some(friend)));
-        assert_eq!(crate::game::party::selection(&w), [friend]);
+        assert_eq!(crate::game::party::selection::selection(&w), [friend]);
         let (mut w, caster, friend) = gui_world();
         let performed = order(&mut w, (TARGET_SELF, 0, 0), caster, false, None);
         assert_eq!(used_on(&performed), Some(caster));
         assert!(!gui_order(&mut w, begun(&performed), Some(friend)));
-        assert_eq!(crate::game::party::selection(&w), [caster, friend]);
+        assert_eq!(crate::game::party::selection::selection(&w), [caster, friend]);
     }
 }

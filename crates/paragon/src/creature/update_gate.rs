@@ -40,7 +40,8 @@ use crate::world::level::creature_spawn::DrawnAs;
 use bevy::prelude::*;
 use paragon_core::ai::ai_slice::get_microseconds;
 use paragon_core::game::creature_throttle::{UpdateThrottle, byte_0xcfc_set};
-use paragon_core::{game::party::members_in_order, world::ObjectType};
+use paragon_core::game::party::membership::members_in_order;
+use paragon_core::world::ObjectType;
 use std::collections::HashSet;
 
 pub struct UpdateGatePlugin;
@@ -184,7 +185,7 @@ pub(crate) fn gate(
         for &(_, shown) in visible_changed.iter().filter(|(id, _)| *id == object.0) {
             gate.set_visible(shown); // the store, 0x006AA8BC
         }
-        let listed = paragon_core::game::party::client_listed(&world.0, object.0);
+        let listed = paragon_core::world::objects::scene::client_listed(&world.0, object.0);
         let lod = lods.map_or(-1, ModelLods::level);
         let was_listed = gate.listed;
         gate.dt = gate

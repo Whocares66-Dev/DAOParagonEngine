@@ -254,7 +254,7 @@ pub fn handle_message_use_plot_action_message(
     world: &crate::world::World,
     slot: usize,
 ) -> Option<(u32, crate::scripting::events::EventData)> {
-    let controlled = crate::game::party::controlled(world);
+    let controlled = crate::game::party::selection::controlled(world);
     let area = world.get(controlled)?.area;
     let id = world.plot_actions.shown.get(slot).copied().filter(|&id| id != 0)?;
     Some((area, use_plot_action_event(controlled, id)))
@@ -288,7 +288,7 @@ impl Functions<'_> {
         if self.world.paused() {
             return;
         }
-        let controlled = crate::game::party::controlled(self.world);
+        let controlled = crate::game::party::selection::controlled(self.world);
         if self.world.get(controlled).is_none() {
             return;
         }

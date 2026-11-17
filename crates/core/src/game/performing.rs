@@ -883,7 +883,7 @@ pub fn size_factor(size: f32) -> f32 {
 }
 
 /// The LodManager's countdown (`LodManager::Update` 0x00619060: the float it takes dt off at each call, due when it falls
-/// below 0, then reloaded from `_s_reclassifyIntervalSeconds` 0x00B03C10, a third of a second, [`crate::game::party::BAND_PERIOD`]).
+/// below 0, then reloaded from `_s_reclassifyIntervalSeconds` 0x00B03C10, a third of a second, [`crate::rendering::lod_band::BAND_PERIOD`]).
 /// Not due, the exe only classifies distances in its time slice. The timer is asked for at once by writing -1
 /// ([`BandCountdown::ask`]: `CCObject::SetActive(1)` 0x00698DD5, `CCParty::Add` 0x00637786, `AddNonPartyFollower` 0x00634378,
 /// `GameMode::Enter` 0x00694B99; each a float store of -1.0, the double at 0x00AE2E00). It starts at 0.0 (the constructor 0x00618CC0, `FSTP [+0x24]` at 0x00618D18), due on the first call that takes time.
@@ -895,7 +895,7 @@ impl BandCountdown {
     pub fn update(&mut self, dt: f32) -> bool {
         self.0 -= dt;
         if self.0 < 0.0 {
-            self.0 = crate::game::party::BAND_PERIOD;
+            self.0 = crate::rendering::lod_band::BAND_PERIOD;
             return true;
         }
         false
@@ -985,8 +985,7 @@ pub fn band_distance(world: &World, id: u32, eye: Vec3, model: Option<Vec3>, siz
     let Some(o) = world.get(id) else {
         return UNMEASURED_BAND_DISTANCE;
     };
-    if o.area == crate::scripting::value::OBJECT_INVALID
-        || o.area != crate::game::party::selection::controlled_area(world)
+    if o.area == crate::scripting::value::OBJECT_INVALID || o.area != crate::game::party::player::controlled_area(world)
     {
         return UNMEASURED_BAND_DISTANCE;
     }
@@ -996,7 +995,7 @@ pub fn band_distance(world: &World, id: u32, eye: Vec3, model: Option<Vec3>, siz
     let mut d = eye.distance(model);
     if o.kind == crate::world::ObjectType::Creature {
         d *= size_factor(size);
-        if world.creature_dead(id) && !crate::game::party::is_active_party_member(world, id) {
+        if world.creature_dead(id) && !crate::game::party::membership::is_active_party_member(world, id) {
             d = (f64::from(d) * DEAD_BAND_FACTOR) as f32;
         }
     }
@@ -1062,7 +1061,7 @@ pub struct LodManager {
 /// is no controlled creature's area (`GetControlledCreatureArea` 0x005D6B30 null, the JZ at 0x006170C3) or it has no
 /// layout (+0x658 null, the JZ at 0x006170CD).
 pub fn update_origin(world: &crate::world::World) -> Option<Vec3> {
-    crate::game::party::get_controlled_creature_area(world)?;
+    crate::game::party::selection::get_controlled_creature_area(world)?;
     world.layout_origin
 }
 
@@ -1105,12 +1104,12 @@ impl LodManager {
         for q in &mut self.queues {
             q.clear();
         }
-        let (_, mid) = crate::game::party::band_edges(cx.cutscene);
+        let (_, mid) = crate::rendering::lod_band::band_edges(cx.cutscene);
         for c in list {
             if world.get(c.id).is_none() {
                 continue;
             }
-            if c.distance > mid + crate::game::party::BAND_HYSTERESIS {
+            if c.distance > mid + crate::rendering::lod_band::BAND_HYSTERESIS {
                 self.put_in_band(world, c.id, c.distance, FAR_BAND, cx);
             } else if c.class == 0 && cx.explore {
                 self.put_in_band(world, c.id, c.distance, 0, cx);
@@ -1147,7 +1146,11 @@ impl LodManager {
                 }
                 let (id, distance) = self.queues[q][i];
                 if world.get(id).is_some() {
-                    let band = crate::game::party::band_of(distance, crate::game::party::band(world, id), cx.cutscene);
+                    let band = crate::rendering::lod_band::band_of(
+                        distance,
+                        crate::rendering::lod_band::band(world, id),
+                        cx.cutscene,
+                    );
                     self.put_in_band(world, id, distance, band, cx);
                 }
                 done += 1;
@@ -1166,9 +1169,9 @@ impl LodManager {
     /// rest further out. (Before the test, a tally over the cap less the acquired objects' cost trims those
     /// (`LodBand::EvictOverBudget` 0x00618370), which is the model loader's and changes no tally.)
     ///
-    /// Then a creature has the band stored (slot 0x144, [`crate::game::party::set_band`]), and the object is shown or hidden by
+    /// Then a creature has the band stored (slot 0x144, [`crate::rendering::lod_band::set_band`]), and the object is shown or hidden by
     /// the distance, unless it is bound to the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): a hidden one
-    /// fades out of the scene and raises no animation event ([`crate::game::party::set_visible`]). `cx.dt` is the frame's real
+    /// fades out of the scene and raises no animation event ([`crate::world::objects::scene::set_visible`]). `cx.dt` is the frame's real
     /// seconds, `cx.game_dt` its game seconds.
     pub fn put_in_band(&mut self, world: &mut World, id: u32, distance: f32, band: i32, cx: PassContext) {
         let mut band = band;
@@ -1186,11 +1189,11 @@ impl LodManager {
             .get(id)
             .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
         {
-            crate::game::party::set_band(world, id, Some(band));
+            crate::rendering::lod_band::set_band(world, id, Some(band));
         }
         if world.get(id).is_some_and(|o| o.active) && !world.object_in_dialog_or_cutscene(id) {
-            let shown = crate::game::party::shown_at(world, id, distance);
-            crate::game::party::set_visible(world, id, shown, cx.dt, cx.game_dt);
+            let shown = crate::world::objects::scene::shown_at(world, id, distance);
+            crate::world::objects::scene::set_visible(world, id, shown, cx.dt, cx.game_dt);
         }
     }
 
@@ -2116,9 +2119,9 @@ mod tests {
             m.put_in_band(&mut w, c, 5.0, 0, pass());
         }
         for &c in &cs[..full] {
-            assert_eq!(crate::game::party::band(&w, c), Some(0));
+            assert_eq!(crate::rendering::lod_band::band(&w, c), Some(0));
         }
-        assert_ne!(crate::game::party::band(&w, cs[full]), Some(0));
+        assert_ne!(crate::rendering::lod_band::band(&w, cs[full]), Some(0));
     }
 
     /// `LodManager::PutInBand` (0x006184E0): an object a full band turns away is tried in the next (0x00618572-0x00618587);
@@ -2131,12 +2134,16 @@ mod tests {
         let mut m = LodManager::default();
         let one = cs[full + 1];
         m.put_in_band(&mut w, one, 5.0, 1, pass());
-        assert_eq!(crate::game::party::band(&w, one), Some(2), "band 1 takes nothing");
+        assert_eq!(
+            crate::rendering::lod_band::band(&w, one),
+            Some(2),
+            "band 1 takes nothing"
+        );
         for &c in &cs[..=full] {
             m.put_in_band(&mut w, c, 5.0, 0, pass());
         }
         assert_eq!(
-            crate::game::party::band(&w, cs[full]),
+            crate::rendering::lod_band::band(&w, cs[full]),
             Some(2),
             "past a full band 0 and band 1"
         );
@@ -2153,9 +2160,9 @@ mod tests {
             m.put_in_band(&mut w, c, 20.0, 2, pass());
         }
         for &c in &cs[..full] {
-            assert_eq!(crate::game::party::band(&w, c), Some(2));
+            assert_eq!(crate::rendering::lod_band::band(&w, c), Some(2));
         }
-        assert_eq!(crate::game::party::band(&w, cs[full]), Some(3));
+        assert_eq!(crate::rendering::lod_band::band(&w, cs[full]), Some(3));
     }
 
     /// `LodManager::PutInBand` (0x006184E0): band 3 takes every object whatever its tally (0x00618528, 0x00618547).
@@ -2168,7 +2175,7 @@ mod tests {
             m.put_in_band(&mut w, c, 40.0, 3, pass());
         }
         for &c in &cs {
-            assert_eq!(crate::game::party::band(&w, c), Some(3));
+            assert_eq!(crate::rendering::lod_band::band(&w, c), Some(3));
         }
     }
 
@@ -2197,7 +2204,7 @@ mod tests {
         for _ in 0..2 {
             assert!(m.update(&mut w, 1.0, cx, |_| Some(list.clone()), 0, &mut clock));
             for &c in &cs {
-                assert_eq!(crate::game::party::band(&w, c), Some(0));
+                assert_eq!(crate::rendering::lod_band::band(&w, c), Some(0));
             }
         }
     }
@@ -2214,9 +2221,9 @@ mod tests {
             m.put_in_band(&mut w, c, 5.0, 0, pass());
         }
         let last = cs[full];
-        assert_eq!(crate::game::party::band(&w, last), None);
+        assert_eq!(crate::rendering::lod_band::band(&w, last), None);
         m.put_in_band(&mut w, last, 5.0, 0, pass());
-        assert_eq!(crate::game::party::band(&w, last), Some(2));
+        assert_eq!(crate::rendering::lod_band::band(&w, last), Some(2));
     }
 
     /// `LodManager::PutInBand` (0x006184E0) shows or hides the object by its distance (slot 0x13C, 0x006186BA): a creature
@@ -3281,7 +3288,7 @@ mod tests {
         assert!(!timer.update(0.0), "0 - 0 is 0, not below");
         assert!(timer.update(0.001), "below 0");
         assert!(
-            !timer.update(crate::game::party::BAND_PERIOD),
+            !timer.update(crate::rendering::lod_band::BAND_PERIOD),
             "the reload less itself is exactly 0: not due"
         );
         assert!(timer.update(0.001), "then any time more is due");
@@ -3295,11 +3302,11 @@ mod tests {
         let mut timer = BandCountdown::default();
         assert!(timer.update(10.0));
         assert!(
-            !timer.update(crate::game::party::BAND_PERIOD / 2.0),
+            !timer.update(crate::rendering::lod_band::BAND_PERIOD / 2.0),
             "reloaded to the interval, not left at -10"
         );
         assert!(
-            !timer.update(crate::game::party::BAND_PERIOD / 2.0),
+            !timer.update(crate::rendering::lod_band::BAND_PERIOD / 2.0),
             "the interval taken exactly: 0 is not due"
         );
         assert!(timer.update(0.001));
@@ -3314,7 +3321,7 @@ mod tests {
         let mut clock = ticking(0);
         assert!(!m.update(&mut w, 0.0, lod_cx(), |_| unreachable!("not due"), 0, &mut clock));
         assert!(m.update(&mut w, 0.01, lod_cx(), |_| Some(near(&ids)), 0, &mut clock));
-        assert_eq!(crate::game::party::band(&w, ids[0]), Some(0));
+        assert_eq!(crate::rendering::lod_band::band(&w, ids[0]), Some(0));
     }
 
     /// The timer written -1.0 (`CCObject::SetActive` 0x00698DD5, `CCParty::Add` 0x00637786): the next update is due with no
@@ -3327,7 +3334,7 @@ mod tests {
         assert!(m.update(&mut w, 0.01, lod_cx(), |_| None, 0, &mut clock));
         m.ask();
         assert!(m.update(&mut w, 0.0, lod_cx(), |_| Some(near(&ids)), 0, &mut clock));
-        assert_eq!(crate::game::party::band(&w, ids[0]), Some(0));
+        assert_eq!(crate::rendering::lod_band::band(&w, ids[0]), Some(0));
         assert!(!m.update(&mut w, 0.0, lod_cx(), |_| unreachable!("not due"), 0, &mut clock));
     }
 
@@ -3341,7 +3348,7 @@ mod tests {
         assert!(m.update(&mut w, 0.5, lod_cx(), |_| Some(near(&ids)), 0, &mut clock));
         assert_eq!(m.waiting(), [0, 0, 0]);
         for &id in &ids {
-            assert_eq!(crate::game::party::band(&w, id), Some(0));
+            assert_eq!(crate::rendering::lod_band::band(&w, id), Some(0));
         }
     }
 
@@ -3362,8 +3369,8 @@ mod tests {
             0,
             &mut clock
         ));
-        assert_eq!(crate::game::party::band(&w, ids[0]), Some(0));
-        assert_eq!(crate::game::party::band(&w, ids[1]), Some(0));
+        assert_eq!(crate::rendering::lod_band::band(&w, ids[0]), Some(0));
+        assert_eq!(crate::rendering::lod_band::band(&w, ids[1]), Some(0));
     }
 
     /// 0x006170C3: no controlled creature's area (no controlled creature, or its area id naming no area,
@@ -3385,7 +3392,7 @@ mod tests {
             0,
             &mut clock
         ));
-        assert_eq!(crate::game::party::band(&w, ids[0]), None, "nothing is rebuilt");
+        assert_eq!(crate::rendering::lod_band::band(&w, ids[0]), None, "nothing is rebuilt");
 
         let (mut w, _) = lod_world(0);
         w.layout_origin = Some(Vec3::new(1.0, 2.0, 3.0));
@@ -3398,7 +3405,7 @@ mod tests {
     fn update_origin_0x006170b0_without_a_layout_is_none() {
         let (mut w, ids) = lod_world(1);
         w.layout_origin = None;
-        assert!(crate::game::party::get_controlled_creature_area(&w).is_some());
+        assert!(crate::game::party::selection::get_controlled_creature_area(&w).is_some());
         assert_eq!(update_origin(&w), None);
         let mut m = LodManager::default();
         let mut clock = ticking(0);
@@ -3410,7 +3417,7 @@ mod tests {
             0,
             &mut clock
         ));
-        assert_eq!(crate::game::party::band(&w, ids[0]), None);
+        assert_eq!(crate::rendering::lod_band::band(&w, ids[0]), None);
     }
 
     /// Due with no origin (`UpdateOrigin` 0x006170B0 false, JZ at 0x006190A0) nothing is rebuilt: the queues an earlier
@@ -3423,12 +3430,12 @@ mod tests {
         let mut slow = ticking(5);
         assert!(m.update(&mut w, 0.5, lod_cx(), |_| Some(near(&ids)), 1, &mut slow));
         assert_eq!(m.waiting(), [0, 0, 1]);
-        assert_eq!(crate::game::party::band(&w, ids[1]), None);
+        assert_eq!(crate::rendering::lod_band::band(&w, ids[1]), None);
         m.ask();
         let mut clock = ticking(0);
         assert!(m.update(&mut w, 0.0, lod_cx(), |_| None, 0, &mut clock));
         assert_eq!(m.waiting(), [0, 0, 0], "the entry left is worked off, not dropped");
-        assert_eq!(crate::game::party::band(&w, ids[1]), Some(0));
+        assert_eq!(crate::rendering::lod_band::band(&w, ids[1]), Some(0));
     }
 
     /// Not due, the candidates are not asked for, and `ClassifyDistancesTimed` still runs (0x006190B8) on what waits.
@@ -3442,7 +3449,7 @@ mod tests {
         let mut clock = ticking(0);
         assert!(!m.update(&mut w, 0.0, lod_cx(), |_| unreachable!("not due"), 0, &mut clock));
         assert_eq!(m.waiting(), [0, 0, 0]);
-        assert_eq!(crate::game::party::band(&w, ids[1]), Some(0));
+        assert_eq!(crate::rendering::lod_band::band(&w, ids[1]), Some(0));
     }
 
     /// `ClassifyDistancesTimed` runs once in every call, due or not (0x006190AB, 0x006190B8): under a budget that lets one entry
@@ -3753,7 +3760,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .state
-            .insert("follower_state", crate::game::party::ACTIVE);
+            .insert("follower_state", crate::game::party::membership::ACTIVE);
         let done = on_anim_event_animation_done(&mut w, c, DONE_ROW, false, Sampling::Normal, DONE_ROW);
         assert_eq!(done, AnimationDone::Deactivated);
         let o = w.get(c).unwrap();
@@ -3822,9 +3829,10 @@ mod tests {
 // Contracts of the LodManager's pass timing, queues and origin, through core's public API (DAOLib dev/PARTY.md, "The origin is
 // ChunkManager +0x550"; the exe's address in each name).
 mod lod_tests {
-    use crate::game::party::{BAND_PERIOD, band};
     use crate::game::performing::{BandCountdown, Candidate, ChunkOrigin, LodManager, PassContext};
     use crate::math::Vec3;
+    use crate::rendering::lod_band::BAND_PERIOD;
+    use crate::rendering::lod_band::band;
     use crate::test_support::{creature, world};
 
     fn cx(explore: bool) -> PassContext {

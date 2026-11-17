@@ -1,0 +1,135 @@
+//! Fixtures the party's tests share.
+
+use crate::game::combat::tests::call;
+use crate::game::party::membership::ACTIVE;
+use crate::game::party::membership::members;
+use crate::game::party::membership::restore_follower_state;
+use crate::game::party::membership::set_follower_state;
+use crate::game::party::selection::controlled;
+use crate::math::Vec3;
+use crate::scripting::commands::ADD_NON_PARTY_FOLLOWER;
+use crate::scripting::commands::ADJUST_FOLLOWER_APPROVAL;
+use crate::scripting::commands::GET_FOLLOWER_APPROVAL;
+use crate::scripting::commands::SET_FOLLOWER_APPROVAL_ENABLED;
+use crate::scripting::value::Value;
+use crate::scripting::value::Value::Int as I;
+use crate::scripting::value::Value::Object as O;
+use crate::test_support::creature;
+use crate::test_support::world;
+use crate::world::ObjectType;
+use crate::world::World;
+
+/// Whether `a` stands before `b` in the active party.
+pub(crate) fn before(w: &World, a: u32, b: u32) -> bool {
+    let order = members(w);
+    let at = |o: u32| order.iter().position(|&m| m == o).unwrap();
+    at(a) < at(b)
+}
+
+/// A world whose active party is the hero and one follower `f`, made ACTIVE by `SetFollowerState` (0x0063B9A0).
+/// A creature of the default world given a follower state.
+pub(crate) fn tagged_follower(w: &mut World, tag: &str, state: i32) -> u32 {
+    let f = w.add(ObjectType::Creature, tag, "", w.module(), Vec3::ZERO);
+    set_follower_state(w, f, state);
+    f
+}
+
+pub(crate) fn hero_and_follower() -> (World, u32, u32) {
+    let mut w = World::default();
+    let hero = w.hero();
+    let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+    set_follower_state(&mut w, f, ACTIVE);
+    (w, hero, f)
+}
+
+/// A world whose active party is the hero, `a` and `b` in that order, the two in the hero's area and alive; the
+/// hero controlled.
+pub(crate) fn hero_a_b() -> (World, u32, u32, u32) {
+    let mut w = World::default();
+    let hero = w.hero();
+    let area = w.get(hero).unwrap().area;
+    let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
+    let b = w.add(ObjectType::Creature, "b", "", area, Vec3::ZERO);
+    for o in [a, b] {
+        w.set_dead_for_test(o, false);
+        set_follower_state(&mut w, o, ACTIVE);
+    }
+    assert_eq!(members(&w), [hero, a, b]);
+    assert_eq!(controlled(&w), hero);
+    (w, hero, a, b)
+}
+
+/// A world with `n` creatures AddNonPartyFollower (0x006342E0) put in the list +0x260, in that order.
+pub(crate) fn non_party_followers(n: usize) -> (World, u32, Vec<u32>) {
+    let mut w = World::default();
+    let hero = w.hero();
+    let dogs: Vec<u32> = (0..n)
+        .map(|_| w.add(ObjectType::Creature, "dog", "", w.module(), Vec3::ZERO))
+        .collect();
+    for &d in &dogs {
+        assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(d)]), [I(1)]);
+    }
+    (w, hero, dogs)
+}
+
+/// Fixture: an area id other than the default world's own (whose area is OBJECT_INVALID, 0xFFFFFFFF, so `here + 1`
+/// overflows).
+pub(crate) const OTHER_AREA: u32 = 1000;
+
+/// Fixture: a creature in the hero's area, so its AI level is 1 and the band's bonus (0x007C49B0).
+pub(crate) fn banded_creature(w: &mut World) -> u32 {
+    let here = w.get(w.hero()).unwrap().area;
+    w.add(ObjectType::Creature, "banded", "", here, Vec3::ZERO)
+}
+
+/// A world with a follower whose approval record SetFollowerApprovalEnabled made, its approval then set to `start`.
+pub(crate) fn approving(start: i32) -> (World, u32, u32) {
+    let mut w = World::default();
+    let hero = w.hero();
+    let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+    call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+    call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(start), I(0)]);
+    (w, hero, f)
+}
+
+pub(crate) fn approval_of(w: &mut World, hero: u32, f: u32) -> Vec<Value> {
+    call(w, hero, GET_FOLLOWER_APPROVAL, &[O(f)])
+}
+
+/// A creature in the module, given `state` where one is given.
+pub(crate) fn follower(w: &mut World, state: Option<i32>) -> u32 {
+    let c = w.add(ObjectType::Creature, "f", "f", w.module(), Vec3::ZERO);
+    if let Some(s) = state {
+        restore_follower_state(w, c, s);
+    }
+    c
+}
+
+/// A hero, active and in the party, at the origin facing +y, and `n` active members at `at`, each perceived by it.
+pub(crate) fn party_of(n: usize, at: Vec3) -> (crate::world::World, Vec<u32>) {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    w.get_mut(hero).unwrap().active = true;
+    w.get_mut(hero).unwrap().set_facing(0.0);
+    restore_follower_state(&mut w, hero, 1);
+    let members = (0..n)
+        .map(|_| {
+            let m = creature(&mut w, area, 0, at);
+            restore_follower_state(&mut w, m, 1);
+            w.get_mut(hero).unwrap().creature.perceived.push(m);
+            m
+        })
+        .collect();
+    (w, members)
+}
+
+pub(crate) fn party_of_three() -> (World, u32, u32, u32) {
+    let mut w = World::default();
+    let hero = w.hero();
+    let here = w.get(hero).unwrap().area;
+    let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
+    let b = w.add(ObjectType::Creature, "b", "", here, Vec3::ZERO);
+    crate::game::party::membership::set_follower_state(&mut w, a, crate::game::party::membership::ACTIVE);
+    crate::game::party::membership::set_follower_state(&mut w, b, crate::game::party::membership::ACTIVE);
+    (w, hero, a, b)
+}

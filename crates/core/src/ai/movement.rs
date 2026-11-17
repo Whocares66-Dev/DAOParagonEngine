@@ -12,7 +12,6 @@ pub mod movement_controller;
 pub mod path_search;
 pub mod root_motion;
 pub mod transition;
-pub mod walkgrid;
 pub mod walksmooth;
 
 use crate::ai::ai_slice::SECONDS_PER_MS;
@@ -1041,11 +1040,11 @@ pub const INTERACTION_COUNT: &str = "interaction_count";
 /// `MovementController::OnAnimEvent` (0x00A631F0), reached from `CCCreature::ForwardAnimationEventToMovementController`
 /// (0x006A05B0): whether a clip event of the creature reaches its anim controller (`MovementAnimController::OnAnimEvent`
 /// 0x00A6BFA0, the JMP at 0x00A631FA). Only while the byte +0x74 is set (`CMP byte ptr [ECX+0x74]` / `JZ` at 0x00A631F2): the one
-/// `CCCreature::SetVisible` (0x006AA890) stores at 0x006AA8E2 ([`crate::game::party::controller_drawn`]), as the walk's
+/// `CCCreature::SetVisible` (0x006AA890) stores at 0x006AA8E2 ([`crate::world::objects::scene::controller_drawn`]), as the walk's
 /// `SetDesiredFacing` reads it. A creature not drawn, or gone, drops the event: a hidden one from the hide itself, its fade
 /// still running. `XOR AL, AL` (0x00A631F0) only makes the zero the byte is compared with: the function returns nothing.
 pub fn on_anim_event(world: &crate::world::World, creature: u32) -> bool {
-    crate::game::party::controller_drawn(world, creature)
+    crate::world::objects::scene::controller_drawn(world, creature)
 }
 
 /// The state key of the physics controller's interaction flag as last applied (`CCCreature::ApplyControllerInteraction` 0x0069EB60):
@@ -1225,7 +1224,7 @@ pub const OBSTACLE_REACH: f32 = 6.0;
 /// controller's descriptor and its move"): the creatures of its area, at their places this frame, with
 /// their capsules. A creature's flag is INCLUDE while its `+0x778` count is above 0 and its `+0x1AC` byte is set
 /// (`ApplyControllerInteraction` 0x0069EB60; the count starts at 1, 0x006BA3A4), else EXCLUDE. The `+0x1AC` byte is the
-/// visible byte `CCObject::SetVisible` (vfunction 80, 0x0069A950) writes at 0x0069A985 ([`crate::game::party::Scene::shown`]),
+/// visible byte `CCObject::SetVisible` (vfunction 80, 0x0069A950) writes at 0x0069A985 ([`crate::world::objects::scene::Scene::shown`]),
 /// which `SetActive` 0x00698CD0 sets through it, not the active flag; and nothing reads health here: a dead creature is
 /// EXCLUDEd by the count's drop to 0 (`DisableControllerCollision` 0x006A0DF0, from the animation event 0x23 in
 /// `OnAnimationEvent` 0x006C0BF0, [`disable_controller_collision`]), which its death clip reaches. The count's other changes (sub-actions 37 and
@@ -1610,9 +1609,9 @@ mod tests {
 
     /// Hides a creature and lets its fade run out (`CCCreature::SetVisible(0)` 0x006AA890 storing 0 at +0xAA4, 0x006AA8E2).
     fn hide(w: &mut crate::world::World, c: u32) {
-        crate::game::party::set_visible(w, c, false, 0.0, 0.0);
-        crate::game::party::tick_scene(w, 1.0, 1.0);
-        crate::game::party::tick_scene(w, 1.0, 1.0);
+        crate::world::objects::scene::set_visible(w, c, false, 0.0, 0.0);
+        crate::world::objects::scene::tick_scene(w, 1.0, 1.0);
+        crate::world::objects::scene::tick_scene(w, 1.0, 1.0);
     }
 
     /// `MovementController::OnAnimEvent` (0x00A631F0): a creature drawn (+0x74 set) has its clip events reach its anim
@@ -1620,8 +1619,8 @@ mod tests {
     #[test]
     fn on_anim_event_0x00a631f0_forwards_for_a_creature_drawn() {
         let (mut w, c) = world_with_creature();
-        crate::game::party::set_visible(&mut w, c, true, 0.0, 0.0);
-        assert!(crate::game::party::controller_drawn(&w, c));
+        crate::world::objects::scene::set_visible(&mut w, c, true, 0.0, 0.0);
+        assert!(crate::world::objects::scene::controller_drawn(&w, c));
         assert!(on_anim_event(&w, c));
     }
 
@@ -1630,7 +1629,7 @@ mod tests {
     fn on_anim_event_0x00a631f0_drops_the_event_of_a_creature_not_drawn() {
         let (mut w, c) = world_with_creature();
         hide(&mut w, c);
-        assert!(!crate::game::party::controller_drawn(&w, c), "hidden");
+        assert!(!crate::world::objects::scene::controller_drawn(&w, c), "hidden");
         assert!(!on_anim_event(&w, c));
         w.destroy(c);
         assert!(!on_anim_event(&w, c), "gone");
@@ -1643,7 +1642,7 @@ mod tests {
         let (mut w, c) = world_with_creature();
         hide(&mut w, c);
         assert!(!on_anim_event(&w, c));
-        crate::game::party::set_visible(&mut w, c, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(on_anim_event(&w, c));
     }
 
@@ -3536,9 +3535,9 @@ mod controller_tests {
         set_controller_interaction_count(&mut w, other, NEGATIVE);
         assert!(meets_other(&mut w));
         // Hidden through SetVisible, the flag is applied again: EXCLUDE; shown again, INCLUDE.
-        crate::game::party::set_visible(&mut w, other, false, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut w, other, false, 0.0, 0.0);
         assert!(!meets_other(&mut w));
-        crate::game::party::set_visible(&mut w, other, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut w, other, true, 0.0, 0.0);
         assert!(meets_other(&mut w));
     }
 
@@ -3579,7 +3578,7 @@ mod controller_tests {
     #[test]
     fn apply_controller_interaction_0x0069eb60_excludes_a_hidden_creature_whatever_the_byte() {
         let (mut w, c) = shown_creature();
-        crate::game::party::set_visibility_target(&mut w, c, false);
+        crate::world::objects::scene::set_visibility_target(&mut w, c, false);
         apply_controller_interaction(&mut w, c, 1);
         assert!(!included(&w, c));
     }
@@ -3625,7 +3624,7 @@ mod controller_tests {
     #[test]
     fn set_controller_interaction_count_0x0069ebb0_stores_but_excludes_a_hidden_creature() {
         let (mut w, c) = shown_creature();
-        crate::game::party::set_visibility_target(&mut w, c, false);
+        crate::world::objects::scene::set_visibility_target(&mut w, c, false);
         set_controller_interaction_count(&mut w, c, 1);
         assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 1);
         assert!(!included(&w, c));
@@ -3636,7 +3635,7 @@ mod controller_tests {
     fn apply_controller_interaction_0x0069eb60_flag_stays_until_the_next_call() {
         let (mut w, c) = shown_creature();
         apply_controller_interaction(&mut w, c, 1);
-        crate::game::party::set_visibility_target(&mut w, c, false);
+        crate::world::objects::scene::set_visibility_target(&mut w, c, false);
         assert!(included(&w, c));
         apply_controller_interaction(&mut w, c, 1);
         assert!(!included(&w, c));
@@ -3685,7 +3684,7 @@ mod controller_tests {
         let (mut w, c) = shown_creature();
         w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 3);
         apply_controller_interaction(&mut w, c, 1);
-        crate::game::party::set_visibility_target(&mut w, c, false);
+        crate::world::objects::scene::set_visibility_target(&mut w, c, false);
         refresh_controller_interaction(&mut w, c);
         assert!(!included(&w, c));
     }
@@ -3708,13 +3707,13 @@ mod controller_tests {
     fn set_visible_refreshes_controller_interaction_0x0069ebd0_from_the_count_as_it_stands() {
         let (mut w, c) = shown_creature();
         w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 1);
-        crate::game::party::set_visible(&mut w, c, false, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut w, c, false, 0.0, 0.0);
         assert!(!included(&w, c));
-        crate::game::party::set_visible(&mut w, c, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(included(&w, c));
         w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, -1);
-        crate::game::party::set_visible(&mut w, c, false, 0.0, 0.0);
-        crate::game::party::set_visible(&mut w, c, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut w, c, false, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(!included(&w, c));
     }
 

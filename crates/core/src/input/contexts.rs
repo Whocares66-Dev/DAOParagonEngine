@@ -197,7 +197,8 @@ pub struct CursorContext {
 /// interface) in [`explore_update_input_context`] (0x00710120): the controlled creature, dead or alive, else a living one
 /// in the party (`IsInParty` 0x00631830). Only these contexts bind `SelectPartyMemberUnderCursorMessage` (0x0070C0B0).
 pub fn is_cursor_party_member(w: &crate::world::World, id: u32) -> bool {
-    id == crate::game::party::controlled(w) || (!w.creature_dead(id) && crate::game::party::in_party(w, id))
+    id == crate::game::party::selection::controlled(w)
+        || (!w.creature_dead(id) && crate::game::party::membership::in_party(w, id))
 }
 
 /// `GameModeExplore::UpdateInputContext` (0x00710120), the combat mode's too: the cursor's group, the first that holds of
@@ -246,7 +247,7 @@ pub fn explore_update_input_context(w: &crate::world::World, c: &ExploreCursor) 
             None if c.walkable_ground => Group::CursorOverStaticGeometry,
             None => Group::CursorOverNull,
             Some((id, o)) if o.kind == crate::world::ObjectType::Creature => {
-                let controlled = crate::game::party::controlled(w);
+                let controlled = crate::game::party::selection::controlled(w);
                 let party_group = if c.over_gui {
                     Group::CursorOverPortrait
                 } else {
@@ -303,11 +304,11 @@ mod tests {
         let hero = w.hero();
         let area = w.get(hero).map_or(0, |o| o.area);
         let at = crate::math::Vec3::ZERO;
-        crate::game::party::set_follower_state(&mut w, hero, 1);
+        crate::game::party::membership::set_follower_state(&mut w, hero, 1);
         w.party_state.selection = vec![hero];
-        assert_eq!(crate::game::party::controlled(&w), hero);
+        assert_eq!(crate::game::party::selection::controlled(&w), hero);
         let member = w.add(Creature, "member", "member", area, at);
-        crate::game::party::set_follower_state(&mut w, member, 1);
+        crate::game::party::membership::set_follower_state(&mut w, member, 1);
         let friend = w.add(Creature, "friend", "friend", area, at);
         let foe = w.add(Creature, "foe", "foe", area, at);
         let foe_state = &mut w.get_mut(foe).unwrap().state;

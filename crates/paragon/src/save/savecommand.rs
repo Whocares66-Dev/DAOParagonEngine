@@ -456,7 +456,7 @@ mod tests {
         assert_eq!(data.entries[2].condition_object, Some(12));
         assert_eq!(data.entries[2].target_object, None);
         assert!(
-            !paragon_core::game::party::party_ai(&world, hero),
+            !paragon_core::game::party::party_ai::party_ai(&world, hero),
             "the table's Enabled is the party AI switch"
         );
         // A creature outside the pool has none, and a save's table for it is let go.

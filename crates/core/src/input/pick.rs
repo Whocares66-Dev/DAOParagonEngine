@@ -228,7 +228,7 @@ pub fn creature_verdict(
     has_lootable_body_bag: impl FnOnce() -> bool,
 ) -> Verdict {
     let aims_at_ground = aim_target_type & crate::game::combat::ability::TARGET_GROUND != 0;
-    if !crate::game::party::is_pickable(w, id)
+    if !crate::world::creature::pickable::is_pickable(w, id)
         || id == skips
         || (w.creature_dead(id) && !has_lootable_body_bag())
         || (aims_at_ground && !crate::gui::explore_targeting::valid_target(w, id, aim_target_type))
@@ -654,7 +654,7 @@ mod tests {
         let hero = w.hero();
         let area = w.get(hero).map_or(0, |o| o.area);
         let stranger = w.add(ObjectType::Creature, "s", "s", area, crate::math::Vec3::ZERO);
-        crate::game::party::set_follower_state(&mut w, hero, 1);
+        crate::game::party::membership::set_follower_state(&mut w, hero, 1);
         w.party_state.selection = vec![hero];
         crate::test_support::set_health(&mut w, hero, 10.0);
         crate::test_support::set_health(&mut w, stranger, 10.0);
@@ -720,7 +720,7 @@ mod tests {
     #[test]
     fn pick_under_cursor_0x0070eaa0_an_aim_at_the_ground_passes_over_an_invalid_target() {
         let (w, hero, _) = with_stranger();
-        let controlled = crate::game::party::controlled(&w);
+        let controlled = crate::game::party::selection::controlled(&w);
         assert_eq!(controlled, hero);
         let aimed = |target_type| creature_verdict(&w, controlled, OBJECT_INVALID, target_type, || false);
         assert!(!crate::gui::explore_targeting::valid_target(
@@ -741,10 +741,10 @@ mod tests {
     #[test]
     fn pick_under_cursor_0x0070eaa0_a_creature_is_taken_by_its_interactive_byte() {
         let (mut w, hero, stranger) = with_stranger();
-        assert!(crate::game::party::is_pickable(&w, hero));
+        assert!(crate::world::creature::pickable::is_pickable(&w, hero));
         assert_eq!(plain(&w, hero), Verdict::Take);
         w.get_mut(hero).unwrap().state.insert("interactive", 0);
-        assert!(crate::game::party::is_pickable(&w, hero));
+        assert!(crate::world::creature::pickable::is_pickable(&w, hero));
         assert_eq!(plain(&w, hero), Verdict::Stop);
         // Outside the party a clear byte fails slot 0x190 first: passed over.
         w.get_mut(stranger).unwrap().state.insert("interactive", 0);

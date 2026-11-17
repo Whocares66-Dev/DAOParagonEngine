@@ -39,7 +39,7 @@ pub struct StatsInputs {
 const NEAR_FOCUS_SQUARED: f32 = 2500.0;
 
 /// `IsObjectNearCameraFocus` (0x007C4AE0), for `DisplayFloatyMessage` (0x00662180) and `UpdateInteractionMarker`: false for an
-/// object whose visible byte (+0x1AC, [`crate::game::party::Scene::shown`]) is clear (`CMP byte [obj+0x1AC], 0` 0x007C4AF0, `JZ` 0x007C4AF6), for a creature whose byte +0xCFC is
+/// object whose visible byte (+0x1AC, [`crate::world::objects::scene::Scene::shown`]) is clear (`CMP byte [obj+0x1AC], 0` 0x007C4AF0, `JZ` 0x007C4AF6), for a creature whose byte +0xCFC is
 /// clear (0x007C4B14, [`crate::ai::ai_slice::SliceState::is_flagged`]), and with no area for the controlled creature (0x007C4B23) or no
 /// layout (0x007C4B2D, [`World::layout_origin`]); else whether the 2-D squared distance from the layout's point to the object is
 /// under 2500 (`DistanceSquaredXY`, CALL at 0x007C4B52; a NaN is not, 0x007C4B5A).
@@ -50,10 +50,7 @@ pub fn is_object_near_camera_focus(world: &World, object: u32) -> bool {
     if o.kind == ObjectType::Creature && !world.slice.is_flagged(object) {
         return false;
     }
-    if world
-        .get(crate::game::party::selection::controlled_area(world))
-        .is_none()
-    {
+    if world.get(crate::game::party::player::controlled_area(world)).is_none() {
         return false;
     }
     let Some(origin) = world.layout_origin else {
@@ -439,14 +436,14 @@ mod tests {
         let mut world = World::default();
         let id = creature(&mut world);
         world.get_mut(id).unwrap().state.insert("group", 5);
-        world.set_hostile(crate::game::party::PARTY_GROUP, 5, true);
+        world.set_hostile(crate::game::party::membership::PARTY_GROUP, 5, true);
         assert!(crate::game::combat::hostile_to_group(
             &world,
-            crate::game::party::PARTY_GROUP,
+            crate::game::party::membership::PARTY_GROUP,
             id
         ));
         assert_eq!(stats_floaty_numbers(&world, id, false, false).flags, STATS_NAME);
-        world.set_hostile(crate::game::party::PARTY_GROUP, 5, false);
+        world.set_hostile(crate::game::party::membership::PARTY_GROUP, 5, false);
         world
             .get_mut(id)
             .unwrap()

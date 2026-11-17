@@ -1883,7 +1883,7 @@ fn release(
     world: &mut ScriptWorld,
     participants: Option<&mut Participants>,
 ) {
-    let leader = paragon_core::game::party::leader(&world.0);
+    let leader = paragon_core::game::party::membership::leader(&world.0);
     // Each sound action's destructor (0x007D91A0): stopped where the player's +0x1B4 byte is set (0x007D9209), else
     // pinned to play out.
     let stop = playing.shows_continue();
@@ -2173,7 +2173,7 @@ pub(crate) fn load(
     // 0x00A63AF0 on its +0xA30) before the player starts and binds its actors: a hero walking when the cut began stands
     // through it. HardStop stops the controller alone: its move command stays current (the world held through the cut,
     // its sub-action next runs at the creature's first update after it).
-    let hero = paragon_core::game::party::controlled(&world.0);
+    let hero = paragon_core::game::party::selection::controlled(&world.0);
     for (entity, object, mut performer, mut walker) in &mut controlled {
         if object.0 == hero {
             crate::scripting::performer::hard_stop(&mut commands, entity, &mut performer, &mut walker);
@@ -2320,7 +2320,7 @@ fn follow_dialogue(
                 let place = |id: u32| world.0.get(id).map(|o| o.position.glam());
                 // The party leader (+0x1E8): the stage's nearest entry is measured from it, and a stage at the speaker's place faces it
                 // (SetStageByTag 0x007D2AA0).
-                let hero = place(paragon_core::game::party::leader(&world.0)).unwrap_or(Vec3::ZERO);
+                let hero = place(paragon_core::game::party::membership::leader(&world.0)).unwrap_or(Vec3::ZERO);
                 let speaker = place(paragon_core::conversation::speaker_of(&world.0, owner, &line.speaker));
                 // `GameModeDialog::ShowLine`'s CALL to `SetStageByTag` (0x0068E584).
                 let set_stage = set_stage_by_tag(line, shown.0.as_ref(), hero, speaker);
@@ -2429,7 +2429,7 @@ fn follow_dialogue(
     {
         let speaker = paragon_core::conversation::speaker_of(&world.0, *owner, &line.speaker);
         let partner = paragon_core::game_modes::staging::partner_is(
-            paragon_core::game::party::controlled(&world.0),
+            paragon_core::game::party::selection::controlled(&world.0),
             *owner,
             world.0.hero(),
             paragon_core::scripting::value::OBJECT_INVALID,
@@ -2834,7 +2834,7 @@ fn prepare(
     let tree_name = playing.cut.blend_tree.clone();
     // AutoAdjustHeight's constructor reads the leader's height, once for the cut.
     if playing.auto_lift.is_none() {
-        let leader = paragon_core::game::party::leader(&world.0);
+        let leader = paragon_core::game::party::membership::leader(&world.0);
         playing.auto_lift = Some(figures.iter().find(|(o, _)| o.0 == leader).map_or(0.0, |(_, t)| {
             crate::world::level::appearance_height(&install.0, t.appearance, t.gender) - DEFAULT_HEIGHT
         }));

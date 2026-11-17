@@ -136,7 +136,7 @@ pub struct Casting {
     /// The cast record the load handed to the projectile: the launch's event reads its ability and vector
     /// (`RaiseProjectileLaunched` 0x006AFA40), and the impact the launch makes carries its resistance.
     pub loaded: Option<crate::game::combat::CastRecord>,
-    /// The creature's seconds out of the scene ([`crate::game::party::away`]) the phase's animation times have been put back for.
+    /// The creature's seconds out of the scene ([`crate::world::objects::scene::away`]) the phase's animation times have been put back for.
     pub away: f64,
 }
 
@@ -461,7 +461,7 @@ impl Casting {
             phase: CastPhase::Approach,
             load: None,
             loaded: None,
-            away: crate::game::party::away(f.world, object),
+            away: crate::world::objects::scene::away(f.world, object),
         })
     }
 
@@ -552,7 +552,7 @@ impl Casting {
         // The clip's events (a cast's impact, its projectile's load and launch, the clips that follow it) are the animation's,
         // which does not run while the creature is out of the scene; a CastAnim 0 use's impact is not one (sub-action 8 queues
         // it itself, 0x007A7440) and is scheduled in the step that raises it.
-        self.wait_for_scene(crate::game::party::away(f.world, object));
+        self.wait_for_scene(crate::world::objects::scene::away(f.world, object));
         // The clip's "Projectile Load" (0x006B6F60) before the launch: the cast record handed to the projectile, the caster's reset.
         if self.load.is_some_and(|at| now >= at) {
             self.load = None;

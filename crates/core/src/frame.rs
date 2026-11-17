@@ -164,7 +164,7 @@ fn blocks(world: &World, id: u32) -> Turn {
         ambient: crate::game::creature_update::ambient_branch(world, id),
         combatant_block,
         statue_block: combatant_block && state("statue") == 0, // 0x006BE7A9 `CMP byte [ESI+0xC94], 0`
-        controlled: crate::game::party::controlled(world) == id,
+        controlled: crate::game::party::selection::controlled(world) == id,
     }
 }
 
@@ -457,7 +457,7 @@ mod tests {
         let area = w.get(w.hero()).unwrap().area;
         let id = w.add(ObjectType::Creature, tag, "", area, Vec3::ZERO);
         w.get_mut(id).unwrap().active = true;
-        crate::game::party::store_ai_level(w, id, level);
+        crate::ai::ai_level::store_ai_level(w, id, level);
         id
     }
 
@@ -790,7 +790,7 @@ mod tests {
         let i = w.add(ObjectType::Item, "gem", "", area, Vec3::ZERO);
         w.get_mut(i).unwrap().active = true;
         if let Some(level) = level {
-            crate::game::party::set_ai_level(w, i, level);
+            crate::ai::ai_level::set_ai_level(w, i, level);
         }
         i
     }
@@ -1045,7 +1045,7 @@ mod tests {
             }
             stepped.push(id);
             if id == a {
-                crate::game::party::store_ai_level(f.world, b, 2);
+                crate::ai::ai_level::store_ai_level(f.world, b, 2);
             }
         });
         assert_eq!(stepped, [a, b, c]);
@@ -1200,7 +1200,7 @@ mod tests {
         w.get_mut(hero).unwrap().active = true;
         /// Fixture: the controlled creature's AI level (`CSERVERAIMASTER_AI_LEVEL_VERY_HIGH`).
         const CONTROLLED_LEVEL: i32 = 4;
-        crate::game::party::store_ai_level(&mut w, hero, CONTROLLED_LEVEL);
+        crate::ai::ai_level::store_ai_level(&mut w, hero, CONTROLLED_LEVEL);
         assert!(turn_of(&w, hero).is_some_and(|t| t.controlled && t.party_update()));
         // Inactive: the update returns at its head, and nothing of it runs.
         w.get_mut(c).unwrap().active = false;

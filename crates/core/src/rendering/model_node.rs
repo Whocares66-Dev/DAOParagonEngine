@@ -155,10 +155,10 @@ pub fn force_model_level(lod: i32) -> usize {
 /// (0x00617020), no band (-1) taking band 0's row (0x00617024); the first level of the row not unavailable is taken
 /// (0x00A5D5F0-0x00A5D608), and with none free the band itself (EBP kept, 0x00A5D606). None is the level -1: no band
 /// with no level of its row free. Whether the level differs from the one held, and the reload it then makes (0x00A5D60A-
-/// 0x00A5D621), are the holder's ([`crate::game::party::set_band`]).
+/// 0x00A5D621), are the holder's ([`crate::rendering::lod_band::set_band`]).
 ///
 /// Left: a band past 3, which `LevelOrderRow` reads past the table with (0x0061702B): the band pass hands 0 to 3
-/// ([`crate::game::party::band_of`]), a deactivation 3 (`party::DEACTIVATED_BAND`, 0x00698DE9) and `RestoreLodState` a kept
+/// ([`crate::rendering::lod_band::band_of`]), a deactivation 3 (`party::DEACTIVATED_BAND`, 0x00698DE9) and `RestoreLodState` a kept
 /// level, 0 to 3 or -1 ([`crate::world::World::restore_lod_state`]).
 pub fn lod_level_from_band(band: Option<i32>, mask: u8) -> Option<usize> {
     let unavailable = crate::world::LEVEL_1_UNAVAILABLE | mask;

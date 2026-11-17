@@ -1234,7 +1234,7 @@ fn creature_set_location_tail(f: &mut Functions<'_>, object: u32, area: u32, pos
     f.carry_attached(object);
     // `SetupMovementPath` (0x006A2A40, CALL 0x006B6D22): the movement controller takes the model's level now (0x006A2AB5),
     // the holder's +0x150: none (-1) until a band was handed to it.
-    let level = crate::game::party::band(f.world, object);
+    let level = crate::rendering::lod_band::band(f.world, object);
     f.world.movement_path_setups.push((object, level));
     // The physics controller made again (`CreatePhysicsController(-1, -1)`, CALL 0x006B6DC4) where the creature is in an
     // area (slot 0xA0, 0x006B6D88) and has an appearance (the row id at +0x7B0's +0x58, 0x006B6DA9); its own gates are

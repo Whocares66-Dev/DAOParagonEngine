@@ -171,7 +171,7 @@ fn colour_of(
 ) -> Vec3 {
     use paragon_core::world::interact::{GlowMarks, can_glow, update_glow};
     let Some(o) = w.get(id) else { return Vec3::ZERO };
-    let controlled = paragon_core::game::party::controlled(w);
+    let controlled = paragon_core::game::party::selection::controlled(w);
     let marks = GlowMarks {
         key: glow.key,
         // The mouse-over byte +0x42F: the hovered object, and a hovered creature's body bag (0x0069FFF0).

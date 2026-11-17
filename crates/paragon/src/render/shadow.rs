@@ -212,7 +212,7 @@ fn steer_sun(
     if ground.chunked() {
         return;
     }
-    let controlled = paragon_core::game::party::controlled(&script.0);
+    let controlled = paragon_core::game::party::selection::controlled(&script.0);
     let Some((at, _)) = creatures.iter().find(|(_, o)| o.0 == controlled) else {
         return;
     };

@@ -21,6 +21,8 @@ use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::world::{ObjectType, World};
 
+pub mod away_goal;
+
 /// `COMMAND_FAILED_TIMEOUT`.
 pub const TIMEOUT: i32 = -10;
 
@@ -142,7 +144,7 @@ pub fn target_gone(dead: bool, allow_dead: bool, other_area: bool, itself: bool,
 }
 
 /// `CSSubActionHandler::SetApproachGoal` (0x007A6CA0)'s branch: whether the goal is `ChooseAwayGoal`'s (0x007A5450,
-/// [`crate::game::party::flee::flee_goal`]) at `away` (float 4) from the target rather than `PlainApproachGoal`'s (0x007A31C0,
+/// [`crate::game::approach::away_goal::flee_goal`]) at `away` (float 4) from the target rather than `PlainApproachGoal`'s (0x007A31C0,
 /// [`crate::ai::move_update::plain_goal`]) about vector 1. Any float 4 but 0 asks the away goal, a NaN too (`FUCOM` unordered,
 /// `TEST AH, 0x44; JP` at 0x007A6D12). A goal found, either way, is vector 1 and sets flag 3 (0x007A6D77, 0x007A6D82); an
 /// away goal not found writes neither and answers 0 (0x007A6D6C).
@@ -1140,7 +1142,7 @@ mod tests {
     #[test]
     fn set_approach_goal_writes_nothing_when_no_away_goal_is_found() {
         assert!(asks_away_goal(3.0));
-        let goal = crate::game::party::flee::flee_goal(
+        let goal = crate::game::approach::away_goal::flee_goal(
             Vec2::new(1.0, 0.0),
             Vec2::new(0.0, 0.0),
             3.0,

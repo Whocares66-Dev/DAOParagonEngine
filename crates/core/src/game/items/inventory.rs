@@ -1159,7 +1159,7 @@ impl Functions<'_> {
         // from the members, so a REMOVED handler run at once still sees it.
         forget_party_item_ability(self.world, from, item); // CALL 0x006314C4
         if self.world.get(from).is_some_and(|o| o.kind == ObjectType::Placeable) {
-            crate::game::party::selection::forget_stored_item(self.world, item);
+            crate::game::party::stored_items::forget_stored_item(self.world, item);
         }
         self.emptied(from);
         from
@@ -2103,7 +2103,7 @@ mod removal_tests {
     #[test]
     fn raise_inventory_removed_event_0x00763240_tells_the_party_then_the_controlled_creature() {
         let (mut w, _) = crate::test_support::world();
-        let (party, controlled) = (w.party(), crate::game::party::controlled(&w));
+        let (party, controlled) = (w.party(), crate::game::party::selection::controlled(&w));
         assert_ne!(controlled, OBJECT_INVALID);
         let gem = w.add(ObjectType::Item, "gem", "gem", OBJECT_INVALID, Vec3::ZERO);
         let mut data = ItemData::of(&ItemTemplate::default());
@@ -2135,7 +2135,7 @@ mod removal_tests {
 
     /// A stored-items entry noting `item` as `owner`'s, slot 0 of set 0.
     fn note_stored(w: &mut World, item: u32, owner: u32) {
-        let stored = crate::game::party::selection::StoredItem {
+        let stored = crate::game::party::stored_items::StoredItem {
             owner,
             slot: 0,
             weapon_set: 0,
@@ -2329,7 +2329,7 @@ mod re_add_item_tests {
     #[test]
     fn re_add_item_0x007ca770_has_the_party_forget_a_chests_item_as_stored() {
         let (mut w, chest, [a, b, _]) = chest_of_three();
-        let stored = crate::game::party::selection::StoredItem {
+        let stored = crate::game::party::stored_items::StoredItem {
             owner: chest,
             slot: 0,
             weapon_set: 0,
@@ -2649,7 +2649,7 @@ mod tests {
     #[test]
     fn on_item_added_0x006313a0_tells_the_party_then_the_controlled_creature() {
         let (mut w, _) = crate::test_support::world();
-        let (party, controlled) = (w.party(), crate::game::party::controlled(&w));
+        let (party, controlled) = (w.party(), crate::game::party::selection::controlled(&w));
         assert_ne!(controlled, OBJECT_INVALID);
         let i = item(&mut w, NO_ITEM_ABILITY, "a");
         add(&mut w, i, 0);
@@ -2664,7 +2664,7 @@ mod tests {
         let i = item(&mut w, NO_ITEM_ABILITY, "a");
         add(&mut w, i, NO_EVENTS);
         assert!(added(&mut w).is_empty());
-        assert!(!crate::game::party::take_items_alert(&mut w));
+        assert!(!crate::gui::interface_queues::take_items_alert(&mut w));
     }
 
     /// An add that leaves the backpack's entries at or above its limit marks the pack full (`JL` at 0x006313D8, 0x006313DA),
@@ -2689,10 +2689,10 @@ mod tests {
         let party = w.party();
         let (a, b) = (item(&mut w, NO_ITEM_ABILITY, "a"), item(&mut w, NO_ITEM_ABILITY, "b"));
         add(&mut w, a, 0);
-        assert!(crate::game::party::take_items_alert(&mut w));
+        assert!(crate::gui::interface_queues::take_items_alert(&mut w));
         let _ = added(&mut w);
         add(&mut w, b, NO_ALERT);
-        assert!(!crate::game::party::take_items_alert(&mut w));
+        assert!(!crate::gui::interface_queues::take_items_alert(&mut w));
         assert!(added(&mut w).contains(&(party, b)));
     }
 
@@ -2738,7 +2738,7 @@ mod tests {
     #[test]
     fn on_item_added_0x006313a0_queues_inventory_added_before_ability_acquired() {
         let (mut w, _) = crate::test_support::world();
-        let controlled = crate::game::party::controlled(&w);
+        let controlled = crate::game::party::selection::controlled(&w);
         let potion = item(&mut w, ABILITY, "a");
         add(&mut w, potion, 0);
         assert!(has(&w, controlled, ABILITY));
@@ -2824,7 +2824,7 @@ mod tests {
     #[test]
     fn on_item_removed_0x00631470_tells_the_party_then_the_controlled_creature() {
         let (mut w, _) = crate::test_support::world();
-        let (party, controlled) = (w.party(), crate::game::party::controlled(&w));
+        let (party, controlled) = (w.party(), crate::game::party::selection::controlled(&w));
         assert_ne!(controlled, OBJECT_INVALID);
         let i = packed(&mut w, NO_ITEM_ABILITY, "a");
         Functions::new(&mut w).take_item(i);
@@ -2855,7 +2855,7 @@ mod tests {
     #[test]
     fn on_item_removed_0x00631470_an_event_delivered_at_once_runs_before_the_ability_is_taken() {
         let (mut w, _) = crate::test_support::world();
-        let controlled = crate::game::party::controlled(&w);
+        let controlled = crate::game::party::selection::controlled(&w);
         let potion = packed(&mut w, ABILITY, "a");
         assert!(has(&w, controlled, ABILITY));
         w.get_mut(controlled).unwrap().script = "rec".into();
@@ -2875,7 +2875,7 @@ mod tests {
     #[test]
     fn on_item_added_0x006313a0_an_event_delivered_at_once_runs_before_the_ability_is_given() {
         let (mut w, _) = crate::test_support::world();
-        let controlled = crate::game::party::controlled(&w);
+        let controlled = crate::game::party::selection::controlled(&w);
         w.get_mut(controlled).unwrap().script = "rec".into();
         let mut scripts = recorder();
         let potion = item(&mut w, ABILITY, "a");
@@ -2921,7 +2921,7 @@ mod tests {
     #[test]
     fn on_item_added_0x006313a0_is_told_of_the_stack_a_merged_item_went_onto() {
         let (mut w, _) = crate::test_support::world();
-        let (party, controlled) = (w.party(), crate::game::party::controlled(&w));
+        let (party, controlled) = (w.party(), crate::game::party::selection::controlled(&w));
         let stack_of = |w: &mut World, size: i32| {
             let i = item(w, NO_ITEM_ABILITY, "p");
             let data = w.get_mut(i).unwrap().item.as_mut().unwrap();

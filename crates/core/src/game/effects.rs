@@ -107,7 +107,7 @@ pub fn effects_flags(world: &World, data: Option<&dyn crate::world::game::Data>,
 /// flags) over the selection (`CCParty` +0x194), from 0xFFFFFFFF: with nobody selected it is all ones (DAOLib dev/GUI.md,
 /// "The cursor"). The attack cursor tests its bit 4 ([`FLAG_DISABLE_COMBAT`], `test bl, 4` at 0x0070CE4A).
 pub fn common_effect_flags(world: &World, data: Option<&dyn crate::world::game::Data>) -> i32 {
-    crate::game::party::selection(world)
+    crate::game::party::selection::selection(world)
         .into_iter()
         .fold(-1, |all, o| all & effects_flags(world, data, o))
 }

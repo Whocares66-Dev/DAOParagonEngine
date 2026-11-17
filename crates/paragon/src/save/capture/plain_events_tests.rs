@@ -28,7 +28,7 @@ fn plain_events_of_every_type_survive_a_save() {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::game::party::adopt_party(&mut w, area);
+        paragon_core::game::party::membership::adopt_party(&mut w, area);
         w
     };
     let tree = savegame::SaveTree::default();

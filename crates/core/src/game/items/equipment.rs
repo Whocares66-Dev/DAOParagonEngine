@@ -52,7 +52,7 @@ const TRAINING_EQUIP: i32 = 0x42F;
 /// - Then `BuildModel` (0x006BDC70 at 0x006C16B8) with the change.
 ///
 /// Left, the host's: the scene control (`SetSceneControlled(1)` 0x00698E50 at 0x006C149C, which
-/// [`crate::game::party::scene_controlled_list`] derives for every creature), the first model level of a model that has none yet
+/// [`crate::world::objects::scene::scene_controlled_list`] derives for every creature), the first model level of a model that has none yet
 /// (0x006C14AB to 0x006C154A, the band pass's), the model's load callback (0x006C1565), the selection ring put back to row 0
 /// (`SetSelectionVfx(0, 0)` 0x006A5F90 in 0x006A9460, render/vfx/rings.rs), the held items' models reloaded (0x006A0710) and
 /// the weapon trees of a creature that is no combat humanoid (`AddWeaponAnimationTrees(2)` 0x006B8E70 at 0x006C15DE, in
@@ -441,7 +441,7 @@ impl Functions<'_> {
         };
         if (o.creature.items_scaled && level == 0)
             || o.state.get("combatant").copied().unwrap_or(0) != 0
-            || crate::game::party::in_party(self.world, creature)
+            || crate::game::party::membership::in_party(self.world, creature)
         {
             return;
         }
@@ -731,7 +731,7 @@ impl Functions<'_> {
         }
         if self.heavy_one_handed(item)
             && slot == SLOT_OFFHAND
-            && crate::game::party::in_pool(self.world, creature)
+            && crate::game::party::membership::in_pool(self.world, creature)
             && !self.has_heavy_off_hand_talent(creature)
         {
             return EQUIP_UNUSABLE;
@@ -916,7 +916,7 @@ impl Functions<'_> {
                     // After the move and the new item's EQUIP (0x006BCB26).
                     f.unequip(creature, ammo);
                 }
-                if crate::game::party::in_party(f.world, creature) {
+                if crate::game::party::membership::in_party(f.world, creature) {
                     f.send_training_event(TRAINING_EQUIP, Some(u64::from(slot as u8)));
                 }
             }
@@ -1063,7 +1063,7 @@ impl Functions<'_> {
                         }
                     }
                 }
-                if crate::game::party::in_party(f.world, creature) {
+                if crate::game::party::membership::in_party(f.world, creature) {
                     f.send_training_event(TRAINING_UNEQUIP, Some(u64::from(slot as u8)));
                 }
             }
