@@ -1,0 +1,235 @@
+//! The projectile script commands' handlers (FireProjectile, FireHomingProjectile, the impact events), each a slot of the exe's `CVirtualMachineCommands` table.
+
+use crate::math::Vec3;
+use crate::scripting::commands::Functions;
+use crate::scripting::events::EventData;
+use crate::scripting::machine::Machine;
+use crate::scripting::value::{OBJECT_INVALID, Value};
+
+impl Functions<'_> {
+    pub(crate) fn set_projectile_impact_event(&mut self, m: &mut Machine) -> Result<(), String> {
+        // SetProjectileImpactEvent (0x00661E50, DAOLib dev/script_commands/objects.md): a
+        // copy of the event kept on the projectile for its impact (land_projectiles), a
+        // second call's in the first's place; nothing for anything not a projectile.
+        let o = m.pop_object()?;
+        let e = self.pop_event(m)?;
+        if let Some(p) = self.world.get_mut(o).and_then(|o| o.projectile.as_mut()) {
+            p.impact = Some(e);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn fire_homing_projectile(&mut self, m: &mut Machine) -> Result<(), String> {
+        // FireHomingProjectile (0x00661C70's case 0x172): no wide angle, the target point
+        // (0, 0, 0) and the target object as given, not checked.
+        let kind = m.pop_int()?;
+        let source = m.pop_vector()?;
+        let target = m.pop_object()?;
+        let crust = m.pop_int()?;
+        let event_target = m.pop_object()?;
+        let id = self.fire_projectile(kind, source, Vec3::ZERO, target, crust, false, event_target);
+        m.push(Value::Object(id));
+        Ok(())
+    }
+
+    pub(crate) fn fire_projectile_command(&mut self, m: &mut Machine) -> Result<(), String> {
+        // FireProjectile (0x00661C70's case 0xC1): the target object none.
+        let kind = m.pop_int()?;
+        let source = m.pop_vector()?;
+        let point = m.pop_vector()?;
+        let crust = m.pop_int()?;
+        let wide_angle = m.pop_int()? != 0;
+        let event_target = m.pop_object()?;
+        let id = self.fire_projectile(kind, source, point, OBJECT_INVALID, crust, wide_angle, event_target);
+        m.push(Value::Object(id));
+        Ok(())
+    }
+
+    pub(crate) fn set_individual_impact_aoe_event(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+        // SetIndividualImpactAOEEvent (0x0065C580, DAOLib dev/script_commands/aoe.md):
+        // EVENT_TYPE_SPELLSCRIPT_INDIVIDUAL_IMPACT (1066), creator OBJECT_SELF, int 0 the
+        // ability, objects 0 and 1 the caster and target and 2 the location's area,
+        // floats 0 to 2 its position, string 0 the running script's name; queued to
+        // OBJECT_SELF nBaseDelay + Random(150) milliseconds on, to run that script (the
+        // calling spell script, which reads the event back), not the object's own. Nothing
+        // is checked. An OBJECT_SELF not there: the exe's event goes nowhere; none queued.
+        // The due time is the world timer plus the delay (AddEventDeltaTime 0x0064ACE0 -> EC::WorldTimer::AddTime
+        // 0x00A35B90): the delay compared SIGNED with a day's milliseconds (none queued at a day or more), added to
+        // the time of day, a day carried when the sum is not below a day UNSIGNED, its milliseconds then the sum less
+        // a day. So a negative delay whose sum stays at or above 0 is due already and goes on the next pass
+        // (AddEventLater, the delay being non-zero). One that takes the time of day below 0 takes the carry and keeps
+        // negative milliseconds: the compare 0x00A35BE0 answers -2 for it, so AddEventLater, which walks the queue
+        // from its end for an entry it answers -1 to, puts it last, and every event queued after goes before it;
+        // EventPending (0x0064A850) delivers it only once it is first, every other event delivered. With events
+        // always waiting in play that never happens: none is queued here.
+        // It is queued as the engine's event 0x1D (`PUSH 0x1d` at 0x0065C71C), not a script event (10): neither the
+        // queue (0x0064ACE0, 0x00A35B90) nor ProcessEvent (0x0064A8C0: the object by id, then its handler, slot
+        // 0xC8) tests the type, and the handler (0x00698A50 case 0x1D) stores the event and runs the script of its
+        // string 0, the object's switched-off types and its listeners not consulted
+        // (`events::event_handler_runs_named_script`).
+        let caster = m.pop_object()?;
+        let target = m.pop_object()?;
+        let ability = m.pop_int()?;
+        let l = self.pop_location(m)?;
+        let delay = if args > 4 { m.pop_int()? } else { 0 };
+        let me = m.caller;
+        let delay = delay.wrapping_add(self.random(150));
+        let (_, time_of_day) = self.world.world_timer();
+        // The day's bound is AddEventDeltaTime's own ([`World::add_event_delta_time`]); a negative delay is due that
+        // far in the past and, being non-zero, goes before the events due with it (0x0064AD56).
+        if self.world.get(me).is_some() && i64::from(time_of_day) + i64::from(delay) >= 0 {
+            let mut e = EventData::new(1066);
+            (e.creator, e.target) = (me, me);
+            e.ints = vec![ability];
+            e.objects = vec![caster, target, l.area];
+            e.floats = l.position.to_array().to_vec();
+            e.strings = vec![m.script.clone()];
+            e.plain = Some(crate::world::state::ai_master::NAMED_SCRIPT_EVENT);
+            let script = Some(m.script.clone());
+            self.world.add_event_delta_time(me, 0, delay, e, script);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+
+    /// `ScriptCommand::SETPROJECTILEIMPACTEVENT` (0x00661E50): SetProjectileImpactEvent.
+    mod set_projectile_impact_event {
+        use crate::math::Vec3;
+        use crate::scripting::commands::Functions;
+        use crate::scripting::commands::names::SET_PROJECTILE_IMPACT_EVENT;
+        use crate::scripting::events::EventData;
+        use crate::scripting::machine::{Machine, Op, Script};
+        use crate::scripting::value::OBJECT_INVALID;
+        use crate::scripting::value::Value;
+        use crate::scripting::value::Value::{Int as I, Object as O};
+        use crate::test_support::{call, world};
+        use crate::world::World;
+        use crate::world::state::object::ObjectType;
+        use std::sync::Arc;
+
+        fn projectile(w: &mut World, area: u32) -> u32 {
+            Functions::new(w).add_projectile(1, area, Vec3::ZERO, |_| {})
+        }
+
+        fn event(w: &mut World, e: EventData) -> Value {
+            Functions::new(w).event_value(e)
+        }
+
+        fn sample(kind: i32) -> EventData {
+            let mut e = EventData::new(kind);
+            e.creator = 11;
+            e.target = 12;
+            e.ints = vec![1, 2];
+            e.floats = vec![0.5];
+            e.objects = vec![13];
+            e.strings = vec!["s".into()];
+            e
+        }
+
+        fn impact(w: &World, p: u32) -> Option<EventData> {
+            w.get(p)
+                .and_then(|o| o.projectile.as_ref())
+                .and_then(|p| p.impact.clone())
+        }
+
+        /// 0x00661E87 then 0x00661EBD: the object, then the event; nothing pushed (0x00661F2B).
+        #[test]
+        fn setprojectileimpactevent_0x00661e50_pops_object_then_event_and_pushes_nothing() {
+            let (mut w, area) = world();
+            let p = projectile(&mut w, area);
+            let e = event(&mut w, sample(1066));
+            let hero = w.hero();
+            assert!(call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), e]).is_empty());
+            assert_eq!(impact(&w, p).map(|e| e.kind), Some(1066));
+        }
+
+        /// CScriptEvent_copy (0x0069CB10) stored at +0x4F4 (0x00661F15): the event whole, its type, creator, target and
+        /// arguments.
+        #[test]
+        fn setprojectileimpactevent_0x00661e50_keeps_a_copy_of_the_event_on_the_projectile() {
+            let (mut w, area) = world();
+            let p = projectile(&mut w, area);
+            let e = event(&mut w, sample(1066));
+            let hero = w.hero();
+            call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), e]);
+            assert_eq!(impact(&w, p), Some(sample(1066)));
+        }
+
+        /// 0x00661F15 overwrites +0x4F4: a second call's event in the first's place.
+        #[test]
+        fn setprojectileimpactevent_0x00661e50_a_second_call_replaces_the_first() {
+            let (mut w, area) = world();
+            let p = projectile(&mut w, area);
+            let hero = w.hero();
+            let first = event(&mut w, sample(1066));
+            call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), first]);
+            let second = event(&mut w, sample(1067));
+            call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), second]);
+            assert_eq!(impact(&w, p), Some(sample(1067)));
+        }
+
+        /// GetProjectileById (0x005D5AF0) answers only type 9: for a creature, a placeable, the area, the module or no
+        /// object nothing is stored (`JZ` at 0x00661EDA), and the command succeeds.
+        #[test]
+        fn setprojectileimpactevent_0x00661e50_stores_nothing_for_anything_not_a_projectile() {
+            let (mut w, area) = world();
+            let p = projectile(&mut w, area);
+            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+            let module = w.module();
+            let hero = w.hero();
+            for not_projectile in [c, chest, area, module, 9999, OBJECT_INVALID] {
+                let e = event(&mut w, sample(1066));
+                assert!(call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(not_projectile), e]).is_empty());
+            }
+            assert_eq!(impact(&w, p), None);
+            assert!(w.ids().into_iter().all(|id| {
+                w.get(id)
+                    .and_then(|o| o.projectile.as_ref())
+                    .is_none_or(|p| p.impact.is_none())
+            }));
+        }
+
+        /// The copy (a new 0x50 block, 0x00661EE5-0x00661F04) is the projectile's own: the script's event changed after
+        /// leaves it as it was.
+        #[test]
+        fn setprojectileimpactevent_0x00661e50_the_projectiles_copy_is_its_own() {
+            let (mut w, area) = world();
+            let p = projectile(&mut w, area);
+            let hero = w.hero();
+            let e = event(&mut w, sample(1066));
+            call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), e.clone()]);
+            // SetEventType on the script's event leaves the projectile's copy as it was.
+            let changed = call(
+                &mut w,
+                hero,
+                crate::scripting::commands::names::SET_EVENT_TYPE,
+                &[e, I(5)],
+            );
+            assert_eq!(changed.len(), 1);
+            assert_eq!(impact(&w, p), Some(sample(1066)));
+        }
+
+        /// 0x00661E90: a first argument not an object fails its pop and the command.
+        #[test]
+        fn setprojectileimpactevent_0x00661e50_fails_when_the_first_argument_is_not_an_object() {
+            let (mut w, area) = world();
+            let p = projectile(&mut w, area);
+            let e = event(&mut w, sample(1066));
+            let mut ops: Vec<Op> = [e, I(i32::try_from(p).unwrap())].into_iter().map(Op::Const).collect();
+            ops.push(Op::Action {
+                command: SET_PROJECTILE_IMPACT_EVENT,
+                args: 2,
+            });
+            ops.push(Op::Retn);
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = w.hero();
+            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+            assert_eq!(impact(&w, p), None);
+        }
+    }
+}

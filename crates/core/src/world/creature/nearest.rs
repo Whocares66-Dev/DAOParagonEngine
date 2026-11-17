@@ -14,7 +14,7 @@ pub(crate) struct Nearest {
 }
 
 impl Nearest {
-    pub(super) fn any() -> Self {
+    pub(crate) fn any() -> Self {
         Nearest {
             tag: String::new(),
             group: -1,

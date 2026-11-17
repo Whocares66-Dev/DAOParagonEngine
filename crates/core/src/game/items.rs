@@ -70,7 +70,7 @@ pub const MATERIAL_TYPES: i32 = 89;
 const ITEM_STAT_DEFINES: i32 = 109;
 const ITEM_STATS: i32 = 110;
 const MATERIAL_RULES: i32 = 159;
-const ITEM_PROPERTIES: i32 = 107;
+pub(crate) const ITEM_PROPERTIES: i32 = 107;
 /// TS_Material: the materials of each material progression, by level (`ScaleEquippedItems`).
 const TS_MATERIAL: i32 = 199;
 /// apr_base, the appearances.

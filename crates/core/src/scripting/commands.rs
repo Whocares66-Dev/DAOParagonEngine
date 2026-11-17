@@ -28,10 +28,12 @@ use crate::world::state::object::ObjectType;
 
 mod combat;
 mod creature_commands;
+pub(crate) mod effects;
 pub(crate) mod gui;
-mod items;
+pub(crate) mod items;
 mod machine;
 pub mod names;
+pub(crate) mod party;
 pub(crate) mod world;
 
 #[cfg(test)]

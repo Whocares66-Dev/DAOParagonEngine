@@ -248,7 +248,7 @@ impl Functions<'_> {
     /// area's object list for ActivateSoundByTag and SetMusicVolumeStateByTag (sounds.md); the
     /// tag compared as the engine compares one: ordinal and case-sensitive over the whole string (`0x004C0DE0` over
     /// std::wstring::compare 0x00414170, whose loop 0x00413800 folds nothing; sounds.md). None with no controlled creature.
-    pub(super) fn in_players_area(&self, kind: ObjectType, tag: &str) -> Vec<u32> {
+    pub(crate) fn in_players_area(&self, kind: ObjectType, tag: &str) -> Vec<u32> {
         let Some(area) = self
             .world
             .get(crate::game::party::selection::controlled(self.world))

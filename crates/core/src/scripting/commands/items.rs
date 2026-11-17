@@ -14,7 +14,13 @@ use crate::scripting::commands::names::{
 use crate::scripting::machine::Machine;
 
 mod inventory;
+mod item_properties;
+#[cfg(test)]
+pub(crate) mod item_props_tests_support;
 mod properties;
+#[cfg(test)]
+pub(crate) mod store_tests_support;
+mod stores;
 
 impl Functions<'_> {
     pub(crate) fn item_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {

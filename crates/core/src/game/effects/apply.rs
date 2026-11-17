@@ -16,14 +16,14 @@ use crate::world::state::effects_holder::HolderEffects;
 use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EVENT_TYPE_APPLY_EFFECT` and `EVENT_TYPE_REMOVE_EFFECT`.
-pub(super) const EVENT_APPLY: i32 = 33;
-pub(super) const EVENT_REMOVE: i32 = 34;
+pub(crate) const EVENT_APPLY: i32 = 33;
+pub(crate) const EVENT_REMOVE: i32 = 34;
 
 /// How deep effect events may raise one another before the next is dropped.
 const DEPTH: u32 = 32;
 
 /// effect_modify_property_h's `EFFECT_MODIFY_PROPERTY_ATTRIBUTE_ALL`: the six attributes, 1 to 6.
-pub(super) const ALL_ATTRIBUTES: i32 = -1000;
+pub(crate) const ALL_ATTRIBUTES: i32 = -1000;
 
 /// The native visual effect's start (0x007A00A0, effect_access.md): its row (int 0) also in engine int 2, its holder (an
 /// area for one at a location) in object 0.
@@ -618,7 +618,7 @@ impl Functions<'_> {
     /// it is put in the holder's list (`EffectList::AddEffect` 0x00A64900). So a refused or instant effect is listed too,
     /// invalid or not, until the holder's next age drops it ([`crate::game::effects::expire_effects`], `AgeEffect` 0x007A0B10).
     /// The type-6 test comes before the death's rewrite of the duration type below: it is the duration the caller gave.
-    pub(super) fn hold_effect(&mut self, target: u32, mut e: EffectData) {
+    pub(crate) fn hold_effect(&mut self, target: u32, mut e: EffectData) {
         if self.world.get(target).is_none() {
             return;
         }
@@ -1067,7 +1067,7 @@ impl Functions<'_> {
 
     /// Takes off an object's effects a test picks, each with its REMOVE_EFFECT: never one the
     /// removals by filter leave be (`remove_matching_effects`: not one ended already, nor an equipped, innate or death effect).
-    pub(super) fn remove_effects_where(&mut self, holder: u32, pick: impl Fn(&EffectData) -> bool) {
+    pub(crate) fn remove_effects_where(&mut self, holder: u32, pick: impl Fn(&EffectData) -> bool) {
         let pick = |e: &EffectData| pick(e);
         let filter = EffectFilter::default()
             .require(Test::Invalid(false))
@@ -1166,7 +1166,7 @@ impl Functions<'_> {
     /// the command's +8; a `CCObject`'s +0x2A8, an area's +0x3C4, the module's +0x390; none for the party, a world map or a
     /// pin, `ObjectType::has_script_state`), where it is an APPLY_EFFECT (0x21) or REMOVE_EFFECT (0x22) one (0x00660545), its
     /// effect 0 (`CScriptEvent::GetIntegerAt(0)` 0x0069BDB0 on the event's effect list +0x4C, null for an empty one).
-    pub(super) fn current_effect(&self, caller: u32) -> Option<&EffectData> {
+    pub(crate) fn current_effect(&self, caller: u32) -> Option<&EffectData> {
         self.world
             .get(caller)
             .filter(|o| o.kind.has_script_state())
@@ -1181,7 +1181,7 @@ impl Functions<'_> {
     /// totals follow, worked out on each read (properties.rs). Each add is `CCCreatureStats::AddModifier` (0x0071B2D0)
     /// with its flag 1 (`PUSH 0x1` at 0x0066B4F0 and before every other call in `ApplyOrRemoveEffectModifyProperty`
     /// 0x0066B3C0), so a health modifier that takes the creature to 0 applies its death effect as a script's write does.
-    pub(super) fn modify_properties(&mut self, object: u32, e: &EffectData, sign: f32) {
+    pub(crate) fn modify_properties(&mut self, object: u32, e: &EffectData, sign: f32) {
         for slot in 0..3 {
             let property = e.ints.get(slot).copied().unwrap_or(0);
             if slot > 0 && property == 0 {
@@ -1200,7 +1200,7 @@ impl Functions<'_> {
     }
 
     /// The effects on an object a filter takes (0 or invalid for any).
-    pub(super) fn effects_on(&self, object: u32, kind: i32, ability: i32, creator: u32) -> Vec<EffectData> {
+    pub(crate) fn effects_on(&self, object: u32, kind: i32, ability: i32, creator: u32) -> Vec<EffectData> {
         self.world.get(object).map_or(Vec::new(), |o| {
             o.effects
                 .list

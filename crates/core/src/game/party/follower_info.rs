@@ -7,7 +7,7 @@ use crate::world::World;
 /// holds the sub-state, the lock and follow-the-leader): a member of the pool, whose adder
 /// (0x0063A020) makes the entries and whose erase (0x0063B8B0, SetFollowerState INVALID) drops
 /// them (DAOLib dev/PARTY.md).
-pub(super) fn has_follower_entry(world: &World, o: u32) -> bool {
+pub(crate) fn has_follower_entry(world: &World, o: u32) -> bool {
     in_pool(world, o)
 }
 

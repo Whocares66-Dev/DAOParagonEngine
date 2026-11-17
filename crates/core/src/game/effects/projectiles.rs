@@ -29,7 +29,7 @@ impl Functions<'_> {
     /// handler discards the area it looks up and the projectile manager's add (0x00679EA0) is given none (objects.md, "A projectile
     /// is put in no area", read 2026-10-29 by lib-agent-2), so its start takes the controlled creature's ([`Functions::add_projectile`]);
     /// its flight's wall sweep (0x007E8C10) meets the current area's scene, the host's to draw and sweep.
-    pub(super) fn fire_projectile(
+    pub(crate) fn fire_projectile(
         &mut self,
         kind: i32,
         source: Vec3,

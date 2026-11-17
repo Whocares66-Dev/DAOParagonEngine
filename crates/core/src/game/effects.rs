@@ -122,14 +122,14 @@ pub const DEATH_DELAY: f64 = 2.0;
 
 /// The `EFFECT_TYPE_*` the engine's own constructors make (effect_constants_h.nss; the exe's
 /// ScriptCommand::EFFECT* give the same numbers).
-const TYPE_DEATH: i32 = 7;
+pub(crate) const TYPE_DEATH: i32 = 7;
 pub(crate) const TYPE_AOE: i32 = 5;
 /// script.ldf's `EFFECT_TYPE_UPKEEP` (0x3F8, as the effects manager tests it).
 pub(crate) const TYPE_UPKEEP: i32 = 1016;
-const TYPE_MODIFY_PROPERTY: i32 = 1012;
-const TYPE_DAMAGE: i32 = 1013;
-const TYPE_IMPACT: i32 = 1024;
-const TYPE_DECREASE_PROPERTY: i32 = 1058;
+pub(crate) const TYPE_MODIFY_PROPERTY: i32 = 1012;
+pub(crate) const TYPE_DAMAGE: i32 = 1013;
+pub(crate) const TYPE_IMPACT: i32 = 1024;
+pub(crate) const TYPE_DECREASE_PROPERTY: i32 = 1058;
 
 /// script.ldf's `PROPERTY_VALUE_TOTAL` and `PROPERTY_VALUE_MODIFIER`.
 #[cfg(test)]
@@ -182,7 +182,7 @@ pub struct KeptArrays {
 /// readers that ask no validity. The list itself is the effects code's alone.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EffectList {
-    pub(in crate::game::effects) list: Vec<EffectData>,
+    pub(crate) list: Vec<EffectData>,
 }
 
 impl EffectList {
@@ -468,7 +468,7 @@ pub const HELD: usize = 5;
 /// caller's own current event, which no raise reads.
 #[derive(Debug, Default)]
 pub(crate) struct Running {
-    valid: Option<bool>,
+    pub(crate) valid: Option<bool>,
     /// The effects whose REMOVE_EFFECT is running (holder, id): a handler removing its own effect
     /// again raises nothing more.
     removing: Vec<(u32, i32)>,
@@ -478,7 +478,7 @@ pub(crate) struct Running {
     keeping: Vec<u32>,
     depth: u32,
     /// The last effect id given (`EffectData::id`).
-    last_id: i32,
+    pub(crate) last_id: i32,
 }
 
 /// The effect counter a save keeps (`SavegameEffectStartingID` 16626, in the game's state: the id the next effect made takes).
@@ -787,7 +787,7 @@ pub fn hold_inactive_effects(world: &mut World, seconds: f32) {
 /// An effect list's index as the exe's `CDataArrays::Set*` takes it (effect_access.md): -1 empties the list and loses the
 /// write; any other negative index asks for a resize past memory (effect_access.md:92, 0x00C2A8D4 the static dummy [C]): the
 /// exe's resize (0x005AE960 → 0x004A66D0) is asked for 2^31 entries or more, which it cannot make, and here nothing is written.
-fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
+pub(crate) fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
     if list.len() <= index {
         list.resize(index + 1, zero);
     }

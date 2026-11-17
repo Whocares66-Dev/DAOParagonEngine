@@ -4,12 +4,12 @@ use crate::game::party::membership::is_creature;
 use crate::world::World;
 
 /// Approval's range in the game's interface, -100 to 100.
-pub(super) const APPROVAL: i32 = 100;
+pub(crate) const APPROVAL: i32 = 100;
 
 /// The notice AdjustFollowerApproval(bNotify) queues on the party (party+0x330, type 8, 0x006298F0; Party.md): the raw
 /// amount asked for, not the change made after the clamp. Each call is queued as it came, in order: the merging with the
 /// follower's alert is `Notifications::AddApprovalChange`'s (`Alerts::add_approval_change`), which the host applies to each.
-pub(super) fn queue_approval_notice(world: &mut World, follower: u32, amount: i32) {
+pub(crate) fn queue_approval_notice(world: &mut World, follower: u32, amount: i32) {
     world.interface.approval_notices.push((follower, amount));
 }
 
@@ -162,7 +162,7 @@ fn approval_after(approval: i32, amount: i32) -> i32 {
 /// `CCParty::ModifyFollowerApproval` (0x006311A0): the first approval record of the follower (the party's list +0x300,
 /// matched on its id +0x58) has its approval (+0x68) changed by `amount` (`approval_after`); with no record nothing is
 /// changed. The list's own call that ends it (slot +0x24 on +0x300, 0x00631279) keeps no state Paragon has.
-pub(super) fn modify_follower_approval(world: &mut World, follower: u32, amount: i32) {
+pub(crate) fn modify_follower_approval(world: &mut World, follower: u32, amount: i32) {
     if let Some(c) = world.get_mut(follower)
         && c.state.get("approval_enabled").copied().unwrap_or(0) != 0
     {

@@ -37,10 +37,16 @@ mod quickslots;
 mod saving;
 mod scoreboard;
 mod screens;
+#[cfg(test)]
+pub(crate) mod sound_tests_support;
+mod sounds;
 mod system;
 #[cfg(test)]
 pub(crate) mod tests_support;
 mod training;
+mod world_map;
+#[cfg(test)]
+pub(crate) mod worldmap_tests_support;
 
 impl Functions<'_> {
     pub(crate) fn interface_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
