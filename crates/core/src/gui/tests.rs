@@ -4621,8 +4621,39 @@ fn status_lines_keep_their_order_and_repeats() {
     assert_eq!(lines, [("one", 1), ("two", 2), ("one", 1)]);
 }
 
-/// `FB_SETEFFECTRESOURCE` (0x00651880): the effect's name, the resource's name, then the float popped; a pop that fails
-/// (StackPopString 0x00A2F4C0, StackPopFloat 0x00A2F410) fails the command with -639 (0x006518FE), nothing set.
+/// A world whose current area's list holds da_tint, on, its float Amount at 0.
+fn world_with_a_tint() -> World {
+    use crate::rendering::frame_effects::effect_file::{EffectFiles, Program};
+    struct Tint;
+    impl EffectFiles for Tint {
+        fn load_effect_file(
+            &mut self,
+            name: &str,
+            _: &mut crate::rendering::frame_target::SharedTargets,
+        ) -> Option<Arc<Program>> {
+            Some(crate::rendering::frame_effects::effect::tests::program(
+                name,
+                &[("Amount", 0.0)],
+            ))
+        }
+    }
+    let mut world = World::default();
+    let none: &[(String, f32)] = &[];
+    world
+        .frame_effects
+        .load_area("area", [("da_tint", none)], None, &mut Tint);
+    world.frame_effects.set_scene_active("area");
+    world
+}
+
+fn tint(world: &World) -> (bool, Option<f32>) {
+    let effect = world.frame_effects.area_effect("area", "da_tint").expect("da_tint");
+    (effect.enabled(), effect.float("Amount"))
+}
+
+/// `FB_SETEFFECTRESOURCE` (0x00651880): the effect's name, the resource's name, then the float popped, and the value set
+/// before the command returns; a pop that fails (StackPopString 0x00A2F4C0, StackPopFloat 0x00A2F410) fails the command
+/// with -639 (0x006518FE), nothing set.
 #[test]
 fn fb_set_effect_resource_0x00651880_pops_effect_resource_then_value() {
     let call = |world: &mut World, pushed: Vec<Op>| {
@@ -4637,22 +4668,19 @@ fn fb_set_effect_resource_0x00651880_pops_effect_resource_then_value() {
         let mut functions = Functions::new(world);
         machine.run(&script, &mut functions).map_err(|e| e.to_string())
     };
-    let mut world = World::default();
+    let mut world = world_with_a_tint();
     let pushed = vec![Op::Const(Value::Float(0.5)), s("Amount"), s("da_tint")];
     assert!(call(&mut world, pushed).is_ok());
-    assert_eq!(
-        world.interface.fb_effect_resources,
-        [("da_tint".to_owned(), "Amount".to_owned(), 0.5)]
-    );
+    assert_eq!(tint(&world), (true, Some(0.5)));
     for pushed in [
         vec![Op::Const(Value::Float(0.5)), s("Amount"), int(1)], // the effect no string
         vec![Op::Const(Value::Float(0.5)), int(1), s("da_tint")], // the resource no string
         vec![int(1), s("Amount"), s("da_tint")],                 // the value no float
         vec![s("Amount"), s("da_tint")],                         // the value missing
     ] {
-        let mut world = World::default();
+        let mut world = world_with_a_tint();
         assert!(call(&mut world, pushed).is_err());
-        assert!(world.interface.fb_effect_resources.is_empty());
+        assert_eq!(tint(&world), (true, Some(0.0)));
     }
 }
 
@@ -4672,61 +4700,37 @@ fn run_fb_set_effect_enabled(world: &mut World, pushed: Vec<Op>) -> (Result<(), 
 }
 
 /// `FB_SETEFFECTENABLED` (0x006519B0): the effect's name popped first (StackPopString, CALL 0x00A2F4C0 at 0x006519FA), then
-/// the int (StackPopInteger, CALL 0x00A2F3C0 at 0x00651A26); the requests reach the effects in the order the script made them.
+/// the int (StackPopInteger, CALL 0x00A2F3C0 at 0x00651A26); any non-zero is on (`CMP` / `SETNZ` at 0x00651A47..0x00651A4C),
+/// 0 off, switched before the command returns.
 #[test]
 fn fb_set_effect_enabled_0x006519b0_pops_the_effect_then_the_flag() {
-    let mut world = World::default();
-    let (result, _) = run_fb_set_effect_enabled(&mut world, vec![int(1), s("da_tint")]);
-    assert!(result.is_ok());
-    let (result, _) = run_fb_set_effect_enabled(&mut world, vec![int(0), s("da_fade")]);
-    assert!(result.is_ok());
-    assert_eq!(
-        world.interface.fb_effect_enabled,
-        [("da_tint".to_owned(), true), ("da_fade".to_owned(), false)]
-    );
-}
-
-/// Any non-zero int switches the effect on (`CMP` / `SETNZ` at 0x00651A47..0x00651A4C), 0 off.
-#[test]
-fn fb_set_effect_enabled_0x006519b0_any_non_zero_is_on() {
-    for (flag, on) in [(0, false), (1, true), (-1, true), (7, true)] {
-        let mut world = World::default();
+    let mut world = world_with_a_tint();
+    for (flag, on) in [(0, false), (1, true), (0, false), (-1, true), (0, false), (7, true)] {
         let (result, _) = run_fb_set_effect_enabled(&mut world, vec![int(flag), s("da_tint")]);
         assert!(result.is_ok());
-        assert_eq!(
-            world.interface.fb_effect_enabled,
-            [("da_tint".to_owned(), on)],
-            "flag {flag}"
-        );
+        assert_eq!(tint(&world).0, on, "flag {flag}");
     }
 }
 
-/// A name that is no string fails the command with -639 (`JNZ` at 0x00651A01, 0x00651A14) before the int is popped; nothing
-/// is switched.
+/// A name that is no string (`JNZ` at 0x00651A01, 0x00651A14), or a flag that is no int (`JZ` at 0x00651A2D to 0x00651A03),
+/// fails the command with -639; nothing is switched.
 #[test]
-fn fb_set_effect_enabled_0x006519b0_fails_on_a_name_that_is_no_string() {
-    for pushed in [vec![int(1), int(1)], vec![]] {
-        let mut world = World::default();
+fn fb_set_effect_enabled_0x006519b0_fails_on_a_cell_of_the_wrong_kind() {
+    for pushed in [
+        vec![int(0), int(1)],
+        vec![],
+        vec![s("off"), s("da_tint")],
+        vec![s("da_tint")],
+    ] {
+        let mut world = world_with_a_tint();
         let (result, _) = run_fb_set_effect_enabled(&mut world, pushed);
         assert!(result.is_err());
-        assert!(world.interface.fb_effect_enabled.is_empty());
-    }
-}
-
-/// A flag that is no int, or missing, fails the command with -639 (`JZ` at 0x00651A2D to 0x00651A03); nothing is switched.
-#[test]
-fn fb_set_effect_enabled_0x006519b0_fails_on_a_flag_that_is_no_int() {
-    for pushed in [vec![s("on"), s("da_tint")], vec![s("da_tint")]] {
-        let mut world = World::default();
-        let (result, _) = run_fb_set_effect_enabled(&mut world, pushed);
-        assert!(result.is_err());
-        assert!(world.interface.fb_effect_enabled.is_empty());
+        assert!(tint(&world).0);
     }
 }
 
 /// With both pops taken the command answers 0 (`XOR EAX,EAX` at 0x00651A68) and pushes nothing, whatever the effects hold:
-/// the world here has none, and whether there are frame effects or the name is found (0x00651A37, 0x00651A45) is the
-/// renderer's, which ignores the request.
+/// the world here has no current list, and a name not found (0x00651A37, 0x00651A45) is passed over.
 #[test]
 fn fb_set_effect_enabled_0x006519b0_answers_zero_and_pushes_nothing() {
     let mut world = World::default();
