@@ -23,11 +23,14 @@ use crate::world::state::object::ObjectType;
 
 pub mod appearance;
 pub mod char_type;
+#[cfg(test)]
+mod contract_tests;
 pub mod drawn_weapons;
 pub mod effect_queries;
 pub mod group_hostility;
 pub mod immortal;
 pub mod item_events;
+pub mod life;
 pub mod minimap;
 pub mod model_loaded;
 pub mod nearest;
@@ -119,7 +122,7 @@ impl Functions<'_> {
             .world
             .get(from)
             .filter(|o| o.kind == ObjectType::Creature)
-            .map(|o| o.creature.perceived.clone())
+            .map(|o| o.creature.perception.perceived().collect::<Vec<_>>())
             .unwrap_or_default();
         let passes = |o: &crate::world::state::object::Object| {
             (o.is_active() || !what.tag.is_empty())
@@ -1431,7 +1434,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         let friend = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
-        w.get_mut(hero).unwrap().creature.perceived.push(friend);
+        w.get_mut(hero).unwrap().creature.perception.insert(friend);
         assert_eq!(crate::gui::panels::map::map_creatures(&w, &[hero], hero), [hero]);
         show_as_ally_on_map(&mut w, friend, 2);
         assert_eq!(

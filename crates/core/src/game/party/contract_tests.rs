@@ -538,7 +538,7 @@ fn leading(distance: f32) -> (World, u32) {
     let (mut w, hero) = hero_alone();
     let f = follower(&mut w, "f", ACTIVE);
     w.get_mut(f).unwrap().position = Vec3::new(0.0, -distance, 0.0);
-    w.get_mut(hero).unwrap().creature.perceived.push(f);
+    w.get_mut(hero).unwrap().creature.perception.insert(f);
     (w, f)
 }
 
@@ -565,7 +565,7 @@ fn a_follower_far_behind_is_moved_to_its_spot() {
     assert_eq!(doing(&w, f), Some((MOVE_TO_LOCATION, false)));
     let (mut w, f) = leading(20.0);
     let hero = w.hero();
-    w.get_mut(hero).unwrap().creature.perceived.clear();
+    w.get_mut(hero).unwrap().creature.perception.forget_all();
     plan(&mut w);
     assert_eq!(doing(&w, f).map(|d| d.0), Some(JUMP_TO_LOCATION));
 }
@@ -578,7 +578,7 @@ fn holding_stops_the_follow_but_not_a_group_move() {
         let (mut w, f) = leading(20.0);
         let hero = w.hero();
         if !perceived {
-            w.get_mut(hero).unwrap().creature.perceived.clear();
+            w.get_mut(hero).unwrap().creature.perception.forget_all();
         }
         w.party_state.hold = true;
         plan(&mut w);

@@ -380,7 +380,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let controlled = paragon_core::game::party::selection::controlled(script);
     let perceived = script
         .get(controlled)
-        .map(|o| o.creature.perceived.clone())
+        .map(|o| o.creature.perception.perceived().collect::<Vec<_>>())
         .unwrap_or_default();
     let mut members = paragon_core::game::party::membership::members(script);
     let outside: Vec<u32> = script

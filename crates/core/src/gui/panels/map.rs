@@ -491,7 +491,7 @@ pub fn map_creatures(w: &crate::world::World, members: &[u32], controlled: u32) 
         if m != controlled {
             list.push(m);
         }
-        for &c in &p.creature.perceived {
+        for c in p.creature.perception.perceived() {
             let ally = w
                 .get(c)
                 .is_some_and(|c| c.state.get("show_as_ally_on_map").is_some_and(|v| *v != 0));
@@ -800,7 +800,7 @@ mod creature_list_tests {
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().state.insert("group", 1);
         assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
-        w.get_mut(hero).unwrap().creature.perceived.push(foe);
+        w.get_mut(hero).unwrap().creature.perception.insert(foe);
         assert_eq!(map_creatures(&w, &[hero], hero), [foe, hero]);
     }
 
@@ -816,7 +816,7 @@ mod creature_list_tests {
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
         let friend = w.add(ObjectType::Creature, "g", "g", area, Vec3::new(10.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().state.insert("group", 1);
-        w.get_mut(hero).unwrap().creature.perceived = vec![foe, friend];
+        w.get_mut(hero).unwrap().creature.perception.replace([foe, friend]);
         assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, b]);
         crate::game::combat::tests::call(
             &mut w,
@@ -837,7 +837,7 @@ mod creature_list_tests {
         let far = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(40.0, 0.0, 0.0));
         let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(10.0, 0.0, 0.0));
         w.get_mut(near).unwrap().state.insert("group", 1);
-        w.get_mut(hero).unwrap().creature.perceived.push(near);
+        w.get_mut(hero).unwrap().creature.perception.insert(near);
         w.tracked = vec![far, near];
         assert_eq!(map_creatures(&w, &[hero], hero), [near, far, hero]);
     }
@@ -852,7 +852,7 @@ mod creature_list_tests {
         let low = w.add(ObjectType::Creature, "l", "l", area, Vec3::new(10.0, 0.0, 0.0));
         let high = w.add(ObjectType::Creature, "h", "h", area, Vec3::new(20.0, 0.0, 0.0));
         assert!(low < high);
-        w.get_mut(hero).unwrap().creature.perceived = vec![low, high];
+        w.get_mut(hero).unwrap().creature.perception.replace([low, high]);
         assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
         w.tracked = vec![high, low];
         assert_eq!(map_creatures(&w, &[hero], hero), [low, high, hero]);
@@ -891,8 +891,8 @@ mod creature_list_tests {
         let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().state.insert("group", 1);
-        w.get_mut(hero).unwrap().creature.perceived.push(foe);
-        w.get_mut(b).unwrap().creature.perceived.push(foe);
+        w.get_mut(hero).unwrap().creature.perception.insert(foe);
+        w.get_mut(b).unwrap().creature.perception.insert(foe);
         assert_eq!(map_creatures(&w, &[hero, b], hero), [foe, b, hero]);
         assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, b]);
     }
@@ -1465,7 +1465,7 @@ mod tests {
         w.party_state.selection.put(&[hero]);
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(300.0, 200.0, 0.0));
         w.get_mut(foe).unwrap().state.insert("group", 1);
-        w.get_mut(hero).unwrap().creature.perceived.push(foe);
+        w.get_mut(hero).unwrap().creature.perception.insert(foe);
         // Tracked too, so it is listed whether or not the default world counts the hero a member.
         w.tracked = vec![foe];
         (w, hero, foe)

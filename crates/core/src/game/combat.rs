@@ -35,8 +35,6 @@ pub(crate) use crate::world::properties::{BASE, CURRENT, TOTAL};
 /// has mana or stamina by its class, one property for both).
 pub const HEALTH: i32 = 7;
 pub const MANA_STAMINA: i32 = 8;
-/// script.ldf's `EVENT_TYPE_MANA_STAM_DEPLETED`.
-const MANA_STAM_DEPLETED: i32 = 64;
 
 /// The int[] and object[] type bytes.
 pub(crate) const INTS: u8 = 0x40;
@@ -178,8 +176,12 @@ pub struct CreatureData {
     pub threat: Vec<(u32, f32, f32)>,
     /// Each ability's cooldown under way, by ability and its item's tag (lowercase).
     pub cooldowns: HashMap<(i32, String), Cooldown>,
-    /// Its perception set (+0xC18, a `std::set<uint>`): ascending object ids, no duplicate (perception.rs, `TriggerPerception`).
-    pub perceived: Vec<u32>,
+    /// What it perceives and what its perception keeps between updates (perception.rs).
+    pub perception: crate::game::combat::perception::Perception,
+    /// Its level as the interface last showed it (`Attributes[15]`'s Total, creature +0x528: `RefreshCreatureAttributes`
+    /// 0x0071E300 copies property 15's total there at each `AIUpdate` of a combatant, and `InitMembers` 0x006B4070 makes it 0),
+    /// which the party's tracking reads ([`crate::game::creature_update::client_update`]).
+    pub shown_level: f32,
     /// Where its model's crust nodes are, by `MMHNodeCrustHookID`, in the order the model has them (the first of an
     /// id is the node the engine finds, `0x00547D20`), in the game's space: the animated nodes' world positions as
     /// the host last placed them. The host writes them as it writes the creature's place; the melee rings 1 to 9
@@ -220,17 +222,6 @@ pub struct CreatureData {
     /// [`crate::gui::explore_target_marker::update_selected_target_marker`]); it holds between the explore updates. Its stats floaty
     /// (0x006A52CA) and its selection ring (0x006AAD8A) read it.
     pub cursor_targeted: bool,
-    /// Those perceived whose hostility a change of group or of group hostility may have changed,
-    /// to be announced again at the next perception update (the exe's pending list, +0xC28:
-    /// DAOLib dev/script_commands/reaction.md).
-    pub pending: Vec<u32>,
-    /// How far it perceives newcomers, in metres; 0 for perception.rs's default (the engine's
-    /// source of the value is not read). The host sets it.
-    pub perception_range: f32,
-    /// Its stealth countdown in milliseconds (+0xC38): armed to `STEALTH_CHECK_INTERVAL_MS` when it sees a stealthed
-    /// hostile, counted down by each perception update (perception.rs). The stealth flag itself is the creature's
-    /// state "stealth" and nothing else.
-    pub stealth_countdown_ms: f32,
     /// Its tactics (`CCCreature` +0xC00): present exactly while it is in the party's pool, or loaded from a save that had
     /// them (crate::ai::tactics).
     pub tactics: Option<crate::ai::tactics::party_tactics::PartyTactics>,
@@ -347,16 +338,6 @@ pub struct CreatureData {
 /// `ForScript_IsConjuring` 0x0073C7B0 reports to IsConjuring 0x00659CC0). The host files it as a cast enters and leaves
 /// its conjure ([`set_conjuring`]); the cast itself is the host's (`Casting`), out of the script world's reach.
 pub(crate) const CONJURING: &str = "conjuring";
-
-/// `CCCreature::SetHealth` (0x006AB5B0, the creature's slot +0x12C, which `SetMaxHealth` 0x0065A330 calls): the health
-/// property's own `SetCurrent` (virtual slot +0x2C, called at 0x006AB612, `CreaturePropertyDepletable::SetCurrent` 0x0079C8D0: the
-/// value clamped to the property's minimum and its total), not `CCCreatureStats::SetCurrent`, so `NotifyPropertyChanged` is not
-/// called and `OnHealthChanged` does not run: a health set to 0 this way is not a death. `SetMaxHealth` calls the slot at 0x0065A388.
-pub(crate) fn set_health(world: &mut World, rows: &crate::world::properties::Rows, o: u32, value: i32) {
-    if let Some(x) = world.get_mut(o) {
-        crate::world::properties::set(rows, x, HEALTH, crate::world::properties::CURRENT, value as f32);
-    }
-}
 
 /// Files the ability a creature's use is conjuring (none where it is not), for IsConjuring (731) and for the quickbar's
 /// `CanUseAbility` (its last test, 0x0071D15D: the ability being conjured is refused).
@@ -551,234 +532,8 @@ pub fn hostile_to_group(world: &World, group: i32, creature: u32) -> bool {
 }
 
 impl Functions<'_> {
-    /// An object's property as the engine answers it (properties.rs); 0 for no object.
-    pub(crate) fn property(&mut self, o: u32, p: i32, kind: i32) -> Option<f32> {
-        let rows = self.property_rows();
-        if p >= crate::world::properties::PARTY_FIRST {
-            return self
-                .world
-                .get(o)
-                .map(|_| crate::world::properties::party_get(&rows, &self.world.party_properties, p, kind));
-        }
-        self.world
-            .get(o)
-            .map(|o| crate::world::properties::get(&rows, o, p, kind))
-    }
-
-    /// Sets an object's property as `SetCreatureProperty` does: its flag 1 (`PUSH 1` before `SetBase` 0x0071B230 at
-    /// 0x0066994A, `SetCurrent` 0x0071B320 at 0x00669970 and `SetModifier` 0x0071B280 at 0x00669982), so a health that
-    /// reaches 0 kills. The three `CCCreatureStats` setters work the same way. Each reads the property's own current
-    /// before it writes (`CreatureProperties::GetCurrent`, 0x0071B292 in `SetModifier`), writes, and then hands that old
-    /// value to `NotifyPropertyChanged` (0x0071B2BB) for the same property.
-    pub(crate) fn set_property(&mut self, o: u32, p: i32, kind: i32, value: f32) {
-        let rows = self.property_rows();
-        if p >= crate::world::properties::PARTY_FIRST {
-            if self.world.get(o).is_some() {
-                crate::world::properties::party_set(&rows, &mut self.world.party_properties, p, kind, value);
-            }
-            return;
-        }
-        let old = self.property(o, p, crate::world::properties::CURRENT).unwrap_or(0.0);
-        if let Some(x) = self.world.get_mut(o) {
-            crate::world::properties::set(&rows, x, p, kind, value);
-        }
-        self.notify_property_changed(o, p, old, true);
-    }
-
-    /// `CCCreatureStats::NotifyPropertyChanged` (0x00719A00): `old` is property `p`'s current from before the write. Only a
-    /// creature's stats notify (stats+0x5C, `TEST ECX, ECX; JZ` at 0x00719A03). Health (7) goes to `OnHealthChanged`
-    /// (0x006BC4B0) and mana or stamina (8) to `OnManaStaminaChanged`; no other property notifies.
-    ///
-    /// `OnHealthChanged` compares the old float itself. The creature counts as alive before the write when `old` is
-    /// strictly above 0 (FCOM, `TEST AH, 0x41; JNZ` at 0x006BC4DD), and as dead before it when `old` is at or below 0. A
-    /// NaN goes down neither branch (0x006BC573, `JP` past both).
-    pub(crate) fn notify_property_changed(&mut self, o: u32, p: i32, old: f32, flag: bool) {
-        use std::cmp::Ordering::Greater;
-        if !self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-            return;
-        }
-        match p {
-            HEALTH => match old.partial_cmp(&0.0) {
-                Some(Greater) => self.health_changed(o, false, flag),
-                Some(_) => self.health_changed(o, true, flag),
-                None => {}
-            },
-            MANA_STAMINA => self.mana_changed(o, p, old),
-            _ => {}
-        }
-    }
-
-    /// `CCCreature::OnManaStaminaChanged` (0x006AFB90, by `NotifyPropertyChanged` 0x00719A00 for property 8 only): the
-    /// current was above 0 and is now at or below it, and the creature has EVENT_TYPE_MANA_STAM_DEPLETED (64, 0x40) enabled
-    /// (`IsEventEnabled`): that event is queued through `AIMaster::AddEventDeltaTime` (0x0064ACE0), no delay, the creature its
-    /// creator and target. Nothing else; a total that falls through the engine link does not notify. Only a creature's
-    /// stats notify: `NotifyPropertyChanged` returns at once with no creature behind them (stats+0x5C, `TEST ECX, ECX; JZ`
-    /// at 0x00719A03), so another object's property 8 raises nothing (the health's side is `creature_dead`'s own check).
-    pub(crate) fn mana_changed(&mut self, o: u32, p: i32, old: f32) {
-        use std::cmp::Ordering::Greater;
-        // The old value strictly above 0 (FCOM, TEST AH,5 / JP at 0x006AFC21): a NaN compares unordered and goes no further.
-        if p != MANA_STAMINA || old.partial_cmp(&0.0) != Some(Greater) {
-            return;
-        }
-        if !self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-            return;
-        }
-        let Some(now) = self.property(o, MANA_STAMINA, crate::world::properties::CURRENT) else {
-            return;
-        };
-        // The current at or below 0 (FCOMP, TEST AH,1 / JNZ at 0x006AFC30): above it, or a NaN (unordered sets C0), is not.
-        if matches!(now.partial_cmp(&0.0), Some(Greater) | None)
-            || crate::scripting::events::gated(&*self.world, o, MANA_STAM_DEPLETED)
-        {
-            return;
-        }
-        crate::game::creature_update::raise(self.world, o, MANA_STAM_DEPLETED, Vec::new());
-    }
-
-    /// Adds to an object's property as the engine's own callers do (the effects'): the health handler's flag 0. The
-    /// passives' modifiers pass 1 (`apply_passive`), as an item's stats do (`ApplyItemStats` 0x0071B3C0, `add_stat_modifiers`).
-    pub(crate) fn update_property(&mut self, o: u32, p: i32, kind: i32, delta: f32) {
-        self.update_property_flagged(o, p, kind, delta, false);
-    }
-
-    /// `UpdateCreatureProperty` (0x006699C0): the same with the flag 1 (`PUSH 1` at 0x00669A61 before `AddModifier`
-    /// 0x0071B2D0 for kind 4, at 0x00669A87 before `AddToCurrent` 0x0071B370 for kind 3; any other kind returns at
-    /// 0x00669A57).
-    ///
-    /// `CCCreatureStats::AddModifier` (0x0071B2D0) and `AddToCurrent` (0x0071B370) work the same way. Each reads property
-    /// `p`'s current (`CreatureProperties::GetCurrent`, 0x0071B2E2), adds to it (`CreatureProperties::AddModifier`
-    /// 0x0071A800 or `AddCurrent` 0x0071A710), then hands the old current to `NotifyPropertyChanged(p, old, flag)`
-    /// (0x0071B30B). Another kind reaches neither setter, so it neither writes nor notifies.
-    pub(crate) fn update_property_flagged(&mut self, o: u32, p: i32, kind: i32, delta: f32, flag: bool) {
-        use crate::world::properties::{CURRENT, MODIFIER};
-        let rows = self.property_rows();
-        if p >= crate::world::properties::PARTY_FIRST || !matches!(kind, CURRENT | MODIFIER) {
-            // A simple property takes no update of a base or total, as the creature's own (properties::update).
-            return;
-        }
-        let old = self.property(o, p, CURRENT).unwrap_or(0.0);
-        if let Some(x) = self.world.get_mut(o) {
-            crate::world::properties::update(&rows, x, p, kind, delta);
-        }
-        self.notify_property_changed(o, p, old, flag);
-    }
-
-    /// `CCCreature::OnHealthChanged` (0x006BC4B0), run by every write of a health's current (`NotifyPropertyChanged`
-    /// 0x00719A00, from `SetCurrent` at 0x00719A25): `flag` is the writer's, `was_dead` the old float's side of 0 as the
-    /// caller compared it. The new health is `GetHealth` (slot 0x120, 0x006BC4BE), the current truncated: `creature_dead`.
-    /// - Old health above 0 and new at or below (0x006BC4EC): [`Self::creature_died`].
-    /// - Old at or below 0 and new above (0x006BC586): [`Self::creature_revived`].
-    /// - Neither (both alive, both dead): nothing (0x006BC662).
-    ///
-    /// A CCCreature method: anything else is not handled. `SetMaxHealth` (0x0065A330) is not a writer that arrives here: its
-    /// slot's own `SetCurrent` does not notify ([`Self::set_health`]).
-    pub(crate) fn health_changed(&mut self, o: u32, was_dead: bool, flag: bool) {
-        if !self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-            return;
-        }
-        match (was_dead, self.world.creature_dead(o)) {
-            (false, true) => self.creature_died(o, flag),
-            (true, false) => self.creature_revived(o, flag),
-            _ => {}
-        }
-    }
-
-    /// The death branch of `OnHealthChanged` (0x006BC4EC to 0x006BC567), in the exe's order: with the flag and not immortal
-    /// (slot 0x168, `IsImmortal` 0x006A3750, at 0x006BC503), `ApplyDeathEffect` (slot 0x50, 0x007A1A40, at 0x006BC512: a
-    /// death effect of duration type 6, the creature its own creator, int 0 = 1); `ClearPerceptionList` (0x006B8D20, at
-    /// 0x006BC516); for a party member (+0x4F8, 0x006BC521) the party's tracking again (`UpdateSurvival` 0x00631F30, at
-    /// 0x006BC533); slot 0x1B8 with 0 (`SetGlow` 0x006A1B80 at 0x006BC544, black: the host's glow, drawn from state); and,
-    /// unless a SimulateDeath effect is held (`HasSimulateDeath(0)` 0x0079FD80 at 0x006BC54D), slot 0x78
-    /// (`SEffectsHolder_OnDeath` 0x006B3620, [`crate::game::effects::death::on_death`]).
-    fn creature_died(&mut self, o: u32, flag: bool) {
-        if flag && crate::world::creature::immortal::is_immortal(self.world, o) == 0 {
-            self.apply_death_effect(o); // slot 0x50 at 0x006BC512
-        }
-        self.clear_perception_list(o); // CALL 0x006B8D20 at 0x006BC516
-        if crate::game::party::membership::in_party(self.world, o) {
-            self.refresh_survival(); // CALL 0x00631F30 at 0x006BC533
-        }
-        if !self
-            .world
-            .get(o)
-            .is_some_and(crate::game::effects::death::has_simulate_death)
-        {
-            crate::game::effects::death::on_death(self.world, o); // slot 0x78 at 0x006BC561
-        }
-    }
-
-    /// The revive branch of `OnHealthChanged` (0x006BC586 to 0x006BC65B), in the exe's order: the hard `ClearAllCommands(1, 0)`
-    /// (0x0073C930 at 0x006BC58C: static commands survive, so the death's ExecuteEffect stays current); with the flag the death
-    /// effects removed (slot 0x54, `RemoveDeathEffects` 0x007A0D30, at 0x006BC5A1: each effect of duration type 6, with its
-    /// REMOVE_EFFECT); the dead time (+0xC88, decay.rs) back to 0 (0x006BC5A9); for a party member the party's tracking again
-    /// (0x006BC5C5); with an area (slot 0xA0 at 0x006BC5D4) `RefreshTriggerMembership` (0x006B2F70 at 0x006BC5E4: the revived
-    /// creature's regions found in the call; [`crate::game::combat::aoe::refresh_trigger_membership`] returns itself for no area);
-    /// `CREATURE_SPAWN_DEAD` 1 made 0 (0x006BC60B, 0x006BC631); `CCObject::RemoveInnateType2Effects` (0x0069B830 at 0x006BC638,
-    /// ID 14237: the valid innate effects of type 2, matchers 0x00651810 = 2, 0x00695400 = 5, 0x006953E0 = 0); and, unless a
-    /// SimulateDeath effect is held (`HasSimulateDeath(0)` 0x0079FD80 at 0x006BC644), slot 0x7C (`OnRevive` 0x006B3690,
-    /// [`crate::game::effects::death::on_revive`]: the look-at enabled and the AI level chosen again).
-    fn creature_revived(&mut self, o: u32, flag: bool) {
-        self.world.clear_all_commands_hard(o); // CALL 0x0073C930 at 0x006BC58C
-        if flag {
-            self.remove_death_effects(o); // slot 0x54 at 0x006BC5A1
-        }
-        if let Some(x) = self.world.get_mut(o) {
-            x.creature.decay.dead_ms = 0.0; // +0xC88 at 0x006BC5A9
-        }
-        if crate::game::party::membership::in_party(self.world, o) {
-            self.refresh_survival(); // CALL 0x00631F30 at 0x006BC5C5
-        }
-        crate::game::combat::aoe::refresh_trigger_membership(self.world, o); // CALL 0x006B2F70 at 0x006BC5E4
-        if let Some(x) = self.world.get_mut(o)
-            && x.locals.ints.get(crate::game::effects::death::SPAWN_DEAD) == Some(&1)
-        {
-            x.locals.set_int(crate::game::effects::death::SPAWN_DEAD, 0); // CALL 0x00703DB0 at 0x006BC631
-        }
-        self.remove_markers(o); // CALL 0x0069B830 at 0x006BC638
-        if !self
-            .world
-            .get(o)
-            .is_some_and(crate::game::effects::death::has_simulate_death)
-        {
-            crate::game::effects::death::on_revive(self.world, o); // slot 0x7C at 0x006BC655
-        }
-    }
-
-    /// `ClearPerceptionList` (0x006B8D20): the perception list (+0xC18) and the pending list (+0xC28) emptied.
-    pub(crate) fn clear_perception_list(&mut self, o: u32) {
-        if let Some(c) = self.creature_data_mut(o) {
-            c.perceived.clear();
-            c.pending.clear();
-        }
-    }
-
-    /// The effects holder's slot 0x54 (`SEffectsHolder::RemoveDeathEffects` 0x007A0D30, through `RemoveMatchingEffects` with the
-    /// protection off): every effect of duration type DEATH (matcher 0x00695400,
-    /// 6) removed, each with its REMOVE_EFFECT (read in Ghidra, 2026-10-19). Without it a resurrected creature stayed `IsDying`
-    /// and its COMMAND_COMPLETE was discarded.
-    pub(crate) fn remove_death_effects(&mut self, o: u32) {
-        let ids: Vec<i32> = self
-            .world
-            .get(o)
-            .map(|x| {
-                x.effects
-                    .valid()
-                    .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)
-                    .map(|e| e.id)
-                    .collect()
-            })
-            .unwrap_or_default();
-        for id in ids {
-            self.remove_effect(o, id);
-        }
-    }
-
     pub(crate) fn creature_data(&self, o: u32) -> Option<&CreatureData> {
         self.world.get(o).map(|o| &o.creature)
-    }
-
-    fn creature_data_mut(&mut self, o: u32) -> Option<&mut CreatureData> {
-        self.world.get_mut(o).map(|o| &mut o.creature)
     }
 
     /// A creature's own data; none for any other object (the exe's handlers find the creature

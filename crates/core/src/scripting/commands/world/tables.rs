@@ -1105,7 +1105,7 @@ mod get_m2da_rows_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let b = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().creature.perceived.push(b);
+        w.get_mut(c).unwrap().creature.perception.insert(b);
         w.get_mut(c).unwrap().creature.regions.push(b);
         for command in PERCEIVING_OR_IN_AOE {
             assert_eq!(
@@ -1131,9 +1131,9 @@ mod get_m2da_rows_tests {
         let b = creature(&mut w, area, 0, Vec3::ZERO);
         let d = creature(&mut w, area, 0, Vec3::ZERO);
         assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, b), [Value::Int(0)]);
-        w.get_mut(c).unwrap().creature.perceived.extend([b, d]);
+        w.get_mut(c).unwrap().creature.perception.extend([b, d]);
         assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, b), [Value::Int(1)]);
-        w.get_mut(c).unwrap().creature.perceived.retain(|&x| x != b);
+        w.get_mut(c).unwrap().creature.perception.remove(b);
         assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, b), [Value::Int(0)]);
         assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, d), [Value::Int(1)]);
     }
@@ -1147,7 +1147,7 @@ mod get_m2da_rows_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let gone = 0x7FFF_0000;
-        w.get_mut(c).unwrap().creature.perceived.extend([p, gone]);
+        w.get_mut(c).unwrap().creature.perception.extend([p, gone]);
         assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, p), [Value::Int(1)]);
         assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, gone), [Value::Int(1)]);
         assert_eq!(
@@ -1166,7 +1166,7 @@ mod get_m2da_rows_tests {
         let aoe = w.add(ObjectType::AreaOfEffect, "a", "a", area, Vec3::ZERO);
         let seen = creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(c).unwrap().creature.regions.push(aoe);
-        w.get_mut(c).unwrap().creature.perceived.push(seen);
+        w.get_mut(c).unwrap().creature.perception.insert(seen);
         assert_eq!(perceiving_or_in_aoe(&mut w, IS_IN_AOE, c, aoe), [Value::Int(1)]);
         assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, aoe), [Value::Int(0)]);
         assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, seen), [Value::Int(1)]);
@@ -1198,7 +1198,7 @@ mod get_m2da_rows_tests {
         let b = creature(&mut w, area, 0, Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let x = w.get_mut(p).unwrap();
-        x.creature.perceived.push(b);
+        x.creature.perception.insert(b);
         x.creature.regions.push(b);
         for command in PERCEIVING_OR_IN_AOE {
             for o in [p, area, w.module(), w.party(), 0x7FFF_0000] {
@@ -1219,7 +1219,7 @@ mod get_m2da_rows_tests {
         let b = creature(&mut w, area, 0, Vec3::ZERO);
         for command in PERCEIVING_OR_IN_AOE {
             assert_eq!(perceiving_or_in_aoe(&mut w, command, c, b).len(), 1);
-            w.get_mut(c).unwrap().creature.perceived.push(b);
+            w.get_mut(c).unwrap().creature.perception.insert(b);
             w.get_mut(c).unwrap().creature.regions.push(b);
             assert_eq!(perceiving_or_in_aoe(&mut w, command, c, b).len(), 1);
             assert_eq!(perceiving_or_in_aoe(&mut w, command, OBJECT_INVALID, b).len(), 1);

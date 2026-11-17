@@ -122,7 +122,7 @@ impl Functions<'_> {
                     o.appearance = t.appearance;
 
                     if let Some(range) = t.perception_range {
-                        o.creature.perception_range = range;
+                        o.creature.perception.set_range(range);
                     }
                     crate::world::area::load_template_dialog(o, &t.dialog);
                 }

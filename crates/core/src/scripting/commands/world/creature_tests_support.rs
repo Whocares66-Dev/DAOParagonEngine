@@ -54,13 +54,13 @@ pub(crate) mod tests {
         w.get_mut(me).unwrap().state.insert("group", GROUP_PC);
         let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::new(5.0, 0.0, 0.0));
         w.get_mut(other).unwrap().state.insert("group", group);
-        w.get_mut(me).unwrap().creature.perceived = vec![other];
-        w.get_mut(other).unwrap().creature.perceived = vec![me];
+        w.get_mut(me).unwrap().creature.perception.replace([other]);
+        w.get_mut(other).unwrap().creature.perception.replace([me]);
         (w, me, other)
     }
 
     pub(crate) fn pending_of(w: &World, id: u32) -> Vec<u32> {
-        w.get(id).unwrap().creature.pending.clone()
+        w.get(id).unwrap().creature.perception.pending().to_vec()
     }
 
     /// Fixture: the attribute Health regenerates by out of combat (properties.gda's NonCombatEffect).

@@ -263,7 +263,7 @@ impl Functions<'_> {
             return none;
         }
         let (area, at) = (me.area, me.position);
-        let range = match me.creature.perception_range {
+        let range = match me.creature.perception.range() {
             r if r > 0.0 => r,
             _ => crate::game::combat::perception::DEFAULT_RANGE,
         };

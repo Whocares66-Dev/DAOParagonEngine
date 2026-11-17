@@ -480,7 +480,7 @@ fn combat_state(world: &World, o: u32) -> i32 {
 /// perception set (+0xC18); with either missing (a null pointer, 0x00760945-0x0076094F) it is taken as perceived.
 pub fn leader_perceives(world: &World, leader: u32, follower: u32) -> bool {
     match (world.get(leader), world.get(follower)) {
-        (Some(l), Some(_)) => l.creature.perceived.contains(&follower),
+        (Some(l), Some(_)) => l.creature.perception.perceives(follower),
         _ => true,
     }
 }
@@ -1160,7 +1160,7 @@ mod tests {
         for i in 0..n {
             let f = w.add(ObjectType::Creature, &format!("f{i}"), "", area, at);
             crate::game::party::membership::set_follower_state(&mut w, f, ACTIVE);
-            w.get_mut(hero).unwrap().creature.perceived.push(f);
+            w.get_mut(hero).unwrap().creature.perception.insert(f);
             followers.push(f);
         }
         (w, followers)
@@ -2000,10 +2000,10 @@ mod tests {
     fn leader_perceives_0x00760940_not_a_follower_out_of_its_set() {
         let (mut w, f) = party(2, Vec3::new(0.0, -12.0, 0.0));
         let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perceived.retain(|&o| o != f[0]);
+        w.get_mut(hero).unwrap().creature.perception.remove(f[0]);
         assert!(!leader_perceives(&w, hero, f[0]));
         assert!(leader_perceives(&w, hero, f[1]), "the other is still in it");
-        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(hero).unwrap().creature.perception.forget_all();
         assert!(!leader_perceives(&w, hero, f[1]));
     }
 
@@ -2013,8 +2013,8 @@ mod tests {
     fn leader_perceives_0x00760940_asks_the_leaders_set() {
         let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
         let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perceived.clear();
-        w.get_mut(f[0]).unwrap().creature.perceived.push(hero);
+        w.get_mut(hero).unwrap().creature.perception.forget_all();
+        w.get_mut(f[0]).unwrap().creature.perception.insert(hero);
         assert!(
             !leader_perceives(&w, hero, f[0]),
             "only the follower perceives the leader"
@@ -2027,7 +2027,7 @@ mod tests {
     fn leader_perceives_0x00760940_with_no_leader_is_true() {
         let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
         let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(hero).unwrap().creature.perception.forget_all();
         assert!(leader_perceives(&w, MISSING, f[0]));
     }
 
@@ -2037,7 +2037,7 @@ mod tests {
     fn leader_perceives_0x00760940_with_no_follower_is_true() {
         let (w, _) = party(1, Vec3::new(0.0, -12.0, 0.0));
         let hero = w.hero();
-        assert!(!w.get(hero).unwrap().creature.perceived.contains(&MISSING));
+        assert!(!w.get(hero).unwrap().creature.perception.perceives(MISSING));
         assert!(leader_perceives(&w, hero, MISSING));
         assert!(leader_perceives(&w, MISSING, MISSING));
     }
@@ -2650,7 +2650,7 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
         let hero = w.hero();
         w.get_mut(hero).unwrap().position = Vec3::new(4.0, 4.0, 0.0);
-        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(hero).unwrap().creature.perception.forget_all();
         let safe = Vec3::new(6.0, 4.0, 0.0);
         let grid = SlotGrid::new(None, false, crate::world::placement::SafeSearch::Found(safe));
         follow_with(&mut w, &grid);
@@ -2672,7 +2672,7 @@ mod tests {
     fn slot_location_0x007605b0_the_far_behind_jump_keeps_its_slot_with_a_straight_walk() {
         let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
         let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(hero).unwrap().creature.perception.forget_all();
         let grid = SlotGrid::new(
             None,
             true,
@@ -2710,7 +2710,7 @@ mod tests {
     fn slot_location_0x007605b0_the_far_behind_jump_of_a_follower_in_no_area_asks_no_grid() {
         let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
         let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(hero).unwrap().creature.perception.forget_all();
         w.get_mut(f[0]).unwrap().area = crate::scripting::value::OBJECT_INVALID;
         let grid = SlotGrid::new(
             None,
@@ -2794,12 +2794,12 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -(standing - 0.1), 0.0));
         let hero = w.hero();
         assert!(!moves_with_half_metre_spaces(&mut w, f[0], hero, 2));
-        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(hero).unwrap().creature.perception.forget_all();
         assert!(
             !moves_with_half_metre_spaces(&mut w, f[0], hero, 2),
             "unperceived, but near"
         );
-        w.get_mut(hero).unwrap().creature.perceived.push(f[0]);
+        w.get_mut(hero).unwrap().creature.perception.insert(f[0]);
         w.get_mut(f[0]).unwrap().position = Vec3::new(0.0, -(standing + 0.1), 0.0);
         assert!(moves_with_half_metre_spaces(&mut w, f[0], hero, 2));
         // A walking leader, its path ending where it stands: 2 m less.
@@ -2831,7 +2831,7 @@ mod tests {
     fn should_move_0x00760980_the_leaders_deathblow_holds_every_follower() {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(hero).unwrap().creature.perception.forget_all();
         assert!(moves(&mut w, f[0]));
         w.get_mut(hero).unwrap().current = Some(CommandData {
             kind: DEATHBLOW,
@@ -2903,7 +2903,7 @@ mod tests {
             ..CommandData::default()
         });
         assert!(!moves(&mut w, f[0]));
-        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(hero).unwrap().creature.perception.forget_all();
         assert!(moves(&mut w, f[0]));
     }
 
@@ -2915,7 +2915,7 @@ mod tests {
         let hero = w.hero();
         w.get_mut(f[0]).unwrap().state.insert("combat_state", 2);
         assert!(!moves(&mut w, f[0]));
-        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(hero).unwrap().creature.perception.forget_all();
         assert!(moves(&mut w, f[0]));
     }
 
@@ -2925,7 +2925,7 @@ mod tests {
     fn should_move_0x00760980_far_behind_needs_neither_in_combat_and_the_follower_alive() {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(hero).unwrap().creature.perception.forget_all();
         w.get_mut(f[0]).unwrap().current = Some(CommandData {
             kind: crate::game::commands::WAIT,
             ..CommandData::default()
@@ -2950,7 +2950,7 @@ mod tests {
         let other = w.add(ObjectType::Area, "other", "", w.module(), Vec3::ZERO);
         w.get_mut(f[0]).unwrap().area = other;
         assert!(!moves(&mut w, f[0]));
-        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(hero).unwrap().creature.perception.forget_all();
         assert!(moves(&mut w, f[0]));
     }
 
@@ -3084,7 +3084,7 @@ mod tests {
     fn far_behind_it_jumps_to_its_arrival_slot() {
         let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
         let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(hero).unwrap().creature.perception.forget_all();
         w.get_mut(hero).unwrap().set_facing(30.0);
         let wait = CommandData {
             kind: crate::game::commands::WAIT,
@@ -3113,7 +3113,7 @@ mod tests {
         let (mut w, f) = party(1, Vec3::ZERO);
         let hero = w.hero();
         w.get_mut(hero).unwrap().position = Vec3::new(0.0, -20.0, 0.0);
-        w.get_mut(f[0]).unwrap().creature.perceived.push(hero);
+        w.get_mut(f[0]).unwrap().creature.perception.insert(hero);
         set_selection(&mut w, f[0], false);
         assert_eq!(controlled(&w), f[0]);
         crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, hero, false);
@@ -3178,7 +3178,7 @@ mod tests {
         assert_eq!(goal(&w, f[0]).unwrap().1, Vec3::new(-1.5, -1.0, 0.0));
         // Out of perception and fighting: not jumped either.
         let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
-        w.get_mut(w.hero()).unwrap().creature.perceived.clear();
+        w.get_mut(w.hero()).unwrap().creature.perception.forget_all();
         w.get_mut(f[0]).unwrap().state.insert("combat_state", 1);
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, f[0]), None);
@@ -3295,7 +3295,7 @@ mod tests {
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;
         let mouse = w.add(ObjectType::Creature, "mouse", "", area, Vec3::new(0.0, -20.0, 0.0));
-        w.get_mut(hero).unwrap().creature.perceived.push(mouse);
+        w.get_mut(hero).unwrap().creature.perception.insert(mouse);
         crate::game::party::membership::add_non_party_follower(&mut w, mouse);
         follow_update(&mut commands(&mut w), None);
         let spot = |s: usize| Vec3::new(WALKING[s].0, WALKING[s].1, 0.0);
@@ -3321,7 +3321,7 @@ mod tests {
                     area,
                     Vec3::new(0.0, -20.0, 0.0),
                 );
-                w.get_mut(hero).unwrap().creature.perceived.push(m);
+                w.get_mut(hero).unwrap().creature.perception.insert(m);
                 crate::game::party::membership::add_non_party_follower(&mut w, m);
                 m
             })
@@ -3518,7 +3518,7 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;
-        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(hero).unwrap().creature.perception.forget_all();
         w.get_mut(hero).unwrap().set_facing(30.0);
         let wait = |is_static| CommandData {
             kind: crate::game::commands::WAIT,
@@ -3571,7 +3571,7 @@ mod tests {
             Vec3::new(0.0, -20.0, 0.0),
         );
         let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perceived.push(mouse);
+        w.get_mut(hero).unwrap().creature.perception.insert(mouse);
         crate::game::party::membership::add_non_party_follower(&mut w, mouse);
         // SetFollowPartyLeader can't stop it: it has no follower entry.
         crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, mouse, false);

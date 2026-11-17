@@ -5366,7 +5366,7 @@ pub(crate) mod tests {
         let f = creature(&mut w, area, 0, Vec3::ZERO);
         set_health(&mut w, f, 10.0);
         crate::game::party::membership::set_follower_state(&mut w, f, crate::game::party::membership::ACTIVE);
-        w.get_mut(hero).unwrap().creature.perceived.push(f);
+        w.get_mut(hero).unwrap().creature.perception.insert(f);
         w.get_mut(f).unwrap().creature.timers.party_byte = true;
         assert_eq!(crate::game::party::selection::controlled(&w), hero);
         w.add_command(

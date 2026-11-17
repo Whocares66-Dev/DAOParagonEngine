@@ -18,7 +18,7 @@ impl Functions<'_> {
         let a = m.pop_object()?;
         let b = m.pop_object()?;
         let creature = |id| self.world.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
-        let yes = creature(a) && self.creature_data(a).is_some_and(|c| c.perceived.contains(&b));
+        let yes = creature(a) && self.creature_data(a).is_some_and(|c| c.perception.perceives(b));
         m.push(Value::Int(yes.into()));
         Ok(())
     }
@@ -70,7 +70,7 @@ impl Functions<'_> {
             (Some(x), Some(y)) => {
                 let d = crate::game::combat::perception::distance_2d(x.position, y.position); // CALL 0x0067A000 at 0x006A2C88
                 a != b
-                    && !x.creature.perceived.contains(&b)
+                    && !x.creature.perception.perceives(b)
                     // The perceiver's area, `CCObject::Area` (0x00695180) as the handler finds it (0x0065A80C)
                     // and hands it on (0x006A2BB9: none, 0), and the other in it (+0x254, 0x006A2BF2).
                     && self.world.area(a).is_some()
@@ -106,7 +106,7 @@ impl Functions<'_> {
         let mut list = self
             .creature_data(o)
             .filter(|_| self.is_creature(o))
-            .map_or(Vec::new(), |c| c.perceived.clone());
+            .map_or(Vec::new(), |c| c.perception.perceived().collect());
         list.sort_unstable();
         let found = list
             .into_iter()

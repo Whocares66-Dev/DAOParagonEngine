@@ -115,7 +115,7 @@ pub(crate) fn party_of(n: usize, at: Vec3) -> (crate::world::World, Vec<u32>) {
         .map(|_| {
             let m = creature(&mut w, area, 0, at);
             set_follower_state(&mut w, m, 1);
-            w.get_mut(hero).unwrap().creature.perceived.push(m);
+            w.get_mut(hero).unwrap().creature.perception.insert(m);
             m
         })
         .collect();

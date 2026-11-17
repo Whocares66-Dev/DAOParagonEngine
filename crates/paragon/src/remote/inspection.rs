@@ -142,7 +142,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "properties": properties,
         "abilities": abilities,
         // sf-objects: its perception list and modal abilities on (paragon-core's combat.rs).
-        "perceived": o.creature.perceived,
+        "perceived": o.creature.perception.perceived().collect::<Vec<_>>(),
         // Its threat table, [enemy, value] in the order the AI reads it (GetThreatEnemy, GetThreatValueByObjectID).
         "threat": o.creature.threat,
         "modal": o.creature.modal,

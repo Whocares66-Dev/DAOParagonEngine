@@ -20,8 +20,10 @@
 //!   where the ambient flag is clear;
 //! - V8g the heartbeat, and V8h the head of the commands' step ([`after_statue_block`]), then the host's command step.
 //!
-//! The host's parts sit between these calls because they need its own data (walkers, clips, the animation player), which
-//! [`CreatureHost`] gives where the core asks for it. The approach countdown (`TickApproachTimer` 0x006A2D10, between the
+//! One creature's update is an [`UpdateRun`]: its `next` runs the core's parts in this order up to each part only the host
+//! can run ([`HostPart`]: the twitch, the statue block's host part, the commands' step), which need the host's own data
+//! (walkers, clips, the animation player); [`CreatureHost`] gives what the core's parts ask of the host. The app's world
+//! pass and [`update_creatures`] (a host with no parts of its own) drive the same run, so the order is written once. The approach countdown (`TickApproachTimer` 0x006A2D10, between the
 //! threat table and the roam check, its one caller 0x006BE7F5) is ticked in the host's part of the statue block
 //! (scripting/abilities.rs `tick_approach`), where the countdown's state is kept.
 //!
@@ -209,16 +211,145 @@ pub fn update_out_of_turn(world: &mut World, id: u32) {
     });
 }
 
+/// The parts of a creature's update that only the host can run (its animation, its movement and its commands' bodies), at
+/// which [`UpdateRun::next`] stops, in the update's order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostPart {
+    /// The idle twitch (`UpdateIdleTwitch` 0x006AB6E0): after the ambient branch where the update's ambient flag is set
+    /// (0x006BE6D2), at the statue block's end where it is clear (0x006BE884).
+    Twitch,
+    /// The host's part of the statue block, after the melee rings: the approach timer (`TickApproachTimer` 0x006A2D10) and,
+    /// for the controlled creature, the party's update (`CCParty::Update` 0x00630F60 at 0x006BE876).
+    Statue,
+    /// The commands' step past its head (`StepCommands` 0x0073D320 at 0x006BE958): the command carried out.
+    Step,
+}
+
+/// Where a creature's update stands between two of the host's parts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    /// Its head and the ambient branch are to run.
+    Head,
+    /// The effects, the corpse, perception and the statue block are to run.
+    Effects,
+    /// The statue block's host part has run; the twitch's second place is next.
+    StatueEnd,
+    /// The heartbeat and the head of the commands' step are to run.
+    Heartbeat,
+    /// Its step has run, or its head returned.
+    Over,
+}
+
+/// One creature's update (`CCCreature::Update` 0x006BE4B0) as it runs: the core's parts in the exe's order, stopping at each
+/// part the host runs ([`HostPart`]). The update's order is written here and nowhere else: the host calls
+/// [`UpdateRun::next`] and runs the part it answers until it answers none.
+#[derive(Clone, Copy, Debug)]
+pub struct UpdateRun {
+    id: u32,
+    owed: Option<Owed>,
+    turn: Option<Turn>,
+    stage: Stage,
+}
+
+impl UpdateRun {
+    /// A creature's update at its turn of the pass ([`crate::ai::ai_slice::next_creature`]).
+    pub fn at_turn(id: u32) -> Self {
+        Self {
+            id,
+            owed: None,
+            turn: None,
+            stage: Stage::Head,
+        }
+    }
+
+    /// An update called out of the pass's order ([`update_out_of_turn`]), run whole at the head of the next pass with the
+    /// time and the mode it was called with.
+    pub fn owed(owed: Owed) -> Self {
+        Self {
+            id: owed.id,
+            owed: Some(owed),
+            turn: None,
+            stage: Stage::Head,
+        }
+    }
+
+    /// The creature updated.
+    pub fn id(&self) -> u32 {
+        self.id
+    }
+
+    /// Its turn, decided at its head: none before the first [`UpdateRun::next`], or where the head returned.
+    pub fn turn(&self) -> Option<Turn> {
+        self.turn
+    }
+
+    /// The core's parts of the update up to the host's next part, which it answers; none once the update is over, an owed
+    /// update then handed back to the pass. What the scripts the parts ran did is logged in `done`.
+    pub fn next(
+        &mut self,
+        f: &mut Functions<'_>,
+        frame: &Frame,
+        host: &dyn CreatureHost,
+        done: &mut Dispatched,
+    ) -> Option<HostPart> {
+        loop {
+            match (self.stage, self.turn) {
+                (Stage::Head, _) => {
+                    self.turn = match &self.owed {
+                        Some(owed) => owed_part(f, frame, owed, done),
+                        None => ambient_part(f, frame, self.id, done), // CALL 0x0064B169
+                    };
+                    self.stage = if self.turn.is_some() {
+                        Stage::Effects
+                    } else {
+                        Stage::Over
+                    };
+                    if self.turn.is_some_and(|t| t.twitch_in_ambient()) {
+                        return Some(HostPart::Twitch);
+                    }
+                }
+                (Stage::Effects, Some(turn)) => {
+                    match &self.owed {
+                        Some(owed) => owed_statue_block(f, frame, owed, turn, host),
+                        None => statue_block(f, frame, turn, host),
+                    }
+                    self.stage = Stage::StatueEnd;
+                    if turn.statue_block {
+                        return Some(HostPart::Statue);
+                    }
+                }
+                (Stage::StatueEnd, Some(turn)) => {
+                    self.stage = Stage::Heartbeat;
+                    if turn.twitch_in_statue_block() {
+                        return Some(HostPart::Twitch);
+                    }
+                }
+                (Stage::Heartbeat, Some(_)) => {
+                    after_statue_block(f, frame, self.id, done);
+                    self.stage = Stage::Over;
+                    return Some(HostPart::Step);
+                }
+                (Stage::Effects | Stage::StatueEnd | Stage::Heartbeat, None) | (Stage::Over, _) => {
+                    if let Some(owed) = self.owed.take() {
+                        end_owed(f.world, &owed);
+                    }
+                    self.stage = Stage::Over;
+                    return None;
+                }
+            }
+        }
+    }
+}
+
 /// The updates called out of the pass's order since the last pass ([`update_out_of_turn`]), in the order they were called:
-/// the host runs each whole ([`owed_part`], [`owed_statue_block`], [`after_statue_block`], its own parts between them as in
-/// a turn of the pass, then [`end_owed`]) once the pass is begun and before it takes its first creature.
+/// the host runs each whole ([`UpdateRun::owed`]) once the pass is begun and before it takes its first creature.
 pub fn take_owed(world: &mut World) -> Vec<Owed> {
     std::mem::take(&mut world.owed_updates)
 }
 
 /// [`ambient_part`] of an owed update: its blocks decided (the head was passed at the call; `None` only for a creature gone
 /// or made inactive since), the creature due with the time its timer read at the call, then the ambient branch.
-pub fn owed_part(f: &mut Functions<'_>, frame: &Frame, owed: &Owed, done: &mut Dispatched) -> Option<Turn> {
+fn owed_part(f: &mut Functions<'_>, frame: &Frame, owed: &Owed, done: &mut Dispatched) -> Option<Turn> {
     let id = owed.id;
     if !f
         .world
@@ -238,13 +369,13 @@ pub fn owed_part(f: &mut Functions<'_>, frame: &Frame, owed: &Owed, done: &mut D
 }
 
 /// [`statue_block`] of an owed update: perception only where the mode at the call perceived.
-pub fn owed_statue_block(f: &mut Functions<'_>, frame: &Frame, owed: &Owed, turn: Turn, host: &dyn CreatureHost) {
+fn owed_statue_block(f: &mut Functions<'_>, frame: &Frame, owed: &Owed, turn: Turn, host: &dyn CreatureHost) {
     let perception = frame.perception.as_ref().filter(|_| owed.perceives);
     statue_block_with(f, frame.frame_ms, perception, turn, host);
 }
 
 /// An owed update is over: the creature is the pass's again, to be taken at its own turn with the time since the call.
-pub fn end_owed(world: &mut World, owed: &Owed) {
+fn end_owed(world: &mut World, owed: &Owed) {
     world.slice.end_out_of_turn(owed.id);
 }
 
@@ -252,7 +383,7 @@ pub fn end_owed(world: &mut World, owed: &Owed) {
 /// none of its parts runs, the host's included), then the ambient branch where the flag is set
 /// ([`crate::game::creature_update::ambient`], its AMBIENT_CONTINUE run at once, logged in `done`). The host's twitch follows where
 /// the flag is set (0x006BE6D2), before the effects.
-pub fn ambient_part(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) -> Option<Turn> {
+fn ambient_part(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) -> Option<Turn> {
     let turn = turn_of(f.world, id)?;
     if turn.ambient
         && let Some(scripts) = f.scripts.as_deref_mut()
@@ -264,7 +395,7 @@ pub fn ambient_part(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Di
 
 /// The update of one creature from its effects through the statue block's melee rings (V8c to V8f), at its turn: each block
 /// run as its [`Turn`] says, the parts testing none of its conditions.
-pub fn statue_block(f: &mut Functions<'_>, frame: &Frame, turn: Turn, host: &dyn CreatureHost) {
+fn statue_block(f: &mut Functions<'_>, frame: &Frame, turn: Turn, host: &dyn CreatureHost) {
     statue_block_with(f, frame.frame_ms, frame.perception.as_ref(), turn, host);
 }
 
@@ -292,7 +423,12 @@ fn statue_block_with(
         let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
         let sight = |w: &World, a: u32, b: u32| host.sees(w, a, b);
         let rooms = |w: &World, id: u32| host.rooms_seen(w, id);
-        crate::game::combat::perception::perceive_one(f.world, perception, id, f.data, &view, &rooms, &sight);
+        let senses = crate::game::combat::perception::Senses {
+            view: &view,
+            rooms: &rooms,
+            sight: &sight,
+        };
+        crate::game::combat::perception::perceive_one(f.world, perception, id, f.data, senses);
     }
     if !turn.statue_block {
         return;
@@ -320,7 +456,7 @@ fn statue_block_with(
 /// `CCObject::StepCommands` 0x0073D320 at 0x006BE958): a command whose sub-actions a past step finished ends in success, its
 /// COMMAND_COMPLETE run at once ([`crate::scripting::events::end_finished_command`]), so the objects after it see what its handler did. The
 /// host's command step follows.
-pub fn after_statue_block(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
+fn after_statue_block(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
     crate::game::creature_update::heartbeat(f.world, id, frame.frame_ms);
     crate::scripting::events::end_finished_command(f.world, id);
     done.absorb(f.world.take_delivered_now()); // what the end's COMMAND_COMPLETE ran, for the pass's record
@@ -413,26 +549,14 @@ pub fn update_creatures(
     };
     // The updates called out of the pass's order since the last pass, each whole, before the levels' walk.
     for owed in take_owed(f.world) {
-        if let Some(turn) = owed_part(f, &frame, &owed, &mut done) {
-            owed_statue_block(f, &frame, &owed, turn, host);
-            after_statue_block(f, &frame, owed.id, &mut done);
-            step(f, owed.id);
-        }
-        end_owed(f.world, &owed);
+        run_whole(f, &frame, host, &mut UpdateRun::owed(owed), step, &mut done);
     }
     while let Some(id) = crate::ai::ai_slice::next_creature(f.world) {
         if f.world
             .get(id)
             .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
-            // `CCCreature::Update` returns at its head (0x006BE4D9-0x006BE51C): none of it runs, its step included.
-            let turn = ambient_part(f, &frame, id, &mut done); // CALL 0x0064B169
-            let Some(turn) = turn else {
-                continue;
-            };
-            statue_block(f, &frame, turn, host);
-            after_statue_block(f, &frame, id, &mut done);
-            step(f, id);
+            run_whole(f, &frame, host, &mut UpdateRun::at_turn(id), step, &mut done);
         } else {
             object_update(f, &frame, id, &mut done);
         }
@@ -440,6 +564,23 @@ pub fn update_creatures(
     // The module's area step follows the levels' walk (`CCModule::UpdateAreaList`, its CALL of UpdateStep at 0x005FE20D).
     update_step(f); // CALL 0x005FE20D
     done
+}
+
+/// A creature's update run whole for a host with no parts of its own: `step` stands for its commands' step, and its twitch
+/// and its statue block's part are nothing.
+fn run_whole(
+    f: &mut Functions<'_>,
+    frame: &Frame,
+    host: &dyn CreatureHost,
+    run: &mut UpdateRun,
+    step: &mut dyn FnMut(&mut Functions<'_>, u32),
+    done: &mut Dispatched,
+) {
+    while let Some(part) = run.next(f, frame, host, done) {
+        if part == HostPart::Step {
+            step(f, run.id());
+        }
+    }
 }
 
 #[cfg(test)]

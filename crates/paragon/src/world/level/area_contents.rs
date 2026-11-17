@@ -656,7 +656,7 @@ fn make_area_contents(
                     .perception_class
                     .and_then(|c| install.0.worksheet_cell(134, c, "PrimaryRange").ok()?.number())
                 {
-                    o.creature.perception_range = range as f32;
+                    o.creature.perception.set_range(range as f32);
                 }
             }
             placed.set_vars(&mut o.locals);

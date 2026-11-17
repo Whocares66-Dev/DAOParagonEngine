@@ -138,7 +138,7 @@ mod tests {
             ))
         };
         assert!(by_hostility(&mut w, 1, 5, 1).is_empty());
-        w.get_mut(me).unwrap().creature.perceived = vec![far_foe];
+        w.get_mut(me).unwrap().creature.perception.replace([far_foe]);
         assert_eq!(by_hostility(&mut w, 1, 5, 1), [O(far_foe)]);
         // Not asking for perceived: both foes, nearest first.
         assert_eq!(by_hostility(&mut w, 1, 5, 0), [O(foe), O(far_foe)]);

@@ -36,7 +36,7 @@ impl Functions<'_> {
         match self.world.get(o).map(|o| o.kind) {
             Some(ObjectType::Creature) => {
                 let rows = self.property_rows();
-                crate::game::combat::set_health(self.world, &rows, o, n); // slot +0x12C, 0x0065A388
+                crate::world::creature::life::set_health(self.world, &rows, o, n); // slot +0x12C, 0x0065A388
             }
             Some(ObjectType::Placeable) => {
                 if let Some(o) = self.world.get_mut(o) {

@@ -1151,7 +1151,7 @@ pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'
     let mut perceived = f
         .world
         .get(owner)
-        .map_or_else(Vec::new, |o| o.creature.perceived.clone());
+        .map_or_else(Vec::new, |o| o.creature.perception.perceived().collect::<Vec<_>>());
     perceived.sort_unstable();
     // The walk stops at the owner's own id (0x006AC908 `CMP ESI, EAX; JZ` out of the loop): an id after it is not marked.
     let bodies: Vec<(u32, Vec3, f32)> = perceived
@@ -2071,7 +2071,7 @@ mod tests {
         let attacker = creature(&mut world, Vec3::new(0.0, 5.0, 0.0));
         spot(&mut world, attacker, target, &|_| true).unwrap();
         let bystander = creature(&mut world, Vec3::new(0.0, -1.9, 0.0));
-        world.get_mut(target).unwrap().creature.perceived = vec![bystander];
+        world.get_mut(target).unwrap().creature.perception.replace([bystander]);
         refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
         assert_eq!(ring_facing(world.get(target).unwrap()), 0.0);
         assert_eq!(creatures_in_ring(&world, target, 0.0, FULL_TURN, false, 0), [bystander]);
@@ -2581,7 +2581,7 @@ mod tests {
         let a = creature(&mut world, Vec3::new(0.0, 5.0, 0.0));
         let held = spot(&mut world, a, target, &|_| true).unwrap();
         let near = creature(&mut world, Vec3::new(held.x * 0.9, held.y * 0.9, 0.0));
-        world.get_mut(target).unwrap().creature.perceived = vec![near];
+        world.get_mut(target).unwrap().creature.perception.replace([near]);
         refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
         let ring = &world.melee.by_target.get(&target).unwrap()[0];
         assert!(ring.body.contains(&near));
@@ -2599,7 +2599,7 @@ mod tests {
         let a = creature(&mut world, Vec3::new(0.0, 5.0, 0.0));
         let held = spot(&mut world, a, target, &|_| true).unwrap();
         let near = creature(&mut world, Vec3::new(held.x * 0.9, held.y * 0.9, 0.0));
-        world.get_mut(target).unwrap().creature.perceived = vec![near];
+        world.get_mut(target).unwrap().creature.perception.replace([near]);
         world.get_mut(target).unwrap().state.insert("statue", 1);
         refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
         assert!(!world.melee.by_target.get(&target).unwrap()[0].body.contains(&near));
@@ -3371,7 +3371,12 @@ mod tests {
         // A creature the target perceives, standing on the north place.
         let body = creature(&mut world, Vec3::new(0.0, 1.9, 0.0));
         let on_first = creature(&mut world, Vec3::new(held.x, held.y, 0.0));
-        world.get_mut(target).unwrap().creature.perceived = vec![body, on_first];
+        world
+            .get_mut(target)
+            .unwrap()
+            .creature
+            .perception
+            .replace([body, on_first]);
         refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
         // Another comes from the north: its own bearing's place is the body's, so it stands away.
         let a = creature(&mut world, Vec3::new(0.0, 5.0, 0.0));
@@ -3386,7 +3391,7 @@ mod tests {
         // A body far off covers nothing; one no longer perceived keeps its places until perception lets it go
         // (`ClearBody` 0x007CBBF0 for that id alone).
         let far = creature(&mut world, Vec3::new(30.0, 30.0, 0.0));
-        world.get_mut(target).unwrap().creature.perceived = vec![far];
+        world.get_mut(target).unwrap().creature.perception.replace([far]);
         refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
         let ring = &world.melee.by_target.get(&target).unwrap()[0];
         assert!(!ring.body.contains(&far) && ring.body.contains(&body));
@@ -3551,7 +3556,7 @@ mod tests {
         // It walks to its place, where the owner perceives it standing.
         let held = spot(&mut world, a, target, &|_| true).unwrap();
         world.get_mut(a).unwrap().position = Vec3::new(held.x, held.y, 0.0);
-        world.get_mut(target).unwrap().creature.perceived = vec![a];
+        world.get_mut(target).unwrap().creature.perception.replace([a]);
         refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
         let front = |w: &World| creatures_in_ring(w, target, -45.0, 45.0, false, 0).len();
         let back_left = |w: &World| creatures_in_ring(w, target, 225.0 - 35.0, 225.0 + 35.0, false, 0).len();
@@ -3652,7 +3657,7 @@ mod tests {
         spot(&mut world, attacker, target, &|_| true).unwrap();
         // A bystander the target perceives, on its south side, claiming nothing.
         let bystander = creature(&mut world, Vec3::new(0.0, -1.9, 0.0));
-        world.get_mut(target).unwrap().creature.perceived = vec![bystander];
+        world.get_mut(target).unwrap().creature.perception.replace([bystander]);
         refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
         assert_eq!(creatures_in_ring(&world, target, 0.0, 359.99, false, 0), [bystander]);
         assert!(creatures_in_ring(&world, target, 10.0, 10.0, false, 0).is_empty());
@@ -4106,7 +4111,12 @@ mod tests {
         spot(&mut world, attacker, target, &|_| true).unwrap();
         let north = creature(&mut world, Vec3::new(0.0, 1.9, 0.0));
         let east = creature(&mut world, Vec3::new(1.9, 0.0, 0.0));
-        world.get_mut(target).unwrap().creature.perceived = vec![north, east];
+        world
+            .get_mut(target)
+            .unwrap()
+            .creature
+            .perception
+            .replace([north, east]);
         refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
         assert_eq!(ring_facing(world.get(target).unwrap()), 0.0);
         assert_eq!(creatures_in_ring(&world, target, 350.0, 10.0, false, 0), [north]);
@@ -4172,7 +4182,7 @@ mod tests {
         let attacker = creature(&mut world, Vec3::new(0.0, -5.0, 0.0));
         spot(&mut world, attacker, target, &|_| true).unwrap();
         let east = creature(&mut world, Vec3::new(1.9, 0.0, 30.0));
-        world.get_mut(target).unwrap().creature.perceived = vec![east];
+        world.get_mut(target).unwrap().creature.perception.replace([east]);
         refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
         assert_eq!(creatures_in_ring(&world, target, 80.0, 100.0, false, 0), [east]);
         assert!(creatures_in_ring(&world, target, 260.0, 280.0, false, 0).is_empty());
@@ -4994,7 +5004,7 @@ mod tests {
         let attacker = creature(&mut world, Vec3::new(0.0, -5.0, 0.0));
         spot(&mut world, attacker, target, &|_| true).unwrap();
         let north = creature(&mut world, Vec3::new(0.0, 1.9, 0.0));
-        world.get_mut(target).unwrap().creature.perceived = vec![north];
+        world.get_mut(target).unwrap().creature.perception.replace([north]);
         refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
         assert_eq!(ring_facing(world.get(target).unwrap()), 0.0);
         // The first place going clockwise from north that the body does not cover: an arc of one degree inside each place.
@@ -5641,11 +5651,16 @@ mod tests {
         let target = claimed_target(&mut world);
         let high = creature(&mut world, Vec3::new(-1.8, 0.0, 0.0));
         assert!(low < target && target < high);
-        world.get_mut(target).unwrap().creature.perceived = vec![low, target, high];
+        world
+            .get_mut(target)
+            .unwrap()
+            .creature
+            .perception
+            .replace([low, target, high]);
         refresh_open(&mut world, target);
         assert_eq!(creatures_in_ring(&world, target, 0.0, 359.99, false, 0), [low]);
         // Without its own id in the set, both are walked.
-        world.get_mut(target).unwrap().creature.perceived = vec![low, high];
+        world.get_mut(target).unwrap().creature.perception.replace([low, high]);
         refresh_open(&mut world, target);
         let mut both = creatures_in_ring(&world, target, 0.0, 359.99, false, 0);
         both.sort_unstable();
@@ -5664,7 +5679,12 @@ mod tests {
         let missing = (1..u32::MAX).find(|id| world.get(*id).is_none()).unwrap();
         let mut perceived = vec![chest, missing, body];
         perceived.sort_unstable();
-        world.get_mut(target).unwrap().creature.perceived = perceived.into_iter().filter(|&i| i != target).collect();
+        world
+            .get_mut(target)
+            .unwrap()
+            .creature
+            .perception
+            .replace(perceived.into_iter().filter(|&i| i != target).collect::<Vec<u32>>());
         refresh_open(&mut world, target);
         assert_eq!(creatures_in_ring(&world, target, 0.0, 359.99, false, 0), [body]);
     }
@@ -5679,7 +5699,7 @@ mod tests {
             let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
             ask(&mut world, a, target, true).unwrap();
             let body = of_row(&mut world, row, Vec3::new(1.8, 0.0, 0.0));
-            world.get_mut(target).unwrap().creature.perceived = vec![body];
+            world.get_mut(target).unwrap().creature.perception.replace([body]);
             let mut f = Functions::new(&mut world);
             f.data = Some(&SPOT_TABLES);
             refresh_melee_ring(&mut f, target, &RingWalls::open());
@@ -5809,7 +5829,7 @@ mod tests {
         let other = creature(&mut world, Vec3::new(0.0, -5.0, 0.0));
         spot(&mut world, other, target, &|_| true).unwrap();
         world.get_mut(a).unwrap().position = Vec3::new(-1.8, 0.0, 0.0);
-        world.get_mut(target).unwrap().creature.perceived = vec![a];
+        world.get_mut(target).unwrap().creature.perception.replace([a]);
         refresh_open(&mut world, target);
         let (body, guard) = (|r: &Ring| r.body, |r: &Ring| r.guard);
         let (bodies, guards) = (held_by(&world, target, a, body), held_by(&world, target, a, guard));
@@ -7049,7 +7069,7 @@ mod tests {
         let a = creature(&mut world, Vec3::new(0.0, 5.0, 0.0));
         spot(&mut world, a, target, &|_| true).unwrap();
         let body = creature(&mut world, Vec3::new(0.1, 1.8, 0.0));
-        world.get_mut(target).unwrap().creature.perceived = vec![body];
+        world.get_mut(target).unwrap().creature.perception.replace([body]);
         refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
         let ring = &world.melee.by_target.get(&target).unwrap()[0];
         let n = ring.body.iter().filter(|b| **b == body).count() as i32;
@@ -7505,7 +7525,7 @@ mod melee_ring_tests {
                 body
             })
             .collect();
-        w.get_mut(target).unwrap().creature.perceived = ids.clone();
+        w.get_mut(target).unwrap().creature.perception.replace(ids.clone());
         (w, target, ids)
     }
 
@@ -7519,7 +7539,7 @@ mod melee_ring_tests {
     fn refresh_melee_ring_0x006ac510_marks_bodies_in_ascending_id() {
         let (mut w, target, ids) = target_with_bodies(&[Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)]);
         let (low, high) = (ids[0], ids[1]);
-        w.get_mut(target).unwrap().creature.perceived = vec![high, low];
+        w.get_mut(target).unwrap().creature.perception.replace([high, low]);
         refresh(&mut w, target, &RingWalls::open());
         let spot = melee_ring_spot(&mut Functions::new(&mut w), high, target, true, &|_| Some(0.0)).unwrap();
         assert!(
@@ -7552,8 +7572,18 @@ mod melee_ring_tests {
         let see = |_: &World, _: u32, _: u32| true;
         let rooms = |_: &World, _: u32| crate::world::rooms::RoomMask::ALL;
         let frame = crate::game::combat::perception::begin_perception(&mut w, &see, &rooms).unwrap();
-        crate::game::combat::perception::perceive_one(&mut w, &frame, target, None, &see, &rooms, &see);
-        assert!(!w.get(target).unwrap().creature.perceived.contains(&body));
+        crate::game::combat::perception::perceive_one(
+            &mut w,
+            &frame,
+            target,
+            None,
+            crate::game::combat::perception::Senses {
+                view: &see,
+                rooms: &rooms,
+                sight: &see,
+            },
+        );
+        assert!(!w.get(target).unwrap().creature.perception.perceives(body));
         refresh(&mut w, target, &RingWalls::open());
         let spot = melee_ring_spot(&mut Functions::new(&mut w), second, target, true, &fits).unwrap();
         assert!((bearing(spot) - 90.0).abs() < 9.0, "let go, the east is free: {spot:?}");
@@ -7654,7 +7684,7 @@ mod melee_ring_tests {
             crate::test_support::set_health(&mut w, target, TARGET_HEALTH);
             let body = creature(&mut w, area, 0, EAST_OF_TARGET);
             crate::test_support::set_health(&mut w, body, TARGET_HEALTH);
-            w.get_mut(target).unwrap().creature.perceived = vec![body];
+            w.get_mut(target).unwrap().creature.perception.replace([body]);
             let attacker = creature(&mut w, area, 0, ATTACKER_AT);
             let mut f = Functions::new(&mut w);
             f.data = Some(&ALWAYS_ROWS);

@@ -291,7 +291,7 @@ mod tests {
         let (mut w, me, _) = hostility_fixture(GROUP_FRIENDLY);
         let area = w.get(me).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(me).unwrap().creature.perceived.push(p);
+        w.get_mut(me).unwrap().creature.perception.insert(p);
         for g in [GROUP_HOSTILE, GROUP_HOSTILE] {
             call(&mut w, me, SET_GROUP_ID, &[O(p), I(g)]);
             assert_eq!(call(&mut w, me, GET_GROUP_ID, &[O(p)]), [I(g)]);

@@ -405,7 +405,7 @@ impl SliceState {
         dt
     }
 
-    /// A creature's update run out of the pass's order ([`crate::world_update::owed_part`]) is given `ms`, what its
+    /// A creature's update run out of the pass's order ([`crate::frame::UpdateRun::owed`]) is given `ms`, what its
     /// `ObjectTimer` read where the update was called: due, with that time, until [`SliceState::end_out_of_turn`].
     pub(crate) fn begin_out_of_turn(&mut self, id: u32, ms: f32) {
         self.due.get_or_insert_with(Default::default).insert(id);

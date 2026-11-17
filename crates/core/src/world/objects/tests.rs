@@ -3635,7 +3635,7 @@ fn create_reads_its_template_and_spawns() {
     );
     assert_eq!((o.state["group"], o.state["team"], o.state["rank"]), (3, 2, 3));
     assert!(o.abilities.contains(&90081) && o.abilities.contains(&90102));
-    assert_eq!(o.creature.perception_range, 30.0);
+    assert_eq!(o.creature.perception.range(), 30.0);
     assert_eq!(o.locals.ints.get("CREATURE_SPAWNED"), Some(&0));
     assert_eq!(o.strings.get("dialog").map(String::as_str), Some("bhm600_demon_new"));
     assert_eq!(o.state.get("has_conversation"), Some(&1));
@@ -4674,7 +4674,7 @@ fn the_candidates_are_within_the_perception_range_and_a_stealthed_one_within_its
     let pair = [(Vec3::new(15.0, 20.0, 0.0), 1), (Vec3::new(18.0, 24.0, 0.0), 1)];
     let (mut world, area, me, _) = cluster_world(&pair, true);
     assert_eq!(cluster_with(&mut world, &param1(5.0), me, 2, 0).area, area);
-    world.get_mut(me).unwrap().creature.perception_range = 29.0;
+    world.get_mut(me).unwrap().creature.perception.set_range(29.0);
     assert_eq!(cluster_with(&mut world, &param1(5.0), me, 2, 0), no_cluster());
 
     // A stealthed enemy at its StealthRadius exactly, and a plain one beside it.

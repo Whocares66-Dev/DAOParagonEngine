@@ -102,7 +102,7 @@ fn party_follow_should_move_0x00760980_holds_a_follower_with_an_attack_target() 
         !should_move(&Functions::new(&mut w), m, hero, 0),
         "its target kept, idle"
     );
-    w.get_mut(hero).unwrap().creature.perceived.clear();
+    w.get_mut(hero).unwrap().creature.perception.forget_all();
     assert!(
         should_move(&Functions::new(&mut w), m, hero, 0),
         "out of perception: jumped"
@@ -145,7 +145,7 @@ fn party_follow_update_0x00760dc0_gives_a_finished_move_its_catch_up() {
     set_follower_state(&mut w, hero, 1);
     let member = creature(&mut w, area, 0, Vec3::new(10.0, 0.0, 0.0));
     set_follower_state(&mut w, member, 1);
-    w.get_mut(hero).unwrap().creature.perceived.push(member);
+    w.get_mut(hero).unwrap().creature.perception.insert(member);
     let o = w.get_mut(member).unwrap();
     o.current = Some(CommandData {
         id: 7,
@@ -303,7 +303,7 @@ fn party_follow_update_0x00760dc0_sets_the_regoal_flag_on_a_move_under_way_even_
     set_follower_state(&mut w, hero, 1);
     let member = creature(&mut w, area, 0, Vec3::new(10.0, 0.0, 0.0));
     set_follower_state(&mut w, member, 1);
-    w.get_mut(hero).unwrap().creature.perceived.push(member);
+    w.get_mut(hero).unwrap().creature.perception.insert(member);
     w.get_mut(member).unwrap().current = Some(CommandData {
         id: 7,
         kind: MOVE_TO_LOCATION,

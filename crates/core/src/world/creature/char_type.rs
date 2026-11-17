@@ -187,7 +187,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
         let o = w.get(c).unwrap();
         assert!(!o.creature.seen_by_party);
-        assert!(o.creature.perceived.is_empty());
+        assert!(o.creature.perception.is_empty());
         assert!(o.creature.timers.effects_dirty);
         assert_eq!(o.creature.ability_upkeep_cost, 0.0);
         assert_eq!(o.progress, crate::game::cast::SubActionProgress::default());
