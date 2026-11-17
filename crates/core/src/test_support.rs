@@ -56,6 +56,27 @@ pub(crate) fn call_counted(w: &mut World, caller: u32, command: u16, cells: &[Va
     machine.stack().to_vec()
 }
 
+/// A location cell as a script holds one: an empty location (no area, the origin) kept in `w`.
+pub(crate) fn location_cell(w: &mut World) -> Value {
+    Functions::new(w).keep_location(crate::game::commands::Location::empty())
+}
+
+/// An effect cell as a script holds one: a type-0 effect, what `Effect()` makes, kept in `w`.
+pub(crate) fn effect_cell(w: &mut World) -> Value {
+    let id = w.keep(crate::world::state::engine_structures::EngineData::Effect(
+        crate::game::effects::EffectData::default(),
+    ));
+    Value::Engine(crate::scripting::value::Engine {
+        kind: crate::game::effects::EFFECT,
+        id,
+    })
+}
+
+/// An empty object array cell.
+pub(crate) fn objects_cell() -> Value {
+    Value::array(crate::game::combat::OBJECTS, Vec::new())
+}
+
 /// The events due, in the order queued: (to whom, kind, object 0, ints).
 pub(crate) fn events(w: &mut World) -> Vec<(u32, i32, u32, Vec<i32>)> {
     std::iter::from_fn(|| w.next_due_to())

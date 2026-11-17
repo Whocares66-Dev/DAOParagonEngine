@@ -609,7 +609,7 @@ fn a_number_with_no_handler_fails_the_script_and_pops_nothing() {
 
 /// The handlers that test the call's count before a pop, a row a command: the cells popped whatever the count, then
 /// each cell popped only for a count above the number beside it (`CMP count,N` and a jump over the pop, in the handler
-/// at the address given). Rows whose cells include a location or an effect are tested beside their handlers.
+/// at the address given). Rows whose cells include a location, an effect, a resource or an array are `WORLD_READERS`, below.
 mod count_readers {
     use super::{BELOW, Cell, Cell::Int, Cell::Object, Cell::Str};
     use crate::scripting::commands::Functions;
@@ -753,6 +753,136 @@ mod count_readers {
             .iter()
             .map(|&command| reader(command, &[Object], &[(1, Int)]))
             .flat_map(|r| [1, 2].into_iter().filter_map(move |count| check(&r, count)))
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// A cell of a reader whose cells need a world: a plain one, or one the world keeps.
+    #[derive(Clone, Copy)]
+    enum Made {
+        Plain(Cell),
+        Resource,
+        Location,
+        Effect,
+        Objects,
+    }
+
+    use Made::{Effect, Location, Objects, Plain, Resource};
+
+    struct WorldReader {
+        command: u16,
+        fixed: &'static [Made],
+        above: &'static [(u8, Made)],
+    }
+
+    /// The count readers whose cells include a location, an effect, a resource or an object array: the cells popped
+    /// whatever the count, then the cell popped only for a count above the number beside it, in the handler at the
+    /// address given.
+    const WORLD_READERS: &[WorldReader] = &[
+        // GetObjectsInShape, 0x00670EB0: the exclude-dead flag above 6 (`6 < count` for 0x2A1).
+        WorldReader {
+            command: n::GET_OBJECTS_IN_SHAPE,
+            fixed: &[
+                Plain(Int),
+                Plain(Int),
+                Location,
+                Plain(Cell::Float),
+                Plain(Cell::Float),
+                Plain(Cell::Float),
+            ],
+            above: &[(6, Plain(Int))],
+        },
+        // FilterObjectsInShape, 0x00670EB0: the array first, the flag above 7 (`7 < count` for 0xC5).
+        WorldReader {
+            command: n::FILTER_OBJECTS_IN_SHAPE,
+            fixed: &[
+                Objects,
+                Plain(Int),
+                Plain(Int),
+                Location,
+                Plain(Cell::Float),
+                Plain(Cell::Float),
+                Plain(Cell::Float),
+            ],
+            above: &[(7, Plain(Int))],
+        },
+        // CreateObject, 0x00669550: bNoPermDeath above 5.
+        WorldReader {
+            command: n::CREATE_OBJECT,
+            fixed: &[Plain(Int), Resource, Location, Plain(Str), Plain(Int)],
+            above: &[(5, Plain(Int))],
+        },
+        // CreateItemOnObject, 0x00673630: bDroppable above 5.
+        WorldReader {
+            command: n::CREATE_ITEM_ON_OBJECT,
+            fixed: &[Resource, Plain(Object), Plain(Int), Plain(Str), Plain(Int)],
+            above: &[(5, Plain(Int))],
+        },
+        // CommandMoveToLocation, 0x0066F080: bDeactivateAtEnd above 2.
+        WorldReader {
+            command: n::COMMAND_MOVE_TO_LOCATION,
+            fixed: &[Location, Plain(Int)],
+            above: &[(2, Plain(Int))],
+        },
+        // Engine_ApplyEffectAtLocation, 0x0065C830: the ability above 5.
+        WorldReader {
+            command: n::ENGINE_APPLY_EFFECT_AT_LOCATION,
+            fixed: &[Plain(Int), Effect, Location, Plain(Cell::Float), Plain(Object)],
+            above: &[(5, Plain(Int))],
+        },
+        // SetIndividualImpactAOEEvent, 0x0065C580: the delay above 4.
+        WorldReader {
+            command: n::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+            fixed: &[Plain(Object), Plain(Object), Plain(Int), Location],
+            above: &[(4, Plain(Int))],
+        },
+    ];
+
+    fn made(cell: Made, world: &mut World) -> Value {
+        match cell {
+            Plain(cell) => cell.value(),
+            Resource => Value::Resource(Arc::from("")),
+            Location => crate::test_support::location_cell(world),
+            Effect => crate::test_support::effect_cell(world),
+            Objects => crate::test_support::objects_cell(),
+        }
+    }
+
+    /// A reader of [`WORLD_READERS`] run at `count` over [`BELOW`] and exactly the cells its handler pops at that
+    /// count: what is wrong, if the handler fails or leaves the caller's cell touched or a cell of its own behind.
+    fn check_in_world(r: &WorldReader, count: u8) -> Option<String> {
+        let mut world = World::default();
+        let mut machine = Machine::default();
+        machine.push(Value::Int(BELOW));
+        let popped: Vec<Made> = r
+            .fixed
+            .iter()
+            .copied()
+            .chain(r.above.iter().filter(|(above, _)| count > *above).map(|(_, c)| *c))
+            .collect();
+        for cell in popped.iter().rev() {
+            let value = made(*cell, &mut world);
+            machine.push(value);
+        }
+        let result = Host::call(&mut Functions::new(&mut world), &mut machine, r.command, count);
+        let stack = machine.stack();
+        let whole = result.is_ok() && stack.len() <= 2 && stack.first() == Some(&Value::Int(BELOW));
+        (!whole).then(|| format!("command {} at count {count}: {result:?}, left {stack:?}", r.command))
+    }
+
+    /// The readers with a location, an effect, a resource or an array among their cells pop, at the short count and
+    /// at the full one, their fixed cells and the cell that count is above, and no other.
+    #[test]
+    fn a_handler_with_a_location_or_an_effect_pops_the_cells_its_count_calls_for_and_no_other() {
+        let wrong: Vec<String> = WORLD_READERS
+            .iter()
+            .flat_map(|r| {
+                let short = r.fixed.len() as u8;
+                let mut counts = vec![short];
+                counts.extend(r.above.iter().map(|(above, _)| above + 1));
+                counts.dedup();
+                counts.into_iter().filter_map(move |count| check_in_world(r, count))
+            })
             .collect();
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
