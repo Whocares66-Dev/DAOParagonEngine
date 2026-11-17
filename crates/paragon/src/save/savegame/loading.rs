@@ -326,6 +326,8 @@ pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<St
             };
             let (created, placeables) = (saved.creatures.len(), saved.placeables.len());
             tree.write(saved);
+            // The area destroyed goes with its frame effects (`~CCArea` 0x0068A7E0).
+            w.frame_effects.destroy_area(&tag);
             // Let go: everything the area holds that is not the party's.
             let travelling = paragon_core::game::party::membership::travelling(w);
             let mut gone: Vec<u32> = w

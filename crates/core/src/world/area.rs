@@ -478,6 +478,11 @@ pub fn enter_area(world: &mut World, area_object: u32) {
 /// entered (their SPAWNs queued first, 0x0067F420) and before the area's load steps ([`area_load_steps`]), which deliver it.
 pub fn arrive(world: &mut World, area: u32) -> bool {
     let controlled = crate::game::party::selection::controlled(world);
+    // Its placing focuses the area's scene on it (`CCCreature::SetLocation` 0x006B6BC0 -> `CCArea::SetFocusObject` 0x0067F5C0):
+    // the area's frame effects become current, eased from the area left where its list still is.
+    if let Some(tag) = world.get(area).map(|a| a.tag.clone()) {
+        world.frame_effects.select_for_focus(&tag);
+    }
     world.add_object(controlled, area, crate::world::area_objects::Entry::Arrival)
 }
 
@@ -580,6 +585,11 @@ pub fn area_load_steps(world: &mut World, area: u32, saved: bool, run_now: &mut 
                 script: None,
             },
         ); // CALL 0x0064ACE0 at 0x006C9110 (step 4) and 0x006C9320 (step 8)
+    }
+    // The steps end with the area's scene made active (`SetSceneActive(true)` 0x0067C3B0): its frame effects current and its
+    // colour curve in force.
+    if let Some(tag) = world.get(area).map(|a| a.tag.clone()) {
+        world.frame_effects.set_scene_active(&tag);
     }
 }
 

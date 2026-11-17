@@ -21,7 +21,7 @@
 //! poses (673 to 676) and the sounds are made; the crust effects are `crust` below; the unavailable tint is `lighting`'s. The stage's own set is
 //! drawn: char_stage's layout (oth999d: floor, three arches, the platform glow), its lamps and lightmaps, by
 //! level::spawn_stage_set, and its three figure lights light the clones (DAOLib dev/CHARGEN.md, "The stage the camera
-//! looks at"). The stage is the current area while the picker is up (0x00707040, core's `make_stage_current`): the frame
+//! looks at"). The stage is the current area while the picker is up (0x00707040, `activate`): the frame
 //! takes its layout's effects and its grade, and the set and the clones its atmosphere's fog, the area's again at the close.
 //!
 //! The pan: `HandleMessage_PanCameraLeftMessage` (0x00765990) and `PanCameraRightMessage` (0x007659E0) are core's
@@ -57,49 +57,40 @@ pub(crate) struct PickerStage {
     /// The stage area's colour grade: char_stage's row of areadata (by its AREA_ID), none where it has none.
     grade: Option<daolib_sys::AreaGrade>,
     /// The area made current before the stage was (`CCArea::ActivateSavingPrevious` 0x00707040 keeps it at the stage's
-    /// +0x6E8): its frame effects and grade, given back at the leave (`RestorePreviousActive` 0x00707020). Some while the
-    /// stage is current.
-    previous: Option<CurrentArea>,
+    /// +0x6E8), made current again at the leave (`RestorePreviousActive` 0x00707020); some while the stage is current.
+    previous: Option<Option<String>>,
 }
 
-/// What `CCArea::SetCurrentFrameEffects` (0x0067B1B0) makes the frame's for the area made current: its frame effects
-/// (+0x5F4, to g_frameBufferEffects 0x00C1E8B0) and its colour grade (its areadata curve at +0x6B8, or the default where
-/// +0x6CC is 0, with the HSV values its list holds).
-#[derive(Clone, Debug, Default)]
-struct CurrentArea {
-    effects: Vec<daolib_sys::FrameEffect>,
-    grade: Option<daolib_sys::AreaGrade>,
-}
+/// The name the stage's frame effects are kept under: the module's stage area's.
+const STAGE_AREA: &str = paragon_core::world::area::DEFAULT_CHAR_STAGE_NAME;
 
-/// The frame's effects and grade while the picker is up: the stage's, the area's again at the close (core's
-/// `make_stage_current`, `CCArea::ActivateSavingPrevious` 0x00707040 and `RestorePreviousActive` 0x00707020).
+/// The frame's effects while the picker is up: the stage's list made once and made current, the area played's made
+/// current again at the close (`CCArea::ActivateSavingPrevious` 0x00707040: `SetSceneActive(true)` 0x0067C3B0 then
+/// `SetFocusObject` 0x0067F5C0 on the stage, which finds its list current and eases nothing; `RestorePreviousActive`
+/// 0x00707020: `SetSceneActive(true)` on the area kept). Neither list is made again, so what a script set on the area
+/// played is there at the close.
 fn activate(
     tree: Res<SharedTree>,
     sets: Query<&crate::world::level::stage_set::StageSet>,
+    install: Res<Install>,
     mut stage: ResMut<PickerStage>,
-    mut effects: ResMut<crate::render::frame::AreaFrameEffects>,
-    mut grade: ResMut<crate::render::grade::AreaGradeSetting>,
+    mut world: ResMut<ScriptWorld>,
 ) {
     let up = tree.0.lock().unwrap().picker.is_some();
-    // Only an opening or a close writes the resources (`sync_area` rebuilds the frame's lists on their change).
     if up == stage.previous.is_some() {
         return;
     }
-    let current = sets.single().ok().map(|set| CurrentArea {
-        effects: set.effects.clone(),
-        grade: stage.grade.clone(),
-    });
-    // The set is made a frame after the opening asks for it: the stage is made current once it is there.
-    if up && current.is_none() {
-        return;
+    let effects = &mut world.0.frame_effects;
+    if up {
+        // The set is made a frame after the opening asks for it: the stage is made current once it is there.
+        let Ok(set) = sets.single() else { return };
+        crate::render::frame::load_area(effects, STAGE_AREA, &set.effects, stage.grade.as_ref(), &install.0);
+        stage.previous = Some(effects.current_area().map(str::to_owned));
+        effects.set_scene_active(STAGE_AREA);
+        effects.select_for_focus(STAGE_AREA);
+    } else if let Some(Some(played)) = stage.previous.take() {
+        effects.set_scene_active(&played);
     }
-    let mut now = CurrentArea {
-        effects: std::mem::take(&mut effects.0),
-        grade: grade.0.take(),
-    };
-    paragon_core::gui::panels::party::make_stage_current(up, current.as_ref(), &mut stage.previous, &mut now);
-    effects.0 = now.effects;
-    grade.0 = now.grade;
 }
 
 pub(crate) struct PickerStagePlugin;

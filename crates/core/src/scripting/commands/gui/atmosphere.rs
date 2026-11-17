@@ -39,12 +39,12 @@ impl Functions<'_> {
     }
 
     pub(crate) fn fb_set_effect_resource(&mut self, m: &mut Machine) -> Result<(), String> {
-        // FB_SetEffectResource (0x00651880): the effect, its float resource and the value, for the renderer, which ignores
-        // an unknown effect or a resource that is not a float.
+        // FB_SetEffectResource (0x00651880): the effect, its float resource and the value, set on the current area's list
+        // before the command returns; an unknown effect or a resource that is not a float is ignored.
         let effect = m.pop_string()?.to_string();
         let resource = m.pop_string()?.to_string();
         let value = m.pop_float()?;
-        self.world.interface.fb_effect_resources.push((effect, resource, value));
+        self.world.frame_effects.set_effect_resource(&effect, &resource, value);
         Ok(())
     }
 
@@ -52,7 +52,7 @@ impl Functions<'_> {
         // FB_SetEffectEnabled (0x006519B0): the effect switched on (any non-zero) or off.
         let effect = m.pop_string()?.to_string();
         let on = m.pop_int()? != 0;
-        self.world.interface.fb_effect_enabled.push((effect, on));
+        self.world.frame_effects.set_effect_enabled(&effect, on);
         Ok(())
     }
 

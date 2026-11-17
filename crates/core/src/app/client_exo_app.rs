@@ -31,6 +31,9 @@ impl World {
     pub fn unload_module(&mut self, made: World) {
         let gone = std::mem::replace(self, made);
         self.random = gone.random;
+        // The frame effects are the application's, kept across a module; the module's areas, and their lists, are not.
+        self.frame_effects = gone.frame_effects;
+        self.frame_effects.drop_area_lists();
         let records = gone.interface;
         self.interface.achievements = records.achievements;
         self.interface.achievement_names = records.achievement_names;
