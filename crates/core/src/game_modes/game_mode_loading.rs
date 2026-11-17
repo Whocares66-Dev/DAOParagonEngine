@@ -79,6 +79,7 @@ impl World {
         if !self.interface.loading.active {
             self.interface.loading.active = true; // MOV byte ptr [ESI + 0x4], 0x1 at 0x006C50EC
             self.interface.loading_error = 0; // MOV dword ptr [ESI], EBX at 0x006C50C3
+            self.save_marks.begin_load(); // +0x68 and +0x70 zeroed
         }
     }
 

@@ -76,18 +76,14 @@ pub fn spawn_area(
     // (scripting::world_of_campaign).
     // The hero in it, and its area list the current one, which GetObjectByTag searches (World::by_tag).
     paragon_core::world::area::enter_area(&mut world.0, area_object);
-    if module_loaded.from_save {
+    if world.0.game_load_held() {
         paragon_core::game::party::membership::adopt_party(&mut world.0, area_object);
-        // The load runs in mode 9 (Loading), state 2 (a saved game's load), until the area's last load event has run
-        // (savegame::end_loading).
-        world.0.ask_loading(2);
-        world.0.switch_mode_now();
-        // The save's load worker ends by setting the loading mode's LOD gate (`GameModeLoading::Worker` 0x006C65C6).
-        world.0.set_loading_lod();
+        // The loading mode takes the saved game's load, until the area's last load event has run (savegame::end_loading).
+        world.0.begin_game_load();
     }
     if paragon_core::world::area::module_events_due(module_loaded.sent, module_loaded.held) {
         module_loaded.sent = true;
-        let (from_save, cache) = (module_loaded.from_save, &mut *script_cache);
+        let (from_save, cache) = (world.0.save_marks.loaded_from_save(), &mut *script_cache);
         send_module_events(&mut world.0, from_save, &install.0, cache, None); // CALL 0x00605430 at 0x006C7B83
         // The game load's step 0xB, once a load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER (and DEATH).
         if !paragon_core::game::party::player::load_from_savegame(&mut world.0) {
@@ -228,24 +224,25 @@ pub fn spawn_area(
     if world.0.begin_area_load_steps() {
         camera.write(crate::camera::CameraTarget::Entered);
     }
-    // The controlled creature placed in the area: its ENTER queued (`CCArea::AddObject` 0x0068BF90), after the SPAWNs.
-    paragon_core::world::area::arrive(&mut world.0, area_object);
+    // The party placed (`PlaceParty` 0x006C73C0): the controlled creature's ENTER queued (`CCArea::AddObject` 0x0068BF90),
+    // after the SPAWNs, with what a save's load or a list swap does round it (core's `save::game_load`): a saved game's
+    // events taken back first, its selection after.
+    let restored = world.0.place_party_after_load(area_object, |w| {
+        paragon_core::world::area::arrive(w, area_object);
+    });
+    if restored > 0 {
+        info!("load: {restored} events queued again from the save");
+    }
     // The area's load steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, the CALL at 0x006C9705): the world map's pins
     // and POSTTRANSITION, then the area's SPECIAL, PRELOADEXIT and POSTLOADEXIT (40, 38 and 39; 41, 42 and 43 after a saved
     // game's load). Paragon has its rooms in at once.
     // Step 3's AREALOAD_SPECIAL runs at once on the area's script, before the drain that delivers ENTER and PRELOADEXIT.
-    paragon_core::world::area::area_load_steps(
-        &mut world.0,
-        area_object,
-        module_loaded.from_save,
-        &mut |w, area, special| {
-            crate::scripting::with_world_functions(w, &install.0, &mut script_cache, None, |f| {
-                f.run_event_script(area, special); // CALL 0x0067F180 at 0x0067F275
-            });
-        },
-    );
-    // The load is over for the areas that follow (a transition sends 38 and 39).
-    module_loaded.from_save = false;
+    let saved = world.0.save_marks.loaded_from_save();
+    paragon_core::world::area::area_load_steps(&mut world.0, area_object, saved, &mut |w, area, special| {
+        crate::scripting::with_world_functions(w, &install.0, &mut script_cache, None, |f| {
+            f.run_event_script(area, special); // CALL 0x0067F180 at 0x0067F275
+        });
+    });
 }
 
 /// What an area's load made of its objects ([`make_area_contents`]).
@@ -272,6 +269,11 @@ fn make_area_object(world: &mut paragon_core::world::World, area: &crate::world:
         area.declared_locals(),
         area.name_strref.map(|s| s as i32),
     );
+    // Built from a struct of the save tree under its saved id: its triggers and areas of effect raise no ENTER or EXIT
+    // until the party is placed (`CCArea::Load` 0x0068B1B0, the word set at 0x0068B36D).
+    if area.saved_id.is_some() {
+        world.save_marks.area_built_from_tree(id);
+    }
     // The area's minimum creature importance (+0x23C), which its save writes (`CCArea::WriteToSave` 0x00683C80).
     if let (Some(min), Some(a)) = (area.min_importance, world.get_mut(id)) {
         a.state

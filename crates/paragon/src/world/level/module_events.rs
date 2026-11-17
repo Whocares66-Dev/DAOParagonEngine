@@ -7,9 +7,6 @@ use bevy::prelude::*;
 #[derive(Resource, Default)]
 pub struct ModuleLoaded {
     pub sent: bool,
-    /// A saved game is being loaded (savegame.rs): the module sends MODULE_LOAD alone, and the area's load events
-    /// are the save's.
-    pub from_save: bool,
     /// The start menu is up and no module is loaded yet (the engine's pregame mode): the events wait for New Game's
     /// `LoadModule` (gui.rs), which sends them with [`send_module_events`].
     pub held: bool,

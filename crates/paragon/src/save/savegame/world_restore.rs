@@ -233,21 +233,19 @@ pub fn world_from_save(
             .collect();
         paragon_core::game::party::approval::restore_approval(f.world, &approvals);
         restore_party_settings(f.world, &save.party);
-        // The selection is the raw id (`controlledIdAcrossLoad`, +0x208, -1 where the save has none: 0x00637EDD), and
-        // `restore_selected` leaves what the joins selected for -1 (0x00638560). A leader the world lacks is no change:
-        // `ForScript_SetPartyLeader` (called at 0x00637EDD) does nothing for a missing creature, and the field's default is
-        // the current leader (0x00637ED3).
-        let selected = if save.party.selected == 0 {
-            paragon_core::scripting::value::OBJECT_INVALID
-        } else {
-            save.party.selected
-        };
+        // The leader, as the party's read sets it (`ForScript_SetPartyLeader` called at 0x00637EDD; a leader the world lacks
+        // is no change, the field's default being the current leader, 0x00637ED3). The selection (`controlledIdAcrossLoad`,
+        // +0x208, -1 where the save has none) is kept aside until the party is placed (core's `save::game_load`).
         let leader = if f.world.get(save.party.leader).is_some() {
             save.party.leader
         } else {
             f.world.party_state.leader
         };
-        paragon_core::game::party::selection::restore_selected(f.world, selected, leader);
+        paragon_core::game::party::selection::restore_selected(
+            f.world,
+            paragon_core::scripting::value::OBJECT_INVALID,
+            leader,
+        );
         // The party's names (`CCParty::Load` sets the hero through `SetHero` 0x00630240): the hero's first name, the dog's by
         // its background.
         paragon_core::game::party::names::set_hero(f.world, f.data, hero);
@@ -257,12 +255,17 @@ pub fn world_from_save(
         // whose call at 0x0071EB7F recomputes (DAOLib dev/COMBAT.md, "When 0x00631F30 runs", COMBAT.md:114 on, f437faf). Paragon restores members
         // and abilities directly, so the one refresh comes here, after both.
         f.refresh_survival();
-        restore_events(f.world, save);
         // Before the window's log is up (a load at start): said on the console.
         for line in f.log.drain(..) {
             eprintln!("load: {line}");
         }
     });
+    // What the load's later steps apply, held until them: the saved events (step 0x12) and the selection (step 0x15).
+    let selected = match save.party.selected {
+        0 => paragon_core::scripting::value::OBJECT_INVALID,
+        id => id,
+    };
+    world.hold_for_game_load(saved_events(save), selected);
     world
 }
 
@@ -408,7 +411,7 @@ pub(super) const RACES_TABLE: i32 = 5;
 /// The appearance's +0x54, the races table's index `LoadFromStruct` reads (0x0074A8FC): the value the constructor gives it (0x0074A440).
 pub(super) const APPEARANCE_RACE_INDEX: i32 = 0;
 
-/// The AI master's queue as the save keeps it (SavegameEventQueue), handed to core's [`World::load`] (`AIMaster::Load`
+/// The AI master's queue as the save keeps it (SavegameEventQueue), as core's [`World::load`] (`AIMaster::Load`
 /// 0x0064AAD0), which keeps or deletes each record and queues it at its own due moment. An
 /// event whose target isn't in the world (in an area not entered) stays queued, and is dropped when it
 /// comes due with its target still absent, as the engine's ProcessEvent drops it (0x0064A9B5;
@@ -425,9 +428,8 @@ pub(super) const APPEARANCE_RACE_INDEX: i32 = 0;
 /// target; id 24 is the creature handler's own (0x006A25C0 at 0x006A2633), which places the creature of its data's object 0
 /// (its SetLocation slot called at 0x006A26AF)
 /// at its floats 0 to 2 in the receiver's area and runs no script ([`paragon_core::world::World::restore_location_event`]).
-pub fn restore_events(world: &mut World, save: &Save) {
-    let records = save
-        .events
+pub fn saved_events(save: &Save) -> Vec<paragon_core::world::state::ai_master::ReadEvent> {
+    save.events
         .iter()
         .map(|e| paragon_core::world::state::ai_master::ReadEvent {
             day: e.day,
@@ -449,12 +451,15 @@ pub fn restore_events(world: &mut World, save: &Save) {
                     script: (!s.script.is_empty()).then(|| s.script.clone()),
                 }
             }),
-        });
-    let queued = world.load(records);
-    let skipped = save.events.len() - queued;
-    if queued + skipped > 0 {
-        info!("load: {queued} events queued again from the save, {skipped} engine events not restored");
-    }
+        })
+        .collect()
+}
+
+/// The save's events put back in the queue at once, as the load's step 0x12 does (core's
+/// `World::place_party_after_load`): for the tests that read a world made from a save without placing its party.
+#[cfg(test)]
+pub fn restore_events(world: &mut World, save: &Save) -> usize {
+    world.load(saved_events(save))
 }
 
 #[cfg(test)]

@@ -476,7 +476,6 @@ fn main() -> AppExit {
         ));
         app.insert_resource(world::level::module_events::ModuleLoaded {
             sent: false,
-            from_save: true,
             held: false,
         });
         app.insert_resource(save::savegame::SaveTree::of(l.save.clone()));

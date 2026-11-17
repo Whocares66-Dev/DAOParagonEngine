@@ -255,13 +255,14 @@ fn enter_withheld(world: &World, creature: u32) -> bool {
 /// AOE's stub 0x007E4A30 and the trigger's 0x00799850): its target the creature, object 0 the area of effect or
 /// trigger; for an area of effect its creator the area's creator (+0x4AC) and int 0 its ability (+0x4D4), for a
 /// trigger its creator the creature and int 0 0 (DAOLib dev/AUDIO.md: then its slot +0x1E4 or +0x1E8, which only the
-/// audio triggers act on). None where the object has switched the type off (0x00698490, +0x28C), or is not there.
-/// Its other refusal, the area's +0x234, is not modelled (read): it is 1 while the area is being read from a save at
-/// the load (0x0068B36D, in the area's own load 0x0068B1B0, once the save holds a record of it), 0 from the area's
-/// constructor and cleared for every area of the module's list in the loading mode's area list swap (state 0xC,
-/// 0x006C8DFC), so no ENTER or EXIT is sent from an area still loading; scripts run in Paragon only after it.
+/// audio triggers act on). None where the object has switched the type off (0x00698490, +0x28C), or is not there, or
+/// while its area is being built from the save tree (the area's +0x234, tested first at 0x00698850:
+/// [`crate::save::marks::SaveMarks::built_from_tree`]): the creature is listed in it all the same, in silence.
 fn region_event(world: &World, region: u32, enter: bool, creature: u32) -> Option<EventData> {
     let o = world.get(region)?;
+    if world.save_marks.built_from_tree(o.area) {
+        return None;
+    }
     let kind = if enter { ENTER } else { EXIT };
     if crate::scripting::events::gated(world, region, kind) {
         return None;
@@ -540,11 +541,18 @@ pub(crate) fn move_linked_objects(world: &mut World, owner: u32) {
 /// for itself, so the diff of every creature each frame finds what those calls find. The triggers are those the host
 /// gave the world (`World::triggers`), with their outlines.
 pub fn creatures_moved(world: &mut World) {
-    let mut creatures: Vec<u32> = world
+    let creatures: Vec<u32> = world
         .ids()
         .into_iter()
         .filter(|&id| world.get(id).is_some_and(|o| o.kind == ObjectType::Creature))
         .collect();
+    regions_found_again(world, creatures);
+}
+
+/// [`creatures_moved`] for `creatures` alone, in id order: each one's regions diffed against those it stands in. A save's
+/// load runs it while the areas' built-from-the-tree words are set, so the creatures it placed are listed in the regions
+/// they stand in with no ENTER ([`crate::save::game_load`]).
+pub fn regions_found_again(world: &mut World, mut creatures: Vec<u32>) {
     creatures.sort_unstable();
     // The regions sought once for all the creatures, not over every object for each (#333): `enter_regions` only
     // queues events, so none is made or lost in between.

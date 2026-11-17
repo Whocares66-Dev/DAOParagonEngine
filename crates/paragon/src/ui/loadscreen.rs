@@ -178,7 +178,9 @@ fn run(
     // A save's loading mode (kind 3) shows the Saving scene, not this one (saving.rs).
     let loading = mode == GameMode::Loading && script.0.interface.loading_kind != 3;
     // Begun: the load mode is entered (a saved game, a transition), or the module's first area of a new game is made.
-    if (loading && *last_mode != GameMode::Loading) || (module.sent && !*last_sent && !module.from_save) {
+    if (loading && *last_mode != GameMode::Loading)
+        || (module.sent && !*last_sent && !script.0.save_marks.loaded_from_save())
+    {
         screen.pending = true;
     }
     *last_mode = mode;

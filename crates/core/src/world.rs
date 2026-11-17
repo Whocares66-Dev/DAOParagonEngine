@@ -520,6 +520,10 @@ pub struct World {
     /// dword at model +0x150, which the band the object was handed chooses): the host writes it from its figures. An object not
     /// here has no model, and the exe's answer is -1.
     pub model_levels: HashMap<u32, i32>,
+    /// The marks a save and a load leave for the holders ([`crate::save::marks`]).
+    pub save_marks: crate::save::marks::SaveMarks,
+    /// A saved game's load, held from the reading of the save until its party is placed ([`crate::save::game_load`]).
+    pub(crate) game_load: Option<crate::save::game_load::GameLoad>,
 }
 
 impl Default for World {
@@ -676,6 +680,8 @@ impl Default for World {
             pictures: Pictures::default(),
             layout_origin: None,
             model_levels: HashMap::new(),
+            save_marks: crate::save::marks::SaveMarks::default(),
+            game_load: None,
         };
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, Vec3::ZERO);
         // The hero (the player's creature, tag "player") and the party, which exist from the

@@ -10,6 +10,7 @@
 //! - [`animation`], [`audio`], [`camera`], [`conversation`], [`input`], [`gui`], [`game_modes`]: each subsystem's
 //!   rules, the app playing what they decide.
 //! - [`rendering`], [`physics`], [`video`]: what the renderer, the physics scene and the movie player are told.
+//! - [`save`]: saving and loading a game: the asks, the save's and the load's order of steps, the marks the holders read.
 //! - [`app`], [`frame`]: the application's own state, and the frame's order.
 //! - [`math`], [`random`], [`msvc_sort`]: the exe's own arithmetic, random numbers and sort, kept exact.
 //!
@@ -31,6 +32,7 @@ pub mod msvc_sort;
 pub mod physics;
 pub mod random;
 pub mod rendering;
+pub mod save;
 pub mod scripting;
 #[cfg(test)]
 pub(crate) mod test_support;

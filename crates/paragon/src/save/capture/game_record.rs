@@ -30,7 +30,7 @@ pub fn capture(
         tree,
         fixtures,
         live,
-        paragon_core::game_modes::screens::SAVE_KIND_MANUAL,
+        paragon_core::save::ask::SaveKind::Manual.number(),
         None,
     )
 }
@@ -521,6 +521,8 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         paragon_core::game::party::membership::adopt_party(&mut world, area);
+        // The load's later steps: the saved events taken back, the saved selection applied (core's `save::game_load`).
+        world.place_party_after_load(area, |_| {});
         // The selection and the leader, as the host restores them (savegame.rs).
         let known = |id: u32| if world.get(id).is_some() { id } else { world.hero() };
         let (selected, leader) = (known(save.party.selected), known(save.party.leader));

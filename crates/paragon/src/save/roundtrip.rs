@@ -224,6 +224,8 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>)> {
     let saved_area = save.area(&save.campaign.entry_area).expect("the entry area");
     let area = put_area(&mut world, &saved_area, &install);
     paragon_core::game::party::membership::adopt_party(&mut world, area);
+    // The load's later steps: the saved events taken back, the saved selection applied (core's `save::game_load`).
+    world.place_party_after_load(area, |_| {});
     let known = |id: u32| if world.get(id).is_some() { id } else { world.hero() };
     let (selected, leader) = (known(save.party.selected), known(save.party.leader));
     paragon_core::game::party::selection::restore_selected(&mut world, selected, leader);

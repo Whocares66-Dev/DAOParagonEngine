@@ -346,8 +346,8 @@ pub fn aoe_of(o: &paragon_core::world::state::object::Object) -> Option<daolib_s
 /// reads it: the object's own fields (its place, turn, event script 16221 and tag), then its own fields as saved, which
 /// core's `game::combat::aoe::read_fields` takes (its shape set again, its first heartbeat not to run, its tag its row's Label again).
 /// No effect linked (+0x49C stays the constructor's -1, not saved); no owner (+0x118 is read only by the older format's
-/// `LinkedToObject`). The creatures inside are found by their next crossing (`creatures_moved`), each sent ENTER again,
-/// as nothing kept them.
+/// `LinkedToObject`). Nothing keeps who stood inside: the load's placement lists the creatures inside again while the
+/// area is marked built from the tree, so none is sent ENTER (core's `save::game_load`).
 pub fn restore_aoe(
     functions: &mut paragon_core::scripting::commands::Functions<'_>,
     area: u32,

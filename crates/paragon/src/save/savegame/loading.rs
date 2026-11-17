@@ -104,7 +104,6 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Sa
     world.insert_resource(crate::world::level::ShownArea::default());
     world.insert_resource(ModuleLoaded {
         sent: false,
-        from_save: true,
         held: false,
     });
     let h = &save.hero;
