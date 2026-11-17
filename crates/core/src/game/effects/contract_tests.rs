@@ -1276,3 +1276,33 @@ fn p12_a_type_2_effects_visual_follows_the_loot_shimmer_option_and_the_game_mode
     update(&mut w, None, c);
     assert!(held_pictures(&w, c).is_empty());
 }
+
+/// Property 4, what "meanwhile" is: the refusal of a second instant effect with an animation asks whether the holder's list
+/// has an effect of the type, valid or not (`SEffectsHolder::HasEffectOfType` 0x0079F6C0 matches by type alone, called at
+/// 0x007A120D). So after a script ends the first, a second is still refused until the holder's update has dropped the first
+/// from the list.
+#[test]
+fn p4_a_second_instant_animated_effect_is_refused_while_an_ended_one_of_the_type_is_listed() {
+    const KNOCKDOWN: i32 = 1014;
+    let data = Fixture::default()
+        .tables(
+            TableRows::default()
+                .int(136, "Priority", KNOCKDOWN, 981)
+                .int(136, "Animation", KNOCKDOWN, 148),
+        )
+        .clips(Clips::default().length(ANY, 148, 1.5));
+    let (mut w, c) = holder("");
+    apply_kind(&mut w, Some(&data), c, KNOCKDOWN, DURATION_INSTANT, 0.0);
+    remove_kind(&mut w, c, KNOCKDOWN);
+    assert_eq!(listed(&w, c), [(KNOCKDOWN, true)], "ended, listed until the update");
+    apply_kind(&mut w, Some(&data), c, KNOCKDOWN, DURATION_INSTANT, 0.0);
+    assert_eq!(
+        listed(&w, c),
+        [(KNOCKDOWN, true), (KNOCKDOWN, true)],
+        "refused: one of the type is listed"
+    );
+    update(&mut w, Some(&data), c);
+    assert!(w.get(c).unwrap().effects.is_empty());
+    apply_kind(&mut w, Some(&data), c, KNOCKDOWN, DURATION_INSTANT, 0.0);
+    assert_eq!(listed(&w, c), [(KNOCKDOWN, false)], "the list is clear of the type");
+}

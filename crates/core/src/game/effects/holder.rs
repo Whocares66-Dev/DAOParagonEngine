@@ -25,11 +25,11 @@ impl Functions<'_> {
 
 /// `SEffectsHolder::HasEffectOfType` (0x0079F6C0): whether the list holds an effect of the type (`EffectMatcher::TypeIs` as
 /// the only matcher, through `EffectList::CollectEffectsMatchingPattern` 0x00A64A80). That collection keeps every effect the matchers
-/// accept (`CGameEffect::MatchesAll` 0x00A64770 runs only them) and does not itself skip an invalid one, which the exe keeps listed
-/// until the next update pass; Paragon drops it at once (manager.rs), so nothing tells the two apart but a walk taken between,
-/// and the test here passes over the invalid one the apply's "already held" test (0x007A0E30 at 0x007A11DC) has always passed.
+/// accept (`EffectMatcherVector::MatchesAll` 0x00A64770 runs only them) and has no test of the invalid word, so an effect ended
+/// or refused and still listed, until its holder's next update drops it, counts as held. Its one caller is the apply's test for
+/// an instant effect with an animation (`ApplyEffect` 0x007A0E30 at 0x007A120D).
 pub fn has_effect_of_type(effects: &[EffectData], kind: i32) -> bool {
-    effects.iter().any(|e| e.kind == kind && !e.invalid)
+    effects.iter().any(|e| e.kind == kind)
 }
 
 /// The type of the effect a summoned creature's link to its summoner is (0x3F1, `CCCreature::GetSummonEffectObject`).
@@ -120,11 +120,13 @@ mod tests {
         }
     }
 
+    /// `SEffectsHolder::HasEffectOfType` (0x0079F6C0): `TypeIs` is its only matcher and `CollectEffectsMatchingPattern`
+    /// (0x00A64A80) tests nothing else, so a listed effect of the type is found whether or not it is invalid.
     #[test]
-    fn a_held_type_is_found_unless_the_effect_is_invalid() {
+    fn has_effect_of_type_0x0079f6c0_finds_a_listed_type_invalid_or_not() {
         let list = [effect(1, 4, 3, false), effect(2, 1014, 2, true)];
         assert!(has_effect_of_type(&list, 4));
-        assert!(!has_effect_of_type(&list, 1014));
+        assert!(has_effect_of_type(&list, 1014), "an invalid effect still listed counts");
         assert!(!has_effect_of_type(&list, 9));
     }
 
