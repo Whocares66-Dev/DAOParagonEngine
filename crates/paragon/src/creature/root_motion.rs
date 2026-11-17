@@ -357,7 +357,7 @@ fn apply(
             // Whatever the clip (0x006A34BD: with +0x420 clear the target, z the ground cache's +0x1C0, goes through the
             // controller's MoveTo, vtable +0x11C): a start's, a stop's or a turn's too, not only a victim's.
             (Some(ground), Some(object), Some(mut walker)) => {
-                let stepped = crate::movement::walk::controller_move(
+                let stepped = crate::movement::walk::walk_system::controller_move(
                     ground,
                     script.bypass_change_detection(),
                     data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
@@ -468,7 +468,7 @@ fn apply_sync(
                 let z = g.map_or(start.z, |g| g.walk_height(start.to_array(), [goal.x, goal.y]));
                 plain_placement(goal.core(), z).glam()
             }
-            (Some(ground), Some(walker)) => crate::movement::walk::controller_move(
+            (Some(ground), Some(walker)) => crate::movement::walk::walk_system::controller_move(
                 ground,
                 &mut script,
                 data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),

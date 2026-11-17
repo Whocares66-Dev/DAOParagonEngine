@@ -5,7 +5,9 @@
 use super::attack::{Attacking, Body};
 use super::install_data::InstallData;
 use super::interact;
-use super::performer::{BLEND, MOVE_BLEND, Performer, play_overlay_animation, sheathing, step_animation};
+use super::performer::{
+    BLEND, MOVE_BLEND, Performer, combat_moves::play_overlay_animation, stepping::step_animation, weapons::sheathing,
+};
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_world_functions};
 use crate::creature::clipset::{ClipSet, PAUSE_ROW};
 use crate::vector::{ToCore, ToGlam};
@@ -49,7 +51,7 @@ pub(super) fn hard_stops(
     let asked = std::mem::take(&mut world.0.hard_stops);
     for (entity, object, mut performer, mut walker) in &mut creatures {
         if asked.contains(&object.0) {
-            super::performer::hard_stop(&mut commands, entity, &mut performer, &mut walker);
+            super::performer::stops::hard_stop(&mut commands, entity, &mut performer, &mut walker);
         }
     }
 }
@@ -91,7 +93,7 @@ pub(super) fn stance(
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
     install: Option<Res<crate::world::level::Install>>,
     pass: Res<super::world_pass::PassCreature>,
-    mut replays: MessageWriter<super::performer::ReplayRow>,
+    mut replays: MessageWriter<super::performer::play_rows::ReplayRow>,
 ) {
     let now = creature_clock(&world);
     let mut turn = creatures.iter_many_mut(&pass.entities);
@@ -211,7 +213,7 @@ pub(super) fn stance(
             install
                 .as_ref()
                 .zip(clip_tree)
-                .and_then(|(i, tree)| super::performer::row_file(&i.0, tree, performer, row))
+                .and_then(|(i, tree)| super::performer::clips::row_file(&i.0, tree, performer, row))
                 .map(|(file, _)| file)
         };
         let before = current.and_then(|row| file_of(&performer, row));
@@ -225,7 +227,7 @@ pub(super) fn stance(
             let modes = paragon_core::animation::trees::mode_trees(&world.0, &data, object.0);
             performer.clips.arrange(
                 |t| t.set_combat_trees(fighting, &appearance, &modes),
-                |set, row| super::performer::tree_file(&i.0, tree, set, row),
+                |set, row| super::performer::clips::tree_file(&i.0, tree, set, row),
             );
         }
         performer.clips.set_combat_flag(fighting);
@@ -258,7 +260,7 @@ pub(super) fn stance(
                 paragon_core::animation::sync_align::after_play(&mut world.0, object.0, PAUSE_ROW, true);
             }
             Some(row) => {
-                replays.write(super::performer::ReplayRow { object: object.0, row });
+                replays.write(super::performer::play_rows::ReplayRow { object: object.0, row });
             }
             None => {}
         }
@@ -313,7 +315,7 @@ pub(crate) fn carry_out_frame(
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut creatures: Query<(
         &ScriptObject,
         &mut Performer,
@@ -404,7 +406,7 @@ pub(crate) fn carry_out(
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut creatures: Query<(
         Entity,
         &ScriptObject,
@@ -630,7 +632,7 @@ struct CommandBody<'a, 'w, 's> {
     entity: Entity,
     clip_tree: Option<&'a crate::world::level::ClipTree>,
     install: &'a daolib_sys::Index,
-    talks: Option<&'a crate::conversation::dialogue::Talks>,
+    talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
     ground: Option<&'a crate::movement::ground::Ground>,
     trace: &'a mut ScriptTrace,
     /// PARAGON_SCRIPT_TRACE: the trace's lines logged too.
@@ -667,7 +669,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
     }
 
     fn step_seconds(&self, world: &paragon_core::world::World, object: u32, row: i32) -> f32 {
-        super::performer::step_seconds(self.install, self.talks, world, object, &*self.performer, row)
+        super::performer::stepping::step_seconds(self.install, self.talks, world, object, &*self.performer, row)
     }
 
     fn stop_left(&self, world: &paragon_core::world::World, object: u32) -> f32 {
@@ -715,7 +717,8 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
         reachable: bool,
         probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<CoreVec3> {
-        crate::movement::walk::safe_spot(grid, at.to_array(), reach, reachable, None, probe).map(CoreVec3::from_array)
+        crate::movement::walk::safe_location::safe_spot(grid, at.to_array(), reach, reachable, None, probe)
+            .map(CoreVec3::from_array)
     }
 
     fn sees(&self, ray: Option<paragon_core::game::combat::attack::line_of_sight::SightRay>, target: u32) -> bool {
@@ -747,12 +750,12 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
     }
 
     fn set_weapon_state(&mut self, world: &mut paragon_core::world::World, object: u32, mode: i32, now: f32) {
-        super::performer::set_weapon_state(world, self.performer, self.player, object, mode, now);
+        super::performer::weapons::set_weapon_state(world, self.performer, self.player, object, mode, now);
     }
 
     fn let_clip_run_out(&mut self) {
         let row = self.transitions.row(); // 0x006956B8
-        super::performer::let_clip_run_out(
+        super::performer::stepping::let_clip_run_out(
             &*self.performer,
             &mut *self.transitions,
             &*self.player,
@@ -864,10 +867,11 @@ fn fly_clip(
     /// The flight's impact, whose share of the clip ends the placement's ease (0x007A2F9D).
     const IMPACT_EVENT: u32 = 0x24;
     let &(_, seconds) = performer.clips.get(&row)?;
-    let file = clip_tree.and_then(|tree| super::performer::row_file(install, tree, performer, row).map(|(f, _)| f));
+    let file =
+        clip_tree.and_then(|tree| super::performer::clips::row_file(install, tree, performer, row).map(|(f, _)| f));
     let event = |id: u32| {
         file.as_deref()
-            .and_then(|f| super::performer::clip_event_ms(install, f, id))
+            .and_then(|f| super::performer::clips::clip_event_ms(install, f, id))
             .unwrap_or(NO_EVENT)
     };
     Some(carry_out::FlyClip {

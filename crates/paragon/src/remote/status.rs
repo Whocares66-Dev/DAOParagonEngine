@@ -1,6 +1,6 @@
 //! The remote control's status, answered while an area load holds the main thread too.
 
-use crate::conversation::dialogue::Dialogue;
+use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::remote::bad;
 use crate::remote::talk::cutscene_status;
 use crate::scripting::ScriptWorld;
@@ -29,7 +29,7 @@ fn status_of(world: &World, loading: bool) -> Value {
     let mut frozen: Vec<u32> = world.resource::<ScriptWorld>().0.frozen.iter().copied().collect();
     frozen.sort_unstable();
     let held = world
-        .get_resource::<crate::conversation::dialogue::RepliesHeld>()
+        .get_resource::<crate::conversation::dialogue::open_conversation::RepliesHeld>()
         .is_some_and(|h| h.0);
     let cutscene = cutscene_status(world.resource::<crate::conversation::cutscene::Cutscenes>(), held);
     json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking, "gameMode": mode,

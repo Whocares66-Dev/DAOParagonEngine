@@ -1,0 +1,597 @@
+//! The walk's start and stop transitions: their clips entered, cleared, and the locks and offsets they set.
+
+use crate::creature::clipset::ClipSet;
+use crate::creature::root_motion::{GadTotals, RootMotion};
+use crate::movement::transition::{ClipMotions, MvmtLock, SetOffset, SetTransition};
+use crate::movement::walk::walk_system::{EventWalkers, reached_walker};
+use crate::vector::ToCore;
+use crate::vector::ToGlam;
+use crate::world::level::{ClipTree, Install, Walker};
+use bevy::prelude::*;
+use paragon_core::ai::movement::transition::{
+    Held, Kind, start_row, start_translation_scale, stop_translation_scale, turns_left,
+};
+use paragon_core::ai::movement::{aim_along_path, ms_seconds};
+use std::sync::Arc;
+
+/// A transition row's clip for a creature (its node in its graph, its `.gad` and the root motion's totals): none in
+/// combat (the combat tree's `Transition` node is empty), none where its trees have no node for the row
+/// (`PlayTransition` 0x00A6A300 falls back, `EndTransition` 0x00A6BF70), and none for a clip whose `.gad` moves nothing.
+/// INFERRED (#169): such a clip would play without root motion in the game; none of the human tree's ten does.
+pub(super) fn transition_clip(
+    motions: &mut ClipMotions,
+    install: Option<&Install>,
+    performer: Option<&crate::scripting::performer::Performer>,
+    tree: Option<&ClipTree>,
+    row: i32,
+) -> Option<(AnimationNodeIndex, Arc<daolib_sys::Gad>, GadTotals)> {
+    let performer = performer.filter(|p| !p.in_combat())?;
+    let &(node, _) = performer.clips.get(&row)?;
+    let tree = tree?;
+    let (gad, totals) = motions.of(&install?.0, tree.appearance, tree.gender, row)?;
+    Some((node, gad, totals))
+}
+
+/// A transition clip found for a creature: its node, its `.gad` and its totals.
+type TransitionClip = (AnimationNodeIndex, Arc<daolib_sys::Gad>, GadTotals);
+
+/// The straight distance from a creature to its path's last point ([`paragon_core::ai::movement::movement_controller::MovementController::distance_to_end`]).
+pub(super) fn distance_to_end(walker: &Walker, at: Vec3) -> f32 {
+    walker.distance_to_end(at.core())
+}
+
+/// The nodes the move plays as the main clip or beside it: the walk and run cycles, the run's lean pair and the transition
+/// clip that ended this frame (a start whose path ended under it, with no stop clip named, leaves it the main clip, played
+/// out and held on its last pose).
+pub(super) fn move_nodes(walker: &Walker, ended: Option<AnimationNodeIndex>) -> Vec<AnimationNodeIndex> {
+    let lean = walker.run_lean.into_iter().flat_map(|(l, r)| [l, r]);
+    [walker.walk, walker.run]
+        .into_iter()
+        .chain([ended])
+        .flatten()
+        .chain(lean)
+        .collect()
+}
+
+/// Whether a move that has ended with no clip held leaves the pause to be played: the main clip is one of the move's own
+/// (a cycle that is no longer played, so that the pose would stay where it was), not the pause already nor a clip a command
+/// plays (a cast, a scripted animation), which the creature's commands hand back from.
+pub(super) fn hands_back_to_pause(
+    main: Option<AnimationNodeIndex>,
+    pause: AnimationNodeIndex,
+    moves: &[AnimationNodeIndex],
+) -> bool {
+    main.is_some_and(|m| m != pause && moves.contains(&m))
+}
+
+/// `MovementAnimController::ClearTransition` (0x00A6A2B0) for the clip held: with none held (+0x5C 0) nothing is done
+/// (0x00A6A2B8). The root motion is reset only when its clip is the held row (0x00A6A2CA; a root motion of another clip, a
+/// swing's or a victim's, is left to run), and the held clip's weight fades to 0 over the blend (`AnimBase::SetWeightById`
+/// 0x00A5C840 with the blend time +0x50, [`MOVE_BLEND`](crate::scripting::performer::MOVE_BLEND)), by [`ClipSet::let_go`].
+/// The clip that is the main one is faded by the play that follows each call here (`PlayTransition` 0x00A6A300, `EnterStop`:
+/// [`ClipSet::play_transition`] lets the clip before it go, over the same blend or the left animation's), so `let_go`, which
+/// leaves the main clip to that play, is all the fade the other clips need.
+pub(super) fn clear_transition(
+    commands: &mut Commands,
+    entity: Entity,
+    walker: &mut Walker,
+    root: &mut Option<Mut<RootMotion>>,
+    player: Option<&AnimationPlayer>,
+    transitions: Option<&mut ClipSet>,
+) {
+    let Some(held) = walker.held.take() else {
+        return;
+    };
+    // The root motion's clip is the held row (0x00A6A2C7 loads the animation set's +0xC0, 0x00A6A2CA compares its +0xC with
+    // the held row +0x5C: not equal jumps past the reset to the fade).
+    if root.as_deref().is_some_and(|r| r.clip_row() == Some(held.row)) {
+        commands.entity(entity).remove::<RootMotion>();
+        *root = None;
+    }
+    if let (Some(player), Some(transitions)) = (player, transitions) {
+        transitions.let_go(player, held.node, crate::scripting::performer::MOVE_BLEND);
+    }
+}
+
+/// The clip of a creature's next animation (AnimBase +0x140), whose weight `PlayTransition` (0x00A6A300) reads at 0x00A6A3A9
+/// and sets to 0 at 0x00A6A6CE ([`ClipSet::play_transition`]): none for a row the creature has no clip of.
+pub(super) fn next_animation_clip(
+    transitions: &ClipSet,
+    performer: Option<&crate::scripting::performer::Performer>,
+) -> Option<AnimationNodeIndex> {
+    let row = transitions.next_animation()?;
+    performer?.clips.get(&row).map(|&(node, _)| node)
+}
+
+/// The stop clip's row the chooser gives (`GetTransitionClipId` 0x00A69BA0), 0 for none.
+pub(super) fn stop_row_of(walker: &Walker) -> i32 {
+    paragon_core::ai::movement::transition::stop_row(walker.stop_row).unwrap_or(0)
+}
+
+/// The stop's clip begun (`EnterStop` 0x00A6AD50, mode 8): the clip named, its translation made the distance left (a
+/// quarter of its travel at least), at rate 1, with its root motion; the clip named forgotten. With none, the stop ends
+/// at once and the pause fades in (`EndTransition`, mode 1). Whether a clip was begun.
+pub(super) fn enter_stop(
+    commands: &mut Commands,
+    entity: Entity,
+    walker: &mut Walker,
+    at: &Transform,
+    stop: Option<(TransitionClip, f32)>,
+    performer: Option<&crate::scripting::performer::Performer>,
+    player: Option<&mut AnimationPlayer>,
+    transitions: Option<&mut ClipSet>,
+) -> bool {
+    let row = stop_row_of(walker);
+    walker.stop_row = 0;
+    let (Some(((node, gad, totals), remaining)), Some(player), Some(transitions)) = (stop, player, transitions) else {
+        return false;
+    };
+    let scale = stop_translation_scale(remaining, totals.travel);
+    debug!(
+        "stop at {:.3?}: {remaining:.3} m left, travel {:.4}, translation x{scale:.3}",
+        at.translation, totals.travel
+    );
+    commands
+        .entity(entity)
+        .insert(RootMotion::start(gad, at.translation, walker.orientation, scale, 1.0, 1.0).of_row(row));
+    let next = next_animation_clip(transitions, performer);
+    transitions.play_transition(player, node, crate::scripting::performer::MOVE_BLEND, next);
+    walker.held = Some(Held {
+        kind: Kind::Stop,
+        row,
+        node,
+    });
+    true
+}
+
+/// How far a clip has played, seconds (`AnimBase::GetAnimationTime` 0x00A5F1E0 asks the animation for it): none for a
+/// clip the player is not playing.
+pub(super) fn played_seconds(player: Option<&AnimationPlayer>, node: AnimationNodeIndex) -> Option<f32> {
+    player?.animation(node).map(|a| a.seek_time())
+}
+
+/// The way a start is chosen by: the move direction after this frame's `FollowPath` (the anim input's +0xF0 is the
+/// controller's +0x80, `EnterStart` 0x00A6AE30), whose first call on a path takes its aim whole (the waypoint, or the one after
+/// it within half a metre), not the raw vector to the next point; the drive's direction where the keys drive it.
+pub(super) fn start_aim(
+    walker: &Walker,
+    drive: Option<Vec2>,
+    here: Vec2,
+    points: &[paragon_core::math::Vec2],
+    pace: f32,
+    ms: i32,
+) -> paragon_core::math::Vec3 {
+    let aimed = drive.unwrap_or_else(|| {
+        aim_along_path(
+            here.core(),
+            points,
+            walker.next,
+            0.0,
+            pace * ms_seconds(ms),
+            walker.move_dir,
+        )
+        .direction
+        .glam()
+    });
+    aimed.extend(0.0).core()
+}
+
+/// The start entered (`EnterStart` 0x00A6AE30, mode 4) toward `aimed` ([`start_aim`]): the clip of the angle between the move
+/// direction and the facing (`Vector3::AngleBetween` 0x004D4C90, with no test for a zero one), its side the turn bit
+/// (`ComputeMoveFlags` 0x00A6A0B0), played with its root motion, its translation shortened to the distance left; with no clip
+/// (a walk, a fight: `PlayTransition` 0x00A6A300 falls to `EndTransition` 0x00A6BF70, mode 2) the cycle, taken up where a
+/// clip's `MvmtSetOffset` said. The run's start or the walk's by `IsRunSpeed` (0x00A69C70, called at 0x00A6AEA4) of
+/// `target_speed`, the frame's target speed the anim controller's input holds (+0x138: the pace, a follower's catch-up
+/// included), not by the run flag. Whether a clip was begun.
+pub(super) fn enter_start(
+    commands: &mut Commands,
+    entity: Entity,
+    walker: &mut Walker,
+    at: &Transform,
+    aimed: paragon_core::math::Vec3,
+    target_speed: f32,
+    clip_of: &mut impl FnMut(i32) -> Option<TransitionClip>,
+    performer: Option<&crate::scripting::performer::Performer>,
+    player: Option<&mut AnimationPlayer>,
+    transitions: Option<&mut ClipSet>,
+) -> bool {
+    let angle = walker.orientation.angle_between(aimed);
+    let running = paragon_core::ai::movement::is_run_speed(target_speed, walker.run_speed);
+    let (row, yaw_scale) = start_row(angle, turns_left(walker.orientation, aimed), running);
+    match (clip_of(row), player, transitions) {
+        (Some((node, gad, totals)), Some(player), Some(transitions)) => {
+            let scale = start_translation_scale(distance_to_end(walker, at.translation), totals.travel);
+            debug!(
+                "start row {row} at {:.3?}: angle {angle:.1}, translation x{scale:.3}, yaw x{yaw_scale:.3}",
+                at.translation,
+            );
+            commands
+                .entity(entity)
+                .insert(RootMotion::start(gad, at.translation, walker.orientation, scale, yaw_scale, 1.0).of_row(row));
+            let next = next_animation_clip(transitions, performer);
+            transitions.play_transition(player, node, crate::scripting::performer::MOVE_BLEND, next);
+            walker.held = Some(Held {
+                kind: Kind::Start,
+                row,
+                node,
+            });
+            true
+        }
+        (None, Some(player), Some(transitions)) => {
+            if let Some((cycle, rate)) = performer.and_then(|p| p.cycle(walker.running)) {
+                let phase = walker.leaf_phase.restart(false, 0.0, 0.0).unwrap_or(0.0);
+                transitions
+                    .play_movement(player, cycle, crate::scripting::performer::MOVE_BLEND)
+                    .repeat()
+                    .set_speed(rate)
+                    .set_seek_time(phase);
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Each clip's event 25 (`MvmtSetTransition`, `OnAnimEvent` 0x00A6BFA0 case 0x19) names the stop clip to play next
+/// (`MovementAnimController` +0x60), as core's `MovementController::on_set_transition` lets the clip raising it: its row
+/// found in the creature's trees ([`crate::movement::transition::raising_row`], kept once found), 0 for a creature with no tree.
+pub(super) fn set_transitions(
+    mut reached: MessageReader<SetTransition>,
+    mut walkers: EventWalkers,
+    trees: Query<&ClipTree>,
+    install: Option<Res<Install>>,
+    world: Res<crate::scripting::ScriptWorld>,
+    mut rows: Local<std::collections::HashMap<(i32, i32, Arc<str>), i32>>,
+) {
+    for e in reached.read() {
+        let Some(mut walker) = reached_walker(&mut walkers, &world, e.entity) else {
+            continue;
+        };
+        let raising = match (trees.get(e.entity).ok(), install.as_deref()) {
+            (Some(tree), Some(install)) => *rows
+                .entry((tree.appearance, tree.gender, e.clip.clone()))
+                .or_insert_with(|| crate::movement::transition::raising_row(&install.0, tree, &e.clip)),
+            _ => 0,
+        };
+        walker.on_set_transition(raising, e.row);
+    }
+}
+
+/// A start clip's event 23 or 24 (`MvmtLock`, `MvmtUnlock`) sets whether the start is locked (`OnAnimEvent` 0x00A6BFA0,
+/// core's `MovementController::on_mvmt_lock`): only as the clip held, the raising clip's file the one the creature's trees
+/// give the row held (the transition clips' own lookup, `ClipMotions::of`).
+pub(super) fn set_locks(
+    mut reached: MessageReader<MvmtLock>,
+    mut walkers: EventWalkers,
+    trees: Query<&ClipTree>,
+    install: Option<Res<Install>>,
+    world: Res<crate::scripting::ScriptWorld>,
+) {
+    for e in reached.read() {
+        let Some(mut walker) = reached_walker(&mut walkers, &world, e.entity) else {
+            continue;
+        };
+        let (Ok(tree), Some(install)) = (trees.get(e.entity), install.as_deref()) else {
+            continue;
+        };
+        walker.on_mvmt_lock(e.locked, |row| {
+            install
+                .0
+                .anim_clip(tree.appearance, tree.gender, row)
+                .is_some_and(|file| file.eq_ignore_ascii_case(&e.clip))
+        });
+    }
+}
+
+/// Each clip's event 26 (`MvmtSetOffset`, `OnAnimEvent` 0x00A6BFA0 case 0x1A) sets the phase the walk and run loops next
+/// restart at (`MovementAnimController` +0x64), whichever clip raises it.
+pub(super) fn set_offsets(
+    mut reached: MessageReader<SetOffset>,
+    mut walkers: EventWalkers,
+    world: Res<crate::scripting::ScriptWorld>,
+) {
+    for e in reached.read() {
+        if let Some(mut walker) = reached_walker(&mut walkers, &world, e.entity) {
+            walker.leaf_phase.set_from_text(&e.text);
+        }
+    }
+}
+
+#[cfg(test)]
+mod physics_tests {
+
+    use super::*;
+
+    /// A move that ends with its cycle the main clip hands to the pause; a pause already, a command's clip or no clip do not.
+    #[test]
+    fn a_move_ending_on_its_cycle_hands_back_to_the_pause() {
+        let n = AnimationNodeIndex::new;
+        let (pause, walk, run, lean, cast) = (n(1), n(2), n(3), n(4), n(5));
+        let moves = [walk, run, lean];
+        assert!(hands_back_to_pause(Some(walk), pause, &moves));
+        assert!(hands_back_to_pause(Some(lean), pause, &moves));
+        assert!(!hands_back_to_pause(Some(pause), pause, &moves));
+        assert!(!hands_back_to_pause(Some(cast), pause, &moves));
+        assert!(!hands_back_to_pause(None, pause, &moves));
+        // A start clip whose path ended under it, no stop clip named: the clip that ended is the main one, held on its last pose.
+        let start = n(6);
+        let walker = Walker::default();
+        assert!(move_nodes(&walker, Some(start)).contains(&start));
+        assert!(hands_back_to_pause(
+            Some(start),
+            pause,
+            &move_nodes(&walker, Some(start))
+        ));
+        assert!(!hands_back_to_pause(Some(start), pause, &move_nodes(&walker, None)));
+    }
+}
+
+#[cfg(test)]
+mod clear_transition_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::ai::movement::transition::{Held, Kind};
+
+    /// Fixture: the row of the transition clip held.
+    const HELD_ROW: i32 = 7;
+    /// Fixture: the row of a swing's clip, another clip's root motion.
+    const OTHER_ROW: i32 = 9;
+    /// Fixture: the node of the held clip.
+    const HELD_NODE: u32 = 1;
+    /// Fixture: the lunge's rate.
+    const RATE: f32 = 1.0;
+
+    /// What a `ClearTransition` left: whether the root motion runs, whether a clip is held, and whether the held clip's node
+    /// is being faded out (let go over the blend).
+    #[derive(Debug, PartialEq)]
+    struct Cleared {
+        root_motion: bool,
+        held: bool,
+        fading: bool,
+    }
+
+    /// Runs `clear_transition` on a walker holding `held`, with `motion` as its root motion (none for no root motion) and a
+    /// player playing the held clip's node beside no main clip.
+    fn clear(held: Option<Held<AnimationNodeIndex>>, motion: Option<RootMotion>) -> Cleared {
+        let mut world = World::new();
+        let mut player = AnimationPlayer::default();
+        player.start(node());
+        let walker = Walker {
+            controller: paragon_core::ai::movement::movement_controller::MovementController {
+                held,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut spawned = world.spawn((walker, player, ClipSet::new()));
+        if let Some(motion) = motion {
+            spawned.insert(motion);
+        }
+        let entity = spawned.id();
+        world
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut walkers: Query<(
+                    &mut Walker,
+                    Option<Mut<RootMotion>>,
+                    &AnimationPlayer,
+                    &mut ClipSet,
+                )>| {
+                    let (mut walker, mut root, player, mut transitions) = walkers.get_mut(entity).unwrap();
+                    clear_transition(
+                        &mut commands,
+                        entity,
+                        &mut walker,
+                        &mut root,
+                        Some(player),
+                        Some(&mut transitions),
+                    );
+                },
+            )
+            .unwrap();
+        let entity = world.entity(entity);
+        Cleared {
+            root_motion: entity.contains::<RootMotion>(),
+            held: entity.get::<Walker>().unwrap().held.is_some(),
+            fading: entity.get::<ClipSet>().unwrap().is_releasing(node()),
+        }
+    }
+
+    fn node() -> AnimationNodeIndex {
+        AnimationNodeIndex::new(HELD_NODE as usize)
+    }
+
+    fn held() -> Held<AnimationNodeIndex> {
+        Held {
+            kind: Kind::Stop,
+            row: HELD_ROW,
+            node: node(),
+        }
+    }
+
+    fn motion(row: Option<i32>) -> RootMotion {
+        let lunge = RootMotion::lunge(
+            Vec3::ZERO,
+            paragon_core::math::Vec3::Y,
+            Vec3::X,
+            paragon_core::game::combat::attack::swing::LUNGE_MS,
+            RATE,
+        );
+        match row {
+            Some(row) => lunge.of_row(row),
+            None => lunge,
+        }
+    }
+
+    /// `MovementAnimController::ClearTransition` 0x00A6A2B0 with no clip held (+0x5C 0, the JZ at 0x00A6A2B8): nothing is
+    /// done, not even to a root motion of the row, and no clip is faded.
+    #[test]
+    fn clear_transition_with_no_clip_held_does_nothing() {
+        let left = clear(None, Some(motion(Some(HELD_ROW))));
+        assert_eq!(
+            left,
+            Cleared {
+                root_motion: true,
+                held: false,
+                fading: false
+            }
+        );
+    }
+
+    /// 0x00A6A2C7, 0x00A6A2CA: the root motion whose clip is the held row is reset (`RootMotion::Reset` at 0x00A6A2D2).
+    #[test]
+    fn clear_transition_resets_the_root_motion_of_the_held_row() {
+        assert!(!clear(Some(held()), Some(motion(Some(HELD_ROW)))).root_motion);
+    }
+
+    /// 0x00A6A2CA: a root motion of another clip (a swing's), or one with no clip (a lunge's), is not the held row's and is
+    /// left to run; with no root motion (+0xC0 null, 0x00A6A2C5) nothing is reset.
+    #[test]
+    fn clear_transition_leaves_another_clips_root_motion_running() {
+        assert!(clear(Some(held()), Some(motion(Some(OTHER_ROW)))).root_motion);
+        assert!(clear(Some(held()), Some(motion(None))).root_motion);
+        assert!(!clear(Some(held()), None).root_motion);
+    }
+
+    /// 0x00A6A2EF, 0x00A6A2F4: the held clip's weight goes to 0 over the blend and +0x5C is zeroed, whether or not the root
+    /// motion was reset.
+    #[test]
+    fn clear_transition_fades_the_held_clip_and_forgets_it() {
+        let let_go = Cleared {
+            root_motion: false,
+            held: false,
+            fading: true,
+        };
+        assert_eq!(clear(Some(held()), Some(motion(Some(HELD_ROW)))), let_go);
+        assert_eq!(
+            clear(Some(held()), Some(motion(Some(OTHER_ROW)))),
+            Cleared {
+                root_motion: true,
+                ..let_go
+            }
+        );
+        assert_eq!(clear(Some(held()), None), let_go);
+    }
+}
+
+#[cfg(test)]
+mod play_transition_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// What a transition entered with no clip left: whether it reports a clip begun, whether one is held, whether a root
+    /// motion runs, and the clip set's main clip.
+    #[derive(Debug, PartialEq)]
+    struct Entered {
+        began: bool,
+        held: bool,
+        root_motion: bool,
+        main: Option<AnimationNodeIndex>,
+    }
+
+    /// Fixture: nothing begun, held, moved or played.
+    const NOTHING: Entered = Entered {
+        began: false,
+        held: false,
+        root_motion: false,
+        main: None,
+    };
+
+    /// Enters a stop (`stop` true) or a start on a walker whose trees have no clip for the row, with a player and a clip set
+    /// that have played nothing.
+    fn enter_with_no_clip(stop: bool) -> Entered {
+        let mut world = World::new();
+        let entity = world
+            .spawn((Walker::default(), AnimationPlayer::default(), ClipSet::new()))
+            .id();
+        let began = world
+            .run_system_once(
+                move |mut commands: Commands, mut walkers: Query<(&mut Walker, &mut AnimationPlayer, &mut ClipSet)>| {
+                    let (mut walker, mut player, mut transitions) = walkers.get_mut(entity).unwrap();
+                    let at = Transform::default();
+                    if stop {
+                        enter_stop(
+                            &mut commands,
+                            entity,
+                            &mut walker,
+                            &at,
+                            None,
+                            None,
+                            Some(&mut player),
+                            Some(&mut transitions),
+                        )
+                    } else {
+                        enter_start(
+                            &mut commands,
+                            entity,
+                            &mut walker,
+                            &at,
+                            paragon_core::math::Vec3::Y,
+                            0.0,
+                            &mut |_| None,
+                            None,
+                            Some(&mut player),
+                            Some(&mut transitions),
+                        )
+                    }
+                },
+            )
+            .unwrap();
+        let entity = world.entity(entity);
+        Entered {
+            began,
+            held: entity.get::<Walker>().unwrap().held.is_some(),
+            root_motion: entity.contains::<RootMotion>(),
+            main: entity.get::<ClipSet>().unwrap().main(),
+        }
+    }
+
+    /// `PlayTransition` 0x00A6A300 with no clip of the row in the `Transition` tree (the `JNZ` at 0x00A6A359, or the play's
+    /// false at 0x00A6A38C) goes to `EndTransition` (0x00A6A390): no row is held (+0x5C is stored only at 0x00A6A39D), no clip
+    /// is played and row 0 is not made current. A stop's mode 8 falls to the idle.
+    #[test]
+    fn play_transition_0x00a6a300_with_no_stop_clip_holds_and_plays_nothing() {
+        assert_eq!(enter_with_no_clip(true), NOTHING);
+    }
+
+    /// `EnterStop` 0x00A6AD50 forgets the stop row named (+0x60 0) with no clip too (0x00A6AE1F, after `EndTransition`),
+    /// as it does after a clip is played (0x00A6AE0B).
+    #[test]
+    fn enter_stop_0x00a6ad50_forgets_the_stop_row_with_no_clip() {
+        let mut world = World::new();
+        let walker = Walker {
+            controller: paragon_core::ai::movement::movement_controller::MovementController {
+                stop_row: 74,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let entity = world.spawn((walker, AnimationPlayer::default(), ClipSet::new())).id();
+        let began = world
+            .run_system_once(
+                move |mut commands: Commands, mut walkers: Query<(&mut Walker, &mut AnimationPlayer, &mut ClipSet)>| {
+                    let (mut walker, mut player, mut transitions) = walkers.get_mut(entity).unwrap();
+                    enter_stop(
+                        &mut commands,
+                        entity,
+                        &mut walker,
+                        &Transform::default(),
+                        None,
+                        None,
+                        Some(&mut player),
+                        Some(&mut transitions),
+                    )
+                },
+            )
+            .unwrap();
+        assert!(!began);
+        assert_eq!(world.entity(entity).get::<Walker>().unwrap().stop_row, 0);
+    }
+
+    /// The same from a start (mode 4, `EndTransition` 0x00A6BF70 to mode 2): nothing held, no root motion, no transition clip
+    /// played.
+    #[test]
+    fn play_transition_0x00a6a300_with_no_start_clip_holds_and_plays_nothing() {
+        assert_eq!(enter_with_no_clip(false), NOTHING);
+    }
+}

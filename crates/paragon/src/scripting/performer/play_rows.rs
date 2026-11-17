@@ -1,0 +1,446 @@
+//! Rows of the animation table played: asked, started, replayed, the idle's plays and twitches, the statues.
+
+use crate::creature::clipset::ClipSet;
+use crate::scripting::install_data::InstallData;
+use crate::scripting::performer::Performer;
+use crate::scripting::performer::clips::{clip_event_ms, load_row, row_file};
+use crate::scripting::{ScriptObject, ScriptWorld};
+use bevy::prelude::*;
+use paragon_core::game::performing::{row_loops, row_transition};
+use std::time::Duration;
+
+/// A row of the animation tables played on a creature outside its commands, through its slot 44 (0x006AA7E0, then
+/// 0x0069B3D0) as a conversation's line with no cut asks it: ShowLine (0x0068E250, at 0x0068E973) plays the line's
+/// ConversationLineAnimation at speed 1.0 with the blend code -2.0, a fade over a fifth of the clip's length, and the reply
+/// taken after a line marked RevertAnim (0x0068D8F0, at 0x0068D98C) plays row 1, the pause, the same way (lib-agent-2,
+/// DAOLib dev/ANIMATION.md, "Conversation gestures on a line with no cut"). No command is queued: nothing ends it but
+/// the next clip. The same clip again does nothing.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct PlayRow {
+    pub object: u32,
+    pub row: i32,
+}
+
+/// A row played with the blend code -1.0, the weight jumping to the clip at once (`CCCreature::Play` with blend -1.0,
+/// DAOLib dev/ANIMATION.md, "The blend"): the pause `BeginConversation` (0x006913E0) gives its owner. Otherwise as [`PlayRow`].
+#[derive(Message, Clone, Copy, Debug)]
+pub struct PlayRowNow {
+    pub object: u32,
+    pub row: i32,
+}
+
+/// The current animation played again after `SetCombatTrees` (0x006A7F30 at 0x006A8301: `Play(anim, 1.0, 2.5, 1)`): as [`PlayRow`]
+/// with the blend rate [`paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND`] in place of the fifth-of-the-clip code.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ReplayRow {
+    pub object: u32,
+    pub row: i32,
+}
+
+/// The row a creature is placed in as its next animation (`ChooseAmbientIdle` 0x006A26D0's `SetNextAnimation`): played at
+/// once by [`start_rows`] when its performer is there.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct StartRow(pub i32);
+
+/// Each placed creature's [`StartRow`] asked of [`play_rows`] once its clips are in, the weight at the clip at once.
+pub(in crate::scripting) fn start_rows(
+    mut commands: Commands,
+    placed: Query<(Entity, &ScriptObject, &StartRow), With<Performer>>,
+    mut rows: MessageWriter<PlayRowNow>,
+) {
+    for (entity, object, row) in &placed {
+        rows.write(PlayRowNow {
+            object: object.0,
+            row: row.0,
+        });
+        commands.entity(entity).remove::<StartRow>();
+    }
+}
+
+/// The idle row a pooled creature's reset plays (`ResetPooledCreature`'s `Play(1, 1.0, -1.0, 1)`, 0x006ABA30:
+/// `paragon_core::world::World::idle_plays`), asked of [`play_rows`] at the blend code -1.0 as [`PlayRowNow`].
+pub(in crate::scripting) fn idle_plays(mut world: ResMut<ScriptWorld>, mut rows: MessageWriter<PlayRowNow>) {
+    if world.0.idle_plays.is_empty() {
+        return;
+    }
+    for object in std::mem::take(&mut world.0.idle_plays) {
+        rows.write(PlayRowNow { object, row: 1 });
+    }
+}
+
+/// The pause a jump to a location plays (`CSSubActionHandler::JumpToLocation` 0x007A4100's `Play(1, 1.0, -2.0, 1)` at
+/// 0x007A41F5: `paragon_core::world::World::pause_plays`), asked of [`play_rows`] at the fifth of the clip as [`PlayRow`].
+pub(in crate::scripting) fn pause_plays(mut world: ResMut<ScriptWorld>, mut rows: MessageWriter<PlayRow>) {
+    if world.0.pause_plays.is_empty() {
+        return;
+    }
+    for object in std::mem::take(&mut world.0.pause_plays) {
+        rows.write(PlayRow {
+            object,
+            row: paragon_core::game::performing::PAUSE_ROW,
+        });
+    }
+}
+
+/// A creature made a statue (`CCCreature::SetIsStatue` 0x0069F4A0): its clips stand paused at speed 0 until it is made a
+/// creature again.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Statue;
+
+/// The statue changes `SetIsStatue` (0x0069F4A0) queued (`paragon_core::world::World::statues`): a new statue's next animation
+/// (`GetNextAnimation` 0x00695700, AnimBase +0x140, nothing for 0) played again from its start, as slot 0xB0's
+/// `Play(anim, 1.0, -2.0, 1)` at 0x0069F4F1 does ([`PlayRow`]'s fifth of the clip), and the creature marked [`Statue`] for
+/// [`freeze_statues`]; a creature made one again unpaused (slot 0x4C at 0x0069F515) at speed 1 (slot 0x58 at 0x0069F524).
+pub(in crate::scripting) fn statues(
+    mut world: ResMut<ScriptWorld>,
+    mut commands: Commands,
+    mut rows: MessageWriter<PlayRow>,
+    mut creatures: Query<(Entity, &ScriptObject, &ClipSet, &mut AnimationPlayer)>,
+) {
+    if world.0.statues.is_empty() {
+        return;
+    }
+    for (object, statue) in std::mem::take(&mut world.0.statues) {
+        let Some((entity, _, set, mut player)) = creatures.iter_mut().find(|c| c.1.0 == object) else {
+            continue;
+        };
+        if statue {
+            if let Some(row) = set
+                .next_animation()
+                .filter(|&row| row != crate::creature::clipset::MOVEMENT_ANIMATION)
+            {
+                rows.write(PlayRow { object, row }); // CALL [slot 0xB0] at 0x0069F4F1
+            }
+            commands.entity(entity).insert(Statue);
+        } else {
+            player.resume_all(); // SetAnimationPaused(false), 0x0069F515
+            for (_, active) in player.playing_animations_mut() {
+                active.set_speed(1.0); // SetAnimationSpeed(1.0), 0x0069F524
+            }
+            commands.entity(entity).remove::<Statue>();
+        }
+    }
+}
+
+/// A new statue's clips, its replay among them, paused (slot 0x4C at 0x0069F4C9) at speed 0 (slot 0x58 at 0x0069F500), after
+/// the replay's play.
+pub(in crate::scripting) fn freeze_statues(mut statues: Query<&mut AnimationPlayer, Added<Statue>>) {
+    for mut player in &mut statues {
+        player.pause_all();
+        for (_, active) in player.playing_animations_mut() {
+            active.set_speed(0.0);
+        }
+    }
+}
+
+/// The row `CCObject::ReplayEffectAnimation` (0x006964D0) plays on an object whose effects were resumed
+/// (`World::effect_animation_replays`, `CCObject::ResumeEffects` 0x006978F0, CALL at 0x00697904): `vfunction45(row, 1.0, -1.0)`
+/// then `SetNextAnimation`, asked of [`play_rows`] at the blend code -1.0 as [`PlayRowNow`].
+pub(in crate::scripting) fn effect_animation_replays(
+    mut world: ResMut<ScriptWorld>,
+    mut rows: MessageWriter<PlayRowNow>,
+) {
+    if world.0.effect_animation_replays.is_empty() {
+        return;
+    }
+    for (object, row) in std::mem::take(&mut world.0.effect_animation_replays) {
+        rows.write(PlayRowNow { object, row });
+    }
+}
+
+/// The rows asked by `PlayRow` played, and a one-shot of them, done, handed to its TransitionTo as the animation set's Done
+/// does (0x00696C50, at 3.0: `TRANSITION_BLEND`): a gesture back to the pause, an enter clip on to its loop (800 to 802).
+/// A row loops by its Type bit 0 (`row_loops`), any other is a one-shot.
+pub(in crate::scripting) fn play_rows(
+    install: Res<crate::world::level::Install>,
+    mut world: ResMut<ScriptWorld>,
+    mut asked: MessageReader<PlayRow>,
+    mut asked_now: MessageReader<PlayRowNow>,
+    mut replayed: MessageReader<ReplayRow>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut clip_assets: crate::audio::creature_sound::NamedClips,
+    mut creatures: Query<(
+        &ScriptObject,
+        &mut Performer,
+        &mut AnimationPlayer,
+        &mut ClipSet,
+        &AnimationGraphHandle,
+        &crate::world::level::ClipRest,
+        &crate::world::level::ClipTree,
+    )>,
+) {
+    // Each ask with the blend code it plays at: the fifth of the clip, the jump (-1.0), or `SetCombatTrees`' replay rate.
+    let mut asked: Vec<(PlayRow, f32)> = asked
+        .read()
+        .map(|a| (*a, paragon_core::game::performing::BLEND_CODE_FIFTH))
+        .collect();
+    asked.extend(asked_now.read().map(|a| {
+        (
+            PlayRow {
+                object: a.object,
+                row: a.row,
+            },
+            -1.0,
+        )
+    }));
+    asked.extend(replayed.read().map(|a| {
+        (
+            PlayRow {
+                object: a.object,
+                row: a.row,
+            },
+            paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND,
+        )
+    }));
+    let data = InstallData::new(&install.0, None);
+    for (object, mut performer, mut player, mut transitions, graph, rest, tree) in &mut creatures {
+        let Some((row, code)) = asked
+            .iter()
+            .rev()
+            .find(|a| a.0.object == object.0)
+            .map(|a| (a.0.row, a.1))
+        else {
+            continue;
+        };
+        let pause_length = || {
+            install
+                .0
+                .anim_clip(tree.appearance, tree.gender, 1)
+                .and_then(|f| crate::creature::anim::read_clip(&install.0, &f).ok())
+                .map_or(0.0, |c| c.length)
+        };
+        let pause_node = performer.pause;
+        let mut load = |performer: &mut Performer, r: i32| {
+            if r == 1 {
+                Some((pause_node, pause_length()))
+            } else {
+                load_row(
+                    &install.0,
+                    &mut graphs,
+                    &mut clip_assets,
+                    graph,
+                    rest,
+                    tree,
+                    performer,
+                    r,
+                )
+            }
+        };
+        // The creature's clips for the row asked, its replacement where it has none (`CCObject::Play` 0x0069B3D0 over
+        // `HasAnimation`), and the chain of lengths its step (`AnimationStepLength`) sums where the fade is a code.
+        let own = load(&mut performer, row);
+        let replacement = if own.is_none() {
+            let r = paragon_core::animation::rows::get_anim_replacement(&data, row & 0xffff);
+            load(&mut performer, r).map(|c| (r, c))
+        } else {
+            None
+        };
+        let lengths = if code == -1.0 {
+            std::collections::HashMap::new()
+        } else {
+            paragon_core::game::performing::death_chain_lengths(&data, row, |r| load(&mut performer, r).map(|c| c.1))
+        };
+        let events = |r: i32, id: i32| {
+            row_file(&install.0, tree, &performer, r).and_then(|(file, _)| clip_event_ms(&install.0, &file, id as u32))
+        };
+        let killer = paragon_core::game::effects::death::killer_rows(&world.0, object.0);
+        let step_ms = |r: i32| {
+            paragon_core::animation::animation_step_length(
+                &paragon_core::animation::StepRows {
+                    length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
+                    has_node: &|r| lengths.contains_key(&r),
+                    loops: &|r| row_loops(&data, r),
+                    transition_to: &|r| row_transition(&data, r),
+                    event_ms: &events,
+                    killer,
+                },
+                r,
+            )
+        };
+        // The code -2.0 fades over a fifth of the step; -1.0 is the weight jumping at once (`CCCreature::Play`).
+        let blend_code = code;
+        let has = |r: i32| (r == row && own.is_some()) || replacement.is_some_and(|(alt, _)| r == alt);
+        let Some(played) = paragon_core::animation::play::play(
+            &mut world.0,
+            &data,
+            object.0,
+            row,
+            1.0,
+            blend_code,
+            &paragon_core::animation::play::Animation {
+                base: true,
+                has: &has,
+                step_ms: &step_ms,
+            },
+        ) else {
+            continue;
+        };
+        let (shown, (node, length)) = match (own, replacement) {
+            (Some(c), _) if played.row == row => (row, c),
+            (_, Some((r, c))) => (r, c),
+            _ => continue,
+        };
+        if transitions.main() == Some(node) {
+            continue;
+        }
+        // The blend is a rate per second (1000 over the fade's milliseconds), a negative one the jump.
+        let blend = if played.blend > 0.0 {
+            Duration::from_secs_f32(1.0 / played.blend)
+        } else {
+            Duration::ZERO
+        };
+        let one_shot = !row_loops(&data, shown);
+        let playing = transitions.play(&mut player, shown, node, blend);
+        if !one_shot {
+            playing.repeat();
+        } else {
+            // The clip's TransitionTo when it is done (Done, 0x00696C50), and on from a one-shot of its own: a gesture
+            // back to the pause, an enter clip on to its loop (800 to 802).
+            let pause = performer.pause;
+            transitions.follow(
+                shown,
+                pause,
+                |r| row_transition(&data, r),
+                |r| row_loops(&data, r),
+                |r| {
+                    load_row(
+                        &install.0,
+                        &mut graphs,
+                        &mut clip_assets,
+                        graph,
+                        rest,
+                        tree,
+                        &mut performer,
+                        r,
+                    )
+                    .map(|c| c.0)
+                },
+            );
+        }
+        if let Some(active) = player.animation_mut(node) {
+            active.set_speed(played.speed);
+        }
+        debug!("object {} plays row {shown} ({length:.2} s)", object.0);
+    }
+}
+
+/// The animation requests queued on creatures (`CCObject::Play` of a row whose Type has bit 2) as `CCObject::UpdateMovement`
+/// (0x00697C90) runs them: a request not yet started is played on the creature's base at its speed and weight 1.0 (the base's
+/// slot 0x58), a held one's end taken off it (slot 0x60), only while the creature is active and its playing animation is not 0
+/// (`paragon_core::animation::play::Requests::update_movement`; none with no [`ClipSet`]).
+pub(in crate::scripting) fn animation_requests(
+    time: Res<Time>,
+    install: Res<crate::world::level::Install>,
+    mut world: ResMut<ScriptWorld>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut clip_assets: crate::audio::creature_sound::NamedClips,
+    mut creatures: Query<(
+        &ScriptObject,
+        &mut Performer,
+        &mut AnimationPlayer,
+        &AnimationGraphHandle,
+        &crate::world::level::ClipRest,
+        &crate::world::level::ClipTree,
+        Option<&ClipSet>,
+    )>,
+) {
+    if world.0.animation_requests.is_empty() {
+        return;
+    }
+    for (object, mut performer, mut player, graph, rest, tree, set) in &mut creatures {
+        let active = world.0.get(object.0).is_some_and(|o| o.active);
+        let Some(requests) = world.0.animation_requests.get_mut(&object.0) else {
+            continue;
+        };
+        // GetPlayingAnimation 0x006956B0: the recorded +0x13C, 0 without a base.
+        let playing = paragon_core::animation::play::get_playing_animation(set.map(ClipSet::row));
+        for step in requests.update_movement(active, Some(playing), time.delta_secs()) {
+            match step {
+                paragon_core::animation::play::RequestStep::Start { row, speed } => {
+                    let Some((node, _)) = load_row(
+                        &install.0,
+                        &mut graphs,
+                        &mut clip_assets,
+                        graph,
+                        rest,
+                        tree,
+                        &mut performer,
+                        row,
+                    ) else {
+                        continue;
+                    };
+                    let playing = player.play(node);
+                    playing.set_speed(speed).set_weight(1.0);
+                    if row_loops(&InstallData::new(&install.0, None), row) {
+                        playing.repeat();
+                    }
+                }
+                paragon_core::animation::play::RequestStep::Stop { row } => {
+                    if let Some(&(node, _)) = performer.clips.get(&row) {
+                        player.stop(node);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The engine's idle twitch (lib-agent-2, animidle 1.2: `CCCreature::UpdateIdleTwitch`, 0x006AB6E0): a creature out of
+/// combat, in its pause (base animation row 1) with no current command, plays one of the twitches when its countdown has
+/// run out.
+///
+/// The tests are the exe's, in its order (0x006AB708 to 0x006AB793): not in the combat state (0x006A2580), the pause
+/// the base animation (0x006956B0 == 1), no current command (0x0073C600), and below AI level 2 a party member within 50 m
+/// on the ground (0x006AB749: 0x00630120, squared 2500); the countdown (`paragon_core::animation::idle_twitch`,
+/// `ResetTwitchCountdown` 0x006A59D0) then runs down by the frame's time, so what it keeps while the creature is busy is
+/// not lost. The creature's own update (`CCCreature::Update`) must run: active, not held, in an AI level list. The pause is
+/// the recorded row ([`ClipSet::row`]): a mover's is the movement controller's 0, a dead creature's its death's.
+///
+/// The countdown is rolled at the creature's load (`OnCreated` 0x006C2118, its initial offset), at every command's end
+/// (`EndShared`, `World::twitch_resets`) and when it runs out, whatever else happens then (0x006AB8DC). When it runs out
+/// and the creature has no active ability with a blend tree (0x0071A530), the weapons are first brought to the area's
+/// WeaponsDrawn (0x006A8580(0, 0), read 2026-10-23: a Sheathing queued at the back, a draw (int 0 = 1) where WeaponsDrawn
+/// says so, else the toggle (2), with no delay, and no twitch follows); a creature with a weapon drawn (0x007C34C0) stays;
+/// else the commands `paragon_core::animation::idle_twitch::queued_commands` gives are queued at the back, a PlayAnimation 111
+/// while the combat trees are on and the twitch itself, which then runs as any PlayAnimation does. `rand()` is the C
+/// runtime's (`Randoms::crt_rand`), a stream of its own.
+pub(in crate::scripting) fn idle_twitch(
+    time: Res<Time>,
+    mut world: ResMut<ScriptWorld>,
+    install: Res<crate::world::level::Install>,
+    pass: Res<crate::scripting::world_pass::PassCreature>,
+    mut creatures: Query<(&ScriptObject, &mut Performer, &ClipSet)>,
+) {
+    let frame_ms = paragon_core::ai::ai_slice::ms_of(time.delta_secs());
+    let party = paragon_core::animation::idle_twitch::Party {
+        controlled: paragon_core::game::party::selection::controlled(&world.0),
+        mode: world.0.interface.game_mode,
+    };
+    // The creature's command ends since its last turn (`EndShared` rolls the countdown again at once).
+    let ended = world.0.twitch_resets.contains(&pass.id);
+    world.0.twitch_resets.retain(|o| *o != pass.id);
+    let data = InstallData::new(&install.0, None);
+    let mut turn = creatures.iter_many_mut(&pass.entities);
+    while let Some(item) = turn.fetch_next() {
+        // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
+        let Ok((object, mut performer, transitions)) = item else {
+            continue;
+        };
+        // The update's `ObjectTimer` milliseconds (0x006BE58D): a creature sliced out of frames is given them at its turn.
+        let elapsed_ms = world.0.update_ms(object.0, frame_ms) as i32;
+        let frame = paragon_core::animation::idle_twitch::Frame {
+            elapsed_ms,
+            playing: Some(transitions.row()), // the recorded +0x13C, 0x006956B8
+            combat_trees: performer.clips.combat_trees(),
+            command_ended: ended,
+        };
+        paragon_core::animation::idle_twitch::update(
+            &mut world.0,
+            object.0,
+            &party,
+            &frame,
+            &mut performer.twitch_ms,
+            &data,
+        );
+    }
+}

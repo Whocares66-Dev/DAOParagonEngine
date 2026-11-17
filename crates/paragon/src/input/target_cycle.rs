@@ -250,7 +250,7 @@ pub fn perform_actions(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
 ) {
     for m in messages.read() {
         let (target, secondary) = match m {

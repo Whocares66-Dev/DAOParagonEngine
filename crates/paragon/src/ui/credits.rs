@@ -30,7 +30,7 @@
 //! `credits_chargen`, taken from the script world before the start over makes it again.
 
 use crate::audio::music::MusicCommand;
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;

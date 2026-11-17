@@ -1,7 +1,7 @@
 //! The remote control's debug switches: a property, an effect, a plot's flag, a map pin, the tutorials, a
 //! position, immortality, a sight ray, the walk grid's stamps.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::remote::{bad, float3, object_of, param};
 use crate::scripting::ScriptWorld;
 use crate::vector::ToCore;

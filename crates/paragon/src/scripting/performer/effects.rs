@@ -1,7 +1,8 @@
 //! The pose of the effect a creature stands under (ExecuteEffect's sub-action 51, `0x007AAC10`): a knockdown's, a
 //! paralysis's, its clip's ability impacts raised as it plays, and the ExecuteEffect command's begin and end.
 
-use super::{BLEND, Performer, TABLE_APPEARANCE_ROWS, TRANSITION_BLEND, load_row, row_file};
+use super::clips::{TABLE_APPEARANCE_ROWS, load_row, row_file};
+use super::{BLEND, Performer, TRANSITION_BLEND};
 use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::RootMotion;
 use crate::scripting::install_data::InstallData;
@@ -110,7 +111,7 @@ pub(in crate::scripting) fn clip_step_seconds(
         (r == row)
             .then(|| {
                 row_file(install, tree, performer, row)
-                    .and_then(|(file, _)| super::clip_event_ms(install, &file, id as u32))
+                    .and_then(|(file, _)| super::clips::clip_event_ms(install, &file, id as u32))
             })
             .flatten()
     };

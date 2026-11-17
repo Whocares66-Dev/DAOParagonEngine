@@ -1,6 +1,6 @@
 //! The remote control's inspection: the creatures, an object in full, the snapshot, the log, the script trace.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::remote::{bad, float3, object_of, param};
 use crate::scripting::{ScriptObject, ScriptTrace, ScriptWorld};
 use bevy::prelude::*;

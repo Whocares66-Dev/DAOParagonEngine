@@ -16,7 +16,7 @@
 //! selected and what a notice points at ([`Scene`]): its show fills the groups (0x00708280), its close clears the three notices
 //! and keeps the selection (0x00707CB0), so a reopened journal lands where it was left and a quest alert on its quest.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;

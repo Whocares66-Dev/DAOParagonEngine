@@ -99,7 +99,7 @@ pub fn use_object(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     object: u32,
     user: u32,
 ) {

@@ -23,7 +23,7 @@
 //! (0x007E3CD6) setting slot 1 to global 0x17 for a race 1000 actor in a cutscene (slot 1's request here is the creature's).
 
 use super::install_data::InstallData;
-use super::performer::{Performer, load_row};
+use super::performer::{Performer, clips::load_row};
 use super::{ScriptObject, ScriptWorld};
 use crate::creature::clipset::ClipSet;
 use bevy::prelude::*;

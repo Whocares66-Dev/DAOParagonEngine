@@ -212,7 +212,7 @@ pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::g
 fn party_after_talk(
     grid: Option<Res<crate::movement::walk::Grid>>,
     level: Option<Res<crate::movement::ground::Ground>>,
-    dialogue: Res<crate::conversation::dialogue::Dialogue>,
+    dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
     mut world: ResMut<ScriptWorld>,
     mut talking: Local<bool>,
 ) {
@@ -236,7 +236,7 @@ fn follow_party(
     grid: Option<Res<crate::movement::walk::Grid>>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut world: ResMut<ScriptWorld>,
     pass: Res<crate::scripting::world_pass::PassCreature>,
     walkers: Query<(&ScriptObject, &Transform, &Walker, &GlobalTransform)>,

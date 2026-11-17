@@ -21,7 +21,7 @@
 //! (random encounters included). Its `WorldMapStartTravelling` finds the route along the map's trails, which the movie draws and
 //! animates while the leg's area loads behind it, the world map being the load's screen (`travel`).
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::save::savegame::SaveTree;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
@@ -627,7 +627,7 @@ pub fn travel(
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut leg: Local<Leg>,
     mut area: Local<u32>,
 ) {
@@ -649,7 +649,7 @@ pub fn message(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
-    talks: &crate::conversation::dialogue::Talks,
+    talks: &crate::conversation::dialogue::talks::Talks,
 ) -> bool {
     let mut log = Vec::new();
     let taken = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {

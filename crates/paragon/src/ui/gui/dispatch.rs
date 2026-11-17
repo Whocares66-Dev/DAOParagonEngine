@@ -1,7 +1,7 @@
 //! The message dispatch: a movie's message answered by the handler that has it, and what the movies asked the
 //! engine to do.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::chargen_messages::{CharGenState, chargen_message};
 use crate::ui::gui::item_views::flash_if_full;

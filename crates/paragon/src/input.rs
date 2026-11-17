@@ -142,7 +142,7 @@ fn user_pause(
     mut world: ResMut<crate::scripting::ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
 ) {
     for m in messages.read() {
         if *m == KeyMessage::UserTogglePause {

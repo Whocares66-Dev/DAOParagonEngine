@@ -82,7 +82,7 @@ pub(crate) struct Core<'w, 's> {
     install: Res<'w, crate::world::level::Install>,
     cache: ResMut<'w, ScriptCache>,
     trace: ResMut<'w, ScriptTrace>,
-    talks: Option<Res<'w, crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<'w, crate::conversation::dialogue::talks::Talks>>,
     ground: Option<Res<'w, crate::movement::ground::Ground>>,
     placeables: Option<Res<'w, crate::movement::ground::PlaceablesOnly>>,
     grid: Option<Res<'w, crate::movement::walk::Grid>>,

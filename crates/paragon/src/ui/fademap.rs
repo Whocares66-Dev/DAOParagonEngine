@@ -36,7 +36,7 @@ use paragon_core::gui::panels::fademap::map_for_fading;
 pub(crate) fn open(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
-    talks: Res<crate::conversation::dialogue::Talks>,
+    talks: Res<crate::conversation::dialogue::talks::Talks>,
 ) {
     let mut t = tree.0.lock().unwrap();
     if t.front_end != 2 {

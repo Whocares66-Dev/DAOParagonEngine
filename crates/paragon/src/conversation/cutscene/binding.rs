@@ -1,0 +1,1681 @@
+//! The cutscene's actors bound to the area's creatures and released, and the area held and let go on.
+
+use crate::conversation::cutscene::playing::quat;
+use crate::conversation::cutscene::sounds::stop_clip;
+use crate::conversation::cutscene::stage::apply_henchman_actions;
+use crate::conversation::cutscene::{
+    ANIMATE_FACE, ANIMATION, Acted, Acting, CHANGE_VISIBILITY, CutHidden, CutsceneSound, Figure, ORIENTATION, POSITION,
+    Playing, Released,
+};
+use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::vector::ToCore;
+use crate::vector::ToGlam;
+use bevy::prelude::*;
+use daolib_sys::CutsceneActor;
+use paragon_core::conversation::cutscene as rules;
+use paragon_core::conversation::cutscene::step;
+use paragon_core::conversation::participants::{
+    Participants, Released as LetGo, bind_object, erase, let_go, release_effects,
+};
+
+/// Binds a cut's actors: a mapped one to the area's creature (made active and shown, the module
+/// told, its commands cleared, held from its update), any other that moves or plays to a figure of
+/// its own. Each mapped actor's bind is `CutscenePlayer::BindObject`'s (its call of `BindLookAt` at 0x007CF3B8).
+/// An actor LoadCutscene's pairs gave an object (`Playing::paired`) is bound to it; `owner` is the cut's `OWNER` entry, a
+/// line's cut's alone.
+pub(super) fn bind(
+    commands: &mut Commands,
+    playing: &mut Playing,
+    world: &mut ScriptWorld,
+    scripts: &mut dyn paragon_core::conversation::Scripts,
+    owner: &[(String, u32)],
+    creatures: &Query<(Entity, &ScriptObject, &Transform)>,
+    mut participants: Option<&mut Participants>,
+) {
+    // In the list's order as state 1 binds (0x007E3E20, after the moves at 0x007E3DD8): a `HENCHMAN` actor takes the party's
+    // next member in that order. An actor LoadCutscene mapped is not resolved (`Actor::Bind` 0x007E36B0 resolves only while
+    // its +0x1C0 is -1).
+    for &i in &playing.bind_order {
+        let actor = &playing.cut.actors[i];
+        let acted = &mut playing.actors[i];
+        let mut pair = playing.paired.get(i).copied().unwrap_or_default();
+        // An actor LoadCutscene mapped nothing resolves its mapping tag, and what it finds goes through `BindObjectToActor`
+        // (CALL 0x007E3847): a creature or a placeable is bound, any other object leaves the null model.
+        if pair.object().is_none()
+            && let Some(found) = rules::player::bound_object(&world.0, &actor.mapping_tag, owner, &mut playing.henchmen)
+        {
+            rules::player::bind_object_to_actor(&world.0, found, &mut pair);
+        }
+        let object = pair.object();
+        if let Some(object) = object
+            && let Some((entity, _, at)) = creatures.iter().find(|(_, o, _)| o.0 == object)
+        {
+            let mut henchman_bound = false;
+            acted.entity = Some(entity);
+            acted.object = Some(object);
+            acted.bound_at = Some(*at);
+            // The bind record takes the object's facing as the creature update before it left it (BindObjectToActor 0x007E30B0,
+            // +0x130): a turn the owner began at the conversation's entry is kept to the release.
+            if let Some(o) = world.0.get_mut(object) {
+                o.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
+            }
+            acted.bound_place = world.0.get(object).map(|o| (o.position, o.facing()));
+            // The mapped creature (+0x1C0), which alone has a model holder (`GetEntity` 0x007CF410) and a look: a placeable's
+            // actor has its model only (+0x154).
+            let mapped = pair.creature == Some(object);
+            if let Some(o) = world.0.get_mut(object) {
+                // What this actor keeps on of the look it was bound in (Actor::Bind, at 0x007E3C29, for a mapped creature:
+                // 0x007E3BD4..0x007E3BF8; character::CUT_WORN).
+                if mapped {
+                    o.state
+                        .insert(paragon_core::animation::character::CUT_WORN, i32::from(actor.inventory));
+                }
+                // BindObjectToActor (0x007E30B0, the caller of ApplyHenchmanActions): core's rule.
+                if rules::player::bind_object_to_actor_takes_henchman(
+                    playing.henchman,
+                    &playing.cut.henchman_tag,
+                    o.kind,
+                    &o.tag,
+                ) {
+                    playing.henchman = Some(i);
+                    henchman_bound = true;
+                }
+            }
+            // `ForceModelLevel` (CALL 0x007CD160 at 0x007E39C6) on the model `GetEntity` gives (0x007CF410: a mapped creature's),
+            // before BindObject (at 0x007E3A00), whose `SaveLodState` therefore keeps the forced levels: the release puts them
+            // back, so the creature keeps the cut's levels after it (#467). `GetEntity` answers none for a placeable's actor
+            // (the `JZ` at 0x007E39C1).
+            if mapped && let Some(o) = world.0.get_mut(object) {
+                o.force_model_level(actor.lod);
+            }
+            // BindObject (0x007CF390): through the conversation's participants for a line's cut, which bind a creature the
+            // first time only (BindParticipant 0x007F1E90); BindLookAt (0x007F2460) direct for a script's. A participant is
+            // frozen while it is listed (participants.rs), so only a script's cut's actor is given its update back at its
+            // release.
+            // A participant's barks it ends go to `World::bark_clears`, taken by dialogue.rs in the same frame.
+            let script_cut = participants.is_none();
+            if bind_object(&mut world.0, scripts, participants.as_deref_mut(), object) && script_cut {
+                playing.froze.push(object);
+            }
+            // Whether its model is in the scene as bound: `Actor::SetVisible` tests the scene's list itself (its CALL at 0x007D4358,
+            // 0x007D4363), so a creature still out of it is so here too. Read after the bind, whose `BindLookAt` shows it
+            // (0x007F24C5); a participant bound again is not shown again.
+            acted.out_of_scene = !world.0.get(object).is_some_and(|o| o.scene.listed());
+            // The end of Actor::Bind (UpdatePoseTransition 0x007CE490, called at 0x007E3CF4, once per actor): the creature's
+            // record takes the actor's ambient pattern for the release to restore (0x007F0790, the store at 0x007CE4DA), and the
+            // pose before, the loop's offset and the transition come of its pose and loop time
+            // ([`rules::PoseTimer::update_pose_transition`]). Whether `ApplyFollowerAniHack` strips the actor is known once its tree
+            // is ([`prepare`]), which makes the transition again from the record as found here.
+            if !acted.pose_bound {
+                acted.pose_bound = true;
+                let record = participants.as_deref_mut().and_then(|p| {
+                    p.set_ambient(object, actor.ambient_anim);
+                    p.pose_record(object)
+                });
+                acted.record_found = record.as_deref().copied();
+                acted.state.pose.update_pose_transition(record);
+            }
+            commands.entity(entity).try_insert(Acting);
+            // The model's scale (its slot 0xAC at 0x007E3B5F), where the actor's is not 1: core's rule.
+            if let Some(scale) = rules::player::bind_model_scale(actor.scale) {
+                commands.entity(entity).try_insert(at.with_scale(Vec3::splat(scale)));
+            }
+            if henchman_bound {
+                apply_henchman_actions(&mut playing.cut, i);
+                playing.plain = None;
+            }
+            continue;
+        }
+        // An actor with no creature of the area's ends its bind the same way, with no participant record.
+        if !acted.pose_bound {
+            acted.pose_bound = true;
+            acted.state.pose.update_pose_transition(None);
+        }
+        let acts = actor
+            .actions
+            .iter()
+            .any(|x| matches!(x.kind_type, ANIMATION | POSITION | ORIENTATION));
+        // The null model draws nothing.
+        let null = actor.model.eq_ignore_ascii_case("tools_null");
+        // An effect's model (fxm_, fxa_: the mercury, a transition's glow) is the effects' to draw
+        // (#28), not a figure's.
+        let effect = actor.model.to_ascii_lowercase().starts_with("fx");
+        // A pair that made the model the null one (`BindObjectToActor` 0x007E32F8) leaves nothing to draw: `Actor::Bind`
+        // makes the model its name gives before it looks at the template (0x007E3862 on, core's rule).
+        let Some(own) = rules::player::bind_own_model(&actor.model, &actor.creature) else {
+            continue;
+        };
+        if actor.master || !acts || effect || pair.null_model || null {
+            continue;
+        }
+        let template = match own {
+            // A name works with or without its extension: as given, then with `.mmh` (Actor::Bind 0x007E38EF through
+            // CreateModelNode 0x005275C0, `.mmh` at 0x00AF6C70); the figure's files are named by adding it.
+            rules::player::OwnModel::Model => actor.model.trim_end_matches(".mmh").to_owned(),
+            rules::player::OwnModel::Figure => actor.creature.trim_end_matches(".utc").to_owned(),
+        };
+        // Drawn where its origin puts it until its tracks say otherwise.
+        let at = playing.stage.0 + playing.stage.1 * Vec3::from_array(actor.origin_position);
+        let turn = playing.stage.1 * quat(actor.origin_orientation);
+        let entity = commands
+            .spawn((
+                Name::new(format!("cutscene figure {}", actor.name)),
+                Figure {
+                    template,
+                    at,
+                    turn,
+                    drawn: false,
+                    inventory: actor.inventory,
+                    // `ForceModelLevel` (0x007CD160 at 0x007E39C6) on the model `GetEntity` gives: the template's figure,
+                    // not a bare model.
+                    level: (own == rules::player::OwnModel::Figure)
+                        .then(|| paragon_core::rendering::model_node::force_model_level(actor.lod)),
+                    scale: rules::player::bind_model_scale(actor.scale),
+                },
+                Acting,
+            ))
+            .id();
+        acted.entity = Some(entity);
+        acted.figure = true;
+    }
+    // Each actor's bind ends by telling each of its actions it is bound (`Actor::Bind`'s loop at 0x007E3A35, the action's
+    // slot +0x20): a JumpToPlace that starts at or before 0 puts its actor at its place at once (core's
+    // `step::action_jump_to_place_on_bind`, 0x007CD3C0). The place rests on the stage, its file and the ground alone, and
+    // the henchman's actions are applied before its own actions are told, so all the actors are told after the pass.
+    playing.with_step_ctx(false, |ctx, _, actors| {
+        for (a, acted) in actors.iter_mut().enumerate() {
+            for n in 0..ctx.actors[a].actions.len() {
+                step::action_jump_to_place_on_bind(ctx, a, n, &mut acted.state);
+            }
+        }
+    });
+    // A line's cut, its actors bound, removes its conversation's marked participants (`CutscenePlayer::Update` state 1, CALL
+    // `RemoveMarkedParticipants` 0x007F12E0 at 0x007E4196 where +0x23C is set): the previous cut's actors this one did not bind
+    // again, and those `MakeLineCutscene` released, are let go and leave the list, so are no longer frozen.
+    if let Some(participants) = participants {
+        let (released, erased) = participants.remove_marked();
+        release_effects(&mut world.0, scripts, &released);
+        erase(&mut world.0, &erased);
+    }
+    suspend_area(world, playing);
+    info!(
+        "cutscene {}: {} actors bound to the area's creatures, {} figures",
+        playing.name,
+        playing.actors.iter().filter(|a| a.object.is_some()).count(),
+        playing.actors.iter().filter(|a| a.figure).count()
+    );
+}
+
+/// `EC::Cutscene::Actor::SetVisible` (0x007D4220) for what of it reaches the creature's effects: an actor whose model is a
+/// crust parent (another actor's crust parent id, +0x508, is its id; the first branch, 0x007D4262 on) only has the model's own
+/// show or hide flag changed (slot 0xA4 asked at 0x007D42DC, then 0x9C or 0xA0 and 0x130, and the call ends): no scene
+/// membership, no effects. One with no model (holder slot 0x60 null) is only added to or taken from the scene's list
+/// (`ISceneInstance::AddObject` 0x0053A260, which appends it to the scene's list, CALL at 0x007D43EF; `RemoveObject`, CALL at 0x007D4401) with no effects run (0x007D43A1): `acted.entity`, the model, is that test here. The flag is `CutHidden` and the figure's visibility (`update`), so here it does nothing. Any other, with its model put into the scene or taken out of it (the model's membership of the scene's list not as
+/// asked, [`Acted::out_of_scene`]) and a creature mapped with a model in the area, has the creature's effects run (`visible`,
+/// CALL at 0x007D43BA) or taken off (CALL at 0x007D43D6) through `CCCreature::SetEffectsActive` (0x006A0F10,
+/// [`paragon_core::game::effects::set_effects_active`]). The model's own show and hide is `CutHidden` and the figure's visibility
+/// (`update`).
+pub(super) fn set_visible(
+    world: &mut paragon_core::world::World,
+    actors: &[CutsceneActor],
+    i: usize,
+    acted: &mut Acted,
+    visible: bool,
+) {
+    let id = actors[i].id as i32;
+    let is_crust_parent = actors.iter().any(|a| a.crust_parent == Some(id));
+    let (Some(object), Some(_model)) = (acted.object, acted.entity) else {
+        return;
+    };
+    if is_crust_parent || acted.out_of_scene == !visible {
+        return;
+    }
+    acted.out_of_scene = !visible;
+    paragon_core::game::effects::set_effects_active(world, object, visible);
+}
+
+/// A cutscene let go: its figures gone, its creatures put back (a script's where they were bound; a
+/// line's at their final places on the stage, flattened, but one a script moved since binding where
+/// the script put it) and given back their own update.
+///
+/// The teardown (0x007E10A0, at 0x007E1396-0x007E1511; DAOLib dev/CUTSCENES.md, 172313c): a line cut's
+/// creature (put back 0) whose place and facing both equal the bind record's (0x004D4EB0, exact float
+/// equality) goes to the stage's FinalPos; any other is set at its own place (SetPosition 0x00695540
+/// with its current place), so it stays where a script put it: arl100pt_meet_at_mill's UT_LocalJump of
+/// Teagan to the mill, in his conversation's last action, is kept (#218).
+pub(super) fn release(
+    commands: &mut Commands,
+    mut playing: Playing,
+    world: &mut ScriptWorld,
+    participants: Option<&mut Participants>,
+) {
+    let leader = paragon_core::game::party::membership::leader(&world.0);
+    // Each sound action's destructor (0x007D91A0): stopped where the player's +0x1B4 byte is set (0x007D9209), else
+    // pinned to play out.
+    let stop = playing.shows_continue();
+    commands.queue(move |w: &mut World| {
+        if let Some(mut sounds) = w.get_resource_mut::<bevy::ecs::message::Messages<CutsceneSound>>() {
+            sounds.write(CutsceneSound::Release { stop });
+        }
+    });
+    // Each ChangeVisibility action's destructor (0x007DBAE0) runs `Reset` (0x007D44D0): `Actor::SetVisible` with what
+    // `rules::action_change_visibility_reset` answers for the actor's object.
+    for i in 0..playing.actors.len() {
+        if playing.cut.actors[i]
+            .actions
+            .iter()
+            .any(|x| x.kind_type == CHANGE_VISIBILITY)
+        {
+            let active = rules::action_change_visibility_reset(&world.0, playing.actors[i].object);
+            set_visible(&mut world.0, &playing.cut.actors, i, &mut playing.actors[i], active);
+        }
+    }
+    // `Actor::Reset` (0x007D8920) runs each action's Reset, a movie's (0x007CE920) its Stop (0x007CE880), started or not: the
+    // OnMovie ducking stopped once for each movie action, with those of a Stop the host had not yet taken; the player is
+    // closed with its cut (video.rs `play`).
+    playing.stop_movies();
+    world.0.interface.sounds.append(&mut playing.movie_stops);
+    // `CutscenePlayer::Teardown` (0x007E10A0) calls `Actor::Reset` (0x007D8920) on every actor first; its look-at part is the look-at's own
+    // system's (`ActorReset`), told whether the cut's conversation lists the actor (`FindConversationParticipant` 0x007CD250).
+    for acted in &playing.actors {
+        if let Some(entity) = acted.entity.filter(|_| !acted.figure) {
+            // `Reset` removes each clip the actor put on the model (`RemoveAnimation` 0x007CE290 for each clip record, and for
+            // the three pose clips while its +0x450 is set), as each animation action's destructor does (0x007D95C0): every clip
+            // of the cut stopped
+            // through the creature's animation set ([`stop_clip`]).
+            for (&node, name) in &acted.stop_names {
+                stop_clip(commands, entity, name, node);
+            }
+            let participant = acted
+                .object
+                .is_some_and(|o| participants.as_deref().is_some_and(|p| p.ids().contains(&o)));
+            commands
+                .entity(entity)
+                .try_insert(crate::creature::lookat::ActorReset { participant });
+            // `Reset`'s tail, `ResetModelAnimation` (0x007CE600): a mapped actor's creature's model (its animation set's,
+            // `AnimBase::ForwardAnimatable9C` 0x00A5D2B0) has its `headBase` node and all under it put at rest (the object's
+            // slot +0x9C, `Object::ResetHeadBaseNodeToRest` 0x00543410), before the actions' destructors stop its face
+            // below. An unmapped actor's own model takes the same (0x007CE62C) and is destroyed with the actor: its
+            // figure is despawned below.
+            commands.entity(entity).queue_silenced(|mut e: EntityWorldMut| {
+                crate::creature::face::reset_head_base_node_to_rest(&mut e);
+            });
+        }
+    }
+    for (actor, acted) in playing.cut.actors.iter().zip(&playing.actors) {
+        let Some(entity) = acted.entity else { continue };
+        if acted.figure {
+            commands.entity(entity).try_despawn();
+            continue;
+        }
+        // Each face action's destructor (~ActionAnimateFace 0x007D98D0, core's `action_animate_face_destructor`): the
+        // actor's face player stopped, whatever face it plays, which eases its last pose out, a voice's face its voice
+        // stopped unless the cut was skipped past its run time; its fade then ended where the player's +0x1B4 byte is set.
+        //
+        // The exe tears a line's cut down inside the next line's `ShowLine`, before that line's voice begins. Here a line's
+        // cut is let go the frame after the conversation moved on (`follow_dialogue` runs before the dialogue's update), by
+        // when the line change has stopped the old line's voice and its face (dialogue.rs `voice_line`: its Hush or Speak)
+        // and a conversation's face on the creature is the next line's, which the destructor never met: it is left alone.
+        if actor.actions.iter().any(|x| x.kind_type == ANIMATE_FACE) {
+            let stop = rules::action_animate_face_destructor(playing.skipped, playing.shows_continue());
+            let line = playing.line.is_some();
+            commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
+                let next_lines = line
+                    && e.get::<crate::creature::face::FacePlay>()
+                        .is_some_and(|f| f.is_conversation_voice());
+                if !next_lines {
+                    crate::creature::face::stop_animation(&mut e, stop.rest, stop.stop_voice, stop.cancel_fade);
+                }
+            });
+        }
+        // Put back as bound (`Actor::Bind` 0x007E36B0's put-back flag, `paragon_core::conversation::cutscene::bind_put_back`): always for a
+        // script's cut; in a line's only the party leader, and only with the cut's +0x11D (taken as StageAtCurrentLocation,
+        // inferred, #169). Else where a script has put it since binding, if it has (places_to_world keeps an acting
+        // creature's own place, so only a SetPosition during the cut breaks the match), or its stage end place
+        // (`rules::teardown_place`).
+        let place = acted.object.and_then(|o| {
+            let put_back = rules::bind_put_back(playing.line.is_some(), playing.at_speaker, leader, o);
+            rules::teardown_place(&world.0, o, put_back, acted.bound_place)
+        });
+        let at = |(p, facing): (paragon_core::math::Vec3, f32)| {
+            acted.bound_at.map(|b| {
+                b.with_translation(p.glam())
+                    .with_rotation(Quat::from_rotation_z(facing.to_radians()))
+            })
+        };
+        let back = match place {
+            Some(rules::TeardownPlace::Bound) => acted.bound_at,
+            Some(rules::TeardownPlace::Current) => acted
+                .object
+                .and_then(|o| world.0.get(o))
+                .map(|o| (o.position, o.facing()))
+                .and_then(at),
+            Some(rules::TeardownPlace::Stage) => at(rules::teardown_stage_place(
+                (playing.stage.0.core(), playing.stage.1.core()),
+                Vec3::from_array(actor.final_position).core(),
+                quat(actor.final_orientation).core(),
+            )),
+            None => None,
+        };
+        let mut e = commands.entity(entity);
+        e.try_remove::<Acting>()
+            .try_remove::<CutHidden>()
+            .try_remove::<crate::render::figure_light::HeldSubset>()
+            .try_remove::<crate::render::figure_light::HeldRoom>()
+            .try_insert(Released);
+        if let Some(mut back) = back {
+            // Put on the ground as a run-time SetPosition puts a creature (its snap 0x006B1790, for a
+            // move over 0.05 m outside loading: GroundHeight with both rays; lib-agent-2, #72). That
+            // the release goes through SetPosition is inferred. A cutscene's end place with a z under
+            // the ground left the creature walking below the level for good.
+            if let Some(ground) = crate::movement::ground::current() {
+                back.translation.z = ground.height(back.translation.to_array());
+            }
+            e.try_insert(back);
+            if let Some(object) = acted.object {
+                // Kept by the world as a script's place is, so the drawn one follows.
+                world.0.placed.push(object);
+                if let Some(o) = world.0.get_mut(object) {
+                    o.position = back.translation.core();
+                    o.set_facing(back.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
+                }
+            }
+        }
+        // Set at its stage end place, a creature's areas of effect go with it (`CCCreature::ReattachAreasOfEffect`
+        // 0x006B3070, CALL at 0x007E14FC).
+        if place == Some(rules::TeardownPlace::Stage)
+            && let Some(object) = acted.object
+        {
+            paragon_core::scripting::commands::Functions::new(&mut world.0).carry_attached(object);
+        }
+    }
+    // UnbindObject (0x007CF3D0): a line's cut only marks its creatures for removal from the conversation's participants,
+    // which release them when the next line's cut has bound its own (`bind`, 0x007E4196), a line with no cut comes, or the
+    // conversation ends (dialogue.rs `finish`); a script's cut
+    // lets go (ReleaseLookAt 0x007F2800): its creatures' looks built again from what they have equipped
+    // (RebuildAppearanceFromEquipment 0x006C1BF0, at 0x007F2881), and CREATURE_SPAWN_DEAD read again (0x007F2B12).
+    if playing.line.is_some() {
+        if let Some(participants) = participants {
+            for object in playing.actors.iter().filter_map(|a| a.object) {
+                participants.mark(object);
+            }
+        }
+    } else {
+        // Its ReleaseLookAt, CREATURE_SPAWN_DEAD with it, in `finish`.
+        for id in playing.actors.iter().filter_map(|a| a.object) {
+            let_go(
+                &mut world.0,
+                &LetGo {
+                    id,
+                    froze: playing.froze.contains(&id),
+                    ambient: -1,
+                },
+            );
+        }
+    }
+    resume_area(world, &playing);
+    info!("cutscene {} let go at {:.2} s", playing.name, playing.clock.t);
+}
+
+/// `CutscenePlayer::Update` state 2 (0x007E3F4A-0x007E4017): with the flags byte +0x99's bit 1 set, as `Start` 0x007CD0D0 sets it,
+/// the area suspended with `emit` 1 (0x007E3F76, `CCArea::SuspendForCutscene` 0x0067C980: [`paragon_core::world::creature::suspend_for_cutscene`];
+/// its rooms are world/rooms.rs'), then, with bit 2 clear, each object the player bound shown (slot 0x134 with 1,
+/// 0x007E4089-0x007E409F). Bit 2 is zero from the constructor (`CutscenePlayer::CutscenePlayer` stores 0 at +0x99) and no method sets it (the setters read
+/// are 0x007CD010 for bit 0 and `Start` for bit 1), so the branch is always this one. The area is the player's own (+0x0), which
+/// `CutscenePlayer::Load` (0x007E1A00-0x007E1A5E) takes from `CCModule::CurrentArea` (0x005FE470, [`paragon_core::game::party::selection::current_area`])
+/// when the cut is made; the same area stands when it starts.
+fn suspend_area(world: &mut ScriptWorld, playing: &Playing) {
+    if let Some(area) = paragon_core::game::party::selection::current_area(&world.0) {
+        paragon_core::world::creature::suspend_for_cutscene(&mut world.0, area, true);
+    }
+    for object in playing.bound_objects() {
+        if paragon_core::world::creature::set_shown_in_room(&mut world.0, object, true) {
+            world.0.shown_on.push(object);
+        }
+    }
+}
+
+/// The teardown's end (`CutscenePlayer::Teardown` 0x007E10A0): each object it bound has its automatic showing back (+0x23D set,
+/// 0x007E1336, before it is put back), and after them the area is resumed (0x007E1784, `CCArea::ResumeAfterCutscene`
+/// 0x0067CAD0: [`paragon_core::world::creature::resume_after_cutscene`]).
+fn resume_area(world: &mut ScriptWorld, playing: &Playing) {
+    for object in playing.bound_objects() {
+        if let Some(o) = world.0.get_mut(object) {
+            o.shown_automatic = true;
+        }
+    }
+    if let Some(area) = paragon_core::game::party::selection::current_area(&world.0) {
+        paragon_core::world::creature::resume_after_cutscene(&mut world.0, area);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conversation::cutscene::LineKey;
+    use crate::vector::ToCore;
+    use daolib_sys::{Cutscene, CutsceneAction};
+    use paragon_core::conversation::cutscene::DEFAULT_HEIGHT;
+
+    /// The teardown (0x007E10A0; DAOLib dev/CUTSCENES.md, 172313c): a line cut's creature whose own place and
+    /// facing still equal those at binding goes to its FinalPos on the stage; one a script moved during the cut
+    /// stays where the script put it (#218, Teagan's jump to the mill). A script cut's go back to their bind place
+    /// either way (put back 1, 0x007E1381 to 0x007E1513).
+    #[test]
+    fn a_line_cut_leaves_a_creature_a_script_moved() {
+        let release_with = |line: Option<LineKey>| {
+            let mut ecs = World::new();
+            let mut world = ScriptWorld::default();
+            let area = world.0.add(
+                paragon_core::world::state::object::ObjectType::Area,
+                "area",
+                "area",
+                world.0.module(),
+                Vec3::ZERO.core(),
+            );
+            let bound = Transform::from_xyz(1.0, 2.0, 0.0);
+            let actor = CutsceneActor {
+                final_position: [10.0, 0.0, 0.0],
+                final_orientation: [0.0, 0.0, 0.0, 1.0],
+                ..default()
+            };
+            let cut = Cutscene {
+                actors: vec![actor.clone(), actor],
+                ..default()
+            };
+            let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), line);
+            let mut entities = Vec::new();
+            for (i, tag) in ["teagan", "perth"].into_iter().enumerate() {
+                let object = world.0.add(
+                    paragon_core::world::state::object::ObjectType::Creature,
+                    tag,
+                    tag,
+                    area,
+                    Vec3::new(1.0, 2.0, 0.0).core(),
+                );
+                let entity = ecs.spawn(bound).id();
+                let acted = &mut playing.actors[i];
+                acted.entity = Some(entity);
+                acted.object = Some(object);
+                acted.bound_at = Some(bound);
+                acted.bound_place = world.0.get(object).map(|o| (o.position, o.facing()));
+                // Its track moved its drawing.
+                acted.position = Some(Vec3::new(4.0, 4.0, 0.0)).core();
+                entities.push((entity, object));
+            }
+            // A script's SetPosition on the first during the cut (UT_LocalJump).
+            world.0.get_mut(entities[0].1).unwrap().position = Vec3::new(350.0, 332.0, 37.0).core();
+            let mut queue = bevy::ecs::world::CommandQueue::default();
+            let mut commands = Commands::new(&mut queue, &ecs);
+            release(&mut commands, playing, &mut world, None);
+            queue.apply(&mut ecs);
+            entities
+                .iter()
+                .map(|(e, o)| {
+                    (
+                        ecs.get::<Transform>(*e).unwrap().translation,
+                        world.0.get(*o).unwrap().position,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let line = release_with(Some(("arl110cr_teagan".into(), 173)));
+        assert_eq!(
+            line[0],
+            (Vec3::new(350.0, 332.0, 37.0), Vec3::new(350.0, 332.0, 37.0).core())
+        );
+        assert_eq!(line[1], (Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0).core()));
+        let script = release_with(None);
+        assert_eq!(script[0].0, Vec3::new(1.0, 2.0, 0.0));
+        assert_eq!(script[1].0, Vec3::new(1.0, 2.0, 0.0));
+    }
+
+    /// Fixture: where each object of [`bound_cut`] stood when bound.
+    const BOUND_AT: Vec3 = Vec3::new(1.0, 2.0, 0.0);
+    /// Fixture: each actor's FinalPos in [`bound_cut`], on an identity stage.
+    const FINAL_AT: Vec3 = Vec3::new(10.0, 0.0, 0.0);
+
+    /// A cut whose actors are each bound to a new object of `kinds` in `area`, standing at [`BOUND_AT`] as bound, drawn
+    /// there, its track having moved it, its FinalPos [`FINAL_AT`] on an identity stage.
+    fn bound_cut(
+        ecs: &mut World,
+        world: &mut ScriptWorld,
+        area: u32,
+        kinds: &[paragon_core::world::state::object::ObjectType],
+        line: Option<LineKey>,
+    ) -> (Playing, Vec<(Entity, u32)>) {
+        let actor = CutsceneActor {
+            final_position: FINAL_AT.to_array(),
+            final_orientation: [0.0, 0.0, 0.0, 1.0],
+            ..default()
+        };
+        let cut = Cutscene {
+            actors: vec![actor; kinds.len()],
+            ..default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), line);
+        let mut bound = Vec::new();
+        for (i, &kind) in kinds.iter().enumerate() {
+            let tag = format!("o{i}");
+            let object = world.0.add(kind, &tag, &tag, area, BOUND_AT.core());
+            let entity = ecs.spawn(Transform::from_translation(BOUND_AT)).id();
+            let acted = &mut playing.actors[i];
+            acted.entity = Some(entity);
+            acted.object = Some(object);
+            acted.bound_at = Some(Transform::from_translation(BOUND_AT));
+            acted.bound_place = world.0.get(object).map(|o| (o.position, o.facing()));
+            acted.position = Some(Vec3::new(4.0, 4.0, 0.0)).core();
+            bound.push((entity, object));
+        }
+        (playing, bound)
+    }
+
+    fn area_of(world: &mut ScriptWorld, tag: &str) -> u32 {
+        let module = world.0.module();
+        world.0.add(
+            paragon_core::world::state::object::ObjectType::Area,
+            tag,
+            tag,
+            module,
+            Vec3::ZERO.core(),
+        )
+    }
+
+    fn release_now(
+        ecs: &mut World,
+        playing: Playing,
+        world: &mut ScriptWorld,
+        participants: Option<&mut Participants>,
+    ) {
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, ecs);
+        release(&mut commands, playing, world, participants);
+        queue.apply(ecs);
+    }
+
+    /// `CutscenePlayer::Teardown` (0x007E10A0): only a creature set at its stage end place has its attached areas of effect
+    /// carried to it (`CCCreature::ReattachAreasOfEffect` 0x006B3070, CALL at 0x007E14FC, in the branch from 0x007E1402); one
+    /// a script moved during the cut (0x007E1503) and one put back as bound (0x007E1513) leave theirs where they were.
+    #[test]
+    fn teardown_0x007e10a0_carries_areas_of_effect_only_to_a_stage_place() {
+        /// Fixture: a living creature's health.
+        const HEALTH: f32 = 10.0;
+        /// The property kind of a current value (core's `world::properties::CURRENT`, not exported).
+        const CURRENT: i32 = 3;
+        let run = |line: Option<LineKey>, moved: bool| {
+            let mut ecs = World::new();
+            let mut world = ScriptWorld::default();
+            let area = area_of(&mut world, "area");
+            let (playing, bound) = bound_cut(
+                &mut ecs,
+                &mut world,
+                area,
+                &[paragon_core::world::state::object::ObjectType::Creature],
+                line,
+            );
+            let creature = bound[0].1;
+            world
+                .0
+                .get_mut(creature)
+                .unwrap()
+                .properties
+                .insert((paragon_core::game::combat::HEALTH, CURRENT), HEALTH);
+            let aoe = world.0.add(
+                paragon_core::world::state::object::ObjectType::AreaOfEffect,
+                "",
+                "",
+                area,
+                Vec3::ZERO.core(),
+            );
+            world.0.get_mut(aoe).unwrap().aoe = Some(paragon_core::game::combat::aoe::AoeData {
+                shape: b'S',
+                radius: 3.0,
+                owner: creature,
+                ..Default::default()
+            });
+            if moved {
+                world.0.get_mut(creature).unwrap().position = Vec3::new(30.0, 0.0, 0.0).core();
+            }
+            release_now(&mut ecs, playing, &mut world, None);
+            (
+                world.0.get(creature).unwrap().position,
+                world.0.get(aoe).unwrap().position,
+            )
+        };
+        let line = || -> Option<LineKey> { Some(("c".into(), 1)) };
+        assert_eq!(run(line(), false), (FINAL_AT.core(), FINAL_AT.core()), "stage place");
+        assert_eq!(
+            run(line(), true),
+            (Vec3::new(30.0, 0.0, 0.0).core(), Vec3::ZERO.core()),
+            "moved by a script"
+        );
+        assert_eq!(run(None, false), (BOUND_AT.core(), Vec3::ZERO.core()), "put back");
+    }
+
+    /// 0x007E1381/0x007E138B: a placeable in a line's cut goes back to where it was bound (0x007E1513), not to its FinalPos as an
+    /// unmoved creature does; an object neither creature nor placeable is passed by (0x007E1359), left where it is drawn.
+    #[test]
+    fn teardown_0x007e10a0_puts_a_placeable_back_and_passes_other_objects_by() {
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = area_of(&mut world, "area");
+        let kinds = [
+            paragon_core::world::state::object::ObjectType::Placeable,
+            paragon_core::world::state::object::ObjectType::Creature,
+            paragon_core::world::state::object::ObjectType::Waypoint,
+        ];
+        let (playing, bound) = bound_cut(&mut ecs, &mut world, area, &kinds, Some(("c".into(), 1)));
+        let drawn = Vec3::new(5.0, 5.0, 0.0);
+        ecs.entity_mut(bound[2].0).insert(Transform::from_translation(drawn));
+        release_now(&mut ecs, playing, &mut world, None);
+        let at = |i: usize| ecs.get::<Transform>(bound[i].0).unwrap().translation;
+        assert_eq!(at(0), BOUND_AT, "placeable");
+        assert_eq!(at(1), FINAL_AT, "creature");
+        assert_eq!(at(2), drawn, "waypoint");
+    }
+
+    /// 0x007E1336: each bound object takes its automatic showing back (+0x23D = 1), wherever it stands, not only those of the
+    /// area the teardown resumes.
+    #[test]
+    fn teardown_0x007e10a0_gives_each_bound_object_its_automatic_showing_back() {
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = area_of(&mut world, "area");
+        let elsewhere = area_of(&mut world, "other");
+        world.0.stage_area = Some(area);
+        let (playing, bound) = bound_cut(
+            &mut ecs,
+            &mut world,
+            elsewhere,
+            &[paragon_core::world::state::object::ObjectType::Creature],
+            None,
+        );
+        world.0.get_mut(bound[0].1).unwrap().shown_automatic = false;
+        release_now(&mut ecs, playing, &mut world, None);
+        assert!(world.0.get(bound[0].1).unwrap().shown_automatic);
+    }
+
+    /// 0x007E1784: after the bound objects the player's area is resumed (`CCArea::ResumeAfterCutscene` 0x0067CAD0): an object
+    /// of it that the cut never bound is shown and takes its automatic showing back; another area's is not touched.
+    #[test]
+    fn teardown_0x007e10a0_resumes_the_current_area() {
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = area_of(&mut world, "area");
+        let elsewhere = area_of(&mut world, "other");
+        world.0.stage_area = Some(area);
+        let here = world.0.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "here",
+            "here",
+            area,
+            Vec3::ZERO.core(),
+        );
+        let away = world.0.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "away",
+            "away",
+            elsewhere,
+            Vec3::ZERO.core(),
+        );
+        for o in [here, away] {
+            let x = world.0.get_mut(o).unwrap();
+            x.shown_in_room = false;
+            x.shown_automatic = false;
+        }
+        world.0.shown_on.clear();
+        let playing = Playing::new("t".into(), Cutscene::default(), (Vec3::ZERO, Quat::IDENTITY), None);
+        release_now(&mut ecs, playing, &mut world, None);
+        let x = world.0.get(here).unwrap();
+        assert!(x.shown_in_room && x.shown_automatic);
+        assert!(world.0.shown_on.contains(&here));
+        let y = world.0.get(away).unwrap();
+        assert!(!y.shown_in_room && !y.shown_automatic);
+    }
+
+    /// 0x007E170B: each placed object is unbound (`UnbindObject` 0x007CF3D0); in a line's cut that marks its creature for
+    /// removal from the conversation's participants, and leaves one the cut did not bind unmarked.
+    #[test]
+    fn teardown_0x007e10a0_unbinds_a_line_cuts_creatures() {
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = area_of(&mut world, "area");
+        let (playing, bound) = bound_cut(
+            &mut ecs,
+            &mut world,
+            area,
+            &[
+                paragon_core::world::state::object::ObjectType::Creature,
+                paragon_core::world::state::object::ObjectType::Creature,
+            ],
+            Some(("c".into(), 1)),
+        );
+        let other = world.0.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "other",
+            "other",
+            area,
+            Vec3::ZERO.core(),
+        );
+        let mut participants = Participants::default();
+        for o in [bound[0].1, bound[1].1, other] {
+            participants.add_participant(o);
+        }
+        release_now(&mut ecs, playing, &mut world, Some(&mut participants));
+        assert_eq!(participants.remove_marked().1, vec![bound[0].1, bound[1].1]);
+    }
+
+    /// 0x007E1402: a creature not put back that still stands as bound goes to its stage end place whether or not a track of the
+    /// cut ever placed its actor: the record's FinalPos (+0x1C) is read with no such test.
+    #[test]
+    fn teardown_0x007e10a0_sends_an_unmoved_creature_no_track_placed_to_its_stage_end_place() {
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = area_of(&mut world, "area");
+        let (mut playing, bound) = bound_cut(
+            &mut ecs,
+            &mut world,
+            area,
+            &[paragon_core::world::state::object::ObjectType::Creature],
+            Some(("c".into(), 1)),
+        );
+        playing.actors[0].position = None;
+        release_now(&mut ecs, playing, &mut world, None);
+        assert_eq!(ecs.get::<Transform>(bound[0].0).unwrap().translation, FINAL_AT);
+        assert_eq!(world.0.get(bound[0].1).unwrap().position, FINAL_AT.core());
+    }
+
+    /// 0x007E142D..0x007E14CA: the stage end place is the stage's place plus FinalPos turned by the stage's orientation, and the
+    /// creature faces the way the stage turns FinalOri's forward axis: on a stage a quarter turn about z, FinalPos (10, 0, 0)
+    /// lies along the world's y and the facing is the quarter turn.
+    #[test]
+    fn teardown_0x007e10a0_places_a_creature_on_a_turned_stage() {
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = area_of(&mut world, "area");
+        let (mut playing, bound) = bound_cut(
+            &mut ecs,
+            &mut world,
+            area,
+            &[paragon_core::world::state::object::ObjectType::Creature],
+            Some(("c".into(), 1)),
+        );
+        let stage_at = Vec3::new(100.0, 0.0, 0.0);
+        playing.stage = (stage_at, Quat::from_rotation_z(90f32.to_radians()));
+        release_now(&mut ecs, playing, &mut world, None);
+        let drawn = ecs.get::<Transform>(bound[0].0).unwrap();
+        assert!(drawn.translation.distance(stage_at + Vec3::Y * FINAL_AT.x) < 1e-4);
+        assert!((drawn.rotation * Vec3::Y).distance(Vec3::NEG_X) < 1e-4);
+        assert!((world.0.get(bound[0].1).unwrap().facing() - 90.0).abs() < 1e-3);
+    }
+
+    /// 0x007E1124 and 0x007E11B1: every actor is reset (`Actor::Reset` 0x007D8920: a bound creature's look-at told, one that is
+    /// no participant of a conversation here) and destroyed (`~Actor` 0x007E04E0: a figure of the cut's own is gone); the
+    /// creature is no longer the cut's (the player's state 7, 0x007E10E3: `release` takes the cut whole).
+    #[test]
+    fn teardown_0x007e10a0_resets_each_actor_and_removes_the_cuts_own_figures() {
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = area_of(&mut world, "area");
+        let (mut playing, bound) = bound_cut(
+            &mut ecs,
+            &mut world,
+            area,
+            &[
+                paragon_core::world::state::object::ObjectType::Creature,
+                paragon_core::world::state::object::ObjectType::Creature,
+            ],
+            None,
+        );
+        playing.actors[1].object = None;
+        playing.actors[1].figure = true;
+        ecs.entity_mut(bound[0].0).insert(Acting);
+        release_now(&mut ecs, playing, &mut world, None);
+        assert!(ecs.get_entity(bound[1].0).is_err(), "the figure");
+        let creature = ecs.entity(bound[0].0);
+        assert!(
+            creature
+                .get::<crate::creature::lookat::ActorReset>()
+                .is_some_and(|r| !r.participant)
+        );
+        assert!(!creature.contains::<Acting>());
+        assert!(creature.contains::<Released>());
+    }
+
+    /// `CutscenePlayer::Start` (0x007CD0D0) sets +0x99 bit 1, with which Update's state 2 suspends the current area
+    /// (`CCArea::SuspendForCutscene` 0x0067C980 with emit 1, 0x007E3F76): an object of that area outside the party is shown,
+    /// and filed for its throttle's wake; one of another area is not touched.
+    #[test]
+    fn start_suspends_the_current_area_showing_its_objects() {
+        let mut world = ScriptWorld::default();
+        let module = world.0.module();
+        let area = world.0.add(
+            paragon_core::world::state::object::ObjectType::Area,
+            "area",
+            "area",
+            module,
+            Vec3::ZERO.core(),
+        );
+        let elsewhere = world.0.add(
+            paragon_core::world::state::object::ObjectType::Area,
+            "other",
+            "other",
+            module,
+            Vec3::ZERO.core(),
+        );
+        world.0.stage_area = Some(area);
+        let here = world.0.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "here",
+            "here",
+            area,
+            Vec3::ZERO.core(),
+        );
+        let away = world.0.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "away",
+            "away",
+            elsewhere,
+            Vec3::ZERO.core(),
+        );
+        for o in [here, away] {
+            world.0.get_mut(o).unwrap().shown_in_room = false;
+        }
+        world.0.shown_on.clear();
+        let playing = Playing::new("t".into(), Cutscene::default(), (Vec3::ZERO, Quat::IDENTITY), None);
+        suspend_area(&mut world, &playing);
+        assert!(world.0.get(here).unwrap().shown_in_room);
+        assert!(world.0.shown_on.contains(&here));
+        assert!(
+            !world.0.get(away).unwrap().shown_in_room,
+            "another area's object is not the suspend's"
+        );
+    }
+
+    /// Once started, with +0x99 bit 2 clear, each object the player bound is shown in its room (slot 0x134 with 1,
+    /// 0x007E4089-0x007E409F), wherever it stands, and filed for its throttle's wake; one already shown is not filed again.
+    #[test]
+    fn start_shows_each_object_the_player_bound() {
+        let mut world = ScriptWorld::default();
+        let module = world.0.module();
+        let area = world.0.add(
+            paragon_core::world::state::object::ObjectType::Area,
+            "area",
+            "area",
+            module,
+            Vec3::ZERO.core(),
+        );
+        let elsewhere = world.0.add(
+            paragon_core::world::state::object::ObjectType::Area,
+            "other",
+            "other",
+            module,
+            Vec3::ZERO.core(),
+        );
+        world.0.stage_area = Some(area);
+        let hidden = world.0.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "hidden",
+            "hidden",
+            elsewhere,
+            Vec3::ZERO.core(),
+        );
+        let shown = world.0.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "shown",
+            "shown",
+            elsewhere,
+            Vec3::ZERO.core(),
+        );
+        world.0.get_mut(hidden).unwrap().shown_in_room = false;
+        world.0.get_mut(shown).unwrap().shown_in_room = true;
+        world.0.shown_on.clear();
+        let cut = Cutscene {
+            actors: vec![CutsceneActor::default(), CutsceneActor::default()],
+            ..default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.actors[0].object = Some(hidden);
+        playing.actors[1].object = Some(shown);
+        suspend_area(&mut world, &playing);
+        assert!(world.0.get(hidden).unwrap().shown_in_room);
+        assert!(world.0.get(shown).unwrap().shown_in_room);
+        assert_eq!(world.0.shown_on, vec![hidden]);
+    }
+
+    /// `Actor::Reset` (0x007D8920) at the teardown (0x007E10A0) on every actor, its look-at part told whether the cut's conversation lists the
+    /// creature (`FindConversationParticipant` 0x007CD250); the model's held light subset (`SetModelPlace` 0x007CF450) goes with the cut.
+    #[test]
+    fn the_teardown_resets_each_actor_and_lets_its_light_subset_go() {
+        /// Fixture: the subset a cut set.
+        const HELD: i32 = 4;
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = world.0.add(
+            paragon_core::world::state::object::ObjectType::Area,
+            "area",
+            "area",
+            world.0.module(),
+            Vec3::ZERO.core(),
+        );
+        let cut = Cutscene {
+            actors: vec![CutsceneActor::default(), CutsceneActor::default()],
+            ..default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), Some(("c".into(), 1)));
+        let mut participants = Participants::default();
+        let mut entities = Vec::new();
+        for (i, tag) in ["listed", "unlisted"].into_iter().enumerate() {
+            let object = world.0.add(
+                paragon_core::world::state::object::ObjectType::Creature,
+                tag,
+                tag,
+                area,
+                Vec3::ZERO.core(),
+            );
+            let entity = ecs
+                .spawn((
+                    Transform::default(),
+                    crate::render::figure_light::HeldSubset(HELD),
+                    Acting,
+                ))
+                .id();
+            playing.actors[i].entity = Some(entity);
+            playing.actors[i].object = Some(object);
+            if i == 0 {
+                participants.add_participant(object);
+            }
+            entities.push(entity);
+        }
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, &ecs);
+        release(&mut commands, playing, &mut world, Some(&mut participants));
+        queue.apply(&mut ecs);
+        let listed = ecs.get::<crate::creature::lookat::ActorReset>(entities[0]).unwrap();
+        let unlisted = ecs.get::<crate::creature::lookat::ActorReset>(entities[1]).unwrap();
+        assert!(listed.participant && !unlisted.participant);
+        for e in entities {
+            assert!(ecs.get::<crate::render::figure_light::HeldSubset>(e).is_none());
+        }
+    }
+
+    /// `Actor::Reset` (0x007D8920) removes each clip the actor put on its model (`RemoveAnimation` 0x007CE290 for every clip
+    /// record, the loop at 0x007D8940, and for the pose clips at 0x007D89FE on): at the teardown the cut's clips are
+    /// stopped on a mapped creature, and a clip the cut did not put on plays on.
+    #[test]
+    fn actor_reset_0x007d8920_stops_each_clip_the_cut_put_on_the_model() {
+        let (cuts, own) = (AnimationNodeIndex::new(1), AnimationNodeIndex::new(2));
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let cut = Cutscene {
+            actors: vec![CutsceneActor::default()],
+            ..default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let mut player = AnimationPlayer::default();
+        player.start(cuts);
+        player.start(own);
+        let entity = ecs.spawn((Transform::default(), player, Acting)).id();
+        playing.actors[0].entity = Some(entity);
+        playing.actors[0].stop_names.insert(cuts, "clip".into());
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, &ecs);
+        release(&mut commands, playing, &mut world, None);
+        queue.apply(&mut ecs);
+        let player = ecs.get::<AnimationPlayer>(entity).unwrap();
+        assert!(!player.is_playing_animation(cuts));
+        assert!(player.is_playing_animation(own));
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): an actor another has as its crust parent only has its model's flag changed (the branch at
+    /// 0x007D42DC), so a hide leaves its creature's effects running; any other actor's hide takes them off (CALL at 0x007D43D6)
+    /// and its show puts them back (0x007D43BA).
+    #[test]
+    fn set_visible_0x007d4220_a_crust_parent_keeps_its_effects() {
+        /// Fixture: the ids of the two actors the test chooses.
+        const PARENT: u32 = 1;
+        /// Fixture: the actor that has `PARENT` as its crust parent.
+        const CRUST: u32 = 2;
+        use paragon_core::world::state::effects_holder::HolderEffects;
+        use paragon_core::world::state::object::ObjectType;
+        let actor = |id: u32, crust_parent: Option<i32>| CutsceneActor {
+            id,
+            crust_parent,
+            ..Default::default()
+        };
+        let hide = |actors: &[CutsceneActor]| {
+            let mut world = paragon_core::world::World::default();
+            let creature = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO.core());
+            let mut acted = Acted {
+                object: Some(creature),
+                entity: Some(bevy::prelude::World::new().spawn_empty().id()),
+                ..Default::default()
+            };
+            set_visible(&mut world, actors, 0, &mut acted, false);
+            (world.effects_requests, creature, acted.out_of_scene)
+        };
+        let (requests, _, out) = hide(&[actor(PARENT, None), actor(CRUST, Some(PARENT as i32))]);
+        assert!(
+            requests.is_empty() && !out,
+            "a crust parent's creature keeps its effects"
+        );
+        let (requests, creature, out) = hide(&[actor(PARENT, None), actor(CRUST, None)]);
+        assert_eq!(requests, [(creature, HolderEffects::Remove)]);
+        assert!(out);
+    }
+
+    /// Fixture for `Actor::SetVisible` (0x007D4220): a world with one creature, and an actor's record mapped to it (when
+    /// `mapped`) with a model (when `model`), out of the scene as `out`.
+    fn visible_fixture(mapped: bool, model: bool, out: bool) -> (paragon_core::world::World, u32, Acted) {
+        let mut world = paragon_core::world::World::default();
+        let creature = world.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            0,
+            Vec3::ZERO.core(),
+        );
+        let acted = Acted {
+            object: mapped.then_some(creature),
+            entity: model.then(|| bevy::prelude::World::new().spawn_empty().id()),
+            out_of_scene: out,
+            ..Default::default()
+        };
+        (world, creature, acted)
+    }
+
+    /// Fixture: a cut's actors, the first with id 1, the second with id 2 and `crust_parent`.
+    fn visible_actors(crust_parent: Option<i32>) -> Vec<CutsceneActor> {
+        vec![
+            CutsceneActor {
+                id: 1,
+                ..Default::default()
+            },
+            CutsceneActor {
+                id: 2,
+                crust_parent,
+                ..Default::default()
+            },
+        ]
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): a crust parent's show takes the first branch too (0x007D42D1 to 0x007D4322): only
+    /// its model's flag, so a creature out of the scene stays out and its effects are not run.
+    #[test]
+    fn set_visible_0x007d4220_a_crust_parents_show_runs_no_effects() {
+        let (mut world, _, mut acted) = visible_fixture(true, true, true);
+        set_visible(&mut world, &visible_actors(Some(1)), 0, &mut acted, true);
+        assert!(world.effects_requests.is_empty());
+        assert!(acted.out_of_scene, "the scene's list is not touched");
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): a model already in the scene's list asked to show, or already out of it asked to
+    /// hide, is left alone (the Contains test at 0x007D4358, the returns at 0x007D4368 and 0x007D4374).
+    #[test]
+    fn set_visible_0x007d4220_membership_as_asked_changes_nothing() {
+        for (out, visible) in [(false, true), (true, false)] {
+            let (mut world, _, mut acted) = visible_fixture(true, true, out);
+            set_visible(&mut world, &visible_actors(None), 0, &mut acted, visible);
+            assert!(world.effects_requests.is_empty(), "out {out}, visible {visible}");
+            assert_eq!(acted.out_of_scene, out);
+        }
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): a mapped creature's model in the scene, hidden, is taken out (slot 8 at 0x007D43CC)
+    /// and the creature's effects are taken off (`SetEffectsActive(false)`, CALL at 0x007D43D6).
+    #[test]
+    fn set_visible_0x007d4220_a_hide_takes_the_creatures_effects_off() {
+        let (mut world, creature, mut acted) = visible_fixture(true, true, false);
+        set_visible(&mut world, &visible_actors(None), 0, &mut acted, false);
+        assert_eq!(
+            world.effects_requests,
+            [(
+                creature,
+                paragon_core::world::state::effects_holder::HolderEffects::Remove
+            )]
+        );
+        assert!(acted.out_of_scene);
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): a mapped creature's model out of the scene, shown, is put back (slot 4 at 0x007D43B0)
+    /// and the creature's effects are run (`SetEffectsActive(true)`, CALL at 0x007D43BA).
+    #[test]
+    fn set_visible_0x007d4220_a_show_runs_the_creatures_effects() {
+        let (mut world, creature, mut acted) = visible_fixture(true, true, true);
+        set_visible(&mut world, &visible_actors(None), 0, &mut acted, true);
+        assert_eq!(
+            world.effects_requests,
+            [(
+                creature,
+                paragon_core::world::state::effects_holder::HolderEffects::Apply
+            )]
+        );
+        assert!(!acted.out_of_scene);
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): once hidden the model is out of the scene's list, so ChangeVisibility's next updates
+    /// asking the same (0x007D44C0, every live update) take the effects off only once; a show then runs them once.
+    #[test]
+    fn set_visible_0x007d4220_a_repeated_ask_is_a_no_op() {
+        let (mut world, creature, mut acted) = visible_fixture(true, true, false);
+        let actors = visible_actors(None);
+        for _ in 0..3 {
+            set_visible(&mut world, &actors, 0, &mut acted, false);
+        }
+        for _ in 0..3 {
+            set_visible(&mut world, &actors, 0, &mut acted, true);
+        }
+        use paragon_core::world::state::effects_holder::HolderEffects::Apply;
+        use paragon_core::world::state::effects_holder::HolderEffects::Remove;
+        assert_eq!(world.effects_requests, [(creature, Remove), (creature, Apply)]);
+    }
+
+    /// `Actor::SetVisible` (0x007D4220) through `CCCreature::SetEffectsActive` (0x006A0F10): the hide takes off the effects
+    /// of the creature's equipped items too, after the creature's own.
+    #[test]
+    fn set_visible_0x007d4220_a_hide_reaches_the_equipped_items() {
+        let (mut world, creature, mut acted) = visible_fixture(true, true, false);
+        let item = world.add(
+            paragon_core::world::state::object::ObjectType::Item,
+            "i",
+            "i",
+            0,
+            Vec3::ZERO.core(),
+        );
+        world.get_mut(creature).unwrap().equipped.insert(3, item);
+        set_visible(&mut world, &visible_actors(None), 0, &mut acted, false);
+        use paragon_core::world::state::effects_holder::HolderEffects::Remove;
+        assert_eq!(world.effects_requests, [(creature, Remove), (item, Remove)]);
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): an actor with no creature mapped (`GetMappedCreature` null, 0x007D4385) only has its
+    /// model added to or taken from the scene (0x007D43EF, 0x007D4401): no effects either way.
+    #[test]
+    fn set_visible_0x007d4220_no_creature_runs_no_effects() {
+        for visible in [false, true] {
+            let (mut world, _, mut acted) = visible_fixture(false, true, visible);
+            set_visible(&mut world, &visible_actors(None), 0, &mut acted, visible);
+            assert!(world.effects_requests.is_empty(), "visible {visible}");
+        }
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): an actor with no model (`GetModelHandle` null, the leave at 0x007D4234) does nothing.
+    #[test]
+    fn set_visible_0x007d4220_no_model_does_nothing() {
+        for visible in [false, true] {
+            let (mut world, _, mut acted) = visible_fixture(true, false, visible);
+            set_visible(&mut world, &visible_actors(None), 0, &mut acted, visible);
+            assert!(world.effects_requests.is_empty(), "visible {visible}");
+            assert_eq!(acted.out_of_scene, visible);
+        }
+    }
+
+    /// Fixture for `ActionChangeVisibility::Reset` (0x007D44D0), run by each ChangeVisibility action's destructor (0x007DBAE0)
+    /// as the cut is let go: one actor with `changes` ChangeVisibility actions, mapped to an object of `kind` that `set` shapes,
+    /// its model in the scene or out of it as `out`. Answers the effects asked of that object at the release.
+    fn reset_visibility(
+        kind: paragon_core::world::state::object::ObjectType,
+        set: impl FnOnce(&mut paragon_core::world::state::object::Object),
+        out: bool,
+        changes: usize,
+    ) -> Vec<paragon_core::world::state::effects_holder::HolderEffects> {
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = world.0.add(
+            paragon_core::world::state::object::ObjectType::Area,
+            "area",
+            "area",
+            world.0.module(),
+            Vec3::ZERO.core(),
+        );
+        let object = world.0.add(kind, "c", "c", area, Vec3::ZERO.core());
+        set(world.0.get_mut(object).unwrap());
+        let change = CutsceneAction {
+            kind_type: CHANGE_VISIBILITY,
+            ..Default::default()
+        };
+        let cut = Cutscene {
+            actors: vec![CutsceneActor {
+                id: 1,
+                actions: vec![change; changes],
+                ..Default::default()
+            }],
+            ..default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), Some(("c".into(), 1)));
+        playing.actors[0].entity = Some(ecs.spawn(Transform::default()).id());
+        playing.actors[0].object = Some(object);
+        playing.actors[0].out_of_scene = out;
+        world.0.effects_requests.clear();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, &ecs);
+        release(&mut commands, playing, &mut world, None);
+        queue.apply(&mut ecs);
+        world
+            .0
+            .effects_requests
+            .iter()
+            .filter(|(o, _)| *o == object)
+            .map(|(_, what)| *what)
+            .collect()
+    }
+
+    /// `ActionChangeVisibility::Reset` (0x007D44D0): a mapped creature that is active (`IsActive`, CALL at 0x007D44E7) is set
+    /// visible (pushed to `SetVisible` 0x007D4220 at 0x007D44EC): one a ChangeVisibility hid is put back in the scene and its
+    /// effects run again.
+    #[test]
+    fn reset_0x007d44d0_an_active_creature_is_shown_again() {
+        let effects = reset_visibility(
+            paragon_core::world::state::object::ObjectType::Creature,
+            |o| o.active = true,
+            true,
+            1,
+        );
+        assert_eq!(
+            effects,
+            [paragon_core::world::state::effects_holder::HolderEffects::Apply]
+        );
+    }
+
+    /// `ActionChangeVisibility::Reset` (0x007D44D0): a mapped creature that is not active is set not visible, so its model in
+    /// the scene is taken out and the creature's effects are taken off.
+    #[test]
+    fn reset_0x007d44d0_an_inactive_creature_is_hidden() {
+        let effects = reset_visibility(
+            paragon_core::world::state::object::ObjectType::Creature,
+            |o| o.active = false,
+            false,
+            1,
+        );
+        assert_eq!(
+            effects,
+            [paragon_core::world::state::effects_holder::HolderEffects::Remove]
+        );
+    }
+
+    /// `ActionChangeVisibility::Reset` (0x007D44D0): the value is `IsActive` (0x00699FA0, +0x2C5 set and +0x421 clear), not the
+    /// active byte alone, so an active creature with a deactivation pending is hidden.
+    #[test]
+    fn reset_0x007d44d0_a_deactivation_pending_counts_as_inactive() {
+        let effects = reset_visibility(
+            paragon_core::world::state::object::ObjectType::Creature,
+            |o| {
+                o.active = true;
+                o.deactivating = true;
+            },
+            false,
+            1,
+        );
+        assert_eq!(
+            effects,
+            [paragon_core::world::state::effects_holder::HolderEffects::Remove]
+        );
+    }
+
+    /// `ActionChangeVisibility::Reset` (0x007D44D0): with no creature mapped (`GetMappedCreature` 0x007CDD10 through
+    /// `GetCreatureById` 0x005D58C0, which answers none for an object that is no creature) the actor is set visible (`PUSH 0x1`
+    /// at 0x007D44F7), whatever the object's own activity: an inactive placeable in the scene is not hidden.
+    #[test]
+    fn reset_0x007d44d0_no_mapped_creature_is_shown() {
+        let effects = reset_visibility(
+            paragon_core::world::state::object::ObjectType::Placeable,
+            |o| o.active = false,
+            false,
+            1,
+        );
+        assert!(effects.is_empty(), "shown, as it already was: {effects:?}");
+    }
+
+    /// `ActionChangeVisibility::Reset` (0x007D44D0) runs once for each ChangeVisibility action (each one's destructor,
+    /// 0x007DBAE0), but `SetVisible` (0x007D4220) leaves a model already as asked alone: two actions take the effects off once.
+    /// An actor with no ChangeVisibility action has no Reset of it.
+    #[test]
+    fn reset_0x007d44d0_once_for_each_action_changes_what_one_does() {
+        let inactive = |o: &mut paragon_core::world::state::object::Object| o.active = false;
+        let two = reset_visibility(
+            paragon_core::world::state::object::ObjectType::Creature,
+            inactive,
+            false,
+            2,
+        );
+        assert_eq!(two, [paragon_core::world::state::effects_holder::HolderEffects::Remove]);
+        let none = reset_visibility(
+            paragon_core::world::state::object::ObjectType::Creature,
+            inactive,
+            false,
+            0,
+        );
+        assert!(none.is_empty());
+    }
+
+    /// A scripts double that runs nothing: a bind delivers EVENT_TYPE_CREATURE_ENTERS_DIALOGUE to the module at once
+    /// (`BindLookAt` 0x007F2460 at 0x007F25A7), whose handler is no part of `GetAppearanceRecord` (0x007CE5A0).
+    struct NoScripts;
+
+    impl paragon_core::conversation::Scripts for NoScripts {
+        fn run(&mut self, _: &mut paragon_core::world::World, _: &str, _: u32) -> Result<Option<i32>, String> {
+            Ok(None)
+        }
+
+        fn plot_flag(&mut self, _: &mut paragon_core::world::World, _: &str, _: i32, _: u32) -> bool {
+            false
+        }
+
+        fn set_plot_flag(&mut self, _: &mut paragon_core::world::World, _: &str, _: i32, _: bool, _: u32) {}
+
+        fn release_look_at(
+            &mut self,
+            _: &mut paragon_core::world::World,
+            _: u32,
+        ) -> Option<paragon_core::conversation::ReleaseShown> {
+            None
+        }
+
+        fn deliver_now(
+            &mut self,
+            _: &mut paragon_core::world::World,
+            _: u32,
+            _: paragon_core::scripting::events::EventData,
+        ) {
+        }
+    }
+
+    /// Fixture: the mapped creature's appearance row, which only its own entity carries.
+    const FIXTURE_CREATURE_APPEARANCE: i32 = 41;
+    /// Fixture: the mapped creature's gender.
+    const FIXTURE_CREATURE_GENDER: i32 = 2;
+    /// Fixture: the model an actor's own figure is drawn from.
+    const FIXTURE_OWN_MODEL: &str = "own_model";
+
+    /// What a bound cut's actors' appearances are read from, as `EC::Cutscene::Actor::GetAppearanceRecord` (0x007CE5A0) picks
+    /// them. The cut has three actors: one mapped to the area's creature (and naming a model of its own besides), one unmapped
+    /// with a model that plays, one unmapped with nothing to draw. Each actor answers the appearance its entity carries
+    /// ([`crate::world::level::ClipTree`], which `prepare` reads its height from), the template its own figure is drawn from, and
+    /// whether it has an entity at all; the last value is the creature's entity.
+    fn bound_appearances() -> (Vec<(Option<(i32, i32)>, Option<String>, Option<Entity>)>, Entity) {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = world.0.add(
+            paragon_core::world::state::object::ObjectType::Area,
+            "area",
+            "area",
+            world.0.module(),
+            Vec3::ZERO.core(),
+        );
+        let object = world.0.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "guard",
+            "guard",
+            area,
+            Vec3::ZERO.core(),
+        );
+        let creature = ecs
+            .spawn((
+                ScriptObject(object),
+                Transform::default(),
+                crate::world::level::ClipTree {
+                    appearance: FIXTURE_CREATURE_APPEARANCE,
+                    gender: FIXTURE_CREATURE_GENDER,
+                },
+            ))
+            .id();
+        let plays = || {
+            vec![CutsceneAction {
+                kind_type: ANIMATION,
+                start: 0.0,
+                stop: 1.0,
+                ..Default::default()
+            }]
+        };
+        let cut = Cutscene {
+            actors: vec![
+                CutsceneActor {
+                    id: 1,
+                    name: "guard".into(),
+                    mapping_tag: "guard".into(),
+                    model: FIXTURE_OWN_MODEL.into(),
+                    actions: plays(),
+                    ..Default::default()
+                },
+                CutsceneActor {
+                    id: 2,
+                    model: FIXTURE_OWN_MODEL.into(),
+                    actions: plays(),
+                    ..Default::default()
+                },
+                CutsceneActor {
+                    id: 3,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        // LoadCutscene's pair for the actor named "guard".
+        let mut paired = vec![rules::player::Paired::default(); playing.cut.actors.len()];
+        let names: Vec<&str> = playing.cut.actors.iter().map(|a| a.name.as_str()).collect();
+        rules::player::bind_object_id_to_actor_by_tag(&world.0, &names, "guard", object, &mut paired);
+        playing.paired = paired;
+        let entities: Vec<Option<Entity>> = ecs
+            .run_system_once(
+                move |mut commands: Commands, creatures: Query<(Entity, &ScriptObject, &Transform)>| {
+                    bind(
+                        &mut commands,
+                        &mut playing,
+                        &mut world,
+                        &mut NoScripts,
+                        &[],
+                        &creatures,
+                        None,
+                    );
+                    playing.actors.iter().map(|a| a.entity).collect::<Vec<_>>()
+                },
+            )
+            .unwrap();
+        let answers = entities
+            .into_iter()
+            .map(|entity| {
+                let tree = entity
+                    .and_then(|e| ecs.get::<crate::world::level::ClipTree>(e))
+                    .map(|t| (t.appearance, t.gender));
+                let own = entity.and_then(|e| ecs.get::<Figure>(e)).map(|f| f.template.clone());
+                (tree, own, entity)
+            })
+            .collect();
+        (answers, creature)
+    }
+
+    /// A one-actor cut whose actor's mapping tag is `tag`, at model level `lod`, bound over a world holding one object of
+    /// `kind` with that tag, drawn by an entity of its own; `paired` has LoadCutscene's pair give the actor that object
+    /// before the bind. Answers the cut as played, the world and the object.
+    fn bind_tagged(
+        kind: paragon_core::world::state::object::ObjectType,
+        tag: &str,
+        lod: i32,
+        paired: bool,
+    ) -> (Playing, ScriptWorld, u32) {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = world.0.add(
+            paragon_core::world::state::object::ObjectType::Area,
+            "area",
+            "area",
+            world.0.module(),
+            Vec3::ZERO.core(),
+        );
+        // The tag is resolved nearest the hero, in the hero's area.
+        let hero = world.0.hero();
+        if let Some(h) = world.0.get_mut(hero) {
+            h.area = area;
+        }
+        let object = world.0.add(kind, tag, tag, area, Vec3::X.core());
+        ecs.spawn((ScriptObject(object), Transform::default()));
+        let cut = Cutscene {
+            actors: vec![CutsceneActor {
+                id: 1,
+                mapping_tag: tag.into(),
+                lod,
+                scale: 1.0,
+                // The cut keeps every slot but the head's on.
+                inventory: 0x37,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        if paired {
+            let mut pair = rules::player::Paired::default();
+            rules::player::bind_object_to_actor(&world.0, object, &mut pair);
+            playing.paired = vec![pair];
+        }
+        let (playing, world) = ecs
+            .run_system_once(
+                move |mut commands: Commands, creatures: Query<(Entity, &ScriptObject, &Transform)>| {
+                    bind(
+                        &mut commands,
+                        &mut playing,
+                        &mut world,
+                        &mut NoScripts,
+                        &[],
+                        &creatures,
+                        None,
+                    );
+                    let empty = Playing::new(String::new(), Cutscene::default(), (Vec3::ZERO, Quat::IDENTITY), None);
+                    (std::mem::replace(&mut playing, empty), std::mem::take(&mut world))
+                },
+            )
+            .unwrap();
+        (playing, world, object)
+    }
+
+    /// `EC::Cutscene::Actor::Bind` (0x007E36B0): an actor LoadCutscene's pair mapped a creature (+0x1C0 not -1, the JNZ at
+    /// 0x007E3716) does not resolve its mapping tag: its creature is bound, and nothing goes into the bound list (which
+    /// only the resolution fills, 0x007E385D).
+    #[test]
+    fn actor_bind_0x007e36b0_a_paired_actor_does_not_resolve_its_tag() {
+        let (playing, _, guard) = bind_tagged(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "guard",
+            0,
+            true,
+        );
+        assert_eq!(playing.actors[0].object, Some(guard));
+        assert!(playing.henchmen.bound.is_empty());
+        let (playing, _, guard) = bind_tagged(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "guard",
+            0,
+            false,
+        );
+        assert_eq!(playing.actors[0].object, Some(guard));
+        assert_eq!(playing.henchmen.bound, [guard]);
+    }
+
+    /// `EC::Cutscene::Actor::Bind` (0x007E36B0): the bound creature's model is forced to the actor's level (`ForceModelLevel`
+    /// 0x007CD160 at 0x007E39C6) before `BindObject` (0x007E3A00), whose `SaveLodState` therefore keeps the forced levels.
+    #[test]
+    fn actor_bind_0x007e36b0_forces_the_level_before_the_bind_saves_it() {
+        /// Fixture: the actor's model level (CutsceneActorLod).
+        const LOD: i32 = 2;
+        let (_, world, guard) = bind_tagged(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "guard",
+            LOD,
+            false,
+        );
+        let o = world.0.get(guard).unwrap();
+        assert_eq!(
+            o.unavailable_levels,
+            paragon_core::rendering::model_lod_level::forced_unavailable_levels(LOD)
+        );
+        assert_eq!(
+            o.saved_unavailable_levels,
+            paragon_core::rendering::model_lod_level::forced_unavailable_levels(LOD)
+        );
+    }
+
+    /// `EC::Cutscene::Actor::Bind` (0x007E36B0): an actor bound a placeable has no model holder (`GetEntity` 0x007CF410 null,
+    /// the JZ at 0x007E39C1) and no mapped creature (+0x1C0 is -1, the JZ at 0x007E3BDA): the placeable is the actor's
+    /// (`BindObject` for the record's object, 0x007E39ED), but its levels are not forced and no look is set on it.
+    #[test]
+    fn actor_bind_0x007e36b0_a_placeable_is_bound_with_no_level_forced_and_no_look_set() {
+        /// Fixture: the actor's model level (CutsceneActorLod).
+        const LOD: i32 = 2;
+        let (playing, world, chest) = bind_tagged(
+            paragon_core::world::state::object::ObjectType::Placeable,
+            "chest",
+            LOD,
+            false,
+        );
+        assert_eq!(playing.actors[0].object, Some(chest));
+        let o = world.0.get(chest).unwrap();
+        assert_eq!(o.unavailable_levels, 0);
+        assert!(!o.state.contains_key(paragon_core::animation::character::CUT_WORN));
+    }
+
+    /// `EC::Cutscene::Actor::Bind` (0x007E36B0, 0x007E3BD4..0x007E3C29): a mapped creature's look is cleared of the slots the
+    /// actor's inventory byte does not keep: the creature holds that byte for its look while the cut has it.
+    #[test]
+    fn actor_bind_0x007e36b0_a_mapped_creature_keeps_on_what_the_actors_inventory_byte_keeps() {
+        let (_, world, guard) = bind_tagged(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "guard",
+            0,
+            false,
+        );
+        let o = world.0.get(guard).unwrap();
+        assert_eq!(o.state.get(paragon_core::animation::character::CUT_WORN), Some(&0x37));
+    }
+
+    /// `EC::Cutscene::Actor::Bind` (0x007E36B0): a mapping tag that resolves to an object neither creature nor placeable leaves
+    /// the actor the null model (`BindObjectToActor` 0x007E30B0, 0x007E32F8) with no bind record, so `BindObject` is not
+    /// called (0x007E39DD): the object is not the actor's, not frozen, and nothing is drawn; it is still taken (0x007E385D).
+    #[test]
+    fn actor_bind_0x007e36b0_a_resolved_waypoint_is_neither_drawn_nor_bound() {
+        let (playing, _, mark) = bind_tagged(
+            paragon_core::world::state::object::ObjectType::Waypoint,
+            "mark",
+            0,
+            false,
+        );
+        assert_eq!(playing.actors[0].object, None);
+        assert_eq!(playing.actors[0].entity, None);
+        assert!(playing.froze.is_empty());
+        assert_eq!(playing.henchmen.bound, [mark]);
+    }
+
+    /// `EC::Cutscene::Actor::GetAppearanceRecord` (0x007CE5A0): an actor mapped to an area's creature (+0x1C0 not -1) answers
+    /// that creature's appearance record (the creature's +0x7B0, 0x007CE5BB), never one of a figure of its own, though its
+    /// file names a model.
+    #[test]
+    fn get_appearance_record_0x007ce5a0_a_mapped_actor_answers_its_creatures_appearance() {
+        let (answers, creature) = bound_appearances();
+        let (tree, own, entity) = &answers[0];
+        assert_eq!(*entity, Some(creature));
+        assert_eq!(*tree, Some((FIXTURE_CREATURE_APPEARANCE, FIXTURE_CREATURE_GENDER)));
+        assert_eq!(*own, None, "no figure of its own is made");
+    }
+
+    /// `EC::Cutscene::Actor::GetAppearanceRecord` (0x007CE5A0): an actor with no mapped creature (+0x1C0 is -1) that has a
+    /// figure of its own (+0x1E0 set) answers its own record (the actor's +0x1F0, 0x007CE5CB): the figure drawn from its own
+    /// model, not the area's creature.
+    #[test]
+    fn get_appearance_record_0x007ce5a0_an_unmapped_actor_answers_its_own_figures_appearance() {
+        let (answers, creature) = bound_appearances();
+        let (tree, own, entity) = &answers[1];
+        assert!(entity.is_some_and(|e| e != creature));
+        assert_eq!(own.as_deref(), Some(FIXTURE_OWN_MODEL));
+        assert_ne!(*tree, Some((FIXTURE_CREATURE_APPEARANCE, FIXTURE_CREATURE_GENDER)));
+    }
+
+    /// `EC::Cutscene::Actor::GetAppearanceRecord` (0x007CE5A0): an actor with neither a mapped creature nor a figure of its
+    /// own answers no record (0x007CE5D2), and `GetHeight` (0x007CE5E0) then gives [`DEFAULT_HEIGHT`].
+    #[test]
+    fn get_appearance_record_0x007ce5a0_an_actor_with_neither_answers_no_record() {
+        let (answers, _) = bound_appearances();
+        assert_eq!(answers[2], (None, None, None));
+        assert_eq!(rules::get_height(Acted::default().height), DEFAULT_HEIGHT);
+    }
+}

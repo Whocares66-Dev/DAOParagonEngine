@@ -13,7 +13,7 @@
 
 use super::abilities::Casting;
 use super::install_data::InstallData;
-use super::performer::{BLEND, Performer, TRANSITION_BLEND, load_row};
+use super::performer::{BLEND, Performer, TRANSITION_BLEND, clips::load_row};
 use super::{ScriptObject, ScriptWorld, creature_clock};
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use bevy::prelude::*;
@@ -154,7 +154,7 @@ pub(super) fn death_hooks(
         if !notices.contains(&object.0) {
             continue;
         }
-        super::performer::hard_stop(&mut commands, entity, &mut performer, &mut walker);
+        super::performer::stops::hard_stop(&mut commands, entity, &mut performer, &mut walker);
         for (of, mut look) in &mut figures {
             if of.0 == entity {
                 look.neutral();
@@ -240,7 +240,7 @@ pub(super) fn die(
                 // A death in a start clip must not become a stop clip over the corpse: the creature's death notice hard-stops
                 // its movement controller (`SEffectsHolder_OnDeath` 0x006B3620 calls `MovementController::HardStop` 0x00A63AF0,
                 // state 0 at once).
-                super::performer::hard_stop(&mut commands, entity, &mut performer, &mut walker);
+                super::performer::stops::hard_stop(&mut commands, entity, &mut performer, &mut walker);
                 // Sub-action 51's first tick (`paragon_core::game::effects::death::death_step`): the death's row through SkipToStateLoop from the
                 // creature's current row, and how it plays; a creature dead with no death effect (its health set to 0
                 // alone) plays Die.
@@ -275,8 +275,8 @@ pub(super) fn die(
                 });
                 let row_event_ms = |id: u32| {
                     figure.and_then(|(_, _, tree)| {
-                        super::performer::row_file(&install.0, tree, &performer, shown)
-                            .and_then(|(file, _)| super::performer::clip_event_ms(&install.0, &file, id))
+                        super::performer::clips::row_file(&install.0, tree, &performer, shown)
+                            .and_then(|(file, _)| super::performer::clips::clip_event_ms(&install.0, &file, id))
                     })
                 };
                 let step_ms = animation_step_length(

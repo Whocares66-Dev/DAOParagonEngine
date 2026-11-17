@@ -75,7 +75,7 @@ pub(crate) fn open_step(
     mut world: ResMut<ScriptWorld>,
     install: Res<Install>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Res<crate::conversation::dialogue::Talks>,
+    talks: Res<crate::conversation::dialogue::talks::Talks>,
     time: Res<Time<Real>>,
 ) {
     let mut t = tree.0.lock().unwrap();
@@ -169,7 +169,7 @@ pub(crate) fn pointer(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
     install: Res<Install>,
-    talks: Res<crate::conversation::dialogue::Talks>,
+    talks: Res<crate::conversation::dialogue::talks::Talks>,
     portraits: Res<crate::ui::portrait::PortraitNames>,
     mut gui: ResMut<crate::ui::hud::GuiTaken>,
     mut remote: ResMut<crate::ui::gui::remote_hooks::GuiInput>,

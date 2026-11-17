@@ -114,7 +114,7 @@ pub(super) struct Attacking<'a> {
     pub(super) world: &'a mut ScriptWorld,
     pub(super) install: &'a daolib_sys::Index,
     pub(super) cache: &'a mut ScriptCache,
-    pub(super) talks: Option<&'a crate::conversation::dialogue::Talks>,
+    pub(super) talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
     pub(super) trace: &'a mut ScriptTrace,
     pub(super) log: bool,
     /// The projectiles' sounds of the frame, written once the creatures are done.
@@ -366,7 +366,7 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
     }
 
     fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32 {
-        super::performer::step_seconds(self.install, self.talks, world, object, self.performer(), row)
+        super::performer::stepping::step_seconds(self.install, self.talks, world, object, self.performer(), row)
     }
 
     fn lunge(&mut self, object: u32, to: paragon_core::math::Vec3, rate: f32) {

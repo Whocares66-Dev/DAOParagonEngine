@@ -41,7 +41,7 @@
 //! from the conversation's first cut turned Gorim's head away from the hero in the next).
 
 use crate::conversation::cutscene::{Acting, Cutscenes};
-use crate::conversation::dialogue::Dialogue;
+use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::vector::{ToCore, ToGlam};
@@ -765,7 +765,7 @@ pub(crate) fn look_at(
         // No animation object: `ResumeLookAt` returns with the look-at as it is (the jump at 0x006A0050).
         resume &= animated;
         if resume && let (Some(install), Some(row)) = (install.as_deref(), row) {
-            if crate::scripting::performer::disables_look_at(&install.0, row) {
+            if crate::scripting::performer::stops::disables_look_at(&install.0, row) {
                 let look = &mut *look;
                 look.aim.reset_to_neutral_no_restart(&mut look.parts); // ResetToNeutralNoRestart 0x006CAB40
                 look.on = false;

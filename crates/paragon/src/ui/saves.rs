@@ -9,7 +9,7 @@
 //! slots 1 and up with kind 0 (the engine's manual); the original's carry their folder's number and a kind of 10 (manual),
 //! 11 (auto) or 12 (quick), which is what the movie hands back with the slot.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use paragon_core::gui::panels::saves::{hero_folders, kind_word, newest_first, original_folder, own_slot, stem};
@@ -693,7 +693,7 @@ pub fn message(
 /// The last game played: Paragon's own, else the game's LastPlayedGame (a savegame.das path,
 /// `...\Characters\<character>\Saves\<slot>\savegame.das`) as a load name.
 fn last_played() -> Option<String> {
-    if let Ok(own) = std::fs::read_to_string(crate::save::capture::last_played_file())
+    if let Ok(own) = std::fs::read_to_string(crate::save::capture::save_slots::last_played_file())
         && !own.trim().is_empty()
     {
         return Some(own.trim().to_owned());
@@ -754,7 +754,7 @@ pub fn run_jobs(world: &mut World) {
     );
     if back {
         close_screens(world);
-        match crate::save::savegame::start_over(world) {
+        match crate::save::savegame::loading::start_over(world) {
             Ok(()) => {
                 let mut t = world.resource::<crate::ui::gui::SharedTree>().0.lock().unwrap();
                 t.front_end = 0;
@@ -797,7 +797,7 @@ pub fn run_jobs(world: &mut World) {
         // `LoadGameFromSlot` (0x005DA500): a save that cannot be read shows the box (strref 0x5B697) and nothing is loaded; a
         // module that fails to load resets the record as well, and a success records the character, slot and kind.
         let outcome = match crate::save::savegame::open(&name) {
-            Ok(save) => crate::save::savegame::load_opened(world, &name, save)
+            Ok(save) => crate::save::savegame::loading::load_opened(world, &name, save)
                 .map_err(|e| (paragon_core::gui::load_slot::SlotLoad::ModuleFailed, e)),
             Err(e) => Err((paragon_core::gui::load_slot::SlotLoad::Unreadable, e)),
         };

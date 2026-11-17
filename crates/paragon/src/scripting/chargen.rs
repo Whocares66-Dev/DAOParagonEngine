@@ -16,7 +16,7 @@ pub fn make_character(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     c: &Chargen,
 ) -> Result<Vec<String>, String> {
     let mut log = Vec::new();
@@ -34,7 +34,7 @@ pub fn chargen_event(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     kind: i32,
     ints: Vec<i32>,
     strings: Vec<String>,
@@ -49,7 +49,7 @@ pub fn chargen_event_on(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     creature: u32,
     kind: i32,
     ints: Vec<i32>,
@@ -71,7 +71,7 @@ pub fn finish_character(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     c: &Chargen,
 ) -> Result<Vec<String>, String> {
     let module = world.0.module();
@@ -106,7 +106,7 @@ pub fn end_character(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     message: &CharGenEnd,
     paperdoll: bool,
     host: impl FnMut(&CharGenEndStep),
@@ -140,7 +140,7 @@ pub fn char_gen_end(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     message: &CharGenEnd,
     paperdoll: bool,
     after_event: impl FnOnce(&mut ScriptWorld),
@@ -192,7 +192,7 @@ pub(super) fn new_game(
     time: Res<Time>,
     mut done: Local<bool>,
     install: Res<crate::world::level::Install>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
     mut cutscenes: ResMut<crate::conversation::cutscene::Cutscenes>,
@@ -241,7 +241,7 @@ pub(super) fn new_game(
 pub fn auto_level_party(
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut cache: ResMut<ScriptCache>,
 ) {
     if world.0.interface.auto_level_requests.is_empty() {

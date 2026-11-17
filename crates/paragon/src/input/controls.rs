@@ -297,7 +297,9 @@ fn can_move_to(
     probe: &paragon_core::world::placement::SafeProbe,
     grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
 ) -> bool {
-    walkable_byte && mover_exists && grid.is_none_or(|g| crate::movement::walk::is_location_safe(g, at, probe))
+    walkable_byte
+        && mover_exists
+        && grid.is_none_or(|g| crate::movement::walk::safe_location::is_location_safe(g, at, probe))
 }
 
 /// The act button: its press arms, its travel latches the orbit, its release acts on what is under the cursor
@@ -318,7 +320,7 @@ pub(crate) fn act_button(
         Res<crate::audio::gamesound::InterfaceSounds>,
         Option<Res<crate::camera::GameCamera>>,
         ResMut<crate::scripting::ScriptCache>,
-        Option<Res<crate::conversation::dialogue::Talks>>,
+        Option<Res<crate::conversation::dialogue::talks::Talks>>,
     ),
 ) {
     ground.0 = None;
@@ -950,7 +952,7 @@ fn act_on(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     target: u32,
     talkers: Vec<u32>,
 ) {
@@ -972,7 +974,7 @@ pub fn order_functions<T>(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
 ) -> T {
     crate::scripting::with_functions(world, install, cache, talks, call)

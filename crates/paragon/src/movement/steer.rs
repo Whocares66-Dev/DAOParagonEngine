@@ -60,7 +60,7 @@ pub(crate) fn drive_leader(
     time: Res<Time>,
     clock: Res<Time<Virtual>>,
     mut game: ResMut<crate::camera::GameCamera>,
-    dialogue: Res<crate::conversation::dialogue::Dialogue>,
+    dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
     // The controlled creature's clips, for the draw or sheathe over the legs a drive's first run asks.
     mut stances: Query<
@@ -232,7 +232,14 @@ pub(crate) fn drive_leader(
     if let Some(mode) = step.weapon_mode
         && let Ok((mut performer, mut player)) = stances.single_mut()
     {
-        crate::scripting::performer::set_weapon_state(f.world, &mut performer, &mut player, object.0, mode, now);
+        crate::scripting::performer::weapons::set_weapon_state(
+            f.world,
+            &mut performer,
+            &mut player,
+            object.0,
+            mode,
+            now,
+        );
     }
     if let Some(apply) = &step.apply {
         walker.give_drive(apply);
@@ -287,7 +294,7 @@ mod tests {
                 act: MouseButton::Right,
                 select: MouseButton::Left,
             })
-            .init_resource::<crate::conversation::dialogue::Dialogue>()
+            .init_resource::<crate::conversation::dialogue::open_conversation::Dialogue>()
             .init_resource::<crate::input::Inputs>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<AccumulatedMouseMotion>()

@@ -304,7 +304,7 @@ pub fn apply_changed_texture_pack(options: &paragon_core::gui::panels::options::
 pub fn key_remap(
     tree: Res<SharedTree>,
     install: Res<crate::world::level::Install>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut keys: ResMut<crate::input::ActionKeys>,
     mut remap: ResMut<crate::input::bindings::KeyRemap>,
     mut records: Local<Option<paragon_core::input::tables::KeyRecords>>,

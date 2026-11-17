@@ -321,7 +321,7 @@ fn write_hero_stats_xml(
     mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
     install: Option<Res<Install>>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     folder: Res<crate::save::savewrite::HeroFolder>,
 ) {
     if !chargen.hero_stats_due {

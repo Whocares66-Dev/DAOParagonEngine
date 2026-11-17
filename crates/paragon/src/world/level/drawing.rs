@@ -238,10 +238,10 @@ impl Drawing<'_, '_, '_, '_> {
             gender: built.gender,
         };
         let file_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
-            crate::scripting::performer::tree_file(install, &ctree, set, id)
+            crate::scripting::performer::clips::tree_file(install, &ctree, set, id)
         };
         let tree_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
-            crate::scripting::performer::tree_clip(install, set, id)
+            crate::scripting::performer::clips::tree_clip(install, set, id)
         };
         // The stamps of the arrangements the list can be in, for the clips made for each.
         let stamps: Vec<u64> = built.arrangements.iter().map(|s| s.stamp()).collect();
@@ -313,7 +313,7 @@ impl Drawing<'_, '_, '_, '_> {
             if let Some(made) = make(file.clone()) {
                 chosen.push(made);
                 ids.push(row);
-                draw_events.insert(row, crate::scripting::performer::weapon_events(install, &file));
+                draw_events.insert(row, crate::scripting::performer::weapons::weapon_events(install, &file));
             }
         }
         // The moving draw and sheathe: the upper body's equip and unequip (108, 109) in the weapon set's overlay tree.
@@ -324,7 +324,7 @@ impl Drawing<'_, '_, '_, '_> {
             if let Some(made) = make(file.clone()) {
                 chosen.push(made);
                 ids.push(row);
-                draw_events.insert(row, crate::scripting::performer::weapon_events(install, &file));
+                draw_events.insert(row, crate::scripting::performer::weapons::weapon_events(install, &file));
             }
         }
         let walk_at = walk.map(|w| {

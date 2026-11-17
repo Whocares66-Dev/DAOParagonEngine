@@ -93,7 +93,7 @@ pub(super) fn tick(
             let step_length = if looping {
                 length
             } else {
-                super::performer::step_seconds(install, None, &world.0, object, body.performer, row)
+                super::performer::stepping::step_seconds(install, None, &world.0, object, body.performer, row)
             };
             st.ends = now + interact::phase_seconds(looping, length, step_length, loops);
             if let (Some((node, _)), Some(own)) = (clip, clips.own) {

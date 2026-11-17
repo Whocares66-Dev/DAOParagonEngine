@@ -3,7 +3,7 @@
 //! locale falling back to en-us (0x0061FD34, 0x0061FD5C). Paragon plays in en-us (as `bindings.rs`), and the times are the local
 //! time, as the exe's `localtime` call. The patterns' rules, and the row search, are paragon-core's `panels::datetime`.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use daolib_sys::Index;
 
 /// Table 0xA2 `datetimelocalization` (pushed to `GdaStore::FindTable` at 0x0061FBF8).

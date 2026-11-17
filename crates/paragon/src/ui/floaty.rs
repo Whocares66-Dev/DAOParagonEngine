@@ -2,7 +2,7 @@
 //! frame's lists and who makes the floaties are paragon-core's (`gui/floaty.rs`, with the reading); here are the camera's
 //! view, what the layer asks of the frame ([`Frame`]), the system that runs the frame's pass, and the lists' delivery to the movie.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::render::glow::ObjectGlow;
 use crate::render::render_path::PathCamera;
 use crate::scripting::ScriptWorld;
@@ -295,7 +295,7 @@ fn update(
     cameras: Query<(&Camera, &GlobalTransform), With<PathCamera>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
-    barks: Query<(Entity, &crate::conversation::dialogue::Bark, &Text)>,
+    barks: Query<(Entity, &crate::conversation::dialogue::barks::Bark, &Text)>,
     cutoff: Res<crate::camera::cutoff::Cutoff>,
     (ground, rooms): (
         Option<Res<crate::movement::ground::Ground>>,

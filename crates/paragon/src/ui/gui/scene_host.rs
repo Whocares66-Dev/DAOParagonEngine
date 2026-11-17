@@ -1,7 +1,7 @@
 //! The host's side of the scenes' and screens' rules: the HUD's set on a mode change, the scenes' events, the
 //! book, the pause of a full-screen screen, the front end and character creation's mode.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::ui::gui::chargen_messages::CharGenState;

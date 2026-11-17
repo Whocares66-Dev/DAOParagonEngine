@@ -840,7 +840,7 @@ mod tests {
             ..Default::default()
         };
         let mut area = crate::world::area::Area::default();
-        crate::save::savegame::overlay_area(&mut area, &saved, 1);
+        crate::save::savegame::area_overlay::overlay_area(&mut area, &saved, 1);
         let mut world = World::new();
         world.insert_resource(crate::world::level::AreaToShow(Some(area)));
         world.insert_resource(Music::default());

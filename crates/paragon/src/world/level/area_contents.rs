@@ -191,7 +191,7 @@ pub fn spawn_area(
             };
             let rooms = match tree.area(&other.tag) {
                 Some(saved) => {
-                    crate::save::savegame::overlay_area(&mut other, &saved, detail); // CALL 0x0068B383
+                    crate::save::savegame::area_overlay::overlay_area(&mut other, &saved, detail); // CALL 0x0068B383
                     saved.rooms_viewed.clone()
                 }
                 None => {
@@ -293,7 +293,7 @@ fn make_area_object(world: &mut paragon_core::world::World, area: &crate::world:
     if let Some((vars, effects)) = &area.saved_state
         && let Some(a) = world.get_mut(id)
     {
-        crate::save::savegame::apply_area_state(a, vars, effects, now);
+        crate::save::savegame::area_overlay::apply_area_state(a, vars, effects, now);
     }
     id
 }
@@ -387,7 +387,7 @@ fn make_area_contents(
         }
         if let Some(saved) = &wp.saved {
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-                crate::save::savegame::apply_saved(f, id, saved)
+                crate::save::savegame::saved_objects::apply_saved(f, id, saved)
             });
         }
     }
@@ -508,7 +508,7 @@ fn make_area_contents(
         // opened, a lock picked), not the template's.
         if let Some(saved) = &placed.saved {
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-                crate::save::savegame::apply_saved(f, object, saved) // CALL 0x0074F1A3
+                crate::save::savegame::saved_objects::apply_saved(f, object, saved) // CALL 0x0074F1A3
             });
         }
         // `CCPlaceable::FinishLoad` (0x007528D0, slot +0x1C4 at 0x0074F1D2) ends with `RefreshActionLabels(true)` (0x0075298B).
@@ -590,7 +590,7 @@ fn make_area_contents(
         }
         if let Some(saved) = &t.placed.saved {
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-                crate::save::savegame::apply_saved(f, id, saved)
+                crate::save::savegame::saved_objects::apply_saved(f, id, saved)
             });
         }
         if paragon_core::world::area::on_area_trigger_list(t.kind) && t.outline.len() >= 3 {
@@ -703,7 +703,7 @@ fn make_area_contents(
             // With the scripts: the restore of its equipment delivers EQUIP at once to its script, as the exe's Equipment
             // loader does (0x00797D10 -> 0x006C16E0), and player_core's handler puts a worn item set's bonus on it (#422).
             crate::scripting::with_functions(world, &install.0, script_cache, None, |f| {
-                crate::save::savegame::apply_saved(f, object, saved)
+                crate::save::savegame::saved_objects::apply_saved(f, object, saved)
             });
         } else {
             // Its first entry (add-to-area 0x006B6BC0: +0xC54 still 0, as an area's placed creatures keep it): SPAWN,
@@ -746,7 +746,7 @@ fn make_area_contents(
             if let (Some(row), Some(d), Some((entity, _))) = (row, d.as_deref_mut(), &drawn_as) {
                 d.commands
                     .entity(*entity)
-                    .insert(crate::scripting::performer::StartRow(row));
+                    .insert(crate::scripting::performer::play_rows::StartRow(row));
             }
         }
         // The load's last step (`CCCreature::OnCreated` 0x006C2010), after the equipment, whose equip events sheathe
@@ -817,7 +817,7 @@ fn make_area_contents(
                 o.store = Some(template.map(|t| t.data).unwrap_or_default());
             }
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-                crate::save::savegame::apply_saved(f, id, saved)
+                crate::save::savegame::saved_objects::apply_saved(f, id, saved)
             });
         } else if let Some(t) = template {
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
@@ -832,7 +832,7 @@ fn make_area_contents(
     // name them; the creatures inside cross into them again (savegame::restore_aoe).
     for saved in &area.saved_aoes {
         crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-            crate::save::savegame::restore_aoe(f, area_object, saved)
+            crate::save::savegame::area_overlay::restore_aoe(f, area_object, saved)
         });
     }
     made

@@ -1,0 +1,315 @@
+//! The cutscene's picture: the subtitle and letterbox, its camera, the render state, the frame effects, the fog.
+
+use crate::conversation::cutscene::{Cutscenes, Playing};
+use crate::vector::ToCore;
+use bevy::prelude::*;
+use paragon_core::conversation::cutscene as rules;
+use paragon_core::conversation::cutscene::letterbox;
+
+/// The fog the cut has on the atmosphere (the latest SetFog's, none once it is gone), given to the renderer as the call it
+/// is in the exe: `ActionSetFog::Update` calls `Graphics::SetFogOverride` (0x005389B0) with its record and
+/// `Reset` with none. The cut keeps the latest as its own state, so the call is made where that changes.
+pub(super) fn set_fog_override(
+    cutscenes: Res<Cutscenes>,
+    mut sent: Local<Option<crate::render::render_path::FogRecord>>,
+    mut out: MessageWriter<crate::render::render_path::SetFogOverride>,
+) {
+    let now = cutscenes
+        .playing
+        .as_ref()
+        .and_then(|p| p.fog)
+        .map(|f| crate::render::render_path::FogRecord {
+            colour: Vec3::from_array(f.color),
+            intensity: f.intensity,
+            cap: f.cap,
+            zenith: f.zenith,
+        });
+    if now != *sent {
+        *sent = now;
+        out.write(crate::render::render_path::SetFogOverride(now));
+    }
+}
+
+/// The subtitle of a script's cutscene, at the bottom of the screen.
+#[derive(Component)]
+pub(super) struct Subtitle;
+
+/// The bars over the top and bottom of the screen while a script's cutscene or a conversation
+/// plays, over the HUD: cutscene.gfx's and conversation.gfx's two black bars, sized to crop the
+/// picture to 16:9 (none at 16:9, 5% each at 16:10, 12.5% at 4:3: lib-agent-2, 2026-10-18).
+#[derive(Component)]
+pub(super) struct Letterbox;
+
+pub(super) fn setup_subtitle(mut commands: Commands) {
+    for top in [true, false] {
+        commands.spawn((
+            Letterbox,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                top: if top { Val::Px(0.0) } else { Val::Auto },
+                bottom: if top { Val::Auto } else { Val::Px(0.0) },
+                height: Val::Percent(letterbox(16.0 / 10.0)),
+                ..default()
+            },
+            BackgroundColor(Color::BLACK),
+            GlobalZIndex(10),
+            Visibility::Hidden,
+        ));
+    }
+    commands.spawn((
+        Subtitle,
+        GlobalZIndex(11),
+        Text::new(""),
+        // The cutscene screen's subtitle: top centre, gold (#cfbe5f), its size 16 at the movie's
+        // scale, taken here as 22 px.
+        TextFont {
+            font_size: bevy::text::FontSize::Px(22.0),
+            ..default()
+        },
+        TextColor(Color::srgb_u8(0xcf, 0xbe, 0x5f)),
+        TextShadow::default(),
+        TextLayout::justify(Justify::Center),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Percent(10.0),
+            right: Val::Percent(10.0),
+            top: Val::Percent(2.0),
+            ..default()
+        },
+    ));
+}
+
+/// A script's cutscene's subtitle: the line spoken last, until the next or the end; its bars while
+/// it plays.
+pub(super) fn show_subtitle(
+    cutscenes: Res<Cutscenes>,
+    dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
+    windows: Query<&Window>,
+    mut text: Query<&mut Text, With<Subtitle>>,
+    mut bars: Query<(&mut Visibility, &mut Node), With<Letterbox>>,
+    mut shown: Local<Option<u32>>,
+    real: Option<Res<crate::conversation::dialogue::RealConversation>>,
+    install: Res<crate::world::level::Install>,
+    world: Res<crate::scripting::ScriptWorld>,
+    mut tags: Local<Vec<(String, String)>>,
+) {
+    let script = cutscenes.playing.as_ref().filter(|p| p.line.is_none());
+    // The conversation movie draws the bars and the subtitle itself (it reads `Cutscene.SubtitleText`).
+    let barred = if real.is_none() && (script.is_some() || dialogue.is_playing()) {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    let height = Val::Percent(letterbox(
+        windows
+            .iter()
+            .next()
+            .map_or(16.0 / 9.0, |w| w.width() / w.height().max(1.0)),
+    ));
+    for (mut bar, mut node) in &mut bars {
+        if *bar != barred {
+            *bar = barred;
+        }
+        if node.height != height {
+            node.height = height;
+        }
+    }
+    let wanted = script.and_then(Playing::subtitle_shown).filter(|_| real.is_none());
+    if *shown == wanted {
+        return;
+    }
+    *shown = wanted;
+    let Ok(mut text) = text.single_mut() else { return };
+    if tags.is_empty() {
+        *tags = crate::conversation::dialogue::talks::dialog_tags(&install.0);
+    }
+    // As the cutscene screen's text field shows it: the talk table's markup taken (dialogue.rs's plain_line).
+    text.0 = wanted
+        .and_then(|id| talks.as_ref().and_then(|t| t.string(id)))
+        .map(|line| paragon_core::conversation::text::plain_line(&tags, &world.0, &line))
+        .unwrap_or_default();
+}
+
+/// The cut's camera on the rig: its place, its orientation (a camera looking along its +y with +z up, as the rig's) and its
+/// field of view, the cut's over the camera's aspect (render/pillarbox.rs) as the vertical one, unsmoothed, as
+/// `CameraRig::UpdateCutsceneCamera` (0x006C27B0) writes the player's view. The camera and field of view it found are
+/// given back at once after (0x00692450, DAOLib dev/CAMERA.md; camera/rig.rs). It writes the rig when the cut drives the
+/// camera.
+pub(super) fn drive_camera(
+    cutscenes: Res<Cutscenes>,
+    pillarbox: Res<crate::render::pillarbox::Pillarbox>,
+    driver: Res<crate::camera::CameraDriver>,
+    mut game: ResMut<crate::camera::GameCamera>,
+) {
+    let Some((eye, turn, fov)) = cutscenes.playing.as_ref().and_then(|p| p.camera) else {
+        return;
+    };
+    if *driver != crate::camera::CameraDriver::Cut {
+        return;
+    }
+    // No window with a size yet: nothing is drawn, and the camera has no aspect to divide by.
+    let Some(aspect) = pillarbox.aspect() else { return };
+    let (eye, turn, fov) = rules::player::get_camera_view((eye.core(), turn.core(), fov), aspect);
+    game.show(eye, turn, fov);
+}
+
+/// What a cut's load and teardown put in the renderer's globals. `CutscenePlayer::Load` (0x007E1910) keeps the shadow range override
+/// (0x00BF2094) for the player and, from `CutsceneShadowRadius` (field 5020, 0x139C), squares a range above 0 into it (0x007E21A0), and
+/// stores `CutsceneEnableLevelFBEs` (field 5013, 0x1395) in the area's frame effects' switch (0x007E214E); the cut player's teardown
+/// (`CutscenePlayer::Teardown` 0x007E10A0) puts the override back (0x007E17D1) and the switch to 1 (0x007E17C4). A cut replaced is torn down before the next one's load.
+/// `kept` holds the override the cut now loaded kept.
+pub(super) fn drive_render_state(
+    mut cutscenes: ResMut<Cutscenes>,
+    mut reach: ResMut<crate::render::shadow::Reach>,
+    effects: Option<ResMut<crate::render::frame::FrameEffects>>,
+    mut layout: ResMut<crate::render::figure_light::LightLayout>,
+    mut kept: Local<Option<f32>>,
+) {
+    let mut effects = effects;
+    let new = cutscenes.playing.as_ref().is_some_and(|p| !p.render_loaded);
+    if (cutscenes.playing.is_none() || new)
+        && let Some(old) = kept.take()
+    {
+        reach.0.end_cut(old);
+        if let Some(effects) = effects.as_mut() {
+            effects.set_area_enabled(true);
+        }
+        // The teardown sets the light-subset switch back on (0x007E1752) and changes the light layout (`CutscenePlayer::Teardown`,
+        // CALL 0x00461F60 at 0x007E1759).
+        layout.light_occlusion = true;
+        layout.stamp.mark_layout_changed();
+    }
+    if let Some(playing) = cutscenes.playing.as_mut().filter(|p| !p.render_loaded) {
+        playing.render_loaded = true;
+        *kept = Some(reach.0.begin_cut(playing.cut.shadow_radius));
+        if let Some(effects) = effects.as_mut() {
+            effects.set_area_enabled(playing.cut.enable_level_fbes);
+        }
+        // The cut's start of play sets the light-subset switch to its CutsceneLightOcclusion (0x007E4294, the player's +0x28 from
+        // field 5021, `CutscenePlayer::Load` 0x007E21DC) and changes the light layout (`CutscenePlayer::Update`, CALL 0x00461F60 at
+        // 0x007E429C).
+        layout.light_occlusion = playing.cut.light_occlusion;
+        layout.stamp.mark_layout_changed();
+    }
+}
+
+/// The frame effects a cut or a conversation runs: a cut's AFBE actions while it plays, a line cut included; the dialogue's
+/// own da_dof on a conversation's line with no cut (put back in the effect manager only for such a line, 0x0068E6EB); none
+/// otherwise. Each change is at once: nothing eases (lib-agent-2's reading).
+pub(super) fn drive_frame_effects(
+    cutscenes: Res<Cutscenes>,
+    dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
+    install: Res<crate::world::level::Install>,
+    mut dialogue_dof: Local<Option<Vec<(String, f32)>>>,
+    effects: Option<ResMut<crate::render::frame::FrameEffects>>,
+) {
+    let Some(mut effects) = effects else { return };
+    let playing = cutscenes.playing.as_ref();
+    effects.set_cut_effects(playing.map_or(&[], |p| p.frame_effects.as_slice()));
+    let line = (playing.is_none() && dialogue.is_playing()).then(|| {
+        dialogue_dof
+            .get_or_insert_with(|| crate::render::dof::of_dialogue(&install.0))
+            .as_slice()
+    });
+    effects.set_dialogue(line);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::conversation::cutscene::tests_support::fog_cut;
+    use daolib_sys::Cutscene;
+
+    use super::*;
+
+    /// `CutscenePlayer::Load` (0x007E219C: the range squared into the override; 0x007E2117: the level frame effects' byte stored) and
+    /// the teardown (the override back, the byte a 1) as a cut starts and ends, each a light layout change (0x007E429C, 0x007E1759).
+    #[test]
+    fn a_cuts_load_and_teardown_set_the_shadow_range_and_the_level_effects() {
+        /// Fixture: a cut's CutsceneShadowRadius.
+        const RANGE: f32 = 12.0;
+        let mut app = App::new();
+        app.init_resource::<Cutscenes>()
+            .init_resource::<crate::render::shadow::Reach>()
+            .init_resource::<crate::render::frame::FrameEffects>()
+            .init_resource::<crate::render::figure_light::LightLayout>()
+            .add_systems(Update, drive_render_state);
+        let layout = |app: &App| app.world().resource::<crate::render::figure_light::LightLayout>().stamp;
+        let occlusion = |app: &App| {
+            app.world()
+                .resource::<crate::render::figure_light::LightLayout>()
+                .light_occlusion
+        };
+        let mut stamp = paragon_core::rendering::light_group::LayoutStamp::default();
+        let cut = Cutscene {
+            shadow_radius: RANGE,
+            enable_level_fbes: false,
+            ..Default::default()
+        };
+        app.world_mut().resource_mut::<Cutscenes>().playing =
+            Some(Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None));
+        app.update();
+        stamp.mark_layout_changed();
+        assert_eq!(layout(&app), stamp, "the cut's start of play changes the light layout");
+        assert!(
+            !occlusion(&app),
+            "the cut's CutsceneLightOcclusion, false here, turns the subset switch off (0x007E4294)"
+        );
+        let mut loaded = paragon_core::rendering::shadow_maps::ShadowReach::default();
+        loaded.begin_cut(RANGE);
+        assert_eq!(app.world().resource::<crate::render::shadow::Reach>().0, loaded);
+        assert!(
+            !app.world()
+                .resource::<crate::render::frame::FrameEffects>()
+                .area_enabled()
+        );
+        app.world_mut().resource_mut::<Cutscenes>().playing = None;
+        app.update();
+        stamp.mark_layout_changed();
+        assert_eq!(layout(&app), stamp, "the teardown changes it again");
+        assert!(occlusion(&app), "the teardown turns the switch back on (0x007E1752)");
+        assert_eq!(
+            app.world().resource::<crate::render::shadow::Reach>().0,
+            paragon_core::rendering::shadow_maps::ShadowReach::default()
+        );
+        assert!(
+            app.world()
+                .resource::<crate::render::frame::FrameEffects>()
+                .area_enabled()
+        );
+    }
+
+    /// `ActionSetFog::Reset` (0x007CD3F0), run at the teardown by `Actor::Reset` (slot +0x8, 0x007D8A91): the fog override a
+    /// SetFog put on the atmosphere is cleared (`SetFogOverride` with null, 0x005389B0), so the area's own fog shows again.
+    #[test]
+    fn set_fog_reset_clears_the_override_as_the_cut_is_let_go() {
+        use crate::render::render_path::SetFogOverride;
+        let mut app = App::new();
+        app.add_message::<SetFogOverride>()
+            .init_resource::<Cutscenes>()
+            .add_systems(Update, set_fog_override);
+        let mut playing = Playing::new("t".into(), fog_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.run_to(1.0);
+        app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
+        let sent = |app: &mut App| -> Vec<Option<f32>> {
+            app.world_mut()
+                .resource_mut::<Messages<SetFogOverride>>()
+                .drain()
+                .map(|SetFogOverride(f)| f.map(|f| f.intensity))
+                .collect()
+        };
+        app.update();
+        assert_eq!(sent(&mut app), vec![Some(0.5)], "the SetFog's Update puts its fog on");
+        app.world_mut().resource_mut::<Cutscenes>().playing = None;
+        app.update();
+        assert_eq!(sent(&mut app), vec![None], "the teardown's Reset clears it");
+        app.update();
+        assert_eq!(
+            sent(&mut app),
+            Vec::<Option<f32>>::new(),
+            "cleared once, nothing more to clear"
+        );
+    }
+}

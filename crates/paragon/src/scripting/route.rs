@@ -60,6 +60,6 @@ fn safe_spot(
     probe: &paragon_core::world::placement::SafeProbe,
     mover: paragon_core::ai::pathfinding::Mover,
 ) -> Option<paragon_core::math::Vec3> {
-    crate::movement::walk::safe_spot_of(grid, at.to_array(), radius, false, toward.glam(), probe, mover)
+    crate::movement::walk::safe_location::safe_spot_of(grid, at.to_array(), radius, false, toward.glam(), probe, mover)
         .map(paragon_core::math::Vec3::from_array)
 }

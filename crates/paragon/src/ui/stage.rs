@@ -203,7 +203,7 @@ fn keep_figure(
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Res<crate::conversation::dialogue::Talks>,
+    talks: Res<crate::conversation::dialogue::talks::Talks>,
     shown: Res<AreaToShow>,
     mut stage: ResMut<Stage>,
     figures: Query<(Entity, &Paperdoll)>,

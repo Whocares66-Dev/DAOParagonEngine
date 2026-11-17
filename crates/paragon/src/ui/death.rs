@@ -19,7 +19,7 @@
 //! Load last save is saves.rs' ResumeGame: the remembered last game, else the list's head, each tested with
 //! `SaveLoadProxy::CanOpenForRead` (0x006CB910) before it loads.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;

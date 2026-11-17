@@ -219,7 +219,7 @@ pub struct QuickSlot {
 /// save's), in slot order. Nobody controlled, or a creature without the party's data: none.
 pub fn quickbar(
     install: &daolib_sys::Index,
-    talks: &crate::conversation::dialogue::Talks,
+    talks: &crate::conversation::dialogue::talks::Talks,
     world: &ScriptWorld,
 ) -> Vec<QuickSlot> {
     let w = &world.0;
@@ -272,7 +272,7 @@ pub fn pick(
     (aiming, mut cache, talks, last): (
         Res<crate::input::aim::AbilityTargeting>,
         ResMut<crate::scripting::ScriptCache>,
-        Option<Res<crate::conversation::dialogue::Talks>>,
+        Option<Res<crate::conversation::dialogue::talks::Talks>>,
         Res<crate::input::controls::LastPick>,
     ),
 ) {
@@ -426,7 +426,7 @@ const DOUBLE_CLICK: f64 = 0.2;
 fn quickbar_keys(
     mut messages: MessageReader<crate::input::KeyMessage>,
     install: Res<crate::world::level::Install>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     casts: Query<(&ScriptObject, &crate::scripting::abilities::Casting)>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
@@ -470,7 +470,7 @@ fn quickbar_keys(
 fn update(
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     selected: Res<Selected>,
     mut texts: ParamSet<(
         Query<&mut Text, With<HudText>>,

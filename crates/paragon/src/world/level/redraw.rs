@@ -135,7 +135,7 @@ pub(super) fn keep_through_redress(
         install
             .as_ref()
             .zip(tree.as_ref())
-            .and_then(|(i, t)| crate::scripting::performer::tree_file(&i.0, t, set, row))
+            .and_then(|(i, t)| crate::scripting::performer::clips::tree_file(&i.0, t, set, row))
     });
     let stance = performer.in_combat().then_some(performer.fighting).flatten();
     if let Some(to) = stance {
@@ -175,7 +175,7 @@ pub(super) fn keep_through_redress(
         if let Ok((mut performer, mut walker)) =
             e.get_components_mut::<(&mut crate::scripting::performer::Performer, &mut Walker)>()
         {
-            crate::scripting::performer::stop_controller_hard(&mut performer, &mut walker);
+            crate::scripting::performer::stops::stop_controller_hard(&mut performer, &mut walker);
         }
         e.remove::<crate::creature::root_motion::RootMotion>();
     }

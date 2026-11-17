@@ -1,6 +1,6 @@
 //! The engine's side of a movie: its fscommands and ExternalInterface calls answered (GuiFSCommand, GuiExternal).
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::SharedTree;
 use crate::ui::gui::dispatch::{Cx, dispatch};
 use crate::ui::gui::lend::Lend;

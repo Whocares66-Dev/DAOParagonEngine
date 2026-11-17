@@ -253,7 +253,7 @@ fn main() -> AppExit {
             // The creatures the graphics detail chooses (VideoOptions.GraphicsDetailLevel, ClientOptions +0x4F0; #438).
             let detail = render::shadow::graphics_detail();
             if let Some(saved) = loaded.as_ref().and_then(|l| l.save.area(&area.tag)) {
-                save::savegame::overlay_area(&mut area, &saved, detail);
+                save::savegame::area_overlay::overlay_area(&mut area, &saved, detail);
             } else {
                 area.select_creatures(detail);
             }
@@ -304,10 +304,10 @@ fn main() -> AppExit {
     // The talk tables before the world: a load reads the journal's texts (save::savegame::world_from_save).
     let talks = {
         let _phase = daolib_sys::profile::phase("Talks::new");
-        conversation::dialogue::Talks::new(index.clone())
+        conversation::dialogue::talks::Talks::new(index.clone())
     };
     let mut script_world = match &loaded {
-        Some(l) => save::savegame::world_from_save(&game, &index, &talks, &l.save, 0.0),
+        Some(l) => save::savegame::world_restore::world_from_save(&game, &index, &talks, &l.save, 0.0),
         None => scripting::world_of_campaign(&game, &index),
     };
     // The scripts' `Random` is seeded from entropy once, at launch (0x004E7510); every later world goes on from it.
@@ -472,7 +472,7 @@ fn main() -> AppExit {
         let h = &l.save.hero;
         app.insert_resource(world::level::StartAt(
             Some(Vec2::new(h.position[0], h.position[1])),
-            Some(save::savegame::hero_turn(h.orientation)),
+            Some(save::savegame::saved_objects::hero_turn(h.orientation)),
         ));
         app.insert_resource(world::level::module_events::ModuleLoaded {
             sent: false,

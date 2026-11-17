@@ -1,7 +1,7 @@
 //! The front end's and character creation's messages: what creation has been given, the appearance's sliders
 //! and head, the hero's import.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::ui::gui::screen_messages::screen_message;
@@ -229,16 +229,18 @@ fn import_hero_from_save(
             let save = crate::save::savegame::open(&entry.load)
                 .map_err(|e| warn!("character creation: import: {e}"))
                 .ok()?;
-            crate::save::savegame::import_hero(world, install, talks, &save, appearance_only).then(|| {
-                let name = world
-                    .get(world.hero())
-                    .and_then(|h| h.strings.get("name").cloned())
-                    .unwrap_or_default();
-                // The save's folder name emptied (0x006D1A00), `CreateCharacterFolder` (0x00645FC0, the call at
-                // 0x006D1A11) names an unused one (`MakeNewHeroFolderName` 0x00645A60, 0x00645FFC): the one the save
-                // writer gives the hero's first save, which makes the folder itself (savewrite.rs).
-                crate::save::savewrite::make_new_hero_folder_name(&daolib_sys::save::own_characters_dir(), &name)
-            })
+            crate::save::savegame::world_restore::import_hero(world, install, talks, &save, appearance_only).then(
+                || {
+                    let name = world
+                        .get(world.hero())
+                        .and_then(|h| h.strings.get("name").cloned())
+                        .unwrap_or_default();
+                    // The save's folder name emptied (0x006D1A00), `CreateCharacterFolder` (0x00645FC0, the call at
+                    // 0x006D1A11) names an unused one (`MakeNewHeroFolderName` 0x00645A60, 0x00645FFC): the one the save
+                    // writer gives the hero's first save, which makes the folder itself (savewrite.rs).
+                    crate::save::savewrite::make_new_hero_folder_name(&daolib_sys::save::own_characters_dir(), &name)
+                },
+            )
         },
     )
 }

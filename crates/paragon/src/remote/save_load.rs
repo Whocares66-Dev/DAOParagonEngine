@@ -28,7 +28,7 @@ pub(super) fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         }
     };
     let gate = LoadGate::open(world);
-    let area = crate::save::savegame::load_game(world, &name).map_err(bad);
+    let area = crate::save::savegame::loading::load_game(world, &name).map_err(bad);
     if let Some(gate) = gate {
         gate.close(world);
     }
@@ -128,7 +128,7 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
             "unwritten": w.unwritten, "report": w.report, "duplicateIds": w.duplicate_ids,
         }));
     }
-    let path = crate::save::capture::save_game(world, &name).map_err(bad)?;
+    let path = crate::save::capture::save_slots::save_game(world, &name).map_err(bad)?;
     Ok(
         json!({ "saved": name, "path": path.display().to_string(), "bytes": std::fs::metadata(&path).map_or(0, |m| m.len()) }),
     )

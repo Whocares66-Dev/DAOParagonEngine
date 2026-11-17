@@ -17,7 +17,7 @@ fn party_load_applies_a_flag_only_where_the_save_has_it() {
         auto_level_default: Some(true),
         ..Default::default()
     };
-    super::savegame::restore_party_settings(&mut world, &saved);
+    super::savegame::world_restore::restore_party_settings(&mut world, &saved);
     assert!(!world.party_state.hold, "present and false sets it");
     assert!(world.party_state.run, "absent leaves the party's value");
     assert!(world.party_state.quickbar_locked, "absent leaves the party's value");
@@ -40,7 +40,7 @@ fn ccparty_load_0x00637d50_a_present_run_flag_sets_the_party_either_way() {
         auto_level_default: Some(false),
         ..Default::default()
     };
-    super::savegame::restore_party_settings(&mut world, &saved);
+    super::savegame::world_restore::restore_party_settings(&mut world, &saved);
     assert!(!world.party_state.run);
     assert!(!world.party_state.hold);
     assert!(!world.party_state.quickbar_locked);
@@ -49,7 +49,7 @@ fn ccparty_load_0x00637d50_a_present_run_flag_sets_the_party_either_way() {
         run_in_drive_mode: Some(true),
         ..Default::default()
     };
-    super::savegame::restore_party_settings(&mut world, &saved);
+    super::savegame::world_restore::restore_party_settings(&mut world, &saved);
     assert!(world.party_state.run);
 }
 
@@ -63,7 +63,7 @@ fn ccparty_load_0x00637d50_the_pickers_status_is_always_taken() {
             picker_gui_status: status,
             ..Default::default()
         };
-        super::savegame::restore_party_settings(&mut world, &saved);
+        super::savegame::world_restore::restore_party_settings(&mut world, &saved);
         assert_eq!(world.interface.party_picker, status);
     }
 }
@@ -90,7 +90,7 @@ fn ccparty_load_0x00637d50_a_stored_item_record_is_put_or_replaced() {
         stored_items: vec![record(10, 7, 3, 1), record(12, 8, 4, 0)],
         ..Default::default()
     };
-    super::savegame::restore_party_settings(&mut world, &saved);
+    super::savegame::world_restore::restore_party_settings(&mut world, &saved);
     let at = |item| world.party_state.stored_items.get(&item).copied();
     assert_eq!(
         at(10),
@@ -132,7 +132,7 @@ fn ccparty_load_0x00637d50_marks_the_listed_items_newly_acquired() {
         new_items: vec![listed, creature, 0x7fff_0000],
         ..Default::default()
     };
-    super::savegame::restore_party_settings(&mut world, &saved);
+    super::savegame::world_restore::restore_party_settings(&mut world, &saved);
     let marked = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().newly_acquired;
     assert!(marked(&world, listed));
     assert!(!marked(&world, unlisted));

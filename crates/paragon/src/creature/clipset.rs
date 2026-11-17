@@ -896,7 +896,7 @@ mod tests {
     impl paragon_core::world::game::Data for PauseHandsOn {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
             match (table, column, row) {
-                (crate::scripting::performer::TABLE_ANIMATIONS, "TransitionTo", PAUSE_ROW) => Some(ROW_C),
+                (crate::scripting::performer::clips::TABLE_ANIMATIONS, "TransitionTo", PAUSE_ROW) => Some(ROW_C),
                 _ => None,
             }
         }
@@ -969,8 +969,8 @@ mod tests {
     impl paragon_core::world::game::Data for AnimRows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
             match (table, column, row) {
-                (crate::scripting::performer::TABLE_ANIMATIONS, "Type", ROW_A) => Some(1),
-                (crate::scripting::performer::TABLE_ANIMATIONS, "TransitionTo", ROW_B) => Some(ROW_C),
+                (crate::scripting::performer::clips::TABLE_ANIMATIONS, "Type", ROW_A) => Some(1),
+                (crate::scripting::performer::clips::TABLE_ANIMATIONS, "TransitionTo", ROW_B) => Some(ROW_C),
                 _ => None,
             }
         }
@@ -1055,7 +1055,7 @@ mod tests {
     impl paragon_core::world::game::Data for WideTransitionRows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
             match (table, column, row) {
-                (crate::scripting::performer::TABLE_ANIMATIONS, "TransitionTo", ROW_B) => Some(0x10000 + ROW_C),
+                (crate::scripting::performer::clips::TABLE_ANIMATIONS, "TransitionTo", ROW_B) => Some(0x10000 + ROW_C),
                 _ => None,
             }
         }
@@ -1561,7 +1561,7 @@ mod tests {
             None
         }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == crate::scripting::performer::TABLE_ANIMATIONS && column == "AnimName" && row == HELD_ROW)
+            (table == crate::scripting::performer::clips::TABLE_ANIMATIONS && column == "AnimName" && row == HELD_ROW)
                 .then(|| HELD_NAME.to_owned())
         }
     }

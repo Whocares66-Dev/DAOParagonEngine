@@ -95,13 +95,15 @@ fn change_area(world: &mut World) {
         }
     };
     info!("area transition to {tag} at {waypoint}: level {}", area.layout);
-    world.resource_scope(|world, mut dialogue: Mut<crate::conversation::dialogue::Dialogue>| {
-        dialogue.stop(world);
-    });
+    world.resource_scope(
+        |world, mut dialogue: Mut<crate::conversation::dialogue::open_conversation::Dialogue>| {
+            dialogue.stop(world);
+        },
+    );
     // The stopped conversation's line cut let go now, its actors put back and unfrozen before the
     // party is placed in the area entered: let go a frame later, its release would put the party
     // back at its places in the area left (#63: Ostagar's gate to the Wilds, the gate guard's line).
-    if let Err(e) = world.run_system_cached(crate::conversation::cutscene::let_go_line) {
+    if let Err(e) = world.run_system_cached(crate::conversation::cutscene::loading::let_go_line) {
         warn!("area transition: the line's cut: {e}");
     }
     // The area left is written into the save tree and its objects let go (the engine's 0x00683C80); the area
@@ -150,7 +152,7 @@ fn change_area(world: &mut World) {
             left.rooms_viewed = crate::world::rooms::viewed_now(std::mem::take(&mut left.rooms_viewed));
         }
     } else {
-        crate::save::savegame::leave_areas(world, &gone);
+        crate::save::savegame::loading::leave_areas(world, &gone);
     }
     // The engine builds the area in mode 9 (Loading), the mode in which a placed creature is not snapped to the ground
     // (0x006B5F76); it ends with the area's last load event (savegame::end_loading). A kind-7 request (DoAreaTransition,
@@ -181,7 +183,7 @@ fn change_area(world: &mut World) {
         crate::world::rooms::set_pending(&area.layout, &rooms);
         info!("area {} entered as the list in memory keeps it", area.tag);
     } else if let Some(saved) = world.resource::<crate::save::savegame::SaveTree>().area(&area.tag) {
-        crate::save::savegame::overlay_area(&mut area, &saved, detail);
+        crate::save::savegame::area_overlay::overlay_area(&mut area, &saved, detail);
         info!("area {} built from the save tree", area.tag);
     } else {
         area.select_creatures(detail);
@@ -217,7 +219,7 @@ fn change_area(world: &mut World) {
         .map_err(|e| e.to_string());
     run(world, "level", r);
     let r = world
-        .run_system_cached(crate::movement::walk::read_grid)
+        .run_system_cached(crate::movement::walk::grid_overlay::read_grid)
         .map_err(|e| e.to_string());
     run(world, "walk grid", r);
     let r = world
@@ -319,7 +321,7 @@ fn change_area(world: &mut World) {
     }
     // The pool's members in the party play the pause row (`CCCreature::Play(1, 1.0, 0x00AFF63C, 1)`, PlaceParty 0x006C7511).
     for object in played {
-        world.write_message(crate::scripting::performer::PlayRow { object, row: 1 });
+        world.write_message(crate::scripting::performer::play_rows::PlayRow { object, row: 1 });
     }
     // The camera behind and above where the party arrives, looking the way the waypoint faces: the free camera's, which the
     // camera rig (camera/rig.rs) leaves alone; the explore camera's pose covers it from the next frame.

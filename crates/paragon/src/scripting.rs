@@ -40,10 +40,12 @@ use install_data::InstallData;
 use paragon_core::world::World;
 use performer::effects::effect_poses;
 use performer::{
-    PlayRow, additive_animations, animation_requests, appear_clips, apply_mode_trees, bound_to_cut, deathblow,
-    effect_animation_replays, evade, fetch_clips, freeze_statues, hang_weapons, idle_plays, idle_twitch, lod_bands,
-    mark_named_nodes, move_weapons, pause_plays, place_early, places_to_world, play_rows, scene_fades, start_rows,
-    statues, trace_clips,
+    clips::fetch_clips, combat_moves::additive_animations, combat_moves::bound_to_cut, combat_moves::deathblow,
+    combat_moves::evade, level_of_detail::lod_bands, level_of_detail::scene_fades, mode_trees::appear_clips,
+    mode_trees::apply_mode_trees, places::mark_named_nodes, places::place_early, places::places_to_world,
+    play_rows::PlayRow, play_rows::animation_requests, play_rows::effect_animation_replays, play_rows::freeze_statues,
+    play_rows::idle_plays, play_rows::idle_twitch, play_rows::pause_plays, play_rows::play_rows, play_rows::start_rows,
+    play_rows::statues, stepping::trace_clips, weapons::hang_weapons, weapons::move_weapons,
 };
 use std::sync::Arc;
 
@@ -385,7 +387,7 @@ pub fn run_now(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     name: &str,
     caller: u32,
 ) -> Result<Option<i32>, String> {
@@ -398,7 +400,7 @@ pub(crate) fn run_now_in(
     world: &mut World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     name: &str,
     caller: u32,
 ) -> Result<Option<i32>, String> {
@@ -441,7 +443,7 @@ pub fn event_now(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     target: u32,
     event: paragon_core::scripting::events::EventData,
 ) -> Result<Vec<String>, String> {
@@ -455,7 +457,7 @@ pub fn event_now_with(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     target: u32,
     event: paragon_core::scripting::events::EventData,
     own: Option<&str>,
@@ -491,7 +493,7 @@ pub(crate) fn queue_player_order(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     object: u32,
     command: paragon_core::game::commands::CommandData,
 ) -> bool {
@@ -519,7 +521,7 @@ pub(crate) fn with_functions<T>(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
 ) -> T {
     with_world_functions(&mut world.0, install, cache, talks, call)
@@ -530,7 +532,7 @@ pub(crate) fn with_world_functions<T>(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
 ) -> T {
     let mut scripts = InstallScripts {
@@ -573,8 +575,8 @@ impl Plugin for ScriptPlugin {
             .add_message::<crate::audio::creature_sound::ProjectileSound>()
             .add_message::<crate::audio::creature_sound::StopAllSounds>()
             .add_message::<PlayRow>()
-            .add_message::<performer::PlayRowNow>()
-            .add_message::<performer::ReplayRow>()
+            .add_message::<performer::play_rows::PlayRowNow>()
+            .add_message::<performer::play_rows::ReplayRow>()
             .add_systems(
                 Update,
                 (
@@ -596,9 +598,9 @@ impl Plugin for ScriptPlugin {
                     die,
                     places_to_world,
                     crate::movement::creature_stamps::sync,
-                    crate::save::savegame::end_loading,
-                    crate::save::capture::autosave,
-                    crate::save::capture::post_campaign_save,
+                    crate::save::savegame::loading::end_loading,
+                    crate::save::capture::save_slots::autosave,
+                    crate::save::capture::save_slots::post_campaign_save,
                 )
                     .chain()
                     .in_set(crate::frame::WorldPassSet),
@@ -703,7 +705,7 @@ fn module_update(
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
 ) {
     let dt = time.delta_secs();
     with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
@@ -872,7 +874,7 @@ pub(crate) fn exit_area(
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
     mut trace: ResMut<ScriptTrace>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
 ) {
     let mut scripts = InstallScripts {
         install: &install.0,
@@ -929,7 +931,7 @@ pub(crate) fn run_scripts(
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
     mut trace: ResMut<ScriptTrace>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
 ) {
     world.0.tick(time.elapsed_secs_f64());
     // Dialogue mode unpauses the game and pauses it again as it ends if it was paused (GameModeDialog::Enter 0x0068FE40,

@@ -24,7 +24,7 @@ pub fn send_module_events(
     from_save: bool,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
 ) {
     let stage = paragon_core::world::area::send_module_events(world, from_save);
     let module = world.module();

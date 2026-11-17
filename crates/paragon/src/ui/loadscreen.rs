@@ -166,7 +166,7 @@ fn show_backdrop(screen: Res<LoadScreen>, mut backdrop: Query<&mut Visibility, W
 fn run(
     mut screen: ResMut<LoadScreen>,
     mut script: ResMut<ScriptWorld>,
-    talks: Res<crate::conversation::dialogue::Talks>,
+    talks: Res<crate::conversation::dialogue::talks::Talks>,
     module: Res<ModuleLoaded>,
     compiling: Res<Compiling>,
     roots: Query<(), With<LevelRoot>>,

@@ -79,7 +79,7 @@ pub(crate) fn hooks(
     mut world: ResMut<crate::scripting::ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Res<crate::conversation::dialogue::Talks>,
+    talks: Res<crate::conversation::dialogue::talks::Talks>,
     mut job: ResMut<crate::ui::saves::SaveJob>,
     mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>,
     mut was: Local<[bool; SCENES.len()]>,

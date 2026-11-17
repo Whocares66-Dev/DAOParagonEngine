@@ -1,0 +1,56 @@
+//! What the performer's tests share.
+
+use crate::creature::clipset::ClipSet;
+use crate::scripting::performer::Performer;
+use crate::scripting::{ScriptObject, ScriptWorld};
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use paragon_core::world::state::object::ObjectType;
+
+pub(super) fn figure_of_row(row: i32) -> Performer {
+    let mut p = Performer::new(AnimationNodeIndex::new(0), HashMap::default());
+    p.appearance_row = row;
+    p
+}
+
+/// A creature in the script world and drawn, with what its commands keep on its entity.
+pub(super) fn creature(app: &mut App) -> (Entity, u32) {
+    let id = {
+        let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
+        w.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO)
+    };
+    let node = AnimationNodeIndex::new(1);
+    let entity = app
+        .world_mut()
+        .spawn((
+            ScriptObject(id),
+            Performer::new(node, HashMap::default()),
+            crate::world::level::Walker::default(),
+            AnimationPlayer::default(),
+            ClipSet::new(),
+            Transform::IDENTITY,
+        ))
+        .id();
+    (entity, id)
+}
+
+pub(super) fn set(app: &mut App, id: u32, key: &'static str, value: i32) {
+    let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+    let before = w.get(id).unwrap().state.get(key).copied().unwrap_or(0);
+    w.get_mut(id).unwrap().state.insert(key, value);
+    // A script's SetCombatState (0x006AE0A0) files the change for the enter or leave (0x006AE0B7).
+    if key == "combat_state" && before != value {
+        w.combat_changes.push((id, value, None));
+    }
+}
+
+/// Both hands' drawn bytes, as a clip's two events leave them.
+pub(super) fn hands(app: &mut App, id: u32, drawn: bool) {
+    let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+    paragon_core::world::creature::set_weapons_drawn(
+        w.get_mut(id).unwrap(),
+        drawn,
+        paragon_core::world::creature::DrawnHand::Both,
+    );
+}

@@ -22,7 +22,7 @@
 //! while a conversation or cutscene runs ([`paragon_core::gui::GameMode::take_request`]: neither is interruptible). The movie's own check of the purse right after its BuyItem (StoreItemEntry plays the error sound when the
 //! purse has not changed by then) sees the purse a frame late here, so a purchase sounds as an error.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;

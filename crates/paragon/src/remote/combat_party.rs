@@ -1,6 +1,6 @@
 //! The remote control's commands, orders, party and tactics.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::remote::inspection::script_facing;
 use crate::remote::{bad, float3, object_of, param};
 use crate::scripting::ScriptWorld;

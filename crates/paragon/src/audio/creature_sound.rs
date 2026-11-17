@@ -1465,7 +1465,7 @@ mod tests {
             reverb_preset: "hall".into(),
             ..Default::default()
         };
-        crate::save::savegame::overlay_area(&mut shown, &saved, 1);
+        crate::save::savegame::area_overlay::overlay_area(&mut shown, &saved, 1);
         app.insert_resource(Install(install))
             .insert_resource(crate::world::level::AreaToShow(Some(shown)))
             .insert_resource(test_mixer())

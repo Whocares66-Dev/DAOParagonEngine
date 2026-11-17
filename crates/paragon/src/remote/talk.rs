@@ -1,6 +1,6 @@
 //! The remote control's conversations, cutscenes and movies.
 
-use crate::conversation::dialogue::{Dialogue, DialogueInput, StartConversation, Talks};
+use crate::conversation::dialogue::{DialogueInput, StartConversation, open_conversation::Dialogue, talks::Talks};
 use crate::remote::{bad, object_of, param};
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
@@ -26,7 +26,9 @@ pub(super) fn talk(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     };
     // With `line`, the conversation opens at that line, its conditions not asked.
     if let Some(at) = param(&params, "line").and_then(Value::as_u64) {
-        world.resource_mut::<crate::conversation::dialogue::OpenAt>().0 = Some(at as u32);
+        world
+            .resource_mut::<crate::conversation::dialogue::open_conversation::OpenAt>()
+            .0 = Some(at as u32);
     }
     world.write_message(StartConversation {
         owner: object,
@@ -69,7 +71,7 @@ pub(super) fn choose(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     // ignores a reply (0x0068D0A6). A choice answered as chosen and then dropped made a driver send it again, onto the next
     // line. Going on (no reply) is always taken.
     let held = world
-        .get_resource::<crate::conversation::dialogue::RepliesHeld>()
+        .get_resource::<crate::conversation::dialogue::open_conversation::RepliesHeld>()
         .is_some_and(|h| h.0);
     if reply.is_some() {
         let dialogue = world.resource::<Dialogue>();
@@ -96,7 +98,7 @@ pub(super) fn cutscene(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         return Ok(json!({ "loading": name }));
     }
     let held = world
-        .get_resource::<crate::conversation::dialogue::RepliesHeld>()
+        .get_resource::<crate::conversation::dialogue::open_conversation::RepliesHeld>()
         .is_some_and(|h| h.0);
     let mut cutscenes = world.resource_mut::<crate::conversation::cutscene::Cutscenes>();
     if param(&params, "skip").and_then(Value::as_bool) == Some(true) {

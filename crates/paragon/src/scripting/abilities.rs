@@ -23,7 +23,8 @@ use super::attack::shot_sight;
 use super::install_data::InstallData;
 use super::performer::effects::ability_impacts_of;
 use super::performer::{
-    BLEND, MOVE_BLEND, Performer, TABLE_ANIMATIONS, TRANSITION_BLEND, play_stance, set_weapon_state,
+    BLEND, MOVE_BLEND, Performer, TRANSITION_BLEND, clips::TABLE_ANIMATIONS, weapons::play_stance,
+    weapons::set_weapon_state,
 };
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
@@ -129,7 +130,7 @@ struct Abilities<'a> {
     world: &'a mut ScriptWorld,
     install: &'a daolib_sys::Index,
     cache: &'a mut ScriptCache,
-    talks: Option<&'a crate::conversation::dialogue::Talks>,
+    talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
     trace: &'a mut ScriptTrace,
     log: bool,
 }
@@ -325,7 +326,7 @@ pub(super) struct Host<'a, 'b, X> {
     pub(super) ms: f32,
     pub(super) grid: Option<&'a mut crate::movement::walk::Grid>,
     pub(super) install: &'a daolib_sys::Index,
-    pub(super) talks: Option<&'a crate::conversation::dialogue::Talks>,
+    pub(super) talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
     pub(super) trace: &'a mut ScriptTrace,
     pub(super) log: bool,
     pub(super) body: &'a mut Caster<'b>,
@@ -681,7 +682,7 @@ impl UseHost for Host<'_, '_, ()> {
 /// four ABILITY_CAST_IMPACTs at those times with nHit 1 to 4 (Eluvian, #304).
 fn own_cast_timing(
     install: &daolib_sys::Index,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     world: &World,
     object: u32,
     row: i32,
@@ -718,7 +719,7 @@ fn own_cast_timing(
 /// step is the 0 `AnimationStepLength` answers with none (the test at 0x006957A6).
 fn cast_command_seconds_of(
     install: &daolib_sys::Index,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     world: &World,
     object: u32,
     row: i32,
@@ -739,7 +740,7 @@ fn cast_command_seconds_of(
             &fallback
         }
     };
-    let in_trees = |r: i32| super::performer::tree_clip(install, trees, r);
+    let in_trees = |r: i32| super::performer::clips::tree_clip(install, trees, r);
     let data = InstallData::new(install, talks);
     let own_length = |r: i32| own_node_seconds(install, trees, loaded, r);
     // No node of its own in the creature's trees: the row's AnimName is asked of the model (0x005CB720, 0x00A5EE50; core's
@@ -756,7 +757,7 @@ fn cast_command_seconds_of(
             has_node: &|r| own_length(r).is_some(),
             loops: &looping,
             transition_to: &next,
-            event_ms: &|r, id| file(r).and_then(|f| super::performer::clip_event_ms(install, &f, id as u32)),
+            event_ms: &|r, id| file(r).and_then(|f| super::performer::clips::clip_event_ms(install, &f, id as u32)),
             killer: paragon_core::game::effects::death::killer_rows(world, object),
         },
         row,
@@ -799,7 +800,7 @@ fn has_anim_name(data: &InstallData<'_>, row: i32) -> bool {
 /// exe tests at 0x00694E56); else the row's node over the creature's own trees, as [`cast_command_seconds_of`] reads them.
 fn animation_seconds_of(
     install: &daolib_sys::Index,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     world: &World,
     object: u32,
     row: i32,
@@ -836,7 +837,7 @@ pub(super) fn abilities_frame(
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut trace_lines: ResMut<ScriptTrace>,
     mut commands: Commands,
     mut projectiles: Query<
@@ -995,7 +996,7 @@ pub(super) fn use_abilities(
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut trace_lines: ResMut<ScriptTrace>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -1162,7 +1163,7 @@ pub(super) fn use_abilities(
 
 #[cfg(test)]
 mod step_length_tests {
-    use crate::scripting::performer::tree_clip;
+    use crate::scripting::performer::clips::tree_clip;
 
     /// The arcane horror's own nodes (apr_base row 12, `c_arcanea_*.anb`), as `HasAnimation` (0x00694E70) asks each tree of its
     /// set: Cast Area 247 and Cast Direct end 290, but not Cast Area end 291 nor Talent: Threaten 149 (its taunt), which core's

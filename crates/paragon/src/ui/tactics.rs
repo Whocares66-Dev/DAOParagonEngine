@@ -174,7 +174,7 @@ pub fn hook_message(
 pub fn apply_pending(
     tree: &mut Tree,
     world: &mut paragon_core::world::World,
-    look: Option<(&daolib_sys::Index, &crate::conversation::dialogue::Talks)>,
+    look: Option<(&daolib_sys::Index, &crate::conversation::dialogue::talks::Talks)>,
 ) {
     let Some(id) = tree.tactics_written.take() else { return };
     if let Some(t) = tree.members.iter().find(|m| m.id == id).and_then(|m| m.tactics.clone()) {
@@ -205,7 +205,7 @@ pub fn apply_pending(
 fn shown_items(
     world: &paragon_core::world::World,
     install: &daolib_sys::Index,
-    talks: &crate::conversation::dialogue::Talks,
+    talks: &crate::conversation::dialogue::talks::Talks,
     rows: &TacticsData,
     flag: bool,
     shown: &mut HashMap<String, (String, String)>,
@@ -251,7 +251,7 @@ pub(crate) fn sync(
     tree: bevy::prelude::Res<crate::ui::gui::SharedTree>,
     mut world: bevy::prelude::ResMut<crate::scripting::ScriptWorld>,
     install: Option<bevy::prelude::Res<crate::world::level::Install>>,
-    talks: Option<bevy::prelude::Res<crate::conversation::dialogue::Talks>>,
+    talks: Option<bevy::prelude::Res<crate::conversation::dialogue::talks::Talks>>,
 ) {
     let mut t = tree.0.lock().unwrap();
     if t.tactics_written.is_some() {
@@ -269,7 +269,7 @@ pub(crate) fn message(
     world: &mut crate::scripting::ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
-    talks: &crate::conversation::dialogue::Talks,
+    talks: &crate::conversation::dialogue::talks::Talks,
 ) -> bool {
     use paragon_core::scripting::{
         machine::{Host as _, Machine},
@@ -763,7 +763,7 @@ mod tests {
                 .collect();
             t.selected = selected;
         }
-        let talks = crate::conversation::dialogue::Talks::default();
+        let talks = crate::conversation::dialogue::talks::Talks::default();
         let mut cache = crate::scripting::ScriptCache::default();
         Some(message(text, &tree, world, &install, &mut cache, &talks))
     }

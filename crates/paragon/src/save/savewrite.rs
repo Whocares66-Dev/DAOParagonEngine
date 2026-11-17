@@ -378,7 +378,7 @@ fn meta_of(world: &World, save: &Save) -> Meta {
         .map(|o| {
             o.strings.get("name").cloned().unwrap_or_else(|| {
                 let id = o.state.get("name_strref").copied().filter(|id| *id > 0);
-                id.zip(world.get_resource::<crate::conversation::dialogue::Talks>())
+                id.zip(world.get_resource::<crate::conversation::dialogue::talks::Talks>())
                     .and_then(|(id, talks)| talks.string(id as u32))
                     .unwrap_or_default()
             })
@@ -471,7 +471,7 @@ pub fn save_original(
     name: &str,
     blank: bool,
 ) -> Result<Made, String> {
-    let (mut save, _) = crate::save::capture::capture_game(world)?;
+    let (mut save, _) = crate::save::capture::save_slots::capture_game(world)?;
     let base = match base {
         Some(b) => Some(b.to_owned()),
         None if blank => None,
@@ -512,7 +512,7 @@ fn loaded_base(world: &World) -> Option<String> {
 pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Result<Made, String> {
     let slot = slot_folder_of(file).ok_or_else(|| format!("{file}: not a slot's name"))?;
     world.init_resource::<HeroFolder>();
-    let (mut save, _) = crate::save::capture::capture_saving(world, save_kind)?;
+    let (mut save, _) = crate::save::capture::save_slots::capture_saving(world, save_kind)?;
     let base = loaded_base(world);
     let meta = meta_of(world, &save); // WriteMetadata's call, 0x006C699E
     with_current_module(world, &mut save);
@@ -544,7 +544,7 @@ pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Re
     );
     world.resource_mut::<HeroFolder>().0 = known;
     let made = made?;
-    crate::save::capture::remember_played(&format!("own:{}/{}", made.character, made.slot));
+    crate::save::capture::save_slots::remember_played(&format!("own:{}/{}", made.character, made.slot));
     Ok(made)
 }
 

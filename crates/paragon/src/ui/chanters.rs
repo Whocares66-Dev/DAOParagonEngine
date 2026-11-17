@@ -77,7 +77,7 @@ pub(crate) fn message(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
-    talks: &crate::conversation::dialogue::Talks,
+    talks: &crate::conversation::dialogue::talks::Talks,
 ) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     match name {

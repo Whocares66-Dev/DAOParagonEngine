@@ -349,10 +349,10 @@ pub fn spawn_character(
         gender: built.gender,
     };
     let file_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
-        crate::scripting::performer::tree_file(&install.0, &ctree, set, id)
+        crate::scripting::performer::clips::tree_file(&install.0, &ctree, set, id)
     };
     let tree_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
-        crate::scripting::performer::tree_clip(&install.0, set, id)
+        crate::scripting::performer::clips::tree_clip(&install.0, set, id)
     };
     let stamps: Vec<u64> = built.arrangements.iter().map(|s| s.stamp()).collect();
     let (base, fighting) = (&built.arrangements[0], &built.arrangements[1]);
@@ -445,7 +445,10 @@ pub fn spawn_character(
                     clip.length,
                 ),
             );
-            draw_events.insert(row, crate::scripting::performer::weapon_events(&install.0, &file));
+            draw_events.insert(
+                row,
+                crate::scripting::performer::weapons::weapon_events(&install.0, &file),
+            );
         }
     }
     // The upper body's equip and unequip (108, 109) of its weapon set's overlay tree, for a draw on the move.
@@ -469,7 +472,10 @@ pub fn spawn_character(
                     clip.length,
                 ),
             );
-            draw_events.insert(row, crate::scripting::performer::weapon_events(&install.0, &file));
+            draw_events.insert(
+                row,
+                crate::scripting::performer::weapons::weapon_events(&install.0, &file),
+            );
         }
     }
     // The movement tree's transition clips (the run's stops and starts, the standing turns).
@@ -674,7 +680,7 @@ pub fn spawn_character(
         match redraw.and_then(|e| drawn.get_mut(e).ok()).and_then(|(_, p, _)| p) {
             Some(mut kept) => {
                 shape_changed = kept.refigure(performer, |set, row| {
-                    crate::scripting::performer::tree_file(&install.0, &ctree, set, row)
+                    crate::scripting::performer::clips::tree_file(&install.0, &ctree, set, row)
                 });
                 // The new figure's player starts in its pause: the kept Performer is not new, so nothing else would start a
                 // clip on it, and the figure stood in its rest pose until the next command's clip.
@@ -729,7 +735,7 @@ pub fn spawn_character(
             // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop`
             // 0x00A63AF0): a shape taken ends the walk; a new figure of the same row walks on.
             if shape_changed && let Some(mut performer) = performer {
-                crate::scripting::performer::hard_stop(&mut commands, walker, &mut performer, &mut kept);
+                crate::scripting::performer::stops::hard_stop(&mut commands, walker, &mut performer, &mut kept);
             }
         }
         _ => {

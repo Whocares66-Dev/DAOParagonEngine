@@ -1,6 +1,6 @@
 //! An item as the movies read it: its name, icon and texts from its template and base item, kept once read.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use daolib_sys::{Item, ItemLoc, ItemText};

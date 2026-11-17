@@ -535,7 +535,7 @@ pub fn use_spot(
 pub(crate) fn update_door_collision(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
-    dialogue: Res<crate::conversation::dialogue::Dialogue>,
+    dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     placeables: Query<&ScriptObject, With<PlaceableRest>>,
     mut doors: Local<HashMap<i32, bool>>,

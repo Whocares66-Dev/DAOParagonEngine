@@ -9,7 +9,7 @@
 //! PARAGON_TEST_SAVE names the save (`<character>/<slot>`, found as the game finds them: PARAGON_DOCUMENTS), PARAGON_GAME the
 //! install; skipped where either is missing. Nothing of a game is in the repository.
 
-use crate::save::capture::capture;
+use crate::save::capture::game_record::capture;
 use crate::save::savegame;
 use daolib_sys::save::{Save, SavedArea};
 use paragon_core::scripting::commands::Functions;
@@ -115,7 +115,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
         .unwrap_or_default();
     if let Some(a) = world.get_mut(area) {
         a.locals = declared.clone();
-        savegame::apply_area_state(a, &saved.vars, &saved.effects, now);
+        savegame::area_overlay::apply_area_state(a, &saved.vars, &saved.effects, now);
     }
     world.declared_vars.insert(area, declared);
     world
@@ -134,7 +134,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
             area,
             paragon_core::math::Vec3::from_array(c.position),
         );
-        savegame::apply_creature(&mut Functions::new(world), id, c);
+        savegame::saved_objects::apply_creature(&mut Functions::new(world), id, c);
     }
     for p in &saved.placeables {
         let id = world.add_as(
@@ -148,7 +148,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
         if let Some(o) = world.get_mut(id) {
             o.load_rotation(paragon_core::math::Quat::from_array(p.orientation));
         }
-        savegame::apply_placeable(&mut Functions::new(world), id, p);
+        savegame::saved_objects::apply_placeable(&mut Functions::new(world), id, p);
     }
     for s in &saved.stores {
         let id = world.add_as(
@@ -159,7 +159,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
             area,
             paragon_core::math::Vec3::from_array(s.position),
         );
-        savegame::apply_store(&mut Functions::new(world), id, s);
+        savegame::saved_objects::apply_store(&mut Functions::new(world), id, s);
     }
     for t in &saved.triggers {
         let id = world.add_as(
@@ -173,7 +173,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
         if let Some(o) = world.get_mut(id) {
             o.load_rotation(paragon_core::math::Quat::from_array(t.orientation));
         }
-        savegame::apply_saved(
+        savegame::saved_objects::apply_saved(
             &mut Functions::new(world),
             id,
             &savegame::SavedObject::Trigger(Box::new(t.clone())),
@@ -191,14 +191,16 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
         if let Some(o) = world.get_mut(id) {
             o.load_rotation(paragon_core::math::Quat::from_array(w.orientation));
         }
-        savegame::apply_saved(
+        savegame::saved_objects::apply_saved(
             &mut Functions::new(world),
             id,
             &savegame::SavedObject::Waypoint(w.clone()),
         );
     }
     for a in &saved.aoe_objects {
-        crate::scripting::install_data::with_install_data(world, install, |f| savegame::restore_aoe(f, area, a));
+        crate::scripting::install_data::with_install_data(world, install, |f| {
+            savegame::area_overlay::restore_aoe(f, area, a)
+        });
     }
     area
 }
@@ -217,8 +219,8 @@ fn install() -> Option<(std::path::PathBuf, Arc<daolib_sys::Index>)> {
 fn captured(name: &str) -> Option<(Save, Vec<u8>)> {
     let (game, install) = install()?;
     let save = savegame::open(name).ok()?;
-    let talks = crate::conversation::dialogue::Talks::new(install.clone());
-    let mut world = savegame::world_from_save(&game, &install, &talks, &save, 0.0);
+    let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
+    let mut world = savegame::world_restore::world_from_save(&game, &install, &talks, &save, 0.0);
     let saved_area = save.area(&save.campaign.entry_area).expect("the entry area");
     let area = put_area(&mut world, &saved_area, &install);
     paragon_core::game::party::membership::adopt_party(&mut world, area);
@@ -235,7 +237,7 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>)> {
     .expect("capture");
     // Laid over a file as a write over a base is (savewrite.rs: the areas held, the engine's quirks).
     crate::save::savewrite::with_areas(&mut again);
-    crate::save::capture::split_save_abilities(&mut again, &install);
+    crate::save::capture::save_slots::split_save_abilities(&mut again, &install);
     crate::save::savewrite::quirks(&mut again, &|_| false);
     let original = std::fs::read(daolib_sys::save::find_save(name)?).expect("read");
     Some((again, original))

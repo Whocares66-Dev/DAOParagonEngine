@@ -304,7 +304,7 @@ fn write_das(world: &mut World, run: &Run) {
 fn write_json(world: &mut World, run: &Run) {
     let what = &run.what;
     // An autosave is not gated by the proxy's +0x5C (GM_DEAD's); the kind is the module's to write (0x005FED7A).
-    let written = crate::save::capture::save_game_any(world, &what.file, what.kind);
+    let written = crate::save::capture::save_slots::save_game_any(world, &what.file, what.kind);
     match written {
         Ok(path) => {
             #[cfg(feature = "gui")]

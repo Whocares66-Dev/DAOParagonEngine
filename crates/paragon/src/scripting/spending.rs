@@ -14,7 +14,7 @@ pub fn use_item(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     caster: u32,
     item: u32,
     target: Option<u32>,
@@ -42,7 +42,7 @@ pub fn level_up_points(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     creature: u32,
 ) -> Points {
     with_functions(world, install, cache, talks, |f| {
@@ -59,7 +59,7 @@ pub fn level_up(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
     creature: u32,
     spend: &Spending,
 ) -> Result<LevelUpReport, String> {

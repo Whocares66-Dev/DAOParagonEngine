@@ -107,7 +107,7 @@ impl Scene for SceneOf<'_> {
     }
 
     fn location_ray_clear(&self, probe: &SafeProbe, at: Vec3) -> bool {
-        crate::movement::walk::ray_clear(self.0, probe, at.to_array())
+        crate::movement::walk::safe_location::ray_clear(self.0, probe, at.to_array())
     }
 }
 

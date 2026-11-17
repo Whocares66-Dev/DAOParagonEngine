@@ -39,7 +39,7 @@ pub(crate) fn body_states(install: &daolib_sys::Index, appearance: i32) -> [(&'s
 /// group's file named, the table -1, is not read yet); and the talk tables.
 pub(crate) struct InstallData<'a> {
     install: &'a daolib_sys::Index,
-    talks: Option<&'a crate::conversation::dialogue::Talks>,
+    talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
     /// Each table's row IDs in order, as asked for (`GetM2DARowIdFromRowIndex` walks a table
     /// index by index).
     rows: RefCell<HashMap<(i32, String), Option<Rc<[i32]>>>>,
@@ -164,7 +164,10 @@ impl<'a> InstallData<'a> {
         Some((model_length(&nodes, bounds), model_width(&nodes, bounds)))
     }
 
-    pub(crate) fn new(install: &'a daolib_sys::Index, talks: Option<&'a crate::conversation::dialogue::Talks>) -> Self {
+    pub(crate) fn new(
+        install: &'a daolib_sys::Index,
+        talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
+    ) -> Self {
         Self {
             install,
             talks,
@@ -460,7 +463,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         // `PartyFollow::SlotLocation`'s call (0x007607CD): reachable 1, snap 0; IsFree's radius the default mover's, as
         // `safe_spot` takes it.
         crate::movement::walk::current().map(|grid| {
-            crate::movement::walk::get_safe_location_from(
+            crate::movement::walk::safe_location::get_safe_location_from(
                 &grid,
                 at.to_array(),
                 min_radius,
@@ -494,7 +497,14 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     ) -> Option<paragon_core::world::placement::SafeSearch> {
         // Reachable 1: the callers through here are a safe SetPosition, a jump and GETSAFELOCATION.
         crate::movement::walk::current().map(|grid| {
-            crate::movement::walk::get_safe_location(&grid, at.to_array(), max_radius, probe.half, true, probe)
+            crate::movement::walk::safe_location::get_safe_location(
+                &grid,
+                at.to_array(),
+                max_radius,
+                probe.half,
+                true,
+                probe,
+            )
         })
     }
 
@@ -506,14 +516,21 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<Option<CoreVec3>> {
         crate::movement::walk::current().map(|grid| {
-            crate::movement::walk::safe_spot(&grid, at.to_array(), max_radius, false, toward.glam(), probe)
-                .map(CoreVec3::from_array)
+            crate::movement::walk::safe_location::safe_spot(
+                &grid,
+                at.to_array(),
+                max_radius,
+                false,
+                toward.glam(),
+                probe,
+            )
+            .map(CoreVec3::from_array)
         })
     }
 
     fn location_safe(&self, at: CoreVec3, probe: &paragon_core::world::placement::SafeProbe) -> Option<bool> {
         crate::movement::walk::current()
-            .map(|grid| crate::movement::walk::is_location_safe(&grid, at.to_array(), probe))
+            .map(|grid| crate::movement::walk::safe_location::is_location_safe(&grid, at.to_array(), probe))
     }
 
     fn capsule_overlaps(&self, feet: CoreVec3, radius: f32, height: f32, above: f32) -> Option<bool> {

@@ -1,7 +1,7 @@
 //! The remote control's game control: quit, pause, travel, an object made, a creature selected, events and
 //! script commands sent, a placeable used, the hero made.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::remote::inspection::object_json;
 use crate::remote::{bad, float3, object_of, param};
 use crate::scripting::ScriptWorld;

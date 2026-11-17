@@ -8,7 +8,7 @@
 //! 0 (the head) or 1 (all). The token observers are served by value each frame, so the list's own value changes with the
 //! list (its length and head), which wakes the movie as the engine's change notice does.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;

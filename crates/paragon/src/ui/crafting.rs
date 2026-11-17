@@ -54,7 +54,11 @@ pub(crate) fn template_base_item(g: &Item) -> Option<i32> {
 /// `ReadDisplay` (0x007532E0, paragon-core's `read_display`) over the resref's .uti, the outputs starting empty and 0
 /// as the callers' do; the LocStrings' texts through the talk tables. The exe's allocation of the file (0x0075334E), its
 /// root cursor (0x00753399) and its release (0x0075363D) are the `Item`'s parse and drop here.
-fn template(install: &daolib_sys::Index, talks: &crate::conversation::dialogue::Talks, resref: &str) -> ItemDisplay {
+fn template(
+    install: &daolib_sys::Index,
+    talks: &crate::conversation::dialogue::talks::Talks,
+    resref: &str,
+) -> ItemDisplay {
     let resref = resref.to_ascii_lowercase();
     let resref = resref.strip_suffix(".uti").unwrap_or(&resref);
     let fields = install
@@ -84,7 +88,7 @@ fn template(install: &daolib_sys::Index, talks: &crate::conversation::dialogue::
 fn build(
     f: &paragon_core::scripting::commands::Functions<'_>,
     install: &daolib_sys::Index,
-    talks: &crate::conversation::dialogue::Talks,
+    talks: &crate::conversation::dialogue::talks::Talks,
     skill: i32,
 ) -> CraftingView {
     let recipes = crafting::gui_crafting_on_show(f, |resref| template(install, talks, resref)).unwrap_or_default();
@@ -98,7 +102,7 @@ pub(crate) fn open(
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Res<crate::conversation::dialogue::Talks>,
+    talks: Res<crate::conversation::dialogue::talks::Talks>,
     mut up: Local<bool>,
 ) {
     let mut t = tree.0.lock().unwrap();
@@ -147,7 +151,7 @@ pub(crate) fn message(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
-    talks: &crate::conversation::dialogue::Talks,
+    talks: &crate::conversation::dialogue::talks::Talks,
 ) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     if name != "GUICrafting.CraftItem" {

@@ -5,7 +5,7 @@
 //!
 //! The rule itself is the script crate's (`items/can_use.rs`), which has what it infers.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::{ScriptCache, ScriptWorld};
 use crate::ui::gui::SharedTree;

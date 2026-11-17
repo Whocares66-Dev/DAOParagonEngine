@@ -1,7 +1,7 @@
 //! The book screens' messages and keys: the inventory, the character record, the level-up and its chains, a
 //! portrait's talk.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::dispatch::Cx;
 use crate::ui::gui::item_views::flash_if_full;
@@ -24,7 +24,7 @@ pub(super) struct TalkAsked(pub(super) Option<u32>);
 pub(super) fn portrait_talk(
     mut asked: ResMut<TalkAsked>,
     world: Res<ScriptWorld>,
-    dialogue: Res<crate::conversation::dialogue::Dialogue>,
+    dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
     mut starts: MessageWriter<crate::conversation::dialogue::StartConversation>,
 ) {
     let Some(member) = asked.0.take() else { return };

@@ -1,6 +1,13 @@
 //! The save's event queue: what `AIMaster::WriteEventQueue` (0x0064A9D0) writes of a loaded save's plain events.
 
 use super::*;
+#[cfg(test)]
+use crate::save::capture::game_record::capture;
+use crate::save::savegame;
+use daolib_sys::save::SavedEvent;
+use daolib_sys::save::SavedScriptEvent;
+use paragon_core::world::World;
+use paragon_core::world::state::object::ObjectType;
 
 /// `AIMaster::WriteEventQueue` (0x0064A9D0) writes every queued plain event, whatever its type, in the list's order: those of a
 /// loaded save that this world does not run are written again by the next save with their caller, target and due moment,
@@ -71,7 +78,7 @@ fn plain_events_of_every_type_survive_a_save() {
     let mut again = fixture(LATER);
     // The load puts the world timer to the save's first (`World::set_clocks`), then reads the queue (`World::load`).
     again.set_clocks(save.world_timer.0, save.world_timer.1, 10.0);
-    savegame::restore_events(&mut again, &save);
+    savegame::world_restore::restore_events(&mut again, &save);
     let kept = capture_of(&again);
     // Each list's due moments are taken from its own save's world timer.
     let ids = |events: &[SavedEvent], timer: (i32, i32)| {

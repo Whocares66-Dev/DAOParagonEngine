@@ -62,7 +62,7 @@ pub struct ModeContext {
 /// the new one's Enter at 0x00641E8B); the conversation's on its first line; the post-cutscene filter.
 pub fn game_mode(
     world: Res<ScriptWorld>,
-    lines: Res<crate::conversation::dialogue::Dialogue>,
+    lines: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
     time: crate::frame::ModeClock,
     mut context: ResMut<ModeContext>,
     mut modes: ResMut<InputModes>,
@@ -237,7 +237,7 @@ mod tests {
         let mut world = paragon_core::world::World::default();
         world.interface.game_mode = mode;
         app.insert_resource(ScriptWorld(world))
-            .init_resource::<crate::conversation::dialogue::Dialogue>()
+            .init_resource::<crate::conversation::dialogue::open_conversation::Dialogue>()
             .init_resource::<Time<Real>>() // the mode's clock (frame.rs `ModeClock`)
             .init_resource::<ModeContext>()
             .init_resource::<InputModes>()

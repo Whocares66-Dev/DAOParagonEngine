@@ -1,7 +1,7 @@
 //! The data tree's refresh: the party, the quickbar and the screens' values made again each frame from the
 //! script world.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::ui::gui::item_views::{ItemCache, gone_item_view, item_view};
@@ -101,8 +101,8 @@ pub(super) fn refresh_tree(
     mut cache: Local<std::collections::HashMap<i32, Slot>>,
     mut area_names: Local<(String, String)>,
     portraits: Res<crate::ui::portrait::PortraitNames>,
-    dialogue: Res<crate::conversation::dialogue::Dialogue>,
-    held: Res<crate::conversation::dialogue::RepliesHeld>,
+    dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
+    held: Res<crate::conversation::dialogue::open_conversation::RepliesHeld>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     mut item_names: Local<ItemCache>,
     mut last_container: Local<Option<u32>>,

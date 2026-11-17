@@ -65,7 +65,7 @@ pub(crate) fn message(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
-    talks: &crate::conversation::dialogue::Talks,
+    talks: &crate::conversation::dialogue::talks::Talks,
 ) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();

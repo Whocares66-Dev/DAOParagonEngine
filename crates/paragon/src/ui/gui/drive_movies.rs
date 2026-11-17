@@ -1,6 +1,6 @@
 //! The movies' drive each frame: the window's input given to them, their frames stepped, their calls served.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::chargen_messages::CharGenState;
 use crate::ui::gui::hook::{Hook, names_have};
@@ -535,7 +535,7 @@ pub(super) fn drive(
                     sounds: sounds.clone(),
                     contexts: contexts.clone(),
                     movie: movie.name.clone(),
-                    tags: crate::conversation::dialogue::dialog_tags(&index),
+                    tags: crate::conversation::dialogue::talks::dialog_tags(&index),
                     lend: lend.clone(),
                 };
                 // As the engine makes a view (lib-agent-2): the view is the window's, NoScale, centred; the movie is told its

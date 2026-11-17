@@ -1,6 +1,6 @@
 //! The remote control's items: gifts, stores, equipment, the quick bars, the level-up, the loot panel.
 
-use crate::conversation::dialogue::Talks;
+use crate::conversation::dialogue::talks::Talks;
 use crate::remote::{bad, object_of, param};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
