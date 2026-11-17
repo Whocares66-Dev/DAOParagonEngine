@@ -172,6 +172,9 @@ const EVENTS_PER_BUDGET_STEP: usize = 10;
 const BUDGET_US_PER_STEP: i64 = 100;
 /// The base, the immediate 0x3E8 added at 0x0064AE76 in `AIMaster::UpdateState` (0x0064AE30): 1000 us.
 const BUDGET_BASE_US: i64 = 1000;
+/// The most events one dispatch delivers: this port's own bound, the exe's loop having none, so that a script which
+/// signals itself on every delivery cannot hold the frame.
+const MOST_EVENTS_A_DISPATCH: usize = 10_000;
 
 /// The frame's drain of the AI events, `AIMaster::Update` (0x0064AF00) -> `AIMaster::UpdateState` (0x0064AE30), as
 /// `World_Update` (0x0064B010) runs it: [`dispatch`] within a time budget of `1000 + 100 x (n / 10)` microseconds, `n` the
@@ -180,8 +183,10 @@ const BUDGET_BASE_US: i64 = 1000;
 /// began is strictly past the budget: the rest wait for the next frame. No budget in the loading mode (9, the area load's
 /// own world update) or with more than 500 queued, nor in a world whose frame the host does not run (a test).
 ///
-/// The drain is made only where the exe's frame makes it ([`frame_drains`]): nothing is delivered, and every queued event
-/// waits, while the world clocks are stopped or the mode does not run the world.
+/// The drain is made only where the exe's frame makes it ([`frame_drains`]): every queued event waits while the world
+/// clocks are stopped or the mode does not run the world. A delivery at once (`AIMaster::DeliverNow` 0x0064AD80) is
+/// not part of the drain in the exe and asks neither: one left on the queue by a caller with no script runner is
+/// made in such a frame all the same ([`deliveries_at_once`]).
 pub fn dispatch_budgeted(
     world: &mut World,
     scripts: &mut dyn Scripts,
@@ -190,7 +195,7 @@ pub fn dispatch_budgeted(
     let mode = world.interface.game_mode;
     let stopped = world.interface.animation_pause.clocks_are_stopped();
     if !frame_drains(mode, stopped, world.world_held()) {
-        return Dispatched::default();
+        return deliveries_at_once(world, scripts, data);
     }
     // 0x0064AE33 `CMP byte [ESP+0x18], 0; JZ` (the mode-9 call and character creation's are unbudgeted); 0x0064AE4A
     // `CMP EAX, [0x00C0137C]; JBE` (more than 500 queued: unbudgeted); 0x0064AE65-0x0064AE76 the budget `n / 10 * 100 + 1000`.
@@ -205,6 +210,28 @@ pub fn dispatch_budgeted(
         )
     });
     dispatch_within(world, scripts, data, budget)
+}
+
+/// The deliveries at once a frame that does not drain still makes: `AIMaster::DeliverNow` (0x0064AD80) runs its event
+/// through `ProcessEvent` (0x0064A8C0) inside the call that raised it (the tutorial control's `SendEvent` 0x00693290,
+/// `QueueCommand`'s PLAYER_COMMAND_ADDED at 0x0073CDD1), paused or not. Here such an event is on the queue where its
+/// caller had no script runner ([`World::take_delivery_at_once`]), and this runs each one, and what it raises at
+/// once in turn; an event queued through `AddEventDeltaTime` stays for a frame that drains. A bridge until the
+/// frame's spine gives the delivery at once its one owner (#350).
+fn deliveries_at_once(
+    world: &mut World,
+    scripts: &mut dyn Scripts,
+    data: Option<&dyn crate::world::game::Data>,
+) -> Dispatched {
+    let mut done = Dispatched::default();
+    // Bounded as the drain is, so a script that signals itself at once each time cannot hold the frame.
+    for _ in 0..MOST_EVENTS_A_DISPATCH {
+        let Some((target, queued)) = world.take_delivery_at_once() else {
+            break;
+        };
+        deliver(world, scripts, data, &mut done, target, queued);
+    }
+    done
 }
 
 /// Whether a frame in `mode` drains the AI events, by who calls `AIMaster::Update` (0x0064AF00) in the exe's frame:
@@ -240,7 +267,7 @@ fn dispatch_within(
         world, scripts, data,
     ));
     // Bounded, so a script that signals itself each time cannot hold the frame.
-    for taken in 0..10_000 {
+    for taken in 0..MOST_EVENTS_A_DISPATCH {
         // 0x0064AEA0-0x0064AEA9: no test for the first event (BL) or an unbounded drain; 0x0064AEAB `CALL Clock::Microseconds`,
         // 0x0064AEBE `CMP EAX, EDI; JA 0x0064AEF0` (strictly past the budget: return).
         if taken > 0
@@ -1853,7 +1880,7 @@ mod tests {
     fn world_update_drains_no_events_while_the_world_is_held() {
         let mut world = World::default();
         let hero = world.hero();
-        world.queue(delayed(hero, 0.0));
+        world.queue_delayed(delayed(hero, 0.0)); // AddEventDeltaTime's: an event of the drain
         world.set_held(true);
         dispatch_budgeted(&mut world, &mut table(), None);
         assert_eq!(world.queue_len(), 1);
@@ -1978,7 +2005,6 @@ mod tests {
     /// (`World::queue`), so the paused frame is to deliver it, and only it: an event queued through `AddEventDeltaTime`
     /// beside it waits for the game to run.
     #[test]
-    #[ignore = "needs World::is_front_event_due (world.rs, after its split) to hold the queued entries and not the deliveries at once in a frame that does not run the world"]
     fn deliver_now_0x0064ad80_is_made_in_a_paused_frame() {
         let mut world = World::default();
         let hero = world.hero();

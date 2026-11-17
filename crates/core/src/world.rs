@@ -83,8 +83,8 @@ pub struct World {
     /// The scripts' random streams (`Random`, `RandomFloat`; random.rs): process-wide in the exe, so the host hands them
     /// from each world to the next, seeded once at launch ([`Randoms::from_entropy`]).
     pub random: Randoms,
-    /// The events waiting: the order queued, the object each is delivered to, the event, whether it is a delayed one
-    /// (`World::queue_to`), and its caller (`CAIEvent` +0xC, the third argument of `AIMaster::AddEventDeltaTime` 0x0064ACE0:
+    /// The events waiting: the order queued, the object each is delivered to, the event, whether the exe queued it
+    /// (against a delivery at once kept here for want of a script runner: `World::push_queued`), and its caller (`CAIEvent` +0xC, the third argument of `AIMaster::AddEventDeltaTime` 0x0064ACE0:
     /// the object that queued it, which is not always the event's creator, and which a save writes as field 0x40F9).
     queue: Vec<(u32, Queued, bool, u32)>,
     /// The world held: a script's cutscene (game mode 5) is playing. Its enter (0x00692980) calls 0x005D5540(1) at
