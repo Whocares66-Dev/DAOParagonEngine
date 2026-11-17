@@ -410,7 +410,8 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
         }
         let ended: Vec<_> = ends.iter().filter(|e| e.object == o).collect();
         if !ended.is_empty() {
-            crate::game::end_shared::end_controller(&mut body.controller, ended.iter().any(|e| e.turn_end));
+            let (drop_walk, turn_end) = (ended.iter().any(|e| e.drop_walk), ended.iter().any(|e| e.turn_end));
+            crate::game::end_shared::end_controller(&mut body.controller, drop_walk, turn_end);
         }
         let whole_ms = crate::ai::movement::controller_ms(ms / 1000.0);
         body.carrying.movement_tick(&mut body.controller, whole_ms);

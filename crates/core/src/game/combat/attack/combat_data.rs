@@ -296,7 +296,7 @@ mod tests {
     fn an_attack_result_is_kept_only_for_a_command_with_a_target() {
         let (mut world, mut scripts, attacker, target) = fight(1, RESULT_MISS);
         let done = world.get_mut(attacker).unwrap().current.take().unwrap();
-        world.end_shared_creature(attacker, &done);
+        world.end_shared_creature(attacker, &done, crate::game::commands::SUCCESSFUL);
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
         let mut e = EventData::new(COMMAND_PENDING);

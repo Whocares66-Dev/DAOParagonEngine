@@ -1471,7 +1471,7 @@ mod turn_end_tests {
     #[test]
     fn a_turns_end_runs_before_the_shared_end_so_no_stop_clip_is_asked() {
         let mut w = walker_in(Motion::Moving);
-        end_controller(&mut w, true);
+        end_controller(&mut w, false, true);
         assert_eq!(w.motion, Motion::Idle);
         assert!(!w.stop_pending);
         assert_eq!(w.move_target, None);
@@ -1484,12 +1484,12 @@ mod turn_end_tests {
     fn another_commands_end_has_no_turn_end() {
         let mut w = walker_in(Motion::Moving);
         w.driven = false;
-        end_controller(&mut w, false);
+        end_controller(&mut w, false, false);
         assert_eq!(w.motion, Motion::Stopping);
         assert!(w.stop_pending);
         assert_eq!(w.desired_facing, Vec3::X);
         let mut driven = walker_in(Motion::Moving);
-        end_controller(&mut driven, false);
+        end_controller(&mut driven, false, false);
         assert_eq!(driven.motion, Motion::Moving);
         assert_eq!(driven.move_target, Some(TARGET));
     }

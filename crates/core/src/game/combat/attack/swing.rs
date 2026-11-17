@@ -1349,7 +1349,7 @@ mod tests {
         // The command's end ends it.
         world.get_mut(attacker).unwrap().creature.lunging = true;
         let done = world.get_mut(attacker).unwrap().current.take().unwrap();
-        world.end_shared_creature(attacker, &done);
+        world.end_shared_creature(attacker, &done, crate::game::commands::SUCCESSFUL);
         assert!(!world.get(attacker).unwrap().creature.lunging);
     }
 

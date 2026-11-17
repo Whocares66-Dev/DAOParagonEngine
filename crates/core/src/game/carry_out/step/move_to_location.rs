@@ -1091,7 +1091,6 @@ pub(super) mod tests {
     /// `RequestStop` 0x00A63AC0 finds the state 0 and asks nothing): a drawn walker whose move is cleared mid-way stands
     /// where the clear found it, idle, and plays no stop clip.
     #[test]
-    #[ignore = "the move's end must drop the walk before the shared end's stop: today the clear's DropWalk waits for the owner's next command step (Carrying::stop_cleared), and the host applies EndShared's stop first, so a drawn walker cleared after its step begins its stop clip"]
     fn a_drawn_walk_cleared_mid_way_stops_where_it_is_with_no_stop_clip() {
         /// How far the walker is on its way when its move is cleared, metres.
         const ON_ITS_WAY: f32 = 1.5;

@@ -2,8 +2,9 @@
 //! `paragon_core::game::end_shared`'s, the script world records what each command's end asks (`World::command_ends`), and this
 //! system, run after the commands and before the movement controller, writes it back.
 //!
-//! - A turn's end (`Commands::TurnEnd` 0x00746E10) first zeroes the desired facing and sets the state 0
-//!   (`paragon_core::game::end_shared::end_controller`).
+//! - A move that did not succeed first drops its walk (`Commands::MoveToLocationEnd` 0x00746D60, `CCCreature::DropWalk`
+//!   0x006A2A20), so the stop after finds the state 0 and asks no stop clip; a turn's end (`Commands::TurnEnd`
+//!   0x00746E10) first zeroes the desired facing and sets the state 0 (`paragon_core::game::end_shared::end_controller`).
 //! - The walker is stopped unless the keys drive it (`RequestStop` 0x00A63AC0 through [`Walker::stop`]), its move target dropped in
 //!   the same branch (the inline `ClearMoveTarget` stores, 0x00746A0C-0x00746A4C); `SelectPrimaryPath` (0x00A632C0) always, which
 //!   is nothing here: a walker has one path.
@@ -33,8 +34,9 @@ pub(crate) fn apply_ends_of(
         .iter()
         .any(|e| e.object == object && e.clear_root_motion_flags);
     let turn = world.command_ends.iter().any(|e| e.object == object && e.turn_end);
+    let drop_walk = world.command_ends.iter().any(|e| e.object == object && e.drop_walk);
     world.command_ends.retain(|e| e.object != object);
-    paragon_core::game::end_shared::end_controller(&mut walker.controller, turn);
+    paragon_core::game::end_shared::end_controller(&mut walker.controller, drop_walk, turn);
     if let Some(motion) = motion {
         clear_root_motion(motion, attack);
     }
@@ -64,7 +66,8 @@ pub(crate) fn apply_command_ends(
     for (entity, object, mut walker, motion) in &mut creatures {
         if ends.iter().any(|e| e.object == object.0) {
             let turn = ends.iter().any(|e| e.object == object.0 && e.turn_end);
-            paragon_core::game::end_shared::end_controller(&mut walker.controller, turn);
+            let drop_walk = ends.iter().any(|e| e.object == object.0 && e.drop_walk);
+            paragon_core::game::end_shared::end_controller(&mut walker.controller, drop_walk, turn);
             if let Some(mut motion) = motion {
                 let attack = ends.iter().any(|e| e.object == object.0 && e.clear_root_motion_flags);
                 clear_root_motion(&mut motion, attack);
@@ -97,6 +100,7 @@ mod tests {
                 object,
                 clear_root_motion_flags: true,
                 turn_end: false,
+                drop_walk: false,
             });
         }
         app.insert_resource(script);

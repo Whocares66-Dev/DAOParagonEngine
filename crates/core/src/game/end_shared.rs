@@ -39,18 +39,25 @@ pub fn end_movement(driven: bool) -> EndMovement {
     }
 }
 
-/// A creature's command ends on its movement controller: a turn's own end first (`Commands::TurnEnd` 0x00746E10,
-/// [`MovementController::turn_end`] where `turn_end`), then the shared end's stop unless the keys drive it ([`end_movement`]:
-/// [`MovementController::stop_movement`] and the move target dropped). The turn's state 0 clears the drive where it changes the
-/// state (`SetState` 0x00A63800 does nothing for a state already 0), so the shared end after it stops, and finding the
-/// state 0 asks no stop clip.
+/// A creature's command ends on its movement controller: the type's own end first, a move that did not succeed dropping
+/// its walk (`Commands::MoveToLocationEnd` 0x00746D60 and its kin, [`MovementController::drop_walk`] where `drop_walk`) or a
+/// turn zeroing its facing (`Commands::TurnEnd` 0x00746E10, [`MovementController::turn_end`] where `turn_end`), then the
+/// shared end's stop unless the keys drive it ([`end_movement`]: [`MovementController::stop_movement`] and the move target
+/// dropped). The state 0 either leaves clears the drive where it changes the state (`SetState` 0x00A63800 does nothing for
+/// a state already 0), so the shared end after it stops, and finding the state 0 asks no stop clip: a walk cleared
+/// mid-way stands where it is, with no stop clip's slide.
 ///
+/// [`MovementController::drop_walk`]: crate::ai::movement::movement_controller::MovementController::drop_walk
 /// [`MovementController::turn_end`]: crate::ai::movement::movement_controller::MovementController::turn_end
 /// [`MovementController::stop_movement`]: crate::ai::movement::movement_controller::MovementController::stop_movement
 pub fn end_controller<N>(
     controller: &mut crate::ai::movement::movement_controller::MovementController<N>,
+    drop_walk: bool,
     turn_end: bool,
 ) {
+    if drop_walk {
+        controller.drop_walk();
+    }
     if turn_end {
         controller.turn_end();
     }
@@ -183,6 +190,11 @@ pub struct CommandEnd {
     /// sets its controller's state 0 before `EndShared`
     /// ([`crate::ai::movement::movement_controller::MovementController::turn_end`]).
     pub turn_end: bool,
+    /// The command was a move that did not succeed: its end handler (`Commands::MoveToLocationEnd` 0x00746D60,
+    /// `MoveToPointsEnd` 0x00746DC0, `MoveToObjectEnd` 0x00746DD0) drops the creature's walk (`CCCreature::DropWalk`
+    /// 0x006A2A20) before `EndShared`, whose stop then finds the state 0
+    /// ([`crate::ai::movement::movement_controller::MovementController::drop_walk`]).
+    pub drop_walk: bool,
 }
 
 #[cfg(test)]
@@ -293,6 +305,7 @@ mod tests {
                     object: hero,
                     clear_root_motion_flags: true,
                     turn_end: false,
+                    drop_walk: false,
                 }],
                 "status {status}"
             );
@@ -309,6 +322,7 @@ mod tests {
                 object: hero,
                 clear_root_motion_flags: false,
                 turn_end: false,
+                drop_walk: false,
             }]
         );
     }
@@ -337,6 +351,7 @@ mod tests {
                     object: hero,
                     clear_root_motion_flags: false,
                     turn_end: true,
+                    drop_walk: false,
                 }],
                 "status {status}"
             );
@@ -433,13 +448,18 @@ mod tests {
             .creature
             .loaded
             .on_anim_event_projectile_load(SHOT);
-        world.end_shared_creature(hero, &crate::game::commands::CommandData::default());
+        world.end_shared_creature(
+            hero,
+            &crate::game::commands::CommandData::default(),
+            crate::game::commands::SUCCESSFUL,
+        );
         assert_eq!(
             world.command_ends,
             [CommandEnd {
                 object: hero,
                 clear_root_motion_flags: false,
                 turn_end: false,
+                drop_walk: false,
             }]
         );
         // `ReleaseLookAtAndProjectiles` (0x00745D70) hands the popped id to `RemoveProjectile` (0x00745DB0).
@@ -492,7 +512,11 @@ mod tests {
                 .loaded
                 .on_anim_event_projectile_load(id);
         }
-        world.end_shared_creature(hero, &crate::game::commands::CommandData::default());
+        world.end_shared_creature(
+            hero,
+            &crate::game::commands::CommandData::default(),
+            crate::game::commands::SUCCESSFUL,
+        );
         assert_eq!(world.removed_projectiles, [(hero, 10), (hero, 11)]);
         assert_eq!(world.get(hero).unwrap().creature.loaded.queue, [12]);
     }
@@ -502,7 +526,11 @@ mod tests {
     fn a_commands_end_with_nothing_queued_hands_the_host_nothing() {
         let mut world = crate::world::World::default();
         let hero = world.hero();
-        world.end_shared_creature(hero, &crate::game::commands::CommandData::default());
+        world.end_shared_creature(
+            hero,
+            &crate::game::commands::CommandData::default(),
+            crate::game::commands::SUCCESSFUL,
+        );
         assert!(world.removed_projectiles.is_empty());
         assert!(!world.get(hero).unwrap().creature.loaded.look_loaded);
     }

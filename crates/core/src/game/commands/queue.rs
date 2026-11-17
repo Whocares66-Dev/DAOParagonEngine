@@ -29,11 +29,13 @@ pub(crate) const TABLE_COMMANDS: i32 = 94;
 /// `DropWalk`, but its own `SetState(0)` (0x00746E52, `MovementController::turn_end` through `World::command_ends`) leaves no
 /// stop clip to ask, so the carrier letting a cleared turn go drops the walk and does not stop it.
 fn drops_walk(kind: i32, status: i32) -> bool {
-    match kind {
-        MOVE_TO_LOCATION | MOVE_TO_POINTS | MOVE_TO_OBJECT | DRIVE => status != SUCCESSFUL,
-        TURN => true,
-        _ => false,
-    }
+    kind == TURN || move_end_drops_walk(kind, status)
+}
+
+/// Whether a move's own end handler calls `CCCreature::DropWalk` (0x006A2A20) before `EndShared`: a move to a location,
+/// through places or to an object, or a drive, that did not succeed ([`drops_walk`] less the turn).
+fn move_end_drops_walk(kind: i32, status: i32) -> bool {
+    matches!(kind, MOVE_TO_LOCATION | MOVE_TO_POINTS | MOVE_TO_OBJECT | DRIVE) && status != SUCCESSFUL
 }
 
 fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
@@ -554,7 +556,7 @@ impl World {
         self.command_completed(object, done, status, immediate);
         // `EndShared` (0x00746900): `SendCommandComplete` (0x00746A07; an immediate end's event run inside it, a clear's
         // queued, a silent command's not sent, 0x007469EE), then the creature's records reset (0x00746A0C onward).
-        self.end_shared_creature(object, done);
+        self.end_shared_creature(object, done, status);
         if !pending {
             return;
         }
@@ -573,7 +575,9 @@ impl World {
 
     /// What the shared end does to a creature once COMMAND_COMPLETE is sent (`Commands::EndShared` 0x00746900,
     /// 0x00746A0C-0x00746AE8), at every command's end, whatever its kind and however it ended (DAOLib dev/TURN_BASED.md,
-    /// "A soft ClearAllCommands mid-swing"; spells_combat.md, "Reset at every command's end"):
+    /// "A soft ClearAllCommands mid-swing"; spells_combat.md, "Reset at every command's end"), `status` the command's
+    /// result, which a move's own end reads before it (the walk dropped for any but success,
+    /// [`crate::game::end_shared::CommandEnd::drop_walk`]):
     /// - the creature's place on the ring of the command's object 0 let go (`CCCreature::ReleaseMeleeRingClaim` 0x006A3610,
     ///   `MeleeRings::ReleaseClaim`), for the id the command's data gives at 0x00A5A2B0(0);
     /// - both hands' attack records put back, and the combat data's two times zeroed ([`AttackRecord::end_command`]);
@@ -589,7 +593,7 @@ impl World {
     /// turns the part flags at +0x0B..+0x0D to 0, 0, 1) and cleared by the launch (`RaiseProjectileLaunched`, 0x006AFA6F): it
     /// picks which of the look-at's two sets of part flags `LookAt::Apply` (0x006CA150) uses, the loaded one with parts 0
     /// and 1 off and part 2 on; Paragon's look-at has no such set, so the clear has no counterpart yet.
-    pub(crate) fn end_shared_creature(&mut self, object: u32, done: &CommandData) {
+    pub(crate) fn end_shared_creature(&mut self, object: u32, done: &CommandData, status: i32) {
         if self.get(object).is_none_or(|o| o.kind != ObjectType::Creature) {
             return;
         }
@@ -618,6 +622,8 @@ impl World {
             // `Commands::TurnEnd` (0x00746E10) for an object whose creature cast (slot +0x10, 0x00746E28) is not null: the
             // desired facing zeroed and state 0 before `EndShared` (0x00746E5E).
             turn_end: done.kind == TURN,
+            // A move that did not succeed drops its walk in its own end, before this (`MoveToLocationEnd` 0x00746D60).
+            drop_walk: move_end_drops_walk(done.kind, status),
         });
     }
 
