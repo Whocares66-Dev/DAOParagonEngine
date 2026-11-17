@@ -16,18 +16,6 @@ impl Tree {
         }
     }
 
-    /// A tactics row's `ItemName` (or `ItemIcon`) as the refresh last set it ([`Tree::tactic_items`]): blank but for a Use
-    /// Item row with an item's resref.
-    fn tactic_item(&self, e: &crate::game::combat::tactics::Tactic, name: bool) -> String {
-        if e.command != crate::game::combat::tactics::TACTIC_USE_ITEM || e.item_resref.is_empty() {
-            return String::new();
-        }
-        self.tactic_items
-            .get(&e.item_resref.to_ascii_lowercase())
-            .map(|(n, i)| if name { n.clone() } else { i.clone() })
-            .unwrap_or_default()
-    }
-
     /// A path below `Journal`: the quests, the groups, the codex, the conversation history.
     pub(super) fn journal_path(&self, rest: &[&str]) -> Option<String> {
         let j = &self.journal;
@@ -201,9 +189,7 @@ impl Tree {
         match rest {
             [] | ["ID"] => Some(m.id.to_string()),
             ["Name"] => Some(m.name.clone()),
-            ["Tactics", rest @ ..] => {
-                crate::gui::panels::tactics::get(m.id, m.tactics.as_ref()?, rest, &|e, name| self.tactic_item(e, name))
-            }
+            ["Tactics", rest @ ..] => crate::ai::tactics::screen::attribute(m.tactics.as_ref()?, rest),
             ["Portrait"] => m.portrait.clone(),
             ["PortraitProperties", "PortraitTint"] => Some(m.portrait_tint.to_string()),
             // The list's own notice, as a container's is (the movie observes it and then pulls the members): its string form,

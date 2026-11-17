@@ -463,9 +463,7 @@ impl Functions<'_> {
             let auto = i32::from(self.world.party_state.auto_level_default);
             self.world.interface.auto_level_up.insert(o, auto); // 0x0063A0C1
         }
-        if let Some(c) = self.world.get_mut(o) {
-            crate::game::combat::tactics::fresh_tactics(&mut c.creature); // 0x006A9030
-        }
+        crate::ai::tactics::party_tactics::PartyTactics::ensure(self.world, o); // 0x006A9030
         self.join_inventory(o); // 0x006A8C10
         crate::gui::quickbar::ensure_party_data(self.world, o); // CALL 0x0071CCD0 at 0x0063A11C
         item_abilities::on_join_pool(self.world, o); // 0x00719B30
@@ -646,9 +644,7 @@ fn remove_from_pool(world: &mut World, o: u32, why: Leaving) {
     let m = &mut world.party_state.membership;
     m.pool.retain(|&p| p != o);
     m.records.remove(&o);
-    if let Some(c) = world.get_mut(o) {
-        crate::game::combat::tactics::fresh_tactics(&mut c.creature);
-    }
+    crate::ai::tactics::party_tactics::PartyTactics::destroy(world, o); // 0x006A3710
     item_abilities::on_leave_pool(world, o);
 }
 
@@ -2136,25 +2132,34 @@ mod tests {
         assert_eq!(pool(&w), [hero, f]);
     }
 
-    /// Tactics unlike a new object's: three rows of their own, off, a preset chosen and dirty, AI off.
-    fn used_tactics() -> crate::game::combat::tactics::TacticsData {
-        use crate::game::combat::tactics::{Tactic, TacticsData};
-        let row = |command| Tactic {
-            enabled: false,
+    /// Tactics unlike a new object's, as a save would give them: three rows of their own, off, a preset chosen and
+    /// edited, AI off.
+    fn used_tactics() -> crate::ai::tactics::saved::TacticsRecord {
+        use crate::ai::tactics::saved::{TacticRowRecord, TacticsRecord};
+        let row = |command| TacticRowRecord {
             command,
-            param: command * 10,
-            ..Tactic::default()
+            command_param: command * 10,
+            ..TacticRowRecord::default()
         };
         let rows = vec![row(5), row(6), row(7)];
-        TacticsData {
-            enabled: false,
-            dirty: true,
-            preset_type: 2,
+        TacticsRecord {
+            party_ai: false,
+            edited: true,
+            preset_kind: 2,
             preset_index: 1,
-            entries: rows.clone(),
-            presets: vec![10, 20],
-            custom: vec![rows; 3],
+            rows: rows.clone(),
+            preset_ids: vec![10, 20],
+            custom_slots: vec![rows; 3],
         }
+    }
+
+    /// A creature's tactics as a save would write them, none where it has none.
+    fn tactics_of(w: &World, o: u32) -> Option<crate::ai::tactics::saved::TacticsRecord> {
+        crate::ai::tactics::party_tactics::PartyTactics::of(w, o).map(|t| t.record())
+    }
+
+    fn give_used_tactics(w: &mut World, o: u32) {
+        crate::ai::tactics::party_tactics::PartyTactics::restore(w, o, &used_tactics());
     }
 
     /// `CCCreature::DestroyTactics` (0x006A3710, from `RemoveFromPartyPool` 0x0063B8B0): the creature's tactics object is
@@ -2162,9 +2167,8 @@ mod tests {
     /// GetNumTactics answers 0.
     #[test]
     fn destroy_tactics_0x006a3710_a_creature_out_of_the_pool_has_no_tactics() {
-        use crate::game::combat::tactics::{restore_tactics, tactics_of};
         let (mut w, _, f) = hero_and_follower();
-        assert!(restore_tactics(&mut w, f, used_tactics()));
+        give_used_tactics(&mut w, f);
         set_follower_state(&mut w, f, 0);
         assert_eq!(tactics_of(&w, f), None);
         assert_eq!(call(&mut w, f, GET_NUM_TACTICS, &[O(f)]), [I(0)]);
@@ -2174,34 +2178,31 @@ mod tests {
     /// 0x007B1120, the same as a creature that never had one, and none of the rows or settings it had before.
     #[test]
     fn destroy_tactics_0x006a3710_a_rejoining_creature_gets_new_tactics() {
-        use crate::game::combat::tactics::{TACTICS_AT_FIRST, Tactic, restore_tactics, tactics_of};
         let (mut w, _, f) = hero_and_follower();
-        assert!(restore_tactics(&mut w, f, used_tactics()));
+        give_used_tactics(&mut w, f);
         set_follower_state(&mut w, f, 0);
         set_follower_state(&mut w, f, ACTIVE);
         let newcomer = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
         set_follower_state(&mut w, newcomer, ACTIVE);
-        let t = tactics_of(&w, f).unwrap();
-        assert_eq!(Some(&t), tactics_of(&w, newcomer).as_ref());
-        assert_eq!(t.entries, vec![Tactic::default(); TACTICS_AT_FIRST as usize]);
-        assert!(t.enabled && !t.dirty);
-        assert_eq!((t.preset_type, t.preset_index), (1, 0));
-        assert!(t.presets.is_empty());
+        assert_eq!(
+            tactics_of(&w, f),
+            Some(crate::ai::tactics::party_tactics::PartyTactics::new(f).record())
+        );
+        assert_eq!(tactics_of(&w, f), tactics_of(&w, newcomer));
     }
 
     /// The JZ at 0x006A3720: a creature with no tactics object is left as it was. One outside the pool has none, and a
     /// removal from it changes nothing: still no tactics, and a later join gives it new ones.
     #[test]
     fn destroy_tactics_0x006a3710_a_creature_without_tactics_is_left_alone() {
-        use crate::game::combat::tactics::{TACTICS_AT_FIRST, Tactic, tactics_of};
         let (mut w, _, _) = hero_and_follower();
         let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
         set_follower_state(&mut w, g, 0);
         assert_eq!(tactics_of(&w, g), None);
         set_follower_state(&mut w, g, ACTIVE);
         assert_eq!(
-            tactics_of(&w, g).unwrap().entries,
-            vec![Tactic::default(); TACTICS_AT_FIRST as usize]
+            tactics_of(&w, g),
+            Some(crate::ai::tactics::party_tactics::PartyTactics::new(g).record())
         );
     }
 
@@ -2209,15 +2210,14 @@ mod tests {
     /// (JZ at 0x0063B9C2), keeps its tactics as they were; so does a member parked (AVAILABLE) in the pool.
     #[test]
     fn destroy_tactics_0x006a3710_a_creature_kept_in_the_pool_keeps_its_tactics() {
-        use crate::game::combat::tactics::{restore_tactics, tactics_of};
         let (mut w, _, f) = sole_follower();
-        assert!(restore_tactics(&mut w, f, used_tactics()));
+        give_used_tactics(&mut w, f);
         let before = tactics_of(&w, f);
         set_follower_state(&mut w, f, 0);
         assert_eq!(tactics_of(&w, f), before);
 
         let (mut w, _, f) = hero_and_follower();
-        assert!(restore_tactics(&mut w, f, used_tactics()));
+        give_used_tactics(&mut w, f);
         let before = tactics_of(&w, f);
         set_follower_state(&mut w, f, AVAILABLE);
         assert_eq!(tactics_of(&w, f), before);
@@ -2452,12 +2452,20 @@ mod add_to_pool_tests {
         let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
         set_follower_state(&mut w, a, super::AVAILABLE);
         set_follower_state(&mut w, b, super::AVAILABLE);
-        w.get_mut(a).unwrap().creature.num_tactics = 9;
+        crate::ai::tactics::party_tactics::PartyTactics::of_mut(&mut w, a)
+            .unwrap()
+            .set_row_count(9);
         crate::game::party::follower_info::for_script_set_follower_sub_state(&mut w, a, 3);
         set_follower_state(&mut w, a, super::UNAVAILABLE);
         assert_eq!(super::follower_state(&w, a), super::UNAVAILABLE);
         assert_eq!(super::pool(&w), [hero, a, b]);
-        assert_eq!(w.get(a).unwrap().creature.num_tactics, 9);
+        assert_eq!(
+            crate::ai::tactics::party_tactics::PartyTactics::of(&w, a)
+                .unwrap()
+                .rows()
+                .len(),
+            9
+        );
         assert_eq!(
             crate::game::party::follower_info::record(&w, a).map(|r| r.sub_state),
             Some(3)
@@ -2506,9 +2514,10 @@ mod add_to_pool_tests {
         let (mut w, area) = world();
         let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
         set_follower_state(&mut w, a, super::AVAILABLE);
-        let c = w.get(a).unwrap();
-        assert_eq!(c.creature.num_tactics, crate::game::combat::tactics::TACTICS_AT_FIRST);
-        assert!(c.creature.tactics.is_empty());
+        assert_eq!(
+            crate::ai::tactics::party_tactics::PartyTactics::of(&w, a),
+            Some(&crate::ai::tactics::party_tactics::PartyTactics::new(a))
+        );
     }
 
     /// The party's AutoLevelDefault goes to a newcomer with party data whose auto level-up is not 2 (0x0063A0A4); one
@@ -2645,10 +2654,9 @@ mod remove_from_party_pool_tests {
     fn remove_from_party_pool_0x0063b8b0_refuses_a_creature_not_in_the_pool() {
         let (mut w, area) = world();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().creature.num_tactics = 9;
         set_follower_state(&mut w, c, 0);
         assert!(!in_pool(&w, c));
-        assert_eq!(w.get(c).unwrap().creature.num_tactics, 9);
+        assert!(crate::ai::tactics::party_tactics::PartyTactics::of(&w, c).is_none());
     }
 
     /// The hero (CharType 1) is refused (0x0063B90E): it stays in the pool, ACTIVE, with its party data.
@@ -2721,7 +2729,6 @@ mod remove_from_party_pool_tests {
         let a = pooled(&mut w, area, "a");
         {
             let c = w.get_mut(a).unwrap();
-            c.creature.num_tactics = 9;
             c.abilities.add_ability(5);
         }
         w.interface.auto_level_up.insert(a, 1);
@@ -2729,7 +2736,7 @@ mod remove_from_party_pool_tests {
         assert!(w.interface.quickbars.contains_key(&a));
         set_follower_state(&mut w, a, 0);
         let c = w.get(a).unwrap();
-        assert_eq!(c.creature.num_tactics, crate::game::combat::tactics::TACTICS_AT_FIRST);
+        assert!(c.creature.tactics.is_none());
         assert!(c.abilities.contains(&5));
         assert_eq!(crate::game::party::follower_info::record(&w, a), None);
         assert!(!w.interface.quickbars.contains_key(&a));

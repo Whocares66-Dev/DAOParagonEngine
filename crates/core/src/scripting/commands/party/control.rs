@@ -1,7 +1,6 @@
 //! The script commands' handlers of who the player controls and leads, the followers' auto level, the party AI and a creature's heartbeat, each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::party::membership::{for_script_set_party_leader, get_party, is_creature};
-use crate::game::party::party_ai::party_ai;
 use crate::game::party::selection::{controlled, for_script_set_controllable, set_selection};
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -81,14 +80,6 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn is_party_ai_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
-        // #34: IsPartyAIEnabled (0x0066AC60): the follower's tactics' Enabled, on unless
-        // switched off (party_ai); false for a creature with no tactics (not a follower).
-        let o = m.pop_object()?;
-        m.push(Value::Int(party_ai(self.world, o).into()));
-        Ok(())
-    }
-
     // The heartbeat: kept on the creature; the host raises its events.
     // InitHeartbeat 0x00666380: handler (DAOLib dev/script_commands)
     pub(crate) fn init_heartbeat(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -130,7 +121,6 @@ mod tests {
     use crate::game::party::membership::leader;
     use crate::game::party::membership::members;
     use crate::game::party::membership::{ACTIVE, get_party};
-    use crate::game::party::party_ai::set_party_ai;
     use crate::game::party::selection::selection;
     use crate::game::party::selection::{controlled, set_selection};
     use crate::game::party::tests_support::hero_and_follower;
@@ -379,10 +369,14 @@ mod tests {
         let hero = w.hero();
         let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]);
-        set_party_ai(&mut w, f, false);
+        crate::ai::tactics::party_tactics::PartyTactics::of_mut(&mut w, f)
+            .unwrap()
+            .set_party_ai(false);
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(0)]);
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(hero)]), [I(1)]);
-        set_party_ai(&mut w, f, true);
+        crate::ai::tactics::party_tactics::PartyTactics::of_mut(&mut w, f)
+            .unwrap()
+            .set_party_ai(true);
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(1)]);
     }
 

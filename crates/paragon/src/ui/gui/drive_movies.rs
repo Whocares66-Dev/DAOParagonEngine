@@ -526,7 +526,6 @@ pub(super) fn drive(
                     time_scale: time_scale.clone(),
                     advanced: 0,
                     advances: advances.clone(),
-                    tactics: Default::default(),
                     install: index.clone(),
                     talks: talks.clone(),
                     tree: tree.0.clone(),

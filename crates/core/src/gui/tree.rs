@@ -386,19 +386,10 @@ pub struct Tree {
     /// A tutorial's training mode is under way (the tutorial control's +0x88, `SetTrainingMode` 0x00692E90): the mode change's
     /// HUD in explore and combat hides the alerts (scene 0x2C).
     pub training: bool,
-    /// The creature whose tactics the interface has written since the world was last read (gui_tactics.rs).
-    pub tactics_written: Option<u32>,
-    /// Tutorial events the tactics screen's messages sent (`TutorialControl::SendEvent`), queued on the world at the next sync.
-    pub training_events: Vec<i32>,
     /// The party's pool (the hero first, then every follower with a state) and their names.
     pub pool: Vec<(u32, String)>,
     /// The names `GetObjectNameByID` answers: the pool's, and any other object a pool member's tactics name.
     pub object_names: Vec<(u32, String)>,
-    /// The party's inventory for the tactics screen's item list (`crate::gui::panels::tactics::party_items`).
-    pub party_items: Vec<(u32, i32)>,
-    /// The item refresh's `ItemName` and `ItemIcon` of each Use Item row of the tactics (0x007ACDF0), by the row's resref in
-    /// lower case: what the host last found for it in the item's template.
-    pub tactic_items: HashMap<String, (String, String)>,
     /// The world's GUI highlights (`crate::interface::Interface::gui_highlights`), the movie's `GUI.GuiHighlights`: each
     /// slot's argument where `HighlightGuiElement` turned it on.
     pub gui_highlights: [Option<i32>; crate::gui::GUI_HIGHLIGHTS],

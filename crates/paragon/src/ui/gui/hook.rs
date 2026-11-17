@@ -50,8 +50,6 @@ pub(super) struct Hook {
     pub(super) movie: String,
     /// `dialog_tags` (table 143): DialogTag, MarkupTag, in row order.
     pub(super) tags: Vec<(String, String)>,
-    /// The tactics tables the tactics screen's lists are made from, read on its first ask.
-    pub(super) tactics: paragon_core::gui::panels::tactics::Tables,
     /// What the movie's call may reach (see [`Lend`]).
     pub(super) lend: Lend,
     /// The movie's time scale (`GuiMovie` +0x30), shared with its [`Movie`], whose step runs at it.
@@ -83,16 +81,6 @@ impl Hook {
     /// A movie's message sent (`Messages::Send` 0x004D20C0), by the fscommand's text or `GuiExternal::SendMessage`'s
     /// values (0x0051C800) made into the same text.
     fn send_message(&mut self, message: &str) {
-        // The tactics screen's own messages, taken as they are sent: the movie reads the rows straight after.
-        crate::ui::tactics::make(&mut self.tactics, &self.install);
-        if crate::ui::tactics::hook_message(
-            &mut self.tree.lock().unwrap(),
-            &self.tactics,
-            Some(&self.install),
-            message,
-        ) {
-            return;
-        }
         // Answered as it is sent, as the engine's `Messages::Send` is: the movie reads the result on its next line.
         let tree = SharedTree(self.tree.clone());
         let handled = self.lend.with(|lent| {
@@ -332,41 +320,21 @@ impl Host for Hook {
             | "ListTacticAbilities"
             | "ListTacticModalAbilities"
             | "ListTacticItems" => {
-                crate::ui::tactics::make(&mut self.tactics, &self.install);
-                let tree = self.tree.lock().unwrap();
-                let ability = |a| crate::ui::tactics::ability_columns(&self.tactics, &self.install, a);
-                let lists = paragon_core::gui::panels::tactics::Lists {
-                    ability: &ability,
-                    tables: &self.tactics,
-                    members: &tree.members,
-                    pool: &tree.pool,
-                    hero: tree.hero,
-                    party_items: &tree.party_items,
-                };
-                let (a, b) = match name {
-                    // `GuiFSCommand::ListTacticTargets` 0x00714860: target types as `_root.fsc_retval`, ids as `fsc_retval2`.
-                    "ListTacticTargets" => {
-                        let (t, ids) = lists.list_tactic_targets(args);
-                        (t, Some(ids))
-                    }
-                    // `GuiFSCommand::ListTacticBaseConditions` 0x00714A00: the base conditions as `_root.fsc_retval`.
-                    "ListTacticBaseConditions" => (lists.list_tactic_base_conditions(args), None),
-                    // `GuiFSCommand::ListTacticConditions` 0x00714AF0: conditions as `_root.fsc_retval`, ids as
-                    // `fsc_retval2`.
-                    "ListTacticConditions" => {
-                        let (c, ids) = lists.list_tactic_conditions(args);
-                        (c, Some(ids))
-                    }
-                    // `GuiFSCommand::ListTacticActions` 0x00714E20: the command types as `_root.fsc_retval`.
-                    "ListTacticActions" => (lists.list_tactic_actions(args), None),
-                    "ListTacticAbilities" => (lists.list_tactic_abilities(args), None),
-                    // `GuiFSCommand::ListTacticModalAbilities` 0x00714D30: the modes as `_root.fsc_retval`.
-                    "ListTacticModalAbilities" => (lists.list_tactic_modal_abilities(args), None),
-                    // `GuiFSCommand::ListTacticItems` 0x00714770: `atol` of the whole argument (0x007147AE), the
-                    // target type `ListItems` (0x007AF6C0) is given; the ids set as `_root.fsc_retval`'s int array.
-                    _ => (lists.items(paragon_core::scripting::strings::atol(args)), None),
-                };
-                drop(tree);
+                // Answered from the world lent to the movie; nothing where none is lent.
+                let (a, b) = self
+                    .lend
+                    .with(|lent| {
+                        crate::ui::tactics::question(
+                            &mut lent.world,
+                            &self.install,
+                            &mut lent.cache,
+                            &self.talks,
+                            name,
+                            args,
+                        )
+                    })
+                    .flatten()
+                    .unwrap_or_default();
                 self.log(format!("{name} {args} -> {a:?} {b:?}"));
                 let list = |v: Vec<i32>| {
                     ExternalValue::List(v.into_iter().map(|x| ExternalValue::Number(f64::from(x))).collect())
@@ -376,10 +344,8 @@ impl Host for Hook {
             // "<id>": an object's name (the per-follower targets' and conditions').
             // `GuiFSCommand::GetObjectNameByID` 0x007160B0: the object's name, "" with none.
             "GetObjectNameByID" => {
-                let name = paragon_core::gui::panels::tactics::gui_fs_command_get_object_name_by_id(
-                    &self.tree.lock().unwrap().object_names,
-                    args,
-                );
+                let name =
+                    paragon_core::ai::tactics::screen::object_name_by_id(&self.tree.lock().unwrap().object_names, args);
                 Some(ExternalValue::String(name).into())
             }
             // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe sets no answer and the movie keeps its preset; here 0).
@@ -389,6 +355,17 @@ impl Host for Hook {
             // SetValueUnicode's value is decoded to 16-bit units (`Tree::set_value_unicode`).
             "SetValue" | "SetValueUnicode" => {
                 debug!("gui {}: {name} {args}", self.movie);
+                // The tactics screen's writes land in the selected creature's own tactics, in the world lent to the movie.
+                if name == "SetValue" {
+                    let (path, value) = paragon_core::gui::system::gui_fs_command_set_value(args);
+                    let tree = &self.tree;
+                    let written = self.lend.with(|lent| {
+                        crate::ui::tactics::set_value(&mut tree.lock().unwrap(), &mut lent.world.0, path, value)
+                    });
+                    if written == Some(true) {
+                        return None;
+                    }
+                }
                 let message = {
                     let mut tree = self.tree.lock().unwrap();
                     if name == "SetValueUnicode" {

@@ -16,7 +16,6 @@ pub mod modal;
 pub mod perception;
 pub mod projectile_manager;
 pub(crate) mod script_commands;
-pub mod tactics;
 pub(crate) mod threat;
 
 pub mod projectile;
@@ -24,7 +23,6 @@ pub mod projectile;
 pub(crate) mod tests;
 
 use std::collections::{BTreeMap, HashMap};
-use tactics::Tactic;
 
 use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
@@ -233,20 +231,9 @@ pub struct CreatureData {
     /// hostile, counted down by each perception update (perception.rs). The stealth flag itself is the creature's
     /// state "stealth" and nothing else.
     pub stealth_countdown_ms: f32,
-    /// Its tactics by index, how many it may have, its preset and the presets added it.
-    pub tactics: BTreeMap<i32, Tactic>,
-    pub num_tactics: i32,
-    /// The preset in use as the exe keeps it: its type (0 none, 1 custom, 2 predefined), its index in the list of
-    /// presets added, whether the rows were changed since (which makes GetTacticPresetID answer 0), and the custom
-    /// presets' rows.
-    pub tactic_preset_type: u8,
-    pub tactic_preset_index: u8,
-    pub tactic_dirty: bool,
-    pub tactic_custom: Vec<Vec<Tactic>>,
-    pub tactic_presets: Vec<i32>,
-    /// #34: its party AI switched off (the tactics' `Enabled` false, +0x5C; party.rs's
-    /// `party_ai`).
-    pub party_ai_off: bool,
+    /// Its tactics (`CCCreature` +0xC00): present exactly while it is in the party's pool, or loaded from a save that had
+    /// them (crate::ai::tactics).
+    pub tactics: Option<crate::ai::tactics::party_tactics::PartyTactics>,
     /// The heraldry and material its appearance's slots hold, as its items wrote them (equip, unequip, `SetItemHeraldry`,
     /// `SetItemMaterialType`): [`SlotLooks`](crate::animation::character::SlotLooks). The model is drawn from them again
     /// when they change (`SetAppearance` 0x006C1400); a save keeps the heraldry list (GFF4 0x3FC6).

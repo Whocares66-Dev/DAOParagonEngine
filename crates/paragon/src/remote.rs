@@ -92,7 +92,7 @@ impl Plugin for ParagonRemotePlugin {
             // #34: the party's selection, control, hold and follow, and the player's move order.
             .with_method_main("paragon/party", party)
             .with_method_main("paragon/follower", follower)
-            // The tactics screen's rows as the script world keeps them (paragon_core::game::combat::tactics::tactics_of), for a test.
+            // The tactics screen's rows as the script world keeps them (paragon_core::ai::tactics::party_tactics::PartyTactics::of), for a test.
             .with_method_main("paragon/tactics", tactics)
             // Issue #20: a saved game of the original loaded: character, kind and number as the game lists them.
             .with_method_main("paragon/load", load)

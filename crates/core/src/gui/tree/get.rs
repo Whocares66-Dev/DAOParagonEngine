@@ -588,9 +588,10 @@ impl Tree {
         if let Some(n) = crate::gui::panels::chanters::count(self.chanters.as_ref(), path) {
             return n;
         }
-        if let Some(n) =
-            crate::gui::panels::tactics::count(self.members.get(self.selected).and_then(|m| m.tactics.as_ref()), path)
-        {
+        if let Some(n) = crate::ai::tactics::screen::member_count(
+            self.members.get(self.selected).and_then(|m| m.tactics.as_ref()),
+            path,
+        ) {
             return n;
         }
         if let Some(n) = crate::gui::panels::crafting::count(self.crafting.as_ref(), path) {

@@ -367,12 +367,14 @@ mod chargen_tests {
             other_set,
             backpack,
             flags,
-            tactics: (
-                o.creature.num_tactics,
-                o.creature.tactic_preset_type,
-                o.creature.tactic_preset_index,
-                o.creature.tactic_dirty,
-            ),
+            tactics: o.creature.tactics.as_ref().map_or((0, 0, 0, false), |t| {
+                (
+                    t.rows().len() as i32,
+                    t.preset().number() as u8,
+                    t.preset_index() as u8,
+                    t.edited(),
+                )
+            }),
             start: w.area_transition.clone(),
             name: o.strings.get("name").cloned().unwrap_or_default(),
             tag: o.tag.clone(),

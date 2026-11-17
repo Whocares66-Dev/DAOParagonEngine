@@ -347,8 +347,10 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     if let Some((o, on)) = follow {
         paragon_core::game::party::follower_info::for_script_set_follow_party_leader(script, o, on);
     }
-    if let Some((o, on)) = ai {
-        paragon_core::game::party::party_ai::set_party_ai(script, o, on);
+    if let Some((o, on)) = ai
+        && let Some(t) = paragon_core::ai::tactics::party_tactics::PartyTactics::of_mut(script, o)
+    {
+        t.set_party_ai(on);
     }
     if let Some(point) = order {
         // What each mover was doing is hard-cleared by its new move's add behaviour (issue_move, commands.gda row 20).
@@ -447,21 +449,22 @@ pub(super) fn tactics(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         (None, Some(tag)) => object_of(world, tag)?,
         (None, None) => return Err(bad("tactics wants a tag or an id")),
     };
-    let Some(t) = paragon_core::game::combat::tactics::tactics_of(&world.resource::<ScriptWorld>().0, id) else {
+    let script = &world.resource::<ScriptWorld>().0;
+    let Some(t) = paragon_core::ai::tactics::party_tactics::PartyTactics::of(script, id) else {
         return Ok(json!({ "object": id, "tactics": null }));
     };
     let rows: Vec<Value> = t
-        .entries
+        .rows()
         .iter()
         .enumerate()
         .map(|(i, e)| {
-            json!({ "index": i + 1, "enabled": e.enabled, "target": e.target_type, "condition": e.condition,
-                "command": e.command, "param": e.param, "targetObject": e.target_object,
-                "conditionObject": e.condition_object, "itemTag": e.item_tag })
+            json!({ "index": i + 1, "enabled": e.enabled(), "target": e.target(), "condition": e.condition(),
+                "command": e.command(), "param": e.command_param(), "targetObject": e.target_follower().word(),
+                "conditionObject": e.condition_follower().word(), "itemTag": e.item_tag() })
         })
         .collect();
     Ok(
-        json!({ "object": id, "enabled": t.enabled, "dirty": t.dirty, "presetType": t.preset_type,
-        "presetIndex": t.preset_index, "presets": t.presets, "rows": rows }),
+        json!({ "object": id, "enabled": t.party_ai(), "dirty": t.edited(), "presetType": t.preset().number(),
+        "presetIndex": t.preset_index(), "presets": t.preset_ids(), "rows": rows }),
     )
 }

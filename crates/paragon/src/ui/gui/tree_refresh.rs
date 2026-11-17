@@ -474,7 +474,7 @@ pub(super) fn refresh_tree(
             equipment,
             weapon_set: o.state.get("weapon_set").copied().unwrap_or(0),
             abilities: o.abilities.clone(),
-            tactics: paragon_core::game::combat::tactics::tactics_of(w, id),
+            tactics: paragon_core::ai::tactics::party_tactics::PartyTactics::of(w, id).cloned(),
             effects: effect_icons(o.effects.valid(), |kind| {
                 paragon_core::game::effects::considers_hostile(Some(&data), kind)
             }),
@@ -551,11 +551,12 @@ pub(super) fn refresh_tree(
     // for the objects a row's TargetID and ConditionID name, which a follower that left the pool may still be.
     tree.object_names = tree.pool.clone();
     for member in paragon_core::game::party::membership::pool(w) {
-        for e in w
-            .get(member)
-            .map_or_else(Vec::new, |o| o.creature.tactics.values().cloned().collect())
-        {
-            for id in [e.target_object, e.condition_object].into_iter().flatten() {
+        let rows = paragon_core::ai::tactics::party_tactics::PartyTactics::of(w, member).map_or(&[][..], |t| t.rows());
+        for e in rows {
+            for id in [e.target_follower(), e.condition_follower()]
+                .into_iter()
+                .filter_map(|f| f.follower())
+            {
                 if !tree.object_names.iter().any(|(n, _)| *n == id)
                     && let Some(o) = w.get(id)
                 {
@@ -566,7 +567,6 @@ pub(super) fn refresh_tree(
         }
     }
     // The party's inventory, for the item list and `IsCommandValid`'s.
-    tree.party_items = paragon_core::gui::panels::tactics::party_items(w); // ListItems 0x007AF6C0, called at 0x007B0116
     tree.selection = selection_now;
     tree.hold = w.party_state.hold;
     tree.quickbar_locked = w.party_state.quickbar_locked;

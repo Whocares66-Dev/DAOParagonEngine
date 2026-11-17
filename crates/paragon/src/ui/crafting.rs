@@ -40,31 +40,22 @@ fn default_icon(install: &daolib_sys::Index, base: i32) -> Option<String> {
         .and_then(|c| c.text().map(str::to_owned))
 }
 
-/// An item template's icon as `ItemTemplate::ReadDisplay` (0x007532E0) shows it (paragon-core's `template_icon`), a
-/// live item or not. Shared by the crafting and tactics screens.
-pub(crate) fn template_icon(install: &daolib_sys::Index, g: &Item) -> String {
-    let icon = g.text(ItemText::Icon);
-    paragon_core::gui::panels::crafting::template_icon(icon.as_deref(), template_base_item(g), |b| {
-        default_icon(install, b)
-    })
-}
-
 /// A template's `BaseItem` (0x00A37050 read at 0x0075344A), `None` where it has none.
 pub(crate) fn template_base_item(g: &Item) -> Option<i32> {
     g.int(ItemInt::BaseItem).map(|b| b as i32)
 }
 
-/// `ReadDisplay` (0x007532E0, paragon-core's `read_display`) over the resref's .uti, the outputs starting empty and 0
-/// as the callers' do; the LocStrings' texts through the talk tables. The exe's allocation of the file (0x0075334E), its
+/// The fields `ReadDisplay` (0x007532E0) reads of the resref's .uti, none where there is no template; the LocStrings' texts
+/// through the talk tables. The exe's allocation of the file (0x0075334E), its
 /// root cursor (0x00753399) and its release (0x0075363D) are the `Item`'s parse and drop here.
-fn template(
+fn template_fields(
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
     resref: &str,
-) -> ItemDisplay {
+) -> Option<TemplateFields> {
     let resref = resref.to_ascii_lowercase();
     let resref = resref.strip_suffix(".uti").unwrap_or(&resref);
-    let fields = install
+    install
         .read(&format!("{resref}.uti"))
         .ok()
         .and_then(|b| Item::parse(&b).ok())
@@ -80,10 +71,34 @@ fn template(
                 description: text(ItemLoc::Description),
                 ability_id: g.int(ItemInt::AbilityID).map(|a| a as i32),
             }
-        });
+        })
+}
+
+/// `ReadDisplay` (0x007532E0, paragon-core's `read_display`) over the resref's .uti, the outputs starting empty and 0 as
+/// the callers' do.
+fn template(
+    install: &daolib_sys::Index,
+    talks: &crate::conversation::dialogue::talks::Talks,
+    resref: &str,
+) -> ItemDisplay {
     let mut out = ItemDisplay::default();
-    read_display(fields.as_ref(), |b| default_icon(install, b), &mut out);
+    read_template_display(install, talks, resref, &mut out);
     out
+}
+
+/// `ReadDisplay` (0x007532E0) over the resref's .uti, written over `out` as the caller holds it (the tactics row's own
+/// name and icon, `PartyTacticEntry::RefreshItem` 0x007ACDF0): nothing written where there is no template.
+pub(crate) fn read_template_display(
+    install: &daolib_sys::Index,
+    talks: &crate::conversation::dialogue::talks::Talks,
+    resref: &str,
+    out: &mut ItemDisplay,
+) {
+    read_display(
+        template_fields(install, talks, resref).as_ref(),
+        |b| default_icon(install, b),
+        out,
+    );
 }
 
 /// The screen's `GUICrafting` from the world: core's `gui_crafting_on_show` (0x007276E0, then 0x007262D0), the templates

@@ -123,7 +123,6 @@ impl Plugin for GuiPlugin {
                     crate::ui::scenes::hooks,
                     crate::ui::approval::refresh,
                     crate::ui::tutorials::refresh,
-                    crate::ui::tactics::sync,
                     quickbars_update,
                     announce_selection_change,
                     refresh_tree,

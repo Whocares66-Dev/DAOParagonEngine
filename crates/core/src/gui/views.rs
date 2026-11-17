@@ -4,10 +4,7 @@
 use std::collections::HashMap;
 
 use crate::{
-    game::{
-        combat::{abilities::Abilities, tactics::TacticsData},
-        effects::EffectData,
-    },
+    game::{combat::abilities::Abilities, effects::EffectData},
     gui::chains::ChainEntry,
 };
 
@@ -67,7 +64,7 @@ pub struct Member {
     pub action: (String, String),
     pub pending: (String, String),
     /// Its tactics (`Tactics`, the tactics screen's), as the script world keeps them; none outside the party's pool.
-    pub tactics: Option<TacticsData>,
+    pub tactics: Option<crate::ai::tactics::party_tactics::PartyTactics>,
     /// Its effect bar's icons (`EffectList`), one per ability that has a lasting effect on it.
     pub effects: Vec<EffectIcon>,
 }

@@ -5,6 +5,5 @@ mod attacks;
 mod creature_state;
 mod perception;
 mod properties;
-mod tactics;
 mod threat;
 mod weapons;

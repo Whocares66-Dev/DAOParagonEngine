@@ -19,7 +19,6 @@ pub mod options;
 pub mod party;
 pub mod popup;
 pub mod saves;
-pub mod tactics;
 pub mod tutorials;
 pub mod upgrade;
 pub mod world_map;

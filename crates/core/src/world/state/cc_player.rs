@@ -33,9 +33,8 @@ impl World {
             OBJECT_INVALID,
             Vec3::ZERO,
         );
-        // A new creature's tactics (combat.rs's `fresh_tactics`), which its join to the pool makes again.
+        // A new creature has no tactics (the constructor leaves +0xC00 null); its join to the pool gives it them.
         if let Some(h) = self.objects.get_mut(&self.hero) {
-            crate::game::combat::tactics::fresh_tactics(&mut h.creature);
             h.state.insert(CHAR_TYPE, 1);
             // The player's own group, GROUP_PC (0): the template's GroupId, which `ReadFields` reads over the constructor's -1.
             h.state.insert("group", 0);

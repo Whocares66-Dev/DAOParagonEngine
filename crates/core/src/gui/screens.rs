@@ -215,18 +215,6 @@ impl Tree {
         let tree = self;
         // A number attribute takes NaN (a layout not yet made) as 0.
         let value = if value == "NaN" { "0" } else { value };
-        // The tactics screen's rows are the creature's own, written through.
-        if let Some(rest) = path.strip_prefix("GUI.SelectedChar.Tactics.") {
-            let rest: Vec<&str> = rest.split('.').collect();
-            let selected = tree.selected;
-            let id = tree.members.get(selected).map(|m| m.id);
-            if let Some(t) = tree.members.get_mut(selected).and_then(|m| m.tactics.as_mut())
-                && super::panels::tactics::set(t, &rest, value)
-            {
-                tree.tactics_written = id;
-                return None;
-            }
-        }
         if matches!(path, "Player.MapZoom" | "Player.LegendVisible") {
             // The player's attributes (CCPlayer +0x64 and +0x74, saved as 16295 and 16296), which the map's movie sets
             // (Map.as), set in the world by the message and read back through the tree.

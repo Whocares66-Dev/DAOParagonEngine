@@ -22,7 +22,6 @@ pub mod member_gui_stats;
 pub mod membership;
 pub mod names;
 pub mod options;
-pub mod party_ai;
 pub mod party_bar;
 pub mod picker_entry;
 pub mod picker_stage;
