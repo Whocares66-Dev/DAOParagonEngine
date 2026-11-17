@@ -45,6 +45,9 @@ use crate::ai::movement::transition::fast_turn;
 use crate::math::Vec2;
 use crate::math::Vec3;
 
+/// The creature this update moves is not drawn (the controller's byte +0x74 clear): no anim controller is asked.
+const NOT_DRAWN: bool = false;
+
 /// What a creature's command step hands its movement controller for one update (the exe's `MoveUpdateFrame`, as
 /// `MoveUpdate` 0x007A9130 fills it at 0x007A9499): the creature's own timer step and its place. The record's ground
 /// normal is left as its constructor made it, zero (0x0069F750), so the slope is asked of no ground.
@@ -96,7 +99,7 @@ impl<N> MovementController<N> {
     /// reaching a waypoint puts the creature on it whole, height and all (0x00A640D2).
     fn follow_path_undrawn(&mut self, frame: &mut UndrawnFrame<'_>) {
         let remaining = self.distance_to_end(frame.position);
-        self.step_speed(true, frame.pace, frame.ms, false);
+        self.step_speed(true, frame.pace, frame.ms, NOT_DRAWN);
         let length = step_length(self.speed, frame.ms);
         let slope_kept = self.slope;
         self.slope_factor(length, Vec3::ZERO, self.orientation, frame.in_combat);
@@ -145,7 +148,7 @@ impl<N> MovementController<N> {
     /// times the slope factor along the direction, the desired facing turned to the move target where there is one,
     /// then the turn.
     fn step_driven_undrawn(&mut self, frame: &mut UndrawnFrame<'_>, direction: Vec2) {
-        self.step_speed(true, frame.pace, frame.ms, false);
+        self.step_speed(true, frame.pace, frame.ms, NOT_DRAWN);
         let length = step_length(self.speed, frame.ms);
         let step = self.slope_factor(length, Vec3::ZERO, direction.extend(0.0), frame.in_combat);
         let (height, aim, has_target) = (frame.position.z, frame.aim, self.move_target.is_some());

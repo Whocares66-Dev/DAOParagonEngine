@@ -262,23 +262,11 @@ pub(super) fn walk(
         // frame: only from that mode is the start begun again below (a start set off this frame took the mode-1 branch).
         let start_held = walker.motion == Motion::Moving && walker.held.is_some_and(|h| h.kind == Kind::Start);
 
-        // Setting off (`UpdateMotion`'s mode 4, `EnterStart`): the stop clip named is forgotten; a run out of combat plays
-        // its start by the angle to its way, the creature's speed at once at its run's; else (a walk, a fight) its cycle.
-        if moving && walker.motion == Motion::Idle {
+        // Setting off: the controller's state 1 (the move update's `SetMoving`, 0x007A93D0), the stop clip named forgotten.
+        // Its start clip is the anim controller's, entered after the speed's step below.
+        let setting_off = moving && walker.motion == Motion::Idle;
+        if setting_off {
             walker.set_off();
-            let aimed = start_aim(&walker, drive, here, &points, pace, ms);
-            began |= enter_start(
-                &mut commands,
-                entity,
-                &mut walker,
-                &at,
-                aimed,
-                pace,
-                &mut clip_of,
-                performer,
-                player.as_deref_mut(),
-                transitions.as_deref_mut(),
-            );
         }
 
         // A standing turn (state 4, `SetDesiredFacing` 0x00A638B0, `paragon_core::ai::movement::set_desired_facing`: the angle
@@ -325,7 +313,6 @@ pub(super) fn walk(
         // 0x006A9430, flag 3 of the move update 0x007A9130) has no way to go for the updates its new search takes: the
         // controller's Update (0x00A644E0) calls FollowPath, which calls UpdateSpeed (0x00A635D0), only with a path
         // point, so the speed it had is kept and the new path goes on from it, not from a standstill.
-        let starting = walker.held.is_some_and(|h| h.kind == Kind::Start);
         // `FollowPath` (0x00A64350) asks its anim controller (+0x74: a creature with an animation player) for the stop's guard
         // (`StopTriggerGuard` 0x00A6ACF0) and the stop clip's travel left (`StopClipTravelLeft` 0x00A636B0) before it calls
         // `UpdateSpeed`, so with the speed the last frame left.
@@ -338,11 +325,32 @@ pub(super) fn walk(
             _ => (None, 0.0),
         };
         // `UpdateSpeed` (0x00A635D0), before this frame's step sets the move direction and the desired facing: the dot of last
-        // frame's two, which the drive and the follower give one vector, is 1, so a reversal (W then S) changes no speed.
-        walker.step_speed(moving, pace, ms, starting);
+        // frame's two, which the drive and the follower give one vector, is 1, so a reversal (W then S) changes no speed. A
+        // start held from an earlier frame gives the pace at once; the frame that sets off climbs.
+        walker.step_speed(moving, pace, ms, drawn);
         // The target speed given to the anim controller (`PushAnimInput` 0x00A63520 -> `SetInput` 0x00A6B180), last frame's
         // kept beside it.
         let previous_target = walker.push_anim_target();
+        // The start entered (`UpdateMotion` 0x00A6BD80 from mode 1, `SetMode(4)`, `EnterStart` 0x00A6AE30), after the speed's
+        // step as the anim controller's update comes after `FollowPath`: a run out of combat plays its start by the angle to
+        // its way; else (a walk, a fight) its cycle.
+        if setting_off {
+            let aimed = start_aim(&walker, drive, here, &points, pace, ms);
+            began |= enter_start(
+                &mut commands,
+                entity,
+                &mut walker,
+                &at,
+                aimed,
+                pace,
+                &mut clip_of,
+                performer,
+                player.as_deref_mut(),
+                transitions.as_deref_mut(),
+            );
+        }
+        // A start clip under way as the path's stop is tested below: one held from an earlier frame or entered now.
+        let starting = walker.held.is_some_and(|h| h.kind == Kind::Start);
         // A start under way begun again for a run (`UpdateMotion` 0x00A6BD80, 0x00A6BDB1..0x00A6BDF5): the start clip played
         // less than a quarter second and the target speed a run's this frame but not the last, as a walk set off and turned
         // to a run at once. `UpdateMotion` runs only with a motion bit in the flags (`Update` 0x00A6BF00): with the start held

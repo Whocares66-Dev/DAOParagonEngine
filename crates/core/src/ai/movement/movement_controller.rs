@@ -540,11 +540,19 @@ impl<N> MovementController<N> {
 
     /// The speed after this frame: 0 at once out of states 1 and 2 (states 3 and 4 zero it, `MovementController::Update`
     /// 0x00A644E0; state 0 by `SetState`); with a way to go, `UpdateSpeed` (0x00A635D0, [`super::update_speed`]) toward
-    /// `pace`, at once while a start clip plays, by the dot of last frame's move direction (+0x7C) and desired facing (+0x8C).
+    /// `pace`, by the dot of last frame's move direction (+0x7C) and desired facing (+0x8C).
     /// A mover in state 1 whose path was dropped by a retarget (`StopMovement(false)`, 0x006A9430) keeps its speed: `Update`
     /// calls `FollowPath`, which calls `UpdateSpeed`, only with a path point.
     /// `UpdateSpeed` writes `pace` as the target speed (+0xE4, 0x00A635F3) before it moves the speed toward it.
-    pub fn step_speed(&mut self, moving: bool, pace: f32, ms: i32, starting: bool) {
+    ///
+    /// The speed is the pace at once where the creature is `drawn` (the byte +0x74, 0x00A635F9) and its anim controller is in
+    /// its start (mode 4, 0x00A63603): a start clip held from an earlier frame. The start a creature sets off with is entered
+    /// by the anim controller's update (`UpdateMotion` 0x00A6BD80), which runs after `FollowPath` in the controller's update
+    /// (`UpdateAnimController` 0x00A63CE0 is called after it in 0x00A644E0): the frame a run sets off in eases its speed up
+    /// from standing, and the next takes the pace whole.
+    pub fn step_speed(&mut self, moving: bool, pace: f32, ms: i32, drawn: bool) {
+        use super::transition::{AnimMode, Kind};
+        let starting = drawn && self.anim_mode() == AnimMode::Transition(Kind::Start);
         if self.motion != Motion::Moving {
             self.speed = 0.0;
         } else if moving {
@@ -1481,12 +1489,51 @@ mod start_restart_tests {
         }
     }
 
-    /// One frame of a mover: the speed toward `pace` (a start held: at once) and the target speed pushed to the anim
-    /// controller; answers whether `UpdateMotion` in mode 4 begins the start again.
+    /// Fixture: the creature is drawn (the byte +0x74), so its anim controller runs.
+    const DRAWN: bool = true;
+    /// Fixture: the row of the start clip held.
+    const START_ROW: i32 = 84;
+
+    /// The start clip a drawn creature plays as it sets off (the anim controller's mode 4).
+    fn start() -> Held {
+        Held {
+            kind: crate::ai::movement::transition::Kind::Start,
+            row: START_ROW,
+            node: (),
+        }
+    }
+
+    /// One frame of a mover: the speed toward `pace` (a start held from an earlier frame: at once) and the target speed
+    /// pushed to the anim controller; answers whether `UpdateMotion` in mode 4 begins the start again.
     fn frame(w: &mut MovementController, pace: f32, start_held: bool) -> bool {
-        w.step_speed(true, pace, FRAME_MS, true);
+        w.held = start_held.then(start);
+        w.step_speed(true, pace, FRAME_MS, DRAWN);
         let previous = w.push_anim_target();
         start_held && restarts_start(EARLY_MS, previous, w.anim_target_speed, w.run_speed)
+    }
+
+    /// A run sets off from standing: in its first frame `FollowPath` (0x00A64350) steps the speed before the anim
+    /// controller's update has entered the start (`UpdateAnimController` 0x00A63CE0 comes after it in `Update`
+    /// 0x00A644E0), so the speed climbs from 0 at 8 m/s²; from the next frame, the start held (mode 4), `UpdateSpeed`
+    /// (0x00A635D0, 0x00A63603) gives it the pace whole. A creature not drawn has no anim controller and always climbs.
+    #[test]
+    fn a_run_set_off_climbs_in_its_first_frame_and_takes_its_pace_once_its_start_plays() {
+        let mut w = walker();
+        w.set_off();
+        frame(&mut w, RUN, false);
+        assert_eq!(
+            w.speed,
+            crate::ai::movement::update_speed(0.0, RUN, FRAME_MS, false, 0.0)
+        );
+        assert!(w.speed < RUN, "the set-off frame climbs: {}", w.speed);
+        frame(&mut w, RUN, true);
+        assert_eq!(w.speed, RUN, "the start held: the pace at once");
+
+        let mut hidden = walker();
+        hidden.set_off();
+        hidden.held = Some(start());
+        hidden.step_speed(true, RUN, FRAME_MS, !DRAWN);
+        assert!(hidden.speed < RUN, "not drawn: no anim mode is read");
     }
 
     /// A walk set off and turned to a run while its start clip has played less than a quarter second: the next frame's
@@ -2564,8 +2611,14 @@ mod update_tests {
         assert_eq!(walker.speed, 1.0);
         walker.step_speed(true, 4.0, FRAME_MS, false);
         assert_eq!(walker.speed, super::super::update_speed(1.0, 4.0, FRAME_MS, false, 0.0));
+        walker.held = Some(Held {
+            kind: super::super::transition::Kind::Start,
+            row: 0,
+            node: (),
+        });
         walker.step_speed(true, 4.0, FRAME_MS, true);
         assert_eq!(walker.speed, 4.0, "a start clip takes the speed at once");
+        walker.held = None;
         walker.motion = Motion::Stopping;
         walker.step_speed(true, 4.0, FRAME_MS, false);
         assert_eq!(walker.speed, 0.0);
@@ -2582,6 +2635,11 @@ mod update_tests {
         walker.step_speed(true, 4.0, FRAME_MS, false);
         assert_eq!(walker.target_speed, 4.0);
         assert!(walker.speed < 4.0);
+        walker.held = Some(Held {
+            kind: super::super::transition::Kind::Start,
+            row: 0,
+            node: (),
+        });
         walker.step_speed(true, 2.5, FRAME_MS, true);
         assert_eq!(walker.target_speed, 2.5);
         assert_eq!(walker.speed, 2.5);
