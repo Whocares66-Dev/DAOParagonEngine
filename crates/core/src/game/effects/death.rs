@@ -129,6 +129,28 @@ pub fn finish_death(functions: &mut Functions<'_>, creature: u32) {
     }
 }
 
+/// A dying creature's death taken a step on at its update, after its effects' ageing: brought down to health 0
+/// ([`Functions::drop_dying_health`]) where time runs for it, and finished ([`finish_death`]) once its step is out and its
+/// own update runs.
+pub(super) fn advance_death(functions: &mut Functions<'_>, creature: u32) {
+    let Some(due) = functions
+        .world
+        .dying
+        .iter()
+        .find(|d| d.creature == creature)
+        .map(|d| d.due)
+    else {
+        return;
+    };
+    if !functions.world.update_held(creature) {
+        functions.drop_dying_health(creature);
+    }
+    let runs = crate::game::creature_update::object_updates(functions.world, creature); // the tick 0x007AB313
+    if due.is_some_and(|t| functions.world.now >= t) && runs {
+        finish_death(functions, creature);
+    }
+}
+
 /// anim_base's Die, the death's animation where its table has no cell or a 0 (`MOV EAX, 0xfa` at 0x005CA79A).
 pub(super) const DIE_ANIMATION: i32 = 0xFA;
 /// The column a death animation is read from without the cast byte: the dying creature's `React` (the hash 0x2855ABEC,
@@ -936,10 +958,10 @@ mod tests {
     fn execute_effect_writes_the_health_of_a_dying_creature_to_0_each_tick() {
         let (mut w, c) = dying(true);
         assert!(!w.creature_dead(c), "the apply writes no health");
-        crate::game::effects::expire_effects(&mut Functions::new(&mut w));
+        crate::game::effects::age::expire_effects(&mut Functions::new(&mut w));
         assert!(w.creature_dead(c));
         w.set_dead_for_test(c, false);
-        crate::game::effects::expire_effects(&mut Functions::new(&mut w));
+        crate::game::effects::age::expire_effects(&mut Functions::new(&mut w));
         assert!(w.creature_dead(c));
     }
 

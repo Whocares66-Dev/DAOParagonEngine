@@ -221,7 +221,7 @@ impl Functions<'_> {
     /// coin bag its link to the bag (+0x790) set to -1, then, where it may decay (`CanCorpseDecay` 0x006A3AD0),
     /// `SetDecayDelay(0)` (0x0069F360).
     fn handle_emptied_body_bag(&mut self, creature: u32, coin_bag: bool) {
-        crate::game::combat::remove_innate_type_2_effects(self, creature);
+        self.remove_markers(creature);
         self.set_object_interactive(creature, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
         if coin_bag && let Some(c) = self.world.get_mut(creature) {
             c.state.remove("body_bag");
@@ -245,7 +245,7 @@ impl Functions<'_> {
         // After the +0x618 block, whatever +0x618 is, an empty inventory has its innate type-2 effects removed (0x0074E81E:
         // `RemoveInnateType2Effects`, 0x0074E81C the count test).
         if o.state.get(CANNOT_ADD).copied().unwrap_or(0) == 0 {
-            crate::game::combat::remove_innate_type_2_effects(self, container);
+            self.remove_markers(container);
             return;
         }
         // The model's name is asked only inside the +0x664 != -1 branch (0x0074E77C), with the creature by that id
@@ -264,7 +264,7 @@ impl Functions<'_> {
         }
         // The final empty check (0x0074E81E) runs after the destroy call on a container the exe still holds; the world's destroy
         // removes it at once, so the effects are removed first.
-        crate::game::combat::remove_innate_type_2_effects(self, container);
+        self.remove_markers(container);
         if destroy {
             self.world.destroy(container);
         }
@@ -917,8 +917,8 @@ mod tests {
             ..Default::default()
         };
         s.world.get_mut(corpse).unwrap().effects = vec![
-            innate(1, crate::game::combat::INTERACTIVE_EFFECT_TYPE),
-            innate(2, crate::game::combat::INTERACTIVE_EFFECT_TYPE + 1),
+            innate(1, crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER),
+            innate(2, crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER + 1),
         ]
         .into();
         s.with(|f| f.emptied(bag));

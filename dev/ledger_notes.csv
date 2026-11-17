@@ -7908,6 +7908,7 @@ gog,decision,note
 0x006a2570,not-needed,CCCreature::Movement: getter of the mover
 0x006a2cc0,not-needed,CCCreature::GetParty: getter of the party object (World::party)
 0x006a2d10,replaced,CCCreature::TickApproachTimer: the approach timer's tick: the app's Approach counts by the clock (approach.rs)
+0x006a3700,replaced,"CCCreature::SetMovementSpeedMultiplier: the store of a creature's speed multiplier, a field write in game::effects::totals::recompute."
 0x006a3c50,not-needed,CCCreature::StartRootMotionLunge: starts the root-motion lunge record; the app's root motion
 0x006a3cb0,not-needed,CCCreature::IsRootMotionLunging: reads the root-motion lunge flag; the app's root motion
 0x006a43f0,not-needed,"Plumbing, constructor of an engine record; PhysX 5: PxActor::userData / PxController hit report; Rust owns it (HitInfo in daolib-sys collision.rs)"
@@ -11622,12 +11623,17 @@ gog,decision,note
 0x0079f3b0,replaced,A held visual is started by the host when the effect's visual is drawn (render/vfx); no callback walks the list.
 0x0079f480,not-needed,The singleton accessor of the effects manager: the manager's rules are methods on Functions (effects/manager.rs).
 0x0079f6c0,replaced,"SEffectsHolder::HasEffectOfType: has_effect_of_type in crates/core/src/effects/holder.rs, used by animate_effect"
+0x0079f910,replaced,"EffectsManager::GetEffectFloatProduct: folded into game::effects::totals::recompute (its product over the holder's valid effects of a type is totals::product)."
+0x0079fa30,replaced,"EffectsManager::RemoveAlpha: game::effects::totals::recompute with Change::Removed holds it (Total::Fade)."
 0x0079fa70,left,"EffectsManager::FitDurationToVisual: left: the flag-set path is for an instant effect that is not a type-4 visual; those visuals are played once by the host (instant_visuals) and never held, so there is no held visual to remove from the holder."
 0x0079fc67,left,"EffectsManager::StartEffectVisual: left: ShouldStartEffectVisual (0x007C4A60) refuses only an INSTANT effect (+0x28 == 1) whose holder's slot 0x64 answers above 2; apply.rs drops every instant effect before visual_row is asked (the host plays an instant visual once), so a held visual is never refused by it and the answer of slot 0x64 is not read."
 0x0079fd00,replaced,"SEffectsHolder::StartHeldVisualEffect restarts a held effect's visual by id; the host draws held visuals from the effect list (EffectData::visual_row, crates/paragon/src/render/vfx/start.rs)"
 0x007a0200,replaced,A visual's stop is the host's (render/vfx/playing.rs); the core marks visual_stopped and drops the effect.
 0x007a0210,replaced,A visual's stop with the effect kept is the host's (render/vfx/playing.rs); the core's Callback::RemoveKeep runs the handlers only.
 0x007a05f0,replaced,A paralysis' remove handler stops its visual: the host's (render/vfx/playing.rs) once the effect leaves the list.
+0x007a0610,replaced,"EffectsManager::ApplyMovementRate: game::effects::totals::recompute with Change::Applied holds it (Total::MovementRate)."
+0x007a0690,replaced,"EffectsManager::RemoveMovementRate: game::effects::totals::recompute with Change::Removed holds it (Total::MovementRate)."
+0x007a06f0,replaced,"EffectsManager::ApplyAlpha: game::effects::totals::recompute with Change::Applied holds it (Total::Fade)."
 0x007a0750,replaced,"SEffectsHolder::StopAllEffectVisuals: the host draws only valid effects' visuals from the list (EffectData::visual_row), so an invalid effect's visual stops by itself (crates/paragon/src/render/vfx.rs)"
 0x007a07f0,replaced,"SEffectsHolder::StopEffectVisualsMatching: same as StopAllEffectVisuals, by a filter; EffectData::visual_stopped and the list (crates/core/src/effects.rs)"
 0x007a0d30,replaced,SEffectsHolder::RemoveDeathEffects: remove_death_effects in crates/core/src/combat.rs

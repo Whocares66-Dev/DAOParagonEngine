@@ -1,7 +1,6 @@
 //! The effects manager's own parts (`EffectsManager`, 0x007A.... and 0x0079F...): its one walk over a holder's effects with
 //! matchers (`ForEachMatchingEffect` 0x0079F5D0, `CGameEffect::MatchesAll` 0x00A64770; `EffectList::CollectEffectsMatchingPattern` 0x00A64A80 keeps those it accepts, `EffectList::RemoveEffect` 0x00A64840 takes one out of the list and refreshes the top animation effect, which is found on demand here, `effects/animation.rs`), the three callbacks it is given to
-//! remove effects with, and the native handlers of the types it has no script for that change a holder's numbers: movement
-//! rate (9 and 11), alpha (10) and camera shake (6).
+//! remove effects with.
 //!
 //! An ended effect is the exe's: `EndEffect` (0x007A0A90, [`Functions::end_effect`]) marks the effect invalid and runs its
 //! remove handler, and the effect then stays listed, invalid, until its holder's next update drops it (`AgeEffect` 0x007A0B10
@@ -11,8 +10,6 @@
 #[cfg(test)]
 use super::DURATION_TEMPORARY;
 use super::EffectData;
-#[cfg(test)]
-pub(super) use super::totals::{TYPE_ALPHA, TYPE_CAMERA_SHAKE, TYPE_MOVEMENT_RATE, TYPE_MOVEMENT_RATE_DEBUFF};
 use crate::scripting::commands::Functions;
 use crate::world::World;
 
@@ -89,7 +86,7 @@ pub(crate) enum Callback {
     /// `ApplyEffect` (0x007A0E30) on an effect the list holds: applied again, and kept (its answers are 0 and 3 for a listed
     /// effect; 1, a drop, is for a null one). [`super::apply::apply_all_effects`].
     Apply,
-    /// `AgeEffect` (0x007A0B10): the effect's update at its holder's update ([`super::age_effect`]).
+    /// `AgeEffect` (0x007A0B10): the effect's update at its holder's update ([`super::age::age_one`]).
     Age,
 }
 
@@ -195,7 +192,7 @@ impl Functions<'_> {
                 }
                 Walked::Drop
             }
-            Callback::Age => super::age::age_effect(self, holder, id, at), // PUSH 0x7A0B10 in `Update` 0x007A1500
+            Callback::Age => super::age::age_one(self, holder, id, at), // PUSH 0x7A0B10 in `Update` 0x007A1500
             Callback::Apply => {
                 // The callback `ApplyAllEffects` pushes for the walk.
                 super::apply::apply_listed_effect(self, holder, id, at, events); // PUSH 0x7A0E30 at 0x007A1699
@@ -235,7 +232,9 @@ impl Functions<'_> {
                 o.effects.list[p].marks.clone_from(&e.marks);
             }
         }
-        self.world.remove_native_numbers(holder, &e);
+        if super::apply::has_handler(e.kind) {
+            super::totals::recompute(self.world, holder, &e, super::totals::Change::Removed);
+        }
         // The remove handlers of types 2, 4, 5 and 8 (`RemoveVisualEffect` 0x007A0150, directly or from `RemoveAreaOfEffect` 0x007A0520
         // and `RemoveParalyze` 0x007A05F0; the table at 0x007A1820): the visual made is stopped and its handle (+0x74) put back to
         // -1, while the effect stays listed and valid.
@@ -243,7 +242,7 @@ impl Functions<'_> {
             super::apply::remove_visual_effect(self.world, holder, id); // RemoveVisualEffect 0x007A0150 (CALL 0x007A021A)
         }
         if e.kind == super::TYPE_UPKEEP {
-            self.upkeep_sum_without(holder, id);
+            super::totals::recompute(self.world, holder, &e, super::totals::Change::Removed);
         }
         // The follow list and the revive (0x007A0928, 0x007A09B0), as an ended effect has them. The kept effect is still held,
         // so a simulated death of this very effect counts in `HasSimulateDeath` as the exe's list still has it (0x007A09B0).
@@ -310,6 +309,8 @@ pub(super) fn place_of(world: &World, holder: u32, id: i32, at: usize) -> Option
 
 #[cfg(test)]
 mod tests {
+    use super::super::apply::TYPE_CAMERA_SHAKE;
+    use super::super::totals::{self, Change, TYPE_ALPHA, TYPE_MOVEMENT_RATE, TYPE_MOVEMENT_RATE_DEBUFF};
     use super::*;
     use crate::math::Vec3;
     use crate::world::state::object::ObjectType;
@@ -722,7 +723,7 @@ mod tests {
             effect(3, TYPE_MOVEMENT_RATE, false, 0.25),
             effect(4, TYPE_MOVEMENT_RATE_DEBUFF, false, 0.25),
         ]);
-        w.apply_native_numbers(c, &applied);
+        totals::recompute(&mut w, c, &applied, Change::Applied);
         assert_eq!(w.get(c).unwrap().fade_scale, 0.5);
     }
 
@@ -734,7 +735,7 @@ mod tests {
             let (mut w, c) = holding(vec![effect(1, TYPE_ALPHA, false, 0.5)]);
             let mut applied = effect(2, TYPE_ALPHA, false, 0.0);
             applied.engine.floats = floats.clone();
-            w.apply_native_numbers(c, &applied);
+            totals::recompute(&mut w, c, &applied, Change::Applied);
             assert_eq!(w.get(c).unwrap().fade_scale, 0.0, "floats {floats:?}");
         }
     }
@@ -744,7 +745,7 @@ mod tests {
     fn apply_alpha_on_a_placeable_stores_its_fade_scale() {
         let mut w = World::default();
         let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
-        w.apply_native_numbers(p, &effect(1, TYPE_ALPHA, false, 0.5));
+        totals::recompute(&mut w, p, &effect(1, TYPE_ALPHA, false, 0.5), Change::Applied);
         assert_eq!(w.get(p).unwrap().fade_scale, 0.5);
     }
 
@@ -754,7 +755,7 @@ mod tests {
     fn remove_alpha_stores_the_fade_scale_and_nothing_else() {
         let removed = effect(1, TYPE_ALPHA, false, 0.5);
         let (mut w, c) = holding(vec![removed.clone(), effect(2, TYPE_MOVEMENT_RATE, false, 0.75)]);
-        w.remove_native_numbers(c, &removed);
+        totals::recompute(&mut w, c, &removed, Change::Removed);
         let o = w.get(c).unwrap();
         assert_eq!(o.effects.len(), 2);
         assert!(o.effects.iter().all(|e| !e.invalid));
@@ -771,7 +772,7 @@ mod tests {
             effect(2, TYPE_MOVEMENT_RATE, true, 0.25),
             effect(3, TYPE_MOVEMENT_RATE_DEBUFF, true, 0.25),
         ]);
-        w.apply_native_numbers(c, &applied);
+        totals::recompute(&mut w, c, &applied, Change::Applied);
         assert_eq!(w.get(c).unwrap().creature.speed_multiplier, Some(0.5));
     }
 
@@ -782,7 +783,7 @@ mod tests {
         let mut w = World::default();
         let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         let before = format!("{:?}", w.get(p).unwrap());
-        w.apply_native_numbers(p, &effect(1, TYPE_MOVEMENT_RATE, false, 0.5));
+        totals::recompute(&mut w, p, &effect(1, TYPE_MOVEMENT_RATE, false, 0.5), Change::Applied);
         assert_eq!(format!("{:?}", w.get(p).unwrap()), before);
     }
 
@@ -795,7 +796,7 @@ mod tests {
         let removed = effect(1, TYPE_MOVEMENT_RATE, false, 0.5);
         w.get_mut(p).unwrap().effects = vec![removed.clone(), effect(2, TYPE_MOVEMENT_RATE, false, 0.25)].into();
         let before = format!("{:?}", w.get(p).unwrap());
-        w.remove_native_numbers(p, &removed);
+        totals::recompute(&mut w, p, &removed, Change::Removed);
         assert_eq!(format!("{:?}", w.get(p).unwrap()), before);
     }
 }

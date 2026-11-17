@@ -1479,7 +1479,7 @@ mod tests {
         for on in [1, 0] {
             w.get_mut(c).unwrap().effects = vec![crate::game::effects::EffectData {
                 id: 1,
-                kind: crate::game::combat::INTERACTIVE_EFFECT_TYPE,
+                kind: crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER,
                 duration_type: crate::game::effects::DURATION_INNATE,
                 ..Default::default()
             }]
@@ -1503,7 +1503,7 @@ mod tests {
                 .effects
                 .iter()
                 .filter(|e| {
-                    e.kind == crate::game::combat::INTERACTIVE_EFFECT_TYPE
+                    e.kind == crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER
                         && e.duration_type == crate::game::effects::DURATION_INNATE
                         && !e.invalid
                 })

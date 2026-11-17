@@ -2188,8 +2188,8 @@ mod removal_tests {
             ..Default::default()
         };
         w.get_mut(chest).unwrap().effects = vec![
-            innate(1, crate::game::combat::INTERACTIVE_EFFECT_TYPE),
-            innate(2, crate::game::combat::INTERACTIVE_EFFECT_TYPE + 1),
+            innate(1, crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER),
+            innate(2, crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER + 1),
         ]
         .into();
         let ids = |w: &World| {

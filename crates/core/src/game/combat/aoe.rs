@@ -1764,7 +1764,7 @@ mod tests {
         let mut functions = Functions::new(world);
         functions.scripts = Some(&mut scripts);
         functions.data = Some(&PERSISTENT);
-        crate::game::effects::expire_effects(&mut functions);
+        crate::game::effects::age::expire_effects(&mut functions);
         functions.log
     }
 

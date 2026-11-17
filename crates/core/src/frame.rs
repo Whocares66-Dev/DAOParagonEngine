@@ -12,7 +12,7 @@
 //! - V8a its `ObjectTimer` read: [`crate::ai::ai_slice::next_creature`];
 //! - V8b the ambient flag, the ambient clock and its AMBIENT_CONTINUE run at once ([`ambient_part`]), then the host's
 //!   twitch where the flag is set;
-//! - V8c the effects' ageing and the death ([`crate::game::effects::age_effects`]), the pending effect ([`crate::game::effects::animation::pending_effect`]);
+//! - V8c the effects' ageing and the death ([`crate::game::effects::age::age_effects`]), the pending effect ([`crate::game::effects::animation::pending_effect`]);
 //! - V8d a hidden corpse's decay ([`crate::game::combat::decay::decay_corpse_hidden`]);
 //! - V8e perception, in the modes that perceive ([`crate::game::combat::perception::perceive_one`]);
 //! - V8f the statue block: the party byte, the threat table, the roam check, `ClearTargetIfGone`, regeneration, the melee
@@ -279,7 +279,7 @@ fn statue_block_with(
 ) {
     let id = turn.id;
     // V8c: the effects (0x007A1800, from 0x006BE6F2) and the pending effect (0x006BE6FF-0x006BE76F).
-    crate::game::effects::age_effects(f, id);
+    crate::game::effects::age::age_effects(f, id);
     if let Some(data) = f.data {
         crate::game::effects::animation::pending_effect(f.world, id, data, host.playing(id));
     }
@@ -348,7 +348,7 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
                 id,
                 (f64::from(frame.frame_ms) * crate::ai::ai_slice::SECONDS_PER_MS) as f32,
             );
-            crate::game::effects::age_effects(f, id)
+            crate::game::effects::age::age_effects(f, id)
         }
         // Its effects holder (+0x70 slot +0x10, 0x007E4C43), the placeable's call, after the duration's countdown; an area of
         // effect whose duration is used up has destroyed itself and returned before it and the step.
@@ -356,11 +356,11 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
             if !crate::game::combat::aoe::update_area_of_effect(f, id, frame.frame_ms) {
                 return;
             }
-            crate::game::effects::age_effects(f, id);
+            crate::game::effects::age::age_effects(f, id);
         }
         // An item's update (`CCItem::Update` 0x00752B40): its `ObjectTimer` (0x00752B54), its effects holder (+0x70 slot
         // +0x10, `UpdateEffects` 0x007A1800, CALL at 0x00752B62), then `StepCommands` (0x00752B68).
-        Some(ObjectType::Item) => crate::game::effects::age_effects(f, id),
+        Some(ObjectType::Item) => crate::game::effects::age::age_effects(f, id),
         // A trigger's update has no effects holder call (`CCTrigger::Update` 0x00798DB0: `ObjectTimer`, `StepCommands`).
         _ => {}
     }
@@ -388,7 +388,7 @@ pub fn update_step(f: &mut Functions<'_>) -> bool {
         return false;
     };
     if let Some(area) = crate::world::transition::area_named(f.world, &tag) {
-        crate::game::effects::update_timer_and_effects(f, area); // CALL 0x006FA76A
+        crate::game::effects::age::age_area_effects(f, area); // CALL 0x006FA76A
     }
     f.world.area_cursor = cursor + 1;
     true

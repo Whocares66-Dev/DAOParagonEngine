@@ -1,45 +1,54 @@
-//! A holder's update of its effects: each effect aged in list order, the ended and the instant ones dropped.
+//! An effect's time: a holder's update of its effects.
+//!
+//! Effects do not end by themselves. Everything that holds effects (a creature, a placeable, an item, an area) updates
+//! them at its own turn in the frame, and that update is the only place where time passes for an effect, where a
+//! temporary effect runs out, and where an effect that is over leaves its holder's list. Until its holder's update an
+//! effect that was refused, or was ended by a script's removal, stays listed, marked invalid; every query passes over
+//! it, and the update is what drops it.
+//!
+//! What this holds: nothing but the effect's own time. A temporary effect keeps the moment it ends on the world's clock
+//! ([`EffectData::ends`]); the exe keeps instead the milliseconds elapsed, to which each update of the holder adds the
+//! holder's own timer step (`CGameEffect::AddElapsed` 0x0079F2A0). The two say the same while the holder's timer runs with
+//! the world's clock, and [`stop_time_for_inactive_creatures`] keeps them the same for a creature whose timer stands.
+//!
+//! One holder's update, in order ([`age_effects`], [`age_area_effects`]): each effect on its list is taken at its turn,
+//! in the order the effects were added, and treated whole before the next ([`age_one`]):
+//! 1. an invalid effect is dropped from the list, silently: no script hears of it;
+//! 2. a temporary effect whose time is up is ended, with all that an end does (its REMOVE_EFFECT event runs now, and
+//!    sees the list as the update has left it so far);
+//! 3. an interactive marker's shimmer is shown or hidden ([`super::shimmer::show_or_hide`]);
+//! 4. an effect that is invalid by now (the one step 2 has just ended) is dropped in this same update, and so is an
+//!    instant effect, which lives only from its apply to its holder's next update.
+//!
+//! Then, for a creature, its death is taken a step on ([`super::death::advance_death`]).
+//!
+//! A save writes how far into its duration each effect is, and a load turns that back into an end time
+//! ([`EffectData::saved_time_index`], [`EffectData::loaded_ends`]).
+//!
+//! In the exe: `SEffectsHolder::UpdateEffects` 0x007A1800 and `EffectsManager::Update` 0x007A1500, called by each class's
+//! own update (`CCCreature::Update` 0x006BE4B0, `CCPlaceable::Update` 0x0074DA40, `CCArea::UpdateTimerAndEffects`), with
+//! `EffectsManager::AgeEffect` 0x007A0B10 as the callback of its walk.
 
-use super::death::finish_death;
-use super::{DURATION_INSTANT, DURATION_TEMPORARY, EffectData, manager};
+use super::manager::{Callback, EffectFilter, Walked, place_of};
+use super::shimmer::{self, TYPE_INTERACTIVE_MARKER};
+use super::{DURATION_INSTANT, DURATION_TEMPORARY, EffectData};
 use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
-impl EffectData {
-    /// How far into its duration a save says the effect is (its TimeIndex): the duration less the time it has left on
-    /// the world's clock, never below 0; 0 for one with no end.
-    pub fn saved_time_index(&self, now: f64) -> f32 {
-        self.ends
-            .map_or(0.0, |end| (f64::from(self.duration) - (end - now)).max(0.0) as f32)
-    }
-
-    /// When an effect a save holds ends on the world's clock: a temporary one what is left of its duration from `now`
-    /// (the duration less its TimeIndex, never below 0); any other never.
-    pub fn loaded_ends(duration_type: i32, duration: f32, time_index: f32, now: f64) -> Option<f64> {
-        (duration_type == DURATION_TEMPORARY).then(|| now + f64::from((duration - time_index).max(0.0)))
-    }
-}
-
-/// One holder's update of its effects at its turn in the world pass (`SEffectsHolder::UpdateEffects` 0x007A1800 running
-/// `EffectsManager::Update` 0x007A1500, from `CCCreature::Update` 0x006BE4B0 or `CCPlaceable::Update` 0x0074DA40, through
-/// the holder +0x70's slot +0x10). `Update` walks the list with `AgeEffect` (0x007A0B10) through `ForEachMatchingEffect`
-/// (0x0079F5D0) and takes off, silently (`EffectList::RemoveEffect`, no REMOVE_EFFECT), each effect it answers 1 for: one
-/// listed invalid (`+0x48 == 1`: refused by its apply or by its script), and an INSTANT one once started (`+0x28 == 1` with
-/// +0x50 set), which its first age starts. One of duration type 2 whose time is up ends with its REMOVE_EFFECT (`EndEffect`
-/// 0x007A0A90), by the world's clock (`World::now`). Then, for a creature dying, its death ([`advance_death`]).
+/// One object's update of its effects, at its turn in the world's pass, and for a creature its death's next step.
 ///
-/// A holder's effects age in its own update alone (`AgeEffect` adding the update's `ObjectTimer` milliseconds): one the
-/// update does not reach this frame (sliced out, at level -1, inactive, a conversation's participant) keeps its effects,
-/// listed invalid and instant ones too, and its next update ends every one whose time has passed meanwhile, as the elapsed
-/// time it is given is all the time since its last. A creature's death's step and DEATH are its ExecuteEffect's (sub-action
-/// 51, 0x007AAC10, run by that same update), so a creature not updated (frozen by a conversation, `World::is_frozen`) gets
-/// its DEATH at its first update after.
+/// Nothing happens for an object whose update does not run this frame (sliced out, inactive, frozen by a conversation):
+/// its effects keep their place, invalid and instant ones too, and its next update ends every one whose time has passed
+/// meanwhile. A creature's death is advanced by this same update, so a creature that is not updated gets its DEATH at
+/// its first update after.
 ///
-/// An effect's first age starts it (+0x50 = 1, 0x007A0B71) unless its visual is not yet started (`IsVisualUnstarted`
-/// 0x0079F330: the handle +0x74 found in the VfxManager and the visual's +0x444 still 0); an INSTANT effect waits so for
-/// its visual before it is dropped. The host starts a visual on the frame it is asked (`World::instant_visuals`), so its
-/// first age finds it started.
+/// Stands for `SEffectsHolder::UpdateEffects` 0x007A1800 as `CCCreature::Update` 0x006BE4B0 and `CCPlaceable::Update`
+/// 0x0074DA40 call it (the holder's slot +0x10), and `EffectsManager::Update` 0x007A1500 under it.
+///
+/// Not ported: an effect's start (its started byte +0x50, set by its first update at 0x007A0B71 unless its visual has not
+/// begun, `IsVisualUnstarted` 0x0079F330). The host starts a visual on the frame it is asked, so here every effect is
+/// started by its first update, and an instant effect never waits for its visual before it is dropped.
 pub fn age_effects(functions: &mut Functions<'_>, holder: u32) {
     if !crate::game::creature_update::object_updates(functions.world, holder) {
         return;
@@ -50,89 +59,115 @@ pub fn age_effects(functions: &mut Functions<'_>, holder: u32) {
         .get(holder)
         .is_some_and(|o| o.kind == ObjectType::Creature)
     {
-        advance_death(functions, holder);
+        super::death::advance_death(functions, holder);
     }
 }
 
-/// An area's effects holder updated (`CCArea::UpdateTimerAndEffects`: `ObjectTimer::Update`, then slot 0x10 of the
-/// holder at area+0xCC, the same walk an object's holder makes). The area is no creature and has no update gate of its own:
-/// the call is unconditional.
-pub(crate) fn update_timer_and_effects(functions: &mut Functions<'_>, area: u32) {
+/// An area's update of the effects applied at locations in it (`CCArea::UpdateTimerAndEffects`: the same walk an
+/// object's holder makes). An area has no update gate of its own: it is updated every frame the world's pass runs.
+pub(crate) fn age_area_effects(functions: &mut Functions<'_>, area: u32) {
     age_listed(functions, area);
 }
 
-/// `EffectsManager::Update` (0x007A1500): the manager's walk over the holder's list with no matcher (`ForEachMatchingEffect`
-/// 0x0079F5D0, the list as it stood when the walk began) and `AgeEffect` (0x007A0B10, [`age_effect`]) as its callback: each
-/// effect's whole update at its turn, in list order, the walk taking off at once each one answered 1.
+/// Every effect the holder lists, aged at its turn in list order ([`age_one`]); the walk takes each one off the list at
+/// once when its age says so (`EffectsManager::Update` 0x007A1500: `ForEachMatchingEffect` 0x0079F5D0 with no matcher).
 fn age_listed(functions: &mut Functions<'_>, holder: u32) {
-    functions.for_each_matching_effect(holder, &manager::EffectFilter::default(), manager::Callback::Age, true);
+    functions.for_each_matching_effect(holder, &EffectFilter::default(), Callback::Age, true);
 }
 
-/// `EffectsManager::AgeEffect` (0x007A0B10) on the holder's effect at `at`, in the exe's order:
-/// - an effect listed invalid (+0x48 == 1, 0x007A0B28) is answered 1 with nothing done: the walk drops it, silently;
-/// - a temporary effect whose time is up (0x007A0BA6) is ended (`EndEffect` 0x007A0A90, CALL at 0x007A0BAC), its
-///   REMOVE_EFFECT run now, with the list as the walk has left it so far;
-/// - a type 2 effect's visual is shown or hidden (0x007A0BB1, [`super::shimmer::age_type_2_visual`]);
-/// - the answer is 1 for an effect invalid by now (0x007A0BF6: the one just ended leaves in this same update) and for a
-///   started instant one (0x007A0C02), else 3.
+/// What an update reads of a listed effect.
+#[derive(Clone, Copy)]
+struct Aged {
+    invalid: bool,
+    is_marker: bool,
+    is_instant: bool,
+    ends: Option<f64>,
+}
+
+impl Aged {
+    /// The holder's effect `id`, which the walk found at `at`, as it is listed now; none once it is gone.
+    fn read(world: &World, holder: u32, id: i32, at: usize) -> Option<Aged> {
+        let place = place_of(world, holder, id, at)?;
+        let e = &world.get(holder)?.effects.with_invalid()[place];
+        Some(Aged {
+            invalid: e.invalid,
+            is_marker: e.kind == TYPE_INTERACTIVE_MARKER,
+            is_instant: e.duration_type == DURATION_INSTANT,
+            ends: e.ends,
+        })
+    }
+}
+
+/// One effect's turn in its holder's update: the four steps of the module's head, in that order. The answer tells the
+/// walk whether the effect leaves the list now.
 ///
-/// The start (+0x50, 0x007A0B36..0x007A0B71) is the host's: it starts a visual on the frame it is asked and fits the duration
-/// to it (`EffectData::visual_fitted`), so an instant effect's first age finds it started. The time is the world clock's
-/// end time ([`EffectData::ends`]) where the exe adds the holder's timer step to the elapsed time (0x007A0B8E).
+/// Stands for `EffectsManager::AgeEffect` 0x007A0B10: an invalid effect answered 1 at 0x007A0B28; the due one ended by
+/// `EndEffect` 0x007A0A90 (called at 0x007A0BAC); the marker's step from 0x007A0BB1; the answer 1 for an effect invalid by
+/// now (0x007A0BF6) and for a started instant one (0x007A0C02), else 3.
 ///
-/// Not ported: the type 2 step is not asked of an effect this age has just ended (the exe tests no validity at 0x007A0BB1, so
-/// a temporary type 2 effect would have its visual made again as it ends); the engine's type 2 effects are innate
-/// (`AddInteractiveEffect` 0x0069B900), which never end here.
-pub(crate) fn age_effect(functions: &mut Functions<'_>, holder: u32, id: i32, at: usize) -> manager::Walked {
-    use manager::Walked;
-    // What the age reads of the listed effect: its invalid word, type, duration type and end time.
-    let read = |world: &World| {
-        let p = manager::place_of(world, holder, id, at)?;
-        let e = &world.get(holder)?.effects.list[p];
-        Some((e.invalid, e.kind, e.duration_type, e.ends))
-    };
-    let Some((invalid, kind, _, ends)) = read(functions.world) else {
+/// Not ported: the marker's step is not run for a marker this update has just ended (the exe tests no validity at
+/// 0x007A0BB1, so a temporary marker would have its visual made again as it ends); the markers the engine makes are
+/// innate (`AddInteractiveEffect` 0x0069B900) and never end here.
+pub(super) fn age_one(functions: &mut Functions<'_>, holder: u32, id: i32, at: usize) -> Walked {
+    let Some(effect) = Aged::read(functions.world, holder, id, at) else {
         return Walked::Keep;
     };
-    if invalid {
-        return Walked::Drop; // 0x007A0B28
+    if effect.invalid {
+        return Walked::Drop;
     }
-    if ends.is_some_and(|t| t <= functions.world.now) {
-        functions.end_effect(holder, id, true); // CALL 0x007A0BAC
+    if effect.ends.is_some_and(|end| end <= functions.world.now) {
+        functions.end_effect(holder, id, true);
     }
-    if kind == super::shimmer::TYPE_2 {
-        super::shimmer::age_type_2_visual(functions.world, holder, id); // 0x007A0BB1
+    if effect.is_marker {
+        shimmer::show_or_hide(functions.world, holder, id);
     }
-    match read(functions.world) {
-        // 0x007A0BF6 (invalid by now), 0x007A0C02 (a started instant one).
-        Some((invalid, _, duration_type, _)) if invalid || duration_type == DURATION_INSTANT => Walked::Drop,
+    match Aged::read(functions.world, holder, id, at) {
+        Some(now) if now.invalid || now.is_instant => Walked::Drop,
         _ => Walked::Keep,
     }
 }
 
-/// A dying creature's death after its effects' ageing: brought down to health 0 ([`Functions::drop_dying_health`]) where
-/// time runs for it, and finished ([`finish_death`]) once its step is out and its own update runs.
-fn advance_death(functions: &mut Functions<'_>, creature: u32) {
-    let Some(due) = functions
-        .world
-        .dying
-        .iter()
-        .find(|d| d.creature == creature)
-        .map(|d| d.due)
-    else {
+/// Time stands for the effects of an inactive creature: called by the host each frame with the frame's `seconds`, it
+/// moves their end times on by as much, so that none of the time the creature spends inactive counts against them.
+///
+/// The exe needs no such step: an inactive creature's update does not run (+0x2C5 clear), and its timer is updated at
+/// each change of that byte (`CCObject::SetActive` 0x00698CD0 runs `ObjectTimer::Update`), so the timer step that
+/// `AgeEffect` 0x007A0B10 adds after a reactivation counts from the reactivation. Here the end times are on the world's
+/// clock, which runs on, so they are moved with it. Not in a held world, whose clock stands.
+pub fn stop_time_for_inactive_creatures(world: &mut World, seconds: f32) {
+    if world.world_held() || seconds <= 0.0 {
         return;
-    };
-    if !functions.world.update_held(creature) {
-        functions.drop_dying_health(creature);
     }
-    let runs = crate::game::creature_update::object_updates(functions.world, creature); // the tick 0x007AB313
-    if due.is_some_and(|t| functions.world.now >= t) && runs {
-        finish_death(functions, creature);
+    for id in world.ids() {
+        if let Some(o) = world
+            .get_mut(id)
+            .filter(|o| o.kind == ObjectType::Creature && !o.active)
+        {
+            for ends in o.effects.with_invalid_mut().iter_mut().filter_map(|e| e.ends.as_mut()) {
+                *ends += f64::from(seconds);
+            }
+        }
     }
 }
 
-/// Every holder's ageing in the pass's order so far, then the rest by id, then every death: what a test of the effects runs
-/// in place of the whole loop ([`crate::world_update`]).
+/// An effect's time in a save.
+impl EffectData {
+    /// How far into its duration a save says the effect is (its TimeIndex, in seconds): the duration less the time it
+    /// has left on the world's clock, never below 0; 0 for an effect with no end.
+    pub fn saved_time_index(&self, now: f64) -> f32 {
+        self.ends
+            .map_or(0.0, |end| (f64::from(self.duration) - (end - now)).max(0.0) as f32)
+    }
+
+    /// When an effect read from a save ends on the world's clock: a temporary one after what is left of its duration
+    /// from `now` (the duration less its TimeIndex, never below 0); any other never.
+    pub fn loaded_ends(duration_type: i32, duration: f32, time_index: f32, now: f64) -> Option<f64> {
+        (duration_type == DURATION_TEMPORARY).then(|| now + f64::from((duration - time_index).max(0.0)))
+    }
+}
+
+/// Every holder's update in the pass's order, then every death's step: what a test of the effects runs in place of the
+/// whole frame ([`crate::frame`]).
 #[cfg(test)]
 pub(crate) fn expire_effects(functions: &mut Functions<'_>) {
     for holder in functions.world.update_order() {
@@ -142,26 +177,6 @@ pub(crate) fn expire_effects(functions: &mut Functions<'_>) {
     }
     let dying: Vec<u32> = functions.world.dying.iter().map(|d| d.creature).collect();
     for creature in dying {
-        advance_death(functions, creature);
-    }
-}
-
-/// An inactive creature's effects held for the frame's `seconds`: its update does not run (+0x2C5 clear) and
-/// `CCObject::SetActive` (0x00698CD0) runs `ObjectTimer::Update` on each change of the byte, so the timer counts from the
-/// reactivation and the time it spends inactive is never added to its effects' elapsed time (`AgeEffect` 0x007A0B10). The
-/// ends are kept on the world clock, so they move on with it. Not in a held world, whose clock stands.
-pub fn hold_inactive_effects(world: &mut World, seconds: f32) {
-    if world.world_held() || seconds <= 0.0 {
-        return;
-    }
-    for id in world.ids() {
-        if let Some(o) = world
-            .get_mut(id)
-            .filter(|o| o.kind == ObjectType::Creature && !o.active)
-        {
-            for ends in o.effects.list.iter_mut().filter_map(|e| e.ends.as_mut()) {
-                *ends += f64::from(seconds);
-            }
-        }
+        super::death::advance_death(functions, creature);
     }
 }

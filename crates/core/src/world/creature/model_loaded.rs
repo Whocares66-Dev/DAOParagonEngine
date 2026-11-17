@@ -42,7 +42,7 @@ pub fn on_created(f: &mut Functions, creature: u32) {
         .get(creature)
         .is_some_and(|o| crate::game::effects::has_top_death_effect(o, false))
     {
-        f.add_interactive_effect(creature); // CALL 0x0069B900 at 0x006C212D
+        f.add_marker(creature); // CALL 0x0069B900 at 0x006C212D
     }
 }
 

@@ -1908,16 +1908,16 @@ mod commands_tests {
                 .find(|e| e.kind == 2)
                 .unwrap()
                 .clone();
-            assert_eq!(e.ints.first(), Some(&TYPE_2_ROW));
+            assert_eq!(e.ints.first(), Some(&SHIMMER_ROW));
             let handed = std::mem::take(&mut w.applied_visuals);
             (
                 e.engine.ints.get(2).copied().unwrap_or(0),
-                handed == [(c, e.id, TYPE_2_ROW)],
+                handed == [(c, e.id, SHIMMER_ROW)],
             )
         };
-        use crate::game::effects::apply::TYPE_2_ROW;
+        use crate::game::effects::shimmer::SHIMMER_ROW;
         assert_eq!(shown(&mut w, false), (0, false));
-        assert_eq!(shown(&mut w, true), (TYPE_2_ROW, true));
+        assert_eq!(shown(&mut w, true), (SHIMMER_ROW, true));
     }
 
     /// `CSSubActionHandler::RemoveTemporaryTrees` (0x007A2110): a creature owner is done (1, 0x007A21DD) with its tree change; any

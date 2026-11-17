@@ -111,7 +111,7 @@ pub(crate) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) 
     };
     // `CCObject::AddInteractiveEffect` on the creature (0x006A92F2), first: its slot 0x94 decides (a dead, interactive creature
     // with something to loot shows the marker).
-    f.add_interactive_effect(creature);
+    f.add_marker(creature);
     let world = &mut *f.world;
     if let Some(o) = world.get_mut(creature) {
         o.state.insert("body_bag", bag as i32);

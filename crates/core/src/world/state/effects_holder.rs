@@ -13,5 +13,5 @@ pub enum HolderEffects {
     Remove,
     Resume,
     RemoveSync,
-    StopType2Visuals,
+    HideMarker,
 }

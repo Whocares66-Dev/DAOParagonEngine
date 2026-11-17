@@ -1,7 +1,7 @@
 //! The effects area's contract, asked at its boundary: the ten properties of the area's page (the effects as the exe has
 //! them, GOG 1.05), each in the page's own order. A test applies and removes effects as a script does (the script
 //! commands), runs the holder's update as its object's update does (`SEffectsHolder::UpdateEffects` 0x007A1800,
-//! [`super::age_effects`]), writes a creature's health as its stats do (`OnHealthChanged` 0x006BC4B0), and reads what a
+//! [`super::age::age_effects`]), writes a creature's health as its stats do (`OnHealthChanged` 0x006BC4B0), and reads what a
 //! script, the holder's own event script, or the host is given. None reads a helper's internals. Where today's code does
 //! not do what the exe does, the test asserts the exe's behaviour and is ignored with what must change.
 //!
@@ -205,7 +205,7 @@ fn update(w: &mut World, data: Option<&dyn Data>, holder: u32) -> Vec<String> {
     let mut f = Functions::new(w);
     f.scripts = Some(&mut scripts);
     f.data = data;
-    super::age_effects(&mut f, holder);
+    super::age::age_effects(&mut f, holder);
     std::mem::take(&mut f.log)
 }
 
@@ -409,7 +409,7 @@ fn p3_the_time_a_temporary_effect_counts_is_its_holders_not_the_worlds() {
     w.set_active(c, false);
     assert!(requested(&mut w, None).is_empty());
     // Ten seconds of frames, as the host runs them for a world whose clock goes on.
-    super::hold_inactive_effects(&mut w, 10.0);
+    super::age::stop_time_for_inactive_creatures(&mut w, 10.0);
     w.now = 10.0;
     w.set_active(c, true);
     assert!(requested(&mut w, None).is_empty());

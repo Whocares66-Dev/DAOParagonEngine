@@ -223,12 +223,12 @@ fn remove_innate_type_2_effects_leaves_an_invalid_one() {
         ..Default::default()
     };
     w.get_mut(c).unwrap().effects = vec![
-        innate(1, INTERACTIVE_EFFECT_TYPE, false),
-        innate(2, INTERACTIVE_EFFECT_TYPE, true),
-        innate(3, INTERACTIVE_EFFECT_TYPE + 1, false),
+        innate(1, crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER, false),
+        innate(2, crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER, true),
+        innate(3, crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER + 1, false),
     ]
     .into();
-    remove_innate_type_2_effects(&mut Functions::new(&mut w), c);
+    Functions::new(&mut w).remove_markers(c);
     // The ended one is listed invalid until the holder's update, beside the one that was invalid before.
     let valid: Vec<i32> = w
         .get(c)
@@ -10406,7 +10406,9 @@ fn interactive_markers(w: &World, o: u32) -> usize {
     listed
         .iter()
         .filter(|e| {
-            e.kind == INTERACTIVE_EFFECT_TYPE && e.duration_type == crate::game::effects::DURATION_INNATE && !e.invalid
+            e.kind == crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER
+                && e.duration_type == crate::game::effects::DURATION_INNATE
+                && !e.invalid
         })
         .count()
 }
@@ -10450,7 +10452,7 @@ fn for_script_spawn_body_bag_0x006a91e0_makes_the_bag_interactive_through_set_ob
     assert_eq!(interactive_markers(&w, bag), 0, "an empty bag shows none");
     w.get_mut(bag).unwrap().effects = vec![crate::game::effects::EffectData {
         id: 9001,
-        kind: INTERACTIVE_EFFECT_TYPE,
+        kind: crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER,
         duration_type: crate::game::effects::DURATION_INNATE,
         ..Default::default()
     }]

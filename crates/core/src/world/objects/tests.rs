@@ -5613,7 +5613,7 @@ fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
     let (target, e) = &world.instant_visuals[0];
     assert_eq!((*target, e.ints.as_slice(), e.creator), (c, &[1514][..], c));
     // Listed as every effect is (0x007A1920), it is gone at the holder's next age (0x007A0B10).
-    crate::game::effects::expire_effects(&mut Functions::new(&mut world));
+    crate::game::effects::age::expire_effects(&mut Functions::new(&mut world));
     assert!(world.get(c).unwrap().effects.is_empty());
 }
 

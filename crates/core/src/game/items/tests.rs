@@ -13615,7 +13615,7 @@ fn set_object_property_0x0066be50_item_damaged_leaves_a_worn_item() {
 /// `RemoveInnateType2Effects` 0x0069B830 ends them).
 fn interactive_markers(w: &World, o: u32) -> usize {
     let innate = crate::game::effects::DURATION_INNATE;
-    let marker = crate::game::combat::INTERACTIVE_EFFECT_TYPE;
+    let marker = crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER;
     let listed = &w.get(o).unwrap().effects;
     listed
         .iter()
@@ -13627,7 +13627,7 @@ fn interactive_markers(w: &World, o: u32) -> usize {
 fn stale_marker() -> crate::game::effects::EffectData {
     crate::game::effects::EffectData {
         id: 9001,
-        kind: crate::game::combat::INTERACTIVE_EFFECT_TYPE,
+        kind: crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER,
         duration_type: crate::game::effects::DURATION_INNATE,
         ..Default::default()
     }

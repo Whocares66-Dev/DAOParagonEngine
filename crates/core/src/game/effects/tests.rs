@@ -764,7 +764,7 @@ fn age_effect_0x007a0b10_keeps_a_valid_effect_that_is_not_instant() {
 /// answers it as listed.
 fn type_2_held(w: &mut World, c: u32, duration_type: i32, shimmer_on: bool) -> EffectData {
     w.interface.loot_shimmer = shimmer_on;
-    let mut e = held(super::apply::TYPE_2, duration_type, 0, c, FIRST_ID);
+    let mut e = held(super::shimmer::TYPE_INTERACTIVE_MARKER, duration_type, 0, c, FIRST_ID);
     e.ints = vec![77];
     Functions::new(w).hold_effect(c, e);
     w.get(c).unwrap().effects.last().unwrap().clone()
@@ -778,7 +778,11 @@ fn apply_effect_type_2_0x007a01a0_writes_its_row_into_int_0_either_way() {
         let mut w = World::default();
         let c = creature(&mut w, "");
         let e = type_2_held(&mut w, c, DURATION_INNATE, shimmer_on);
-        assert_eq!(e.ints.first(), Some(&super::apply::TYPE_2_ROW), "option {shimmer_on}");
+        assert_eq!(
+            e.ints.first(),
+            Some(&super::shimmer::SHIMMER_ROW),
+            "option {shimmer_on}"
+        );
     }
 }
 
@@ -799,13 +803,13 @@ fn apply_effect_type_2_0x007a01a0_starts_no_visual_with_the_option_off() {
 /// visual of the row made on the holder (engine int 2 the row) and handed to the host; the effect valid.
 #[test]
 fn apply_effect_type_2_0x007a01a0_starts_its_visual_with_the_option_on() {
-    use super::apply::TYPE_2_ROW;
+    use super::shimmer::SHIMMER_ROW;
     let mut w = World::default();
     let c = creature(&mut w, "");
     let e = type_2_held(&mut w, c, DURATION_INNATE, true);
     assert!(!e.invalid);
-    assert_eq!(e.engine.ints.get(2), Some(&TYPE_2_ROW));
-    assert_eq!(w.applied_visuals, [(c, FIRST_ID, TYPE_2_ROW)]);
+    assert_eq!(e.engine.ints.get(2), Some(&SHIMMER_ROW));
+    assert_eq!(w.applied_visuals, [(c, FIRST_ID, SHIMMER_ROW)]);
 }
 
 /// `ApplyEffectType2` (0x007A01A0) answers `ApplyVisualEffect`'s refusal, 1 (0x007A00E4: an instant visual its holder's
@@ -1418,7 +1422,7 @@ fn expire(world: &mut World) -> Vec<String> {
     let mut scripts = table();
     let mut functions = Functions::new(world);
     functions.scripts = Some(&mut scripts);
-    expire_effects(&mut functions);
+    age::expire_effects(&mut functions);
     functions.log
 }
 
@@ -4744,7 +4748,7 @@ fn a_placeables_movement_rate_slot_ignores_the_rate() {
 fn apply_camera_shake_0x0079f300_hands_a_temporary_shake_to_its_holder() {
     let mut world = World::default();
     let c = creature(&mut world, "");
-    let mut shake = held(super::manager::TYPE_CAMERA_SHAKE, DURATION_TEMPORARY, 0, c, 2);
+    let mut shake = held(super::apply::TYPE_CAMERA_SHAKE, DURATION_TEMPORARY, 0, c, 2);
     shake.duration = 1.5;
     shake.floats = vec![1.0, 2.0, 0.5, 0.25];
     Functions::new(&mut world).hold_effect(c, shake);
@@ -4762,7 +4766,7 @@ fn apply_camera_shake_0x0079f300_hands_a_temporary_shake_to_its_holder() {
 fn apply_camera_shake_0x0079f300_a_temporary_shake_stays_valid_and_listed() {
     let mut world = World::default();
     let c = creature(&mut world, "");
-    let mut shake = held(super::manager::TYPE_CAMERA_SHAKE, DURATION_TEMPORARY, 0, c, 2);
+    let mut shake = held(super::apply::TYPE_CAMERA_SHAKE, DURATION_TEMPORARY, 0, c, 2);
     shake.duration = 1.0;
     Functions::new(&mut world).hold_effect(c, shake);
     let effects = &world.get(c).unwrap().effects;
@@ -4882,7 +4886,7 @@ fn effects_age_in_their_creatures_own_update() {
         ..EffectData::default()
     });
     world.get_mut(c).unwrap().active = false;
-    hold_inactive_effects(&mut world, 5.0);
+    age::stop_time_for_inactive_creatures(&mut world, 5.0);
     world.now = 7.0;
     world.get_mut(c).unwrap().active = true;
     expire(&mut world);
@@ -6378,7 +6382,7 @@ fn remove_item_vfx_0x006747f0_removes_nothing_from_what_is_no_item() {
 fn remove_item_vfx_0x006747f0_removes_only_the_visual_effect_of_that_id() {
     let mut world = World::default();
     let item = item_holding_visuals(&mut world, &[FIRST_ID, SECOND_ID]);
-    let other = held(super::apply::TYPE_2, DURATION_PERMANENT, 0, item, 3);
+    let other = held(super::shimmer::TYPE_INTERACTIVE_MARKER, DURATION_PERMANENT, 0, item, 3);
     Functions::new(&mut world).hold_effect(item, other);
     // hold_visual's row is 77: no effect has that id.
     Functions::new(&mut world).remove_item_visual_effects(item, Some(77));
@@ -6477,7 +6481,7 @@ fn remove_all_item_vfxs_0x006748e0_removes_nothing_from_what_is_no_item() {
 fn remove_all_item_vfxs_0x006748e0_removes_every_visual_effect_and_no_other_type() {
     let mut world = World::default();
     let item = item_holding_visuals(&mut world, &[FIRST_ID, SECOND_ID, 7]);
-    let other = held(super::apply::TYPE_2, DURATION_PERMANENT, 0, item, 3);
+    let other = held(super::shimmer::TYPE_INTERACTIVE_MARKER, DURATION_PERMANENT, 0, item, 3);
     Functions::new(&mut world).hold_effect(item, other);
     Functions::new(&mut world).remove_item_visual_effects(item, None);
     assert_eq!(ids_on(&world, item), [3]);
@@ -6613,7 +6617,7 @@ fn stop_all_effect_visuals_0x007a0750_passes_over_an_invalid_effect() {
 fn stop_all_effect_visuals_0x007a0750_leaves_an_effect_with_no_visual_made() {
     let mut world = World::default();
     let c = creature(&mut world, "");
-    hold_started_visual(&mut world, c, super::manager::TYPE_MOVEMENT_RATE, FIRST_ID);
+    hold_started_visual(&mut world, c, super::totals::TYPE_MOVEMENT_RATE, FIRST_ID);
     let mut unmade = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, SECOND_ID);
     unmade.ints = vec![VISUAL_ROW];
     world.get_mut(c).unwrap().effects.push(unmade);

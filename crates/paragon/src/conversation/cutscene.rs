@@ -64,7 +64,7 @@
 //!   ([`Playing::lod_position`]), and a follower's animations are cut down by table 289 (0x007E33C0). Its mode's Enter also
 //!   clears type-2 effects' visuals in the area (0x007F2FF0, core's `World::switch_mode`): type 2 is the engine's own
 //!   interactive shimmer (`CCObject::AddInteractiveEffect` 0x0069B900 adds it, innate), whose visual each age of its holder
-//!   makes again once the mode is neither (`AgeEffect` 0x007A0B10, core's `age_type_2_visuals`).
+//!   makes again once the mode is neither (`AgeEffect` 0x007A0B10, core's `shimmer::show_or_hide`).
 //!
 //! - A clip's events are its sounds alone, and only a mapped creature's: each update of a live animation action sets its
 //!   clips' times, firing the events they passed, and dispatches the sounds among them to the creature (0x007DB400 into

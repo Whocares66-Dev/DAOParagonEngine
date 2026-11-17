@@ -450,21 +450,21 @@ impl World {
     /// (0x00692980): each object of the module's current area (`CurrentArea` 0x005FE470, the caller's:
     /// [`crate::game::party::selection::current_area`]) that its slot 0x94 (`ShouldShowInteractiveEffect`, `CALL EAX` at 0x007F309D)
     /// answers for has the visuals of its valid type 2 effects stopped (`StopEffectVisualsMatching` 0x007A07F0 with
-    /// `TypeIs` 2, CALL at 0x007F30E3: [`crate::game::effects::apply::stop_type_2_visuals`]). An object the slot answers false
+    /// `TypeIs` 2, CALL at 0x007F30E3: [`crate::game::effects::shimmer::hide`]). An object the slot answers false
     /// for keeps its visuals (`JZ` at 0x007F30A1). The slot by class:
     /// - a creature's (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840,
     ///   [`crate::world::creature::effect_queries::creature_should_show_interactive_effect`]) is answered from the world, so its visuals
     ///   are stopped here: a lootable corpse's, a live creature's never;
     /// - a placeable's (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) asks its state's primary action of the
     ///   placeable state table, which the world does not hold: one holding a valid type 2 effect has the stop asked of its
-    ///   holder ([`HolderEffects::StopType2Visuals`]), and the host runs the slot and the stop with the tables
+    ///   holder ([`HolderEffects::HideMarker`]), and the host runs the slot and the stop with the tables
     ///   ([`crate::game::effects::apply_requested_effects`]), as it does a deactivation's sync effects;
     /// - any other class's is `CCObject`'s `ReturnFalse` (0x005C5E80): nothing of it is stopped.
     ///
     /// The exe's list is the area's +0x690, here the objects whose area is this one (the same set unless an object's area
     /// field and that list differ, which nothing makes).
     ///
-    /// [`HolderEffects::StopType2Visuals`]: crate::world::state::effects_holder::HolderEffects::StopType2Visuals
+    /// [`HolderEffects::HideMarker`]: crate::world::state::effects_holder::HolderEffects::HideMarker
     pub(crate) fn clear_type2_effect_visuals_in_area(&mut self, area: u32) {
         let objects: Vec<(u32, ObjectType)> = self
             .objects
@@ -477,11 +477,11 @@ impl World {
                 ObjectType::Creature
                     if crate::world::creature::effect_queries::creature_should_show_interactive_effect(self, id) =>
                 {
-                    crate::game::effects::apply::stop_type_2_visuals(self, id);
+                    crate::game::effects::shimmer::hide(self, id);
                 }
-                ObjectType::Placeable if !crate::game::effects::apply::valid_type_2_effects(self, id).is_empty() => {
+                ObjectType::Placeable if crate::game::effects::shimmer::has_marker(self, id) => {
                     self.effects_requests
-                        .push((id, crate::world::state::effects_holder::HolderEffects::StopType2Visuals));
+                        .push((id, crate::world::state::effects_holder::HolderEffects::HideMarker));
                 }
                 _ => {}
             }
@@ -740,7 +740,7 @@ mod tests {
         Functions::new(&mut w).anim_event_vfx_instant(c, "3");
         assert_eq!(w.instant_visuals.len(), 1);
         assert_eq!(w.instant_visuals[0].0, c);
-        crate::game::effects::expire_effects(&mut Functions::new(&mut w));
+        crate::game::effects::age::expire_effects(&mut Functions::new(&mut w));
         assert!(w.get(c).unwrap().effects.is_empty());
         assert!(w.get(other).unwrap().effects.is_empty());
     }
@@ -2185,7 +2185,7 @@ mod clear_type2_effect_visuals_in_area_tests {
             w.get_mut(p).unwrap().effects = vec![shimmer(1)].into();
             w.switch_mode_at_once(GameMode::Dialog, true);
             assert!(
-                w.effects_requests.contains(&(p, HolderEffects::StopType2Visuals)),
+                w.effects_requests.contains(&(p, HolderEffects::HideMarker)),
                 "action {action}"
             );
             drain(&mut w);
@@ -2314,13 +2314,10 @@ mod clear_type2_effect_visuals_in_area_tests {
             }
             w.switch_mode_at_once(GameMode::Explore, true);
             assert_eq!(stopped(&w, c), [false], "explore's enter stops none");
-            assert!(!w.effects_requests.contains(&(p, HolderEffects::StopType2Visuals)));
+            assert!(!w.effects_requests.contains(&(p, HolderEffects::HideMarker)));
             w.switch_mode_at_once(mode, true);
             assert_eq!(stopped(&w, c), [true], "{mode:?}");
-            assert!(
-                w.effects_requests.contains(&(p, HolderEffects::StopType2Visuals)),
-                "{mode:?}"
-            );
+            assert!(w.effects_requests.contains(&(p, HolderEffects::HideMarker)), "{mode:?}");
             drain(&mut w);
             assert_eq!(stopped(&w, p), [true], "{mode:?}");
         }

@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn set_object_active_0x006618b0_an_animated_deactivation_ends_the_interactive_marker() {
         use crate::scripting::commands::names::SET_OBJECT_ACTIVE;
-        const MARKER: i32 = crate::game::combat::INTERACTIVE_EFFECT_TYPE;
+        const MARKER: i32 = crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(c).unwrap().effects = vec![crate::game::effects::EffectData {

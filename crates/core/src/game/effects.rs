@@ -17,10 +17,6 @@ use crate::math::Vec3;
 pub mod age;
 pub mod animation;
 pub(crate) mod apply;
-#[cfg(test)]
-pub(crate) use age::expire_effects;
-pub(crate) use age::update_timer_and_effects;
-pub use age::{age_effects, hold_inactive_effects};
 pub(crate) use apply::{
     apply_all_effects, has_top_death_effect, request_equipped_items_effects_active, request_resume_effects,
     set_equipped_items_effects_active, stop_all_effect_visuals,
@@ -719,7 +715,7 @@ pub fn visual_of(e: &crate::game::effects::EffectData) -> Option<i64> {
         EFFECT_TYPE_AOE => e.ints.get(2).filter(|&&r| r > 0).map(|&r| i64::from(r)),
         // The shimmer's, where its visual is made (engine int 2 the row `ApplyVisualEffect` 0x007A00A0 copied there): with the
         // LootShimmer option off none is, though its int 0 holds the row all the same (`ApplyEffectType2` 0x007A01A0).
-        shimmer::TYPE_2 => e
+        shimmer::TYPE_INTERACTIVE_MARKER => e
             .engine
             .ints
             .get(START_VISUAL_INT)

@@ -146,7 +146,7 @@ pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
 /// bag stays (the creature's destroy leaves it, `World::destroy`). The bag is then dressed as the corpse (0x007526F0,
 /// `init_body_bag_from_creature`): its model, the corpse's facing and the ground under it. The step's last call,
 /// `CCObject::AddInteractiveEffect` (0x0069B900, CALL 0x006B995B) on the bag, gives a bag that now holds loot its
-/// interactive shimmer, the innate type 2 effect (`Functions::add_interactive_effect`). The bag is the one recorded
+/// interactive shimmer, the innate type 2 effect (`Functions::add_marker`). The bag is the one recorded
 /// (+0x790), whose own link (+0x664) is this creature (`ForScript_SpawnBodyBag` 0x006A91E0 writes both, and a save keeps
 /// both), so the loot moved (`fill_body_bag`, by the bag's link) is this creature's.
 fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
@@ -170,7 +170,7 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
     if let Some(bag) = bag {
         crate::game::items::loot::fill_body_bag(f, bag);
         init_body_bag_from_creature(f, bag, creature);
-        f.add_interactive_effect(bag); // CALL 0x006B995B
+        f.add_marker(bag); // CALL 0x006B995B
     }
 }
 

@@ -4,8 +4,8 @@
 use super::animation::{DEATH_PRIORITY, PARALYZE_FLAGS, PARALYZE_PRIORITY, TYPE_PARALYZE};
 use super::death::{TYPE_SIMULATE_DEATH, get_death_animation};
 use super::manager::{EffectFilter, Test, Walked};
-use super::shimmer::make_type_2_visual;
-pub(crate) use super::shimmer::{TYPE_2, TYPE_2_ROW, stop_type_2_visuals, valid_type_2_effects};
+use super::shimmer::{self, MarkerApplied, TYPE_INTERACTIVE_MARKER};
+use super::totals::{self, Change};
 use super::{
     DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData, LAST_NATIVE,
     TABLE_EFFECTS, TYPE_AOE, TYPE_DEATH, TYPE_UPKEEP, TYPE_VISUAL_EFFECT, VALUE_MODIFIER, put,
@@ -153,14 +153,15 @@ pub(crate) fn had_picture(e: &EffectData) -> bool {
 
 /// The types whose remove handler is `RemoveVisualEffect` (0x007A0150), in the manager's table (`InitHandlerTables` 0x007A1820): 2
 /// and the visual effect, 4.
-pub(super) const VISUAL_HANDLER_TYPES: [i32; 2] = [TYPE_2, TYPE_VISUAL_EFFECT];
+pub(super) const VISUAL_HANDLER_TYPES: [i32; 2] = [TYPE_INTERACTIVE_MARKER, TYPE_VISUAL_EFFECT];
 
 /// The types whose remove handler in the manager's table (`InitHandlerTables` 0x007A1820) stops the effect's visual
 /// (`RemoveVisualEffect` 0x007A0150): 2 (0x007A0200, a jump to it, stored at 0x007A187A), 4 (0x007A188D), the area of effect, 5
 /// (`RemoveAreaOfEffect` 0x007A0520, CALL at 0x007A0598, stored at 0x007A18A0) and the paralysis, 8 (`RemoveParalyze` 0x007A05F0,
 /// CALL at 0x007A05FA, stored at 0x007A18D9). Types 1 and 6 have `ReturnTrue` (0x007A1867, 0x007A18B3), 7 the death's
 /// 0x007A1410, 9 and 11 `RemoveMovementRate` and 10 `RemoveAlpha`, none of which stops a visual.
-pub(super) const VISUAL_REMOVE_HANDLER_TYPES: [i32; 4] = [TYPE_2, TYPE_VISUAL_EFFECT, TYPE_AOE, TYPE_PARALYZE];
+pub(super) const VISUAL_REMOVE_HANDLER_TYPES: [i32; 4] =
+    [TYPE_INTERACTIVE_MARKER, TYPE_VISUAL_EFFECT, TYPE_AOE, TYPE_PARALYZE];
 
 /// The engine int that holds the row of an effect's visual (`CDataArrays::SetInteger(2, row)`, `ApplyVisualEffect` 0x007A00A0;
 /// `EffectData::visual_row`).
@@ -266,6 +267,21 @@ fn holds_death_state(o: &crate::world::state::object::Object) -> bool {
             .any(|x| x.kind == TYPE_SIMULATE_DEATH && !x.invalid)
 }
 
+/// script.ldf's `EFFECT_TYPE_CAMERA_SHAKE`.
+pub(super) const TYPE_CAMERA_SHAKE: i32 = 6;
+
+/// A screen shake's apply, the manager's handler for type 6 (`EffectsManager::ApplyCameraShake` 0x0079F300): whether the
+/// shake stands. Only a temporary shake is carried out: it is handed to the camera with the effect (the holder's slot
+/// 0x48; the host plays `World::camera_shakes`). A shake of any other duration type is refused, and its apply lists it
+/// invalid. A shake has no removal: it runs for its own time.
+fn apply_camera_shake(world: &mut World, holder: u32, e: &EffectData) -> bool {
+    if e.duration_type != DURATION_TEMPORARY {
+        return false;
+    }
+    world.camera_shakes.push((holder, e.clone()));
+    true
+}
+
 /// Whether the effects manager has handlers for a type (`InitHandlerTables` 0x007A1820: apply and remove entries for 1, 2 and
 /// 4 to 11; 0 and 3 have none, and a type above 11 is a script's). A type with a handler is applied by it (RaiseApplyEffect
 /// is that handler's own business) and removed by it alone; one without raises APPLY_EFFECT and REMOVE_EFFECT.
@@ -326,9 +342,9 @@ pub fn apply_requested_effects(f: &mut Functions<'_>) {
             HolderEffects::Resume => resume_effects(f, holder),
             HolderEffects::RemoveSync => f.remove_sync_effects(holder),
             // `ClearType2EffectVisualsInArea` (0x007F2FF0) on a placeable: its slot 0x94 (`CALL EAX` at 0x007F309D), then the stop.
-            HolderEffects::StopType2Visuals => {
-                if f.should_show_interactive_effect(holder) {
-                    stop_type_2_visuals(f.world, holder);
+            HolderEffects::HideMarker => {
+                if f.shows_marker(holder) {
+                    shimmer::hide(f.world, holder);
                 }
             }
         }
@@ -484,7 +500,7 @@ impl Functions<'_> {
     /// invalid ones left out: includeInvalid 0); with `r` still 0 the effect is applied ([`Self::apply_effect`],
     /// `EffectsManager::ApplyEffect` 0x007A0E30); a 1 marks it invalid (`SetInvalidWord(1)`); and then, whatever the result,
     /// it is put in the holder's list (`EffectList::AddEffect` 0x00A64900). So a refused or instant effect is listed too,
-    /// invalid or not, until the holder's next age drops it ([`crate::game::effects::expire_effects`], `AgeEffect` 0x007A0B10).
+    /// invalid or not, until the holder's next age drops it ([`crate::game::effects::age::expire_effects`], `AgeEffect` 0x007A0B10).
     /// The type-6 test comes before the death's rewrite of the duration type below: it is the duration the caller gave.
     pub(crate) fn hold_effect(&mut self, target: u32, mut e: EffectData) {
         if self.world.get(target).is_none() {
@@ -616,7 +632,9 @@ impl Functions<'_> {
             // An upkeep effect (0x3F8, `CMP EBX, 0x3f8` at 0x007A1114) then has the float 0 of every upkeep effect the holder lists
             // under another id summed with its own and handed to the holder's slot 0x80 (0x007A1120..0x007A11C9), with the events
             // on or off and whether or not the script left it invalid: the word is not tested again after the raise.
-            self.upkeep_sum(target, e.kind, Some(e));
+            if e.kind == TYPE_UPKEEP {
+                totals::recompute(self.world, target, e, Change::Applied);
+            }
         } else if e.kind == TYPE_PARALYZE {
             // The handlers that call it themselves, run through the table at 0x007A0F18 before anything below: a paralysis's
             // (`ApplyParalyze` 0x007A05B0, CALL at 0x007A05D7), whatever the effect's duration type. An area of effect's
@@ -645,22 +663,20 @@ impl Functions<'_> {
         // The handler's result for a type with a handler in the manager's table (0x007A0E30 returns it, and
         // `EffectsManager::AddEffect` 0x007A1920 marks the effect invalid on a 1 and lists it all the same): a screen shake
         // answers 1 unless it is temporary (`ApplyCameraShake` 0x0079F300); the other handlers answer 0. The handlers that
-        // change a holder's numbers (movement rate, alpha: 0x007A0610, 0x007A06F0) or hand the host a shake (manager.rs) run
+        // change a holder's numbers (movement rate, alpha: 0x007A0610, 0x007A06F0) or hand the host a shake run
         // here, before the effect is listed; type 2's (0x007A01A0) sets its int 0 and starts its visual as type 4's does.
-        if e.kind == TYPE_2 {
-            put(&mut e.ints, 0, 0, TYPE_2_ROW); // CDataArrays::SetInteger(0, 0x47B) on the effect, CALL at 0x007A01B5
-            // The LootShimmer option's byte, zero at 0x007A01CD: the handler answers 0 and starts no visual.
-            // Else it answers `ApplyVisualEffect`'s (0x007A01A0 returns its result): a refusal, 1, marks the effect invalid.
-            // CALL 0x007A00A0 at 0x007A01D7 in `ApplyEffectType2`.
-            if self.world.interface.loot_shimmer && make_type_2_visual(self.world, target, e) == VisualApplied::Refused
-            {
-                e.invalid = true;
-                return false;
-            }
-        }
-        if self.world.apply_native_numbers(target, e) == 1 {
+        // The interactive marker's handler (type 2): the shimmer's row and, the option on, its visual.
+        if e.kind == TYPE_INTERACTIVE_MARKER && shimmer::apply_marker(self.world, target, e) == MarkerApplied::Refused {
             e.invalid = true;
             return false;
+        }
+        // The screen shake's handler (type 6), and the handlers of the types that give their holder a total (9, 10, 11).
+        if e.kind == TYPE_CAMERA_SHAKE && !apply_camera_shake(self.world, target, e) {
+            e.invalid = true;
+            return false;
+        }
+        if handled {
+            totals::recompute(self.world, target, e, Change::Applied);
         }
         // An instant effect with an animation whose type the holder already holds is marked invalid (0x007A11F0..0x007A1203).
         if !handled && !self.animate_effect(target, e, listed) {
@@ -806,7 +822,9 @@ impl Functions<'_> {
                 o.effects.list[p].marks.clone_from(&e.marks);
             }
         }
-        self.world.remove_native_numbers(holder, &e);
+        if has_handler(e.kind) {
+            totals::recompute(self.world, holder, &e, Change::Removed);
+        }
         // The remove handlers of types 2, 4, 5 and 8 stop the visual made (`RemoveVisualEffect` 0x007A0150, [`VISUAL_REMOVE_HANDLER_TYPES`]);
         // `RaiseRemoveEffect` stopped that of a type without a handler and of the death (0x007A08C0), above.
         if VISUAL_REMOVE_HANDLER_TYPES.contains(&e.kind) {
@@ -816,7 +834,7 @@ impl Functions<'_> {
         self.world.effect_poses.push((holder, id, false));
         // The upkeep sum over the list without the ended effect, which is still listed (0x007A09B2: its id left out).
         if e.kind == TYPE_UPKEEP {
-            self.upkeep_sum_without(holder, id);
+            totals::recompute(self.world, holder, &e, Change::Removed);
         }
         remove_effect_tail(self.world, holder, &e);
         // The death effect's remove handler (0x007A1410, table entry 7) walks the three matchers (duration type 5, type 4,

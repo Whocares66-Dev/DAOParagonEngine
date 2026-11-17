@@ -1031,7 +1031,7 @@ pub(crate) fn run_scripts(
         info!("script: {line}");
     }
     // An inactive creature's effects do not age: their ends move on with the clock.
-    paragon_core::game::effects::hold_inactive_effects(&mut world.0, time.delta_secs());
+    paragon_core::game::effects::age::stop_time_for_inactive_creatures(&mut world.0, time.delta_secs());
     let mut functions = paragon_core::scripting::commands::Functions::new(&mut world.0);
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
