@@ -180,7 +180,8 @@ impl Functions<'_> {
         match command {
             PLAY_SOUND => self.play_sound(m),
             STOP_SOUND => self.stop_sound(m),
-            PLAY_SOUND_OBJECT | STOP_SOUND_OBJECT => self.play_sound_object(m, command),
+            PLAY_SOUND_OBJECT => self.play_sound_object(m),
+            STOP_SOUND_OBJECT => self.stop_sound_object(m),
             SET_MUSIC_INTENSITY => self.set_music_intensity(m),
             ACTIVATE_SOUND_BY_TAG => self.activate_sound_by_tag(m),
             SET_MUSIC_VOLUME_STATE_BY_TAG => self.set_music_volume_state_by_tag(m),

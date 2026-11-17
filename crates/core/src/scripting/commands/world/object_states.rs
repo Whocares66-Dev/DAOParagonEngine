@@ -2,42 +2,14 @@
 
 use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::{
-    GET_CREATURE_GENDER, GET_GROUP_ID, SET_CAN_CHANGE_EQUIPMENT, SET_COMBAT_STATE, SET_CREATURE_GENDER,
-    SET_CREATURE_IS_GHOST, SET_CREATURE_IS_STATUE, SET_CREATURE_RACIAL_TYPE, SET_OBJECT_ALWAYS_VISIBLE, SET_PLOT,
-    SET_STEALTH_ENABLED, SHOW_AS_ALLY_ON_MAP,
-};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::creature::drawn_weapons::weapons_drawn;
 use crate::world::creature::immortal::{HEALTH_NO_REGEN, is_immortal, set_immortal};
 use crate::world::creature::setters::{set_gender, set_is_statue};
-use crate::world::creature::{CREATURE_BY_ID_ONLY, CREATURE_ONLY, OBJECT_ONLY};
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    /// The handler of `GET_CREATURE_GENDER | GET_CREATURE_RACIAL_TYPE`.
-    pub(crate) fn get_creature_gender(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        // GetCreatureGender (0x0065A400), GetCreatureRacialType (0x0065A590): a creature's,
-        // -1 for anything else and no object (DAOLib dev/script_commands/bio_appearance.md).
-        let key = if command == GET_CREATURE_GENDER {
-            "gender"
-        } else {
-            "race"
-        };
-        let o = m.pop_object()?;
-        let v = match self.world.get(o) {
-            Some(o) if o.kind == ObjectType::Creature => o
-                .state
-                .get(key)
-                .copied()
-                .unwrap_or(if command == GET_CREATURE_GENDER { 1 } else { 0 }),
-            _ => -1,
-        };
-        m.push(Value::Int(v));
-        Ok(())
-    }
-
     pub(crate) fn get_background_defaults_index(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetBackgroundDefaultsIndex (0x0066C500 over 0x0071BE90): race * 1000 + class * 100 + background, as the
         // party's hero set-up computes it (party/names.rs); -1 for anything not a creature.
@@ -109,41 +81,6 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// The handler of the getters `STATES` lists.
-    pub(crate) fn get_object_state(
-        &mut self,
-        m: &mut Machine,
-        command: u16,
-        args: u8,
-        key: &'static str,
-        default: i32,
-    ) -> Result<(), String> {
-        let only_creatures = CREATURE_ONLY.contains(&command) || CREATURE_BY_ID_ONLY.contains(&command);
-        let only_objects = OBJECT_ONLY.contains(&command);
-        let fits = |o: &crate::world::state::object::Object| {
-            (!only_creatures || o.kind == ObjectType::Creature) && (!only_objects || o.kind.is_object())
-        };
-        let o = if crate::scripting::commands::OBJECT_PROPERTY_GETTERS.contains(&command) {
-            Self::pop_object_property(m, args)?.0
-        } else {
-            m.pop_object()?
-        };
-        // GetGroupId (0x0065BAA0) finds its object with `GetObjectById` (CALL 0x005D5BE0 at 0x0065BACB), which answers
-        // null for an area, the module or the party: -1, the answer it starts with (`OR ESI, -1` at 0x0065BAC8).
-        let found = if command == GET_GROUP_ID {
-            self.world.object(o)
-        } else {
-            self.world.get(o)
-        };
-        let v = match found {
-            Some(o) if fits(o) => o.state.get(key).copied().unwrap_or(default),
-            Some(_) => 0,
-            None => default,
-        };
-        m.push(Value::Int(v));
-        Ok(())
-    }
-
     pub(crate) fn set_object_interactive_command(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetObjectInteractive (case 0x2A4 of `ScriptCommand::SetObjectProperty` 0x0066BE50, 0x0066C163): any object
         // `GetObjectById` (0x005D5BE0, `JZ` at 0x0066BEA9) finds, an area, the module and the party none, given whether the
@@ -156,138 +93,415 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// The handler of the setters `STATES` lists.
-    pub(crate) fn set_object_state(
-        &mut self,
-        m: &mut Machine,
-        command: u16,
-        args: u8,
-        key: &'static str,
-    ) -> Result<(), String> {
-        let only_creatures = CREATURE_ONLY.contains(&command) || CREATURE_BY_ID_ONLY.contains(&command);
-        let only_objects = OBJECT_ONLY.contains(&command);
-        let fits = |o: &crate::world::state::object::Object| {
-            (!only_creatures || o.kind == ObjectType::Creature) && (!only_objects || o.kind.is_object())
+    /// A creature's state `key` as its getter answers it: the state where the object is a creature (`default` where
+    /// it holds none yet), 0 for anything `GetCreatureById` (0x005D58C0) finds no creature for.
+    fn creature_state(&self, o: u32, key: &'static str, default: i32) -> i32 {
+        self.world
+            .get(o)
+            .filter(|x| x.kind == ObjectType::Creature)
+            .map_or(0, |x| x.state.get(key).copied().unwrap_or(default))
+    }
+
+    /// A creature's state `key` written; nothing for an object that is no creature.
+    fn set_creature_state(&mut self, o: u32, key: &'static str, v: i32) {
+        if let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) {
+            x.state.insert(key, v);
+        }
+    }
+
+    /// GetCreatureGender (`ScriptCommand::GETCREATUREGENDER` 0x0065A400): the object popped; a creature's gender (its
+    /// appearance's byte +0x50, 1 where none was given), -1 for anything else and for no object.
+    pub(crate) fn get_creature_gender(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = match self.world.get(o) {
+            Some(o) if o.kind == ObjectType::Creature => o.state.get("gender").copied().unwrap_or(1),
+            _ => -1,
         };
-        let (o, v) = if crate::scripting::commands::OBJECT_PROPERTY_SETTERS.contains(&command) {
-            Self::pop_object_property_value(m, args)?
+        m.push(Value::Int(v));
+        Ok(())
+    }
+
+    /// GetCreatureRacialType (`ScriptCommand::GETCREATURERACIALTYPE` 0x0065A590): the object popped; a creature's
+    /// racial type (`CCCreature::GetRacialType` 0x006A7D90: the stats' value, the template's race here), -1 for
+    /// anything else and for no object.
+    pub(crate) fn get_creature_racial_type(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = match self.world.get(o) {
+            Some(o) if o.kind == ObjectType::Creature => o.state.get("race").copied().unwrap_or(0),
+            _ => -1,
+        };
+        m.push(Value::Int(v));
+        Ok(())
+    }
+
+    /// IsHumanoid (`ScriptCommand::GETISHUMANOID` 0x00666450): the object popped; 1 where it is a creature whose
+    /// appearance as it stands is a humanoid's (`ScriptBackend::ForScript_IsHumanoid` 0x006A25A0: apr_base's
+    /// CombatModelTree contains "combat_humanoid"), so a hero whose race creation has just changed is answered for the
+    /// new look. With no tables at hand the answer is the state the host gave.
+    pub(crate) fn is_humanoid(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = if self.data.is_some() {
+            i32::from(
+                self.world.get(o).is_some() && crate::game::combat::attack::deathblow_start::combat_humanoid(self, o),
+            )
         } else {
-            (m.pop_object()?, m.pop_int()?)
-        };
-        // SetCanChangeEquipment, SetObjectAlwaysVisible (0x00661C00) and SetPlot (0x00659B70)
-        // keep the int as a flag; so does ShowAsAllyOnMap (0x006665C0), its `SETNZ` at 0x00666635 handed to the
-        // bool attribute's setter (+0xCB4, slot +0x54).
-        let v = if matches!(
-            command,
-            SET_CAN_CHANGE_EQUIPMENT
-                | SET_OBJECT_ALWAYS_VISIBLE
-                | SET_PLOT
-                | SET_CREATURE_IS_STATUE
-                | SHOW_AS_ALLY_ON_MAP
-        ) {
-            i32::from(v != 0)
-        } else {
-            v
-        };
-        // SetCreatureGender (0x0065A470) and SetCreatureRacialType (0x0065A600) act only for a different value,
-        // and then rebuild the model through SetAppearance (0x006C1400).
-        let held = self.world.get(o).filter(|x| x.kind == ObjectType::Creature).map(|x| {
-            x.state
-                .get(key)
-                .copied()
-                .unwrap_or(i32::from(command == SET_CREATURE_GENDER))
-        });
-        let appearance =
-            matches!(command, SET_CREATURE_GENDER | SET_CREATURE_RACIAL_TYPE) && held.is_some_and(|h| h != v);
-        // The gender stored is 1 where the number is not 1 to 3 (CAppearance::SetGender 0x00747B50, called at 0x0065A554 on
-        // the copy and again at 0x006A68CF by CCCreature::SetGender 0x006A68C0), the change test above having compared the
-        // number as given (0x0065A50B).
-        let v = if command == SET_CREATURE_GENDER {
-            crate::world::creature::appearance::set_gender(v)
-        } else {
-            v
-        };
-        // SetAppearance's own compare (0x006C147F) is of the copy's gender, clamped, against the creature's: a number out of
-        // range for a creature of gender 1 rebuilds unchanged. A new race keeps row and gender and is not a change (CALL at
-        // 0x0065A67E, the creature's own appearance).
-        let appearance_changed = command == SET_CREATURE_GENDER && held != Some(v);
-        // SetCombatState (0x006AE0A0) returns at once for the value it holds, and stores the script's int raw.
-        if command == SET_COMBAT_STATE
-            && self
-                .world
+            self.world
                 .get(o)
-                .is_some_and(|x| x.kind == ObjectType::Creature && x.state.get(key).copied().unwrap_or(0) == v)
-        {
+                .map_or(0, |x| x.state.get("humanoid").copied().unwrap_or(0))
+        };
+        m.push(Value::Int(v));
+        Ok(())
+    }
+
+    /// GetActiveWeaponSet (`ScriptCommand::GETACTIVEWEAPONSET` 0x0065CD20): the object popped; a creature's active
+    /// weapon set (`Equipment::GetActiveWeaponSet` on its +0xBE0), 0 for anything `GetCreatureById` finds no creature
+    /// for.
+    pub(crate) fn get_active_weapon_set(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        m.push(Value::Int(self.creature_state(o, "weapon_set", 0)));
+        Ok(())
+    }
+
+    /// GetGroupId (`ScriptCommand::GETGROUPID` 0x0065BAA0): the object popped; its group (+0x3C0, the constructor's -1
+    /// 0x00699670 until ReadFields 0x0069AAD0 reads GroupId over it), -1 where `GetObjectById` (0x005D5BE0) finds none:
+    /// no object, an area, the module or the party.
+    pub(crate) fn get_group_id(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = self
+            .world
+            .object(o)
+            .map_or(-1, |x| x.state.get("group").copied().unwrap_or(-1));
+        m.push(Value::Int(v));
+        Ok(())
+    }
+
+    /// GetTeamId (`ScriptCommand::GETTEAMID` 0x0065BCD0): the object popped; its team (+0x3C4), -1 where
+    /// `GetObjectById` (0x005D5BE0) finds none.
+    pub(crate) fn get_team_id(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = self
+            .world
+            .object(o)
+            .map_or(-1, |x| x.state.get("team").copied().unwrap_or(-1));
+        m.push(Value::Int(v));
+        Ok(())
+    }
+
+    /// GetCombatState (`ScriptCommand::GETCOMBATSTATE` 0x0065DDD0): the object popped; a creature's combat state (the
+    /// first word of its +0xC60), 0 for anything `GetCreatureById` finds no creature for.
+    pub(crate) fn get_combat_state(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        m.push(Value::Int(self.creature_state(o, "combat_state", 0)));
+        Ok(())
+    }
+
+    /// GetObjectInteractive (case 0x2A5 of `ScriptCommand::GetObjectProperty` 0x00668A20): the shared pops, then the
+    /// interactive byte (+0x42C, 1 until something clears it) of the object `GetObjectById` (0x005D5BE0) finds; 0
+    /// where it finds none (no object, an area, the module or the party: the answer's 0 set before the lookup).
+    pub(crate) fn get_object_interactive(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+        let (o, _, _) = Self::pop_object_property(m, args)?;
+        let v = self
+            .world
+            .object(o)
+            .map_or(0, |x| x.state.get("interactive").copied().unwrap_or(1));
+        m.push(Value::Int(v));
+        Ok(())
+    }
+
+    /// GetCreatureRank (`ScriptCommand::GETCREATURERANK` 0x0066BB30): the object popped; a creature's rank (the
+    /// attribute at +0x4B0), 0 for anything `GetCreatureById` finds no creature for.
+    pub(crate) fn get_creature_rank(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        m.push(Value::Int(self.creature_state(o, "rank", 0)));
+        Ok(())
+    }
+
+    /// IsPlot (`ScriptCommand::ISPLOT` 0x00659B10): the object popped; its plot byte (+0x2C4), 0 where `GetObjectById`
+    /// (0x005D5BE0) finds none.
+    pub(crate) fn is_plot(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = self
+            .world
+            .object(o)
+            .map_or(0, |x| x.state.get("plot").copied().unwrap_or(0));
+        m.push(Value::Int(v));
+        Ok(())
+    }
+
+    /// GetPackage (`ScriptCommand::GETPACKAGE` 0x00661430): the object popped; a creature's package (+0x7E8), 0 for
+    /// anything `GetCreatureById` finds no creature for.
+    pub(crate) fn get_package(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        m.push(Value::Int(self.creature_state(o, "package", 0)));
+        Ok(())
+    }
+
+    /// GetPackageAI (`ScriptCommand::GETPACKAGEAI` 0x00661490): the object popped; a creature's AI package (+0x7EC), 0
+    /// for anything `GetCreatureById` finds no creature for.
+    pub(crate) fn get_package_ai(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        m.push(Value::Int(self.creature_state(o, "package_ai", 0)));
+        Ok(())
+    }
+
+    /// GetCombatantType (`ScriptCommand::GETCOMBATANTTYPE` 0x00664640): the object popped; a creature's `Combatant`
+    /// (+0xBD4), 0 unless the template says otherwise and for anything `GetCreatureById` finds no creature for.
+    pub(crate) fn get_combatant_type(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        m.push(Value::Int(self.creature_state(o, "combatant", 0)));
+        Ok(())
+    }
+
+    /// GetStealthEnabled (case 0x2F7 of `ScriptCommand::GetObjectProperty` 0x00668A20): the shared pops, then a
+    /// creature's stealth mode; 0 for any other object and for none.
+    pub(crate) fn get_stealth_enabled(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+        let (o, _, _) = Self::pop_object_property(m, args)?;
+        m.push(Value::Int(self.creature_state(o, "stealth", 0)));
+        Ok(())
+    }
+
+    /// GetCreatureTreasureCategory (`ScriptCommand::GETCREATURETREASURECATEGORY` 0x0065F430): the object popped; a
+    /// creature's TreasureCategory (+0xBD0, the template's where the host gives it), 0 for anything `GetCreatureById`
+    /// finds no creature for.
+    pub(crate) fn get_creature_treasure_category(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        m.push(Value::Int(self.creature_state(o, "treasure_category", 0)));
+        Ok(())
+    }
+
+    /// GetCreatureCanBeTracked (case 0x2FD of `ScriptCommand::GetObjectProperty` 0x00668A20): the shared pops, then a
+    /// creature's trackable word, 1 until a script says otherwise (whether the Survival skill can track it); 0 for any
+    /// other object and for none.
+    pub(crate) fn get_creature_can_be_tracked(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+        let (o, _, _) = Self::pop_object_property(m, args)?;
+        m.push(Value::Int(self.creature_state(o, "can_be_tracked", 1)));
+        Ok(())
+    }
+
+    /// SetTeamId (`ScriptCommand::SETTEAMID` 0x0065BC30): the object and the int popped. Only where `GetObjectById`
+    /// (0x005D5BE0) finds the object and its area (slot 0xA0) is found (`JZ` at 0x0065BC94: with none, no removal, no add and no store): the object is taken out
+    /// of its area's team and put at the end of the new team's list (`CCArea::RemoveObjectFromTeam` 0x00687A50,
+    /// `AddObjectToTeam` 0x00687980, the CALL at 0x0065BCAD), which GetTeam lists in that order: the join's number,
+    /// kept in "team_seq". It writes the current team (+0x3C4) and not the original (+0x3C8), which a pooled
+    /// creature's reset (0x006AB900) puts back: the team the object had before its first change is kept.
+    pub(crate) fn set_team_id(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let team = m.pop_int()?;
+        let in_area = self
+            .world
+            .object(o)
+            .is_some_and(|x| self.world.get(x.area).is_some_and(|a| a.kind == ObjectType::Area));
+        if !in_area {
             return Ok(());
         }
-        // SetStealthEnabled (0x006A2400) and SetGhost (0x006BBFC0) act on a change of the stored int alone, and their
-        // hand items' effects follow (effects/hand_items.rs).
-        // SetStealthEnabled also takes an unchanged value through while the game mode is 9, loading (0x006A244C).
-        let loading = command == SET_STEALTH_ENABLED && self.world.game_mode_controller.mode() == GameMode::Loading;
-        let changed = matches!(command, SET_STEALTH_ENABLED | SET_CREATURE_IS_GHOST)
-            && self.world.get(o).is_some_and(|x| {
-                x.kind == ObjectType::Creature && fits(x) && (loading || x.state.get(key).copied().unwrap_or(0) != v)
-            });
-        // SetTeamId (0x0065BC30) takes the object out of its area's team and puts it back at the end of the new
-        // team's list (`CCArea::RemoveObjectFromTeam` 0x00687A50, `AddObjectToTeam` 0x00687980), which GetTeam lists
-        // in that order: the join's number, kept in "team_seq".
-        // The write is made only where the object's area (slot 0xA0) is found: with none the handler returns with no
-        // removal, no add and no store (`JZ` at 0x0065BC94).
-        let in_area = key != "team"
-            || self
-                .world
-                .get(o)
-                .is_some_and(|x| self.world.get(x.area).is_some_and(|a| a.kind == ObjectType::Area));
-        let team_seq = (key == "team" && in_area).then(|| self.world.next_team_seq()); // CALL AddObjectToTeam at 0x0065BCAD
-        if let Some(x) = self.world.get_mut(o).filter(|o| in_area && fits(o)) {
-            if let Some(seq) = team_seq {
-                x.state.insert("team_seq", seq);
-            }
-            // SetTeamId (0x0065BC30) writes the current team (+0x3C4) and not the original (+0x3C8), which a pooled
-            // creature's reset (0x006AB900) puts back: the team the creature had before its first change is kept.
-            if key == "team" {
-                let before = x.state.get(key).copied().unwrap_or(-1);
-                x.state.entry("team_original").or_insert(before);
-            }
-            x.state.insert(key, v);
-            // Only 1 enters combat; any other value runs the leave, which puts the attack target back to none
-            // (0x006ABBF0, DAOLib dev/ANIMATION.md).
-            if command == SET_COMBAT_STATE && v != 1 && x.kind == ObjectType::Creature {
-                x.creature.attack_target = None;
-            }
-            // SetPlot on a creature (0x006AD1A0) also sets its Health's "don't regenerate"
-            // flag (+0x74), so a creature made plot by script stops regenerating health
-            // (properties.rs); a template's Plot does not (objects.md).
-            if command == SET_PLOT && x.kind == ObjectType::Creature {
-                x.state.insert(HEALTH_NO_REGEN, v);
+        let seq = self.world.next_team_seq();
+        if let Some(x) = self.world.get_mut(o) {
+            x.state.insert("team_seq", seq);
+            let before = x.state.get("team").copied().unwrap_or(-1);
+            x.state.entry("team_original").or_insert(before);
+            x.state.insert("team", team);
+        }
+        Ok(())
+    }
+
+    /// SetCombatState (`ScriptCommand::SETCOMBATSTATE` 0x0065DD60): the object and the int popped; on a creature
+    /// (`GetCreatureById`, `JZ` at 0x0065DDB6) `CCCreature::SetCombatState` (0x006AE0A0), which returns at once for
+    /// the value it holds and else stores the script's int raw, runs the enter (for 1) or the leave (any other value,
+    /// which puts the attack target back to none, 0x006ABBF0) and then UpdateAILevel. The enter's command is queued
+    /// here, inside the call ([`crate::game::carry_out::enter_combat_commands`], #521); the rest of the enter, and the
+    /// leave, are the host's.
+    pub(crate) fn set_combat_state(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = m.pop_int()?;
+        let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+            return Ok(());
+        };
+        if x.state.get("combat_state").copied().unwrap_or(0) == v {
+            return Ok(());
+        }
+        x.state.insert("combat_state", v);
+        if v != 1 {
+            x.creature.attack_target = None;
+        }
+        let entered = (v == 1).then(|| crate::game::carry_out::enter_combat_commands(self, o)); // CALL 0x006AE0B9
+        self.world.combat_changes.push((o, v, entered)); // CALL 0x006AE0B9 / 0x006AE0C0
+        crate::ai::ai_level::update_ai_level(self.world, o);
+        Ok(())
+    }
+
+    /// SetCreatureRank (`ScriptCommand::SETCREATURERANK` 0x00664520): the object and the int popped; a creature's
+    /// rank attribute (+0x4B0) set to the int as given, nothing for anything `GetCreatureById` finds no creature for.
+    pub(crate) fn set_creature_rank(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = m.pop_int()?;
+        self.set_creature_state(o, "rank", v);
+        Ok(())
+    }
+
+    /// SetPlot (`ScriptCommand::SETPLOT` 0x00659B70): the object and the int popped; the object `GetObjectById`
+    /// (0x005D5BE0) finds has its slot 0x164 called with whether the int is not 0. On a creature (0x006AD1A0) that
+    /// also sets its Health's "don't regenerate" flag (+0x74), so a creature made plot by script stops regenerating
+    /// health (properties.rs); a template's Plot does not (objects.md).
+    pub(crate) fn set_plot(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let plot = i32::from(m.pop_int()? != 0);
+        if let Some(x) = self.world.get_mut(o).filter(|x| x.kind.is_object()) {
+            x.state.insert("plot", plot);
+            if x.kind == ObjectType::Creature {
+                x.state.insert(HEALTH_NO_REGEN, plot);
             }
         }
+        Ok(())
+    }
+
+    /// SetCreatureGender (`ScriptCommand::SETCREATUREGENDER` 0x0065A470): the object and the int popped; on a
+    /// creature (its cast, slot 0x10, null for any other kind) whose gender differs from the int as given (0x0065A50B),
+    /// a copy of its appearance is given the gender and handed to SetAppearance (0x006C1400 at 0x0065A562), which
+    /// rebuilds the model, and then `CCCreature::SetGender` (0x006A68C0 at 0x0065A56E) runs. The gender stored is 1
+    /// where the number is not 1 to 3 (`CAppearance::SetGender` 0x00747B50, called at 0x0065A554 on the copy and again
+    /// at 0x006A68CF). SetAppearance's own compare (0x006C147F) is of the copy's gender, clamped, against the
+    /// creature's: a number out of range for a creature of gender 1 rebuilds unchanged.
+    pub(crate) fn set_creature_gender(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = m.pop_int()?;
+        let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+            return Ok(());
+        };
+        let held = x.state.get("gender").copied().unwrap_or(1);
+        if held == v {
+            return Ok(());
+        }
+        let stored = crate::world::creature::appearance::set_gender(v);
+        x.state.insert("gender", stored);
+        crate::game::items::equipment::set_appearance(self, o, held != stored); // CALL 0x006C1400 at 0x0065A562
+        set_gender(self.world, o); // CALL 0x006A68C0 at 0x0065A56E
+        Ok(())
+    }
+
+    /// SetCreatureRacialType (`ScriptCommand::SETCREATURERACIALTYPE` 0x0065A600): the object and the int popped; on a
+    /// creature whose racial type differs, `CCCreature::SetRacialType` (0x006A7D50: any int, the stats' value, also
+    /// written into the appearance record) and then SetAppearance with the creature's own appearance (CALL at
+    /// 0x0065A67E): a new race keeps row and gender and is not a change of the model's parts; the model rebuilt from
+    /// its own appearance is the host's, the scripts doing the rest (Chargen_SelectRace).
+    pub(crate) fn set_creature_racial_type(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = m.pop_int()?;
+        let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+            return Ok(());
+        };
+        if x.state.get("race").copied().unwrap_or(0) == v {
+            return Ok(());
+        }
+        x.state.insert("race", v);
+        crate::game::items::equipment::set_appearance(self, o, false); // CALL 0x006C1400 at 0x0065A67E
+        Ok(())
+    }
+
+    /// SetStealthEnabled (case 0x2F6 of `ScriptCommand::SetObjectProperty` 0x0066BE50; script command 758,
+    /// `ClientScriptCommand::SETSTEALTHENABLED` 0x006D7840): the shared pops, then on a creature
+    /// `CCCreature::SetStealthEnabled` (0x006A2400), which acts on a change of the stored int alone, or on any value
+    /// while the game mode is 9, loading (0x006A244C); its hand items' effects follow (effects/hand_items.rs, the
+    /// CALL at 0x006D78B2).
+    pub(crate) fn set_stealth_enabled(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+        let (o, v) = Self::pop_object_property_value(m, args)?;
+        let loading = self.world.game_mode_controller.mode() == GameMode::Loading;
+        let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+            return Ok(());
+        };
+        let changed = loading || x.state.get("stealth").copied().unwrap_or(0) != v;
+        x.state.insert("stealth", v);
         if changed {
-            match command {
-                // The CALL at 0x006D78B2 (SETSTEALTHENABLED).
-                SET_STEALTH_ENABLED => crate::game::effects::set_stealth_enabled(self.world, o), // 0x006D78B2
-                _ => self.ghost_changed(o, v != 0),
-            }
+            crate::game::effects::set_stealth_enabled(self.world, o); // 0x006D78B2
         }
-        if command == SET_CREATURE_IS_STATUE {
-            set_is_statue(self.world, o, v != 0);
+        Ok(())
+    }
+
+    /// SetCreatureIsStatue (case 0x282 of `ScriptCommand::SetObjectProperty` 0x0066BE50): the shared pops, then on a
+    /// creature (the cast at 0x0066BEB8, `JZ` at 0x0066BEC2) `CCCreature::SetIsStatue` (0x0069F4A0) with whether the
+    /// int is not 0: the byte +0xC94 (the update's statue block, creature_update.rs, is skipped), and on it the end of
+    /// everything the creature is doing ([`set_is_statue`]).
+    pub(crate) fn set_creature_is_statue(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+        let (o, v) = Self::pop_object_property_value(m, args)?;
+        set_is_statue(self.world, o, v != 0);
+        Ok(())
+    }
+
+    /// SetCreatureIsGhost (case 0x283 of `ScriptCommand::SetObjectProperty` 0x0066BE50): the shared pops, then on a
+    /// creature `CCCreature::SetGhost` (0x006BBFC0) with the int as given, which acts on a change of the stored int
+    /// alone; its hand items' effects follow (effects/hand_items.rs).
+    pub(crate) fn set_creature_is_ghost(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+        let (o, v) = Self::pop_object_property_value(m, args)?;
+        let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+            return Ok(());
+        };
+        let changed = x.state.get("ghost").copied().unwrap_or(0) != v;
+        x.state.insert("ghost", v);
+        if changed {
+            self.ghost_changed(o, v != 0);
         }
-        // SetCombatState (0x006AE0A0) runs the enter or leave for every change of the value (0x006AE0B7), then UpdateAILevel,
-        // which reads nothing the enter or leave writes. The enter's command is queued here, inside the call
-        // ([`crate::game::carry_out::enter_combat_commands`], #521); the rest of the enter, and the leave, are the host's.
-        if command == SET_COMBAT_STATE {
-            if self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-                let entered = (v == 1).then(|| crate::game::carry_out::enter_combat_commands(self, o)); // CALL 0x006AE0B9
-                self.world.combat_changes.push((o, v, entered)); // CALL 0x006AE0B9 / 0x006AE0C0
-            }
-            crate::ai::ai_level::update_ai_level(self.world, o);
+        Ok(())
+    }
+
+    /// SetCanUseItem (case 0x32D of `ScriptCommand::SetObjectProperty` 0x0066BE50): the shared pops, then a
+    /// creature's item condition result set to the int as given: what an item's usability test answered. Any other
+    /// object falls through to the item, area-of-effect and placeable cases, which do not take it.
+    pub(crate) fn set_can_use_item(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+        let (o, v) = Self::pop_object_property_value(m, args)?;
+        self.set_creature_state(o, "can_use_item", v);
+        Ok(())
+    }
+
+    /// SetReactionOverride (`ScriptCommand::SETREACTIONOVERRIDE` 0x0065BB70): the object and the int popped; the
+    /// object `GetObjectById` finds (CALL 0x005D5BE0 at 0x0065BBAF, `JZ` at 0x0065BBB6: an area, the module or the
+    /// party is none) has +0x3B8 = 1 and +0x3BC = the int: hostile (1) or not (0) whatever its group (combat.rs's
+    /// hostile_to), until ResetReaction removes it. No notification.
+    pub(crate) fn set_reaction_override(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = m.pop_int()?;
+        if let Some(x) = self.world.get_mut(o).filter(|x| x.kind.is_object()) {
+            x.state.insert("reaction_override", v);
         }
-        if appearance {
-            crate::game::items::equipment::set_appearance(self, o, appearance_changed); // CALL 0x006C1400 at 0x0065A562
-            if command == SET_CREATURE_GENDER {
-                set_gender(self.world, o); // CALL 0x006A68C0 at 0x0065A56E
-            }
+        Ok(())
+    }
+
+    /// SetCreatureCanBeTracked (case 0x2FC of `ScriptCommand::SetObjectProperty` 0x0066BE50): the shared pops, then a
+    /// creature's trackable word set to the int as given.
+    pub(crate) fn set_creature_can_be_tracked(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+        let (o, v) = Self::pop_object_property_value(m, args)?;
+        self.set_creature_state(o, "can_be_tracked", v);
+        Ok(())
+    }
+
+    /// SetObjectAlwaysVisible (`ScriptCommand::SETFORCEVISIBLE` 0x00661C00): the object and the int popped; the
+    /// object `GetObjectById` finds has its byte +0x2C6 set to whether the int is not 0. Nothing in the exe reads the
+    /// byte, and it is not saved (DAOLib dev/script_commands/objects.md), so the host culls nothing by it.
+    pub(crate) fn set_object_always_visible(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = i32::from(m.pop_int()? != 0);
+        if let Some(x) = self.world.get_mut(o).filter(|x| x.kind.is_object()) {
+            x.state.insert("always_visible", v);
         }
+        Ok(())
+    }
+
+    /// SetCanChangeEquipment (`ScriptCommand::SETCANCHANGEEQUIPMENT` 0x00665C80): the object and the int popped; a
+    /// creature's bool attribute at +0x5F4 set to whether the int is not 0 (whether the player may change its
+    /// equipment: kept for the interface).
+    pub(crate) fn set_can_change_equipment(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = i32::from(m.pop_int()? != 0);
+        self.set_creature_state(o, "can_change_equipment", v);
+        Ok(())
+    }
+
+    /// ShowAsAllyOnMap (`ScriptCommand::SHOWASALLYONMAP` 0x006665C0): the object popped and looked up
+    /// (`GetCreatureById`, `JZ` at 0x00666625), then the int popped; a creature's bool attribute at +0xCB4 (slot
+    /// +0x54, the `SETNZ` at 0x00666635) set to whether the int is not 0, which the map lists a perceived creature by
+    /// (map.rs).
+    pub(crate) fn show_as_ally_on_map(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = i32::from(m.pop_int()? != 0);
+        self.set_creature_state(o, "show_as_ally_on_map", v);
         Ok(())
     }
 }
@@ -331,6 +545,38 @@ mod tests {
         let mut machine = Machine::default();
         machine.run(&script, &mut crate::scripting::commands::Functions::new(world))?;
         Ok(machine.stack().to_vec())
+    }
+
+    /// `ScriptCommand::GetObjectProperty` (0x00668A20) starts its answer at 0 and reads the interactive byte (case
+    /// 0x2A5) or a creature's trackable word (case 0x2FD) only of an object `GetObjectById` finds (`JZ` at
+    /// 0x00668A8E to the push): no object, and an area, answer 0, not the 1 an object starts with.
+    #[test]
+    fn get_object_property_0x00668a20_answers_0_for_no_object() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let none = crate::scripting::value::OBJECT_INVALID;
+        assert_eq!(call(&mut w, c, GET_OBJECT_INTERACTIVE, &[O(c)]), [I(1)]);
+        assert_eq!(call(&mut w, c, GET_OBJECT_INTERACTIVE, &[O(none)]), [I(0)]);
+        assert_eq!(call(&mut w, c, GET_OBJECT_INTERACTIVE, &[O(area)]), [I(0)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_CAN_BE_TRACKED, &[O(c)]), [I(1)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_CAN_BE_TRACKED, &[O(none)]), [I(0)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_CAN_BE_TRACKED, &[O(area)]), [I(0)]);
+    }
+
+    /// `ScriptCommand::SETTEAMID` (0x0065BC30) and `GETTEAMID` (0x0065BCD0) find their object with `GetObjectById`
+    /// (0x005D5BE0), which answers none for the party: nothing is stored on it, though it stands in an area, and
+    /// its team reads -1.
+    #[test]
+    fn set_team_id_0x0065bc30_stores_nothing_on_the_party() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let party = w.party();
+        w.get_mut(party).unwrap().area = area;
+        assert!(call(&mut w, c, SET_TEAM_ID, &[O(party), I(4)]).is_empty());
+        assert_eq!(w.get(party).unwrap().state.get("team"), None);
+        assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(party)]), [I(-1)]);
     }
 
     /// GetAILevel 0x00659DE0: a creature pushes the level its CCObject holds at +0x2B0 (0x00659E14), as stored.

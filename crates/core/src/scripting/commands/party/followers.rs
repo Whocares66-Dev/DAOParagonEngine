@@ -14,7 +14,6 @@ use crate::game::party::membership::{ACTIVE, add_non_party_follower, get_party, 
 use crate::game::party::selection::controlled;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::{GET_FOLLOWER_SUB_STATE, SET_FOLLOWER_SUB_STATE};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
@@ -32,52 +31,6 @@ impl Functions<'_> {
         let state = m.pop_int()?; // CALL 0x00A2F3C0 at 0x0065E750
         if get_party(self.world).is_some() {
             self.set_follower_state(o, state); // CALL 0x0063B9A0 at 0x0065E9B4
-        }
-        Ok(())
-    }
-
-    // GetFollowerSubState 0x0065E9E0, IsFollowerLocked 0x0065EAD0: handler (DAOLib dev/script_commands)
-    /// The handler of `GET_FOLLOWER_SUB_STATE | IS_FOLLOWER_LOCKED`.
-    pub(crate) fn get_follower_sub_state(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        // GetFollowerSubState, IsFollowerLocked (0x006328E0, 0x006329B0, Party.md): the
-        // follower map's entry +4 and +8; 0 for a creature with no entry (not in the pool,
-        // or not a creature at all). Both handlers ask only where the client has a party
-        // (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065EA18 and 0x0065EA1F, 0x0065EB08 and
-        // 0x0065EB0F: `get_party`); with none, 0 is pushed (`XOR ESI,ESI` at 0x0065E9F5, 0x0065EAE5).
-        let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E9F7, 0x0065EAE7
-        let key = if command == GET_FOLLOWER_SUB_STATE {
-            "follower_substate"
-        } else {
-            "follower_locked"
-        };
-        let v = if get_party(self.world).is_some() && has_follower_entry(self.world, o) {
-            self.state(o, key, 0)
-        } else {
-            0
-        };
-        m.push(Value::Int(v));
-        Ok(())
-    }
-
-    // SetFollowerSubState 0x0065EA50, SetFollowerLocked 0x0065EB40: handler (DAOLib dev/script_commands)
-    /// The handler of `SET_FOLLOWER_SUB_STATE | SET_FOLLOWER_LOCKED`.
-    pub(crate) fn set_follower_sub_state(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        // SetFollowerSubState (any int, as given), SetFollowerLocked (non-zero is 1)
-        // (0x00632880, 0x00632950, Party.md): written to the follower map's entry, with no
-        // event; a creature with no entry is given none. A locked follower's state is not
-        // to be changed by the player through the interface (its doc comment), which has
-        // no party picker yet; scripts may still change it. Both handlers write only where the
-        // client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065EAA3 and
-        // 0x0065EAAA, 0x0065EB93 and 0x0065EB9A: `get_party`); with none, nothing.
-        let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065EA6E, 0x0065EB5E
-        let v = m.pop_int()?; // CALL 0x00A2F3C0 at 0x0065EA8C, 0x0065EB7C
-        if get_party(self.world).is_none() {
-            return Ok(());
-        }
-        if command == SET_FOLLOWER_SUB_STATE {
-            for_script_set_follower_sub_state(self.world, o, v); // CALL 0x00632880 at 0x0065EAB5
-        } else {
-            for_script_set_follower_locked(self.world, o, v != 0); // SETNZ 0x0065EBA4, CALL 0x00632950 at 0x0065EBA9
         }
         Ok(())
     }
@@ -266,6 +219,66 @@ impl Functions<'_> {
         };
         let v = self.keep_location(l);
         m.push(v);
+        Ok(())
+    }
+
+    /// GetFollowerSubState (`ScriptCommand::GETFOLLOWERSUBSTATE` 0x0065E9E0 over
+    /// `ScriptBackend::ForScript_GetFollowerSubState` 0x006328E0, Party.md): the object popped (CALL 0x00A2F6D0 at
+    /// 0x0065E9F7); the follower map's entry +4, 0 for a creature with no entry (not in the pool, or not a creature
+    /// at all). Asked only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065EA18
+    /// and 0x0065EA1F: `get_party`); with none, 0 is pushed (`XOR ESI,ESI` at 0x0065E9F5).
+    pub(crate) fn get_follower_sub_state(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = if get_party(self.world).is_some() && has_follower_entry(self.world, o) {
+            self.state(o, "follower_substate", 0)
+        } else {
+            0
+        };
+        m.push(Value::Int(v));
+        Ok(())
+    }
+
+    /// IsFollowerLocked (`ScriptCommand::ISFOLLOWERLOCKED` 0x0065EAD0 over `ScriptBackend::ForScript_IsFollowerLocked`
+    /// 0x006329B0, Party.md): the object popped (CALL 0x00A2F6D0 at 0x0065EAE7); the follower map's entry +8, 0 for a
+    /// creature with no entry. Asked only where the client has a party (the JZs at 0x0065EB08 and 0x0065EB0F:
+    /// `get_party`); with none, 0 is pushed (`XOR ESI,ESI` at 0x0065EAE5).
+    pub(crate) fn is_follower_locked(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = if get_party(self.world).is_some() && has_follower_entry(self.world, o) {
+            self.state(o, "follower_locked", 0)
+        } else {
+            0
+        };
+        m.push(Value::Int(v));
+        Ok(())
+    }
+
+    /// SetFollowerSubState (`ScriptCommand::SETFOLLOWERSUBSTATE` 0x0065EA50 over
+    /// `ScriptBackend::ForScript_SetFollowerSubState` 0x00632880, Party.md): the object and the int popped (CALLs at
+    /// 0x0065EA6E and 0x0065EA8C); any int, as given, written to the follower map's entry, with no event; a creature
+    /// with no entry is given none. Written only where the client has a party (the JZs at 0x0065EAA3 and 0x0065EAAA:
+    /// `get_party`); with none, nothing.
+    pub(crate) fn set_follower_sub_state(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = m.pop_int()?;
+        if get_party(self.world).is_some() {
+            for_script_set_follower_sub_state(self.world, o, v); // CALL 0x00632880 at 0x0065EAB5
+        }
+        Ok(())
+    }
+
+    /// SetFollowerLocked (`ScriptCommand::SETFOLLOWERLOCKED` 0x0065EB40 over
+    /// `ScriptBackend::ForScript_SetFollowerLocked` 0x00632950, Party.md): the object and the int popped (CALLs at
+    /// 0x0065EB5E and 0x0065EB7C); whether the int is not 0 written to the follower map's entry, with no event; a
+    /// creature with no entry is given none. A locked follower's state is not to be changed by the player through the
+    /// interface (its doc comment); scripts may still change it. Written only where the client has a party (the JZs
+    /// at 0x0065EB93 and 0x0065EB9A: `get_party`); with none, nothing.
+    pub(crate) fn set_follower_locked(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = m.pop_int()?;
+        if get_party(self.world).is_some() {
+            for_script_set_follower_locked(self.world, o, v != 0); // SETNZ 0x0065EBA4, CALL 0x00632950 at 0x0065EBA9
+        }
         Ok(())
     }
 }

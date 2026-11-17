@@ -1,7 +1,6 @@
 //! The world map's script commands' handlers (a pin's status and name, the player's pin, the primary and secondary maps, opening, closing and travelling), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::SET_WORLD_MAP_PRIMARY;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::OBJECT_INVALID;
 use std::sync::Arc;
@@ -26,30 +25,6 @@ impl Functions<'_> {
         if wm.maps.get(&map).is_some_and(|m| m.pins.contains(&pin)) {
             wm.maps.get_mut(&map).expect("checked").player = pin;
         }
-        Ok(())
-    }
-
-    // SetWorldMapPrimary 0x00664F50 (ForScript_SetWorldMapPrimary 0x00700D80) and SetWorldMapSecondary 0x00664F90 (ForScript_SetWorldMapSecondary 0x00700DB0, which takes -1 as none): the map by id (null when it is not a map), then the pins' refresh (0x00700A90).
-    // A failed pop fails the script (-639). With no module there is no world map (`GetWorldMap` 0x005D57E0 null, `JZ` at
-    // 0x00664F7A and 0x00664FBA): the object is popped and nothing is set or refreshed.
-    /// The handler of `SET_WORLD_MAP_PRIMARY | SET_WORLD_MAP_SECONDARY`.
-    pub(crate) fn set_world_map_primary(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let map = m.pop_object()?;
-        if self.world.get(self.world.module()).is_none() {
-            return Ok(());
-        }
-        let wm = &mut self.world.interface.world_map;
-        let map = if wm.maps.contains_key(&map) {
-            map
-        } else {
-            OBJECT_INVALID
-        };
-        if command == SET_WORLD_MAP_PRIMARY {
-            wm.primary = map;
-        } else {
-            wm.secondary = map;
-        }
-        self.world.refresh_player_pins();
         Ok(())
     }
 
@@ -131,6 +106,46 @@ impl Functions<'_> {
         if self.world.get(self.world.module()).is_some() {
             self.world.world_map_complete_random_encounter();
         }
+        Ok(())
+    }
+
+    /// SetWorldMapPrimary (`ScriptCommand::SETWORLDMAPPRIMARY` 0x00664F50 over
+    /// `ScriptBackend::ForScript_SetWorldMapPrimary` 0x00700D80): the object popped; the map by id (none when it is
+    /// not a map) made the primary map, then the pins' refresh (0x00700A90). A failed pop fails the script (-639).
+    /// With no module there is no world map (`GetWorldMap` 0x005D57E0 null, `JZ` at 0x00664F7A): the object is popped
+    /// and nothing is set or refreshed.
+    pub(crate) fn set_world_map_primary(&mut self, m: &mut Machine) -> Result<(), String> {
+        let map = m.pop_object()?;
+        if self.world.get(self.world.module()).is_none() {
+            return Ok(());
+        }
+        let wm = &mut self.world.interface.world_map;
+        wm.primary = if wm.maps.contains_key(&map) {
+            map
+        } else {
+            OBJECT_INVALID
+        };
+        self.world.refresh_player_pins();
+        Ok(())
+    }
+
+    /// SetWorldMapSecondary (`ScriptCommand::SETWORLDMAPSECONDARY` 0x00664F90 over
+    /// `ScriptBackend::ForScript_SetWorldMapSecondary` 0x00700DB0, which takes -1 as none): the object popped; the
+    /// map by id (none when it is not a map) made the secondary map, then the pins' refresh (0x00700A90). With no
+    /// module there is no world map (`GetWorldMap` 0x005D57E0 null, `JZ` at 0x00664FBA): the object is popped and
+    /// nothing is set or refreshed.
+    pub(crate) fn set_world_map_secondary(&mut self, m: &mut Machine) -> Result<(), String> {
+        let map = m.pop_object()?;
+        if self.world.get(self.world.module()).is_none() {
+            return Ok(());
+        }
+        let wm = &mut self.world.interface.world_map;
+        wm.secondary = if wm.maps.contains_key(&map) {
+            map
+        } else {
+            OBJECT_INVALID
+        };
+        self.world.refresh_player_pins();
         Ok(())
     }
 }

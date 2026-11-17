@@ -6,7 +6,7 @@ use crate::game::effects::{
     TYPE_VISUAL_EFFECT, creator_of, effects_flags, has_top_death_effect,
 };
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::REMOVE_EFFECT_MODIFY_PROPERTY;
+use crate::scripting::commands::names::{GET_EFFECTS, REMOVE_EFFECT_MODIFY_PROPERTY};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::state::object::ObjectType;
@@ -156,65 +156,6 @@ impl Functions<'_> {
         for id in here {
             self.remove_effects_where(id, |e| e.creator == creator && (ability == 0 || e.ability == ability));
         }
-        Ok(())
-    }
-
-    pub(crate) fn get_effects(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        let object = m.pop_object()?;
-        let kind = m.pop_int()?;
-        let ability = m.pop_int()?;
-        let creator = if args > 3 { m.pop_object()? } else { OBJECT_INVALID };
-        let duration_type = if args > 4 { m.pop_int()? } else { 0 };
-        let id = if args > 5 { m.pop_int()? } else { -1 };
-        // GetEffects (`ScriptCommand::GetEffectsOrHasEffects` 0x00673D70, command 0x2C8): an ability of -1 is taken as 0
-        // (0x00673DD0), then the holder's `EffectsHolder::CollectMatchingEffects` (0x00A64D10), which asks
-        // `EffectList::CollectMatchingEffects` (0x00A64950) with includeInvalid 0: valid effects only, the type (0
-        // any), the creator (-1 any), the ability (0 any), the id (-1 any) and the duration type (0 any), each
-        // otherwise exactly. So an effect listed invalid, a refused one before its holder's next age among them, is
-        // not given back.
-        let ability = if ability == -1 { 0 } else { ability };
-        let found: Vec<EffectData> = self.world.get(object).map_or_else(Vec::new, |o| {
-            o.effects
-                .list
-                .iter()
-                .filter(|e| {
-                    !e.invalid
-                        && (kind == 0 || e.kind == kind)
-                        && (creator == OBJECT_INVALID || e.creator == creator)
-                        && (ability == 0 || e.ability == ability)
-                        && (id == -1 || e.id == id)
-                        && (duration_type == 0 || e.duration_type == duration_type)
-                })
-                .cloned()
-                .collect()
-        });
-        let handles = found.into_iter().map(|e| self.keep_effect(e)).collect();
-        m.push(Value::array(0x53, handles));
-        Ok(())
-    }
-
-    pub(crate) fn get_has_effects(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // GetHasEffects (0x00673D70, effect_access.md): valid effects alone; type 0 any;
-        // ability -1 or 0 any (so an effect of ability 0 cannot be asked for alone).
-        let object = m.pop_object()?;
-        let kind = m.pop_int()?;
-        let ability = m.pop_int()?;
-        // GetEffectsOrHasEffects 0x00673D70 pops the creator, the duration type and the id for more than 3, 4
-        // and 5 arguments, whichever of its two commands runs.
-        if args > 3 {
-            m.pop_object()?;
-        }
-        for above in [4, 5] {
-            if args > above {
-                m.pop_int()?;
-            }
-        }
-        let any = self.world.get(object).is_some_and(|o| {
-            o.effects.list.iter().any(|e| {
-                !e.invalid && (kind == 0 || e.kind == kind) && (matches!(ability, -1 | 0) || e.ability == ability)
-            })
-        });
-        m.push(Value::Int(any.into()));
         Ok(())
     }
 
@@ -373,6 +314,48 @@ impl Functions<'_> {
                 .interface
                 .floaties
                 .push(crate::gui::FloatyRequest::Damage { damager, target });
+        }
+        Ok(())
+    }
+
+    /// GetEffects (712) and GetHasEffects (177): one handler in the exe (`ScriptCommand::GetEffectsOrHasEffects`
+    /// 0x00673D70), which pops for both and then switches on the number for what it pushes. The object, the type and
+    /// the ability, an ability of -1 taken as 0 (0x00673DD0); then the creator for more than 3 arguments (else -1),
+    /// the duration type for more than 4 (else 0) and the id for more than 5 (else -1). The holder (the game object's
+    /// slot 0x3C) is asked `EffectsHolder::CollectMatchingEffects` (0x00A64D10), which asks
+    /// `EffectList::CollectMatchingEffects` (0x00A64950) with includeInvalid 0: valid effects only, the type (0 any),
+    /// the creator (-1 any), the ability (0 any, so an effect of ability 0 cannot be asked for alone), the id (-1
+    /// any) and the duration type (0 any), each otherwise exactly. So an effect listed invalid, a refused one before
+    /// its holder's next age among them, is not given back. GetEffects pushes the matches as an effect array;
+    /// GetHasEffects pushes whether there is any, by the same filters, the creator, duration type and id among them.
+    pub(crate) fn get_effects_or_has_effects(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+        let object = m.pop_object()?;
+        let kind = m.pop_int()?;
+        let ability = m.pop_int()?;
+        let ability = if ability == -1 { 0 } else { ability };
+        let creator = if args > 3 { m.pop_object()? } else { OBJECT_INVALID };
+        let duration_type = if args > 4 { m.pop_int()? } else { 0 };
+        let id = if args > 5 { m.pop_int()? } else { -1 };
+        let found: Vec<EffectData> = self.world.get(object).map_or_else(Vec::new, |o| {
+            o.effects
+                .list
+                .iter()
+                .filter(|e| {
+                    !e.invalid
+                        && (kind == 0 || e.kind == kind)
+                        && (creator == OBJECT_INVALID || e.creator == creator)
+                        && (ability == 0 || e.ability == ability)
+                        && (id == -1 || e.id == id)
+                        && (duration_type == 0 || e.duration_type == duration_type)
+                })
+                .cloned()
+                .collect()
+        });
+        if command == GET_EFFECTS {
+            let handles = found.into_iter().map(|e| self.keep_effect(e)).collect();
+            m.push(Value::array(0x53, handles));
+        } else {
+            m.push(Value::Int((!found.is_empty()).into()));
         }
         Ok(())
     }
@@ -1890,6 +1873,30 @@ mod tests {
             assert_eq!(has(&mut w, c, 1015, 0), [I(0)]);
             let (mut w, c) = holder(vec![]);
             assert_eq!(has(&mut w, c, 0, 0), [I(0)]);
+        }
+
+        /// The pops at 0x00673DE5 to 0x00673E57 are made for GetHasEffects as for GetEffects, and the one
+        /// `CollectMatchingEffects` call (0x00673E8F) takes them: the creator, the duration type and the id filter
+        /// GetHasEffects' answer too.
+        #[test]
+        fn get_has_effects_0x00673d70_filters_by_creator_duration_type_and_id() {
+            let (mut w, c) = holder(vec![with(1, 1013, 0, 77, 3), with(2, 1013, 0, 88, 2)]);
+            let caller = w.module();
+            let mut asks = |creator: u32, duration_type: i32, id: i32| {
+                call(
+                    &mut w,
+                    caller,
+                    GET_HAS_EFFECTS,
+                    &[O(c), I(1013), I(0), O(creator), I(duration_type), I(id)],
+                )
+            };
+            assert_eq!(asks(77, 0, -1), [I(1)]);
+            assert_eq!(asks(99, 0, -1), [I(0)]);
+            assert_eq!(asks(OBJECT_INVALID, 2, -1), [I(1)]);
+            assert_eq!(asks(OBJECT_INVALID, 4, -1), [I(0)]);
+            assert_eq!(asks(OBJECT_INVALID, 0, 2), [I(1)]);
+            assert_eq!(asks(OBJECT_INVALID, 0, 5), [I(0)]);
+            assert_eq!(asks(77, 2, -1), [I(0)]);
         }
 
         /// JZ at 0x00673E78: no such object, an empty array and 0, the command succeeding.

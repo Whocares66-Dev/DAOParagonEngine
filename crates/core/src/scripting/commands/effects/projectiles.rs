@@ -2,6 +2,7 @@
 
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::names::{FIRE_HOMING_PROJECTILE, FIRE_PROJECTILE};
 use crate::scripting::events::EventData;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -16,32 +17,6 @@ impl Functions<'_> {
         if let Some(p) = self.world.get_mut(o).and_then(|o| o.projectile.as_mut()) {
             p.impact = Some(e);
         }
-        Ok(())
-    }
-
-    pub(crate) fn fire_homing_projectile(&mut self, m: &mut Machine) -> Result<(), String> {
-        // FireHomingProjectile (0x00661C70's case 0x172): no wide angle, the target point
-        // (0, 0, 0) and the target object as given, not checked.
-        let kind = m.pop_int()?;
-        let source = m.pop_vector()?;
-        let target = m.pop_object()?;
-        let crust = m.pop_int()?;
-        let event_target = m.pop_object()?;
-        let id = self.fire_projectile(kind, source, Vec3::ZERO, target, crust, false, event_target);
-        m.push(Value::Object(id));
-        Ok(())
-    }
-
-    pub(crate) fn fire_projectile_command(&mut self, m: &mut Machine) -> Result<(), String> {
-        // FireProjectile (0x00661C70's case 0xC1): the target object none.
-        let kind = m.pop_int()?;
-        let source = m.pop_vector()?;
-        let point = m.pop_vector()?;
-        let crust = m.pop_int()?;
-        let wide_angle = m.pop_int()? != 0;
-        let event_target = m.pop_object()?;
-        let id = self.fire_projectile(kind, source, point, OBJECT_INVALID, crust, wide_angle, event_target);
-        m.push(Value::Object(id));
         Ok(())
     }
 
@@ -88,6 +63,33 @@ impl Functions<'_> {
             let script = Some(m.script.clone());
             self.world.add_event_delta_time(me, 0, delay, e, script);
         }
+        Ok(())
+    }
+
+    /// FireProjectile (193) and FireHomingProjectile (370): one handler in the exe (`ScriptCommand::FireProjectile`
+    /// 0x00661C70), which pops by the number: the type and the source position; the target position for
+    /// FireProjectile alone, the target object for FireHomingProjectile alone (else (0, 0, 0) and none); the crust
+    /// effect; the wide-angle flag for FireProjectile alone (else 0); the event's target. A type of 0 makes no
+    /// projectile and pushes no object; else the projectile is made in the area, flying, and its id pushed
+    /// ([`Self::fire_projectile`]). The target object is not checked.
+    pub(crate) fn fire_projectile_command(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        let kind = m.pop_int()?;
+        let source = m.pop_vector()?;
+        let point = if command == FIRE_PROJECTILE {
+            m.pop_vector()?
+        } else {
+            Vec3::ZERO
+        };
+        let target = if command == FIRE_HOMING_PROJECTILE {
+            m.pop_object()?
+        } else {
+            OBJECT_INVALID
+        };
+        let crust = m.pop_int()?;
+        let wide_angle = command == FIRE_PROJECTILE && m.pop_int()? != 0;
+        let event_target = m.pop_object()?;
+        let id = self.fire_projectile(kind, source, point, target, crust, wide_angle, event_target);
+        m.push(Value::Object(id));
         Ok(())
     }
 }

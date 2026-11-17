@@ -901,7 +901,8 @@ impl Functions<'_> {
         match command {
             SET_WORLD_MAP_LOCATION_STATUS => self.set_world_map_location_status(m, args)?,
             SET_WORLD_MAP_PLAYER_LOCATION => self.set_world_map_player_location(m)?,
-            SET_WORLD_MAP_PRIMARY | SET_WORLD_MAP_SECONDARY => self.set_world_map_primary(m, command)?,
+            SET_WORLD_MAP_PRIMARY => self.set_world_map_primary(m)?,
+            SET_WORLD_MAP_SECONDARY => self.set_world_map_secondary(m)?,
             SET_WORLD_MAP_GUI_STATUS => self.set_world_map_gui_status(m)?,
             OPEN_PRIMARY_WORLD_MAP => self.open_primary_world_map()?,
             CLOSE_PRIMARY_WORLD_MAP => self.close_primary_world_map()?,

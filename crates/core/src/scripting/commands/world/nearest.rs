@@ -3,6 +3,7 @@
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     GET_NEAREST_OBJECT, GET_NEAREST_OBJECT_BY_GROUP, GET_NEAREST_OBJECT_BY_HOSTILITY, GET_NEAREST_OBJECT_BY_TAG,
+    GET_NEAREST_OBJECT_TO_LOCATION,
 };
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
@@ -24,9 +25,40 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// The handler of `GET_NEAREST_OBJECT | GET_NEAREST_OBJECT_BY_TAG | GET_NEAREST_OBJECT_BY_GROUP | GET_NEAREST_OBJECT_BY_HOSTILITY`.
-    pub(crate) fn get_nearest_object(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        let from = m.pop_object()?;
+    /// GetNearestObject (433), GetNearestObjectByTag (435), GetNearestObjectByGroup (436), GetNearestObjectByHostility
+    /// (127) and GetNearestObjectToLocation (434): one handler in the exe (`ScriptCommand::GetNearestObjects`
+    /// 0x00671510), which pops by the number and then searches one of two ways.
+    ///
+    /// The pops: the source object (the location for 434); the tag, the group or the hostile flag for the three that
+    /// ask one; the type mask; the count, 0 or less taken as 1 (0x006716AB); then, but for 434, the living and
+    /// perceived flags, and the include-self flag for 6 or more arguments of GetNearestObject and 7 or more of the
+    /// others (else 0).
+    ///
+    /// By object ([`Self::get_nearest_objects`], `ScriptBackend::GetNearestObjects` 0x006849C0 at 0x00671800): the
+    /// source found by `GetObjectById` (CALL 0x005D5BE0 at 0x006717B7: an area, the module or the party is none) and
+    /// its area by `CCObject::Area` (CALL 0x00695180 at 0x006717C4: none where its area id names no area); either
+    /// missing pushes the empty array (`JZ` at 0x006717C0 and 0x006717CB to 0x00671828).
+    ///
+    /// By location (`CCArea::GetNearestObjectsToLocation` 0x00684DD0, DAOLib dev/script_commands/get_nearest.md): the
+    /// area's X-sorted list walked outward from the location, only the id and type-bit tests (inactive objects
+    /// count), by 3-D squared distance. The location's area is found by `GetGameObjectById` (CALL 0x005D5840 at
+    /// 0x0067170E): an id that names no game object (an empty location's OBJECT_INVALID) searches nothing, and the
+    /// empty array is pushed (`JZ` at 0x00671715 to 0x00671828), though objects may carry that id as their area.
+    ///
+    /// Either way the ids are cut to the count (0x00671845) and pushed as an object array (0x006718C4).
+    pub(crate) fn get_nearest_objects_command(
+        &mut self,
+        m: &mut Machine,
+        command: u16,
+        args: u8,
+    ) -> Result<(), String> {
+        let mut from = crate::scripting::value::OBJECT_INVALID;
+        let mut location = None;
+        if command == GET_NEAREST_OBJECT_TO_LOCATION {
+            location = Some(self.pop_location(m)?);
+        } else {
+            from = m.pop_object()?;
+        }
         let mut what = Nearest::any();
         match command {
             GET_NEAREST_OBJECT_BY_TAG => what.tag = m.pop_string()?.to_string(),
@@ -35,35 +67,23 @@ impl Functions<'_> {
             _ => {}
         }
         let kind = m.pop_int()?;
-        let count = m.pop_int()?;
-        let living = m.pop_int()? != 0;
-        let perceived = m.pop_int()? != 0;
-        let include_self_from = if command == GET_NEAREST_OBJECT { 6 } else { 7 };
-        let include_self = (if args >= include_self_from { m.pop_int()? } else { 0 }) != 0;
-        // The source found by `GetObjectById` (CALL 0x005D5BE0 at 0x006717B7: an area, the module or the party is none)
-        // and its area by `CCObject::Area` (CALL 0x00695180 at 0x006717C4: none where its area id names no area); either
-        // missing pushes the empty array (`JZ` at 0x006717C0 and 0x006717CB to 0x00671828).
-        let source = self
-            .world
-            .object(from)
-            .and_then(|o| self.world.area(from).map(|area| (area, o.position)));
-        let found = source.map_or_else(Vec::new, |(area, at)| {
-            self.get_nearest_objects(area, at, from, kind, count, living, perceived, include_self, &what) // 0x00671800
-        });
-        m.push(Value::array(0x43, found));
-        Ok(())
-    }
-
-    pub(crate) fn get_nearest_object_to_location(&mut self, m: &mut Machine) -> Result<(), String> {
-        // GetNearestObjectToLocation (0x00684DD0, DAOLib dev/script_commands/get_nearest.md): the area's X-sorted list walked
-        // outward from the location, only the id and type-bit tests (inactive objects count), by 3-D squared distance.
-        let l = self.pop_location(m)?;
-        let kind = m.pop_int()?;
-        // A count of 0 or less is 1 (0x006716AB), and the ids are cut to it (0x00671845).
-        let count = m.pop_int()?.max(1) as usize; // StackPopInteger called at 0x0067169A
-        // The location's area found by `GetGameObjectById` (CALL 0x005D5840 at 0x0067170E): an id that names no game
-        // object (an empty location's OBJECT_INVALID) searches nothing, and the empty array is pushed (`JZ` at
-        // 0x00671715 to 0x00671828), though objects may carry that id as their area.
+        let count = m.pop_int()?.max(1); // StackPopInteger called at 0x0067169A
+        let Some(l) = location else {
+            let living = m.pop_int()? != 0;
+            let perceived = m.pop_int()? != 0;
+            let include_self_from = if command == GET_NEAREST_OBJECT { 6 } else { 7 };
+            let include_self = (if args >= include_self_from { m.pop_int()? } else { 0 }) != 0;
+            let source = self
+                .world
+                .object(from)
+                .and_then(|o| self.world.area(from).map(|area| (area, o.position)));
+            let found = source.map_or_else(Vec::new, |(area, at)| {
+                self.get_nearest_objects(area, at, from, kind, count, living, perceived, include_self, &what) // 0x00671800
+            });
+            m.push(Value::array(crate::game::combat::OBJECTS, found));
+            return Ok(());
+        };
+        let count = count as usize;
         let sorted = if self.world.get(l.area).is_some() {
             area_by_x(self.world, l.area)
         } else {

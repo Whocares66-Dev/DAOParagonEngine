@@ -1,60 +1,72 @@
 //! The stores' script commands' handlers (a store's money, its highest buying price, its mark-up and mark-down), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::{GET_STORE_MONEY, SET_STORE_MARK_UP, SET_STORE_MAX_BUY_PRICE, SET_STORE_MONEY};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
 impl Functions<'_> {
-    // A store's values (DAOLib dev/script_commands/stores.md): kept on a store object alone
-    // (the exe's cast slot 20); for anything else a getter answers its default and a setter
-    // does nothing.
-    /// The handler of `SET_STORE_MONEY | GET_STORE_MARK_UP | GET_STORE_MARK_DOWN`.
-    pub(crate) fn set_store_money(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    /// GetStoreMoney (448) and SetStoreMoney (449): one handler in the exe (`ScriptCommand::STOREGETMONEY_STORESETMONEY`
+    /// 0x0065A980, registered for both by `InitializeCommands`, 0x00677881 and 0x00677897). It pops the object and
+    /// pushes its store's money (+0x474), -1 where the object is no store (`GetObjectById`, then the cast slot 0x50).
+    /// So SetStoreMoney sets nothing: nMoney is never popped, and the script's stack is then two cells off what its
+    /// compiler expected, as in the exe (whose VM does not check the depth). No shipped script calls it.
+    pub(crate) fn get_store_money(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         let d = self.world.get(store).and_then(|o| o.store.as_ref());
-        let v = if command == SET_STORE_MONEY {
-            // SetStoreMoney is registered with GetStoreMoney's handler (0x0065A980): it pops
-            // the store, pushes its money and returns, nMoney never popped and nothing set.
-            // The script's stack is then two cells off what its compiler expected, as in the
-            // exe (whose VM does not check the depth). No shipped script calls it.
-            d.map_or(-1, |d| d.gold)
-        } else {
-            // GetStoreMarkUp and GetStoreMarkDown share one handler (0x0065AB50) that pushes
-            // the store's MaxBuyPrice (+0x478), not its mark-up or mark-down; 100 for no store.
-            // No shipped script calls either.
-            d.map_or(100, |d| d.max_buy_price)
-        };
-        m.push(Value::Int(v));
+        m.push(Value::Int(d.map_or(-1, |d| d.gold)));
         Ok(())
     }
 
-    /// The handler of `GET_STORE_MONEY | GET_STORE_MAX_BUY_PRICE`.
-    pub(crate) fn get_store_money(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    /// GetStoreMaxBuyPrice (`ScriptCommand::STOREGETMAXBUYPRICE` 0x0065A9F0): the object popped; its store's highest
+    /// buying price (+0x478), -1 where the object is no store.
+    pub(crate) fn get_store_max_buy_price(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         let d = self.world.get(store).and_then(|o| o.store.as_ref());
-        m.push(Value::Int(d.map_or(-1, |d| {
-            if command == GET_STORE_MONEY {
-                d.gold
-            } else {
-                d.max_buy_price
-            }
-        })));
+        m.push(Value::Int(d.map_or(-1, |d| d.max_buy_price)));
         Ok(())
     }
 
-    /// The handler of `SET_STORE_MAX_BUY_PRICE | SET_STORE_MARK_UP | SET_STORE_MARK_DOWN`.
-    pub(crate) fn set_store_max_buy_price(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        // SetStoreMaxBuyPrice, SetStoreMarkUp, SetStoreMarkDown: the int as given, no clamp;
-        // the prices it enters are store.rs's.
+    /// GetStoreMarkUp (452) and GetStoreMarkDown (313): one handler in the exe
+    /// (`ScriptCommand::STOREGETMARKUP_STOREGETMARKDOWN` 0x0065AB50, registered for both, 0x006778D9 and 0x00677905).
+    /// It pops the object and pushes its store's highest buying price (+0x478), not its mark-up (+0x454) or mark-down
+    /// (+0x464); 100 where the object is no store. No shipped script calls either.
+    pub(crate) fn get_store_mark_up_or_down(&mut self, m: &mut Machine) -> Result<(), String> {
+        let store = m.pop_object()?;
+        let d = self.world.get(store).and_then(|o| o.store.as_ref());
+        m.push(Value::Int(d.map_or(100, |d| d.max_buy_price)));
+        Ok(())
+    }
+
+    /// SetStoreMaxBuyPrice (`ScriptCommand::STORESETMAXBUYPRICE` 0x0065AA60): the object and the int popped; the
+    /// store's highest buying price (+0x478) set to the int as given, no clamp; nothing where the object is no store.
+    pub(crate) fn set_store_max_buy_price(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         let v = m.pop_int()?;
         if let Some(d) = self.world.get_mut(store).and_then(|o| o.store.as_mut()) {
-            match command {
-                SET_STORE_MAX_BUY_PRICE => d.max_buy_price = v,
-                SET_STORE_MARK_UP => d.markup = v,
-                _ => d.markdown = v,
-            }
+            d.max_buy_price = v;
+        }
+        Ok(())
+    }
+
+    /// SetStoreMarkUp (`ScriptCommand::STORESETMARKUP` 0x0065AAD0): the object and the int popped; the store's
+    /// mark-up attribute (+0x454) set to the int as given, no clamp (the prices it enters are store.rs's); nothing
+    /// where the object is no store.
+    pub(crate) fn set_store_mark_up(&mut self, m: &mut Machine) -> Result<(), String> {
+        let store = m.pop_object()?;
+        let v = m.pop_int()?;
+        if let Some(d) = self.world.get_mut(store).and_then(|o| o.store.as_mut()) {
+            d.markup = v;
+        }
+        Ok(())
+    }
+
+    /// SetStoreMarkDown (`ScriptCommand::STORESETMARKDOWN` 0x0065ABC0): the object and the int popped; the store's
+    /// mark-down attribute (+0x464) set to the int as given, no clamp; nothing where the object is no store.
+    pub(crate) fn set_store_mark_down(&mut self, m: &mut Machine) -> Result<(), String> {
+        let store = m.pop_object()?;
+        let v = m.pop_int()?;
+        if let Some(d) = self.world.get_mut(store).and_then(|o| o.store.as_mut()) {
+            d.markdown = v;
         }
         Ok(())
     }

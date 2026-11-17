@@ -1,37 +1,13 @@
 //! The script commands' handlers of a creature's abilities, modal abilities, class ranks and equipped items, each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::names::{ADD_ABILITY, HAS_ABILITY};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::creature::setters::{remove_ability, set_class_rank};
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    pub(crate) fn has_ability(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // HasAbility (0x00669AB0, case 252): 0 for an ability not above 0, an object no creature
-        // (`GetCreatureById` 0x005D58C0) or an ability with no abi_base row (`CRules::GetInt(1, ability,
-        // AbilityType)`, the tests at 0x00669B57..0x00669B67, then 0 pushed at 0x00669C4D); else
-        // `CCCreatureStats::HasAbility(ability, type)` (0x0071BEC0 at 0x00669C34), whether the ability is in
-        // its type's vector, which the one list in the order given holds (abilities.rs). With no tables at
-        // hand the row is not asked for (as AddAbility).
-        let o = m.pop_object()?;
-        let ability = m.pop_int()?;
-        if args > 2 {
-            m.pop_int()?; // 0x00669AB0's third pop, read by AddAbility alone
-        }
-        let row = self
-            .data
-            .is_none_or(|d| d.m2da_int(1, "AbilityType", ability, "").is_some());
-        let has = ability > 0
-            && row
-            && self
-                .world
-                .get(o)
-                .is_some_and(|c| c.kind == ObjectType::Creature && c.abilities.contains(&ability));
-        m.push(Value::Int(has.into()));
-        Ok(())
-    }
-
     // Engine_SetModalAbilityGUI 0x00669E80: handler (DAOLib dev/script_commands)
     pub(crate) fn engine_set_modal_ability_gui(&mut self, m: &mut Machine) -> Result<(), String> {
         // Engine_SetModalAbilityGUI: the modal ability switched on or off, as the upkeep
@@ -65,59 +41,6 @@ impl Functions<'_> {
             .get(o)
             .is_some_and(|o| o.kind == ObjectType::Creature && o.creature.modal.contains(&ability));
         m.push(Value::Int(on.into()));
-        Ok(())
-    }
-
-    pub(crate) fn add_ability(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // AddAbility (0x00669AB0, case 253; ClientScriptCommand::ADDABILITY, the same body, call 0x006D91BD): a creature, an
-        // ability above 0 with an abi_base row (`CRules::GetInt(1, ability, AbilityType)`), and not type 4, an item's
-        // ability (refused silently); with no tables at hand the row is not asked for (as RemoveAbility).
-        let o = m.pop_object()?;
-        let ability = m.pop_int()?;
-        let uber = (if args > 2 { m.pop_int()? } else { 0 }) != 0;
-        let kind = self.data.map(|d| d.m2da_int(1, "AbilityType", ability, ""));
-        let allowed = ability > 0 && !matches!(kind, Some(None) | Some(Some(4)));
-        if !allowed || !self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
-            return Ok(());
-        }
-        // `CCCreatureStats::AddAbility` (0x0071EAC0, called with item -1 at 0x00669BCB) reads the type again
-        // (`GetAbilityType` 0x00719990) and returns at once for type 0 (`JZ` at 0x0071EB07): nothing is added.
-        let typed = kind.is_none_or(|k| crate::game::combat::abilities::list_of(k).is_some());
-        let added = typed && self.world.get_mut(o).is_some_and(|c| c.abilities.add_ability(ability));
-        // The third argument set and the creature in the party's pool (`CCParty::IsInPartyPool`):
-        // `Notifications::AddUberAbilityAlert(creature, type, ability)` (0x006291C0), the banner of an ability given.
-        if uber && crate::game::party::membership::in_pool(self.world, o) {
-            self.alert_ability_given(o, ability, kind.flatten().unwrap_or(0));
-        }
-        // Its passive on the creature's properties (properties.rs).
-        self.sync_passives(o);
-        // The command native 0x00669AB0 calls AddAbility (0x0071EAC0, at 0x00669BCB), which works the party's
-        // tracking out again (0x0071EB7F) for a creature in the party (`CCParty::IsInParty`, tested at 0x0071EB71);
-        // it returns early for an ability already held (type 4 excepted, 0x0071EB1C), so only an ability newly given
-        // refreshes.
-        if added && crate::game::party::membership::in_party(self.world, o) {
-            self.refresh_survival();
-        }
-        Ok(())
-    }
-
-    pub(crate) fn remove_ability(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // RemoveAbility (0x00669AB0, case 254; DAOLib dev/script_commands/stats.md): on a
-        // creature, an ability above 0 with an abi_base row whose AbilityType is not 4: an
-        // item ability is silently kept, as AddAbility refuses one. No event. With no
-        // tables at hand the row is not asked for. Its passive and animation tree go off with it
-        // (properties.rs `sync_passives`), its slots on the current quickbar are emptied and its queued uses dropped;
-        // its cooldown stays (see below).
-        let o = m.pop_object()?;
-        let ability = m.pop_int()?;
-        if args > 2 {
-            m.pop_int()?; // 0x00669AB0's third pop, read by AddAbility alone
-        }
-        let kind = self.data.map(|d| d.m2da_int(1, "AbilityType", ability, ""));
-        let removable = ability > 0 && !matches!(kind, Some(None) | Some(Some(4)));
-        if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && removable {
-            remove_ability(self, o, ability); // CALL 0x0071EF00 at 0x00669BA2
-        }
         Ok(())
     }
 
@@ -157,6 +80,65 @@ impl Functions<'_> {
             .and_then(|o| o.creature.class_ranks.iter().find(|&&(c, _)| c == class))
             .map_or(0, |&(_, rank)| rank);
         m.push(Value::Int(rank));
+        Ok(())
+    }
+
+    /// HasAbility (252), AddAbility (253) and RemoveAbility (254): one handler in the exe
+    /// (`ScriptCommand::HasAddOrRemoveAbility` 0x00669AB0; `ClientScriptCommand::ADDABILITY`, the same body, call
+    /// 0x006D91BD), which pops for all three and then switches on the number. The object, the ability, and for more
+    /// than 2 arguments a third int that AddAbility alone reads (its banner flag). All three do nothing for an ability
+    /// not above 0, an object no creature (`GetCreatureById` 0x005D58C0) or an ability with no abi_base row
+    /// (`CRules::GetInt(1, ability, AbilityType)`, the tests at 0x00669B57..0x00669B67); HasAbility then pushes 0
+    /// (0x00669C4D). With no tables at hand the row is not asked for.
+    ///
+    /// HasAbility: `CCCreatureStats::HasAbility(ability, type)` (0x0071BEC0 at 0x00669C34), whether the ability is in
+    /// its type's vector, which the one list in the order given holds (abilities.rs).
+    ///
+    /// AddAbility: not type 4, an item's ability (refused silently). `CCCreatureStats::AddAbility` (0x0071EAC0, called
+    /// with item -1 at 0x00669BCB) reads the type again (`GetAbilityType` 0x00719990) and returns at once for type 0
+    /// (`JZ` at 0x0071EB07): nothing is added. With the third argument set and the creature in the party's pool
+    /// (`CCParty::IsInPartyPool`): `Notifications::AddUberAbilityAlert(creature, type, ability)` (0x006291C0), the
+    /// banner of an ability given. AddAbility works the party's tracking out again (0x0071EB7F) for a creature in the
+    /// party (`CCParty::IsInParty`, tested at 0x0071EB71); it returns early for an ability already held (type 4
+    /// excepted, 0x0071EB1C), so only an ability newly given refreshes.
+    ///
+    /// RemoveAbility (DAOLib dev/script_commands/stats.md): not type 4 (an item ability is silently kept). No event.
+    /// Its passive and animation tree go off with it (properties.rs `sync_passives`), its slots on the current quickbar
+    /// are emptied and its queued uses dropped; its cooldown stays ([`remove_ability`]).
+    pub(crate) fn has_add_or_remove_ability(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let ability = m.pop_int()?;
+        let third = if args > 2 { m.pop_int()? } else { 0 };
+        let creature = self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature);
+        let kind = self.data.map(|d| d.m2da_int(1, "AbilityType", ability, ""));
+        let known = ability > 0 && creature && !matches!(kind, Some(None));
+        let item_ability = matches!(kind, Some(Some(4)));
+        match command {
+            HAS_ABILITY => {
+                let has = known && self.world.get(o).is_some_and(|c| c.abilities.contains(&ability));
+                m.push(Value::Int(has.into()));
+            }
+            ADD_ABILITY => {
+                if !known || item_ability {
+                    return Ok(());
+                }
+                let typed = kind.is_none_or(|k| crate::game::combat::abilities::list_of(k).is_some());
+                let added = typed && self.world.get_mut(o).is_some_and(|c| c.abilities.add_ability(ability));
+                if third != 0 && crate::game::party::membership::in_pool(self.world, o) {
+                    self.alert_ability_given(o, ability, kind.flatten().unwrap_or(0));
+                }
+                // Its passive on the creature's properties (properties.rs).
+                self.sync_passives(o);
+                if added && crate::game::party::membership::in_party(self.world, o) {
+                    self.refresh_survival();
+                }
+            }
+            _ => {
+                if known && !item_ability {
+                    remove_ability(self, o, ability); // CALL 0x0071EF00 at 0x00669BA2
+                }
+            }
+        }
         Ok(())
     }
 }

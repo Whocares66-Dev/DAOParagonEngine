@@ -2,76 +2,83 @@
 
 use crate::gui::sound::{MUSIC_VOLUME_STATE, MUSIC_VOLUME_TRIGGER, SOUND_PLAYING, SoundRequest};
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::PLAY_SOUND_OBJECT;
 use crate::scripting::machine::Machine;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
+    /// PlaySound (`ScriptCommand::PLAYSOUND` 0x0065CEB0): the object and the event's path popped; the event played once
+    /// at the position (+0x120) of the object `GetObjectById` finds (`SoundManager::PlayOneShot`): nothing for no
+    /// object, an area, the module or the party, or an empty name. What the audio does is the host's
+    /// (`Interface::sounds`), asked for here as the exe's handler calls the sound manager: at once, in the call.
     pub(crate) fn play_sound(&mut self, m: &mut Machine) -> Result<(), String> {
-        let mut queue = Vec::new();
-        // PlaySound: at the object's position now; nothing for no object, an area, the
-        // module or the party (not CCObjects), or an empty name.
         let o = m.pop_object()?;
         let event = m.pop_string()?.to_string();
-        if let Some(x) = self
+        let at = self
             .world
             .get(o)
             .filter(|x| !matches!(x.kind, ObjectType::Area | ObjectType::Module | ObjectType::Party))
+            .map(|x| (x.area, x.position));
+        if let Some((area, position)) = at
             && !event.is_empty()
         {
-            queue.push(SoundRequest::Play {
-                event,
-                area: x.area,
-                position: x.position,
-            });
+            self.world
+                .interface
+                .sounds
+                .push(SoundRequest::Play { event, area, position });
         }
-        self.world.interface.sounds.extend(queue);
         Ok(())
     }
 
+    /// StopSound (`ScriptCommand::STOPSOUND` 0x00651190): the path popped, every playing instance of it stopped
+    /// (`SoundManager::StopByPath`).
     pub(crate) fn stop_sound(&mut self, m: &mut Machine) -> Result<(), String> {
-        let mut queue = Vec::new();
         let event = m.pop_string()?.to_string();
-        queue.push(SoundRequest::Stop { event });
-        self.world.interface.sounds.extend(queue);
+        self.world.interface.sounds.push(SoundRequest::Stop { event });
         Ok(())
     }
 
-    /// The handler of `PLAY_SOUND_OBJECT | STOP_SOUND_OBJECT`.
-    pub(crate) fn play_sound_object(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let mut queue = Vec::new();
-        // PlaySoundObject (0x0065BD40, ForScript_PlaySoundObject 0x007C20F0), StopSoundObject (0x0065BD90, ForScript_StopSoundObject 0x007C1FF0; both act on the object's event instance only where it has one, the host's): a sound object's
-        // playing flag, its Active left as it is (so not saved as on; and an Active sound
-        // stopped this way the sound object's tick may start again: the host's).
+    /// PlaySoundObject (`ScriptCommand::SOUNDOBJECTPLAY` 0x0065BD40): the object popped; a sound object (the cast
+    /// slot 0x40) is played (`CCSoundObject::Play`, ForScript_PlaySoundObject 0x007C20F0, which acts on the object's
+    /// event instance only where it has one, the host's): its playing flag set, its Active left as it is (so not
+    /// saved as on).
+    pub(crate) fn play_sound_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let play = command == PLAY_SOUND_OBJECT;
         if let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Sound) {
-            x.state.insert(SOUND_PLAYING, play.into());
-            queue.push(if play {
-                SoundRequest::StartObject(o)
-            } else {
-                SoundRequest::StopObject(o)
-            });
+            x.state.insert(SOUND_PLAYING, 1);
+            self.world.interface.sounds.push(SoundRequest::StartObject(o));
         }
-        self.world.interface.sounds.extend(queue);
         Ok(())
     }
 
+    /// StopSoundObject (`ScriptCommand::SOUNDOBJECTSTOP` 0x0065BD90): the object popped; a sound object is stopped
+    /// (`CCSoundObject::Stop`, ForScript_StopSoundObject 0x007C1FF0): its playing flag cleared, its Active left as it
+    /// is (an Active sound stopped this way the sound object's tick may start again: the host's).
+    pub(crate) fn stop_sound_object(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        if let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Sound) {
+            x.state.insert(SOUND_PLAYING, 0);
+            self.world.interface.sounds.push(SoundRequest::StopObject(o));
+        }
+        Ok(())
+    }
+
+    /// SetMusicIntensity (`ScriptCommand::MUSIC_SETINTENSITY` 0x0065D070): the int popped and handed, as a float, to
+    /// the music controller where the sound manager has one (`MusicController::SetIntensity`).
     pub(crate) fn set_music_intensity(&mut self, m: &mut Machine) -> Result<(), String> {
-        let mut queue = Vec::new();
         let intensity = m.pop_int()?;
-        queue.push(SoundRequest::MusicIntensity(intensity as f32));
-        self.world.interface.sounds.extend(queue);
+        self.world
+            .interface
+            .sounds
+            .push(SoundRequest::MusicIntensity(intensity as f32));
         Ok(())
     }
 
+    /// ActivateSoundByTag (`ScriptCommand::ACTIVATE_SOUND_BY_TAG` 0x0065D0C0 over `CCArea::ActivateSoundByTag`
+    /// 0x0067C230 and `SetActive` 0x007C2190): the tag and the int popped; each sound object of the tag in the
+    /// controlled creature's area (the area's own list, whose objects its load makes: `world::area::add_sound`) given
+    /// Active, any non-zero as 1, and played or stopped where that changes it; the same value again restarts nothing.
+    /// Sound objects of other areas are not touched.
     pub(crate) fn activate_sound_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
-        let mut queue = Vec::new();
-        // ActivateSoundByTag (0x0065D0C0 over `CCArea::ActivateSoundByTag` 0x0067C230 and
-        // `SetActive` 0x007C2190): each sound object of the tag in the controlled creature's
-        // area (the area's own list, whose objects its load makes: `world::area::add_sound`)
-        // given Active, any non-zero as 1, and played or stopped where that changes it; the
-        // same value again restarts nothing. Sound objects of other areas are not touched.
         let tag = m.pop_string()?;
         let active = m.pop_int()? != 0;
         for id in self.in_players_area(ObjectType::Sound, &tag) {
@@ -80,16 +87,18 @@ impl Functions<'_> {
                 continue;
             }
             x.set_sound_flags(active, active);
-            queue.push(SoundRequest::ActivateObject { object: id, active });
+            self.world
+                .interface
+                .sounds
+                .push(SoundRequest::ActivateObject { object: id, active });
         }
-        self.world.interface.sounds.extend(queue);
         Ok(())
     }
 
+    /// SetMusicVolumeStateByTag (`ScriptCommand::SET_MUSIC_VOLUME_STATE_BY_TAG` 0x0065D1B0 over
+    /// `CCArea::SetMusicVolumeStateByTag` 0x00799350): the tag and the int popped; each music-volume trigger of the
+    /// tag in the controlled creature's area given the state, unchecked.
     pub(crate) fn set_music_volume_state_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
-        let mut queue = Vec::new();
-        // SetMusicVolumeStateByTag (0x0065D1B0 over 0x00799350): each music-volume
-        // trigger of the tag in the controlled creature's area given the state, unchecked.
         let tag = m.pop_string()?;
         let state = m.pop_int()?;
         for id in self.in_players_area(ObjectType::Trigger, &tag) {
@@ -98,31 +107,30 @@ impl Functions<'_> {
                 continue;
             }
             x.state.insert(MUSIC_VOLUME_STATE, state);
-            queue.push(SoundRequest::MusicVolumeState { trigger: id, state });
+            self.world
+                .interface
+                .sounds
+                .push(SoundRequest::MusicVolumeState { trigger: id, state });
         }
-        self.world.interface.sounds.extend(queue);
         Ok(())
     }
 
+    /// PlaySoundSet (`ScriptCommand::PLAYSOUNDSET` 0x006624C0): the object and the entry popped, and the probability
+    /// for more than 2 arguments alone, else it stays 0.0, the tables' probability (`00662557 CMP dword ptr
+    /// [ESP+0x4C],0x2 / JLE`); on a creature (`GetCreatureById`) `CCCreature::PlaySoundSet(entry, probability, 0)`.
+    /// Whether a GUI stage's creature speaks it instead is the host's.
     pub(crate) fn play_sound_set(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        let mut queue = Vec::new();
-        // PlaySoundSet (0x006624C0): a creature alone; fProbabilityOverride 0 for the
-        // tables' probability. Whether a GUI stage's stand-in speaks it instead is the
-        // host's.
         let o = m.pop_object()?;
         let entry = m.pop_int()?;
-        // PLAYSOUNDSET 0x006624C0: the probability is popped for more than 2 arguments alone, else it stays 0.0
-        // (`00662557 CMP dword ptr [ESP+0x4C],0x2 / JLE`).
         let probability = if args > 2 { m.pop_float()? } else { 0.0 };
         if self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-            queue.push(SoundRequest::SoundSet {
+            self.world.interface.sounds.push(SoundRequest::SoundSet {
                 creature: o,
                 entry,
                 probability,
                 force: false,
             });
         }
-        self.world.interface.sounds.extend(queue);
         Ok(())
     }
 }

@@ -107,36 +107,34 @@ impl Functions<'_> {
     pub(crate) fn effect_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         match command {
             EFFECT_COMMAND => self.effect(m),
-            IS_EFFECT_VALID
-            | GET_EFFECT_TYPE
+            IS_EFFECT_VALID => self.is_effect_valid(m),
+            GET_EFFECT_TYPE
             | GET_EFFECT_CREATOR
             | GET_EFFECT_DURATION_TYPE
             | GET_EFFECT_ABILITY_ID
             | GET_EFFECT_FLAGS
             | GET_EFFECT_ANIMATION
-            | GET_EFFECT_ID => self.is_effect_valid(m, command),
+            | GET_EFFECT_ID => self.get_effect_property(m, command),
             SET_EFFECT_CREATOR | SET_EFFECT_ABILITY_ID | SET_EFFECT_FLAGS | SET_EFFECT_ANIMATION => {
                 self.set_effect_creator(m, command)
             }
             GET_EFFECT_INTEGER | GET_EFFECT_FLOAT | GET_EFFECT_OBJECT | GET_EFFECT_STRING => {
                 self.get_effect_integer(m, command)
             }
-            SET_EFFECT_INTEGER
-            | SET_EFFECT_FLOAT
-            | SET_EFFECT_OBJECT
-            | SET_EFFECT_STRING
-            | SET_EFFECT_ENGINE_INTEGER
+            SET_EFFECT_INTEGER | SET_EFFECT_FLOAT | SET_EFFECT_OBJECT | SET_EFFECT_STRING => {
+                self.set_effect_value(m, command)
+            }
+            SET_EFFECT_ENGINE_INTEGER
             | SET_EFFECT_ENGINE_FLOAT
-            | SET_EFFECT_ENGINE_OBJECT => self.set_effect_integer(m, command),
-            SET_EFFECT_ENGINE_VECTOR => self.set_effect_engine_vector(m),
+            | SET_EFFECT_ENGINE_OBJECT
+            | SET_EFFECT_ENGINE_VECTOR => self.set_effect_engine_value(m, command),
             ENGINE_APPLY_EFFECT_ON_OBJECT => self.engine_apply_effect_on_object(m, args),
             ENGINE_APPLY_EFFECT_AT_LOCATION => self.engine_apply_effect_at_location(m, args),
             REMOVE_EFFECT => self.remove_effect_command(m),
             REMOVE_EFFECTS_BY_PARAMETERS => self.remove_effects_by_parameters(m),
             REMOVE_ALL_EFFECTS => self.remove_all_effects(m),
             REMOVE_EFFECTS_BY_CREATOR => self.remove_effects_by_creator(m),
-            GET_EFFECTS => self.get_effects(m, args),
-            GET_HAS_EFFECTS => self.get_has_effects(m, args),
+            GET_EFFECTS | GET_HAS_EFFECTS => self.get_effects_or_has_effects(m, command, args),
             GET_EFFECTS_BY_CREATOR => self.get_effects_by_creator(m, args),
             HAS_DEATH_EFFECT => self.has_death_effect(m, args),
             GET_EFFECTS_FLAGS => self.get_effects_flags(m, args),
@@ -155,8 +153,7 @@ impl Functions<'_> {
             ENGINE_APPLY_EFFECT_ON_PARTY => self.engine_apply_effect_on_party(m),
             SIGNAL_DAMAGE => self.signal_damage(m),
             SET_PROJECTILE_IMPACT_EVENT => self.set_projectile_impact_event(m),
-            FIRE_HOMING_PROJECTILE => self.fire_homing_projectile(m),
-            FIRE_PROJECTILE => self.fire_projectile_command(m),
+            FIRE_PROJECTILE | FIRE_HOMING_PROJECTILE => self.fire_projectile_command(m, command),
             SET_INDIVIDUAL_IMPACT_AOE_EVENT => self.set_individual_impact_aoe_event(m, args),
             _ => unreachable!("handles() lists only these"),
         }

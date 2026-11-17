@@ -498,19 +498,14 @@ pub(crate) fn is_store_command(command: u16) -> bool {
 impl Functions<'_> {
     /// A store command (`is_store_command`).
     pub(crate) fn store_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        if matches!(command, SET_STORE_MONEY | GET_STORE_MARK_UP | GET_STORE_MARK_DOWN) {
-            return self.set_store_money(m, command);
+        match command {
+            GET_STORE_MONEY | SET_STORE_MONEY => self.get_store_money(m),
+            GET_STORE_MAX_BUY_PRICE => self.get_store_max_buy_price(m),
+            GET_STORE_MARK_UP | GET_STORE_MARK_DOWN => self.get_store_mark_up_or_down(m),
+            SET_STORE_MAX_BUY_PRICE => self.set_store_max_buy_price(m),
+            SET_STORE_MARK_UP => self.set_store_mark_up(m),
+            _ => self.set_store_mark_down(m),
         }
-        if matches!(command, GET_STORE_MONEY | GET_STORE_MAX_BUY_PRICE) {
-            return self.get_store_money(m, command);
-        }
-        if matches!(
-            command,
-            SET_STORE_MAX_BUY_PRICE | SET_STORE_MARK_UP | SET_STORE_MARK_DOWN
-        ) {
-            return self.set_store_max_buy_price(m, command);
-        }
-        Ok(())
     }
 }
 

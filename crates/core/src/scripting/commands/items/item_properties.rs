@@ -5,6 +5,9 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
 impl Functions<'_> {
+    /// AddItemProperty (`ScriptCommand::ADDITEMPROPERTY` 0x00665290): the item, the property and its power popped;
+    /// on an item (`GetItemById`), with both above 0, the property is added (`CCItem::AddProperty`, and the wearer's
+    /// `ForScript_AddItemProperty` where a creature wears it): [`Self::add_item_property`].
     pub(crate) fn add_item_property_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let (id, power) = (m.pop_int()?, m.pop_int()?);
@@ -12,6 +15,9 @@ impl Functions<'_> {
         Ok(())
     }
 
+    /// RemoveItemProperty (`ScriptCommand::REMOVEITEMPROPERTY` 0x00665370): the item and the property popped; on an
+    /// item the property is removed (`CCItem::RemoveProperty`, and the wearer's `ForScript_RemoveItemProperty`):
+    /// [`Self::remove_item_property`].
     pub(crate) fn remove_item_property_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let id = m.pop_int()?;
@@ -19,6 +25,9 @@ impl Functions<'_> {
         Ok(())
     }
 
+    /// GetItemPropertyPower (`ScriptCommand::GETITEMPROPERTYPOWER` 0x00665570): the item, the property and the
+    /// sub-items flag popped; the property's power summed over the item (`CCItem::SumPropertyPower`), its runes too
+    /// where the flag is not 0; 0 for no item.
     pub(crate) fn get_item_property_power(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let id = m.pop_int()?;
@@ -28,6 +37,8 @@ impl Functions<'_> {
         Ok(())
     }
 
+    /// GetItemProperties (`ScriptCommand::GETITEMPROPERTIES` 0x00674260): the item and the sub-items flag popped;
+    /// the item's property ids as an int array, its runes' too where the flag is not 0.
     pub(crate) fn get_item_properties(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let sub_items = m.pop_int()? != 0;
