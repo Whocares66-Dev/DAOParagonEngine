@@ -38,7 +38,7 @@ impl Functions<'_> {
     pub(crate) fn begin_conversation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // BeginConversation(oInitiator, oTarget, rDialogFile): the name cut at its first '.', the initiator the
         // controlled creature where it is the target; a target missing, inactive or dead asks nothing and answers 0
-        // (`crate::conversation::begin_conversation_initiator`). Else asked of the host, which plays the target's
+        // (`crate::conversation::asking::begin_conversation_initiator`). Else asked of the host, which plays the target's
         // conversation (or the one named) as the mode's request (dialogue.rs), and 1; 0 where it does not open
         // (`Conversation::Open` 0x007EF310: no name, no resource, or no conversation header).
         let (initiator, target, file) = if args >= 1 {
@@ -46,21 +46,31 @@ impl Functions<'_> {
         } else {
             (OBJECT_INVALID, OBJECT_INVALID, String::new())
         };
-        let file = crate::conversation::conversation_name(&file).to_owned();
+        let file = crate::conversation::asking::conversation_name(&file).to_owned();
         self.log
             .push(format!("BeginConversation {initiator} {target} {file:?}"));
         // CCObject::BeginConversation (0x006976B0): the name given or the object's own; `GameModeDialogData::Create`
         // (0x0068CEE0) opens it, 0x00697750 `test eax, eax; jz` -> 0x00697790 `xor al, al` where it does not open,
         // else `SetGameMode(4, 1, data)` (0x00697765) and 0x0069777B `mov al, 1`.
-        let asked = crate::conversation::begin_conversation_initiator(self.world, initiator, target).and_then(|i| {
-            let name = crate::conversation::conversation_to_open(self.world, target, &file);
-            self.data
-                .is_some_and(|d| d.conversation_opens(&name))
-                .then_some((i, name))
-        });
+        let asked =
+            crate::conversation::asking::begin_conversation_initiator(self.world, initiator, target).and_then(|i| {
+                let name = crate::conversation::asking::conversation_to_open(self.world, target, &file);
+                self.data
+                    .is_some_and(|d| d.conversation_opens(&name))
+                    .then_some((i, name))
+            });
         let answer = asked.is_some();
         if let Some((initiator, name)) = asked {
-            self.world.conversations.push((initiator, target, name));
+            // `SetGameMode(4, 1, data)` (0x00697765): the request filed in the call, `Create(target, initiator, name, 0)`
+            // (0x0068CEE0) making the initiator the conversation's other party (+0x2C).
+            let tag = self.world.get(target).map(|o| o.tag.clone()).unwrap_or_default();
+            self.world.ask_conversation(crate::gui::ConversationRequest {
+                owner: target,
+                other: initiator,
+                tag,
+                file: name,
+                forced: false,
+            });
         }
         m.push(Value::Int(answer.into()));
         Ok(())
@@ -71,7 +81,9 @@ impl Functions<'_> {
         // `ScriptCommand::CLEARAMBIENTDIALOGS` (0x006510F0): the manager's `Clear(id, id == -1, 1)` (after the pop's success test at 0x00651115, call at 0x00651129), its barks the
         // host's (`World::bark_clears`), then 1.
         let id = m.pop_object()?;
-        self.world.bark_clears.push(crate::conversation::BarkClear::script(id));
+        self.world
+            .bark_clears
+            .push(crate::conversation::ambient::BarkClear::script(id));
         m.push(Value::Int(1));
         Ok(())
     }

@@ -4257,14 +4257,14 @@ fn beginslideshow_0x0065dc30_asks_nothing_for_a_conversation_that_does_not_open(
 }
 
 /// `GameModeDialogData::Create` (0x0068CEE0): the force byte is the caller's (0x0068CF6A). BeginSlideshow passes 1, so its
-/// conversation is filed as the forced slideshow request, never as an unforced BeginConversation one (`world.conversations`).
+/// conversation is filed as the forced slideshow request, never as an unforced BeginConversation one (`world.conversation`).
 #[test]
 fn game_mode_dialog_data_create_0x0068cee0_files_a_slideshow_forced() {
     let mut world = World::default();
     let (outcome, _) = begin_slideshow(&mut world, Value::Resource(Arc::from("epi_slides")));
     assert!(outcome.is_ok());
     assert_eq!(world.interface.slideshow.as_deref(), Some("epi_slides"));
-    assert!(world.conversations.is_empty());
+    assert!(world.conversation.is_none());
 }
 
 /// BeginSlideshow (0x0065DC30): the conversation is cut at its first dot, and one that does not open (`GameModeDialogData::Create`

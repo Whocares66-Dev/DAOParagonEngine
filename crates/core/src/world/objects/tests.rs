@@ -3124,7 +3124,7 @@ fn creature_destructor_0x006bafe0_ends_its_barks() {
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     world.bark_clears.clear();
     world.destroy(c);
-    let clear = crate::conversation::BarkClear::of(c, true);
+    let clear = crate::conversation::ambient::BarkClear::of(c, true);
     assert_eq!(world.bark_clears.iter().filter(|b| **b == clear).count(), 1);
 }
 
@@ -5751,7 +5751,7 @@ fn begin_conversation_answers_whether_the_file_opens() {
         [Value::Int(0)],
         "a named file that does not open"
     );
-    assert_eq!(world.conversations, [(hero, talker, "talker_own".to_string())]);
+    assert_eq!(asked_conversation(&world), [(hero, talker, "talker_own".to_string())]);
 }
 
 /// BeginConversation (440) run by a script: `initiator` asks `target` for the conversation `named`, the install holding
@@ -5804,7 +5804,7 @@ fn begin_conversation_0x006976b0_of_an_inactive_target_asks_nothing() {
         begin_conversation(&mut world, &["own"], initiator, talker, ""),
         [Value::Int(0)]
     );
-    assert!(world.conversations.is_empty());
+    assert!(asked_conversation(&world).is_empty());
 }
 
 /// `CCObject::BeginConversation` 0x006976B0: a dead target (`ForScript_IsDead` 0x00695300, health at or below 0: `jnz` at
@@ -5818,7 +5818,7 @@ fn begin_conversation_0x006976b0_of_a_dead_target_asks_nothing() {
         begin_conversation(&mut world, &["own"], initiator, talker, ""),
         [Value::Int(0)]
     );
-    assert!(world.conversations.is_empty());
+    assert!(asked_conversation(&world).is_empty());
 }
 
 /// `CCObject::BeginConversation` 0x006976B0: a name given is the one opened (0x00697709 `jnz` to `operator=` at
@@ -5831,14 +5831,14 @@ fn begin_conversation_0x006976b0_opens_the_name_given() {
         begin_conversation(&mut world, &["own", "other"], initiator, talker, "other"),
         [Value::Int(1)]
     );
-    assert_eq!(world.conversations, [(initiator, talker, "other".to_string())]);
-    world.conversations.clear();
+    assert_eq!(asked_conversation(&world), [(initiator, talker, "other".to_string())]);
+    world.conversation = None;
     assert_eq!(
         begin_conversation(&mut world, &["own"], initiator, talker, "other"),
         [Value::Int(0)],
         "the own conversation is not fallen back on"
     );
-    assert!(world.conversations.is_empty());
+    assert!(asked_conversation(&world).is_empty());
 }
 
 /// `CCObject::BeginConversation` 0x006976B0: with no name the target's own conversation (+0x3D8, `ResRef::ToString` at
@@ -5851,7 +5851,7 @@ fn begin_conversation_0x006976b0_with_no_name_opens_the_targets_own() {
         begin_conversation(&mut world, &["own"], initiator, talker, ""),
         [Value::Int(1)]
     );
-    assert_eq!(world.conversations, [(initiator, talker, "own".to_string())]);
+    assert_eq!(asked_conversation(&world), [(initiator, talker, "own".to_string())]);
 }
 
 /// `CCObject::BeginConversation` 0x006976B0: a conversation that opens is asked for (`SetGameMode(4, 1, data)` at
@@ -5866,7 +5866,7 @@ fn begin_conversation_0x006976b0_asks_for_what_opens_with_its_owner_and_initiato
         begin_conversation(&mut world, &["own"], initiator, talker, ""),
         [Value::Int(1)]
     );
-    assert_eq!(world.conversations, [(initiator, talker, "own".to_string())]);
+    assert_eq!(asked_conversation(&world), [(initiator, talker, "own".to_string())]);
 }
 
 /// `GameModeDialogData::Create` (0x0068CEE0): the force byte is the caller's (0x0068CF6A). `CCObject::BeginConversation`
@@ -5880,7 +5880,7 @@ fn game_mode_dialog_data_create_0x0068cee0_files_a_begin_conversation_unforced()
         begin_conversation(&mut world, &["own"], initiator, talker, ""),
         [Value::Int(1)]
     );
-    assert_eq!(world.conversations, [(initiator, talker, "own".to_string())]);
+    assert_eq!(asked_conversation(&world), [(initiator, talker, "own".to_string())]);
     assert_eq!(world.interface.slideshow, None);
 }
 
@@ -5896,7 +5896,7 @@ fn begin_conversation_0x0065d9a0_of_the_target_itself_asks_with_the_controlled_c
         begin_conversation(&mut world, &["own"], talker, talker, ""),
         [Value::Int(1)]
     );
-    assert_eq!(world.conversations, [(controlled, talker, "own".to_string())]);
+    assert_eq!(asked_conversation(&world), [(controlled, talker, "own".to_string())]);
 }
 
 /// BeginConversation (0x0065D9A0): an area as the target is not found by `GetObjectById` (0x005D5BE0, slot 0x18 null) and
@@ -5912,7 +5912,7 @@ fn begin_conversation_0x0065d9a0_of_an_area_answers_0() {
         begin_conversation(&mut world, &["own"], initiator, area, ""),
         [Value::Int(0)]
     );
-    assert!(world.conversations.is_empty());
+    assert!(asked_conversation(&world).is_empty());
 }
 
 /// BeginConversation (0x0065D9A0): the name given is cut at its first '.' before it is opened (0x0065DA73): "other.dlg"
@@ -5925,7 +5925,7 @@ fn begin_conversation_0x0065d9a0_opens_the_name_cut_at_its_dot() {
         begin_conversation(&mut world, &["other"], initiator, talker, "other.dlg"),
         [Value::Int(1)]
     );
-    assert_eq!(world.conversations, [(initiator, talker, "other".to_string())]);
+    assert_eq!(asked_conversation(&world), [(initiator, talker, "other".to_string())]);
 }
 
 /// BeginConversation (0x0065D9A0): the name is popped as a resource (`StackPopResource` at 0x0065DA3E); a string in its
@@ -5954,7 +5954,7 @@ fn begin_conversation_0x0065d9a0_a_name_that_is_no_resource_fails_the_script() {
     };
     assert!(ran.is_err());
     assert!(!machine.stack().contains(&Value::Int(0)) && !machine.stack().contains(&Value::Int(1)));
-    assert!(world.conversations.is_empty());
+    assert!(asked_conversation(&world).is_empty());
 }
 
 /// BeginConversation (0x0065D9A0): a target whose deactivation is pending is not active (`CCObject::IsActive` 0x00699FA0,
@@ -5969,7 +5969,7 @@ fn begin_conversation_0x0065d9a0_of_a_target_being_deactivated_answers_0() {
         begin_conversation(&mut world, &["own"], initiator, talker, ""),
         [Value::Int(0)]
     );
-    assert!(world.conversations.is_empty());
+    assert!(asked_conversation(&world).is_empty());
 }
 
 /// `~CCObject` (0x0069A140): a destroyed object has its visual effects removed gracefully (`RemoveEffectsOfObject(id, true)`
@@ -7541,4 +7541,14 @@ fn get_placeable_treasure_category_0x0065f280_anything_not_a_placeable_answers_0
         get_placeable_treasure_category(&mut world, OBJECT_INVALID),
         [Value::Int(0)]
     );
+}
+
+/// The conversation BeginConversation filed (`SetGameMode(4, 1, data)` 0x00697765), as (initiator, target, name): the
+/// request the controller's take hands over, none where none was filed.
+fn asked_conversation(world: &World) -> Vec<(u32, u32, String)> {
+    world
+        .conversation
+        .iter()
+        .map(|r| (r.other, r.owner, r.file.clone()))
+        .collect()
 }
