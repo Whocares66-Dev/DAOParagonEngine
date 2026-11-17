@@ -93,14 +93,18 @@ pub(super) fn begin_turn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<
 
 #[cfg(test)]
 mod tests {
+    use crate::game::combat::attack::turn_toward::{FLAG_TURN_DISABLED, TURN_DISABLED, TURN_TOWARD_DONE};
     use crate::game::commands::contract_tests::{FRAME_MS, Stage};
     use crate::game::commands::{CommandData, Location, MOVE_TO_LOCATION, SUCCESSFUL, TURN, command_turn};
+    use crate::game::effects::EffectData;
     use crate::math::Vec3;
     use crate::scripting::commands::names::COMMAND_TURN;
     use crate::scripting::value::Value::Float as F;
 
     /// A script facing a quarter turn away from the way a new creature faces.
     const QUARTER: f32 = 90.0;
+    /// The most frames a test waits for a turn's end.
+    const MOST_FRAMES: usize = 200;
 
     /// The way CommandTurn's facing asks the creature to face.
     fn way(facing: f32) -> Vec3 {
@@ -111,6 +115,68 @@ mod tests {
     fn turn(s: &mut Stage, c: u32, facing: f32) {
         let command = s.cmd(c, COMMAND_TURN, &[F(facing)]).remove(0);
         s.give(c, &command);
+    }
+
+    /// The degrees between the way the creature faces and `way`.
+    fn off(s: &Stage, c: u32, way: Vec3) -> f32 {
+        s.bodies[&c].controller.orientation.angle_between_unit_degrees(way)
+    }
+
+    /// A creature not drawn is turned by the turn's own runs (the controller's step inside the handler, 0x007A534A to
+    /// 0x007A53E2), with no update of its own to do it: the runs bring it round at the controller's rate, and once it is
+    /// within a degree the turn answers 1 and the command ends with success.
+    #[test]
+    fn a_creature_not_drawn_is_brought_round_by_the_turns_own_runs_and_its_command_ends_with_success() {
+        let mut s = Stage::new();
+        let c = s.creature(Vec3::ZERO);
+        // Hidden: `CCCreature::SetVisible` stores its argument in the controller's drawn byte (0x006AA8E2).
+        crate::world::objects::scene::set_visible(&mut s.w, c, false, 0.0, 0.0);
+        let way = way(QUARTER);
+        assert!(off(&s, c, way) > TURN_TOWARD_DONE);
+        turn(&mut s, c, QUARTER);
+        s.frame(FRAME_MS);
+        for _ in 0..MOST_FRAMES {
+            if s.current(c) == 0 {
+                break;
+            }
+            s.frame(FRAME_MS);
+        }
+        assert!(off(&s, c, way) <= TURN_TOWARD_DONE);
+        assert_eq!(s.completes(c), [(TURN, SUCCESSFUL)]);
+    }
+
+    /// A drawn creature is turned by its own update, not by the turn's run (the handler steps the controller only where
+    /// the controller's drawn byte is clear, 0x007A534A): the run hands the controller the way and leaves the facing as it
+    /// is, and the command goes on until the creature's update has brought it round.
+    #[test]
+    fn a_drawn_creatures_turn_hands_its_controller_the_way_and_leaves_the_turning_to_its_update() {
+        let mut s = Stage::new();
+        let c = s.creature(Vec3::ZERO);
+        let way = way(QUARTER);
+        let before = off(&s, c, way);
+        turn(&mut s, c, QUARTER);
+        s.frames(3);
+        assert_eq!(s.bodies[&c].controller.turning, Some(way));
+        assert_eq!(off(&s, c, way), before);
+        assert_eq!(s.current(c), TURN);
+    }
+
+    /// Over a degree, a creature whose effects forbid it to turn fails (0x007A5301): the command ends with -8 and the
+    /// creature faces as it did.
+    #[test]
+    fn a_creature_forbidden_to_turn_fails_its_turn_with_minus_eight() {
+        let mut s = Stage::new();
+        let c = s.creature(Vec3::ZERO);
+        s.w.get_mut(c).unwrap().effects.push(EffectData {
+            flags: FLAG_TURN_DISABLED,
+            ..EffectData::default()
+        });
+        let way = way(QUARTER);
+        let before = off(&s, c, way);
+        turn(&mut s, c, QUARTER);
+        s.frames(2);
+        assert_eq!(s.completes(c), [(TURN, TURN_DISABLED)]);
+        assert_eq!(off(&s, c, way), before);
     }
 
     /// A turn to the way the creature faces already is done on its first run, before anything is asked of the movement
