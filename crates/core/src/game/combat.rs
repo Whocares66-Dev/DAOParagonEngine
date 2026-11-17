@@ -9,6 +9,9 @@ pub mod ability;
 pub mod aoe;
 pub mod attack;
 pub(crate) mod body_bag;
+pub mod combat_state;
+#[cfg(test)]
+mod contract_tests;
 pub mod deathblow;
 pub mod decay;
 pub mod melee_ring;
@@ -16,7 +19,7 @@ pub mod modal;
 pub mod perception;
 pub mod projectile_manager;
 pub(crate) mod script_commands;
-pub(crate) mod threat;
+pub mod threat;
 
 pub mod projectile;
 #[cfg(test)]
@@ -170,10 +173,8 @@ pub struct CreatureData {
     /// The projectiles it made at "Projectile Load" and has not launched, and the look-at's loaded-shot byte (+0x0E): the
     /// object's queue at +0x158 (end_shared.rs).
     pub loaded: crate::game::end_shared::LoadedShots,
-    /// Its threat table: each enemy, its stored threat (the entry's +4, the scripts') and its proximity term (+8, the
-    /// engine's, `decay_threat`), the most hated (stored plus proximity) first (the AI's
-    /// `GetThreatEnemy(oCreature, 0)`: "0 is the most hated"). The one home of both; readers add them.
-    pub threat: Vec<(u32, f32, f32)>,
+    /// Its threat table, the most hated first (threat.rs).
+    pub threat: crate::game::combat::threat::ThreatTable,
     /// Each ability's cooldown under way, by ability and its item's tag (lowercase).
     pub cooldowns: HashMap<(i32, String), Cooldown>,
     /// What it perceives and what its perception keeps between updates (perception.rs).
@@ -208,6 +209,10 @@ pub struct CreatureData {
     /// How far its model's node `head` is above the model's own z, as the host last posed it (slot 0x1B0, 0x006A1A30 with 1;
     /// the attack's sight test raises each end by it, 0x0067C750); none with no model or no such node (then 1.75 m).
     pub head: Option<f32>,
+    /// Its movement controller's state (+0xB20) as the host last stepped it: 0 standing, 1 walking, 2 running, 3 stopping, 4
+    /// a standing turn (`MovementController::sound_state`). The enter and the leave of combat read whether it is 0
+    /// ([`crate::game::combat::combat_state`]).
+    pub movement_state: u8,
     /// Where its model's node named "root" is, in the game's space (the node's slots 8 and 0xC asked with the identity: its world
     /// place and rotation (x, y, z, w) as the host last posed it), none with no model or no such node. The sync-align's record keeps
     /// the node (`UpdateRecord` 0x007C17C0's `FindRootNodeByName`) and `AdjustRootMotion` (0x007C1B70) reads its place.

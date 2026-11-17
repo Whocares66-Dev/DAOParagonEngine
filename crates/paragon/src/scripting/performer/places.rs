@@ -75,6 +75,8 @@ pub(in crate::scripting) fn places_to_world(
     let placed = std::mem::take(&mut world.0.placed);
     for (entity, object, mut at, walker, acting) in &mut creatures {
         let Some(o) = world.0.get_mut(object.0) else { continue };
+        // Its movement controller's state (+0xB20), which the enter and the leave of combat read inside a script's call.
+        o.creature.movement_state = walker.as_deref().map_or(0, |w| w.sound_state());
         if placed.contains(&object.0) {
             // Its effects' emitters leave no streak along the move (SetPlaceTeleport 0x00547940).
             teleports.write(crate::render::vfx::PlaceTeleport(entity));

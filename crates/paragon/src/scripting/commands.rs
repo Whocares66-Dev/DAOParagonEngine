@@ -14,6 +14,7 @@ use bevy::prelude::*;
 use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
 use paragon_core::game::carry_out::{self, Carrying, CommandHost, StepCx, step_commands};
+use paragon_core::game::combat::combat_state;
 use paragon_core::game::commands::CommandData;
 use paragon_core::math::Vec3 as CoreVec3;
 
@@ -80,7 +81,6 @@ pub(super) fn setup_movement_paths(
 pub(super) fn stance(
     mut world: ResMut<ScriptWorld>,
     mut creatures: Query<(
-        Entity,
         &ScriptObject,
         &mut Performer,
         &mut crate::world::level::Walker,
@@ -88,7 +88,6 @@ pub(super) fn stance(
         &mut ClipSet,
         Option<&crate::world::level::ClipTree>,
     )>,
-    weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
     install: Option<Res<crate::world::level::Install>>,
     pass: Res<super::world_pass::PassCreature>,
     mut replays: MessageWriter<super::performer::play_rows::ReplayRow>,
@@ -97,99 +96,54 @@ pub(super) fn stance(
     let mut turn = creatures.iter_many_mut(&pass.entities);
     while let Some(item) = turn.fetch_next() {
         // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
-        let Ok((entity, object, mut performer, mut walker, mut player, mut transitions, clip_tree)) = item else {
+        let Ok((object, mut performer, mut walker, mut player, mut transitions, clip_tree)) = item else {
             continue;
         };
-        let weapons = weapons.of(entity);
-        let Some(o) = world.0.get(object.0) else { continue };
-        // The dead change no stance: their clips are `die`'s (Die, then Dead), which a pause of the exploring idle, played
-        // as combat ended with the death, cut after 36 ms to 80 ms (#139), and no Sheathing is queued for them.
-        if world.0.creature_dead(object.0) {
-            continue;
-        }
-        let unsheathed = paragon_core::world::creature::drawn_weapons::weapons_drawn(o);
-        let template_drawn = o
-            .state
-            .get(paragon_core::world::creature::drawn_weapons::TEMPLATE_DRAWN)
-            .copied()
-            .unwrap_or(0)
-            != 0;
-        if !performer.stance_known {
-            // The creature's load (`stance_at_load`).
-            performer.stance_known = true;
-            performer.stance_wanted = carry_out::stance_at_load(
-                o.state.get("combat_state").copied().unwrap_or(0),
-                template_drawn,
-                unsheathed,
-            );
-        }
-        // A humanoid (IsHumanoid: the draw and sheathe are its alone, DAOLib dev/ANIMATION.md), or one drawn
-        // with weapon models, which only humanoids carry.
-        let humanoid = o.state.get("humanoid").copied().unwrap_or(0) != 0 || weapons.is_some();
-        // The mover's state (+0xB20) is not 0 (`Walker::sound_state`), the flag both functions test (0x006ABC4E, 0x006ABB30).
-        let mover_moving = walker.sound_state() != 0; // `CMP [ESI+0xB20]` at 0x006ABC4E
-        // What each change of state does, in the order made (`CCCreature::SetCombatState` 0x006AE0A0 calls `EnterCombat`
-        // 0x006ABA40 for a 1 or `LeaveCombat` 0x006ABBF0 for any other value at every change of the stored int, 0x006AE0B7,
-        // which queue the enter, exit, draw or sheathe or play the overlay, and ask the trees): core files each change
-        // (`World::combat_changes`), taken here at the creature's turn. The enter's command core queued already, inside the
-        // call (`carry_out::enter_combat_commands`, #521); its overlay and trees are taken here from what the enter saw then.
-        let mut changes = Vec::new();
-        world.0.combat_changes.retain(|&(c, v, entered)| {
+        // What changes of the combat state asked of this body (`CCCreature::EnterCombat` 0x006ABA40, `LeaveCombat` 0x006ABBF0,
+        // decided and queued inside the script's call by core's `combat_state`), taken at the creature's turn.
+        let mut asked = Vec::new();
+        world.0.combat_body.retain(|&(c, change)| {
             if c == object.0 {
-                changes.push((v, entered));
+                asked.push(change);
             }
             c != object.0
         });
-        for (value, entered) in changes {
-            // The draw is the enter's, run for the value 1 alone, as IsInCombat (0x006A2580) reads it.
-            let fighting = value == 1;
-            let Some(o) = world.0.get(object.0) else { break };
-            let seen = carry_out::CombatSeen {
-                humanoid: entered.map_or(humanoid, |e| e.humanoid),
-                weapons_drawn: paragon_core::world::creature::drawn_weapons::weapons_drawn(o), // CALL 0x006ABA79, 0x006ABC41
-                has_current: entered.map_or(o.current.is_some(), |e| e.had_current),
-                moving: mover_moving,
-                kept: template_drawn,
-            };
-            // `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight, as the playing animation or the overlay under way.
-            let playing = Some(transitions.row()); // GetPlayingAnimation 0x006956B8: the recorded +0x13C
-            let drawing = performer.drawing;
-            let active = |row: i32| is_animation_active(playing, drawing, row, now); // CALL 0x006ABC5B, 0x006ABC6C
-            let change = if fighting {
-                carry_out::enter_combat(seen, active) // CALL 0x006AE0B9
-            } else {
-                carry_out::leave_combat(seen, active) // CALL 0x006AE0C0
-            };
-            match change.draw {
-                // The enter's row 100 or draw: queued by core inside SetCombatState (`entered`).
-                carry_out::Draw::Animation(_) | carry_out::Draw::Sheathing if entered.is_some() => {}
-                carry_out::Draw::Animation(row) => {
-                    // Override -1: commands.gda's row of the PlayAnimation (14), read through the install's data (0x0073CD10).
-                    let data = install.as_ref().map(|i| InstallData::new(&i.0, None));
-                    let mut f = paragon_core::scripting::commands::Functions::new(&mut world.0);
-                    f.data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
-                    let command = if row == carry_out::ENTER {
-                        carry_out::enter_command()
-                    } else {
-                        carry_out::exit_command()
-                    };
-                    paragon_core::game::commands::queue::queue_new_command(&mut f, object.0, command, -1, true); // CALL 0x006ABBC9, 0x006ABD8C
+        let Some(o) = world.0.get(object.0) else { continue };
+        // The dead change no stance: their clips are `die`'s (Die, then Dead), which a pause of the exploring idle, played
+        // as combat ended with the death, cut after 36 ms to 80 ms (#139).
+        if world.0.creature_dead(object.0) {
+            continue;
+        }
+        if !performer.stance_known {
+            // The creature's load.
+            let keeps_drawn = o
+                .state
+                .get(paragon_core::world::creature::drawn_weapons::TEMPLATE_DRAWN)
+                .copied()
+                .unwrap_or(0)
+                != 0;
+            performer.stance_known = true;
+            performer.stance_wanted = combat_state::combat_trees_at_load(
+                combat_state::combat_state(o),
+                keeps_drawn,
+                paragon_core::world::creature::drawn_weapons::weapons_drawn(o),
+            );
+        }
+        for change in asked {
+            match change {
+                combat_state::BodyChange::Overlay { row, unless } => {
+                    // `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight, as the playing animation
+                    // (`GetPlayingAnimation` 0x006956B8, the recorded +0x13C) or the overlay under way.
+                    let playing = Some(transitions.row());
+                    if !unless
+                        .iter()
+                        .any(|&r| is_animation_active(playing, performer.drawing, r, now))
+                    {
+                        let draw = row == combat_state::OVERLAY_DRAW;
+                        play_overlay_animation(&world.0, &mut performer, &mut player, object.0, draw, now);
+                    }
                 }
-                carry_out::Draw::Overlay(row) => {
-                    // `PlayOverlayAnimation(row, 0, 3.0)` alone (0x006ABB30's call, 0x006ABC85's): the trees are `change.trees`.
-                    let draw = row == carry_out::OVERLAY_DRAW;
-                    play_overlay_animation(&world.0, &mut performer, &mut player, object.0, draw, now); // CALL 0x006ABC89
-                }
-                carry_out::Draw::Sheathing => {
-                    // The delay's `rand()` (0x006ABAB2) is the C runtime's shared stream; the queue at the back with override 0
-                    // clears nothing (0x006ABB0F).
-                    let command = carry_out::sheathing_command(fighting, || world.0.random.crt_rand());
-                    world.0.add_command(object.0, command);
-                }
-                carry_out::Draw::None => {}
-            }
-            if let Some(wanted) = change.trees {
-                performer.stance_wanted = wanted;
+                combat_state::BodyChange::Trees(on) => performer.stance_wanted = on,
             }
         }
         if performer.stance_wanted == performer.in_combat() {

@@ -1,39 +1,191 @@
-//! A creature's threat table: each enemy's threat, kept in order, raised and decayed each frame.
+//! A creature's threat table: whom it hates in a fight, and how much.
+//!
+//! The scripts decide who is hated: a blow, a spell or a taunt adds to an enemy's threat, and the AI attacks the enemy at
+//! the head of the table. The engine adds two things of its own: hatred cools with time, and an enemy close by is hated
+//! more. The table is the creature's (`CCCombatData`'s vector at +0xC, entries of 12 bytes); a save holds none of it.
+//!
+//! An entry is an enemy's id, its threat (the scripts', never below 0) and its proximity (the engine's, rewritten at each
+//! update). What every reader and the order see is the two added: [`ThreatEntry::hatred`].
+//!
+//! What happens, in order:
+//! 1. a script changes an enemy's threat ([`ThreatTable::change`], `UpdateThreatTable` 0x00741D80): a listed enemy's
+//!    threat moves by the change; a new enemy is listed, but a table of five takes a sixth only when its change is at
+//!    least the fifth's hatred, and a table of six loses one at once; the table is sorted;
+//! 2. at each update of a creature in combat ([`threat_update`], `CCCreature::UpdateThreatTable` 0x006AB620 and
+//!    `ThreatTable::UpdateAndSort` 0x00741AC0) every threat moves by the creature's decrease rate (property 40, negative)
+//!    times the update's seconds, floored at 0, every proximity is worked out again from where the enemy stands, and the
+//!    table is sorted;
+//! 3. the scripts read it: the size, the enemy and the hatred at an index (0 the most hated), the hatred of an enemy
+//!    (`ScriptBackend::ForScript_GetThreatEnemy` 0x00740CC0, `GetThreatValueByIndex` 0x00740D10,
+//!    `GetThreatValueByObjectID` 0x00740FA0);
+//! 4. a script clears one enemy ([`ThreatTable::clear_enemy`], 0x00741900) or the whole table ([`ThreatTable::clear`],
+//!    `ClearThreatTable` 0x00673030).
+//!
+//! An enemy is found by `ThreatTable::FindEntryIndex` (0x00740D70), which walks the whole table and answers the last
+//! match: the scripts never list one enemy twice, but where a table does, the later entry is the one changed, read and
+//! cleared.
 
 use crate::scripting::commands::Functions;
 use crate::world::properties::TOTAL;
 use crate::world::state::object::ObjectType;
 
-/// A threat entry's value to every reader and to the sort: the stored threat (+4, the scripts') plus the proximity
-/// bonus (+8, the engine's, rewritten each frame by `decay_threat`) (DAOLib dev/script_commands/threatsystem.md,
-/// "The engine's per-frame update").
-pub(crate) fn threat_total(e: &(u32, f32, f32)) -> f32 {
-    e.1 + e.2
-}
-
-/// The creature's property 40 total is the threat the engine takes from every entry each second
-/// (`PROPERTY_SIMPLE_THREAT_DECREASE_RATE`, -0.5 by the scripts' `AS_SetCommonStats`); inside 60 m (flat) an enemy
-/// adds up to 100 to its entry.
+/// `PROPERTY_SIMPLE_THREAT_DECREASE_RATE`: the threat every entry gains each second, negative (-0.5 by the scripts'
+/// `AS_SetCommonStats`); the property's total, its modifier counted (`UpdateThreatTable` 0x006AB679).
 const THREAT_DECREASE_RATE: i32 = 40;
 /// `ThreatTable::s_proximityRange` (the float at 0x00C0CA70, read at 0x00741C1E): the flat distance inside which an enemy
-/// adds to its entry.
+/// is hated for being close.
 const PROXIMITY_RANGE: f32 = 60.0;
 /// `ThreatTable::s_proximityMax` (the float at 0x00C0CA6C, `FMUL` at 0x00741C33): what an enemy at no distance adds.
 const PROXIMITY_BONUS: f32 = 100.0;
+/// The table's size at which a new enemy must outweigh the last-ranked to be listed (`UpdateThreatTable` 0x00741E13).
+const FULL: usize = 5;
 
-/// The engine's per-frame threat update, 0x00741AC0 (called from 0x006AB620, from `CCCreature::Update` at
-/// 0x006BE7EE; DAOLib dev/script_commands/threatsystem.md, "The engine's per-frame update"): for a creature that is
-/// updated in its statue block (its turn's [`crate::world_update::Turn::statue_block`]: `Combatant` +0xBD4 and the statue
-/// byte +0xC94 both 0 (`SetCreatureIsStatue`), which the turn decides) and is in combat (state non-zero), dead or alive (`UpdateThreatTable` 0x006AB620 asks only the
-/// combat state), each entry's stored threat becomes max(threat + ms * 0.001 * rate, 0) (entries at 0 stay), its
-/// proximity term becomes (60 - d) / 60 * 100 for the flat distance d to that enemy under 60 (0 otherwise, or if it
-/// is not a creature: see `proximity`), and the table is sorted again by stored plus proximity, stably (see `sort_threat`). One creature,
-/// at its turn in the world pass: the others are where their updates this frame left them.
+/// One enemy's entry: who, the scripts' threat (+4) and the engine's proximity term (+8).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThreatEntry {
+    enemy: u32,
+    threat: f32,
+    proximity: f32,
+}
+
+impl ThreatEntry {
+    /// The enemy's object id, matched as a number: an id no object has, or OBJECT_INVALID, is an entry like any other.
+    pub fn enemy(&self) -> u32 {
+        self.enemy
+    }
+
+    /// What every reader and the sort take: the threat plus the proximity (0x00740D45, 0x00740FE2, the sort's less).
+    pub fn hatred(&self) -> f32 {
+        self.threat + self.proximity
+    }
+}
+
+/// A creature's threat table, most hated first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ThreatTable {
+    entries: Vec<ThreatEntry>,
+}
+
+impl ThreatTable {
+    /// How many enemies are listed (`GetThreatTableSize` 0x0066CBA0).
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The entry at `index`, 0 the most hated; none past the end (the exe's reads give the shared empty entry
+    /// 0x00C0CA74 then, {-1, 0, 0}).
+    pub fn at(&self, index: usize) -> Option<&ThreatEntry> {
+        self.entries.get(index)
+    }
+
+    /// The hatred of `enemy`, 0 where it is not listed (`ForScript_GetThreatValueByObjectID` 0x00740FA0).
+    pub fn hatred_of(&self, enemy: u32) -> f32 {
+        self.find(enemy).map_or(0.0, |i| self.entries[i].hatred())
+    }
+
+    /// The entries in order, for the remote control's view.
+    pub fn entries(&self) -> &[ThreatEntry] {
+        &self.entries
+    }
+
+    /// A script's change to an enemy's threat (`ScriptBackend::ForScript_UpdateThreatTable` 0x00741D80).
+    ///
+    /// The cap is the exe's, one past what it means: a table of five takes a newcomer only when its change is at least
+    /// the fifth's hatred (refused, the table is left unsorted), so the table reaches six; at six the entry at the old
+    /// last index is erased after the sort, which is the last-ranked, newcomer or not.
+    pub fn change(&mut self, enemy: u32, change: f32) {
+        let before = self.entries.len();
+        match self.find(enemy) {
+            Some(i) => {
+                let entry = &mut self.entries[i];
+                entry.threat = floor_at_zero(entry.threat + change);
+            }
+            // 0x00741E33 `FCOMPP`, `TEST AH, 0x41`: refused only when the fifth's hatred is strictly above the change.
+            None if before == FULL && change < self.entries[FULL - 1].hatred() => return,
+            // `ThreatTable::Resize` (0x00670BA0) appends {-1, 0, 0}; the id and the threat are written over it.
+            None => self.entries.push(ThreatEntry {
+                enemy,
+                threat: floor_at_zero(change),
+                proximity: 0.0,
+            }),
+        }
+        self.sort();
+        if before > FULL {
+            self.entries.remove(before - 1);
+        }
+    }
+
+    /// One enemy's entry erased, the others kept in their order and not sorted again (`ForScript_ClearEnemyThreat`
+    /// 0x00741900, `ThreatTable::RemoveAt` 0x00741840); an enemy not listed, nothing.
+    pub fn clear_enemy(&mut self, enemy: u32) {
+        if let Some(i) = self.find(enemy) {
+            self.entries.remove(i);
+        }
+    }
+
+    /// Every entry erased (`ClearThreatTable` 0x00673030: `ThreatTable::Resize` to 0).
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// `ThreatTable::UpdateAndSort` (0x00741AC0): every threat moved by `by`, floored at 0; every proximity the next of
+    /// `proximities`, entry by entry; the table sorted.
+    fn cool_and_sort(&mut self, by: f32, proximities: impl IntoIterator<Item = f32>) {
+        for (entry, proximity) in self.entries.iter_mut().zip(proximities) {
+            entry.threat = floor_at_zero(entry.threat + by);
+            entry.proximity = proximity;
+        }
+        self.sort();
+    }
+
+    /// `ThreatTable::FindEntryIndex` (0x00740D70): the last entry of the enemy.
+    fn find(&self, enemy: u32) -> Option<usize> {
+        self.entries.iter().rposition(|e| e.enemy == enemy)
+    }
+
+    /// Most hated first (0x00741920 to MSVC's `std::sort`, which below 33 entries is the insertion sort 0x00741610 alone):
+    /// an entry moves ahead of another only when its hatred is strictly greater, so equal entries keep their order.
+    fn sort(&mut self) {
+        self.entries.sort_by(|a, b| b.hatred().total_cmp(&a.hatred()));
+    }
+
+    /// A table of {enemy, threat, proximity} entries as given, for a test's setup.
+    #[cfg(test)]
+    pub(crate) fn from_rows(rows: &[(u32, f32, f32)]) -> Self {
+        Self {
+            entries: rows
+                .iter()
+                .map(|&(enemy, threat, proximity)| ThreatEntry {
+                    enemy,
+                    threat,
+                    proximity,
+                })
+                .collect(),
+        }
+    }
+
+    /// The entries as {enemy, threat, proximity}, for a test's assertion.
+    #[cfg(test)]
+    pub(crate) fn rows(&self) -> Vec<(u32, f32, f32)> {
+        self.entries.iter().map(|e| (e.enemy, e.threat, e.proximity)).collect()
+    }
+}
+
+/// 0x00741DF8, 0x00741E6E, 0x00741B20 (`FCOM` with 0.0, `TEST AH, 5`): a value below 0 is 0; a NaN is kept.
+fn floor_at_zero(v: f32) -> f32 {
+    if v < 0.0 { 0.0 } else { v }
+}
+
+/// A creature's threat table at its update (`CCCreature::UpdateThreatTable` 0x006AB620, called at 0x006BE7EE in the
+/// update's statue block, which the creature's turn decides): only while its combat state is not 0, dead or alive (the one
+/// test, 0x006AB62C); the update's milliseconds are the creature's own timer's once the pass has given it its time.
 pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
     let rows = f.property_rows();
     let world = &mut *f.world;
-    // Called at 0x006BE7EE in the statue block, which the turn runs; `UpdateThreatTable` tests only `[[ESI+0xC60]] != 0`,
-    // the combat state, not the death.
     let ms = world.update_ms(id, ms);
     let Some(o) = world.get(id) else { return };
     if o.kind != ObjectType::Creature
@@ -42,49 +194,40 @@ pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
     {
         return;
     }
-    let rate = crate::world::properties::get(&rows, o, THREAT_DECREASE_RATE, TOTAL);
+    // The seconds (`secs_of_ms`, 0x006AB6A3) times the rate, a float (0x006AB6BB-0x006AB6BF).
+    let by = crate::ai::ai_slice::secs_of_ms(ms) * crate::world::properties::get(&rows, o, THREAT_DECREASE_RATE, TOTAL);
     let at = o.position;
-    let near: Vec<f32> = o
+    // Only a creature (`GetCreatureById` at 0x00741B7E) is hated for being close; anything else, and an id no object has,
+    // gets 0.
+    let proximities: Vec<f32> = o
         .creature
         .threat
+        .entries
         .iter()
         .map(|e| {
             world
-                .get(e.0)
+                .get(e.enemy)
                 .filter(|x| x.kind == ObjectType::Creature)
                 .map_or(0.0, |x| proximity(at, x.position))
         })
         .collect();
-    // `UpdateThreatTable` (0x006AB620) hands 0x00741AC0 the update's seconds (`secs_of_ms`, 0x006AB6A3) times the rate,
-    // rounded to a float (0x006AB6BB-0x006AB6BF).
-    let by = crate::ai::ai_slice::secs_of_ms(ms) * rate;
-    let Some(o) = world.get_mut(id) else { return };
-    for (e, near) in o.creature.threat.iter_mut().zip(near) {
-        // 0x00741B12-0x00741B39: the sum rounded to a float, replaced by 0 only where it is below 0 (`FCOM`, `TEST AH, 5`).
-        let stored = e.1 + by;
-        e.1 = if stored < 0.0 { 0.0 } else { stored };
-        e.2 = near;
+    if let Some(o) = world.get_mut(id) {
+        o.creature.threat.cool_and_sort(by, proximities);
     }
-    sort_threat(&mut o.creature.threat);
 }
 
-/// The proximity term `ThreatTable::UpdateAndSort` (0x00741AC0) gives an enemy creature at `enemy` for the creature at
-/// `at`. The distance is flat: the z term is `FLDZ` squared (0x00741BA7). The squares are summed on the x87 stack and
-/// rounded to a float (0x00741BBD), and the square root (`_CIsqrt` 0x008E6240) is rounded to a float again (0x00741BCA).
-/// The term is ((range - d) / range) * max, worked on the x87 stack and rounded once to a float (0x00741C2D-0x00741C39),
-/// for d strictly under the range (`TEST AH, 0x41` at 0x00741C28); otherwise, a NaN distance too (unordered), 0.
-///
-/// Not ported, as nothing reaches them: the exe's floor of the term at 0 (0x00741C73-0x00741C82), since a root is never
-/// below 0 and a d under the range gives a term above 0; and its second working of the same root where the first is not
-/// below 0 (0x00741BD2-0x00741C12), which gives the same float.
+/// How much an enemy at `enemy` is hated for being close to a creature at `at` (0x00741B90-0x00741C39): the flat distance
+/// (z takes no part, `FLDZ` squared at 0x00741BA7); under the range, (range - d) / range of the bonus, falling in a line
+/// from the whole bonus at no distance; at the range or beyond, and for a NaN distance, 0. The exe's floor of the term at
+/// 0 (0x00741C73) and its second root where the first is not below 0 change nothing a root under the range can give.
 fn proximity(at: crate::math::Vec3, enemy: crate::math::Vec3) -> f32 {
-    let (dx, dy) = (f64::from(at.x - enemy.x), f64::from(at.y - enemy.y));
-    let d = ((dx * dx + dy * dy) as f32).sqrt();
-    if d >= PROXIMITY_RANGE || d.is_nan() {
-        return 0.0;
+    let (dx, dy) = (at.x - enemy.x, at.y - enemy.y);
+    let d = (dx * dx + dy * dy).sqrt();
+    if d < PROXIMITY_RANGE {
+        (PROXIMITY_RANGE - d) / PROXIMITY_RANGE * PROXIMITY_BONUS
+    } else {
+        0.0
     }
-    let range = f64::from(PROXIMITY_RANGE);
-    ((range - f64::from(d)) / range * f64::from(PROXIMITY_BONUS)) as f32
 }
 
 /// Every creature's threat in the pass's order so far, then the rest by id: what a test of the threat runs in place of the
@@ -98,52 +241,9 @@ pub(crate) fn decay_threat(f: &mut Functions<'_>, ms: f32) {
     }
 }
 
-/// The table sorted most hated first, as 0x00741920 sorts it: MSVC's `std::sort`, which below 33 entries is the
-/// insertion sort 0x00741610 alone, moving an entry before another only when its stored plus proximity is strictly
-/// greater; so equal entries keep their order, a stable sort. The table never holds more than 7.
-fn sort_threat(table: &mut [(u32, f32, f32)]) {
-    table.sort_by(|a, b| threat_total(b).total_cmp(&threat_total(a)));
-}
-
-/// `ScriptBackend::ForScript_ClearEnemyThreat` (0x00741900): the enemy's entry found by `ThreatTable::FindEntryIndex`
-/// (0x00740D70, which walks the whole table and answers the last match) erased by `ThreatTable::RemoveAt` (0x00741840),
-/// the rest kept in their order, not sorted again; an enemy with no entry, nothing. Only the one entry goes: of two for
-/// one enemy, the later.
-pub(crate) fn clear_enemy_threat(table: &mut Vec<(u32, f32, f32)>, enemy: u32) {
-    if let Some(i) = table.iter().rposition(|e| e.0 == enemy) {
-        table.remove(i);
-    }
-}
-
-/// An enemy's threat changed, as `UpdateThreatTable` (0x00741D80, DAOLib
-/// dev/script_commands/threatsystem.md) changes the table: an entry's threat never below 0; a
-/// new enemy appended with its change (at least 0) and no proximity yet, but at 5 entries only if its change is at
-/// least the fifth's stored plus proximity; then sorted, most hated (stored plus proximity) first, and, if there were
-/// more than 5 before, the entry at the old size's last index erased (the exe's cap, off by one: the table reaches 6,
-/// and a 7th newcomer erases the 6th-ranked, not itself).
-pub(crate) fn update_threat(table: &mut Vec<(u32, f32, f32)>, enemy: u32, change: f32) {
-    // 0x00741DF8 and 0x00741E6E: `FCOM` with 0.0, `TEST AH, 5`: only a value below 0 is replaced, a NaN is kept.
-    let floor = |v: f32| if v < 0.0 { 0.0 } else { v };
-    let n = table.len();
-    // `ThreatTable::FindEntryIndex` (0x00740D70) walks the whole table and answers the last match.
-    match table.iter().rposition(|e| e.0 == enemy) {
-        Some(i) => table[i].1 = floor(table[i].1 + change),
-        // 0x00741E33 `FCOMPP`, `TEST AH, 0x41`: refused only when the fifth's total is strictly above the change.
-        None if n == 5 && change < threat_total(&table[4]) => return,
-        // `ThreatTable::Resize` (0x00670BA0) appends {-1, 0.0, 0.0}; the id and the threat are written over it.
-        None => table.push((enemy, floor(change), 0.0)),
-    }
-    sort_threat(table);
-    if n > 5 {
-        table.remove(n - 1);
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        PROXIMITY_BONUS, PROXIMITY_RANGE, THREAT_DECREASE_RATE, clear_enemy_threat, threat_update, update_threat,
-    };
+    use super::{PROXIMITY_BONUS, PROXIMITY_RANGE, THREAT_DECREASE_RATE, ThreatTable, threat_update};
     use crate::ai::ai_slice::SECONDS_PER_MS;
     use crate::math::Vec3;
     use crate::scripting::commands::Functions;
@@ -152,62 +252,257 @@ mod tests {
     use crate::world::properties::{BASE, Kind, MODIFIER, Row, Rows};
     use crate::world::state::object::ObjectType;
 
-    /// `ThreatTable::FindEntryIndex` at 0x00741908, `ThreatTable::RemoveAt` at 0x00741915: the enemy's entry is gone, the
-    /// table one entry shorter.
+    type Entries = Vec<(u32, f32, f32)>;
+
+    /// A script's change to a table: (case, the table before, the enemy, the change, the table after).
     #[test]
-    fn clear_enemy_threat_0x00741900_erases_the_enemys_entry() {
-        let mut table = vec![(1, 6.0, 0.0), (2, 5.0, 2.0), (3, 4.0, 0.0)];
-        clear_enemy_threat(&mut table, 3);
-        assert_eq!(table.len(), 2);
-        assert!(table.iter().all(|e| e.0 != 3));
-        clear_enemy_threat(&mut table, 1);
-        assert_eq!(table, [(2, 5.0, 2.0)]);
-        clear_enemy_threat(&mut table, 2);
-        assert!(table.is_empty());
+    fn a_scripts_change_to_an_enemys_threat() {
+        let five: Entries = vec![
+            (1, 50.0, 0.0),
+            (2, 40.0, 0.0),
+            (3, 30.0, 0.0),
+            (4, 20.0, 0.0),
+            (5, 2.0, 8.0),
+        ];
+        let mut six = five.clone();
+        six.push((6, 1.0, 0.0));
+        let unsorted_five: Entries = vec![
+            (1, 10.0, 0.0),
+            (2, 40.0, 0.0),
+            (3, 30.0, 0.0),
+            (4, 20.0, 0.0),
+            (5, 2.0, 8.0),
+        ];
+        let cases: Vec<(&str, Entries, u32, f32, Entries)> = vec![
+            (
+                "a listed enemy's threat moves by the change, its proximity kept (0x00741DE9-0x00741E8F)",
+                vec![(1, 10.0, 7.0), (2, 1.0, 0.0)],
+                1,
+                3.0,
+                vec![(1, 13.0, 7.0), (2, 1.0, 0.0)],
+            ),
+            (
+                "of an enemy listed twice the later entry is changed (FindEntryIndex 0x00740D70)",
+                vec![(1, 10.0, 0.0), (1, 5.0, 0.0)],
+                1,
+                2.0,
+                vec![(1, 10.0, 0.0), (1, 7.0, 0.0)],
+            ),
+            (
+                "a threat lowered below 0 is 0 (0x00741DF8)",
+                vec![(1, 10.0, 4.0), (2, 3.0, 0.0)],
+                1,
+                -25.0,
+                vec![(1, 0.0, 4.0), (2, 3.0, 0.0)],
+            ),
+            (
+                "a new enemy is appended with its change and no proximity",
+                vec![(1, 50.0, 0.0), (2, 20.0, 5.0)],
+                3,
+                4.0,
+                vec![(1, 50.0, 0.0), (2, 20.0, 5.0), (3, 4.0, 0.0)],
+            ),
+            (
+                "a new enemy's negative change lists it at 0",
+                vec![(1, 5.0, 0.0)],
+                2,
+                -4.0,
+                vec![(1, 5.0, 0.0), (2, 0.0, 0.0)],
+            ),
+            (
+                "the first enemy of an empty table is its only entry",
+                vec![],
+                7,
+                2.0,
+                vec![(7, 2.0, 0.0)],
+            ),
+            (
+                "the enemy is not checked: OBJECT_INVALID is an entry",
+                vec![],
+                OBJECT_INVALID,
+                2.0,
+                vec![(OBJECT_INVALID, 2.0, 0.0)],
+            ),
+            (
+                "a raised enemy moves ahead (the store at 0x00741E8F before the sort at 0x00741E9A)",
+                vec![(1, 10.0, 0.0), (2, 5.0, 0.0)],
+                2,
+                6.0,
+                vec![(2, 11.0, 0.0), (1, 10.0, 0.0)],
+            ),
+            (
+                "a new enemy is sorted into place",
+                vec![(1, 10.0, 0.0), (2, 5.0, 0.0)],
+                3,
+                7.0,
+                vec![(1, 10.0, 0.0), (3, 7.0, 0.0), (2, 5.0, 0.0)],
+            ),
+            (
+                "the order is by threat plus proximity, most hated first",
+                vec![(1, 10.0, 0.0), (2, 5.0, 30.0), (3, 20.0, 0.0), (4, 0.0, 1.0)],
+                4,
+                0.0,
+                vec![(2, 5.0, 30.0), (3, 20.0, 0.0), (1, 10.0, 0.0), (4, 0.0, 1.0)],
+            ),
+            (
+                "equal hatreds keep their order (the insertion sort 0x00741610 moves only the strictly greater)",
+                vec![(1, 5.0, 5.0), (2, 10.0, 0.0), (3, 1.0, 0.0), (4, 0.0, 10.0)],
+                3,
+                0.0,
+                vec![(1, 5.0, 5.0), (2, 10.0, 0.0), (4, 0.0, 10.0), (3, 1.0, 0.0)],
+            ),
+            (
+                "a single entry stays as it is",
+                vec![(9, 3.0, 4.0)],
+                9,
+                0.0,
+                vec![(9, 3.0, 4.0)],
+            ),
+            (
+                "at five a newcomer below the fifth's hatred is refused, the table left unsorted (0x00741E13-0x00741E3A)",
+                unsorted_five.clone(),
+                6,
+                9.5,
+                unsorted_five,
+            ),
+            (
+                "at five a newcomer equal to the fifth's hatred is listed sixth (TEST AH, 0x41 at 0x00741E37)",
+                five.clone(),
+                6,
+                10.0,
+                [five.clone(), vec![(6, 10.0, 0.0)]].concat(),
+            ),
+            (
+                "below five any newcomer is listed (0x00741E16)",
+                five[..4].to_vec(),
+                5,
+                0.0,
+                [five[..4].to_vec(), vec![(5, 0.0, 0.0)]].concat(),
+            ),
+            (
+                "at six a change erases the last-ranked after the sort (0x00741E9F-0x00741EAA)",
+                six,
+                1,
+                -100.0,
+                vec![
+                    (2, 40.0, 0.0),
+                    (3, 30.0, 0.0),
+                    (4, 20.0, 0.0),
+                    (5, 2.0, 8.0),
+                    (6, 1.0, 0.0),
+                ],
+            ),
+            (
+                "at six a newcomer is sorted first and the sixth-ranked erased, not the newcomer",
+                vec![
+                    (1, 60.0, 0.0),
+                    (2, 50.0, 0.0),
+                    (3, 40.0, 0.0),
+                    (4, 30.0, 0.0),
+                    (5, 20.0, 0.0),
+                    (6, 10.0, 0.0),
+                ],
+                7,
+                100.0,
+                vec![
+                    (7, 100.0, 0.0),
+                    (1, 60.0, 0.0),
+                    (2, 50.0, 0.0),
+                    (3, 40.0, 0.0),
+                    (4, 30.0, 0.0),
+                    (6, 10.0, 0.0),
+                ],
+            ),
+            (
+                "at five a change erases nothing (JBE at 0x00741EA2)",
+                five,
+                1,
+                1.0,
+                vec![
+                    (1, 51.0, 0.0),
+                    (2, 40.0, 0.0),
+                    (3, 30.0, 0.0),
+                    (4, 20.0, 0.0),
+                    (5, 2.0, 8.0),
+                ],
+            ),
+        ];
+        for (case, before, enemy, change, after) in cases {
+            let mut table = ThreatTable::from_rows(&before);
+            table.change(enemy, change);
+            assert_eq!(table.rows(), after, "{case}");
+        }
     }
 
-    /// `FindEntryIndex` compares the id as a number with each entry's first field (0x00740DE1) and looks no object up:
-    /// an entry held for OBJECT_INVALID is erased like any other.
+    /// `FCOM` with 0.0 and `TEST AH, 5` (0x00741DF8, 0x00741E6E), and an unordered `FCOMPP` at five: a NaN change is
+    /// stored as it is, for a listed enemy, a newcomer and a sixth alike.
     #[test]
-    fn clear_enemy_threat_0x00741900_erases_an_invalid_ids_entry() {
-        let mut table = vec![(1, 6.0, 0.0), (OBJECT_INVALID, 5.0, 0.0), (3, 4.0, 0.0)];
-        clear_enemy_threat(&mut table, OBJECT_INVALID);
-        assert_eq!(table, [(1, 6.0, 0.0), (3, 4.0, 0.0)]);
+    fn a_nan_change_is_kept_and_never_refused() {
+        let mut table = ThreatTable::from_rows(&[(1, 10.0, 0.0)]);
+        table.change(1, f32::NAN);
+        assert!(table.rows()[0].1.is_nan());
+        let mut table = ThreatTable::default();
+        table.change(2, f32::NAN);
+        let rows = table.rows();
+        assert_eq!((rows.len(), rows[0].0, rows[0].2), (1, 2, 0.0));
+        assert!(rows[0].1.is_nan());
+        let mut table = ThreatTable::from_rows(&[
+            (1, 50.0, 0.0),
+            (2, 40.0, 0.0),
+            (3, 30.0, 0.0),
+            (4, 20.0, 0.0),
+            (5, 2.0, 8.0),
+        ]);
+        table.change(6, f32::NAN);
+        assert_eq!(table.len(), 6);
+        assert!(table.rows().iter().any(|e| e.0 == 6 && e.1.is_nan()));
     }
 
-    /// 0x00741915: `ThreatTable::RemoveAt` erases the enemy's entry and shifts the later ones down; nothing sorts the table
-    /// after, so a table out of order stays out of order.
+    /// A script's clear of one enemy: (case, the table before, the enemy, the table after).
     #[test]
-    fn clear_enemy_threat_0x00741900_erases_the_entry_and_does_not_sort() {
-        let mut table = vec![(1, 1.0, 0.0), (2, 9.0, 0.0), (3, 2.0, 0.0), (4, 8.0, 0.0)];
-        clear_enemy_threat(&mut table, 2);
-        assert_eq!(table, [(1, 1.0, 0.0), (3, 2.0, 0.0), (4, 8.0, 0.0)]);
-    }
-
-    /// `ThreatTable::FindEntryIndex` (0x00740D70) keeps the last match: of two entries for one enemy only the later is
-    /// erased, the earlier kept where it was.
-    #[test]
-    fn clear_enemy_threat_0x00741900_erases_only_the_last_of_two_entries() {
-        let mut table = vec![(7, 5.0, 0.0), (2, 4.0, 0.0), (7, 3.0, 1.0), (9, 1.0, 0.0)];
-        clear_enemy_threat(&mut table, 7);
-        assert_eq!(table, [(7, 5.0, 0.0), (2, 4.0, 0.0), (9, 1.0, 0.0)]);
-        clear_enemy_threat(&mut table, 7);
-        assert_eq!(table, [(2, 4.0, 0.0), (9, 1.0, 0.0)]);
-    }
-
-    /// FindEntryIndex's -1 (the `JZ` at 0x00741910): an enemy with no entry, or an empty table, is left as it was.
-    #[test]
-    fn clear_enemy_threat_0x00741900_without_an_entry_changes_nothing() {
-        let mut table = vec![(1, 1.0, 0.0), (2, 9.0, 0.0)];
-        clear_enemy_threat(&mut table, 3);
-        assert_eq!(table, [(1, 1.0, 0.0), (2, 9.0, 0.0)]);
-        let mut empty = Vec::new();
-        clear_enemy_threat(&mut empty, 3);
-        assert!(empty.is_empty());
+    fn a_scripts_clear_of_one_enemy() {
+        let cases: Vec<(&str, Entries, u32, Entries)> = vec![
+            (
+                "the enemy's entry is erased",
+                vec![(1, 6.0, 0.0), (2, 5.0, 2.0), (3, 4.0, 0.0)],
+                3,
+                vec![(1, 6.0, 0.0), (2, 5.0, 2.0)],
+            ),
+            (
+                "an entry of OBJECT_INVALID is erased like any other (the id compared as a number, 0x00740DE1)",
+                vec![(1, 6.0, 0.0), (OBJECT_INVALID, 5.0, 0.0), (3, 4.0, 0.0)],
+                OBJECT_INVALID,
+                vec![(1, 6.0, 0.0), (3, 4.0, 0.0)],
+            ),
+            (
+                "nothing sorts the table after (RemoveAt 0x00741840)",
+                vec![(1, 1.0, 0.0), (2, 9.0, 0.0), (3, 2.0, 0.0), (4, 8.0, 0.0)],
+                2,
+                vec![(1, 1.0, 0.0), (3, 2.0, 0.0), (4, 8.0, 0.0)],
+            ),
+            (
+                "of an enemy listed twice only the later goes",
+                vec![(7, 5.0, 0.0), (2, 4.0, 0.0), (7, 3.0, 1.0), (9, 1.0, 0.0)],
+                7,
+                vec![(7, 5.0, 0.0), (2, 4.0, 0.0), (9, 1.0, 0.0)],
+            ),
+            (
+                "an enemy not listed changes nothing (JZ at 0x00741910)",
+                vec![(1, 1.0, 0.0), (2, 9.0, 0.0)],
+                3,
+                vec![(1, 1.0, 0.0), (2, 9.0, 0.0)],
+            ),
+            ("an empty table stays empty", vec![], 3, vec![]),
+        ];
+        for (case, before, enemy, after) in cases {
+            let mut table = ThreatTable::from_rows(&before);
+            table.clear_enemy(enemy);
+            assert_eq!(table.rows(), after, "{case}");
+        }
     }
 
     /// A world with a creature at the origin, in combat, its threat decrease rate's base `rate`, holding one enemy 90 m
-    /// away (no proximity) at stored threat 20: the creature, the enemy.
+    /// away (no proximity) at threat 20: the creature, the enemy.
     fn in_combat(w: &mut World, rate: f32) -> (u32, u32) {
         let area = w.get(w.hero()).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -215,7 +510,7 @@ mod tests {
         let o = w.get_mut(c).unwrap();
         o.state.insert("combat_state", 1);
         o.properties.insert((THREAT_DECREASE_RATE, BASE), rate);
-        o.creature.threat = vec![(e, 20.0, 0.0)];
+        o.creature.threat = ThreatTable::from_rows(&[(e, 20.0, 0.0)]);
         (c, e)
     }
 
@@ -223,52 +518,61 @@ mod tests {
         threat_update(&mut Functions::new(w), id, ms);
     }
 
-    /// 0x006AB626-0x006AB62F: a combat state of 0 jumps to the return; the table is not decayed, its proximity not
-    /// rewritten, nor is it sorted.
-    #[test]
-    fn update_threat_table_0x006ab620_leaves_the_table_of_a_creature_out_of_combat() {
-        let mut w = World::default();
-        let (c, e) = in_combat(&mut w, -0.5);
-        let near = w.add(ObjectType::Creature, "n", "n", w.get(c).unwrap().area, Vec3::ZERO);
-        let table = vec![(e, 20.0, 7.0), (near, 1.0, 0.0)];
-        let o = w.get_mut(c).unwrap();
-        o.state.insert("combat_state", 0);
-        o.creature.threat = table.clone();
-        update(&mut w, c, 1000.0);
-        assert_eq!(w.get(c).unwrap().creature.threat, table);
+    fn table(w: &World, c: u32) -> Entries {
+        w.get(c).unwrap().creature.threat.rows()
     }
 
-    /// 0x006AB62C is the only gate: a dead creature in combat has its table updated as a living one's.
+    fn set(w: &mut World, c: u32, rows: &[(u32, f32, f32)]) {
+        w.get_mut(c).unwrap().creature.threat = ThreatTable::from_rows(rows);
+    }
+
+    /// An enemy creature at `at` in `c`'s area.
+    fn enemy(w: &mut World, c: u32, at: Vec3) -> u32 {
+        let area = w.get(c).unwrap().area;
+        w.add(ObjectType::Creature, "n", "n", area, at)
+    }
+
+    /// The proximity of an enemy `d` m away, flat, under the range.
+    fn term(d: f32) -> f32 {
+        (PROXIMITY_RANGE - d) / PROXIMITY_RANGE * PROXIMITY_BONUS
+    }
+
+    /// 0x006AB626-0x006AB62F: a combat state of 0 leaves the table as it is, neither cooled, nor its proximity rewritten,
+    /// nor sorted; the combat state is the one test, so a dead creature in combat is updated.
     #[test]
-    fn update_threat_table_0x006ab620_updates_a_dead_creature_in_combat() {
+    fn only_a_creature_in_combat_has_its_table_updated_dead_or_alive() {
+        let mut w = World::default();
+        let (c, e) = in_combat(&mut w, -0.5);
+        let near = enemy(&mut w, c, Vec3::ZERO);
+        let before = [(e, 20.0, 7.0), (near, 1.0, 0.0)];
+        set(&mut w, c, &before);
+        w.get_mut(c).unwrap().state.insert("combat_state", 0);
+        update(&mut w, c, 1000.0);
+        assert_eq!(table(&w, c), before);
+
         let mut w = World::default();
         let (c, e) = in_combat(&mut w, -0.5);
         w.set_dead_for_test(c, true);
         update(&mut w, c, 1000.0);
-        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 19.5, 0.0)]);
+        assert_eq!(table(&w, c), [(e, 19.5, 0.0)]);
     }
 
-    /// 0x006AB68F-0x006AB6C7: the milliseconds times the double 0.001, rounded to a float, times the rate, rounded to a
-    /// float, is what each stored threat is changed by.
+    /// 0x006AB68F-0x006AB6C7: the threat moves by the update's seconds times the rate, the property's total with its
+    /// modifier (0x006AB679).
     #[test]
-    fn update_threat_table_0x006ab620_changes_threat_by_the_seconds_times_the_rate() {
+    fn threat_cools_by_the_seconds_times_the_rates_total() {
         let mut w = World::default();
         let (c, e) = in_combat(&mut w, -0.5);
         update(&mut w, c, 1000.0);
-        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 19.5, 0.0)]);
-        // A rate and time whose product shows the two roundings: (16 * 0.001) as a float, times 3 as a float.
+        assert_eq!(table(&w, c), [(e, 19.5, 0.0)]);
         w.get_mut(c)
             .unwrap()
             .properties
             .insert((THREAT_DECREASE_RATE, BASE), 3.0);
         update(&mut w, c, 16.0);
         let by = (16.0 * SECONDS_PER_MS) as f32 * 3.0_f32;
-        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 19.5 + by, 0.0)]);
-    }
+        assert_eq!(table(&w, c), [(e, 19.5 + by, 0.0)]);
 
-    /// The rate is the property's total (slot +0xC of the property, 0x006AB679), its modifier counted, not its base alone.
-    #[test]
-    fn update_threat_table_0x006ab620_takes_the_rates_total_with_its_modifier() {
         let mut w = World::default();
         let (c, e) = in_combat(&mut w, -0.5);
         w.get_mut(c)
@@ -276,16 +580,32 @@ mod tests {
             .properties
             .insert((THREAT_DECREASE_RATE, MODIFIER), -1.5);
         update(&mut w, c, 1000.0);
-        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 18.0, 0.0)]);
+        assert_eq!(table(&w, c), [(e, 18.0, 0.0)]);
+
+        let mut w = World::default();
+        let (c, e) = in_combat(&mut w, 0.1);
+        update(&mut w, c, 1000.0);
+        assert_eq!(table(&w, c), [(e, 20.0_f32 + 0.1_f32, 0.0)]);
     }
 
-    /// 0x006AB651-0x006AB66A -> FLDZ at 0x006AB680: a creature holding no property 40 has a rate of 0, so stored threat
-    /// stands, but UpdateAndSort still runs: proximity is rewritten and the table sorted.
+    /// 0x00741B20-0x00741B2F: a threat cooled below 0 is 0, one at 0 stays there.
     #[test]
-    fn update_threat_table_0x006ab620_without_the_rate_property_still_updates_proximity_and_sorts() {
+    fn a_cooled_threat_is_never_below_zero() {
+        let mut w = World::default();
+        let (c, a) = in_combat(&mut w, -0.5);
+        let far = Vec3::new(90.0, 0.0, 0.0);
+        let (b, z) = (enemy(&mut w, c, far), enemy(&mut w, c, far));
+        set(&mut w, c, &[(a, 0.25, 0.0), (b, 0.5, 0.0), (z, 0.0, 0.0)]);
+        update(&mut w, c, 1000.0);
+        assert_eq!(table(&w, c), [(a, 0.0, 0.0), (b, 0.0, 0.0), (z, 0.0, 0.0)]);
+    }
+
+    /// 0x006AB651-0x006AB66A: a creature holding no property 40 has a rate of 0, its threats stand, but proximity is still
+    /// worked out and the table sorted.
+    #[test]
+    fn without_the_rate_property_proximity_and_the_sort_still_run() {
         let mut w = World::default();
         let (c, far) = in_combat(&mut w, -0.5);
-        // A table read that has rows but none for property 40.
         let mut rows = Rows::new();
         rows.insert(
             1,
@@ -299,416 +619,122 @@ mod tests {
             },
         );
         w.property_rows = Some(std::sync::Arc::new(rows));
-        let area = w.get(c).unwrap().area;
-        let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(30.0, 0.0, 0.0));
-        w.get_mut(c).unwrap().creature.threat = vec![(far, 20.0, 0.0), (near, 10.0, 0.0)];
+        let near = enemy(&mut w, c, Vec3::new(30.0, 0.0, 0.0));
+        set(&mut w, c, &[(far, 20.0, 0.0), (near, 10.0, 0.0)]);
         update(&mut w, c, 1000.0);
-        assert_eq!(
-            w.get(c).unwrap().creature.threat,
-            [(near, 10.0, 50.0), (far, 20.0, 0.0)]
-        );
+        assert_eq!(table(&w, c), [(near, 10.0, 50.0), (far, 20.0, 0.0)]);
     }
 
-    /// [[this+0x2B8]+8] (0x006AB68C): the milliseconds are the creature's own timer's, not the frame's, once the pass has
-    /// given it its time.
+    /// The update's milliseconds are the creature's own timer's (+0x2B8's +8, 0x006AB68C) once the pass has given it its
+    /// time, not the frame's.
     #[test]
-    fn update_threat_table_0x006ab620_takes_the_creatures_own_milliseconds() {
+    fn the_creatures_own_milliseconds_cool_its_table() {
         let mut w = World::default();
         w.slice.set_clock(|| 0);
         let (c, e) = in_combat(&mut w, -1.0);
         let o = w.get_mut(c).unwrap();
         o.active = true;
         o.state.insert("ai_level", 1);
-        // The first update only sets the timer; the second is given the 500 ms since.
         crate::ai::ai_slice::run_pass(&mut w, 16.0, false, &mut |_, _| {});
         crate::ai::ai_slice::run_pass(&mut w, 500.0, false, &mut |_, _| {});
         update(&mut w, c, 1000.0);
-        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 19.5, 0.0)]);
+        assert_eq!(table(&w, c), [(e, 19.5, 0.0)]);
     }
 
-    /// A creature at `at` in `c`'s area: an enemy for the tests of UpdateAndSort.
-    fn enemy(w: &mut World, c: u32, at: Vec3) -> u32 {
-        let area = w.get(c).unwrap().area;
-        w.add(ObjectType::Creature, "n", "n", area, at)
-    }
-
-    /// The term 0x00741C2D-0x00741C39 makes for a flat distance `d` under the range: ((range - d) / range) * max on the x87
-    /// stack, rounded once to a float.
-    fn term(d: f32) -> f32 {
-        let range = f64::from(PROXIMITY_RANGE);
-        ((range - f64::from(d)) / range * f64::from(PROXIMITY_BONUS)) as f32
-    }
-
-    /// 0x00741B12-0x00741B18: the stored threat plus the amount, rounded to a float.
+    /// The proximity at an update, from the creature's own position: (case, the creature's place, the enemy's place or
+    /// none for a placeable, the proximity after). Each entry starts at proximity 9, which the update writes over.
     #[test]
-    fn update_and_sort_0x00741ac0_adds_the_amount_to_the_stored_threat() {
-        let mut w = World::default();
-        let (c, e) = in_combat(&mut w, 0.1);
-        update(&mut w, c, 1000.0);
-        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 20.0_f32 + 0.1_f32, 0.0)]);
+    fn an_enemy_close_by_is_hated_more() {
+        let cases: [(&str, Vec3, Option<Vec3>, f32); 8] = [
+            (
+                "at no distance the whole bonus",
+                Vec3::ZERO,
+                Some(Vec3::ZERO),
+                PROXIMITY_BONUS,
+            ),
+            (
+                "a third of the range away",
+                Vec3::ZERO,
+                Some(Vec3::new(-20.0, 0.0, 0.0)),
+                term(20.0),
+            ),
+            (
+                "just inside the range",
+                Vec3::ZERO,
+                Some(Vec3::new(0.0, PROXIMITY_RANGE - 1.0, 0.0)),
+                term(59.0),
+            ),
+            (
+                "at the range none (TEST AH, 0x41 at 0x00741C28)",
+                Vec3::ZERO,
+                Some(Vec3::new(PROXIMITY_RANGE, 0.0, 0.0)),
+                0.0,
+            ),
+            (
+                "beyond the range none",
+                Vec3::ZERO,
+                Some(Vec3::new(0.0, -61.0, 0.0)),
+                0.0,
+            ),
+            (
+                "the distance is flat: 30 m off and 50 m up is half (FLDZ at 0x00741BA7)",
+                Vec3::ZERO,
+                Some(Vec3::new(30.0, 0.0, 50.0)),
+                PROXIMITY_BONUS / 2.0,
+            ),
+            (
+                "measured from the creature's own position (0x006AB694)",
+                Vec3::new(60.0, 0.0, 0.0),
+                Some(Vec3::new(90.0, 0.0, 0.0)),
+                PROXIMITY_BONUS / 2.0,
+            ),
+            (
+                "a placeable is no creature: none (GetCreatureById at 0x00741B7E)",
+                Vec3::ZERO,
+                None,
+                0.0,
+            ),
+        ];
+        for (case, at, enemy_at, proximity) in cases {
+            let mut w = World::default();
+            let (c, _) = in_combat(&mut w, 0.0);
+            w.get_mut(c).unwrap().position = at;
+            let area = w.get(c).unwrap().area;
+            let e = match enemy_at {
+                Some(p) => w.add(ObjectType::Creature, "n", "n", area, p),
+                None => w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO),
+            };
+            set(&mut w, c, &[(e, 1.0, 9.0)]);
+            update(&mut w, c, 1000.0);
+            assert_eq!(table(&w, c), [(e, 1.0, proximity)], "{case}");
+        }
     }
 
-    /// 0x00741B20-0x00741B2F: a sum below 0 becomes 0, one at 0 stays 0, an entry already at 0 stays there.
+    /// An id no object has is cooled and gets no proximity: the threat is moved before the lookup (0x00741B39).
     #[test]
-    fn update_and_sort_0x00741ac0_floors_the_stored_threat_at_zero() {
-        let mut w = World::default();
-        let (c, a) = in_combat(&mut w, -0.5);
-        let far = Vec3::new(90.0, 0.0, 0.0);
-        let (b, z) = (enemy(&mut w, c, far), enemy(&mut w, c, far));
-        w.get_mut(c).unwrap().creature.threat = vec![(a, 0.25, 0.0), (b, 0.5, 0.0), (z, 0.0, 0.0)];
-        update(&mut w, c, 1000.0);
-        assert_eq!(
-            w.get(c).unwrap().creature.threat,
-            [(a, 0.0, 0.0), (b, 0.0, 0.0), (z, 0.0, 0.0)]
-        );
-    }
-
-    /// 0x00741B41-0x00741B43 and 0x00741C92: the proximity term is written anew each update; a far enemy's stale term is 0.
-    #[test]
-    fn update_and_sort_0x00741ac0_rewrites_every_proximity_term() {
-        let mut w = World::default();
-        let (c, e) = in_combat(&mut w, 0.0);
-        w.get_mut(c).unwrap().creature.threat = vec![(e, 20.0, 7.0)];
-        update(&mut w, c, 1000.0);
-        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 20.0, 0.0)]);
-    }
-
-    /// 0x00741B7E: an id GetCreatureById (0x005D58C0) finds no creature for, a placeable beside the creature or no object
-    /// at all, gets no proximity; its stored threat is changed all the same (0x00741B39 comes before the lookup).
-    #[test]
-    fn update_and_sort_0x00741ac0_gives_no_proximity_to_an_entry_that_is_no_creature() {
+    fn an_entry_whose_object_is_gone_is_cooled_and_not_near() {
         let mut w = World::default();
         let (c, _) = in_combat(&mut w, -0.5);
-        let area = w.get(c).unwrap().area;
-        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        /// Fixture: an id no object has.
-        const NONE: u32 = 0x7FFF_0000;
-        w.get_mut(c).unwrap().creature.threat = vec![(p, 5.0, 9.0), (NONE, 4.0, 9.0)];
+        /// An id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        set(&mut w, c, &[(GONE, 4.0, 9.0)]);
         update(&mut w, c, 1000.0);
-        assert_eq!(w.get(c).unwrap().creature.threat, [(p, 4.5, 0.0), (NONE, 3.5, 0.0)]);
+        assert_eq!(table(&w, c), [(GONE, 3.5, 0.0)]);
     }
 
-    /// 0x00741BA7: z is no part of the distance (FLDZ squared); the squares' sum is rounded to a float and so is its root.
+    /// 0x00741CDF: the table is sorted after every entry is updated, by threat plus the new proximity; equal hatreds keep
+    /// their order; an empty table stays empty.
     #[test]
-    fn update_and_sort_0x00741ac0_measures_a_flat_distance() {
-        let mut w = World::default();
-        let (c, _) = in_combat(&mut w, 0.0);
-        let at = Vec3::new(13.7, 21.3, 50.0);
-        let e = enemy(&mut w, c, at);
-        w.get_mut(c).unwrap().creature.threat = vec![(e, 1.0, 0.0)];
-        update(&mut w, c, 1000.0);
-        let (dx, dy) = (f64::from(at.x), f64::from(at.y));
-        let d = ((dx * dx + dy * dy) as f32).sqrt();
-        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 1.0, term(d))]);
-        // And a whole case: 30 m flat, 50 up, is half the range: half the maximum.
-        let mut w = World::default();
-        let (c, _) = in_combat(&mut w, 0.0);
-        let e = enemy(&mut w, c, Vec3::new(30.0, 0.0, 50.0));
-        w.get_mut(c).unwrap().creature.threat = vec![(e, 1.0, 0.0)];
-        update(&mut w, c, 1000.0);
-        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 1.0, PROXIMITY_BONUS / 2.0)]);
-    }
-
-    /// 0x00741C2D-0x00741C39: under the range the term is ((range - d) / range) * max, the maximum at no distance and
-    /// falling in a line toward 0 at the range.
-    #[test]
-    fn update_and_sort_0x00741ac0_gives_proximity_in_a_line_under_the_range() {
-        let mut w = World::default();
-        let (c, _) = in_combat(&mut w, 0.0);
-        let inside = enemy(&mut w, c, Vec3::new(0.0, PROXIMITY_RANGE - 1.0, 0.0));
-        let third = enemy(&mut w, c, Vec3::new(-20.0, 0.0, 0.0));
-        let touching = enemy(&mut w, c, Vec3::ZERO);
-        w.get_mut(c).unwrap().creature.threat = vec![(inside, 300.0, 0.0), (third, 200.0, 0.0), (touching, 50.0, 0.0)];
-        update(&mut w, c, 1000.0);
-        assert_eq!(
-            w.get(c).unwrap().creature.threat,
-            [
-                (inside, 300.0, term(PROXIMITY_RANGE - 1.0)),
-                (third, 200.0, term(20.0)),
-                (touching, 50.0, PROXIMITY_BONUS)
-            ]
-        );
-    }
-
-    /// 0x00741C28-0x00741C2B (TEST AH, 0x41, JNZ): at the range exactly, and beyond it, the term is 0.
-    #[test]
-    fn update_and_sort_0x00741ac0_gives_no_proximity_at_the_range_or_beyond() {
-        let mut w = World::default();
-        let (c, _) = in_combat(&mut w, 0.0);
-        let at_range = enemy(&mut w, c, Vec3::new(PROXIMITY_RANGE, 0.0, 0.0));
-        let beyond = enemy(&mut w, c, Vec3::new(0.0, -(PROXIMITY_RANGE + 1.0), 0.0));
-        w.get_mut(c).unwrap().creature.threat = vec![(at_range, 3.0, 9.0), (beyond, 2.0, 9.0)];
-        update(&mut w, c, 1000.0);
-        assert_eq!(
-            w.get(c).unwrap().creature.threat,
-            [(at_range, 3.0, 0.0), (beyond, 2.0, 0.0)]
-        );
-    }
-
-    /// 0x00741CDF: the table is sorted after every entry is updated, by stored plus proximity; equal totals keep their order.
-    #[test]
-    fn update_and_sort_0x00741ac0_sorts_by_stored_plus_new_proximity_stably() {
+    fn the_update_sorts_by_the_new_hatred_stably() {
         let mut w = World::default();
         let (c, far) = in_combat(&mut w, 0.0);
         let near = enemy(&mut w, c, Vec3::new(30.0, 0.0, 0.0));
         let tie = enemy(&mut w, c, Vec3::new(90.0, 0.0, 0.0));
-        // Totals after: far 20, near 10 + 50, tie 20 (after far, as it started).
-        w.get_mut(c).unwrap().creature.threat = vec![(far, 20.0, 0.0), (tie, 20.0, 0.0), (near, 10.0, 0.0)];
+        set(&mut w, c, &[(far, 20.0, 0.0), (tie, 20.0, 0.0), (near, 10.0, 0.0)]);
         update(&mut w, c, 1000.0);
-        assert_eq!(
-            w.get(c).unwrap().creature.threat,
-            [(near, 10.0, 50.0), (far, 20.0, 0.0), (tie, 20.0, 0.0)]
-        );
-    }
-
-    /// 0x00741ADE: an empty table is left empty.
-    #[test]
-    fn update_and_sort_0x00741ac0_leaves_an_empty_table_empty() {
-        let mut w = World::default();
-        let (c, _) = in_combat(&mut w, -0.5);
-        w.get_mut(c).unwrap().creature.threat.clear();
+        assert_eq!(table(&w, c), [(near, 10.0, 50.0), (far, 20.0, 0.0), (tie, 20.0, 0.0)]);
+        set(&mut w, c, &[]);
         update(&mut w, c, 1000.0);
         assert!(w.get(c).unwrap().creature.threat.is_empty());
-    }
-
-    /// 0x006AB694-0x006AB69A: UpdateAndSort is given the creature's own position (+0x120), from which each enemy's
-    /// proximity is measured.
-    #[test]
-    fn update_threat_table_0x006ab620_measures_proximity_from_the_creatures_position() {
-        let mut w = World::default();
-        let (c, e) = in_combat(&mut w, 0.0);
-        w.get_mut(c).unwrap().position = Vec3::new(60.0, 0.0, 0.0);
-        update(&mut w, c, 1000.0);
-        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 20.0, 50.0)]);
-    }
-
-    #[test]
-    fn a_new_enemy_is_appended_with_its_id_and_change_and_no_proximity() {
-        // `UpdateThreatTable` grows the table by one and `GetLastEntry` hands back that new last entry, which gets the
-        // enemy's id and the change; its proximity is the resize's 0.
-        let mut table = vec![(1, 50.0, 0.0), (2, 20.0, 5.0)];
-        update_threat(&mut table, 3, 4.0);
-        assert_eq!(table, [(1, 50.0, 0.0), (2, 20.0, 5.0), (3, 4.0, 0.0)]);
-    }
-
-    #[test]
-    fn a_new_enemy_with_a_negative_change_is_appended_at_zero() {
-        let mut table = vec![(1, 5.0, 0.0)];
-        update_threat(&mut table, 2, -4.0);
-        assert_eq!(table, [(1, 5.0, 0.0), (2, 0.0, 0.0)]);
-    }
-
-    #[test]
-    fn the_first_enemy_of_an_empty_table_is_its_only_entry() {
-        // The resize to 1 comes before `GetLastEntry`, so the empty table's out-of-range entry is never the one written.
-        let mut table = Vec::new();
-        update_threat(&mut table, 7, 2.0);
-        assert_eq!(table, [(7, 2.0, 0.0)]);
-    }
-
-    // `ThreatTable::Sort` (0x00741A60), reached as `UpdateThreatTable` (0x00741D80) reaches it at 0x00741E9A: a change of 0
-    // to an enemy already listed leaves its threat as it is and sorts the table.
-
-    #[test]
-    fn sort_0x00741a60_orders_the_whole_table_most_hated_first_by_stored_plus_proximity() {
-        // Totals 10, 35, 20, 1: enemy 2's proximity puts it first though its stored threat is the second lowest.
-        let mut table = vec![(1, 10.0, 0.0), (2, 5.0, 30.0), (3, 20.0, 0.0), (4, 0.0, 1.0)];
-        update_threat(&mut table, 4, 0.0);
-        assert_eq!(table, [(2, 5.0, 30.0), (3, 20.0, 0.0), (1, 10.0, 0.0), (4, 0.0, 1.0)]);
-    }
-
-    #[test]
-    fn sort_0x00741a60_keeps_entries_of_equal_totals_in_their_order() {
-        // Enemies 1, 2 and 4 all total 10, made of stored and proximity differently: the insertion sort (0x00741610) moves
-        // an entry ahead only when its total is strictly greater, so they stay 1, 2, 4.
-        let mut table = vec![(1, 5.0, 5.0), (2, 10.0, 0.0), (3, 1.0, 0.0), (4, 0.0, 10.0)];
-        update_threat(&mut table, 3, 0.0);
-        assert_eq!(table, [(1, 5.0, 5.0), (2, 10.0, 0.0), (4, 0.0, 10.0), (3, 1.0, 0.0)]);
-    }
-
-    #[test]
-    fn sort_0x00741a60_moves_each_entry_whole_and_keeps_the_size() {
-        let mut table = vec![(1, 1.0, 2.0), (2, 3.0, 4.0), (3, 0.0, 0.0)];
-        update_threat(&mut table, 1, 0.0);
-        assert_eq!(table, [(2, 3.0, 4.0), (1, 1.0, 2.0), (3, 0.0, 0.0)]);
-    }
-
-    #[test]
-    fn sort_0x00741a60_leaves_a_single_entry_as_it_is() {
-        let mut table = vec![(9, 3.0, 4.0)];
-        update_threat(&mut table, 9, 0.0);
-        assert_eq!(table, [(9, 3.0, 4.0)]);
-    }
-
-    #[test]
-    fn update_threat_sorts_after_raising_an_entry_so_it_moves_ahead() {
-        // 0x00741E8F stores the raised threat before the sort at 0x00741E9A.
-        let mut table = vec![(1, 10.0, 0.0), (2, 5.0, 0.0)];
-        update_threat(&mut table, 2, 6.0);
-        assert_eq!(table, [(2, 11.0, 0.0), (1, 10.0, 0.0)]);
-    }
-
-    #[test]
-    fn update_threat_sorts_a_new_enemy_into_place() {
-        let mut table = vec![(1, 10.0, 0.0), (2, 5.0, 0.0)];
-        update_threat(&mut table, 3, 7.0);
-        assert_eq!(table, [(1, 10.0, 0.0), (3, 7.0, 0.0), (2, 5.0, 0.0)]);
-    }
-
-    #[test]
-    fn update_threat_sorts_before_it_erases_the_old_last_index() {
-        // Six entries: the newcomer is appended and sorted first (0x00741E9A), then index 5 is erased (0x00741EAA), which
-        // after the sort holds enemy 5, not the newcomer nor the least hated.
-        let mut table = vec![
-            (1, 60.0, 0.0),
-            (2, 50.0, 0.0),
-            (3, 40.0, 0.0),
-            (4, 30.0, 0.0),
-            (5, 20.0, 0.0),
-            (6, 10.0, 0.0),
-        ];
-        update_threat(&mut table, 7, 100.0);
-        assert_eq!(
-            table,
-            [
-                (7, 100.0, 0.0),
-                (1, 60.0, 0.0),
-                (2, 50.0, 0.0),
-                (3, 40.0, 0.0),
-                (4, 30.0, 0.0),
-                (6, 10.0, 0.0)
-            ]
-        );
-    }
-
-    /// 0x00741DE9-0x00741E8F: an enemy already listed has the change added to its stored threat (+4); its proximity (+8)
-    /// is not touched.
-    #[test]
-    fn update_threat_table_0x00741d80_adds_the_change_to_the_stored_threat_and_keeps_the_proximity() {
-        let mut table = vec![(1, 10.0, 7.0), (2, 1.0, 0.0)];
-        update_threat(&mut table, 1, 3.0);
-        assert_eq!(table, [(1, 13.0, 7.0), (2, 1.0, 0.0)]);
-    }
-
-    /// `ThreatTable::FindEntryIndex` (0x00740D70) keeps the last match: of two entries for one enemy, the later is updated.
-    #[test]
-    fn update_threat_table_0x00741d80_updates_the_last_entry_of_an_enemy_listed_twice() {
-        let mut table = vec![(1, 10.0, 0.0), (1, 5.0, 0.0)];
-        update_threat(&mut table, 1, 2.0);
-        assert_eq!(table, [(1, 10.0, 0.0), (1, 7.0, 0.0)]);
-    }
-
-    /// 0x00741DF8-0x00741E07: a stored threat brought below 0 is 0.
-    #[test]
-    fn update_threat_table_0x00741d80_floors_a_lowered_threat_at_zero() {
-        let mut table = vec![(1, 10.0, 4.0), (2, 3.0, 0.0)];
-        update_threat(&mut table, 1, -25.0);
-        assert_eq!(table, [(1, 0.0, 4.0), (2, 3.0, 0.0)]);
-    }
-
-    /// `FCOM` with 0.0 and `TEST AH, 5` (0x00741DF8, 0x00741E6E): an unordered comparison jumps past the 0, so a NaN is
-    /// stored as it is, for a listed enemy and a newcomer alike.
-    #[test]
-    fn update_threat_table_0x00741d80_keeps_a_nan_threat() {
-        let mut table = vec![(1, 10.0, 0.0)];
-        update_threat(&mut table, 1, f32::NAN);
-        assert!(table[0].1.is_nan());
-        let mut table = Vec::new();
-        update_threat(&mut table, 2, f32::NAN);
-        assert_eq!(table.len(), 1);
-        assert_eq!(table[0].0, 2);
-        assert!(table[0].1.is_nan());
-        assert_eq!(table[0].2, 0.0);
-    }
-
-    /// The enemy is not checked: OBJECT_INVALID becomes an entry as any id does.
-    #[test]
-    fn update_threat_table_0x00741d80_takes_an_invalid_enemy_as_an_entry() {
-        let mut table = Vec::new();
-        update_threat(&mut table, crate::scripting::value::OBJECT_INVALID, 2.0);
-        assert_eq!(table, [(crate::scripting::value::OBJECT_INVALID, 2.0, 0.0)]);
-    }
-
-    fn five() -> Vec<(u32, f32, f32)> {
-        vec![
-            (1, 50.0, 0.0),
-            (2, 40.0, 0.0),
-            (3, 30.0, 0.0),
-            (4, 20.0, 0.0),
-            (5, 2.0, 8.0),
-        ]
-    }
-
-    /// 0x00741E13-0x00741E3A: at exactly 5, a newcomer whose change is below the fifth's stored plus proximity is refused
-    /// and the table returned at once, not sorted.
-    #[test]
-    fn update_threat_table_0x00741d80_refuses_a_newcomer_below_the_fifth_at_five_unsorted() {
-        let mut table = vec![
-            (1, 10.0, 0.0),
-            (2, 40.0, 0.0),
-            (3, 30.0, 0.0),
-            (4, 20.0, 0.0),
-            (5, 2.0, 8.0),
-        ];
-        let before = table.clone();
-        update_threat(&mut table, 6, 9.5);
-        assert_eq!(table, before);
-    }
-
-    /// `TEST AH, 0x41` at 0x00741E37: a change equal to the fifth's total is taken, the table growing to 6.
-    #[test]
-    fn update_threat_table_0x00741d80_takes_a_newcomer_equal_to_the_fifth_at_five() {
-        let mut table = five();
-        update_threat(&mut table, 6, 10.0);
-        assert_eq!(table.len(), 6);
-        assert_eq!(table[4..], [(5, 2.0, 8.0), (6, 10.0, 0.0)]);
-    }
-
-    /// An unordered `FCOMPP` (a NaN change) sets C0 and C3, so the newcomer at 5 is not refused.
-    #[test]
-    fn update_threat_table_0x00741d80_takes_a_nan_newcomer_at_five() {
-        let mut table = five();
-        update_threat(&mut table, 6, f32::NAN);
-        assert_eq!(table.len(), 6);
-        assert!(table.iter().any(|e| e.0 == 6 && e.1.is_nan()));
-    }
-
-    /// 0x00741E16: below 5 entries no threshold is asked; any newcomer is appended.
-    #[test]
-    fn update_threat_table_0x00741d80_takes_any_newcomer_below_five() {
-        let mut table = vec![(1, 50.0, 0.0), (2, 40.0, 0.0), (3, 30.0, 0.0), (4, 20.0, 0.0)];
-        update_threat(&mut table, 5, 0.0);
-        assert_eq!(table.len(), 5);
-        assert_eq!(table[4], (5, 0.0, 0.0));
-    }
-
-    /// 0x00741E9F-0x00741EAA: at 6 an update of a listed enemy erases index 5 after the sort, the last-ranked, so the
-    /// table is back to 5.
-    #[test]
-    fn update_threat_table_0x00741d80_erases_the_last_ranked_on_an_update_at_six() {
-        let mut table = five();
-        table.push((6, 1.0, 0.0));
-        update_threat(&mut table, 1, -100.0);
-        assert_eq!(
-            table,
-            [
-                (2, 40.0, 0.0),
-                (3, 30.0, 0.0),
-                (4, 20.0, 0.0),
-                (5, 2.0, 8.0),
-                (6, 1.0, 0.0)
-            ]
-        );
-    }
-
-    /// At 5 the erase is not reached (`JBE` at 0x00741EA2): an accepted newcomer leaves 6 entries.
-    #[test]
-    fn update_threat_table_0x00741d80_erases_nothing_at_five() {
-        let mut table = five();
-        update_threat(&mut table, 1, 1.0);
-        assert_eq!(table.len(), 5);
-        update_threat(&mut table, 6, 60.0);
-        assert_eq!(table.len(), 6);
-        assert_eq!(table[0], (6, 60.0, 0.0));
     }
 }

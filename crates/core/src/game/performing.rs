@@ -1395,7 +1395,7 @@ pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<S
 mod tests {
     use super::*;
     use crate::animation::clip_set::WeightTween;
-    use crate::game::carry_out::{OVERLAY_DRAW, OVERLAY_SHEATHE};
+    use crate::game::combat::combat_state::{OVERLAY_DRAW, OVERLAY_SHEATHE};
 
     /// `CSSubActionHandler::SetWeaponState` (0x007A4F90): a mode of 0 returns at once (0x007A4FBD `JZ 0x007a50d9`), so
     /// nothing is asked of the weapons or the trees.
@@ -2051,9 +2051,9 @@ mod tests {
     #[test]
     fn playing_row_is_active() {
         assert!(is_animation_active(
-            Some(crate::game::carry_out::ENTER),
+            Some(crate::game::combat::combat_state::ENTER),
             None,
-            crate::game::carry_out::ENTER,
+            crate::game::combat::combat_state::ENTER,
             1.0
         ));
     }
@@ -2061,7 +2061,7 @@ mod tests {
     /// The overlay's row is active once begun, not at its start instant: weight strictly above 0 (0x00694E32 to 0x00694E3D).
     #[test]
     fn overlay_row_is_active_after_its_start_only() {
-        let row = crate::game::carry_out::OVERLAY_SHEATHE;
+        let row = crate::game::combat::combat_state::OVERLAY_SHEATHE;
         assert!(is_animation_active(None, Some((2.0, row, 0)), row, 2.5));
         assert!(!is_animation_active(None, Some((2.0, row, 0)), row, 2.0));
     }
@@ -2069,14 +2069,19 @@ mod tests {
     /// A row neither playing nor the overlay's has no weight.
     #[test]
     fn other_row_is_not_active() {
-        let drawing = Some((0.0, crate::game::carry_out::OVERLAY_DRAW, 0));
+        let drawing = Some((0.0, crate::game::combat::combat_state::OVERLAY_DRAW, 0));
         assert!(!is_animation_active(
-            Some(crate::game::carry_out::ENTER),
+            Some(crate::game::combat::combat_state::ENTER),
             drawing,
-            crate::game::carry_out::OVERLAY_SHEATHE,
+            crate::game::combat::combat_state::OVERLAY_SHEATHE,
             1.0
         ));
-        assert!(!is_animation_active(None, None, crate::game::carry_out::ENTER, 1.0));
+        assert!(!is_animation_active(
+            None,
+            None,
+            crate::game::combat::combat_state::ENTER,
+            1.0
+        ));
     }
 
     /// Fixture: a frame of no time outside explore and cutscenes.

@@ -1,6 +1,5 @@
 //! The threat table's script commands' handlers, each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::combat::threat::{clear_enemy_threat, threat_total, update_threat};
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::GET_THREAT_ENEMY;
 use crate::scripting::machine::Machine;
@@ -29,10 +28,10 @@ impl Functions<'_> {
         // exe's data: no object, 0.0 (DAOLib dev/script_commands/threatsystem.md).
         let o = m.pop_object()?;
         let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
-        let entry = self.creature_data(o).and_then(|c| c.threat.get(i)).copied();
+        let entry = self.creature_data(o).and_then(|c| c.threat.at(i)).copied();
         m.push(match command {
-            GET_THREAT_ENEMY => Value::Object(entry.map_or(OBJECT_INVALID, |e| e.0)),
-            _ => Value::Float(entry.map_or(0.0, |e| threat_total(&e))),
+            GET_THREAT_ENEMY => Value::Object(entry.map_or(OBJECT_INVALID, |e| e.enemy())),
+            _ => Value::Float(entry.map_or(0.0, |e| e.hatred())),
         });
         Ok(())
     }
@@ -43,10 +42,7 @@ impl Functions<'_> {
         let enemy = m.pop_object()?;
         // `ThreatTable::FindEntryIndex` (0x00740D70, called at 0x00740FB0) walks the whole table and answers the
         // last match: of two entries for one enemy, the later's value.
-        let v = self
-            .creature_data(o)
-            .and_then(|c| c.threat.iter().rfind(|e| e.0 == enemy))
-            .map_or(0.0, threat_total);
+        let v = self.creature_data(o).map_or(0.0, |c| c.threat.hatred_of(enemy));
         m.push(Value::Float(v));
         Ok(())
     }
@@ -59,7 +55,7 @@ impl Functions<'_> {
         let enemy = m.pop_object()?;
         let change = m.pop_float()?;
         if let Some(c) = self.creature_only_mut(o) {
-            update_threat(&mut c.threat, enemy, change);
+            c.threat.change(enemy, change);
         }
         Ok(())
     }
@@ -79,7 +75,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let enemy = m.pop_object()?;
         if let Some(c) = self.creature_only_mut(o) {
-            clear_enemy_threat(&mut c.threat, enemy);
+            c.threat.clear_enemy(enemy);
         }
         Ok(())
     }

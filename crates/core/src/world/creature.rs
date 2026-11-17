@@ -1714,23 +1714,6 @@ mod tests {
         assert!(!crate::game::approach::is_in_combat(&w, c) && !crate::game::approach::fighting(&w, c));
     }
 
-    /// `SetCombatState` (0x006AE0A0) runs `EnterCombat` (0x006ABA40), not the leave, for a change to 1: the attack target the
-    /// leave would clear stays.
-    #[test]
-    fn set_combat_state_0x006ae0a0_enters_and_keeps_the_attack_target_for_a_1() {
-        use crate::scripting::commands::names::SET_COMBAT_STATE;
-        let mut w = World::default();
-        let hero = w.hero();
-        let c = creature_elsewhere(&mut w);
-        w.get_mut(c).unwrap().creature.attack_target = Some(7);
-        call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(1)]);
-        assert_eq!(w.get(c).unwrap().creature.attack_target, Some(7));
-        assert_eq!(
-            w.combat_changes.iter().map(|&(c, v, _)| (c, v)).collect::<Vec<_>>(),
-            [(c, 1)]
-        );
-    }
-
     /// SetCombatState (0x0065DD60): GetCreatureById (CALL 0x005D58C0) answers null for a placeable or an area, and the `JZ`
     /// at 0x0065DDB6 skips the call: nothing stored, no enter or leave, the AI level left as it is.
     #[test]
@@ -1747,7 +1730,7 @@ mod tests {
         assert!(!x.state.contains_key("combat_state"));
         assert_eq!(x.state.get("ai_level"), Some(&3));
         assert!(w.get(area).is_some_and(|a| !a.state.contains_key("combat_state")));
-        assert!(w.combat_changes.is_empty());
+        assert!(w.combat_body.is_empty());
     }
 
     /// SetCombatState (0x0065DD60): an id naming nothing is no creature (`JZ` at 0x0065DDB6): nothing changes.
@@ -1759,24 +1742,7 @@ mod tests {
         let gone = creature_elsewhere(&mut w);
         w.destroy(gone);
         assert!(call(&mut w, hero, SET_COMBAT_STATE, &[O(gone), I(1)]).is_empty());
-        assert!(w.combat_changes.is_empty());
-    }
-
-    /// SetCombatState (0x0065DD60) through `CCCreature::SetCombatState` (0x006AE0A0): each change runs the enter for a 1 and
-    /// the leave for any other value, in order; the value held runs neither (`JZ` at 0x006AE0B0).
-    #[test]
-    fn set_combat_state_0x0065dd60_enters_or_leaves_at_each_change() {
-        use crate::scripting::commands::names::SET_COMBAT_STATE;
-        let mut w = World::default();
-        let hero = w.hero();
-        let c = creature_elsewhere(&mut w);
-        for v in [1, 1, 2, 2, 0] {
-            call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(v)]);
-        }
-        assert_eq!(
-            w.combat_changes.iter().map(|&(c, v, _)| (c, v)).collect::<Vec<_>>(),
-            [(c, 1), (c, 2), (c, 0)]
-        );
+        assert!(w.combat_body.is_empty());
     }
 
     /// `SetCreatureGender` (0x0065A470): the number equal to the held gender (raw compare, 0x0065A50B) does nothing: no

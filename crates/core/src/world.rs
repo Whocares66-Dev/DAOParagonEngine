@@ -361,12 +361,10 @@ pub struct World {
     /// `CProjectileManager::RemoveProjectile` (0x00679B90), which destroys each one: no impact, no ammunition, no script
     /// event. The projectiles are the host's, which removes each one and takes the list, as with [`World::unstuck`].
     pub removed_projectiles: Vec<(u32, u32)>,
-    /// Each change of a creature's combat state, in the order made, as (creature, the value stored, what the enter saw):
-    /// `CCCreature::SetCombatState` (0x006AE0A0) runs `EnterCombat` (0x006ABA40) for a 1 and `LeaveCombat` (0x006ABBF0) for any
-    /// other value at every change of the stored int (0x006AE0B7), a change between two values neither of them 1 included. The
-    /// enter's command is queued by the call itself ([`crate::game::carry_out::enter_combat_commands`], which answers the third
-    /// field); the enter's overlay and trees, and the leave whole, are the host's, which takes each creature's changes at its turn.
-    pub combat_changes: Vec<(u32, i32, Option<crate::game::carry_out::Entered>)>,
+    /// What changes of combat state asked of creatures' bodies, in the order asked, as (creature, change): the overlays
+    /// and the trees `CCCreature::EnterCombat` (0x006ABA40) and `LeaveCombat` (0x006ABBF0) play and set inside the script's
+    /// call ([`crate::game::combat::combat_state`]), which the host does at each creature's next turn.
+    pub combat_body: Vec<(u32, crate::game::combat::combat_state::BodyChange)>,
     /// What each release made (`Functions::release_look_at`, run inside the call that lets the creature go) asks the creature's
     /// model to play, with its current row before the release where the caller knows it: for the host to play on the
     /// creature's entity, as `death_notices` hands its own over.
@@ -636,7 +634,7 @@ impl Default for World {
             spawn_dead_pending: Vec::new(),
             unstuck: Vec::new(),
             removed_projectiles: Vec::new(),
-            combat_changes: Vec::new(),
+            combat_body: Vec::new(),
             release_shown: Vec::new(),
             owed_updates: Vec::new(),
             bark_clears: Vec::new(),

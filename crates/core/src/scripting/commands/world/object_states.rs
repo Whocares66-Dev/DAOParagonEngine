@@ -304,27 +304,12 @@ impl Functions<'_> {
     }
 
     /// SetCombatState (`ScriptCommand::SETCOMBATSTATE` 0x0065DD60): the object and the int popped; on a creature
-    /// (`GetCreatureById`, `JZ` at 0x0065DDB6) `CCCreature::SetCombatState` (0x006AE0A0), which returns at once for
-    /// the value it holds and else stores the script's int raw, runs the enter (for 1) or the leave (any other value,
-    /// which puts the attack target back to none, 0x006ABBF0) and then UpdateAILevel. The enter's command is queued
-    /// here, inside the call ([`crate::game::carry_out::enter_combat_commands`], #521); the rest of the enter, and the
-    /// leave, are the host's.
+    /// (`GetCreatureById`, `JZ` at 0x0065DDB6) `CCCreature::SetCombatState` (0x006AE0A0,
+    /// [`crate::game::combat::combat_state::set_combat_state`]); anything else, nothing.
     pub(crate) fn set_combat_state(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
-            return Ok(());
-        };
-        if x.state.get("combat_state").copied().unwrap_or(0) == v {
-            return Ok(());
-        }
-        x.state.insert("combat_state", v);
-        if v != 1 {
-            x.creature.attack_target = None;
-        }
-        let entered = (v == 1).then(|| crate::game::carry_out::enter_combat_commands(self, o)); // CALL 0x006AE0B9
-        self.world.combat_changes.push((o, v, entered)); // CALL 0x006AE0B9 / 0x006AE0C0
-        crate::ai::ai_level::update_ai_level(self.world, o);
+        crate::game::combat::combat_state::set_combat_state(self, o, v);
         Ok(())
     }
 
@@ -1727,7 +1712,7 @@ mod tests {
         assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(0)]);
         assert_eq!(crate::ai::ai_level::ai_level(&w, c), 3);
         assert_eq!(w.get(c).unwrap().creature.attack_target, Some(7));
-        assert!(w.combat_changes.is_empty());
+        assert!(w.combat_body.is_empty());
     }
 
     /// SetCombatState (0x0065DD60) hands the int to `CCCreature::SetCombatState` (CALL 0x006AE0A0 at 0x0065DDBF) as given:

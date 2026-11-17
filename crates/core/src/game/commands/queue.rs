@@ -2972,7 +2972,7 @@ mod end_shared_tests {
             [(PLAY_ANIMATION, true), (PLAY_ANIMATION, true)]
         );
         for fighting in [true, false] {
-            let c = crate::game::carry_out::sheathing_command(fighting, || 0);
+            let c = crate::game::combat::combat_state::weapon_command(fighting, || 0);
             assert_eq!((c.kind, c.silent), (SHEATHING, true));
         }
         let (mut w, area) = world();

@@ -37,12 +37,16 @@ pub(super) fn creature(app: &mut App) -> (Entity, u32) {
 
 pub(super) fn set(app: &mut App, id: u32, key: &'static str, value: i32) {
     let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
-    let before = w.get(id).unwrap().state.get(key).copied().unwrap_or(0);
-    w.get_mut(id).unwrap().state.insert(key, value);
-    // A script's SetCombatState (0x006AE0A0) files the change for the enter or leave (0x006AE0B7).
-    if key == "combat_state" && before != value {
-        w.combat_changes.push((id, value, None));
+    // The combat state as a script's SetCombatState sets it, the enter or the leave run inside the call.
+    if key == "combat_state" {
+        paragon_core::game::combat::combat_state::set_combat_state(
+            &mut paragon_core::scripting::commands::Functions::new(w),
+            id,
+            value,
+        );
+        return;
     }
+    w.get_mut(id).unwrap().state.insert(key, value);
 }
 
 /// Both hands' drawn bytes, as a clip's two events leave them.
