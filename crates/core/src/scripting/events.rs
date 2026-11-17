@@ -1240,8 +1240,8 @@ mod tests {
         let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
         crate::scripting::commands::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
         assert_eq!(world.get(other).unwrap().area, b);
-        assert!(crate::world::creature::area_by_x(&world, b).contains(&other));
-        assert!(!crate::world::creature::area_by_x(&world, a).contains(&other));
+        assert!(crate::world::creature::nearest::area_by_x(&world, b).contains(&other));
+        assert!(!crate::world::creature::nearest::area_by_x(&world, a).contains(&other));
         assert!(!world.has_queued(ENTER));
     }
 

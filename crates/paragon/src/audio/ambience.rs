@@ -28,10 +28,14 @@ use bevy::prelude::*;
 use daolib_sys::AreaSound;
 use paragon_core::audio::event::Repeat;
 use paragon_core::audio::event::{MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
-use paragon_core::audio::{
-    EventProperties, InWorldOrder, Pannable, PannableOrder, PannableRegion, SoundObjectFields, SoundObjectState,
-    audio_volume_radius,
-};
+use paragon_core::audio::event_properties::EventProperties;
+use paragon_core::audio::event_properties::SoundObjectFields;
+use paragon_core::audio::sound_object::InWorldOrder;
+use paragon_core::audio::sound_object::SoundObjectState;
+use paragon_core::audio::sound_object_pannable::Pannable;
+use paragon_core::audio::sound_object_pannable::PannableOrder;
+use paragon_core::audio::sound_object_pannable::PannableRegion;
+use paragon_core::audio::sound_object_pannable::audio_volume_radius;
 use paragon_core::gui::GameMode;
 
 struct Run {
@@ -192,7 +196,7 @@ pub fn reverb_preset_at<'a>(
         .into_iter()
         .map(|(kind, outline, reverb)| (kind, outline.iter().map(|p| p.core()).collect(), reverb))
         .collect();
-    paragon_core::audio::reverb_preset_at_point(
+    paragon_core::audio::reverb_regions::reverb_preset_at_point(
         own,
         outlines
             .iter()
@@ -328,8 +332,8 @@ impl Ambience {
 /// stands in (core's `audio`). The mixer's reverb buses sound it (reverb.rs).
 #[derive(Resource, Default)]
 pub struct ListenerReverbState {
-    pub groups: paragon_core::audio::ReverbGroups,
-    stack: paragon_core::audio::ListenerReverb,
+    pub groups: paragon_core::audio::reverb_groups::ReverbGroups,
+    stack: paragon_core::audio::reverb_regions::ListenerReverb,
     /// The area's own preset (area +0x424) and the reverb regions (trigger indices) the creature is in.
     area_preset: String,
     inside: std::collections::HashSet<usize>,

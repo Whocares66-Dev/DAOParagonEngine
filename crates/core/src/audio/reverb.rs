@@ -4,9 +4,9 @@
 //! What the exe does, read (DAOrigins.exe, GOG):
 //! - A preset is a name; `SoundEventInstance::SetReverbPresetName` (0x005B69A0) stores it on the event instance and hands
 //!   it to the event's content (vtable slot +0x8C; the name is the content's +0x70), `SoundEventInstance::ApplyReverbInstance`
-//!   (0x005B69D0) is that content's slot +0x88 (0x005C1B40, [`crate::audio::reverb_send`]), and
+//!   (0x005B69D0) is that content's slot +0x88 (0x005C1B40, [`crate::audio::reverb_groups::reverb_send`]), and
 //!   `SoundManager::SetReverbPresets` (0x005B6B80) the renderer's slot +0x3C (0x005C37F0,
-//!   [`crate::audio::ReverbGroups::set_presets`]); each is a forward to the renderer, none holds a rule of its own.
+//!   [`crate::audio::reverb_groups::ReverbGroups::set_presets`]); each is a forward to the renderer, none holds a rule of its own.
 //! - A group's FMOD properties (the 31-dword `FMOD_REVERB_PROPERTIES`) come from the event system's preset of that name
 //!   (vtable +0x64), else "off" (Room -10000), and go to FMOD's global reverb instance `group - 1` (vtable +0x5C): FMOD
 //!   itself is the effect. There is no DSP of the game's: `ReverbChannelGroup_CreateGroupAndDSP` (0x005BFB40) makes a
@@ -17,13 +17,15 @@
 //!   ReverbDelay, Diffusion, Density, HFReference, RoomLF, LFReference (the names are FMOD 4's `FMOD_DSP_SFXREVERB`
 //!   enum, INFERRED from the count and the order the file keeps). The same fifteen are [`ReverbProps`]: the file's
 //!   fourteen and the dry level, which no preset sets and which is 0.
-//! - Routing is [`crate::audio::reverb_send`]: an event is wet into exactly one instance at full send (Room 0 on the
+//! - Routing is [`crate::audio::reverb_groups::reverb_send`]: an event is wet into exactly one instance at full send (Room 0 on the
 //!   channel's send), the others muted, and the gui, music and master groups' events dry.
 //!
 //! What the exe does not say, and FMOD's closed code decides, is INFERRED here and in [`ReverbDesign`]: how the fifteen
 //! values shape the sound. They follow the I3DL2 / EAX conventions FMOD's reverb is documented to take its names from.
 
-use crate::audio::{ReverbApply, ReverbGroups, ReverbSet};
+use crate::audio::reverb_groups::ReverbApply;
+use crate::audio::reverb_groups::ReverbGroups;
+use crate::audio::reverb_groups::ReverbSet;
 use std::collections::HashMap;
 
 /// A reverb's parameters in the units of the file and of FMOD's SFX reverb: levels in millibels (1/100 dB), times in
@@ -114,9 +116,10 @@ impl ReverbProps {
     }
 
     /// The preset part-way from `start` to `target` (`ReverbChannelGroup_UpdateFade` 0x005C09A0): every numeric field
-    /// `start + (target - start) * progress`, the integers truncated ([`crate::audio::blend_int`]).
+    /// `start + (target - start) * progress`, the integers truncated ([`crate::audio::reverb_groups::blend_int`]).
     pub fn blend(start: &Self, target: &Self, progress: f64) -> Self {
-        use crate::audio::{blend, blend_int};
+        use crate::audio::reverb_groups::blend;
+        use crate::audio::reverb_groups::blend_int;
         let p = progress.clamp(0.0, 1.0);
         Self {
             dry: blend_int(start.dry, target.dry, p),
@@ -295,7 +298,7 @@ impl GroupProps {
 #[cfg(test)]
 mod group_tests {
     use super::*;
-    use crate::audio::REVERB_BLEND_S;
+    use crate::audio::reverb_regions::REVERB_BLEND_S;
 
     // ReverbChannelGroup_SetPreset 0x005C23E0: an empty name asks for nothing (off stays), `force_generic` (exact) is built
     // in, an unknown name leaves off, a known one is the event system's.

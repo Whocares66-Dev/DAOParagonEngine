@@ -103,7 +103,7 @@ pub fn event_time_ms(events: impl IntoIterator<Item = (u32, f64)>, id: u32) -> O
 }
 
 /// `CCCreature::GetDeathblowAttackAnimationId` (0x006A9140): the row of a creature's deathblow attack, from the id of its
-/// weapon-set record (`CCCombatData` +0x1C, [`crate::world::creature::WEAPON_RECORD`], read by 0x00616C20): one weapon with or
+/// weapon-set record (`CCCombatData` +0x1C, [`crate::world::creature::drawn_weapons::WEAPON_RECORD`], read by 0x00616C20): one weapon with or
 /// without a shield (ids 0 and 1, the records 0x00C38C40 and 0x00C38C7C) 0x150, two-handed (2, 0x00C38CB8) 0x151, dual (3,
 /// 0x00C38CF4) 0x152; any other record, none, 0.
 pub fn get_deathblow_attack_animation_id(record: i32) -> i32 {
@@ -741,7 +741,7 @@ mod tests {
     /// (0x00AEBC00, FMUL at 0x00A5EEA0) truncated (0x00A5EEA6): 1.5 s stops, 0.9 ms is 0 and stops nothing, 1 ms stops.
     #[test]
     fn get_node_length_by_name_0x00a5ee50_is_the_seconds_in_whole_milliseconds() {
-        use crate::audio::release_clip_attachments;
+        use crate::audio::clip_sounds::release_clip_attachments;
         assert_eq!(release_clip_attachments(&mut kept_sounds(), "walk", 1.5), vec![1, 3]);
         assert!(release_clip_attachments(&mut kept_sounds(), "walk", 0.0009).is_empty());
         assert_eq!(release_clip_attachments(&mut kept_sounds(), "walk", 0.001), vec![1, 3]);
@@ -753,7 +753,9 @@ mod tests {
     fn get_node_length_by_name_0x00a5ee50_truncates_the_exact_product() {
         let under_one_ms = f32::from_bits(0.001f32.to_bits() - 1);
         assert!(f64::from(under_one_ms) * 1000.0 < 1.0);
-        assert!(crate::audio::release_clip_attachments(&mut kept_sounds(), "walk", under_one_ms).is_empty());
+        assert!(
+            crate::audio::clip_sounds::release_clip_attachments(&mut kept_sounds(), "walk", under_one_ms).is_empty()
+        );
     }
 
     /// 0x00A5EE86, 0x00A5EEC0: no tree has the clip, the empty name asks every tree, none answers, and the -1.0 s
@@ -771,7 +773,7 @@ mod tests {
         assert_eq!(seconds, trees::NO_CLIP_LENGTH);
         assert_eq!((f64::from(seconds) * 1000.0) as i32, crate::game::cast::MISSING_NODE_MS);
         // ReleaseClipAttachments' JLE at 0x00A6043F: -1000 ms stops nothing.
-        assert!(crate::audio::release_clip_attachments(&mut kept_sounds(), "walk", seconds).is_empty());
+        assert!(crate::audio::clip_sounds::release_clip_attachments(&mut kept_sounds(), "walk", seconds).is_empty());
     }
 
     /// 0x00A5E730, 0x00A5EE97: the length is the first tree's, in the list's order, that has the clip; a later tree with
@@ -869,12 +871,12 @@ mod tests {
     fn get_node_length_by_name_0x00a5ee50_through_release_clip_attachments() {
         for seconds in [0.0, -0.0005, trees::NO_CLIP_LENGTH] {
             let mut attached = kept_sounds();
-            assert!(crate::audio::release_clip_attachments(&mut attached, "walk", seconds).is_empty());
+            assert!(crate::audio::clip_sounds::release_clip_attachments(&mut attached, "walk", seconds).is_empty());
             assert_eq!(attached, kept_sounds()[1..2]);
         }
         let mut attached = kept_sounds();
         assert_eq!(
-            crate::audio::release_clip_attachments(&mut attached, "walk", 2.0),
+            crate::audio::clip_sounds::release_clip_attachments(&mut attached, "walk", 2.0),
             vec![1, 3]
         );
         assert_eq!(attached, kept_sounds()[1..2]);
@@ -1057,7 +1059,7 @@ mod animation_tests {
         w.get_mut(victim)
             .unwrap()
             .state
-            .remove(crate::world::creature::WEAPON_RECORD);
+            .remove(crate::world::creature::drawn_weapons::WEAPON_RECORD);
         assert_eq!(
             crate::game::effects::death::killer_rows(&w, victim).map(|r| r.0),
             Some(0)
@@ -1104,7 +1106,7 @@ mod animation_tests {
         w.get_mut(killer)
             .unwrap()
             .state
-            .remove(crate::world::creature::WEAPON_RECORD);
+            .remove(crate::world::creature::drawn_weapons::WEAPON_RECORD);
         assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
     }
 
@@ -1119,7 +1121,7 @@ mod animation_tests {
         w.get_mut(other)
             .unwrap()
             .state
-            .insert(crate::world::creature::WEAPON_RECORD, 2);
+            .insert(crate::world::creature::drawn_weapons::WEAPON_RECORD, 2);
         let effects = &mut w.get_mut(victim).unwrap().effects;
         effects.insert(
             0,
@@ -1155,7 +1157,7 @@ mod animation_tests {
         w.get_mut(door)
             .unwrap()
             .state
-            .insert(crate::world::creature::WEAPON_RECORD, 2);
+            .insert(crate::world::creature::drawn_weapons::WEAPON_RECORD, 2);
         let effects = &mut w.get_mut(victim).unwrap().effects;
         effects.insert(
             0,

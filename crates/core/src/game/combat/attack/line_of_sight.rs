@@ -136,7 +136,10 @@ pub fn placeable_strike_point(o: &crate::world::state::object::Object) -> Vec3 {
 /// `CCCombatData::RangedSightOffset` (0x007C3680) of a creature: 0.35 m for a main hand of bitm `Type` 6 (a bow or crossbow),
 /// 0.5 m for 5 (a staff), else 0, and 0 unless its weapons are drawn (the gate 0x007C34C0, `weapons_drawn`).
 pub fn ranged_sight_offset(f: &Functions<'_>, creature: u32) -> f32 {
-    let drawn = f.world.get(creature).is_some_and(crate::world::creature::weapons_drawn);
+    let drawn = f
+        .world
+        .get(creature)
+        .is_some_and(crate::world::creature::drawn_weapons::weapons_drawn);
     match f.main_hand_type(creature) {
         // 0x007C3680: Type 6.
         Some(6) if drawn => 0.35,
@@ -252,10 +255,10 @@ mod tests {
         };
         let sheathed = start(&mut world);
         assert_eq!([sheathed.x, sheathed.y], [0.0, 0.0]);
-        crate::world::creature::set_weapons_drawn(
+        crate::world::creature::drawn_weapons::set_weapons_drawn(
             world.get_mut(attacker).unwrap(),
             true,
-            crate::world::creature::DrawnHand::Both,
+            crate::world::creature::drawn_weapons::DrawnHand::Both,
         );
         let drawn = start(&mut world);
         // Along +x the right is -y, a whole 0.35 m though the target is 4 m up.
@@ -328,7 +331,11 @@ mod combat_tests {
 
     /// `c`'s weapons drawn in both hands (`CCCombatData::SetWeaponsDrawn` 0x007C33D0).
     fn draw(w: &mut World, c: u32) {
-        crate::world::creature::set_weapons_drawn(w.get_mut(c).unwrap(), true, crate::world::creature::DrawnHand::Both);
+        crate::world::creature::drawn_weapons::set_weapons_drawn(
+            w.get_mut(c).unwrap(),
+            true,
+            crate::world::creature::drawn_weapons::DrawnHand::Both,
+        );
     }
 
     /// `CCCombatData::RangedSightOffset` (0x007C3680): weapons drawn and a main-hand item of base type 6 (a bow) give 0.35,

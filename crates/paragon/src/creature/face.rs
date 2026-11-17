@@ -440,9 +440,9 @@ fn begin(
                 Some((entity, set, anim))
             });
         // faceSync is set in play: `EclipseGame` +0x254, the frame rate only the `capturemovie` option sets, is 0 (0x0068E8D2).
-        let voice = match paragon_core::audio::play_voice_start(face.is_some(), true) {
-            paragon_core::audio::VoiceStart::Face { voice } => voice,
-            paragon_core::audio::VoiceStart::Now => {
+        let voice = match paragon_core::audio::voice_play::play_voice_start(face.is_some(), true) {
+            paragon_core::audio::voice_play::VoiceStart::Face { voice } => voice,
+            paragon_core::audio::voice_play::VoiceStart::Now => {
                 debug!("face {line}: speaker {speaker} has no face or the line no animation, the voice alone");
                 starts.write(StartVoice { slot: s.slot });
                 continue;

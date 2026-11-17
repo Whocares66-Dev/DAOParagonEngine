@@ -2280,7 +2280,7 @@ mod items_tests {
         assert!(r.equip(c, staff, 0));
         let bolt = r.slot(c, 2).unwrap();
         // EquipR (event 3) of the draw.
-        crate::world::creature::equip_animation_event(r.w.get_mut(c).unwrap(), 3);
+        crate::world::creature::drawn_weapons::equip_animation_event(r.w.get_mut(c).unwrap(), 3);
         assert!(r.unequip(c, bolt), "the made bolt destroyed, slot 2 emptied");
         r.with(|f| crate::game::items::shot_fired(f, c));
         assert_eq!(r.slot(c, 2), None, "nothing is made with RANGEDAMMO empty (0x006A678E)");
@@ -2292,8 +2292,11 @@ mod items_tests {
             "a bolt made again once the real one is spent"
         );
         let o = r.w.get(c).unwrap();
-        assert!(crate::world::creature::hand_drawn(o, true), "the main hand stays drawn");
-        assert!(crate::world::creature::weapons_drawn(o));
+        assert!(
+            crate::world::creature::drawn_weapons::hand_drawn(o, true),
+            "the main hand stays drawn"
+        );
+        assert!(crate::world::creature::drawn_weapons::weapons_drawn(o));
     }
 
     /// `CCItem::CanStack` (0x00755CB0) through `ItemLocation::Add` (0x00762240): items alike merge into one stack in the

@@ -219,7 +219,7 @@ pub fn world_from_save(
             let template = crate::world::area::template_script(install, &format!("{}.utc", m.template));
             // The template load's sound set (0x006C06F0), the save's laid over it by `apply_creature`.
             if let Some(template) = &template {
-                paragon_core::world::creature::load_sound_set(f.world, id, &template.sound_set);
+                paragon_core::world::creature::set_sound_set::load_sound_set(f.world, id, &template.sound_set);
             }
             if let Some(template) = template
                 && let Some(o) = f.world.get_mut(id)
@@ -358,7 +358,7 @@ pub fn import_hero(
 ) -> bool {
     // A save the shim opened has the hero's record (`dl_save_open` refuses one without SavegamePlayerCharChar); its party
     // list (16003, `GetPartyListStruct` 0x00642F60) it may lack.
-    let saved = paragon_core::game_modes::chargen::SavedHero {
+    let saved = paragon_core::game_modes::chargen::cc_player::SavedHero {
         has_hero: true,
         has_party: save.has_party,
     };
@@ -383,7 +383,13 @@ pub fn import_hero(
             restore_inventory(f, party, &save.party);
         });
     };
-    paragon_core::game_modes::chargen::create_hero_from_chargen(world, saved, appearance_only, load_hero, load_party)
+    paragon_core::game_modes::chargen::cc_player::create_hero_from_chargen(
+        world,
+        saved,
+        appearance_only,
+        load_hero,
+        load_party,
+    )
 }
 
 /// The party's own settings, its stored items and its newly acquired items, as `CCParty::Load` (0x00637D50) reads them

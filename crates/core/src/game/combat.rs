@@ -261,7 +261,7 @@ pub struct CreatureData {
     pub morph_name: String,
     /// Its portrait record's backdrop (`PortraitProperties` +0x6C, the float attribute `PortraitTint` of the record
     /// `CCCreature::InitMembers` 0x006B4070 makes for every creature) where `GUIPaperdoll::SetPortraitBackground`
-    /// (0x007FF450, [`crate::game_modes::chargen::set_portrait_background`]) has written it; none: as its portrait renderer's making
+    /// (0x007FF450, [`crate::game_modes::chargen::gui_paperdoll::set_portrait_background`]) has written it; none: as its portrait renderer's making
     /// left it (`PortraitRenderer::ReadPortraitRow` 0x007F3740: its portraits row's, 1 for the hero).
     pub portrait_background: Option<f32>,
     /// Its appearance before `SetAppearanceType` changed it.
@@ -722,7 +722,7 @@ impl Functions<'_> {
     /// unless a SimulateDeath effect is held (`HasSimulateDeath(0)` 0x0079FD80 at 0x006BC54D), slot 0x78
     /// (`SEffectsHolder_OnDeath` 0x006B3620, [`crate::game::effects::death::on_death`]).
     fn creature_died(&mut self, o: u32, flag: bool) {
-        if flag && crate::world::creature::is_immortal(self.world, o) == 0 {
+        if flag && crate::world::creature::immortal::is_immortal(self.world, o) == 0 {
             self.apply_death_effect(o); // slot 0x50 at 0x006BC512
         }
         self.clear_perception_list(o); // CALL 0x006B8D20 at 0x006BC516

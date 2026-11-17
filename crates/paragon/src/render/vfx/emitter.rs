@@ -318,7 +318,7 @@ pub(crate) fn simulate_emitters(
             .key
             .map(|(holder, _)| holder)
             .or_else(|| objects.get(effect.owner).ok().map(|o| o.0));
-        let emit = paragon_core::world::creature::holder_emits(&world.0, holder);
+        let emit = paragon_core::world::creature::room_visibility::holder_emits(&world.0, holder);
         // The bound shapes where the owner's nodes are now (the sampler reads PhysX's world getters).
         // A shape's turn's columns, its local x, y and z in the level.
         let axes =
@@ -699,18 +699,18 @@ mod tests {
             area,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::world::creature::suspend_for_cutscene(&mut world, area, true);
+        paragon_core::world::creature::room_visibility::suspend_for_cutscene(&mut world, area, true);
         assert!(
-            !paragon_core::world::creature::holder_emits(&world, Some(hero)),
+            !paragon_core::world::creature::room_visibility::holder_emits(&world, Some(hero)),
             "a party member the cut has not bound is silent"
         );
         assert!(
-            paragon_core::world::creature::holder_emits(&world, Some(other)),
+            paragon_core::world::creature::room_visibility::holder_emits(&world, Some(other)),
             "every other object emits"
         );
-        paragon_core::world::creature::set_shown_in_room(&mut world, hero, true);
+        paragon_core::world::creature::room_visibility::set_shown_in_room(&mut world, hero, true);
         assert!(
-            paragon_core::world::creature::holder_emits(&world, Some(hero)),
+            paragon_core::world::creature::room_visibility::holder_emits(&world, Some(hero)),
             "the cut's own actor emits"
         );
         let emitter = Emitter {

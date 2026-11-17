@@ -48,9 +48,9 @@ pub(super) fn set(app: &mut App, id: u32, key: &'static str, value: i32) {
 /// Both hands' drawn bytes, as a clip's two events leave them.
 pub(super) fn hands(app: &mut App, id: u32, drawn: bool) {
     let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
-    paragon_core::world::creature::set_weapons_drawn(
+    paragon_core::world::creature::drawn_weapons::set_weapons_drawn(
         w.get_mut(id).unwrap(),
         drawn,
-        paragon_core::world::creature::DrawnHand::Both,
+        paragon_core::world::creature::drawn_weapons::DrawnHand::Both,
     );
 }

@@ -548,7 +548,7 @@ impl Functions<'_> {
                 self.world, self.data, object,
             ),
             Some(ObjectType::Creature) => {
-                crate::world::creature::creature_should_show_interactive_effect(self.world, object)
+                crate::world::creature::effect_queries::creature_should_show_interactive_effect(self.world, object)
             }
             _ => false,
         }

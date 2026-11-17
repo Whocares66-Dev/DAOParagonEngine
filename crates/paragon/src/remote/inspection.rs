@@ -54,7 +54,7 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
             "room": room,
             "seen": seen,
             "dark": room.map(|r| rooms.dark_of(r)),
-            "shown": paragon_core::world::creature::shown_in_its_room(script, rooms, id),
+            "shown": paragon_core::world::creature::room_visibility::shown_in_its_room(script, rooms, id),
             "conversation": dialog,
             // The walker's speed, which the walk cycle is rated from (the controller's, `MovementAnimController` [+0x134]).
             "speed": speed,

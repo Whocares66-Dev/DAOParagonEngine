@@ -306,7 +306,7 @@ fn set_model_parts_3_and_4_hidden(wielded: &crate::world::level::creature_spawn:
 }
 
 /// The weapons of a figure just drawn are hidden where the paperdoll's camera mode is the head's, and left shown in the
-/// whole body's: `CommandApplyMorph::Execute` (0x007C1390, [`paragon_core::game_modes::chargen::command_apply_morph_execute`]) calls
+/// whole body's: `CommandApplyMorph::Execute` (0x007C1390, [`paragon_core::game_modes::chargen::gui_paperdoll::command_apply_morph_execute`]) calls
 /// `SetModelParts3And4Flag(false)` at 0x007C14B5 once the figure is made again, in that mode alone. The command that first
 /// makes the creature (0x007C0BF0) comes to the same: in creation it runs `UpdateCamera(1)` in that mode and nothing in
 /// the other. A figure standing as the head's preset is taken has them hidden by `UpdateCamera` itself (`camera`).
@@ -322,7 +322,7 @@ fn hide_wielded(
     figures: Query<(), With<Paperdoll>>,
     mut commands: Commands,
 ) {
-    if !paragon_core::game_modes::chargen::command_apply_morph_execute(i32::from(stage.preset)) {
+    if !paragon_core::game_modes::chargen::gui_paperdoll::command_apply_morph_execute(i32::from(stage.preset)) {
         return;
     }
     for (wielded, of) in &weapons {

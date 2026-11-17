@@ -44,7 +44,7 @@ pub(crate) fn area_of(
     };
     // The area's object-id array in its own order (`CCArea` +0x694, the list kept sorted by x: `WriteToSave` 0x00683C80 walks it
     // from the first, 0x00683EAD), so each saved list is in the order the area's load puts its objects back in.
-    for id in paragon_core::world::creature::area_by_x(world, area) {
+    for id in paragon_core::world::creature::nearest::area_by_x(world, area) {
         let Some(o) = world.get(id).filter(|o| o.area == area && !travelling.contains(&id)) else {
             continue;
         };

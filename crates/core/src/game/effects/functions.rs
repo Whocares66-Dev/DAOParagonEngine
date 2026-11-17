@@ -278,9 +278,9 @@ impl Functions<'_> {
                 // has slot 0x16C(0) called (0x0065CB52: `set_immortal` 0, whose Health minimum write is the exe's
                 // property 7 write) so it dies. The exe does it after Prepare; Prepare reads neither the immortal flag
                 // nor the health minimum, so the order shows nothing.
-                let immortal = crate::world::creature::is_immortal(self.world, target) != 0; // slot 0x168 at 0x0065CB40
+                let immortal = crate::world::creature::immortal::is_immortal(self.world, target) != 0; // slot 0x168 at 0x0065CB40
                 if e.kind == TYPE_DEATH && immortal {
-                    crate::world::creature::set_immortal(self.world, target, 0);
+                    crate::world::creature::immortal::set_immortal(self.world, target, 0);
                 }
                 prepare(self.world, &mut e, duration_type, duration, creator, ability);
                 self.apply_effect_on_object(target, e); // CALL 0x007A1A20 at 0x0065CB5C
@@ -383,7 +383,7 @@ impl Functions<'_> {
                 };
                 // The area's list (+0x690, `LEA ESI,[EAX+0x690]` at 0x0067471F) walked in its order, by x (`area_by_x`), so
                 // the holders' removals, and the REMOVE_EFFECT events they raise, come in that order.
-                let here = crate::world::creature::area_by_x(self.world, area);
+                let here = crate::world::creature::nearest::area_by_x(self.world, area);
                 for id in here {
                     self.remove_effects_where(id, |e| e.creator == creator && (ability == 0 || e.ability == ability));
                 }
@@ -462,8 +462,9 @@ impl Functions<'_> {
                         _ => None,
                     })
                     .filter(|&a| self.world.get(a).is_some_and(|a| a.kind == ObjectType::Area));
-                let mut holders: Vec<u32> =
-                    area.map_or_else(Vec::new, |area| crate::world::creature::area_by_x(self.world, area));
+                let mut holders: Vec<u32> = area.map_or_else(Vec::new, |area| {
+                    crate::world::creature::nearest::area_by_x(self.world, area)
+                });
                 holders.extend(area);
                 let found: Vec<EffectData> = holders
                     .into_iter()
@@ -2370,7 +2371,8 @@ mod tests {
         use crate::scripting::value::Value::{Engine as E, Float as F, Int as I, Object as O};
         use crate::test_support::{call, call_counted, creature, world};
         use crate::world::World;
-        use crate::world::creature::{is_immortal, set_immortal};
+        use crate::world::creature::immortal::is_immortal;
+        use crate::world::creature::immortal::set_immortal;
         use crate::world::state::engine_structures::EngineData;
         use crate::world::state::object::ObjectType;
         use std::sync::Arc;
@@ -2553,7 +2555,10 @@ mod tests {
                 );
                 assert_eq!(is_immortal(&w, target), 0, "{target}");
             }
-            assert_eq!(w.get(c).unwrap().state[crate::world::creature::HEALTH_MINIMUM], 0);
+            assert_eq!(
+                w.get(c).unwrap().state[crate::world::creature::immortal::HEALTH_MINIMUM],
+                0
+            );
         }
 
         /// 0x0065CB34 `JNZ` and 0x0065CB44 `JZ`: another effect on an immortal target leaves it immortal, and a death effect

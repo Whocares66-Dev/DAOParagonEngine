@@ -7,7 +7,11 @@ use crate::ui::gui::SharedTree;
 use crate::ui::gui::screen_messages::screen_message;
 use crate::world::level::Install;
 use bevy::prelude::*;
-use paragon_core::game_modes::chargen::{AssignAbility, AssignAttribute, Select, SelectKind, SelectStep};
+use paragon_core::game_modes::chargen::gui_char_gen_base::AssignAbility;
+use paragon_core::game_modes::chargen::gui_char_gen_base::AssignAttribute;
+use paragon_core::game_modes::chargen::gui_char_gen_base::Select;
+use paragon_core::game_modes::chargen::gui_char_gen_base::SelectKind;
+use paragon_core::game_modes::chargen::gui_char_gen_base::SelectStep;
 use paragon_core::gui::tree::{Invoke, Member, Screen, Tree};
 
 /// What character creation has been given so far, by the movie's messages, until its end makes the hero (the engine's
@@ -305,7 +309,8 @@ pub(super) fn chargen_message(
                 // because the save holds a head, the figure here still takes the choice's look.
                 SelectStep::RebuildPaperCreature(_) => {
                     use crate::creature::character::hero_morph_bytes;
-                    use paragon_core::game_modes::chargen::{has_saved_player_morph, rebuild_paper_creature};
+                    use paragon_core::game_modes::chargen::gui_char_gen::has_saved_player_morph;
+                    use paragon_core::game_modes::chargen::gui_char_gen::rebuild_paper_creature;
                     let creature = shared.0.lock().unwrap().chargen_creature.is_some();
                     let saved = || has_saved_player_morph(Some(hero_morph_bytes().as_slice()));
                     let rebuilt = rebuild_paper_creature(true, creature, saved);
@@ -367,7 +372,7 @@ pub(super) fn chargen_message(
             let hero = world.0.hero();
             let paper = world.0.get(hero).is_some().then_some(hero);
             let screen = tree.front_end == 1;
-            return paragon_core::game_modes::chargen::handle_message_set_sound_set(
+            return paragon_core::game_modes::chargen::sound_set_messages::handle_message_set_sound_set(
                 &mut world.0,
                 screen,
                 paper,
@@ -379,7 +384,7 @@ pub(super) fn chargen_message(
             let paper = world.0.get(hero).is_some().then_some(hero);
             let screen = tree.front_end == 1;
             let entry = tokens.first().and_then(|t| t.parse::<i32>().ok()).unwrap_or_default();
-            return paragon_core::game_modes::chargen::handle_message_test_sound_set(
+            return paragon_core::game_modes::chargen::sound_set_messages::handle_message_test_sound_set(
                 &mut world.0,
                 screen,
                 paper,
@@ -394,13 +399,15 @@ pub(super) fn chargen_message(
         // moved values and the portrait record stay (core's `handle_message_char_gen_start_appearance_scene_message`). The
         // sliders are made again either way (0x0073A0C6 on), from the editor as it then is.
         "GUICharGen.CharGenStartAppearanceScene" => {
-            use paragon_core::game_modes::chargen::AppearanceSceneStep;
+            use paragon_core::game_modes::chargen::gui_char_gen::AppearanceSceneStep;
             let word = |at: usize| tokens.get(at).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
             let mut begun_over = false;
-            for step in paragon_core::game_modes::chargen::handle_message_char_gen_start_appearance_scene_message(
-                word(0),
-                word(1),
-            ) {
+            for step in
+                paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_start_appearance_scene_message(
+                    word(0),
+                    word(1),
+                )
+            {
                 match step {
                     AppearanceSceneStep::ResetHead => {
                         crate::creature::character::reset_head();
@@ -442,8 +449,8 @@ pub(super) fn chargen_message(
         // sliders made again from that preset (the figure follows the hero's looks, stage.rs); `CharGenCreature` is
         // republished from the world's hero each frame (`chargen_creature` above), so its publication has nothing to do.
         "GUICharGen.CharGenResetCreature" => {
-            use paragon_core::game_modes::chargen::ResetCreatureStep;
-            let steps = paragon_core::game_modes::chargen::handle_message_char_gen_reset_creature_message(
+            use paragon_core::game_modes::chargen::gui_char_gen::ResetCreatureStep;
+            let steps = paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_reset_creature_message(
                 &mut world.0,
                 |w, hero| {
                     let template = paragon_core::game::party::player::hero_template(None);
@@ -471,11 +478,13 @@ pub(super) fn chargen_message(
         // paperdoll, whose refresh keeps the preset (the figure follows the hero's looks, stage.rs); `CharGenCreature` is
         // republished from the world's hero each frame (`chargen_creature` above). A failed import is unhandled.
         "GUICharGen.ImportHero" => {
-            use paragon_core::game_modes::chargen::ImportHeroStep;
+            use paragon_core::game_modes::chargen::gui_char_gen::ImportHeroStep;
             let (hero, save) = hero_and_save(&tokens);
             let tree = &mut *tree;
-            let import =
-                paragon_core::game_modes::chargen::handle_message_import_hero_message(&mut world.0, true, |w| {
+            let import = paragon_core::game_modes::chargen::gui_char_gen::handle_message_import_hero_message(
+                &mut world.0,
+                true,
+                |w| {
                     let (saves, members, party_hero) = (&mut tree.saves, &tree.members, tree.hero);
                     let asked = HeroImport {
                         hero,
@@ -484,7 +493,8 @@ pub(super) fn chargen_message(
                         appearance_only: false,
                     };
                     import_hero_from_save(saves, members, party_hero, w, asked, install, talks)
-                });
+                },
+            );
             for step in import.steps {
                 match step {
                     ImportHeroStep::ClearCharGenCreature => tree.chargen_creature = None,
@@ -501,11 +511,11 @@ pub(super) fn chargen_message(
         // (the figure follows the hero's looks, stage.rs), and `CharGenCreature` is republished from the world's hero each
         // frame (`chargen_creature` above), so those two steps have nothing to do here. A failed import is unhandled.
         "GUICharGen.UpdateHeroAppearance" => {
-            use paragon_core::game_modes::chargen::UpdateHeroAppearanceStep;
+            use paragon_core::game_modes::chargen::gui_char_gen::UpdateHeroAppearanceStep;
             let (hero, save) = hero_and_save(&tokens);
             let refresh_word = tokens.get(2).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
             let tree = &mut *tree;
-            let update = paragon_core::game_modes::chargen::handle_message_update_hero_appearance_message(
+            let update = paragon_core::game_modes::chargen::gui_char_gen::handle_message_update_hero_appearance_message(
                 &mut world.0,
                 refresh_word,
                 |w, refresh| {
@@ -539,10 +549,10 @@ pub(super) fn chargen_message(
             let creature = tokens.first().and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
             let mode = tokens.get(1).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
             drop(tree);
-            use paragon_core::game_modes::chargen::CharGenStartStep;
-            for step in
-                paragon_core::game_modes::chargen::handle_message_char_gen_start_message(&world.0, creature, mode, true)
-            {
+            use paragon_core::game_modes::chargen::gui_char_gen::CharGenStartStep;
+            for step in paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_start_message(
+                &world.0, creature, mode, true,
+            ) {
                 if let CharGenStartStep::DeliverNow(event) = step {
                     let module = event.creator;
                     if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
@@ -590,20 +600,20 @@ pub(super) fn chargen_message(
         // made at creation has none of (a new game lets the `LoadedGame` go, savegame.rs), so it writes nothing.
         "GUICharGen.CharGenSelectAppearanceAndSoundSet" => {
             drop(tree);
-            let message = paragon_core::game_modes::chargen::SelectAppearanceAndSoundSet::parse(&tokens);
-            let steps = paragon_core::game_modes::chargen::handle_message_char_gen_select_appearance_and_sound_set(
+            let message = paragon_core::game_modes::chargen::gui_char_gen::SelectAppearanceAndSoundSet::parse(&tokens);
+            let steps = paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_select_appearance_and_sound_set(
                 &world.0, &message, true,
             );
             for step in steps {
                 match step {
-                    paragon_core::game_modes::chargen::AppearanceAndSoundSetStep::DeliverNow(event) => {
+                    paragon_core::game_modes::chargen::gui_char_gen::AppearanceAndSoundSetStep::DeliverNow(event) => {
                         let (kind, target) = (event.kind, event.target);
                         if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), target, event) {
                             warn!("character creation: event {kind}: {e}");
                         }
                     }
-                    paragon_core::game_modes::chargen::AppearanceAndSoundSetStep::SavePortraitSettingsToPlayerChar => {}
-                    paragon_core::game_modes::chargen::AppearanceAndSoundSetStep::CommitHeadMorph => {
+                    paragon_core::game_modes::chargen::gui_char_gen::AppearanceAndSoundSetStep::SavePortraitSettingsToPlayerChar => {}
+                    paragon_core::game_modes::chargen::gui_char_gen::AppearanceAndSoundSetStep::CommitHeadMorph => {
                         let hero = world.0.hero();
                         let hero = world.0.get(hero).map(|_| hero);
                         crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
@@ -625,8 +635,8 @@ pub(super) fn chargen_message(
             let creature = tokens.first().and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
             let temp = tree.written.get(TEMP_CHAR_NAME).cloned().unwrap_or_default();
             drop(tree);
-            use paragon_core::game_modes::chargen::SelectNameStep;
-            for step in paragon_core::game_modes::chargen::handle_message_char_gen_select_name_message(
+            use paragon_core::game_modes::chargen::gui_char_gen::SelectNameStep;
+            for step in paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_select_name_message(
                 &world.0, creature, &temp,
             ) {
                 match step {
@@ -665,7 +675,7 @@ pub(super) fn chargen_message(
         // `CharGenCreature` cleared. Creation's screen is up, with its paperdoll.
         "GUICharGen.CharGenEnd" if tree.front_end == 1 => {
             // The message's three words as they are (+4, +8, +0xC), the movie's exit point among them.
-            let end = paragon_core::game_modes::chargen::CharGenEnd::parse(&tokens);
+            let end = paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEnd::parse(&tokens);
             drop(tree);
             // The screen's steps at their turn: the loading mode asked for (`SetGameMode(9, ..)` at 0x007FCB35, only with a
             // module and in mode 0) is the front end left for the game, and the token cleared last (0x007FCD5B).
@@ -673,15 +683,19 @@ pub(super) fn chargen_message(
             // hero's stats file (0x007FCD0D) follows them into the folder they name.
             let mut portrait_due = false;
             let mut stats_due = false;
-            let host = |step: &paragon_core::game_modes::chargen::CharGenEndStep| {
+            let host = |step: &paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep| {
                 let mut tree = shared.0.lock().unwrap();
                 match step {
-                    paragon_core::game_modes::chargen::CharGenEndStep::SetGameModeLoading => {
+                    paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep::SetGameModeLoading => {
                         tree.front_end = FRONT_END_GAME
                     }
-                    paragon_core::game_modes::chargen::CharGenEndStep::UpdateCharacterPortrait => portrait_due = true,
-                    paragon_core::game_modes::chargen::CharGenEndStep::WriteHeroStatsXml => stats_due = true,
-                    paragon_core::game_modes::chargen::CharGenEndStep::ClearCharGenCreature => {
+                    paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep::UpdateCharacterPortrait => {
+                        portrait_due = true
+                    }
+                    paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep::WriteHeroStatsXml => {
+                        stats_due = true
+                    }
+                    paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep::ClearCharGenCreature => {
                         tree.chargen_creature = None
                     }
                     _ => {}

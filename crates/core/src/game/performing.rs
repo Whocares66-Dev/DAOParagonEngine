@@ -3540,18 +3540,22 @@ mod tests {
             Vec3::ZERO,
         );
         let o = w.get_mut(c).unwrap();
-        crate::world::creature::set_weapons_drawn(o, true, crate::world::creature::DrawnHand::Main);
-        o.state.insert(crate::world::creature::WEAPON_RECORD, 1);
+        crate::world::creature::drawn_weapons::set_weapons_drawn(
+            o,
+            true,
+            crate::world::creature::drawn_weapons::DrawnHand::Main,
+        );
+        o.state.insert(crate::world::creature::drawn_weapons::WEAPON_RECORD, 1);
         assert!(finished_animation_ends_stance(
             UNEQUIP_ROW,
             0,
-            crate::world::creature::weapons_drawn(o)
+            crate::world::creature::drawn_weapons::weapons_drawn(o)
         ));
-        o.state.insert(crate::world::creature::WEAPON_RECORD, 0);
+        o.state.insert(crate::world::creature::drawn_weapons::WEAPON_RECORD, 0);
         assert!(!finished_animation_ends_stance(
             UNEQUIP_ROW,
             0,
-            crate::world::creature::weapons_drawn(o)
+            crate::world::creature::drawn_weapons::weapons_drawn(o)
         ));
     }
 

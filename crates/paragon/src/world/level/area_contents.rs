@@ -636,7 +636,7 @@ fn make_area_contents(
         };
         // The template load's sound set (0x006C06F0): its default and its set, a save's laid over them below.
         if let Some(t) = &template {
-            paragon_core::world::creature::load_sound_set(&mut world.0, object, &t.sound_set);
+            paragon_core::world::creature::set_sound_set::load_sound_set(&mut world.0, object, &t.sound_set);
         }
         if let Some(o) = world.0.get_mut(object) {
             // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), a
@@ -687,7 +687,8 @@ fn make_area_contents(
             // 0x006C0AE5); its model's load (`OnModelLoaded` 0x006C04C0) then draws its weapons at once with no clip
             // (0x006A8580(1, 0), below, once its equipment is on); kept for the idle re-check (`scripting::idle_twitch`).
             if placed.weapons_drawn {
-                o.state.insert(paragon_core::world::creature::TEMPLATE_DRAWN, 1);
+                o.state
+                    .insert(paragon_core::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
             }
         }
         // The rest of CCObject's part of the reader (0x0069AAD0, called by the creature's ReadFields at 0x006C0745) over the
@@ -754,7 +755,7 @@ fn make_area_contents(
         // 0x006C04C0 in its first mode: a template with WeaponsDrawn raises the draws of both hands at once, with no clip, and
         // the statue byte is given again to SetIsStatue) and a restored body's interactive effect.
         crate::scripting::with_functions(world, &install.0, script_cache, None, |f| {
-            paragon_core::world::creature::on_created(f, object)
+            paragon_core::world::creature::model_loaded::on_created(f, object)
         });
         if let (Some(d), Some((entity, built))) = (d.as_deref_mut(), drawn_as) {
             d.commands.entity(entity).insert(crate::scripting::ScriptObject(object));

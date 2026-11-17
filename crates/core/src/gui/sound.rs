@@ -819,7 +819,7 @@ mod tests {
     /// inside (+0x520), the enter slot (0x00799380) at once with the new state and the enter delay; outside, nothing more.
     #[test]
     fn set_music_volume_state_by_tag_0x0065d1b0_applies_at_once_only_with_the_creature_inside() {
-        let mut t = crate::audio::MusicVolumeTrigger::from_file(1, 0, 500, 0);
+        let mut t = crate::audio::music_volume_trigger::MusicVolumeTrigger::from_file(1, 0, 500, 0);
         assert_eq!(t.set_state(4), None);
         assert_eq!(t.enter_state, 4);
         t.enter(true);

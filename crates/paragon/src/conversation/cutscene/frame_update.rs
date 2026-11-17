@@ -9,8 +9,7 @@ use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use crate::vector::ToGlam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::conversation::cutscene as rules;
-use paragon_core::conversation::cutscene::release_rows;
+use paragon_core::conversation::cutscene::follower_ani_hack::release_rows;
 
 /// The skip (or the remote control's): a script's cutscene to its next skip marker, else to its end, on
 /// `SkipCutsceneMessage` (Escape, the cutscene mode's); a line's cut to its next skip marker, else its replies offered
@@ -124,7 +123,11 @@ pub(super) fn update(
     // A cut with a movie of its own plays the movie in its place with no step (state 2, 0x007E421A-0x007E427E); from its next
     // update on the player answers false (state 7, 0x007E458F), which finishes a script's cutscene (`MarkFinished` 0x00691F40)
     // and which the dialogue mode ignores (0x0068DF79).
-    if let Some(plays) = rules::update_cut_movie(&playing.cut.movie, &mut playing.ending, &mut world.0.interface) {
+    if let Some(plays) = paragon_core::conversation::cutscene::cut_player::update_cut_movie(
+        &playing.cut.movie,
+        &mut playing.ending,
+        &mut world.0.interface,
+    ) {
         if plays {
             info!("cutscene {}: plays its movie {}", playing.name, playing.cut.movie);
         } else if playing.line.is_none()
@@ -288,7 +291,7 @@ pub(super) fn update(
         }
     }
     let live: Vec<Vec<(usize, f32, f32)>> = (0..playing.actors.len()).map(|i| playing.weights(i)).collect();
-    let fires = paragon_core::conversation::cutscene::load_fires_clip_events(playing.cut.clip_events);
+    let fires = paragon_core::conversation::cutscene::cut_player::load_fires_clip_events(playing.cut.clip_events);
     for (i, acted) in playing.actors.iter_mut().enumerate() {
         let Some(entity) = acted.entity.filter(|_| acted.prepared) else {
             continue;
@@ -370,14 +373,24 @@ pub(super) fn update(
             }
         }
         // `UpdateFollowerAniHack` (0x007D6140) for an actor with a pose (+0x450): the entering clip, the transition clip and
-        // the loop as core's step says ([`rules::follower_pose_step`]); a clip of no weight is left unplayed. The loop's time
+        // the loop as core's step says ([`paragon_core::conversation::cutscene::follower_ani_hack::follower_pose_step`]); a clip of no weight is left unplayed. The loop's time
         // goes to the creature's participant record (+0xC, 0x007D6601), where the next line's actor takes it up.
         if playing.cut.actors[i].pose.is_some() {
-            let step = rules::follower_pose_step(playing.clock.t, &acted.state.pose, total);
+            let step = paragon_core::conversation::cutscene::follower_ani_hack::follower_pose_step(
+                playing.clock.t,
+                &acted.state.pose,
+                total,
+            );
             let (enter, transition, idle) = match step {
-                rules::PoseStep::Before { enter } => (Some(enter), None, None),
-                rules::PoseStep::Crossfade { enter, transition } => (enter, Some(transition), None),
-                rules::PoseStep::Idle { idle } => (None, None, Some(idle)),
+                paragon_core::conversation::cutscene::follower_ani_hack::PoseStep::Before { enter } => {
+                    (Some(enter), None, None)
+                }
+                paragon_core::conversation::cutscene::follower_ani_hack::PoseStep::Crossfade { enter, transition } => {
+                    (enter, Some(transition), None)
+                }
+                paragon_core::conversation::cutscene::follower_ani_hack::PoseStep::Idle { idle } => {
+                    (None, None, Some(idle))
+                }
             };
             for (clip, played) in [
                 (acted.entering, enter),
@@ -543,7 +556,7 @@ mod tests {
     use crate::conversation::cutscene::{Clip, Playing, SKIP_MARKER};
     use daolib_sys::{Cutscene, CutsceneAction, CutsceneActor};
     use paragon_core::animation::clip_set::Sampling;
-    use paragon_core::conversation::cutscene::ActionKind;
+    use paragon_core::conversation::cutscene::actions::ActionKind;
 
     /// `Actor::UpdateFollowerAniHack` (0x007D6140, from `UpdateBetweenCategories` 0x007D8610 at 0x007D863B): the transition clip's
     /// length is 0 until the actor's first update, so its end is no step time before it and start + length after. The

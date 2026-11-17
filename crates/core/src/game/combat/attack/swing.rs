@@ -302,7 +302,9 @@ pub fn turn_attack_wanted(f: &Functions<'_>, attacker: u32, target: u32) -> bool
         return false;
     };
     // 0x007A62C4 `CALL GetAppearanceHasTurnAttacks`, 0x007A62CB `JZ 0x007a6348` (the turn and the swing).
-    if f.world.get(target).is_none() || !crate::world::creature::appearance_has_turn_attacks(data, a.appearance) {
+    if f.world.get(target).is_none()
+        || !crate::world::creature::effect_queries::appearance_has_turn_attacks(data, a.appearance)
+    {
         return false;
     }
     let (here, orientation) = (a.position, a.orientation);
@@ -859,7 +861,7 @@ mod tests {
             swing_key(
                 &swing,
                 0,
-                crate::world::creature::weapon_style(world.get(attacker).unwrap()),
+                crate::world::creature::drawn_weapons::weapon_style(world.get(attacker).unwrap()),
             )
         };
         assert_eq!(key(&world), (1, 3));
@@ -867,13 +869,13 @@ mod tests {
             .get_mut(attacker)
             .unwrap()
             .state
-            .insert(crate::world::creature::WEAPON_STYLE, 2);
+            .insert(crate::world::creature::drawn_weapons::WEAPON_STYLE, 2);
         assert_eq!(key(&world), (1, 1));
         world
             .get_mut(attacker)
             .unwrap()
             .state
-            .insert(crate::world::creature::WEAPON_STYLE, 3);
+            .insert(crate::world::creature::drawn_weapons::WEAPON_STYLE, 3);
         assert_eq!(key(&world), (1, 3));
     }
 

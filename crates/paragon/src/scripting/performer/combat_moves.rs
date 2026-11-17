@@ -23,7 +23,10 @@ pub(in crate::scripting) fn play_overlay_animation(
     drawn: bool,
     now: f32,
 ) -> bool {
-    let Some(was) = world.get(object).map(paragon_core::world::creature::weapons_drawn) else {
+    let Some(was) = world
+        .get(object)
+        .map(paragon_core::world::creature::drawn_weapons::weapons_drawn)
+    else {
         return false;
     };
     let row = paragon_core::game::performing::overlay_row(drawn);
@@ -116,7 +119,7 @@ pub(in crate::scripting) fn additive_animations(
                         && paragon_core::game::performing::finished_animation_ends_stance(
                             paragon_core::game::performing::UNEQUIP_ROW,
                             o.state.get("combat_state").copied().unwrap_or(0),
-                            paragon_core::world::creature::weapons_drawn(o),
+                            paragon_core::world::creature::drawn_weapons::weapons_drawn(o),
                         )
                     {
                         performer.stance_wanted = false;

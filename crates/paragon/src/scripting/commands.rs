@@ -109,10 +109,10 @@ pub(super) fn stance(
         if world.0.creature_dead(object.0) {
             continue;
         }
-        let unsheathed = paragon_core::world::creature::weapons_drawn(o);
+        let unsheathed = paragon_core::world::creature::drawn_weapons::weapons_drawn(o);
         let template_drawn = o
             .state
-            .get(paragon_core::world::creature::TEMPLATE_DRAWN)
+            .get(paragon_core::world::creature::drawn_weapons::TEMPLATE_DRAWN)
             .copied()
             .unwrap_or(0)
             != 0;
@@ -148,7 +148,7 @@ pub(super) fn stance(
             let Some(o) = world.0.get(object.0) else { break };
             let seen = carry_out::CombatSeen {
                 humanoid: entered.map_or(humanoid, |e| e.humanoid),
-                weapons_drawn: paragon_core::world::creature::weapons_drawn(o), // CALL 0x006ABA79, 0x006ABC41
+                weapons_drawn: paragon_core::world::creature::drawn_weapons::weapons_drawn(o), // CALL 0x006ABA79, 0x006ABC41
                 has_current: entered.map_or(o.current.is_some(), |e| e.had_current),
                 moving: mover_moving,
                 kept: template_drawn,
@@ -285,7 +285,7 @@ pub(crate) fn show_active(
         // Out of the scene (the band pass's show distance, or a deactivation, `SetActive` 0x00698CD0 hiding it as the pass does,
         // once its fade is over: `paragon_core::world::objects::scene::drawn`), or hidden by its room, it is not drawn; its scripts and AI run on.
         let wanted = if paragon_core::world::objects::scene::drawn(&world.0, object.0)
-            && paragon_core::world::creature::shown_in_its_room(&world.0, &rooms, object.0)
+            && paragon_core::world::creature::room_visibility::shown_in_its_room(&world.0, &rooms, object.0)
             && !cut_hidden
             && !shot_hidden
         {

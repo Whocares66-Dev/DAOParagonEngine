@@ -448,7 +448,7 @@ pub fn reset_head() {
     make_head(None);
 }
 
-/// `GUIPaperdoll::CommitHeadMorph` (0x00803000), core's [`paragon_core::game_modes::chargen::commit_head_morph`] over the head
+/// `GUIPaperdoll::CommitHeadMorph` (0x00803000), core's [`paragon_core::game_modes::chargen::gui_paperdoll::commit_head_morph`] over the head
 /// the sliders made: `run_queued` makes the head the sliders stand on where it is not made yet (the paperdoll's queued
 /// commands), the made head's morph file is the paper model's head, and the save's morph field for the hero
 /// ([`EMBEDDED_MORPH`], always there) takes it. The made head stays the figure's. True where a head was committed.
@@ -467,8 +467,13 @@ pub fn commit_head_morph(
             .ok()
             .and_then(|m| m.as_ref().map(|(_, _, file)| file.clone()))
     };
-    let committed =
-        paragon_core::game_modes::chargen::commit_head_morph(f, paper_creature, paper_head, Some(&mut saved), hero);
+    let committed = paragon_core::game_modes::chargen::gui_paperdoll::commit_head_morph(
+        f,
+        paper_creature,
+        paper_head,
+        Some(&mut saved),
+        hero,
+    );
     if committed && let Ok(mut m) = EMBEDDED_MORPH.lock() {
         *m = (!saved.is_empty()).then(|| (EMBEDDED_MORPH_NAME.to_owned(), saved));
     }
@@ -948,7 +953,8 @@ mod tests {
     /// the creation screen makes the paper creature again (`RebuildPaperCreature` 0x007356F0).
     #[test]
     fn clear_player_char_morph_leaves_no_saved_head() {
-        use paragon_core::game_modes::chargen::{has_saved_player_morph, rebuild_paper_creature};
+        use paragon_core::game_modes::chargen::gui_char_gen::has_saved_player_morph;
+        use paragon_core::game_modes::chargen::gui_char_gen::rebuild_paper_creature;
         let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         embed_morph(b"saved".to_vec());
         assert!(has_saved_player_morph(Some(hero_morph_bytes().as_slice())));

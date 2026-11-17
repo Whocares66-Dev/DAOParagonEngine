@@ -28,10 +28,12 @@ use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use daolib_sys::FevEnvelope;
-use paragon_core::audio::OcclusionState;
-use paragon_core::audio::SoundSettings;
+use paragon_core::audio::mixer::SoundSettings;
+use paragon_core::audio::mixer::pause_names;
+use paragon_core::audio::mixer::voice_category_gain;
+use paragon_core::audio::occlusion::OcclusionState;
+use paragon_core::audio::sound_manager::scale_after_cutscene;
 use paragon_core::audio::voice;
-use paragon_core::audio::{pause_names, scale_after_cutscene, voice_category_gain};
 use paragon_core::gui::GameMode;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -302,7 +304,7 @@ pub struct VoiceSpec {
     /// (`CContent_FMOD::LoadEvent` 0x005C3390 raises every event's to it, `sound_settings` row 5).
     pub fade_out: f32,
     /// The event's path and the reverb preset of the place it plays at (the instance's +0x54 and the content's +0x70, set by
-    /// `SetReverbPresetName` 0x005B69A0; empty for none): the reverb it sends to is [`paragon_core::audio::reverb_send`]'s.
+    /// `SetReverbPresetName` 0x005B69A0; empty for none): the reverb it sends to is [`paragon_core::audio::reverb_groups::reverb_send`]'s.
     pub reverb_path: String,
     pub reverb_preset: String,
 }
@@ -398,13 +400,13 @@ pub struct Mixer {
 }
 
 /// Whether an event has a `#duck:` order among its parameter names (`ParseEventParameters` 0x005B9750 finds the prefix
-/// anywhere in a name, `paragon_core::audio::order_rest`).
+/// anywhere in a name, `paragon_core::audio::mixer::order_rest`).
 fn has_duck_orders(event: &EventRef) -> bool {
     event
         .event()
         .parameters
         .iter()
-        .any(|p| paragon_core::audio::order_rest(&p.name, paragon_core::audio::DUCK_PREFIX).is_some())
+        .any(|p| paragon_core::audio::mixer::order_rest(&p.name, paragon_core::audio::mixer::DUCK_PREFIX).is_some())
 }
 
 /// The categories an event's `#pause:<category>[,...]` parameters name, the first field of each, once each
@@ -500,7 +502,7 @@ impl Mixer {
     /// gate's effect cannot be heard here: one set of held names gives what is heard, looked up per voice instead of walking
     /// the instances. A voice sounds while its category is not in the set, whether it began before the pause or after.
     ///
-    /// A pause reaches the category's children (`paragon_core::audio::parent_category`): a voice is held by its category's own
+    /// A pause reaches the category's children (`paragon_core::audio::categories::parent_category`): a voice is held by its category's own
     /// pause or its parent's, as a channel group is beneath its parent's.
     pub fn set_category_paused(&mut self, category: &str, paused: bool) {
         if self.off {
@@ -542,14 +544,14 @@ impl Mixer {
     }
 
     /// Where a voice is, in ms, as `GetChannelGroupPositionMs` (0x005BF2C0) answers for an event's channel group: the position of
-    /// the first channel that gives one (`paragon_core::audio::channel_group_position_ms`). A voice here is the one channel of
+    /// the first channel that gives one (`paragon_core::audio::sound_manager::channel_group_position_ms`). A voice here is the one channel of
     /// its group, so its own position is the answer, with no group built (a loop's wrapped); none before it sounds, as a group
     /// with no channel yet gives none.
     pub fn position_ms(&self, id: VoiceId) -> Option<u32> {
         let State::Live(l) = &self.voices.get(&id)?.state else {
             return None;
         };
-        Some(paragon_core::audio::voice_position_ms(
+        Some(paragon_core::audio::mixer::voice_position_ms(
             l.age, l.start, l.lead, l.seconds,
         ))
     }
@@ -557,7 +559,7 @@ impl Mixer {
     /// Whether a category is held: paused itself or under a paused parent.
     #[cfg(test)]
     fn category_held(&self, category: &str) -> bool {
-        paragon_core::audio::category_is_paused(category, |c| self.paused_categories.contains(c))
+        paragon_core::audio::categories::category_is_paused(category, |c| self.paused_categories.contains(c))
     }
 
     /// Whether the voice's category is held (tests).
@@ -614,7 +616,7 @@ impl Mixer {
         for e in self.voices.values_mut() {
             if let (State::Live(l), Some(s)) = (&e.state, &e.spec.spatial) {
                 let category = volumes.of(e.spec.music, &e.spec.category)
-                    * paragon_core::audio::duck_gain(&e.spec.category, &self.ducks); // the gain SetCategory stores, 0x005B6224
+                    * paragon_core::audio::categories::duck_gain(&e.spec.category, &self.ducks); // the gain SetCategory stores, 0x005B6224
                 f(s, &mut e.occlusion, e.spec.gain * l.fade * category);
             }
         }
@@ -672,7 +674,7 @@ impl Mixer {
     }
 
     /// `ScriptBackend::ForScript_StopSound` (0x005BA100): every instance the manager holds (+0xAC), whoever started it, whose
-    /// name is the one asked ([`paragon_core::audio::stop_sound_matches`]) is stopped with its fade (`Stop(false)`, 0x005BA1D9:
+    /// name is the one asked ([`paragon_core::audio::music_ducks::stop_sound_matches`]) is stopped with its fade (`Stop(false)`, 0x005BA1D9:
     /// [`Mixer::stop_event`]).
     pub fn stop_sound(&mut self, name: &str) {
         let ids: Vec<VoiceId> = self
@@ -681,7 +683,7 @@ impl Mixer {
             .filter(|(_, e)| {
                 e.event
                     .as_deref()
-                    .is_some_and(|ev| paragon_core::audio::stop_sound_matches(ev, name))
+                    .is_some_and(|ev| paragon_core::audio::music_ducks::stop_sound_matches(ev, name))
             })
             .map(|(id, _)| *id)
             .collect();
@@ -699,14 +701,18 @@ impl Mixer {
     /// 0x005B6110, so never above 1).
     pub fn add_decibels(&mut self, id: VoiceId, db: f32) {
         if let Some(e) = self.voices.get_mut(&id) {
-            e.spec.gain *= paragon_core::audio::decibels_to_gain(db);
+            e.spec.gain *= paragon_core::audio::event_properties::decibels_to_gain(db);
         }
     }
 
-    /// `ForScript_PlaySound`'s settings (0x005BC7F0, [`paragon_core::audio::SoundPlayParams`]) on the voices of the
+    /// `ForScript_PlaySound`'s settings (0x005BC7F0, [`paragon_core::audio::event_properties::SoundPlayParams`]) on the voices of the
     /// instance just started: the volume's gain on each one's, the pitch offset added to each one's pitch. The pitch is
     /// taken when a voice's wave is loaded, so this is for voices not yet sounding, as the exe sets both before `Start`.
-    pub fn apply_play_params(&mut self, ids: &[VoiceId], params: &paragon_core::audio::SoundPlayParams) {
+    pub fn apply_play_params(
+        &mut self,
+        ids: &[VoiceId],
+        params: &paragon_core::audio::event_properties::SoundPlayParams,
+    ) {
         for id in ids {
             if let Some(e) = self.voices.get_mut(id) {
                 e.spec.gain *= params.gain();
@@ -716,13 +722,13 @@ impl Mixer {
     }
 
     /// A footstep's or a foley's voice, of a movement slot: whether it is tested for occlusion is
-    /// [`paragon_core::audio::play_movement_sound_instance`]'s (`PlayMovementSoundInstance` 0x006AA940, the instance's +0xBD),
+    /// [`paragon_core::audio::occlusion::play_movement_sound_instance`]'s (`PlayMovementSoundInstance` 0x006AA940, the instance's +0xBD),
     /// by whether its creature is the controlled one and its event's category. A voice heard as it is has no occlusion test.
     pub fn set_movement_instance_occludable(&mut self, id: VoiceId, controlled: bool) {
         if let Some(e) = self.voices.get_mut(&id)
             && let Some(s) = e.spec.spatial.as_mut()
         {
-            s.occludable = paragon_core::audio::play_movement_sound_instance(controlled, &e.spec.category);
+            s.occludable = paragon_core::audio::occlusion::play_movement_sound_instance(controlled, &e.spec.category);
         }
     }
 
@@ -738,7 +744,7 @@ impl Mixer {
     }
 
     /// `SoundEventInstance::SetReverbPresetName` (0x005B69A0): the instance keeps the name (+0x54) and hands it to its content
-    /// (slot +0x8C), whose send follows it from the next frame ([`paragon_core::audio::reverb_send`]).
+    /// (slot +0x8C), whose send follows it from the next frame ([`paragon_core::audio::reverb_groups::reverb_send`]).
     pub fn set_reverb_preset_name(&mut self, id: VoiceId, name: &str) {
         if let Some(e) = self.voices.get_mut(&id) {
             name.clone_into(&mut e.spec.reverb_preset);
@@ -808,7 +814,7 @@ impl Plugin for MixerPlugin {
 
 /// The manager's mode (+0x5C) for the frame: what `SoundManager::Update` 0x005BD880 is given. The two callers of
 /// `SetCategoryPaused` outside the sound events are taken from the same two facts: `CClientExoApp::SetPaused` (0x005D6740) as
-/// the game's pause flag changes, with the mode it is then in (its duck too: `paragon_core::audio::Ducking::set_paused`),
+/// the game's pause flag changes, with the mode it is then in (its duck too: `paragon_core::audio::ducking::Ducking::set_paused`),
 /// and `GameModePartyPicker::Enter` and `Leave` (0x0076CF40, 0x0076BEC0) as the mode switches to and from the picker
 /// (`paragon_core::audio`).
 fn track_mode(
@@ -820,7 +826,7 @@ fn track_mode(
     let (from, to) = (mixer.mode, world.0.interface.game_mode);
     mixer.mode = to;
     let orders = [
-        paragon_core::audio::party_picker_categories(from, to),
+        paragon_core::audio::categories::party_picker_categories(from, to),
         ducking.and_then(|mut d| d.0.set_paused(world.0.paused(), to)),
     ];
     for (categories, paused) in orders.into_iter().flatten() {
@@ -876,7 +882,7 @@ impl Volumes {
 }
 
 /// FMOD's listener, placed as `CClientExoApp::UpdateSoundListener` (0x005D6610) and a playing cut place it
-/// ([`paragon_core::audio::update_sound_listener`]): outside a conversation or a cutscene 0.17 of the way (sound_settings row 17)
+/// ([`paragon_core::audio::listener::update_sound_listener`]): outside a conversation or a cutscene 0.17 of the way (sound_settings row 17)
 /// from the controlled creature's place 1.8 m up to the camera; in one, where a cut plays, its camera actor's place and
 /// orientation (`CutscenePlayer::Step` 0x007DD4C0: `SoundManager::SetListenerPosition(camera position, null)` at 0x007DD717,
 /// `SetListenerOrientationFromQuat` after it), else the game camera's (`CutscenePlayer::Update`, 0x007E3DAC), and with no cut
@@ -903,14 +909,14 @@ fn place_listener(
     let cam = cameras.iter().next();
     let cam_at = cam.map(|c| to_game(c.translation()));
     let mode = world.0.interface.game_mode;
-    let place = paragon_core::audio::update_sound_listener(
+    let place = paragon_core::audio::listener::update_sound_listener(
         mode,
         cam_at.core(),
         player.single().ok().map(|p| to_game(p.translation()).core()),
         playing.and(cam_at).core(),
         mixer.settings.listener_blend,
     );
-    let paragon_core::audio::ListenerPlace::At(at) = place else {
+    let paragon_core::audio::listener::ListenerPlace::At(at) = place else {
         return;
     };
     // The orientation is the camera's where the position is (0x005D6701), not in a load, the start menu or no mode.
@@ -1050,8 +1056,9 @@ fn drive(
         }
         let State::Live(live) = &mut entry.state else { continue };
         // A paused voice holds its time and its fade; one being stopped is not held (it ends).
-        let held = paragon_core::audio::category_is_paused(&entry.spec.category, |c| paused_categories.contains(c))
-            && !live.stopping;
+        let held = paragon_core::audio::categories::category_is_paused(&entry.spec.category, |c| {
+            paused_categories.contains(c)
+        }) && !live.stopping;
         live.controls.set_paused(held);
         if !held {
             live.age += dt;
@@ -1059,7 +1066,7 @@ fn drive(
         }
         let spec = &entry.spec;
         // The duck's gain per category as the backend's SetCategory holds it (0x005B6224).
-        let duck = paragon_core::audio::duck_gain(&spec.category, &ducks); // 0x005B6224
+        let duck = paragon_core::audio::categories::duck_gain(&spec.category, &ducks); // 0x005B6224
         let category = volumes.of(spec.music, &spec.category) * duck;
         let (mut left, mut right) = (spec.gain * live.fade * category, spec.gain * live.fade * category);
         let (mut wet_left, mut wet_right) = (left, right);
@@ -1097,14 +1104,20 @@ fn drive(
 }
 
 /// The reverb instance a voice sends to ([`NO_SEND`] for none), by `ApplyReverbInstance` (0x005C1B40) and
-/// `SetEventReverbInstance` (0x005BE6A0): core's [`reverb_send`](paragon_core::audio::reverb_send) with its dry flag
-/// ([`paragon_core::audio::reverb_dry`]).
+/// `SetEventReverbInstance` (0x005BE6A0): core's [`reverb_send`](paragon_core::audio::reverb_groups::reverb_send) with its dry flag
+/// ([`paragon_core::audio::reverb_groups::reverb_dry`]).
 /// An event with `audio_cat` in its path keeps its authored sends (0x005C1B40 returns before `SetEventReverbInstance`): the
 /// events of that project, `audio_categories.fev`, are the ducks and pauses of the categories and hold no wave to send, so
 /// there is nothing to send here.
-fn send_of(path: &str, preset: &str, music: bool, groups: &paragon_core::audio::ReverbGroups) -> u32 {
-    use paragon_core::audio::{ReverbSend, reverb_send};
-    match reverb_send(path, preset, paragon_core::audio::reverb_dry(path, music), groups) {
+fn send_of(path: &str, preset: &str, music: bool, groups: &paragon_core::audio::reverb_groups::ReverbGroups) -> u32 {
+    use paragon_core::audio::reverb_groups::ReverbSend;
+    use paragon_core::audio::reverb_groups::reverb_send;
+    match reverb_send(
+        path,
+        preset,
+        paragon_core::audio::reverb_groups::reverb_dry(path, music),
+        groups,
+    ) {
         ReverbSend::Instance(i) => u32::from(i),
         ReverbSend::Authored | ReverbSend::Dry => NO_SEND,
     }
@@ -1185,7 +1198,7 @@ mod tests {
 
     #[test]
     fn an_event_sends_to_the_listeners_reverb_unless_its_group_is_gui_music_or_master() {
-        let mut g = paragon_core::audio::ReverbGroups::default();
+        let mut g = paragon_core::audio::reverb_groups::ReverbGroups::default();
         g.set_reverb("hall", 0.0);
         g.set_reverb_presets(&["hall".into(), "cave".into(), "".into()]);
         // No preset of its own: group 1, FMOD instance 0.
@@ -1234,12 +1247,12 @@ mod tests {
         let other = test_voice(&mut m, "ambient");
         m.voices.get_mut(&b).unwrap().spec.gain = 0.5;
         m.voices.get_mut(&b).unwrap().spec.pitch = 0.25;
-        let params = paragon_core::audio::SoundPlayParams {
+        let params = paragon_core::audio::event_properties::SoundPlayParams {
             volume: Some(-6.0),
             pitch_offset: Some(0.5),
         };
         m.apply_play_params(&[a, b], &params);
-        let gain = paragon_core::audio::decibels_to_gain(-6.0);
+        let gain = paragon_core::audio::event_properties::decibels_to_gain(-6.0);
         assert!(matches!(m.voices[&a].state, State::Loading(_)));
         assert_eq!((m.voices[&a].spec.gain, m.voices[&a].spec.pitch), (gain, 0.5));
         assert_eq!((m.voices[&b].spec.gain, m.voices[&b].spec.pitch), (0.5 * gain, 0.75));
@@ -1251,7 +1264,7 @@ mod tests {
     fn for_script_play_sound_without_settings_leaves_the_voices_as_they_are() {
         let mut m = test_mixer();
         let a = test_voice(&mut m, "ambient");
-        m.apply_play_params(&[a], &paragon_core::audio::SoundPlayParams::default());
+        m.apply_play_params(&[a], &paragon_core::audio::event_properties::SoundPlayParams::default());
         assert_eq!((m.voices[&a].spec.gain, m.voices[&a].spec.pitch), (1.0, 0.0));
     }
 
@@ -1282,9 +1295,9 @@ mod tests {
     #[test]
     fn set_category_paused_0x005b7540_holds_the_walked_names_instances_at_once() {
         let mut m = test_mixer();
-        let names = paragon_core::audio::PARTY_PICKER_CATEGORIES
+        let names = paragon_core::audio::categories::PARTY_PICKER_CATEGORIES
             .iter()
-            .chain(paragon_core::audio::PAUSE_SPEECH_CATEGORIES.iter());
+            .chain(paragon_core::audio::categories::PAUSE_SPEECH_CATEGORIES.iter());
         for name in names {
             let v = test_voice(&mut m, &name.to_ascii_lowercase());
             m.set_category_paused(name, true);
@@ -1667,7 +1680,10 @@ mod tests {
     // (ApplyReverbInstance 0x005C1B40, core's reverb_send): after the call the send is the group holding the new name's.
     #[test]
     fn set_reverb_preset_name_0x005b69a0_the_send_follows_the_new_name() {
-        use paragon_core::audio::{ReverbGroups, ReverbSend, reverb_dry, reverb_send};
+        use paragon_core::audio::reverb_groups::ReverbGroups;
+        use paragon_core::audio::reverb_groups::ReverbSend;
+        use paragon_core::audio::reverb_groups::reverb_dry;
+        use paragon_core::audio::reverb_groups::reverb_send;
         let mut g = ReverbGroups::default();
         g.set_reverb_presets(&["hall".into(), "cave".into(), "".into()]);
         let mut m = test_mixer();

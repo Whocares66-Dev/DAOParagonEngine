@@ -55,7 +55,7 @@ pub struct ModelLods {
     meshes: Vec<(Entity, u8)>,
     lod: usize,
     /// Whether [`show_lod`] has drawn a level yet: the model's first activation (`OnModelActivated` 0x00A5D660 in mode 0) is
-    /// the creature's load, each later change of level a swap ([`paragon_core::world::creature::MODEL_LEVEL_SWAPPED`]).
+    /// the creature's load, each later change of level a swap ([`paragon_core::world::creature::model_loaded::MODEL_LEVEL_SWAPPED`]).
     activated: bool,
 }
 
@@ -108,7 +108,7 @@ impl ModelLods {
 /// Shows each creature's meshes of the level its band draws and hides the rest, where the level changed. A change after the
 /// first is the exe's model of another level taking over (`AnimModelLods::ActivatePendingModel` 0x00A68910 ->
 /// `AnimBase::OnModelActivated` 0x00A5D660 in mode 1), which calls back `CCCreature::OnModelLoaded` (0x006C04C0,
-/// [`paragon_core::world::creature::on_model_loaded`]): `SetAppearance` (0x006C1400) hangs the callback on every creature's model (0x006C1565).
+/// [`paragon_core::world::creature::model_loaded::on_model_loaded`]): `SetAppearance` (0x006C1400) hangs the callback on every creature's model (0x006C1565).
 ///
 /// `AnimBaseWield::LodLevelFromBand` (slot 0x44, 0x00A669C0) is this over a body with held items: the base slot's choice
 /// (CALL 0x00A5D5D0 at 0x00A669CF) and, only where it answers a changed level (0x00A669D8), the reload of the main and the
@@ -167,10 +167,10 @@ fn show_lod(
         }
     }
     for object in swapped {
-        paragon_core::world::creature::on_model_loaded(
+        paragon_core::world::creature::model_loaded::on_model_loaded(
             &mut world.0,
             object,
-            paragon_core::world::creature::MODEL_LEVEL_SWAPPED,
+            paragon_core::world::creature::model_loaded::MODEL_LEVEL_SWAPPED,
         ); // CALL [+0x160] at 0x00A5D6A7
     }
 }

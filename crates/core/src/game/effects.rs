@@ -568,7 +568,7 @@ pub fn on_anim_event_deathblow_damage(f: &mut Functions<'_>, object: u32, text: 
         return;
     };
     if f.data
-        .is_some_and(|d| !crate::world::creature::can_bleed(d, appearance))
+        .is_some_and(|d| !crate::world::creature::effect_queries::can_bleed(d, appearance))
     {
         return;
     }
@@ -602,7 +602,7 @@ pub fn on_anim_event_decapitate_vfx(f: &mut Functions<'_>, object: u32) {
         return;
     };
     if f.data
-        .is_some_and(|d| !crate::world::creature::can_bleed(d, appearance))
+        .is_some_and(|d| !crate::world::creature::effect_queries::can_bleed(d, appearance))
     {
         return;
     }

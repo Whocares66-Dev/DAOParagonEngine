@@ -1039,8 +1039,8 @@ mod tests {
         assert_eq!(
             w.interface.sounds,
             [
-                SoundRequest::Engine(crate::audio::ON_MOVIE),
-                SoundRequest::Engine(crate::audio::ON_MOVIE)
+                SoundRequest::Engine(crate::audio::ducking::ON_MOVIE),
+                SoundRequest::Engine(crate::audio::ducking::ON_MOVIE)
             ]
         );
         let mut w = crate::world::World::default();
@@ -1088,7 +1088,7 @@ mod tests {
         assert_eq!(w.interface.game_mode, before, "filed, not switched");
         assert_eq!(
             w.interface.sounds,
-            [earlier, SoundRequest::Engine(crate::audio::ON_MOVIE)]
+            [earlier, SoundRequest::Engine(crate::audio::ducking::ON_MOVIE)]
         );
         assert!(w.interface.movie.active);
         w.tick(1.0);

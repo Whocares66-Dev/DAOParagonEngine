@@ -52,7 +52,7 @@ pub fn countdown_ms(base: i32, rand: u32, initial: i32) -> i32 {
 }
 
 /// The `initial` of a creature's load (`CCCreature::OnCreated` 0x006C2010, at 0x006C2118; its other parts are
-/// [`crate::world::creature::on_created`]'s): `rand() % 5000` for one not hostile to the controlled creature, so
+/// [`crate::world::creature::model_loaded::on_created`]'s): `rand() % 5000` for one not hostile to the controlled creature, so
 /// the friendlies of an area do not twitch together; the hostile row's value, negated (-6000), for a hostile, so a
 /// spawned hostile twitches within 0 to 3 s.
 pub fn load_offset_ms(data: &dyn Data, hostile_to_controlled: bool, rand: u32) -> i32 {
@@ -239,7 +239,7 @@ pub fn update(
         return;
     }
     let Some(o) = world.get(object) else { return };
-    let drawn = crate::world::creature::weapons_drawn(o);
+    let drawn = crate::world::creature::drawn_weapons::weapons_drawn(o);
     let blend_tree = has_blend_tree_ability(&o.creature.modal, |a| {
         data.m2da_string(ABILITIES_TABLE, "BlendTree", a, "")
     });
@@ -247,7 +247,8 @@ pub fn update(
     // (the twitch waits for the next countdown); 0x006AB7DC no weapon drawn. Then the queuing, the twitch's pick drawn
     // after the 111 is queued and before the reload (0x006AB83F).
     if !blend_tree
-        && crate::world::creature::recheck_weapons_drawn(world, object, false) == crate::world::creature::Recheck::Same
+        && crate::world::creature::drawn_weapons::recheck_weapons_drawn(world, object, false)
+            == crate::world::creature::drawn_weapons::Recheck::Same
         && !drawn
     {
         let row = pick_pause_twitch_animation(party.mode, &mut world.random);
@@ -484,7 +485,7 @@ mod idle_twitch_tests {
         let mut e = expire(GameMode::Explore);
         let c = e.creature;
         assert_eq!(e.world.look_at_switches, [(c, false)]);
-        crate::world::creature::set_animation_paused(&mut e.world, c, false);
+        crate::world::creature::setters::set_animation_paused(&mut e.world, c, false);
         assert_eq!(e.world.look_at_switches, [(c, false), (c, true)]);
     }
 
@@ -761,7 +762,7 @@ mod idle_twitch_tests {
         let p = pass(Vec3::ZERO, 0, 100, false, &BlendTrees, |o| {
             o.creature.modal = vec![7];
             // A template drawn and the weapons sheathed: a recheck would queue a Sheathing.
-            o.state.insert(crate::world::creature::TEMPLATE_DRAWN, 1);
+            o.state.insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
         });
         assert!(p.queued().is_empty());
         assert!(p.world.look_at_switches.is_empty());
@@ -773,7 +774,7 @@ mod idle_twitch_tests {
     #[test]
     fn update_idle_twitch_a_recheck_queues_the_sheathing_instead_of_a_twitch() {
         let p = pass(Vec3::ZERO, 0, 100, false, &NoTables, |o| {
-            o.state.insert(crate::world::creature::TEMPLATE_DRAWN, 1);
+            o.state.insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
         });
         let q = p.queued();
         assert_eq!(
@@ -790,8 +791,12 @@ mod idle_twitch_tests {
     #[test]
     fn update_idle_twitch_a_drawn_weapon_queues_nothing() {
         let p = pass(Vec3::ZERO, 0, 100, false, &NoTables, |o| {
-            o.state.insert(crate::world::creature::TEMPLATE_DRAWN, 1);
-            crate::world::creature::set_weapons_drawn(o, true, crate::world::creature::DrawnHand::Both);
+            o.state.insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
+            crate::world::creature::drawn_weapons::set_weapons_drawn(
+                o,
+                true,
+                crate::world::creature::drawn_weapons::DrawnHand::Both,
+            );
         });
         assert!(p.queued().is_empty());
         assert!(p.world.look_at_switches.is_empty());

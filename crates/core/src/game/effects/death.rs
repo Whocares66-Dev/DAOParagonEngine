@@ -208,7 +208,7 @@ pub fn death_placement(
 pub fn killer_rows(world: &World, creature: u32) -> Option<(i32, i32)> {
     let record = |o: &crate::world::state::object::Object| {
         o.state
-            .get(crate::world::creature::WEAPON_RECORD)
+            .get(crate::world::creature::drawn_weapons::WEAPON_RECORD)
             .copied()
             .unwrap_or(-1)
     };

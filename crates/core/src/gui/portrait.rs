@@ -84,7 +84,7 @@ const LAST_PORTRAIT_SLIDER: u8 = 0x39;
 
 /// The message a set of the Background slider sends the world, with the value: there
 /// `GUIPaperdoll::SetPortraitBackground` (0x007FF450) puts it in the party hero's record
-/// ([`crate::game_modes::chargen::set_portrait_background`]), the paper creature's being the slider's own value.
+/// ([`crate::game_modes::chargen::gui_paperdoll::set_portrait_background`]), the paper creature's being the slider's own value.
 pub const BACKGROUND_SET: &str = "GUICharGen.PortraitBackground";
 
 /// The value the movie sets at `path` where that is the Background slider's (`GUICharGen.AppearanceSliders.<n>.Value` of

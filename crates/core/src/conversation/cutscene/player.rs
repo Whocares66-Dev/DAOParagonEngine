@@ -3,7 +3,10 @@
 //! attachment, and when the cut has finished. The host (crates/paragon/src/conversation/cutscene.rs) keeps the file, the
 //! entities and what it asks of the video, the voice and the mixer.
 
-use super::{ActionKind, MovieStep, NEAR, step};
+use super::NEAR;
+use super::step;
+use crate::conversation::cutscene::actions::ActionKind;
+use crate::conversation::cutscene::actions::MovieStep;
 use crate::math::{Quat, Vec3};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -59,7 +62,7 @@ impl Paired {
 /// objects ([`Henchmen::bound`], which only that resolution fills at 0x007E385D).
 ///
 /// Left: the bind record's put-back byte (+0x38, LoadCutscene's `PUSH 1` at 0x0066D4C1, stored at 0x007E328F), which the
-/// release works out itself ([`super::bind_put_back`]); the object's fade reset and its +0x23D cleared (0x007E30E1,
+/// release works out itself ([`crate::conversation::cutscene::cut_player::bind_put_back`]); the object's fade reset and its +0x23D cleared (0x007E30E1,
 /// 0x007E310B), the renderer's; and the player's henchman actor taken where the creature's tag is the cut's henchman tag
 /// (0x007E319B..0x007E31CF, [`bind_object_to_actor_takes_henchman`]), which the host's bind asks for every object it binds.
 pub fn bind_object_id_to_actor_by_tag(
@@ -70,7 +73,9 @@ pub fn bind_object_id_to_actor_by_tag(
     paired: &mut [Paired],
 ) -> bool {
     // CALL 0x007D0510 at 0x007E3398, `JZ` at 0x007E339F
-    let Some(actor) = super::find_actor_by_tag(names, tag).and_then(|i| paired.get_mut(i)) else {
+    let Some(actor) =
+        crate::conversation::cutscene::cut_player::find_actor_by_tag(names, tag).and_then(|i| paired.get_mut(i))
+    else {
         return false;
     };
     if object == crate::scripting::value::OBJECT_INVALID {
@@ -92,7 +97,7 @@ pub fn bind_object_id_to_actor_by_tag(
 /// at 0x007E3847). The henchman actor a creature's bind may take is [`bind_object_to_actor_takes_henchman`].
 ///
 /// Left, of the bind record (the 0x4C bytes at the actor's +0x4F4, pushed on the player's +0xEC at 0x007E32EF):
-/// - its put-back byte (+0x38, 0x007E328F), which the release works out itself ([`super::bind_put_back`]);
+/// - its put-back byte (+0x38, 0x007E328F), which the release works out itself ([`crate::conversation::cutscene::cut_player::bind_put_back`]);
 /// - the object's place and facing (+0x120, +0x130: 0x007E323E..0x007E3282), which the host's bind keeps from the object as
 ///   it binds it, and the actor's own place and turn (+0x100, +0x110: 0x007E3292..0x007E32DF), which nothing here reads;
 /// - a placeable's model's entry names (`AppendEntryNames` 0x0054B600 at 0x007E3218) and the actor's model made the
@@ -258,11 +263,11 @@ pub enum Started {
 /// over, to its stop, is not started.
 ///
 /// A face (`ActionAnimateFace::Update` 0x007CE9A0) is asked for at a run in the first-run window
-/// ([`super::animate_face_starts`]); the drive marks it begun (+0x60, 0x007CEA3E) only once the face plays, so one that
+/// ([`crate::conversation::cutscene::actions::animate_face_starts`]); the drive marks it begun (+0x60, 0x007CEA3E) only once the face plays, so one that
 /// cannot play is asked again while the window holds: it is not put in `started` here.
 ///
 /// A movie (`ActionPlayMovie::Update` 0x007CE740) is run at each of the step's times while the action is live
-/// ([`super::movie_step`]): the first run in its window (`tLocal < 0.001` and `tLocal - dt <= 0`, 0x007CE795 and 0x007CE7AA)
+/// ([`crate::conversation::cutscene::actions::movie_step`]): the first run in its window (`tLocal < 0.001` and `tLocal - dt <= 0`, 0x007CE795 and 0x007CE7AA)
 /// starts the movie and plays the OnMovie ducking event; started, a run at or past its length stops it (its own Stop, slot
 /// 0xC at 0x007CE85E), which clears the started flag. A movie whose window a seek passed over never starts.
 ///
@@ -270,11 +275,11 @@ pub enum Started {
 /// the first such run starts it (`SoundEventInstance::Start` at 0x007D32CB, its started byte +0x48 set from the answer),
 /// wherever in the action that run falls, and no later run starts it again. It begins at its event's beginning: the late
 /// start `SetPlaybackPositionMs((time - start) * 1000)` (0x007D32B7) is only on the path of the player's state 5
-/// (`CMP [ECX + 0x94], 5` at 0x007D325C), which the player never enters ([`super::action_play_movie_stop`]'s note on
+/// (`CMP [ECX + 0x94], 5` at 0x007D325C), which the player never enters ([`crate::conversation::cutscene::actions::action_play_movie_stop`]'s note on
 /// +0x99 bit 4). It is not stopped at the action's stop but lives with the action, to the cut's end. A step whose
 /// `play_all` is clear (`Step`'s `playAll`: a seek's, 0x007E4379, and the cut's first, 0x007E43F3) runs no update of it
-/// (`Actor::Advance` 0x007DA1E0 leaves out an action whose slot 0x18 answers true, [`super::skips_when_seeking`]): a sound
-/// a seek's `ResetActions` stopped ([`super::action_sound_stop`]) starts again at the first frame's step after the seek
+/// (`Actor::Advance` 0x007DA1E0 leaves out an action whose slot 0x18 answers true, [`crate::conversation::cutscene::actor::skips_when_seeking`]): a sound
+/// a seek's `ResetActions` stopped ([`crate::conversation::cutscene::actions::action_sound_stop`]) starts again at the first frame's step after the seek
 /// that finds it live, not in the seek's own. `play_all` is read for the sound alone here: the other kinds' starts keep
 /// their first-run windows as they were.
 ///
@@ -285,7 +290,7 @@ pub enum Started {
 ///   which acts only on a sound begun and ended: the clock never goes back, and a seek clears the byte by `Stop`;
 /// - a refused `Start` (0x007D32D1 stores its answer) asked again at the next run: the host's start answers nothing.
 ///
-/// A spoken line sounds only by `ActionSpeakLine::Update`'s gate ([`super::speak_line_starts`]) at one of the step's times: a
+/// A spoken line sounds only by `ActionSpeakLine::Update`'s gate ([`crate::conversation::cutscene::actions::speak_line_starts`]) at one of the step's times: a
 /// line whose start the steps passed over, as a seek does, never sounds.
 pub fn starts(
     actors: &[step::Actor],
@@ -305,7 +310,7 @@ pub fn starts(
         let mut previous = before;
         times.iter().any(|&s| {
             let dt = s - std::mem::replace(&mut previous, s);
-            super::live(x.start, x.stop, s) && rule(s - x.start, dt, false)
+            crate::conversation::cutscene::actor::live(x.start, x.stop, s) && rule(s - x.start, dt, false)
         })
     };
     let mut out = Vec::new();
@@ -314,7 +319,7 @@ pub fn starts(
             if x.kind_type == ANIMATE_FACE
                 && x.text != u32::MAX
                 && !started.contains(&(a, n))
-                && first_run(x, super::animate_face_starts)
+                && first_run(x, crate::conversation::cutscene::actions::animate_face_starts)
             {
                 out.push(Started::Face(a, n));
                 continue;
@@ -326,11 +331,17 @@ pub fn starts(
                 let mut previous = before;
                 for &s in times {
                     let dt = s - std::mem::replace(&mut previous, s);
-                    if !super::live(x.start, x.stop, s) {
+                    if !crate::conversation::cutscene::actor::live(x.start, x.stop, s) {
                         continue;
                     }
                     let begun = started.contains(&(a, n));
-                    match super::movie_step(false, begun, s - x.start, dt, x.stop - x.start) {
+                    match crate::conversation::cutscene::actions::movie_step(
+                        false,
+                        begun,
+                        s - x.start,
+                        dt,
+                        x.stop - x.start,
+                    ) {
                         MovieStep::Start | MovieStep::StartAndAdvance => {
                             started.insert((a, n));
                             out.push(Started::Movie(a, n));
@@ -347,9 +358,11 @@ pub fn starts(
             if x.kind_type == SOUND {
                 // Not playing and not begun (0x007D3230..0x007D324D), at any run while live: started (0x007D32CB). A step
                 // with `playAll` clear has no run of it (`Advance` 0x007DA40F: its slot 0x18 answers true).
-                if (play_all || !super::skips_when_seeking(x.kind_type))
+                if (play_all || !crate::conversation::cutscene::actor::skips_when_seeking(x.kind_type))
                     && !started.contains(&(a, n))
-                    && times.iter().any(|&s| super::live(x.start, x.stop, s))
+                    && times
+                        .iter()
+                        .any(|&s| crate::conversation::cutscene::actor::live(x.start, x.stop, s))
                 {
                     started.insert((a, n));
                     out.push(Started::Sound(a, n));
@@ -359,7 +372,7 @@ pub fn starts(
             if x.kind_type != SPEAK_LINE || x.start - NEAR > t || x.stop < t - NEAR {
                 continue;
             }
-            if !first_run(x, super::speak_line_starts) {
+            if !first_run(x, crate::conversation::cutscene::actions::speak_line_starts) {
                 continue;
             }
             if !started.insert((a, n)) {
@@ -412,7 +425,7 @@ pub fn emitter_position(place: Option<Vec3>, drives_creature: bool, height: Opti
 const CLIP_END_SLACK: f32 = 0.001;
 
 /// An animation action's weight and clip time at `t` (`AnimatedAction::Update` 0x007DB400), none where it does not cover it
-/// ([`super::covers`]): the clip is played at its speed (+0x48) times the action's own time, capped at its length less
+/// ([`crate::conversation::cutscene::actor::covers`]): the clip is played at its speed (+0x48) times the action's own time, capped at its length less
 /// [`CLIP_END_SLACK`], plus its offset (+0x4C), weighted by its curve 0 (`weight`, its value at `t`) over
 /// [`super::step::WEIGHT_SCALE`]. An action linked to movement (`link`, its +0x6C, and `distances`, +0xC4/+0xC8) has its
 /// time from the distances instead ([`linked_clip_time`]).
@@ -429,7 +442,7 @@ pub fn animation_weight(
     weight: f32,
     t: f32,
 ) -> Option<(f32, f32)> {
-    if !super::covers(start, stop, t) {
+    if !crate::conversation::cutscene::actor::covers(start, stop, t) {
         return None;
     }
     let local = (t - start).min(stop - start - CLIP_END_SLACK).max(0.0);
@@ -1435,7 +1448,7 @@ mod tests {
             starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started),
             [Started::Sound(0, 0), Started::Sound(0, 1)]
         );
-        crate::conversation::cutscene::action_sound_stop(&mut started, (0, 0));
+        crate::conversation::cutscene::actions::action_sound_stop(&mut started, (0, 0));
         assert!(
             starts(&actors, &[3.0], 3.0, 3.0, false, false, &mut started).is_empty(),
             "the seek's own step"
@@ -1614,7 +1627,7 @@ mod tests {
         for (before, t) in [(1.0, 1.0), (1.0, 2.0), (2.0, 50.0)] {
             assert!(starts(&actors, &[t], before, t, false, true, &mut started).is_empty());
         }
-        let mut clock = super::super::Clock::new(30.0, 10.0);
+        let mut clock = crate::conversation::cutscene::cut_player::Clock::new(30.0, 10.0);
         let mut last = clock.t;
         for _ in 0..40 {
             clock.update(0.1);
@@ -2213,7 +2226,7 @@ mod tests {
         let mut active = HashMap::new();
         let mut detached = Vec::new();
         for t_local in [0.0, 1.0, 1.9, 2.0] {
-            let live = super::super::link_attached(start, stop, t_local);
+            let live = crate::conversation::cutscene::actions::link_attached(start, stop, t_local);
             if live {
                 let now = active.get(&model).map(|&(_, at)| at).or(Some(parent));
                 attach_to_object_node(&mut active, model, node, now, None);

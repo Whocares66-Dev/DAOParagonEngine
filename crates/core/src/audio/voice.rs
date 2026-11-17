@@ -74,12 +74,12 @@ pub fn pan_gains(to: Vec3, right: Vec3) -> (f32, f32) {
 }
 
 /// A category's gain from the options (`AudioOptions`): silent where its own sounds or all sound are disabled, else its
-/// slider's gain ([`super::slider_gain`]).
+/// slider's gain ([`crate::audio::mixer::slider_gain`]).
 pub fn options_gain(disabled: bool, sound_disabled: bool, volume: f32) -> f32 {
     if disabled || sound_disabled {
         0.0
     } else {
-        super::slider_gain(volume)
+        crate::audio::mixer::slider_gain(volume)
     }
 }
 
@@ -285,7 +285,7 @@ mod tests {
     fn a_disabled_category_is_silent_whatever_its_slider() {
         assert_eq!(options_gain(true, false, 1.0), 0.0);
         assert_eq!(options_gain(false, true, 1.0), 0.0);
-        assert_eq!(options_gain(false, false, 1.0), crate::audio::slider_gain(1.0));
+        assert_eq!(options_gain(false, false, 1.0), crate::audio::mixer::slider_gain(1.0));
     }
 
     #[test]

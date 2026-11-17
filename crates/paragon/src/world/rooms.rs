@@ -20,10 +20,10 @@
 //!   dao_character.wesl, already ported). A room fully dark (1.0, a never-seen room once its fade ends) is not drawn at all
 //!   (`CRoom::UpdateDarkness` 0x005D2DF0: Show(darkness != 1), `paragon_core::world::rooms::room_shown`).
 //! - **Creatures** are drawn, and their effects emit, by their shown-in-room flag (+0x23C): the creature's update makes it
-//!   on while its room's darkness is below 0.7 (`RefreshIsInParty` 0x006BD4D0, `paragon_core::world::creature::refresh_shown_in_room`), and
+//!   on while its room's darkness is below 0.7 (`RefreshIsInParty` 0x006BD4D0, `paragon_core::world::creature::room_visibility::refresh_shown_in_room`), and
 //!   `CCObject::ApplyShownInRoomFlag` (0x0069A7A0) gives it, through `GetShownInRoom` (vtable +0x138), to the creature's
-//!   model, its wielded weapons and its effects (`paragon_core::world::creature::shown_in_its_room`, drawn by scripting/commands.rs
-//!   `show_active`; `paragon_core::world::creature::holder_emits`, render/vfx/emitter.rs). So a creature in a room seen before is not
+//!   model, its wielded weapons and its effects (`paragon_core::world::creature::room_visibility::shown_in_its_room`, drawn by scripting/commands.rs
+//!   `show_active`; `paragon_core::world::creature::room_visibility::holder_emits`, render/vfx/emitter.rs). So a creature in a room seen before is not
 //!   drawn, as one in a room never seen is not. Their scripts and AI run on.
 //! - **Placeables** are drawn, and their effects emit, by the same flag, which their update makes from their rooms' state
 //!   (`CCPlaceable::AIUpdate` 0x0074D8C0, `paragon_core::world::objects::placeables::placeable_ai_update`, run here each unpaused frame): on in a room
@@ -244,7 +244,7 @@ pub(crate) fn update_rooms(
     vis.advance_fades(time.delta_secs());
     // The objects of a never-seen room are not drawn (`RoomVisibility::unseen`). A creature or a placeable is not among them:
     // each is drawn by its shown-in-room flag, which its update makes from its room's darkness or its rooms' state
-    // (`paragon_core::world::creature::shown_in_its_room`).
+    // (`paragon_core::world::creature::room_visibility::shown_in_its_room`).
     let mut hidden = std::collections::HashSet::new();
     for object in &objects {
         let Some(o) = script.0.get(object.0).filter(|o| {

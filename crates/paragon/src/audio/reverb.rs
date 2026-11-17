@@ -4,7 +4,7 @@
 //! The exe: the renderer's groups 1 to 3 each hold a preset's name and drive FMOD's reverb instance `group - 1` (the
 //! listener's preset on group 1, two other configured ones on 2 and 3; 0x005C30A0, 0x005C23E0, 0x005C37F0, 0x005B6B80);
 //! an event is wet into exactly one instance, at full send, and dry in the gui, music and master groups (0x005C1B40,
-//! 0x005BE6A0, 0x005B69D0, 0x005B69A0; [`paragon_core::audio::reverb_send`]). The wet signal is the channel's, after its
+//! 0x005BE6A0, 0x005B69D0, 0x005B69A0; [`paragon_core::audio::reverb_groups::reverb_send`]). The wet signal is the channel's, after its
 //! volume and 3-D gain, and the occlusion lowers only the dry (the reverb occlusion the exe hands FMOD is always 0,
 //! 0x005B6EB0, `occlusion.rs`). The reverb is FMOD's own closed DSP, so the effect here is a design of ours, not a port:
 //! a network of eight delay lines in the manner of Jot's feedback delay networks (a Householder feedback matrix, a loop

@@ -651,7 +651,7 @@ fn clamp_current(rows: &Rows, o: &mut Object, property: i32) {
     let total = get(rows, o, property, TOTAL);
     let minimum = if property == crate::game::combat::HEALTH
         && o.state
-            .get(crate::world::creature::HEALTH_MINIMUM)
+            .get(crate::world::creature::immortal::HEALTH_MINIMUM)
             .is_some_and(|&m| m != 0)
     {
         1.0
@@ -1387,7 +1387,7 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
             // leaves the current unclamped, as 0 does.
             let held = *p == crate::game::combat::HEALTH
                 && o.state
-                    .get(crate::world::creature::HEALTH_NO_REGEN)
+                    .get(crate::world::creature::immortal::HEALTH_NO_REGEN)
                     .is_some_and(|&v| v != 0);
             if by <= 0 || held {
                 continue;
@@ -1921,10 +1921,10 @@ mod tests {
         let c = health_fifty(&mut w);
         Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, CURRENT, 80.0);
         assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 50.0);
-        crate::world::creature::set_immortal(&mut w, c, 1);
+        crate::world::creature::immortal::set_immortal(&mut w, c, 1);
         Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, CURRENT, -5.0);
         assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 1.0);
-        crate::world::creature::set_immortal(&mut w, c, 0);
+        crate::world::creature::immortal::set_immortal(&mut w, c, 0);
         Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, CURRENT, -5.0);
         assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 0.0);
     }
@@ -2659,7 +2659,7 @@ mod tests {
         assert_eq!(get(&rows, o, health, CURRENT), 0.0);
         let c = creature(&mut w);
         let o = w.get_mut(c).unwrap();
-        o.state.insert(crate::world::creature::HEALTH_MINIMUM, 1);
+        o.state.insert(crate::world::creature::immortal::HEALTH_MINIMUM, 1);
         set(&rows, o, health, BASE, 50.0);
         assert_eq!(get(&rows, o, health, CURRENT), 1.0);
     }
@@ -2682,7 +2682,7 @@ mod tests {
         let health = crate::game::combat::HEALTH;
         let (rows, mut w, c) = depletable_world(health, 0.0, 100.0);
         let o = w.get_mut(c).unwrap();
-        o.state.insert(crate::world::creature::HEALTH_MINIMUM, 1);
+        o.state.insert(crate::world::creature::immortal::HEALTH_MINIMUM, 1);
         set(&rows, o, health, BASE, 10.0);
         set(&rows, o, health, CURRENT, 5.0);
         set(&rows, o, health, BASE, 0.0);
@@ -2753,7 +2753,7 @@ mod tests {
         assert_eq!(get(&rows, o, health, CURRENT), 0.0);
         let c = creature(&mut w);
         let o = w.get_mut(c).unwrap();
-        o.state.insert(crate::world::creature::HEALTH_MINIMUM, 1);
+        o.state.insert(crate::world::creature::immortal::HEALTH_MINIMUM, 1);
         set(&rows, o, health, MODIFIER, 40.0);
         assert_eq!(get(&rows, o, health, CURRENT), 1.0);
     }
@@ -2846,7 +2846,7 @@ mod tests {
         assert_eq!(get(&rows, o, health, CURRENT), 0.0);
         let c = creature(&mut w);
         let o = w.get_mut(c).unwrap();
-        o.state.insert(crate::world::creature::HEALTH_MINIMUM, 1);
+        o.state.insert(crate::world::creature::immortal::HEALTH_MINIMUM, 1);
         update(&rows, o, health, MODIFIER, 40.0);
         assert_eq!(get(&rows, o, health, CURRENT), 1.0);
     }
@@ -2913,7 +2913,7 @@ mod tests {
         set(&rows, o, health, BASE, 50.0);
         set(&rows, o, health, CURRENT, 0.0);
         assert_eq!(get(&rows, o, health, CURRENT), 0.0);
-        o.state.insert(crate::world::creature::HEALTH_MINIMUM, 1);
+        o.state.insert(crate::world::creature::immortal::HEALTH_MINIMUM, 1);
         for value in [0.0, -30.0] {
             set(&rows, o, health, CURRENT, value);
             assert_eq!(get(&rows, o, health, CURRENT), 1.0, "value {value}");
@@ -2927,7 +2927,7 @@ mod tests {
         let health = crate::game::combat::HEALTH;
         let (rows, mut w, c) = depletable_world(health, 0.0, 100.0);
         let o = w.get_mut(c).unwrap();
-        o.state.insert(crate::world::creature::HEALTH_MINIMUM, 1);
+        o.state.insert(crate::world::creature::immortal::HEALTH_MINIMUM, 1);
         set(&rows, o, health, BASE, 0.0);
         set(&rows, o, health, CURRENT, 5.0);
         assert_eq!(get(&rows, o, health, CURRENT), 0.0);
@@ -3152,10 +3152,10 @@ mod tests {
         Functions::new(&mut w).set_property(c, health, CURRENT, 40.0);
         Functions::new(&mut w).update_property(c, health, CURRENT, 30.0);
         assert_eq!(property_current(&w, c, health), 50.0);
-        crate::world::creature::set_immortal(&mut w, c, 1);
+        crate::world::creature::immortal::set_immortal(&mut w, c, 1);
         Functions::new(&mut w).update_property(c, health, CURRENT, -100.0);
         assert_eq!(property_current(&w, c, health), 1.0);
-        crate::world::creature::set_immortal(&mut w, c, 0);
+        crate::world::creature::immortal::set_immortal(&mut w, c, 0);
         Functions::new(&mut w).update_property(c, health, CURRENT, -100.0);
         assert_eq!(property_current(&w, c, health), 0.0);
     }
@@ -5753,10 +5753,13 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .state
-            .insert(crate::world::creature::HEALTH_NO_REGEN, 1);
+            .insert(crate::world::creature::immortal::HEALTH_NO_REGEN, 1);
         load(&mut w, c, &[health_element(40.0, 5.0, 20.0)], &[], &[]);
         assert_eq!(
-            w.get(c).unwrap().state.get(crate::world::creature::HEALTH_NO_REGEN),
+            w.get(c)
+                .unwrap()
+                .state
+                .get(crate::world::creature::immortal::HEALTH_NO_REGEN),
             Some(&1)
         );
     }
@@ -6317,7 +6320,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .state
-            .insert(crate::world::creature::HEALTH_NO_REGEN, 1);
+            .insert(crate::world::creature::immortal::HEALTH_NO_REGEN, 1);
         assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((3, 9)));
         restore_regeneration(&mut w, c, WRITE_DEPLETABLE, None, None);
         assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((3, 9)));
@@ -6343,7 +6346,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .state
-            .insert(crate::world::creature::HEALTH_NO_REGEN, 1);
+            .insert(crate::world::creature::immortal::HEALTH_NO_REGEN, 1);
         assert_eq!(saved(&w), without);
     }
 
@@ -7437,7 +7440,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .state
-            .insert(crate::world::creature::HEALTH_NO_REGEN, 1);
+            .insert(crate::world::creature::immortal::HEALTH_NO_REGEN, 1);
         update_regeneration(&mut w, c, 3.5);
         assert_eq!(health(&w, c), 10.0);
         assert_eq!(mana(&w, c), 53.0);

@@ -392,7 +392,8 @@ mod tests {
     /// by the music system's gate, and with a theme it plays at once.
     #[test]
     fn a_credits_track_with_no_theme_playing_does_nothing() {
-        use paragon_core::audio::{PlayTrack, play_track};
+        use paragon_core::audio::music_controller::PlayTrack;
+        use paragon_core::audio::music_controller::play_track;
         for chargen in [false, true] {
             let (_, _, delay) = track(&start_credits_music(false, chargen)).expect("a track");
             assert_eq!(play_track(false, delay), PlayTrack::Refused);

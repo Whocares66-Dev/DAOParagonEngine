@@ -640,7 +640,7 @@ pub fn placeable_update_turn(
 ///   CALL at 0x00750C39); nothing else writes it but the copy (0x00752373). So `door` is whether the placeable is a
 ///   registered door ([`crate::world::rooms::door_of`], which reads the install's state table and so is the host's to ask):
 ///   a placeable with RoomIDs that is no door goes by the room it stands in.
-/// - The flag (slot +0x134, `CCPlaceable::SetShownInRoom` 0x0074BDC0, [`crate::world::creature::set_shown_in_room`]): set for a state other
+/// - The flag (slot +0x134, `CCPlaceable::SetShownInRoom` 0x0074BDC0, [`crate::world::creature::room_visibility::set_shown_in_room`]): set for a state other
 ///   than 0 (0x0074D9F7), unless +0x610 is set and the placeable has no room (+0x41C null, 0x0074D9D9-0x0074D9E9), cleared
 ///   otherwise (0x0074DA10). So a placeable is drawn, and its effects emit, in a room in view or seen before.
 /// - The state stored (`SetRoomSeenState` 0x0074BDE0, CALL at 0x0074DA19; [`crate::world::rooms::room_seen_state`]), which its slot 0x1A4 asks
@@ -699,7 +699,7 @@ pub fn placeable_ai_update(
         .filter(|d| !crate::world::area::within_tolerance(*d, kept, DARKNESS_TOLERANCE));
     // 0x0074D9D9-0x0074D9E9: +0x41C is the room `stands_in` names (`SetRoom` 0x00695D10 writes both together).
     let shown = state != NEVER_SEEN && (door || stands_in.is_some());
-    crate::world::creature::set_shown_in_room(world, o, shown);
+    crate::world::creature::room_visibility::set_shown_in_room(world, o, shown);
     if let Some(p) = world.get_mut(o) {
         if let Some(d) = tint_alpha {
             p.state.insert(ROOM_DARKNESS, d.to_bits() as i32); // 0x0074D944
@@ -4484,12 +4484,12 @@ mod tests {
                     placeable_ai_update(&mut w, &vis, p, door, Some(A));
                     assert_eq!(w.get(p).unwrap().shown_in_room, shown, "door {door}, state {state}");
                     assert_eq!(
-                        crate::world::creature::shown_in_its_room(&w, &vis, p),
+                        crate::world::creature::room_visibility::shown_in_its_room(&w, &vis, p),
                         shown,
                         "drawn, state {state}"
                     );
                     assert_eq!(
-                        crate::world::creature::holder_emits(&w, Some(p)),
+                        crate::world::creature::room_visibility::holder_emits(&w, Some(p)),
                         shown,
                         "emits, state {state}"
                     );
@@ -4527,11 +4527,11 @@ mod tests {
         fn ai_update_0x0074d8c0_replaces_what_a_cut_wrote() {
             let (mut w, p) = placeable([A, B]);
             let area = w.get(p).unwrap().area;
-            crate::world::creature::suspend_for_cutscene(&mut w, area, true);
+            crate::world::creature::room_visibility::suspend_for_cutscene(&mut w, area, true);
             assert!(w.get(p).unwrap().shown_in_room);
             placeable_ai_update(&mut w, &rooms(&[(A, NEVER_SEEN), (B, NEVER_SEEN)], &[]), p, true, None);
             assert!(!w.get(p).unwrap().shown_in_room);
-            crate::world::creature::suspend_for_cutscene(&mut w, area, false);
+            crate::world::creature::room_visibility::suspend_for_cutscene(&mut w, area, false);
             placeable_ai_update(&mut w, &rooms(&[(A, IN_VIEW)], &[]), p, true, None);
             assert!(w.get(p).unwrap().shown_in_room);
         }

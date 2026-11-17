@@ -464,7 +464,7 @@ impl World {
     /// `TypeIs` 2, CALL at 0x007F30E3: [`crate::game::effects::apply::stop_type_2_visuals`]). An object the slot answers false
     /// for keeps its visuals (`JZ` at 0x007F30A1). The slot by class:
     /// - a creature's (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840,
-    ///   [`crate::world::creature::creature_should_show_interactive_effect`]) is answered from the world, so its visuals
+    ///   [`crate::world::creature::effect_queries::creature_should_show_interactive_effect`]) is answered from the world, so its visuals
     ///   are stopped here: a lootable corpse's, a live creature's never;
     /// - a placeable's (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) asks its state's primary action of the
     ///   placeable state table, which the world does not hold: one holding a valid type 2 effect has the stop asked of its
@@ -485,7 +485,9 @@ impl World {
             .collect();
         for (id, kind) in objects {
             match kind {
-                ObjectType::Creature if crate::world::creature::creature_should_show_interactive_effect(self, id) => {
+                ObjectType::Creature
+                    if crate::world::creature::effect_queries::creature_should_show_interactive_effect(self, id) =>
+                {
                     crate::game::effects::apply::stop_type_2_visuals(self, id);
                 }
                 ObjectType::Placeable if !crate::game::effects::apply::valid_type_2_effects(self, id).is_empty() => {
@@ -2220,7 +2222,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         let c = w.add(ObjectType::Creature, "corpse", "corpse", area, Vec3::ZERO);
         w.set_dead_for_test(c, true);
         w.set_money(c, 5);
-        assert!(crate::world::creature::creature_should_show_interactive_effect(w, c));
+        assert!(crate::world::creature::effect_queries::creature_should_show_interactive_effect(w, c));
         c
     }
 

@@ -575,7 +575,7 @@ impl AttackState {
         // equipped in the world, is taken in the style it was built in.
         let style = f.world.get(object).map_or(0, |o| {
             if !o.equipped.is_empty() {
-                crate::world::creature::weapon_style(o)
+                crate::world::creature::drawn_weapons::weapon_style(o)
             } else if host.built_dual_wield() {
                 STYLE_DUAL_WEAPONS
             } else {

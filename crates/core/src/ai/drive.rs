@@ -142,12 +142,12 @@ pub fn movement_mode(fighting: bool, template_drawn: bool) -> i32 {
 }
 
 /// [`movement_mode`] of a creature as it stands: whether it is in combat, and its template's `WeaponsDrawn`
-/// ([`crate::world::creature::TEMPLATE_DRAWN`]). The starts of the listed types ask it (`Commands::DriveStart` 0x00745870,
+/// ([`crate::world::creature::drawn_weapons::TEMPLATE_DRAWN`]). The starts of the listed types ask it (`Commands::DriveStart` 0x00745870,
 /// `Commands::MoveToPointsStart` 0x007457C0) and store it as their sub-action's integer 2.
 pub fn creature_movement_mode(world: &World, object: u32) -> i32 {
     let template = world.get(object).is_some_and(|o| {
         o.state
-            .get(crate::world::creature::TEMPLATE_DRAWN)
+            .get(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN)
             .copied()
             .unwrap_or(0)
             != 0
@@ -451,7 +451,7 @@ mod tests {
                 o.state.insert("combat_state", 1);
             }
             if drawn {
-                o.state.insert(crate::world::creature::TEMPLATE_DRAWN, 1);
+                o.state.insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
             }
             assert_eq!(movement_mode(combat, drawn), mode);
             steer_drive(&mut world, a, 0.0, steer(0.0, false));
@@ -819,7 +819,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .state
-            .insert(crate::world::creature::TEMPLATE_DRAWN, 1);
+            .insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
         steer_drive(&mut w, c, 0.0, steer(0.0, false));
         started(&mut w, c);
         let mut f = Functions::new(&mut w);

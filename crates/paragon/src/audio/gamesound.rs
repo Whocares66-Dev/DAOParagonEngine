@@ -163,7 +163,7 @@ fn interface_sounds(
     }
 }
 
-/// A creature's sound set (`paragon_core::world::creature::sound_set`, `ss_<name>`), the line of its entry the exe's backend plays
+/// A creature's sound set (`paragon_core::world::creature::set_sound_set::sound_set`, `ss_<name>`), the line of its entry the exe's backend plays
 /// (`ForScript_PlaySoundSet` 0x006B5740, ported as `paragon_core::audio::sound_set::choose_line`: the shuffle bag, the
 /// probability, the rolls): `sst_<set>` says how many lines the entry has, `sse_<set>` row entry * 100 + i the talk-table
 /// string of line i; the voice is `<set>/VO/<strref>_m`. Answers the set and the line's string reference.
@@ -177,7 +177,7 @@ fn sound_set_line(
 ) -> Option<(String, u32)> {
     // The creature's own set (+0x96C: its template's, SetSoundSet's or a save's; paragon-core's creature.rs), not empty
     // (`for_script_play_sound_set_gate`).
-    let set = paragon_core::world::creature::sound_set(world, creature)
+    let set = paragon_core::world::creature::set_sound_set::sound_set(world, creature)
         .trim()
         .to_ascii_lowercase();
     let count = install.table_number(&format!("sst_{set}.gda"), entry, "Count").ok()? as i32;
@@ -192,7 +192,7 @@ fn sound_set_line(
         lines: (0..count.max(0)).map(|i| strid(entry * 100 + i)).collect(),
         override_probability: probability,
         // The creature's byte +0x969, read at 0x006B59B7 when the probability argument is 0.
-        ignores_probabilities: paragon_core::world::creature::ignores_2da_probabilities(world, creature),
+        ignores_probabilities: paragon_core::world::creature::set_sound_set::ignores_2da_probabilities(world, creature),
         type_probability: install
             .table_number("ss_types.gda", entry, "Probability")
             .ok()
@@ -335,7 +335,7 @@ fn cutscene_sounds(
             // The cut let go (each `ActionSound`'s destructor, 0x007D91A0): stopped where the player's +0x1B4 is set, else
             // left to play out, the cut's no more: a later cut does not move, seek or stop them.
             crate::conversation::cutscene::CutsceneSound::Release { stop } => {
-                let stopped = paragon_core::conversation::cutscene::action_sound_destructor(
+                let stopped = paragon_core::conversation::cutscene::actions::action_sound_destructor(
                     &mut kept.0,
                     *stop,
                     |&(_, looping, _)| looping,
@@ -389,7 +389,7 @@ fn script_requests(
                 let lower = set.to_ascii_lowercase();
                 bags.load_project(lower.trim(), mixer.bank.project(&lower).is_some());
                 if load_sound_set(&mixer.bank, &lower) {
-                    paragon_core::world::creature::set_ignores_2da_probabilities(&mut world.0, creature); // 0x006BD1ED
+                    paragon_core::world::creature::set_sound_set::set_ignores_2da_probabilities(&mut world.0, creature); // 0x006BD1ED
                 }
             }
         }
@@ -421,7 +421,7 @@ fn script_requests(
                         min: e.event().min_distance,
                         max,
                         envelope: part.distance_envelope().cloned(),
-                        occludable: paragon_core::audio::occludable_category(&spec.category),
+                        occludable: paragon_core::audio::occlusion::occludable_category(&spec.category),
                         scale: 1.0,
                         custom_rolloff: e.event().mode & MODE_CUSTOM_ROLLOFF != 0,
                         relative: e.event().mode & MODE_HEAD_RELATIVE != 0,
@@ -476,7 +476,7 @@ fn script_requests(
                     entry,
                     force,
                     voice_playing,
-                    paragon_core::world::creature::sound_set(&world.0, creature),
+                    paragon_core::world::creature::set_sound_set::sound_set(&world.0, creature),
                 ) else {
                     continue;
                 };
@@ -543,7 +543,7 @@ fn script_requests(
                 // wave of the line's name; played as the event at the creature (PlayVO's event path, 0x0069FE50).
                 // `PlayVoice` keeping the previous voice (the 1 pushed at 0x0069FF40), which a forced line stopped above
                 // (an unforced one was turned away while it played, 0x006B57B6).
-                let order = paragon_core::audio::play_voice(
+                let order = paragon_core::audio::voice_play::play_voice(
                     true,
                     voice_playing && !voice.stop_previous,
                     mixer.bank.event(&voice.event).is_some(),

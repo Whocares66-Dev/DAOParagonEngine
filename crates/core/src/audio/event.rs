@@ -162,7 +162,7 @@ pub struct MusicOrder {
 /// The order a parameter's name carries, none for a name that is no `#music:` order, as `ParseEventParameters` (0x005B9750)
 /// reads `#music:<track>[,<n>[,<ms>]]` onto the instance; `delay` is the instance's delay (+0xB8) before it.
 ///
-/// The first comma's place in the order's rest ([`super::order_rest`]) is found before the rest's spaces are removed
+/// The first comma's place in the order's rest ([`crate::audio::mixer::order_rest`]) is found before the rest's spaces are removed
 /// (0x005B9D90, then `ReplaceAll` at 0x005B9DDA), and the track (+0x98) is as many characters of the spaceless rest
 /// (`Left` at 0x005B9E14; all of it where there is no comma, INFERRED as for the duck's category), so a space before the
 /// comma keeps as many characters past it. The hand-back to `main` (+0xB4) is cleared (0x005B9E51) and, past the first comma
@@ -171,9 +171,9 @@ pub struct MusicOrder {
 /// 0x005B9EE1 and 0x005B9F15). Past the next comma the number there (`ForScript_StringToFloat`, [`crate::scripting::strings::wcstod_f32`]) times
 /// 0.001 (0x00AE7118) is the delay in seconds; with no comma there the delay is left as it was (0x005B9F87).
 pub fn parse_music_order(name: &str, delay: f32) -> Option<MusicOrder> {
-    let rest = super::order_rest(name, super::MUSIC_PREFIX)?;
+    let rest = crate::audio::mixer::order_rest(name, crate::audio::mixer::MUSIC_PREFIX)?;
     let cut = rest.chars().position(|c| c == ',');
-    let spaceless = super::without_spaces(rest);
+    let spaceless = crate::audio::mixer::without_spaces(rest);
     let track: String = match cut {
         Some(n) => spaceless.chars().take(n).collect(),
         None => spaceless.clone(),
@@ -182,11 +182,12 @@ pub fn parse_music_order(name: &str, delay: f32) -> Option<MusicOrder> {
     let mut return_to_main = false;
     if let Some(i) = field.find(',') {
         field = &field[i + 1..];
-        return_to_main =
-            crate::scripting::strings::wcstol(field) >= 1 && track != super::COMBAT_TRACK && track != super::MAIN_TRACK;
+        return_to_main = crate::scripting::strings::wcstol(field) >= 1
+            && track != crate::audio::music_ducks::COMBAT_TRACK
+            && track != crate::audio::music_ducks::MAIN_TRACK;
     }
     let delay = field.find(',').map_or(delay, |i| {
-        crate::scripting::strings::wcstod_f32(&field[i + 1..]) * super::MS_TO_SECONDS
+        crate::scripting::strings::wcstod_f32(&field[i + 1..]) * crate::audio::ducking::MS_TO_SECONDS
     });
     Some(MusicOrder {
         track,
@@ -326,8 +327,8 @@ mod tests {
         assert!(!back("#music:stinger,-1"));
         assert!(!back("#music:stinger,x"));
         assert!(!back("#music:stinger"));
-        assert!(!back(&format!("#music:{},1", crate::audio::COMBAT_TRACK)));
-        assert!(!back(&format!("#music:{},1", crate::audio::MAIN_TRACK)));
+        assert!(!back(&format!("#music:{},1", crate::audio::music_ducks::COMBAT_TRACK)));
+        assert!(!back(&format!("#music:{},1", crate::audio::music_ducks::MAIN_TRACK)));
         assert!(back("#music:Main,1"), "the compare is case-sensitive");
         assert!(back("#music:COMBAT,2"));
     }
@@ -353,7 +354,7 @@ mod tests {
             Some(MusicOrder {
                 track: "stinger".into(),
                 return_to_main: true,
-                delay: 500.0 * crate::audio::MS_TO_SECONDS
+                delay: 500.0 * crate::audio::ducking::MS_TO_SECONDS
             })
         );
         assert_eq!(start_track(["#music:"].into_iter()), None);
@@ -374,7 +375,7 @@ mod tests {
         let order = start_track(["#music:first,0,250", "#music:second,1"].into_iter()).unwrap();
         assert_eq!(
             (order.track.as_str(), order.return_to_main, order.delay),
-            ("second", true, 250.0 * crate::audio::MS_TO_SECONDS)
+            ("second", true, 250.0 * crate::audio::ducking::MS_TO_SECONDS)
         );
         assert_eq!(start_track(["#music:first,1", "#music:"].into_iter()), None);
     }

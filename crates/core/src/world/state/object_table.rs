@@ -321,7 +321,7 @@ impl World {
         if o.kind == ObjectType::Creature
             && let Some(set) = o
                 .strings
-                .get(crate::world::creature::SOUND_SET)
+                .get(crate::world::creature::set_sound_set::SOUND_SET)
                 .filter(|s| !s.is_empty())
         {
             self.sound_set_unloads.push((self.sound_set_loads.len(), set.clone()));

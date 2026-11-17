@@ -158,7 +158,7 @@ pub(super) fn follow_dialogue(
                     world
                         .0
                         .keep_out
-                        .from_stage(paragon_core::conversation::cutscene::stage_bounds(
+                        .from_stage(paragon_core::conversation::cutscene::cut_player::stage_bounds(
                             &points,
                             at.core(),
                             turn,

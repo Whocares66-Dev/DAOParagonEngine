@@ -12,7 +12,7 @@
 //! - the engine's own in `audio_categories/ducking`, by the game mode as it changes (0x005BD220): `OnDeath` from the
 //!   death mode's start to its end, `OnCutscene` through a conversation or a cutscene (one for both, running on between
 //!   them), by the pause (0x005D6740) `OnGamePause` from a pause begun in explore, combat, death, conversation or
-//!   cutscene to the unpause (`paragon_core::audio::Ducking::set_paused`),
+//!   cutscene to the unpause (`paragon_core::audio::ducking::Ducking::set_paused`),
 //!   `OnGameLoading` through a load (the exe's own spelling, the string at 0x00AFEF60; the bank's event is found by
 //!   `SoundBank::event`, which compares paths ignoring ASCII case),
 //!   and by the music's track as it changes (0x005BCCD0) `OnExploreMusic` from when `main` sounds, `OnCombatMusic`
@@ -23,7 +23,7 @@
 //!   the music by 60 dB and the ambience by 45), the scripts' PlaySound, the effects', creatures' and sound objects'.
 //!
 //! A duck reaches its category's direct children too, and one with no category name every category
-//! (`paragon_core::audio::duck_gain`, 0x005C3A80). The duck's pitch is not kept (`paragon_core::audio::parse_duck_order`
+//! (`paragon_core::audio::categories::duck_gain`, 0x005C3A80). The duck's pitch is not kept (`paragon_core::audio::ducking::parse_duck_order`
 //! says why: no event the game plays has one).
 //!
 //! Not done: the `CategoryDucking` events by their counts (0x005BD486: each of the map at +0xF4 started while its count is
@@ -32,10 +32,11 @@
 use crate::audio::mixer::{Mixer, VoiceId};
 use crate::audio::soundbank::EventRef;
 use bevy::prelude::*;
-use paragon_core::audio::{DuckOrder, parse_duck_order};
+use paragon_core::audio::ducking::DuckOrder;
+use paragon_core::audio::ducking::parse_duck_order;
 
 /// The `#duck:` orders of an event's parameters (0x005B9750): the fields ×0.001 to seconds, the dB to a gain by
-/// `Audio::DecibelsToGain` (0x005B6110, `paragon_core::audio::decibels_to_gain`).
+/// `Audio::DecibelsToGain` (0x005B6110, `paragon_core::audio::event_properties::decibels_to_gain`).
 fn orders(event: &EventRef) -> Vec<DuckOrder> {
     event
         .event()
@@ -49,16 +50,16 @@ fn orders(event: &EventRef) -> Vec<DuckOrder> {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Source {
     /// An instance of an event the manager played (the game modes', the pause's and the music's ducking events), by its
-    /// number in [`paragon_core::audio::MusicDucks`], and its path.
+    /// number in [`paragon_core::audio::music_ducks::MusicDucks`], and its path.
     Music(u32, &'static str),
     Event(VoiceId),
 }
 
-/// The ducks running, by their source, each with its envelopes ([`paragon_core::audio::Ducking`]). The pause's
+/// The ducks running, by their source, each with its envelopes ([`paragon_core::audio::ducking::Ducking`]). The pause's
 /// `OnGamePause` is played and stopped in it as the game's pause flag changes (`CClientExoApp::SetPaused` 0x005D6740,
 /// mixer.rs `track_mode`).
 #[derive(Resource, Default)]
-pub struct Ducking(pub(crate) paragon_core::audio::Ducking<Source>);
+pub struct Ducking(pub(crate) paragon_core::audio::ducking::Ducking<Source>);
 
 pub struct DuckingPlugin;
 

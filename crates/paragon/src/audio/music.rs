@@ -25,10 +25,14 @@ use crate::scripting::ScriptWorld;
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::audio::event::Repeat;
-use paragon_core::audio::{MusicStateOrder, PlayTrack, play_track, set_music_intensity};
-use paragon_core::audio::{
-    SetTheme, set_theme, set_track_clears_hand_back as clears_hand_back, set_track_is_repeat as is_repeat,
-};
+use paragon_core::audio::music_controller::PlayTrack;
+use paragon_core::audio::music_controller::SetTheme;
+use paragon_core::audio::music_controller::play_track;
+use paragon_core::audio::music_controller::set_theme;
+use paragon_core::audio::music_controller::set_track_clears_hand_back as clears_hand_back;
+use paragon_core::audio::music_controller::set_track_is_repeat as is_repeat;
+use paragon_core::audio::music_volume_trigger::MusicStateOrder;
+use paragon_core::audio::music_volume_trigger::set_music_intensity;
 use paragon_core::gui::GameMode;
 use std::collections::HashSet;
 
@@ -63,7 +67,7 @@ struct Region {
     tag: String,
     outline: Vec<Vec2>,
     /// The trigger's states and delays and its inside byte (+0x520), `CCTriggerAudioMusicVolume`.
-    trigger: paragon_core::audio::MusicVolumeTrigger,
+    trigger: paragon_core::audio::music_volume_trigger::MusicVolumeTrigger,
 }
 
 struct Playing {
@@ -155,14 +159,14 @@ fn area_theme(shown: Res<crate::world::level::AreaToShow>, mut music: ResMut<Mus
             // A save's trigger holds its delays in seconds already (0x0079AAA0 reads floats); the file's are milliseconds.
             trigger: t.saved_music.map_or_else(
                 || {
-                    paragon_core::audio::MusicVolumeTrigger::from_file(
+                    paragon_core::audio::music_volume_trigger::MusicVolumeTrigger::from_file(
                         t.music.enter_state,
                         t.music.exit_state,
                         t.music.enter_delay_ms,
                         t.music.exit_delay_ms,
                     )
                 },
-                |m| paragon_core::audio::MusicVolumeTrigger {
+                |m| paragon_core::audio::music_volume_trigger::MusicVolumeTrigger {
                     enter_state: m.enter_state,
                     exit_state: m.exit_state,
                     enter_delay_s: m.enter_delay_s,
@@ -394,7 +398,7 @@ fn state_change(time: Res<Time>, world: Res<ScriptWorld>, mut music: ResMut<Musi
 impl Music {
     /// The music regions' states as they stand, by the trigger's index among the area's, for a save
     /// (`CCTriggerAudioMusicVolume`'s writer 0x00799FA0: both states and both delays, in seconds).
-    pub fn saved_regions(&self) -> Vec<(usize, paragon_core::audio::MusicVolumeTrigger)> {
+    pub fn saved_regions(&self) -> Vec<(usize, paragon_core::audio::music_volume_trigger::MusicVolumeTrigger)> {
         self.regions.iter().map(|r| (r.index, r.trigger)).collect()
     }
 
@@ -947,7 +951,7 @@ mod tests {
         assert_eq!(t.set_state(7), None);
         assert_eq!(
             t.enter(true),
-            Some(paragon_core::audio::MusicStateOrder { state: 7, delay_s: 1.5 })
+            Some(paragon_core::audio::music_volume_trigger::MusicStateOrder { state: 7, delay_s: 1.5 })
         );
     }
 }

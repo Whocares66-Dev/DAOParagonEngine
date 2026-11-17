@@ -6,10 +6,17 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{
-    AFTER_LAST, ActionKind, AppliedGad, BEFORE_FIRST, CrossingActor, Extended, OFFSET_FADE, Placed, Realign, Vertex,
-};
+use super::OFFSET_FADE;
 use crate::ai::pathfinding::grid::WalkGrid;
+use crate::conversation::cutscene::actions::ActionKind;
+use crate::conversation::cutscene::actions::AppliedGad;
+use crate::conversation::cutscene::actor::AFTER_LAST;
+use crate::conversation::cutscene::actor::BEFORE_FIRST;
+use crate::conversation::cutscene::actor_gads::Extended;
+use crate::conversation::cutscene::actor_gads::Placed;
+use crate::conversation::cutscene::actor_realign::CrossingActor;
+use crate::conversation::cutscene::actor_realign::Realign;
+use crate::conversation::cutscene::curve::Vertex;
 use crate::math::angle::degrees_to_radians;
 use crate::math::{Quat, Vec3};
 use crate::rendering::light_group::{CutActorSubset, NO_CELL_SUBSET};
@@ -66,7 +73,7 @@ pub struct Action {
     pub category: u8,
     pub start: f32,
     pub stop: f32,
-    /// Its curves' vertices, for a track's slope ([`super::slope_at`]); a curve's value is the host's ([`Host::value`]).
+    /// Its curves' vertices, for a track's slope ([`crate::conversation::cutscene::curve::slope_at`]); a curve's value is the host's ([`Host::value`]).
     pub curves: Vec<Vec<Vertex>>,
     pub tag: String,
     pub look_at: String,
@@ -194,9 +201,9 @@ pub struct ActorState {
     /// update), so the model keeps it after the cut.
     pub cloth_physics: Option<bool>,
     /// Its pose machinery (+0x450 to +0x4D8): the clips `UpdateFollowerAniHack` (0x007D6140) plays and their timing, as the
-    /// constructor and the bind leave them ([`super::PoseTimer`]), the transition's length taken at the actor's first crossing
+    /// constructor and the bind leave them ([`crate::conversation::cutscene::follower_ani_hack::PoseTimer`]), the transition's length taken at the actor's first crossing
     /// of category 20 (`UpdateBetweenCategories` 0x007D8610, 0x007D863B).
-    pub pose: super::PoseTimer,
+    pub pose: crate::conversation::cutscene::follower_ani_hack::PoseTimer,
     /// The pose loop has been played (+0x4DC, set by its first `PlayOrUpdateAnimation` 0x007CE330, at 0x007D6527).
     pub pose_loop_begun: bool,
     /// The look-at flags `RealignOrientation` keeps for it (`Actor` +0x15E to +0x162).
@@ -220,14 +227,14 @@ pub struct ActorState {
     ///
     /// Left: 0x007D0E68, the step made the rest of the time (`t` less the applied time) where the player's +0x118 is set and
     /// +0x11E clear: both bytes are written by the player's constructors alone, as 0 (0x007E2844, 0x007E285E;
-    /// [`super::wants_substeps`]). 0x007D0DCF, the target's counter +0x164 raised and `GetModelPlacement`'s reset passed, with
+    /// [`crate::conversation::cutscene::actor::wants_substeps`]). 0x007D0DCF, the target's counter +0x164 raised and `GetModelPlacement`'s reset passed, with
     /// the player's +0x11E set: the same byte, never set.
     pub head_steps: Vec<f32>,
 }
 
 /// The player's own state the actions set: the active camera (+0x1D8), the SetFog whose fog is on the atmosphere's override
 /// (its actor and action; the host has the fog's values), and the conversation's offset (+0x80) as the cut leaves it. The
-/// subtitle is a line's first run's, not the step's ([`super::action_speak_line_update`]).
+/// subtitle is a line's first run's, not the step's ([`crate::conversation::cutscene::actions::action_speak_line_update`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlayerState {
     pub camera_id: Option<u32>,
@@ -316,7 +323,7 @@ pub fn snap_to_walkmesh(place: Vec3, trace: impl Fn(Vec3, f32) -> Option<f32>) -
 /// snapped z less the place's, 0x007DC913), 0 where it meets no ground (0x007DC927). The world position is the stage's
 /// position plus the stage-local place turned by the stage's orientation (`RotateVector` 0x007DC8D0, `ADDPS` 0x007DC8DB).
 pub fn get_ground_delta(local: Vec3, stage: (Vec3, Quat), trace: impl Fn(Vec3, f32) -> Option<f32>) -> f32 {
-    let at = super::set_stage_place(local, stage.0, stage.1);
+    let at = crate::conversation::cutscene::actor::set_stage_place(local, stage.0, stage.1);
     snap_to_walkmesh(at, trace).map_or(0.0, |snapped| snapped.z - at.z)
 }
 
@@ -339,7 +346,7 @@ pub fn set_model_place(ctx: &Ctx, a: usize, state: &mut ActorState) {
 /// curves' values, O the actor's origin and S the stage.
 pub fn track_position(actor: &Actor, c: Vec3, stage: (Vec3, Quat)) -> Vec3 {
     let local = actor.origin_position + actor.origin_orientation.rotate(c);
-    super::set_stage_place(local, stage.0, stage.1)
+    crate::conversation::cutscene::actor::set_stage_place(local, stage.0, stage.1)
 }
 
 /// How an orientation track turns its actor (`SetStageLocalOrientation` 0x007CF6B0): S.q O.q and the yaw, pitch and roll
@@ -351,7 +358,12 @@ pub fn track_orientation(actor: &Actor, angles: Vec3, stage: (Vec3, Quat)) -> Qu
 /// The velocity a position track (MoveSpline) stores on its actor (0x007D32F0, actor +0x70): its three curves' slopes at
 /// the cut's time.
 pub fn track_velocity(track: &Action, time: f32) -> Vec3 {
-    let slope = |i: usize| track.curves.get(i).map_or(0.0, |c| super::slope_at(c, time));
+    let slope = |i: usize| {
+        track
+            .curves
+            .get(i)
+            .map_or(0.0, |c| crate::conversation::cutscene::curve::slope_at(c, time))
+    };
     Vec3::new(slope(0), slope(1), slope(2))
 }
 
@@ -397,10 +409,10 @@ pub fn jump_to_place_pose(
 
 /// `Actor::Advance` (0x007DA1E0) at one time: every action in the actor's list in the file's order, each entered from the
 /// category of the one before it (`UpdateBetweenCategories` 0x007D8610, called at 0x007DA354 before the liveness test, so
-/// a live action or not), the live ones ([`super::live`], the tests at 0x007DA382..0x007DA3D5) updated with their local
+/// a live action or not), the live ones ([`crate::conversation::cutscene::actor::live`], the tests at 0x007DA382..0x007DA3D5) updated with their local
 /// time (`t - start`, 0x007DA468, slot 1), and one last crossing to 0x7FFFFFFF after the list (0x007DA4DC). `play_all` is the step's flag: clear (a seek), it leaves
 /// out the actions that answer true to slot 0x18 (the flag's nonzero test at 0x007DA3DF, the slot's call at 0x007DA40F,
-/// [`super::skips_when_seeking`]). Only the actions that set an actor's place, turn, look, camera, visibility or weapons
+/// [`crate::conversation::cutscene::actor::skips_when_seeking`]). Only the actions that set an actor's place, turn, look, camera, visibility or weapons
 /// are updated here: sounds, voices and their subtitles, movies and faces are begun by the host, and an animation's clips
 /// are the host's. `positions` are every actor's place as the step has it (for a camera target).
 ///
@@ -432,7 +444,9 @@ pub fn advance(
         let to = i32::from(x.category);
         update_between_categories(ctx, a, (from, to), time, positions, state, player);
         from = to;
-        if super::live(x.start, x.stop, time) && (play_all || !super::skips_when_seeking(x.kind_type)) {
+        if crate::conversation::cutscene::actor::live(x.start, x.stop, time)
+            && (play_all || !crate::conversation::cutscene::actor::skips_when_seeking(x.kind_type))
+        {
             update_action(ctx, a, n, time, state, player);
             // The update done, the action is no longer on its first (`Advance` stores 0 at +0x14, 0x007DA4AA).
             state.updated.insert(n);
@@ -452,14 +466,14 @@ pub fn update_between_categories(
     state: &mut ActorState,
     player: &mut PlayerState,
 ) {
-    let (gads, offset) = super::crossings(from, to);
+    let (gads, offset) = crate::conversation::cutscene::actor::crossings(from, to);
     if gads {
         // `UpdateFollowerAniHack` (0x007D6140, called at 0x007D863B) for an actor with a pose (+0x450, the file's, as
-        // [`super::follower_pose_end`] reads it): with a transition clip named and no length yet it takes the clip's
+        // [`crate::conversation::cutscene::actor::follower_pose_end`] reads it): with a transition clip named and no length yet it takes the clip's
         // (0x007D6179-0x007D622C), a clip of no length or none in the tree emptying the name, so the loop takes over at
         // once (0x007D6241-0x007D6259); it drops the clips not covering the time (`RemoveAnimationsNotCovering` CALL
-        // 0x007D6279) and leaves its look-at flags ([`super::follower_realign`]). The clips it plays are the host's
-        // ([`super::follower_pose_step`]).
+        // 0x007D6279) and leaves its look-at flags ([`crate::conversation::cutscene::follower_ani_hack::follower_realign`]). The clips it plays are the host's
+        // ([`crate::conversation::cutscene::follower_ani_hack::follower_pose_step`]).
         if ctx.actors[a].pose.is_some() {
             if state.pose.length == 0.0
                 && state.pose.transition
@@ -477,7 +491,7 @@ pub fn update_between_categories(
                 // The loop's offset zeroed once an entering clip is named (0x007D6460).
                 state.pose.offset = 0.0;
             }
-            let reset = super::follower_realign(
+            let reset = crate::conversation::cutscene::follower_ani_hack::follower_realign(
                 t,
                 &state.pose,
                 state.pose_loop_begun,
@@ -507,8 +521,8 @@ pub fn update_between_categories(
             ctx.seeking,
             CrossingActor {
                 has_look_at: ctx.has_look_at[a],
-                has_headtracking: super::has_headtracking_action(&kinds),
-                realign_cont_at: super::has_realign_cont_at(&tracks, t),
+                has_headtracking: crate::conversation::cutscene::actor_realign::has_headtracking_action(&kinds),
+                realign_cont_at: crate::conversation::cutscene::actor_realign::has_realign_cont_at(&tracks, t),
                 // +0x454 and +0x458 as the bind left them (`UpdatePoseTransition` 0x007CE490, `ApplyFollowerAniHack`
                 // 0x007E33C0).
                 pose: state.pose.pose,
@@ -525,7 +539,7 @@ pub fn update_between_categories(
 
 /// A clip's delta turned as the engine turns it before it is added or stored (`RotateGadDelta` 0x007D3C80): by the
 /// actor's own orientation when it is the cut's henchman, then by the product of the extended GADs' orientations that
-/// were applied directly ([`super::get_extended_gad_orientation`] 0x007D3A90). The henchman's own turn is
+/// were applied directly ([`crate::conversation::cutscene::actor_gads::get_extended_gad_orientation`] 0x007D3A90). The henchman's own turn is
 /// `GetStageLocalOrientation` applied to the vector first (0x007D3CA7), read off the model (`GetOrientation`
 /// 0x007CDEA0): how the actor stands turned ([`standing`]), whether or not a track or action has set its turn yet. The
 /// henchman is taken to be the actor the cut's CutsceneHenchmanTag names: that the player's +0x22C holds that actor is
@@ -534,9 +548,9 @@ pub fn rotate_gad_delta(ctx: &Ctx, a: usize, state: &ActorState, delta: Vec3) ->
     let mut delta = delta;
     if ctx.henchman == Some(a) {
         let (_, own) = standing(ctx, a, state);
-        delta = super::get_stage_local_orientation(own, ctx.stage.1).rotate(delta);
+        delta = crate::conversation::cutscene::actor::get_stage_local_orientation(own, ctx.stage.1).rotate(delta);
     }
-    super::get_extended_gad_orientation(&state.extended).rotate(delta)
+    crate::conversation::cutscene::actor_gads::get_extended_gad_orientation(&state.extended).rotate(delta)
 }
 
 /// `ActionPlayAnimation::Update` (0x007DB400) as it bears on the actor's place: the action's applied travel reset (CALL
@@ -564,7 +578,7 @@ pub fn remove_animations_not_covering(ctx: &Ctx, a: usize, state: &mut ActorStat
     let mut kept = Vec::with_capacity(state.recorded.len());
     for m in std::mem::take(&mut state.recorded) {
         let Some(y) = actions.get(m) else { continue };
-        if super::covers(y.start, y.stop, t) {
+        if crate::conversation::cutscene::actor::covers(y.start, y.stop, t) {
             kept.push(m);
             continue;
         }
@@ -580,7 +594,7 @@ pub fn remove_animations_not_covering(ctx: &Ctx, a: usize, state: &mut ActorStat
         };
         let place = state.position.unwrap_or(Vec3::ZERO);
         let orientation = state.orientation.unwrap_or(Quat::IDENTITY);
-        if let Some((p, o)) = super::undo_applied_gad(&g, place, orientation) {
+        if let Some((p, o)) = crate::conversation::cutscene::actions::undo_applied_gad(&g, place, orientation) {
             if state.position.is_some() {
                 state.position = Some(p);
                 set_model_place(ctx, a, state); // UndoAppliedGad's SetStagePlace
@@ -647,19 +661,23 @@ pub fn gad_update(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState)
     let moved = q.rotate(delta);
     let (place, turn) = standing(ctx, a, state);
     // GetStageLocalPosition (CALL 0x007D939E) plus the delta (`ADDPS` at 0x007D93B5), set back by SetStagePlace.
-    let local_place = super::get_stage_local_position(place, s, q);
-    state.position = Some(super::set_stage_place(local_place + delta, s, q));
+    let local_place = crate::conversation::cutscene::actor::get_stage_local_position(place, s, q);
+    state.position = Some(crate::conversation::cutscene::actor::set_stage_place(
+        local_place + delta,
+        s,
+        q,
+    ));
     set_model_place(ctx, a, state); // ApplyGadStep's SetStagePlace CALL 0x007D93BD
     // GetStageLocalOrientation (CALL 0x007D93D1) times the key (`Multiply` CALL 0x007D93DC, the local turn first), set
     // back by SetStageLocalOrientation (CALL 0x007D93E8, storeBase 0).
-    let local_turn = super::get_stage_local_orientation(turn, q) * orientation;
+    let local_turn = crate::conversation::cutscene::actor::get_stage_local_orientation(turn, q) * orientation;
     state.orientation = Some(q * local_turn);
     // The step's travel kept as the action's applied record (+0x90, +0xA0), which an undo takes back.
     state.applied.insert(n, (moved, orientation));
 }
 
 /// The crossing of category 20 (`UpdateBetweenCategories` 0x007D8610 -> `ApplyExtendedGads` 0x007D84A0 at 0x007D8642,
-/// then `ApplyBlendGads` 0x007D8240 at 0x007D8649): [`super::cross_twenty`] over the actor's extended and blend lists.
+/// then `ApplyBlendGads` 0x007D8240 at 0x007D8649): [`crate::conversation::cutscene::actor_gads::cross_twenty`] over the actor's extended and blend lists.
 /// Both start from where the actor stands ([`standing`]: the model's place and turn, as `GetStageLocalPosition` and
 /// `GetStageLocalOrientation` read them, ApplyBlendGads' CALL 0x007D842A and 0x007D8456), and an entry applied sets both
 /// (`SetStagePlace` and `SetStageLocalOrientation`), so an actor no track has placed yet moves from its bound or drawn pose.
@@ -667,7 +685,8 @@ pub fn cross_twenty(ctx: &Ctx, a: usize, state: &mut ActorState) {
     let mut blend = std::mem::take(&mut state.blend);
     let (position, orientation) = standing(ctx, a, state);
     let mut placed = Some(Placed { position, orientation });
-    let moved = super::cross_twenty(&mut placed, ctx.stage.1, &state.extended, &mut blend);
+    let moved =
+        crate::conversation::cutscene::actor_gads::cross_twenty(&mut placed, ctx.stage.1, &state.extended, &mut blend);
     if moved && let Some(placed) = placed {
         state.position = Some(placed.position);
         set_model_place(ctx, a, state); // ApplyExtendedGads' SetStagePlace CALL 0x007D859C, ApplyBlendGads' 0x007D8448
@@ -679,7 +698,7 @@ pub fn cross_twenty(ctx: &Ctx, a: usize, state: &mut ActorState) {
 ///
 /// An actor with a camera target (+0x80) is turned toward it first (0x007D8740..0x007D87F0): the unit vector to the
 /// target's place in the stage's frame gives its yaw and pitch, its roll kept from its own stage-local turn, and that is
-/// its turn (`SetStageLocalOrientation`, [`super::camera_target_turn`]), before the offset below turns it further (the
+/// its turn (`SetStageLocalOrientation`, [`crate::conversation::cutscene::actor::camera_target_turn`]), before the offset below turns it further (the
 /// offset's multiply is after the re-aim's store, 0x007D8811). Both places and the turn are the models' ([`standing`]):
 /// an actor or a target no action has placed yet stands where it was bound or drawn. A target id no actor has
 /// (`FindActorById` null, 0x007D8769) leaves the turn.
@@ -706,11 +725,12 @@ pub fn cross_fifty(
         // Both places through `GetStageLocalPosition` (CALLs 0x007D8774 and 0x007D8780), the roll from the actor's own
         // stage-local turn (CALL 0x007D87D3): the model's, as [`standing`] reads them.
         let (own, current) = standing(ctx, a, state);
-        let local = |world: Vec3| super::get_stage_local_position(world, stage_at, stage_turn);
-        let turn = super::camera_target_turn(
+        let local =
+            |world: Vec3| crate::conversation::cutscene::actor::get_stage_local_position(world, stage_at, stage_turn);
+        let turn = crate::conversation::cutscene::actor::camera_target_turn(
             local(own),
             local(target),
-            super::get_stage_local_orientation(current, stage_turn),
+            crate::conversation::cutscene::actor::get_stage_local_orientation(current, stage_turn),
         );
         state.orientation = Some(stage_turn * turn);
     }
@@ -723,7 +743,8 @@ pub fn cross_fifty(
         // The stage-local turn (`GetStageLocalOrientation` CALL 0x007D88CE, the model's: [`standing`]) times the offset's
         // (`Multiply` CALL 0x007D88D9, the local turn first), set back by `SetStageLocalOrientation` (CALL 0x007D88E4).
         let (_, o) = standing(ctx, a, state);
-        let local_turn = super::get_stage_local_orientation(o, stage_turn) * super::euler(v.x, v.y, v.z);
+        let local_turn = crate::conversation::cutscene::actor::get_stage_local_orientation(o, stage_turn)
+            * super::euler(v.x, v.y, v.z);
         state.orientation = Some(stage_turn * local_turn);
         player.offset += v;
     }
@@ -752,7 +773,8 @@ pub fn shake(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState, play
     match x.shake_type {
         SHAKE_TURNS => {
             let (_, turn) = standing(ctx, a, state);
-            let local_turn = super::get_stage_local_orientation(turn, q) * super::euler(v.x, v.y, v.z);
+            let local_turn = crate::conversation::cutscene::actor::get_stage_local_orientation(turn, q)
+                * super::euler(v.x, v.y, v.z);
             state.orientation = Some(q * local_turn);
             // The active camera actor of a line's cut also adds the turn to the conversation's offset
             // (0x007D1025..0x007D104F), which the crossing of category 50 has just reset where the shake's category is
@@ -763,8 +785,12 @@ pub fn shake(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState, play
         }
         SHAKE_MOVES => {
             let (place, _) = standing(ctx, a, state);
-            let local_place = super::get_stage_local_position(place, s, q);
-            state.position = Some(super::set_stage_place(local_place + v, s, q));
+            let local_place = crate::conversation::cutscene::actor::get_stage_local_position(place, s, q);
+            state.position = Some(crate::conversation::cutscene::actor::set_stage_place(
+                local_place + v,
+                s,
+                q,
+            ));
             set_model_place(ctx, a, state); // SetStagePlace CALL 0x007D108A, then SetModelPlace
         }
         _ => {}
@@ -891,13 +917,13 @@ pub fn action_jump_to_place_update(ctx: &Ctx, a: usize, n: usize, state: &mut Ac
 
 /// `EC::Cutscene::Actor::ActionJumpToPlace::OnBind` (0x007CD3C0), the action's slot +0x20, which `Actor::Bind`
 /// (0x007E36B0) calls on each of the actor's actions (+0x51C, the loop at 0x007E3A35) once it is bound: a JumpToPlace
-/// that starts at or before 0 ([`super::jump_applies_at_bind`]) is updated at once (`Update(0, 0)` through slot +0x4,
+/// that starts at or before 0 ([`crate::conversation::cutscene::actions::jump_applies_at_bind`]) is updated at once (`Update(0, 0)` through slot +0x4,
 /// CALL 0x007CD3DB, [`action_jump_to_place_update`]), so the actor stands at its place and its turn before the first
 /// step. A jump that starts later is left to the step; an action of another kind is not this slot's (its own
 /// class's +0x20), and nothing is done for it here.
 pub fn action_jump_to_place_on_bind(ctx: &Ctx, a: usize, n: usize, state: &mut ActorState) {
     let x = &ctx.actors[a].actions[n];
-    if x.kind_type == JUMP_TO_PLACE && super::jump_applies_at_bind(x.start) {
+    if x.kind_type == JUMP_TO_PLACE && crate::conversation::cutscene::actions::jump_applies_at_bind(x.start) {
         action_jump_to_place_update(ctx, a, n, state);
     }
 }
@@ -929,8 +955,12 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
         // The lift is added to the stage-local place (`ADDPS` at 0x007D12AA), so it goes up the stage's z.
         AUTO_ADJUST_HEIGHT => {
             let (standing, _) = standing(ctx, a, state);
-            let local = super::get_stage_local_position(standing, s, q);
-            state.position = Some(super::set_stage_place(local + Vec3::Z * ctx.auto_lift, s, q));
+            let local = crate::conversation::cutscene::actor::get_stage_local_position(standing, s, q);
+            state.position = Some(crate::conversation::cutscene::actor::set_stage_place(
+                local + Vec3::Z * ctx.auto_lift,
+                s,
+                q,
+            ));
             set_model_place(ctx, a, state); // AutoAdjustHeight's SetStagePlace CALL 0x007D12B2
         }
         JUMP_TO_PLACE => action_jump_to_place_update(ctx, a, n, state),
@@ -958,7 +988,8 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
             let current = player
                 .camera_id
                 .and_then(|id| ctx.actors.iter().position(|a| a.id == id));
-            player.camera_id = super::make_active_camera(current, &ids, x.actor).map(|i| ctx.actors[i].id);
+            player.camera_id = crate::conversation::cutscene::actions::make_active_camera(current, &ids, x.actor)
+                .map(|i| ctx.actors[i].id);
         }
         // ActionChangeVisibility (0x007D44C0): every live update, nothing restoring it until the release.
         CHANGE_VISIBILITY => {
@@ -978,13 +1009,15 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
         SNAP_TO_WALKMESH => {
             let (p, _) = standing(ctx, a, state);
             let snapped = snap_to_walkmesh(p, |at, range| ctx.host.trace_ground_height(at, range));
-            let local = super::get_stage_local_position(p, s, q);
-            if let Some((base, local)) = super::snap_to_walkmesh(p, snapped, state.base, local) {
-                let base = super::set_stage_place(base, s, q);
+            let local = crate::conversation::cutscene::actor::get_stage_local_position(p, s, q);
+            if let Some((base, local)) =
+                crate::conversation::cutscene::actions::snap_to_walkmesh(p, snapped, state.base, local)
+            {
+                let base = crate::conversation::cutscene::actor::set_stage_place(base, s, q);
                 state.position = Some(base);
                 set_model_place(ctx, a, state); // SnapToWalkmesh's SetStagePlace CALL 0x007DCDDD
                 state.base = base;
-                state.position = Some(super::set_stage_place(local, s, q));
+                state.position = Some(crate::conversation::cutscene::actor::set_stage_place(local, s, q));
                 set_model_place(ctx, a, state); // SnapToWalkmesh's SetStagePlace CALL 0x007DCDFB
             }
         }
@@ -998,7 +1031,7 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
         SET_FOG => player.fog = x.fog.then_some((a, n)),
         // ActionLinkToActor::Update (0x007D3CF0): the model on the target's node, every live update until its length.
         LINK_TO_ACTOR => {
-            if super::link_attached(x.start, x.stop, t - x.start) {
+            if crate::conversation::cutscene::actions::link_attached(x.start, x.stop, t - x.start) {
                 // The actor's place and turn as `GetStageLocalPosition` (0x007CF640) and `GetStageLocalOrientation`
                 // (0x007CF6F0) read them off its model: where it stands.
                 // Left: the engine reads the model itself (`GetPosition` 0x007CDD30, `GetOrientation` 0x007CDEA0), which
@@ -1007,9 +1040,14 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
                 // needs the model's drawn pose a frame on, which the step does not hold.
                 let offset = x.link_use_offset.then(|| {
                     let (world, world_turn) = standing(ctx, a, state);
-                    let local = super::get_stage_local_position(world, s, q);
-                    let turn = super::get_stage_local_orientation(world_turn, q);
-                    super::link_offset(local, turn, actor.origin_position, actor.origin_orientation)
+                    let local = crate::conversation::cutscene::actor::get_stage_local_position(world, s, q);
+                    let turn = crate::conversation::cutscene::actor::get_stage_local_orientation(world_turn, q);
+                    crate::conversation::cutscene::actions::link_offset(
+                        local,
+                        turn,
+                        actor.origin_position,
+                        actor.origin_orientation,
+                    )
                 });
                 state.link = Some(Link {
                     target: x.actor,
@@ -1299,14 +1337,14 @@ mod tests {
         assert_eq!(ranges.into_inner(), vec![SNAP_NEAR_RANGE]);
     }
 
-    /// The near ray wins over ground the far ray would meet higher up: over [`super::super::trace_ground_height`] (the
+    /// The near ray wins over ground the far ray would meet higher up: over [`crate::conversation::cutscene::actor::trace_ground_height`] (the
     /// highest accepted hit below the ray's start), an actor under a floor 50 above it snaps to the ground 1 above it.
     #[test]
     fn snap_to_walkmesh_0x007da4f0_prefers_ground_within_the_near_range() {
         let ground = [(1.0, false), (50.0, false)];
         let trace = |at: Vec3, range: f32| {
             let below: Vec<(f32, bool)> = ground.iter().copied().filter(|h| h.0 <= at.z + range).collect();
-            crate::conversation::cutscene::trace_ground_height(&below)
+            crate::conversation::cutscene::actor::trace_ground_height(&below)
         };
         assert_eq!(snap_to_walkmesh(Vec3::ZERO, trace), Some(Vec3::new(0.0, 0.0, 1.0)));
         // From well above both the far ray would have found the floor, as the near one does from there.
@@ -3921,8 +3959,14 @@ mod tests {
     #[test]
     fn action_link_to_actor_update_0x007d3cf0_a_target_not_in_the_cut_links_nothing() {
         let ids = [7, TARGET];
-        assert_eq!(super::super::find_actor_by_id(&ids, TARGET), Some(1));
-        assert_eq!(super::super::find_actor_by_id(&ids, 9), None);
+        assert_eq!(
+            crate::conversation::cutscene::cut_player::find_actor_by_id(&ids, TARGET),
+            Some(1)
+        );
+        assert_eq!(
+            crate::conversation::cutscene::cut_player::find_actor_by_id(&ids, 9),
+            None
+        );
     }
 
     /// 0x007D11E8, 0x007D44C0, 0x007D1210: the player's and the actor's plain marks. A line among them sets no subtitle: that
@@ -4419,7 +4463,9 @@ mod tests {
             value: 0.0,
             ground: None,
         };
-        let run = |actor: Actor, transition_clip: Option<f32>, timer: crate::conversation::cutscene::PoseTimer| {
+        let run = |actor: Actor,
+                   transition_clip: Option<f32>,
+                   timer: crate::conversation::cutscene::follower_ani_hack::PoseTimer| {
             let actors = [actor];
             let clips = [transition_clip];
             let ctx = Ctx {
@@ -4446,7 +4492,12 @@ mod tests {
             advance(&ctx, 0, 0.0, true, &[None], &mut state, &mut PlayerState::default());
             state
         };
-        let mut transition = crate::conversation::cutscene::PoseTimer::constructed(Some(POSE), Some(BEFORE), 1.0, 1.0);
+        let mut transition = crate::conversation::cutscene::follower_ani_hack::PoseTimer::constructed(
+            Some(POSE),
+            Some(BEFORE),
+            1.0,
+            1.0,
+        );
         transition.update_pose_transition(None);
         // The transition clip's length is taken (0x007D622C).
         let state = run(posed(Some(POSE)), Some(2.5), transition);
@@ -4461,7 +4512,8 @@ mod tests {
         // Before the transition's start the entering clip plays and the loop has not begun.
         assert!(!run(posed(Some(POSE)), Some(2.5), transition).pose_loop_begun);
         // With no transition the loop plays from the first crossing.
-        let still = crate::conversation::cutscene::PoseTimer::constructed(Some(POSE), None, 0.0, 1.0);
+        let still =
+            crate::conversation::cutscene::follower_ani_hack::PoseTimer::constructed(Some(POSE), None, 0.0, 1.0);
         assert!(run(posed(Some(POSE)), Some(2.5), still).pose_loop_begun);
     }
 
@@ -4615,7 +4667,7 @@ mod tests {
         let stage = (Vec3::ZERO, Quat::from_yaw_pitch_roll(70.0, -20.0, 10.0));
         let angles = Vec3::new(30.0, 15.0, 5.0);
         let turn = track_orientation(&actor(1, Vec::new()), angles, stage);
-        let back = crate::conversation::cutscene::get_stage_local_orientation(turn, stage.1);
+        let back = crate::conversation::cutscene::actor::get_stage_local_orientation(turn, stage.1);
         assert!(
             same_turn(back, crate::conversation::cutscene::euler(angles.x, angles.y, angles.z)),
             "{back:?}"
@@ -4859,7 +4911,7 @@ mod tests {
     /// An actor placed at the origin, unturned, with one direct extended entry that moves it by +x.
     fn with_direct_entry() -> ActorState {
         ActorState {
-            extended: vec![crate::conversation::cutscene::Extended {
+            extended: vec![crate::conversation::cutscene::actor_gads::Extended {
                 position: Vec3::new(1.0, 0.0, 0.0),
                 orientation: Quat::IDENTITY,
                 weight: None,
@@ -4947,7 +4999,7 @@ mod tests {
         let entry = Quat::from_rotation_x(0.5);
         let blended = Quat::from_rotation_z(0.5);
         let mut state = ActorState {
-            extended: vec![crate::conversation::cutscene::Extended {
+            extended: vec![crate::conversation::cutscene::actor_gads::Extended {
                 position: Vec3::ZERO,
                 orientation: entry,
                 weight: None,
@@ -5041,8 +5093,8 @@ mod tests {
         assert!(state.reset_to_neutral_due);
         assert!(state.realign.offset && state.realign.skip_test && state.realign.start);
         assert!(!state.realign_due, "no head tracking: no realign");
-        let under = crate::conversation::cutscene::SEEK_NEAR as f32;
-        assert!(f64::from(under) < crate::conversation::cutscene::SEEK_NEAR);
+        let under = crate::conversation::cutscene::actor_realign::SEEK_NEAR as f32;
+        assert!(f64::from(under) < crate::conversation::cutscene::actor_realign::SEEK_NEAR);
         let mut state = posed(None, Some(3));
         cross_between(
             &actors,
@@ -5184,16 +5236,16 @@ mod tests {
             &[Some(own), Some(target)],
             (&mut state, &mut player),
         );
-        let local = |p: Vec3| crate::conversation::cutscene::get_stage_local_position(p, stage.0, stage.1);
+        let local = |p: Vec3| crate::conversation::cutscene::actor::get_stage_local_position(p, stage.0, stage.1);
         let expected = stage.1
-            * crate::conversation::cutscene::camera_target_turn(
+            * crate::conversation::cutscene::actor::camera_target_turn(
                 local(own),
                 local(target),
-                crate::conversation::cutscene::get_stage_local_orientation(rolled, stage.1),
+                crate::conversation::cutscene::actor::get_stage_local_orientation(rolled, stage.1),
             );
         let turn = state.orientation.expect("turned");
         assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
-        let local_turn = crate::conversation::cutscene::get_stage_local_orientation(turn, stage.1);
+        let local_turn = crate::conversation::cutscene::actor::get_stage_local_orientation(turn, stage.1);
         assert!((local_turn.roll() - 20.0).abs() < 1e-3, "{}", local_turn.roll());
     }
 
@@ -5418,7 +5470,7 @@ mod tests {
             &[Some(Vec3::ZERO), Some(target)],
             (&mut state, &mut player),
         );
-        let aimed = crate::conversation::cutscene::camera_target_turn(Vec3::ZERO, target, Quat::IDENTITY);
+        let aimed = crate::conversation::cutscene::actor::camera_target_turn(Vec3::ZERO, target, Quat::IDENTITY);
         let expected = aimed * crate::conversation::cutscene::euler(30.0, 0.0, 0.0);
         let turn = state.orientation.expect("turned");
         assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
@@ -6243,7 +6295,7 @@ mod tests {
             future: false,
         }];
         let mut blend = vec![(3.0, Vec3::new(4.0, 0.0, 0.0), Quat::IDENTITY)];
-        crate::conversation::cutscene::cross_twenty(&mut placed, quarter, &extended, &mut blend);
+        crate::conversation::cutscene::actor_gads::cross_twenty(&mut placed, quarter, &extended, &mut blend);
         // Live (4, 0, 0) at 3/4 and extended (0, 4, 0) at 1/4: (3, 1, 0), turned a quarter about z: (-1, 3, 0).
         let p = placed.map(|p| p.position);
         assert!(p.is_some_and(|p| near(p, Vec3::new(-1.0, 3.0, 0.0))), "{p:?}");

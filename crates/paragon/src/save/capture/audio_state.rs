@@ -111,7 +111,7 @@ impl AudioNow {
     fn of_area(
         world: &bevy::ecs::world::World,
         shown: &crate::world::area::Area,
-        music: &[(usize, paragon_core::audio::MusicVolumeTrigger)],
+        music: &[(usize, paragon_core::audio::music_volume_trigger::MusicVolumeTrigger)],
         objects: &[u32],
     ) -> Self {
         let ambience = world.get_resource::<crate::audio::ambience::Ambience>();
@@ -136,7 +136,7 @@ impl AudioNow {
                     music.iter().find(|(r, _)| *r == i).map_or_else(
                         || {
                             t.saved_music.unwrap_or_else(|| {
-                                let m = paragon_core::audio::MusicVolumeTrigger::from_file(
+                                let m = paragon_core::audio::music_volume_trigger::MusicVolumeTrigger::from_file(
                                     t.music.enter_state,
                                     t.music.exit_state,
                                     t.music.enter_delay_ms,

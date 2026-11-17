@@ -91,7 +91,7 @@ impl EventRef {
     pub fn project_name(&self) -> String {
         let path = self.path();
         let name = path.rsplit('/').next().unwrap_or(path);
-        paragon_core::audio::get_project_name(&self.asked, name)
+        paragon_core::audio::music_ducks::get_project_name(&self.asked, name)
     }
 }
 

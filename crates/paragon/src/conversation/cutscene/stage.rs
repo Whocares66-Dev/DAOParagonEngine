@@ -5,7 +5,6 @@ use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
 use daolib_sys::{ConversationLine, Cutscene, CutsceneAction};
-use paragon_core::conversation::cutscene as rules;
 use paragon_core::conversation::cutscene::step;
 
 /// The tag of the stage camera a JumpToCamera goes to (its first run, 0x007DF35F to 0x007DF45D;
@@ -49,7 +48,7 @@ pub(super) struct StageView<'a> {
 
 impl StageView<'_> {
     /// Over the actors in the player's list order, core's port of `CutscenePlayer::FindActorJumpedToPlaceAt` (0x007D0360,
-    /// [`rules::find_actor_jumped_to_place_at`]): the actor with a JumpToPlace (25) action of this tag begun by `time` that
+    /// [`paragon_core::conversation::cutscene::cut_player::find_actor_jumped_to_place_at`]): the actor with a JumpToPlace (25) action of this tag begun by `time` that
     /// stops the latest. This only gathers the stage's actors for it.
     fn jumped_to(&self, tag: &str, time: f32) -> Option<usize> {
         // `ApplyLookAtHeight` takes each place's actor so (the call at 0x007DE095).
@@ -65,15 +64,16 @@ impl StageView<'_> {
                     .collect()
             })
             .collect();
-        rules::find_actor_jumped_to_place_at(&jumps, tag, time).map(|k| self.order[k])
+        paragon_core::conversation::cutscene::cut_player::find_actor_jumped_to_place_at(&jumps, tag, time)
+            .map(|k| self.order[k])
     }
 
     /// `Actor::GetStagePlacePosition` (0x007D3600) of a tag in the world: the stage's place put by the stage's turn and place
     /// (`RotateVector` of the stage's orientation, plus its position: 0x007DC8B4..); a place the stage lacks is at its origin
-    /// (the out vector is zeroed first). The sum is core's [`rules::set_stage_place`], as `ApplyLookAtPitch` makes it
+    /// (the out vector is zeroed first). The sum is core's [`paragon_core::conversation::cutscene::actor::set_stage_place`], as `ApplyLookAtPitch` makes it
     /// (0x007DE2E3..0x007DE329).
     fn get_stage_place_position(&self, tag: &str) -> paragon_core::math::Vec3 {
-        rules::set_stage_place(
+        paragon_core::conversation::cutscene::actor::set_stage_place(
             self.stage_local_place(tag).core(),
             self.stage.0.core(),
             self.stage.1.core(),
@@ -96,8 +96,8 @@ impl StageView<'_> {
     }
 
     /// `PlaceStageCamera`'s follow-up for the camera's LookingAtType (0x007DEC12; `ApplyLookAtPitch`'s call at 0x007DEC25): type 2 pitches toward the place it looks at
-    /// (`ApplyLookAtPitch` 0x007DE220, [`rules::apply_look_at_pitch`], with LookingFrom as A and LookingAt as B, 0x007DEAF0's two
-    /// strings), type 1 and 3 lift its height (`ApplyLookAtHeight` 0x007DE060, [`rules::apply_look_at_height`], an actor's height less 1.75 at 0x007DE0BE: the primary place, then
+    /// (`ApplyLookAtPitch` 0x007DE220, [`paragon_core::conversation::cutscene::actions::apply_look_at_pitch`], with LookingFrom as A and LookingAt as B, 0x007DEAF0's two
+    /// strings), type 1 and 3 lift its height (`ApplyLookAtHeight` 0x007DE060, [`paragon_core::conversation::cutscene::actions::apply_look_at_height`], an actor's height less 1.75 at 0x007DE0BE: the primary place, then
     /// each secondary split at spaces, backslashes and colons (0x00AF0CA4's first characters, the rest unread)), anything
     /// else nothing. `time` is the action's start (+0x4), at which the actors are looked for. The pose is what the stage put:
     /// its position and orientation.
@@ -110,7 +110,7 @@ impl StageView<'_> {
     ) -> (Vec3, Quat) {
         let height_of = |tag: &str| {
             self.jumped_to(tag, time)
-                .map(|a| rules::get_height(self.heights.get(a).copied()))
+                .map(|a| paragon_core::conversation::cutscene::actor::get_height(self.heights.get(a).copied()))
         };
         match camera.looking_at_type {
             2 => {
@@ -118,10 +118,10 @@ impl StageView<'_> {
                 let (Some(height_b), Some(height_a)) = (height_of(b), height_of(a)) else {
                     return (position, orientation);
                 };
-                let (position, turn) = rules::apply_look_at_pitch(
+                let (position, turn) = paragon_core::conversation::cutscene::actions::apply_look_at_pitch(
                     position.core(),
                     orientation.core(),
-                    &rules::PitchPlaces {
+                    &paragon_core::conversation::cutscene::actions::PitchPlaces {
                         height_a,
                         ground_delta_a: self.get_ground_delta(a),
                         ground_delta_b: self.get_ground_delta(b),
@@ -133,20 +133,26 @@ impl StageView<'_> {
                 (position.glam(), turn.glam())
             }
             1 | 3 => {
-                let places: Vec<rules::LookPlace> = std::iter::once(camera.looking_at.as_str())
-                    .chain(
-                        camera
-                            .looking_at_second
-                            .split([' ', '\\', ':'])
-                            .filter(|t| !t.is_empty()),
-                    )
-                    .map(|tag| rules::LookPlace {
-                        ground_delta: self.get_ground_delta(tag),
-                        actor_height: height_of(tag),
-                    })
-                    .collect();
+                let places: Vec<paragon_core::conversation::cutscene::actions::LookPlace> =
+                    std::iter::once(camera.looking_at.as_str())
+                        .chain(
+                            camera
+                                .looking_at_second
+                                .split([' ', '\\', ':'])
+                                .filter(|t| !t.is_empty()),
+                        )
+                        .map(|tag| paragon_core::conversation::cutscene::actions::LookPlace {
+                            ground_delta: self.get_ground_delta(tag),
+                            actor_height: height_of(tag),
+                        })
+                        .collect();
                 (
-                    position + Vec3::Z * rules::apply_look_at_height(camera.looking_at_type, &places),
+                    position
+                        + Vec3::Z
+                            * paragon_core::conversation::cutscene::actions::apply_look_at_height(
+                                camera.looking_at_type,
+                                &places,
+                            ),
                     orientation,
                 )
             }
@@ -206,13 +212,13 @@ pub(super) fn set_stage_by_tag(
 }
 
 /// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120, called from `BindObjectToActor` at 0x007E31CF when the henchman's actor is first
-/// bound), whole, as core's [`rules::apply_henchman_actions`]: the henchman actor's animation actions after the first removed, the
+/// bound), whole, as core's [`paragon_core::conversation::cutscene::cut_player::apply_henchman_actions`]: the henchman actor's animation actions after the first removed, the
 /// cut's own henchman list (CutsceneHenchmanActions, +0x230) added to it, and the head-tracking actions aimed at
-/// [`rules::HENCHMAN_TARGET`] (0x007DF2B1) removed from the henchman's list and aimed at its id (`Actor+0x1C`) on every other actor.
+/// [`paragon_core::conversation::cutscene::cut_player::HENCHMAN_TARGET`] (0x007DF2B1) removed from the henchman's list and aimed at its id (`Actor+0x1C`) on every other actor.
 pub(super) fn apply_henchman_actions(cut: &mut Cutscene, henchman: usize) {
     let id = i32::try_from(cut.actors[henchman].id).unwrap_or(-1);
     let mut lists: Vec<Vec<CutsceneAction>> = cut.actors.iter_mut().map(|a| std::mem::take(&mut a.actions)).collect();
-    rules::apply_henchman_actions(
+    paragon_core::conversation::cutscene::cut_player::apply_henchman_actions(
         &mut lists,
         henchman,
         id,
@@ -231,7 +237,7 @@ mod tests {
     use crate::conversation::cutscene::tests_support::snap_to_walkmesh;
     use crate::conversation::cutscene::{ANIMATION, HEADTRACKING, JUMP_TO_CAMERA};
     use daolib_sys::CutsceneActor;
-    use paragon_core::conversation::cutscene::HENCHMAN_TARGET;
+    use paragon_core::conversation::cutscene::cut_player::HENCHMAN_TARGET;
 
     /// `CutscenePlayer::ApplyHenchmanActions` 0x007DF120 on a cut's actors: the henchman's later animations go (0x007DF193), the
     /// cut's own list is added (`Actor::AddAction`), and the head-tracking aimed at [`HENCHMAN_TARGET`] (0x007DF2B1) is dropped from

@@ -206,7 +206,7 @@ struct Clips {
 
 /// `Actor::Reset` (0x007D8920) ran on the creature's actor, as the cut's teardown (`CutscenePlayer::Teardown` 0x007E10A0) runs it on every
 /// actor: its look-at is reset to neutral and its clips begun again unless the cut's conversation lists the creature
-/// ([`paragon_core::conversation::cutscene::resets_look_at_at_cut_end`]). Taken by the look-at's system.
+/// ([`paragon_core::conversation::cutscene::actor_realign::resets_look_at_at_cut_end`]). Taken by the look-at's system.
 #[derive(Component)]
 pub struct ActorReset {
     pub participant: bool,
@@ -653,7 +653,8 @@ pub(crate) fn look_at(
         if let Ok(reset) = resets.get(entity) {
             commands.entity(entity).remove::<ActorReset>();
             // GetLookAt CALL 0x007D8ACD, FindConversationParticipant CALL 0x007D8AD6, the tests at 0x007D8ADD and 0x007D8AE1.
-            let neutral = paragon_core::conversation::cutscene::resets_look_at_at_cut_end(true, reset.participant); // CALL 0x007D8AD6
+            let neutral =
+                paragon_core::conversation::cutscene::actor_realign::resets_look_at_at_cut_end(true, reset.participant); // CALL 0x007D8AD6
             if neutral {
                 let look = &mut *look;
                 look.aim.reset_to_neutral_no_restart(&mut look.parts); // ResetToNeutralNoRestart CALL 0x006CAB40 at 0x007D8AE5

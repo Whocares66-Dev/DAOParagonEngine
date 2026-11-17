@@ -7,7 +7,7 @@
 //! Angles are radians from the creature's facing: the yaw toward +x negative as the game measures it (0 straight ahead), the
 //! pitch up positive.
 
-use crate::conversation::cutscene::Realign;
+use crate::conversation::cutscene::actor_realign::Realign;
 use crate::math::angle::{RADIANS_PER_DEGREE, degrees_to_radians};
 use crate::math::{Quat, Vec3};
 use crate::random::Randoms;

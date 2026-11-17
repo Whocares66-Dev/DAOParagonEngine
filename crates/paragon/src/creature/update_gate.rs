@@ -198,7 +198,7 @@ pub(crate) fn gate(
         if gate.dt.is_some() && !held {
             let room = ground.as_deref().and_then(|g| g.room_of(&world.0, object.0));
             let darkness = rooms.as_deref().map_or(Some(0.0), |r| r.darkness_of_room(room));
-            if paragon_core::world::creature::refresh_shown_in_room(&mut world.0, object.0, darkness) {
+            if paragon_core::world::creature::room_visibility::refresh_shown_in_room(&mut world.0, object.0, darkness) {
                 gate.wake();
             }
             // Its melee rings' centres made again from where it stands (`UpdateMeleeRingCentre` over every ring, 0x006BD5D2).

@@ -324,7 +324,7 @@ pub struct RoomVisibility {
     /// update skips the rooms (the test at 0x0068AF68).
     pub suspended: bool,
     /// The objects not drawn: those other than creatures in a never-seen room (a creature goes by its shown-in-room flag,
-    /// [`crate::world::creature::shown_in_room`]).
+    /// [`crate::world::creature::room_visibility::shown_in_room`]).
     pub hidden: HashSet<u32>,
 }
 
@@ -369,7 +369,7 @@ impl RoomVisibility {
     }
 
     /// The darkness of the room an object stands in, as the client update asks it of the object's room (`CCObject` +0x41C,
-    /// `CRoom::GetDarknessLevel` 0x005D33E0 through the room's vtable +0x6C, [`crate::world::creature::refresh_shown_in_room`]); none for
+    /// `CRoom::GetDarknessLevel` 0x005D33E0 through the room's vtable +0x6C, [`crate::world::creature::room_visibility::refresh_shown_in_room`]); none for
     /// an object with no room. The exe's room of a place is `CCArea::RoomAt` (0x0067B3A0), the layout's `IAreaLayout::RoomAt`
     /// (0x005D1E00): a physics-scene ray (mask 0x20) from above the place, the first hit that carries a room the area holds,
     /// else the layout chunk (`GetLayoutChunk` 0x005CA100, [`LAYOUT_CHUNK`], the app's `Ground::room_at`), whose darkness is the

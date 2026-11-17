@@ -89,7 +89,7 @@ mod tests {
 
     /// The area's x-sorted list (+0x690) of the ids given, in its order.
     fn by_x(w: &World, area: u32, ids: &[u32]) -> Vec<u32> {
-        crate::world::creature::area_by_x(w, area)
+        crate::world::creature::nearest::area_by_x(w, area)
             .into_iter()
             .filter(|id| ids.contains(id))
             .collect()

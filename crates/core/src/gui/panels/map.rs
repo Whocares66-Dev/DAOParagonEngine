@@ -606,7 +606,7 @@ pub fn update_shared_map_creatures(
         let (x, y) = map.world_to_map_position(at.0, at.1);
         // `GetMinimapFlags` (0x006A4270): hostile, in the party, shown as an ally (ShowAsAllyOnMap), the controlled one.
         // CALL 0x00611201 in 0x00610D50 (`UpdateSharedMapCreatures`).
-        let flags = crate::world::creature::get_minimap_flags(w, id, controlled);
+        let flags = crate::world::creature::minimap::get_minimap_flags(w, id, controlled);
         // A scale the minimap has not told (0) makes every distance 0: inside.
         let ((cx, cy, heading), inside) = clamp_to_map_radius((x, y), (px, py), scale, radius);
         b.ids.push(id as i32);
@@ -1901,8 +1901,8 @@ mod tests {
     fn update_shared_map_creatures_0x00610d50_flags_add_the_inside_bit_inside_the_rim() {
         let (w, hero, foe) = batch_world();
         let (foe_flags, hero_flags) = (
-            crate::world::creature::get_minimap_flags(&w, foe, hero),
-            crate::world::creature::get_minimap_flags(&w, hero, hero),
+            crate::world::creature::minimap::get_minimap_flags(&w, foe, hero),
+            crate::world::creature::minimap::get_minimap_flags(&w, hero, hero),
         );
         let mini = build(&w, true, 0.0, &mut HashMap::new());
         assert_eq!(mini.ids[1..], [foe as i32, hero as i32]);
@@ -1946,7 +1946,7 @@ mod tests {
         assert_eq!(shown[&foe], Some((250.0, 200.0)));
         assert_eq!(
             b.flags[1],
-            crate::world::creature::get_minimap_flags(&w, foe, hero) + MINIMAP_INSIDE
+            crate::world::creature::minimap::get_minimap_flags(&w, foe, hero) + MINIMAP_INSIDE
         );
     }
 

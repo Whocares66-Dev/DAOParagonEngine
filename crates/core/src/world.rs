@@ -144,7 +144,7 @@ pub struct World {
     /// SetOrientation, SetFacingPosition, SetFacingObject) since the host last took them, so it
     /// moves what shows them to the script's place and facing instead of reading its own back.
     pub placed: Vec<u32>,
-    /// The objects a cut's suspension or release turned the shown-in-room flag on for ([`crate::world::creature::suspend_for_cutscene`]), since the
+    /// The objects a cut's suspension or release turned the shown-in-room flag on for ([`crate::world::creature::room_visibility::suspend_for_cutscene`]), since the
     /// host last took them: it wakes their update throttles (`CCCreature::SetShownInRoom` 0x006A0EA0 stores the wake-up value).
     pub shown_on: Vec<u32>,
     /// The creatures whose visible byte changed ([`crate::world::objects::scene::set_visible`], `CCCreature::SetVisible` 0x006AA890), in order,
@@ -278,8 +278,8 @@ pub struct World {
     /// around the end.
     pub conversation_ending: bool,
     /// The dialogue mode's box that walkers are kept out of, and the walkers it has held (`GameModeDialog` +0x2D0..+0x2E4 and
-    /// +0x2F0; [`crate::conversation::cutscene::KeepOut`]). Set as a line is shown (`ShowLine` 0x0068E250), zeroed by the mode's leave.
-    pub keep_out: crate::conversation::cutscene::KeepOut,
+    /// +0x2F0; [`crate::conversation::cutscene::keep_out::KeepOut`]). Set as a line is shown (`ShowLine` 0x0068E250), zeroed by the mode's leave.
+    pub keep_out: crate::conversation::cutscene::keep_out::KeepOut,
     /// The walkers the last leave answered (the loop over +0x2F4 in `Leave` 0x006910D0): the host sets each one's wait to run out
     /// ([`crate::ai::in_way::Blocked::release`], through [`World::take_released_walkers`]).
     pub(crate) released_walkers: Vec<u32>,
@@ -484,7 +484,7 @@ pub struct World {
     pub sync_effects_removed: Vec<crate::game::effects::animation::SyncEffectRemoved>,
     /// The creatures made a statue (true) or a creature again (false) since the host last looked (`CCCreature::SetIsStatue`
     /// 0x0069F4A0): the host replays a new statue's next animation and freezes it, or thaws a creature again
-    /// ([`crate::world::creature::set_is_statue`]).
+    /// ([`crate::world::creature::setters::set_is_statue`]).
     pub statues: Vec<(u32, bool)>,
     /// The animation requests queued on objects (`CCObject` +0x168 and +0x178), by object.
     pub animation_requests: std::collections::HashMap<u32, crate::animation::play::Requests>,

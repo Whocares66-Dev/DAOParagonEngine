@@ -151,7 +151,7 @@ pub(crate) fn set_stealth_enabled(world: &mut crate::world::World, creature: u32
 /// party, the hand items get the stealth effect while the stealth int (+0x7F0) is nonzero (`ApplyHandItemStealth`, 0x006BC446)
 /// and lose it when it is zero (`ClearHandItemStealth`, 0x006BC459), and the byte is cleared. Outside the party the exe applies
 /// the shown-in-room flag to the creature's effect visuals (`ApplyShownInRoomFlag`, 0x006BC495), which Paragon's visuals read
-/// from the creature itself ([`crate::world::creature::set_shown_in_room`]), and clears the byte only when the chain
+/// from the creature itself ([`crate::world::creature::room_visibility::set_shown_in_room`]), and clears the byte only when the chain
 /// 0x006BC46C to 0x006BC491 reaches a model with a physics object: the animation base (slot 0x60 of the sub-object at +0x70
 /// returns the field +0x154, which `CreateAnimBase` 0x00694DB0 fills), its model holder (+0x18, `AnimModelLods`), the holder's
 /// current model (+4), minus 8 for the graphics `Object` (0x006BC485), whose +0x1BC is its physics object (written by

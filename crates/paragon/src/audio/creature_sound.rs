@@ -27,12 +27,14 @@ use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::Index;
-use paragon_core::audio::clip_name;
+use paragon_core::audio::clip_sounds::clip_name;
+use paragon_core::audio::clip_sounds::release_clip_attachments;
 use paragon_core::audio::event::{self as sound_event, MODE_3D, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
 use paragon_core::audio::materials::{self as sound_tables, Materials, set_sound_materials};
-use paragon_core::audio::release_clip_attachments;
+use paragon_core::audio::movement_sounds::FOLEY_GAP_MS;
+use paragon_core::audio::movement_sounds::STEP_GAP_MS;
+use paragon_core::audio::movement_sounds::gap_passed;
 use paragon_core::audio::voice;
-use paragon_core::audio::{FOLEY_GAP_MS, STEP_GAP_MS, gap_passed};
 use std::sync::Arc;
 
 /// The animation event ids that make a sound (events.gda; AUDIO.md 8.2).
@@ -220,7 +222,7 @@ pub fn play_event(
 /// [`play_event`] for an event that is kept: its looping parts loop (an effect's duration sound)
 /// until the caller stops the voices returned. `cutscene_scale` is `SoundEventInstance::Start`'s second argument (0x005BAC80):
 /// asked, a sound started in a conversation or a cutscene has its custom rolloff widened and its `cutscene` parameter at 1
-/// ([`paragon_core::audio::cutscene_start`]).
+/// ([`paragon_core::audio::sound_manager::cutscene_start`]).
 pub fn start_event(
     mixer: &mut Mixer,
     listener: &Listener,
@@ -255,7 +257,7 @@ pub fn start_event(
     let custom_rolloff = mode & MODE_CUSTOM_ROLLOFF != 0;
     let max = sound_event::max_distance(mode, event.event().max_distance);
     // The start's cutscene block (0x005BAD48..0x005BADF9), on the category as the event names it.
-    let block = paragon_core::audio::cutscene_start(
+    let block = paragon_core::audio::sound_manager::cutscene_start(
         cutscene_scale,
         mixer.mode,
         &event.event().category,
@@ -300,7 +302,7 @@ pub fn start_event(
             min: event.event().min_distance.max(1.0),
             max,
             envelope: part.distance_envelope().cloned(),
-            occludable: paragon_core::audio::occludable_category(&spec.category),
+            occludable: paragon_core::audio::occlusion::occludable_category(&spec.category),
             scale,
             custom_rolloff,
             relative: mode & MODE_HEAD_RELATIVE != 0,
@@ -340,7 +342,7 @@ pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3,
             min: event.event().min_distance.max(1.0),
             max: sound_event::max_distance(mode, event.event().max_distance),
             envelope: part.distance_envelope().cloned(),
-            occludable: paragon_core::audio::occludable_category(&spec.category),
+            occludable: paragon_core::audio::occlusion::occludable_category(&spec.category),
             scale: 1.0,
             custom_rolloff,
             relative: mode & MODE_HEAD_RELATIVE != 0,
@@ -875,7 +877,7 @@ fn clip_sounds(
             if !tried.replace(false) {
                 return false;
             }
-            paragon_core::audio::play_movement_sound_slot(slot, attached, &ev.clip, new, &mut to_stop)
+            paragon_core::audio::movement_sounds::play_movement_sound_slot(slot, attached, &ev.clip, new, &mut to_stop)
         };
         let weapon_action = |left: bool, column: &str| sound_tables::weapon_action(&data, &m, left, column);
         match ev.id {
@@ -892,7 +894,7 @@ fn clip_sounds(
                 }
                 let path = sound_tables::footstep(&data, &m, surface, &ev.text);
                 let walk_run = state.gait;
-                let parameters = paragon_core::audio::movement_sound_parameters(walk_run);
+                let parameters = paragon_core::audio::movement_sounds::movement_sound_parameters(walk_run);
                 if new_step {
                     // The spider's step (0x006B64F2..0x006B65CF): the body's emitter holds it, nothing keeps it, no foot
                     // is stamped.
@@ -921,7 +923,7 @@ fn clip_sounds(
                 started.borrow_mut().clear();
                 play(
                     sound_tables::foley(&data, &m, &ev.text),
-                    &paragon_core::audio::movement_sound_parameters(walk_run),
+                    &paragon_core::audio::movement_sounds::movement_sound_parameters(walk_run),
                     "foley",
                 );
                 // The foley takes a movement slot as well (0x006B6290 -> `PlayMovementSoundInstance`), not an emitter.
@@ -1454,7 +1456,7 @@ mod tests {
                 position: [10.0, 20.0, 0.0],
                 orientation: [0.0, 0.0, 0.0, 1.0],
                 active: true,
-                trigger_type: Some(paragon_core::audio::TRIGGER_AUDIO_REVERB),
+                trigger_type: Some(paragon_core::audio::reverb_regions::TRIGGER_AUDIO_REVERB),
                 geometry: vec![[-5.0, -5.0, 0.0], [5.0, -5.0, 0.0], [5.0, 5.0, 0.0], [-5.0, 5.0, 0.0]],
                 reverb: Some("cave".into()),
                 ..Default::default()

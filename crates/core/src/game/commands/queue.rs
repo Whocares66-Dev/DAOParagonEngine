@@ -732,7 +732,7 @@ impl World {
                         .is_some_and(|top| top.kind == crate::game::effects::animation::TYPE_PARALYZE)
             })
         {
-            crate::world::creature::set_animation_paused(self, object, false);
+            crate::world::creature::setters::set_animation_paused(self, object, false);
         }
         // FlyEnd's (0x00747330), whatever the status, for an object that is a creature (its slot 0x10 at 0x0074733F):
         // `CCCreature::EnableControllerCollision` (CALL 0x006A0E10 at 0x00747347), its controller counted in again
@@ -1918,7 +1918,7 @@ mod commands_tests {
     #[test]
     fn set_is_statue_ends_a_static_command_under_way_0x0069f4b3() {
         let (mut w, c) = busy(WAIT, true);
-        crate::world::creature::set_is_statue(&mut w, c, true);
+        crate::world::creature::setters::set_is_statue(&mut w, c, true);
         assert!(w.get(c).unwrap().current.is_none());
         assert_eq!(completions(&mut w, c), [(WAIT, CLEARED)]);
     }
@@ -3099,10 +3099,10 @@ mod end_shared_tests {
         w.get_mut(c)
             .unwrap()
             .state
-            .insert(crate::world::creature::TEMPLATE_DRAWN, 1);
+            .insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
         assert_eq!(
-            crate::world::creature::recheck_weapons_drawn(&mut w, c, false),
-            crate::world::creature::Recheck::Queued
+            crate::world::creature::drawn_weapons::recheck_weapons_drawn(&mut w, c, false),
+            crate::world::creature::drawn_weapons::Recheck::Queued
         );
         let queued = w.get(c).unwrap().commands.back().cloned().unwrap();
         assert_eq!((queued.kind, queued.silent), (SHEATHING, true));
@@ -3758,7 +3758,8 @@ mod command_handler_initialize_tests {
             let c = creature(&mut w, area, 0, Vec3::ZERO);
             let o = w.get_mut(c).unwrap();
             o.state.insert("combat_state", combat);
-            o.state.insert(crate::world::creature::TEMPLATE_DRAWN, drawn);
+            o.state
+                .insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, drawn);
             let mut command = of(DRIVE);
             crate::ai::drive::drive_start(&w, c, &mut command);
             command.ints[crate::ai::drive::MOVEMENT_MODE]

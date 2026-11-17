@@ -1089,9 +1089,9 @@ fn holder_collect_paralysis_listed_invalid_is_not_held() {
     let mut gone = held(TYPE_PARALYZE, DURATION_TEMPORARY, 0, 5, 1);
     gone.invalid = true;
     let (mut w, c) = holding(vec![gone]);
-    assert!(!crate::world::creature::has_paralyze_effect(&w, c));
+    assert!(!crate::world::creature::effect_queries::has_paralyze_effect(&w, c));
     w.get_mut(c).unwrap().effects[0].invalid = false;
-    assert!(crate::world::creature::has_paralyze_effect(&w, c));
+    assert!(crate::world::creature::effect_queries::has_paralyze_effect(&w, c));
 }
 
 /// An effects table answering `IgnoreDeath` 1 for type 1014 alone, and other cells elsewhere that must not be read for it.
@@ -2581,11 +2581,11 @@ fn a_death_effect_makes_an_immortal_creature_mortal() {
     let mut world = World::default();
     let killer = creature(&mut world, "");
     let victim = creature(&mut world, "keeper");
-    crate::world::creature::set_immortal(&mut world, victim, 1);
+    crate::world::creature::immortal::set_immortal(&mut world, victim, 1);
     apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
-    assert_eq!(crate::world::creature::is_immortal(&world, victim), 0);
+    assert_eq!(crate::world::creature::immortal::is_immortal(&world, victim), 0);
     assert_eq!(
-        world.get(victim).unwrap().state[crate::world::creature::HEALTH_MINIMUM],
+        world.get(victim).unwrap().state[crate::world::creature::immortal::HEALTH_MINIMUM],
         0
     );
 }
@@ -2896,7 +2896,7 @@ fn start_0x007e8700_puts_the_projectile_on_no_areas_object_list() {
     let taken = f.add_projectile(5, OBJECT_INVALID, Vec3::new(2.0, 0.0, 0.0), |_| {});
     assert_eq!(w.get(given).unwrap().area, b);
     assert_eq!(w.get(taken).unwrap().area, b);
-    assert_eq!(crate::world::creature::area_by_x(&w, b), [hero, chest]);
+    assert_eq!(crate::world::creature::nearest::area_by_x(&w, b), [hero, chest]);
 }
 
 /// `CProjectile::ComputeStuckPosition` (0x007E6A80) draws the C runtime's `rand` (0x008E6A8E, the call at 0x007E6A90), once a

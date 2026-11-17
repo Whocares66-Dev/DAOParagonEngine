@@ -82,7 +82,7 @@ pub struct CombatSeen {
     pub has_current: bool,
     /// The mover's state (+0xB20) is not 0.
     pub moving: bool,
-    /// The combat record's byte +0xA ([`crate::world::creature::TEMPLATE_DRAWN`]), which ends a humanoid's leave at once (0x006ABC3B).
+    /// The combat record's byte +0xA ([`crate::world::creature::drawn_weapons::TEMPLATE_DRAWN`]), which ends a humanoid's leave at once (0x006ABC3B).
     pub kept: bool,
 }
 
@@ -152,7 +152,10 @@ pub fn enter_combat_commands(f: &mut crate::scripting::commands::Functions<'_>, 
             .is_some_and(|o| o.state.get("humanoid").copied().unwrap_or(0) != 0)
     };
     let had_current = crate::game::commands::current_command_type(f.world, object) != 0;
-    let weapons_drawn = f.world.get(object).is_some_and(crate::world::creature::weapons_drawn);
+    let weapons_drawn = f
+        .world
+        .get(object)
+        .is_some_and(crate::world::creature::drawn_weapons::weapons_drawn);
     let seen = CombatSeen {
         humanoid,
         weapons_drawn,
@@ -3531,10 +3534,10 @@ mod tests {
     /// `armed_switch` with the creature's weapons drawn (both hands) or sheathed.
     fn armed_switch_drawn(set: i32, drawn: bool) -> (World, u32, u32, u32) {
         let (mut w, c, first, second) = armed_switch(set);
-        crate::world::creature::set_weapons_drawn(
+        crate::world::creature::drawn_weapons::set_weapons_drawn(
             w.get_mut(c).unwrap(),
             drawn,
-            crate::world::creature::DrawnHand::Both,
+            crate::world::creature::drawn_weapons::DrawnHand::Both,
         );
         (w, c, first, second)
     }
@@ -3578,7 +3581,7 @@ mod tests {
         assert_eq!(active(&w, c), 1);
         assert_eq!(main_hand(&w, c), Some(second));
         assert!(host.sheathed.is_empty(), "no draw");
-        assert!(!crate::world::creature::weapons_drawn(w.get(c).unwrap()));
+        assert!(!crate::world::creature::drawn_weapons::weapons_drawn(w.get(c).unwrap()));
         assert!(w.finished(c));
         w.advance_step();
         assert_eq!(ends(&mut w, c), [(SWITCH_WEAPON_SETS, SUCCESSFUL)]);
@@ -5183,7 +5186,7 @@ mod tests {
                 o.state.insert("combat_state", s);
             }
             if drawn {
-                o.state.insert(crate::world::creature::TEMPLATE_DRAWN, 1);
+                o.state.insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
             }
             let host = points_started(&mut w, c);
             let points = host.carrying.points.as_ref().expect("the walk under way");

@@ -25,7 +25,8 @@ const WEAPON_SET_COUNT: i32 = 2;
 use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::creature::{WEAPON_RECORD, WEAPON_STYLE};
+use crate::world::creature::drawn_weapons::WEAPON_RECORD;
+use crate::world::creature::drawn_weapons::WEAPON_STYLE;
 use crate::world::properties::MODIFIER;
 use crate::world::state::object::ObjectType;
 
@@ -92,7 +93,7 @@ pub(crate) fn set_appearance(f: &mut Functions<'_>, creature: u32, changed: bool
 /// no animation base). `BuildModel`'s head (0x006BDCD0 to 0x006BDD2B, the model's place and facing put into the animation base) and the
 /// trees' load (the test at 0x006BDDEB) are the host's.
 ///
-/// The changed branch (0x006BE004) goes in the exe's order: the sound set ([`crate::world::creature::rebuild_sound_set`],
+/// The changed branch (0x006BE004) goes in the exe's order: the sound set ([`crate::world::creature::set_sound_set::rebuild_sound_set`],
 /// 0x006BE00E to 0x006BE08F, the copy's row against the row it was made with, the creature's original appearance), the effects
 /// (0x006BE094 to 0x006BE0F9), and for a humanoid (`ForScript_IsHumanoid` 0x006A25A0 at 0x006BE1ED, over the appearance just
 /// copied in) `RefreshWeaponStyleTrees` (0x006B8D40 at 0x006BE1F8: the weapon set record and style chosen again,
@@ -117,7 +118,7 @@ pub(crate) fn build_model(f: &mut Functions<'_>, creature: u32, changed: bool) {
     else {
         return;
     };
-    crate::world::creature::rebuild_sound_set(f.world, f.data, creature, original); // 0x006BE00E to 0x006BE08F
+    crate::world::creature::set_sound_set::rebuild_sound_set(f.world, f.data, creature, original); // 0x006BE00E to 0x006BE08F
     crate::game::effects::build_model_effects(f, creature);
     f.recompute_weapon_style(creature); // CALL 0x006B8D40 at 0x006BE1F8
 }
@@ -600,7 +601,7 @@ impl Functions<'_> {
             }
             // `RefreshWieldedWeapons` (0x006A6640) follows the style in both handlers (0x006C1850, 0x006C1AC7), under the same gate.
             if let Some(o) = self.world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) {
-                crate::world::creature::refresh_wielded_weapons(o, slot);
+                crate::world::creature::drawn_weapons::refresh_wielded_weapons(o, slot);
             }
         }
         if kind == EVENT_EQUIP {
@@ -835,7 +836,7 @@ impl Functions<'_> {
         let (main, off) = self.hands(creature);
         let record = crate::animation::trees::choose_weapon_set_record(main, off);
         if let Some(o) = self.world.get_mut(creature) {
-            crate::world::creature::set_weapon_set_record(o, record);
+            crate::world::creature::drawn_weapons::set_weapon_set_record(o, record);
         }
     }
 

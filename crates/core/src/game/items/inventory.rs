@@ -721,7 +721,7 @@ impl Functions<'_> {
                 crate::game::items::equipment::set_appearance(self, owner, false); // CALL 0x006C1400 at 0x00756629
                 // The draws it raises (events 3 and 4) are left on the creature's state, as the load's own call leaves them.
                 if let Some(o) = self.world.get_mut(owner) {
-                    crate::world::creature::recheck_instant(o, true);
+                    crate::world::creature::drawn_weapons::recheck_instant(o, true);
                 }
             }
         }
@@ -1112,9 +1112,9 @@ impl Functions<'_> {
         // `CCCreature::OnItemRemoved` (0x006A2FA0) and the possessor's slot 7 for an add (0x006A2EE0) switch the event off
         // for a creature outside the party.
         let told = if kind == EVENT_INVENTORY_REMOVED {
-            crate::world::creature::raises_item_removed(self.world, owner)
+            crate::world::creature::item_events::raises_item_removed(self.world, owner)
         } else {
-            crate::world::creature::raises_item_added(self.world, owner)
+            crate::world::creature::item_events::raises_item_added(self.world, owner)
         };
         if !told {
             return;

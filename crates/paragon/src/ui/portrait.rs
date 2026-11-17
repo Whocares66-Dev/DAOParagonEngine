@@ -190,7 +190,7 @@ impl Plugin for PortraitPlugin {
 }
 
 /// `GUICharGen::HandleMessage_CharGenSaveInfoMessage` (0x007371C0, core's
-/// [`paragon_core::game_modes::chargen::handle_message_char_gen_save_info_message`]) where the review page's Save has come
+/// [`paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_save_info_message`]) where the review page's Save has come
 /// (`CharGenState::save_info_due`): the steps carried out with the game's hero folder
 /// ([`crate::save::savewrite::HeroFolder`]) in Paragon's own characters folder. The mode controller has its creation
 /// mode while the game is in it. The Saving scene is shown and closed within the one call, so it goes straight to its
@@ -206,7 +206,7 @@ fn char_gen_save_info(
     mut folder: ResMut<crate::save::savewrite::HeroFolder>,
     mut saving: Option<ResMut<crate::save::saving::Saving>>,
 ) {
-    use paragon_core::game_modes::chargen::SaveInfoStep;
+    use paragon_core::game_modes::chargen::gui_char_gen::SaveInfoStep;
     if !std::mem::take(&mut chargen.save_info_due) {
         return;
     }
@@ -216,7 +216,7 @@ fn char_gen_save_info(
         .get(w.hero())
         .and_then(|h| h.strings.get("name").cloned())
         .unwrap_or_default();
-    let steps = paragon_core::game_modes::chargen::handle_message_char_gen_save_info_message(
+    let steps = paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_save_info_message(
         w,
         w.interface.game_mode == paragon_core::gui::GameMode::CharGen,
         &mut folder.0,
@@ -487,7 +487,10 @@ fn ask(
     // `Paperdoll.UpdatePortrait` (0x007BC6C0): the paper creature's portrait is rendered again, where there is one.
     if let Some(mut stage) = stage
         && stage.reportrait
-        && paragon_core::game_modes::chargen::handle_message_update_portrait_message(&mut stage.reportrait, paper_up)
+        && paragon_core::game_modes::chargen::gui_paperdoll::handle_message_update_portrait_message(
+            &mut stage.reportrait,
+            paper_up,
+        )
     {
         studio.asked.remove(&PAPERDOLL);
     }

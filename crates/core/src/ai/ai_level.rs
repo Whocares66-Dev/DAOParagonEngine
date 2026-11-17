@@ -145,10 +145,10 @@ pub(crate) fn clear_ai_level(world: &mut World, o: u32) {
     ccobject_set_ai_level(world, o, -1); // slot 0x150, 0x0064B277
 }
 
-/// The objects of an area in the order of its object list (+0x694, [`crate::world::creature::area_by_x`]), the area itself
+/// The objects of an area in the order of its object list (+0x694, [`crate::world::creature::nearest::area_by_x`]), the area itself
 /// not among them (it is not in its own list).
 fn objects_of_area(world: &World, area: u32) -> Vec<u32> {
-    crate::world::creature::area_by_x(world, area)
+    crate::world::creature::nearest::area_by_x(world, area)
         .into_iter()
         .filter(|&id| world.get(id).is_some_and(|o| o.kind != ObjectType::Area))
         .collect()

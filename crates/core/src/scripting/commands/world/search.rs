@@ -22,7 +22,7 @@ impl Functions<'_> {
         // GetNearestObjects (0x006849C0) over the reference's area with the reference, type -1, count 1, the tag, group
         // -1 and no hostile, living or perceived filter (0x0066DC0A): equidistant matches come in the area's x-sorted
         // list's walk order, and a reference not in the list gives none.
-        let what = crate::world::creature::Nearest {
+        let what = crate::world::creature::nearest::Nearest {
             tag: tag.to_string(),
             group: -1,
             hostile: false,
@@ -53,7 +53,7 @@ impl Functions<'_> {
             Vec::new()
         } else if tag.is_empty() {
             // No tag: the area's own list, +0x690 (0x00672D8A: `objectVector = area + 0x690`), in its x order.
-            crate::world::creature::area_by_x(self.world, area) // the list `FindObjectIndexByX` keeps, CALL 0x006824AB
+            crate::world::creature::nearest::area_by_x(self.world, area) // the list `FindObjectIndexByX` keeps, CALL 0x006824AB
         } else if tag.encode_utf16().count() > crate::world::module::TAG_INDEX_UNITS {
             // `GetObjectsInAreaByTag` (0x00601860, called at 0x00672DAA) compares each index entry, which the index
             // holds cut to its first 64 units, with the whole tag (`std::operator==`, the call at 0x00601954, the

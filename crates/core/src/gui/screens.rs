@@ -783,8 +783,8 @@ mod tests {
         assert_eq!(PREGAME_THEME, "music/_menu");
         // `MusicController::SetTheme` (0x005BB510) takes the name: project `music`, group `_menu`.
         assert_eq!(
-            crate::audio::set_theme(None, PREGAME_THEME),
-            crate::audio::SetTheme::Taken {
+            crate::audio::music_controller::set_theme(None, PREGAME_THEME),
+            crate::audio::music_controller::SetTheme::Taken {
                 project: "music".into(),
                 group: "_menu".into(),
             }

@@ -43,7 +43,7 @@ struct Participant {
     ambient: i32,
     /// The record's +8 and +0xC: the pose its last cut actor had and that actor's loop time (`UpdatePoseTransition` 0x007CE490,
     /// `UpdateFollowerAniHack` 0x007D6140); -1 and 0 from the add, the first bind and the release.
-    pose: crate::conversation::cutscene::PoseRecord,
+    pose: crate::conversation::cutscene::follower_ani_hack::PoseRecord,
 }
 
 #[derive(Default, Debug)]
@@ -63,7 +63,7 @@ impl Participants {
                 bound: false,
                 marked: false,
                 ambient: -1,
-                pose: crate::conversation::cutscene::PoseRecord::default(),
+                pose: crate::conversation::cutscene::follower_ani_hack::PoseRecord::default(),
             }),
         }
     }
@@ -79,7 +79,7 @@ impl Participants {
         }
         p.bound = true;
         p.ambient = -1;
-        p.pose = crate::conversation::cutscene::PoseRecord::default();
+        p.pose = crate::conversation::cutscene::follower_ani_hack::PoseRecord::default();
         true
     }
 
@@ -95,7 +95,10 @@ impl Participants {
     /// The pose part of a creature's record (+8, +0xC), for its cut actor's bind (`UpdatePoseTransition` 0x007CE490) and its
     /// loop (`UpdateFollowerAniHack` 0x007D6140 writes +0xC, 0x007D6601); none for a creature without a record
     /// (`FindConversationParticipant` 0x007CD250).
-    pub fn pose_record(&mut self, id: u32) -> Option<&mut crate::conversation::cutscene::PoseRecord> {
+    pub fn pose_record(
+        &mut self,
+        id: u32,
+    ) -> Option<&mut crate::conversation::cutscene::follower_ani_hack::PoseRecord> {
         self.find(id).map(|p| &mut p.pose)
     }
 
@@ -131,7 +134,7 @@ impl Participants {
     pub fn release(&mut self, id: u32) -> Option<Released> {
         let p = self.find(id).filter(|p| p.bound)?;
         let ambient = std::mem::replace(&mut p.ambient, -1);
-        p.pose = crate::conversation::cutscene::PoseRecord::default();
+        p.pose = crate::conversation::cutscene::follower_ani_hack::PoseRecord::default();
         p.bound = false;
         p.marked = true;
         Some(Released {
@@ -819,19 +822,20 @@ mod tests {
         list.add_participant(1);
         assert_eq!(
             list.pose_record(1).copied(),
-            Some(crate::conversation::cutscene::PoseRecord::default())
+            Some(crate::conversation::cutscene::follower_ani_hack::PoseRecord::default())
         );
         assert!(list.bind_participant(1));
-        *list.pose_record(1).unwrap() = crate::conversation::cutscene::PoseRecord { pose: 4, time: 2.5 };
+        *list.pose_record(1).unwrap() =
+            crate::conversation::cutscene::follower_ani_hack::PoseRecord { pose: 4, time: 2.5 };
         assert!(!list.bind_participant(1), "bound already");
         assert_eq!(
             list.pose_record(1).copied(),
-            Some(crate::conversation::cutscene::PoseRecord { pose: 4, time: 2.5 })
+            Some(crate::conversation::cutscene::follower_ani_hack::PoseRecord { pose: 4, time: 2.5 })
         );
         list.release(1);
         assert_eq!(
             list.pose_record(1).copied(),
-            Some(crate::conversation::cutscene::PoseRecord::default())
+            Some(crate::conversation::cutscene::follower_ani_hack::PoseRecord::default())
         );
         assert!(list.pose_record(2).is_none());
     }

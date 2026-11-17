@@ -86,7 +86,7 @@ impl Functions<'_> {
                     })
                     .unwrap_or_default();
                 for ability in held {
-                    crate::world::creature::remove_ability(self, o, ability); // CALL 0x0071EF00 at 0x0071F1D0
+                    crate::world::creature::setters::remove_ability(self, o, ability); // CALL 0x0071EF00 at 0x0071F1D0
                 }
             }
         }
@@ -135,7 +135,8 @@ impl Functions<'_> {
                 .is_some_and(|a| *a != 0);
         if auto {
             let module = self.world.module();
-            let event = crate::game_modes::chargen::handle_message_auto_level_up_message(module, creature);
+            let event =
+                crate::game_modes::chargen::gui_char_gen_base::handle_message_auto_level_up_message(module, creature);
             self.run_event_script(module, event); // Messages::Send, CALL 0x004D20C0 at 0x0066B22C
             return Ok(());
         }

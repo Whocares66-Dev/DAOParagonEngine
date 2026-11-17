@@ -1640,7 +1640,7 @@ fn set_health_0x006ab5b0_holds_an_immortal_creature_to_one() {
     w.get_mut(c)
         .unwrap()
         .state
-        .insert(crate::world::creature::HEALTH_MINIMUM, 1);
+        .insert(crate::world::creature::immortal::HEALTH_MINIMUM, 1);
     for (value, current) in [(0, 1.0), (-10, 1.0), (1, 1.0), (12, 12.0)] {
         super::set_health(&mut w, &rows, c, value);
         assert_eq!(
@@ -6811,7 +6811,11 @@ fn set_combat_state_0x006ae0a0_queues_no_draw_with_a_command_under_way_or_drawn_
     );
     let d = creature(&mut w);
     w.get_mut(d).unwrap().state.insert("humanoid", 1);
-    crate::world::creature::set_weapons_drawn(w.get_mut(d).unwrap(), true, crate::world::creature::DrawnHand::Both);
+    crate::world::creature::drawn_weapons::set_weapons_drawn(
+        w.get_mut(d).unwrap(),
+        true,
+        crate::world::creature::drawn_weapons::DrawnHand::Both,
+    );
     call(&mut w, d, SET_COMBAT_STATE, &[O(d), I(1)]);
     assert!(w.get(d).unwrap().commands.is_empty());
 }

@@ -353,7 +353,7 @@ impl Ground {
             .into_iter()
             .map(|h| (h.point.into_iter().last().unwrap_or(z), h.bits0 & NONWALKABLE != 0))
             .collect();
-        paragon_core::conversation::cutscene::trace_ground_height(&hits)
+        paragon_core::conversation::cutscene::actor::trace_ground_height(&hits)
     }
 
     /// GroundHeight's hit (its height and normal), none where nothing is met (the engine's hit flag clear).

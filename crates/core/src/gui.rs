@@ -711,7 +711,7 @@ impl Interface {
     /// mixer takes the request from `sounds`.
     pub fn play_movie(&mut self) {
         self.set_game_mode(GameMode::Movie, false); // CALL 0x006DC6D0
-        self.sounds.push(SoundRequest::Engine(crate::audio::ON_MOVIE)); // CALL 0x005BC7F0 at 0x006DC6FD
+        self.sounds.push(SoundRequest::Engine(crate::audio::ducking::ON_MOVIE)); // CALL 0x005BC7F0 at 0x006DC6FD
         self.movie.active = true; // MOV byte ptr [ESI + 0x84], 1 at 0x006DC713
     }
 

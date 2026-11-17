@@ -374,7 +374,7 @@ impl World {
     /// `TutorialControl`: its `paused`) when the game goes on, so a tutorial's popup left open over a pause the player lifted
     /// no longer unpauses at its consume ([`crate::gui::tutorials::TutorialControl::consume_in`]). The explore and combat modes'
     /// own addition, `StopIfNoInput`, is the host's (steer.rs). What the change does to the sound (the `OnGamePause` duck
-    /// and the speech categories, 0x005D67E8..0x005D69CF) is [`crate::audio::Ducking::set_paused`], which the host gives
+    /// and the speech categories, 0x005D67E8..0x005D69CF) is [`crate::audio::ducking::Ducking::set_paused`], which the host gives
     /// this flag as it changes.
     ///
     /// **A training mode refuses every unpause** (0x005D6780..0x005D67AF, DAOLib dev/PLOTS.md, "Training mode"): while the

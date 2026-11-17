@@ -137,7 +137,11 @@ pub(super) fn immortal(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     let value = param(&params, "value").and_then(Value::as_bool).unwrap_or(true);
     // As Engine_SetImmortal sets it (0x006AD130: the flag +0x2C0 and, on a creature, its Health's minimum 1), so a
     // blow's damage keeps it at 1 health as the scripts' own SetImmortal does.
-    paragon_core::world::creature::set_immortal(&mut world.resource_mut::<ScriptWorld>().0, object, value.into());
+    paragon_core::world::creature::immortal::set_immortal(
+        &mut world.resource_mut::<ScriptWorld>().0,
+        object,
+        value.into(),
+    );
     Ok(json!({ "object": object, "immortal": value }))
 }
 

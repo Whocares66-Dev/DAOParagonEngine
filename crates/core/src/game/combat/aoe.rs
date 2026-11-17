@@ -465,7 +465,7 @@ pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
 /// 0x007E64A0) takes the areas of effect attached to it to its new place inside the call ([`move_linked_objects`], CALL at
 /// 0x00697AE3); a placeable's does not follow it, as no list but a creature's holds any (`AttachToObject` 0x007E64D0). The rest of it is
 /// kept elsewhere: the area's list by x (`ResortObjectByX` 0x0067F660, the CALL at 0x00697B0C, only where `CCObject::Area`
-/// finds one) is [`crate::world::creature::area_by_x`], built from the current positions; the model's place (`AnimBase::SetPosition`
+/// finds one) is [`crate::world::creature::nearest::area_by_x`], built from the current positions; the model's place (`AnimBase::SetPosition`
 /// 0x00A5CD50) is the host's; the x and y attributes (+0x88, +0x98) are `Object::position` itself.
 ///
 /// `left` is the place the object was at before the move (`SetPosition` pushes it to slot 31, 0x00695540). For an area of
@@ -841,7 +841,7 @@ const SCAN_MARGIN: f32 = 0.5;
 /// The enter and exit scan (0x007E5950), run when an area of effect joins its area (0x007E63F9), moves (slot 31, +0x7C,
 /// 0x007E64A0, which `CCObject::SetPosition` 0x00695540 calls with the centre it left) and is attached again
 /// (0x007E5E46). Nothing for one in no area (`GetArea` slot 0xA0 null, 0x007E5977). It walks the area's list by x
-/// (+0x690, [`crate::world::creature::area_by_x`]) from the first index whose x is not below the least x of the centres
+/// (+0x690, [`crate::world::creature::nearest::area_by_x`]) from the first index whose x is not below the least x of the centres
 /// less the radius and 0.5 (`FindObjectIndexByX` 0x0067CD00, [`crate::world::area_index::find_index_by_x`]; where it finds none,
 /// every object below, the index stays the 0 it was set to at 0x007E59C7 and the whole list is walked), and stops after an
 /// object, not inside, whose x is more than the radius past the greatest (0x007E5CB3). An object not there, not active
@@ -862,7 +862,7 @@ pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<Vec3
     };
     let centre = centre.unwrap_or(own);
     let (low, high) = from.map_or((centre.x, centre.x), |f| (f.x.min(centre.x), f.x.max(centre.x)));
-    let list = crate::world::creature::area_by_x(world, area);
+    let list = crate::world::creature::nearest::area_by_x(world, area);
     let x_of = |id: u32| world.get(id).map(|o| o.position.x);
     let start = crate::world::area_index::find_index_by_x(&list, low - radius - SCAN_MARGIN, x_of).unwrap_or(0);
     for &id in &list[start..] {
@@ -1385,7 +1385,7 @@ mod tests {
     /// not controlled changes no preset and leaves the list; the controlled one sets the region's and enters it.
     #[test]
     fn raise_enter_or_exit_event_0x00799850_moves_the_reverb_only_for_the_controlled_creature() {
-        let mut r = crate::audio::ListenerReverb::default();
+        let mut r = crate::audio::reverb_regions::ListenerReverb::default();
         assert_eq!(r.enter(7, "cave", false), None);
         assert!(r.regions().is_empty());
         let order = r.enter(7, "cave", true).unwrap();
@@ -2915,7 +2915,7 @@ mod tests {
         let (owner, near, aoe) = linked(&mut w, false);
         let area = w.get(aoe).unwrap().area;
         Functions::new(&mut w).set_position(aoe, Vec3::new(12.0, 0.0, 0.0), false);
-        let order: Vec<u32> = crate::world::creature::area_by_x(&w, area)
+        let order: Vec<u32> = crate::world::creature::nearest::area_by_x(&w, area)
             .into_iter()
             .filter(|&id| [owner, near, aoe].contains(&id))
             .collect();
@@ -2993,7 +2993,7 @@ mod tests {
         let mut w = World::default();
         let (area, plate, near, _) = placeable_with_aoe(&mut w);
         let order = |w: &World| {
-            crate::world::creature::area_by_x(w, area)
+            crate::world::creature::nearest::area_by_x(w, area)
                 .into_iter()
                 .filter(|&id| id == plate || id == near)
                 .collect::<Vec<_>>()
@@ -4102,7 +4102,7 @@ mod tests {
         let (mut w, area, _, _, aoe) = placing(false);
         let later = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(4.0, 0.0, 0.0));
         place(&mut w, aoe);
-        let by_x: Vec<u32> = crate::world::creature::area_by_x(&w, area)
+        let by_x: Vec<u32> = crate::world::creature::nearest::area_by_x(&w, area)
             .into_iter()
             .filter(|id| [aoe, later].contains(id))
             .collect();

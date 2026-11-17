@@ -104,7 +104,7 @@ pub(super) fn bind(
             // The end of Actor::Bind (UpdatePoseTransition 0x007CE490, called at 0x007E3CF4, once per actor): the creature's
             // record takes the actor's ambient pattern for the release to restore (0x007F0790, the store at 0x007CE4DA), and the
             // pose before, the loop's offset and the transition come of its pose and loop time
-            // ([`rules::PoseTimer::update_pose_transition`]). Whether `ApplyFollowerAniHack` strips the actor is known once its tree
+            // ([`paragon_core::conversation::cutscene::follower_ani_hack::PoseTimer::update_pose_transition`]). Whether `ApplyFollowerAniHack` strips the actor is known once its tree
             // is ([`prepare`]), which makes the transition again from the record as found here.
             if !acted.pose_bound {
                 acted.pose_bound = true;
@@ -259,14 +259,17 @@ pub(super) fn release(
         }
     });
     // Each ChangeVisibility action's destructor (0x007DBAE0) runs `Reset` (0x007D44D0): `Actor::SetVisible` with what
-    // `rules::action_change_visibility_reset` answers for the actor's object.
+    // `paragon_core::conversation::cutscene::actions::action_change_visibility_reset` answers for the actor's object.
     for i in 0..playing.actors.len() {
         if playing.cut.actors[i]
             .actions
             .iter()
             .any(|x| x.kind_type == CHANGE_VISIBILITY)
         {
-            let active = rules::action_change_visibility_reset(&world.0, playing.actors[i].object);
+            let active = paragon_core::conversation::cutscene::actions::action_change_visibility_reset(
+                &world.0,
+                playing.actors[i].object,
+            );
             set_visible(&mut world.0, &playing.cut.actors, i, &mut playing.actors[i], active);
         }
     }
@@ -317,7 +320,10 @@ pub(super) fn release(
         // when the line change has stopped the old line's voice and its face (dialogue.rs `voice_line`: its Hush or Speak)
         // and a conversation's face on the creature is the next line's, which the destructor never met: it is left alone.
         if actor.actions.iter().any(|x| x.kind_type == ANIMATE_FACE) {
-            let stop = rules::action_animate_face_destructor(playing.skipped, playing.shows_continue());
+            let stop = paragon_core::conversation::cutscene::actions::action_animate_face_destructor(
+                playing.skipped,
+                playing.shows_continue(),
+            );
             let line = playing.line.is_some();
             commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
                 let next_lines = line
@@ -328,14 +334,19 @@ pub(super) fn release(
                 }
             });
         }
-        // Put back as bound (`Actor::Bind` 0x007E36B0's put-back flag, `paragon_core::conversation::cutscene::bind_put_back`): always for a
+        // Put back as bound (`Actor::Bind` 0x007E36B0's put-back flag, `paragon_core::conversation::cutscene::cut_player::bind_put_back`): always for a
         // script's cut; in a line's only the party leader, and only with the cut's +0x11D (taken as StageAtCurrentLocation,
         // inferred, #169). Else where a script has put it since binding, if it has (places_to_world keeps an acting
         // creature's own place, so only a SetPosition during the cut breaks the match), or its stage end place
-        // (`rules::teardown_place`).
+        // (`paragon_core::conversation::cutscene::cut_player::teardown_place`).
         let place = acted.object.and_then(|o| {
-            let put_back = rules::bind_put_back(playing.line.is_some(), playing.at_speaker, leader, o);
-            rules::teardown_place(&world.0, o, put_back, acted.bound_place)
+            let put_back = paragon_core::conversation::cutscene::cut_player::bind_put_back(
+                playing.line.is_some(),
+                playing.at_speaker,
+                leader,
+                o,
+            );
+            paragon_core::conversation::cutscene::cut_player::teardown_place(&world.0, o, put_back, acted.bound_place)
         });
         let at = |(p, facing): (paragon_core::math::Vec3, f32)| {
             acted.bound_at.map(|b| {
@@ -344,17 +355,19 @@ pub(super) fn release(
             })
         };
         let back = match place {
-            Some(rules::TeardownPlace::Bound) => acted.bound_at,
-            Some(rules::TeardownPlace::Current) => acted
+            Some(paragon_core::conversation::cutscene::cut_player::TeardownPlace::Bound) => acted.bound_at,
+            Some(paragon_core::conversation::cutscene::cut_player::TeardownPlace::Current) => acted
                 .object
                 .and_then(|o| world.0.get(o))
                 .map(|o| (o.position, o.facing()))
                 .and_then(at),
-            Some(rules::TeardownPlace::Stage) => at(rules::teardown_stage_place(
-                (playing.stage.0.core(), playing.stage.1.core()),
-                Vec3::from_array(actor.final_position).core(),
-                quat(actor.final_orientation).core(),
-            )),
+            Some(paragon_core::conversation::cutscene::cut_player::TeardownPlace::Stage) => {
+                at(paragon_core::conversation::cutscene::cut_player::teardown_stage_place(
+                    (playing.stage.0.core(), playing.stage.1.core()),
+                    Vec3::from_array(actor.final_position).core(),
+                    quat(actor.final_orientation).core(),
+                ))
+            }
             None => None,
         };
         let mut e = commands.entity(entity);
@@ -383,7 +396,7 @@ pub(super) fn release(
         }
         // Set at its stage end place, a creature's areas of effect go with it (`CCCreature::ReattachAreasOfEffect`
         // 0x006B3070, CALL at 0x007E14FC).
-        if place == Some(rules::TeardownPlace::Stage)
+        if place == Some(paragon_core::conversation::cutscene::cut_player::TeardownPlace::Stage)
             && let Some(object) = acted.object
         {
             paragon_core::scripting::commands::Functions::new(&mut world.0).carry_attached(object);
@@ -418,7 +431,7 @@ pub(super) fn release(
 }
 
 /// `CutscenePlayer::Update` state 2 (0x007E3F4A-0x007E4017): with the flags byte +0x99's bit 1 set, as `Start` 0x007CD0D0 sets it,
-/// the area suspended with `emit` 1 (0x007E3F76, `CCArea::SuspendForCutscene` 0x0067C980: [`paragon_core::world::creature::suspend_for_cutscene`];
+/// the area suspended with `emit` 1 (0x007E3F76, `CCArea::SuspendForCutscene` 0x0067C980: [`paragon_core::world::creature::room_visibility::suspend_for_cutscene`];
 /// its rooms are world/rooms.rs'), then, with bit 2 clear, each object the player bound shown (slot 0x134 with 1,
 /// 0x007E4089-0x007E409F). Bit 2 is zero from the constructor (`CutscenePlayer::CutscenePlayer` stores 0 at +0x99) and no method sets it (the setters read
 /// are 0x007CD010 for bit 0 and `Start` for bit 1), so the branch is always this one. The area is the player's own (+0x0), which
@@ -426,10 +439,10 @@ pub(super) fn release(
 /// when the cut is made; the same area stands when it starts.
 fn suspend_area(world: &mut ScriptWorld, playing: &Playing) {
     if let Some(area) = paragon_core::game::party::selection::current_area(&world.0) {
-        paragon_core::world::creature::suspend_for_cutscene(&mut world.0, area, true);
+        paragon_core::world::creature::room_visibility::suspend_for_cutscene(&mut world.0, area, true);
     }
     for object in playing.bound_objects() {
-        if paragon_core::world::creature::set_shown_in_room(&mut world.0, object, true) {
+        if paragon_core::world::creature::room_visibility::set_shown_in_room(&mut world.0, object, true) {
             world.0.shown_on.push(object);
         }
     }
@@ -437,7 +450,7 @@ fn suspend_area(world: &mut ScriptWorld, playing: &Playing) {
 
 /// The teardown's end (`CutscenePlayer::Teardown` 0x007E10A0): each object it bound has its automatic showing back (+0x23D set,
 /// 0x007E1336, before it is put back), and after them the area is resumed (0x007E1784, `CCArea::ResumeAfterCutscene`
-/// 0x0067CAD0: [`paragon_core::world::creature::resume_after_cutscene`]).
+/// 0x0067CAD0: [`paragon_core::world::creature::room_visibility::resume_after_cutscene`]).
 fn resume_area(world: &mut ScriptWorld, playing: &Playing) {
     for object in playing.bound_objects() {
         if let Some(o) = world.0.get_mut(object) {
@@ -445,7 +458,7 @@ fn resume_area(world: &mut ScriptWorld, playing: &Playing) {
         }
     }
     if let Some(area) = paragon_core::game::party::selection::current_area(&world.0) {
-        paragon_core::world::creature::resume_after_cutscene(&mut world.0, area);
+        paragon_core::world::creature::room_visibility::resume_after_cutscene(&mut world.0, area);
     }
 }
 
@@ -455,7 +468,7 @@ mod tests {
     use crate::conversation::cutscene::LineKey;
     use crate::vector::ToCore;
     use daolib_sys::{Cutscene, CutsceneAction};
-    use paragon_core::conversation::cutscene::DEFAULT_HEIGHT;
+    use paragon_core::conversation::cutscene::actor::DEFAULT_HEIGHT;
 
     /// The teardown (0x007E10A0; DAOLib dev/CUTSCENES.md, 172313c): a line cut's creature whose own place and
     /// facing still equal those at binding goes to its FinalPos on the stage; one a script moved during the cut
@@ -1676,6 +1689,9 @@ mod tests {
     fn get_appearance_record_0x007ce5a0_an_actor_with_neither_answers_no_record() {
         let (answers, _) = bound_appearances();
         assert_eq!(answers[2], (None, None, None));
-        assert_eq!(rules::get_height(Acted::default().height), DEFAULT_HEIGHT);
+        assert_eq!(
+            paragon_core::conversation::cutscene::actor::get_height(Acted::default().height),
+            DEFAULT_HEIGHT
+        );
     }
 }

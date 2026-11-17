@@ -407,7 +407,7 @@ impl Functions<'_> {
         // 0x0073D780: creatures not dead, not shown or stealthed against the party, nor inactive, each a disc of its own movement
         // parameters' +4 (max(0.6 PerSpace, 0.1)) at its xy (the filters: vtable +0x1D0 IsDead, +0x138 GetEffectsEmit =
         // shown in its room and (party side or not stealthed), and the +0x70 member's +0x6C IsActive; DAOLib's PATHFINDING.md
-        // and the items-world second reading). The room test is the creature's flag ([`crate::world::creature::shown_in_room`]).
+        // and the items-world second reading). The room test is the creature's flag ([`crate::world::creature::room_visibility::shown_in_room`]).
         let discs = if creature_check {
             self.world
                 .ids()
@@ -419,7 +419,7 @@ impl Functions<'_> {
                         && o.area == area
                         && o.is_active()
                         && !self.world.creature_dead(id)
-                        && crate::world::creature::shown_in_room(self.world, id))
+                        && crate::world::creature::room_visibility::shown_in_room(self.world, id))
                     .then(|| {
                         let space = crate::game::combat::attack::reach::per_space_of(self.data, o.appearance);
                         Disc {
@@ -1185,8 +1185,8 @@ mod tests {
         world.get_mut(a).unwrap().active = true;
         world.get_mut(b).unwrap().active = true;
         // The client update has put both in a room in view (the shown-in-room flag, 0x006BD591).
-        crate::world::creature::set_shown_in_room(&mut world, a, true);
-        crate::world::creature::set_shown_in_room(&mut world, b, true);
+        crate::world::creature::room_visibility::set_shown_in_room(&mut world, a, true);
+        crate::world::creature::room_visibility::set_shown_in_room(&mut world, b, true);
         let ids = |w: &mut crate::world::World| {
             Functions::new(w)
                 .safe_probe(hero, true)
@@ -1205,7 +1205,7 @@ mod tests {
         assert_eq!(ids(&mut world), [a]);
         world.get_mut(b).unwrap().state.insert("stealth", 0);
         // One in a room out of view is no disc either.
-        crate::world::creature::set_shown_in_room(&mut world, b, false);
+        crate::world::creature::room_visibility::set_shown_in_room(&mut world, b, false);
         assert_eq!(ids(&mut world), [a]);
         world.get_mut(a).unwrap().active = false;
         assert!(ids(&mut world).is_empty());

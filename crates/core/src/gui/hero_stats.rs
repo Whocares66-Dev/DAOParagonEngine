@@ -301,7 +301,7 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
     root.set_attribute("Gender", h.state.get("gender").copied().unwrap_or(0) as u8);
     root.set_attribute("Area", area);
     root.set_attribute("Origin", value(BACKGROUND, BASE));
-    let sound_set = h.strings.get(crate::world::creature::SOUND_SET);
+    let sound_set = h.strings.get(crate::world::creature::set_sound_set::SOUND_SET);
     root.set_attribute("SoundSet", sound_set.map_or("", String::as_str));
     root.set_attribute("Money", world.money(hero));
     root.set_attribute("CurrentHealth", value(HEALTH, CURRENT));
@@ -658,8 +658,10 @@ mod tests {
             let h = w.get_mut(hero).unwrap();
             h.state.insert("race", 3);
             h.state.insert("gender", 2);
-            h.strings
-                .insert(crate::world::creature::SOUND_SET, "ss_pc_fhuman_wise".to_owned());
+            h.strings.insert(
+                crate::world::creature::set_sound_set::SOUND_SET,
+                "ss_pc_fhuman_wise".to_owned(),
+            );
         }
         set(&mut w, CLASS, BASE, 2.9);
         set(&mut w, BACKGROUND, BASE, 4.2);

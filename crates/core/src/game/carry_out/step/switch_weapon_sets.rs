@@ -29,7 +29,7 @@ pub(super) fn switch_weapon_sets_start<N>(
         cx.f.world
             .get(object)
             .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-            .map(crate::world::creature::weapons_drawn)
+            .map(crate::world::creature::drawn_weapons::weapons_drawn)
     else {
         cx.f.world.complete(object, SUCCESSFUL);
         return;

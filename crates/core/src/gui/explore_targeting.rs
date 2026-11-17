@@ -1109,7 +1109,7 @@ mod tests {
         }
         let module = w.module();
         for (sent, &c) in auto_level_up_party(&w).into_iter().zip(&m) {
-            let e = crate::game_modes::chargen::handle_message_auto_level_up_message(module, sent);
+            let e = crate::game_modes::chargen::gui_char_gen_base::handle_message_auto_level_up_message(module, sent);
             assert_eq!(
                 (e.kind, e.creator, e.target),
                 (crate::gui::levelup::CHARGEN_AUTOLEVEL, module, module)

@@ -54,7 +54,7 @@ pub(super) fn hear_clips(
     playing: &[(AnimationNodeIndex, f32, f32)],
     heard: &mut HashMap<AnimationNodeIndex, f32>,
 ) -> Vec<crate::audio::creature_sound::ClipSound> {
-    let dispatching = animating && paragon_core::conversation::cutscene::dispatch_mapped_sounds(mapped, fires);
+    let dispatching = animating && paragon_core::conversation::cutscene::actor::dispatch_mapped_sounds(mapped, fires);
     // A node set twice (two actions of one clip) is at the time and weight set last, as the player has it.
     let set: HashMap<AnimationNodeIndex, (f32, f32)> = playing
         .iter()
@@ -146,7 +146,7 @@ mod tests {
         let entity = Entity::PLACEHOLDER;
         let was = |time: f32| -> HashMap<AnimationNodeIndex, f32> { [(node, time)].into_iter().collect() };
         let hear = |cut: &Cutscene| {
-            let fires = paragon_core::conversation::cutscene::load_fires_clip_events(cut.clip_events);
+            let fires = paragon_core::conversation::cutscene::cut_player::load_fires_clip_events(cut.clip_events);
             let mut heard = was(0.4);
             let raised = hear_clips(entity, true, fires, true, &sounds, &[(node, 1.0, 0.6)], &mut heard);
             (raised.len(), heard)

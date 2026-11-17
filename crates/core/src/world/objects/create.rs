@@ -94,7 +94,7 @@ impl Functions<'_> {
                 let id = self.world.add(k, tag, &name, l.area, position);
                 // The template load's sound set (0x006C06F0): its default and its set.
                 if let Some(t) = read.as_ref().filter(|_| k == ObjectType::Creature) {
-                    crate::world::creature::load_sound_set(self.world, id, &t.sound_set);
+                    crate::world::creature::set_sound_set::load_sound_set(self.world, id, &t.sound_set);
                 }
                 let o = self.world.get_mut(id).expect("just added");
                 // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9).

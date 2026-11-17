@@ -3,8 +3,8 @@
 //! are read by, and the table, row and column of each event `CCCreature::PlayAnimationEventSound` (0x006B6290) plays. The
 //! host reads the cells ([`Data`]) and plays what these name.
 
-use super::clamp_armour;
 use crate::animation::character::{NO_BASE_ITEM, slot_of_inventory_slot};
+use crate::audio::movement_sounds::clamp_armour;
 use crate::game::combat::attack::RESULT_MISS;
 use crate::game::combat::projectile::RESULT_NO_TARGET;
 use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND};

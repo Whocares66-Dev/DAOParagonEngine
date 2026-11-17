@@ -273,7 +273,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // SavegameCreatureClassRankList (16464): each class and rank (16465, 16466) handed to `ForScript_SetClassRank`
     // (0x006B6120) in the list's order, over the template's list (`CCCreature::LoadFromStruct` 0x006BE980, 0x006BEEA6 to 0x006BEF54).
     for &(class, rank) in class_ranks {
-        paragon_core::world::creature::set_class_rank(f.world, id, class, rank); // CALL 0x006BEF48
+        paragon_core::world::creature::setters::set_class_rank(f.world, id, class, rank); // CALL 0x006BEF48
     }
     // The saved non-party byte (0x3F97) goes through AddNonPartyFollower (0x006342E0, called from CCCreature::LoadFromStruct
     // 0x006BE980 at 0x006BEB09), after the follower state: a pool member is refused, as the exe refuses it.
@@ -390,12 +390,12 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         &c.skills,
         &c.modal_abilities,
     );
-    paragon_core::world::creature::restore_immortal(f.world, id, c.immortal.into());
+    paragon_core::world::creature::immortal::restore_immortal(f.world, id, c.immortal.into());
     // SavegamePlayerSoundSet (16951) through SetSoundSet without the default (the save load 0x006BE980, 0x006BF06C to
     // 0x006BF0A9), where the record has one. SavegameDefaultSoundSet (16952, +0x988) is not carried by the save's
     // record: the default stays the template's.
     if !c.sound_set.is_empty() {
-        paragon_core::world::creature::set_sound_set(f.world, id, &c.sound_set, false);
+        paragon_core::world::creature::set_sound_set::set_sound_set(f.world, id, &c.sound_set, false);
     }
     // The three property lists through `CreatureProperties::Load` (0x00795E30, core's `world::properties::load`): the own (0x3FDE),
     // the heroic (0x3FDF) and the party-wide (0x3FE0), which it reads for the hero only, after its follower state has
@@ -570,7 +570,7 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     // The body-bag flag (0x40D9) goes through `SetIsBodyBag` (CALL 0x0074BD70 at 0x0074FF15) whatever it is: a bag is
     // hidden and anything else shown, at once, and the flag (+0x600) kept as saved.
     paragon_core::world::objects::placeables::set_is_body_bag(f.world, id, p.body_bag.into());
-    paragon_core::world::creature::restore_immortal(f.world, id, p.immortal.into());
+    paragon_core::world::creature::immortal::restore_immortal(f.world, id, p.immortal.into());
     for item in &p.items {
         let saved = item_of(item, f.world.now);
         paragon_core::game::items::saved::restore_item(f, id, &saved, Holding::Pack);
@@ -1291,13 +1291,16 @@ mod tests {
     #[test]
     fn load_from_struct_0x006be980_the_saved_sound_set_is_set_without_the_default() {
         let (mut world, id, _) = creature_in_area();
-        paragon_core::world::creature::load_sound_set(&mut world, id, "template_set");
+        paragon_core::world::creature::set_sound_set::load_sound_set(&mut world, id, "template_set");
         let saved = SavedCreature {
             sound_set: "saved_set".into(),
             ..Default::default()
         };
         apply_creature(&mut Functions::new(&mut world), id, &saved);
-        assert_eq!(paragon_core::world::creature::sound_set(&world, id), "saved_set");
+        assert_eq!(
+            paragon_core::world::creature::set_sound_set::sound_set(&world, id),
+            "saved_set"
+        );
         assert_eq!(
             world
                 .get(id)

@@ -42,11 +42,16 @@ pub(super) fn drive_gore(
                 reset_due.insert(object);
             }
             let Some(gore) = acted.gore else { continue };
-            match rules::action_set_gore_update(&world.0, acted.object, &actor.model, &actor.creature) {
-                Some(rules::GoreTaker::Appearance(object)) => {
+            match paragon_core::conversation::cutscene::actions::action_set_gore_update(
+                &world.0,
+                acted.object,
+                &actor.model,
+                &actor.creature,
+            ) {
+                Some(paragon_core::conversation::cutscene::actions::GoreTaker::Appearance(object)) => {
                     asked.insert(object, gore);
                 }
-                Some(rules::GoreTaker::Model) => {
+                Some(paragon_core::conversation::cutscene::actions::GoreTaker::Model) => {
                     if let Some(model) = acted.entity {
                         crate::creature::gore::set_model_gore_threshold(&mut commands, model, gore, &children, &paths);
                     }
@@ -136,7 +141,7 @@ pub(super) fn drive_links(
             let (Some(entity), Some(link)) = (acted.entity, acted.link) else {
                 continue;
             };
-            let Some(target) = rules::find_actor_by_id(&ids, link.target)
+            let Some(target) = paragon_core::conversation::cutscene::cut_player::find_actor_by_id(&ids, link.target)
                 .and_then(|i| playing.actors.get(i))
                 .and_then(|t| t.entity)
                 .filter(|t| *t != entity)
@@ -221,8 +226,8 @@ pub(super) fn drive_weapons(
         }
         let hands = world.0.get(*object).map_or((false, false), |o| {
             (
-                paragon_core::world::creature::hand_drawn(o, true),
-                paragon_core::world::creature::hand_drawn(o, false),
+                paragon_core::world::creature::drawn_weapons::hand_drawn(o, true),
+                paragon_core::world::creature::drawn_weapons::hand_drawn(o, false),
             )
         });
         for w in weapons.of(*entity).iter().flat_map(|w| &w.0) {
@@ -277,7 +282,7 @@ mod tests {
     use crate::conversation::cutscene::{Acted, Playing};
     use crate::vector::ToCore;
     use daolib_sys::{Cutscene, CutsceneAction, CutsceneActor};
-    use paragon_core::conversation::cutscene::ActionKind;
+    use paragon_core::conversation::cutscene::actions::ActionKind;
 
     fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
         world.get::<ChildOf>(entity).map(ChildOf::parent)

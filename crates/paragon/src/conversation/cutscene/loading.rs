@@ -12,14 +12,18 @@ use bevy::prelude::*;
 use daolib_sys::Cutscene;
 use paragon_core::animation::clip_set::Sampling;
 use paragon_core::conversation::cutscene as rules;
-use paragon_core::conversation::cutscene::{AniHacks, DEFAULT_HEIGHT, apply_follower_ani_hack};
+use paragon_core::conversation::cutscene::actor::DEFAULT_HEIGHT;
+use paragon_core::conversation::cutscene::follower_ani_hack::AniHacks;
+use paragon_core::conversation::cutscene::follower_ani_hack::apply_follower_ani_hack;
 
 /// A cut resource read as `CutscenePlayer::CutscenePlayer` (0x007E26E0) reads it: `Resources::Find` of `<stem>.cut`
-/// (0x007E29CA), and only data core's [`rules::cutscene_player`] does not fail is handed to the load; the rest is an error,
+/// (0x007E29CA), and only data core's [`paragon_core::conversation::cutscene::cut_player::cutscene_player`] does not fail is handed to the load; the rest is an error,
 /// the player's state 6.
 pub(super) fn read_cut(install: &daolib_sys::Index, stem: &str) -> daolib_sys::Result<Cutscene> {
     let bytes = install.read(&format!("{stem}.cut"));
-    if rules::cutscene_player(bytes.as_deref().ok()) == rules::STATE_FAILED {
+    if paragon_core::conversation::cutscene::cut_player::cutscene_player(bytes.as_deref().ok())
+        == paragon_core::conversation::cutscene::cut_player::STATE_FAILED
+    {
         return Err(bytes
             .err()
             .unwrap_or_else(|| daolib_sys::Error("not a GFF V4.0 cut".into())));
@@ -35,7 +39,10 @@ fn take_asked(world: &mut ScriptWorld, install: &daolib_sys::Index, area_shown: 
     for (name, replacements) in std::mem::take(&mut world.0.cutscenes_asked) {
         let stem = name.strip_suffix(".cut").unwrap_or(&name);
         match read_cut(install, stem) {
-            Ok(c) if rules::load_state(c.area_required, area_shown) == rules::STATE_FAILED => {
+            Ok(c)
+                if paragon_core::conversation::cutscene::cut_player::load_state(c.area_required, area_shown)
+                    == paragon_core::conversation::cutscene::cut_player::STATE_FAILED =>
+            {
                 warn!("cutscene {stem}: no area current")
             }
             Ok(_) => world.0.load_cutscene(name, replacements),
@@ -79,7 +86,10 @@ pub(crate) fn load(
     let cut = read_cut(&install.0, &stem);
     let cut = match cut {
         // Its area required and none current: the player fails to load and nothing happens.
-        Ok(c) if rules::load_state(c.area_required, shown.0.is_some()) == rules::STATE_FAILED => {
+        Ok(c)
+            if paragon_core::conversation::cutscene::cut_player::load_state(c.area_required, shown.0.is_some())
+                == paragon_core::conversation::cutscene::cut_player::STATE_FAILED =>
+        {
             warn!("cutscene {stem}: no area current");
             world.0.leave_cutscene();
             return;

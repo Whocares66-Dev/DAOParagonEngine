@@ -553,18 +553,18 @@ mod tests {
     fn create_hero_0x0069d910_failed_hero_leaves_its_callers_none() {
         let mut w = World::default();
         w.truncate_queue(0);
-        let hero = crate::game_modes::chargen::reset_for_char_gen(&mut w, |_, _| false);
+        let hero = crate::game_modes::chargen::cc_player::reset_for_char_gen(&mut w, |_, _| false);
         assert!(w.get(hero).is_none());
         assert!(waiting(&w).iter().all(|e| e.1 != ENTER), "no ENTER");
 
         let mut w = World::default();
         w.truncate_queue(0);
-        let saved = crate::game_modes::chargen::SavedHero {
+        let saved = crate::game_modes::chargen::cc_player::SavedHero {
             has_hero: true,
             has_party: true,
         };
         let mut party_loaded = false;
-        let made = crate::game_modes::chargen::create_hero_from_chargen(
+        let made = crate::game_modes::chargen::cc_player::create_hero_from_chargen(
             &mut w,
             saved,
             false,
@@ -586,7 +586,7 @@ mod tests {
         assert!(
             waiting(&w)
                 .iter()
-                .all(|e| e.1 != ENTER && e.1 != crate::game_modes::chargen::IMPORT_HERO),
+                .all(|e| e.1 != ENTER && e.1 != crate::game_modes::chargen::cc_player::IMPORT_HERO),
             "no ENTER and no IMPORT_HERO"
         );
     }

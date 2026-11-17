@@ -12,7 +12,7 @@ impl World {
     /// the queue that gates all of it are the host's.
     pub fn finish_movie(&mut self) {
         self.interface.sounds.push(crate::gui::sound::SoundRequest::Stop {
-            event: crate::audio::ON_MOVIE.into(),
+            event: crate::audio::ducking::ON_MOVIE.into(),
         }); // CALL 0x005BA100 at 0x006DC0DC
         self.interface.movie.finish(); // MOV byte ptr [ESI + 0x84], 0x0 at 0x006DC0F9
         if std::mem::take(&mut self.interface.movie.return_to_start_menu) {
@@ -29,7 +29,7 @@ mod finish_movie_tests {
 
     fn stop_on_movie() -> SoundRequest {
         SoundRequest::Stop {
-            event: crate::audio::ON_MOVIE.into(),
+            event: crate::audio::ducking::ON_MOVIE.into(),
         }
     }
 

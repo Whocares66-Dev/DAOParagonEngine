@@ -4699,10 +4699,16 @@ fn set_item_material_type_0x00756540_rechecks_the_weapons_drawn_for_an_appearanc
     w.get_mut(c)
         .unwrap()
         .state
-        .insert(crate::world::creature::TEMPLATE_DRAWN, 1);
-    assert!(!crate::world::creature::hand_drawn(w.get(c).unwrap(), true));
+        .insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
+    assert!(!crate::world::creature::drawn_weapons::hand_drawn(
+        w.get(c).unwrap(),
+        true
+    ));
     call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(2)]);
-    assert!(crate::world::creature::hand_drawn(w.get(c).unwrap(), true));
+    assert!(crate::world::creature::drawn_weapons::hand_drawn(
+        w.get(c).unwrap(),
+        true
+    ));
 }
 
 /// An inventory slot `SlotOfInventorySlot` (0x007480D0) maps to no appearance slot (3) fails the `JNC` at 0x0075660A: no
@@ -4718,12 +4724,15 @@ fn set_item_material_type_0x00756540_a_slot_with_no_appearance_slot_leaves_the_a
     w.get_mut(c)
         .unwrap()
         .state
-        .insert(crate::world::creature::TEMPLATE_DRAWN, 1);
+        .insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
     let looks = w.get(c).unwrap().creature.slot_looks;
     call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(worn), I(5)]);
     assert_eq!(material_of(&mut w, &data, c, worn), 5);
     assert_eq!(w.get(c).unwrap().creature.slot_looks, looks);
-    assert!(!crate::world::creature::hand_drawn(w.get(c).unwrap(), true));
+    assert!(!crate::world::creature::drawn_weapons::hand_drawn(
+        w.get(c).unwrap(),
+        true
+    ));
 }
 
 /// The rune slots are resized to `GetRuneSlotCount` (0x00753D90) for the new material (0x007566B3): slots added are empty
@@ -7362,14 +7371,14 @@ fn on_item_unequipped_0x006c19f0_refreshes_the_wielded_weapons_unless_a_lootable
     f.data = Some(&data);
     let draw = |w: &mut World| {
         let o = w.get_mut(c).unwrap();
-        crate::world::creature::equip_animation_event(o, 3);
+        crate::world::creature::drawn_weapons::equip_animation_event(o, 3);
         o.creature.tree_orders.clear();
     };
     assert!(f.equip(c, sword, SLOT_MAIN, -1));
     draw(f.world);
     assert!(f.unequip(c, sword));
     let o = f.world.get(c).unwrap();
-    assert!(!crate::world::creature::hand_drawn(o, true));
+    assert!(!crate::world::creature::drawn_weapons::hand_drawn(o, true));
     assert!(
         o.creature
             .tree_orders
@@ -7384,7 +7393,7 @@ fn on_item_unequipped_0x006c19f0_refreshes_the_wielded_weapons_unless_a_lootable
     f.put_in(bag, loot);
     assert!(f.unequip(c, sword));
     let o = f.world.get(c).unwrap();
-    assert!(crate::world::creature::hand_drawn(o, true));
+    assert!(crate::world::creature::drawn_weapons::hand_drawn(o, true));
     assert!(o.creature.tree_orders.is_empty());
 }
 
@@ -11526,7 +11535,7 @@ fn built(w: &mut World, data: &Tables) -> (u32, u32) {
     );
     let [O(sword)] = made[..] else { panic!("{made:?}") };
     call(w, data, c, EQUIP_ITEM, &[O(c), O(sword), I(0), I(-1)]);
-    crate::world::creature::set_sound_set(w, c, "ss_own", true);
+    crate::world::creature::set_sound_set::set_sound_set(w, c, "ss_own", true);
     (c, sword)
 }
 
@@ -11540,23 +11549,27 @@ fn rebuild(w: &mut World, data: &Tables, c: u32, changed: bool) {
 fn record_and_style(w: &World, c: u32) -> (Option<i32>, Option<i32>) {
     let o = w.get(c).unwrap();
     (
-        o.state.get(crate::world::creature::WEAPON_RECORD).copied(),
-        o.state.get(crate::world::creature::WEAPON_STYLE).copied(),
+        o.state
+            .get(crate::world::creature::drawn_weapons::WEAPON_RECORD)
+            .copied(),
+        o.state
+            .get(crate::world::creature::drawn_weapons::WEAPON_STYLE)
+            .copied(),
     )
 }
 
 /// A stale record and style (none), for a rebuild to choose again or leave.
 fn stale(w: &mut World, c: u32) {
     let o = w.get_mut(c).unwrap();
-    o.state.insert(crate::world::creature::WEAPON_RECORD, -1);
-    o.state.insert(crate::world::creature::WEAPON_STYLE, 0);
+    o.state.insert(crate::world::creature::drawn_weapons::WEAPON_RECORD, -1);
+    o.state.insert(crate::world::creature::drawn_weapons::WEAPON_STYLE, 0);
 }
 
 fn default_sound_set(w: &World, c: u32) -> Option<String> {
     w.get(c)
         .unwrap()
         .strings
-        .get(crate::world::creature::DEFAULT_SOUND_SET)
+        .get(crate::world::creature::set_sound_set::DEFAULT_SOUND_SET)
         .cloned()
 }
 
@@ -11567,10 +11580,10 @@ fn build_model_0x006bdc70_changed_at_the_original_row_takes_the_default_sound_se
     let data = Tables::new();
     let mut w = World::default();
     let (c, _) = built(&mut w, &data);
-    crate::world::creature::set_sound_set(&mut w, c, "ss_scripted", false);
+    crate::world::creature::set_sound_set::set_sound_set(&mut w, c, "ss_scripted", false);
     w.get_mut(c).unwrap().creature.original_appearance = Some(0);
     rebuild(&mut w, &data, c, true);
-    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_own");
+    assert_eq!(crate::world::creature::set_sound_set::sound_set(&w, c), "ss_own");
     assert_eq!(default_sound_set(&w, c).as_deref(), Some("ss_own"));
 }
 
@@ -11586,10 +11599,10 @@ fn build_model_0x006bdc70_changed_to_another_row_takes_its_default_sound_set() {
     w.get_mut(c).unwrap().creature.original_appearance = Some(0);
     w.get_mut(c).unwrap().appearance = 7;
     rebuild(&mut w, &data, c, true);
-    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_other");
+    assert_eq!(crate::world::creature::set_sound_set::sound_set(&w, c), "ss_other");
     w.get_mut(c).unwrap().appearance = 9;
     rebuild(&mut w, &data, c, true);
-    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_other");
+    assert_eq!(crate::world::creature::set_sound_set::sound_set(&w, c), "ss_other");
     assert_eq!(default_sound_set(&w, c).as_deref(), Some("ss_own"));
 }
 
@@ -11640,11 +11653,11 @@ fn build_model_0x006bdc70_unchanged_keeps_the_sound_set_and_the_style() {
         .insert((TABLE_APPEARANCE, "default_sound_set".into(), 0), "ss_row".into());
     let mut w = World::default();
     let (c, _) = built(&mut w, &data);
-    crate::world::creature::set_sound_set(&mut w, c, "ss_scripted", false);
+    crate::world::creature::set_sound_set::set_sound_set(&mut w, c, "ss_scripted", false);
     w.get_mut(c).unwrap().creature.original_appearance = Some(3);
     stale(&mut w, c);
     rebuild(&mut w, &data, c, false);
-    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_scripted");
+    assert_eq!(crate::world::creature::set_sound_set::sound_set(&w, c), "ss_scripted");
     assert_eq!(record_and_style(&w, c), (Some(-1), Some(0)));
 }
 
@@ -11677,11 +11690,11 @@ fn build_model_0x006bdc70_a_gender_change_redoes_the_sound_set_and_a_race_does_n
     let data = Tables::new();
     let mut w = World::default();
     let (c, _) = built(&mut w, &data);
-    crate::world::creature::set_sound_set(&mut w, c, "ss_scripted", false);
+    crate::world::creature::set_sound_set::set_sound_set(&mut w, c, "ss_scripted", false);
     call(&mut w, &data, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
-    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_scripted");
+    assert_eq!(crate::world::creature::set_sound_set::sound_set(&w, c), "ss_scripted");
     call(&mut w, &data, c, SET_CREATURE_GENDER, &[O(c), I(2)]);
-    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_own");
+    assert_eq!(crate::world::creature::set_sound_set::sound_set(&w, c), "ss_own");
 }
 
 /// The creature's LOD class (+0x240).
@@ -11754,12 +11767,12 @@ fn set_appearance_0x006c1400_unchanged_lets_nothing_go_and_keeps_the_sound_set()
     let (c, sword) = built(&mut w, &data);
     shown_visual(&mut w, c, 77);
     w.pictures.stops.clear();
-    crate::world::creature::set_sound_set(&mut w, c, "ss_scripted", false);
+    crate::world::creature::set_sound_set::set_sound_set(&mut w, c, "ss_scripted", false);
     call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(2)]);
     assert!(!w.unstuck.contains(&c));
     assert!(w.pictures.stops.is_empty());
     assert!(!w.get(c).unwrap().effects[0].visual_stopped);
-    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_scripted");
+    assert_eq!(crate::world::creature::set_sound_set::sound_set(&w, c), "ss_scripted");
 }
 
 /// A changed appearance stops the creature's effect visuals (slot 0x8C at 0x006C15B9, `RemoveVisualEffects` 0x006A9460 →
@@ -11802,10 +11815,10 @@ fn set_appearance_0x006c1400_rebuilds_last_with_the_change() {
     let data = Tables::new();
     let mut w = World::default();
     let (c, _) = built(&mut w, &data);
-    crate::world::creature::set_sound_set(&mut w, c, "ss_scripted", false);
+    crate::world::creature::set_sound_set::set_sound_set(&mut w, c, "ss_scripted", false);
     call(&mut w, &data, c, SET_CREATURE_GENDER, &[O(c), I(2)]);
     assert!(w.unstuck.contains(&c));
-    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_own");
+    assert_eq!(crate::world::creature::set_sound_set::sound_set(&w, c), "ss_own");
 }
 
 /// With its third argument set (SetItemHeraldry, PUSH 0x1 at 0x0065D87E) `SetAppearance` goes straight to `BuildModel`
@@ -12957,7 +12970,7 @@ fn set_item_heraldry_0x0065d7d0_a_mask_with_no_drawn_slot_writes_nothing_and_sti
 fn set_item_heraldry_0x0065d7d0_an_unworn_items_rebuild_is_unchanged() {
     let (data, mut w, c, sword) = heraldry_humanoid(1 << SLOT_CHEST);
     shown_visual(&mut w, c, 77);
-    crate::world::creature::set_sound_set(&mut w, c, "ss_scripted", false);
+    crate::world::creature::set_sound_set::set_sound_set(&mut w, c, "ss_scripted", false);
     let item = made(&mut w, HERALDRY_BASE);
     let holder = placeable(&mut w);
     held_by(&mut w, item, holder);
@@ -12973,7 +12986,7 @@ fn set_item_heraldry_0x0065d7d0_an_unworn_items_rebuild_is_unchanged() {
     assert_eq!(w.applied_visuals[0].0, sword);
     assert_eq!(record_and_style(&w, c), (Some(-1), Some(0)));
     assert_eq!(lod_class(&w, c), crate::rendering::model_lod_level::LOD_CLASS_PARTY);
-    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_scripted");
+    assert_eq!(crate::world::creature::set_sound_set::sound_set(&w, c), "ss_scripted");
     assert!(!w.pictures.stops.iter().any(|s| s.0 == c));
     assert!(!w.unstuck.contains(&c));
 }

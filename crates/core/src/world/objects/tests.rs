@@ -3655,12 +3655,14 @@ fn create_reads_its_template_and_spawns() {
     assert_eq!(o.state.get("has_conversation"), Some(&1));
     // Its template's sound set, as its set and its default (0x006C06F0).
     assert_eq!(
-        o.strings.get(crate::world::creature::SOUND_SET).map(String::as_str),
+        o.strings
+            .get(crate::world::creature::set_sound_set::SOUND_SET)
+            .map(String::as_str),
         Some("ss_monster_demon_rage")
     );
     assert_eq!(
         o.strings
-            .get(crate::world::creature::DEFAULT_SOUND_SET)
+            .get(crate::world::creature::set_sound_set::DEFAULT_SOUND_SET)
             .map(String::as_str),
         Some("ss_monster_demon_rage")
     );

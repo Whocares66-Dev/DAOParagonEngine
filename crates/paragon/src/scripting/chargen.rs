@@ -4,7 +4,8 @@
 
 use super::{ScriptCache, ScriptWorld, event_now};
 use bevy::prelude::*;
-use paragon_core::game_modes::chargen::{CharGenEnd, CharGenEndStep};
+use paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEnd;
+use paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep;
 
 #[allow(unused_imports)] // the interface (feature `ruffle`) names the choices through this path
 use paragon_core::game_modes::chargen::{CHOICES, Chargen};
@@ -126,7 +127,7 @@ pub fn end_character(
 }
 
 /// `GUICharGenBase::HandleMessage_CharGenEndMessage` (0x007FCA90) on the script world: the steps of
-/// [`paragon_core::game_modes::chargen::handle_message_char_gen_end_message`] run in order, `after_event` right after the CHARGEN_END
+/// [`paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_char_gen_end_message`] run in order, `after_event` right after the CHARGEN_END
 /// event. `paperdoll` is whether the creation screen is up with its paperdoll. The event and the drain are run here; every
 /// other step is given to `host` at its turn, which has the screen's: the loading mode creation's end asks for (the front
 /// end left for the game; the area loaded is the one the drained events ask for, `MODULE_CHARGEN_DONE`'s
@@ -150,8 +151,9 @@ pub fn char_gen_end(
     // stats (0x007FCC99 to 0x007FCD0D), and its drain at 0x007FCD12 is reached either way. The client is made with the
     // object, so it is passed as present.
     let save_game = true;
-    let steps =
-        paragon_core::game_modes::chargen::handle_message_char_gen_end_message(&world.0, message, save_game, paperdoll);
+    let steps = paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_char_gen_end_message(
+        &world.0, message, save_game, paperdoll,
+    );
     let mut after_event = Some(after_event);
     let mut log = Vec::new();
     let mut failed = None;
@@ -249,7 +251,9 @@ pub fn auto_level_party(
     }
     for creature in std::mem::take(&mut world.0.interface.auto_level_requests) {
         let module = world.0.module();
-        let event = paragon_core::game_modes::chargen::handle_message_auto_level_up_message(module, creature);
+        let event = paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_auto_level_up_message(
+            module, creature,
+        );
         match event_now(&mut world, &install.0, &mut cache, talks.as_deref(), module, event) {
             Ok(_) => info!("auto level-up on entering explore: {creature}"),
             Err(e) => warn!("auto level-up of {creature}: {e}"),

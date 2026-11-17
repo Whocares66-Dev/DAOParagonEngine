@@ -350,7 +350,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
             Vec::new()
         },
         // SavegamePlayerSoundSet (16951): the creature's set (+0x96C).
-        sound_set: paragon_core::world::creature::sound_set(world, id).to_owned(),
+        sound_set: paragon_core::world::creature::set_sound_set::sound_set(world, id).to_owned(),
         // SavegameCreatureClassRankList (16464): the class list (+0x544) in its order, class and rank (`SaveSchema::AddCreatureCommonFields`
         // 0x006B7A30).
         class_ranks: world.get(id).map_or_else(Vec::new, |o| o.creature.class_ranks.clone()),
@@ -1177,8 +1177,8 @@ mod tests {
     #[test]
     fn save_to_struct_0x006b2470_writes_the_class_ranks_in_order() {
         let saved = written(|w, c| {
-            paragon_core::world::creature::set_class_rank(w, c, 4, 2);
-            paragon_core::world::creature::set_class_rank(w, c, 1, 7);
+            paragon_core::world::creature::setters::set_class_rank(w, c, 4, 2);
+            paragon_core::world::creature::setters::set_class_rank(w, c, 1, 7);
         });
         assert_eq!(saved.class_ranks, vec![(4, 2), (1, 7)]);
     }
@@ -1241,7 +1241,7 @@ mod tests {
     /// 0x006B2ADC: the player sound set (+0x96C).
     #[test]
     fn save_to_struct_0x006b2470_writes_the_sound_set() {
-        let saved = written(|w, c| paragon_core::world::creature::set_sound_set(w, c, "ss_test", false));
+        let saved = written(|w, c| paragon_core::world::creature::set_sound_set::set_sound_set(w, c, "ss_test", false));
         assert_eq!(saved.sound_set, "ss_test");
     }
 

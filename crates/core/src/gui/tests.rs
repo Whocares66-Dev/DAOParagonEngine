@@ -288,8 +288,11 @@ fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() 
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let chest = world.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
     // The template load: both (0x006C06F0).
-    crate::world::creature::load_sound_set(&mut world, hero, "ss_pc_default");
-    assert_eq!(crate::world::creature::sound_set(&world, hero), "ss_pc_default");
+    crate::world::creature::set_sound_set::load_sound_set(&mut world, hero, "ss_pc_default");
+    assert_eq!(
+        crate::world::creature::set_sound_set::sound_set(&world, hero),
+        "ss_pc_default"
+    );
     // SetSoundSet(oCreature, sSoundSet): the object popped first, the name as given, set and default.
     let set = |o: u32, name: &str| {
         vec![
@@ -305,8 +308,14 @@ fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() 
     let (log, stack) = run(&mut world, set(hero, "ss_pc_mHuman_wise"));
     assert!(log.is_empty() && stack.is_empty(), "{log:?} {stack:?}");
     let strings = &world.get(hero).unwrap().strings;
-    assert_eq!(strings[crate::world::creature::SOUND_SET], "ss_pc_mHuman_wise");
-    assert_eq!(strings[crate::world::creature::DEFAULT_SOUND_SET], "ss_pc_mHuman_wise");
+    assert_eq!(
+        strings[crate::world::creature::set_sound_set::SOUND_SET],
+        "ss_pc_mHuman_wise"
+    );
+    assert_eq!(
+        strings[crate::world::creature::set_sound_set::DEFAULT_SOUND_SET],
+        "ss_pc_mHuman_wise"
+    );
     // Not a creature: nothing.
     run(&mut world, set(chest, "ss_x"));
     assert!(
@@ -314,21 +323,30 @@ fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() 
             .get(chest)
             .unwrap()
             .strings
-            .contains_key(crate::world::creature::SOUND_SET)
+            .contains_key(crate::world::creature::set_sound_set::SOUND_SET)
     );
     // The save load's 16951 (and the GUI's message): the set alone, the default kept.
-    crate::world::creature::set_sound_set(&mut world, hero, "ss_pc_mhuman_cocky", false);
+    crate::world::creature::set_sound_set::set_sound_set(&mut world, hero, "ss_pc_mhuman_cocky", false);
     let strings = &world.get(hero).unwrap().strings;
-    assert_eq!(strings[crate::world::creature::SOUND_SET], "ss_pc_mhuman_cocky");
-    assert_eq!(strings[crate::world::creature::DEFAULT_SOUND_SET], "ss_pc_mHuman_wise");
-    // The template's name cut at its first '.' (0x006C0972).
-    crate::world::creature::load_sound_set(&mut world, hero, "ss_pc_mhuman_cocky.fev");
-    assert_eq!(crate::world::creature::sound_set(&world, hero), "ss_pc_mhuman_cocky");
-    // The template load stores its default even when the set is the same name (+0x988 before the call).
-    crate::world::creature::set_sound_set(&mut world, hero, "ss_pc_default", false);
-    crate::world::creature::load_sound_set(&mut world, hero, "ss_pc_default");
     assert_eq!(
-        world.get(hero).unwrap().strings[crate::world::creature::DEFAULT_SOUND_SET],
+        strings[crate::world::creature::set_sound_set::SOUND_SET],
+        "ss_pc_mhuman_cocky"
+    );
+    assert_eq!(
+        strings[crate::world::creature::set_sound_set::DEFAULT_SOUND_SET],
+        "ss_pc_mHuman_wise"
+    );
+    // The template's name cut at its first '.' (0x006C0972).
+    crate::world::creature::set_sound_set::load_sound_set(&mut world, hero, "ss_pc_mhuman_cocky.fev");
+    assert_eq!(
+        crate::world::creature::set_sound_set::sound_set(&world, hero),
+        "ss_pc_mhuman_cocky"
+    );
+    // The template load stores its default even when the set is the same name (+0x988 before the call).
+    crate::world::creature::set_sound_set::set_sound_set(&mut world, hero, "ss_pc_default", false);
+    crate::world::creature::set_sound_set::load_sound_set(&mut world, hero, "ss_pc_default");
+    assert_eq!(
+        world.get(hero).unwrap().strings[crate::world::creature::set_sound_set::DEFAULT_SOUND_SET],
         "ss_pc_default"
     );
 }

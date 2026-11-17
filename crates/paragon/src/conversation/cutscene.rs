@@ -89,7 +89,8 @@ use bevy::prelude::*;
 use daolib_sys::Cutscene;
 use paragon_core::animation::clip_set::Sampling;
 use paragon_core::conversation::cutscene as rules;
-use paragon_core::conversation::cutscene::{ActionKind, step};
+use paragon_core::conversation::cutscene::actions::ActionKind;
+use paragon_core::conversation::cutscene::step;
 
 mod actor_drives;
 mod binding;
@@ -263,7 +264,7 @@ pub struct Playing {
     pub name: String,
     cut: Cutscene,
     /// The player's clock: the time shown on the cut's frames, and whether it has reached its last.
-    pub clock: paragon_core::conversation::cutscene::Clock,
+    pub clock: paragon_core::conversation::cutscene::cut_player::Clock,
     /// The actors' indices in the order they are bound and the order they are stepped (core's `bind_order`, `step_order`).
     bind_order: Vec<usize>,
     step_order: Vec<usize>,
@@ -319,7 +320,7 @@ pub struct Playing {
     /// host took them: a movie's request, a line's voice bank and string reference.
     started: std::collections::HashSet<(usize, usize)>,
     movie_requests: Vec<crate::ui::video::Request>,
-    /// What the movie actions' Stop (`ActionPlayMovie::Stop` 0x007CE880, [`rules::action_play_movie_stop`]) asked of the
+    /// What the movie actions' Stop (`ActionPlayMovie::Stop` 0x007CE880, [`paragon_core::conversation::cutscene::actions::action_play_movie_stop`]) asked of the
     /// sounds since the host looked, one for each Stop run: with any here the host stops its movie player and hands them on.
     movie_stops: Vec<paragon_core::gui::sound::SoundRequest>,
     /// The engine's own sound events the actions played since the host looked (the movie's OnMovie ducking, 0x007CE7F3).
@@ -330,15 +331,15 @@ pub struct Playing {
     /// is `Action::no_vo_in_game`, honoured when the voice is asked for).
     no_voice: bool,
     /// The player's +0x1B4 byte, as a script cutscene's skip with no marker left sets it (0x00691E32,
-    /// [`rules::handle_message_skip_cutscene_message`]): as the cut is let go its sounds stop and its faces' fades are
+    /// [`paragon_core::conversation::cutscene::cut_player::handle_message_skip_cutscene_message`]): as the cut is let go its sounds stop and its faces' fades are
     /// cancelled ([`Playing::shows_continue`]).
     stop_on_release: bool,
     /// The player's skipped byte (+0x119), clear at its start (`CutscenePlayer::Start` 0x007CD0D0) and set by its `Skip`
-    /// where the time shown has reached the run time ([`rules::skip`]): as the cut is let go a face still playing keeps its
+    /// where the time shown has reached the run time ([`paragon_core::conversation::cutscene::cut_player::skip`]): as the cut is let go a face still playing keeps its
     /// voice where it is set (`~ActionAnimateFace` 0x007D98D0).
     skipped: bool,
     /// The player's state 7 (+0x94) as its own movie sets it (`CutscenePlayer::Update` 0x007E4243,
-    /// [`rules::update_cut_movie`]): no update steps it again. The clock's end (+0x18) is not set by it.
+    /// [`paragon_core::conversation::cutscene::cut_player::update_cut_movie`]): no update steps it again. The clock's end (+0x18) is not set by it.
     ending: bool,
     /// The line (a string reference) whose voice was found and started last.
     voiced: Option<u32>,
@@ -383,12 +384,12 @@ struct Acted {
     clips: HashMap<usize, Clip>,
     pose: Option<Clip>,
     /// The entering clip (`pose_<previous>`, +0x494) and the transition clip (`transition_<previous>_<pose>`, +0x4B0) where its
-    /// bind names them ([`paragon_core::conversation::cutscene::PoseTimer`]) and the cut's tree has them.
+    /// bind names them ([`paragon_core::conversation::cutscene::follower_ani_hack::PoseTimer`]) and the cut's tree has them.
     entering: Option<Clip>,
     transition: Option<Clip>,
     /// Its creature's participant record as its bind found it (`UpdatePoseTransition` 0x007CE490 reads it before it writes it),
     /// for a follower `ApplyFollowerAniHack` strips once its tree is known ([`prepare`]): the bind is made again from it.
-    record_found: Option<paragon_core::conversation::cutscene::PoseRecord>,
+    record_found: Option<paragon_core::conversation::cutscene::follower_ani_hack::PoseRecord>,
     /// Its bind's pose transition made (`UpdatePoseTransition` runs once, at the end of `Actor::Bind`).
     pose_bound: bool,
     /// The sound events of its clips by node, read for an actor that drives an area's creature, whose clips' sounds the cut
@@ -1780,7 +1781,7 @@ mod tests {
 
     fn stop_on_movie() -> paragon_core::gui::sound::SoundRequest {
         paragon_core::gui::sound::SoundRequest::Stop {
-            event: paragon_core::audio::ON_MOVIE.into(),
+            event: paragon_core::audio::ducking::ON_MOVIE.into(),
         }
     }
 
@@ -2115,7 +2116,10 @@ mod tests {
         assert!(!playing.skipped, "Start clears +0x119 (0x007CD0E1)");
         assert!(!playing.skip_cutscene());
         assert!(playing.clock.ended && !playing.skipped);
-        let stop = rules::action_animate_face_destructor(playing.skipped, playing.shows_continue());
+        let stop = paragon_core::conversation::cutscene::actions::action_animate_face_destructor(
+            playing.skipped,
+            playing.shows_continue(),
+        );
         assert!(stop.stop_voice && stop.cancel_fade);
     }
 
@@ -2132,9 +2136,15 @@ mod tests {
             playing.step(0.5);
         }
         assert!(playing.clock.ended);
-        assert_eq!(playing.skipped, rules::skip(1.0, playing.clock.t).set_skipped);
+        assert_eq!(
+            playing.skipped,
+            paragon_core::conversation::cutscene::cut_player::skip(1.0, playing.clock.t).set_skipped
+        );
         assert!(playing.skipped, "30 frames a second: the last frame is at the run time");
-        assert!(!rules::action_animate_face_destructor(playing.skipped, false).stop_voice);
+        assert!(
+            !paragon_core::conversation::cutscene::actions::action_animate_face_destructor(playing.skipped, false)
+                .stop_voice
+        );
     }
 
     /// A line's cut is held at its end (+0x110): its Update never skips it (0x007E4418), so +0x119 stays as Start left it,

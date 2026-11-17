@@ -96,7 +96,7 @@ const FRONT_END_GAME: u8 = 2;
 ///   0x00619060) are the app's frame too.
 /// - The queue of paperdoll commands (+0x2DC, the front one run each frame by its slot +4 and removed once its byte +4
 ///   is clear, 0x007B4E4B on) is not kept: the app builds the figure again from the hero's look whenever it changes
-///   ([`crate::game_modes::chargen::command_apply_morph_execute`]), which comes to the queue's end state.
+///   ([`crate::game_modes::chargen::gui_paperdoll::command_apply_morph_execute`]), which comes to the queue's end state.
 pub fn update_runs(tree: &Tree) -> bool {
     match tree.front_end {
         FRONT_END_CREATION => true,

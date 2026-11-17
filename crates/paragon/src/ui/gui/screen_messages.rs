@@ -9,7 +9,7 @@ use crate::ui::gui::scene_host::QuickSaveKey;
 use crate::ui::gui::{Messages, SharedTree};
 use crate::world::level::Install;
 use bevy::prelude::*;
-use paragon_core::game_modes::chargen::AssignAbility;
+use paragon_core::game_modes::chargen::gui_char_gen_base::AssignAbility;
 use paragon_core::gui::GameMode;
 use paragon_core::gui::screens::world_map_refused;
 use paragon_core::gui::system::levelup_target;
@@ -255,12 +255,12 @@ pub(super) fn screen_message(
         "GUILevelUp.CharGenEnd" => {
             // The message's three words as they are (+4, +8, +0xC).
             let words: Vec<&str> = args.split_whitespace().collect();
-            let end = paragon_core::game_modes::chargen::CharGenEnd::parse(&words);
+            let end = paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEnd::parse(&words);
             let paperdoll = tree.0.lock().unwrap().front_end == 1;
             // The token cleared at its turn, last (0x007FCD5B). The level-up movie ends in its own mode, never creation's 0,
             // so no loading mode is asked for from here.
-            let host = |step: &paragon_core::game_modes::chargen::CharGenEndStep| {
-                if *step == paragon_core::game_modes::chargen::CharGenEndStep::ClearCharGenCreature {
+            let host = |step: &paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep| {
+                if *step == paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep::ClearCharGenCreature {
                     tree.0.lock().unwrap().chargen_creature = None;
                 }
             };
@@ -290,7 +290,7 @@ pub(super) fn screen_message(
             let event = match name {
                 // 0x00733D10.
                 "GUILevelUp.CharGenStart" => {
-                    paragon_core::game_modes::chargen::level_up_handle_message_char_gen_start_message(
+                    paragon_core::game_modes::chargen::gui_level_up::level_up_handle_message_char_gen_start_message(
                         module,
                         creature,
                         int(1),
@@ -298,7 +298,7 @@ pub(super) fn screen_message(
                 }
                 // 0x007FCF60.
                 "GUILevelUp.AutoLevelUp" => {
-                    paragon_core::game_modes::chargen::handle_message_auto_level_up_message(module, creature)
+                    paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_auto_level_up_message(module, creature)
                 }
                 // The base's handler, as creation's (0x007FCE60): with no module nothing is raised.
                 "GUILevelUp.CharGenAssignAbility" => {
@@ -309,7 +309,7 @@ pub(super) fn screen_message(
                     e
                 }
                 // 0x00733DD0.
-                _ => paragon_core::game_modes::chargen::level_up_handle_message_char_gen_select_levelup_class_message(
+                _ => paragon_core::game_modes::chargen::gui_level_up::level_up_handle_message_char_gen_select_levelup_class_message(
                     module,
                     creature,
                     int(1),
@@ -372,7 +372,7 @@ pub(super) fn screen_message(
         // record takes the value the paper creature's took.
         paragon_core::gui::portrait::BACKGROUND_SET => {
             if let Ok(value) = args.trim().parse() {
-                paragon_core::game_modes::chargen::set_portrait_background(&mut world.0, value);
+                paragon_core::game_modes::chargen::gui_paperdoll::set_portrait_background(&mut world.0, value);
             }
         }
         // `SelectAdjacentCharacter` (0x0060EE60; next 0x0060F3B0, previous 0x0060F3C0): the screens' creature steps from the

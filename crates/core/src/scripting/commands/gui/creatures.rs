@@ -68,7 +68,7 @@ impl Functions<'_> {
         // a creature (GetCreatureById) takes it as its set and its default (`ForScript_SetSoundSet`, flag 1).
         let o = m.pop_object()?;
         let name = m.pop_string()?.to_string();
-        crate::world::creature::set_sound_set(self.world, o, &name, true);
+        crate::world::creature::set_sound_set::set_sound_set(self.world, o, &name, true);
         Ok(())
     }
 
@@ -247,7 +247,8 @@ mod tests {
 
     /// The creature's set and default set, "" for none.
     fn sound_sets(w: &crate::world::World, o: u32) -> (String, String) {
-        use crate::world::creature::{DEFAULT_SOUND_SET, SOUND_SET};
+        use crate::world::creature::set_sound_set::DEFAULT_SOUND_SET;
+        use crate::world::creature::set_sound_set::SOUND_SET;
         let o = w.get(o).expect("the object");
         let read = |key: &str| o.strings.get(key).cloned().unwrap_or_default();
         (read(SOUND_SET), read(DEFAULT_SOUND_SET))
@@ -313,7 +314,8 @@ mod tests {
     /// 0x006BD12D) changes nothing, the default included, and asks no load; one in another case is a new set.
     #[test]
     fn set_sound_set_0x00664350_the_same_set_changes_nothing() {
-        use crate::world::creature::{DEFAULT_SOUND_SET, SOUND_SET};
+        use crate::world::creature::set_sound_set::DEFAULT_SOUND_SET;
+        use crate::world::creature::set_sound_set::SOUND_SET;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         let o = w.get_mut(hero).expect("the hero");
@@ -333,7 +335,7 @@ mod tests {
     /// default, but loads nothing (0x006BD173).
     #[test]
     fn set_sound_set_0x00664350_an_empty_name_is_stored_and_loads_nothing() {
-        use crate::world::creature::SOUND_SET;
+        use crate::world::creature::set_sound_set::SOUND_SET;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         w.get_mut(hero)
