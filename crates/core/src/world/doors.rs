@@ -146,11 +146,7 @@ pub fn walk_patch_stamp(
     (in_area && o.active && !patch_lost_dead(o, removed_when_dead)).then(|| {
         crate::ai::pathfinding::placeable_patch::PlaceableStamp {
             appearance: o.appearance,
-            state: o
-                .state
-                .get(crate::world::objects::PLACEABLE_STATE)
-                .copied()
-                .unwrap_or(0),
+            state: crate::world::objects::placeable::state_of(o),
             at: Vec2::new(o.position.x, o.position.y),
             facing: facing_direction(o.facing()),
         }
@@ -242,57 +238,6 @@ pub fn use_circle_radius(
             body_bag_radius(get_body_bag_personal_space(data, appearance), personal_space)
         }
         None => no_patch_radius(personal_space),
-    }
-}
-
-/// An open door's opacity, the model's alpha 0x0074E850 gives it (GOG 1.05; DAOLib dev/PLACEABLES.md): only for a
-/// placeable whose BaseType (+0x638) is 1, 1.0 while its state blocks (`DoorBlocks`, 0x0074BCC0) and 0.6 (0x00C0CBC8)
-/// when it does not, unless the game mode is 4 or 5 (a conversation or a cutscene: 0x006403F0 hands it the mode's own
-/// test as the argument and applies it to every placeable as one begins or ends), when it is 1.0. The slot called
-/// (+0x5C of the object's +0x70 vtable, 0x00B1BF5C) is `SEffectsHolder::SetFadeScale` (0x00699F60), the object's own fade scale
-/// that an alpha effect also sets ([`crate::world::state::object::Object::fade_scale`]): one field, so each write replaces the other's, as in the
-/// exe ([`set_door_fade_scale`]). The game's own draw of Redcliffe's open gate (state 2) is a
-/// blended Prop1 with mml_fOpacityMultiplier 0.6, and 1.0 opaque with the gate shut (Eluvian's frame_capture, 2026-10-24).
-pub const OPEN_DOOR_ALPHA: f32 = 0.6;
-
-/// What `CCPlaceable::UpdateDoorCollision` (0x0074E850) stores through slot 0x5C into the door's fade scale: [`OPEN_DOOR_ALPHA`] while
-/// it is drawn open ([`door_open`]), else 1.0. It runs on a state change, on activation and as a conversation or cutscene begins or ends;
-/// the host calls it then, and an alpha effect applied or removed since is overwritten (the effects manager writes the same field).
-/// The model's opacity is the object's fade (`CCObject::UpdateFade` 0x00695A90, applied by `ApplyFade` 0x00695060) times this one scale.
-pub fn set_door_fade_scale(o: &mut Object, open: bool) {
-    o.fade_scale = if open { OPEN_DOOR_ALPHA } else { 1.0 };
-}
-
-/// Whether a door is drawn open (translucent): a door that does not block, outside a conversation or cutscene (`scene_on`).
-/// `blocks` is the state's `DoorBlocks` of an active door (an inactive door does not block).
-pub fn door_open(door: bool, blocks: bool, scene_on: bool) -> bool {
-    door && !blocks && !scene_on
-}
-
-/// When the host stores a door's fade scale ([`set_door_fade_scale`]): as its open alpha changes ([`door_open`]), and for
-/// every door as a conversation or a cutscene begins or ends, `GameModeController::ShowRoofsForScene` (0x006403F0) calling
-/// `UpdateDoorCollision` (0x0074E850) on each placeable of the area. Its argument is the game mode's own test with
-/// `restore` (0x0064045B-0x0064046E), so as the scene begins (mode 4 or 5, 0) the door is opaque, and as it ends (1) it
-/// is drawn by its state: what [`door_open`] gives with the scene's flag. The write replaces an alpha effect left since.
-#[derive(Clone, Debug, Default)]
-pub struct DoorFadeWrites {
-    given: std::collections::HashMap<u32, bool>,
-    in_scene: bool,
-}
-
-impl DoorFadeWrites {
-    /// The frame's scene flag (a conversation or a cutscene on): as it changes every door is due a write.
-    pub fn scene(&mut self, on: bool) {
-        if std::mem::replace(&mut self.in_scene, on) != on {
-            self.given.clear();
-        }
-    }
-
-    /// The door `o`, drawn open or not: its fade scale stored when due.
-    pub fn door(&mut self, o: &mut Object, open: bool) {
-        if self.given.insert(o.id, open) != Some(open) {
-            set_door_fade_scale(o, open);
-        }
     }
 }
 
@@ -412,7 +357,7 @@ mod tests {
         let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::new(3.0, 4.0, 1.0));
         let o = world.get_mut(id).unwrap();
         o.appearance = 9;
-        o.state.insert(crate::world::objects::PLACEABLE_STATE, 2);
+        o.placeable.as_mut().unwrap().load(2);
         o.state.insert("health", 5);
         world.set_active(id, active);
         id
@@ -470,11 +415,7 @@ mod tests {
             Some(2)
         );
         world.set_active(id, false);
-        world
-            .get_mut(id)
-            .unwrap()
-            .state
-            .insert(crate::world::objects::PLACEABLE_STATE, 1);
+        world.get_mut(id).unwrap().placeable.as_mut().unwrap().load(1);
         world.set_active(id, true);
         assert_eq!(
             walk_patch_stamp(world.get(id).unwrap(), || false).map(|s| s.state),
@@ -501,7 +442,7 @@ mod tests {
         let id = world.add(ObjectType::Placeable, "p", "p", area, Vec3::new(3.0, 4.0, 1.0));
         let o = world.get_mut(id).unwrap();
         o.appearance = 9;
-        o.state.insert(crate::world::objects::PLACEABLE_STATE, 2);
+        o.placeable.as_mut().unwrap().load(2);
         o.state.insert("health", 5);
         world.set_active(id, true);
         (id, area)
@@ -540,11 +481,7 @@ mod tests {
     fn remove_from_area_0x00750a60_deals_with_the_current_states_patch() {
         let mut world = crate::world::World::default();
         let (id, _) = placeable_in_area(&mut world);
-        world
-            .get_mut(id)
-            .unwrap()
-            .state
-            .insert(crate::world::objects::PLACEABLE_STATE, 3);
+        world.get_mut(id).unwrap().placeable.as_mut().unwrap().load(3);
         assert_eq!(
             walk_patch_stamp(world.get(id).unwrap(), || false).map(|s| s.state),
             Some(3)
@@ -683,67 +620,6 @@ mod tests {
         assert!(x.abs() < 1e-6 && (y - 1.0).abs() < 1e-6);
     }
 
-    /// Fixture: a fade an alpha effect left on a door.
-    const EFFECT_FADE: f32 = 0.25;
-
-    /// A door in a world of its own, its fade scale left by an alpha effect.
-    fn door_with_effect() -> (crate::world::World, u32) {
-        let mut world = crate::world::World::default();
-        let id = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::ZERO);
-        world.get_mut(id).unwrap().fade_scale = EFFECT_FADE;
-        (world, id)
-    }
-
-    /// `ShowRoofsForScene` (0x0064045B-0x0064046E, 0x0074E880-0x0074E8B3): as a scene begins (argument 0, mode 4 or 5) a
-    /// door that does not block is opaque; as it ends (argument 1) it is drawn open; one that blocks is opaque both times.
-    #[test]
-    fn show_roofs_for_scene_makes_doors_opaque_in_the_scene_and_open_after() {
-        let (mut world, id) = door_with_effect();
-        let mut writes = DoorFadeWrites::default();
-        writes.scene(true);
-        writes.door(world.get_mut(id).unwrap(), door_open(true, false, true));
-        assert_eq!(world.get(id).unwrap().fade_scale, 1.0);
-        writes.scene(false);
-        writes.door(world.get_mut(id).unwrap(), door_open(true, false, false));
-        assert_eq!(world.get(id).unwrap().fade_scale, OPEN_DOOR_ALPHA);
-        for on in [true, false] {
-            let (mut world, id) = door_with_effect();
-            let mut writes = DoorFadeWrites::default();
-            writes.scene(on);
-            writes.door(world.get_mut(id).unwrap(), door_open(true, true, on));
-            assert_eq!(world.get(id).unwrap().fade_scale, 1.0);
-        }
-    }
-
-    /// Every door is written again at each scene edge, its alpha unchanged or not, over an alpha effect left since; with no
-    /// edge and no change nothing is written.
-    #[test]
-    fn show_roofs_for_scene_rewrites_every_door_over_an_alpha_effect() {
-        let (mut world, id) = door_with_effect();
-        let mut writes = DoorFadeWrites::default();
-        writes.door(world.get_mut(id).unwrap(), false);
-        assert_eq!(world.get(id).unwrap().fade_scale, 1.0);
-        world.get_mut(id).unwrap().fade_scale = EFFECT_FADE;
-        writes.scene(false);
-        writes.door(world.get_mut(id).unwrap(), false);
-        assert_eq!(world.get(id).unwrap().fade_scale, EFFECT_FADE);
-        writes.scene(true);
-        writes.door(world.get_mut(id).unwrap(), false);
-        assert_eq!(world.get(id).unwrap().fade_scale, 1.0);
-        world.get_mut(id).unwrap().fade_scale = EFFECT_FADE;
-        writes.scene(false);
-        writes.door(world.get_mut(id).unwrap(), false);
-        assert_eq!(world.get(id).unwrap().fade_scale, 1.0);
-    }
-
-    /// `UpdateDoorCollision` (0x0074E854) acts on BaseType 1 alone: a placeable that is not a door is never drawn open.
-    #[test]
-    fn show_roofs_for_scene_leaves_a_placeable_not_a_door_shut() {
-        for on in [true, false] {
-            assert!(!door_open(false, false, on));
-        }
-    }
-
     /// `CCPlaceable::AddToScene` (0x0074F7A0): with the mask still -1 it becomes the physics object's (slot 0x50 at
     /// 0x0074F853, stored at 0x0074F861) and `ApplyWalkPatch(+0x658, 0)` runs (CALL 0x0074F867): under a mask that stamps,
     /// the current state's patch goes on at the placeable's place (+0x120) and facing (+0x130).
@@ -801,34 +677,6 @@ mod tests {
         assert_eq!(grid.stamped_placeables().collect::<Vec<_>>(), [id]);
     }
 
-    /// 0x0074F7A0 ends with `UpdateDoorCollision(0)` (CALL 0x0074F8F0): a door's fade scale is written at its add by its
-    /// state, 0.6 (0x00C0CBC8) where it does not block and 1.0 where it does, over what an alpha effect left; in a
-    /// conversation or cutscene (the argument 0 leaves the mode's own test, 0x0074E880) it is 1.0.
-    #[test]
-    fn add_to_scene_0x0074f7a0_ends_with_the_doors_fade_scale_by_its_state() {
-        for (blocks, scene_on, scale) in [
-            (false, false, OPEN_DOOR_ALPHA),
-            (true, false, 1.0),
-            (false, true, 1.0),
-            (true, true, 1.0),
-        ] {
-            let (mut world, id) = door_with_effect();
-            let mut writes = DoorFadeWrites::default();
-            writes.scene(scene_on);
-            writes.door(world.get_mut(id).unwrap(), door_open(true, blocks, scene_on));
-            assert_eq!(
-                world.get(id).unwrap().fade_scale,
-                scale,
-                "blocks {blocks}, scene {scene_on}"
-            );
-        }
-        assert_eq!(OPEN_DOOR_ALPHA, 0.6);
-        // A placeable that is not a door (`UpdateDoorCollision` tests BaseType 1 first, 0x0074E854) is never drawn open.
-        for blocks in [true, false] {
-            assert!(!door_open(false, blocks, false));
-        }
-    }
-
     /// 0x0074F7A0 for a placeable with no model (the holder's slot 0x60 answers null, JZ 0x0074F80E): the mask stays -1
     /// and it is never stamped; with a model the mask taken decides, and a door may always be.
     #[test]
@@ -839,28 +687,5 @@ mod tests {
         assert!(!stamps(false, Some(1)));
         assert!(stamps(true, None));
         assert!(stamps(true, Some(1)));
-    }
-
-    #[test]
-    fn an_open_door_is_translucent_only_outside_a_conversation() {
-        assert!(door_open(true, false, false));
-        assert!(!door_open(true, true, false));
-        assert!(!door_open(true, false, true));
-        assert!(!door_open(false, false, false));
-        // The door's write replaces what an alpha effect left (one field, 0x00699F60), and its draw is the scene's fade times it.
-        /// Fixture: a fade an alpha effect left on the door before its write.
-        const ALPHA_EFFECT_LEFT: f32 = 0.25;
-        let mut world = crate::world::World::default();
-        let id = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::ZERO);
-        let o = world.get_mut(id).unwrap();
-        o.fade_scale = ALPHA_EFFECT_LEFT;
-        set_door_fade_scale(o, true);
-        assert_eq!(world.get(id).unwrap().fade_scale, OPEN_DOOR_ALPHA);
-        set_door_fade_scale(world.get_mut(id).unwrap(), false);
-        assert_eq!(
-            crate::world::objects::scene::draw_alpha(&world, id),
-            crate::world::objects::scene::scene_alpha(&world, id)
-        );
-        assert_eq!(world.get(id).unwrap().fade_scale, 1.0);
     }
 }
