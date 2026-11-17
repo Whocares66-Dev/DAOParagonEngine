@@ -735,8 +735,8 @@ fn cursor_pick_traced(
 ///   interactive byte, answers);
 /// - a placeable: picked when slot 0x194 (0x00750F90: +0x42C and not +0x6CC) answers, else nothing at all, ground
 ///   included. SetPlaceableState (0x0074F9D0) sets +0x6CC when 0x00695390 answers false for the new state's animation
-///   and clears it when true, and the animation-done handler (0x0074D200) clears it: `PLACEABLE_TRANSITION`, kept in the
-///   core and read through `paragon_core::world::objects::placeables::is_usable_now`.
+///   and clears it when true, and the animation-done handler (0x0074D200) clears it: `Placeable::transition_playing`, kept in the
+///   core and read through `paragon_core::world::objects::placeable::is_usable_now`.
 fn object_verdict(
     w: &paragon_core::world::World,
     install: &daolib_sys::Index,
@@ -757,7 +757,7 @@ fn object_verdict(
             if o.shown_in_room && paragon_core::world::objects::placeables::is_pickable(o) {
                 // Slot 0x194 (`IsUsableNow` 0x00750F90) after slot 0x190: with the transition byte (+0x6CC) set it answers
                 // false and the walk ends with nothing picked.
-                let usable = paragon_core::world::objects::placeables::is_usable_now(o); // 0x00750F90, called at 0x0070ED90
+                let usable = paragon_core::world::objects::placeable::is_usable_now(o); // 0x00750F90, called at 0x0070ED90
                 if usable { Verdict::Take } else { Verdict::Stop }
             } else {
                 Verdict::Skip

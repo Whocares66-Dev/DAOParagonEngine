@@ -18,9 +18,7 @@ use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::vector::{ToCore, ToGlam};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::world::doors::{
-    DoorFadeWrites, TrapStep, door_open, facing_direction, patch_index, trap_step, walk_patch_stamp,
-};
+use paragon_core::world::doors::{TrapStep, facing_direction, patch_index, trap_step, walk_patch_stamp};
 use std::sync::Arc;
 
 pub struct DoorsPlugin;
@@ -70,10 +68,11 @@ fn area_of_effect_counts(
 #[derive(Component)]
 pub struct PlaceableRest(pub HashMap<String, Vec3>);
 
-/// The state a placeable is shown in, and the idle that follows a transition under way.
+/// The look a placeable's model plays (the count of the core's ask, `Placeable::look`), and the idle that follows a
+/// transition under way.
 #[derive(Component)]
 struct Shown {
-    state: i32,
+    asked: u32,
     idle: Option<AnimationNodeIndex>,
     transition: Option<AnimationNodeIndex>,
 }
@@ -102,8 +101,9 @@ fn clip_of(
     Some(made)
 }
 
-/// Each drawn placeable shown in its state: the state's idle at once when drawn, the transition then
-/// the idle when its state changes.
+/// Each drawn placeable plays what its state machine asks (`paragon_core::world::objects::placeable::Look`, the play calls
+/// of `ForScript_SetPlaceableState` 0x0074F9D0): a transition then the state's idle, or the idle at once. The end of a
+/// transition is told back (`OnAnimEventAnimationDone` 0x0074D200).
 fn placeable_looks(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
@@ -123,15 +123,16 @@ fn placeable_looks(
     let mut ended: Vec<u32> = Vec::new();
     for (entity, object, rest, shown, player) in &mut placeables {
         let Some(o) = world.0.get(object.0) else { continue };
-        let state = o
-            .state
-            .get(paragon_core::world::objects::PLACEABLE_STATE)
-            .copied()
-            .unwrap_or(0);
-        let seen = shown.is_some();
-        // A transition played out: the idle it leads to.
+        let Some(placeable) = o.placeable.as_ref() else {
+            continue;
+        };
+        let Some((asked, look)) = placeable.look() else {
+            continue;
+        };
+        let first = shown.is_none();
+        // The ask already played: a transition played out goes on to the idle it leads to.
         if let (Some(mut shown), Some(mut player)) = (shown, player)
-            && shown.state == state
+            && shown.asked == asked
         {
             if let (Some(transition), Some(idle)) = (shown.transition, shown.idle)
                 && player.animation(transition).is_none_or(|a| a.is_finished())
@@ -150,10 +151,7 @@ fn placeable_looks(
         else {
             continue;
         };
-        let before = o
-            .state
-            .get(paragon_core::world::objects::PLACEABLE_STATE_BEFORE)
-            .copied();
+        let state = placeable.state();
         let mut graph = AnimationGraph::new();
         let mut add = |animation: Option<i32>, sounds: bool| {
             animation
@@ -164,46 +162,47 @@ fn placeable_looks(
             paragon_data::placeable_types::animation_of(&install.0, &controller, state, state),
             false,
         );
-        let changed = seen && before.is_some_and(|b| b != state);
-        // A change seen (not the first look, which shows the state's idle at once): the transition
-        // from the state it left.
-        let first = !seen || before.is_none();
-        let transition = before.filter(|b| *b != state).and_then(|b| {
+        // A model drawn for the first time shows its state's idle at once, whatever was asked before it was drawn.
+        let from = match look {
+            paragon_core::world::objects::placeable::Look::Transition { from, .. } if !first => Some(from),
+            _ => None,
+        };
+        let transition = from.and_then(|from| {
             add(
-                paragon_data::placeable_types::animation_of(&install.0, &controller, b, state),
+                paragon_data::placeable_types::animation_of(&install.0, &controller, from, state),
                 true,
             )
         });
         let mut player = AnimationPlayer::default();
         match (transition, idle) {
-            (Some(t), _) if !first => _ = player.play(t),
+            (Some(t), _) => _ = player.play(t),
             (_, Some(i)) => _ = player.play(i).repeat(),
             _ => {}
         }
         // A state with no transition clip has none to end (INFERRED, #169: the exe reaches the done handler through the state's
         // own animation's end events, which this host does not raise), so the change itself is taken as its end.
-        if changed && transition.is_none() {
+        if from.is_some() && transition.is_none() {
             ended.push(object.0);
         }
         // A state change made before the placeable was first drawn plays no transition here, so its transition byte (+0x6CC) is
         // cleared as the animation's end would (0x0074D200) rather than left to keep the placeable from being picked.
-        if first && o.state.contains_key(paragon_core::world::objects::PLACEABLE_TRANSITION) {
+        if first && placeable.transition_playing() {
             ended.push(object.0);
         }
         commands.entity(entity).insert((
             player,
             AnimationGraphHandle(graphs.add(graph)),
             Shown {
-                state,
+                asked,
                 idle,
-                transition: transition.filter(|_| !first),
+                transition,
             },
         ));
     }
     if !ended.is_empty() {
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
         for o in ended {
-            paragon_core::world::objects::placeables::placeable_animation_done(&mut world.0, Some(&data), o);
+            paragon_core::world::objects::placeable::placeable_animation_done(&mut world.0, Some(&data), o);
         }
     }
 }
@@ -256,8 +255,8 @@ pub struct RestoreState;
 
 /// A detected trap's patch counted into the walk grid's placeable counter (bits 4-5), and taken off when it is undetected
 /// (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 -> 0x0074E5E0 / 0x0074E640 -> `StampPlaceablePatch` 0x00A46E60;
-/// SETTRAPDETECTED 0x0065A740 calls it with force 0;). The count follows the "trap_detected"
-/// state: counted when it is set and the grid has not applied that value, lifted when it is clear and the grid has (the
+/// SETTRAPDETECTED 0x0065A740 calls it with force 0;). The count follows the placeable's
+/// detected word (`Placeable::trap_detected`): counted when it is set and the grid has not applied that value, lifted when it is clear and the grid has (the
 /// change test and both stamps are `WalkGrid::for_script_set_trap_detected`'s). A grid read again has none, so a detected
 /// trap is counted anew: `RestoreState` (0x007500D0) re-applies the flag with force 1 as the areas are restored
 /// (`CCArea::RestoreStateOnObjects` 0x0067C0D0), a flag of 0 lifted then too: here once for each placeable the area's load
@@ -305,17 +304,13 @@ fn trap_counts(
             commands.entity(entity).remove::<RestoreState>();
         }
         let Some(o) = world.0.get(id) else { continue };
-        let detected = o.state.get("trap_detected").copied().unwrap_or(0);
+        let detected = o.placeable.as_ref().map_or(0, |p| p.trap_detected());
         if restore.is_none() && trap_step(detected, grid.0.trap_detected_value(id), o.appearance) == TrapStep::Nothing {
             continue;
         }
         // The placeable as it is now: its state's patch (+0x658), its position (+0x120) and facing (+0x130), read by
         // `StampTrapPatch` (0x0074E5E0) and `UnstampTrapPatch` (0x0074E640, 0x0074E65C) alike.
-        let state = o
-            .state
-            .get(paragon_core::world::objects::PLACEABLE_STATE)
-            .copied()
-            .unwrap_or(0);
+        let state = o.placeable.as_ref().map_or(0, |p| p.state());
         let patch = patch_of(o.appearance, state);
         let at = Vec2::new(o.position.x, o.position.y);
         let facing = facing_direction(o.facing());
@@ -382,11 +377,7 @@ fn placeable_patches(
         if o.appearance <= 0 {
             continue;
         }
-        let state = o
-            .state
-            .get(paragon_core::world::objects::PLACEABLE_STATE)
-            .copied()
-            .unwrap_or(0);
+        let state = o.placeable.as_ref().map_or(0, |p| p.state());
         let before = grid.0.placeable_stamp(object.0);
         // Stamped again when its place or facing changes too (the area's placeables are added to the script world
         // before their facings are set, issue #80: a door stamped square to the grid blocked the wrong cells).
@@ -454,11 +445,7 @@ pub fn use_spot(
         circle: paragon_core::world::doors::use_circle_radius(Some(&data), target, personal_space),
     };
     let facing = facing_direction(target.facing());
-    let state = target
-        .state
-        .get(paragon_core::world::objects::PLACEABLE_STATE)
-        .copied()
-        .unwrap_or(0);
+    let state = target.placeable.as_ref().map_or(0, |p| p.state());
     // Combat::LineOfSight (0x0067C750) from a spot to the placeable, the spot given as its start (0x0074F240 with the spot's
     // ground height, `GetGridHeightAt`; the walk grid's cell height): raised by the user's `GetHeight(1)` (`eye`, the head
     // node's height, 1.75 with none: 0x006A1A30, 0x006A1AF6, `paragon_core::game::combat::attack::line_of_sight::head_height`) to the placeable's slot 29 point
@@ -494,40 +481,22 @@ pub fn use_spot(
     .glam()
 }
 
-/// `CCPlaceable::UpdateDoorCollision` (0x0074E850), the door's open alpha through slot 0x5C (`SetFadeScale`, the object's one fade
-/// scale): stored where its inputs change (a state change 0x0074FB3D, activation 0x0074F8F0, a conversation or cutscene beginning or
-/// ending 0x006403F0), so an alpha effect applied since is kept until the next of them.
-pub(crate) fn update_door_collision(
+/// The doors written again as a conversation or a cutscene begins or ends (`GameModeController::ShowRoofsForScene`
+/// 0x006403F0, which the two modes' entry and leaving call): core's `show_doors_for_scene` at each edge of the game mode's
+/// being a conversation or a cutscene.
+pub(crate) fn show_doors_for_scene(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
-    dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
-    cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
-    placeables: Query<&ScriptObject, With<PlaceableRest>>,
-    mut doors: Local<HashMap<i32, bool>>,
-    mut writes: Local<DoorFadeWrites>,
+    mut in_scene: Local<bool>,
 ) {
-    let on = cutscenes.playing.is_some() || dialogue.speaker(&world).is_some();
-    writes.scene(on);
-    for object in &placeables {
-        let Some(o) = world.0.get(object.0) else { continue };
-        let door = *doors
-            .entry(o.appearance)
-            .or_insert_with(|| crate::movement::ground::is_door(&install.0, o.appearance));
-        if !door {
-            continue;
-        }
-        let state = o
-            .state
-            .get(paragon_core::world::objects::PLACEABLE_STATE)
-            .copied()
-            .unwrap_or(0);
-        let blocks =
-            o.active && paragon_data::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true);
-        let open = door_open(door, blocks, on);
-        if let Some(o) = world.0.get_mut(object.0) {
-            writes.door(o, open);
-        }
+    let now = matches!(
+        world.0.game_mode_controller.mode(),
+        paragon_core::gui::GameMode::Dialog | paragon_core::gui::GameMode::Cutscene
+    );
+    if std::mem::replace(&mut *in_scene, now) == now {
+        return;
     }
+    crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| f.show_doors_for_scene(!now));
 }
 
 pub(crate) fn fade_placeables(
@@ -595,9 +564,21 @@ mod tests {
                 .insert(key, value);
             app.update();
         };
-        set(&mut app, "trap_detected", 1);
+        let detect = |app: &mut App, value: i32| {
+            app.world_mut()
+                .resource_mut::<ScriptWorld>()
+                .0
+                .get_mut(id)
+                .unwrap()
+                .placeable
+                .as_mut()
+                .unwrap()
+                .load_trap_detected(value);
+            app.update();
+        };
+        detect(&mut app, 1);
         assert!(grid(&app).trap_detected(id));
-        set(&mut app, "trap_detected", 0);
+        detect(&mut app, 0);
         assert!(!grid(&app).trap_detected(id));
         // Dead: the patch is out where the type is removed when dead (SetCurrentHealth 0x0074E8E0 over IsRemovedWhenDead),
         // kept where it stays.
@@ -620,7 +601,7 @@ mod tests {
             .get_mut(id)
             .unwrap()
             .appearance = CORPSE;
-        set(&mut app, "trap_detected", 1);
+        detect(&mut app, 1);
         assert!(grid(&app).trap_detected(id));
     }
 
@@ -1079,9 +1060,7 @@ mod tests {
             object.appearance = crate::world::area::placeable_appearance(&install, &p.template).unwrap_or(0);
             object.active = p.active;
             object.set_facing(p.turn.to_euler(EulerRot::XYZ).2.to_degrees());
-            object
-                .state
-                .insert(paragon_core::world::objects::PLACEABLE_STATE, p.state);
+            object.placeable.as_mut().unwrap().load(p.state);
             ids.insert(p.tag.clone(), id);
             app.world_mut()
                 .spawn((ScriptObject(id), crate::world::interact::Usable));
@@ -1641,11 +1620,7 @@ mod haven_walk_tests {
             else {
                 continue;
             };
-            let state = o
-                .state
-                .get(paragon_core::world::objects::PLACEABLE_STATE)
-                .copied()
-                .unwrap_or(0);
+            let state = o.placeable.as_ref().map_or(0, |p| p.state());
             let on = !crate::movement::ground::is_door(install, o.appearance)
                 || paragon_data::install_data::placeable_blocks(install, o.appearance, state) == Some(true);
             let half = o.facing().to_radians() * 0.5;

@@ -101,6 +101,7 @@ impl World {
                 projectile: None,
                 store: (kind == ObjectType::Store).then(Default::default),
                 aoe: (kind == ObjectType::AreaOfEffect).then(Default::default),
+                placeable: (kind == ObjectType::Placeable).then(Default::default),
             },
         );
         if kind.is_object() {

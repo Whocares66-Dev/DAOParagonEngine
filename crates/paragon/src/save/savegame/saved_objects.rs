@@ -530,14 +530,16 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         o.set_loaded_active(p.active);
         o.position = paragon_core::math::Vec3::from_array(p.position);
         o.load_rotation(paragon_core::math::Quat::from_array(p.orientation));
-        o.state
-            .insert(paragon_core::world::objects::PLACEABLE_STATE, p.state.max(0));
         o.state.insert("plot", p.plot.into());
         o.state.insert("plot_giver", p.plot_giver.into());
         o.state.insert("team", p.team);
         o.state.insert("interactive", p.useable.into());
-        // A trap found (+0x5EC, 16259): the glow and the trap's getters follow it.
-        o.state.insert("trap_detected", p.trap_detected.into());
+        // Its state (+0x658, read first by `LoadFromStruct` 0x0074FE30) and a trap found (+0x5EC, 16259): the glow and
+        // the trap's getters follow it.
+        if let Some(placeable) = o.placeable.as_mut() {
+            placeable.load(p.state.max(0));
+            placeable.load_trap_detected(p.trap_detected.into());
+        }
         // Its health (+0x66C, as SetPlaceableHealth and damage leave it; the save's CurrentHealth): a gate bashed down
         // stays down after a load, not its template's again (#296).
         o.state.insert("health", p.health as i32);
@@ -894,14 +896,9 @@ mod tests {
             state: 2,
             ..Default::default()
         });
-        assert_eq!(
-            state_of(&world, id, paragon_core::world::objects::PLACEABLE_STATE),
-            Some(2)
-        );
-        assert_eq!(
-            state_of(&world, id, paragon_core::world::objects::PLACEABLE_TRANSITION),
-            None
-        );
+        let placeable = world.get(id).unwrap().placeable.as_ref().unwrap();
+        assert_eq!(placeable.state(), 2);
+        assert!(!placeable.transition_playing());
     }
 
     /// SetMaxHealth (slot 0x12C) with 0x3F7C and SetCurrentHealth (slot 0x124) with 0x3F7B: the saved maximum and health.
@@ -1012,7 +1009,7 @@ mod tests {
             trap_detected: true,
             ..Default::default()
         });
-        assert_eq!(state_of(&world, id, "trap_detected"), Some(1));
+        assert_eq!(world.get(id).unwrap().placeable.as_ref().unwrap().trap_detected(), 1);
     }
 
     /// HasField at 0x00750048 and 0x0075006D: the trap's detection (0x3F84) and disarm (0x3F85) difficulties are replaced
@@ -1155,14 +1152,20 @@ mod tests {
     #[test]
     fn load_from_struct_0x0074fe30_a_saved_undetected_trap_is_undetected() {
         let (mut world, id) = placeable_in_world();
-        world.get_mut(id).unwrap().state.insert("trap_detected", 1);
+        world
+            .get_mut(id)
+            .unwrap()
+            .placeable
+            .as_mut()
+            .unwrap()
+            .load_trap_detected(1);
         let saved = SavedPlaceable {
             active: true,
             trap_detected: false,
             ..Default::default()
         };
         apply_placeable(&mut Functions::new(&mut world), id, &saved);
-        assert_eq!(state_of(&world, id, "trap_detected"), Some(0));
+        assert_eq!(world.get(id).unwrap().placeable.as_ref().unwrap().trap_detected(), 0);
     }
 
     /// SetIsBodyBag (0x0074FF15) after SetObjectInteractive (0x0074FEEB): a body bag saved usable is flagged, hidden and

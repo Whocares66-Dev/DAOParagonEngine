@@ -44,9 +44,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             let install = world.resource::<crate::world::level::Install>().0.clone();
             let o = target?;
             let script = &world.resource::<ScriptWorld>().0;
-            script
-                .get(o)
-                .map(|o| crate::world::interact::placeable_action_of(&install, o, 0))
+            Some(crate::world::interact::placeable_action_of(script, &install, o, 0))
         })
         .flatten();
     let grid = world.get_resource::<crate::movement::walk::Grid>().map(|g| g.0.clone());

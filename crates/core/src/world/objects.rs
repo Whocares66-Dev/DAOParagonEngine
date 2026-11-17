@@ -46,6 +46,8 @@
 //! - `SetCurrentCommand` 0x0073CB20: Object.previous set by the command's end (commands/queue.rs).
 
 mod create;
+pub mod door;
+pub mod placeable;
 pub mod placeables;
 pub mod plot_actions;
 pub(crate) mod script_commands;
@@ -55,17 +57,6 @@ pub mod scene;
 #[cfg(test)]
 mod tests;
 
-/// A placeable's state as its controller numbers it (`GetPlaceableState`), and the one it was in
-/// before the last change, for the host's transition animation: the keys in `Object.state`.
-pub const PLACEABLE_STATE: &str = "placeable_state";
-pub const PLACEABLE_STATE_BEFORE: &str = "placeable_state_before";
-/// A placeable's transition byte (+0x6CC): set by `ForScript_SetPlaceableState` (0x0074F9D0, 0x0074FA4D) when the state's
-/// transition animation does not loop, cleared when one does and by the animation-done handler (0x0074D200). While it is set the
-/// placeable answers no pick (`IsUsableNow` slot 0x194, 0x00750F90).
-pub const PLACEABLE_TRANSITION: &str = "placeable_transition";
-/// The use action under way (`GetPlaceableAction`), which the host sets as a use begins and
-/// `SetPlaceableActionResult` clears.
-pub const PLACEABLE_ACTION: &str = "placeable_action";
 /// A placeable's maximum health (+0x670), as SetMaxHealth keeps it (combat.rs); its health is
 /// "health" (+0x66C).
 pub const MAX_HEALTH: &str = "max_health";

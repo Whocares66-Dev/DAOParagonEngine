@@ -966,11 +966,7 @@ mod search_tests {
         placeable(&mut world, area, SMALL, Vec3::new(4.0, 0.0, 0.0));
         // Its state has no patch.
         let shut = placeable(&mut world, area, BIG, Vec3::new(1.0, 0.0, 0.0));
-        world
-            .get_mut(shut)
-            .unwrap()
-            .state
-            .insert(crate::world::objects::PLACEABLE_STATE, 1);
+        world.get_mut(shut).unwrap().placeable.as_mut().unwrap().load(1);
         placeable(&mut world, area, EMPTY, Vec3::new(0.5, 0.0, 0.0));
         // An appearance the host has no patches for.
         placeable(&mut world, area, 77, Vec3::ZERO);
@@ -984,11 +980,7 @@ mod search_tests {
             "no host data"
         );
         // A patch for the state, and it covers.
-        world
-            .get_mut(shut)
-            .unwrap()
-            .state
-            .insert(crate::world::objects::PLACEABLE_STATE, 0);
+        world.get_mut(shut).unwrap().placeable.as_mut().unwrap().load(0);
         assert_eq!(path_blocker(&world, Some(&Patches), creature, Vec3::ZERO), shut);
     }
 

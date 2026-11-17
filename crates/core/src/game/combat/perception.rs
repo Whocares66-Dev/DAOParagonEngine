@@ -888,11 +888,7 @@ pub(crate) fn test_globals() -> crate::test_support::TableRows {
 /// placeable with no controller, blocks nothing.
 pub fn blocks_sight(world: &World, data: &dyn crate::world::game::Data, door: u32) -> bool {
     let Some(o) = world.get(door) else { return false };
-    let state = o
-        .state
-        .get(crate::world::objects::PLACEABLE_STATE)
-        .copied()
-        .unwrap_or(0);
+    let state = o.placeable.as_ref().map_or(0, |p| p.state());
     o.active && data.placeable_state(o.appearance, state).is_some_and(|r| r[6] != 0)
 }
 
@@ -3267,15 +3263,9 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
         assert!(blocks_sight(&w, &door_rows(), door));
-        w.get_mut(door)
-            .unwrap()
-            .state
-            .insert(crate::world::objects::PLACEABLE_STATE, 2);
+        w.get_mut(door).unwrap().placeable.as_mut().unwrap().load(2);
         assert!(!blocks_sight(&w, &door_rows(), door));
-        w.get_mut(door)
-            .unwrap()
-            .state
-            .insert(crate::world::objects::PLACEABLE_STATE, 0);
+        w.get_mut(door).unwrap().placeable.as_mut().unwrap().load(0);
         w.get_mut(door).unwrap().active = false;
         assert!(!blocks_sight(&w, &door_rows(), door));
     }

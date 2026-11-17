@@ -478,7 +478,12 @@ mod tests {
             zero,
         );
         if trapped {
-            w.get_mut(here).unwrap().state.insert("trap_detected", 1);
+            w.get_mut(here)
+                .unwrap()
+                .placeable
+                .as_mut()
+                .unwrap()
+                .load_trap_detected(1);
         }
         (w, here, there)
     }

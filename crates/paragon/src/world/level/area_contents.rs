@@ -440,8 +440,9 @@ fn make_area_contents(
             o.load_rotation(placed.turn.core());
             // Its state from the area's InitialState, as the engine's load sets it
             // (SetPlaceableState(InitialState, 1): no transition, the state's idle and patch).
-            o.state
-                .insert(paragon_core::world::objects::PLACEABLE_STATE, placed.state.max(0));
+            if let Some(placeable) = o.placeable.as_mut() {
+                placeable.load(placed.state.max(0));
+            }
             // The rooms it stands between (RoomIDs): a door's registration for the room visibility (rooms.rs).
             o.state.insert(paragon_core::world::rooms::ROOM_1, placed.rooms.0);
             o.state.insert(paragon_core::world::rooms::ROOM_2, placed.rooms.1);

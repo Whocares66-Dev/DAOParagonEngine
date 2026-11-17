@@ -1,6 +1,5 @@
 //! The script functions of objects, by their numbers in script.ldf.
 
-use super::{PLACEABLE_ACTION, PLACEABLE_STATE};
 use crate::game::commands::{CommandData, JUMP_TO_LOCATION, Location};
 use crate::math::Vec3;
 use crate::scripting::commands::names::{
@@ -64,12 +63,6 @@ pub(crate) const SNAP_MOVE_SQUARED: f64 = 0.05;
 /// in the object's state and its default: the template's where the host gives it, else as
 /// scripts set it.
 pub(crate) const FIELDS: &[(u16, u16, &str, i32)] = &[
-    // SetPlaceableState 0x0065EE60 (CCPlaceable::SetState 0x0074F9D0).
-    (GET_PLACEABLE_STATE, SET_PLACEABLE_STATE, PLACEABLE_STATE, 0),
-    // The use action under way (PLACEABLE_ACTION_*), which the host sets as it sends
-    // EVENT_TYPE_USE.
-    // GetPlaceableAction 0x0065EF60 (the word at +0x68C).
-    (GET_PLACEABLE_ACTION, 0, PLACEABLE_ACTION, 0),
     // GetPlaceableTreasureRank 0x0065F220 (+0x6BC), GetPlaceableTreasureCategory 0x0065F280 (+0x6C0).
     // The rank is the state "rank": `CCPlaceable::ReadFields` (0x00750370) stores the field Rank at +0x6BC (0x0075099B), and the
     // save keeps it under the same key.
@@ -83,7 +76,6 @@ pub(crate) const FIELDS: &[(u16, u16, &str, i32)] = &[
     (GET_PLACEABLE_KEY_REQUIRED, 0, "key_required", 0),
     (GET_TRAP_DISARM_DIFFICULTY, 0, "trap_disarm_difficulty", 0),
     (GET_TRAP_DETECTION_DIFFICULTY, 0, "trap_detection_difficulty", 0),
-    (PRINT_INTEGER, 416, "trap_detected", 0),
     (PRINT_INTEGER, 751, "plot_giver", 0),
     // SetPlaceableHealth 0x0065A250 (`Functions::set_health`: the object's slot 0x124, a creature's or a placeable's).
     (PRINT_INTEGER, 234, "health", 0),

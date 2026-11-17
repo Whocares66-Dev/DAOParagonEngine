@@ -240,6 +240,8 @@ pub struct Object {
     pub store: Option<crate::game::store::StoreData>,
     /// An area of effect's own values (aoe.rs); none for any other object.
     pub aoe: Option<crate::game::combat::aoe::AoeData>,
+    /// A placeable's state machine ([`crate::world::objects::placeable`]); none for any other object.
+    pub placeable: Option<crate::world::objects::placeable::Placeable>,
 }
 
 impl Object {

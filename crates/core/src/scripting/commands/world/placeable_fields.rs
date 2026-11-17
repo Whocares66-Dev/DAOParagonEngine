@@ -1,21 +1,30 @@
 //! The placeable script commands' handlers (a placeable's and a trap's fields and texts, its action result and base type), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::GET_PLACEABLE_STATE;
+use crate::scripting::commands::names::{
+    GET_PLACEABLE_ACTION, GET_PLACEABLE_STATE, SET_PLACEABLE_STATE, SET_TRAP_DETECTED,
+};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::world::objects::placeable::Placeable;
 use crate::world::objects::script_commands::{FIELDS, TEXTS};
 use crate::world::objects::script_commands::{NOT_PLACEABLE, OBJECT_ONLY, PLACEABLE_ONLY};
-use crate::world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE};
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
 impl Functions<'_> {
-    /// The handler of the getters `FIELDS` lists.
+    /// The handler of the getters `FIELDS` lists, and of GetPlaceableState (0x0065F590, +0x658) and GetPlaceableAction
+    /// (0x0065EF60, +0x68C), which read the placeable's own words.
     pub(crate) fn get_placeable_state(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        let Some(&(_, _, key, default)) = FIELDS.iter().find(|f| f.0 == command) else {
-            return Err(format!("script function {command} is not one of FIELDS' getters"));
+        let word: Option<fn(&Placeable) -> i32> = match command {
+            GET_PLACEABLE_STATE => Some(Placeable::state),
+            GET_PLACEABLE_ACTION => Some(Placeable::action_in_use),
+            _ => None,
         };
+        let field = FIELDS.iter().find(|f| f.0 == command);
+        if word.is_none() && field.is_none() {
+            return Err(format!("script function {command} is not one of FIELDS' getters"));
+        }
         let refused = |w: &crate::world::World, o: u32| {
             PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
@@ -39,18 +48,22 @@ impl Functions<'_> {
             } else {
                 0
             }
+        } else if let Some(word) = word {
+            self.world.get(o).and_then(|p| p.placeable.as_ref()).map_or(0, word)
         } else {
-            self.state_of(o, key, default)
+            field.map_or(0, |&(_, _, key, default)| self.state_of(o, key, default))
         };
         m.push(Value::Int(v));
         Ok(())
     }
 
-    /// The handler of the setters `FIELDS` lists.
+    /// The handler of the setters `FIELDS` lists, and of SetPlaceableState (0x0065EE60) and SetTrapDetected (0x0065A740),
+    /// which go to the placeable's state machine.
     pub(crate) fn set_placeable_state_command(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let Some(&(_, _, key, _)) = FIELDS.iter().find(|f| f.1 == command) else {
+        let key = FIELDS.iter().find(|f| f.1 == command).map(|f| f.2);
+        if key.is_none() && !matches!(command, SET_PLACEABLE_STATE | SET_TRAP_DETECTED) {
             return Err(format!("script function {command} is not one of FIELDS' setters"));
-        };
+        }
         let refused = |w: &crate::world::World, o: u32| {
             PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
@@ -59,12 +72,16 @@ impl Functions<'_> {
         if refused(self.world, o) {
             return Ok(());
         }
-        if key == PLACEABLE_STATE {
-            self.set_placeable_state(o, v);
-        } else if key == "health" {
-            self.set_health(o, v);
-        } else if let Some(o) = self.world.get_mut(o) {
-            o.state.insert(key, v);
+        match (command, key) {
+            (SET_PLACEABLE_STATE, _) => self.set_placeable_state(o, v),
+            (SET_TRAP_DETECTED, _) => self.set_trap_detected(o, v),
+            (_, Some("health")) => self.set_health(o, v),
+            (_, Some(key)) => {
+                if let Some(o) = self.world.get_mut(o) {
+                    o.state.insert(key, v);
+                }
+            }
+            (_, None) => {}
         }
         Ok(())
     }
@@ -99,11 +116,7 @@ impl Functions<'_> {
         let refused = |w: &crate::world::World, o: u32| {
             PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
-        // SetPlaceableActionResult (0x0074FC10, lib-agent-2's reading; the row's lookup is
-        // `PlaceableStateTable::GetActionResult` 0x00A3BB10: Action0 then Action1, SuccessN or SuccessNa): on success, the
-        // state its controller's row gives the action (SuccessN, or SuccessNa with the
-        // variation) set as SetPlaceableState does; -1 changes nothing. The action under
-        // way (GetPlaceableAction) is cleared either way.
+        // SETPLACEABLEACTIONRESULT (0x0065EEC0) over `ForScript_SetPlaceableActionResult` (0x0074FC10).
         let o = m.pop_object()?;
         let action = m.pop_int()?;
         let success = m.pop_int()? != 0;
@@ -114,14 +127,7 @@ impl Functions<'_> {
         if refused(self.world, o) {
             return Ok(());
         }
-        let row = self.placeable_row(o, None);
-        if let Some(p) = self.world.get_mut(o) {
-            p.state.remove(PLACEABLE_ACTION);
-        }
-        let to = row.and_then(|r| crate::world::objects::placeables::get_action_result(r, action, variation)); // CALL 0x00a3bb10 at 0x0074FC38
-        if let Some(to) = to.filter(|_| success) {
-            self.set_placeable_state(o, to);
-        }
+        self.placeable_action_result(o, action, success, variation);
         Ok(())
     }
 

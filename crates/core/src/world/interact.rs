@@ -206,8 +206,7 @@ pub fn update_glow(o: &Object, can_glow: bool, in_view: bool, marks: GlowMarks) 
     if !can_glow || !in_view {
         return GlowLevel::None;
     }
-    let trapped = o.kind == crate::world::state::object::ObjectType::Placeable
-        && o.state.get("trap_detected").copied().unwrap_or(0) != 0;
+    let trapped = o.placeable.as_ref().is_some_and(|p| p.trap_detected() != 0);
     if trapped {
         GlowLevel::Trapped
     } else if marks.key || marks.mouse_over || marks.drag_select || marks.aimed_area {
@@ -1210,7 +1209,13 @@ mod tests {
     fn placeable(world: &mut World, trapped: bool) -> u32 {
         let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         if trapped {
-            world.get_mut(id).unwrap().state.insert("trap_detected", 1);
+            world
+                .get_mut(id)
+                .unwrap()
+                .placeable
+                .as_mut()
+                .unwrap()
+                .load_trap_detected(1);
         }
         id
     }
@@ -1468,7 +1473,6 @@ mod tests {
     fn ccobject_update_glow_0x006965e0_a_creature_has_no_trap_level() {
         let mut world = World::default();
         let c = glowing_creature(&mut world);
-        world.get_mut(c).unwrap().state.insert("trap_detected", 1);
         let o = world.get(c).unwrap();
         assert_eq!(update_glow(o, true, true, GlowMarks::default()), GlowLevel::None);
         let marks = GlowMarks {
@@ -1591,7 +1595,6 @@ mod tests {
     fn cccreature_set_glow_0x006a1b80_a_trapped_creature_keeps_its_colour() {
         let mut world = World::default();
         let c = glowing_creature(&mut world);
-        world.get_mut(c).unwrap().state.insert("trap_detected", 1);
         let marks = GlowMarks {
             key: true,
             ..GlowMarks::default()
@@ -1653,7 +1656,13 @@ mod tests {
     fn ccplaceable_set_glow_0x0074bd00_a_detected_trap_glows_red_over_the_key() {
         let mut world = World::default();
         let p = glowing_placeable(&mut world);
-        world.get_mut(p).unwrap().state.insert("trap_detected", 1);
+        world
+            .get_mut(p)
+            .unwrap()
+            .placeable
+            .as_mut()
+            .unwrap()
+            .load_trap_detected(1);
         let key = GlowMarks {
             key: true,
             ..GlowMarks::default()
@@ -1725,7 +1734,13 @@ mod tests {
     fn ccplaceable_set_glow_0x0074bd00_out_of_view_is_black() {
         let mut world = World::default();
         let p = glowing_placeable(&mut world);
-        world.get_mut(p).unwrap().state.insert("trap_detected", 1);
+        world
+            .get_mut(p)
+            .unwrap()
+            .placeable
+            .as_mut()
+            .unwrap()
+            .load_trap_detected(1);
         let key = GlowMarks {
             key: true,
             ..GlowMarks::default()

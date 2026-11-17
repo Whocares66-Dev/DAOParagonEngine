@@ -1104,11 +1104,7 @@ pub(crate) fn placeable_shapes(
         {
             added.remove(&id);
         }
-        let state = o
-            .state
-            .get(paragon_core::world::objects::PLACEABLE_STATE)
-            .copied()
-            .unwrap_or(0);
+        let state = o.placeable.as_ref().map_or(0, |p| p.state());
         let is_door = *doors
             .entry(o.appearance)
             .or_insert_with(|| is_door(&install.0, o.appearance));

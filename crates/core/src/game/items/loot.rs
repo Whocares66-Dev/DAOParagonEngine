@@ -209,7 +209,7 @@ pub fn lootable_body_bag(
     }
     let bag = crate::game::combat::body_bag::body_bag(world, creature);
     let b = world.get(bag).filter(|b| b.kind == ObjectType::Placeable)?;
-    if crate::world::objects::placeables::placeable_action(world, data, bag, 0) == 0 {
+    if crate::world::objects::placeable::placeable_action(world, data, bag, 0) == 0 {
         return None;
     }
     (crate::game::combat::body_bag::has_loot(world, c) || !b.inventory.is_empty()).then_some(bag)
@@ -1354,18 +1354,10 @@ mod tests {
         s.world.get_mut(bag).unwrap().state.insert("interactive", 0);
         assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), Some(bag));
         // A state with no primary action offers nothing, whatever the bag holds.
-        s.world
-            .get_mut(bag)
-            .unwrap()
-            .state
-            .insert(crate::world::objects::PLACEABLE_STATE, 1);
+        s.world.get_mut(bag).unwrap().placeable.as_mut().unwrap().load(1);
         assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), None);
         // No state tables, no action.
-        s.world
-            .get_mut(bag)
-            .unwrap()
-            .state
-            .insert(crate::world::objects::PLACEABLE_STATE, 0);
+        s.world.get_mut(bag).unwrap().placeable.as_mut().unwrap().load(0);
         assert_eq!(lootable_body_bag(&s.world, None, corpse), None);
         // Not a creature: none.
         assert_eq!(lootable_body_bag(&s.world, Some(&Tables), bag), None);
@@ -1426,17 +1418,9 @@ mod tests {
         s.world.set_money(corpse, 5);
         s.give(bag, "sword", 1);
         // The test controller's state 1 has no Action0.
-        s.world
-            .get_mut(bag)
-            .unwrap()
-            .state
-            .insert(crate::world::objects::PLACEABLE_STATE, 1);
+        s.world.get_mut(bag).unwrap().placeable.as_mut().unwrap().load(1);
         assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), None);
-        s.world
-            .get_mut(bag)
-            .unwrap()
-            .state
-            .insert(crate::world::objects::PLACEABLE_STATE, 0);
+        s.world.get_mut(bag).unwrap().placeable.as_mut().unwrap().load(0);
         assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), Some(bag));
     }
 

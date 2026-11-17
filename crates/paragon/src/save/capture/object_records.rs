@@ -375,7 +375,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
         tag: o.tag.clone(),
         position: o.position.to_array(),
         orientation: o.saved_rotation().to_array(),
-        state: state(paragon_core::world::objects::PLACEABLE_STATE).unwrap_or(0),
+        state: paragon_core::world::objects::placeable::state_of(o),
         useable: state("interactive").unwrap_or(1) != 0,
         active: o.active,
         immortal: state("immortal").unwrap_or(0) != 0,
@@ -392,7 +392,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
         // SavegameObjectTrapDetected (16259), the byte at +0x5EC (DAOLib dev/SAVE_WRITER.md): kept as a flag, the
         // script's value (SetTrapDetected's, an int stored whole at +0x5EC, 0x0074FBD0) being any nonzero; the writer keeps its
         // low byte (0x0074D7D8 `MOV AL, byte ptr [EDI + 0x5ec]`), which scripts' 0 and 1 fill alike.
-        trap_detected: state("trap_detected").unwrap_or(0) as u8 != 0,
+        trap_detected: o.placeable.as_ref().is_some_and(|p| p.trap_detected() as u8 != 0),
         // SavegameObjectDCDetectCheck / DCDisarmCheck (16260, 16261: +0x644, +0x648; DAOLib dev/SAVE_WRITER.md), written
         // where the placeable has them, as `CCPlaceable::SaveToStruct` does where the template has them.
         detect_check: state("trap_detection_difficulty"),
@@ -1277,7 +1277,13 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         assert!(!placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None).trap_detected);
-        world.get_mut(chest).unwrap().state.insert("trap_detected", 1);
+        world
+            .get_mut(chest)
+            .unwrap()
+            .placeable
+            .as_mut()
+            .unwrap()
+            .load_trap_detected(1);
         let placeable = placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None);
         assert!(placeable.trap_detected);
 
@@ -1301,7 +1307,7 @@ mod tests {
             let mut f = paragon_core::scripting::commands::Functions::new(&mut fresh);
             savegame::saved_objects::apply_placeable(&mut f, chest, &placeable);
         }
-        assert_eq!(fresh.get(chest).unwrap().state.get("trap_detected"), Some(&1));
+        assert_eq!(fresh.get(chest).unwrap().placeable.as_ref().unwrap().trap_detected(), 1);
     }
 
     #[test]

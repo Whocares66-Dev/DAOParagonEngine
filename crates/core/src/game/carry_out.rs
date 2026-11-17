@@ -619,7 +619,7 @@ pub fn use_check(world: &World, target: u32, user: u32, sees: bool) -> Result<bo
 /// .. `CALL 0x006b9620`, the host's): the command's `action` (int 0, compared as a short) must be one the placeable's state
 /// offers, its Action0 or Action1 (`CCPlaceable::GetAction` 0x0074C720: `007a7a2d CMP BX,AX / JZ 0x007a7a45`, `007a7a40 CMP BX,AX
 /// / JNZ 0x007a79c8`), else -1 with no event and nothing written; then it is kept as the placeable's +0x68C (`007a7a45 MOV word
-/// ptr [ESI+0x68c],BX`, `GetPlaceableAction`'s, the state "placeable_action"); a creature using a placeable whose TrapFlag is 1
+/// ptr [ESI+0x68c],BX`, `GetPlaceableAction`'s, [`crate::world::objects::placeable::Placeable::action_in_use`]); a creature using a placeable whose TrapFlag is 1
 /// (`007a7a4c CMP byte ptr [EDI+0x14],0x6 / JNZ` and `CMP dword ptr [ESI+0x628],0x1 / JNZ 0x007a7af8`) springs the trap and is
 /// done (1) with no USE ([`crate::game::traps::trap_on_use`]); else, where the placeable has EVENT_TYPE_USE (14) enabled
 /// (`007a7af8 PUSH 0xe / CALL 0x00698490 / CMP EAX,0x1 / JNZ 0x007a7bca`), USE is queued to it through
@@ -636,14 +636,13 @@ pub fn use_object(
     user: u32,
     action: i32,
 ) -> i32 {
-    let offered = |n| crate::world::objects::placeables::placeable_action(world, data, target, n) as i16;
+    let offered = |n| crate::world::objects::placeable::placeable_action(world, data, target, n) as i16;
     let asked = action as i16;
     if asked != offered(0) && asked != offered(1) {
         return crate::game::combat::attack::FAILED;
     }
-    if let Some(p) = world.get_mut(target) {
-        p.state
-            .insert(crate::world::objects::PLACEABLE_ACTION, i32::from(asked));
+    if let Some(p) = world.get_mut(target).and_then(|p| p.placeable.as_mut()) {
+        p.begin_use(i32::from(asked));
     }
     if crate::game::traps::trap_on_use(world, target, user) {
         return SUCCESSFUL;
@@ -1060,16 +1059,10 @@ pub(crate) mod tests {
             crate::game::combat::attack::FAILED
         );
         assert_eq!(uses(&mut w), 0);
-        assert_eq!(
-            w.get(door).unwrap().state.get(crate::world::objects::PLACEABLE_ACTION),
-            None
-        );
+        assert_eq!(w.get(door).unwrap().placeable.as_ref().unwrap().action_in_use(), 0);
         assert_eq!(use_object(&mut w, Some(&door_data()), door, user, 5), SUCCESSFUL);
         assert_eq!(uses(&mut w), 1);
-        assert_eq!(
-            w.get(door).unwrap().state.get(crate::world::objects::PLACEABLE_ACTION),
-            Some(&5)
-        );
+        assert_eq!(w.get(door).unwrap().placeable.as_ref().unwrap().action_in_use(), 5);
         // A plot door can't be destroyed: its Destroy reads as no action (0x0074C744).
         w.get_mut(door).unwrap().state.insert("plot", 1);
         assert_eq!(
@@ -1086,10 +1079,7 @@ pub(crate) mod tests {
         let (mut w, door, user) = door_and_user();
         assert_eq!(use_object(&mut w, Some(&door_data()), door, user, 0x1_0005), SUCCESSFUL);
         assert_eq!(uses(&mut w), 1);
-        assert_eq!(
-            w.get(door).unwrap().state.get(crate::world::objects::PLACEABLE_ACTION),
-            Some(&5)
-        );
+        assert_eq!(w.get(door).unwrap().placeable.as_ref().unwrap().action_in_use(), 5);
     }
 
     /// The use's head: a target gone or dead fails with -3, unless it is a placeable with something inside (a corpse's bag); out
@@ -1224,8 +1214,8 @@ pub(crate) mod tests {
         assert_eq!(use_object(&mut w, Some(&door_data()), door, user, 5), SUCCESSFUL);
         assert!(queued(&mut w, USE).is_empty());
         assert_eq!(
-            w.get(door).unwrap().state.get(crate::world::objects::PLACEABLE_ACTION),
-            Some(&5),
+            w.get(door).unwrap().placeable.as_ref().unwrap().action_in_use(),
+            5,
             "the action still kept"
         );
     }
@@ -4711,13 +4701,7 @@ pub(crate) mod tests {
         step(&mut w, &mut host, c, 0.0);
         assert!(use_walk(&w, c).is_none() && searching(&w, c).is_none(), "no walk");
         assert_eq!(uses(&mut w), 1);
-        assert_eq!(
-            w.get(target)
-                .unwrap()
-                .state
-                .get(crate::world::objects::PLACEABLE_ACTION),
-            Some(&0)
-        );
+        assert_eq!(w.get(target).unwrap().placeable.as_ref().unwrap().action_in_use(), 0);
         assert!(w.finished(c));
     }
 

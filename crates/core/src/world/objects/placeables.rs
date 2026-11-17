@@ -1,6 +1,8 @@
-//! A placeable's state controller: its row for a state, the state set, and a dead placeable removed by its type.
+//! A placeable's other rules: its action labels, its model's arrival, its fields read from its template, its turn, its
+//! use points, its body bag's visibility, its container's answers. Its state machine is [`super::placeable`], a door's
+//! collision and fade [`super::door`].
 
-use super::{PLACEABLE_STATE, PLACEABLE_STATE_BEFORE, PLACEABLE_TRANSITION};
+use super::placeable::{placeable_action, state_of};
 use crate::math::Mat4;
 use crate::math::Vec2;
 use crate::math::Vec3;
@@ -8,96 +10,6 @@ use crate::scripting::commands::Functions;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    /// An object's state by key, or its default.
-    /// A placeable's state controller row for a state (its current one by default): none where
-    /// the data tables or its appearance's controller are not at hand.
-    pub(crate) fn placeable_row(&self, o: u32, state: Option<i32>) -> Option<[i32; 7]> {
-        row_of(self.world, self.data, o, state)
-    }
-
-    /// SetPlaceableState (0x0074F9D0, lib-agent-2's reading): the state stored, the one it left kept
-    /// for the host (which plays the controller's transition [old][new], then the idle [new][new],
-    /// and swaps the walk-grid patch); a state that offers no action makes the placeable not
-    /// interactive (SetObjectInteractive(0), 0x0069BA70: still drawn, no longer usable), as a dead
-    /// door is. A dead placeable whose type is removed when dead goes (#296) when its animation ends:
-    /// [`placeable_animation_done`].
-    pub(crate) fn set_placeable_state(&mut self, o: u32, state: i32) {
-        self.for_script_set_placeable_state(o, state, false);
-    }
-
-    /// `CCPlaceable::ForScript_SetPlaceableState` (0x0074F9D0) with its instant flag: [`Functions::set_placeable_state`] is the
-    /// flag clear, as every script command passes it. Set (`OnModelReady` 0x00751FB0 passes 1 at 0x00752071), the state is
-    /// applied even where it is the one stored (0x0074F9F2), no transition is played and the transition byte is left (the
-    /// state's own idle is played at once, 0x0074FA8D, the host's first look); a placeable dead (+0x66C at or below 0,
-    /// 0x0074FAB2) whose type is removed when dead is destroyed with no delay (slot 0x198 given 0, 0x0074FACE). Both then clamp
-    /// and store the state, make a state that offers no action not interactive and refresh the action labels.
-    pub(crate) fn for_script_set_placeable_state(&mut self, o: u32, state: i32, instant: bool) {
-        let Some(appearance) = self.world.get(o).map(|p| p.appearance) else {
-            return;
-        };
-        // A placeable with no state controller (+0x654 null) does nothing at all (0x0074F9D0 returns at once); where the host has
-        // no tables the state is stored as asked.
-        let count = match self.data {
-            Some(data) => match data.placeable_state_count(appearance) {
-                Some(count) => count,
-                None => return,
-            },
-            None => i32::MAX,
-        };
-        let Some(p) = self.world.get_mut(o) else { return };
-        // The same state asked again, with the instant flag no script passes clear, does nothing at all
-        // (`ForScript_SetPlaceableState` 0x0074F9D0 tests the stored state against the new one first).
-        let old = p.state.get(PLACEABLE_STATE).copied().unwrap_or(0);
-        if old == state && !instant {
-            return;
-        }
-        if !instant {
-            // The transition animation [old][new]: when it does not loop the transition byte is set (0x0074FA4D), when it loops
-            // and the byte is set it is cleared (0x0074FA5B).
-            let transition = self
-                .data
-                .and_then(|d| d.placeable_transition(appearance, old, state).map(|t| (d, t)))
-                .map(|(d, t)| crate::animation::is_animation_looping(d, t.animation, t.tree_loops));
-            let Some(p) = self.world.get_mut(o) else { return };
-            match transition {
-                Some(false) => _ = p.state.insert(PLACEABLE_TRANSITION, 1),
-                Some(true) => _ = p.state.remove(PLACEABLE_TRANSITION),
-                None => {}
-            }
-        } else if crate::world::properties::health_of(self.world, o) <= 0 && removed_when_dead(self.data, appearance) {
-            // 0x0074FAB2 `CMP [ESI+0x66C], 0; JG`, `IsRemovedWhenDead` 0x0074D1B0, then slot 0x198 (`ForScript_DestroyObject`
-            // 0x00696A60) with a delay of 0.
-            let now = self.world.now;
-            crate::world::destroy::queue(self.world, o, now);
-        }
-        // The stored state is 0 where the asked one is past the table's count (0x0074FAEA `CMP [table + 0x20]`, `SBB`, `AND`).
-        let state = if state >= count { 0 } else { state };
-        let row = row_of(self.world, self.data, o, Some(state));
-        let Some(p) = self.world.get_mut(o) else { return };
-        p.state.insert(PLACEABLE_STATE, state);
-        p.state.insert(PLACEABLE_STATE_BEFORE, old);
-        if row.is_some_and(|r| r[0] == 0 && r[3] == 0) {
-            self.set_object_interactive(o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
-        }
-        // The state's end: `RefreshActionLabels(true)` (0x0074FBAA).
-        self.refresh_action_labels(o, true);
-    }
-
-    /// `CCPlaceable::SnapToCurrentState` (0x0074FBC0): the stored state (+0x658) applied again with the instant flag
-    /// (`PUSH 0x1` at 0x0074FBC7, [`Functions::for_script_set_placeable_state`]), as `Conversation::ReleaseLookAt`
-    /// (0x007F2800) does for a placeable a scene lets go: no transition, the state's own idle at once, a dead one of a type
-    /// removed when dead destroyed, a state with no action not interactive, the labels made again.
-    pub(crate) fn snap_to_current_state(&mut self, o: u32) {
-        let Some(state) = self
-            .world
-            .get(o)
-            .map(|p| p.state.get(PLACEABLE_STATE).copied().unwrap_or(0))
-        else {
-            return;
-        };
-        self.for_script_set_placeable_state(o, state, true);
-    }
-
     /// `CCPlaceable::RefreshActionLabels` (0x0074C760): the two texts the pointer shows for the actions its state offers
     /// (`GetAction` 0 and 1), kept in the placeable's strings as `action_label` and `action_label_2`. Each is the
     /// text of its row of placeable_interactions (table 100): the `StrRef` (the `DisabledStrRef` for the first when
@@ -145,20 +57,19 @@ impl Functions<'_> {
         if failed {
             return;
         }
-        let Some(state) = self
-            .world
-            .get(o)
-            .map(|p| p.state.get(PLACEABLE_STATE).copied().unwrap_or(0))
-        else {
+        let Some(state) = self.world.get(o).map(state_of) else {
             return;
         };
-        // 0x00752071 `PUSH 0x1`: instant.
+        // 0x00752071 `PUSH 0x1`: at once.
         self.for_script_set_placeable_state(o, state, true);
         self.collect_node_points(o); // 0x0075207D
         if let Some(active) = self.world.get(o).map(|p| p.is_active()) {
             // 0x00752096: the whole `SetActive`, not the byte alone.
             self.set_active(o, active);
         }
+        // The model's entry to the scene (`AddToScene` 0x0074F7A0), which the host's drawing makes with its readiness: its
+        // last act is the door's collision and fade (`UpdateDoorCollision(0)`).
+        self.update_door_collision(o, false);
     }
 
     /// `CCPlaceable::CollectNodePoints` (0x00751EA0), run once as the placeable's model is made (`OnModelReady` 0x00751FB0 at
@@ -195,34 +106,6 @@ impl Functions<'_> {
             .copied()
             .unwrap_or(default)
     }
-}
-
-/// The "no result" a state controller row answers (0xFFFF, `MOV EAX, 0xffff` at 0x00A3BB16): a table's -1 read as its
-/// 16 bits, which `ForScript_SetPlaceableActionResult` tests (`CMP AX, 0xffff` at 0x0074FC40).
-const NO_ACTION_RESULT: u16 = 0xFFFF;
-
-/// `PlaceableStateTable::GetActionResult` (0x00A3BB10): the state a placeable's controller row gives `action`. The row's
-/// Action0 then Action1 are tried (the loop at 0x00A3BB40, two entries 6 bytes apart), each a 16-bit entry compared
-/// with the whole action (`MOVZX EBX, word ptr [EDX]` / `CMP EBX, EDI`): an action of 0 (0x00A3BB29), negative or above
-/// 0xFFFF matches none. The first match gives its Success (0x00A3BB63), or its Success-a with the variation
-/// (0x00A3BB70), as 16 bits; none for no match or a result of 0xFFFF. The state's range (0x00A3BB1B..0x00A3BB20) is
-/// the row's own lookup, which finds no row outside the table.
-pub(crate) fn get_action_result(row: [i32; 7], action: i32, variation: bool) -> Option<i32> {
-    let entry = |at: usize| u32::from(row[at] as u16);
-    let n = [0, 3].into_iter().find(|&n| action != 0 && entry(n) == action as u32)?;
-    let result = row[if variation { n + 2 } else { n + 1 }] as u16;
-    (result != NO_ACTION_RESULT).then_some(i32::from(result))
-}
-
-fn row_of(
-    world: &crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
-    o: u32,
-    state: Option<i32>,
-) -> Option<[i32; 7]> {
-    let p = world.get(o)?;
-    let state = state.unwrap_or_else(|| p.state.get(PLACEABLE_STATE).copied().unwrap_or(0));
-    data?.placeable_state(p.appearance, state)
 }
 
 /// HIDDEN_ROGUE, the ability `CCCreature::CanPerformPlaceableAction` (0x006A8860) asks for (0xFB4 = 4020) before a lock may be picked.
@@ -281,42 +164,6 @@ fn placeable_action_enabled(world: &crate::world::World, creature: u32, placeabl
 /// ([`can_perform_placeable_action`], 0x006A88E2). `CCPlaceable::OnAnimEventProjectileLoad` 0x00751410 is
 /// [`Functions::placeable_on_anim_event_projectile_load`].
 ///
-/// `CCPlaceable::GetAction` (vtable +0x100, 0x0074C720, ID 17858): the action its current state offers, `index` 0 the row's
-/// Action0 and 1 its Action1 (`PlaceableStateTable::GetAction` 0x00A3BAE0), 0 with no state controller. The exe also answers
-/// 0 for an action of 4 (Destroy), of either index, while the object's Plot byte (+0x2C4, `IsPlot` 0x00659B10's, the state
-/// "plot": the template's Plot or SetPlot) is set (0x0074C744..0x0074C753): a plot placeable can't be destroyed by a click.
-pub(crate) fn placeable_action(
-    world: &crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
-    o: u32,
-    index: usize,
-) -> i32 {
-    // The row's Action0 or Action1 (`Data::placeable_state`'s order: Action0, Success0, Success0a, Action1, ...).
-    let action = row_of(world, data, o, None).map_or(
-        0,
-        |[action0, _, _, action1, ..]| {
-            if index == 0 { action0 } else { action1 }
-        },
-    );
-    action_unless_plot(world.get(o), action)
-}
-
-/// `CCPlaceable::GetAction`'s plot test (0x0074C744): a Destroy (4) is no action for a plot object. The disassembly:
-/// `0074c744 CMP AX,0x4 / JNZ 0x0074c756 / CMP byte ptr [ESI+0x2c4],0x0 / JZ 0x0074c756 / XOR AX,AX`.
-pub fn action_unless_plot(o: Option<&crate::world::state::object::Object>, action: i32) -> i32 {
-    let plot = o.is_some_and(|o| o.state.get("plot").copied().unwrap_or(0) != 0);
-    // 0x0074C720: `0074c744 CMP AX,0x4 / JNZ 0x0074c756`.
-    if action == 4 && plot { 0 } else { action }
-}
-
-/// `placeable_types.RemoveWhenDead` (hash 0x1DEAA1EA, read by `CCPlaceable` 0x0074D1B0, ID 17872) for a placeable's
-/// appearance: such a type is destroyed once it is dead.
-pub(crate) fn removed_when_dead(data: Option<&dyn crate::world::game::Data>, appearance: i32) -> bool {
-    data.and_then(|d| d.m2da_int(93, "RemoveWhenDead", appearance, ""))
-        .unwrap_or(0)
-        != 0
-}
-
 /// The sound a placeable plays when its container panel opens (`CCPlaceable::PlayOpenContainerSound` 0x0074C2B0, which
 /// `GUIInventory::OnShow` 0x00731280 calls on the panel's container): placeable_types' (table 93) `OpenContainerSound` (hash
 /// 0x98094859) at the placeable's appearance row (+0x4F0), when the cell is set. The exe starts it with
@@ -327,33 +174,6 @@ pub(crate) fn open_container_sound(data: Option<&dyn crate::world::game::Data>, 
         .filter(|s| !s.is_empty())
 }
 
-/// When a dead placeable of a type removed when dead goes (#296; DAOLib dev/PLACEABLES.md, "A dead placeable is removed only by
-/// its type"): `CCPlaceable::OnAnimEventAnimationDone` (vtable slot 51, 0x0074D200, ID 17873), the handler of the end of
-/// the placeable's animation, clears its transition byte (+0x6CC) and, with its health (+0x66C) at or below 0 and a type
-/// that is removed when dead (0x0074D1B0), fades it (`SetVisibilityTarget(0)`, [`crate::world::objects::scene::set_visibility_target`]) and destroys it 3000 ms on
-/// (slot +0x198, `CCObject::ForScript_DestroyObject` 0x00696A60). So the 3 s run from the end of the state's transition
-/// animation (a door's closing, a chest's opening), not from `SetPlaceableState` (0x0074F9D0), whose only own destroy is its
-/// instant flag's (0x0074FAB2), which no script command passes. The host calls this where the placeable's animation
-/// ends; the destroy then comes due as any other ([`crate::world::destroy`]).
-pub fn placeable_animation_done(world: &mut crate::world::World, data: Option<&dyn crate::world::game::Data>, o: u32) {
-    let Some(p) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
-        return;
-    };
-    // The transition byte (+0x6CC) is cleared first (0x0074D200).
-    let appearance = p.appearance;
-    if let Some(p) = world.get_mut(o) {
-        p.state.remove(PLACEABLE_TRANSITION);
-    }
-    if crate::world::properties::health_of(world, o) <= 0 && removed_when_dead(data, appearance) {
-        // The fade out the 3 s run under (`SetVisibilityTarget(0)`, 0x00695C00), done on every animation-done (0x0074D227).
-        crate::world::objects::scene::set_visibility_target(world, o, false);
-        // Slot 0x198 with 3000 (`CCObject::ForScript_DestroyObject` 0x00696A60): with a destroy already pending it does nothing,
-        // so the first delay wins (as the script command's, `functions.rs`), and the fade alone is done again.
-        let at = world.now + 3.0;
-        crate::world::destroy::queue(world, o, at);
-    }
-}
-
 /// `GdaTables::AnimTypeHasFlag` (0x005CA610): true where the animation row is not 0 and the Animations table's `Type` column
 /// (worksheet 0, `CRules::GetInt(0, row, 0x12A02374)`) has a bit of the mask; `CCObject::IsAnimationLooping` (0x00695390) asks
 /// it with mask 1 of an object with no animation base.
@@ -362,17 +182,10 @@ pub(crate) fn anim_type_has_flag(data: &dyn crate::world::game::Data, row: i32, 
 }
 
 /// `CCPlaceable::IsPickable` (slot 0x190, 0x00750ED0): the interactive byte (+0x42C) with its rooms' state (+0x6E4) in view
-/// ([`crate::world::rooms::placeable_room_in_view`]), which the pick asks of a placeable before slot 0x194 ([`is_usable_now`]). An
+/// ([`crate::world::rooms::placeable_room_in_view`]), which the pick asks of a placeable before slot 0x194 ([`super::placeable::is_usable_now`]). An
 /// absent interactive flag reads as interactive.
 pub fn is_pickable(o: &crate::world::state::object::Object) -> bool {
     o.state.get("interactive").copied().unwrap_or(1) != 0 && crate::world::rooms::placeable_room_in_view(o)
-}
-
-/// `CCPlaceable::IsUsableNow` (slot 0x194, 0x00750F90): the interactive byte (+0x42C) with the transition byte (+0x6CC) clear, which
-/// the pick asks of a placeable that passed its view test (slot 0x190). An absent interactive flag reads as interactive.
-pub fn is_usable_now(o: &crate::world::state::object::Object) -> bool {
-    o.state.get(PLACEABLE_TRANSITION).copied().unwrap_or(0) == 0
-        && o.state.get("interactive").copied().unwrap_or(1) != 0
 }
 
 /// The constructor's defaults a placeable's state starts from (`CCPlaceable::InitFields` 0x0074EA90): AutoRemoveKey (+0x5E8) 1
@@ -920,7 +733,7 @@ pub fn covers(
     placeable: &crate::world::state::object::Object,
     point: Vec2,
 ) -> bool {
-    let state = placeable.state.get(PLACEABLE_STATE).copied().unwrap_or(0);
+    let state = state_of(placeable);
     let Some(patch) = data.and_then(|d| d.walk_patch(placeable.appearance, state)) else {
         return false;
     };
@@ -1977,9 +1790,9 @@ mod rules {
         let p = placeable(&mut w);
         assert_eq!(w.health_of(p), 0);
         let o = w.get(p).unwrap();
-        assert_eq!(o.state.get(PLACEABLE_TRANSITION).copied().unwrap_or(0), 0);
-        assert_eq!(o.state.get(PLACEABLE_STATE).copied().unwrap_or(0), 0);
-        assert!(is_usable_now(o));
+        assert!(!o.placeable.as_ref().unwrap().transition_playing());
+        assert_eq!(o.placeable.as_ref().map_or(0, |p| p.state()), 0);
+        assert!(crate::world::objects::placeable::is_usable_now(o));
     }
 
     /// A host whose placeable state rows offer Action0 = appearance / 100 + state and Action1 = appearance % 100.
@@ -2091,9 +1904,9 @@ mod rules {
         // State 0 offers 1; state 2 offers 3; state 10 offers 0xB.
         let p = offering(&mut w, 1, 0, 1);
         assert!(!sparkles(&w, p));
-        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 2);
+        w.get_mut(p).unwrap().placeable.as_mut().unwrap().load(2);
         assert!(sparkles(&w, p));
-        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 10);
+        w.get_mut(p).unwrap().placeable.as_mut().unwrap().load(10);
         assert!(sparkles(&w, p));
     }
 
@@ -2267,7 +2080,7 @@ mod rules {
     fn covers_0x0074dc40_a_state_with_no_patch_covers_nothing() {
         let (mut w, p) = patched(1, Vec3::Y);
         assert!(covers_at(&w, p, FAR_END));
-        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 1);
+        w.get_mut(p).unwrap().placeable.as_mut().unwrap().load(1);
         assert!(!covers_at(&w, p, FAR_END));
         let (w, p) = patched(9, Vec3::Y);
         assert!(!covers_at(&w, p, FAR_END), "an appearance with no patches");
@@ -2593,7 +2406,7 @@ mod rules {
         let o = w.get_mut(p).unwrap();
         o.appearance = appearance;
         o.active = true;
-        o.state.insert(PLACEABLE_STATE, state);
+        o.placeable.as_mut().unwrap().load(state);
         o.state.insert("health", 5);
         p
     }
@@ -2615,20 +2428,23 @@ mod rules {
         let o = w.get(p).unwrap();
         assert_eq!(o.state.get("interactive"), None);
         assert!(!o.strings.contains_key("action_label"));
-        assert!(!o.state.contains_key(super::super::PLACEABLE_STATE_BEFORE));
+        assert_eq!(o.placeable.as_ref().unwrap().look(), None);
         assert!(!o.destroy_pending);
     }
 
-    /// 0x00752071 `PUSH 0x1`: the stored state is applied again though it is the one stored (0x0074F9F2), the state left
-    /// recorded as that same state (+0x658 read before the write at 0x0074FB20).
+    /// 0x00752071 `PUSH 0x1`: the stored state is applied again though it is the one stored (0x0074F9F2), its idle played
+    /// at once (0x0074FA9E).
     #[test]
     fn on_model_ready_0x00751fb0_applies_the_stored_state_again() {
         let mut w = World::default();
         let p = ready_placeable(&mut w, 1, 1);
         model_ready(&mut w, p, false);
         let o = w.get(p).unwrap();
-        assert_eq!(o.state.get(PLACEABLE_STATE), Some(&1));
-        assert_eq!(o.state.get(super::super::PLACEABLE_STATE_BEFORE), Some(&1));
+        assert_eq!(o.placeable.as_ref().map(|p| p.state()), Some(1));
+        assert_eq!(
+            o.placeable.as_ref().unwrap().look().map(|(_, look)| look),
+            Some(crate::world::objects::placeable::Look::Idle { state: 1 })
+        );
     }
 
     /// 0x0074FA2C `JNZ 0x0074FA8D`: with the instant flag no transition is played and the byte +0x6CC is neither set (a
@@ -2638,11 +2454,22 @@ mod rules {
         let mut w = World::default();
         let clear = ready_placeable(&mut w, 1, 1);
         model_ready(&mut w, clear, false);
-        assert!(!w.get(clear).unwrap().state.contains_key(PLACEABLE_TRANSITION));
+        assert!(
+            !w.get(clear)
+                .unwrap()
+                .placeable
+                .as_ref()
+                .is_some_and(|p| p.transition_playing())
+        );
         let set = ready_placeable(&mut w, 1, 0);
-        w.get_mut(set).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
+        w.get_mut(set)
+            .unwrap()
+            .placeable
+            .as_mut()
+            .unwrap()
+            .set_transition_playing(true);
         model_ready(&mut w, set, false);
-        assert_eq!(w.get(set).unwrap().state.get(PLACEABLE_TRANSITION), Some(&1));
+        assert!(w.get(set).unwrap().placeable.as_ref().unwrap().transition_playing());
     }
 
     /// 0x0074FB8E..0x0074FBA1: a stored state with Action0 and Action1 both 0 makes the placeable not interactive; one that
@@ -2667,7 +2494,7 @@ mod rules {
             let p = ready_placeable(&mut w, 1, stored);
             model_ready(&mut w, p, false);
             let o = w.get(p).unwrap();
-            assert_eq!(o.state.get(PLACEABLE_STATE), Some(&0), "stored {stored}");
+            assert_eq!(o.placeable.as_ref().map(|p| p.state()), Some(0), "stored {stored}");
             assert_eq!(o.state.get("interactive"), None);
         }
     }
@@ -2717,7 +2544,7 @@ mod rules {
         let p = ready_placeable(&mut w, 9, 7);
         model_ready(&mut w, p, false);
         let o = w.get(p).unwrap();
-        assert_eq!(o.state.get(PLACEABLE_STATE), Some(&7));
+        assert_eq!(o.placeable.as_ref().map(|p| p.state()), Some(7));
         assert_eq!(o.state.get("interactive"), None);
         assert!(!o.strings.contains_key("action_label"));
         // The activity step (0x00752096) still runs: a deactivation pending is carried out.
@@ -2787,11 +2614,9 @@ mod placeable_rule_tests {
     use crate::world::destroy;
     use crate::world::game::Data;
     use crate::world::game::PlaceableTransition;
-    use crate::world::objects::PLACEABLE_STATE;
-    use crate::world::objects::PLACEABLE_TRANSITION;
+    use crate::world::objects::placeable::is_usable_now;
+    use crate::world::objects::placeable::placeable_animation_done;
     use crate::world::objects::placeables::can_perform_placeable_action;
-    use crate::world::objects::placeables::is_usable_now;
-    use crate::world::objects::placeables::placeable_animation_done;
     use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
@@ -2877,7 +2702,7 @@ mod placeable_rule_tests {
         let (mut w, area) = world();
         let p = placeable(&mut w, area, 1);
         call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(p), Value::Int(1)]);
-        assert_eq!(w.get(p).unwrap().state.get(PLACEABLE_STATE), Some(&1));
+        assert_eq!(w.get(p).unwrap().placeable.as_ref().map(|p| p.state()), Some(1));
         assert!(!is_usable_now(w.get(p).unwrap()), "the transition [0][1] does not loop");
     }
 
@@ -2890,16 +2715,21 @@ mod placeable_rule_tests {
         let p = placeable(&mut w, area, 1);
         let start = |w: &mut World| {
             let o = w.get_mut(p).unwrap();
-            o.state.insert(PLACEABLE_STATE, 2);
-            o.state.insert(PLACEABLE_TRANSITION, 1);
+            o.placeable.as_mut().unwrap().load(2);
+            o.placeable.as_mut().unwrap().set_transition_playing(true);
         };
         start(&mut w);
         call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(p), Value::Int(0)]);
-        assert_eq!(w.get(p).unwrap().state.get(PLACEABLE_TRANSITION), None);
+        assert!(!w.get(p).unwrap().placeable.as_ref().unwrap().transition_playing());
         start(&mut w);
-        w.get_mut(p).unwrap().state.remove(PLACEABLE_TRANSITION);
+        w.get_mut(p)
+            .unwrap()
+            .placeable
+            .as_mut()
+            .unwrap()
+            .set_transition_playing(false);
         call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(p), Value::Int(1)]);
-        assert_eq!(w.get(p).unwrap().state.get(PLACEABLE_TRANSITION), Some(&1));
+        assert!(w.get(p).unwrap().placeable.as_ref().unwrap().transition_playing());
     }
 
     /// `ScriptCommand::SETPLACEABLESTATE` (0x0065EE60) passes the instant flag clear (`PUSH 0x0` at 0x0065EEAC): the state the
@@ -2910,8 +2740,8 @@ mod placeable_rule_tests {
         let p = placeable(&mut w, area, 1);
         call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(p), Value::Int(0)]);
         let o = w.get(p).unwrap();
-        assert!(!o.state.contains_key(PLACEABLE_STATE));
-        assert!(!o.state.contains_key(PLACEABLE_TRANSITION));
+        assert!(o.placeable.as_ref().is_none_or(|p| p.state() == 0));
+        assert!(!o.placeable.as_ref().is_some_and(|p| p.transition_playing()));
     }
 
     /// `ScriptCommand::SETPLACEABLESTATE` (0x0065EE60): anything not a placeable is left alone (`GetPlaceableById` 0x005D5B40
@@ -2925,8 +2755,11 @@ mod placeable_rule_tests {
         for o in [c, area, module] {
             call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(o), Value::Int(1)]);
             let x = w.get(o).unwrap();
-            assert!(!x.state.contains_key(PLACEABLE_STATE), "object {o}");
-            assert!(!x.state.contains_key(PLACEABLE_TRANSITION), "object {o}");
+            assert!(x.placeable.as_ref().is_none_or(|p| p.state() == 0), "object {o}");
+            assert!(
+                !x.placeable.as_ref().is_some_and(|p| p.transition_playing()),
+                "object {o}"
+            );
         }
     }
 
@@ -2941,9 +2774,9 @@ mod placeable_rule_tests {
             SET_PLACEABLE_STATE,
             &[Value::Object(crate::scripting::value::OBJECT_INVALID), Value::Int(1)],
         );
-        assert!(!w.get(p).unwrap().state.contains_key(PLACEABLE_STATE));
+        assert!(w.get(p).unwrap().placeable.as_ref().is_none_or(|p| p.state() == 0));
         call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(p), Value::Int(2)]);
-        assert_eq!(w.get(p).unwrap().state.get(PLACEABLE_STATE), Some(&2));
+        assert_eq!(w.get(p).unwrap().placeable.as_ref().map(|p| p.state()), Some(2));
     }
 
     /// `ScriptCommand::SETPLACEABLESTATE` (0x0065EE60) pops the object first (0x0065EE6D), then the state (0x0065EE8C): the
@@ -2954,8 +2787,8 @@ mod placeable_rule_tests {
         let a = placeable(&mut w, area, 1);
         let b = placeable(&mut w, area, 1);
         call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(b), Value::Int(2)]);
-        assert_eq!(w.get(b).unwrap().state.get(PLACEABLE_STATE), Some(&2));
-        assert!(!w.get(a).unwrap().state.contains_key(PLACEABLE_STATE));
+        assert_eq!(w.get(b).unwrap().placeable.as_ref().map(|p| p.state()), Some(2));
+        assert!(w.get(a).unwrap().placeable.as_ref().is_none_or(|p| p.state() == 0));
     }
 
     /// `GetBodyBagPersonalSpace` (0x0074CC30): the out-float starts at 0.0 (`FLDZ`, 0x0074CC4D) and the apr_base lookup writes it
@@ -2982,7 +2815,12 @@ mod placeable_rule_tests {
     fn ended(appearance: i32, health: i32) -> (World, u32) {
         let (mut w, area) = world();
         let p = placeable(&mut w, area, appearance);
-        w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
+        w.get_mut(p)
+            .unwrap()
+            .placeable
+            .as_mut()
+            .unwrap()
+            .set_transition_playing(true);
         w.get_mut(p).unwrap().state.insert("health", health);
         w.now = ANIMATION_DONE_AT;
         placeable_animation_done(&mut w, Some(&Rows), p);
@@ -2996,7 +2834,11 @@ mod placeable_rule_tests {
         for (appearance, health) in [(5, 4), (5, 0), (6, 0), (6, 4)] {
             let (w, p) = ended(appearance, health);
             assert!(
-                !w.get(p).unwrap().state.contains_key(PLACEABLE_TRANSITION),
+                !w.get(p)
+                    .unwrap()
+                    .placeable
+                    .as_ref()
+                    .is_some_and(|p| p.transition_playing()),
                 "appearance {appearance}, health {health}"
             );
         }
@@ -3055,21 +2897,21 @@ mod placeable_rule_tests {
         let bare = placeable(&mut w, area, 9);
         call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(bare), Value::Int(1)]);
         assert!(
-            !w.get(bare).unwrap().state.contains_key(PLACEABLE_STATE),
+            w.get(bare).unwrap().placeable.as_ref().is_none_or(|p| p.state() == 0),
             "no controller: nothing"
         );
 
         let door = placeable(&mut w, area, 1);
         call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(door), Value::Int(1)]);
-        assert_eq!(w.get(door).unwrap().state.get(PLACEABLE_STATE), Some(&1));
+        assert_eq!(w.get(door).unwrap().placeable.as_ref().map(|p| p.state()), Some(1));
         assert!(!is_usable_now(w.get(door).unwrap()), "transition [0][1] does not loop");
         call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(door), Value::Int(2)]);
         assert!(is_usable_now(w.get(door).unwrap()), "transition [1][2] loops");
 
         call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(door), Value::Int(7)]);
         assert_eq!(
-            w.get(door).unwrap().state.get(PLACEABLE_STATE),
-            Some(&0),
+            w.get(door).unwrap().placeable.as_ref().map(|p| p.state()),
+            Some(0),
             "past the count"
         );
     }
@@ -3136,11 +2978,15 @@ mod placeable_rule_tests {
     }
 
     fn stored(w: &World, p: u32) -> Option<i32> {
-        w.get(p).unwrap().state.get(PLACEABLE_STATE).copied()
+        w.get(p).unwrap().placeable.as_ref().map(|p| p.state())
     }
 
     fn transition(w: &World, p: u32) -> Option<i32> {
-        w.get(p).unwrap().state.get(PLACEABLE_TRANSITION).copied()
+        w.get(p)
+            .unwrap()
+            .placeable
+            .as_ref()
+            .and_then(|p| p.transition_playing().then_some(1))
     }
 
     fn interactive(w: &World, p: u32) -> Option<i32> {
@@ -3155,14 +3001,15 @@ mod placeable_rule_tests {
         )
     }
 
-    /// 0x0074F9DB: with no state controller nothing is done, instant or not: no state, no byte, no flag, no labels.
+    /// 0x0074F9DB: with no state controller nothing is done, instant or not: the constructor's state 0 kept, no byte, no
+    /// flag, no labels.
     #[test]
     fn for_script_set_placeable_state_0x0074f9d0_without_a_controller_does_nothing() {
         let (mut w, area) = world();
         let p = placeable(&mut w, area, 9);
         for instant in [false, true] {
             set_state(&mut w, p, 2, instant);
-            assert_eq!(stored(&w, p), None);
+            assert_eq!(stored(&w, p), Some(0));
             assert_eq!(transition(&w, p), None);
             assert_eq!(interactive(&w, p), None);
             assert_eq!(labels(&w, p), (None, None));
@@ -3177,7 +3024,7 @@ mod placeable_rule_tests {
         let p = placeable(&mut w, area, 1);
         set_state(&mut w, p, 0, false);
         assert_eq!(labels(&w, p), (None, None));
-        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 2);
+        w.get_mut(p).unwrap().placeable.as_mut().unwrap().load(2);
         set_state(&mut w, p, 2, false);
         assert_eq!(interactive(&w, p), None);
         assert_eq!(labels(&w, p), (None, None));
@@ -3192,22 +3039,40 @@ mod placeable_rule_tests {
         set_state(&mut w, p, 0, true);
         assert_eq!(stored(&w, p), Some(0));
         assert_eq!(labels(&w, p).0.as_deref(), Some("s10"));
-        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 2);
+        w.get_mut(p).unwrap().placeable.as_mut().unwrap().load(2);
         set_state(&mut w, p, 2, true);
         assert_eq!(interactive(&w, p), Some(0));
     }
 
-    /// 0x0074FB20: the new state is stored and the one it left kept, the transition [old][new] the host plays.
+    /// 0x0074FB20: the new state is stored, and the model asked to play the transition [old][new] (0x0074FA3E).
     #[test]
-    fn for_script_set_placeable_state_0x0074f9d0_stores_the_state_and_keeps_the_old() {
+    fn for_script_set_placeable_state_0x0074f9d0_stores_the_state_and_plays_the_transition_from_the_old() {
         let (mut w, area) = world();
         let p = placeable(&mut w, area, 1);
         set_state(&mut w, p, 1, false);
         assert_eq!(stored(&w, p), Some(1));
-        assert_eq!(w.get(p).unwrap().state.get(super::PLACEABLE_STATE_BEFORE), Some(&0));
+        assert_eq!(
+            w.get(p)
+                .unwrap()
+                .placeable
+                .as_ref()
+                .unwrap()
+                .look()
+                .map(|(_, look)| look),
+            Some(crate::world::objects::placeable::Look::Transition { from: 0, to: 1 })
+        );
         set_state(&mut w, p, 3, false);
         assert_eq!(stored(&w, p), Some(3));
-        assert_eq!(w.get(p).unwrap().state.get(super::PLACEABLE_STATE_BEFORE), Some(&1));
+        assert_eq!(
+            w.get(p)
+                .unwrap()
+                .placeable
+                .as_ref()
+                .unwrap()
+                .look()
+                .map(|(_, look)| look),
+            Some(crate::world::objects::placeable::Look::Transition { from: 1, to: 3 })
+        );
     }
 
     /// 0x0074FB10: a state at or past the controller's count (4) is stored as 0; the last state is kept.
@@ -3256,7 +3121,12 @@ mod placeable_rule_tests {
         // [1][3]: none.
         set_state(&mut w, p, 3, false);
         assert_eq!(transition(&w, p), Some(1));
-        w.get_mut(p).unwrap().state.remove(PLACEABLE_TRANSITION);
+        w.get_mut(p)
+            .unwrap()
+            .placeable
+            .as_mut()
+            .unwrap()
+            .set_transition_playing(false);
         // [3][2]: none.
         set_state(&mut w, p, 2, false);
         assert_eq!(transition(&w, p).unwrap_or(0), 0);
@@ -3274,7 +3144,12 @@ mod placeable_rule_tests {
             None,
             "[0][1] does not loop, but no transition is played"
         );
-        w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
+        w.get_mut(p)
+            .unwrap()
+            .placeable
+            .as_mut()
+            .unwrap()
+            .set_transition_playing(true);
         set_state(&mut w, p, 0, true);
         assert_eq!(transition(&w, p), Some(1), "[1][0] loops, but the byte is left");
 
@@ -3295,10 +3170,10 @@ mod placeable_rule_tests {
     fn release_look_at_0x007f2800_snaps_a_placeable_to_the_state_it_holds() {
         let (mut w, area) = world();
         let p = placeable(&mut w, area, 1);
-        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 2);
+        w.get_mut(p).unwrap().placeable.as_mut().unwrap().load(2);
         let doomed = placeable(&mut w, area, 5);
         let o = w.get_mut(doomed).unwrap();
-        o.state.insert(PLACEABLE_STATE, 1);
+        o.placeable.as_mut().unwrap().load(1);
         o.state.insert("health", 0);
         w.now = 7.0;
         let mut f = Functions::new(&mut w);
@@ -3398,7 +3273,7 @@ mod placeable_rule_tests {
     fn acting(w: &mut World, area: u32, appearance: i32, state: i32, plot: bool) -> u32 {
         let p = placeable(w, area, appearance);
         let o = w.get_mut(p).unwrap();
-        o.state.insert(PLACEABLE_STATE, state);
+        o.placeable.as_mut().unwrap().load(state);
         if plot {
             o.state.insert("plot", 1);
         }
@@ -3413,7 +3288,7 @@ mod placeable_rule_tests {
         let p = acting(&mut w, area, 1, 0, false);
         assert_eq!(super::placeable_action(&w, Some(&actions()), p, 0), 5);
         assert_eq!(super::placeable_action(&w, Some(&actions()), p, 1), 6);
-        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 2);
+        w.get_mut(p).unwrap().placeable.as_mut().unwrap().load(2);
         assert_eq!(super::placeable_action(&w, Some(&actions()), p, 1), 7);
     }
 
@@ -3457,7 +3332,7 @@ mod placeable_rule_tests {
         let p = acting(&mut w, area, 1, 0, true);
         assert_eq!(super::placeable_action(&w, Some(&actions()), p, 0), 5);
         assert_eq!(super::placeable_action(&w, Some(&actions()), p, 1), 6);
-        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 2);
+        w.get_mut(p).unwrap().placeable.as_mut().unwrap().load(2);
         assert_eq!(super::placeable_action(&w, Some(&actions()), p, 0), 0);
         assert_eq!(super::placeable_action(&w, Some(&actions()), p, 1), 7);
     }
@@ -3483,7 +3358,12 @@ mod placeable_rule_tests {
         let (mut w, area) = world();
         let p = placeable(&mut w, area, 1);
         w.get_mut(p).unwrap().state.insert("interactive", 1);
-        w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 0);
+        w.get_mut(p)
+            .unwrap()
+            .placeable
+            .as_mut()
+            .unwrap()
+            .set_transition_playing(false);
         assert!(is_usable_now(w.get(p).unwrap()));
     }
 
@@ -3494,7 +3374,12 @@ mod placeable_rule_tests {
         let p = placeable(&mut w, area, 1);
         w.get_mut(p).unwrap().state.insert("interactive", 0);
         assert!(!is_usable_now(w.get(p).unwrap()), "transition clear");
-        w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
+        w.get_mut(p)
+            .unwrap()
+            .placeable
+            .as_mut()
+            .unwrap()
+            .set_transition_playing(true);
         assert!(!is_usable_now(w.get(p).unwrap()), "transition set");
     }
 
@@ -3504,7 +3389,12 @@ mod placeable_rule_tests {
         let (mut w, area) = world();
         let p = placeable(&mut w, area, 1);
         w.get_mut(p).unwrap().state.insert("interactive", 1);
-        w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
+        w.get_mut(p)
+            .unwrap()
+            .placeable
+            .as_mut()
+            .unwrap()
+            .set_transition_playing(true);
         assert!(!is_usable_now(w.get(p).unwrap()));
     }
 
@@ -4287,7 +4177,12 @@ mod placeable_rule_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{get_action_result, row_of};
+    use crate::world::objects::placeable::{StateRow, state_row};
+
+    /// A row's result for an action, as `PlaceableStateTable::GetActionResult` (0x00A3BB10) gives it.
+    fn get_action_result(row: [i32; 7], action: i32, variation: bool) -> Option<i32> {
+        StateRow::from_cells(row).result_of(action, variation)
+    }
     use crate::math::Vec3;
     use crate::world::World;
     use crate::world::state::object::ObjectType;
@@ -4581,9 +4476,8 @@ mod tests {
     fn get_action_result_0x00a3bb10_a_state_outside_the_table_answers_nothing() {
         let mut world = World::default();
         let p = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
-        let result = |w: &World, state| {
-            row_of(w, Some(&two_states()), p, Some(state)).and_then(|r| get_action_result(r, 1, false))
-        };
+        let result =
+            |w: &World, state| state_row(w, Some(&two_states()), p, Some(state)).and_then(|r| r.result_of(1, false));
         assert_eq!(result(&world, 0), Some(2));
         assert_eq!(result(&world, 1), Some(2));
         assert_eq!(result(&world, 2), None);

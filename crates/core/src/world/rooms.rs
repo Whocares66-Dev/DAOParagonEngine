@@ -197,11 +197,7 @@ pub fn door_of(o: &Object, mut blocks_in: impl FnMut(i32, i32) -> Option<bool>) 
     if (a == -1 && b == -1) || a == b || o.appearance <= 0 {
         return None;
     }
-    let state = o
-        .state
-        .get(crate::world::objects::PLACEABLE_STATE)
-        .copied()
-        .unwrap_or(0);
+    let state = o.placeable.as_ref().map_or(0, |p| p.state());
     let mut registered = false;
     for s in 0.. {
         match blocks_in(o.appearance, s) {
@@ -1404,7 +1400,7 @@ mod tests {
         o.appearance = 90;
         o.state.insert(ROOM_1, 3);
         o.state.insert(ROOM_2, 7);
-        o.state.insert(crate::world::objects::PLACEABLE_STATE, 2);
+        o.placeable.as_mut().unwrap().load(2);
         let blocks = |_: i32, s: i32| (s < 12).then_some(s == 2);
         let gone = id + 1000;
         assert!(world.get(gone).is_none());
@@ -1635,7 +1631,7 @@ mod tests {
         o.appearance = 90;
         o.state.insert(ROOM_1, -1);
         o.state.insert(ROOM_2, 7);
-        o.state.insert(crate::world::objects::PLACEABLE_STATE, 2);
+        o.placeable.as_mut().unwrap().load(2);
         let blocks = |_: i32, s: i32| (s < 12).then_some(s == 2);
         let doors: Vec<Door> = door_of(world.get(id).unwrap(), blocks).into_iter().collect();
         assert!(pair_blocked(&doors, -1, 7));
@@ -1700,11 +1696,7 @@ mod tests {
         let blocks = |_: i32, s: i32| (s < 12).then_some(s == 2);
         let door = door_of(world.get(id).unwrap(), blocks).unwrap();
         assert_eq!((door.pair, door.blocks), ((3, 7), false));
-        world
-            .get_mut(id)
-            .unwrap()
-            .state
-            .insert(crate::world::objects::PLACEABLE_STATE, 2);
+        world.get_mut(id).unwrap().placeable.as_mut().unwrap().load(2);
         assert!(door_of(world.get(id).unwrap(), blocks).unwrap().blocks);
         world.get_mut(id).unwrap().active = false;
         assert!(!door_of(world.get(id).unwrap(), blocks).unwrap().blocks);
@@ -1726,7 +1718,7 @@ mod tests {
         o.appearance = 90;
         o.state.insert(ROOM_1, room_a);
         o.state.insert(ROOM_2, room_b);
-        o.state.insert(crate::world::objects::PLACEABLE_STATE, state);
+        o.placeable.as_mut().unwrap().load(state);
         door_of(world.get(id).unwrap(), |_, s| (s < 12).then_some(s == 2)).unwrap()
     }
 

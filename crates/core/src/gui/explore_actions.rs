@@ -161,7 +161,8 @@ pub fn get_object_cursor_name(
             name = creature_cursor_name(world, host.data(), object, kind).to_owned();
         }
         Some((ObjectType::Placeable, true)) => {
-            use crate::world::objects::placeables::{can_perform_placeable_action, placeable_action};
+            use crate::world::objects::placeable::placeable_action;
+            use crate::world::objects::placeables::can_perform_placeable_action;
             let data = host.data();
             let (action, column) = if secondary {
                 (placeable_action(world, data, object, 1), CURSOR_ID_COLUMN)
@@ -231,7 +232,7 @@ fn kind(world: &World, host: &dyn ActionHost, object: u32, which: Which) -> i32 
         ObjectType::Creature => creature_kind(world, host, object, which),
         ObjectType::Item => KIND_ITEM,
         ObjectType::Placeable if interactive(o) => {
-            let action = |n| crate::world::objects::placeables::placeable_action(world, host.data(), object, n);
+            let action = |n| crate::world::objects::placeable::placeable_action(world, host.data(), object, n);
             match which {
                 Which::Primary if action(0) != 0 || action(1) != 0 => KIND_USE,
                 Which::Secondary => match action(1) {
@@ -337,7 +338,7 @@ pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, s
             let action = if f.world.get(used).is_some_and(|o| o.kind == ObjectType::Creature) {
                 0
             } else {
-                crate::world::objects::placeables::placeable_action(f.world, f.data, used, usize::from(secondary))
+                crate::world::objects::placeable::placeable_action(f.world, f.data, used, usize::from(secondary))
             };
             if let Some(&user) = members.first()
                 && action != 0
