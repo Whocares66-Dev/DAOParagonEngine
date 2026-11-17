@@ -7,7 +7,7 @@ use crate::movement::walk::Grid;
 use crate::movement::walk::grid_overlay::Route;
 use crate::movement::walk::start_stop::{
     clear_transition, distance_to_end, enter_start, enter_stop, hands_back_to_pause, move_nodes, next_animation_clip,
-    played_seconds, start_aim, stop_row_of, transition_clip,
+    played_seconds, stop_row_of, transition_clip,
 };
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
@@ -331,67 +331,10 @@ pub(super) fn walk(
         // The target speed given to the anim controller (`PushAnimInput` 0x00A63520 -> `SetInput` 0x00A6B180), last frame's
         // kept beside it.
         let previous_target = walker.push_anim_target();
-        // The start entered (`UpdateMotion` 0x00A6BD80 from mode 1, `SetMode(4)`, `EnterStart` 0x00A6AE30), after the speed's
-        // step as the anim controller's update comes after `FollowPath`: a run out of combat plays its start by the angle to
-        // its way; else (a walk, a fight) its cycle.
-        if setting_off {
-            let aimed = start_aim(&walker, drive, here, &points, pace, ms);
-            began |= enter_start(
-                &mut commands,
-                entity,
-                &mut walker,
-                &at,
-                aimed,
-                pace,
-                &mut clip_of,
-                performer,
-                player.as_deref_mut(),
-                transitions.as_deref_mut(),
-            );
-        }
-        // A start clip under way as the path's stop is tested below: one held from an earlier frame or entered now.
+        // A start clip held from an earlier frame (the anim controller in mode 4) as the path's stop is tested below.
         let starting = walker.held.is_some_and(|h| h.kind == Kind::Start);
-        // A start under way begun again for a run (`UpdateMotion` 0x00A6BD80, 0x00A6BDB1..0x00A6BDF5): the start clip played
-        // less than a quarter second and the target speed a run's this frame but not the last, as a walk set off and turned
-        // to a run at once. `UpdateMotion` runs only with a motion bit in the flags (`Update` 0x00A6BF00): with the start held
-        // in state 1 or 2 the speed is the target at once (`UpdateSpeed` 0x00A635D0 in mode 4), a run's above 0, and the slope
-        // factor at least 0.35 (`slope_factor`), so `ComputeMoveFlags` (0x00A6A0B0) sets the forward or backward bit (a strafe,
-        // +0x6F, holds no start: `EnterStart` ends it at once). `SetMode(4, 0)` from mode 4: `PlayTransition` (0x00A6A300)
-        // clears the clip held (`ClearTransition` 0x00A6A2B0), `OnEnterStartMode` (0x00A6B710) forgets the stop clip named
-        // and the loops' phase, and `EnterStart` (0x00A6AE30) takes the run's start by this frame's way.
-        if start_held
-            && let Some(held) = walker.held.filter(|h| h.kind == Kind::Start)
-            && restarts_start(
-                paragon_core::animation::animation_time_ms(played_seconds(player.as_deref(), held.node)),
-                previous_target,
-                walker.anim_target_speed,
-                walker.run_speed,
-            )
-        {
-            debug!("start row {} begun again for a run at {:.3?}", held.row, at.translation);
-            clear_transition(
-                &mut commands,
-                entity,
-                &mut walker,
-                &mut root,
-                player.as_deref(),
-                transitions.as_deref_mut(),
-            );
-            walker.enter_start_mode();
-            let aimed = start_aim(&walker, drive, here, &points, pace, ms);
-            began |= enter_start(
-                &mut commands,
-                entity,
-                &mut walker,
-                &at,
-                aimed,
-                pace,
-                &mut clip_of,
-                performer,
-                player.as_deref_mut(),
-                transitions.as_deref_mut(),
-            );
-        }
+        // The distance to the path's end as the step begins (`FollowPath`'s `DistanceToEnd`, the anim input's +0x130).
+        let remaining_at_step = distance_to_end(&walker, at.translation);
         // A run out of combat climbs slower: `MovementController::SlopeFactor` 0x00A63450 (from `FollowPath` 0x00A64350, or
         // `StepPosition` 0x00A63D50) is the ground's slope under its facing, its step and the speed the animation is given times
         // it (core's `MovementController::slope_factor`: reset to 1 at each call and cut only in state 2 out of combat); a frame
@@ -510,9 +453,11 @@ pub(super) fn walk(
             if stopped {
                 // State 3: the path done, speed 0, the heading kept for the fast turn. A start clip under way is let end
                 // first while it is locked (its event 23, `MvmtLock`, until its 24 keeps mode 4 from the stop, `UpdateNoMotion`
-                // 0x00A6BCC0); one not locked is cut for the stop below.
+                // 0x00A6BCC0); one not locked is cut for the stop below. A path that ends in the frame it sets off plays no
+                // stop: the anim controller is still in its idle (mode 1), where `UpdateNoMotion` enters none, and no start,
+                // the state 3 giving no move flags (`Update` 0x00A6BF00).
                 walker.stop_at_end();
-                if !starting {
+                if !starting && !setting_off {
                     began |= enter_stop(
                         &mut commands,
                         entity,
@@ -530,6 +475,67 @@ pub(super) fn walk(
                     walker.finish_path();
                 }
                 moving = walker.next < walker.path.len();
+            }
+        }
+
+        // The anim controller's `UpdateMotion` (0x00A6BD80), run by its `Update` (0x00A6BF00) after the step with a motion bit
+        // in the flags: in state 1 or 2, the speed above 0 (`ComputeMoveFlags` 0x00A6A0B0). Each start reads the move
+        // direction the step has just left (core's `start_clip`).
+        if walker.motion == Motion::Moving {
+            // From mode 1 (`SetMode(4)`, `EnterStart` 0x00A6AE30): a run out of combat plays its start by the angle to its
+            // way; else (a walk, a fight) its cycle.
+            if setting_off {
+                began |= enter_start(
+                    &mut commands,
+                    entity,
+                    &mut walker,
+                    &at,
+                    remaining_at_step,
+                    pace,
+                    &mut clip_of,
+                    performer,
+                    player.as_deref_mut(),
+                    transitions.as_deref_mut(),
+                );
+            }
+            // A start under way begun again for a run (0x00A6BDB1..0x00A6BDF5): the start clip played less than a quarter
+            // second and the target speed a run's this frame but not the last, as a walk set off and turned to a run at once.
+            // With the start held in state 1 or 2 the speed is the target at once (`UpdateSpeed` 0x00A635D0 in mode 4), a
+            // run's above 0, so the flags carry the forward or backward bit (a strafe, +0x6F, holds no start: `EnterStart`
+            // ends it at once). `SetMode(4, 0)` from mode 4: `PlayTransition` (0x00A6A300) clears the clip held
+            // (`ClearTransition` 0x00A6A2B0), `OnEnterStartMode` (0x00A6B710) forgets the stop clip named and the loops' phase,
+            // and `EnterStart` takes the run's start by this frame's way.
+            if start_held
+                && let Some(held) = walker.held.filter(|h| h.kind == Kind::Start)
+                && restarts_start(
+                    paragon_core::animation::animation_time_ms(played_seconds(player.as_deref(), held.node)),
+                    previous_target,
+                    walker.anim_target_speed,
+                    walker.run_speed,
+                )
+            {
+                debug!("start row {} begun again for a run at {:.3?}", held.row, at.translation);
+                clear_transition(
+                    &mut commands,
+                    entity,
+                    &mut walker,
+                    &mut root,
+                    player.as_deref(),
+                    transitions.as_deref_mut(),
+                );
+                walker.enter_start_mode();
+                began |= enter_start(
+                    &mut commands,
+                    entity,
+                    &mut walker,
+                    &at,
+                    remaining_at_step,
+                    pace,
+                    &mut clip_of,
+                    performer,
+                    player.as_deref_mut(),
+                    transitions.as_deref_mut(),
+                );
             }
         }
 

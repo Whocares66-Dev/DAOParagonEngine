@@ -5,13 +5,9 @@ use crate::creature::root_motion::{GadTotals, RootMotion};
 use crate::movement::transition::{ClipMotions, MvmtLock, SetOffset, SetTransition};
 use crate::movement::walk::walk_system::{EventWalkers, reached_walker};
 use crate::vector::ToCore;
-use crate::vector::ToGlam;
 use crate::world::level::{ClipTree, Install, Walker};
 use bevy::prelude::*;
-use paragon_core::ai::movement::transition::{
-    Held, Kind, start_row, start_translation_scale, stop_translation_scale, turns_left,
-};
-use paragon_core::ai::movement::{aim_along_path, ms_seconds};
+use paragon_core::ai::movement::transition::{Held, Kind, start_translation_scale, stop_translation_scale};
 use std::sync::Arc;
 
 /// A transition row's clip for a creature (its node in its graph, its `.gad` and the root motion's totals): none in
@@ -150,59 +146,32 @@ pub(super) fn played_seconds(player: Option<&AnimationPlayer>, node: AnimationNo
     player?.animation(node).map(|a| a.seek_time())
 }
 
-/// The way a start is chosen by: the move direction after this frame's `FollowPath` (the anim input's +0xF0 is the
-/// controller's +0x80, `EnterStart` 0x00A6AE30), whose first call on a path takes its aim whole (the waypoint, or the one after
-/// it within half a metre), not the raw vector to the next point; the drive's direction where the keys drive it.
-pub(super) fn start_aim(
-    walker: &Walker,
-    drive: Option<Vec2>,
-    here: Vec2,
-    points: &[paragon_core::math::Vec2],
-    pace: f32,
-    ms: i32,
-) -> paragon_core::math::Vec3 {
-    let aimed = drive.unwrap_or_else(|| {
-        aim_along_path(
-            here.core(),
-            points,
-            walker.next,
-            0.0,
-            pace * ms_seconds(ms),
-            walker.move_dir,
-        )
-        .direction
-        .glam()
-    });
-    aimed.extend(0.0).core()
-}
-
-/// The start entered (`EnterStart` 0x00A6AE30, mode 4) toward `aimed` ([`start_aim`]): the clip of the angle between the move
-/// direction and the facing (`Vector3::AngleBetween` 0x004D4C90, with no test for a zero one), its side the turn bit
-/// (`ComputeMoveFlags` 0x00A6A0B0), played with its root motion, its translation shortened to the distance left; with no clip
-/// (a walk, a fight: `PlayTransition` 0x00A6A300 falls to `EndTransition` 0x00A6BF70, mode 2) the cycle, taken up where a
-/// clip's `MvmtSetOffset` said. The run's start or the walk's by `IsRunSpeed` (0x00A69C70, called at 0x00A6AEA4) of
+/// The start entered (`EnterStart` 0x00A6AE30, mode 4): the clip core's `start_clip` chooses by the move direction this
+/// frame's step has left and the facing, played with its root motion, its translation shortened to the distance left; with
+/// no clip (a walk, a fight: `PlayTransition` 0x00A6A300 falls to `EndTransition` 0x00A6BF70, mode 2) the cycle, taken up
+/// where a clip's `MvmtSetOffset` said. The run's start or the walk's by `IsRunSpeed` (0x00A69C70, called at 0x00A6AEA4) of
 /// `target_speed`, the frame's target speed the anim controller's input holds (+0x138: the pace, a follower's catch-up
-/// included), not by the run flag. Whether a clip was begun.
+/// included), not by the run flag. `remaining` is the distance to the path's end as the frame's step began (the input's
+/// +0x130, `FollowPath` 0x00A64350's `DistanceToEnd`). Whether a clip was begun.
 pub(super) fn enter_start(
     commands: &mut Commands,
     entity: Entity,
     walker: &mut Walker,
     at: &Transform,
-    aimed: paragon_core::math::Vec3,
+    remaining: f32,
     target_speed: f32,
     clip_of: &mut impl FnMut(i32) -> Option<TransitionClip>,
     performer: Option<&crate::scripting::performer::Performer>,
     player: Option<&mut AnimationPlayer>,
     transitions: Option<&mut ClipSet>,
 ) -> bool {
-    let angle = walker.orientation.angle_between(aimed);
     let running = paragon_core::ai::movement::is_run_speed(target_speed, walker.run_speed);
-    let (row, yaw_scale) = start_row(angle, turns_left(walker.orientation, aimed), running);
+    let (row, yaw_scale) = walker.start_clip(running);
     match (clip_of(row), player, transitions) {
         (Some((node, gad, totals)), Some(player), Some(transitions)) => {
-            let scale = start_translation_scale(distance_to_end(walker, at.translation), totals.travel);
+            let scale = start_translation_scale(remaining, totals.travel);
             debug!(
-                "start row {row} at {:.3?}: angle {angle:.1}, translation x{scale:.3}, yaw x{yaw_scale:.3}",
+                "start row {row} at {:.3?}: translation x{scale:.3}, yaw x{yaw_scale:.3}",
                 at.translation,
             );
             commands
@@ -526,7 +495,7 @@ mod play_transition_tests {
                             entity,
                             &mut walker,
                             &at,
-                            paragon_core::math::Vec3::Y,
+                            0.0,
                             0.0,
                             &mut |_| None,
                             None,

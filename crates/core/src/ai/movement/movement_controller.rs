@@ -506,6 +506,22 @@ impl<N> MovementController<N> {
         self.leaf_phase.clear();
     }
 
+    /// The start clip a creature sets off with (`EnterStart` 0x00A6AE30): its row and yaw scale ([`super::transition::start_row`])
+    /// by the angle between the move direction and the facing (`Vector3::AngleBetween` 0x004D4C90 of the anim input's +0xF0
+    /// and +0x110, no test for a zero direction) and the side the facing turns to reach it (the turn bit 4 of
+    /// `ComputeMoveFlags` 0x00A6A0B0), the run's start where `running` (`IsRunSpeed` 0x00A69C70 of the input's target speed).
+    /// The move direction is the one this frame's step has just left (`FollowPath` 0x00A64350 stores it at +0x80 before
+    /// `UpdateAnimController` 0x00A63CE0 pushes it; the drive's is the one it gave), not a prediction of the step: the anim
+    /// controller's update, which enters the start, runs after the step.
+    pub fn start_clip(&self, running: bool) -> (i32, f32) {
+        let way = self.move_dir.extend(0.0);
+        super::transition::start_row(
+            self.orientation.angle_between(way),
+            turns_left(self.orientation, way),
+            running,
+        )
+    }
+
     /// The standing ask ([`Self::turning`]) put to `SetDesiredFacing` (0x00A638B0, [`set_desired_facing`]) while the controller
     /// stands idle: the desired facing (+0x8C) written whatever comes of it; off by more than [`TURN_ANGLE`] with the controller
     /// free (not drawn, or no root-motion clip held) the standing turn begins (`SetState(4)`) and its clip's angle and side are
@@ -1534,6 +1550,55 @@ mod start_restart_tests {
         hidden.held = Some(start());
         hidden.step_speed(true, RUN, FRAME_MS, !DRAWN);
         assert!(hidden.speed < RUN, "not drawn: no anim mode is read");
+    }
+
+    /// `EnterStart` (0x00A6AE30) chooses the start by the move direction this frame's `FollowPath` (0x00A64350) has just
+    /// stored (+0x80), which the anim input carries (+0xF0): a run facing +y whose path turns 20 cm to its right and then
+    /// runs back behind it aims, on the follower's first call, past the near waypoint at the one after it, so it sets off
+    /// with the start that turns it about (row 87, the 180-degree run to the right), not the 90-degree one the way to the
+    /// near waypoint would give (row 91).
+    #[test]
+    fn a_start_is_chosen_by_the_way_the_frames_step_went() {
+        /// Fixture: the near waypoint, 20 cm to the creature's right: within the half metre the follower looks past.
+        const NEAR: Vec3 = Vec3::new(0.2, 0.0, 0.0);
+        /// Fixture: the waypoint after it, five metres behind.
+        const BEHIND: Vec3 = Vec3::new(0.2, -5.0, 0.0);
+        /// The 180-degree run start to the right, and the 90-degree one (`EnterStart`'s rows 0x57 and 0x5B).
+        const ABOUT_RIGHT: i32 = 87;
+        const QUARTER_RIGHT: i32 = 91;
+        let mut w = MovementController::<()> {
+            run_speed: RUN,
+            path: vec![Vec3::ZERO, NEAR, BEHIND],
+            next: 1,
+            ..Default::default()
+        };
+        w.set_off();
+        w.step_speed(true, RUN, FRAME_MS, DRAWN);
+        let points: Vec<Vec2> = w.path.iter().map(|p| p.xy()).collect();
+        let followed = crate::ai::movement::follow_path(crate::ai::movement::FollowPathInput {
+            remaining: w.distance_to_end(Vec3::ZERO),
+            guard: Some(0.0),
+            travel_left: 0.0,
+            here: Vec2::ZERO,
+            path: &points,
+            next: w.next,
+            stop_radius: 0.0,
+            step: crate::ai::movement::step_length(w.speed, FRAME_MS),
+            slope: 1.0,
+            previous: w.move_dir,
+            fresh: true,
+            target_direction: None,
+        })
+        .step
+        .expect("a distance left: the follower steps");
+        w.move_dir = followed.move_dir;
+        assert_eq!(w.start_clip(true).0, ABOUT_RIGHT);
+        w.move_dir = NEAR.xy().normalized();
+        assert_eq!(
+            w.start_clip(true).0,
+            QUARTER_RIGHT,
+            "the way to the near waypoint alone"
+        );
     }
 
     /// A walk set off and turned to a run while its start clip has played less than a quarter second: the next frame's
