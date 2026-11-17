@@ -937,7 +937,7 @@ mod tests {
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
         let a = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         assert_eq!(
             crate::game::party::selection::controlled(&w),
             crate::scripting::value::OBJECT_INVALID
@@ -2100,7 +2100,7 @@ mod creature_tests {
             Vec3::ZERO,
         );
         w.get_mut(hero).unwrap().equipped.insert(0, item);
-        w.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut w, hero, 1);
         w.get_mut(hero).unwrap().active = true;
         crate::test_support::call(
             &mut w,

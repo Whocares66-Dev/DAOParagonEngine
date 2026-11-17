@@ -129,7 +129,6 @@ mod tests {
     use crate::game::combat::tests::call;
     use crate::game::party::membership::leader;
     use crate::game::party::membership::members;
-    use crate::game::party::membership::members_in_order;
     use crate::game::party::membership::{ACTIVE, get_party};
     use crate::game::party::party_ai::set_party_ai;
     use crate::game::party::selection::selection;
@@ -175,7 +174,7 @@ mod tests {
         assert_eq!(r, Ok(()));
         assert_eq!(stack, [I(7)]);
         assert_eq!(leader(&w), a);
-        assert_eq!(members_in_order(&w), [a, hero]);
+        assert_eq!(members(&w), [a, hero]);
     }
 
     /// 0x0066133C: the pop failing (an empty stack, an int where the object is) is 0xFFFFFD81, an error; the leader stays.
@@ -189,7 +188,7 @@ mod tests {
         let (r, _) = set_party_leader_on(&mut w, &[I(a as i32)]);
         assert!(r.is_err());
         assert_eq!(leader(&w), hero);
-        assert_eq!(members_in_order(&w), [hero, a]);
+        assert_eq!(members(&w), [hero, a]);
         assert_eq!(w.party_state.talk_female, None);
     }
 
@@ -208,7 +207,7 @@ mod tests {
         assert_eq!(r, Ok(()));
         assert!(stack.is_empty());
         assert_eq!(leader(&w), hero);
-        assert_eq!(members_in_order(&w), [hero, a]);
+        assert_eq!(members(&w), [hero, a]);
         assert_eq!(w.party_state.talk_female, None);
     }
 
@@ -222,7 +221,7 @@ mod tests {
         let outside = w.add(ObjectType::Creature, "o", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_PARTY_LEADER, &[O(outside)]);
         assert_eq!(leader(&w), outside);
-        assert_eq!(members_in_order(&w), [hero, a]);
+        assert_eq!(members(&w), [hero, a]);
     }
 
     /// The talk gender follows each new leader: female for GENDER_FEMALE, else male.
@@ -253,7 +252,7 @@ mod tests {
             let (r, _) = set_party_leader_on(&mut w, &[O(o)]);
             assert_eq!(r, Ok(()), "{o}");
             assert_eq!(leader(&w), hero, "{o}");
-            assert_eq!(members_in_order(&w), [hero, a], "{o}");
+            assert_eq!(members(&w), [hero, a], "{o}");
             assert_eq!(w.party_state.talk_female, None, "{o}");
         }
     }
@@ -322,7 +321,7 @@ mod tests {
     #[test]
     fn get_controlled_0x00660ae0_answers_invalid_with_none_controlled() {
         let (mut w, hero, _) = hero_and_follower();
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         assert!(get_party(&w).is_some());
         assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(OBJECT_INVALID)]);
     }

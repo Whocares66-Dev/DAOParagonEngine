@@ -2030,10 +2030,10 @@ mod deactivate_hostiles_tests {
     fn deactivate_hostiles_0x0068f6b0_lists_a_party_member_it_could_not_deactivate() {
         let (mut w, area) = scene();
         let ally = grouped(&mut w, area, 1);
-        w.get_mut(ally)
-            .unwrap()
-            .state
-            .insert("follower_state", crate::game::party::membership::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, ally, crate::game::party::membership::ACTIVE);
+        // Joining put it in the party's group; a script's SetGroupId after makes it hostile again.
+        w.get_mut(ally).unwrap().state.insert("group", 1);
+        crate::game::combat::perception::cache_hostility(&mut w, ally);
         w.deactivate_hostiles();
         assert!(active(&w, ally));
         assert_eq!(w.dialog_deactivated, [ally]);
@@ -2398,7 +2398,7 @@ mod set_active_tests {
         w.set_active(p, true);
         assert!(crate::ai::ai_level::held_ai_level(&w, p) >= 0);
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.party_state.selection = vec![c];
+        w.party_state.selection.put(&[c]);
         w.get_mut(c).unwrap().state.insert("ai_level", -1);
         assert!(w.get(c).unwrap().active);
         w.set_active(c, true);
@@ -2682,8 +2682,8 @@ mod creature_set_active_tests {
     fn creature_set_active_0x006b5d90_a_party_member_only_has_its_mark_cleared() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
+        crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
         let o = w.get_mut(c).unwrap();
-        o.state.insert("follower_state", crate::game::party::membership::ACTIVE);
         o.deactivating = true;
         o.commands.push_back(wait());
         o.creature.pool = Some(crate::world::pool::PoolRef {
@@ -2721,13 +2721,10 @@ mod creature_set_active_tests {
         let b = creature(&mut w, area, 0, Vec3::ZERO);
         w.sync_bind(a, b);
         w.sync_align_mut(a).record_mut().rate = 1.0;
-        w.get_mut(a)
-            .unwrap()
-            .state
-            .insert("follower_state", crate::game::party::membership::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, a, crate::game::party::membership::ACTIVE);
         w.set_active(a, false);
         assert!(w.sync_rate_runs(a), "a party member returns before the pair");
-        w.get_mut(a).unwrap().state.insert("follower_state", 0);
+        crate::game::party::membership::set_follower_state(&mut w, a, 0);
         w.set_active(a, false);
         assert!(!w.sync_rate_runs(a));
     }

@@ -831,7 +831,7 @@ mod tests {
         world.ability_target_written(mage, ally);
         world.ability_target_ended(mage);
         assert_eq!(target(&mut world), [O(ally)], "not in the party");
-        world.get_mut(mage).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut world, mage, 1);
         // The party byte (+0xC95) the end reads is the update's: made at the mage's next update.
         crate::game::creature_update::raise_update_events(&mut world, 0.0);
         call(&mut world, area, 525, &[O(mage), I(1)]);
@@ -942,7 +942,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let leaving = move_to(&mut world, true);
         let member = world.add(ObjectType::Creature, "gen00fl_alistair", "", area, Vec3::ZERO);
-        world.get_mut(member).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut world, member, 1);
         world.add_command(member, leaving.clone());
         world.start_next(member, None);
         assert!(!active(&mut world, member));
@@ -1998,11 +1998,11 @@ mod tests {
             for c in [a, b] {
                 crate::test_support::call(&mut w, hero, ADD_TO_PARTY, &[Value::Object(c), Value::Object(hero)]);
             }
-            assert_eq!(crate::game::party::membership::members_in_order(&w), [hero, a, b]);
+            assert_eq!(crate::game::party::membership::members(&w), [hero, a, b]);
             crate::test_support::call(&mut w, hero, SET_PARTY_LEADER, &[Value::Object(a)]);
             crate::test_support::call(&mut w, hero, SET_PARTY_LEADER, &[Value::Object(b)]);
             // A stays where B's move left it, second: the order is stored, not rebuilt from the leader.
-            assert_eq!(crate::game::party::membership::members_in_order(&w), [b, a, hero]);
+            assert_eq!(crate::game::party::membership::members(&w), [b, a, hero]);
         }
     }
 

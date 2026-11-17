@@ -363,7 +363,7 @@ mod tests {
     fn game_mode_explore_update_0x00712f90_stores_the_controlled_creatures_attack_target() {
         let mut world = paragon_core::world::World::default();
         let hero = world.hero();
-        world.party_state.selection = vec![hero];
+        paragon_core::game::party::selection::set_selection(&mut world, hero, false);
         world
             .game_mode_controller
             .set_mode_for_test(paragon_core::gui::GameMode::Explore);

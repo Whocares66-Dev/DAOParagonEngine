@@ -888,7 +888,7 @@ mod tests {
         let elsewhere = world.add(ObjectType::Placeable, "pre_charge", "", charge, Vec3::ZERO);
         // A follower of the pool, in the day camp, and what it holds.
         let alistair = world.add(ObjectType::Creature, "gen00fl_alistair", "", day, Vec3::ZERO);
-        world.get_mut(alistair).unwrap().state.insert("follower_state", 2);
+        crate::game::party::membership::set_follower_state(&mut world, alistair, 2);
         let sword = world.add(ObjectType::Item, "gen_im_sword", "", OBJECT_INVALID, Vec3::ZERO);
         world.get_mut(sword).unwrap().item = Some(crate::game::items::ItemData {
             owner: alistair,
@@ -914,7 +914,7 @@ mod tests {
         assert_eq!(world.by_tag("player", 0), Some(world.hero()));
         assert_eq!(world.by_tag("sp_module", 0), Some(module));
         // Out of the pool, it stays with its area.
-        world.get_mut(alistair).unwrap().state.remove("follower_state");
+        crate::game::party::membership::set_follower_state(&mut world, alistair, 0);
         assert_eq!(world.by_tag("gen00fl_alistair", 0), None);
         assert_eq!(world.by_tag("gen_im_sword", 0), None);
     }

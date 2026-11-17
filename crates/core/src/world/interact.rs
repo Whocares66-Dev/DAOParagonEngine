@@ -371,9 +371,9 @@ mod tests {
     /// word set, outside combat mode.
     fn every_reason(w: &mut World, c: u32) {
         crate::game::party::selection::set_selection(w, c, false);
+        crate::game::party::membership::set_follower_state(w, c, crate::game::party::membership::ACTIVE);
         let o = w.get_mut(c).unwrap();
         o.state.insert(crate::game::combat::perception::IS_HOSTILE, 1);
-        o.state.insert("follower_state", crate::game::party::membership::ACTIVE);
         o.state.insert("combat_state", 1);
         w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Explore);
     }
@@ -641,10 +641,7 @@ mod tests {
     fn creature_can_glow_0x006ad200_a_party_member_glows_in_combat() {
         let (mut w, c) = glow_world();
         assert!(!creature_can_glow(&w, None, c));
-        w.get_mut(c)
-            .unwrap()
-            .state
-            .insert("follower_state", crate::game::party::membership::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
         assert!(creature_can_glow(&w, None, c));
     }
 

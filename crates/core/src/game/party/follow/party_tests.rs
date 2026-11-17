@@ -14,7 +14,7 @@ use crate::game::party::follow::get_follower_would_be_location;
 use crate::game::party::follow::group_move;
 use crate::game::party::follow::should_move;
 use crate::game::party::follow::slot_of;
-use crate::game::party::membership::restore_follower_state;
+use crate::game::party::membership::set_follower_state;
 use crate::game::party::selection::select_all;
 use crate::game::party::selection::selection;
 use crate::game::party::tests_support::party_of;
@@ -117,9 +117,9 @@ fn get_follower_slot_0x00631d90_gives_a_stranger_no_slot() {
     let (mut w, area) = world();
     let hero = w.hero();
     w.get_mut(hero).unwrap().active = true;
-    restore_follower_state(&mut w, hero, 1);
+    set_follower_state(&mut w, hero, 1);
     let member = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
-    restore_follower_state(&mut w, member, 1);
+    set_follower_state(&mut w, member, 1);
     let stranger = creature(&mut w, area, 0, Vec3::new(5.0, 5.0, 0.0));
     let leader_at = w.get(hero).unwrap().position;
     assert_eq!(slot_of(&w, stranger, hero), None);
@@ -142,9 +142,9 @@ fn party_follow_update_0x00760dc0_gives_a_finished_move_its_catch_up() {
     let (mut w, area) = world();
     let hero = w.hero();
     w.get_mut(hero).unwrap().active = true;
-    restore_follower_state(&mut w, hero, 1);
+    set_follower_state(&mut w, hero, 1);
     let member = creature(&mut w, area, 0, Vec3::new(10.0, 0.0, 0.0));
-    restore_follower_state(&mut w, member, 1);
+    set_follower_state(&mut w, member, 1);
     w.get_mut(hero).unwrap().creature.perceived.push(member);
     let o = w.get_mut(member).unwrap();
     o.current = Some(CommandData {
@@ -171,9 +171,9 @@ fn party_follow_update_0x00760dc0_turns_a_jumped_follower_to_the_leaders_vector(
     let hero = w.hero();
     w.get_mut(hero).unwrap().active = true;
     w.get_mut(hero).unwrap().orientation = Vec3::new(0.0, 3.0, 4.0);
-    restore_follower_state(&mut w, hero, 1);
+    set_follower_state(&mut w, hero, 1);
     let member = creature(&mut w, area, 0, Vec3::new(40.0, 0.0, 0.0));
-    restore_follower_state(&mut w, member, 1);
+    set_follower_state(&mut w, member, 1);
     follow_update(&mut Functions::new(&mut w), None);
     let v = w.get(member).unwrap().orientation;
     assert!(
@@ -300,9 +300,9 @@ fn party_follow_update_0x00760dc0_sets_the_regoal_flag_on_a_move_under_way_even_
     let (mut w, area) = world();
     let hero = w.hero();
     w.get_mut(hero).unwrap().active = true;
-    restore_follower_state(&mut w, hero, 1);
+    set_follower_state(&mut w, hero, 1);
     let member = creature(&mut w, area, 0, Vec3::new(10.0, 0.0, 0.0));
-    restore_follower_state(&mut w, member, 1);
+    set_follower_state(&mut w, member, 1);
     w.get_mut(hero).unwrap().creature.perceived.push(member);
     w.get_mut(member).unwrap().current = Some(CommandData {
         id: 7,

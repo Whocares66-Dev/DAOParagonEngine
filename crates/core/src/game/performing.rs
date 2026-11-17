@@ -3363,7 +3363,7 @@ mod tests {
 
         let (mut w, _) = lod_world(0);
         w.layout_origin = Some(Vec3::new(1.0, 2.0, 3.0));
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         assert_eq!(update_origin(&w), None, "no controlled creature");
     }
 
@@ -3739,11 +3739,9 @@ mod tests {
     /// pending only has its mark cleared and stays active; its root motion is still cleared.
     #[test]
     fn on_anim_event_animation_done_0x00696c50_keeps_a_party_member_active() {
-        let (mut w, c) = done_creature(true);
-        w.get_mut(c)
-            .unwrap()
-            .state
-            .insert("follower_state", crate::game::party::membership::ACTIVE);
+        let (mut w, c) = done_creature(false);
+        crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
+        w.get_mut(c).unwrap().deactivating = true;
         let done = on_anim_event_animation_done(&mut w, c, DONE_ROW, false, Sampling::Normal, DONE_ROW);
         assert_eq!(done, AnimationDone::Deactivated);
         let o = w.get(c).unwrap();

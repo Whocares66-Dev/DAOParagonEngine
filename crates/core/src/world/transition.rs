@@ -800,7 +800,7 @@ mod tests {
         let (mut world, _, _) = world_with_party();
         let old = world.add(ObjectType::Area, "old2", "old2", world.module(), Vec3::ZERO);
         let follower = world.add(ObjectType::Creature, "f", "f", old, Vec3::new(3.0, 4.0, 0.0));
-        world.party_state.non_party.push(follower);
+        crate::game::party::membership::add_non_party_follower(&mut world, follower);
         place_party(&mut world, arrival(), |_, _, spot| {
             Some(Vec3::new(spot.x + 100.0, spot.y, spot.z))
         });
@@ -942,7 +942,7 @@ mod tests {
         let away = world.add(ObjectType::Creature, "away", "away", area, Vec3::new(1.0, 1.0, 0.0));
         crate::game::party::membership::set_follower_state(&mut world, away, 3);
         let follower = world.add(ObjectType::Creature, "f", "f", area, Vec3::new(3.0, 4.0, 0.0));
-        world.party_state.non_party.push(follower);
+        crate::game::party::membership::add_non_party_follower(&mut world, follower);
         world.hard_stops.clear();
         world.path_clears.clear();
         place_party(&mut world, arrival(), |_, _, spot| Some(spot));
@@ -1057,7 +1057,9 @@ mod tests {
             b,
             Vec3::new(5.0, 6.0, 0.0),
         );
-        w.party_state.selection = vec![if follower_controlled { follower } else { hero }];
+        w.party_state
+            .selection
+            .put(&[if follower_controlled { follower } else { hero }]);
         (w, hero, follower)
     }
 
@@ -1145,7 +1147,7 @@ mod tests {
         let cells = post_campaign_cells(Some("post_list"), Some("post_area"));
         let (mut w, _, _) = entry_world(false);
         let nowhere = w.add(ObjectType::Creature, "nowhere", "nowhere", w.module(), Vec3::ZERO);
-        w.party_state.selection = vec![nowhere];
+        w.party_state.selection.put(&[nowhere]);
         assert_eq!(w.current_list(), Some("l"));
         assert_eq!(
             module_write_to_save_entry(&w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)),
@@ -1153,7 +1155,7 @@ mod tests {
             "a controlled creature in no area"
         );
         let (mut w, _, _) = entry_world(false);
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         assert_eq!(
             module_write_to_save_entry(&w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)),
             None
@@ -1161,7 +1163,7 @@ mod tests {
         let mut w = World::default();
         let a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.add(ObjectType::Creature, "hero", "hero", a, Vec3::ZERO);
-        w.party_state.selection = vec![hero];
+        w.party_state.selection.put(&[hero]);
         assert_eq!(w.current_list(), None);
         assert_eq!(
             module_write_to_save_entry(&w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)),

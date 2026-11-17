@@ -829,7 +829,7 @@ mod tests {
 
     fn member(world: &mut World, at: Vec3) -> u32 {
         let o = creature(world, at);
-        crate::game::party::membership::restore_follower_state(world, o, 1);
+        crate::game::party::membership::set_follower_state(world, o, 1);
         // Its party byte (+0xC95), as its update makes it.
         crate::game::creature_update::refresh_party_byte(world, o);
         o
@@ -893,7 +893,7 @@ mod tests {
     fn move_update_0x007a9130_a_ghost_walker_minds_its_way_only_in_combat() {
         let mut world = World::default();
         let walker = creature(&mut world, Vec3::ZERO);
-        world.party_state.selection = vec![walker];
+        world.party_state.selection.put(&[walker]);
         world.get_mut(walker).unwrap().state.insert("ghost", 1);
         let _ahead = creature(&mut world, Vec3::new(0.0, 0.5, 0.0));
         crate::game::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
@@ -1359,7 +1359,7 @@ mod tests {
     fn walker_world() -> (World, u32) {
         let mut world = World::default();
         let a = creature(&mut world, Vec3::ZERO);
-        world.party_state.selection = vec![a];
+        world.party_state.selection.put(&[a]);
         (world, a)
     }
 
@@ -1500,7 +1500,7 @@ mod tests {
         let stranger = creature(&mut world, Vec3::ZERO);
         crate::game::creature_update::refresh_party_byte(&mut world, stranger);
         let escort = creature(&mut world, Vec3::ZERO);
-        world.party_state.non_party.push(escort);
+        crate::game::party::membership::add_non_party_follower(&mut world, escort);
         crate::game::creature_update::refresh_party_byte(&mut world, escort);
         let f = Functions::new(&mut world);
         assert!(!pushable(&f, stranger, &|_, _| false));
@@ -1746,7 +1746,7 @@ mod tests {
     fn handle_creatures_in_the_way_0x007a3810_a_ghost_walker_answers_clear_and_pushes_no_one() {
         let mut world = World::default();
         let walker = creature(&mut world, Vec3::ZERO);
-        world.party_state.selection = vec![walker];
+        world.party_state.selection.put(&[walker]);
         world.get_mut(walker).unwrap().state.insert("ghost", 1);
         let ahead = member(&mut world, Vec3::new(0.0, 0.3, 0.0));
         crate::game::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
@@ -1798,7 +1798,7 @@ mod tests {
         let mut world = World::default();
         let (hero, _) = hero_and_member(&mut world, Vec3::new(5.0, 5.0, 0.0));
         let escort = creature(&mut world, Vec3::new(0.1, 0.5, 0.0));
-        world.party_state.non_party.push(escort);
+        crate::game::party::membership::add_non_party_follower(&mut world, escort);
         crate::game::creature_update::refresh_party_byte(&mut world, escort);
         let unset = member(&mut world, Vec3::new(-0.1, 0.5, 0.0));
         world.get_mut(unset).unwrap().creature.timers.party_byte = false;
@@ -2149,8 +2149,11 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         let stranger = creature(&mut world, Vec3::ZERO);
-        let escort = member(&mut world, Vec3::ZERO);
-        world.party_state.non_party.push(escort);
+        // A non-party follower given ACTIVE after: in the pool, not in the active party (`Add` 0x006375AB refuses it).
+        let escort = creature(&mut world, Vec3::ZERO);
+        crate::game::party::membership::add_non_party_follower(&mut world, escort);
+        crate::game::party::membership::set_follower_state(&mut world, escort, 1);
+        crate::game::creature_update::refresh_party_byte(&mut world, escort);
         let others = [(); 3].map(|_| creature(&mut world, Vec3::ZERO));
         crate::game::party::selection::restore_selected(&mut world, hero, hero);
         assert!(!crate::game::party::membership::in_party(&world, escort));
@@ -2201,7 +2204,7 @@ mod tests {
     /// creature trees rebuilt.
     fn walker_and_member_ahead(world: &mut World) -> (u32, u32) {
         let walker = member(world, Vec3::ZERO);
-        world.party_state.selection = vec![walker];
+        world.party_state.selection.put(&[walker]);
         let ahead = member(world, Vec3::new(0.0, 0.3, 0.0));
         crate::game::combat::perception::rebuild_creature_trees(world, &|_, _, _| true, &|_, _| {
             crate::world::rooms::RoomMask::ALL
@@ -2286,7 +2289,7 @@ mod tests {
     fn creatures_in_the_way_in_combat_0x007a8ff0_a_stranger_reacts_by_the_roll() {
         let mut world = World::default();
         let walker = creature(&mut world, Vec3::ZERO);
-        world.party_state.selection = vec![walker];
+        world.party_state.selection.put(&[walker]);
         let _ahead = creature(&mut world, Vec3::new(0.0, 0.3, 0.0));
         crate::game::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
             crate::world::rooms::RoomMask::ALL

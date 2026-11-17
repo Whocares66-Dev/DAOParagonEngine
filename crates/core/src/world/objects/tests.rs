@@ -109,7 +109,7 @@ fn deactivating_ends_a_death_under_way() {
     };
     assert_eq!(world.dying, [waiting, dying(other, ghost)]);
     // In the active party: the death goes on.
-    world.get_mut(other).unwrap().state.insert("follower_state", 1);
+    crate::game::party::membership::set_follower_state(&mut world, other, 1);
     let ops = vec![
         int(0),
         int(0),
@@ -4424,7 +4424,7 @@ fn the_cluster_of_enemies_an_area_takes() {
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     world.get_mut(me).unwrap().state.insert("group", 0);
     // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
-    world.party_state.selection = vec![me];
+    world.party_state.selection.put(&[me]);
     let mut add = |at: Vec3, group: i32| {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
         world.get_mut(o).unwrap().state.insert("group", group);
@@ -4467,7 +4467,7 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     world.get_mut(me).unwrap().state.insert("group", 0);
     // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
-    world.party_state.selection = vec![me];
+    world.party_state.selection.put(&[me]);
     for at in [
         Vec3::new(5.0, 0.0, 0.0),
         Vec3::new(5.0, 20.0, 0.0),
@@ -4501,7 +4501,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     world.get_mut(me).unwrap().state.insert("group", 0);
     // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
-    world.party_state.selection = vec![me];
+    world.party_state.selection.put(&[me]);
     let enemy = |world: &mut World, at: Vec3| {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
         world.get_mut(o).unwrap().state.insert("group", 1);
@@ -4537,7 +4537,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
         world.get_mut(me).unwrap().state.insert("group", 0);
-        world.party_state.selection = vec![me];
+        world.party_state.selection.put(&[me]);
         for at in [at, Vec3::new(at.x + 0.5, at.y, at.z)] {
             let o = world.add(ObjectType::Creature, "c", "c", area, at);
             let state = &mut world.get_mut(o).unwrap().state;
@@ -4577,7 +4577,7 @@ fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, 
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     world.get_mut(me).unwrap().state.insert("group", 0);
-    world.party_state.selection = vec![me];
+    world.party_state.selection.put(&[me]);
     let ids: Vec<u32> = places
         .iter()
         .map(|&(at, group)| {
@@ -5402,7 +5402,7 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     world.set_hostile(0, 3, true);
     crate::game::combat::perception::group_hostility_changed(&mut world, 0, 3);
     world.set_dead_for_test(dead, true);
-    world.get_mut(ally).unwrap().state.insert("follower_state", 1);
+    crate::game::party::membership::set_follower_state(&mut world, ally, 1);
     world.switch_mode_at_once(GameMode::Dialog, true);
     assert!(!world.get(hostile).unwrap().active);
     assert!(!world.get(dying).unwrap().active);

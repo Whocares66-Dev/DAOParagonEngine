@@ -800,7 +800,7 @@ mod tests {
     fn pick_skips_the_one_selected_member_only_outside_the_tactical_camera_and_an_aim() {
         let mut w = crate::world::World::default();
         let hero = w.hero();
-        w.party_state.selection = vec![hero];
+        w.party_state.selection.put(&[hero]);
         assert_eq!(pick_skips(&w, false, false), hero);
         assert_eq!(pick_skips(&w, true, false), crate::scripting::value::OBJECT_INVALID);
         assert_eq!(pick_skips(&w, false, true), crate::scripting::value::OBJECT_INVALID);
@@ -812,9 +812,9 @@ mod tests {
             1,
             Vec3::ZERO,
         );
-        w.party_state.selection = vec![hero, other];
+        w.party_state.selection.put(&[hero, other]);
         assert_eq!(pick_skips(&w, false, false), crate::scripting::value::OBJECT_INVALID);
-        w.party_state.selection = Vec::new();
+        w.party_state.selection.put(&[]);
         assert_eq!(pick_skips(&w, false, false), crate::scripting::value::OBJECT_INVALID);
     }
 

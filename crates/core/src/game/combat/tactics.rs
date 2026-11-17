@@ -509,7 +509,7 @@ mod tests {
     fn follower(w: &mut World) -> u32 {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        crate::game::party::membership::restore_follower_state(w, c, 2);
+        crate::game::party::membership::set_follower_state(w, c, 2);
         c
     }
 
@@ -946,7 +946,7 @@ mod tests {
         ));
         crate::game::party::membership::set_follower_state(&mut w, c, 0);
         assert_eq!(tactics_of(&w, c), None);
-        crate::game::party::membership::restore_follower_state(&mut w, c, 2);
+        crate::game::party::membership::set_follower_state(&mut w, c, 2);
         assert_eq!(tactics_of(&w, c), Some(new_object()));
     }
 
@@ -1062,7 +1062,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         assert!(!restore_tactics(&mut w, c, saved(|_| {})));
         assert_eq!(tactics_of(&w, c), None);
-        crate::game::party::membership::restore_follower_state(&mut w, c, 2);
+        crate::game::party::membership::set_follower_state(&mut w, c, 2);
         assert_eq!(tactics_of(&w, c), Some(new_object()));
     }
 

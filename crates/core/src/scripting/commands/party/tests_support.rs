@@ -2,7 +2,6 @@
 
 pub(crate) mod tests {
     use crate::game::combat::tests::call;
-    use crate::game::party::approval::approval_records;
     use crate::game::party::membership::AVAILABLE;
     use crate::math::Vec3;
     use crate::scripting::commands::names::{
@@ -43,6 +42,9 @@ pub(crate) mod tests {
 
     /// The ids of the approval records the party keeps.
     pub(crate) fn record_ids(w: &World) -> Vec<i32> {
-        approval_records(w).into_iter().map(|(id, _, _)| id).collect()
+        crate::game::party::tests_support::approval_rows(w)
+            .into_iter()
+            .map(|(id, _, _)| id)
+            .collect()
     }
 }

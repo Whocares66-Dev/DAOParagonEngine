@@ -2754,7 +2754,7 @@ fn perception_tactics_and_appearance() {
     let mut w = World::default();
     let c = creature(&mut w);
     // #34: tactics are a follower's: in the pool, no rows yet.
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(&mut w, c, 2);
     let area = w.get(c).unwrap().area;
     let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(10.0, 0.0, 0.0));
     let far = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(100.0, 0.0, 0.0));
@@ -3092,7 +3092,7 @@ fn ability_list_keeps_each_types_order() {
 fn a_tactics_item_is_kept_by_id() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(&mut w, c, 2);
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(2), I(0)]);
     let potion = item(&mut w, c, true);
     {
@@ -3179,7 +3179,7 @@ fn a_tactics_item_is_kept_by_id() {
 fn refresh_item_setup(row: impl FnOnce(u32) -> Tactic) -> (World, u32, u32) {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(&mut w, c, 2);
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(1), I(0)]);
     let i = item(&mut w, c, true);
     {
@@ -3296,27 +3296,21 @@ fn refresh_item_a_use_item_row_with_no_item_is_unchanged() {
 fn tactics_of_no_object_is_none() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c)
-        .unwrap()
-        .state
-        .insert("follower_state", crate::game::party::membership::AVAILABLE);
+    crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::AVAILABLE);
     w.destroy(c);
     assert_eq!(tactics_of(&w, c), None);
     assert_eq!(tactics_of(&w, OBJECT_INVALID), None);
 }
 
-/// `PartyTactics::Of` (0x007AD0D0) over `GetCreatureById` (0x005D58C0): an object not a creature has none, even with a
-/// follower state stored on it.
+/// `PartyTactics::Of` (0x007AD0D0) over `GetCreatureById` (0x005D58C0): an object not a creature has none; it cannot join
+/// the pool either (`AddToPool` 0x0063A020 refuses it).
 #[test]
 fn tactics_of_a_non_creature_is_none() {
     let mut w = World::default();
     let c = creature(&mut w);
     let i = item(&mut w, c, true);
-    w.get_mut(i)
-        .unwrap()
-        .state
-        .insert("follower_state", crate::game::party::membership::AVAILABLE);
-    assert!(crate::game::party::membership::in_pool(&w, i));
+    crate::game::party::membership::set_follower_state(&mut w, i, crate::game::party::membership::AVAILABLE);
+    assert!(!crate::game::party::membership::in_pool(&w, i));
     assert_eq!(tactics_of(&w, i), None);
 }
 
@@ -3327,10 +3321,7 @@ fn tactics_of_a_pool_creature_is_its_own() {
     let c = creature(&mut w);
     let other = creature(&mut w);
     for o in [c, other] {
-        w.get_mut(o)
-            .unwrap()
-            .state
-            .insert("follower_state", crate::game::party::membership::AVAILABLE);
+        crate::game::party::membership::set_follower_state(&mut w, o, crate::game::party::membership::AVAILABLE);
     }
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(2), I(0)]);
     call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(2), I(1), I(3), I(5), I(4), I(6)]);
@@ -3356,7 +3347,7 @@ fn tactics_of_a_creature_outside_the_pool_is_none() {
 fn refresh_all_items_refreshes_every_row() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(&mut w, c, 2);
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(3), I(0)]);
     let live = item(&mut w, c, true);
     {
@@ -3406,7 +3397,7 @@ fn refresh_all_items_refreshes_every_row() {
 fn refresh_all_items_with_no_rows_does_nothing() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(&mut w, c, 2);
     w.get_mut(c).unwrap().creature.tactics.clear();
     let before = tactics_of(&w, c);
     refresh_tactic_items(&mut w, c);
@@ -3529,7 +3520,7 @@ fn tactic_rows_use_ability_on_enemies() -> crate::test_support::TableRows {
 fn set_tactic_entry_validity() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(&mut w, c, 2);
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(1), I(0)]);
     // SetTacticEntry(c, 1, on, target, condition, command, param) with the tables; the row's command after.
     let set = |w: &mut World, target: i32, condition: i32, command: i32, param: i32| {
@@ -3589,7 +3580,7 @@ fn set_tactic_entry_validity() {
 fn party_tactics_list_items_skips_an_item_with_no_ability_in_the_validity_test() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(&mut w, c, 2);
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(1), I(0)]);
     let set = |w: &mut World| {
         w.get_mut(c).unwrap().creature.tactics.remove(&1);
@@ -3626,7 +3617,7 @@ fn party_tactics_is_command_valid_takes_a_listed_ability_param_where_use_ability
     let use_ability = crate::game::combat::tactics::TACTIC_USE_ABILITY;
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(&mut w, c, 2);
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(1), I(0)]);
     let set = |w: &mut World, target: i32, param: i32| {
         w.get_mut(c).unwrap().creature.tactics.remove(&1);
@@ -3689,7 +3680,7 @@ fn set_tactic_entry(w: &mut World, args: &[Value]) -> Vec<Value> {
 fn entry_rows() -> (World, u32) {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(&mut w, c, 2);
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(2), I(0)]);
     (w, c)
 }
@@ -3783,12 +3774,12 @@ fn set_tactic_entry_out_of_range_writes_nothing() {
 fn set_tactic_entry_without_a_tactics_object_writes_nothing() {
     let (mut w, c) = entry_rows();
     let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-    w.get_mut(p).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(&mut w, p, 2);
     for o in [p, 9999, OBJECT_INVALID] {
         assert!(set_tactic_entry(&mut w, &attack(o, 1, 1, 7)).is_empty(), "object {o}");
     }
     assert_eq!(row(&w, c, 1).command, 0);
-    w.get_mut(c).unwrap().state.insert("follower_state", 0);
+    crate::game::party::membership::set_follower_state(&mut w, c, 0);
     set_tactic_entry(&mut w, &attack(c, 1, 1, 7));
     assert_eq!(row(&w, c, 1).command, 0);
 }
@@ -5082,7 +5073,7 @@ fn tactics_counted_from_one_presets_loaded() {
     let mut w = World::default();
     let c = creature(&mut w);
     // #34: tactics are a follower's: in the pool, no rows yet.
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    pool_keeping_tactics(&mut w, c, 2);
     let entry = |i: i32| [O(c), I(i), I(1), I(2), I(3), I(4), I(5)];
     // No tactics yet: out of range, not set; the target object 0 out of range.
     call(&mut w, c, SET_TACTIC_ENTRY, &entry(1));
@@ -5124,12 +5115,24 @@ fn tactics_counted_from_one_presets_loaded() {
     assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(p)]), [I(0)]);
 }
 
+/// A creature put in the pool with the tactics it had before, for a rule that reads the rows by the pool test alone. The
+/// game does not make this state: a join gives a new tactics object (`EnsurePartyTactics` 0x006A9030), so these tests
+/// keep the rows they set out of the pool to show that the test, not the rows, decides.
+fn pool_keeping_tactics(w: &mut World, c: u32, state: i32) {
+    let kept = w.get(c).unwrap().creature.clone();
+    crate::game::party::membership::set_follower_state(w, c, state);
+    let o = w.get_mut(c).unwrap();
+    o.creature.tactics = kept.tactics;
+    o.creature.num_tactics = kept.num_tactics;
+    o.creature.tactic_custom = kept.tactic_custom;
+}
+
 /// A pool creature with `n` tactics, each row SetTacticEntry'd with condition 3 (the scripts count from 1, EntryOf
 /// 0x007ADCF0 hands GetEntryAt 0x007ADA40 the index less 1).
 fn tactics_rows(n: i32) -> (World, u32) {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(&mut w, c, 2);
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(n), I(0)]);
     for i in 1..=n {
         call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(i), I(1), I(2), I(3), I(4), I(5)]);
@@ -5150,7 +5153,7 @@ fn has_entry(w: &mut World, c: u32, i: i32) -> bool {
 /// A pool creature whose rows' TargetIDs are 40, 41 and 42 in turn, restored as a save gives them.
 fn target_rows(w: &mut World) -> u32 {
     let c = creature(w);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(w, c, 2);
     let row = |t| Tactic {
         target_object: Some(t),
         ..Tactic::default()
@@ -5239,7 +5242,7 @@ fn get_tactic_target_object_0x0066ae10_without_tactics_object_answers_object_zer
 /// A pool creature whose rows' Conditions are 10, 11 and 12 in turn, restored as a save gives them.
 fn condition_rows(w: &mut World) -> u32 {
     let c = creature(w);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(w, c, 2);
     let row = |condition| Tactic {
         condition,
         ..Tactic::default()
@@ -5323,7 +5326,7 @@ fn get_tactic_condition_0x0066aea0_without_tactics_object_answers_zero() {
 /// A pool creature whose rows' ConditionIDs are 50, 51 and 52 in turn, restored as a save gives them.
 fn condition_object_rows(w: &mut World) -> u32 {
     let c = creature(w);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(w, c, 2);
     let row = |o| Tactic {
         condition_object: Some(o),
         ..Tactic::default()
@@ -5418,7 +5421,7 @@ fn get_tactic_condition_object_0x0066af30_without_tactics_object_answers_object_
 /// A pool creature whose rows' Commands are 20, 21 and 22 in turn, restored as a save gives them.
 fn command_rows(w: &mut World) -> u32 {
     let c = creature(w);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(w, c, 2);
     let row = |command| Tactic {
         command,
         ..Tactic::default()
@@ -5491,7 +5494,7 @@ fn get_tactic_command_0x0066afc0_without_tactics_object_answers_zero() {
 /// A pool creature whose rows' CommandParams are 30, 31 and 32 in turn, restored as a save gives them.
 fn param_rows(w: &mut World) -> u32 {
     let c = creature(w);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(w, c, 2);
     let row = |param| Tactic {
         param,
         ..Tactic::default()
@@ -5717,7 +5720,7 @@ fn is_tactic_enabled_answers_0_for_an_object_with_no_tactics() {
     for o in [p, OBJECT_INVALID] {
         assert_eq!(tactic_enabled(&mut w, c, o, 1), [I(0)], "object {o}");
     }
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    pool_keeping_tactics(&mut w, c, 2);
     assert_eq!(tactic_enabled(&mut w, c, c, 1), [I(1)], "in the pool");
 }
 
@@ -5791,7 +5794,7 @@ fn get_tactic_target_type_answers_0_for_an_object_with_no_tactics() {
     for o in [p, OBJECT_INVALID] {
         assert_eq!(tactic_target_type(&mut w, c, o, 1), [I(0)], "object {o}");
     }
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    pool_keeping_tactics(&mut w, c, 2);
     assert_eq!(tactic_target_type(&mut w, c, c, 1), [I(7)], "in the pool");
 }
 
@@ -5815,7 +5818,7 @@ fn row_read(w: &mut World, c: u32, o: u32, i: i32) -> Vec<Value> {
 fn entry_of_an_object_not_a_creature_has_none() {
     let (mut w, c) = tactics_rows(2);
     let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-    w.get_mut(p).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(&mut w, p, 2);
     for o in [p, 9999, OBJECT_INVALID] {
         for i in [0, 1, 2] {
             assert!(!has_entry(&mut w, o, i), "object {o} index {i}");
@@ -5838,15 +5841,16 @@ fn entry_of_a_creature_without_tactics_has_none() {
     let (mut w, c) = tactics_rows(2);
     assert_eq!(row_read(&mut w, c, c, 1), [I(1), I(3), I(4), I(5)]);
     // Out of the pool: the rows the creature kept are not reached.
-    w.get_mut(c).unwrap().state.insert("follower_state", 0);
+    crate::game::party::membership::set_follower_state(&mut w, c, 0);
     for i in [0, 1, 2] {
         assert!(!has_entry(&mut w, c, i), "index {i}");
         assert_eq!(row_read(&mut w, c, c, i), [I(0), I(0), I(0), I(0)], "index {i}");
     }
-    // Nor written: back in the pool, the row is as it was.
+    // Nor written: back in the pool, its tactics are a new object's (`EnsurePartyTactics` 0x006A9030), the row written
+    // while out not among them.
     call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(1), I(1), I(2), I(7), I(4), I(5)]);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
-    assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(1)]), [I(3)]);
+    crate::game::party::membership::set_follower_state(&mut w, c, 2);
+    assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(1)]), [I(0)]);
 }
 
 /// EntryOf hands GetEntryAt the index as it is given (0x007ADD04-0x007ADD0B); the script commands take 1 off first
@@ -5926,7 +5930,7 @@ fn get_tactic_command_item_tag_out_of_range_answers_the_empty_string() {
 fn get_tactic_command_item_tag_without_a_tactics_object_answers_the_empty_string() {
     let (mut w, c) = tagged_rows(2);
     let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-    w.get_mut(p).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(&mut w, p, 2);
     for o in [p, 9999, OBJECT_INVALID] {
         assert_eq!(
             call(&mut w, c, GET_TACTIC_COMMAND_ITEM_TAG, &[O(o), I(1)]),
@@ -5934,7 +5938,7 @@ fn get_tactic_command_item_tag_without_a_tactics_object_answers_the_empty_string
             "object {o}"
         );
     }
-    w.get_mut(c).unwrap().state.insert("follower_state", 0);
+    crate::game::party::membership::set_follower_state(&mut w, c, 0);
     assert_eq!(item_tag(&mut w, c, 1), [Value::String(String::new().into())]);
 }
 
@@ -6211,10 +6215,7 @@ fn get_can_die_permanently_no_perm_death_answers_zero() {
         w.get_mut(c).unwrap().state.insert("no_perm_death", flag);
         assert_eq!(can_die_permanently(&mut w, c, c), [I(0)], "flag {flag}");
     }
-    w.get_mut(c)
-        .unwrap()
-        .state
-        .insert("follower_state", crate::game::party::membership::AVAILABLE);
+    crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::AVAILABLE);
     assert_eq!(can_die_permanently(&mut w, c, c), [I(0)]);
 }
 
@@ -6224,10 +6225,7 @@ fn get_can_die_permanently_a_pool_member_cannot() {
     let mut w = World::default();
     let c = creature(&mut w);
     w.get_mut(c).unwrap().state.insert("no_perm_death", 0);
-    w.get_mut(c)
-        .unwrap()
-        .state
-        .insert("follower_state", crate::game::party::membership::ACTIVE);
+    crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
     assert_eq!(can_die_permanently(&mut w, c, c), [I(0)]);
 }
 
@@ -6253,10 +6251,10 @@ fn get_can_die_permanently_every_pool_state_cannot_and_out_of_it_can() {
     let mut w = World::default();
     let c = creature(&mut w);
     for state in [ACTIVE, AVAILABLE, UNAVAILABLE, SUSPENDED, LOCKED_ACTIVE] {
-        w.get_mut(c).unwrap().state.insert("follower_state", state);
+        crate::game::party::membership::set_follower_state(&mut w, c, state);
         assert_eq!(can_die_permanently(&mut w, c, c), [I(0)], "state {state}");
     }
-    w.get_mut(c).unwrap().state.insert("follower_state", 0);
+    crate::game::party::membership::set_follower_state(&mut w, c, 0);
     assert_eq!(can_die_permanently(&mut w, c, c), [I(1)]);
 }
 
@@ -6292,10 +6290,7 @@ fn get_can_die_permanently_changes_nothing() {
     let mut w = World::default();
     let c = creature(&mut w);
     let a = creature(&mut w);
-    w.get_mut(a)
-        .unwrap()
-        .state
-        .insert("follower_state", crate::game::party::membership::AVAILABLE);
+    crate::game::party::membership::set_follower_state(&mut w, a, crate::game::party::membership::AVAILABLE);
     w.get_mut(c).unwrap().state.insert("no_perm_death", 1);
     let states = |w: &World| [c, a].map(|o| w.get(o).unwrap().state.clone());
     let before = (states(&w), crate::game::party::membership::pool(&w));
@@ -6313,7 +6308,7 @@ fn saved_tactics_are_restored_and_read_by_the_scripts() {
     let c = creature(&mut w);
     assert!(!restore_tactics(&mut w, c, TacticsData::default()));
     assert_eq!(tactics_of(&w, c), None);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    crate::game::party::membership::set_follower_state(&mut w, c, 2);
     let t = |command| Tactic {
         enabled: true,
         target_type: 2,
@@ -6779,7 +6774,7 @@ fn tactics_slots_and_abilities_tell_the_party_when_asked() {
     use crate::gui::AlertRequest::{TacticsSlots, UberAbility};
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    pool_keeping_tactics(&mut w, c, 2);
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(2), I(1)]);
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(2), I(1)]);
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(5), I(0)]);
@@ -8669,13 +8664,12 @@ fn on_health_changed_0x006bc4b0_clears_the_perception_list_at_a_death() {
 fn tracking_member(w: &mut World, c: u32) -> u32 {
     let area = w.get(c).unwrap().area;
     let m = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
+    crate::game::party::membership::set_follower_state(w, m, crate::game::party::membership::ACTIVE);
     let o = w.get_mut(m).unwrap();
-    o.state.insert("follower_state", crate::game::party::membership::ACTIVE);
     o.abilities
         .extend([crate::game::combat::perception::SURVIVAL_ABILITY + 3]);
     o.properties.insert((HEALTH, crate::world::properties::BASE), 50.0);
     o.properties.insert((HEALTH, crate::world::properties::CURRENT), 50.0);
-    w.party_state.joined.push(m);
     Functions::new(w).refresh_survival();
     assert_eq!(w.survival.rank, 3);
     m

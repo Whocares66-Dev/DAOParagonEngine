@@ -3322,7 +3322,7 @@ mod item_tests {
             let (mut world, hero, item) = scene(3);
             let party = world.party();
             world.get_mut(item).unwrap().item.as_mut().unwrap().owner = party;
-            world.get_mut(hero).unwrap().state.insert("follower_state", state);
+            crate::game::party::membership::set_follower_state(&mut world, hero, state);
             assert_eq!(
                 item_pending(&mut world, hero, item, true),
                 answer,

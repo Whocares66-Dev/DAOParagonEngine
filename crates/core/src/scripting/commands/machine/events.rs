@@ -1795,9 +1795,9 @@ mod tests {
             let before = w.get(other).unwrap().state.clone();
             call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(other)]);
             assert_eq!(w.get(other).unwrap().state, before, "not in the list: no effect");
-            assert_eq!(w.party_state.non_party, [listed]);
+            assert_eq!(w.party_state.membership.non_party(), [listed]);
             call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(listed)]);
-            assert!(w.party_state.non_party.is_empty());
+            assert!(w.party_state.membership.non_party().is_empty());
         }
 
         /// `DelayEvent` (0x00657F30, command 128): an object id that is not a live game object queues nothing (0x00657FFA).

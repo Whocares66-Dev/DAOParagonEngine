@@ -470,7 +470,7 @@ mod tests {
             .world
             .add(ObjectType::Creature, "f", "f", s.world.module(), Vec3::ZERO);
         s.world.get_mut(hero).unwrap().script = "rec".into();
-        s.world.get_mut(follower).unwrap().state.insert("follower_state", 2);
+        crate::game::party::membership::set_follower_state(&mut s.world, follower, 2);
         // The hero carries 95 swords, the follower one more: the party's 96, whoever holds them.
         for _ in 0..BACKPACK_MAX - 1 {
             s.give(hero, "sword", 1);
@@ -591,7 +591,7 @@ mod tests {
     fn copper_taken_by_a_party_member_goes_to_the_purse_and_is_deleted() {
         let mut s = scene();
         let (hero, chest) = (s.hero, s.chest);
-        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut s.world, hero, 1);
         let copper = s.give(chest, "gen_im_copper", 250);
         let (loot, _) = s.with(|f| acquire_all_items(f, hero, chest));
         assert_eq!(loot.moved, [copper]);
@@ -605,7 +605,7 @@ mod tests {
     fn inventory_add_0x00740950_keeps_plot_copper_as_an_item() {
         let mut s = scene();
         let (hero, chest) = (s.hero, s.chest);
-        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut s.world, hero, 1);
         /// Fixture: a stack of coppers.
         const COPPERS: i32 = 250;
         let copper = s.give(chest, "gen_im_copper", COPPERS);
@@ -628,7 +628,7 @@ mod tests {
         // CreateItemOnObject adds through `Inventory::Add` 0x00740950 (DAOLib dev/ITEMS.md "Copper made by it", #178).
         let mut s = scene();
         let hero = s.hero;
-        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut s.world, hero, 1);
         let queued = s.world.queue_len();
         let id = s.give(hero, "gen_im_copper", 250);
         assert_ne!(id, crate::scripting::value::OBJECT_INVALID);
@@ -650,7 +650,7 @@ mod tests {
     fn inventory_add_0x00740950_places_any_other_item_and_raises_added() {
         let mut s = scene();
         let hero = s.hero;
-        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut s.world, hero, 1);
         s.world.truncate_queue(0);
         let sword = s.give(hero, "sword", 1);
         assert!(s.world.get(sword).is_some());
@@ -700,7 +700,7 @@ mod tests {
         // `Inventory::Add` 0x00740950's base-0x6C branch, `Inventory::LearnRecipe` 0x007408B0 (#216).
         let mut s = scene();
         let (hero, chest) = (s.hero, s.chest);
-        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut s.world, hero, 1);
         let queued = s.world.queue_len();
         let id = s.give(hero, "recipe_5", 1);
         assert!(s.world.get(id).is_none(), "the item is deleted");
@@ -732,7 +732,7 @@ mod tests {
     fn index_of_0x00768b80_finds_no_other_id_so_a_new_recipe_is_appended() {
         let mut s = scene();
         let hero = s.hero;
-        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut s.world, hero, 1);
         s.world.recipes = vec![1, 2];
         let id = s.give(hero, "recipe_3", 1);
         assert!(s.world.get(id).is_none());
@@ -745,7 +745,7 @@ mod tests {
     fn index_of_0x00768b80_finds_an_id_anywhere_in_the_list() {
         let mut s = scene();
         let hero = s.hero;
-        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut s.world, hero, 1);
         s.world.recipes = vec![5, 1, 2];
         let id = s.give(hero, "recipe_5", 1);
         assert!(s.world.get(id).is_none(), "the item is still deleted");
@@ -1546,7 +1546,7 @@ mod tests {
     fn acquire_item_0x006a70e0_raises_no_items_received_alert() {
         let mut s = scene();
         let (hero, chest) = (s.hero, s.chest);
-        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut s.world, hero, 1);
         s.give(hero, "arrows", 1);
         assert!(s.world.interface.items_alert, "an add without 0x4 raises it");
         s.world.interface.items_alert = false;
@@ -1757,7 +1757,7 @@ mod tests {
     fn acquire_all_items_0x006a1fd0_raises_no_alert_and_restores_the_flags() {
         let mut s = scene();
         let (hero, chest) = (s.hero, s.chest);
-        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut s.world, hero, 1);
         // Without the flags, an item added to the member raises the alert.
         s.give(hero, "vial", 1);
         assert!(crate::gui::interface_queues::take_items_alert(&mut s.world));

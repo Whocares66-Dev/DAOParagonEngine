@@ -1080,7 +1080,7 @@ mod tests {
     fn char_gen_world(level_up: bool) -> (crate::world::World, super::super::tree::Tree, u32) {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        w.party_state.selection = vec![hero];
+        w.party_state.selection.put(&[hero]);
         w.interface.chargen.level_up = level_up;
         let tree = super::super::tree::Tree {
             selected_char: Some(hero + 1000),

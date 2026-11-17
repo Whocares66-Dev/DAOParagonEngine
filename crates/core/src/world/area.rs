@@ -1771,14 +1771,13 @@ mod tests {
     #[test]
     fn raise_area_load_special_event_0x0067f1c0_with_no_controlled_object_its_creator_is_invalid() {
         let (mut w, _, _, area) = area_with_two();
-        w.party_state.selection.clear();
-        w.party_state.selection.push(0x7fff_0000);
+        w.party_state.selection.put(&[0x7fff_0000]);
         raise_area_load_special_event(&mut w, area, false);
         assert_eq!(
             drained(&mut w),
             [(area, AREALOAD_SPECIAL, crate::scripting::value::OBJECT_INVALID)]
         );
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         raise_area_load_special_event(&mut w, area, true);
         assert_eq!(
             drained(&mut w),

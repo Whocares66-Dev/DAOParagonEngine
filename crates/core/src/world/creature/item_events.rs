@@ -78,10 +78,7 @@ mod tests {
         let mut w = World::default();
         let controlled = crate::game::party::selection::controlled(&w);
         let member = w.add(ObjectType::Creature, "m", "m", w.module(), Vec3::ZERO);
-        w.get_mut(member)
-            .unwrap()
-            .state
-            .insert("follower_state", crate::game::party::membership::AVAILABLE);
+        crate::game::party::membership::set_follower_state(&mut w, member, crate::game::party::membership::AVAILABLE);
         assert!(!crate::game::party::membership::in_party(&w, member));
         assert!(super::raises_item_added(&w, member));
         let (item, told) = told_of_add(&mut w, member);

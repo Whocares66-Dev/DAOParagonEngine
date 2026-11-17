@@ -71,7 +71,7 @@ mod combat_tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        crate::game::party::membership::restore_follower_state(&mut w, c, 1);
+        crate::game::party::membership::set_follower_state(&mut w, c, 1);
         call(
             &mut w,
             hero,
@@ -97,7 +97,7 @@ mod combat_tests {
     fn party_tactics_ctor_0x007b1247_is_clean_and_load_0x007afde0_keeps_three_custom_slots() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        crate::game::party::membership::restore_follower_state(&mut w, c, 1);
+        crate::game::party::membership::set_follower_state(&mut w, c, 1);
         let fresh = crate::game::combat::tactics::tactics_of(&w, c).expect("a follower has tactics");
         assert!(!fresh.dirty, "Dirty 0 at 0x007B1247");
         assert_eq!(fresh.custom.len(), 3);

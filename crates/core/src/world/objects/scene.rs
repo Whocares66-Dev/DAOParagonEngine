@@ -611,7 +611,7 @@ mod tests {
         let mut w = World::default();
         let here = w.get(w.hero()).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         set_visibility_target(&mut w, c, false);
         assert_eq!(get_fade_target_alpha(&w, c), 1.0);
         set_visibility_target(&mut w, c, true);
@@ -653,7 +653,7 @@ mod tests {
         let mut w = World::default();
         let here = w.get(w.hero()).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         set_visibility_target(&mut w, p, false);
         assert_eq!(get_fade_target_alpha(&w, p), 0.0);
         set_visibility_target(&mut w, p, true);
@@ -668,7 +668,7 @@ mod tests {
         let here = w.get(w.hero()).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         for o in [c, p] {
             set_visibility_target(&mut w, o, false);
             set_visibility_immediate(&mut w, o, false);
@@ -1499,7 +1499,7 @@ mod tests {
             Some(0.0),
             "a hide at 0 writes no fade of the corpse's"
         );
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         set_visibility_immediate(&mut w, c, false);
         assert_eq!(scene_alpha(&w, c), 1.0, "a creature, nobody controlled");
         assert_eq!(
@@ -1529,7 +1529,7 @@ mod tests {
         );
         tick_scene(&mut w, 0.6, 0.6);
         assert!(!in_scene(&w, a));
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         assert_eq!(get_fade_target_alpha(&w, a), 1.0);
         let b = w.add(ObjectType::Creature, "b", "", here, Vec3::ZERO);
         set_visible(&mut w, b, false, 0.0, 0.0);
@@ -1548,6 +1548,8 @@ mod tests {
     fn a_deactivated_object_fades_out_and_an_activation_asks_the_band_pass() {
         let mut w = World::default();
         let hero = w.hero();
+        // The hero's join asked the pass (`CCParty::Add` 0x00637786); the first frame takes that.
+        w.band_pass_due = false;
         let here = w.get(hero).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         assert!(drawn(&w, p));

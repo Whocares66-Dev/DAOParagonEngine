@@ -297,7 +297,7 @@ mod tests {
         let area = w.get(hero).map_or(0, |o| o.area);
         let at = crate::math::Vec3::ZERO;
         crate::game::party::membership::set_follower_state(&mut w, hero, 1);
-        w.party_state.selection = vec![hero];
+        w.party_state.selection.put(&[hero]);
         assert_eq!(crate::game::party::selection::controlled(&w), hero);
         let member = w.add(Creature, "member", "member", area, at);
         crate::game::party::membership::set_follower_state(&mut w, member, 1);

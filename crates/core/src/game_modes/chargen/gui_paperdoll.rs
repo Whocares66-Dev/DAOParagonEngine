@@ -1498,7 +1498,7 @@ mod tests {
             1,
             Vec3::ZERO,
         );
-        crate::game::party::membership::restore_follower_state(&mut w, follower, 1);
+        crate::game::party::membership::set_follower_state(&mut w, follower, 1);
         let aoe = w.add(
             crate::world::state::object::ObjectType::AreaOfEffect,
             "aura",
@@ -1622,7 +1622,7 @@ mod tests {
             1,
             Vec3::ZERO,
         );
-        crate::game::party::membership::restore_follower_state(&mut w, follower, STATE_ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, follower, STATE_ACTIVE);
         let party = w.party();
         reset_for_char_gen(&mut w, |_, _| true);
         assert!(w.get(follower).is_none());
@@ -1639,11 +1639,7 @@ mod tests {
             saved(),
             true,
             |w, hero| {
-                crate::game::party::membership::restore_follower_state(
-                    w,
-                    hero,
-                    crate::game::party::membership::AVAILABLE,
-                );
+                crate::game::party::membership::set_follower_state(w, hero, crate::game::party::membership::AVAILABLE);
                 w.get_mut(hero).unwrap().script = "other".into();
                 true
             },

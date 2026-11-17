@@ -3421,8 +3421,8 @@ mod play_animation_end_tests {
     fn play_animation_end_0x00746e80_only_clears_a_party_members_mark() {
         let (mut w, area) = world();
         let c = queued(&mut w, area);
+        crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
         let o = w.get_mut(c).unwrap();
-        o.state.insert("follower_state", crate::game::party::membership::ACTIVE);
         o.deactivating = true;
         w.command_ended(c, &play(), SUCCESSFUL, false);
         let o = w.get(c).unwrap();

@@ -68,7 +68,7 @@ fn inventory_size_kept_and_items_none() {
     ));
     let hero = world.hero();
     // GetMaxInventorySize's OBJECT_INVALID is the controlled creature (0x005D5CA0 at 0x0066C2D5): the hero, controlled.
-    world.party_state.selection = vec![hero];
+    world.party_state.selection.put(&[hero]);
     let mut machine = Machine::default();
     machine.caller = hero;
     machine.run(&script, &mut Functions::new(&mut world)).unwrap();
@@ -1207,7 +1207,7 @@ fn removed_counted_found_and_moved() {
     let hero = w.hero();
     call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(500), O(c)]);
     assert_eq!((w.max_slots(c), w.max_slots(hero)), (125, 96));
-    w.party_state.selection = vec![hero];
+    w.party_state.selection.put(&[hero]);
     call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(-4), O(OBJECT_INVALID)]);
     assert_eq!((w.max_slots(c), w.max_slots(hero)), (125, 1));
     call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(60), O(chest)]);
@@ -1447,7 +1447,7 @@ fn two_members_see_one_backpack_and_keep_their_own_equipment() {
     call(&mut w, &data, hero, SET_MAX_INVENTORY_SIZE, &[I(40), O(f)]);
     assert_eq!(call(&mut w, &data, hero, GET_MAX_INVENTORY_SIZE, &[O(hero)]), [I(40)]);
     // OBJECT_INVALID is the controlled creature (0x0066C2D5), here the follower: the shared size.
-    w.party_state.selection = vec![f];
+    w.party_state.selection.put(&[f]);
     assert_eq!(
         call(&mut w, &data, hero, GET_MAX_INVENTORY_SIZE, &[O(OBJECT_INVALID)]),
         [I(40)]
@@ -5064,12 +5064,12 @@ fn get_max_inventory_size_0x0066c2a0_invalid_is_the_controlled_creature() {
     let mut w = World::default();
     let (hero, c) = (w.hero(), creature(&mut w));
     call(&mut w, &data, hero, SET_MAX_INVENTORY_SIZE, &[I(30), O(c)]);
-    w.party_state.selection = vec![c];
+    w.party_state.selection.put(&[c]);
     assert_eq!(
         call(&mut w, &data, hero, GET_MAX_INVENTORY_SIZE, &[O(OBJECT_INVALID)]),
         [I(30)]
     );
-    w.party_state.selection = vec![hero];
+    w.party_state.selection.put(&[hero]);
     assert_eq!(
         call(&mut w, &data, hero, GET_MAX_INVENTORY_SIZE, &[O(OBJECT_INVALID)]),
         [I(DEFAULT_SLOTS)]
@@ -5083,7 +5083,7 @@ fn get_max_inventory_size_0x0066c2a0_invalid_with_none_controlled_is_minus_1() {
     let data = Tables::new();
     let mut w = World::default();
     let hero = w.hero();
-    w.party_state.selection.clear();
+    w.party_state.selection.put(&[]);
     assert_eq!(
         call(&mut w, &data, hero, GET_MAX_INVENTORY_SIZE, &[O(OBJECT_INVALID)]),
         [I(-1)]
@@ -5171,7 +5171,7 @@ fn set_max_inventory_size_0x0066c340_invalid_is_the_controlled_creature() {
     let data = Tables::new();
     let mut w = World::default();
     let (hero, c) = (w.hero(), creature(&mut w));
-    w.party_state.selection = vec![c];
+    w.party_state.selection.put(&[c]);
     call(&mut w, &data, hero, SET_MAX_INVENTORY_SIZE, &[I(30), O(OBJECT_INVALID)]);
     assert_eq!((w.max_slots(c), w.max_slots(hero)), (30, DEFAULT_SLOTS));
 }
@@ -5183,7 +5183,7 @@ fn set_max_inventory_size_0x0066c340_invalid_with_none_controlled_sets_nothing()
     let data = Tables::new();
     let mut w = World::default();
     let (hero, c) = (w.hero(), creature(&mut w));
-    w.party_state.selection.clear();
+    w.party_state.selection.put(&[]);
     call(&mut w, &data, hero, SET_MAX_INVENTORY_SIZE, &[I(30), O(OBJECT_INVALID)]);
     assert_eq!((w.max_slots(c), w.max_slots(hero)), (DEFAULT_SLOTS, DEFAULT_SLOTS));
 }

@@ -432,7 +432,7 @@ mod tests {
             area,
             paragon_core::math::Vec3::ZERO,
         );
-        world.get_mut(c).unwrap().state.insert("follower_state", 2);
+        paragon_core::game::party::membership::set_follower_state(&mut world, c, 2);
         let mut rows = data();
         rows.entries[0].command = TACTIC_USE_ITEM;
         rows.entries[0].item_tag = "gen_im_potion".into();
@@ -526,7 +526,7 @@ mod tests {
                 area,
                 paragon_core::math::Vec3::ZERO,
             );
-            world.get_mut(*id).unwrap().state.insert("follower_state", 2);
+            paragon_core::game::party::membership::set_follower_state(&mut world, *id, 2);
             let mut rows = data();
             rows.entries[0].command = 4;
             rows.entries[0].command_item = 55;

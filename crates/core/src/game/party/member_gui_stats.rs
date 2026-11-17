@@ -57,6 +57,10 @@ mod party_tests {
                 .map(|(_, q)| q.event.ints)
                 .collect::<Vec<_>>()
         };
+        // The joins wrote the purse (each `JoinPartyInventory` 0x006A8C10 adds its creature's money): the first pass tells
+        // of that, the next of nothing.
+        update_quickbars(&mut Functions::new(&mut w));
+        money_events(&mut w);
         update_quickbars(&mut Functions::new(&mut w));
         assert!(money_events(&mut w).is_empty());
         let party = w.party();

@@ -490,8 +490,8 @@ mod tests {
         let hero = world.hero();
         let active = world.add(ObjectType::Creature, "active", "active", area, Vec3::ZERO);
         let idle = world.add(ObjectType::Creature, "idle", "idle", area, Vec3::ZERO);
-        crate::game::party::membership::restore_follower_state(&mut world, active, 1);
-        crate::game::party::membership::restore_follower_state(&mut world, idle, 2);
+        crate::game::party::membership::set_follower_state(&mut world, active, 1);
+        crate::game::party::membership::set_follower_state(&mut world, idle, 2);
         (world, hero, active, idle)
     }
 
@@ -897,11 +897,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "b", "b", 2, Vec3::ZERO);
         let late = world.add(ObjectType::Creature, "late", "late", area, Vec3::ZERO);
         assert!(instance_of(&world, late, POULTICE, "pot").is_none());
-        crate::game::party::membership::restore_follower_state(
-            &mut world,
-            late,
-            crate::game::party::membership::AVAILABLE,
-        );
+        crate::game::party::membership::set_follower_state(&mut world, late, crate::game::party::membership::AVAILABLE);
         on_join_pool(&mut world, late);
         assert_eq!(instance_of(&world, late, POULTICE, "pot").map(|i| i.item), Some(it));
         on_leave_pool(&mut world, late);
@@ -912,7 +908,7 @@ mod tests {
     fn newcomer(world: &mut World) -> u32 {
         let area = world.add(ObjectType::Area, "b", "b", 2, Vec3::ZERO);
         let late = world.add(ObjectType::Creature, "late", "late", area, Vec3::ZERO);
-        crate::game::party::membership::restore_follower_state(world, late, crate::game::party::membership::AVAILABLE);
+        crate::game::party::membership::set_follower_state(world, late, crate::game::party::membership::AVAILABLE);
         late
     }
 

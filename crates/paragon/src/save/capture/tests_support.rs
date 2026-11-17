@@ -21,7 +21,7 @@ pub(super) fn party_world(members: &[(&str, i32)]) -> (World, Vec<u32>) {
         .iter()
         .map(|&(tag, state)| {
             let id = world.add(ObjectType::Creature, tag, tag, area, paragon_core::math::Vec3::ZERO);
-            paragon_core::game::party::membership::restore_follower_state(&mut world, id, state);
+            paragon_core::game::party::membership::set_follower_state(&mut world, id, state);
             id
         })
         .collect();

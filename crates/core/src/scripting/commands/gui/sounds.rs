@@ -171,7 +171,7 @@ mod tests {
         let hero = world.hero();
         let area = world.add(ObjectType::Area, "here", "here", world.module(), Vec3::ZERO);
         world.get_mut(hero).unwrap().area = area;
-        world.party_state.selection = vec![hero];
+        world.party_state.selection.put(&[hero]);
         (world, area)
     }
 
@@ -250,7 +250,7 @@ mod tests {
     fn activate_sound_by_tag_0x0065d0c0_without_a_controlled_creature_touches_nothing() {
         let (mut world, area) = controlled_world();
         let fire = sound_in(&mut world, area, "fire", true);
-        world.party_state.selection.clear();
+        world.party_state.selection.put(&[]);
         let mut ops = activate(0, "fire");
         ops.push(Op::Const(Value::Int(1)));
         assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(1)]);
@@ -449,7 +449,7 @@ mod tests {
     fn set_music_volume_state_by_tag_0x0065d1b0_without_a_controlled_creature_touches_nothing() {
         let (mut world, area) = controlled_world();
         let t = music_trigger(&mut world, area, "mus", 1);
-        world.party_state.selection.clear();
+        world.party_state.selection.put(&[]);
         let mut ops = volume_state(4, "mus");
         ops.push(Op::Const(Value::Int(1)));
         assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(1)]);

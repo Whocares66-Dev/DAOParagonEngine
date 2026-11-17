@@ -698,7 +698,7 @@ pub fn unequip_item(f: &mut Functions<'_>, creature: u32, item: u32) -> bool {
 /// looked at (0x00731872), and the equip is the plain one (its flags 0x52, 0x006BC83B, not the wrappers' bypass 0x100): a
 /// main hand that does not take the item leaves it in the backpack.
 pub fn move_lone_off_hands(f: &mut Functions<'_>) {
-    for member in crate::game::party::membership::members_in_order(f.world) {
+    for member in crate::game::party::membership::members(f.world) {
         let set = active_set(f.world, member);
         let (main, off) = (
             in_slot(f.world, member, SLOT_MAIN, set),
@@ -1125,7 +1125,7 @@ mod items_tests {
 
         let mut r = Rig::new();
         r.training(1069, None);
-        r.w.party_state.selection.clear();
+        r.w.party_state.selection.put(&[]);
         r.w.set_paused(true);
         assert!(r.with(|f| f.user_set_paused(false)));
         assert_eq!(

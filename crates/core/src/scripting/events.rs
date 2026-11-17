@@ -1426,7 +1426,7 @@ mod tests {
             (queued.event.kind, queued.event.creator, queued.event.target),
             (9, follower, area)
         );
-        world.party_state.selection.clear();
+        world.party_state.selection.put(&[]);
         assert!(!queue_controlled_exit(&mut world));
         assert_eq!(world.waiting(), 0);
     }
@@ -2753,7 +2753,7 @@ mod events_tests {
     fn set_tactic_preset_id_0x006516b0_load_event_names_the_creature_its_target() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        crate::game::party::membership::restore_follower_state(&mut w, c, 1);
+        crate::game::party::membership::set_follower_state(&mut w, c, 1);
         w.get_mut(c).unwrap().script = "t".into();
         let mut scripts = Table::default().with("t", keep_target(c, "target"));
         let ops = vec![

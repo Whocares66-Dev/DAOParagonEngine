@@ -1272,7 +1272,7 @@ mod tests {
     #[test]
     fn update_map_note_list_drops_a_note_in_area_minus_one_with_none_controlled() {
         let (mut w, _) = plot_world();
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         assert_eq!(crate::game::party::player::controlled_area(&w), OBJECT_INVALID);
         let wp = waypoint(&mut w, OBJECT_INVALID, 1, 1);
         assert!(!update_map_note_list(&w, wp));
@@ -1285,7 +1285,7 @@ mod tests {
         let (mut w, area) = plot_world();
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let companion = w.add(ObjectType::Creature, "c", "c", elsewhere, Vec3::ZERO);
-        w.party_state.selection = vec![companion];
+        w.party_state.selection.put(&[companion]);
         assert_eq!(crate::game::party::player::controlled_area(&w), elsewhere);
         let there = waypoint(&mut w, elsewhere, 1, 1);
         let here = waypoint(&mut w, area, 1, 1);
@@ -1462,7 +1462,7 @@ mod tests {
         let hero = w.hero();
         w.get_mut(hero).unwrap().area = area;
         w.get_mut(hero).unwrap().position = Vec3::new(200.0, 200.0, 0.0);
-        w.party_state.selection = vec![hero];
+        w.party_state.selection.put(&[hero]);
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(300.0, 200.0, 0.0));
         w.get_mut(foe).unwrap().state.insert("group", 1);
         w.get_mut(hero).unwrap().creature.perceived.push(foe);

@@ -1600,7 +1600,7 @@ mod tests {
         let hero = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let target = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         w.get_mut(target).unwrap().script = "t".into();
-        w.party_state.selection = vec![hero];
+        w.party_state.selection.put(&[hero]);
         w.plot_actions.load_table([(1, 1), (2, 1), (3, 2)]);
         w.plot_actions.set_state(1, 1);
         w.plot_actions.set_state(3, 1);
@@ -1614,7 +1614,7 @@ mod tests {
     fn clicking() -> (crate::world::World, u32, u32) {
         let (mut w, area) = crate::test_support::world();
         let hero = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        w.party_state.selection = vec![hero];
+        w.party_state.selection.put(&[hero]);
         w.plot_actions.shown = vec![3, 0, 7, 0, 0];
         (w, hero, area)
     }
@@ -1687,7 +1687,7 @@ mod tests {
     #[test]
     fn use_plot_action_message_0x006fc480_no_controlled_creature_sends_nothing() {
         let (mut w, _, _) = clicking();
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         assert!(handle_message_use_plot_action_message(&w, 0).is_none());
     }
 
@@ -1765,7 +1765,7 @@ mod tests {
     #[test]
     fn update_cooldowns_0x006fc7b0_does_nothing_with_no_controlled_creature() {
         let (mut w, _, target) = army();
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
         Functions::new(&mut w).update_army_cooldowns(2.0);
         assert_eq!(w.plot_actions.cooldowns[&1].remaining, 1.0);

@@ -557,7 +557,7 @@ mod tests {
 #[cfg(test)]
 mod chargen_tests {
     use crate::game::party::membership::members as party_members;
-    use crate::game::party::membership::restore_follower_state;
+    use crate::game::party::membership::set_follower_state;
     use crate::game_modes::chargen::cc_player::IMPORT_HERO;
     use crate::game_modes::chargen::cc_player::SavedHero;
     use crate::game_modes::chargen::cc_player::create_hero_from_chargen;
@@ -601,7 +601,7 @@ mod chargen_tests {
         w.tick(30.0);
         let old = w.hero();
         let follower = w.add(ObjectType::Creature, "alistair", "gen00fl_alistair", 1, Vec3::ZERO);
-        restore_follower_state(&mut w, follower, 1);
+        set_follower_state(&mut w, follower, 1);
         let aoe = w.add(ObjectType::AreaOfEffect, "aura", "", 1, Vec3::ZERO);
         w.get_mut(aoe).unwrap().aoe.as_mut().unwrap().owner = follower;
         let party = w.party();
@@ -1082,7 +1082,7 @@ mod chargen_tests {
             saved(),
             true,
             |w, hero| {
-                restore_follower_state(w, hero, AVAILABLE);
+                set_follower_state(w, hero, AVAILABLE);
                 w.get_mut(hero).unwrap().script = "other".into();
                 true
             },

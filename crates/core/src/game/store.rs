@@ -1295,7 +1295,7 @@ mod tests {
     fn buy_item_raises_no_items_received_alert() {
         let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
         let (store, hero) = (s.store, s.hero);
-        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut s.world, hero, 1);
         s.with(|f| f.create_items("arrows", hero, 1, "", true));
         assert!(s.world.interface.items_alert, "an add without 0x4 raises it");
         s.world.interface.items_alert = false;

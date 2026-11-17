@@ -3961,7 +3961,7 @@ fn revealcurrentmap_0x00665030_needs_a_controlled_creature_in_an_area() {
     // Nobody controlled.
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     world.get_mut(hero).unwrap().area = area;
-    world.party_state.selection.clear();
+    world.party_state.selection.put(&[]);
     assert_eq!(crate::game::party::selection::controlled(&world), OBJECT_INVALID);
     reveal_current_map(&mut world);
     assert!(world.interface.revealed_maps.is_empty());
@@ -5280,7 +5280,7 @@ fn training_world() -> World {
     let mut world = World::default();
     world.switch_mode_at_once(GameMode::Explore, true);
     world.interface.tutorials.show = true;
-    world.party_state.selection = Vec::new();
+    world.party_state.selection.put(&[]);
     world
 }
 
@@ -5430,7 +5430,7 @@ impl crate::scripting::events::Scripts for TutorialScript {
 fn set_training_mode_0x00692e90_a_session_begun_tells_the_controlled_creature() {
     let mut world = training_world();
     let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
-    world.party_state.selection = vec![c];
+    world.party_state.selection.put(&[c]);
     let log = set_training(&mut world, 3, Some(&mut TutorialScript));
     assert_eq!(world.interface.training_mode, 3);
     assert_eq!(log, [0x423.to_string(), "3".to_owned()]);
@@ -5727,7 +5727,7 @@ fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
 fn the_sky_commands_do_nothing_without_a_controlled_area() {
     let mut w = World::default();
     let controlled = w.hero();
-    w.party_state.selection = vec![controlled];
+    w.party_state.selection.put(&[controlled]);
     let module = w.module();
     w.get_mut(controlled).unwrap().area = module;
     assert_eq!(crate::game::party::selection::get_controlled_area(&w), None);
@@ -5781,7 +5781,7 @@ fn the_sky_takes_float_parameters_only_and_a_reset_restores_it() {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
-    w.party_state.selection.push(hero);
+    w.party_state.selection.put(&[hero]);
     // The controlled creature in that area (`GetControlledArea` 0x0062FD10 finds it), for the sky commands to act.
     let controlled = crate::game::party::selection::controlled(&w);
     crate::world::area_objects::add_to_object_lists(&mut w, controlled, area);

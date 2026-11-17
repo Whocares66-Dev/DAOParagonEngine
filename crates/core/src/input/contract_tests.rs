@@ -483,7 +483,7 @@ fn cast() -> (World, u32, u32, u32, u32, u32) {
     let hero = w.hero();
     let area = w.get(hero).map_or(0, |o| o.area);
     crate::game::party::membership::set_follower_state(&mut w, hero, 1);
-    w.party_state.selection = vec![hero];
+    w.party_state.selection.put(&[hero]);
     let at = crate::math::Vec3::ZERO;
     let member = w.add(ObjectType::Creature, "member", "member", area, at);
     crate::game::party::membership::set_follower_state(&mut w, member, 1);
@@ -671,7 +671,7 @@ fn a_drag_selects_the_living_members_inside_and_an_empty_box_none() {
     assert!(drag.dragging());
     drag.update_drag_select(&mut w, true, [130, 80], false, seen);
     drag.update_drag_select(&mut w, false, [130, 80], false, seen);
-    assert_eq!(w.party_state.selection, [a, b]);
+    assert_eq!(w.party_state.selection.ids(), [a, b]);
     let mut empty = DragSelect::default();
     for (held, at) in [
         (true, [900, 900]),
@@ -681,7 +681,11 @@ fn a_drag_selects_the_living_members_inside_and_an_empty_box_none() {
     ] {
         empty.update_drag_select(&mut w, held, at, false, seen);
     }
-    assert_eq!(w.party_state.selection, [a, b], "an empty box keeps the selection");
+    assert_eq!(
+        w.party_state.selection.ids(),
+        [a, b],
+        "an empty box keeps the selection"
+    );
 }
 
 // Property 12: target keys and ability keys.

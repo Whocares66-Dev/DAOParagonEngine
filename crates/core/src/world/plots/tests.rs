@@ -3401,7 +3401,7 @@ mod codex_and_tutorials {
         #[test]
         fn with_no_controlled_creature_nothing_runs_and_the_answer_is_true() {
             let (mut world, owner) = world();
-            world.party_state.selection.clear();
+            world.party_state.selection.put(&[]);
             let mut got = None;
             let log = printed(&mut world, |f| {
                 got = Some(f.plot_flag("ret0", 256, owner, false));
@@ -3415,7 +3415,7 @@ mod codex_and_tutorials {
         fn the_script_runs_as_the_controlled_creature_on_an_event_it_created() {
             let (mut world, owner) = world();
             let a = world.add(ObjectType::Creature, "a", "a", OBJECT_INVALID, Vec3::ZERO);
-            world.party_state.selection = vec![a];
+            world.party_state.selection.put(&[a]);
             let log = printed(&mut world, |f| {
                 f.plot_flag("probe", 300, owner, false);
             });

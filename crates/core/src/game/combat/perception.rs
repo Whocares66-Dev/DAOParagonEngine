@@ -1655,7 +1655,7 @@ mod tests {
     #[test]
     fn refresh_perception_for_group_change_0x0064b750_nothing_without_a_controlled_creature() {
         let (mut w, _, me, other, third) = perceiving(2);
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         group_hostility_changed(&mut w, 0, 2);
         for id in [me, other, third] {
             assert!(pending(&w, id).is_empty());
@@ -3297,7 +3297,7 @@ mod tests {
 
         // A party member perceiving a stealthed hostile: first sighting at once, then every 6 s.
         let (mut w, _, me, foe) = setup(1, Vec3::new(5.0, 0.0, 0.0));
-        w.get_mut(me).unwrap().state.insert("follower_state", 1); // party.rs ACTIVE
+        crate::game::party::membership::set_follower_state(&mut w, me, 1); // party.rs ACTIVE
         w.get_mut(foe).unwrap().state.insert("stealth", 1);
         tick(&mut w, 100.0);
         assert_eq!(stealth_appears_to(&mut w, me), 1);
@@ -3337,10 +3337,7 @@ mod tests {
         let area = w.get(hero).unwrap().area;
         let outsider = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         let member = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
-        w.get_mut(member)
-            .unwrap()
-            .state
-            .insert("follower_state", crate::game::party::membership::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, member, crate::game::party::membership::ACTIVE);
         w.get_mut(hero).unwrap().creature.stealth_countdown_ms = ms;
         (w, hero, outsider, member)
     }
@@ -3495,12 +3492,11 @@ mod tests {
     fn member(w: &mut World, level: f32, abilities: &[i32]) -> u32 {
         let area = w.get(w.hero()).unwrap().area;
         let m = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
+        crate::game::party::membership::set_follower_state(w, m, crate::game::party::membership::ACTIVE);
         let o = w.get_mut(m).unwrap();
-        o.state.insert("follower_state", crate::game::party::membership::ACTIVE);
         o.properties
             .insert((ATTRIBUTE_LEVEL, crate::world::properties::BASE), level);
         o.abilities.extend(abilities.iter().copied());
-        w.party_state.joined.push(m);
         w.set_dead_for_test(m, false);
         m
     }
@@ -3794,10 +3790,7 @@ mod tests {
     fn a_members_level_total_is_read_as_is_and_truncated() {
         for (level, tracked) in [(8.9, true), (9.0, false)] {
             let (mut w, _hero, member) = tracking_world(Vec3::new(40.0, 0.0, 0.0), level);
-            w.get_mut(member)
-                .unwrap()
-                .state
-                .insert("follower_state", crate::game::party::membership::ACTIVE);
+            crate::game::party::membership::set_follower_state(&mut w, member, crate::game::party::membership::ACTIVE);
             hero_has(&mut w, 10.0, &[100_051]);
             assert_eq!(survival(&w).detect, 8);
             perceive(&mut w, BLIND);
@@ -3926,11 +3919,8 @@ mod tests {
         perceive(&mut w, SEE);
         assert!(perceives(&w, me, foe) && !w.get(foe).unwrap().creature.seen_by_party);
         let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
-        w.get_mut(me)
-            .unwrap()
-            .state
-            .insert("follower_state", crate::game::party::membership::ACTIVE);
-        w.party_state.selection = vec![me];
+        crate::game::party::membership::set_follower_state(&mut w, me, crate::game::party::membership::ACTIVE);
+        w.party_state.selection.put(&[me]);
         perceive(&mut w, SEE);
         assert!(w.get(foe).unwrap().creature.seen_by_party);
         w.get_mut(foe).unwrap().position = Vec3::new(90.0, 0.0, 0.0);
@@ -4217,7 +4207,7 @@ mod tests {
     fn member_and_foe(at: Vec3) -> (World, u32, u32) {
         let (mut w, area) = crate::test_support::world();
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(me).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut w, me, 1);
         let foe = crate::test_support::creature(&mut w, area, 1, at);
         (w, me, foe)
     }
@@ -4766,7 +4756,7 @@ mod tests {
             w.get_mut(foe).unwrap().creature.seen_by_party = true;
             w.get_mut(me).unwrap().creature.perceived = vec![foe];
             if controlled {
-                w.party_state.selection = vec![me];
+                w.party_state.selection.put(&[me]);
             }
             assert_eq!(
                 crate::game::party::selection::controlled(&w) == me,
@@ -4875,7 +4865,7 @@ mod mark_aimed_area_tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let near = w.add(ObjectType::Creature, "near", "near", area, Vec3::new(3.0, 0.0, 0.0));
         // The aiming creature is the controlled one: its area's tree is the one World_Update rebuilds (0x00686C31).
-        w.party_state.selection = vec![near];
+        w.party_state.selection.put(&[near]);
         let high = w.add(ObjectType::Creature, "high", "high", area, Vec3::new(0.0, 0.0, 9.0));
         let homeless = w.add(
             ObjectType::Creature,

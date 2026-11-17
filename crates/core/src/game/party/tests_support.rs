@@ -3,7 +3,6 @@
 use crate::game::combat::tests::call;
 use crate::game::party::membership::ACTIVE;
 use crate::game::party::membership::members;
-use crate::game::party::membership::restore_follower_state;
 use crate::game::party::membership::set_follower_state;
 use crate::game::party::selection::controlled;
 use crate::math::Vec3;
@@ -100,7 +99,7 @@ pub(crate) fn approval_of(w: &mut World, hero: u32, f: u32) -> Vec<Value> {
 pub(crate) fn follower(w: &mut World, state: Option<i32>) -> u32 {
     let c = w.add(ObjectType::Creature, "f", "f", w.module(), Vec3::ZERO);
     if let Some(s) = state {
-        restore_follower_state(w, c, s);
+        set_follower_state(w, c, s);
     }
     c
 }
@@ -111,11 +110,11 @@ pub(crate) fn party_of(n: usize, at: Vec3) -> (crate::world::World, Vec<u32>) {
     let hero = w.hero();
     w.get_mut(hero).unwrap().active = true;
     w.get_mut(hero).unwrap().set_facing(0.0);
-    restore_follower_state(&mut w, hero, 1);
+    set_follower_state(&mut w, hero, 1);
     let members = (0..n)
         .map(|_| {
             let m = creature(&mut w, area, 0, at);
-            restore_follower_state(&mut w, m, 1);
+            set_follower_state(&mut w, m, 1);
             w.get_mut(hero).unwrap().creature.perceived.push(m);
             m
         })
@@ -132,4 +131,27 @@ pub(crate) fn party_of_three() -> (World, u32, u32, u32) {
     crate::game::party::membership::set_follower_state(&mut w, a, crate::game::party::membership::ACTIVE);
     crate::game::party::membership::set_follower_state(&mut w, b, crate::game::party::membership::ACTIVE);
     (w, hero, a, b)
+}
+
+/// The party's approval records as (id, approval, description) rows, in the list's order.
+pub(crate) fn approval_rows(w: &World) -> Vec<(i32, i32, Option<u32>)> {
+    crate::game::party::approval::approval_records(w)
+        .iter()
+        .map(|r| (r.follower as i32, r.approval, r.description))
+        .collect()
+}
+
+/// A load's approval records given as (id, approval, description) rows (`CCParty::Load` 0x00637D50).
+pub(crate) fn restore_rows(w: &mut World, rows: &[(i32, i32, Option<u32>)]) {
+    let records: Vec<crate::game::party::approval::ApprovalRecord> = rows
+        .iter()
+        .map(
+            |&(id, approval, description)| crate::game::party::approval::ApprovalRecord {
+                follower: id as u32,
+                approval,
+                description,
+            },
+        )
+        .collect();
+    crate::game::party::approval::restore_approval(w, &records);
 }

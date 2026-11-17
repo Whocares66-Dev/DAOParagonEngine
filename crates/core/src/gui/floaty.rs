@@ -3398,7 +3398,7 @@ mod tests {
         let mut layer = FloatyLayer::default();
         layer.markers(&h, true, &Choices::default());
         assert!(layer.find(c, Kind::Stats).is_some(), "fixture: controlled, a plate");
-        h.w.party_state.selection.clear();
+        h.w.party_state.selection.put(&[]);
         let mut layer = FloatyLayer::default();
         hover(&mut h, Some(c));
         layer.markers(&h, true, &Choices::default());

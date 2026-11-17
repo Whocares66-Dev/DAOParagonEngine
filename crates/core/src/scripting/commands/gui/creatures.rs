@@ -168,13 +168,13 @@ mod create_pool_tests {
         let (mut w, area) = world();
         w.game_mode_controller.set_mode_for_test(GameMode::Loading);
         let hero = w.hero();
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         let (ran, stack) = run(&mut w, &[res("wolf.utc"), I(3)]);
         assert!(ran.is_ok());
         assert_eq!(stack, [I(0)]);
         assert_eq!(w.pool(area, "wolf.utc"), None);
 
-        w.party_state.selection = vec![hero];
+        w.party_state.selection.put(&[hero]);
         let module = w.module();
         w.get_mut(hero).unwrap().area = module; // an object that is no area
         assert_ne!(w.get(module).map(|o| o.kind), Some(ObjectType::Area));

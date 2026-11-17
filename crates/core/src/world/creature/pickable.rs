@@ -28,7 +28,7 @@ mod party_tests {
         let (mut w, area) = world();
         let foe = creature(&mut w, area, 1, Vec3::ZERO);
         let member = creature(&mut w, area, 0, Vec3::new(1.0, 1.0, 1.0));
-        w.get_mut(member).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut w, member, 1);
         assert!(crate::world::creature::pickable::is_pickable(&w, foe));
         for o in [foe, member] {
             w.get_mut(o).unwrap().state.insert("stealth", 1);

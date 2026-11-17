@@ -177,7 +177,7 @@ mod tests {
         attack(&mut w, a, x);
         update_selected_target_marker(&mut w, None);
         assert!(marked(&w, x), "fixture: marked");
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         update_selected_target_marker(&mut w, None);
         assert!(!marked(&w, x), "no one selected");
         assert_eq!(w.interface.marked_target, None);

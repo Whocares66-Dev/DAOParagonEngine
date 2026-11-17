@@ -689,11 +689,7 @@ mod tests {
             world.hero(),
             world.add(ObjectType::Creature, "other", "", OBJECT_INVALID, Vec3::ZERO),
         );
-        world
-            .get_mut(other)
-            .unwrap()
-            .state
-            .insert("follower_state", crate::game::party::membership::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut world, other, crate::game::party::membership::ACTIVE);
         let item = world.add(ObjectType::Item, "poultice", "", OBJECT_INVALID, Vec3::ZERO);
         let mut data = crate::game::items::ItemData::of(&Default::default());
         data.owner = world.party();

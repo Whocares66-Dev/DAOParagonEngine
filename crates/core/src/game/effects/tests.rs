@@ -2424,7 +2424,7 @@ fn start_world(hero_in: Option<usize>) -> (World, [u32; 2]) {
         w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO),
     ];
     let hero = w.hero();
-    w.party_state.selection = vec![hero];
+    w.party_state.selection.put(&[hero]);
     w.get_mut(hero).unwrap().area = hero_in.map_or(OBJECT_INVALID, |i| areas[i]);
     (w, areas)
 }
@@ -2465,7 +2465,7 @@ fn start_0x007e8700_leaves_the_projectile_in_no_area_where_the_controlled_creatu
     let (mut w, _) = start_world(None);
     let id = Functions::new(&mut w).add_projectile(5, OBJECT_INVALID, Vec3::ZERO, |_| {});
     assert_eq!(w.get(id).unwrap().area, OBJECT_INVALID);
-    w.party_state.selection.clear();
+    w.party_state.selection.put(&[]);
     let none_controlled = Functions::new(&mut w).add_projectile(5, OBJECT_INVALID, Vec3::ZERO, |_| {});
     assert_eq!(w.get(none_controlled).unwrap().area, OBJECT_INVALID, "none controlled");
 }
@@ -3659,20 +3659,20 @@ fn effects_flags_take_the_appearances_base_and_not_the_spawned_dead_mark() {
 #[test]
 fn common_effect_flags_are_the_selections_and_over_all_ones() {
     let mut world = World::default();
-    world.party_state.selection.clear();
+    world.party_state.selection.put(&[]);
     assert_eq!(common_effect_flags(&world, None), -1, "nobody selected: all ones");
     let a = creature(&mut world, "");
     let b = creature(&mut world, "");
     let mut stun = held(1014, 3, 0, a, 1);
     stun.flags = FLAG_DISABLE_COMBAT | FLAG_DISABLE_SPELLS;
     world.get_mut(a).unwrap().effects = vec![stun].into();
-    world.party_state.selection = vec![a];
+    world.party_state.selection.put(&[a]);
     assert_eq!(
         common_effect_flags(&world, None) & FLAG_DISABLE_COMBAT,
         FLAG_DISABLE_COMBAT
     );
     // A second selected creature with nothing on it clears the bit: the attack cursor stays.
-    world.party_state.selection = vec![a, b];
+    world.party_state.selection.put(&[a, b]);
     assert_eq!(common_effect_flags(&world, None), 0);
     let mut also = held(1014, 3, 0, b, 2);
     also.flags = FLAG_DISABLE_COMBAT;
@@ -4351,7 +4351,7 @@ fn a_selected_hero_stays_selected_until_the_death_event_is_raised() {
     use crate::game::combat::tests::call;
     let mut world = World::default();
     let hero = world.hero();
-    world.party_state.selection.clear();
+    world.party_state.selection.put(&[]);
     crate::game::party::membership::join_new_game(&mut world);
     let friend = world.add(ObjectType::Creature, "friend", "", world.module(), Vec3::ZERO);
     call(

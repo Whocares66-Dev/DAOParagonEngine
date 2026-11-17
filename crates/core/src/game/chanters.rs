@@ -249,7 +249,7 @@ mod tests {
             OBJECT_INVALID,
             Vec3::ZERO,
         );
-        w.party_state.selection = vec![companion];
+        w.party_state.selection.put(&[companion]);
         (w, companion)
     }
 

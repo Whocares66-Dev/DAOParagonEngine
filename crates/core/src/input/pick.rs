@@ -654,7 +654,7 @@ mod tests {
         let area = w.get(hero).map_or(0, |o| o.area);
         let stranger = w.add(ObjectType::Creature, "s", "s", area, crate::math::Vec3::ZERO);
         crate::game::party::membership::set_follower_state(&mut w, hero, 1);
-        w.party_state.selection = vec![hero];
+        w.party_state.selection.put(&[hero]);
         crate::test_support::set_health(&mut w, hero, 10.0);
         crate::test_support::set_health(&mut w, stranger, 10.0);
         (w, hero, stranger)

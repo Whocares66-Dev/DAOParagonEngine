@@ -4127,10 +4127,7 @@ fn hold_positions_holds_back_the_ai_moves_of_a_party_member_only() {
     w.get_mut(c).unwrap().current = go(MOVE_TO_LOCATION, false);
     w.party_state.hold = true;
     assert!(!blocked(&w), "not in the party");
-    w.get_mut(c)
-        .unwrap()
-        .state
-        .insert("follower_state", crate::game::party::membership::ACTIVE);
+    crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
     assert!(blocked(&w));
     w.get_mut(c).unwrap().current = go(MOVE_TO_LOCATION, true);
     assert!(!blocked(&w), "the player's own order");
@@ -4581,8 +4578,8 @@ fn move_to_points_end_0x00746dc0_ends_as_a_move_to_a_location() {
 fn move_to_location_end_0x00746d60_only_clears_a_party_members_mark() {
     let mut w = World::default();
     let c = creature(&mut w);
+    crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
     let o = w.get_mut(c).unwrap();
-    o.state.insert("follower_state", crate::game::party::membership::ACTIVE);
     o.deactivating = true;
     o.commands.push_back(waiting(false));
     let done = CommandData {
