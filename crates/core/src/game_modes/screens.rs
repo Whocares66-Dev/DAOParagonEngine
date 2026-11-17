@@ -69,14 +69,6 @@ pub const PARTYPICKER_INIT: i32 = 104;
 pub const POPUP_RESULT: i32 = 76;
 pub const DEATH_RES_PARTY: i32 = 61;
 
-fn follower_state(world: &World, o: u32) -> i32 {
-    world
-        .get(o)
-        .and_then(|o| o.state.get("follower_state"))
-        .copied()
-        .unwrap_or(0)
-}
-
 /// The picker's entries but the hero and the empty seats, in the engine's order: the list `party_picker_entries` builds
 /// (`CCParty::BuildPartyPickerList` 0x00638580) from the `partypicker` table's tags (`order`), every pool member of each tag
 /// in the table's order; a pool member whose tag has no row is not offered.
@@ -97,7 +89,7 @@ pub fn picker_state(world: &World, chosen: &[u32], locked: &[u32], who: u32) -> 
     } else if chosen.contains(&who) {
         1
     } else {
-        match follower_state(world, who) {
+        match crate::game::party::membership::follower_state(world, who) {
             s @ (3 | 5) => s,
             _ => 2,
         }
@@ -145,7 +137,11 @@ pub fn picker_start(world: &World) -> (Vec<u32>, Vec<u32>) {
 
 /// Whether an entry can be toggled: not the hero, and in follower state ACTIVE (1) or AVAILABLE (2); 3, 5 and 7 never.
 fn togglable(world: &World, who: u32) -> bool {
-    who != world.hero() && matches!(follower_state(world, who), ACTIVE | AVAILABLE)
+    who != world.hero()
+        && matches!(
+            crate::game::party::membership::follower_state(world, who),
+            ACTIVE | AVAILABLE
+        )
 }
 
 /// A free slot of the picker's four (the slot array's -1, +0x124): `chosen` keeps a deselected entry's place as this, so the
@@ -167,7 +163,10 @@ pub const PICKER_FREE: u32 = u32::MAX;
 pub fn picker_toggle(world: &mut World, chosen: &mut Vec<u32>, status: i32, who: u32) -> bool {
     if status != PP_GUI_STATUS_USE
         || who == crate::game::party::membership::leader(world)
-        || !matches!(follower_state(world, who), ACTIVE | AVAILABLE)
+        || !matches!(
+            crate::game::party::membership::follower_state(world, who),
+            ACTIVE | AVAILABLE
+        )
     {
         return false;
     }
@@ -768,9 +767,9 @@ mod tests {
         assert!(!picker_toggle(&mut w, &mut chosen, 1, morrigan));
         assert!(picker_toggle(&mut w, &mut chosen, 2, morrigan));
         // The click changed the picker's choice only, not the follower.
-        assert_eq!(follower_state(&w, morrigan), ACTIVE);
+        assert_eq!(crate::game::party::membership::follower_state(&w, morrigan), ACTIVE);
         assert!(picker_toggle(&mut w, &mut chosen, 2, leliana));
-        assert_eq!(follower_state(&w, leliana), AVAILABLE);
+        assert_eq!(crate::game::party::membership::follower_state(&w, leliana), AVAILABLE);
         assert!(picker_toggle(&mut w, &mut chosen, 2, morrigan));
         // Four are the most.
         assert_eq!(chosen.len(), 4);
@@ -1141,7 +1140,7 @@ mod tests {
             PP_GUI_STATUS_USE,
             2
         ));
-        assert_eq!(follower_state(&w, morrigan), ACTIVE);
+        assert_eq!(crate::game::party::membership::follower_state(&w, morrigan), ACTIVE);
         assert!(w.interface.portraits_to_render.is_empty());
     }
 
@@ -1188,10 +1187,10 @@ mod tests {
         let (mut w, hero, [alistair, morrigan, _, _, _]) = scene();
         let (mut chosen, _) = picker_start(&w);
         assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, morrigan));
-        assert_eq!(follower_state(&w, morrigan), ACTIVE);
+        assert_eq!(crate::game::party::membership::follower_state(&w, morrigan), ACTIVE);
         let offered = picker_offered(&w, &tags(&["morrigan"]));
         picker_submit(&mut w, &offered, &chosen);
-        assert_eq!(follower_state(&w, morrigan), AVAILABLE);
+        assert_eq!(crate::game::party::membership::follower_state(&w, morrigan), AVAILABLE);
         assert_eq!(
             events(&mut w),
             [
@@ -1211,8 +1210,8 @@ mod tests {
         assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, leliana));
         let offered = picker_offered(&w, &tags(&["morrigan", "leliana"]));
         picker_submit(&mut w, &offered, &chosen);
-        assert_eq!(follower_state(&w, leliana), AVAILABLE);
-        assert_eq!(follower_state(&w, morrigan), ACTIVE);
+        assert_eq!(crate::game::party::membership::follower_state(&w, leliana), AVAILABLE);
+        assert_eq!(crate::game::party::membership::follower_state(&w, morrigan), ACTIVE);
         assert_eq!(
             events(&mut w),
             [
@@ -1302,9 +1301,12 @@ mod tests {
         assert_eq!(chosen, [hero, alistair, morrigan]);
         let offered = picker_offered(&w, &tags(&["alistair", "jowan", "zevran", "morrigan"]));
         picker_submit(&mut w, &offered, &chosen);
-        assert_eq!(follower_state(&w, alistair), LOCKED_ACTIVE);
-        assert_eq!(follower_state(&w, jowan), 3);
-        assert_eq!(follower_state(&w, suspended), 5);
+        assert_eq!(
+            crate::game::party::membership::follower_state(&w, alistair),
+            LOCKED_ACTIVE
+        );
+        assert_eq!(crate::game::party::membership::follower_state(&w, jowan), 3);
+        assert_eq!(crate::game::party::membership::follower_state(&w, suspended), 5);
         assert_eq!(
             events(&mut w),
             [
@@ -1348,9 +1350,12 @@ mod tests {
         let offered = picker_offered(&w, &order);
         picker_submit(&mut w, &offered, &chosen);
         // The picked are left to the scripts (Leliana stays AVAILABLE until 66's plot script); the dropped are AVAILABLE.
-        assert_eq!(follower_state(&w, leliana), AVAILABLE);
-        assert_eq!(follower_state(&w, morrigan), AVAILABLE);
-        assert_eq!(follower_state(&w, alistair), LOCKED_ACTIVE);
+        assert_eq!(crate::game::party::membership::follower_state(&w, leliana), AVAILABLE);
+        assert_eq!(crate::game::party::membership::follower_state(&w, morrigan), AVAILABLE);
+        assert_eq!(
+            crate::game::party::membership::follower_state(&w, alistair),
+            LOCKED_ACTIVE
+        );
         // DROPPED for every entry in state 2 (Morrigan, Sten), ADDED for the hero and Leliana (the locked raise nothing),
         // then CLOSED.
         assert_eq!(
@@ -1941,7 +1946,7 @@ mod tests {
     fn dead() -> (World, u32, [u32; 5]) {
         let (mut w, hero, others) = scene();
         w.game_mode_controller.set_mode_for_test(GameMode::Dead);
-        w.party_state.selection = vec![hero];
+        w.party_state.selection.put(&[hero]);
         (w, hero, others)
     }
 
@@ -1996,15 +2001,15 @@ mod tests {
     #[test]
     fn death_resurrect_0x0076e400_without_a_controlled_creature_queues_nothing() {
         let (mut w, _, _) = dead();
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         assert!(!death_resurrect(&mut w));
         assert!(w.pending_events().is_empty());
         // A selection naming no object is none either.
-        w.party_state.selection = vec![OBJECT_INVALID];
+        w.party_state.selection.put(&[OBJECT_INVALID]);
         assert!(!death_resurrect(&mut w));
         assert!(w.pending_events().is_empty());
         // An id that is no creature's is none (`GetCreatureById` 0x005D58C0 at 0x005D5CC6).
-        w.party_state.selection = vec![w.module()];
+        w.party_state.selection.put(&[w.module()]);
         assert!(!death_resurrect(&mut w));
         assert!(w.pending_events().is_empty());
     }
@@ -2165,7 +2170,7 @@ mod tests {
     #[test]
     fn presave_without_a_controlled_creature_raises_nothing() {
         let (mut w, _) = presave_world();
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         let before = w.queue_len();
         let (log, raised, queued) = raise(&mut w);
         assert!(!raised);
@@ -2456,7 +2461,7 @@ mod tests {
         }
     }
 
-    /// `ForScript_GetFollowerState` (0x00632810 at 0x0076C2C8): the hero with no stored state is ACTIVE, so it takes a slot
+    /// `ForScript_GetFollowerState` (0x00632810 at 0x0076C2C8): the hero, ACTIVE from its making, takes a slot
     /// though another creature leads, and is not locked.
     #[test]
     fn build_entries_0x0076c170_the_hero_with_no_state_is_active() {
@@ -2464,9 +2469,6 @@ mod tests {
         let hero = w.hero();
         let a = follower(&mut w, "alistair", ACTIVE);
         crate::game::party::membership::for_script_set_party_leader(&mut w, a);
-        if let Some(h) = w.get_mut(hero) {
-            h.state.remove("follower_state");
-        }
         let (chosen, locked) = picker_start(&w);
         assert!(chosen.contains(&hero));
         assert_eq!(locked, [a]);
@@ -2756,7 +2758,7 @@ mod tests {
         assert_eq!(chosen, [hero, alistair, PICKER_FREE, leliana]);
         assert!(w.interface.portraits_to_render.is_empty());
         // The click wrote the picker's choice only, not the follower.
-        assert_eq!(follower_state(&w, morrigan), ACTIVE);
+        assert_eq!(crate::game::party::membership::follower_state(&w, morrigan), ACTIVE);
     }
 
     /// 0x00768B4B then SelectEntry (0x00766040): an available entry takes the first free slot and its portrait is rendered.
@@ -2770,7 +2772,7 @@ mod tests {
         assert!(click(&mut w, &mut chosen, Some(sten)));
         assert_eq!(chosen, [hero, alistair, leliana, sten]);
         assert_eq!(w.interface.portraits_to_render, [leliana, sten]);
-        assert_eq!(follower_state(&w, leliana), AVAILABLE);
+        assert_eq!(crate::game::party::membership::follower_state(&w, leliana), AVAILABLE);
     }
 
     /// SelectEntry's camp test (0x00766071) through the click: in camp the entry is chosen with no portrait.

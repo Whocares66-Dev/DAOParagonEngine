@@ -274,7 +274,7 @@ pub fn update_quickbars(f: &mut Functions<'_>) {
     let members = if crate::game::party::membership::in_camp(f.world) {
         crate::game::party::membership::pool(f.world)
     } else {
-        crate::game::party::membership::members_in_order(f.world)
+        crate::game::party::membership::members(f.world)
     };
     // The once flag of the money event (0x0062FEBB): set at the first member whose purse was written.
     let mut money_told = false;
@@ -2265,15 +2265,11 @@ mod tests {
         let (mut w, area) = world();
         let hero = w.hero();
         w.get_mut(hero).unwrap().active = true;
-        crate::game::party::membership::restore_follower_state(&mut w, hero, crate::game::party::membership::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, hero, crate::game::party::membership::ACTIVE);
         let member = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
-        crate::game::party::membership::restore_follower_state(&mut w, member, crate::game::party::membership::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, member, crate::game::party::membership::ACTIVE);
         let benched = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
-        crate::game::party::membership::restore_follower_state(
-            &mut w,
-            benched,
-            crate::game::party::membership::AVAILABLE,
-        );
+        crate::game::party::membership::set_follower_state(&mut w, benched, crate::game::party::membership::AVAILABLE);
         (w, hero, member, benched)
     }
 
@@ -2383,9 +2379,9 @@ mod tests {
     fn update_member_gui_stats_0x0062fd60_skips_an_id_that_is_no_creature() {
         let (mut w, hero, member, _) = gui_party();
         let gone = w.add(ObjectType::Creature, "g", "g", w.get(hero).unwrap().area, Vec3::ZERO);
-        crate::game::party::membership::restore_follower_state(&mut w, gone, crate::game::party::membership::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, gone, crate::game::party::membership::ACTIVE);
         let late = w.add(ObjectType::Creature, "l", "l", w.get(hero).unwrap().area, Vec3::ZERO);
-        crate::game::party::membership::restore_follower_state(&mut w, late, crate::game::party::membership::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, late, crate::game::party::membership::ACTIVE);
         w.destroy(gone);
         w.set_money(hero, 3);
         update_quickbars(&mut Functions::new(&mut w));

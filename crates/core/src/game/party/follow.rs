@@ -43,7 +43,7 @@ use crate::game::commands::{
 };
 
 use crate::game::party::follower_info::for_script_get_follow_party_leader;
-use crate::game::party::membership::members_in_order;
+use crate::game::party::membership::members;
 use crate::game::party::selection::controlled;
 use crate::math::Vec2;
 use crate::math::Vec3;
@@ -186,13 +186,13 @@ pub fn forward(facing: f32) -> Vec2 {
 /// by its party index, 0x00631DAF and 0x00631DBA returning before the search) is not a case here: the list takes no
 /// pool member (`add_non_party_follower`, 0x006342E0) and one in it is no party member ([`crate::game::party::membership::in_party`]).
 pub(crate) fn slot_raw(world: &World, follower: u32, leader: u32) -> i32 {
-    let party = members_in_order(world);
+    let party = members(world);
     let index = |list: &[u32], o: u32| list.iter().position(|&m| m == o).map_or(-1, |i| i as i32);
     // 0x00631DAF: index 0 takes the leader's; 0x00631DBA: a positive index less one.
     match index(&party, follower) {
         0 => index(&party, leader) - 1,
         i if i > 0 => i - 1,
-        _ => match index(&world.party_state.non_party, follower) {
+        _ => match index(world.party_state.membership.non_party(), follower) {
             j if j < 0 => -1,
             j => party.len() as i32 - 1 + j,
         },
@@ -278,10 +278,11 @@ pub fn would_be_location(
 
 /// The non-party followers (AddNonPartyFollower; `CCParty::IsNonPartyFollower` 0x00631870), those in the party left out.
 fn non_party(world: &World) -> Vec<u32> {
-    let party = members_in_order(world);
+    let party = members(world);
     world
         .party_state
-        .non_party
+        .membership
+        .non_party()
         .iter()
         .copied()
         .filter(|f| !party.contains(f) && world.get(*f).is_some_and(|o| o.kind == ObjectType::Creature))
@@ -549,9 +550,9 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
 /// non-party followers' list (+0x260) is made 0 (0x00760D5F-0x00760D61); an id that is no creature (`GetCreatureById`
 /// 0x005D58C0 null, 0x00760D5D) is passed over, and a creature in neither list keeps its catch-up.
 pub fn reset_catch_up(world: &mut World) {
-    let listed: Vec<u32> = members_in_order(world)
+    let listed: Vec<u32> = members(world)
         .into_iter()
-        .chain(world.party_state.non_party.iter().copied())
+        .chain(world.party_state.membership.non_party().iter().copied())
         .filter(|&o| world.get(o).is_some_and(|o| o.kind == ObjectType::Creature))
         .collect();
     for o in listed {
@@ -754,7 +755,7 @@ pub fn party_follow(f: &mut Functions<'_>, seconds: f32, ground: Option<Ground>)
     // The party's size (`GETPARTYSIZE` 0x0062F9D0, the member list's length) or the non-party list (+0x260) as it stands,
     // any id in it, with no test of what it names (0x00630FD2-0x00630FEA): a list holding only a party member or a
     // gone creature still plans the follow, which then finds no one to move.
-    if members_in_order(f.world).len() > 1 || !f.world.party_state.non_party.is_empty() {
+    if members(f.world).len() > 1 || !f.world.party_state.membership.non_party().is_empty() {
         follow_update(f, ground);
     }
     inventory_full(f);
@@ -808,7 +809,7 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
     if !f.world.game_mode_controller.mode().is_explore_or_combat() || f.world.party_state.hold {
         return;
     }
-    let mut followers = members_in_order(f.world);
+    let mut followers = members(f.world);
     followers.extend(non_party(f.world));
     for follower in followers {
         // A creature with its appearance record (0x00760F32, 0x00760F3F: +0x7B0 not null), the leader left out
@@ -1112,7 +1113,7 @@ pub fn party_after_conversation(
         return;
     }
     let leader = controlled(world);
-    for member in members_in_order(world) {
+    for member in members(world) {
         if member == leader
             || world.get(member).is_none()
             || crate::game::combat::perception::still_perceived_in_own_range(world, member, leader, view, ray)
@@ -1158,7 +1159,7 @@ mod tests {
         let mut followers = Vec::new();
         for i in 0..n {
             let f = w.add(ObjectType::Creature, &format!("f{i}"), "", area, at);
-            crate::game::party::membership::restore_follower_state(&mut w, f, ACTIVE);
+            crate::game::party::membership::set_follower_state(&mut w, f, ACTIVE);
             w.get_mut(hero).unwrap().creature.perceived.push(f);
             followers.push(f);
         }
@@ -1609,7 +1610,7 @@ mod tests {
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;
         let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::new(5.0, 5.0, 0.0));
-        w.party_state.non_party.push(dog);
+        crate::game::party::membership::add_non_party_follower(&mut w, dog);
         party_byte(&mut w, dog);
         let fns = Functions::new(&mut w);
         let (x, y) = ARRIVAL[2];
@@ -1889,7 +1890,7 @@ mod tests {
     #[test]
     fn reset_catch_up_0x00760c60_zeroes_the_active_partys() {
         let (mut w, f) = party(2, Vec3::new(0.0, -12.0, 0.0));
-        let members = members_in_order(&w);
+        let members = members(&w);
         assert!(f.iter().all(|o| members.contains(o)));
         for &o in &members {
             w.party_state.catch_up.insert(o, 3.0);
@@ -1907,8 +1908,8 @@ mod tests {
         let (mut w, _) = party(1, Vec3::new(0.0, -12.0, 0.0));
         let area = w.get(w.hero()).unwrap().area;
         let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::new(3.0, 0.0, 0.0));
-        w.party_state.non_party.push(dog);
-        assert!(!members_in_order(&w).contains(&dog));
+        crate::game::party::membership::add_non_party_follower(&mut w, dog);
+        assert!(!members(&w).contains(&dog));
         w.party_state.catch_up.insert(dog, 2.0);
         reset_catch_up(&mut w);
         assert!(!w.party_state.catch_up.contains_key(&dog));
@@ -1921,7 +1922,7 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
         let area = w.get(w.hero()).unwrap().area;
         let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::new(3.0, 0.0, 0.0));
-        assert!(!members_in_order(&w).contains(&stranger) && !w.party_state.non_party.contains(&stranger));
+        assert!(!members(&w).contains(&stranger) && !w.party_state.membership.non_party().contains(&stranger));
         w.party_state.catch_up.insert(stranger, 2.0);
         w.party_state.catch_up.insert(f[0], 2.0);
         reset_catch_up(&mut w);
@@ -1929,21 +1930,24 @@ mod tests {
         assert!(!w.party_state.catch_up.contains_key(&f[0]));
     }
 
-    /// `ResetCatchUp` (`GetCreatureById` 0x005D58C0 null, JZ 0x00760D5D): a listed id that is no creature, or no object,
-    /// is passed over; the creatures after it in the lists are still reset.
+    /// `ResetCatchUp` (`GetCreatureById` 0x005D58C0 null, JZ 0x00760D5D): a listed id that names no creature (a
+    /// non-party follower destroyed, which its destructor leaves in the list) is passed over; the creatures after it in the
+    /// lists are still reset.
     #[test]
     fn reset_catch_up_0x00760c60_passes_over_an_id_that_is_no_creature() {
         let (mut w, _) = party(1, Vec3::new(0.0, -12.0, 0.0));
         let area = w.get(w.hero()).unwrap().area;
-        let chest = w.add(ObjectType::Placeable, "chest", "", area, Vec3::new(3.0, 0.0, 0.0));
+        let gone = w.add(ObjectType::Creature, "gone", "", area, Vec3::new(3.0, 0.0, 0.0));
         let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::new(4.0, 0.0, 0.0));
-        w.party_state.non_party.extend([chest, MISSING, dog]);
-        for o in [chest, MISSING, dog] {
+        for o in [gone, dog] {
+            crate::game::party::membership::add_non_party_follower(&mut w, o);
+        }
+        w.destroy(gone);
+        for o in [gone, dog] {
             w.party_state.catch_up.insert(o, 2.0);
         }
         reset_catch_up(&mut w);
-        assert_eq!(w.party_state.catch_up.get(&chest), Some(&2.0));
-        assert_eq!(w.party_state.catch_up.get(&MISSING), Some(&2.0));
+        assert_eq!(w.party_state.catch_up.get(&gone), Some(&2.0));
         assert!(!w.party_state.catch_up.contains_key(&dog));
     }
 
@@ -2176,7 +2180,7 @@ mod tests {
         let (mut w, f) = party(3, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
         let mouse = w.add(ObjectType::Creature, "mouse", "", w.module(), Vec3::ZERO);
-        w.party_state.non_party.push(mouse);
+        crate::game::party::membership::add_non_party_follower(&mut w, mouse);
         assert_eq!(slot_of(&w, f[0], hero), Some(0));
         assert_eq!(slot_of(&w, f[2], hero), Some(2));
         assert_eq!(slot_of(&w, mouse, hero), Some(3));
@@ -2197,11 +2201,11 @@ mod tests {
         let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
         w.get_mut(hero).unwrap().area = area;
         let camp = w.add(ObjectType::Creature, "camp", "", area, Vec3::new(50.0, 0.0, 0.0));
-        crate::game::party::membership::restore_follower_state(&mut w, camp, crate::game::party::membership::AVAILABLE);
+        crate::game::party::membership::set_follower_state(&mut w, camp, crate::game::party::membership::AVAILABLE);
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::new(0.0, -20.0, 0.0));
         let b = w.add(ObjectType::Creature, "b", "", area, Vec3::new(0.0, -20.0, 0.0));
         for f in [a, b] {
-            crate::game::party::membership::restore_follower_state(&mut w, f, ACTIVE);
+            crate::game::party::membership::set_follower_state(&mut w, f, ACTIVE);
         }
         assert_eq!(slot_of(&w, a, hero), Some(0));
         assert_eq!(slot_of(&w, b, hero), Some(1));
@@ -2385,18 +2389,20 @@ mod tests {
 
     #[test]
     fn get_follower_slot_0x00631d90_counts_every_id_before_a_non_party_follower() {
-        // The party [hero, f0] (size 2); the list at +0x260 [chest, MISSING, dog]: the dog at index 2 has 2 - 1 + 2.
+        // The party [hero, f0] (size 2); the list at +0x260 [gone, dog]: the dog at index 1 has 2 - 1 + 1.
         let (mut w, _) = party(1, Vec3::ZERO);
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;
-        let chest = w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
+        let gone = w.add(ObjectType::Creature, "gone", "", area, Vec3::ZERO);
         let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::ZERO);
-        w.party_state.non_party.extend([chest, MISSING, dog]);
-        assert_eq!(slot_raw(&w, dog, hero), 3);
-        assert_eq!(slot_of(&w, dog, hero), Some(3));
-        // The ids that are no creature have their own index's slot all the same: the exe asks nothing of the id.
-        assert_eq!(slot_of(&w, chest, hero), Some(1));
-        assert_eq!(slot_of(&w, MISSING, hero), Some(2));
+        for o in [gone, dog] {
+            crate::game::party::membership::add_non_party_follower(&mut w, o);
+        }
+        w.destroy(gone);
+        assert_eq!(slot_raw(&w, dog, hero), 2);
+        assert_eq!(slot_of(&w, dog, hero), Some(2));
+        // The id that names no creature has its own index's slot all the same: the exe asks nothing of the id.
+        assert_eq!(slot_of(&w, gone, hero), Some(1));
     }
 
     #[test]
@@ -2451,7 +2457,9 @@ mod tests {
     fn party_update_0x00630f60_plans_only_past_the_period() {
         // 0x00630FBA: at exactly 0.5 (0x00B05774) no plan; past it the timer goes back to 0, the flip clock runs on.
         let mut w = lone_hero();
-        w.party_state.non_party.push(MISSING);
+        let gone = w.add(ObjectType::Creature, "gone", "", w.module(), Vec3::ZERO);
+        crate::game::party::membership::add_non_party_follower(&mut w, gone);
+        w.destroy(gone);
         w.party_state.follow.timer = 0.0;
         w.party_state.follow.since_flip = 0.0;
         party_update(&mut w, PERIOD);
@@ -2478,21 +2486,17 @@ mod tests {
 
     #[test]
     fn party_update_0x00630f60_runs_the_follow_for_any_id_in_the_non_party_list() {
-        // Any id in the list at +0x260 counts, whatever it names (0x00630FD2-0x00630FEA): a placeable, a gone object,
-        // a party member.
-        for kind in 0..3 {
-            let mut w = lone_hero();
-            let hero = w.hero();
-            let area = w.get(hero).unwrap().area;
-            let id = match kind {
-                0 => w.add(ObjectType::Placeable, "chest", "", area, Vec3::new(3.0, 0.0, 0.0)),
-                1 => MISSING,
-                _ => hero,
-            };
-            w.party_state.non_party.push(id);
-            party_update(&mut w, 1.0);
-            assert!(!w.party_state.catch_up.contains_key(&hero), "kind {kind}");
-        }
+        // Any id in the list at +0x260 counts, whatever it names (0x00630FD2-0x00630FEA): a non-party follower since
+        // destroyed (its destructor leaves the list) still plans the follow. The list holds nothing but creatures besides
+        // (`AddNonPartyFollower` 0x006342E0 refuses any other object and a pool member).
+        let mut w = lone_hero();
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let gone = w.add(ObjectType::Creature, "gone", "", area, Vec3::new(3.0, 0.0, 0.0));
+        crate::game::party::membership::add_non_party_follower(&mut w, gone);
+        w.destroy(gone);
+        party_update(&mut w, 1.0);
+        assert!(!w.party_state.catch_up.contains_key(&hero));
     }
 
     #[test]
@@ -3138,7 +3142,7 @@ mod tests {
         let far = Vec3::new(0.0, -20.0, 0.0);
         // The follow flag off; HoldPositions; a conversation (mode 4).
         let (mut w, f) = party(1, far);
-        w.get_mut(f[0]).unwrap().state.insert("follow_party_leader", 0);
+        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, f[0], false);
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, f[0]), None);
         let (mut w, f) = party(1, far);
@@ -3292,7 +3296,7 @@ mod tests {
         let area = w.get(hero).unwrap().area;
         let mouse = w.add(ObjectType::Creature, "mouse", "", area, Vec3::new(0.0, -20.0, 0.0));
         w.get_mut(hero).unwrap().creature.perceived.push(mouse);
-        w.party_state.non_party.push(mouse);
+        crate::game::party::membership::add_non_party_follower(&mut w, mouse);
         follow_update(&mut commands(&mut w), None);
         let spot = |s: usize| Vec3::new(WALKING[s].0, WALKING[s].1, 0.0);
         assert_eq!(goal(&w, f[0]).map(|g| g.1), Some(spot(0)));
@@ -3318,7 +3322,7 @@ mod tests {
                     Vec3::new(0.0, -20.0, 0.0),
                 );
                 w.get_mut(hero).unwrap().creature.perceived.push(m);
-                w.party_state.non_party.push(m);
+                crate::game::party::membership::add_non_party_follower(&mut w, m);
                 m
             })
             .collect();
@@ -3482,7 +3486,7 @@ mod tests {
     #[test]
     fn follow_update_0x00760dc0_gives_nothing_with_the_follow_flag_off_or_the_party_holding() {
         let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
-        w.get_mut(f[0]).unwrap().state.insert("follow_party_leader", 0);
+        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, f[0], false);
         follow_update(&mut commands(&mut w), None);
         assert_eq!(goal(&w, f[0]), None);
         assert_eq!(goal(&w, f[1]).map(|g| g.0), Some(MOVE_TO_LOCATION));
@@ -3568,9 +3572,9 @@ mod tests {
         );
         let hero = w.hero();
         w.get_mut(hero).unwrap().creature.perceived.push(mouse);
-        w.party_state.non_party.push(mouse);
+        crate::game::party::membership::add_non_party_follower(&mut w, mouse);
         // SetFollowPartyLeader can't stop it: it has no follower entry.
-        w.get_mut(mouse).unwrap().state.insert("follow_party_leader", 0);
+        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, mouse, false);
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, mouse).unwrap().1, Vec3::new(1.5, -1.0, 0.0));
     }
@@ -4399,7 +4403,7 @@ mod tests {
     fn move_character_to_location_0x0070c9a0_no_controlled_creature_does_nothing() {
         let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
         let hero = w.hero();
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         assert!(!click_tells_the_training(&mut w, Vec3::new(0.0, 10.0, 0.0)));
         assert_eq!(goal(&w, hero), None);
         assert_eq!(goal(&w, f[0]), None);
@@ -4474,7 +4478,7 @@ mod tests {
     #[test]
     fn move_to_0x0070be80_no_creature_does_nothing() {
         let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         let events = click_events(&mut w, Vec3::new(0.0, 10.0, 0.0));
         assert!(events.is_empty());
         assert_eq!(goal(&w, w.hero()), None);

@@ -73,25 +73,16 @@ pub fn refresh(
             .unwrap_or_else(|| o.tag.clone())
     };
     let approvals: Vec<ApprovalView> = paragon_core::game::party::approval::approval_records(w)
-        .into_iter()
-        .map(|(id, approval, desc)| {
-            let id = id as u32;
-            // The record's own description (its strref, kept through saves since #161), else the follower's state.
-            let description = desc
-                .map(|d| d as i64)
-                .or_else(|| {
-                    w.get(id)
-                        .and_then(|o| o.state.get("approval_description").copied())
-                        .map(i64::from)
-                })
-                .filter(|s| *s > 0)
-                .and_then(|s| talks.string(s as u32))
-                .unwrap_or_default();
-            ApprovalView {
-                id,
-                approval,
-                description,
-            }
+        .iter()
+        .map(|r| ApprovalView {
+            id: r.follower,
+            approval: r.approval,
+            // The record's own description (its strref, kept through saves since #161).
+            description: r
+                .description
+                .filter(|&d| d > 0)
+                .and_then(|d| talks.string(d))
+                .unwrap_or_default(),
         })
         .collect();
     let mut tree = tree.0.lock().unwrap();

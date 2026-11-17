@@ -253,7 +253,7 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
     if creature == controlled {
         return KIND_NONE;
     }
-    if crate::game::party::membership::members_in_order(world).contains(&creature) {
+    if crate::game::party::membership::members(world).contains(&creature) {
         return match which {
             Which::Secondary => KIND_INVALID,
             // A member talks only while the controlled creature's combat word is 0: the click swaps control to it.
@@ -971,7 +971,7 @@ mod tests {
     fn select_hostile_under_cursor_0x00712de0_does_nothing_with_no_selection() {
         let (mut w, hero, _, foe, other) = two_selected_and_two_foes();
         w.get_mut(hero).unwrap().current = Some(attacking(other));
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         select_hostile(&mut w, foe);
         assert!(w.get(hero).unwrap().commands.is_empty());
         assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
@@ -1373,7 +1373,7 @@ mod explore_mode_tests {
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
 
-    use crate::game::party::membership::restore_follower_state;
+    use crate::game::party::membership::set_follower_state;
     use crate::gui::Interface;
     use crate::gui::explore_actions::CURSOR_INVALID;
     use crate::gui::explore_actions::CURSOR_STANDARD;
@@ -1407,7 +1407,7 @@ mod explore_mode_tests {
         let (mut w, area) = world();
         let outsider = creature(&mut w, area, 0, Vec3::ZERO);
         let member = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        restore_follower_state(&mut w, member, 1);
+        set_follower_state(&mut w, member, 1);
         assert_eq!(creature_cursor_name(&w, None, outsider, KIND_INVALID), CURSOR_INVALID);
         assert_eq!(creature_cursor_name(&w, None, member, KIND_INVALID), CURSOR_STANDARD);
     }
@@ -1471,7 +1471,7 @@ mod explore_mode_tests {
         let (mut w, area) = world();
         let hero = w.hero();
         w.set_dead_for_test(hero, false);
-        w.party_state.selection = vec![hero];
+        w.party_state.selection.put(&[hero]);
         (w, area)
     }
 
@@ -1538,7 +1538,7 @@ mod explore_mode_tests {
         use crate::gui::explore_actions::{KIND_TALK, get_primary_action_kind};
         let (mut w, area) = controlled_world();
         let member = bystander(&mut w, area);
-        restore_follower_state(&mut w, member, 1);
+        set_follower_state(&mut w, member, 1);
         assert_eq!(get_primary_action_kind(&w, &Cursors::default(), member), KIND_TALK);
     }
 
@@ -1549,7 +1549,7 @@ mod explore_mode_tests {
         use crate::gui::explore_actions::{KIND_INVALID, get_primary_action_kind};
         let (mut w, area) = controlled_world();
         let member = foe(&mut w, area);
-        restore_follower_state(&mut w, member, 1);
+        set_follower_state(&mut w, member, 1);
         w.get_mut(member).unwrap().state.insert("stealth", 1);
         w.set_dead_for_test(member, true);
         let host = Cursors { talkers: vec![member] };
@@ -1557,7 +1557,7 @@ mod explore_mode_tests {
         w.get_mut(hero).unwrap().state.insert("combat_state", 1);
         assert_eq!(get_primary_action_kind(&w, &host, member), KIND_INVALID);
         w.get_mut(hero).unwrap().state.insert("combat_state", 0);
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         assert_eq!(get_primary_action_kind(&w, &host, member), KIND_INVALID);
     }
 
@@ -1702,14 +1702,14 @@ mod explore_mode_tests {
         use crate::gui::explore_actions::{KIND_INVALID, get_secondary_action_kind};
         let (mut w, area) = controlled_world();
         let member = bystander(&mut w, area);
-        restore_follower_state(&mut w, member, 1);
+        set_follower_state(&mut w, member, 1);
         let host = Cursors { talkers: vec![member] };
         assert_eq!(get_secondary_action_kind(&w, &host, member), KIND_INVALID);
         let hero = w.hero();
         w.get_mut(hero).unwrap().state.insert("combat_state", 1);
         assert_eq!(get_secondary_action_kind(&w, &host, member), KIND_INVALID);
         let fighter = foe(&mut w, area);
-        restore_follower_state(&mut w, fighter, 1);
+        set_follower_state(&mut w, fighter, 1);
         w.set_dead_for_test(fighter, true);
         w.get_mut(fighter).unwrap().state.insert("body_bag", member as i32);
         assert_eq!(get_secondary_action_kind(&w, &host, fighter), KIND_INVALID);
@@ -2042,7 +2042,7 @@ mod explore_mode_tests {
         use crate::gui::explore_actions::{CURSOR_CONVERSE, get_object_cursor_name};
         let (mut w, area) = controlled_world();
         let member = bystander(&mut w, area);
-        restore_follower_state(&mut w, member, 1);
+        set_follower_state(&mut w, member, 1);
         let host = Cursors::default();
         assert_eq!(
             get_object_cursor_name(&mut w, &host, member, false, false),
@@ -2278,7 +2278,7 @@ mod explore_mode_tests {
         let (mut w, area) = world();
         let target = creature(&mut w, area, 0, Vec3::ZERO);
         let hero = w.hero();
-        w.party_state.selection = vec![hero];
+        w.party_state.selection.put(&[hero]);
         assert_eq!(creature_cursor_name(&w, None, target, KIND_ATTACK), CURSOR_ATTACK);
         w.get_mut(hero).unwrap().effects = vec![EffectData {
             id: 1,
@@ -2291,7 +2291,7 @@ mod explore_mode_tests {
         .into();
         assert_eq!(creature_cursor_name(&w, None, target, KIND_ATTACK), CURSOR_STANDARD);
         w.get_mut(hero).unwrap().effects.clear();
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         assert_eq!(
             creature_cursor_name(&w, None, target, KIND_ATTACK),
             CURSOR_STANDARD,
@@ -2496,7 +2496,7 @@ mod explore_mode_tests {
             primary(&mut w, id);
             assert!(w.get(hero).unwrap().commands.is_empty());
             assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
-            assert_eq!(w.party_state.selection, [hero]);
+            assert_eq!(w.party_state.selection.ids(), [hero]);
         }
     }
 
@@ -2508,7 +2508,7 @@ mod explore_mode_tests {
         primary(&mut w, hero);
         assert!(w.get(hero).unwrap().commands.is_empty());
         assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
-        assert_eq!(w.party_state.selection, [hero]);
+        assert_eq!(w.party_state.selection.ids(), [hero]);
     }
 
     /// GameModeExplore::HandleMessage_PerformDefaultActionOnTargetMessage 0x00713350 (0x0071336C, 0x0071337A): the selected
@@ -2565,7 +2565,7 @@ mod explore_mode_tests {
             primary(&mut w, id);
             assert!(w.get(hero).unwrap().commands.is_empty());
             assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
-            assert_eq!(w.party_state.selection, [hero]);
+            assert_eq!(w.party_state.selection.ids(), [hero]);
         }
     }
 
@@ -2577,7 +2577,7 @@ mod explore_mode_tests {
         primary(&mut w, hero);
         assert!(w.get(hero).unwrap().commands.is_empty());
         assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
-        assert_eq!(w.party_state.selection, [hero]);
+        assert_eq!(w.party_state.selection.ids(), [hero]);
     }
 
     /// The secondary action under the cursor, through `host`'s tables.
@@ -2650,7 +2650,7 @@ mod explore_mode_tests {
             secondary(&mut w, &Cursors::default(), id);
             assert!(w.get(hero).unwrap().commands.is_empty());
             assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
-            assert_eq!(w.party_state.selection, [hero]);
+            assert_eq!(w.party_state.selection.ids(), [hero]);
         }
     }
 
@@ -2661,9 +2661,9 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let member = bystander(&mut w, area);
-        restore_follower_state(&mut w, member, 1);
+        set_follower_state(&mut w, member, 1);
         let host = Cursors { talkers: vec![member] };
-        let selection = w.party_state.selection.clone();
+        let selection = w.party_state.selection.ids().to_vec();
         let queued = |w: &crate::world::World, c: u32| w.get(c).unwrap().commands.len();
         let before = (queued(&w, hero), queued(&w, member));
         for target in [member, hero] {
@@ -2671,7 +2671,7 @@ mod explore_mode_tests {
             assert_eq!((queued(&w, hero), queued(&w, member)), before, "{target}");
             assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
             assert_eq!(w.get(member).unwrap().creature.attack_target, None);
-            assert_eq!(w.party_state.selection, selection);
+            assert_eq!(w.party_state.selection.ids(), selection);
         }
     }
 
@@ -2739,7 +2739,7 @@ mod explore_mode_tests {
             secondary(&mut w, &Cursors::default(), id);
             assert!(w.get(hero).unwrap().commands.is_empty());
             assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
-            assert_eq!(w.party_state.selection, [hero]);
+            assert_eq!(w.party_state.selection.ids(), [hero]);
         }
     }
 
@@ -2750,16 +2750,16 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let member = bystander(&mut w, area);
-        restore_follower_state(&mut w, member, 1);
+        set_follower_state(&mut w, member, 1);
         let host = Cursors { talkers: vec![member] };
-        let selection = w.party_state.selection.clone();
+        let selection = w.party_state.selection.ids().to_vec();
         let queued = |w: &crate::world::World, c: u32| w.get(c).unwrap().commands.len();
         let before = (queued(&w, hero), queued(&w, member));
         for target in [member, hero] {
             secondary(&mut w, &host, target);
             assert_eq!((queued(&w, hero), queued(&w, member)), before, "{target}");
             assert_eq!(w.get(member).unwrap().creature.attack_target, None);
-            assert_eq!(w.party_state.selection, selection);
+            assert_eq!(w.party_state.selection.ids(), selection);
         }
     }
 
@@ -2786,8 +2786,8 @@ mod explore_mode_tests {
     fn two_selected(w: &mut crate::world::World, area: u32) -> (u32, u32) {
         let hero = w.hero();
         let second = bystander(w, area);
-        restore_follower_state(w, second, 1);
-        w.party_state.selection = vec![hero, second];
+        set_follower_state(w, second, 1);
+        w.party_state.selection.put(&[hero, second]);
         (hero, second)
     }
 
@@ -2833,7 +2833,7 @@ mod explore_mode_tests {
         bar_orders(&mut w, hero);
         perform(&mut w, gda(), npc, crate::gui::explore_actions::KIND_TALK, false);
         assert!(w.get(hero).unwrap().commands.is_empty());
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         perform(&mut w, gda(), npc, crate::gui::explore_actions::KIND_TALK, false);
         assert!(w.get(hero).unwrap().commands.is_empty());
     }
@@ -2903,9 +2903,9 @@ mod explore_mode_tests {
     fn perform_action_on_target_0x00712830_select_selects_the_target_alone() {
         let (mut w, area) = controlled_world();
         let member = bystander(&mut w, area);
-        restore_follower_state(&mut w, member, 1);
+        set_follower_state(&mut w, member, 1);
         perform(&mut w, gda(), member, crate::gui::explore_actions::KIND_SELECT, false);
-        assert_eq!(w.party_state.selection, [member]);
+        assert_eq!(w.party_state.selection.ids(), [member]);
     }
 
     /// 0x00712D57..0x00712D7C: kind 6 takes the target out of the selection (`CCParty::Deselect`), the rest kept.
@@ -2914,7 +2914,7 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let (hero, second) = two_selected(&mut w, area);
         perform(&mut w, gda(), second, crate::gui::explore_actions::KIND_DESELECT, false);
-        assert_eq!(w.party_state.selection, [hero]);
+        assert_eq!(w.party_state.selection.ids(), [hero]);
     }
 
     /// 0x00712C81..0x00712CD4: kind 8 on a placeable orders the first member to use it with its action for the third
@@ -3036,7 +3036,7 @@ mod explore_mode_tests {
                     assert!(w.get(m).unwrap().commands.is_empty(), "kind {kind}");
                     assert_eq!(w.get(m).unwrap().creature.attack_target, None);
                 }
-                assert_eq!(w.party_state.selection, [hero, second]);
+                assert_eq!(w.party_state.selection.ids(), [hero, second]);
             }
         }
     }

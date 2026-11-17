@@ -1,16 +1,15 @@
 //! The follower script commands' handlers (a follower's state, sub-state, lock, approval, the non-party followers, the would-be location), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::ai::ai_level::update_ai_level;
 use crate::game::commands::Location;
 use crate::game::party::approval::{
     for_script_get_follower_approval, for_script_set_follower_approval_description,
     for_script_set_follower_approval_enabled, modify_follower_approval, queue_approval_notice,
 };
 use crate::game::party::follower_info::{
-    for_script_get_follow_party_leader, for_script_set_follow_party_leader, for_script_set_follower_locked,
-    for_script_set_follower_sub_state, has_follower_entry,
+    for_script_get_follow_party_leader, for_script_get_follower_sub_state, for_script_is_follower_locked,
+    for_script_set_follow_party_leader, for_script_set_follower_locked, for_script_set_follower_sub_state,
 };
-use crate::game::party::membership::{ACTIVE, add_non_party_follower, get_party, pool};
+use crate::game::party::membership::{ACTIVE, add_non_party_follower, get_party, in_pool};
 use crate::game::party::selection::controlled;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
@@ -94,7 +93,7 @@ impl Functions<'_> {
         }
         modify_follower_approval(self.world, o, amount); // CALL 0x006311A0 at 0x00661142
         // IsInPartyPool (0x006316F0 at 0x0066115F): the pool list +0x244.
-        if notify && amount != 0 && pool(self.world).contains(&o) {
+        if notify && amount != 0 && in_pool(self.world, o) {
             queue_approval_notice(self.world, o, amount);
         }
         Ok(())
@@ -143,27 +142,13 @@ impl Functions<'_> {
 
     // RemoveNonPartyFollower 0x006613E0: handler (DAOLib dev/script_commands)
     pub(crate) fn remove_non_party_follower(&mut self, m: &mut Machine) -> Result<(), String> {
-        // RemoveNonPartyFollower (0x00631E00): only an id in the list does anything (0x00631E19): it leaves the list and
-        // the creature, where there is one, has UpdateAILevel run on it (0x00631E60: slot 0x154), so its level is
-        // chosen without the list's membership. It is not made inactive. Its LOD class +0x240 returning to 1 is the
-        // list's membership again (the band pass reads it so); the exe also clears the bool at +0xB70 and the
-        // model's unavailable levels (0x00631E79), and releases the party area slot, which move_marker.rs's
-        // per-update pass does. All of it only where the client has a party (`GetParty` 0x005D57C0 at 0x0066140B, the
-        // JZ at 0x00661412: `get_party`); with none, nothing.
+        // RemoveNonPartyFollower (0x00631E00, membership.rs), only where the client has a party (`GetParty` 0x005D57C0 at
+        // 0x0066140B, the JZ at 0x00661412: `get_party`); with none, nothing.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x006613F3
         if get_party(self.world).is_none() {
             return Ok(());
         }
-        // CALL 0x00631E00 at 0x0066141A
-        let list = &mut self.world.party_state.non_party;
-        if let Some(at) = list.iter().position(|&f| f == o) {
-            list.remove(at);
-            if let Some(c) = self.world.get_mut(o) {
-                c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_LEFT; // 0x00631E80
-                c.unavailable_levels = 0; // SetUnavailableLevels(0), 0x00631E79
-            }
-            update_ai_level(self.world, o); // slot 0x154, 0x00631E60
-        }
+        crate::game::party::membership::for_script_remove_non_party_follower(self.world, o); // CALL 0x00631E00 at 0x0066141A
         Ok(())
     }
 
@@ -229,8 +214,8 @@ impl Functions<'_> {
     /// and 0x0065EA1F: `get_party`); with none, 0 is pushed (`XOR ESI,ESI` at 0x0065E9F5).
     pub(crate) fn get_follower_sub_state(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = if get_party(self.world).is_some() && has_follower_entry(self.world, o) {
-            self.state(o, "follower_substate", 0)
+        let v = if get_party(self.world).is_some() {
+            for_script_get_follower_sub_state(self.world, o) // 0x006328E0
         } else {
             0
         };
@@ -244,8 +229,8 @@ impl Functions<'_> {
     /// `get_party`); with none, 0 is pushed (`XOR ESI,ESI` at 0x0065EAE5).
     pub(crate) fn is_follower_locked(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = if get_party(self.world).is_some() && has_follower_entry(self.world, o) {
-            self.state(o, "follower_locked", 0)
+        let v = if get_party(self.world).is_some() {
+            i32::from(for_script_is_follower_locked(self.world, o)) // 0x006329B0
         } else {
             0
         };
@@ -288,7 +273,6 @@ mod tests {
 
     use crate::game::combat::tests::call;
     use crate::game::party::approval::APPROVAL;
-    use crate::game::party::approval::approval_records;
     use crate::game::party::membership::AVAILABLE;
     use crate::game::party::membership::SUSPENDED;
     use crate::game::party::membership::UNAVAILABLE;
@@ -375,7 +359,10 @@ mod tests {
         w.destroy(party);
         assert_eq!(get_party(&w), None);
         call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(9)]);
-        assert_eq!(w.get(f).unwrap().state.get("follower_substate").copied(), Some(3));
+        assert_eq!(
+            crate::game::party::follower_info::record(&w, f).map(|r| r.sub_state),
+            Some(3)
+        );
     }
 
     /// 0x0065EA50 with a client party hands the object popped first (0x0065EA6E) and the int popped second (0x0065EA8C)
@@ -402,7 +389,10 @@ mod tests {
         let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
         let before = (pool(&w), members(&w), follower_state(&w, f));
         assert!(call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(6)]).is_empty());
-        assert_eq!(w.get(f).unwrap().state.get("follower_substate"), None);
+        assert_eq!(
+            crate::game::party::follower_info::record(&w, f).map(|r| r.sub_state),
+            None
+        );
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(0)]);
         assert_eq!((pool(&w), members(&w), follower_state(&w, f)), before);
     }
@@ -533,9 +523,15 @@ mod tests {
         w.destroy(party);
         assert_eq!(get_party(&w), None);
         call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(0)]);
-        assert_eq!(w.get(f).unwrap().state.get("follower_locked").copied(), Some(1));
+        assert_eq!(
+            crate::game::party::follower_info::record(&w, f).map(|r| i32::from(r.locked)),
+            Some(1)
+        );
         call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(hero), I(1)]);
-        assert_ne!(w.get(hero).unwrap().state.get("follower_locked").copied(), Some(1));
+        assert_ne!(
+            crate::game::party::follower_info::record(&w, hero).map(|r| i32::from(r.locked)),
+            Some(1)
+        );
     }
 
     /// 0x0065EB40 answers 0 (`XOR EAX,EAX` at 0x0065EBAE) and pushes nothing, with a party and without one: its two
@@ -679,9 +675,15 @@ mod tests {
         w.destroy(party);
         assert_eq!(get_party(&w), None);
         call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(f), I(1)]);
-        assert_eq!(w.get(f).unwrap().state.get("follow_party_leader").copied(), Some(0));
+        assert_eq!(
+            crate::game::party::follower_info::record(&w, f).map(|r| i32::from(r.follows_leader)),
+            Some(0)
+        );
         call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(hero), I(0)]);
-        assert_ne!(w.get(hero).unwrap().state.get("follow_party_leader").copied(), Some(0));
+        assert_ne!(
+            crate::game::party::follower_info::record(&w, hero).map(|r| i32::from(r.follows_leader)),
+            Some(0)
+        );
     }
 
     /// 0x0065EC30 answers 0 (`XOR EAX,EAX` at 0x0065EC9E) and pushes nothing, with a party and without one: its two
@@ -722,7 +724,7 @@ mod tests {
         let (r, stack) = remove_non_party_on(&mut w, &[I(7), O(dogs[0])]);
         assert_eq!(r, Ok(()));
         assert_eq!(stack, [I(7)]);
-        assert!(w.party_state.non_party.is_empty());
+        assert!(w.party_state.membership.non_party().is_empty());
     }
 
     /// 0x006613FC: the pop failing (an empty stack, an int where the object is) is 0xFFFFFD81, an error; the list stays.
@@ -733,7 +735,7 @@ mod tests {
         assert!(r.is_err());
         let (r, _) = remove_non_party_on(&mut w, &[I(dogs[0] as i32)]);
         assert!(r.is_err());
-        assert_eq!(w.party_state.non_party, dogs);
+        assert_eq!(w.party_state.membership.non_party(), dogs);
     }
 
     /// 0x0066140B-0x00661412: with no party ForScript_RemoveNonPartyFollower is not called: the follower stays listed, its
@@ -749,7 +751,7 @@ mod tests {
         let (r, stack) = remove_non_party_on(&mut w, &[O(dog)]);
         assert_eq!(r, Ok(()));
         assert!(stack.is_empty());
-        assert_eq!(w.party_state.non_party, [dog]);
+        assert_eq!(w.party_state.membership.non_party(), [dog]);
         let c = w.get(dog).unwrap();
         assert_eq!(c.lod_class, crate::rendering::model_lod_level::LOD_CLASS_PARTY);
         assert_eq!(
@@ -766,7 +768,7 @@ mod tests {
         let class = w.get(hero).unwrap().lod_class;
         for o in [hero, thing, OBJECT_INVALID, 9999] {
             assert!(call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(o)]).is_empty(), "{o}");
-            assert_eq!(w.party_state.non_party, dogs, "{o}");
+            assert_eq!(w.party_state.membership.non_party(), dogs, "{o}");
         }
         assert_eq!(w.get(hero).unwrap().lod_class, class);
     }
@@ -913,7 +915,10 @@ mod tests {
     fn set_follower_approval_description_0x00631290_writes_the_records_description() {
         let (mut w, hero, f) = approving(0);
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(1234)]);
-        assert_eq!(approval_records(&w), [(f as i32, 0, Some(1234))]);
+        assert_eq!(
+            crate::game::party::tests_support::approval_rows(&w),
+            [(f as i32, 0, Some(1234))]
+        );
     }
 
     /// A second call replaces the description: the last strref given is kept.
@@ -922,7 +927,10 @@ mod tests {
         let (mut w, hero, f) = approving(0);
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(1234)]);
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(77)]);
-        assert_eq!(approval_records(&w), [(f as i32, 0, Some(77))]);
+        assert_eq!(
+            crate::game::party::tests_support::approval_rows(&w),
+            [(f as i32, 0, Some(77))]
+        );
     }
 
     /// Only the description changes: the record's approval and its place in the list stay.
@@ -937,7 +945,7 @@ mod tests {
         assert_eq!(approval_of(&mut w, hero, f), [I(-40)]);
         assert_eq!(approval_of(&mut w, hero, g), [I(25)]);
         assert_eq!(
-            approval_records(&w),
+            crate::game::party::tests_support::approval_rows(&w),
             [(f as i32, -40, Some(6)), (g as i32, 25, Some(5))]
         );
     }
@@ -950,9 +958,15 @@ mod tests {
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(g), I(1)]);
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(3)]);
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(g), I(9)]);
-        assert_eq!(approval_records(&w), [(f as i32, 0, Some(3)), (g as i32, 0, Some(9))]);
+        assert_eq!(
+            crate::game::party::tests_support::approval_rows(&w),
+            [(f as i32, 0, Some(3)), (g as i32, 0, Some(9))]
+        );
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(g), I(11)]);
-        assert_eq!(approval_records(&w), [(f as i32, 0, Some(3)), (g as i32, 0, Some(11))]);
+        assert_eq!(
+            crate::game::party::tests_support::approval_rows(&w),
+            [(f as i32, 0, Some(3)), (g as i32, 0, Some(11))]
+        );
     }
 
     /// A record kept for an id no creature has is in the exe's list (+0x300) too: the match at 0x0063130C finds it and its
@@ -969,7 +983,10 @@ mod tests {
             SET_FOLLOWER_APPROVAL_DESCRIPTION,
             &[O(none as u32), I(88)],
         );
-        assert_eq!(approval_records(&w), [(f as i32, 10, None), (none, 0, Some(88))]);
+        assert_eq!(
+            crate::game::party::tests_support::approval_rows(&w),
+            [(f as i32, 10, None), (none, 0, Some(88))]
+        );
     }
 
     /// ISPARTYAIENABLED (0x0066AC60): `PartyTactics::Of` (0x007AD0D0) finds tactics for a pool member, active or at camp,
@@ -1074,7 +1091,7 @@ mod tests {
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(0)]);
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(0)]);
-        assert!(!w.get(f).unwrap().state.contains_key("approval_description"));
+        assert_eq!(crate::game::party::approval::approval_records(&w)[0].description, None);
         // Following outside the party: not for one in the pool; out of it, added and made
         // active. Removed, it stays active.
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(f)]), [I(0)]);
@@ -1084,7 +1101,7 @@ mod tests {
         assert!(w.get(f).unwrap().active);
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(f)]), [I(0)]);
         call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(f)]);
-        assert!(w.party_state.non_party.is_empty());
+        assert!(w.party_state.membership.non_party().is_empty());
         assert!(w.get(f).unwrap().active);
         // The heartbeat is kept until ended.
         call(&mut w, hero, INIT_HEARTBEAT, &[O(f), Value::Float(2.0)]);
@@ -1615,7 +1632,7 @@ mod tests {
         w.get_mut(hero).unwrap().area = area;
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
-        w.party_state.selection = Vec::new();
+        w.party_state.selection.put(&[]);
         assert_eq!(controlled(&w), crate::scripting::value::OBJECT_INVALID);
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
         assert_eq!(kept_location(&w, &got), Location::empty());

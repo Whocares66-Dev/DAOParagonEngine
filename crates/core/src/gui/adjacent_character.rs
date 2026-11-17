@@ -1,7 +1,7 @@
 //! `GUI::DragonAgeGUISystem::SelectAdjacentCharacter` and `GUICharacterRecord::OnShow`: the character screens'
 //! next and previous member.
 
-use crate::game::party::membership::members_in_order;
+use crate::game::party::membership::members;
 use crate::world::World;
 
 /// The follower state that lets the walk stop on an entry of -1 (`GetFollowerState` at 0x0060EFE4, `CMP EAX, 0x3` at
@@ -48,7 +48,7 @@ pub fn select_adjacent_character(world: &World, in_camp: bool, from: u32, next: 
     let members = if in_camp {
         crate::game::party::membership::pool(world)
     } else {
-        members_in_order(world)
+        members(world)
     };
     let summons = crate::game::party::party_bar::party_bar(world).summon_slots();
     adjacent_member(&members, from, next, &summons, |c| {

@@ -40,7 +40,7 @@ use crate::world::level::creature_spawn::DrawnAs;
 use bevy::prelude::*;
 use paragon_core::ai::ai_slice::get_microseconds;
 use paragon_core::game::creature_throttle::{UpdateThrottle, byte_0xcfc_set};
-use paragon_core::game::party::membership::members_in_order;
+use paragon_core::game::party::membership::members;
 use paragon_core::world::state::object::ObjectType;
 use std::collections::HashSet;
 
@@ -157,7 +157,7 @@ pub(crate) fn gate(
     let turned_on = std::mem::take(&mut world.0.shown_on);
     // `CCCreature::SetVisible` (0x006AA890) stores the throttle's accumulator on every change of the visible byte.
     let visible_changed = std::mem::take(&mut world.0.visible_changed);
-    let party: HashSet<u32> = members_in_order(&world.0).into_iter().collect();
+    let party: HashSet<u32> = members(&world.0).into_iter().collect();
     let mut flags = Vec::new();
     let mut pass = Vec::new();
     for (entity, object, gate, figure, drawn, ring) in &mut creatures {

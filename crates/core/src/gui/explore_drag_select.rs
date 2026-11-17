@@ -16,7 +16,7 @@ use crate::world::World;
 ///
 /// Left: the scratch vector reserved to 9 (0x007122DC-0x007122EB, freed at 0x00712431), never read; the `s_default`
 /// element for an index past the list (0x00712319), the index being under the list's own size (0x00712425); the skip of
-/// a member id with no creature (0x00712330), [`crate::game::party::membership::members_in_order`] holding only creatures that exist.
+/// a member id with no creature (0x00712330), [`crate::game::party::membership::members`] holding only creatures that exist.
 pub fn rebuild_drag_selection(
     world: &World,
     start: [i32; 2],
@@ -37,7 +37,7 @@ pub fn rebuild_drag_selection(
         })
     };
     let selected = crate::game::party::selection::selection(world);
-    crate::game::party::membership::members_in_order(world)
+    crate::game::party::membership::members(world)
         .into_iter()
         .filter(|&m| !world.creature_dead(m) && (in_box(m) || (inclusive && selected.contains(&m))))
         .collect()

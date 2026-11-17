@@ -310,7 +310,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             o.state.insert(key, value);
         }
         // The follower's locked flag, sub-state and follow flag (SavegameFollowerLocked, -SubState, -Follow), put back after
-        // `restore_follower_state` has cleared them (its renewed entry): scripts read them (commands 146 and 400).
+        // `set_follower_state` has cleared them (its renewed entry): scripts read them (commands 146 and 400).
         // They go through `ForScript_SetFollowerSubState`, `ForScript_SetFollowerLocked` and `ForScript_SetFollowPartyLeader`
         // (CALL 0x00632880 at 0x006BEC1B, CALL 0x00632950 at 0x006BEC55, CALL 0x00632A20 at 0x006BEC89), after this borrow.
         // The corpse's bag (+0x790) and clock (+0xC88, TimeSinceDeath), which the decay tick goes on adding to.
@@ -1384,15 +1384,8 @@ mod tests {
             ..Default::default()
         };
         apply_creature(&mut Functions::new(&mut world), id, &saved);
-        let o = world.get(id).unwrap();
-        assert_eq!(
-            (
-                o.state.get("follower_substate"),
-                o.state.get("follower_locked"),
-                o.state.get("follow_party_leader")
-            ),
-            (Some(&4), Some(&1), Some(&0))
-        );
+        let r = paragon_core::game::party::follower_info::record(&world, id).unwrap();
+        assert_eq!((r.sub_state, r.locked, r.follows_leader), (4, true, false));
     }
 
     /// 0x006BEC1B, 0x006BEC55 and 0x006BEC89: a creature outside the pool has no follower-map entry, so
@@ -1408,10 +1401,7 @@ mod tests {
             ..Default::default()
         };
         apply_creature(&mut Functions::new(&mut world), id, &saved);
-        let o = world.get(id).unwrap();
-        assert_eq!(o.state.get("follower_substate"), None);
-        assert_eq!(o.state.get("follower_locked"), None);
-        assert_eq!(o.state.get("follow_party_leader"), None);
+        assert_eq!(paragon_core::game::party::follower_info::record(&world, id), None);
     }
 
     /// 0x006BEEA1: the saved Controllable byte goes through ForScript_SetControllable (0x006A5F40): the flag is stored as

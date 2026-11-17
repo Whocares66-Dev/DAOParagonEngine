@@ -344,10 +344,8 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     if let Some(run) = param(&params, "run").and_then(Value::as_bool) {
         script.party_state.run = run;
     }
-    if let Some((o, on)) = follow
-        && let Some(c) = script.get_mut(o)
-    {
-        c.state.insert("follow_party_leader", on.into());
+    if let Some((o, on)) = follow {
+        paragon_core::game::party::follower_info::for_script_set_follow_party_leader(script, o, on);
     }
     if let Some((o, on)) = ai {
         paragon_core::game::party::party_ai::set_party_ai(script, o, on);
@@ -382,10 +380,11 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         .get(controlled)
         .map(|o| o.creature.perceived.clone())
         .unwrap_or_default();
-    let mut members = paragon_core::game::party::membership::members_in_order(script);
+    let mut members = paragon_core::game::party::membership::members(script);
     let outside: Vec<u32> = script
         .party_state
-        .non_party
+        .membership
+        .non_party()
         .iter()
         .copied()
         .filter(|m| !members.contains(m))
@@ -405,7 +404,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
                     "to": c.location.map(|l| l.position.to_array()), "player": c.player_issued })),
                 "queued": o.commands.len(),
                 "perceived": perceived.contains(&m),
-                "follow": o.state.get("follow_party_leader"),
+                "follow": paragon_core::game::party::follower_info::for_script_get_follow_party_leader(script, m),
                 "aiLevel": o.state.get("ai_level"),
             }))
         })

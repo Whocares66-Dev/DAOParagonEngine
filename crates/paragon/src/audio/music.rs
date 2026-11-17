@@ -207,7 +207,7 @@ fn regions(
     mut seen: Local<u64>,
 ) {
     let w = &world.0;
-    let switched = std::mem::replace(&mut *seen, w.party_state.selection_serial) != w.party_state.selection_serial;
+    let switched = std::mem::replace(&mut *seen, w.party_state.selection.serial()) != w.party_state.selection.serial();
     if music.regions.is_empty() || !listener.placed {
         return;
     }

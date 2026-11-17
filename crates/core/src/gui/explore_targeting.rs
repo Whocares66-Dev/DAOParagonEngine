@@ -115,7 +115,7 @@ impl super::Interface {
 /// `GameModeExplore::AutoLevelUpParty` (0x0070D760): the party members, in the party's order, that the mode's enter sends the
 /// auto level-up to: one that can level up (+0xB84) and whose auto level-up setting (the party data's, `GetAutoLevelUp`) is not 0.
 pub fn auto_level_up_party(world: &World) -> Vec<u32> {
-    crate::game::party::membership::members_in_order(world)
+    crate::game::party::membership::members(world)
         .into_iter()
         .filter(|o| {
             world.interface.can_level_up.contains(o) && world.interface.auto_level_up.get(o).is_some_and(|a| *a != 0)
@@ -156,7 +156,7 @@ pub fn valid_target(w: &crate::world::World, id: u32, target_type: i32) -> bool 
                 bit(TARGET_BODY)
             } else if !crate::gui::explore_actions::is_hostile(w, id) {
                 bit(TARGET_FRIENDLY)
-            } else if crate::game::party::membership::members_in_order(w).contains(&id) {
+            } else if crate::game::party::membership::members(w).contains(&id) {
                 bit(TARGET_PARTY_HOSTILE)
             } else {
                 bit(TARGET_HOSTILE)
@@ -1079,7 +1079,7 @@ mod tests {
             w.interface.can_level_up.insert(c);
             w.interface.auto_level_up.insert(c, 1);
         }
-        assert!(!crate::game::party::membership::members_in_order(&w).contains(&outsider));
+        assert!(!crate::game::party::membership::members(&w).contains(&outsider));
         assert_eq!(auto_level_up_party(&w), vec![m[0]]);
     }
 
@@ -1093,7 +1093,7 @@ mod tests {
         }
         assert_eq!(auto_level_up_party(&w), m);
         crate::game::party::membership::set_leader(&mut w, m[2]);
-        let order: Vec<u32> = crate::game::party::membership::members_in_order(&w)
+        let order: Vec<u32> = crate::game::party::membership::members(&w)
             .into_iter()
             .filter(|c| m.contains(c))
             .collect();
@@ -1160,7 +1160,7 @@ mod tests {
         let area = w.get(hero).map_or(0, |o| o.area);
         let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         crate::game::party::membership::set_follower_state(&mut w, hero, 1);
-        w.party_state.selection = vec![hero];
+        w.party_state.selection.put(&[hero]);
         crate::test_support::set_health(&mut w, hero, 10.0);
         crate::test_support::set_health(&mut w, other, 10.0);
         w.get_mut(hero).unwrap().state.insert("group", 0);
@@ -1231,7 +1231,7 @@ mod tests {
     fn valid_target_0x0070d550_a_hostile_party_member_needs_the_0x80_bit() {
         let (mut w, _, other) = with_controlled();
         crate::game::party::membership::set_follower_state(&mut w, other, 1);
-        assert!(crate::game::party::membership::members_in_order(&w).contains(&other));
+        assert!(crate::game::party::membership::members(&w).contains(&other));
         set_hostile_byte(&mut w, other, true);
         assert!(valid_target(&w, other, TARGET_PARTY_HOSTILE));
         assert!(!valid_target(&w, other, EVERY_BIT & !TARGET_PARTY_HOSTILE));
@@ -1448,7 +1448,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::new(-50.0, 0.0, 0.0));
-        w.party_state.selection = vec![me];
+        w.party_state.selection.put(&[me]);
         (w, area, me)
     }
 
@@ -2570,7 +2570,7 @@ mod tests {
     #[test]
     fn check_targeting_0x00711e80_no_controlled_creature_ends_the_aim() {
         let (mut w, _, me) = aimed_world();
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         assert_eq!(
             check(&mut w, Some((me, ABILITY))),
             (Some(crate::input::cursor::STANDARD), None)

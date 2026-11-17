@@ -118,7 +118,7 @@ pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::wor
     let flags = crate::game::effects::effects_flags(world, data, id);
     // `RefreshInputEffectGroups` (0x0069F200), called at 0x006BBDCB..0x006BBDD0 where the controlled creature (-1 with none) is this one.
     if crate::game::party::selection::controlled(world) == id {
-        world.party_state.input_group_refreshes.push(id);
+        world.party_state.selection.ask_input_group_refresh(id);
     }
     if let Some(bar) = world.interface.quickbars.get_mut(&id) {
         bar.locked = flags >> FLAG_QUICKBAR_LOCK_SHIFT & 1 != 0;
@@ -641,8 +641,8 @@ mod tests {
     fn pool_world() -> (World, u32, u32) {
         let (mut w, other) = setup();
         let hero = w.hero();
-        w.party_state.selection = vec![hero];
-        w.party_state.input_group_refreshes.clear();
+        w.party_state.selection.put(&[hero]);
+        crate::game::party::selection::take_input_group_refreshes(&mut w);
         w.interface.quickbars.insert(hero, Default::default());
         mark_effects_dirty(&mut w, hero);
         (w, hero, other)
@@ -752,9 +752,9 @@ mod tests {
     #[test]
     fn refresh_pool_member_state_0x006bbcb0_refreshes_input_groups_for_the_controlled_one_only() {
         let (mut w, hero, other) = pool_world();
-        crate::game::party::membership::restore_follower_state(&mut w, other, crate::game::party::membership::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut w, other, crate::game::party::membership::ACTIVE);
         assert!(crate::game::party::membership::in_pool(&w, other));
-        w.party_state.input_group_refreshes.clear();
+        crate::game::party::selection::take_input_group_refreshes(&mut w);
         mark_effects_dirty(&mut w, other);
         refresh_pool_member_state(&mut w, None, other);
         assert_eq!(attribute(&w, other, CAN_CHANGE_EQUIPMENT), Some(1), "a pool member");
@@ -1397,9 +1397,9 @@ mod tests {
     fn refresh_input_effect_groups_0x0069f200_is_asked_on_a_selection_and_a_controlled_refresh() {
         let (mut w, other) = setup();
         let hero = w.hero();
-        w.party_state.input_group_refreshes.clear();
+        crate::game::party::selection::take_input_group_refreshes(&mut w);
         // Nobody controlled (-1): the pool member's refresh does not ask.
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         mark_effects_dirty(&mut w, hero);
         refresh_pool_member_state(&mut w, None, hero);
         assert!(crate::game::party::selection::take_input_group_refreshes(&mut w).is_empty());
@@ -1476,7 +1476,7 @@ mod tests {
             1,
             crate::math::Vec3::ZERO,
         );
-        w.party_state.selection = vec![member];
+        w.party_state.selection.put(&[member]);
         let controlled = crate::game::party::selection::controlled(&w);
         assert!(!build_foot_down_sound_key(
             member == controlled,
@@ -1721,7 +1721,7 @@ mod tests {
     fn member(w: &mut World, at: Vec3) -> u32 {
         let area = w.get(w.hero()).unwrap().area;
         let m = w.add(ObjectType::Creature, "m", "", area, at);
-        w.get_mut(m).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(w, m, 1);
         m
     }
 
@@ -1768,7 +1768,7 @@ mod tests {
         }
         // A party member takes no ambient branch.
         enable(&mut w, AMBIENT_ENABLED);
-        w.get_mut(c).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut w, c, 1);
         assert!(!ambient_branch(&w, c));
     }
 
@@ -1776,9 +1776,7 @@ mod tests {
     fn party_at(w: &mut World, places: &[Vec3]) -> Vec<u32> {
         let hero = w.hero();
         w.get_mut(hero).unwrap().position = Vec3::new(1000.0, 1000.0, 0.0);
-        let members: Vec<u32> = places.iter().map(|&p| member(w, p)).collect();
-        w.party_state.joined = std::iter::once(hero).chain(members.iter().copied()).collect();
-        members
+        places.iter().map(|&p| member(w, p)).collect()
     }
 
     /// 0x00630138, 0x006301CC: the active list is walked from its first index; the first member within range is the one
@@ -1791,7 +1789,8 @@ mod tests {
             member_within_range_2d(&w, Vec3::ZERO, AMBIENT_RANGE_SQUARED),
             Some(m[0])
         );
-        w.party_state.joined = vec![w.hero(), m[1], m[0]];
+        // `SetPartyLeader` moves the second to the head of the list, before the first.
+        crate::game::party::membership::for_script_set_party_leader(&mut w, m[1]);
         assert_eq!(
             member_within_range_2d(&w, Vec3::ZERO, AMBIENT_RANGE_SQUARED),
             Some(m[1])
@@ -1818,22 +1817,6 @@ mod tests {
         assert_eq!(
             member_within_range_2d(&w, Vec3::ZERO, AMBIENT_RANGE_SQUARED),
             Some(m[1])
-        );
-    }
-
-    /// 0x00630187 `GetCreatureById` (0x005D58C0) answers null for an object that is no creature; 0x0063018E goes on to
-    /// the next member.
-    #[test]
-    fn find_member_within_range_2d_0x00630120_passes_over_an_id_that_is_no_creature() {
-        let (mut w, _) = setup();
-        let m = party_at(&mut w, &[Vec3::new(20.0, 0.0, 0.0)]);
-        let area = w.get(w.hero()).unwrap().area;
-        let thing = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
-        w.get_mut(thing).unwrap().state.insert("follower_state", 1);
-        w.party_state.joined = vec![w.hero(), thing, m[0]];
-        assert_eq!(
-            member_within_range_2d(&w, Vec3::ZERO, AMBIENT_RANGE_SQUARED),
-            Some(m[0])
         );
     }
 
@@ -1888,12 +1871,12 @@ mod tests {
     fn the_party_byte_is_made_in_the_statue_block_and_kept_by_a_statue() {
         let (mut w, c) = setup();
         let escort = member(&mut w, Vec3::ZERO);
-        w.get_mut(escort).unwrap().state.insert("follower_state", 0);
-        w.party_state.non_party.push(escort);
+        crate::game::party::membership::set_follower_state(&mut w, escort, 0);
+        crate::game::party::membership::add_non_party_follower(&mut w, escort);
         raise_update_events(&mut w, 16.0);
         assert!(party_byte(&w, escort) && !party_byte(&w, c));
         w.get_mut(c).unwrap().state.insert("statue", 1);
-        w.get_mut(c).unwrap().state.insert("follower_state", 1);
+        crate::game::party::membership::set_follower_state(&mut w, c, 1);
         raise_update_events(&mut w, 16.0);
         assert!(!party_byte(&w, c), "a statue's byte is not made again");
     }
@@ -1908,7 +1891,7 @@ mod tests {
         assert!(!party_byte(&w, m), "joined, not yet updated");
         raise_update_events(&mut w, 16.0);
         assert!(party_byte(&w, m));
-        w.get_mut(m).unwrap().state.insert("follower_state", 0);
+        crate::game::party::membership::set_follower_state(&mut w, m, 0);
         assert!(!crate::game::party::membership::in_party(&w, m));
         assert!(party_byte(&w, m), "left, not yet updated");
         raise_update_events(&mut w, 16.0);

@@ -282,7 +282,7 @@ pub const PLAYER_TAG: &str = "PLAYER";
 /// listener (0x007F02F0) and its switches (0x007F0620, includeInactive 1), every comparison exact:
 /// - `OWNER`: the conversation's owner; `PLAYER`: the party's leader (party +0x1E8, so the city gates' reserve answers for the
 ///   hero it stands in for, #297);
-/// - ten units or more beginning `HENCH`: through the active party in its order (+0x234, [`crate::game::party::membership::members_in_order`]):
+/// - ten units or more beginning `HENCH`: through the active party in its order (+0x234, [`crate::game::party::membership::members`]):
 ///   `HENCH:<tag>` is the first member from index 1 (the leader at 0 passed over) whose tag is `<tag>`; any other (the toolset's
 ///   `HENCHMAN_<n>`) the member at index `<n>` unless it is the owner (none then), the number read from the tenth unit on
 ///   (`ForScript_StringToInt`, 0 for none);
@@ -315,7 +315,7 @@ pub fn resolve_object_tag_at(
     let units: Vec<u16> = tag.encode_utf16().collect();
     // ResolveObjectTag 0x007F2D80: 0x007F2DFF `cmp eax, 9; jbe` (the length, +0x14), 0x007F2E08 `push 5` (StartsWith "HENCH").
     if units.len() > 9 && tag.starts_with("HENCH") {
-        let party = crate::game::party::membership::members_in_order(world);
+        let party = crate::game::party::membership::members(world);
         // ResolveObjectTag 0x007F2D80: 0x007F2E38 `push 5` (operator[]), 0x007F2E49 `cmp ax, 0x3a`; 0x007F2E55 `push 6` (substr).
         if units[5] == u16::from(b':') {
             let wanted = String::from_utf16_lossy(&units[6..]);
@@ -1965,7 +1965,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
-        world.party_state.selection = vec![hero];
+        world.party_state.selection.put(&[hero]);
         let home = if in_area { area } else { world.module() };
         let npc = world.add(ObjectType::Creature, "npc", "npc", home, at);
         (world, npc)
@@ -4327,7 +4327,7 @@ mod tests {
             alistair,
             crate::game::party::membership::ACTIVE,
         );
-        let party = crate::game::party::membership::members_in_order(&world);
+        let party = crate::game::party::membership::members(&world);
         assert_eq!(party.len(), 2);
         assert_eq!(speaker_of(&world, owner, "HENCH:gen00fl_alistair"), alistair);
         assert_eq!(speaker_of(&world, owner, "HENCHMAN_1"), party[1]);
@@ -4373,7 +4373,7 @@ mod tests {
     #[test]
     fn starts_with_0x004c2e50_is_true_for_the_prefix() {
         let (world, owner, follower, decoys) = starts_with_world(&["HENCHMAN_1"]);
-        assert_eq!(crate::game::party::membership::members_in_order(&world)[1], follower);
+        assert_eq!(crate::game::party::membership::members(&world)[1], follower);
         let found = resolve_object_tag(&world, "HENCHMAN_1", owner, false);
         assert_eq!(found, Some(follower));
         assert_ne!(found, Some(decoys[0]));
@@ -4651,11 +4651,7 @@ mod tests {
     fn apply_line_active_switches_0x007f0620_switches_through_the_creatures_set_active() {
         let (mut world, area, owner, _, b) = switch_world();
         let member = world.add(ObjectType::Creature, "m", "m", area, Vec3::new(4.0, 0.0, 0.0));
-        world
-            .get_mut(member)
-            .unwrap()
-            .state
-            .insert("follower_state", crate::game::party::membership::ACTIVE);
+        crate::game::party::membership::set_follower_state(&mut world, member, crate::game::party::membership::ACTIVE);
         world
             .get_mut(b)
             .unwrap()
@@ -7866,7 +7862,7 @@ mod conversation_tests {
     #[test]
     fn game_mode_update_runs_the_module_only_where_the_mode_allows() {
         let mut w = World::default();
-        w.party_state.selection = vec![w.hero()];
+        w.party_state.selection.put(&[w.hero()]);
         w.plot_actions.load_table([(1, 1)]);
         // Only a shown action counts down (UpdateCooldowns 0x006FC7B0 walks the shown list, 0x006FC7F2).
         w.plot_actions.set_state(1, 1);
@@ -8000,10 +7996,10 @@ mod conversation_tests {
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
         w.get_mut(hero).unwrap().active = true;
-        crate::game::party::membership::restore_follower_state(&mut w, hero, 1);
+        crate::game::party::membership::set_follower_state(&mut w, hero, 1);
         let member = crate::test_support::creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
-        crate::game::party::membership::restore_follower_state(&mut w, member, 1);
-        let order = crate::game::party::membership::members_in_order(&w);
+        crate::game::party::membership::set_follower_state(&mut w, member, 1);
+        let order = crate::game::party::membership::members(&w);
         let at = order
             .iter()
             .position(|&m| m == member)

@@ -1,6 +1,6 @@
 //! `CCParty::RebuildBar`: the party bar's slots as the interface reads them.
 
-use crate::game::party::membership::members_in_order;
+use crate::game::party::membership::members;
 use crate::game::party::selection::selection;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -44,7 +44,7 @@ pub fn party_bar(world: &World) -> PartyBar {
     use crate::game::creature_update::{IS_SUMMONED_CREATURE, SUMMONED_CREATURE_ID};
     let selection = selection(world);
     let mut bar = PartyBar::default();
-    for id in members_in_order(world) {
+    for id in members(world) {
         if bar.members.len() == BAR_SLOTS {
             break;
         }
@@ -87,7 +87,6 @@ impl PartyBar {
 // party asks for it (`GetFollowerWouldBeLocation` 0x00632640); when a follower sets off (`PartyFollow::ShouldMove`
 // 0x00760980, `PartyFollow::Update` 0x00760DC0); and a player's group move (`CCParty::MoveGroupTo` 0x006389F0).
 mod party_tests {
-    use crate::game::party::membership::restore_follower_state;
     use crate::game::party::party_bar::party_bar;
     use crate::game::party::tests_support::party_of;
     use crate::math::Vec3;
@@ -114,7 +113,7 @@ mod party_tests {
         // The selection holds the hero and the member left off the bar: only the hero is a slot.
         let off_bar = members[3];
         assert!(!party_bar(&w).members.contains(&off_bar));
-        w.party_state.selection = vec![hero, off_bar];
+        w.party_state.selection.put(&[hero, off_bar]);
         assert_eq!(party_bar(&w).selected, 1);
     }
 
@@ -124,10 +123,7 @@ mod party_tests {
     fn rebuild_bar_0x00635b60_fills_the_slots_in_the_partys_order() {
         let (mut w, members) = party_of(2, Vec3::new(0.0, -3.0, 0.0));
         let hero = w.hero();
-        assert_eq!(
-            party_bar(&w).members,
-            crate::game::party::membership::members_in_order(&w)
-        );
+        assert_eq!(party_bar(&w).members, crate::game::party::membership::members(&w));
         assert_eq!(party_bar(&w).members, vec![hero, members[0], members[1]]);
         crate::game::party::membership::set_leader(&mut w, members[1]);
         assert_eq!(party_bar(&w).members, vec![members[1], hero, members[0]]);
@@ -173,11 +169,11 @@ mod party_tests {
         let (mut w, members) = party_of(3, Vec3::new(0.0, -3.0, 0.0));
         let hero = w.hero();
         // The test world starts with its hero selected (`World::default`, `restore_selected`).
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         assert_eq!(party_bar(&w).selected, 0, "nothing selected");
-        w.party_state.selection = vec![members[2], hero, members[0]];
+        w.party_state.selection.put(&[members[2], hero, members[0]]);
         assert_eq!(party_bar(&w).selected, 3);
-        w.party_state.selection = vec![members[1]];
+        w.party_state.selection.put(&[members[1]]);
         assert_eq!(party_bar(&w).selected, 1);
     }
 
@@ -186,9 +182,9 @@ mod party_tests {
     fn rebuild_bar_0x00635b60_of_an_empty_party_is_empty() {
         let (mut w, _) = party_of(0, Vec3::new(0.0, -3.0, 0.0));
         let hero = w.hero();
-        restore_follower_state(&mut w, hero, crate::game::party::membership::UNAVAILABLE);
-        w.party_state.selection = vec![hero];
-        assert!(crate::game::party::membership::members_in_order(&w).is_empty());
+        w.create_party();
+        w.party_state.selection.put(&[hero]);
+        assert!(crate::game::party::membership::members(&w).is_empty());
         assert_eq!(party_bar(&w), crate::game::party::party_bar::PartyBar::default());
     }
 
@@ -216,7 +212,7 @@ mod party_tests {
             .unwrap()
             .state
             .insert(crate::game::creature_update::IS_SUMMONED_CREATURE, 1);
-        w.party_state.selection = vec![summoned];
+        w.party_state.selection.put(&[summoned]);
         let bar = party_bar(&w);
         assert_eq!(bar.members, vec![hero, members[1], members[2], members[3]]);
         assert_eq!(bar.summons.len(), 4);
@@ -273,16 +269,16 @@ mod party_tests {
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;
         let pet = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        w.party_state.selection = vec![pet];
+        w.party_state.selection.put(&[pet]);
         assert_eq!(party_bar(&w).selected, 0, "no slot carries it yet");
         w.get_mut(members[0])
             .unwrap()
             .state
             .insert(crate::game::creature_update::SUMMONED_CREATURE_ID, pet as i32);
         assert_eq!(party_bar(&w).selected, 1);
-        w.party_state.selection = vec![members[0], pet];
+        w.party_state.selection.put(&[members[0], pet]);
         assert_eq!(party_bar(&w).selected, 2);
-        w.party_state.selection = vec![hero];
+        w.party_state.selection.put(&[hero]);
         assert_eq!(party_bar(&w).selected, 1);
     }
 }

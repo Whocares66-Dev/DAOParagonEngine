@@ -1,28 +1,8 @@
-//! The party's `ScriptCommand` handlers, by number.
-
-use crate::scripting::commands::Functions;
-
-impl Functions<'_> {
-    pub(crate) fn state(&self, o: u32, key: &str, default: i32) -> i32 {
-        self.world
-            .get(o)
-            .and_then(|o| o.state.get(key))
-            .copied()
-            .unwrap_or(default)
-    }
-
-    pub(super) fn set_state(&mut self, o: u32, key: &'static str, v: i32) {
-        if let Some(o) = self.world.get_mut(o) {
-            o.state.insert(key, v);
-        }
-    }
-}
+//! The party's script commands, asked as a script asks them: their tests.
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::game::combat::tests::call;
-    use crate::game::party::approval::approval_records;
     use crate::game::party::approval::for_script_get_follower_approval;
     use crate::game::party::membership::ACTIVE;
     use crate::game::party::membership::AVAILABLE;
@@ -38,6 +18,7 @@ mod tests {
     use crate::game::party::tests_support::hero_and_follower;
     use crate::gui::interface_queues::take_approval_notices;
     use crate::math::Vec3;
+    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::GET_FOLLOWER_APPROVAL;
     use crate::scripting::commands::names::GET_FOLLOWER_STATE;
     use crate::scripting::commands::names::IS_FOLLOWER;
@@ -418,7 +399,10 @@ mod tests {
         let (r, stack) = set_description_on(&mut w, &[I(42), O(f)]);
         assert_eq!(r, Ok(()));
         assert!(stack.is_empty());
-        assert_eq!(approval_records(&w), [(f as i32, 0, Some(42))]);
+        assert_eq!(
+            crate::game::party::tests_support::approval_rows(&w),
+            [(f as i32, 0, Some(42))]
+        );
     }
 
     /// 0x00661288: either pop failing is 0xFFFFFD81, an error, and no description is written.
@@ -432,7 +416,10 @@ mod tests {
         // The int on top where the object is popped first.
         let (r, _) = set_description_on(&mut w, &[O(f), I(42)]);
         assert!(r.is_err());
-        assert_eq!(approval_records(&w), [(f as i32, 0, None)]);
+        assert_eq!(
+            crate::game::party::tests_support::approval_rows(&w),
+            [(f as i32, 0, None)]
+        );
     }
 
     /// 0x006612BA-0x006612C3: with no party nothing is written; the command answers 0.
@@ -444,7 +431,10 @@ mod tests {
         assert_eq!(get_party(&w), None);
         let (r, _) = set_description_on(&mut w, &[I(42), O(f)]);
         assert_eq!(r, Ok(()));
-        assert_eq!(approval_records(&w), [(f as i32, 30, None)]);
+        assert_eq!(
+            crate::game::party::tests_support::approval_rows(&w),
+            [(f as i32, 30, None)]
+        );
     }
 }
 
@@ -492,7 +482,7 @@ mod party_tests {
         let (r, stack) = add_non_party_on(&mut w, &[I(7), O(dog)]);
         assert_eq!(r, Ok(()));
         assert_eq!(stack, [I(7), I(1)]);
-        assert_eq!(w.party_state.non_party, [dog]);
+        assert_eq!(w.party_state.membership.non_party(), [dog]);
     }
 
     /// 0x00661390: the pop failing (an empty stack, an int where the object is) is 0xFFFFFD81, an error; nothing is pushed
@@ -506,7 +496,7 @@ mod party_tests {
         assert!(stack.is_empty());
         let (r, _) = add_non_party_on(&mut w, &[I(dog as i32)]);
         assert!(r.is_err());
-        assert!(w.party_state.non_party.is_empty());
+        assert!(w.party_state.membership.non_party().is_empty());
     }
 
     /// 0x006613A0-0x006613A7: with no party the backend is not called: the 0 set at 0x00661385 is pushed, the creature is
@@ -522,7 +512,7 @@ mod party_tests {
         let (r, stack) = add_non_party_on(&mut w, &[O(dog)]);
         assert_eq!(r, Ok(()));
         assert_eq!(stack, [I(0)]);
-        assert!(w.party_state.non_party.is_empty());
+        assert!(w.party_state.membership.non_party().is_empty());
         assert!(!w.get(dog).unwrap().is_active());
     }
 
@@ -540,7 +530,7 @@ mod party_tests {
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(hero)]), [I(0)]);
         // GetCreatureById answers null for an object that is no creature (0x006342F8): the area.
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(area)]), [I(0)]);
-        assert_eq!(w.party_state.non_party, [dog]);
+        assert_eq!(w.party_state.membership.non_party(), [dog]);
     }
 
     /// `SetPartyLeader` (0x00636180, script command 625): the talk table's gender is set from the new leader, female when its gender
@@ -626,7 +616,7 @@ mod party_tests {
     fn setcontrollable_0x00660ff0_uncontrollable_hands_control_on_controllable_only_sets_the_flag() {
         let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
         let hero = w.hero();
-        w.party_state.selection.clear();
+        w.party_state.selection.put(&[]);
         crate::game::party::selection::set_selection(&mut w, members[0], true);
         assert_eq!(crate::game::party::selection::controlled(&w), members[0]);
         call(&mut w, hero, SET_CONTROLLABLE, &[O(members[0]), I(1)]);

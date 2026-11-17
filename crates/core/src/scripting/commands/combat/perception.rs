@@ -41,7 +41,7 @@ impl Functions<'_> {
         let (o, _, _) = Self::pop_object_property(m, args)?;
         let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
         let yes = creature
-            && crate::game::party::membership::members_in_order(self.world)
+            && crate::game::party::membership::members(self.world)
                 .into_iter()
                 .any(|p| self.perceives_hostiles(p));
         m.push(Value::Int(yes.into()));

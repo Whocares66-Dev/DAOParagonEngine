@@ -87,7 +87,7 @@ pub(super) struct SelectionChanged;
 
 /// Sends [`SelectionChanged`] once for the selection edits core has made since the last frame.
 pub(super) fn announce_selection_change(mut world: ResMut<ScriptWorld>, mut changed: MessageWriter<SelectionChanged>) {
-    if std::mem::take(&mut world.0.party_state.selection_changed) {
+    if world.0.party_state.selection.take_changed() {
         changed.write(SelectionChanged);
     }
 }
