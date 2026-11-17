@@ -8,18 +8,13 @@
 //! answers 1 for an invalid one), or goes at once where the holder's immediate byte (+5) is set or the walk's callback drops
 //! it. Every query passes over an invalid effect; the list's top animation effect does not, until the list drops it.
 
-use super::{DURATION_TEMPORARY, EffectData};
+#[cfg(test)]
+use super::DURATION_TEMPORARY;
+use super::EffectData;
+#[cfg(test)]
+pub(super) use super::totals::{TYPE_ALPHA, TYPE_CAMERA_SHAKE, TYPE_MOVEMENT_RATE, TYPE_MOVEMENT_RATE_DEBUFF};
 use crate::scripting::commands::Functions;
 use crate::world::World;
-
-/// The type of a movement rate effect (the manager's table entry 9, `ApplyMovementRate` 0x007A0610).
-pub(super) const TYPE_MOVEMENT_RATE: i32 = 9;
-/// The type of an alpha effect (10, `ApplyAlpha` 0x007A06F0).
-pub(super) const TYPE_ALPHA: i32 = 10;
-/// The type of a movement rate debuff (11: the same handler, the product over 9 and 11).
-pub(super) const TYPE_MOVEMENT_RATE_DEBUFF: i32 = 11;
-/// The type of a camera shake (6, `ApplyCameraShake` 0x0079F300).
-pub(super) const TYPE_CAMERA_SHAKE: i32 = 6;
 
 /// One test of an effect, the exe's `EffectMatcher::*` (the function `0x00651810` and its kin).
 #[derive(Clone, Copy)]
@@ -200,7 +195,7 @@ impl Functions<'_> {
                 }
                 Walked::Drop
             }
-            Callback::Age => super::age_effect(self, holder, id, at), // PUSH 0x7A0B10 in `Update` 0x007A1500
+            Callback::Age => super::age::age_effect(self, holder, id, at), // PUSH 0x7A0B10 in `Update` 0x007A1500
             Callback::Apply => {
                 // The callback `ApplyAllEffects` pushes for the walk.
                 super::apply::apply_listed_effect(self, holder, id, at, events); // PUSH 0x7A0E30 at 0x007A1699
@@ -311,96 +306,6 @@ pub(super) fn place_of(world: &World, holder: u32, id: i32, at: usize) -> Option
         return Some(at);
     }
     o.effects.list.iter().position(|e| e.id == id)
-}
-
-/// The product of float 1 of the engine arguments of a holder's valid effects of a type, times `initial`, the effect whose id
-/// is `excluded` left out (`EffectsManager::GetEffectFloatProduct` 0x0079F910; an `excluded` of -1 leaves none out).
-pub(crate) fn effect_float_product(world: &World, holder: u32, kind: i32, initial: f32, excluded: i32) -> f32 {
-    let mut filter = EffectFilter::default()
-        .require(Test::Type(kind))
-        .require(Test::Invalid(false));
-    if excluded != -1 {
-        filter = filter.exclude(Test::Id(excluded));
-    }
-    world.get(holder).map_or(initial, |o| {
-        o.effects
-            .list
-            .iter()
-            .filter(|e| filter.matches_all(e))
-            .fold(initial, |product, e| product * engine_float_1(e))
-    })
-}
-
-/// `CDataArrays::GetFloat(1)` of the effect's engine arguments (+0x54: 0x00A5A250 at 0x0079F9F3), the multiplier a movement rate
-/// or alpha effect carries. A list too short answers 0.0 (`CDataArrays::GetFloat` returns `FLDZ` for an index past the end or no list, 0x00A5A279).
-fn engine_float_1(e: &EffectData) -> f32 {
-    e.engine.floats.get(1).copied().unwrap_or(0.0)
-}
-
-impl World {
-    /// The multipliers a holder's movement rate effects make, handed to holder slot 0x58 (`CCCreature::SetMovementSpeedMultiplier`
-    /// 0x006A3700: `FSTP [ECX + 0xA94]`, ECX the holder's base at creature +0x70, so the movement controller's speed multiplier
-    /// +0xD4, which `MovementController::GetSpeed` 0x00A63120 multiplies in: `crate::ai::movement::get_speed`); a holder of
-    /// another kind has the base's empty slot (0x00455850).
-    fn set_movement_rate(&mut self, holder: u32, rate: f32) {
-        if let Some(o) = self.get_mut(holder)
-            && o.kind == crate::world::state::object::ObjectType::Creature
-        {
-            o.creature.speed_multiplier = Some(rate);
-        }
-    }
-
-    /// Slot 0x5C (`SEffectsHolder::SetFadeScale` 0x00699F60, +0x94 of any object): the alpha scale its draw is multiplied by.
-    fn set_fade_scale(&mut self, holder: u32, alpha: f32) {
-        if let Some(o) = self.get_mut(holder) {
-            o.fade_scale = alpha;
-        }
-    }
-
-    /// The movement rate recomputed: the product over types 9 and 11, `initial` and `excluded` as the apply or remove gives them
-    /// (`ApplyMovementRate` 0x007A0610, `RemoveMovementRate` 0x007A0690).
-    fn recompute_movement_rate(&mut self, holder: u32, initial: f32, excluded: i32) {
-        let rate = effect_float_product(self, holder, TYPE_MOVEMENT_RATE, initial, excluded);
-        let rate = effect_float_product(self, holder, TYPE_MOVEMENT_RATE_DEBUFF, rate, excluded);
-        self.set_movement_rate(holder, rate);
-    }
-
-    /// The apply handlers of the native types that act on the holder's numbers, run by the apply (0x007A0E30) before the
-    /// effect is listed. The answer is the handler's: 0 for the effect to go on, 1 for it to be marked invalid and listed
-    /// (`ApplyCameraShake`: only a temporary shake is carried out, the host's `camera_shakes`).
-    pub(super) fn apply_native_numbers(&mut self, holder: u32, e: &EffectData) -> i32 {
-        match e.kind {
-            TYPE_MOVEMENT_RATE | TYPE_MOVEMENT_RATE_DEBUFF => {
-                // Both types share one handler (0x007A0610) that starts from this effect's own float.
-                self.recompute_movement_rate(holder, engine_float_1(e), e.id);
-                0
-            }
-            TYPE_ALPHA => {
-                let alpha = effect_float_product(self, holder, TYPE_ALPHA, engine_float_1(e), e.id);
-                self.set_fade_scale(holder, alpha);
-                0
-            }
-            TYPE_CAMERA_SHAKE if e.duration_type == DURATION_TEMPORARY => {
-                self.camera_shakes.push((holder, e.clone()));
-                0
-            }
-            TYPE_CAMERA_SHAKE => 1,
-            _ => 0,
-        }
-    }
-
-    /// The remove handlers of the same types (`RemoveMovementRate` 0x007A0690, `RemoveAlpha` 0x0079FA30): the product without
-    /// the effect, from 1.0.
-    pub(super) fn remove_native_numbers(&mut self, holder: u32, e: &EffectData) {
-        match e.kind {
-            TYPE_MOVEMENT_RATE | TYPE_MOVEMENT_RATE_DEBUFF => self.recompute_movement_rate(holder, 1.0, e.id),
-            TYPE_ALPHA => {
-                let alpha = effect_float_product(self, holder, TYPE_ALPHA, 1.0, e.id);
-                self.set_fade_scale(holder, alpha);
-            }
-            _ => {}
-        }
-    }
 }
 
 #[cfg(test)]
