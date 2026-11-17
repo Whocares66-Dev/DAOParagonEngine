@@ -254,6 +254,16 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
     if host.posed() {
         return Outcome::Done;
     }
+    // A step of no time calls no sub-action (`RunCurrentCommand` 0x0073CB60 passes each by while the time used, from 0, is
+    // not below the step's time) and still starts the queue's head when nothing is under way (`StepCommands` 0x0073D320
+    // starts it before the run): what the command does begins at the owner's next step that has time in it.
+    if update_ms <= 0.0 {
+        if cx.f.world.get(object).is_some_and(|o| o.current.is_none()) {
+            cx.f.world.start_next(object);
+            host.end_commands(cx.f.world, object);
+        }
+        return Outcome::Done;
+    }
     // Sub-action 12's second step (Talk 0x007A3700): the dialogue event, unless the scripts cleared the command since.
     if let Some(target) = host.parts().0.talk_due.take() {
         let talking =

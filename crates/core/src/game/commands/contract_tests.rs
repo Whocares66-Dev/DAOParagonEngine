@@ -513,9 +513,12 @@ impl Stage {
         }
     }
 
-    /// A living creature at `at` with a body.
+    /// A living creature at `at` with a body, its timer set as by an update behind it (`ObjectTimer::Update` 0x006FA1D0's
+    /// first branch), as every creature of a loaded area has: its first step here is told the frame's time, not the 0 ms
+    /// of a creature's very first update.
     pub(crate) fn creature(&mut self, at: Vec3) -> u32 {
         let c = creature(&mut self.w, self.area, 0, at);
+        self.w.slice.object_timer_update(c);
         set_health(&mut self.w, c, 10.0);
         self.bodies.insert(c, Bare::default());
         c
@@ -1485,10 +1488,9 @@ fn p7_what_follows_a_wait_runs_in_the_step_the_wait_runs_out() {
 /// and no sub-action is called, so a wait of 0 ms started in such a step answers only at the owner's next step and the
 /// command ends at the one after.
 #[test]
-#[ignore = "closed by the reshape: the runner's time rule (no sub-action called in a step of 0 ms) exists nowhere in carry_out/step.rs, which runs a new command's first sub-action whatever the step's time"]
 fn p7_a_step_of_no_time_calls_no_sub_action() {
     let (mut zero, z) = alone();
-    // The creature's first update sets its timer; the next, a frame of 0 ms, is told a timer step of 0.
+    // A frame, then a frame of 0 ms, whose step is told a timer step of 0.
     zero.frame(FRAME_MS);
     let draw = zero.cmd(z, COMMAND_UNSHEATHE_WEAPONS, &[]).remove(0);
     zero.give(z, &draw);
@@ -1591,10 +1593,11 @@ fn p10_a_wait_saved_under_way_goes_on_for_what_was_left_of_it() {
     let (mut loaded, d) = alone();
     loaded.w.load_commands(d, current.as_ref(), &queue, Some(subs));
     assert_eq!(loaded.current(d), WAIT, "current at once, with no step");
-    // 400 ms are left: the first update only sets the creature's timer.
+    // 400 ms are left: two steps of 100 and 300 ms reach them at most, and the end comes at a step after the one that
+    // reaches them.
     loaded.frame(100.0);
     loaded.frame(300.0);
-    assert!(loaded.completes(d).is_empty(), "300 of the 400 ms");
+    assert!(loaded.completes(d).is_empty(), "not ended within two steps");
     loaded.frame(100.0);
     loaded.frame(100.0);
     assert_eq!(loaded.completes(d), [(WAIT, SUCCESSFUL)]);
