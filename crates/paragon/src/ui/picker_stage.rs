@@ -818,7 +818,11 @@ fn crust(
                         None,
                         scale,
                     );
-                    effect.hold = true;
+                    // Placed held (`StageEntry::PlaceEffect` 0x00765F90, held mode 1); not crust-bound, it follows the
+                    // clone.
+                    effect.life = crate::render::vfx::playing::life_of(&effect.asset, true);
+                    effect.follows = (!crate::render::vfx::remote::crust_attached(&effect.asset))
+                        .then_some(effect.asset.row.fixed_orientation);
                     placed = Some(effect);
                 }
             }

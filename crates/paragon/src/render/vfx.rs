@@ -85,6 +85,7 @@ impl Plugin for VfxPlugin {
                 )
                     .chain(),
             )
+            .add_systems(PostUpdate, playing::follow_owners.before(TransformSystems::Propagate))
             .add_systems(
                 PostUpdate,
                 (simulate_emitters, light_effects, effect_sounds)

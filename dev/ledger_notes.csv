@@ -11564,7 +11564,6 @@ gog,decision,note
 0x0079d3c0,not-needed,LoadVFXTask::~LoadVFXTask: destructor or scalar deleting destructor: Rust ownership
 0x0079d530,replaced,"ECBase::ECDynArray<std::pair<unsigned int,CCVisualEffect *>>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0079d560,not-needed,"LoadVFXTask::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
-0x0079d580,replaced,"render/vfx/start.rs: an effect's nodes are children of its owner's entity, so Bevy's transform propagation places them; the no-model fallback is spawn_effect's position and facing"
 0x0079d780,replaced,"VfxManager::Find: an effect found by its id among the manager's list: an effect is an entity (render/vfx/start.rs), looked up by component"
 0x0079d810,replaced,"render/vfx/start.rs, render/vfx/playing.rs: an effect starts in its phase machine when spawn_visual makes it (no separate held state; inferred for a held conjure)"
 0x0079d850,replaced,"render/vfx/playing.rs: a clip's event 16 arms the bursts as the clip's step passes it (arm_bursts, TriggerEmitterBurst 0x00549800), with no event queue"
@@ -11578,7 +11577,6 @@ gog,decision,note
 0x0079e110,replaced,"ECBase::ECDynArray<std::pair<unsigned int,CCVisualEffect *>>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0079e1f0,not-needed,"CCVisualEffectPool::Grow: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x0079e2b0,not-needed,"CCVisualEffectPool::Acquire: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
-0x0079e3a0,not-needed,"event 13 is in no effect's clip: all 2,333 of the effects' events are id 16 (DAOLib EFFECTS.md, Events)"
 0x0079e460,replaced,VfxManager::ReleaseListedEffects: returns the listed effects to the pool: effects despawn when finished (render/vfx/playing.rs); no pool
 0x0079e4c0,replaced,"the effects of an object are the VisualEffect entities under its entity: a Bevy query, no manager list"
 0x0079e580,replaced,"an owner's effects are its entity's children, so they follow it; a figure's change redraws them (render/vfx/rings.rs)"

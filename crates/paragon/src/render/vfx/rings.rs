@@ -6,13 +6,12 @@ use crate::creature::update_gate::UpdateGate;
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::VfxAssets;
-use crate::render::vfx::playing::{VisualEffect, end, spawn_visual};
+use crate::render::vfx::playing::{VisualEffect, end, kept_life_of, spawn_visual};
 use crate::render::vfx::start::{LocationAnchor, spawn_effect};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::prelude::*;
-use paragon_core::rendering::visual_effect::DURATION;
-use paragon_core::{gui::GameMode, rendering::selection_ring};
+use paragon_core::{gui::GameMode, world::creature::selection_ring};
 
 /// On the effect that draws a creature's selection ring: the creature it stands under. The creature's
 /// [`Ring`] is the other end, so it goes with the effect (the effect's nodes are the creature's children, and a shape change
@@ -84,7 +83,7 @@ pub(crate) fn selection_rings(
     // The mode's slot 0x40: combat, or explore with the camera in the tactical view (0x0070B540).
     let mode = w.game_mode_controller.mode();
     let shown = matches!(mode, GameMode::Combat | GameMode::Explore)
-        && paragon_core::rendering::selection_ring::explore_mode_shows_rings(
+        && paragon_core::world::creature::selection_ring::explore_mode_shows_rings(
             mode == GameMode::Combat,
             camera.is_some_and(|c| c.is_on() && c.is_tactical_view()),
             // `Input::IsDown(0x3A)` (0x0070B573), input 58.
@@ -158,6 +157,9 @@ pub(crate) fn selection_rings(
         let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, &look, row, size) else {
             continue;
         };
+        // `SetSelectionVfx` (0x006A5F90) places the ring through `VfxManager::Place` on the creature: not crust-bound,
+        // it follows the creature (its rows are `FixedOrientation`, so it does not turn with it).
+        let follows = (!crate::render::vfx::remote::crust_attached(&asset)).then_some(asset.row.fixed_orientation);
         let mut effect = spawn_effect(
             &mut commands,
             &mut assets.meshes,
@@ -168,10 +170,8 @@ pub(crate) fn selection_rings(
             None,
             scale,
         );
-        effect.held = true;
-        if effect.asset.phases[DURATION].is_some() {
-            effect.phase = DURATION;
-        }
+        effect.life = kept_life_of(&effect.asset);
+        effect.follows = follows;
         spawn_visual(
             &mut commands,
             (
@@ -248,11 +248,8 @@ pub(crate) fn aim_ring(
         None,
         mark.scale * ratio,
     );
-    effect.held = true;
+    effect.life = kept_life_of(&effect.asset);
     effect.anchor = Some(anchor);
-    if effect.asset.phases[DURATION].is_some() {
-        effect.phase = DURATION;
-    }
     let entity = spawn_visual(&mut commands, Name::new(format!("vfx {} aim", mark.row)), effect);
     *placed = Some((entity, anchor, mark.row, mark.generation));
 }
