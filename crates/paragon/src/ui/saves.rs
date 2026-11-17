@@ -455,7 +455,7 @@ fn hero_class_id(t: &paragon_core::gui::tree::Tree) -> i32 {
     t.members
         .iter()
         .find(|m| m.id == t.hero)
-        .and_then(|m| m.attributes.get(&paragon_core::game::combat::ability::CURRENT_CLASS))
+        .and_then(|m| m.attributes.get(&paragon_core::game::abilities::gate::CURRENT_CLASS))
         .map_or(0, |a| a.1 as i32)
 }
 
@@ -1050,7 +1050,7 @@ mod tests {
         };
         member
             .attributes
-            .insert(paragon_core::game::combat::ability::CURRENT_CLASS, (2.0, 2.0));
+            .insert(paragon_core::game::abilities::gate::CURRENT_CLASS, (2.0, 2.0));
         tree.members.push(member);
         assert_eq!(hero_class_id(&tree), 2);
         tree.hero = 6;

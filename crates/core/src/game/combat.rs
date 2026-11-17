@@ -1,10 +1,8 @@
 //! Script functions of a creature in a fight (dev/plan.md, workstream 3): its health, mana and
-//! stamina and its other properties, its threat table, what it perceives, its cooldowns and
-//! abilities, its tactics, its weapons and its body. The fight itself is played by the host (attack.rs, ability.rs,
+//! stamina and its other properties, its threat table, what it perceives, its tactics, its weapons and its body. The fight itself is played by the host (attack.rs, ability.rs,
 //! melee_ring.rs, aoe.rs, decay.rs and body_bag.rs are its rules); the functions here answer from that state.
 
 use crate::math::{Quat, Vec3};
-pub mod abilities;
 pub mod ability;
 pub mod aoe;
 pub mod attack;
@@ -25,14 +23,14 @@ pub mod projectile;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::collections::{BTreeMap, HashMap};
-
 use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
-pub(crate) use crate::world::properties::{BASE, CURRENT, TOTAL};
+#[cfg(test)]
+pub(crate) use crate::world::properties::BASE;
+pub(crate) use crate::world::properties::{CURRENT, TOTAL};
 
 /// script.ldf's `PROPERTY_DEPLETABLE_HEALTH` and `PROPERTY_DEPLETABLE_MANA_STAMINA` (a creature
 /// has mana or stamina by its class, one property for both).
@@ -85,73 +83,6 @@ impl Default for CastRecord {
     }
 }
 
-/// A cooldown under way, the cooldown manager's entry for an ability and its item's tag (`CooldownEntry`, written by
-/// `CooldownManager::SetCooldown` 0x0071D630 and taken down by `CooldownManager::Tick` 0x0071C840).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Cooldown {
-    /// When it ends on the world's clock: the entry's remaining time (+0x24), which the tick takes the time off, kept as
-    /// its end so a creature's clock moves it on ([`crate::world::properties::tick_cooldowns`]).
-    pub end: f64,
-    /// The time it was set to (+0x20, 0x0071D67F), which the fraction left is measured against.
-    pub duration: f32,
-}
-
-impl Cooldown {
-    /// Its remaining seconds at `now`, none below 0 (the tick's floor, 0x0071C88A).
-    pub fn remaining(&self, now: f64) -> f64 {
-        (self.end - now).max(0.0)
-    }
-
-    /// The fraction of it left at `now` (+0x34): 1.0 as it is set (0x0071D691), then each tick's remaining time over the
-    /// duration where that is above 0, else 0 (`CooldownManager::Tick` 0x0071C8B0-0x0071C8DA).
-    pub fn fraction(&self, now: f64) -> f32 {
-        if 0.0 < self.duration {
-            self.remaining(now) as f32 / self.duration
-        } else {
-            0.0
-        }
-    }
-}
-
-/// `CooldownManager::SetCooldown` (0x0071D630, reached from `CCCreatureStats::SetCooldown` 0x0071DCE0): the entry for the
-/// ability and `tag` (`CooldownManager::Find` 0x0071C250, the tag without case) that is still on the creature's abilities'
-/// list (`Contains` at 0x0071D656) is set cooling for `duration` seconds, a time under 0 taken as 0 (0x0071D66E: a NaN is
-/// kept), its fraction left starting at 1.0; nothing without one. The list holds the ability's own entry, under an empty tag,
-/// for a creature that has the ability, and the item ability's instance for its item's tag (`AddOrUpdateInstance` 0x0062D760,
-/// [`crate::game::party::item_abilities`]); an ability taken away leaves its entry cooling but off that list (`Remove` 0x0071C7E0),
-/// so it is not set again. An entry already cooling is set anew, not added twice (0x0071D6A9).
-pub fn set_cooldown(world: &mut World, creature: u32, ability: i32, tag: &str, duration: f32) {
-    let tag = tag.to_ascii_lowercase();
-    let entry = match world.get(creature).filter(|c| c.kind == ObjectType::Creature) {
-        Some(c) if tag.is_empty() => c.abilities.contains(&ability),
-        Some(_) => world.party_state.item_abilities.get(&creature).is_some_and(|list| {
-            list.iter()
-                .any(|i| i.ability == ability && i.tag.eq_ignore_ascii_case(&tag))
-        }),
-        None => false,
-    };
-    if !entry {
-        return;
-    }
-    let duration = if duration < 0.0 { 0.0 } else { duration };
-    let end = world.now + f64::from(duration);
-    if let Some(c) = world.get_mut(creature) {
-        c.creature.cooldowns.insert((ability, tag), Cooldown { end, duration });
-    }
-}
-
-/// `ScriptBackend::ForScript_GetRemainingCooldown(ability, tag)` (0x0071CE60): the creature's cooldown manager
-/// (`CCCreatureStats::Cooldowns` 0x0071CA00, made on first asking, so never null) is searched for the entry under the
-/// ability and `tag` (`CooldownManager::Find` 0x0071C250: the ability exactly, the tag without case, the active list and
-/// then the cooling one), and its remaining time (+0x24, 0x0071CE7A) is the answer; 0 where there is none (0x0071CE85).
-/// The script command (0x0066A280), `CanUseAbility` (0x0071D126) and `GetAbilityList`'s cooldown filter (0x0071DA35) ask it.
-pub fn for_script_get_remaining_cooldown(creature: &CreatureData, ability: i32, tag: &str, now: f64) -> f64 {
-    creature
-        .cooldowns
-        .get(&(ability, tag.to_ascii_lowercase()))
-        .map_or(0.0, |c| c.remaining(now))
-}
-
 /// What a creature keeps of a fight and of its party life besides its properties.
 #[derive(Clone, Debug, Default)]
 pub struct CreatureData {
@@ -175,8 +106,6 @@ pub struct CreatureData {
     pub loaded: crate::game::end_shared::LoadedShots,
     /// Its threat table, the most hated first (threat.rs).
     pub threat: crate::game::combat::threat::ThreatTable,
-    /// Each ability's cooldown under way, by ability and its item's tag (lowercase).
-    pub cooldowns: HashMap<(i32, String), Cooldown>,
     /// What it perceives and what its perception keeps between updates (perception.rs).
     pub perception: crate::game::combat::perception::Perception,
     /// Its level as the interface last showed it (`Attributes[15]`'s Total, creature +0x528: `RefreshCreatureAttributes`
@@ -293,12 +222,6 @@ pub struct CreatureData {
     /// wants (`MovementController::GetSpeed` 0x00A63120, at 0x00A6319D; `crate::ai::movement::get_speed`). None until an
     /// effect writes it: the controller's own 1.0 ([`crate::ai::movement::SPEED_MULTIPLIER_INITIAL`]).
     pub speed_multiplier: Option<f32>,
-    /// The passives applied to its property modifiers, by ability, what each added
-    /// (properties.rs, `sync_passives`).
-    pub passives: BTreeMap<i32, Vec<(i32, f32)>>,
-    /// How many of its abilities want each animation tree (the stats' `animationTrees` map, name to count, kept for every
-    /// ability it holds, an empty name too): the first to come asks the tree applied, the last to go asks it removed.
-    pub tree_counts: HashMap<String, i32>,
     /// The `ApplyAnimationTree` calls that asked for, in order, which the host has not played (`AddAbility` 0x0071EAC0 kind 0,
     /// `RemoveAbility` 0x0071EF00 kind 2); the host drains it. Nothing in Paragon plays them yet.
     pub tree_orders: Vec<crate::world::properties::TreeOrder>,
@@ -309,14 +232,6 @@ pub struct CreatureData {
     /// `ApplyWieldModelTrees` (0x006B78D0) asked the body overlay's slot 0 (`SetBodyOverlayWeightSlot0(0.05)`, for an item whose
     /// EquippableSlots has bit 0x10) and the host has not yet asked it; the host takes it.
     pub wield_overlay_ask: bool,
-    /// Of those, the abilities whose passive is applied only for a weapon condition (a conditional row of passive_abilities,
-    /// which gives nothing for 0xFF): a save writes the modifiers without them (properties.rs, `save_to_struct`).
-    pub conditional_passives: std::collections::BTreeSet<i32>,
-    /// The weapon condition its conditional passives were last applied for (the stats' +0x1B8:
-    /// 1 one weapon, 2 weapon and shield, 4 two-handed, 8 dual melee, 16 ranged or staff, 0xFF
-    /// none; properties.rs, `passive_condition`); `None` before the first equip or unequip stands
-    /// for the 0xFF the stats' constructor stores (0x0071E940, `mov [esi+0x1b8],0xff` at 0x0071EA8F).
-    pub passive_condition: Option<i32>,
     /// Whether `ScaleEquippedItems` has scaled its items (the exe's ItemsScaled, +0xCC4, saved as
     /// SavegameCreatureItemsScaled): a later call with level 0 does nothing (items.rs).
     pub items_scaled: bool,
@@ -344,8 +259,7 @@ pub struct CreatureData {
 /// its conjure ([`set_conjuring`]); the cast itself is the host's (`Casting`), out of the script world's reach.
 pub(crate) const CONJURING: &str = "conjuring";
 
-/// Files the ability a creature's use is conjuring (none where it is not), for IsConjuring (731) and for the quickbar's
-/// `CanUseAbility` (its last test, 0x0071D15D: the ability being conjured is refused).
+/// Files the ability a creature's use is conjuring (none where it is not), for IsConjuring (731).
 pub fn set_conjuring(world: &mut World, o: u32, conjuring: Option<i32>) {
     if let Some(c) = world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
         match conjuring {
@@ -355,149 +269,12 @@ pub fn set_conjuring(world: &mut World, o: u32, conjuring: Option<i32>) {
     }
 }
 
-/// The ability a creature's use is conjuring, as the host filed it ([`set_conjuring`]).
-pub(crate) fn conjuring(world: &World, o: u32) -> Option<i32> {
-    world.get(o)?.state.get(CONJURING).copied().filter(|a| *a != 0)
-}
-
 /// An object's property of a value type, as `GetCreatureProperty` answers it, without
 /// properties.gda's rows at hand (properties.rs's stand-ins), for tests; the script functions
 /// have the rows (`Functions::property`).
 #[cfg(test)]
 pub(crate) fn property(o: &crate::world::state::object::Object, property: i32, kind: i32) -> f32 {
     crate::world::properties::get(&crate::world::properties::Rows::new(), o, property, kind)
-}
-
-/// The use conditions' talk-table reasons as 0x0071C310 writes them through its third argument (DAOLib
-/// dev/script_commands/abilities.md, CanUseConditionedAbility; dev/ABILITIES.md, "Why an ability is greyed").
-pub const REASON_RANGED: i32 = 222_425;
-pub const REASON_MELEE: i32 = 222_426;
-pub const REASON_SHIELD: i32 = 222_427;
-pub const REASON_DUAL: i32 = 315_522;
-pub const REASON_TWO_HANDED: i32 = 378_484;
-pub const REASON_APPEARANCE_GROUP: i32 = 383_166;
-pub const REASON_MODE: i32 = 311_941;
-
-/// Why a creature fails an ability's use conditions, as `ScriptBackend::ForScript_CanUseConditionedAbility` 0x0071C310
-/// tests them, for CanUseConditionedAbility (819) and for `CanUseAbility` (`kCCCreatureStats_CanUseAbility`, its fourth
-/// test; DAOLib dev/ABILITIES.md, "Why an ability is greyed"): those of abi_base's Conditions also in `asked`; none,
-/// passed. The answer is whether they pass and the talk-table reason 0x0071C310 leaves written through its third argument
-/// (abilities.md: 0x364D9 ranged 222425, 0x364DA melee, 0x364DB shield, 0x4D082 dual, 0x5C674 two-handed, 0x5D8BE group,
-/// 0x5D8BF to 0x5D8C1 class, 0x4BE85 mode): a failure's own, and on a pass the reason of a weapon test that failed before a
-/// later one passed (melee then shield with a shield and no weapon: 0x364DA; the exe writes each failure at once, 0x0071C41B,
-/// 0x0071C43A, 0x0071C458, and nothing clears it), which `CanUseAbility` 0x0071CE90 keeps when its cooldown refuses.
-///
-/// The weapon bits (melee 0x1, shield 0x2, ranged 0x4, dual weapons 0x40, two-handed 0x80) by the active set's main and
-/// off hand items' class (bitm_base `Type`, +0x6E0, ITEMS.md:517: 2 melee, 3 shield, 6 ranged; two-handed is
-/// `EquippableSlots == 1`, 0x00A664C0): ranged a ranged main hand, deciding alone; melee a melee weapon in either hand or
-/// an empty main hand; shield one in the off hand; dual a melee weapon in each; two-handed a two-handed melee weapon,
-/// failing at once. The bits each overwrite one flag, so the last tested decides, with its reason (melee and shield give
-/// shield's answer, as read; the order is the bits', abilities.md:8). So Pinning Shot (803, Conditions 4) without a bow
-/// is refused by its own row, 222425. The appearance-group bit (0x100): Condition_AppGroup & the appearance row's group
-/// (`CCCreatureAppearance::GetRestrictionGroup` 0x0071A210, row +0x9C) must be non-zero (the columns are apr_base's
-/// AppearanceRestrictionGroup, which `AppearanceEntry::Load` reads by its hash 0x9274062D into +0x9C, and
-/// abi_base's Condition_AppGroup by name [I: hash 0xC7E5BB24 is not matched to it]). The class bits (warrior 0x800, mage 0x200, rogue 0x400), when any is asked, need CurrentClass's
-/// (property 27) bit, another class passing: a warrior (1) 0x800 (0x0071C536, 0x0071C540, else 0x5D8BF), a mage (2) 0x200
-/// (0x0071C566, 0x0071C570, else 0x5D8C0), a rogue (3) 0x400 (0x0071C596, 0x0071C5A0, else 0x5D8C1). The mode bit (0x10): Condition_Mode, when non-zero,
-/// must be in the creature's active modal abilities (the +0xF8 vector, `CCCreatureStats::HasActiveModalAbility`
-/// 0x0066DD60 called at 0x0071C5F2). The tests in abilities.md's order: weapons, group (0x0071C4BA), class, mode
-/// (0x0071C5BC). Behind the target (0x8) the exe does not test (the scripts do).
-pub(crate) fn use_conditions(
-    world: &World,
-    data: Option<&dyn crate::world::game::Data>,
-    rows: &crate::world::properties::Rows,
-    o: u32,
-    ability: i32,
-    asked: i32,
-) -> (bool, Option<i32>) {
-    let column = |c: &str| data.and_then(|d| d.m2da_int(1, c, ability, "")).unwrap_or(0);
-    let mask = column("Conditions") & asked;
-    // The reason as the exe writes it through its third argument: each failed weapon test writes its own at once
-    // (0x0071C41B, 0x0071C43A, 0x0071C458), and a later test that passes does not take it back.
-    let mut written = None;
-    if mask == 0 {
-        return (true, written);
-    }
-    if mask & 0xC7 != 0 {
-        let (main, off, two_handed) = crate::game::items::hand_types(world, data, o);
-        let melee = |t: i32| t == 2;
-        if mask & 0x4 != 0 {
-            // Ranged decides alone (0x0071C3E0).
-            if main != 6 {
-                return (false, Some(REASON_RANGED));
-            }
-        } else {
-            let mut passed = true;
-            if mask & 0x1 != 0 {
-                passed = melee(main) || melee(off) || main == 0;
-                if !passed {
-                    written = Some(REASON_MELEE);
-                }
-            }
-            if mask & 0x2 != 0 {
-                passed = off == 3;
-                if !passed {
-                    written = Some(REASON_SHIELD);
-                }
-            }
-            if mask & 0x40 != 0 {
-                // 0x0071C44A: the off hand a melee weapon; 0x0071C44E: the main hand of the off hand's type.
-                passed = melee(off) && main == off;
-                if !passed {
-                    written = Some(REASON_DUAL);
-                }
-            }
-            if mask & 0x80 != 0 {
-                // 0x0071C467, 0x0071C47A: a two-handed melee main hand passes the weapons whatever the flag before it.
-                if !(melee(main) && two_handed) {
-                    return (false, Some(REASON_TWO_HANDED));
-                }
-                passed = true;
-            }
-            // 0x0071C4A4: the last flag decides.
-            if !passed {
-                return (false, written);
-            }
-        }
-    }
-    if mask & 0x100 != 0 {
-        let group = world
-            .get(o)
-            .and_then(|c| data.and_then(|d| d.m2da_int(2, "AppearanceRestrictionGroup", c.appearance, "")))
-            .unwrap_or(0);
-        if column("Condition_AppGroup") & group == 0 {
-            return (false, Some(REASON_APPEARANCE_GROUP));
-        }
-    }
-    // The class bits (0x0071C310's 0xE00 block): the class is property 27's BASE (0x0071B010, slot 5); a warrior
-    // (1) without 0x800 is refused 383167 (0x5D8BF), a mage (2) without 0x200 383168 (0x5D8C0), a rogue (3) without
-    // 0x400 383169 (0x5D8C1); any other class passes.
-    if mask & 0xE00 != 0 {
-        let class = world
-            .get(o)
-            .map_or(0.0, |c| crate::world::properties::get(rows, c, 27, BASE)) as i32;
-        if let Some(reason) = class_refusal(class, mask) {
-            return (false, Some(reason));
-        }
-    }
-    if mask & 0x10 != 0 {
-        let mode = column("Condition_Mode");
-        if mode != 0 && !world.get(o).is_some_and(|c| c.creature.modal.contains(&mode)) {
-            return (false, Some(REASON_MODE));
-        }
-    }
-    (true, written)
-}
-
-/// The class condition's refusal (`ForScript_CanUseConditionedAbility` 0x0071C310): the warrior's bit is 0x800, the
-/// mage's 0x200, the rogue's 0x400, each refused with its own string; another class is never refused.
-fn class_refusal(class: i32, mask: i32) -> Option<i32> {
-    match class {
-        1 if mask & 0x800 == 0 => Some(383_167),
-        2 if mask & 0x200 == 0 => Some(383_168),
-        3 if mask & 0x400 == 0 => Some(383_169),
-        _ => None,
-    }
 }
 
 /// Whether `a` and `b` are hostile, as the exe's IsObjectHostile (0x0064B900, DAOLib
@@ -565,18 +342,14 @@ impl Functions<'_> {
     /// 0x0071A369 and 0x0071A411) for an index outside the vector. The walk's bound is the vector's own size
     /// (0x0067D390, asked again each turn), so the index is always inside it and the game never takes that branch.
     pub(crate) fn count_abilities(&self, o: u32, kind: i32, gui: i32) -> i32 {
+        use crate::game::abilities::held::AbilityType;
         let Some(c) = self.world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
             return 0;
         };
         let data = self.data;
-        let type_of = |a: i32| data.and_then(|d| d.m2da_int(1, "AbilityType", a, ""));
-        let held: Vec<i32> = match kind {
-            0 => [abilities::TALENT, abilities::SPELL, abilities::SKILL, abilities::ITEM]
-                .into_iter()
-                .flat_map(|k| c.abilities.of_type(k, type_of))
-                .collect(),
-            abilities::TALENT..=abilities::ITEM => c.abilities.of_type(kind, type_of),
-            _ => c.abilities.of_type(abilities::TALENT, type_of),
+        let held: Vec<i32> = match AbilityType::of_number(kind) {
+            None => c.abilities.iter().copied().collect(),
+            Some(kind) => c.abilities.of_type(kind).to_vec(),
         };
         let counted = |a: i32| {
             gui == 0
@@ -613,7 +386,7 @@ impl Functions<'_> {
         ability_open(
             d,
             level,
-            |id| world.get(o).is_some_and(|c| c.abilities.contains(&id)),
+            |id| world.get(o).is_some_and(|c| c.abilities.holds(id)),
             |p| bases.get(&p).copied().unwrap_or(0.0),
             ability,
         )
@@ -639,7 +412,7 @@ impl Functions<'_> {
     /// passed.
     pub(crate) fn conditions_met(&mut self, o: u32, ability: i32, asked: i32) -> bool {
         let rows = self.property_rows();
-        use_conditions(self.world, self.data, &rows, o, ability, asked).0
+        crate::game::abilities::gate::use_conditions(self.world, self.data, &rows, o, ability, asked).0
     }
 }
 

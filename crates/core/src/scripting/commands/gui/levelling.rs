@@ -58,37 +58,31 @@ impl Functions<'_> {
         // of a type removed, by abi_base's AbilityType: 0 for the vectors of talents, spells and skills (1 to 3, the
         // vector of 4 skipped: 0x0071F18B), 1 to 3 that one alone; any other kind nothing (0x0071F17C: the loop
         // starts and ends at 0). Each vector is emptied from its front by `RemoveAbility(ability, type, 0, 1)` (0x0071EF00,
-        // the call at 0x0071F1D0), the abilities in the order given ([`crate::game::combat::abilities`]); the creature must
-        // be a creature (0x0066A126), the vectors emptied by `ForScript_CharGen_ClearAbilityList` (the call at 0x0066A141). With no tables at hand an ability's vector is not known and it is kept.
+        // the call at 0x0071F1D0), the abilities in the order given ([`crate::game::abilities::held`]); the creature must
+        // be a creature (0x0066A126), the vectors emptied by `ForScript_CharGen_ClearAbilityList` (the call at 0x0066A141).
         let o = m.pop_object()?;
         // CHARGEN_CLEARABILITYLIST 0x0066A0D0: the kind is popped for more than 1 argument alone (`CMP argc,1 / JLE`
         // at 0x0066A106), else 0.
         let kind = if args > 1 { m.pop_int()? } else { 0 };
-        let vectors: &[i32] = match kind {
-            0 => &[1, 2, 3],
-            1 => &[1],
-            2 => &[2],
-            3 => &[3],
+        use crate::game::abilities::held::AbilityType;
+        let vectors: &[AbilityType] = match kind {
+            0 => &[AbilityType::Talent, AbilityType::Spell, AbilityType::Skill],
+            1 => &[AbilityType::Talent],
+            2 => &[AbilityType::Spell],
+            3 => &[AbilityType::Skill],
             _ => &[],
         };
-        let data = self.data;
-        let kind_of = |a: i32| data.and_then(|d| d.m2da_int(1, "AbilityType", a, ""));
-        let vector_of = |a: i32| crate::game::combat::abilities::list_of(kind_of(a)); // `GetAbilityVector`, CALL 0x0071F190
         if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
             for &vector in vectors {
-                let held: Vec<i32> = self
-                    .world
-                    .get(o)
-                    .map(|c| {
-                        c.abilities
-                            .iter()
-                            .copied()
-                            .filter(|&a| vector_of(a) == Some(vector))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                for ability in held {
-                    crate::world::creature::setters::remove_ability(self, o, ability); // CALL 0x0071EF00 at 0x0071F1D0
+                // The list's first ability removed until the list is empty (the call at 0x0071F1D0).
+                while let Some(&ability) = self.world.get(o).and_then(|c| c.abilities.of_type(vector).first()) {
+                    self.remove_ability(
+                        o,
+                        ability,
+                        vector,
+                        "",
+                        crate::game::abilities::giving::Removal::CharGenClear,
+                    );
                 }
             }
         }

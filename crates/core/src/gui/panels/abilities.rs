@@ -24,7 +24,7 @@
 //! The lists are made as the level-up's are (paragon-core's `ability_chains`, the one rule), in spellbook mode, for the
 //! creature selected, ahead of the movie's read (`gui::levelup_chains`).
 
-use crate::game::combat::abilities::{SKILL, SPELL, TALENT};
+use crate::game::abilities::held::{SKILL, SPELL, TALENT};
 use crate::gui::tree::{Screen, Tree};
 use crate::gui::views::Member;
 
@@ -88,7 +88,7 @@ pub fn get(tree: &Tree, path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::combat::abilities::SKILL;
+    use crate::game::abilities::held::SKILL;
     use crate::gui::views::Member;
 
     fn member(class_has_mana: bool) -> Member {

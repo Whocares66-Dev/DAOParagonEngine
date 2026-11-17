@@ -617,7 +617,7 @@ impl Functions<'_> {
                 self.replay_item_effects(item); // CALL EDX at 0x006C1864
             }
         }
-        self.weapons_changed(creature); // CALL 0x006C18A8
+        self.reapply_passives_for_weapons(creature); // CALL 0x006C18A8
         // The event is gated on the item's +0x5D0 (DAOLib dev/ITEMS.md, "EVENT_TYPE_EQUIP"): made ammunition raises none.
         if self.is_made(item) {
             return;
@@ -743,18 +743,13 @@ impl Functions<'_> {
 
     /// `CCCreatureStats::HasAbility(3036, 1)` as `CanEquipItemInSlot` asks it (0x006AF733): the type given (1, pushed at
     /// 0x006AF72A) is taken as it is (`GetAbilityType` 0x00719990 reads abi_base only for a type of 0), so only the talents'
-    /// vector is searched (0x007199D0). The ability is in that vector where the creature has it and abi_base's
-    /// `AbilityType` puts it there ([`list_of`](crate::game::combat::abilities::list_of)).
+    /// list is searched (0x007199D0).
     fn has_heavy_off_hand_talent(&self, creature: u32) -> bool {
-        use crate::game::combat::abilities::{TALENT, list_of};
-        let kind = self
-            .data
-            .and_then(|d| d.m2da_int(crate::TABLE_ABILITIES, "AbilityType", HEAVY_OFF_HAND_ABILITY, ""));
-        list_of(kind) == Some(TALENT)
-            && self
-                .world
-                .get(creature)
-                .is_some_and(|o| o.abilities.contains(&HEAVY_OFF_HAND_ABILITY))
+        self.world.get(creature).is_some_and(|o| {
+            o.abilities
+                .of_type(crate::game::abilities::held::AbilityType::Talent)
+                .contains(&HEAVY_OFF_HAND_ABILITY)
+        })
     }
 
     /// `Equipment::FindLocationFor` (0x00797EC0): the slot an item chooses for itself, the first of the equipment's
@@ -1162,7 +1157,7 @@ impl Functions<'_> {
         if let Some(o) = self.world.get_mut(creature) {
             o.state.insert(crate::world::state::object::WEAPON_SET, next);
         }
-        self.weapons_changed(creature);
+        self.reapply_passives_for_weapons(creature);
     }
 
     /// `GetItemInEquipSlot`: for the main hand a natural weapon (BITE) first; the engine's made ammunition (item

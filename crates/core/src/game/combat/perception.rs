@@ -914,12 +914,12 @@ pub fn refresh_survival(world: &mut World, data: Option<&dyn crate::world::game:
             continue;
         }
         let Some(o) = world.get(m) else { continue };
-        if let Some(r) = (1..=4).rev().find(|r| o.abilities.contains(&(SURVIVAL_ABILITY + r))) {
+        if let Some(r) = (1..=4).rev().find(|r| o.abilities.holds(SURVIVAL_ABILITY + r)) {
             rank = rank.max(r);
         }
         max_level =
             max_level.max(crate::world::properties::property(world, m, 15, crate::world::properties::TOTAL) as i32);
-        darkspawn |= o.abilities.contains(&SENSE_DARKSPAWN);
+        darkspawn |= o.abilities.holds(SENSE_DARKSPAWN);
     }
     // The tables are static: the rows are read where the host has them and kept for the callers that have none
     // (the party's own joins from the host, a screen's).
@@ -3629,7 +3629,9 @@ mod tests {
         let hero = w.hero();
         let h = w.get_mut(hero).unwrap();
         h.properties.insert((15, crate::world::properties::BASE), level);
-        h.abilities.extend(abilities.iter().copied());
+        for a in abilities.iter().copied() {
+            h.abilities.give(crate::game::abilities::held::AbilityType::Talent, a);
+        }
         refresh_survival(w, Some(&SURVIVAL_ROWS));
     }
 
@@ -3657,12 +3659,20 @@ mod tests {
         assert_eq!((s.rank, s.detect), (1, 8));
         assert!((s.range - 42.6).abs() < 0.01);
         let hero = w.hero();
-        w.get_mut(hero).unwrap().abilities.extend([100_053, 100_052]);
+        for a in [100_053, 100_052] {
+            w.get_mut(hero)
+                .unwrap()
+                .abilities
+                .give(crate::game::abilities::held::AbilityType::Talent, a);
+        }
         refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         let s = survival(&w);
         assert_eq!((s.rank, s.detect), (3, 12));
         assert!((s.range - 60.35).abs() < 0.01);
-        w.get_mut(hero).unwrap().abilities.add_ability(100_054);
+        w.get_mut(hero)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, 100_054);
         refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         let s = survival(&w);
         assert!(s.appear_every_update && s.range == 71.0 && s.detect == 10_010);
@@ -3679,7 +3689,9 @@ mod tests {
             (crate::game::creature_update::LEVEL, crate::world::properties::BASE),
             level,
         );
-        o.abilities.extend(abilities.iter().copied());
+        for a in abilities.iter().copied() {
+            o.abilities.give(crate::game::abilities::held::AbilityType::Talent, a);
+        }
         w.set_dead_for_test(m, false);
         m
     }
@@ -3809,7 +3821,10 @@ mod tests {
         refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         let s = survival(&w);
         assert!(s.darkspawn && s.rank == 2);
-        w.get_mut(m).unwrap().abilities.retain(|&a| a != SENSE_DARKSPAWN);
+        w.get_mut(m)
+            .unwrap()
+            .abilities
+            .take(crate::game::abilities::held::AbilityType::Talent, SENSE_DARKSPAWN);
         refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         assert!(!survival(&w).darkspawn);
     }
@@ -3825,7 +3840,7 @@ mod tests {
         w.get_mut(hero)
             .unwrap()
             .abilities
-            .retain(|&a| a != SURVIVAL_ABILITY + 4);
+            .take(crate::game::abilities::held::AbilityType::Talent, SURVIVAL_ABILITY + 4);
         refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         let s = survival(&w);
         assert_eq!((s.rank, s.detect, s.appear_every_update), (0, -1, false));
@@ -3841,7 +3856,7 @@ mod tests {
         w.get_mut(hero)
             .unwrap()
             .abilities
-            .retain(|&a| a != SURVIVAL_ABILITY + 3);
+            .take(crate::game::abilities::held::AbilityType::Talent, SURVIVAL_ABILITY + 3);
         refresh_survival(&mut w, Some(&SURVIVAL_ROWS));
         assert_eq!(survival(&w), Survival::default());
     }

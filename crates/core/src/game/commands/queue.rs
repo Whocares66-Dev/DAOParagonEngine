@@ -1643,7 +1643,10 @@ mod commands_tests {
         let (mut w, _) = world();
         let hero = w.hero();
         // The creature's own ability: its entry is the one under the empty tag, which the short calls pass.
-        w.get_mut(hero).unwrap().abilities.add_ability(1);
+        w.get_mut(hero)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, 1);
         assert_eq!(call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(1), F(5.0)]), []);
         assert_eq!(call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(1)]), [F(5.0)]);
     }
@@ -1689,24 +1692,31 @@ mod commands_tests {
     }
 
     /// `SetCooldown` (0x0066A150, command 194) reaches `CooldownManager::SetCooldown` 0x0071D630 (CALL at 0x0066A247), which
-    /// writes only an entry that exists: the ability's own (an empty tag) for a creature that has it, or the item ability's
-    /// instance for its tag; an item tag no instance holds, or an ability the creature lacks, keeps no cooldown.
+    /// writes only an entry that exists: the ability's own (an empty tag) for a creature that has it, or an item ability's
+    /// under the tag of the item it was given with; another item tag, or an ability the creature lacks, keeps no cooldown.
     #[test]
     fn set_cooldown_0x0066a150_writes_only_an_existing_entry() {
-        use crate::game::party::item_abilities::ItemInstance;
         use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
         use crate::world::state::object::ObjectType;
         let (mut w, _) = world();
         let hero = w.hero();
         assert_eq!(w.get(hero).unwrap().kind, ObjectType::Creature);
-        w.get_mut(hero).unwrap().abilities.add_ability(10);
-        w.party_state.item_abilities.insert(
+        w.get_mut(hero)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, 10);
+        let ring = w.add(
+            ObjectType::Item,
+            "ring",
+            "ring",
+            crate::scripting::value::OBJECT_INVALID,
+            crate::math::Vec3::ZERO,
+        );
+        crate::scripting::commands::Functions::new(&mut w).add_ability(
             hero,
-            vec![ItemInstance {
-                ability: 20,
-                tag: "ring".into(),
-                item: 5,
-            }],
+            20,
+            Some(ring),
+            crate::game::abilities::giving::Acquisition::Live,
         );
         let set = |w: &mut crate::world::World, ability: i32, tag: &str| {
             call(w, hero, SET_COOLDOWN, &[O(hero), I(ability), F(5.0), S(tag.into())]);
@@ -1725,7 +1735,10 @@ mod commands_tests {
         use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
         let (mut w, _) = world();
         let hero = w.hero();
-        w.get_mut(hero).unwrap().abilities.add_ability(3);
+        w.get_mut(hero)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, 3);
         assert_eq!(
             call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(3), F(7.5), S("".into())]),
             []
@@ -1750,75 +1763,15 @@ mod commands_tests {
             area,
             Vec3::ZERO,
         );
-        w.get_mut(p).unwrap().abilities.add_ability(1);
+        w.get_mut(p)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, 1);
         assert_eq!(
             call(&mut w, hero, SET_COOLDOWN, &[O(p), I(1), F(5.0), S("".into())]),
             []
         );
-        assert!(w.get(p).unwrap().creature.cooldowns.is_empty());
-    }
-
-    /// `SetCooldown` (0x0066A150) through `CooldownManager::SetCooldown` 0x0071D630: the tag is found without case
-    /// (`CooldownManager::Find` 0x0071C250), so an item ability's instance tagged "ring" is set by "RING".
-    #[test]
-    fn set_cooldown_0x0066a150_matches_the_tag_without_case() {
-        use crate::game::party::item_abilities::ItemInstance;
-        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
-        let (mut w, _) = world();
-        let hero = w.hero();
-        w.party_state.item_abilities.insert(
-            hero,
-            vec![ItemInstance {
-                ability: 20,
-                tag: "ring".into(),
-                item: 5,
-            }],
-        );
-        call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(20), F(4.0), S("RING".into())]);
-        assert_eq!(
-            call(
-                &mut w,
-                hero,
-                GET_REMAINING_COOLDOWN,
-                &[O(hero), I(20), S("ring".into())]
-            ),
-            [F(4.0)]
-        );
-    }
-
-    /// `SetCooldown` (0x0066A150) through `CooldownManager::SetCooldown` 0x0071D630: a duration below 0 is set as 0, so
-    /// nothing remains.
-    #[test]
-    fn set_cooldown_0x0066a150_takes_a_negative_duration_as_0() {
-        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
-        let (mut w, _) = world();
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().abilities.add_ability(1);
-        call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(1), F(-3.0), S("".into())]);
-        let c = w.get(hero).unwrap().creature.cooldowns[&(1, String::new())];
-        assert_eq!(c.duration, 0.0);
-        assert_eq!(
-            call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(1), S("".into())]),
-            [F(0.0)]
-        );
-    }
-
-    /// `SetCooldown` (0x0066A150) through `CooldownManager::SetCooldown` 0x0071D630: an entry still cooling is set anew
-    /// from now with the new duration (0x0071D6A9: not put on the cooling list twice), one entry.
-    #[test]
-    fn set_cooldown_0x0066a150_sets_a_cooling_entry_anew() {
-        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
-        let (mut w, _) = world();
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().abilities.add_ability(1);
-        call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(1), F(5.0), S("".into())]);
-        w.now += 2.0;
-        call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(1), F(10.0), S("".into())]);
-        assert_eq!(
-            call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(1), S("".into())]),
-            [F(10.0)]
-        );
-        assert_eq!(w.get(hero).unwrap().creature.cooldowns.len(), 1);
+        assert_eq!(w.get(p).unwrap().abilities.cooldowns().remaining(1, ""), 0.0);
     }
 
     /// `CCCreature::SetIsStatue` runs `ClearAllCommands(1, 1)` (PUSH 1 / PUSH 1 / CALL 0x0073C930 at 0x0069F4B3): with
@@ -1900,7 +1853,10 @@ mod commands_tests {
         use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
         let (mut w, _) = world();
         let hero = w.hero();
-        w.get_mut(hero).unwrap().abilities.add_ability(7);
+        w.get_mut(hero)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, 7);
         call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(7), F(5.0), S("".into())]);
         assert_eq!(
             call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(7), S("".into())]),

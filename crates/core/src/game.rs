@@ -1,5 +1,6 @@
 //! The game's rules: combat, items, effects, the party, commands and what carries them out.
 
+pub mod abilities;
 pub mod approach;
 pub mod carrier;
 pub mod carry_out;

@@ -5,8 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
 use crate::TABLE_ABILITIES;
-use crate::game::combat::abilities::{SKILL, SPELL, TALENT};
+use crate::game::abilities::held::AbilityType;
 use crate::game::combat::{HEALTH, MANA_STAMINA};
 use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO};
 use crate::scripting::commands::Functions;
@@ -315,14 +316,13 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
     let tint = h.creature.portrait_background.unwrap_or(PORTRAIT_TINT_START);
     root.set_attribute("Tint", tint as i32);
 
-    let type_of = |ability: i32| data?.m2da_int(TABLE_ABILITIES, "AbilityType", ability, "");
     for (list, entry, kind) in [
-        ("SpellList", "Spell", SPELL),
-        ("TalentList", "Talent", TALENT),
-        ("SkillList", "Skill", SKILL),
+        ("SpellList", "Spell", AbilityType::Spell),
+        ("TalentList", "Talent", AbilityType::Talent),
+        ("SkillList", "Skill", AbilityType::Skill),
     ] {
         let mut list = Element::new(list);
-        for (index, ability) in h.abilities.of_type(kind, type_of).into_iter().enumerate() {
+        for (index, ability) in h.abilities.of_type(kind).iter().copied().enumerate() {
             let mut e = Element::new(entry);
             e.set_attribute("Index", index);
             e.set_attribute("ID", ability);
@@ -728,14 +728,14 @@ mod tests {
     fn write_hero_stats_xml_0x007b8ed0_lists_spells_talents_and_skills_by_their_vectors() {
         let data = Fixture::default().tables(
             TableRows::default()
-                .int(TABLE_ABILITIES, "AbilityType", 10, TALENT)
-                .int(TABLE_ABILITIES, "AbilityType", 11, SPELL)
-                .int(TABLE_ABILITIES, "AbilityType", 13, TALENT),
+                .int(TABLE_ABILITIES, "AbilityType", 10, crate::game::abilities::held::TALENT)
+                .int(TABLE_ABILITIES, "AbilityType", 11, crate::game::abilities::held::SPELL)
+                .int(TABLE_ABILITIES, "AbilityType", 13, crate::game::abilities::held::TALENT),
         );
         let mut w = World::default();
         let hero = w.hero();
         for ability in [10, 11, 13] {
-            w.get_mut(hero).unwrap().abilities.add_ability(ability);
+            w.get_mut(hero).unwrap().abilities.give_by_table(&data, ability);
         }
         let root = player(&mut w, &data);
         assert_eq!(
@@ -941,10 +941,18 @@ mod tests {
     /// (0x004B5F4D) and a closing tag on its own line at the element's indent for one with children (0x004B5FD8).
     #[test]
     fn write_hero_stats_xml_0x007b8ed0_prints_each_element_on_a_line_indented_by_its_depth() {
-        let data = Fixture::default().tables(TableRows::default().int(TABLE_ABILITIES, "AbilityType", 10, TALENT));
+        let data = Fixture::default().tables(TableRows::default().int(
+            TABLE_ABILITIES,
+            "AbilityType",
+            10,
+            crate::game::abilities::held::TALENT,
+        ));
         let mut w = World::default();
         let hero = w.hero();
-        w.get_mut(hero).unwrap().abilities.add_ability(10);
+        w.get_mut(hero)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, 10);
         let text = written(&mut w, &data, "Ana").unwrap().text();
         let lines: Vec<&str> = text.lines().collect();
         let at = lines

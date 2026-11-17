@@ -1,36 +1,25 @@
-//! Modal abilities the engine itself switches off (read 2026-10-23 in the GOG exe for shapeshifting by paragon-agent-2's
-//! helper, checked by lib-agent-2: DAOLib dev/ABILITIES.md, "What switches a modal ability off: 0x0071DEE0", 9611394).
-//! A modal ability is never turned off here directly: the engine asks the creature's scripts, which deactivate it the way a player's second use does.
+//! The sustained modes a creature has on (its modal list), and the engine's requests to switch one off.
 //!
-//! - **The switch-off** (`0x006B9970`, the creature, the ability): `EVENT_TYPE_COMMAND_PENDING` (35) run at once on the
-//!   creature's own script (`CCObject::RunEventScript`), its creator the creature, int 0 the command type 25
-//!   (`COMMAND_TYPE_USE_ABILITY`) and int 1 the ability, objects 0 and 1 the creature, no location. `rules_core` hands
-//!   it to `ability_core`, whose COMMAND_PENDING sees an active modal ability and sends the ability's script
-//!   `EVENT_TYPE_SPELLSCRIPT_DEACTIVATE` (`Ability_DeactivateModalAbility`, ability_core.nss:195-207). After the event,
-//!   an ability whose abi_base `BlendTree` (0x70F463FA) is not empty has its blend tree taken off: a play-animation
-//!   sub-action 0x89 queued when the creature has no current command (`GetCurrentCommandType` 0x0073C600 is 0), else
-//!   `ApplyAnimationTree(2, tree, 0)` at once. Switching a mode on (`SetModalAbilityGUI` 0x0071DA90) queues 0x88 for it
-//!   (when the held weapons allow), off 0x89: a PlayAnimation command ([`queue_blend_tree`]) whose tree change the host carries out.
-//! - **The check** (`0x0071DEE0` on the creature's stats, `(auto_cancel, ability, shapechange)`): each of the stats'
-//!   active modal abilities (the stats' (creature +0x7C4) modal list, the vector at stats +0xF8 that
-//!   IsModalAbilityActive and Engine_SetModalAbilityGUI share; walked by index, its size read again each step) is
-//!   switched off when
-//!   - `auto_cancel` is set and its abi_base `AutoCancel` (0x56625C69) has bit 0, or
-//!   - `ability` is not 0, its `Condition_Group` (0xE443ACF6) is not 0 and the modal ability's is the same, or
-//!   - `shapechange` is set, the creature holds a shapechange effect (type 1004 at effect +0x24) and the modal
-//!     ability is not that effect's ability (+0x44).
+//! A sustained ability (a mage's shield, a warrior's stance) is on while its id is in the creature's modal list, in the
+//! order the modes were switched on. Only the scripts change the list: the upkeep effect's apply and removal call
+//! Engine_SetModalAbilityGUI, and a save's load switches its saved modes on again ([`Functions::set_modal_ability`],
+//! `ForScript_Engine_SetModalAbilityGUI` 0x0071DA90, the list's one writer). A real change queues the mode's blend tree
+//! for the body (its play-animation command, [`queue_blend_tree`]) and tells the interface; a repeat changes nothing. No
+//! script event is raised either way.
 //!
-//!   The effect is the first, in the holder's order, of type 1004 among those the search `0x00A64FA0` → `0x00A64D80`
-//!   keeps: every condition at once (ability +0x44 != 0, duration type +0x28 not 1, 5 or 6, type +0x24 not 4, 6 or 10,
-//!   and +0x48 == 0, valid), as 9611394 gives them (the matchers 0x006517F0, 0x00695400, 0x00651810, 0x006953E0). A row the table does not have leaves the
-//!   previous ability's column value in place [I: that `GdaTables::GetInt` writes nothing on a miss; its answer is a bool].
-//! - **Who checks** (an E8 scan of .text for 0x0071DEE0):
-//!   - `CCObject::QueueCommand` (0x0073CEF3): a type-25 command queued on a creature, `(0, its int 0, 0)`.
-//!   - `CCCreature::SetAppearance` (0x006C1591): a changed appearance (another row or gender) unless its skip flag
-//!     ([esp+0x38], 0 from SetAppearanceType) is set, `(0, 0, 1)`.
-//!   - The combat sub-actions at 0x007A8E06, 0x007A9B96, 0x007AA4AB and 0x007AA786, `(1, 0, 0)`, after `0x007A4F90`:
-//!     starting to move or attack switches off every AutoCancel mode (9611394): [`Functions::cancel_auto_modals`], which the
-//!     host's sub-actions call (drive.rs, the route search of scripting/route.rs).
+//! The engine never switches a mode off itself. It asks the creature's script, as a player's second use does
+//! ([`Functions::switch_modal_off`], `CCCreature::SwitchModalAbilityOff` 0x006B9970: EVENT_TYPE_COMMAND_PENDING run at
+//! once, int 0 the use-ability command type, int 1 the mode; the script's answer unlists it). It asks
+//! ([`Functions::check_modal_abilities`], `CheckModalAbilities` 0x0071DEE0), walking the list by index so that a mode a
+//! script unlists inside the walk lets the next one slide past:
+//! - when a use of an ability is queued: the modes of its `Condition_Group` (`CCObject::QueueCommand` 0x0073CEF3);
+//! - when a move or an approach begins: the modes whose `AutoCancel` has bit 0 (0x007A8E06, 0x007A9B96, 0x007AA4AB,
+//!   0x007AA786, [`Functions::cancel_auto_modals`]);
+//! - when the appearance changes: every mode but the ability of the creature's shapechange effect
+//!   (`CCCreature::SetAppearance` 0x006C1591).
+//!
+//! The player's order on a mode that is on queues no command and asks the switch-off at once ([`order_modal_off`],
+//! `Orders::UseAbility` 0x007F6690).
 
 use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
@@ -1242,7 +1231,11 @@ mod tests {
     fn set_modal_ability_gui_0x0071da90_an_unchanged_call_queues_nothing_and_tells_int_min() {
         let (mut world, _, c) = scene(&[BEAR]);
         world.interface.quickbars.insert(c, Default::default());
-        world.get_mut(c).unwrap().abilities.add_ability(BEAR);
+        world
+            .get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, BEAR);
         let mut f = Functions::new(&mut world);
         f.data = Some(&Rows);
         f.set_modal_ability(c, BEAR, true, false);
@@ -1365,7 +1358,11 @@ mod tests {
         let told = |value| [AbilityGuiAttribute { ability: OTHER, value }];
         // The stats' CreatureAbilities and the ability's instance, which SetAbilityGuiAttribute needs (0x00719A48, 0x00719A58).
         world.interface.quickbars.insert(c, Default::default());
-        world.get_mut(c).unwrap().abilities.add_ability(OTHER);
+        world
+            .get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, OTHER);
         let mut f = Functions::new(&mut world);
         f.data = Some(&Rows);
         f.set_modal_ability(c, OTHER, false, false);
@@ -1440,7 +1437,8 @@ mod tests {
         // partyData (+0x1B4) null: the JZ at 0x00719A48, whatever the value.
         let (mut world, _, c) = scene(&[]);
         let o = world.get_mut(c).unwrap();
-        o.abilities.add_ability(OTHER);
+        o.abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, OTHER);
         for value in [0, 1, i32::MIN] {
             assert!(!o.set_ability_gui_attribute(false, true, OTHER, value), "{value}");
         }
@@ -1456,8 +1454,16 @@ mod tests {
         // item instance.
         let (mut world, _, c) = scene(&[]);
         world.interface.quickbars.insert(c, Default::default());
-        world.get_mut(c).unwrap().abilities.add_ability(UNTYPED);
-        world.get_mut(c).unwrap().abilities.add_ability(ITEM_POWER);
+        world
+            .get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, UNTYPED);
+        world
+            .get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ITEM_POWER);
         let data: Option<&dyn crate::world::game::Data> = Some(&KINDED_ROWS);
         for ability in [UNTYPED, OTHER, ITEM_POWER] {
             assert!(
@@ -1696,7 +1702,11 @@ mod tests {
     /// The stats' CreatureAbilities, as the quickbars give them (`has_party_data`), and the ability as one the creature has.
     fn with_instance(world: &mut World, c: u32, ability: i32) {
         world.interface.quickbars.insert(c, Default::default());
-        world.get_mut(c).unwrap().abilities.add_ability(ability);
+        world
+            .get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ability);
     }
 
     const KINDED: Option<&dyn crate::world::game::Data> = Some(&KINDED_ROWS);
@@ -1705,7 +1715,11 @@ mod tests {
     fn is_mode_on_0x0071a1a0_answers_minus_one_for_stats_without_their_creature_abilities() {
         // +0x1B4 null: the JZ at 0x0071A1A8 to OR EAX, -1, though the mode is in the stats' list and the creature has it.
         let (mut world, _, c) = scene(&[OTHER]);
-        world.get_mut(c).unwrap().abilities.add_ability(OTHER);
+        world
+            .get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, OTHER);
         assert_eq!(is_mode_on(&world, KINDED, c, OTHER), MODE_NO_INSTANCE);
         assert!(!order_sees_mode_on(&world, KINDED, c, OTHER));
         // Nor for an object that is not there.
@@ -1718,13 +1732,25 @@ mod tests {
         // with no item instance; each in the stats' modal list all the same.
         let (mut world, _, c) = scene(&[UNTYPED, OTHER, ITEM_POWER]);
         world.interface.quickbars.insert(c, Default::default());
-        world.get_mut(c).unwrap().abilities.add_ability(UNTYPED);
-        world.get_mut(c).unwrap().abilities.add_ability(ITEM_POWER);
+        world
+            .get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, UNTYPED);
+        world
+            .get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ITEM_POWER);
         for ability in [UNTYPED, OTHER, ITEM_POWER] {
             assert_eq!(is_mode_on(&world, KINDED, c, ability), MODE_NO_INSTANCE, "{ability}");
         }
         // Without the abilities' table, no AbilityType either.
-        world.get_mut(c).unwrap().abilities.add_ability(OTHER);
+        world
+            .get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, OTHER);
         assert_eq!(is_mode_on(&world, None, c, OTHER), MODE_NO_INSTANCE);
     }
 

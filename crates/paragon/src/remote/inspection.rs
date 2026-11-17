@@ -154,11 +154,12 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "effect_kinds": o.effects.valid().map(|e| json!([e.kind, e.ability])).collect::<Vec<_>>(),
         // Ability cooldowns running: [ability, item tag, seconds left].
         "cooldowns": o
-            .creature
-            .cooldowns
+            .abilities
+            .cooldowns()
+            .entries()
             .iter()
-            .filter(|(_, c)| c.end > script.now)
-            .map(|((a, tag), c)| json!([a, tag, c.end - script.now]))
+            .filter(|c| c.left() > 0.0)
+            .map(|c| json!([c.ability(), c.tag(), c.left()]))
             .collect::<Vec<_>>(),
         // The properties as GetCreatureProperty answers them: id -> [total, current] (current -1 where it has none).
         "totals": (1..=60)

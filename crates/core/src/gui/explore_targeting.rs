@@ -224,7 +224,7 @@ pub enum PerformAbility {
     /// The ability's `TargetType` is 0 (0x00711B86): nothing at all.
     NoTargetType,
     /// `CanUseAbility` refused it (0x00711C3F): nothing done, the refusal for the host to tell.
-    Refused(crate::game::combat::ability::Refusal),
+    Refused(crate::game::abilities::gate::Refusal),
     /// It is allowed: what is done, and the `TargetType` the aim keeps where it begins.
     Allowed { order: Order, target_type: i32 },
 }
@@ -232,7 +232,7 @@ pub enum PerformAbility {
 /// `GameModeExplore::HandleMessage_PerformAbilityMessage` (0x00711B50): the player's order to use `ability` by `caster`, from
 /// `item` (`OBJECT_INVALID` for none). abi_base's `TargetType` 0 does nothing (0x00711B86). A caster that is a creature
 /// (`GetCreatureById` 0x00711BC4) must be let by `CanUseAbility` with the item's tag (`item + 0xB8`, empty without an
-/// item, 0x00711C13; [`crate::game::combat::ability::can_use_ability`] with `conjuring`, the ability the caster's use is
+/// item, 0x00711C13; [`crate::game::abilities::gate::can_use_ability`] with `conjuring`, the ability the caster's use is
 /// conjuring). Then it is used on the caster ([`on_caster`]): `TargetType` the self bit alone (0x00711C4A), input 0x2F
 /// `ForceSelfTarget` held (`force_self`, `Input::IsDown` 0x00711C90) with the self bit (0x00711C99), or `UseType`
 /// [`USE_TYPE_MODE`] with `IsModeOn` 1 ([`crate::game::combat::modal::order_sees_mode_on`], 0x00711CCC, 0x00711CD3); else
@@ -250,7 +250,6 @@ pub fn handle_message_perform_ability_message(
     ability: i32,
     caster: u32,
     item: u32,
-    conjuring: Option<i32>,
     force_self: bool,
     selected: Option<u32>,
 ) -> PerformAbility {
@@ -269,7 +268,7 @@ pub fn handle_message_perform_ability_message(
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     if is_creature {
         let tag = f.world.get(item).map(|o| o.tag.clone()).unwrap_or_default();
-        if let Err(refusal) = crate::game::combat::ability::can_use_ability(f, caster, ability, &tag, conjuring) {
+        if let Err(refusal) = crate::game::abilities::gate::can_use_ability(f, caster, ability, &tag) {
             return PerformAbility::Refused(refusal);
         }
     }
@@ -2252,15 +2251,7 @@ mod tests {
         let data = order_row(row.0, row.1, row.2, TALENT);
         let mut f = crate::scripting::commands::Functions::new(w);
         f.data = Some(&data);
-        handle_message_perform_ability_message(
-            &mut f,
-            ORDER_ABILITY,
-            caster,
-            OBJECT_INVALID,
-            None,
-            force_self,
-            selected,
-        )
+        handle_message_perform_ability_message(&mut f, ORDER_ABILITY, caster, OBJECT_INVALID, force_self, selected)
     }
 
     fn used_on(p: &PerformAbility) -> Option<u32> {
@@ -2285,13 +2276,11 @@ mod tests {
     /// A cooldown on [`ORDER_ABILITY`] for `who`, so `CanUseAbility` refuses it.
     fn cool_down(w: &mut World, who: u32) {
         w.now = 1.0;
-        w.get_mut(who).unwrap().creature.cooldowns.insert(
-            (ORDER_ABILITY, String::new()),
-            crate::game::combat::Cooldown {
-                end: 5.0,
-                duration: 4.0,
-            },
-        );
+        w.get_mut(who)
+            .unwrap()
+            .abilities
+            .cooldowns_mut()
+            .running(ORDER_ABILITY, "", 5.0, 4.0);
     }
 
     /// 0x00711B86: TargetType 0 does nothing, CanUseAbility not asked (a cooled-down ability is not refused).
@@ -2384,7 +2373,10 @@ mod tests {
     fn perform_ability_message_0x00711b50_a_mode_on_is_used_on_the_caster() {
         let (mut w, caster, _, _) = order_world();
         w.interface.quickbars.insert(caster, Default::default());
-        w.get_mut(caster).unwrap().abilities.add_ability(ORDER_ABILITY);
+        w.get_mut(caster)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ORDER_ABILITY);
         w.get_mut(caster)
             .unwrap()
             .set_ability_gui_attribute(true, true, ORDER_ABILITY, 0);
@@ -2472,20 +2464,21 @@ mod tests {
         let (mut w, caster, _, _) = order_world();
         let area = w.get(caster).unwrap().area;
         let item = w.add(ObjectType::Item, "potion", "potion", area, Vec3::ZERO);
-        w.get_mut(caster).unwrap().abilities.add_ability(ORDER_ABILITY);
+        w.get_mut(caster)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ORDER_ABILITY);
         w.now = 1.0;
-        w.get_mut(caster).unwrap().creature.cooldowns.insert(
-            (ORDER_ABILITY, "potion".into()),
-            crate::game::combat::Cooldown {
-                end: 5.0,
-                duration: 4.0,
-            },
-        );
+        w.get_mut(caster)
+            .unwrap()
+            .abilities
+            .cooldowns_mut()
+            .running(ORDER_ABILITY, "potion", 5.0, 4.0);
         let mut from = |item: u32| {
             let data = order_row(TARGET_SELF, 0, 0, ITEM_ABILITY);
             let mut f = crate::scripting::commands::Functions::new(&mut w);
             f.data = Some(&data);
-            handle_message_perform_ability_message(&mut f, ORDER_ABILITY, caster, item, None, false, None)
+            handle_message_perform_ability_message(&mut f, ORDER_ABILITY, caster, item, false, None)
         };
         assert!(matches!(from(item), PerformAbility::Refused(_)));
         assert_eq!(used_on(&from(OBJECT_INVALID)), Some(caster));
@@ -2519,13 +2512,11 @@ mod tests {
 
     /// A cooldown of `ability` under `tag` on `who`, running until 6 s.
     fn cool(w: &mut World, who: u32, ability: i32, tag: &str) {
-        w.get_mut(who).unwrap().creature.cooldowns.insert(
-            (ability, tag.to_owned()),
-            crate::game::combat::Cooldown {
-                end: 6.0,
-                duration: 6.0,
-            },
-        );
+        w.get_mut(who)
+            .unwrap()
+            .abilities
+            .cooldowns_mut()
+            .running(ability, tag, 6.0, 6.0);
     }
 
     /// 0x00711E8F: with no aim up nothing is done, no end and no cursor.
@@ -2598,7 +2589,7 @@ mod tests {
             check(&mut w, Some((me, ABILITY))),
             (Some(crate::input::cursor::STANDARD), None)
         );
-        w.now = 7.0;
+        w.get_mut(me).unwrap().abilities.cooldowns_mut().tick(7.0);
         assert_eq!(check(&mut w, Some((me, ABILITY))), (None, Some((me, ABILITY))));
     }
 

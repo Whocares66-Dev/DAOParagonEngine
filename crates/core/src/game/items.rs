@@ -2180,7 +2180,7 @@ mod items_tests {
             assert_eq!(errors(&r.w), [-1, -1, -1], "nothing shown before the cycle ends");
         }
         r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, hero));
-        assert_eq!(errors(&r.w), [crate::game::combat::ability::REASON_NO_ITEM; 3]);
+        assert_eq!(errors(&r.w), [crate::game::abilities::gate::REASON_NO_ITEM; 3]);
 
         // Another creature's bar, neither controlled nor selected, is left as it is.
         let other = creature(&mut r.w, r.area, 0, Vec3::ZERO);
@@ -2202,7 +2202,7 @@ mod items_tests {
         r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, other));
         assert_eq!(
             r.w.interface.quickbars[&other].error(POTION_ABILITY, ""),
-            crate::game::combat::ability::REASON_NO_ITEM
+            crate::game::abilities::gate::REASON_NO_ITEM
         );
         // No bars: nothing to refresh, nothing made.
         let bare = creature(&mut r.w, r.area, 0, Vec3::ZERO);
@@ -2243,7 +2243,7 @@ mod items_tests {
         };
         assert_eq!(
             cycle(&mut r),
-            [-1, crate::game::combat::ability::REASON_NO_ITEM],
+            [-1, crate::game::abilities::gate::REASON_NO_ITEM],
             "only the slot with a resref has an instance to show its reason"
         );
         // The first slot is given its resref, but the bar is not dirty: nothing is rebuilt.
@@ -2259,7 +2259,7 @@ mod items_tests {
         // SetQuickslotBar (328) marks it dirty, and the rebuild makes the instance.
         r.call(hero, SET_QUICKSLOT_BAR, &[O(hero), I(1)]);
         r.call(hero, SET_QUICKSLOT_BAR, &[O(hero), I(0)]);
-        assert_eq!(cycle(&mut r)[0], crate::game::combat::ability::REASON_NO_ITEM);
+        assert_eq!(cycle(&mut r)[0], crate::game::abilities::gate::REASON_NO_ITEM);
     }
 
     /// `CCCreature::SetAppearance` (0x006C1400) on a changed appearance removes the projectiles stuck in the creature

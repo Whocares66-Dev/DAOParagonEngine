@@ -160,7 +160,7 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
                 "ability {ability} is not a skill, talent or spell (type {kind})"
             ));
         }
-        if f.world.get(creature).is_some_and(|o| o.abilities.contains(&ability)) {
+        if f.world.get(creature).is_some_and(|o| o.abilities.holds(ability)) {
             return Err(format!("the creature already has ability {ability}"));
         }
         let (points_left, name) = if kind == SKILL {
@@ -191,17 +191,13 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         } else {
             left.talent -= 1.0;
         }
-        let added = f
-            .world
-            .get_mut(creature)
-            .is_some_and(|o| o.abilities.add_ability(ability));
-        // A level-up's pick reaches the command native 0x00669AB0, which calls AddAbility (0x0071EAC0, at 0x00669BCB);
-        // its call at 0x0071EB7F works the party's tracking out again for a creature in the party (`CCParty::IsInParty`,
-        // tested at 0x0071EB71). AddAbility returns early for an ability already held (type 4 excepted, 0x0071EB1C), so
-        // there is no refresh then (DAOLib dev/COMBAT.md, "When 0x00631F30 runs", COMBAT.md:113, f437faf: a level-up refreshes only through the abilities it adds or removes).
-        if added && crate::game::party::membership::in_party(f.world, creature) {
-            f.refresh_survival();
-        }
+        // A level-up's pick reaches the command native 0x00669AB0, which calls AddAbility (0x0071EAC0, at 0x00669BCB).
+        f.add_ability(
+            creature,
+            ability,
+            None,
+            crate::game::abilities::giving::Acquisition::Live,
+        );
         steps.push((CHARGEN_ASSIGN_ABILITIES, vec![ability, 0]));
     }
     for &ability in &spend.specializations {
@@ -218,7 +214,7 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         {
             return Err(format!("specialization {ability} has no row in abi_base"));
         }
-        if f.world.get(creature).is_some_and(|o| o.abilities.contains(&ability)) {
+        if f.world.get(creature).is_some_and(|o| o.abilities.holds(ability)) {
             return Err(format!("the creature already has ability {ability}"));
         }
         if left.specialization < 1.0 {
@@ -231,17 +227,13 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
             ));
         }
         left.specialization -= 1.0;
-        let added = f
-            .world
-            .get_mut(creature)
-            .is_some_and(|o| o.abilities.add_ability(ability));
-        // A level-up's pick reaches the command native 0x00669AB0, which calls AddAbility (0x0071EAC0, at 0x00669BCB);
-        // its call at 0x0071EB7F works the party's tracking out again for a creature in the party (`CCParty::IsInParty`,
-        // tested at 0x0071EB71). AddAbility returns early for an ability already held (type 4 excepted, 0x0071EB1C), so
-        // there is no refresh then (DAOLib dev/COMBAT.md, "When 0x00631F30 runs", COMBAT.md:113, f437faf: a level-up refreshes only through the abilities it adds or removes).
-        if added && crate::game::party::membership::in_party(f.world, creature) {
-            f.refresh_survival();
-        }
+        // A level-up's pick reaches the command native 0x00669AB0, which calls AddAbility (0x0071EAC0, at 0x00669BCB).
+        f.add_ability(
+            creature,
+            ability,
+            None,
+            crate::game::abilities::giving::Acquisition::Live,
+        );
         steps.push((CHARGEN_ASSIGN_ABILITIES, vec![ability, 1]));
     }
     Ok(steps)
@@ -263,7 +255,7 @@ fn why_not(f: &mut Functions<'_>, creature: u32, ability: i32) -> String {
     if level < level_needed as f32 {
         return format!("it needs level {level_needed} and the creature is level {level}");
     }
-    if needs != 0 && !f.world.get(creature).is_some_and(|c| c.abilities.contains(&needs)) {
+    if needs != 0 && !f.world.get(creature).is_some_and(|c| c.abilities.holds(needs)) {
         return format!("it needs ability {needs} first");
     }
     if attribute != 0 {
@@ -366,7 +358,7 @@ mod tests {
         );
         // Nothing was applied: the checks' copy was put back.
         let o = world.get(c).unwrap();
-        assert!(o.abilities.is_empty());
+        assert!(o.abilities.iter().next().is_none());
         assert_eq!(o.properties[&(1, crate::world::properties::BASE)], 12.0);
         assert_eq!(o.properties[&(34, crate::world::properties::BASE)], 3.0);
     }

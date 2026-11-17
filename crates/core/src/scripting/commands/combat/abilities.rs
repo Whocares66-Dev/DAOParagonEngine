@@ -10,66 +10,64 @@ use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
 impl Functions<'_> {
-    // Cooldowns, against the world's clock.
-    // GetRemainingCooldown 0x0066A280: handler (DAOLib dev/script_commands)
+    // GetRemainingCooldown 0x0066A280 (COMMAND_GETREMAININGCOOLDOWN 195): the seconds left on the creature's timer of the
+    // ability and the tag (`ForScript_GetRemainingCooldown` 0x0071CE60), 0 for anything not a creature (`GetCreatureById`
+    // 0x005D58C0 at 0x0066A337).
     pub(crate) fn get_remaining_cooldown(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
-        // GETREMAININGCOOLDOWN 0x0066A280 (COMMAND_GETREMAININGCOOLDOWN 195): the tag for 3 or more arguments alone
-        // (`CMP argc,3 / JL` at 0x0066A2FC).
+        // The tag for 3 or more arguments alone (`CMP argc,3 / JL` at 0x0066A2FC).
         let tag = if args >= 3 { m.pop_string()? } else { Arc::from("") };
-        let now = self.world.now;
-        // `GetCreatureById` (0x005D58C0, called at 0x0066A337): anything not a creature keeps the 0.0 (0x0066A32A).
-        let left = self.creature_data(o).filter(|_| self.is_creature(o)).map_or(0.0, |c| {
-            crate::game::combat::for_script_get_remaining_cooldown(c, ability, &tag, now)
-        });
-        m.push(Value::Float(left as f32));
+        let left = self
+            .world
+            .get(o)
+            .filter(|c| c.kind == ObjectType::Creature)
+            .map_or(0.0, |c| c.abilities.cooldowns().remaining(ability, &tag));
+        m.push(Value::Float(left));
         Ok(())
     }
 
-    // SetCooldown 0x0066A150: handler (DAOLib dev/script_commands)
+    // SetCooldown 0x0066A150 (COMMAND_SETCOOLDOWN 194): the creature's timer of the ability and the tag started
+    // (`CCCreatureStats::SetCooldown` 0x0071DCE0, CALL at 0x0066A247, to `CooldownManager::SetCooldown` 0x0071D630); nothing
+    // for anything not a creature.
     pub(crate) fn set_cooldown(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
         let seconds = m.pop_float()?;
-        // SETCOOLDOWN 0x0066A150 (COMMAND_SETCOOLDOWN 194): the tag is popped for 4 or more arguments alone, else it is
-        // the empty string (`CMP argc,4 / JL` at 0x0066A1E6).
+        // The tag for 4 or more arguments alone, else the empty string (`CMP argc,4 / JL` at 0x0066A1E6).
         let tag = if args >= 4 { m.pop_string()? } else { Arc::from("") };
-        // `CCCreatureStats::SetCooldown` (0x0071DCE0, CALL at 0x0066A247) goes to `CooldownManager::SetCooldown`.
-        crate::game::combat::set_cooldown(self.world, o, ability, &tag, seconds);
+        if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
+            c.abilities.cooldowns_mut().set(ability, &tag, seconds);
+        }
         Ok(())
     }
 
-    // Abilities.
+    // GetAbilityList (oCreature, nAbilityType, bOnCooldownOnly; ScriptCommand::GETABILITYLIST 0x00673080 over
+    // `CCCreatureStats::GetAbilityList` 0x0071D920): type 0 the talents, spells and skills in turn, 1 to 3 that list, 4 or
+    // any other none. With the third, the result is walked from its end and an ability with no time left under the empty
+    // tag is taken out by moving the last into its place, so only those cooling stay, in the swap-removal's order. An
+    // empty array for a creature without the party's data (`GetStats` 0x0069FE20 is null, 0x00673144).
     pub(crate) fn get_ability_list(&mut self, m: &mut Machine) -> Result<(), String> {
-        // GetAbilityList (oCreature, nAbilityType, bOnCooldownOnly; ScriptCommand::GETABILITYLIST
-        // 0x00673080 over 0x0071D920, not declared in script.ldf): a creature's (GetStats) type vectors
-        // (abilities.rs), for type 0 talents, spells and skills appended in turn (0x0071D410 for 0x007199D0's
-        // 1, 2, 3), for 1 to 3 that one, for 4 or another none. With the third, the list is walked from its
-        // end and an ability whose ForScript_GetRemainingCooldown(ability, "") is not above 0 is taken out by
-        // moving the last into its place (0x0071D580), so the order left is the exe's swap-removal's.
+        use crate::game::abilities::held::AbilityType;
         let o = m.pop_object()?;
         let kind = m.pop_int()?;
         let cooling = m.pop_int()? != 0;
-        let data = self.data;
-        let type_of = |a: i32| data.and_then(|d| d.m2da_int(1, "AbilityType", a, ""));
-        let now = self.world.now;
         let found: Vec<i32> = self
             .world
             .get(o)
             .filter(|c| c.kind == ObjectType::Creature)
-            // GetStats is 0 without the party data (stats+0x1B4), and no list is built (0x00673144).
             .filter(|_| crate::gui::quickbar::has_party_data(self.world, o)) // GetStats called at 0x0067313D
             .map_or(Vec::new(), |c| {
                 let mut found = match kind {
-                    0 => c.abilities.talents_spells_skills(type_of), // GetAbilityList called at 0x00673157
-                    TALENTS..=SKILLS => c.abilities.of_type(kind, type_of), // GetAbilityList called at 0x00673157
+                    0 => c.abilities.talents_spells_skills(),
+                    TALENTS..=SKILLS => {
+                        AbilityType::of_number(kind).map_or(Vec::new(), |k| c.abilities.of_type(k).to_vec())
+                    }
                     _ => Vec::new(),
                 };
                 if cooling {
-                    let left = |a: i32| crate::game::combat::for_script_get_remaining_cooldown(&c.creature, a, "", now);
                     for i in (0..found.len()).rev() {
-                        if left(found[i]) <= 0.0 {
+                        if c.abilities.cooldowns().remaining(found[i], "") <= 0.0 {
                             found.swap_remove(i);
                         }
                     }

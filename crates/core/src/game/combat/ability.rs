@@ -13,6 +13,11 @@
 //! set here. The host walks, turns, plays the clips and times the phases; the rows and events are
 //! made here.
 
+use crate::game::abilities::gate::can_use_ability;
+#[cfg(test)]
+use crate::game::abilities::gate::{
+    CURRENT_CLASS, REASON_CASTING, REASON_DISABLED, REASON_NO_MANA, REASON_NO_STAMINA, uses_mana,
+};
 use crate::game::combat::CastRecord;
 use crate::game::combat::attack::{COMMAND_PENDING, FAILED};
 use crate::game::commands::{Location, USE_ABILITY};
@@ -444,7 +449,7 @@ pub fn find_ability_item(world: &World, holder: u32, ability: i32, tag: &str, ex
 /// `CanUseAbility(ability, 0, 0)` as the aim's check asks it (`GameModeExplore::CheckTargeting` 0x00711E80): no reason
 /// kept and no tag ([`can_use_ability`]). Err is the −1 of a refusal.
 pub fn usable(f: &mut Functions<'_>, caster: u32, ability: i32) -> Result<(), i32> {
-    can_use_ability(f, caster, ability, "", None)
+    can_use_ability(f, caster, ability, "")
         .map(|_| ())
         .map_err(|r| r.status)
 }
@@ -492,181 +497,8 @@ pub fn check_use_why(
     } else {
         (OBJECT_INVALID, String::new())
     };
-    can_use_ability(f, caster, ability, &item_tag, None).map_err(|r| (r.status, r.why))?;
+    can_use_ability(f, caster, ability, &item_tag).map_err(|r| (r.status, r.why))?;
     Ok((row, item))
-}
-
-/// `CanUseAbility`'s talk-table reasons (DAOLib dev/ABILITIES.md, "Why an ability is greyed"; `dao/Addresses.h`,
-/// kCCCreatureStats_CanUseAbility): an item ability whose item is gone, "You no longer have this item"; an effect
-/// disabling the ability's type; the cost, of mana or of stamina; conjuring this ability already, "Ability is being
-/// cast". The use conditions' are [`crate::game::combat::REASON_RANGED`] and the others by it.
-pub const REASON_NO_ITEM: i32 = 244_342;
-pub const REASON_DISABLED: i32 = 223_888;
-pub const REASON_NO_MANA: i32 = 376_267;
-pub const REASON_NO_STAMINA: i32 = 376_268;
-pub const REASON_CASTING: i32 = 395_779;
-
-/// Blood Magic, the modal ability whose being active excuses the cost (`dao/Addresses.h`, kCCCreatureStats_CanUseAbility).
-const BLOOD_MAGIC: i32 = 10_700;
-
-/// properties.gda's fatigue (41), raising the cost, and CurrentClass (27).
-const FATIGUE: i32 = 41;
-/// The property `CCCreatureStats::GetClass` (0x0071B010) reads, `push 0x1b` at 0x0071B036.
-pub const CURRENT_CLASS: i32 = 27;
-
-/// A refusal of [`can_use_ability`]: the command's status (−1, or −8 for a disabling effect), the talk-table reason the
-/// exe leaves in its reason (none where nothing was written: a cooldown, a missing caster; `CanUseItem`'s writes 0), and
-/// the reason in words.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Refusal {
-    pub status: i32,
-    pub reason: Option<i32>,
-    pub why: String,
-}
-
-/// The cost `CanUseAbility` (0x0071CE90) compares with the current mana or stamina: `cost * (fatigue * 0.01 + 1.0)`, with no
-/// rounding to a whole number and no difficulty term; the scripts' own `Ability_GetAbilityCost` rounds and divides by the
-/// difficulty's use modifier, and is the scripts'. The multiplier is worked in doubles (0.00999999977648 at 0x00AE7FF0, 1.0
-/// at 0x00ADE218) and stored as a float (`FSTP float` at 0x0071D061), then multiplied by the float cost and stored as a
-/// float again (0x0071D069, 0x0071D06D): two floats' product is exact in the FPU, so one f32 multiply rounds it the same.
-fn engine_cost(cost: f32, fatigue: f32) -> f32 {
-    let multiplier = (f64::from(fatigue) * f64::from(0.01_f32) + 1.0) as f32;
-    multiplier * cost
-}
-
-/// `CreatureAbilities::CanUseItem` (0x0062AA80): the instance of the ability and `tag` in the creature's list (`FindInList`
-/// 0x0062A300, 0x0062AAB1), its `SourceItem` an item that exists (`GetItemById` 0x005D5870, 0x0062AACC), and the
-/// creature's use test of that item (`ForScript_CanUseItem` 0x006AE8B0, returned at 0x0062AAD1). False where any is
-/// missing.
-fn can_use_item(f: &mut Functions<'_>, creature: u32, ability: i32, tag: &str) -> bool {
-    let Some(item) = crate::game::party::item_abilities::instance_of(f.world, creature, ability, tag).map(|i| i.item)
-    else {
-        return false;
-    };
-    if f.world.get(item).is_none_or(|o| o.item.is_none()) {
-        return false;
-    }
-    f.can_use_item(creature, item)
-}
-
-/// `CCCreatureStats::CanUseAbility(ability, int* reason, wstring* tag)` (0x0071CE90; DAOLib dev/ABILITIES.md, "Why an
-/// ability is greyed"): the one rule the use-ability command's builder (0x00743F50), the player's order (0x00711B50), the
-/// aim's check (0x00711E80) and the quickbar's refresh (0x0071D1B0) ask, in the exe's order:
-/// 1. ability 0 is refused, nothing written (0x0071CED6);
-/// 2. the type is abi_base's `AbilityType`, 0 where the row has none (`GetAbilityType` 0x00719990, read at 0x0071CEDB); an
-///    item ability (type 4, 0x0071CEF9) needs a source for `tag` (`HasAbilitySource` 0x0071C0A0 with no item id,
-///    [`crate::game::party::item_abilities::has_ability_source`], called at 0x0071CF19, tested at 0x0071CF20; else
-///    [`REASON_NO_ITEM`]) and, for a creature with the party's data (0x0071CF4C), its item usable
-///    ([`party_can_use_item`], 0x0071CF5F; else reason 0, written at 0x0071CF58); no other type is asked whether the
-///    creature has it;
-/// 3. an active modal ability (the +0xF8 set, 0x0071CF9C) is usable with no more said, so a sustained one can be turned off;
-/// 4. an effect disabling the type or the input: `(4 << type | 0x80) & GetEffectsFlags` (0x0071CFC3), [`REASON_DISABLED`]
-///    and status −8;
-/// 5. the cost, abi_base's `Cost` (0 where the row has none, `CRules::GetFloat`) × (1 + fatigue (property 41)'s MODIFIER /
-///    100: the property's slot 6, +0x18) against property 8's current value (0x0071D0B3), Blood Magic (10700) in the modal
-///    set excusing it (0x0071D0CF): [`REASON_NO_MANA`] where the stats' bool +0x6C is set, else [`REASON_NO_STAMINA`]
-///    (`0x5BDCC - flag`; the flag read by 0x0071A060, written by 0x0071A070 from the class's row of `cla_data`'s
-///    `BUsesMana`, column hash 0x34E302CF, the class being property 27's BASE);
-/// 6. the use conditions, every bit asked ([`crate::game::combat::use_conditions`], `ForScript_CanUseConditionedAbility`
-///    0x0071C310 with 0x7FFFFFFF, 0x0071D108), which write their reason through the same pointer, a failed weapon test's
-///    even when the conditions pass (melee's at 0x0071C41D, shield's at 0x0071C43C);
-/// 7. the cooldown above 0 (`ForScript_GetRemainingCooldown` 0x0071CE60, 0x0071D126), under `tag` for an item ability and
-///    under the empty tag for any other (the tag is copied into the function's string only in the type-4 branch,
-///    0x0071CF08), writing nothing, so the conditions' stray reason is the refusal's;
-/// 8. conjuring this ability already (0x0071D15D, 0x0071D162): [`REASON_CASTING`]; `conjuring` is the ability the caster's
-///    use is conjuring (the host's), none for a command's own check (its builder runs once the use before it is over).
-///
-/// Ok is the reason the pass leaves written (the conditions' stray one, or none).
-pub fn can_use_ability(
-    f: &mut Functions<'_>,
-    caster: u32,
-    ability: i32,
-    tag: &str,
-    conjuring: Option<i32>,
-) -> Result<Option<i32>, Refusal> {
-    let no = |status: i32, reason: Option<i32>, why: String| Refusal { status, reason, why };
-    if ability == 0 {
-        return Err(no(FAILED, None, "no ability".into()));
-    }
-    if f.world.get(caster).is_none() {
-        return Err(no(FAILED, None, "the caster is gone".into()));
-    }
-    let data = f.data;
-    let ability_type = data
-        .and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", ability, ""))
-        .unwrap_or(0);
-    if ability_type == ITEM_TYPE {
-        if !crate::game::party::item_abilities::has_ability_source(f.world, caster, ability, tag, None) {
-            return Err(no(
-                FAILED,
-                Some(REASON_NO_ITEM),
-                "the caster has no source of that item ability (and tag)".into(),
-            ));
-        }
-        if crate::gui::quickbar::has_party_data(f.world, caster) && !can_use_item(f, caster, ability, tag) {
-            return Err(no(FAILED, Some(0), "the caster may not use the ability's item".into()));
-        }
-    }
-    let world = &*f.world;
-    let Some(o) = world.get(caster) else {
-        return Err(no(FAILED, None, "the caster is gone".into()));
-    };
-    if o.creature.modal.contains(&ability) {
-        return Ok(None);
-    }
-    let mask = disabled_mask(ability_type) | crate::game::effects::FLAG_DISABLE_INPUT;
-    if crate::game::effects::effects_flags(world, data, caster) & mask != 0 {
-        return Err(no(
-            DISABLED,
-            Some(REASON_DISABLED),
-            "an effect on the caster disables abilities of this type".into(),
-        ));
-    }
-    // Its mana or stamina as the engine answers it (properties.rs), with the rows read so far.
-    let rows = world.property_rows.clone().unwrap_or_default();
-    let property = |p: i32, kind: i32| crate::world::properties::get(&rows, o, p, kind);
-    let mana = property(crate::game::combat::MANA_STAMINA, crate::game::combat::CURRENT);
-    let cost = data
-        .and_then(|d| d.m2da_float(TABLE_ABILITIES, "Cost", ability, ""))
-        .unwrap_or(0.0);
-    let cost = engine_cost(cost, property(FATIGUE, crate::world::properties::MODIFIER));
-    if !o.creature.modal.contains(&BLOOD_MAGIC) && cost > mana {
-        let uses_mana = uses_mana(data, property(CURRENT_CLASS, crate::game::combat::BASE) as i32);
-        return Err(no(
-            FAILED,
-            Some(if uses_mana { REASON_NO_MANA } else { REASON_NO_STAMINA }),
-            format!("costs {cost} and the caster has {mana}"),
-        ));
-    }
-    let (passed, written) = crate::game::combat::use_conditions(world, data, &rows, caster, ability, -1);
-    if !passed {
-        return Err(no(
-            FAILED,
-            written,
-            format!("the ability's conditions are not met (reason {written:?})"),
-        ));
-    }
-    // The cooldown kept under (ability, tag) (`CooldownManager::Find` 0x0071C250 matches both, the tag without case): a
-    // cooldown under another tag is another entry. The tag looked under is the function's own string, which takes the
-    // asked tag only for an item ability (`operator=` at 0x0071CF08, inside the type-4 branch); any other type looks
-    // under the empty tag whatever was asked (the string pushed at 0x0071D112).
-    let cooldown_tag = if ability_type == ITEM_TYPE { tag } else { "" };
-    let left = crate::game::combat::for_script_get_remaining_cooldown(&o.creature, ability, cooldown_tag, world.now);
-    if left > 0.0 {
-        return Err(no(FAILED, written, format!("on cooldown, {left:.1} s left")));
-    }
-    if conjuring == Some(ability) {
-        return Err(no(FAILED, Some(REASON_CASTING), "the ability is being cast".into()));
-    }
-    Ok(written)
-}
-
-/// Whether a creature of `class` has mana rather than stamina (`SetClass` 0x0071B070 stores the class as property 27's base and then
-/// the name and this flag, 0x0071A070; here worked out from property 27 where it is asked): the stats' bool +0x6C (false when made, the stats'
-/// constructor 0x0071E940), set by 0x0071A070 to `cla_data` (table 3) `BUsesMana` (hash 0x34E302CF) != 0 at the class's
-/// row, each time the class (property 27) is set (0x0071B0D3, 0x0071E3FC). Wizard and its specialisations 1, the rest 0.
-pub fn uses_mana(data: Option<&dyn crate::world::game::Data>, class: i32) -> bool {
-    data.and_then(|d| d.m2da_int(3, "BUsesMana", class, "")).unwrap_or(0) != 0
 }
 
 /// One use of an item, ordered as the quickbar's click or the remote control does: the item's ability (`ability`, or
@@ -798,7 +630,7 @@ pub fn ability_stance(world: &World, data: &dyn Data, caster: u32, ability: i32)
     let int = |column: &str| data.m2da_int(TABLE_ABILITIES, column, ability, "").unwrap_or(0);
     let (main, _, _) = crate::game::items::hand_types(world, Some(data), caster);
     let mode = if main == STAFF {
-        i32::from(int("AbilityType") == crate::game::combat::abilities::SPELL)
+        i32::from(int("AbilityType") == crate::game::abilities::held::SPELL)
     } else {
         int("AutoDraw")
     };
@@ -902,7 +734,7 @@ pub(crate) fn find_instance_for(
     if kind == ITEM_TYPE {
         return crate::game::party::item_abilities::instance_of(world, who, ability, tag).map(|i| i.item);
     }
-    (tag.is_empty() && world.get(who).is_some_and(|o| o.abilities.contains(&ability)))
+    (tag.is_empty() && world.get(who).is_some_and(|o| o.abilities.holds(ability)))
         .then_some(crate::scripting::value::OBJECT_INVALID)
 }
 
@@ -1364,7 +1196,8 @@ mod tests {
         );
         let o = world.get_mut(caster).unwrap();
         o.script = "mage_core".into();
-        o.abilities.add_ability(ARCANE_BOLT);
+        o.abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ARCANE_BOLT);
         // A maximum of 20 and its current filled, as the scripts' spawn leaves them.
         o.properties
             .insert((crate::game::combat::MANA_STAMINA, crate::game::combat::BASE), 20.0);
@@ -1583,7 +1416,7 @@ mod tests {
         let reason = |w: &mut World| {
             let mut f = Functions::new(w);
             f.data = Some(&rows);
-            can_use_ability(&mut f, caster, ARCANE_BOLT, "", None)
+            can_use_ability(&mut f, caster, ARCANE_BOLT, "")
                 .map(|_| ())
                 .map_err(|r| r.reason)
         };
@@ -1601,9 +1434,12 @@ mod tests {
         let (mut world, _, caster, _) = scene(RESULT_SUCCESS);
         let rows = reason_rows();
         let reason = |w: &mut World, ability: i32, conjuring: Option<i32>| {
+            if let Some(conjured) = conjuring {
+                crate::game::abilities::gate::conjuring_for_test(w, caster, conjured);
+            }
             let mut f = Functions::new(w);
             f.data = Some(&rows);
-            can_use_ability(&mut f, caster, ability, "", conjuring)
+            can_use_ability(&mut f, caster, ability, "")
                 .map(|_| ())
                 .map_err(|r| r.reason)
         };
@@ -1658,10 +1494,14 @@ mod tests {
         set(&mut world, 41, crate::world::properties::MODIFIER, 0.0);
         set(&mut world, 41, crate::game::combat::BASE, 0.0);
         // Pinning Shot without a bow: its own row's condition, 222425; a sword in the main hand is no bow.
-        world.get_mut(caster).unwrap().abilities.add_ability(PINNING_SHOT);
+        world
+            .get_mut(caster)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, PINNING_SHOT);
         assert_eq!(
             reason(&mut world, PINNING_SHOT, None),
-            Err(Some(crate::game::combat::REASON_RANGED))
+            Err(Some(crate::game::abilities::gate::REASON_RANGED))
         );
         let weapon = |w: &mut World, base: i32| {
             let item = w.add(ObjectType::Item, "w", "w", OBJECT_INVALID, Vec3::ZERO);
@@ -1678,25 +1518,23 @@ mod tests {
         weapon(&mut world, 2);
         assert_eq!(
             reason(&mut world, PINNING_SHOT, None),
-            Err(Some(crate::game::combat::REASON_RANGED))
+            Err(Some(crate::game::abilities::gate::REASON_RANGED))
         );
         // The conditions come before the cooldown, which has no text.
-        world.now = 1.0;
-        world.get_mut(caster).unwrap().creature.cooldowns.insert(
-            (PINNING_SHOT, String::new()),
-            crate::game::combat::Cooldown {
-                end: 5.0,
-                duration: 5.0,
-            },
-        );
+        world
+            .get_mut(caster)
+            .unwrap()
+            .abilities
+            .cooldowns_mut()
+            .running(PINNING_SHOT, "", 5.0, 5.0);
         assert_eq!(
             reason(&mut world, PINNING_SHOT, None),
-            Err(Some(crate::game::combat::REASON_RANGED))
+            Err(Some(crate::game::abilities::gate::REASON_RANGED))
         );
         weapon(&mut world, 9);
         assert_eq!(reason(&mut world, PINNING_SHOT, None), Err(None));
         // The cooldown before conjuring; conjuring this ability already, 395779; another, nothing.
-        world.now = 6.0;
+        world.get_mut(caster).unwrap().abilities.cooldowns_mut().tick(5.0);
         assert_eq!(
             reason(&mut world, PINNING_SHOT, Some(PINNING_SHOT)),
             Err(Some(REASON_CASTING))
@@ -1744,15 +1582,14 @@ mod tests {
         // An ability with no row is of type 0 and costs nothing: CanUseAbility passes it; the command's builder does not.
         assert!(usable_with(&mut world, &ROWS, caster, 1).is_ok());
         assert!(check_with(&mut world, &ROWS, caster, 1).is_err());
-        world.get_mut(caster).unwrap().creature.cooldowns.insert(
-            (ARCANE_BOLT, String::new()),
-            crate::game::combat::Cooldown {
-                end: 6.0,
-                duration: 6.0,
-            },
-        );
+        world
+            .get_mut(caster)
+            .unwrap()
+            .abilities
+            .cooldowns_mut()
+            .running(ARCANE_BOLT, "", 6.0, 6.0);
         assert_eq!(usable_with(&mut world, &ROWS, caster, ARCANE_BOLT), Err(FAILED));
-        world.now = 7.0;
+        world.get_mut(caster).unwrap().abilities.cooldowns_mut().tick(7.0);
         assert!(usable_with(&mut world, &ROWS, caster, ARCANE_BOLT).is_ok());
         world
             .get_mut(caster)
@@ -3019,22 +2856,12 @@ mod target_tests {
                 TABLE_ABILITIES,
                 "AbilityType",
                 10_003,
-                crate::game::combat::abilities::SPELL,
+                crate::game::abilities::held::SPELL,
             ),
             (TABLE_ABILITIES, "AutoDraw", 10_003, 2),
-            (
-                TABLE_ABILITIES,
-                "AbilityType",
-                3,
-                crate::game::combat::abilities::TALENT,
-            ),
+            (TABLE_ABILITIES, "AbilityType", 3, crate::game::abilities::held::TALENT),
             (TABLE_ABILITIES, "AutoDraw", 3, 1),
-            (
-                TABLE_ABILITIES,
-                "AbilityType",
-                5,
-                crate::game::combat::abilities::TALENT,
-            ),
+            (TABLE_ABILITIES, "AbilityType", 5, crate::game::abilities::held::TALENT),
             (TABLE_ABILITIES, "AutoDraw", 5, 0),
             (6, "Type", 16, 5),
             (6, "Type", 2, 2),
@@ -3227,7 +3054,11 @@ mod item_tests {
         });
         world.get_mut(hero).unwrap().inventory.push(item);
         // Outside the party it has no party data, so its item ability is its own list's (`HasAbilitySource` 0x0071C0A0).
-        world.get_mut(hero).unwrap().abilities.add_ability(POULTICE);
+        world
+            .get_mut(hero)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, POULTICE);
         (world, hero, item)
     }
 
@@ -3504,28 +3335,20 @@ mod item_tests {
     #[test]
     fn an_item_abilitys_cooldown_is_the_items_tag() {
         let (mut world, hero, _) = scene(2);
-        world.now = 10.0;
         let o = world.get_mut(hero).unwrap();
         // Cooling under another tag: this poultice is free. Under its own: not.
-        o.creature.cooldowns.insert(
-            (POULTICE, "other_potion".into()),
-            crate::game::combat::Cooldown {
-                end: 40.0,
-                duration: 30.0,
-            },
-        );
-        assert!(check_with(&mut world, &ITEM_ROWS, hero, POULTICE).is_ok());
+        o.abilities
+            .cooldowns_mut()
+            .running(POULTICE, "other_potion", 30.0, 30.0);
+        let free = check_with(&mut world, &ITEM_ROWS, hero, POULTICE);
+        assert!(free.is_ok(), "{free:?}");
         let o = world.get_mut(hero).unwrap();
-        o.creature.cooldowns.insert(
-            (POULTICE, "gen_im_cns_pot_hlt_01".into()),
-            crate::game::combat::Cooldown {
-                end: 40.0,
-                duration: 30.0,
-            },
-        );
+        o.abilities
+            .cooldowns_mut()
+            .running(POULTICE, "gen_im_cns_pot_hlt_01", 30.0, 30.0);
         let why = check_with(&mut world, &ITEM_ROWS, hero, POULTICE).unwrap_err();
         assert!(why.1.contains("cooldown"), "{}", why.1);
-        world.now = 41.0;
+        world.get_mut(hero).unwrap().abilities.cooldowns_mut().tick(31.0);
         assert!(check_with(&mut world, &ITEM_ROWS, hero, POULTICE).is_ok());
     }
 
@@ -3689,26 +3512,6 @@ mod item_tests {
     }
 }
 
-#[cfg(test)]
-mod engine_cost_tests {
-    use super::engine_cost;
-
-    /// CanUseAbility's cost (0x0071CE90): unrounded, `cost * (fatigue * 0.01 + 1.0)`.
-    #[test]
-    fn the_engines_cost_is_not_rounded() {
-        assert_eq!(engine_cost(15.0, 25.0), 18.75);
-        assert_eq!(engine_cost(15.0, 0.0), 15.0);
-    }
-
-    /// The multiplier is stored as a float before the cost multiplies it (`FSTP float` at 0x0071D061): fatigue 7 makes
-    /// 1.0699999...4 in doubles, the float 8975811 / 2^23, and 5 times that is 11219764 / 2^21 (5.3500004), where the
-    /// unrounded multiplier would give 11219763 / 2^21 (5.3499999).
-    #[test]
-    fn the_multiplier_is_a_float_before_the_cost_multiplies_it() {
-        assert_eq!(engine_cost(5.0, 7.0), 11_219_764.0 / 2_097_152.0);
-    }
-}
-
 /// The use of an ability, its contracts: whether a creature may use it (`CCCreatureStats::CanUseAbility` 0x0071CE90, with
 /// `HasAbilitySource` 0x0071C0A0, `CreatureAbilities::CanUseItem` 0x0062AA80 and the use conditions
 /// `ForScript_CanUseConditionedAbility` 0x0071C310), what the command's builder makes of the use (`Commands::UseAbilityStart`
@@ -3722,16 +3525,16 @@ mod abilities_tests {
     };
     use std::sync::Arc;
 
+    use crate::game::abilities::gate::REASON_CASTING;
+    use crate::game::abilities::gate::REASON_DISABLED;
+    use crate::game::abilities::gate::REASON_NO_ITEM;
+    use crate::game::abilities::gate::REASON_NO_MANA;
+    use crate::game::abilities::gate::Refusal;
+    use crate::game::abilities::gate::can_use_ability;
     use crate::game::combat::ability::AbilityRow;
     use crate::game::combat::ability::NOT_A_CREATURE;
-    use crate::game::combat::ability::REASON_CASTING;
-    use crate::game::combat::ability::REASON_DISABLED;
-    use crate::game::combat::ability::REASON_NO_ITEM;
-    use crate::game::combat::ability::REASON_NO_MANA;
-    use crate::game::combat::ability::Refusal;
     use crate::game::combat::ability::UseMoves;
     use crate::game::combat::ability::approach_kind;
-    use crate::game::combat::ability::can_use_ability;
     use crate::game::combat::ability::cast_impact;
     use crate::game::combat::ability::cast_start;
     use crate::game::combat::ability::check_use_why;
@@ -3966,7 +3769,7 @@ mod abilities_tests {
     fn can_use(w: &mut World, caster: u32, ability: i32, tag: &str) -> Result<Option<i32>, Refusal> {
         let mut f = Functions::new(w);
         f.data = Some(&ROWS);
-        can_use_ability(&mut f, caster, ability, tag, None)
+        can_use_ability(&mut f, caster, ability, tag)
     }
 
     fn reason(r: Result<Option<i32>, Refusal>) -> Result<Option<i32>, Option<i32>> {
@@ -3980,7 +3783,7 @@ mod abilities_tests {
     fn can_use_ability_0x0071ce90_does_not_ask_for_a_non_item_ability_had() {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
-        assert!(!w.get(c).unwrap().abilities.contains(&SPELL));
+        assert!(!w.get(c).unwrap().abilities.holds(SPELL));
         assert_eq!(reason(can_use(&mut w, c, SPELL, "")), Ok(None));
         assert_eq!(reason(can_use(&mut w, c, 0, "")), Err(None));
     }
@@ -4008,7 +3811,10 @@ mod abilities_tests {
         let c = creature(&mut w, area);
         assert!(!has_ability_source(&w, c, ITEM, "", None));
         assert_eq!(reason(can_use(&mut w, c, ITEM, "")), Err(Some(REASON_NO_ITEM)));
-        w.get_mut(c).unwrap().abilities.add_ability(ITEM);
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ITEM);
         assert!(has_ability_source(&w, c, ITEM, "any_tag", None));
         assert_eq!(reason(can_use(&mut w, c, ITEM, "any_tag")), Ok(None));
     }
@@ -4020,7 +3826,10 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         set_follower_state(&mut w, c, 1);
-        w.get_mut(c).unwrap().abilities.remove(&ITEM);
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .take(crate::game::abilities::held::AbilityType::Talent, ITEM);
         let instance = ItemInstance {
             ability: ITEM,
             tag: "gen_im_potion".into(),
@@ -4056,7 +3865,10 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         set_follower_state(&mut w, c, 1);
-        w.get_mut(c).unwrap().abilities.add_ability(ITEM);
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ITEM);
         let instance = ItemInstance {
             ability: ITEM,
             tag: "potion_a".into(),
@@ -4074,7 +3886,10 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         assert!(!has_ability_source(&w, c, ITEM, "t", Some(5)));
-        w.get_mut(c).unwrap().abilities.add_ability(ITEM);
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ITEM);
         assert!(has_ability_source(&w, c, ITEM, "t", Some(5)));
         assert!(has_ability_source(&w, c, ITEM, "t", Some(6)));
     }
@@ -4087,7 +3902,10 @@ mod abilities_tests {
         let c = creature(&mut w, area);
         set_follower_state(&mut w, c, 1);
         assert!(crate::game::party::membership::in_pool(&w, c));
-        w.get_mut(c).unwrap().abilities.add_ability(ITEM);
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ITEM);
         let instance = ItemInstance {
             ability: ITEM,
             tag: "gen_im_potion".into(),
@@ -4240,19 +4058,16 @@ mod abilities_tests {
         item(&mut w, c, 3, -1, "shield", Some(1));
         assert_eq!(
             reason(can_use(&mut w, c, MELEE_SHIELD, "")),
-            Ok(Some(crate::game::combat::REASON_MELEE))
+            Ok(Some(crate::game::abilities::gate::REASON_MELEE))
         );
-        w.now = 1.0;
-        w.get_mut(c).unwrap().creature.cooldowns.insert(
-            (MELEE_SHIELD, String::new()),
-            crate::game::combat::Cooldown {
-                end: 5.0,
-                duration: 4.0,
-            },
-        );
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .cooldowns_mut()
+            .running(MELEE_SHIELD, "", 5.0, 4.0);
         assert_eq!(
             reason(can_use(&mut w, c, MELEE_SHIELD, "")),
-            Err(Some(crate::game::combat::REASON_MELEE))
+            Err(Some(crate::game::abilities::gate::REASON_MELEE))
         );
         // A two-handed sword and an empty off hand: shield fails, two-handed passes.
         let (mut w, area) = world();
@@ -4260,7 +4075,7 @@ mod abilities_tests {
         item(&mut w, c, 7, -1, "greatsword", Some(0));
         assert_eq!(
             reason(can_use(&mut w, c, SHIELD_TWO_HANDED, "")),
-            Ok(Some(crate::game::combat::REASON_SHIELD))
+            Ok(Some(crate::game::abilities::gate::REASON_SHIELD))
         );
     }
 
@@ -4277,24 +4092,24 @@ mod abilities_tests {
         let c = creature(&mut w, area);
         assert_eq!(
             reason(can_use(&mut w, c, RANGED, "")),
-            Err(Some(crate::game::combat::REASON_RANGED))
+            Err(Some(crate::game::abilities::gate::REASON_RANGED))
         );
         assert_eq!(
             reason(can_use(&mut w, c, DUAL, "")),
-            Err(Some(crate::game::combat::REASON_DUAL))
+            Err(Some(crate::game::abilities::gate::REASON_DUAL))
         );
         assert_eq!(
             reason(can_use(&mut w, c, SHIELD_TWO_HANDED, "")),
-            Err(Some(crate::game::combat::REASON_TWO_HANDED))
+            Err(Some(crate::game::abilities::gate::REASON_TWO_HANDED))
         );
         assert_eq!(
             reason(can_use(&mut w, c, GROUP, "")),
-            Err(Some(crate::game::combat::REASON_APPEARANCE_GROUP))
+            Err(Some(crate::game::abilities::gate::REASON_APPEARANCE_GROUP))
         );
         // Mode: Condition_Mode not active.
         assert_eq!(
             reason(can_use(&mut w, c, MODE, "")),
-            Err(Some(crate::game::combat::REASON_MODE))
+            Err(Some(crate::game::abilities::gate::REASON_MODE))
         );
         w.get_mut(c).unwrap().creature.modal.push(SUSTAINED);
         assert_eq!(reason(can_use(&mut w, c, MODE, "")), Ok(None));
@@ -4340,28 +4155,19 @@ mod abilities_tests {
         assert_eq!(reason(can_use(&mut w, c, SPELL, "")), Err(Some(REASON_DISABLED)));
         w.get_mut(c).unwrap().effects.clear();
         // Conjuring this ability already.
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
-        assert_eq!(
-            can_use_ability(&mut f, c, SPELL, "", Some(SPELL)).map_err(|r| r.reason),
-            Err(Some(REASON_CASTING))
-        );
-        assert_eq!(
-            can_use_ability(&mut f, c, SPELL, "", Some(ITEM)).map_err(|r| r.reason),
-            Ok(None)
-        );
+        crate::game::abilities::gate::conjuring_for_test(&mut w, c, SPELL);
+        assert_eq!(reason(can_use(&mut w, c, SPELL, "")), Err(Some(REASON_CASTING)));
+        crate::game::abilities::gate::conjuring_for_test(&mut w, c, ITEM);
+        assert_eq!(reason(can_use(&mut w, c, SPELL, "")), Ok(None));
     }
 
-    /// A cooldown above 0 under (ability, tag) for `c`, from now (1.0) to 5.0.
+    /// A cooldown running under (ability, tag) for `c`, 5 s left.
     fn cool(w: &mut World, c: u32, ability: i32, tag: &str) {
-        w.now = 1.0;
-        w.get_mut(c).unwrap().creature.cooldowns.insert(
-            (ability, tag.into()),
-            crate::game::combat::Cooldown {
-                end: 5.0,
-                duration: 4.0,
-            },
-        );
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .cooldowns_mut()
+            .running(ability, tag, 5.0, 4.0);
     }
 
     /// Ability 0 is refused at once (0x0071CED6 jumps to the exit with EAX 0, 0x0071CF3D), nothing written.
@@ -4417,10 +4223,13 @@ mod abilities_tests {
     fn can_use_ability_0x0071ce90_the_cost_with_fatigue_against_the_current_mana() {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
-        w.get_mut(c)
-            .unwrap()
-            .properties
-            .insert((super::FATIGUE, crate::world::properties::MODIFIER), 7.0);
+        w.get_mut(c).unwrap().properties.insert(
+            (
+                crate::game::abilities::gate::FATIGUE,
+                crate::world::properties::MODIFIER,
+            ),
+            7.0,
+        );
         let set_mana = |w: &mut World, v: f32| {
             w.get_mut(c)
                 .unwrap()
@@ -4432,10 +4241,13 @@ mod abilities_tests {
         set_mana(&mut w, 5.35);
         assert!(reason(can_use(&mut w, c, COSTS_FIVE, "")).is_err());
         // No fatigue: 5 against 5 passes.
-        w.get_mut(c)
-            .unwrap()
-            .properties
-            .insert((super::FATIGUE, crate::world::properties::MODIFIER), 0.0);
+        w.get_mut(c).unwrap().properties.insert(
+            (
+                crate::game::abilities::gate::FATIGUE,
+                crate::world::properties::MODIFIER,
+            ),
+            0.0,
+        );
         set_mana(&mut w, 5.0);
         assert_eq!(reason(can_use(&mut w, c, COSTS_FIVE, "")), Ok(None));
     }
@@ -4469,7 +4281,11 @@ mod abilities_tests {
             .unwrap()
             .properties
             .insert((crate::game::combat::MANA_STAMINA, CURRENT), 0.0);
-        w.get_mut(c).unwrap().creature.modal.push(super::BLOOD_MAGIC);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .modal
+            .push(crate::game::abilities::gate::BLOOD_MAGIC);
         assert_eq!(reason(can_use(&mut w, c, COSTLY, "")), Ok(None));
         cool(&mut w, c, COSTLY, "");
         assert_eq!(reason(can_use(&mut w, c, COSTLY, "")), Err(None));
@@ -4484,7 +4300,7 @@ mod abilities_tests {
         cool(&mut w, c, RANGED, "");
         assert_eq!(
             reason(can_use(&mut w, c, RANGED, "")),
-            Err(Some(crate::game::combat::REASON_RANGED))
+            Err(Some(crate::game::abilities::gate::REASON_RANGED))
         );
     }
 
@@ -4521,7 +4337,10 @@ mod abilities_tests {
     fn can_use_ability_0x0071ce90_an_item_ability_looks_up_its_cooldown_under_the_tag() {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
-        w.get_mut(c).unwrap().abilities.add_ability(ITEM);
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ITEM);
         cool(&mut w, c, ITEM, "");
         assert_eq!(reason(can_use(&mut w, c, ITEM, "potion")), Ok(None));
         cool(&mut w, c, ITEM, "potion");
@@ -4536,9 +4355,10 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         let conjuring = |w: &mut World, ability: i32, conjured: i32| {
+            crate::game::abilities::gate::conjuring_for_test(w, c, conjured);
             let mut f = Functions::new(w);
             f.data = Some(&ROWS);
-            can_use_ability(&mut f, c, ability, "", Some(conjured)).map_err(|r| r.reason)
+            can_use_ability(&mut f, c, ability, "").map_err(|r| r.reason)
         };
         assert_eq!(conjuring(&mut w, SPELL, SPELL), Err(Some(REASON_CASTING)));
         assert_eq!(REASON_CASTING, 0x60A03);
@@ -4557,7 +4377,10 @@ mod abilities_tests {
     fn use_ability_start_0x00743f50_finds_the_item_before_can_use_ability() {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
-        w.get_mut(c).unwrap().abilities.add_ability(ITEM);
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ITEM);
         let potion = item(&mut w, c, 1, ITEM, "gen_im_potion", None);
         w.get_mut(c).unwrap().inventory.push(potion);
         let mut f = Functions::new(&mut w);
@@ -4578,7 +4401,11 @@ mod abilities_tests {
             Ok(potion)
         );
         let alone = creature(f.world, area);
-        f.world.get_mut(alone).unwrap().abilities.add_ability(ITEM);
+        f.world
+            .get_mut(alone)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ITEM);
         item(f.world, alone, 1, ITEM, "worn_only", Some(0));
         assert!(check_use_why(&mut f, alone, ITEM, "", OBJECT_INVALID).is_err());
         // No row: no use, whatever CanUseAbility would say.
@@ -5078,7 +4905,10 @@ mod abilities_tests {
     fn use_ability_start_0x00743f50_an_item_ability_without_its_item_queues_nothing() {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
-        w.get_mut(c).unwrap().abilities.add_ability(ITEM);
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ITEM);
         let other = creature(&mut w, area);
         let mut f = Functions::new(&mut w);
         f.data = Some(&ROWS);
@@ -5101,7 +4931,10 @@ mod abilities_tests {
     fn use_ability_start_0x00743f50_asks_can_use_ability_with_the_items_tag() {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
-        w.get_mut(c).unwrap().abilities.add_ability(ITEM);
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ITEM);
         let potion = item(&mut w, c, 1, ITEM, "gen_im_potion", None);
         w.get_mut(c).unwrap().inventory.push(potion);
         let check = |w: &mut World, ability: i32, tag: &str| {
@@ -5482,13 +5315,11 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         w.now = 1.0;
-        w.get_mut(c).unwrap().creature.cooldowns.insert(
-            (MELEE_SHIELD, "other".into()),
-            crate::game::combat::Cooldown {
-                end: 5.0,
-                duration: 4.0,
-            },
-        );
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .cooldowns_mut()
+            .running(MELEE_SHIELD, "other", 5.0, 4.0);
         item(&mut w, c, 3, -1, "shield", Some(1));
         item(&mut w, c, 5, -1, "staff", Some(0));
         let under_other_tag = reason(can_use(&mut w, c, MELEE_SHIELD, ""));
@@ -5496,13 +5327,11 @@ mod abilities_tests {
             !matches!(under_other_tag, Err(None)),
             "no cooldown under the empty tag: the refusal, if any, is the conditions' ({under_other_tag:?})"
         );
-        w.get_mut(c).unwrap().creature.cooldowns.insert(
-            (MELEE_SHIELD, String::new()),
-            crate::game::combat::Cooldown {
-                end: 5.0,
-                duration: 4.0,
-            },
-        );
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .cooldowns_mut()
+            .running(MELEE_SHIELD, "", 5.0, 4.0);
         assert!(can_use(&mut w, c, MELEE_SHIELD, "").is_err(), "the exact entry refuses");
     }
 
@@ -5770,7 +5599,8 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         let o = w.get_mut(c).unwrap();
-        o.abilities.add_ability(MODE);
+        o.abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, MODE);
         o.creature.modal.push(MODE);
         let data: Option<&dyn Data> = Some(&ROWS);
         assert!(find_instance(&w, data, c, MODE));
@@ -5838,12 +5668,15 @@ mod abilities_tests {
     /// item-ability instances (+0x94), not in its own abilities.
     #[test]
     fn get_instance_list_looks_up_an_item_ability_in_the_item_instances() {
-        use crate::game::combat::abilities::ITEM;
+        use crate::game::abilities::held::ITEM;
         use crate::game::combat::ability::find_instance;
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         let data: Option<&dyn Data> = Some(&BY_TYPE);
-        w.get_mut(c).unwrap().abilities.add_ability(of_type(ITEM));
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, of_type(ITEM));
         assert!(
             !find_instance(&w, data, c, of_type(ITEM)),
             "held as the creature's own ability, not as an item's instance"
@@ -5856,7 +5689,7 @@ mod abilities_tests {
     /// looked up in the creature's own abilities: found where the creature has it, never from an item's instance of it.
     #[test]
     fn get_instance_list_looks_up_a_spell_or_skill_in_the_creatures_abilities() {
-        use crate::game::combat::abilities::{SKILL, SPELL};
+        use crate::game::abilities::held::{SKILL, SPELL};
         use crate::game::combat::ability::find_instance;
         for kind in [SPELL, SKILL] {
             let (mut w, area) = world();
@@ -5867,7 +5700,10 @@ mod abilities_tests {
                 !find_instance(&w, data, c, of_type(kind)),
                 "type {kind}: an item's instance is not in this list"
             );
-            w.get_mut(c).unwrap().abilities.add_ability(of_type(kind));
+            w.get_mut(c)
+                .unwrap()
+                .abilities
+                .give(crate::game::abilities::held::AbilityType::Talent, of_type(kind));
             assert!(find_instance(&w, data, c, of_type(kind)), "type {kind}");
         }
     }
@@ -5876,7 +5712,7 @@ mod abilities_tests {
     /// past 4): a talent, or a type past the item's, is looked up in the default list, the creature's own abilities.
     #[test]
     fn get_instance_list_looks_up_any_other_type_in_the_default_list() {
-        use crate::game::combat::abilities::{ITEM, TALENT};
+        use crate::game::abilities::held::{ITEM, TALENT};
         use crate::game::combat::ability::find_instance;
         for kind in [TALENT, ITEM + 1] {
             let (mut w, area) = world();
@@ -5887,7 +5723,10 @@ mod abilities_tests {
                 !find_instance(&w, data, c, of_type(kind)),
                 "type {kind}: an item's instance is not in the default list"
             );
-            w.get_mut(c).unwrap().abilities.add_ability(of_type(kind));
+            w.get_mut(c)
+                .unwrap()
+                .abilities
+                .give(crate::game::abilities::held::AbilityType::Talent, of_type(kind));
             assert!(find_instance(&w, data, c, of_type(kind)), "type {kind}");
         }
     }
@@ -5902,7 +5741,10 @@ mod abilities_tests {
         w.interface.quickbars.entry(c).or_default();
         let data: Option<&dyn Data> = Some(&BY_TYPE);
         let untyped = of_type(0);
-        w.get_mut(c).unwrap().abilities.add_ability(untyped);
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, untyped);
         give_item_instance(&mut w, c, untyped);
         assert!(!find_instance(&w, data, c, untyped));
         assert_eq!(get_ability_gui_info(&w, data, c, untyped, ""), None);
@@ -5932,7 +5774,7 @@ mod abilities_tests {
     /// the item-ability list (0x0062A365 taken), given by its `SourceItem`.
     #[test]
     fn find_instance_0x0062af90_no_tag_finds_the_first_item_instance() {
-        use crate::game::combat::abilities::ITEM;
+        use crate::game::abilities::held::ITEM;
         use crate::game::combat::ability::get_ability_gui_info;
         let (mut w, area) = world();
         let c = creature(&mut w, area);
@@ -5946,7 +5788,7 @@ mod abilities_tests {
     /// the ability's first; a tag no instance has finds none.
     #[test]
     fn find_instance_0x0062af90_a_tag_finds_its_own_instance_without_case() {
-        use crate::game::combat::abilities::ITEM;
+        use crate::game::abilities::held::ITEM;
         use crate::game::combat::ability::get_ability_gui_info;
         let (mut w, area) = world();
         let c = creature(&mut w, area);
@@ -5962,13 +5804,16 @@ mod abilities_tests {
     /// `SourceItem` none, and not with a tag (`EqualsNoCase` against the empty tag fails, 0x0062A382).
     #[test]
     fn find_instance_0x0062af90_a_creatures_own_ability_is_not_found_by_a_tag() {
-        use crate::game::combat::abilities::SPELL;
+        use crate::game::abilities::held::SPELL;
         use crate::game::combat::ability::get_ability_gui_info;
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         w.interface.quickbars.entry(c).or_default();
         let data: Option<&dyn Data> = Some(&BY_TYPE);
-        w.get_mut(c).unwrap().abilities.add_ability(of_type(SPELL));
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, of_type(SPELL));
         assert_eq!(
             get_ability_gui_info(&w, data, c, of_type(SPELL), ""),
             Some(OBJECT_INVALID)
@@ -5987,7 +5832,10 @@ mod abilities_tests {
         let outsider = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         set_follower_state(&mut w, member, 1);
         for c in [member, outsider] {
-            w.get_mut(c).unwrap().abilities.add_ability(SURVIVAL_RANK_ONE);
+            w.get_mut(c)
+                .unwrap()
+                .abilities
+                .give(crate::game::abilities::held::AbilityType::Talent, SURVIVAL_RANK_ONE);
         }
         let stale = |w: &mut World| w.survival.rank = 3;
         let remove = |w: &mut World, c: u32, ability: i32| {

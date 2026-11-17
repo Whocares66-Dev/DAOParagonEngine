@@ -233,7 +233,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
             // (ItemLocation's add 0x00762240), whose every success joins at 0x00762558: item +0x4E8 set, then slot +0x54.
             // The same on-equip works the weapon condition out again and moves the conditional passives with it
             // (`0x0071B970` at `0x006C18A8`, outside the creature +0xC58 test that keeps a restored creature's items'
-            // stats off: properties.rs, `restore_passives`; #303).
+            // stats off: `crate::game::abilities::passives::properties_loaded`; #303).
             // The on-equip's replay of the item's record (holder slot 5, 0x006C1859) outside the weapons' slots, and a hand
             // item's stealth and ghost treatments (0x006C1881, 0x006C1893), run on a load's equip too: 0x006C16E0's +0xC58
             // test keeps only the stats (0x0071B3C0, 0x00759A40) off a restored creature, they are after it, before

@@ -109,15 +109,14 @@ impl QuickSlot {
 /// Whether the slot `slot` of `o`'s current bar may be used now, as the quickbar's refresh asks it (0x0071D1B0 for one
 /// record, stepped round-robin by 0x0071D4A0; DAOLib dev/GUI.md, "Which slots are usable"): `CanUseAbility` for the
 /// slot's ability with the slot's own tag (the record's +4, pushed as the tag by 0x0071D1B0;
-/// [`crate::game::combat::ability::can_use_ability`], whose order is the exe's). Err is the reason the record keeps at +0x64 (a
+/// [`crate::game::abilities::gate::can_use_ability`], whose order is the exe's). Err is the reason the record keeps at +0x64 (a
 /// talk-table id; none where nothing was written, such as a cooldown with no stray reason of the conditions); an empty
 /// slot, or a creature without bars, answers Err(None). A usable slot's record keeps a stray reason too, which nothing
-/// shows for a usable slot, so Ok carries none. `conjuring` is the ability the creature's use is conjuring (the host's).
+/// shows for a usable slot, so Ok carries none.
 pub fn quickslot_usable(
     f: &mut crate::scripting::commands::Functions<'_>,
     o: u32,
     slot: i32,
-    conjuring: Option<i32>,
 ) -> Result<(), Option<i32>> {
     let bar = f.world.interface.quickbars.get(&o).ok_or(None)?;
     let s = bar.slots.get(&(bar.current, slot)).ok_or(None)?;
@@ -125,7 +124,7 @@ pub fn quickslot_usable(
         return Err(None);
     }
     let (ability, tag) = (s.ability, s.tag.clone());
-    crate::game::combat::ability::can_use_ability(f, o, ability, &tag, conjuring)
+    crate::game::abilities::gate::can_use_ability(f, o, ability, &tag)
         .map(|_| ())
         .map_err(|r| r.reason)
 }
@@ -303,7 +302,6 @@ fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
     let Some(keys) = f.world.interface.quickbars.get(&o).map(Quickbar::current_slots) else {
         return;
     };
-    let conjuring = crate::game::combat::conjuring(f.world, o);
     for (n, key) in keys.into_iter().enumerate() {
         if at.is_some_and(|at| at as usize != n) {
             continue;
@@ -315,7 +313,7 @@ fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
         else {
             continue;
         };
-        let reason = match crate::game::combat::ability::can_use_ability(f, o, ability, &tag, conjuring) {
+        let reason = match crate::game::abilities::gate::can_use_ability(f, o, ability, &tag) {
             Ok(reason) => reason,
             Err(refusal) => refusal.reason,
         }
@@ -549,7 +547,7 @@ pub fn handle_message_switch_weapon_set_message(f: &mut Functions<'_>, o: u32) {
 /// What `SetQuickslot` does with the ability a slot held (0x0071F480..0x0071F4B1): an item ability (`GetAbilityType` 0x00719990, abi_base
 /// AbilityType 4) with no source left (`HasAbilitySource` 0x0071C0A0) goes through `RemoveAbility(ability, 4, tag, 2)`
 /// (0x0071EF00): the creature's type-4 vector keeps the ability and only its instance for the tag is let go of
-/// ([`crate::game::party::item_abilities::remove_ability`]).
+/// ([`crate::game::abilities::giving`]).
 fn drop_item_ability(f: &mut Functions<'_>, o: u32, ability: i32, tag: &str) {
     let data = f.data;
     if data
@@ -560,12 +558,13 @@ fn drop_item_ability(f: &mut Functions<'_>, o: u32, ability: i32, tag: &str) {
     {
         return;
     }
-    crate::game::party::item_abilities::remove_ability(
-        f.world,
+    let kind = crate::game::abilities::held::AbilityType::Item;
+    f.remove_ability(
         o,
         ability,
+        kind,
         tag,
-        crate::game::party::item_abilities::Removal::Instance,
+        crate::game::abilities::giving::Removal::KeepAbility,
     );
 }
 
@@ -1125,7 +1124,11 @@ mod tests {
         /// The hero's instance of the potion ability (`item` its source item, OBJECT_INVALID for none), the ability in its type-4
         /// vector as `AddAbility` (0x0071EAC0) left it, and a queued use of it.
         fn hold_instance(&mut self, tag: &str, item: u32) {
-            self.w.get_mut(self.hero).unwrap().abilities.add_ability(POTION);
+            self.w
+                .get_mut(self.hero)
+                .unwrap()
+                .abilities
+                .give(crate::game::abilities::held::AbilityType::Item, POTION);
             self.w.party_state.item_abilities.insert(
                 self.hero,
                 vec![ItemInstance {
@@ -1232,7 +1235,7 @@ mod tests {
         assert!(r.instances().is_empty(), "the instance is destroyed");
         assert_eq!(r.queued_uses(), 0, "its queued use is dropped");
         assert!(
-            r.w.get(r.hero).unwrap().abilities.contains(&POTION),
+            r.w.get(r.hero).unwrap().abilities.holds(POTION),
             "the type-4 vector keeps the ability"
         );
         assert!(
@@ -1262,7 +1265,10 @@ mod tests {
         let mut r = Rig::new();
         r.put_item_slot(7, "p");
         r.hold_instance("p", OBJECT_INVALID);
-        r.w.get_mut(r.hero).unwrap().abilities.remove(&POTION);
+        r.w.get_mut(r.hero)
+            .unwrap()
+            .abilities
+            .take(crate::game::abilities::held::AbilityType::Item, POTION);
         r.set(7, SPELL, "", "");
         assert_eq!(r.instances(), [("p".to_string(), OBJECT_INVALID)]);
         assert_eq!(r.queued_uses(), 1);
@@ -1931,7 +1937,7 @@ mod tests {
         refresh_step(&mut w, hero);
         assert_eq!(
             marks(&w, hero, (1, 0)),
-            (crate::game::combat::ability::REASON_NO_ITEM, true)
+            (crate::game::abilities::gate::REASON_NO_ITEM, true)
         );
         assert_eq!(marks(&w, hero, (0, 0)), (7, true), "bar 0 is not asked");
         // At the bar's last position the reasons are published, a changed record refreshing all (all = 1).
@@ -1939,7 +1945,7 @@ mod tests {
         refresh_step(&mut w, hero);
         assert_eq!(
             marks(&w, hero, (1, 1)),
-            (crate::game::combat::ability::REASON_NO_ITEM, true)
+            (crate::game::abilities::gate::REASON_NO_ITEM, true)
         );
         assert_eq!(marks(&w, hero, (0, 0)), (7, true), "nor when all are");
     }
@@ -1960,7 +1966,7 @@ mod tests {
         refresh_step(&mut w, hero);
         assert_eq!(
             marks(&w, hero, (0, 7)),
-            (crate::game::combat::ability::REASON_NO_ITEM, true),
+            (crate::game::abilities::gate::REASON_NO_ITEM, true),
             "the second record"
         );
         assert_eq!(marks(&w, hero, (0, 3)), (-1, false));
@@ -1981,19 +1987,19 @@ mod tests {
         refresh_step(&mut w, hero);
         assert_eq!(
             marks(&w, hero, (0, 0)),
-            (crate::game::combat::ability::REASON_NO_ITEM, true)
+            (crate::game::abilities::gate::REASON_NO_ITEM, true)
         );
         assert_eq!(
             marks(&w, hero, (0, 1)),
-            (crate::game::combat::ability::REASON_NO_ITEM, true)
+            (crate::game::abilities::gate::REASON_NO_ITEM, true)
         );
         assert_eq!(
             marks(&w, hero, (0, 2)),
-            (crate::game::combat::ability::REASON_NO_ITEM, false)
+            (crate::game::abilities::gate::REASON_NO_ITEM, false)
         );
         // No record changed by the cursor's ask: the publish asks no other.
         let mut slots = slots;
-        slots[2].1.reason = crate::game::combat::ability::REASON_NO_ITEM;
+        slots[2].1.reason = crate::game::abilities::gate::REASON_NO_ITEM;
         let (mut w, hero) = refresh_bar(0, &slots);
         w.interface.quickbar_cursor.insert(hero, 2);
         refresh_step(&mut w, hero);
@@ -2018,19 +2024,17 @@ mod tests {
             ],
         );
         w.now = 1.0;
-        w.get_mut(hero).unwrap().creature.cooldowns.insert(
-            (COOLING, String::new()),
-            crate::game::combat::Cooldown {
-                end: 5.0,
-                duration: 4.0,
-            },
-        );
+        w.get_mut(hero)
+            .unwrap()
+            .abilities
+            .cooldowns_mut()
+            .running(COOLING, "", 5.0, 4.0);
         for _ in 0..4 {
             refresh_step(&mut w, hero);
         }
         assert_eq!(
             marks(&w, hero, (0, 0)),
-            (crate::game::combat::ability::REASON_NO_ITEM, true)
+            (crate::game::abilities::gate::REASON_NO_ITEM, true)
         );
         assert_eq!(marks(&w, hero, (0, 1)), (-1, true), "ability 0");
         assert_eq!(marks(&w, hero, (0, 2)), (-1, true), "on cooldown");
@@ -2067,13 +2071,16 @@ mod tests {
             let mut f = Functions::new(&mut w);
             f.data = Some(&REFRESH_ROWS);
             assert_eq!(
-                quickslot_usable(&mut f, hero, 0, None),
+                quickslot_usable(&mut f, hero, 0),
                 Ok(()),
                 "fixture: the ability is usable"
             );
         }
         refresh_step(&mut w, hero);
-        assert_eq!(marks(&w, hero, (0, 0)), (crate::game::combat::REASON_MELEE, true));
+        assert_eq!(
+            marks(&w, hero, (0, 0)),
+            (crate::game::abilities::gate::REASON_MELEE, true)
+        );
     }
 
     /// 0x0071D269..0x0071D272: the mark is whether the new reason differs from the one kept before, so a record asked
@@ -2085,7 +2092,7 @@ mod tests {
             &[
                 (
                     (0, 0),
-                    kept(POTION, "p", crate::game::combat::ability::REASON_NO_ITEM, true),
+                    kept(POTION, "p", crate::game::abilities::gate::REASON_NO_ITEM, true),
                 ),
                 ((0, 1), kept(POTION, "p", -1, false)),
                 ((0, 2), kept(SPELL, "", -1, true)),
@@ -2097,12 +2104,12 @@ mod tests {
         }
         assert_eq!(
             marks(&w, hero, (0, 0)),
-            (crate::game::combat::ability::REASON_NO_ITEM, false),
+            (crate::game::abilities::gate::REASON_NO_ITEM, false),
             "the same reason"
         );
         assert_eq!(
             marks(&w, hero, (0, 1)),
-            (crate::game::combat::ability::REASON_NO_ITEM, true),
+            (crate::game::abilities::gate::REASON_NO_ITEM, true),
             "-1 to no item"
         );
         assert_eq!(marks(&w, hero, (0, 2)), (-1, false), "-1 again");
@@ -2133,12 +2140,12 @@ mod tests {
         refresh_step(&mut w, hero);
         assert_ne!(
             marks(&w, hero, (0, 0)).0,
-            crate::game::combat::ability::REASON_NO_ITEM,
+            crate::game::abilities::gate::REASON_NO_ITEM,
             "a source for p"
         );
         assert_eq!(
             marks(&w, hero, (0, 1)),
-            (crate::game::combat::ability::REASON_NO_ITEM, true),
+            (crate::game::abilities::gate::REASON_NO_ITEM, true),
             "none for q"
         );
     }
@@ -2200,7 +2207,7 @@ mod tests {
         assert_eq!(w.interface.quickbar_cursor.get(&c), Some(&1));
         assert_eq!(
             marks(&w, c, (0, 0)),
-            (crate::game::combat::ability::REASON_NO_ITEM, true)
+            (crate::game::abilities::gate::REASON_NO_ITEM, true)
         );
         assert_eq!(marks(&w, c, (0, 1)), (-1, false), "one record a step");
     }
@@ -2229,7 +2236,7 @@ mod tests {
         assert_eq!(w.interface.quickbar_cursor.get(&c), Some(&1));
         assert_eq!(
             marks(&w, c, (0, 0)).0,
-            crate::game::combat::ability::REASON_NO_ITEM,
+            crate::game::abilities::gate::REASON_NO_ITEM,
             "an instance with no source"
         );
         assert!(!w.interface.quickbars[&c].dirty);

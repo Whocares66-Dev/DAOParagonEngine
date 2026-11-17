@@ -122,7 +122,7 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
         .world
         .get(creature)
         .map_or((Default::default(), 0), |o| (o.abilities.clone(), o.appearance));
-    let has = |id: i32| abilities.contains(&id);
+    let has = |id: i32| abilities.holds(id);
     let humanoid = d
         .m2da_string(APPEARANCE, "CombatModelTree", appearance, "")
         .is_some_and(|t| t.contains("combat_humanoid"));
@@ -529,7 +529,7 @@ mod tests {
         let o = w.get_mut(hero).unwrap();
         o.abilities = Default::default();
         for &a in owned {
-            o.abilities.add_ability(a);
+            o.abilities.give(crate::game::abilities::held::AbilityType::Talent, a);
         }
         let mut f = Functions::new(&mut w);
         f.data = Some(&table);

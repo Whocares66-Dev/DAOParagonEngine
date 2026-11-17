@@ -23,6 +23,7 @@
 //! own instances (the creature's possessor, 0x006A2EE0) do not exist: equipping makes no instance, so a worn item's
 //! ability is refused as the exe does.
 
+use crate::game::abilities::giving::Removal;
 use crate::game::items::can_use::has_item_ability;
 use crate::game::party::membership::members;
 use crate::game::party::membership::pool;
@@ -49,7 +50,7 @@ fn find<'a>(list: &'a [ItemInstance], ability: i32, tag: &str) -> Option<&'a Ite
 /// (`AbilityInstance::AbilityInstance` 0x0075A230). Where the item exists, the found or new instance takes its id and its tag
 /// as the item has it (SourceItem +0xB8, SourceItemTag +0xC8, 0x0062D896 not taken); with no item, a found instance keeps
 /// both.
-fn add_or_update_instance(list: &mut Vec<ItemInstance>, ability: i32, item: Option<(u32, &str)>) {
+fn add_or_update(list: &mut Vec<ItemInstance>, ability: i32, item: Option<(u32, &str)>) {
     let tag = item.map_or("", |(_, t)| t);
     // The search is `FindInList` (0x0062D81D): an empty tag takes the ability's first instance, whatever its tag.
     let at = match list
@@ -104,7 +105,7 @@ pub fn has_ability_source(world: &World, who: u32, ability: i32, tag: &str, item
         instance_of(world, who, ability, tag)
             .is_some_and(|i| i.item != crate::scripting::value::OBJECT_INVALID && item.is_none_or(|id| id == i.item))
     } else {
-        world.get(who).is_some_and(|o| o.abilities.contains(&ability))
+        world.get(who).is_some_and(|o| o.abilities.holds(ability))
     }
 }
 
@@ -122,125 +123,66 @@ pub(crate) fn on_item_added(world: &mut World, item: u32) {
     add_item_ability_to_members(world, item, &to);
 }
 
-/// `EVENT_TYPE_ABILITY_ACQUIRED` (script.ldf).
-const ABILITY_ACQUIRED: i32 = 73;
-
-/// `QueueAbilityAcquiredEvent`'s first int for an ability given (`AddAbility` 0x0071EAC0 passes 1) and one taken
-/// (`RemoveAbility` 0x0071EF00 passes -1, and -1 for the item).
-const ACQUIRED: i32 = 1;
-const LOST: i32 = -1;
-
-/// `CCCreatureStats::QueueAbilityAcquiredEvent` (0x0071A450): for an item ability (type 4) only, the event is queued with
-/// no delay (`AIMaster::AddEventDeltaTime`), the creature its creator and target, objects 0 the creature and 1 the item
-/// (`Abilities::SetItemObjectForAbility` 0x006A0DA0, which sets object 1 for a type-4 ability), ints 0 `given` and 1 the
-/// ability.
-fn queue_ability_acquired_event(world: &mut World, creature: u32, ability: i32, item: u32, given: i32) {
-    let mut event = crate::scripting::events::EventData::new(ABILITY_ACQUIRED);
-    event.creator = creature;
-    event.target = creature;
-    event.objects = vec![creature, item];
-    event.ints = vec![given, ability];
-    let at = world.now;
-    world.queue_delayed(crate::scripting::events::Queued {
-        at,
-        event,
-        script: None,
+/// `CCCreature::AddAbility(ability, item)` (0x006A8A70): the item's ability given to a creature with the item
+/// ([`crate::game::abilities::giving`]), with the installed script machine's tables where one is installed.
+fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32) {
+    world.with_script_host(|f| {
+        f.add_ability(
+            creature,
+            ability,
+            Some(item),
+            crate::game::abilities::giving::Acquisition::Live,
+        )
     });
 }
 
-/// `CCCreatureStats::AddAbility(ability, 4, item)` (0x0071EAC0, through `CCCreature::AddAbility`) for an item's ability:
-/// the creature's type-4 vector (stats +0x180, kept in [`crate::world::state::object::Object::abilities`] with the other types) gains
-/// the ability once, whatever the item's tag; one already there with an item given goes on to the instance only. A
-/// creature with party data then has the instance of the ability and the item's tag made or given this item
-/// (`CreatureAbilities::AddOrUpdateInstance` 0x0062D760). Only an ability new to the vector is announced (the test of 0x0071EC77 on
-/// creature +0xC58, which only `CCCreature::Load` 0x006ABDC0 sets, around a `LoadFromStruct` 0x0071EDC0 that gives no type-4
-/// ability: it is never set where this is called, a load of the party's pack included). The vector and the instances are two things in the exe: the vector is
-/// what `HasAbility` (0x0071BEC0), `GetAbilityCount` and `RemoveAbility`'s gate read, the instances what
-/// `HasAbilitySource` (0x0071C0A0) and the quick bar read. The add's passive and animation tree are taken by the
-/// creature's next `sync_passives` (no type-4 row of abi_base has a `Passive_ID`).
-fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32) {
-    // An item id that resolves to no item still makes or finds the instance, with an empty tag (0x0062D7F1).
-    let tag = world
-        .get(item)
-        .filter(|i| i.kind == crate::world::state::object::ObjectType::Item)
-        .map(|i| i.tag.clone());
-    let Some(o) = world.get_mut(creature) else {
-        return;
-    };
-    let new = o.abilities.add_ability(ability);
-    if new && crate::game::party::membership::in_party(world, creature) {
-        crate::game::combat::perception::refresh_survival(world, None);
-    }
-    if crate::gui::quickbar::has_party_data(world, creature) {
-        // CALL 0x0071EC68 (AddAbility into AddOrUpdateInstance). Every shipped item's AbilityID has an abi_base row, so the
-        // record test (`GuiAbilityRecords::Find`, 0x0062D7AD) passes for each; it is a `left` row in dev/ledger_notes.csv.
-        add_or_update_instance(
-            world.party_state.item_abilities.entry(creature).or_default(),
-            ability,
-            tag.as_deref().map(|t| (item, t)),
-        );
-    }
-    if new {
-        queue_ability_acquired_event(world, creature, ability, item, ACQUIRED);
-    }
+/// `CCCreature::RemoveAbility(ability, tag, flag)` (0x006A8A40): the item ability taken in the mode `how`
+/// ([`crate::game::abilities::giving`]).
+fn remove_ability(world: &mut World, creature: u32, ability: i32, tag: &str, how: Removal) {
+    let kind = crate::game::abilities::held::AbilityType::Item;
+    world.with_script_host(|f| f.remove_ability(creature, ability, kind, tag, how));
 }
 
-/// How `RemoveAbility` takes an item's ability (its `kind` argument): [`Removal::Instance`] (2) leaves the creature's
-/// type-4 vector as it is and only lets go of the instance; [`Removal::Whole`] (3) takes the ability out of the vector
-/// too.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Removal {
-    Instance,
-    Whole,
+/// The interface's instance of an item ability made or given its item (`CreatureAbilities::AddOrUpdateInstance`
+/// 0x0062D760, from `AddAbility`), for a creature with the party's data. Every shipped item's AbilityID has an abi_base
+/// row, so the record test (`GuiAbilityRecords::Find`, 0x0062D7AD) passes for each; it is a `left` row in
+/// dev/ledger_notes.csv.
+pub(crate) fn add_or_update_instance(world: &mut World, creature: u32, ability: i32, item: Option<(u32, &str)>) {
+    add_or_update(
+        world.party_state.item_abilities.entry(creature).or_default(),
+        ability,
+        item,
+    );
 }
 
-/// `CCCreatureStats::RemoveAbility(ability, 4, tag, kind)` (0x0071EF00) for an item ability. Nothing at all for an
-/// ability not in the creature's type-4 vector (`HasAbility`, the jump at its head). [`Removal::Whole`] tells the
-/// creature (ABILITY_ACQUIRED, -1 for the given and the item) and takes the ability out of the vector, the party's
-/// tracking worked out again for a member (`CCParty::UpdateSurvival`). Then, for a creature with party data, the
-/// instance of the ability and `tag` (`CreatureAbilities::RemoveAbility` 0x0062CF60, `AbilityInstance::FindInList`: an empty tag
-/// the first of the ability): kept with no source item (`ResetAttributes`) while the current bar has a slot for the
-/// ability and tag (`HasQuickslotFor`), else the bar's slots for it emptied (`RemoveQuickslotsFor`) and the instance
-/// destroyed. Last the creature's queued uses of the ability go (`RemoveQueuedAbilityCommands` 0x0071E0D0).
-pub(crate) fn remove_ability(world: &mut World, creature: u32, ability: i32, tag: &str, how: Removal) {
-    if !world.get(creature).is_some_and(|o| o.abilities.contains(&ability)) {
+/// The interface's instance of an item ability and `tag` let go (`CreatureAbilities::RemoveAbility` 0x0062CF60,
+/// `AbilityInstance::FindInList`: an empty tag the first of the ability), for a creature with the party's data: kept
+/// with no source item (`ResetAttributes`) while the current bar has a slot for the ability and tag
+/// (`HasQuickslotFor`), else the bar's slots for it emptied (`RemoveQuickslotsFor`) and the instance destroyed.
+pub(crate) fn remove_instance(world: &mut World, creature: u32, ability: i32, tag: &str) {
+    if !crate::gui::quickbar::has_party_data(world, creature) {
         return;
     }
-    if how == Removal::Whole {
-        // `QueueAbilityAcquiredEvent(ability, -1, -1)` (CALL at 0x0071EF73), for a mode other than 2 (0x0071EF66).
-        queue_ability_acquired_event(world, creature, ability, crate::scripting::value::OBJECT_INVALID, LOST);
-        if let Some(o) = world.get_mut(creature) {
-            o.abilities.remove(&ability);
-        }
-        // `CCParty::UpdateSurvival` for a creature in the party (`IsInParty`, tested at 0x0071EFF6).
-        if crate::game::party::membership::in_party(world, creature) {
-            crate::game::combat::perception::refresh_survival(world, None);
+    let found = world.party_state.item_abilities.get(&creature).and_then(|l| {
+        l.iter()
+            .position(|i| i.ability == ability && (tag.is_empty() || i.tag.eq_ignore_ascii_case(tag)))
+    });
+    let Some(at) = found else { return };
+    let slotted = world
+        .interface
+        .quickbars
+        .get(&creature)
+        .is_some_and(|b| b.has_quickslot_for(ability, tag));
+    if !slotted {
+        crate::gui::quickbar::remove_quickslots_for(world, creature, ability, Some(tag));
+    }
+    if let Some(l) = world.party_state.item_abilities.get_mut(&creature) {
+        if slotted {
+            l[at].item = crate::scripting::value::OBJECT_INVALID;
+        } else {
+            l.remove(at);
         }
     }
-    if crate::gui::quickbar::has_party_data(world, creature) {
-        let found = world.party_state.item_abilities.get(&creature).and_then(|l| {
-            l.iter()
-                .position(|i| i.ability == ability && (tag.is_empty() || i.tag.eq_ignore_ascii_case(tag)))
-        });
-        if let Some(at) = found {
-            let slotted = world
-                .interface
-                .quickbars
-                .get(&creature)
-                .is_some_and(|b| b.has_quickslot_for(ability, tag));
-            if !slotted {
-                crate::gui::quickbar::remove_quickslots_for(world, creature, ability, Some(tag));
-            }
-            if let Some(l) = world.party_state.item_abilities.get_mut(&creature) {
-                if slotted {
-                    l[at].item = crate::scripting::value::OBJECT_INVALID;
-                } else {
-                    l.remove(at);
-                }
-            }
-        }
-    }
-    world.remove_queued_ability_commands(creature, ability);
 }
 
 /// `CCParty::AddItemAbilityToMembers` (0x0062FA70)'s gates and loop: nothing for an item without an ability (0x0062FA8C),
@@ -264,7 +206,7 @@ fn add_item_ability_to_members(world: &mut World, item: u32, to: &[u32]) {
 /// item as the source of the ability and tag (`HasAbilitySource` with the item's id): another item of the pack with the
 /// ability and the tag (`CCCreature::FindAbilityItem` 0x006A6400 exact) becomes the source on every active member
 /// (`AddAbility`); with none, the ability is taken from every active member (`RemoveAbility`), the vector kept
-/// ([`Removal::Instance`]) where an item of the ability with another tag is still held
+/// ([`Removal::KeepAbility`]) where an item of the ability with another tag is still held
 /// (`FindAbilityItem`'s fallback), else as a whole. The pool's members outside the active party keep theirs.
 pub(crate) fn remove_item_ability_from_members(world: &mut World, item: u32, ability: i32, tag: &str) {
     if !has_item_ability(ability) {
@@ -292,7 +234,7 @@ pub(crate) fn remove_item_ability_from_members(world: &mut World, item: u32, abi
     for m in active {
         match same {
             Some(src) => add_ability(world, m, ability, src),
-            None if other => remove_ability(world, m, ability, tag, Removal::Instance),
+            None if other => remove_ability(world, m, ability, tag, Removal::KeepAbility),
             None => remove_ability(world, m, ability, tag, Removal::Whole),
         }
     }
@@ -340,6 +282,7 @@ pub(crate) fn on_leave_pool(world: &mut World, who: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::abilities::giving::{ABILITY_ACQUIRED, ACQUIRED, LOST};
     use crate::game::items::ItemData;
     use crate::math::Vec3;
     use crate::world::state::object::ObjectType;
@@ -360,10 +303,10 @@ mod tests {
             item: 1,
         }];
         // An item with an empty tag: the first instance is found, and the item's id and its (empty) tag are written to it.
-        add_or_update_instance(&mut list, POULTICE, Some((ITEM_A, "")));
+        add_or_update(&mut list, POULTICE, Some((ITEM_A, "")));
         assert_eq!(list.len(), 1);
         assert_eq!((list[0].item, list[0].tag.as_str()), (ITEM_A, ""));
-        add_or_update_instance(&mut list, POULTICE, Some((ITEM_B, "TAG_B")));
+        add_or_update(&mut list, POULTICE, Some((ITEM_B, "TAG_B")));
         assert_eq!(list.len(), 2, "a tag that is asked for must match");
         assert_eq!(
             list[1].tag, "TAG_B",
@@ -377,15 +320,15 @@ mod tests {
     #[test]
     fn add_or_update_instance_0x0062d760_makes_or_keeps_an_instance_for_a_missing_item() {
         let mut list = Vec::new();
-        add_or_update_instance(&mut list, POULTICE, None);
+        add_or_update(&mut list, POULTICE, None);
         assert_eq!(list.len(), 1);
         assert_eq!(
             (list[0].item, list[0].tag.as_str()),
             (crate::scripting::value::OBJECT_INVALID, "")
         );
         let mut list = Vec::new();
-        add_or_update_instance(&mut list, POULTICE, Some((ITEM_A, "tag_a")));
-        add_or_update_instance(&mut list, POULTICE, None);
+        add_or_update(&mut list, POULTICE, Some((ITEM_A, "tag_a")));
+        add_or_update(&mut list, POULTICE, None);
         assert_eq!(list.len(), 1);
         assert_eq!((list[0].item, list[0].tag.as_str()), (ITEM_A, "tag_a"));
     }
@@ -399,7 +342,7 @@ mod tests {
             tag: "other".into(),
             item: ITEM_B,
         }];
-        add_or_update_instance(&mut list, POULTICE, Some((ITEM_A, "pot")));
+        add_or_update(&mut list, POULTICE, Some((ITEM_A, "pot")));
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].ability, OTHER, "the old instance stays first");
         assert_eq!(
@@ -428,7 +371,7 @@ mod tests {
                 item: ITEM_A,
             },
         ];
-        add_or_update_instance(&mut list, POULTICE, Some((ITEM_B, "Pot")));
+        add_or_update(&mut list, POULTICE, Some((ITEM_B, "Pot")));
         assert_eq!(list.len(), 2);
         assert_eq!((list[1].item, list[1].tag.as_str()), (ITEM_B, "Pot"));
         assert_eq!(
@@ -447,7 +390,7 @@ mod tests {
             tag: "tag_a".into(),
             item: ITEM_A,
         }];
-        add_or_update_instance(&mut list, POULTICE, Some((ITEM_B, "tag_b")));
+        add_or_update(&mut list, POULTICE, Some((ITEM_B, "tag_b")));
         assert_eq!(list.len(), 2);
         assert_eq!((list[0].item, list[0].tag.as_str()), (ITEM_A, "tag_a"));
         assert_eq!((list[1].item, list[1].tag.as_str()), (ITEM_B, "tag_b"));
@@ -545,15 +488,12 @@ mod tests {
                 .map(|(_, q)| q.event.ints.clone())
                 .collect::<Vec<_>>()
         };
-        remove_ability(&mut world, hero, POULTICE, "pot", Removal::Instance);
+        remove_ability(&mut world, hero, POULTICE, "pot", Removal::KeepAbility);
         assert!(lost(&world).is_empty(), "mode 2: no event");
-        assert!(
-            world.get(hero).unwrap().abilities.contains(&POULTICE),
-            "mode 2: still held"
-        );
+        assert!(world.get(hero).unwrap().abilities.holds(POULTICE), "mode 2: still held");
         remove_ability(&mut world, hero, POULTICE, "pot", Removal::Whole);
         assert_eq!(lost(&world), [vec![-1, POULTICE]]);
-        assert!(!world.get(hero).unwrap().abilities.contains(&POULTICE));
+        assert!(!world.get(hero).unwrap().abilities.holds(POULTICE));
     }
 
     /// `AddAbility` 0x0071EB34: an item ability already held, given with an item, jumps to the instance update
@@ -660,8 +600,8 @@ mod tests {
         let it = item(&mut world, "pot", POULTICE);
         on_item_added(&mut world, it);
         queue_use(&mut world, active, POULTICE);
-        remove_ability(&mut world, active, POULTICE, "pot", Removal::Instance);
-        assert!(world.get(active).unwrap().abilities.contains(&POULTICE));
+        remove_ability(&mut world, active, POULTICE, "pot", Removal::KeepAbility);
+        assert!(world.get(active).unwrap().abilities.holds(POULTICE));
         assert!(lost(&world, active).is_empty());
         assert!(instance_of(&world, active, POULTICE, "pot").is_none());
         assert_eq!(uses_queued(&world, active, POULTICE), 0);
@@ -676,7 +616,7 @@ mod tests {
         on_item_added(&mut world, it);
         queue_use(&mut world, active, POULTICE);
         remove_ability(&mut world, active, POULTICE, "pot", Removal::Whole);
-        assert!(!world.get(active).unwrap().abilities.contains(&POULTICE));
+        assert!(!world.get(active).unwrap().abilities.holds(POULTICE));
         assert_eq!(
             lost(&world, active),
             [(
@@ -692,7 +632,7 @@ mod tests {
     /// ability not in that vector (`HasAbility` at its head): its instance and its queued uses stay, whatever the kind.
     #[test]
     fn remove_ability_0x006a8a40_leaves_a_creature_without_the_ability_unchanged() {
-        for how in [Removal::Instance, Removal::Whole] {
+        for how in [Removal::KeepAbility, Removal::Whole] {
             let (mut world, _, active, _) = party();
             world.party_state.item_abilities.insert(
                 active,
@@ -727,11 +667,11 @@ mod tests {
         for it in [pot, elixir, other] {
             on_item_added(&mut world, it);
         }
-        remove_ability(&mut world, active, POULTICE, "ELIXIR", Removal::Instance);
+        remove_ability(&mut world, active, POULTICE, "ELIXIR", Removal::KeepAbility);
         assert!(instance_of(&world, active, POULTICE, "elixir").is_none());
         assert_eq!(instance_of(&world, active, POULTICE, "pot").map(|i| i.item), Some(pot));
         assert_eq!(instance_of(&world, active, OTHER, "pot").map(|i| i.item), Some(other));
-        remove_ability(&mut world, active, POULTICE, "", Removal::Instance);
+        remove_ability(&mut world, active, POULTICE, "", Removal::KeepAbility);
         assert!(instance_of(&world, active, POULTICE, "pot").is_none());
         assert_eq!(instance_of(&world, active, OTHER, "pot").map(|i| i.item), Some(other));
     }
@@ -747,14 +687,14 @@ mod tests {
         world.get_mut(world.party()).unwrap().inventory.push(elixir);
         remove_item_ability_from_members(&mut world, pot, POULTICE, "pot");
         for who in [hero, active] {
-            assert!(world.get(who).unwrap().abilities.contains(&POULTICE));
+            assert!(world.get(who).unwrap().abilities.holds(POULTICE));
             assert!(instance_of(&world, who, POULTICE, "pot").is_none());
             assert!(lost(&world, who).is_empty());
         }
         world.get_mut(world.party()).unwrap().inventory.clear();
         remove_item_ability_from_members(&mut world, elixir, POULTICE, "elixir");
         for who in [hero, active] {
-            assert!(!world.get(who).unwrap().abilities.contains(&POULTICE));
+            assert!(!world.get(who).unwrap().abilities.holds(POULTICE));
             assert_eq!(lost(&world, who).len(), 1);
         }
     }
@@ -775,7 +715,7 @@ mod tests {
     fn add_ability_0x006a8a70_gives_the_ability_id_as_passed() {
         let (mut world, _, active, _) = party();
         let it = item(&mut world, "pot", POULTICE);
-        assert!(!world.get(active).unwrap().abilities.contains(&POULTICE));
+        assert!(!world.get(active).unwrap().abilities.holds(POULTICE));
         add_ability(&mut world, active, POULTICE, it);
         let before: Vec<i32> = world.get(active).unwrap().abilities.iter().copied().collect();
         add_ability(&mut world, active, OTHER, it);
@@ -927,9 +867,9 @@ mod tests {
                 item: it,
             }],
         );
-        assert!(!world.get(hero).unwrap().abilities.contains(&POULTICE));
+        assert!(!world.get(hero).unwrap().abilities.holds(POULTICE));
         on_join_pool(&mut world, hero);
-        assert!(!world.get(hero).unwrap().abilities.contains(&POULTICE));
+        assert!(!world.get(hero).unwrap().abilities.holds(POULTICE));
         assert!(acquired(&world, hero).is_empty());
         assert_eq!(world.party_state.item_abilities[&hero].len(), 1);
     }
@@ -971,9 +911,9 @@ mod tests {
         let late = newcomer(&mut world);
         on_join_pool(&mut world, late);
         let o = world.get(late).unwrap();
-        assert!(o.abilities.contains(&POULTICE));
+        assert!(o.abilities.holds(POULTICE));
         assert!(
-            !o.abilities.contains(&OTHER),
+            !o.abilities.holds(OTHER),
             "an instance with no source item is not given"
         );
         assert_eq!(instance_of(&world, late, POULTICE, "pot").map(|i| i.item), Some(it));
@@ -1011,9 +951,9 @@ mod tests {
         let (mut world, _, active, _) = party();
         let it = item(&mut world, "pot", POULTICE);
         on_item_added(&mut world, it);
-        assert!(world.get(active).unwrap().abilities.contains(&POULTICE));
+        assert!(world.get(active).unwrap().abilities.holds(POULTICE));
         crate::game::party::membership::set_follower_state(&mut world, active, 0);
-        assert!(world.get(active).unwrap().abilities.contains(&POULTICE));
+        assert!(world.get(active).unwrap().abilities.holds(POULTICE));
     }
 
     /// `UnregisterAttributes` (0x00719B70) empties the leaver's heroic stat list (`DeleteHeroicStatList` 0x00796FF0, the CALL

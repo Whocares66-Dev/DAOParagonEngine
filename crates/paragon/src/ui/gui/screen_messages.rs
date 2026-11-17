@@ -865,6 +865,6 @@ pub(super) fn specialisation_open(
                     .is_some_and(|a| !a.is_empty() && w.interface.has_achievement_by_name(Some(data), &a)) // 0x0047A610
                 && data
                     .m2da_int(TABLE_CLASSES, "StartingAbility1", row, "")
-                    .is_some_and(|a| !o.abilities.contains(&a))
+                    .is_some_and(|a| !o.abilities.holds(a))
         })
 }

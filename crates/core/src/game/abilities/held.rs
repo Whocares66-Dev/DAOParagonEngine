@@ -1,0 +1,202 @@
+//! The abilities a creature holds.
+//!
+//! The creature's stats keep one list of abilities per type: talents, spells, skills and the abilities its items give
+//! (stats +0x150, +0x160, +0x170, +0x180; `GetAbilityVector` 0x007199D0). Each list is in the order its abilities were
+//! given: a new one is appended (`ECDynArray::FindOrAppend` 0x0076B540) and a taken one erased with the others keeping
+//! their places (`Core::VectorRemoveValue` 0x004E9640). An ability is filed under the type abi_base gives it, never the
+//! type a caller names (`AddAbility` 0x0071EAC0 asks `GetAbilityType(ability, 0)`), so an ability is in at most one list,
+//! once.
+//!
+//! Beside the lists the stats keep what follows from them, which this type holds with them: the timers of the
+//! abilities' cooldowns ([`super::cooldowns`]), the weapon style the passives were last put on for ([`super::passives`]),
+//! and how many held abilities ask for each animation tree (stats +0x108, [`super::giving`]). Only the area's own flows
+//! write any of it; everyone else reads.
+
+use super::cooldowns::Cooldowns;
+use super::passives::WeaponStyle;
+use std::collections::HashMap;
+
+/// The numbers a script and the interface see for the types (script.ldf's `ABILITY_TYPE_TALENT`, `_SPELL`, `_SKILL`,
+/// `_ITEM`).
+pub const TALENT: i32 = 1;
+pub const SPELL: i32 = 2;
+pub const SKILL: i32 = 3;
+pub const ITEM: i32 = 4;
+
+/// The type of an ability, abi_base's `AbilityType` (script.ldf's `ABILITY_TYPE_*`): the list the stats keep it in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AbilityType {
+    /// 1: a warrior's or a rogue's ability, and the specialisations.
+    Talent,
+    /// 2: a mage's.
+    Spell,
+    /// 3: a skill (Coercion, Herbalism, Combat Training...).
+    Skill,
+    /// 4: an ability an item gives while the party carries it (a potion, a poultice, a grenade).
+    Item,
+}
+
+impl AbilityType {
+    /// The four lists in the order the stats walk them (`ReapplyPassivesForCondition` 0x0071B970, `SaveToStruct`
+    /// 0x0071BA40).
+    pub const ALL: [AbilityType; 4] = [Self::Talent, Self::Spell, Self::Skill, Self::Item];
+
+    /// The list a type number picks (`GetAbilityVector` 0x007199D0): 1 to 4 their own, any other number the talents'.
+    /// Type 0 is no type: `AddAbility` gives nothing for it (0x0071EB07), and `None` says so.
+    pub fn of_number(number: i32) -> Option<Self> {
+        match number {
+            0 => None,
+            SPELL => Some(Self::Spell),
+            SKILL => Some(Self::Skill),
+            ITEM => Some(Self::Item),
+            _ => Some(Self::Talent),
+        }
+    }
+
+    /// The number a script sees (`ABILITY_TYPE_*`).
+    pub fn number(self) -> i32 {
+        match self {
+            Self::Talent => TALENT,
+            Self::Spell => SPELL,
+            Self::Skill => SKILL,
+            Self::Item => ITEM,
+        }
+    }
+
+    /// The type abi_base gives an ability (`ScriptBackend::GetAbilityType(ability, 0)` 0x00719990: the `AbilityType`
+    /// column, 0 where the row or the cell is missing). A test world has no tables; there every ability is taken for a
+    /// talent, as the scripts' commands there give an ability without asking its row.
+    pub fn of_ability(data: Option<&dyn crate::world::game::Data>, ability: i32) -> Option<Self> {
+        match data {
+            Some(d) => Self::of_number(
+                d.m2da_int(crate::TABLE_ABILITIES, "AbilityType", ability, "")
+                    .unwrap_or(0),
+            ),
+            None => Some(Self::Talent),
+        }
+    }
+}
+
+/// A creature's abilities: the four lists, and the state the stats keep with them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Abilities {
+    talents: Vec<i32>,
+    spells: Vec<i32>,
+    skills: Vec<i32>,
+    items: Vec<i32>,
+    /// The cooldowns' timers (stats +0xF4).
+    pub(super) cooldowns: Cooldowns,
+    /// The weapon style the passives stand put on for (stats +0x1B8; the constructor's 0xFF, no style, at 0x0071EA8F).
+    pub(super) style: WeaponStyle,
+    /// How many held abilities ask for each animation tree, by the tree's name, an empty name counted like any other
+    /// (stats +0x108).
+    pub(super) trees: HashMap<String, i32>,
+}
+
+impl Abilities {
+    /// One type's list, in the order given.
+    pub fn of_type(&self, kind: AbilityType) -> &[i32] {
+        match kind {
+            AbilityType::Talent => &self.talents,
+            AbilityType::Spell => &self.spells,
+            AbilityType::Skill => &self.skills,
+            AbilityType::Item => &self.items,
+        }
+    }
+
+    fn of_type_mut(&mut self, kind: AbilityType) -> &mut Vec<i32> {
+        match kind {
+            AbilityType::Talent => &mut self.talents,
+            AbilityType::Spell => &mut self.spells,
+            AbilityType::Skill => &mut self.skills,
+            AbilityType::Item => &mut self.items,
+        }
+    }
+
+    /// Whether the creature holds the ability (`HasAbility` 0x0071BEC0 asked with the ability's own type: an ability is
+    /// only ever filed under its own, so every list may be searched).
+    pub fn holds(&self, ability: i32) -> bool {
+        AbilityType::ALL
+            .into_iter()
+            .any(|kind| self.of_type(kind).contains(&ability))
+    }
+
+    /// Every ability held: the talents, then the spells, the skills and the item abilities, each list in its order.
+    pub fn iter(&self) -> impl Iterator<Item = &i32> + '_ {
+        AbilityType::ALL
+            .into_iter()
+            .flat_map(move |kind| self.of_type(kind).iter())
+    }
+
+    /// The talents, then the spells, then the skills (`GetAbilityList` 0x0071D920's type 0; the tactics' list 0x007AED50).
+    pub fn talents_spells_skills(&self) -> Vec<i32> {
+        [AbilityType::Talent, AbilityType::Spell, AbilityType::Skill]
+            .into_iter()
+            .flat_map(|kind| self.of_type(kind).iter().copied())
+            .collect()
+    }
+
+    /// The ability appended to its type's list unless it is held there; whether it was new (`FindOrAppend` 0x0076B540).
+    /// This is the list's own step only: a creature is given an ability through [`super::giving`], which does the rest.
+    pub(super) fn push(&mut self, kind: AbilityType, ability: i32) -> bool {
+        let list = self.of_type_mut(kind);
+        if list.contains(&ability) {
+            return false;
+        }
+        list.push(ability);
+        true
+    }
+
+    /// A test's creature given an ability as `AddAbility` files it, in its type's list with its timer, and nothing else of
+    /// the flow (no passive, no tree, no party tracking).
+    #[cfg(test)]
+    pub(crate) fn give(&mut self, kind: AbilityType, ability: i32) {
+        if self.push(kind, ability) {
+            self.cooldowns.find_or_create(ability, "");
+        }
+    }
+
+    /// A test's creature given an ability as `AddAbility` files it by abi_base's type in `data` (none for no type).
+    #[cfg(test)]
+    pub(crate) fn give_by_table(&mut self, data: &dyn crate::world::game::Data, ability: i32) {
+        if let Some(kind) = AbilityType::of_ability(Some(data), ability) {
+            self.give(kind, ability);
+        }
+    }
+
+    /// A test's creature whose passives stand put on for `style`.
+    #[cfg(test)]
+    pub(crate) fn stand_at(&mut self, style: WeaponStyle) {
+        self.style = style;
+    }
+
+    /// A test's creature losing an ability from its list alone.
+    #[cfg(test)]
+    pub(crate) fn take(&mut self, kind: AbilityType, ability: i32) {
+        self.erase(kind, ability);
+    }
+
+    /// The ability erased from its type's list, the others keeping their order (`VectorRemoveValue` 0x004E9640); whether
+    /// it was there.
+    pub(super) fn erase(&mut self, kind: AbilityType, ability: i32) -> bool {
+        let list = self.of_type_mut(kind);
+        let before = list.len();
+        list.retain(|&a| a != ability);
+        list.len() != before
+    }
+
+    /// The cooldowns' timers, for the readers: the scripts, the gate, the quickbar.
+    pub fn cooldowns(&self) -> &Cooldowns {
+        &self.cooldowns
+    }
+
+    /// The cooldowns' timers, for their writers: the scripts' SetCooldown and the creature's update.
+    pub(crate) fn cooldowns_mut(&mut self) -> &mut Cooldowns {
+        &mut self.cooldowns
+    }
+
+    /// The weapon style the passives stand put on for.
+    pub fn weapon_style(&self) -> WeaponStyle {
+        self.style
+    }
+}

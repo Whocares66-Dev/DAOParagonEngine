@@ -67,8 +67,7 @@ impl Plugin for AimPlugin {
 
 /// The player's order to use an ability (`PerformAbilityMessage`, 0x00711B50): core's
 /// `handle_message_perform_ability_message` chooses, and this uses the ability, begins the aim, or tells the refusal.
-/// `item` is the slot's item (`OBJECT_INVALID` for none); `conjuring` the ability the caster's use is
-/// conjuring (its list's `SubActionList::conjuring`), for CanUseAbility; `force_self` whether input 0x2F `ForceSelfTarget` is
+/// `item` is the slot's item (`OBJECT_INVALID` for none); `force_self` whether input 0x2F `ForceSelfTarget` is
 /// held now (`Input::IsDown`, 0x00711B50); `selected` the target the cycling messages selected (`g_selectedTarget`,
 /// target_cycle.rs `SelectedTarget`).
 pub fn perform_ability(
@@ -79,12 +78,11 @@ pub fn perform_ability(
     ability: i32,
     caster: u32,
     item: u32,
-    conjuring: Option<i32>,
     force_self: bool,
     selected: Option<u32>,
 ) {
     let performed = crate::scripting::with_functions(world, install, cache, talks, |f| {
-        handle_message_perform_ability_message(f, ability, caster, item, conjuring, force_self, selected)
+        handle_message_perform_ability_message(f, ability, caster, item, force_self, selected)
     });
     let (choice, target_type) = match performed {
         PerformAbility::NoTargetType => return,

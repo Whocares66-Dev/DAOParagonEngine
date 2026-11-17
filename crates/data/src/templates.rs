@@ -170,7 +170,7 @@ fn creature_script(file: &Creature) -> TemplateScript {
         perception_class: file.int(CreatureInt::PerceptionClass).map(|v| v as i32),
         appearance: None,
         // ReadFieldINT's 32 bits (0x00A37050), an entry of -1 given none (0x0071ECD0).
-        abilities: paragon_core::game::combat::abilities::load_template_ability_lists(|kind| {
+        abilities: paragon_core::game::abilities::lists::template_ability_order(|kind| {
             file.ability_list(kind).into_iter().map(|v| v as i32)
         })
         .collect(),

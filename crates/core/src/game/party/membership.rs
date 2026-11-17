@@ -987,7 +987,10 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let f = joiner(&mut w, None);
-        w.get_mut(f).unwrap().abilities.add_ability(SURVIVAL_RANK_2);
+        w.get_mut(f)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, SURVIVAL_RANK_2);
         // Alive: the tracking counts no dead member (`perception::refresh_survival`).
         crate::test_support::set_health(&mut w, f, 5.0);
         assert_eq!(crate::game::combat::perception::survival(&w).rank, 0);
@@ -2729,7 +2732,7 @@ mod remove_from_party_pool_tests {
         let a = pooled(&mut w, area, "a");
         {
             let c = w.get_mut(a).unwrap();
-            c.abilities.add_ability(5);
+            c.abilities.give(crate::game::abilities::held::AbilityType::Talent, 5);
         }
         w.interface.auto_level_up.insert(a, 1);
         w.party_state.item_abilities.insert(a, Vec::new());
@@ -2737,7 +2740,7 @@ mod remove_from_party_pool_tests {
         set_follower_state(&mut w, a, 0);
         let c = w.get(a).unwrap();
         assert!(c.creature.tactics.is_none());
-        assert!(c.abilities.contains(&5));
+        assert!(c.abilities.holds(5));
         assert_eq!(crate::game::party::follower_info::record(&w, a), None);
         assert!(!w.interface.quickbars.contains_key(&a));
         assert!(!w.interface.auto_level_up.contains_key(&a));

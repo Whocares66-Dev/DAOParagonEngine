@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::{
-    game::{combat::abilities::Abilities, effects::EffectData},
+    game::{abilities::held::Abilities, effects::EffectData},
     gui::chains::ChainEntry,
 };
 

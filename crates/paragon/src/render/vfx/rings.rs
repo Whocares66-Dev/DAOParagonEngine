@@ -93,7 +93,7 @@ pub(crate) fn selection_rings(
     let controlled = paragon_core::game::party::selection::controlled(w);
     let controlled_has_ability = w
         .get(controlled)
-        .is_some_and(|c| c.abilities.contains(&selection_ring::ABILITY));
+        .is_some_and(|c| c.abilities.holds(selection_ring::ABILITY));
     // The pass of a paused or held world (`UpdateObjectsPaused` 0x0064A100, 0x0064A18A) chooses for every creature.
     let paused_pass = w.paused() || w.world_held();
     for (entity, object, ring, state, gate, figure) in &mut objects {

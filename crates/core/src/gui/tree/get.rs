@@ -707,7 +707,7 @@ impl Tree {
             let mut worn: Vec<_> = m.equipment.iter().map(|(s, i)| (*s, i.id)).collect();
             worn.sort_unstable();
             worn.hash(&mut h);
-            m.abilities.len().hash(&mut h);
+            m.abilities.iter().count().hash(&mut h);
             m.weapon_set.hash(&mut h);
             m.auto_level.hash(&mut h);
             return Some(format!("{}#{:x}", m.id, h.finish()));

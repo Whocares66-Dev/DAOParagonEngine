@@ -244,7 +244,7 @@ impl Functions<'_> {
                 let has_magic = self
                     .world
                     .get(creature)
-                    .is_some_and(|o| o.abilities.contains(&COMBAT_MAGIC));
+                    .is_some_and(|o| o.abilities.holds(COMBAT_MAGIC));
                 let strength = self.property(creature, 1, TOTAL).unwrap_or(0.0);
                 let magic = self.property(creature, 4, TOTAL).unwrap_or(0.0);
                 let has = |a: i32| a == COMBAT_MAGIC && has_magic;
@@ -355,7 +355,7 @@ pub fn get_item_requirements(
         for index in 0..requirement_count(d, item.base_item) {
             let (property, value) = match &creature {
                 Some(c) => {
-                    let has = |a: i32| c.member.abilities.contains(&a);
+                    let has = |a: i32| c.member.abilities.holds(a);
                     item_requirement(d, item.base_item, item.material, index, Some((&has, &total)))
                 }
                 None => item_requirement(d, item.base_item, item.material, index, None),
@@ -1259,7 +1259,8 @@ mod tests {
         let d = sheets();
         let sword = item(2, vec![], 0);
         let mut mage = member("hero", &[(1, 5.0), (2, 10.0), (4, 20.0)]);
-        mage.abilities.add_ability(COMBAT_MAGIC);
+        mage.abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, COMBAT_MAGIC);
         assert_eq!(
             answer(&d, &sword, Some((&mage, true))),
             "1;Requires: 12 Magic;1;Requires: 10 ?(Dex);"

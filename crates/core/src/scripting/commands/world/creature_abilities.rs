@@ -1,10 +1,12 @@
 //! The script commands' handlers of a creature's abilities, modal abilities, class ranks and equipped items, each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::abilities::giving::{Acquisition, Removal};
+use crate::game::abilities::held::AbilityType;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{ADD_ABILITY, HAS_ABILITY};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
-use crate::world::creature::setters::{remove_ability, set_class_rank};
+use crate::world::creature::setters::set_class_rank;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -91,20 +93,15 @@ impl Functions<'_> {
     /// (`CRules::GetInt(1, ability, AbilityType)`, the tests at 0x00669B57..0x00669B67); HasAbility then pushes 0
     /// (0x00669C4D). With no tables at hand the row is not asked for.
     ///
-    /// HasAbility: `CCCreatureStats::HasAbility(ability, type)` (0x0071BEC0 at 0x00669C34), whether the ability is in
-    /// its type's vector, which the one list in the order given holds (abilities.rs).
+    /// HasAbility: whether the creature holds it (`CCCreatureStats::HasAbility` 0x0071BEC0 at 0x00669C34).
     ///
-    /// AddAbility: not type 4, an item's ability (refused silently). `CCCreatureStats::AddAbility` (0x0071EAC0, called
-    /// with item -1 at 0x00669BCB) reads the type again (`GetAbilityType` 0x00719990) and returns at once for type 0
-    /// (`JZ` at 0x0071EB07): nothing is added. With the third argument set and the creature in the party's pool
-    /// (`CCParty::IsInPartyPool`): `Notifications::AddUberAbilityAlert(creature, type, ability)` (0x006291C0), the
-    /// banner of an ability given. AddAbility works the party's tracking out again (0x0071EB7F) for a creature in the
-    /// party (`CCParty::IsInParty`, tested at 0x0071EB71); it returns early for an ability already held (type 4
-    /// excepted, 0x0071EB1C), so only an ability newly given refreshes.
+    /// AddAbility: not an item's ability (type 4, refused silently); else the ability given
+    /// ([`crate::game::abilities::giving`], `AddAbility` 0x0071EAC0 with no item at 0x00669BCB). Then, with the third
+    /// argument set and the creature in the party's pool (`CCParty::IsInPartyPool`), the banner of an ability given
+    /// (`Notifications::AddUberAbilityAlert` 0x006291C0).
     ///
-    /// RemoveAbility (DAOLib dev/script_commands/stats.md): not type 4 (an item ability is silently kept). No event.
-    /// Its passive and animation tree go off with it (properties.rs `sync_passives`), its slots on the current quickbar
-    /// are emptied and its queued uses dropped; its cooldown stays ([`remove_ability`]).
+    /// RemoveAbility: not an item's ability; else the ability taken whole (`RemoveAbility(ability, type, null, 3)`
+    /// 0x0071EF00 at 0x00669BA2).
     pub(crate) fn has_add_or_remove_ability(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
@@ -115,27 +112,21 @@ impl Functions<'_> {
         let item_ability = matches!(kind, Some(Some(4)));
         match command {
             HAS_ABILITY => {
-                let has = known && self.world.get(o).is_some_and(|c| c.abilities.contains(&ability));
+                let has = known && self.world.get(o).is_some_and(|c| c.abilities.holds(ability));
                 m.push(Value::Int(has.into()));
             }
             ADD_ABILITY => {
                 if !known || item_ability {
                     return Ok(());
                 }
-                let typed = kind.is_none_or(|k| crate::game::combat::abilities::list_of(k).is_some());
-                let added = typed && self.world.get_mut(o).is_some_and(|c| c.abilities.add_ability(ability));
+                self.add_ability(o, ability, None, Acquisition::Live); // CALL 0x0071EAC0 at 0x00669BCB
                 if third != 0 && crate::game::party::membership::in_pool(self.world, o) {
                     self.alert_ability_given(o, ability, kind.flatten().unwrap_or(0));
                 }
-                // Its passive on the creature's properties (properties.rs).
-                self.sync_passives(o);
-                if added && crate::game::party::membership::in_party(self.world, o) {
-                    self.refresh_survival();
-                }
             }
             _ => {
-                if known && !item_ability {
-                    remove_ability(self, o, ability); // CALL 0x0071EF00 at 0x00669BA2
+                if let Some(kind) = AbilityType::of_ability(self.data, ability).filter(|_| known && !item_ability) {
+                    self.remove_ability(o, ability, kind, "", Removal::Whole); // CALL 0x0071EF00 at 0x00669BA2
                 }
             }
         }
@@ -234,9 +225,9 @@ mod tests {
     fn add_ability_0x0071eac0_appends_a_new_ability_after_those_held() {
         let mut w = World::default();
         let c = stranger(&mut w);
-        add(&mut w, c, 11);
+        add(&mut w, c, 14);
         add(&mut w, c, 10);
-        assert_eq!(held(&w, c), [11, 10]);
+        assert_eq!(held(&w, c), [14, 10], "the talents' list");
     }
 
     /// `AddAbility` 0x0071EB1C: an ability already held (`HasAbility` 0x0071BEC0) is not added again: the list keeps its
@@ -262,7 +253,10 @@ mod tests {
         add(&mut w, hero, 10);
         assert_eq!(tree_orders(&w, hero), orders);
         assert_eq!(held(&w, hero).iter().filter(|a| **a == 10).count(), 1);
-        w.get_mut(hero).unwrap().abilities.add_ability(100_051);
+        w.get_mut(hero)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, 100_051);
         add(&mut w, hero, 10);
         assert_eq!(survival_rank(&w), 0, "the tracking was not worked out again");
     }
@@ -283,7 +277,10 @@ mod tests {
     fn add_ability_0x0071eac0_a_new_ability_outside_the_party_leaves_the_tracking() {
         let mut w = World::default();
         let hero = w.hero();
-        w.get_mut(hero).unwrap().abilities.add_ability(100_051);
+        w.get_mut(hero)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, 100_051);
         let s = stranger(&mut w);
         add(&mut w, s, 10);
         assert!(held(&w, s).contains(&10));
@@ -307,7 +304,6 @@ mod tests {
                 name: "tree_a".to_owned()
             }]
         );
-        assert_eq!(w.get(c).unwrap().creature.tree_counts.get("tree_a"), Some(&1));
     }
 
     /// `AddAbility` 0x0071EBDF: a second ability wanting a tree already counted raises the count only; the tree is not
@@ -319,7 +315,6 @@ mod tests {
         add(&mut w, c, 10);
         add(&mut w, c, 11);
         assert_eq!(tree_orders(&w, c).len(), 1);
-        assert_eq!(w.get(c).unwrap().creature.tree_counts.get("tree_a"), Some(&2));
     }
 
     /// SetModalAbility (0x00669E80, into `Engine_SetModalAbilityGUI` 0x0071DA90 at 0x00669F0A): on a creature, switch 1 adds

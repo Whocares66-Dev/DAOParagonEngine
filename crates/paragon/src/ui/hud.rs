@@ -301,7 +301,6 @@ fn quickbar_keys(
     let Some(talks) = talks else { return };
     // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
     let caster = paragon_core::game::party::selection::controlled(&world.0);
-    let conjuring = world.0.get(caster).and_then(|o| o.sub_actions.conjuring());
     let Some(s) = quickbar(&install.0, &talks, &world)
         .into_iter()
         .find(|s| s.slot == slot as i32)
@@ -316,7 +315,6 @@ fn quickbar_keys(
         s.ability,
         caster,
         s.item,
-        conjuring,
         inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget),
         selected.0,
     );

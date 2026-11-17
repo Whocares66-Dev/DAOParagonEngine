@@ -147,7 +147,7 @@ fn placeable_action_enabled(world: &crate::world::World, creature: u32, placeabl
         return false;
     };
     let state = |k: &str| p.state.get(k).copied().unwrap_or(0);
-    if state("key_required") == 0 && state("pick_lock_level") < PICK_LOCK_LIMIT && c.abilities.contains(&HIDDEN_ROGUE) {
+    if state("key_required") == 0 && state("pick_lock_level") < PICK_LOCK_LIMIT && c.abilities.holds(HIDDEN_ROGUE) {
         return true;
     }
     // `FindByTag` is given the tag as it stands, an empty one too (0x006A88CD): no emptiness filter. Each item's tag (+0xB8) is
@@ -3914,7 +3914,10 @@ mod placeable_rule_tests {
             chest,
             super::ACTION_UNLOCK
         ));
-        w.get_mut(creature).unwrap().abilities.add_ability(super::HIDDEN_ROGUE);
+        w.get_mut(creature)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, super::HIDDEN_ROGUE);
         assert!(can_perform_placeable_action(
             &mut w,
             None,
@@ -3933,7 +3936,10 @@ mod placeable_rule_tests {
             .unwrap()
             .state
             .insert("pick_lock_level", super::PICK_LOCK_LIMIT);
-        w.get_mut(creature).unwrap().abilities.add_ability(super::HIDDEN_ROGUE);
+        w.get_mut(creature)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, super::HIDDEN_ROGUE);
         assert!(!can_perform_placeable_action(
             &mut w,
             None,
@@ -3956,7 +3962,10 @@ mod placeable_rule_tests {
     fn can_perform_placeable_action_0x006a8860_a_required_key_is_not_picked() {
         let (mut w, creature, chest) = lock();
         w.get_mut(chest).unwrap().state.insert("pick_lock_level", 1);
-        w.get_mut(creature).unwrap().abilities.add_ability(super::HIDDEN_ROGUE);
+        w.get_mut(creature)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, super::HIDDEN_ROGUE);
         assert!(!can_perform_placeable_action(
             &mut w,
             None,

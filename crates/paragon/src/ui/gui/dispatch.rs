@@ -233,7 +233,6 @@ pub(super) fn actions(
                 .map(|i| i as u32)
                 .filter(|i| world.0.get(*i).is_some_and(|o| o.item.is_some()))
                 .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
-            let conjuring = world.0.get(caster).and_then(|o| o.sub_actions.conjuring());
             crate::input::aim::perform_ability(
                 &mut world,
                 &install.0,
@@ -242,7 +241,6 @@ pub(super) fn actions(
                 ability,
                 caster,
                 item,
-                conjuring,
                 inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget),
                 selected.0,
             );

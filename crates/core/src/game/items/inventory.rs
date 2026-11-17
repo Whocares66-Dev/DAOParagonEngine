@@ -1310,7 +1310,7 @@ mod tests {
     }
 
     fn has(w: &World, c: u32, ability: i32) -> bool {
-        w.get(c).unwrap().abilities.contains(&ability)
+        w.get(c).unwrap().abilities.holds(ability)
     }
 
     fn newly_acquired(w: &World, i: u32) -> bool {

@@ -221,7 +221,7 @@ fn import_hero_from_save(
     let class_id = members
         .iter()
         .find(|m| m.id == party_hero)
-        .and_then(|m| m.attributes.get(&paragon_core::game::combat::ability::CURRENT_CLASS))
+        .and_then(|m| m.attributes.get(&paragon_core::game::abilities::gate::CURRENT_CLASS))
         .map_or(0, |a| a.1 as i32);
     let play_time = world.play_time();
     saves.import_hero_from_save(

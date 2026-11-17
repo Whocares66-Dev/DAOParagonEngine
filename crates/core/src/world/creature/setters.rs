@@ -1,34 +1,6 @@
-//! `CCCreature`'s small setters and `CCCreatureStats::RemoveAbility`.
+//! `CCCreature`'s small setters.
 
-use crate::scripting::commands::Functions;
 use crate::world::state::object::ObjectType;
-
-/// `CCCreatureStats::RemoveAbility` (0x0071EF00) for a creature that holds the ability, of a type but an item's (an item
-/// ability goes through [`crate::game::party::item_abilities::remove_ability`]): the script command RemoveAbility (0x00669AB0, at
-/// 0x00669BA2, mode 3) and `CharGen_ClearAbilityList` (0x0071F160, at its call of 0x0071EF00, mode 1) both end here. The ability
-/// goes out of its vector; its passive and animation tree go off with it (properties.rs `sync_passives`: `ApplyPassive(false)`
-/// and the tree's count); the party's tracking is worked out again for a member, the current quickbar's slots for it are emptied
-/// and its queued uses dropped. The party's tracking is worked out again past the mode test (0x0071EF66: the script's mode is 3, `CharGen_ClearAbilityList`'s
-/// is 1, neither the 2 that skips the block). No ability-acquired event (an item ability's alone, type 4), and its cooldown stays.
-pub(crate) fn remove_ability(f: &mut Functions<'_>, o: u32, ability: i32) {
-    // `CooldownManager::Remove` (0x0071C7E0) takes the entry off the abilities' list but not out of the cooling
-    // list while it cools, which `Find` (0x0071C250) still reads: the cooldown kept here runs out as it does.
-    let held = f.world.get_mut(o).is_some_and(|c| c.abilities.remove(&ability));
-    f.sync_passives(o);
-    // RemoveAbility goes on for a held ability only: its slots on the current quickbar are emptied (the party data's
-    // `RemoveQuickslotsFor` 0x0062BFA0 with no tag, mode 1; mode 3's `PartyData::RemoveAbility` 0x0062CF60 ends there too), then
-    // its queued uses go (0x0071F12C).
-    if held {
-        // The party's tracking worked out again (`CCParty::UpdateSurvival`, 0x0071F002) only for a creature in the party
-        // (`IsInParty`, tested at 0x0071EFF6).
-        let member = crate::game::party::membership::in_party(f.world, o); // CALL 0x00631830 at 0x0071EFEF
-        if member {
-            f.refresh_survival();
-        }
-        crate::gui::quickbar::remove_quickslots_for(f.world, o, ability, None);
-        f.world.remove_queued_ability_commands(o, ability);
-    }
-}
 
 /// `CCCreature::SetGender` (0x006A68C0, from SetCreatureGender 0x0065A470 at 0x0065A56E), after the gender is stored on the
 /// creature's appearance (`CAppearance::SetGender` at 0x006A68CF, the "gender" state its caller wrote): where the creature is
@@ -116,7 +88,10 @@ mod tests {
 
     /// `ability` put straight in `o`'s list, past every command's gate.
     fn give(w: &mut World, o: u32, ability: i32) {
-        w.get_mut(o).unwrap().abilities.add_ability(ability);
+        w.get_mut(o)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, ability);
     }
 
     /// HasAbility (0x00669C21..0x00669C4F): one int pushed, 1 for an ability the creature holds (`HasAbility` 0x0071BEC0),
@@ -440,10 +415,10 @@ mod tests {
         let mut w = World::default();
         let c = stranger(&mut w);
         add(&mut w, c, 10);
-        add(&mut w, c, 11);
+        add(&mut w, c, 14);
         remove(&mut w, c, 10);
         add(&mut w, c, 10);
-        assert_eq!(held(&w, c), [11, 10]);
+        assert_eq!(held(&w, c), [14, 10], "the talents' list");
     }
 
     /// `ForScript_SetClassRank` (0x006B6120) keeps the list's order: a rank set on a class there changes it in place, a 0 takes

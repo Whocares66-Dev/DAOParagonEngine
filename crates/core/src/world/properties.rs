@@ -980,348 +980,29 @@ impl Functions<'_> {
         self.world.property_rows = Some(rows.clone());
         rows
     }
-
-    /// The property modifiers an ability's passive gives for a weapon condition, as
-    /// `CCCreatureStats::ApplyPassive` (`0x0071B600`) works them out (read in the exe by
-    /// lib-agent-2, 2026-10-18, lib-agent-2-scalepass.md): abi_base's Passive_ID, a row of
-    /// passive_abilities (table 117), its Prop1-3 and Modifier1-3, the props not 0. A row with a
-    /// Conditional (8, dual melee, in the shipped table: 5200 to 5202) gives them only where the
-    /// condition is a single bit (1, 2, 4, 8 or 16; 0xFF none) that Conditional has.
-    fn passive_of(&self, ability: i32, condition: i32) -> Vec<(i32, f32)> {
-        let Some(data) = self.data else {
-            return Vec::new();
-        };
-        let passive = data.m2da_int(TABLE_ABILITIES, "Passive_ID", ability, "").unwrap_or(0);
-        if passive <= 0 {
-            return Vec::new();
-        }
-        let conditional = data.m2da_int(TABLE_PASSIVES, "Conditional", passive, "").unwrap_or(0);
-        if conditional != 0 && !(matches!(condition, 1 | 2 | 4 | 8 | 16) && conditional & condition != 0) {
-            return Vec::new();
-        }
-        let mut given = Vec::new();
-        // The three Prop/Modifier pairs of `ApplyPassive` (0x0071B600, the bound at 0x0071B8F0): the loop leaves at the first Prop that is 0 or whose Modifier cannot be read (0x0071B7DA,
-        // 0x0071B7F8), so passive 30 (Prop1 11, Prop2 0, Prop3 45) gives its first property alone. A modifier of 0 changes nothing.
-        for n in 1..=3 {
-            let Some(p) = data
-                .m2da_int(TABLE_PASSIVES, &format!("Prop{n}"), passive, "")
-                .filter(|p| *p != 0)
-            else {
-                break;
-            };
-            let Some(v) = data.m2da_float(TABLE_PASSIVES, &format!("Modifier{n}"), passive, "") else {
-                break;
-            };
-            if v != 0.0 {
-                given.push((p, v));
-            }
-        }
-        given
-    }
-
-    /// An ability's passive put on a creature's property modifiers for its weapon condition and
-    /// kept (what it gave): `ApplyPassive(ability, condition, 1)` (`0x0071B600`, read for #223 at
-    /// `0x0071B802`-`0x0071B8C3`). For Health it also moves the current by the modifier, but only
-    /// where the creature's maximum health changed and the creature was full: the maximum is
-    /// `CCCreature`'s vtable `+0x128` (`0x006AB530`: Health's TOTAL truncated by `0x008E34F0`),
-    /// taken before the modifier goes on and after; the current is read after (the modifier's
-    /// set has clamped it to the new total), truncated, and compared with the old maximum; then
-    /// `SetCurrent(7, current + Modifier_i, 0)` (`0x0071B320`, clamped), the row's raw modifier (the
-    /// value `passive_of` gives), not the change of the maximum. So TRAIT_FRAGILE (150001, passive
-    /// 1001: health -20) on a template creature, whose health is still its Min of 1, leaves the
-    /// maximum at 1 and the current at 1: it does not die before its spawn scales it (the estate's
-    /// guards, #223; DAOLib 6a64eb6, dev/ABILITIES.md).
-    fn apply_passive(&mut self, creature: u32, ability: i32) {
-        let condition = self
-            .world
-            .get(creature)
-            .and_then(|o| o.creature.passive_condition)
-            .unwrap_or(NO_CONDITION);
-        let given = self.passive_of(ability, condition);
-        for &(p, v) in &given {
-            let before = self.property(creature, HEALTH, TOTAL).map(|t| t as i32);
-            // `AddModifier(p, v, 1)` (0x0071B840, its flag pushed at 0x0071B82F): a health it takes to 0 kills.
-            self.update_property_flagged(creature, p, MODIFIER, v, true);
-            let after = self.property(creature, HEALTH, TOTAL).map(|t| t as i32);
-            let current = self.property(creature, HEALTH, CURRENT).map(|c| c as i32);
-            if health_follows_its_maximum(p, before, after, current) {
-                self.update_property(creature, p, CURRENT, v);
-            }
-        }
-        // Conditional where the row gives nothing with no weapon condition (the passive_of rule above).
-        let conditional = !given.is_empty() && self.passive_of(ability, NO_CONDITION).is_empty();
-        if let Some(o) = self.world.get_mut(creature) {
-            o.creature.passives.insert(ability, given);
-            if conditional {
-                o.creature.conditional_passives.insert(ability);
-            } else {
-                o.creature.conditional_passives.remove(&ability);
-            }
-        }
-    }
-
-    /// The animation tree an ability wants: abi_base's `GUIType` (0xDE32796D) names a row of guitypes (table 111) whose
-    /// `BlendTree` (0x70F463FA) it is; a missing cell reads as row 0 and an empty name (`CRules::GetInt` and `GetString` leave their
-    /// out values), as in `AddAbility` (0x0071EAC0) and `RemoveAbility` (0x0071EF00).
-    fn ability_tree(&self, ability: i32) -> String {
-        let Some(data) = self.data else { return String::new() };
-        let row = data.m2da_int(1, "GUIType", ability, "").unwrap_or(0);
-        data.m2da_string(111, "BlendTree", row, "").unwrap_or_default()
-    }
-
-    /// An ability gained (`AddAbility` 0x0071EAC0, at 0x0071EC2E): its tree is applied, kind 0, if no ability held wants it
-    /// already, and counted.
-    fn acquire_ability_tree(&mut self, creature: u32, ability: i32) {
-        let name = self.ability_tree(ability);
-        let Some(o) = self.world.get_mut(creature) else { return };
-        let count = o.creature.tree_counts.entry(name.clone()).or_insert(0);
-        *count += 1;
-        if *count == 1 {
-            o.creature.tree_orders.push(TreeOrder::Apply { kind: 0, name });
-        }
-    }
-
-    /// An ability lost (`RemoveAbility` 0x0071EF00, at 0x0071EFE4): its tree counted down if it was counted, and removed, kind 2,
-    /// with the last that wanted it.
-    fn release_ability_tree(&mut self, creature: u32, ability: i32) {
-        let name = self.ability_tree(ability);
-        let Some(o) = self.world.get_mut(creature) else { return };
-        let Some(count) = o.creature.tree_counts.get_mut(&name) else {
-            return;
-        };
-        *count -= 1;
-        if *count == 0 {
-            o.creature.tree_counts.remove(&name);
-            o.creature.tree_orders.push(TreeOrder::Apply { kind: 2, name });
-        }
-    }
-
-    /// An applied passive taken off again (`ApplyPassive(ability, condition, 0)`): what it gave.
-    fn remove_passive(&mut self, creature: u32, ability: i32) {
-        let given = self
-            .world
-            .get_mut(creature)
-            .and_then(|o| {
-                o.creature.conditional_passives.remove(&ability);
-                o.creature.passives.remove(&ability)
-            })
-            .unwrap_or_default();
-        for (p, v) in given {
-            // AddModifier's flag 1 (`PUSH 0x1` at 0x0071B82F), as for a put passive.
-            self.update_property_flagged(creature, p, MODIFIER, -v, true);
-        }
-    }
-
-    /// Brings a creature's passives in line with its abilities, as the engine's ability add
-    /// (`0x0071EAC0`, which the template's ability lists and `AddAbility` both call; DAOLib
-    /// dev/COMBAT.md) applies a new ability's passive (`0x0071EC8C`) and its removal
-    /// (`0x0071EF00`, `RemoveAbility`) takes it off (`0x0071EF84`), both for the creature's
-    /// current weapon condition (lib-agent-2-scalepass.md). The Fade's Spirit of Valor's
-    /// GOLEM_PROPERTIES (90103, passive 17): armour +10, defense −10, physical resistance +50,
-    /// seen in play (Eluvian, 2026-10-18: armour 23 of its items' 13, defense −6 of its shield's
-    /// +4). Run on AddAbility, RemoveAbility and before a creature's EVENT_TYPE_SPAWN, so a
-    /// template's abilities count before its scripts scale and heal it. Passives are modifiers,
-    /// so ClearCreatureProperties, which resets the bases, keeps them.
-    pub(crate) fn sync_passives(&mut self, creature: u32) {
-        let Some(o) = self.world.get(creature) else { return };
-        if o.kind != ObjectType::Creature {
-            return;
-        }
-        let gone: Vec<i32> = o
-            .creature
-            .passives
-            .keys()
-            .filter(|a| !o.abilities.contains(a))
-            .copied()
-            .collect();
-        let mut new: Vec<i32> = o
-            .abilities
-            .iter()
-            .filter(|a| !o.creature.passives.contains_key(a))
-            .copied()
-            .collect();
-        new.sort_unstable();
-        for ability in gone {
-            self.remove_passive(creature, ability);
-            self.release_ability_tree(creature, ability);
-        }
-        for ability in new {
-            self.apply_passive(creature, ability);
-            self.acquire_ability_tree(creature, ability);
-        }
-    }
-
-    /// The weapon condition of a creature's hands (`0x0071A0C0`, lib-agent-2-scalepass.md), by
-    /// bitm_base's Type of the main and the off hand: a ranged weapon (6) or a staff (5) in the
-    /// main hand 16; a melee weapon (2) alone 4 where two-handed (EquippableSlots 1), else 1; with
-    /// a shield (3) 2; with a melee weapon 8, dual weapons; anything else 0xFF, none. An empty hand's Type is 0
-    /// (`CCCreatureStats::GetWeaponStyleCondition` starts both at 0, EDI and EBP at 0x0071A0C8, and asks
-    /// `GetBaseItemType` 0x00752C70 only of an item found), so an off-hand item of Type 0 counts as no off hand. Only a
-    /// creature's stats ask: with no creature behind them (stats+0x5C, `JZ` at 0x0071A0D3) it is 0xFF.
-    pub(crate) fn weapon_condition(&self, creature: u32) -> i32 {
-        if !self.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
-            return NO_CONDITION;
-        }
-        match crate::game::items::hand_types(self.world, self.data, creature) {
-            (5 | 6, _, _) => 16,
-            (2, 0, true) => 4,
-            (2, 0, false) => 1,
-            (2, 3, _) => 2,
-            (2, 2, _) => 8,
-            _ => NO_CONDITION,
-        }
-    }
-
-    /// The creature's weapon condition worked out again, as its item-equipped and -unequipped
-    /// handlers do (`0x006C16E0`, `0x006C19F0` calling `0x0071B970`): where it changed, each
-    /// passive comes off for the old condition and goes on for the new (the unconditional ones
-    /// netting to nothing, the conditional ones following the hands). Only then: no per-frame
-    /// test and no event. `CCCreatureStats::ReapplyPassivesForCondition` (0x0071B970) walks the
-    /// four ability vectors in turn (stats +0x150 talents, then spells, skills and item abilities,
-    /// 0x0071BA1C), each in its order, and for each ability takes its passive off and puts it on
-    /// again before the next (0x0071B9DD, 0x0071BA09); the new condition is stored after the walk
-    /// (0x0071BA2B). Here it is stored before, since `apply_passive` reads it from the creature and
-    /// `remove_passive` takes off what was recorded, which is what the old condition gave
-    /// (0x0071B9CF). In the exe every held ability's passive is on from its add (0x0071EAC0);
-    /// here a template's wait for `sync_passives` before the spawn, so an ability whose passive
-    /// is not on yet is left for it, which puts it on for the condition stored here together
-    /// with its animation tree. The vector's shared default element (0x0071B9CA) is never read:
-    /// the walk's bound is the vector's own size.
-    pub(crate) fn weapons_changed(&mut self, creature: u32) {
-        use crate::game::combat::abilities::{ITEM, SKILL, SPELL, TALENT};
-        if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
-            return;
-        }
-        let condition = self.weapon_condition(creature);
-        let data = self.data;
-        let type_of = |a: i32| data.and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", a, ""));
-        let Some(o) = self.world.get_mut(creature) else { return };
-        if o.creature.passive_condition.unwrap_or(NO_CONDITION) == condition {
-            o.creature.passive_condition = Some(condition);
-            return;
-        }
-        o.creature.passive_condition = Some(condition);
-        let held: Vec<i32> = [TALENT, SPELL, SKILL, ITEM]
-            .into_iter()
-            .flat_map(|k| o.abilities.of_type(k, type_of))
-            .filter(|a| o.creature.passives.contains_key(a))
-            .collect();
-        for ability in held {
-            self.remove_passive(creature, ability);
-            self.apply_passive(creature, ability);
-        }
-    }
 }
 
-/// A creature whose properties a save has just restored (`restore_property`): its passives stand as the save left
-/// them, each ability's for no weapon condition, with nothing added to the modifiers. The engine's save
-/// (`0x0071BA40`, from `0x006B256D`) takes every passive off for the creature's condition and puts it on for 0xFF
-/// before it writes the properties, so the saved modifiers hold the unconditional passives and none of the
-/// conditional ones (Dual-Weapon Finesse's attack and defense +5, passive 5200; DAOLib dev/ABILITIES.md). Its
-/// restore (`0x006BE980`) adds the abilities through `0x0071EAC0` while creature +0xC58 is 1, which applies no
-/// passive (dev/COMBAT.md), and `0x0071EDC0`, the stats' read, does not write the stats' +0x1B8. Then the equipment
-/// loader's on-equip (`0x006C16E0`, run for each active-set item whatever +0xC58: its call to `0x0071B970` at
-/// `0x006C18A8` sits outside the +0xC58 test that guards the item's stats) works the condition out from the hands
-/// and puts the conditional passives on: `restore_item` does that through `weapons_changed` (#303). That +0x1B8 is
-/// still the stats' constructor's 0xFF (`0x0071E940`) when the saved equipment is added is read: a search of the exe for
-/// stores to the stats' +0x1B8 finds only the constructor (0x0071EA8F) and `ReapplyPassivesForCondition` 0x0071B970
-/// (0x0071BA2B), whose callers are `OnItemEquipped` and `OnItemUnequipped`.
-pub fn restore_passives(f: &mut Functions<'_>, creature: u32) {
-    let Some(abilities) = f
-        .world
-        .get(creature)
-        .map(|o| o.abilities.iter().copied().collect::<Vec<_>>())
-    else {
-        return;
-    };
-    let given: std::collections::BTreeMap<i32, Vec<(i32, f32)>> = abilities
-        .into_iter()
-        .map(|a| (a, f.passive_of(a, NO_CONDITION)))
-        .collect();
-    if let Some(o) = f.world.get_mut(creature) {
-        o.creature.passives = given;
-        o.creature.passive_condition = Some(NO_CONDITION);
-    }
-}
-
-/// `ApplyPassive`'s health rule for a put passive (0x0071B87D-0x0071B8C3): the property is Health, the creature's maximum
-/// (vtable +0x128, Health's TOTAL truncated) moved with the modifier, and the current after it, truncated, is the old maximum.
-/// Then the current moves by the row's modifier too.
-fn health_follows_its_maximum(property: i32, before: Option<i32>, after: Option<i32>, current: Option<i32>) -> bool {
-    property == HEALTH && before != after && current == before
-}
-
-/// `CCCreatureStats::SaveToStruct` (0x0071BA40, from `CCCreature::SaveToStruct` 0x006B2470 at 0x006B256D): the creature
-/// as its properties are written (`CreatureProperties::WriteToSave` 0x00797000, called at 0x0071BB75). Before the write each
-/// ability of its four lists (0x0071BAC6-0x0071BB56), in turn, has its passive taken off for the creature's weapon condition
-/// (`ApplyPassive(a, +0x1B8, 0)` 0x0071BB0D) and put on for 0xFF (`ApplyPassive(a, 0xFF, 1)` 0x0071BB3D), which gives a
-/// conditional passive nothing. So the modifiers written hold the unconditional passives and none of the conditional ones,
-/// and every current is as those modifier changes leave it: clamped by each take-off (`AddModifier` 0x0071B2D0 sets a
-/// depletable's current again), and Health's moved with its maximum by each put-on that keeps it at the maximum
-/// (`health_follows_its_maximum`), so a health one passive short of full is written full. After the write the engine
-/// puts it all back (0x0071BCD5-0x0071BD66) and sets Health's and property 8's current to what they were before
-/// (`SetCurrent(p, old, 1)` 0x0071BDE9 and 0x0071BE70, where they differ): the live creature is not touched here, the
-/// object answered is a copy. The other parts of the write (the ability lists, the modal abilities 0x4054, the
-/// quickbars 0x0062B1E0) are the save writer's.
-pub fn save_to_struct(world: &World, o: &Object) -> Object {
-    let rows = world.property_rows.clone().unwrap_or_default();
-    let mut saved = o.clone();
-    let maximum = |x: &Object| Some(get(&rows, x, HEALTH, TOTAL) as i32);
-    for ability in o.abilities.iter() {
-        let given = o.creature.passives.get(ability).map(Vec::as_slice).unwrap_or_default();
-        for &(p, v) in given {
-            update(&rows, &mut saved, p, MODIFIER, -v);
-        }
-        if o.creature.conditional_passives.contains(ability) {
-            continue;
-        }
-        for &(p, v) in given {
-            let before = maximum(&saved);
-            update(&rows, &mut saved, p, MODIFIER, v);
-            let current = Some(get(&rows, &saved, HEALTH, CURRENT) as i32);
-            if health_follows_its_maximum(p, before, maximum(&saved), current) {
-                update(&rows, &mut saved, p, CURRENT, v);
-            }
-        }
-    }
-    saved
-}
-
-/// The weapon condition of no hands that count (`0x0071A0C0`'s 0xFF).
-const NO_CONDITION: i32 = 0xFF;
-
+#[cfg(test)]
 use crate::TABLE_ABILITIES;
+#[cfg(test)]
 use crate::game::combat::HEALTH;
 
-/// passive_abilities' number among the m2da tables.
-const TABLE_PASSIVES: i32 = 117;
-
-/// The cooldowns' tick (`TickCooldowns` 0x0071CA70 -> `CooldownManager::Tick` 0x0071C840, which takes the time off each
-/// remaining time, to no less than 0), in the creature's client update (slot 0x160, `CCCreature::UpdateClient` 0x006BD4D0,
-/// its Combatant = 0 block) with that update's seconds: a creature off `ClientAIMaster`'s list or throttled this frame is
-/// not ticked ([`World::client_secs`]), a conversation's participant is (slot 0x160 asks nothing of the dialogue), and
-/// nothing is ticked in a mode whose slot +0x48 keeps the world still (`GameModeController::Update` 0x00641F90). A cooldown is
-/// kept as its end on the world clock, so a creature not ticked has its ends moved on by the frame, and one ticked with
-/// more than the frame (the throttle's gathered time) has them brought back by the difference.
+/// The cooldowns' tick in each creature's client update (`CCCreature::AIUpdate` 0x006BD4D0 calling `TickCooldowns`
+/// 0x0071CA70 at 0x006BD6A2): every creature's timers run down by the seconds its update is given this frame
+/// ([`crate::game::abilities::cooldowns::Cooldowns::tick`]). A creature whose update does not run (off the client list,
+/// throttled, the world held or paused: [`World::client_secs`]) is not ticked, nor one whose combatant type is not 0
+/// (0x006BD600); a throttled creature's gathered seconds come with its next update.
 pub fn tick_cooldowns(world: &mut World, seconds: f32) {
     for id in world.ids() {
-        let Some(o) = world.get(id).filter(|o| !o.creature.cooldowns.is_empty()) else {
-            continue;
-        };
-        let combatant = o.state.get("combatant").copied().unwrap_or(0) != 0;
-        let ticked = if !combatant {
-            world.client_secs(id, seconds)
-        } else {
-            None
-        };
-        let shift = seconds - ticked.unwrap_or(0.0);
-        if shift == 0.0 {
+        let Some(o) = world.get(id) else { continue };
+        if o.abilities.cooldowns().entries().is_empty() || o.state.get("combatant").copied().unwrap_or(0) != 0 {
             continue;
         }
+        let Some(dt) = world.client_secs(id, seconds) else {
+            continue;
+        };
         if let Some(o) = world.get_mut(id) {
-            for cooldown in o.creature.cooldowns.values_mut() {
-                cooldown.end += f64::from(shift);
-            }
+            o.abilities.cooldowns_mut().tick(dt);
         }
     }
 }
@@ -1422,6 +1103,8 @@ pub(crate) fn regenerate(f: &mut Functions<'_>, seconds: f32) {
 
 #[cfg(test)]
 mod tests {
+    /// passive_abilities among the rules tables.
+    const TABLE_PASSIVES: i32 = 117;
     use super::*;
     use crate::game::combat::MANA_STAMINA;
     use crate::gui::GameMode;
@@ -4111,13 +3794,7 @@ mod tests {
                 duration: 5.0,
                 ..Default::default()
             });
-            o.creature.cooldowns.insert(
-                (1, String::new()),
-                crate::game::combat::Cooldown {
-                    end: 20.0,
-                    duration: 20.0,
-                },
-            );
+            o.abilities.cooldowns_mut().running(1, "", 20.0, 20.0);
         }
         let frame = |w: &mut World| {
             crate::ai::ai_slice::run_pass(w, 1000.0, false, &mut |_, _| {});
@@ -4136,8 +3813,8 @@ mod tests {
             "its effects count no time: they age at its next update"
         );
         assert_eq!(
-            o.creature.cooldowns[&(1, String::new())].end,
-            20.0,
+            o.abilities.cooldowns().remaining(1, ""),
+            14.0,
             "its cooldowns ran with the world"
         );
         w.frozen.clear();
@@ -4268,89 +3945,6 @@ mod tests {
         }
     }
 
-    /// A creature with the rows read, holding `abilities` whose passives gave `given` (the conditional ones marked), each
-    /// already on its modifiers, as `apply_passive` leaves them: the save's swap reads what was given.
-    fn holding_passives(given: &[(i32, bool, Vec<(i32, f32)>)]) -> (World, u32) {
-        let mut w = World::default();
-        let c = creature(&mut w);
-        w.property_rows = Some(Arc::new(rows()));
-        let o = w.get_mut(c).unwrap();
-        for (ability, conditional, gave) in given {
-            o.abilities.add_ability(*ability);
-            o.creature.passives.insert(*ability, gave.clone());
-            if *conditional {
-                o.creature.conditional_passives.insert(*ability);
-            }
-        }
-        (w, c)
-    }
-
-    /// The save takes each passive off for the weapon condition and puts it on for 0xFF before WriteToSave (0x0071BB0D,
-    /// 0x0071BB3D, 0x0071BB75): a conditional passive on for the hands is not in the modifiers written, an unconditional one is.
-    #[test]
-    fn a_save_writes_the_unconditional_passives_and_not_the_conditional_ones() {
-        let (mut w, c) = holding_passives(&[(7000, true, vec![(9, 5.0)]), (90103, false, vec![(10, -10.0)])]);
-        let o = w.get_mut(c).unwrap();
-        set(&rows(), o, 9, MODIFIER, 11.0);
-        set(&rows(), o, 10, MODIFIER, -10.0);
-        let saved = save_to_struct(&w, w.get(c).unwrap());
-        assert_eq!(get(&rows(), &saved, 9, MODIFIER), 6.0);
-        assert_eq!(get(&rows(), &saved, 10, MODIFIER), -10.0);
-    }
-
-    /// A passive's take-off lowers its depletable's total and the modifier's set clamps the current to it (AddModifier
-    /// 0x0071B2D0 through `ApplyPassive(a, condition, 0)` at 0x0071BB0D); a conditional one is not put back for 0xFF, so the
-    /// current is written clamped.
-    #[test]
-    fn a_save_writes_a_depletables_current_clamped_by_a_passive_taken_off() {
-        let (mut w, c) = holding_passives(&[(7000, true, vec![(HEALTH, 20.0)])]);
-        let o = w.get_mut(c).unwrap();
-        set(&rows(), o, HEALTH, BASE, 100.0);
-        set(&rows(), o, HEALTH, MODIFIER, 20.0);
-        set(&rows(), o, HEALTH, CURRENT, 115.0);
-        let saved = save_to_struct(&w, w.get(c).unwrap());
-        assert_eq!(get(&rows(), &saved, HEALTH, TOTAL), 100.0);
-        assert_eq!(saved_current(&w, &saved, HEALTH), Some(100.0));
-    }
-
-    /// An unconditional Health passive taken off clamps the current to the lower maximum; put on again for 0xFF, the
-    /// maximum moves and the current, now the old maximum, follows by the modifier (0x0071B87D-0x0071B8C3): a health one
-    /// passive short of full is written full. One further down is written as it is.
-    #[test]
-    fn a_save_writes_a_health_within_one_passive_of_full_as_full() {
-        let at = |current| {
-            let (mut w, c) = holding_passives(&[(90200, false, vec![(HEALTH, 20.0)])]);
-            let o = w.get_mut(c).unwrap();
-            set(&rows(), o, HEALTH, BASE, 100.0);
-            set(&rows(), o, HEALTH, MODIFIER, 20.0);
-            set(&rows(), o, HEALTH, CURRENT, current);
-            let saved = save_to_struct(&w, w.get(c).unwrap());
-            (
-                get(&rows(), &saved, HEALTH, MODIFIER),
-                saved_current(&w, &saved, HEALTH),
-            )
-        };
-        assert_eq!(at(110.0), (20.0, Some(120.0)));
-        assert_eq!(at(50.0), (20.0, Some(50.0)));
-    }
-
-    /// The save puts every passive back after the write (0x0071BCD5-0x0071BD66) and sets Health's and property 8's
-    /// current to what they were (0x0071BDE9, 0x0071BE70): the live creature is as it was before.
-    #[test]
-    fn a_save_leaves_the_live_creature_as_it_was() {
-        let (mut w, c) = holding_passives(&[(7000, true, vec![(HEALTH, 20.0)]), (90200, false, vec![(HEALTH, 20.0)])]);
-        let o = w.get_mut(c).unwrap();
-        set(&rows(), o, HEALTH, BASE, 100.0);
-        set(&rows(), o, HEALTH, MODIFIER, 40.0);
-        set(&rows(), o, HEALTH, CURRENT, 130.0);
-        let before = w.get(c).unwrap().properties.clone();
-        let saved = save_to_struct(&w, w.get(c).unwrap());
-        assert_eq!(saved_current(&w, &saved, HEALTH), Some(120.0));
-        assert_eq!(w.get(c).unwrap().properties, before);
-        assert_eq!(get(&rows(), w.get(c).unwrap(), HEALTH, CURRENT), 130.0);
-    }
-
-    /// Runs a script function with the passives' tables; what it left.
     fn run(
         w: &mut World,
         command: u16,
@@ -4399,15 +3993,15 @@ mod tests {
         };
         let (sword, second, shield) = (make(&mut w, "sword"), make(&mut w, "sword"), make(&mut w, "shield"));
         run(&mut w, EQUIP_ITEM, vec![O(c), O(sword), I(0), I(-1)]);
-        assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(1));
+        assert_eq!(w.get(c).unwrap().abilities.weapon_style().bit(), Some(1));
         assert_eq!(modifier(&w, 9), 0.0);
         // A second sword in the off hand: dual weapons (8), on.
         run(&mut w, EQUIP_ITEM, vec![O(c), O(second), I(1), I(-1)]);
-        assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(8));
+        assert_eq!(w.get(c).unwrap().abilities.weapon_style().bit(), Some(8));
         assert_eq!(modifier(&w, 9), 5.0);
         // A shield instead: weapon and shield (2), off.
         run(&mut w, EQUIP_ITEM, vec![O(c), O(shield), I(1), I(-1)]);
-        assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(2));
+        assert_eq!(w.get(c).unwrap().abilities.weapon_style().bit(), Some(2));
         assert_eq!(modifier(&w, 9), 0.0);
         // The swords again, then the talent removed while dual-wielding: off.
         run(&mut w, EQUIP_ITEM, vec![O(c), O(second), I(1), I(-1)]);
@@ -4474,7 +4068,7 @@ mod tests {
         assert!(f.equip(c, second, 1, -1));
         assert_eq!(modifier(f.world, 9), 5.0);
         assert!(f.unequip(c, second));
-        assert_eq!(f.world.get(c).unwrap().creature.passive_condition, Some(1));
+        assert_eq!(f.world.get(c).unwrap().abilities.weapon_style().bit(), Some(1));
         assert_eq!(modifier(f.world, 9), 0.0);
         assert_eq!(look(f.world), NO_BASE_ITEM);
         // Dead, with an item in its bag.
@@ -4487,7 +4081,7 @@ mod tests {
         f.put_in(bag, loot);
         assert!(f.unequip(c, second));
         assert_eq!(look(f.world), worn, "the skipped block");
-        assert_eq!(f.world.get(c).unwrap().creature.passive_condition, Some(1));
+        assert_eq!(f.world.get(c).unwrap().abilities.weapon_style().bit(), Some(1));
         assert_eq!(modifier(f.world, 9), 0.0);
     }
 
@@ -4504,15 +4098,15 @@ mod tests {
         // Restored as the save has it: Finesse (7000, conditional) and GOLEM_PROPERTIES (90103: armour +10, defense
         // −10, physical resistance +50, unconditional, so already inside the saved modifiers); attack's modifier 6
         // from elsewhere.
-        if let Some(o) = w.get_mut(c) {
-            o.abilities.extend([7000, 90103]);
-        }
         for (p, m) in [(9, 6.0), (10, -10.0), (11, 10.0), (33, 50.0)] {
             restore_property(&mut w, c, p, 0.0, m, None);
         }
         let mut f = Functions::new(&mut w);
         f.data = Some(&Passives);
-        restore_passives(&mut f, c);
+        for a in [7000, 90103] {
+            f.add_ability(c, a, None, crate::game::abilities::giving::Acquisition::FromSave);
+        }
+        crate::game::abilities::passives::properties_loaded(f.world, c);
         for slot in [0, 1] {
             let sword = SavedItem {
                 resref: "sword".into(),
@@ -4521,7 +4115,7 @@ mod tests {
             };
             restore_item(&mut f, c, &sword, Holding::Slot { slot, set: 0 });
         }
-        assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(8));
+        assert_eq!(w.get(c).unwrap().abilities.weapon_style().bit(), Some(8));
         assert_eq!(modifier(&w, 9), 11.0);
         assert_eq!(modifier(&w, 11), 10.0);
         assert_eq!(modifier(&w, 10), -10.0);
@@ -4589,17 +4183,21 @@ mod tests {
         let modifier = |w: &World, p| crate::game::combat::property(w.get(c).unwrap(), p, MODIFIER);
         // An item's ability is given by the equipment, not by AddAbility (the command refuses AbilityType 4, 0x00669AB0).
         run(&mut w, ADD_ABILITY, vec![O(c), I(90104), I(0)]);
-        assert!(!w.get(c).unwrap().abilities.contains(&90104));
-        w.get_mut(c).unwrap().abilities.add_ability(90104);
+        assert!(!w.get(c).unwrap().abilities.holds(90104));
         {
             let mut f = Functions::new(&mut w);
             f.data = Some(&Passives);
-            f.sync_passives(c);
+            f.add_ability(
+                c,
+                90104,
+                Some(crate::scripting::value::OBJECT_INVALID),
+                crate::game::abilities::giving::Acquisition::Live,
+            );
         }
         assert_eq!(modifier(&w, 11), 10.0);
         // RemoveAbility of an item's ability: refused, the passive kept.
         run(&mut w, REMOVE_ABILITY, vec![O(c), I(90104)]);
-        assert!(w.get(c).unwrap().abilities.contains(&90104));
+        assert!(w.get(c).unwrap().abilities.holds(90104));
         assert_eq!(modifier(&w, 11), 10.0);
         // ClearCreatureProperties: the bases back to their defaults, the modifiers kept.
         run(
@@ -4803,13 +4401,11 @@ mod tests {
         let c = creature(&mut w);
         // A template's ability (as a placed creature has it before its spawn), synced once:
         // Valor's armour 13 from his items, defense +4 from his shield, as in play.
-        w.get_mut(c).unwrap().abilities.add_ability(90103);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Passives);
         f.update_property(c, 11, MODIFIER, 13.0);
         f.update_property(c, 10, MODIFIER, 4.0);
-        f.sync_passives(c);
-        f.sync_passives(c);
+        f.add_ability(c, 90103, None, crate::game::abilities::giving::Acquisition::Live);
         let modifier = |w: &World, p| crate::game::combat::property(w.get(c).unwrap(), p, MODIFIER);
         assert_eq!(modifier(&w, 11), 23.0);
         assert_eq!(modifier(&w, 10), -6.0);
@@ -4858,21 +4454,28 @@ mod tests {
     fn passive_synced(w: &mut World, ability: i32, condition: i32, setup: impl FnOnce(&mut Object)) -> u32 {
         let c = creature(w);
         let o = w.get_mut(c).unwrap();
-        o.creature.passive_condition = Some(condition);
+        let style = match condition {
+            1 => crate::game::abilities::passives::WeaponStyle::OneWeapon,
+            2 => crate::game::abilities::passives::WeaponStyle::WeaponAndShield,
+            4 => crate::game::abilities::passives::WeaponStyle::TwoHanded,
+            8 => crate::game::abilities::passives::WeaponStyle::DualWeapons,
+            16 => crate::game::abilities::passives::WeaponStyle::RangedOrStaff,
+            _ => crate::game::abilities::passives::WeaponStyle::NoStyle,
+        };
+        o.abilities.stand_at(style);
         setup(o);
-        o.abilities.add_ability(ability);
         let mut f = Functions::new(w);
         f.data = Some(&Passives);
-        f.sync_passives(c);
+        f.add_ability(c, ability, None, crate::game::abilities::giving::Acquisition::Live);
         c
     }
 
     /// Takes `ability` off a creature (`ApplyPassive(ability, condition, 0)`, as `RemoveAbility` 0x0071EF00 does).
     fn passive_removed(w: &mut World, c: u32, ability: i32) {
-        w.get_mut(c).unwrap().abilities.remove(&ability);
         let mut f = Functions::new(w);
         f.data = Some(&Passives);
-        f.sync_passives(c);
+        let kind = crate::game::abilities::held::AbilityType::of_ability(Some(&Passives), ability).unwrap();
+        f.remove_ability(c, ability, kind, "", crate::game::abilities::giving::Removal::Whole);
     }
 
     /// Health with a Min of 0 and no engine link, so a passive can take its total to 0.
@@ -4897,7 +4500,7 @@ mod tests {
     fn apply_passive_0x0071b600_gives_nothing_for_an_ability_with_no_passive() {
         let mut w = World::default();
         for ability in [200254, 999] {
-            let c = passive_synced(&mut w, ability, NO_CONDITION, |_| {});
+            let c = passive_synced(&mut w, ability, 0xFF, |_| {});
             for p in [9, 10, 11, 33] {
                 assert_eq!(property(&w, c, p, MODIFIER), 0.0);
             }
@@ -4908,7 +4511,7 @@ mod tests {
     #[test]
     fn apply_passive_0x0071b600_gives_nothing_past_an_unreadable_modifier() {
         let mut w = World::default();
-        let c = passive_synced(&mut w, 7200, NO_CONDITION, |_| {});
+        let c = passive_synced(&mut w, 7200, 0xFF, |_| {});
         assert_eq!(property(&w, c, 9, MODIFIER), 0.0);
         assert_eq!(property(&w, c, 10, MODIFIER), 0.0);
     }
@@ -4919,7 +4522,7 @@ mod tests {
     #[test]
     fn apply_passive_0x0071b600_gives_a_conditional_row_only_for_a_single_bit_it_has() {
         let mut w = World::default();
-        for condition in [1, 2, 4, 8, 16, 12, NO_CONDITION] {
+        for condition in [1, 2, 4, 8, 16, 12, 0xFF] {
             let c = passive_synced(&mut w, 90103, condition, |_| {});
             assert_eq!(property(&w, c, 11, MODIFIER), 10.0, "condition {condition}");
             // Finesse (5200, Conditional 8: attack +5).
@@ -4943,7 +4546,7 @@ mod tests {
         };
         let rows = health_from_zero();
         // TRAIT_FRAGILE's health -20 on a health of 20.
-        let c = passive_synced(&mut w, 150001, NO_CONDITION, |o| {
+        let c = passive_synced(&mut w, 150001, 0xFF, |o| {
             set(&rows, o, HEALTH, BASE, 20.0);
             set(&rows, o, HEALTH, CURRENT, 20.0);
         });
@@ -4951,7 +4554,7 @@ mod tests {
         assert!(w.is_dead(c));
         assert_eq!(death_effects(&w, c), 1);
         // A health +20 passive, the base then 0 and the current 20: taken off, the total and current fall to 0.
-        let d = passive_synced(&mut w, 90200, NO_CONDITION, |o| {
+        let d = passive_synced(&mut w, 90200, 0xFF, |o| {
             set(&rows, o, HEALTH, BASE, 20.0);
             set(&rows, o, HEALTH, CURRENT, 20.0);
         });
@@ -4969,13 +4572,13 @@ mod tests {
     fn apply_passive_0x0071b600_keeps_a_full_health_full() {
         let mut w = World::default();
         let rows = Rows::new();
-        let full = passive_synced(&mut w, 90200, NO_CONDITION, |o| {
+        let full = passive_synced(&mut w, 90200, 0xFF, |o| {
             set(&rows, o, HEALTH, BASE, 100.0);
             set(&rows, o, HEALTH, CURRENT, 100.0);
         });
         assert_eq!(property(&w, full, HEALTH, TOTAL), 120.0);
         assert_eq!(property(&w, full, HEALTH, CURRENT), 120.0);
-        let short = passive_synced(&mut w, 90200, NO_CONDITION, |o| {
+        let short = passive_synced(&mut w, 90200, 0xFF, |o| {
             set(&rows, o, HEALTH, BASE, 100.0);
             set(&rows, o, HEALTH, CURRENT, 50.0);
         });
@@ -4989,7 +4592,7 @@ mod tests {
     fn apply_passive_0x0071b600_taken_off_leaves_the_current() {
         let mut w = World::default();
         let rows = Rows::new();
-        let c = passive_synced(&mut w, 150001, NO_CONDITION, |o| set(&rows, o, HEALTH, BASE, 100.0));
+        let c = passive_synced(&mut w, 150001, 0xFF, |o| set(&rows, o, HEALTH, BASE, 100.0));
         set(&rows, w.get_mut(c).unwrap(), HEALTH, CURRENT, 80.0);
         assert_eq!(property(&w, c, HEALTH, TOTAL), 80.0);
         passive_removed(&mut w, c, 150001);
@@ -5019,7 +4622,7 @@ mod tests {
     fn reapply(w: &mut World, c: u32) {
         let mut f = Functions::new(w);
         f.data = Some(&Passives);
-        f.weapons_changed(c);
+        f.reapply_passives_for_weapons(c);
     }
 
     /// The hands' condition the same as the stored one: nothing is walked (JZ at 0x0071B982). An ability held whose
@@ -5029,11 +4632,14 @@ mod tests {
         let mut w = World::default();
         let c = passive_synced(&mut w, 7000, 8, |_| {});
         hold_swords(&mut w, c, true);
-        w.get_mut(c).unwrap().abilities.add_ability(90103);
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, 90103);
         reapply(&mut w, c);
         assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
         assert_eq!(property(&w, c, 11, MODIFIER), 0.0);
-        assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(8));
+        assert_eq!(w.get(c).unwrap().abilities.weapon_style().bit(), Some(8));
     }
 
     /// At a change of condition each passive comes off for the old one and on for the new (0x0071B9DD, 0x0071BA09): Finesse
@@ -5041,7 +4647,7 @@ mod tests {
     #[test]
     fn reapply_passives_for_condition_0x0071b970_moves_a_conditional_passive_with_the_hands() {
         let mut w = World::default();
-        let c = passive_synced(&mut w, 7000, NO_CONDITION, |_| {});
+        let c = passive_synced(&mut w, 7000, 0xFF, |_| {});
         assert_eq!(property(&w, c, 9, MODIFIER), 0.0);
         hold_swords(&mut w, c, true);
         reapply(&mut w, c);
@@ -5055,7 +4661,7 @@ mod tests {
     #[test]
     fn reapply_passives_for_condition_0x0071b970_leaves_an_unconditional_passive_as_it_was() {
         let mut w = World::default();
-        let c = passive_synced(&mut w, 90103, NO_CONDITION, |_| {});
+        let c = passive_synced(&mut w, 90103, 0xFF, |_| {});
         for dual in [true, false] {
             hold_swords(&mut w, c, dual);
             reapply(&mut w, c);
@@ -5070,15 +4676,15 @@ mod tests {
     #[test]
     fn reapply_passives_for_condition_0x0071b970_stores_the_new_condition() {
         let mut w = World::default();
-        let c = passive_synced(&mut w, 7000, NO_CONDITION, |_| {});
+        let c = passive_synced(&mut w, 7000, 0xFF, |_| {});
         hold_swords(&mut w, c, true);
         reapply(&mut w, c);
-        assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(8));
+        assert_eq!(w.get(c).unwrap().abilities.weapon_style().bit(), Some(8));
         reapply(&mut w, c);
         assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
         hold_swords(&mut w, c, false);
         reapply(&mut w, c);
-        assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(1));
+        assert_eq!(w.get(c).unwrap().abilities.weapon_style().bit(), Some(1));
         assert_eq!(property(&w, c, 9, MODIFIER), 0.0);
     }
 
@@ -5087,7 +4693,7 @@ mod tests {
     #[test]
     fn reapply_passives_for_condition_0x0071b970_walks_the_item_abilities() {
         let mut w = World::default();
-        let c = passive_synced(&mut w, 7300, NO_CONDITION, |_| {});
+        let c = passive_synced(&mut w, 7300, 0xFF, |_| {});
         hold_swords(&mut w, c, true);
         reapply(&mut w, c);
         assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
@@ -5100,44 +4706,19 @@ mod tests {
     fn reapply_passives_for_condition_0x0071b970_keeps_a_full_health_full() {
         let mut w = World::default();
         let rows = Rows::new();
-        let c = passive_synced(&mut w, 90200, NO_CONDITION, |o| {
+        let c = passive_synced(&mut w, 90200, 0xFF, |o| {
             set(&rows, o, HEALTH, BASE, 100.0);
             set(&rows, o, HEALTH, CURRENT, 100.0);
         });
-        w.get_mut(c).unwrap().abilities.add_ability(7300);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Passives);
-        f.sync_passives(c);
+        f.add_ability(c, 7300, None, crate::game::abilities::giving::Acquisition::Live);
         assert_eq!(property(&w, c, HEALTH, CURRENT), 120.0);
         hold_swords(&mut w, c, true);
         reapply(&mut w, c);
         assert_eq!(property(&w, c, HEALTH, TOTAL), 120.0);
         assert_eq!(property(&w, c, HEALTH, CURRENT), 120.0);
         assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
-    }
-
-    /// With the ability's add (`AddAbility` 0x0071EAC0, which puts the passive on and counts its animation tree): an
-    /// ability of a template whose weapons are equipped before its passives are synced has its passive on once, for the
-    /// hands' condition, and its tree applied once.
-    #[test]
-    fn reapply_passives_for_condition_0x0071b970_leaves_an_ability_not_yet_synced_to_its_add() {
-        let mut w = World::default();
-        let c = creature(&mut w);
-        w.get_mut(c).unwrap().abilities.add_ability(7000);
-        hold_swords(&mut w, c, true);
-        reapply(&mut w, c);
-        assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(8));
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&Passives);
-        f.sync_passives(c);
-        assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
-        let applied = w.get(c).unwrap().creature.tree_orders.iter();
-        assert_eq!(
-            applied
-                .filter(|o| matches!(o, TreeOrder::Apply { kind: 0, .. }))
-                .count(),
-            1
-        );
     }
 
     /// TRAIT_FRAGILE's health -20 on a template creature (health at its Min, 1, before its spawn's
@@ -5149,10 +4730,9 @@ mod tests {
         let mut w = World::default();
         let c = creature(&mut w);
         let health = |w: &World, kind| get(&Rows::new(), w.get(c).unwrap(), 7, kind);
-        w.get_mut(c).unwrap().abilities.add_ability(150001);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Passives);
-        f.sync_passives(c);
+        f.add_ability(c, 150001, None, crate::game::abilities::giving::Acquisition::Live);
         assert_eq!(
             (health(&w, MODIFIER), health(&w, TOTAL), health(&w, CURRENT)),
             (-20.0, 1.0, 1.0)
@@ -5170,10 +4750,9 @@ mod tests {
         let o = w.get_mut(d).unwrap();
         set(&Rows::new(), o, 7, BASE, 100.0);
         set(&Rows::new(), o, 7, CURRENT, 100.0);
-        o.abilities.add_ability(150001);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Passives);
-        f.sync_passives(d);
+        f.add_ability(d, 150001, None, crate::game::abilities::giving::Acquisition::Live);
         let o = w.get(d).unwrap();
         assert_eq!(
             (get(&Rows::new(), o, 7, TOTAL), get(&Rows::new(), o, 7, CURRENT)),
@@ -5365,10 +4944,9 @@ mod tests {
                 BASE,
                 base,
             );
-            w.get_mut(c).unwrap().abilities.add_ability(150001);
             let mut f = Functions::new(&mut w);
             f.data = Some(&Passives);
-            f.sync_passives(c);
+            f.add_ability(c, 150001, None, crate::game::abilities::giving::Acquisition::Live);
             assert_eq!(max_health(&mut w, c), [Value::Int(expected)], "base {base}");
         }
     }
@@ -6153,10 +5731,16 @@ mod tests {
         let heroic = HEROIC_FIRST + WRITE_NO_LIMITS;
         restore_heroic_property(&mut w, c, WRITE_NO_LIMITS, 3.0, 5.0, None);
         let o = w.get_mut(c).unwrap();
-        o.abilities.add_ability(7000);
-        o.creature.passives.insert(7000, vec![(heroic, 5.0)]);
-        o.creature.conditional_passives.insert(7000);
-        let saved = save_to_struct(&w, w.get(c).unwrap());
+        o.abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, 7000);
+        o.abilities
+            .stand_at(crate::game::abilities::passives::WeaponStyle::DualWeapons);
+        let rows = crate::test_support::TableRows::default()
+            .int(crate::TABLE_ABILITIES, "Passive_ID", 7000, 1)
+            .int(117, "Conditional", 1, 8)
+            .int(117, "Prop1", 1, heroic)
+            .float(117, "Modifier1", 1, 5.0);
+        let saved = crate::game::abilities::passives::saved_properties(&w, Some(&rows), w.get(c).unwrap());
         assert_eq!(write_to_save(&w, &saved, false).heroic, [(WRITE_NO_LIMITS, 3.0, 0.0)]);
     }
 
@@ -6387,67 +5971,68 @@ mod tests {
     fn cooldowns_run_with_the_client_update() {
         let mut w = World::default();
         let c = creature(&mut w);
-        let key = (1, String::new());
-        w.get_mut(c).unwrap().creature.cooldowns.insert(
-            key.clone(),
-            crate::game::combat::Cooldown {
-                end: 20.0,
-                duration: 20.0,
-            },
-        );
-        let end = |w: &World| w.get(c).unwrap().creature.cooldowns[&key].end;
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .cooldowns_mut()
+            .running(1, "", 20.0, 20.0);
+        let left = |w: &World| w.get(c).unwrap().abilities.cooldowns().remaining(1, "");
         // Throttled two frames, then given the three seconds at once: the remaining time is as if ticked each frame.
         for _ in 0..2 {
             w.slice.set_client_pass([(c, None)]);
             super::tick_cooldowns(&mut w, 1.0);
         }
-        assert_eq!(end(&w), 22.0, "the end moved on: nothing was taken off");
+        assert_eq!(left(&w), 20.0, "nothing was taken off");
         w.slice.set_client_pass([(c, Some(3.0))]);
         super::tick_cooldowns(&mut w, 1.0);
-        assert_eq!(end(&w), 20.0);
+        assert_eq!(left(&w), 17.0);
         // A conversation does not stop it.
         w.frozen.insert(c);
         w.slice.set_client_pass([(c, Some(1.0))]);
         super::tick_cooldowns(&mut w, 1.0);
-        assert_eq!(end(&w), 20.0);
+        assert_eq!(left(&w), 16.0);
         w.get_mut(c).unwrap().state.insert("combatant", 1);
         super::tick_cooldowns(&mut w, 1.0);
-        assert_eq!(end(&w), 21.0, "a non-combatant's cooldowns stand");
+        assert_eq!(left(&w), 16.0, "a non-combatant's cooldowns stand");
     }
 
     /// A frame of `secs` on the world's clock with `c`'s client update run for those seconds (`CooldownManager::Tick`
     /// 0x0071C840 through `TickCooldowns` 0x0071CA70).
     fn tick_frame(w: &mut World, c: u32, secs: f32) {
-        w.now += f64::from(secs);
         w.slice.set_client_pass([(c, Some(secs))]);
         super::tick_cooldowns(w, secs);
     }
 
     /// `c`'s cooldown under (ability, tag), if one is kept.
-    fn cooling(w: &World, c: u32, ability: i32, tag: &str) -> Option<crate::game::combat::Cooldown> {
+    fn cooling(w: &World, c: u32, ability: i32, tag: &str) -> Option<crate::game::abilities::cooldowns::CooldownEntry> {
         w.get(c)
             .unwrap()
-            .creature
-            .cooldowns
-            .get(&(ability, tag.to_string()))
-            .copied()
+            .abilities
+            .cooldowns()
+            .entries()
+            .iter()
+            .find(|e| e.ability() == ability && e.tag().eq_ignore_ascii_case(tag))
+            .cloned()
     }
 
     /// The seconds left of `c`'s cooldown under (ability, tag): 0 for none, as `Find` (0x0071C250) finding no entry reads.
     fn left(w: &World, c: u32, ability: i32, tag: &str) -> f64 {
-        cooling(w, c, ability, tag).map_or(0.0, |cd| cd.remaining(w.now))
+        cooling(w, c, ability, tag).map_or(0.0, |cd| f64::from(cd.left()))
     }
 
     /// The fraction left of `c`'s cooldown under (ability, tag): 0 for none.
     fn fraction_left(w: &World, c: u32, ability: i32, tag: &str) -> f32 {
-        cooling(w, c, ability, tag).map_or(0.0, |cd| cd.fraction(w.now))
+        cooling(w, c, ability, tag).map_or(0.0, |cd| cd.fraction())
     }
 
     /// A creature with ability 10 set cooling for `secs` (`CooldownManager::SetCooldown` 0x0071D630).
     fn cooling_creature(w: &mut World, secs: f32) -> u32 {
         let c = creature(w);
-        w.get_mut(c).unwrap().abilities.add_ability(10);
-        crate::game::combat::set_cooldown(w, c, 10, "", secs);
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, 10);
+        w.get_mut(c).unwrap().abilities.cooldowns_mut().set(10, "", secs);
         c
     }
 
@@ -6503,10 +6088,11 @@ mod tests {
         for duration in [0.0, -1.0, f32::NAN] {
             let mut w = World::default();
             let c = creature(&mut w);
-            w.get_mut(c).unwrap().creature.cooldowns.insert(
-                (10, String::new()),
-                crate::game::combat::Cooldown { end: 3.0, duration },
-            );
+            w.get_mut(c)
+                .unwrap()
+                .abilities
+                .cooldowns_mut()
+                .running(10, "", 3.0, duration);
             tick_frame(&mut w, c, 1.0);
             assert_eq!(left(&w, c, 10, ""), 2.0);
             assert_eq!(fraction_left(&w, c, 10, ""), 0.0, "duration {duration}");
@@ -6523,7 +6109,6 @@ mod tests {
         assert_eq!(left(&w, c, 10, ""), 0.0);
         assert_eq!(fraction_left(&w, c, 10, ""), 0.0);
         for _ in 0..3 {
-            w.now += 1.0;
             w.slice.set_client_pass([(c, None)]);
             super::tick_cooldowns(&mut w, 1.0);
         }
@@ -6538,13 +6123,11 @@ mod tests {
     fn tick_0x0071c840_ticks_every_entry_still_cooling() {
         let mut w = World::default();
         let c = cooling_creature(&mut w, 4.0);
-        w.get_mut(c).unwrap().creature.cooldowns.insert(
-            (20, "ring".into()),
-            crate::game::combat::Cooldown {
-                end: 6.0,
-                duration: 6.0,
-            },
-        );
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .cooldowns_mut()
+            .running(20, "ring", 6.0, 6.0);
         tick_frame(&mut w, c, 1.0);
         assert_eq!(left(&w, c, 10, ""), 3.0);
         assert_eq!(left(&w, c, 20, "ring"), 5.0);
@@ -6559,8 +6142,11 @@ mod tests {
     fn tick_0x0071c840_ends_one_entry_without_stopping_the_others() {
         let mut w = World::default();
         let c = cooling_creature(&mut w, 2.0);
-        w.get_mut(c).unwrap().abilities.add_ability(11);
-        crate::game::combat::set_cooldown(&mut w, c, 11, "", 5.0);
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, 11);
+        w.get_mut(c).unwrap().abilities.cooldowns_mut().set(11, "", 5.0);
         tick_frame(&mut w, c, 3.0);
         assert_eq!(left(&w, c, 10, ""), 0.0);
         assert_eq!(left(&w, c, 11, ""), 2.0);
@@ -6588,9 +6174,11 @@ mod tests {
         let mut w = World::default();
         let c = cooling_creature(&mut w, 4.0);
         let d = creature(&mut w);
-        w.get_mut(d).unwrap().abilities.add_ability(10);
-        crate::game::combat::set_cooldown(&mut w, d, 10, "", 4.0);
-        w.now += 1.0;
+        w.get_mut(d)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, 10);
+        w.get_mut(d).unwrap().abilities.cooldowns_mut().set(10, "", 4.0);
         w.slice.set_client_pass([(c, Some(1.0)), (d, None)]);
         super::tick_cooldowns(&mut w, 1.0);
         assert_eq!(left(&w, c, 10, ""), 3.0);
@@ -6604,7 +6192,7 @@ mod tests {
         let mut w = World::default();
         let c = creature(&mut w);
         tick_frame(&mut w, c, 1.0);
-        assert!(w.get(c).unwrap().creature.cooldowns.is_empty());
+        assert!(w.get(c).unwrap().abilities.cooldowns().entries().is_empty());
         assert_eq!(left(&w, c, 10, ""), 0.0);
     }
 
@@ -7607,7 +7195,7 @@ mod tests {
         }
         let mut f = Functions::new(&mut w);
         f.data = Some(&HANDS);
-        f.weapon_condition(c)
+        f.weapon_style_of_hands(c).bit().unwrap_or(0xFF)
     }
 
     /// `GetWeaponStyleCondition` (0x0071A0C0): a main hand of Type 6 or 5 is 16 whatever the off hand holds
@@ -7652,7 +7240,7 @@ mod tests {
     #[test]
     fn get_weapon_style_condition_0x0071a0c0_of_anything_else_is_0xff() {
         for (main, off) in [(0, 0), (0, 3), (0, 5), (5, 0), (7, 3), (6, 3), (3, 1), (3, 2), (3, 7)] {
-            assert_eq!(condition_of(main, off), NO_CONDITION, "main {main}, off {off}");
+            assert_eq!(condition_of(main, off), 0xFF, "main {main}, off {off}");
         }
     }
 
@@ -7669,7 +7257,7 @@ mod tests {
         o.weapon_sets.insert((1, crate::game::items::SLOT_MAIN), bow);
         let mut f = Functions::new(&mut w);
         f.data = Some(&HANDS);
-        assert_eq!(f.weapon_condition(c), 1);
+        assert_eq!(f.weapon_style_of_hands(c).bit().unwrap_or(0xFF), 1);
     }
 
     /// A creature for `update_can_level_up`'s tests, outside the party, with the three points' bases as given.
@@ -7779,10 +7367,12 @@ mod tests {
             .insert(crate::game::items::SLOT_MAIN, bow);
         let mut f = Functions::new(&mut w);
         f.data = Some(&HANDS);
-        assert_eq!(f.weapon_condition(p), NO_CONDITION);
+        assert_eq!(f.weapon_style_of_hands(p).bit().unwrap_or(0xFF), 0xFF);
         assert_eq!(
-            f.weapon_condition(crate::scripting::value::OBJECT_INVALID),
-            NO_CONDITION
+            f.weapon_style_of_hands(crate::scripting::value::OBJECT_INVALID)
+                .bit()
+                .unwrap_or(0xFF),
+            0xFF
         );
     }
 }

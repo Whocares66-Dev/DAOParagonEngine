@@ -102,10 +102,9 @@ impl<'a> Offers<'a> {
     /// The creature's talents, spells and skills (the stats' ability vectors 1, 2 and 3, `GetAbilityVector` 0x007199D0),
     /// each in the order it was given.
     fn creature_abilities(&self, creature: u32) -> Vec<i32> {
-        self.world.get(creature).map_or_else(Vec::new, |c| {
-            c.abilities
-                .talents_spells_skills(|a| self.data.m2da_int(ABILITIES, "AbilityType", a, ""))
-        })
+        self.world
+            .get(creature)
+            .map_or_else(Vec::new, |c| c.abilities.talents_spells_skills())
     }
 
     /// `PartyTactics::ListItems` (0x007AF6C0): the party inventory's items, in its order, whose ability (none passes the
@@ -353,7 +352,10 @@ mod tests {
     #[test]
     fn a_command_is_valid_when_offered_or_by_the_ability_or_item_it_names() {
         let (mut w, _, a, _) = party();
-        w.get_mut(a).unwrap().abilities.add_ability(50);
+        w.get_mut(a)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Talent, 50);
         let party_pack = w.party();
         let item = w.add(ObjectType::Item, "p", "p", party_pack, Vec3::ZERO);
         w.get_mut(item).unwrap().item = Some(item_data(party_pack, 60));

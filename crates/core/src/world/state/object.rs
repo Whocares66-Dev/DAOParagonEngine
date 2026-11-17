@@ -192,8 +192,8 @@ pub struct Object {
     /// `SavegameInteractionRadius` 16262). A placeable's approach adds it to the user's PersonalSpace
     /// ([`crate::ai::pathfinding::grid::WalkGrid::melee_ring_spot`]).
     pub interaction_radius: f32,
-    /// The abilities it has, in the order given (abilities.rs: the exe's per-type vectors).
-    pub abilities: crate::game::combat::abilities::Abilities,
+    /// The abilities it holds, with their cooldowns ([`crate::game::abilities::held`]).
+    pub abilities: crate::game::abilities::held::Abilities,
     /// The event types its script is not sent (EnablevEvent).
     pub disabled_events: std::collections::HashSet<i32>,
     /// The event its script is handling now (`CCObject +0x2A8`, `currentScriptEvent`, which `GetCurrentEvent` 0x00658210 reads

@@ -492,7 +492,7 @@ pub(super) fn refresh_tree(
             // `Stats.ClassHasMana`: the stats' attribute +0x6C, which CCCreatureStats::SetClassHasMana (0x0071A070)
             // sets to cla_ (table 3) BUsesMana != 0 at the class's row whenever the class is set: the script crate's
             // rule (CanUseAbility's mana or stamina), the class being property 27's base.
-            class_has_mana: paragon_core::game::combat::ability::uses_mana(
+            class_has_mana: paragon_core::game::abilities::gate::uses_mana(
                 Some(&data),
                 paragon_core::world::properties::property(w, id, 27, 2) as i32,
             ),
@@ -608,16 +608,15 @@ pub(super) fn refresh_tree(
             slots[n as usize] = slot;
         }
     }
-    // How much of its cooldown each ability has left (0 ready, (0,1] cooling): the entry's fraction against the time it was
-    // set to (`paragon_core::game::combat::Cooldown::fraction`, the entry's +0x34).
-    let now = w.now;
+    // How much of its cooldown each ability has left (0 ready, (0,1] cooling): the timer's fraction left (the entry's +0x34).
     let cooling = |ability: i32| -> f32 {
         let left = w.get(selected_id).map_or(0.0, |o| {
-            o.creature
-                .cooldowns
+            o.abilities
+                .cooldowns()
+                .entries()
                 .iter()
-                .filter(|((a, _), c)| *a == ability && c.remaining(now) > 0.0)
-                .map(|(_, c)| c.fraction(now))
+                .filter(|c| c.ability() == ability && c.left() > 0.0)
+                .map(|c| c.fraction())
                 .fold(0.0, f32::max)
         });
         if left <= 0.0 { 0.0 } else { left.clamp(0.001, 1.0) }

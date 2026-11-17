@@ -823,10 +823,10 @@ mod tests {
     /// 104 of type 5 (no vector of its own).
     const CLEAR_ROWS: crate::test_support::Tables = crate::test_support::Tables {
         ints: &[
-            (1, "AbilityType", 100, crate::game::combat::abilities::TALENT),
-            (1, "AbilityType", 101, crate::game::combat::abilities::SPELL),
-            (1, "AbilityType", 102, crate::game::combat::abilities::SKILL),
-            (1, "AbilityType", 103, crate::game::combat::abilities::ITEM),
+            (1, "AbilityType", 100, crate::game::abilities::held::TALENT),
+            (1, "AbilityType", 101, crate::game::abilities::held::SPELL),
+            (1, "AbilityType", 102, crate::game::abilities::held::SKILL),
+            (1, "AbilityType", 103, crate::game::abilities::held::ITEM),
             (1, "AbilityType", 104, 5),
         ],
         ..crate::test_support::Tables::NONE
@@ -860,7 +860,7 @@ mod tests {
     fn holder(w: &mut crate::world::World, area: u32, kind: crate::world::state::object::ObjectType) -> u32 {
         let o = w.add(kind, "o", "o", area, crate::math::Vec3::ZERO);
         for a in [100, 101, 102, 103] {
-            w.get_mut(o).unwrap().abilities.add_ability(a);
+            w.get_mut(o).unwrap().abilities.give_by_table(&CLEAR_ROWS, a);
         }
         o
     }
@@ -875,7 +875,7 @@ mod tests {
     /// 0x0066A141): kind 1 to 3 empties that vector alone (talents, spells, skills), the others kept.
     #[test]
     fn clear_ability_list_0x0066a0d0_kind_1_to_3_empties_that_vector() {
-        use crate::game::combat::abilities::{SKILL, SPELL, TALENT};
+        use crate::game::abilities::held::{SKILL, SPELL, TALENT};
         for (kind, left) in [
             (TALENT, [101, 102, 103]),
             (SPELL, [100, 102, 103]),
@@ -945,7 +945,7 @@ mod tests {
     /// at 0x0071F17C), leaves the loop's bounds at 0..0: nothing removed, the item abilities' kind 4 included.
     #[test]
     fn clear_ability_list_0x0071f160_a_kind_of_4_or_more_or_negative_clears_nothing() {
-        use crate::game::combat::abilities::ITEM;
+        use crate::game::abilities::held::ITEM;
         for kind in [ITEM, 5, -1] {
             let (mut w, area) = crate::test_support::world();
             let c = holder(&mut w, area, crate::world::state::object::ObjectType::Creature);
@@ -959,12 +959,12 @@ mod tests {
     /// type is outside 1 to 4 is held in the talents' vector, so kind 1 and kind 0 remove it and kind 3 does not.
     #[test]
     fn clear_ability_list_0x0071f160_a_type_past_4_is_in_the_talents_vector() {
-        use crate::game::combat::abilities::{SKILL, TALENT};
+        use crate::game::abilities::held::{SKILL, TALENT};
         for (kind, left) in [(TALENT, vec![101]), (0, vec![]), (SKILL, vec![101, 104])] {
             let (mut w, area) = crate::test_support::world();
             let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
             for a in [104, 101] {
-                w.get_mut(c).unwrap().abilities.add_ability(a);
+                w.get_mut(c).unwrap().abilities.give_by_table(&CLEAR_ROWS, a);
             }
             let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), I(kind)]);
             assert!(ok);
