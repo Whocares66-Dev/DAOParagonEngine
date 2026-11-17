@@ -10,6 +10,7 @@
 //!   data tables as `GetM2DA*` reads them, the talk tables' strings, the templates and the items they carry.
 //! - [`item_views`]: an item as the interface's movies read it, its template's and base item's texts read once.
 //! - [`talk_tables`]: the text of a string id, in the order of the hero's gender.
+//! - [`conversations`]: a conversation's `.dlg` as core's plain file.
 //! - [`templates`]: a creature's, placeable's, item's, store's and trigger's template as the script world takes it.
 //! - [`placeable_types`]: a placeable's type: its state controller, its transition animations, its walk-grid patches.
 //! - [`animation_clips`]: a clip read once and shared.
@@ -20,6 +21,7 @@
 //! coverage, an event's run); `tests/` check core against the real install and are skipped where there is none.
 
 pub mod animation_clips;
+pub mod conversations;
 pub mod cursor_file;
 pub mod install_data;
 pub mod item_views;

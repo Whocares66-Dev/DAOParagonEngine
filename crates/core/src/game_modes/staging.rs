@@ -1006,32 +1006,15 @@ mod tests {
     }
 
     /// `GameModeDialog::Update` 0x0068E05A-0x0068E065: a no-cut line's lone empty reply, its speaker's voice finished, is
-    /// queued as reply 0 (`QueueReply(0)`) and the lockout set to 1.0; the lone test takes no account of +0x1B4.
+    /// queued as reply 0 (`QueueReply(0)`) and the lockout set to 1.0; the lone test takes no account of +0x1B4. What the
+    /// dialogue mode does with it is the conversation's contract (`a_voiced_lines_lone_continue_is_taken_when_its_voice_ends`).
     #[test]
     fn a_finished_voice_queues_a_lone_continue_and_starts_the_lockout() {
         let lone = lone_reply(1, true);
         assert_eq!(voice_end(lone, true, true), VoiceEnd::TakeContinue);
-        let mut playing = crate::conversation::playing::Playing::new(9, "", "c", 0, Default::default(), false);
-        playing.replies = vec![crate::conversation::NO_REPLY];
-        playing.timer.offer();
-        // What the update does of `TakeContinue`: the slot the next update takes, and the lockout.
-        playing.queued.get_or_insert(0);
-        playing.lockout.start();
-        assert_eq!(playing.queued, Some(0));
-        assert_eq!(playing.lockout.left(), SKIP_LOCKOUT);
-        assert!(!playing.accepts_reply(false), "a reply chosen meanwhile is refused");
-    }
-
-    /// `GameModeDialog::Update` 0x0068DE07-0x0068DE18 and `QueueReply` 0x0068D020: a reply chosen is written to the slot
-    /// (+0x254), which the next update takes and clears to -1, so it is taken once.
-    #[test]
-    fn a_queued_reply_is_taken_once_by_the_next_update() {
-        let mut playing = crate::conversation::playing::Playing::new(9, "", "c", 0, Default::default(), false);
-        playing.replies = vec![3, 4];
-        playing.timer.offer();
-        assert!(playing.select_reply(false, &[Some(true), Some(true)], 1));
-        assert_eq!(playing.queued.take(), Some(1));
-        assert_eq!(playing.queued.take(), None, "the slot is cleared once taken");
+        let mut lockout = Lockout::default();
+        lockout.start();
+        assert_eq!(lockout.left(), SKIP_LOCKOUT);
     }
 
     /// `GameModeDialog::ShowLine` 0x0068E250, the no-cut branch (0x0068E8C2-0x0068E961): the line's length is its speaker's voice
@@ -1143,15 +1126,6 @@ mod tests {
             [&EntryStep::Face(Vec3::new(-1.0, 0.0, 0.0))],
             "one turn, the owner's, toward the partner"
         );
-    }
-
-    /// `BeginConversation` 0x006913E0, 0x00691732-0x00691736 (`fldz; fstp [+0x258]`): a conversation starts with the post-skip
-    /// lockout at 0, so its first reply is taken at once.
-    #[test]
-    fn begin_conversation_0x006913e0_starts_with_no_skip_lockout() {
-        let playing = crate::conversation::playing::Playing::new(9, "", "c", 0, Default::default(), false);
-        assert_eq!(playing.lockout.left(), 0.0);
-        assert!(!playing.lockout.locked());
     }
 
     /// 0x0067CEB6: the entry nearest the leader in xy, the height ignored.

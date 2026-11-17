@@ -58,7 +58,7 @@ pub(super) fn skip(
         // the lockout, the cut never asked; a cut with no marker left has its player's +0x1B4 set (0x0068DCCE), the byte a
         // script cutscene's skip to its end sets too.
         Some(dialogue) => {
-            use paragon_core::conversation::playing::SkipDialog;
+            use paragon_core::conversation::dialogue_mode::SkipDialog;
             let skip = dialogue.cut_skipped(&mut offer, &mut || playing.seek_marker());
             match skip {
                 None | Some(SkipDialog::Ignored) => return,
@@ -181,7 +181,7 @@ pub(super) fn update(
         sounds.write(CutsceneSound::Play { path, actor });
     }
     // ActionSpeakLine's CALL to BuildVoiceOverName, 0x007DC329.
-    let female = paragon_core::conversation::playing::voice_female(&world.0);
+    let female = paragon_core::conversation::voice::voice_female(&world.0);
     let requests = std::mem::take(&mut playing.voice_requests);
     for (bank, text, speaker, actor) in requests {
         // At the line's start, where the player has an area, the line's event takes the reverb preset of the actor's place
@@ -496,7 +496,8 @@ pub(crate) fn settle(
         )>,
     )>,
 ) {
-    let mut shown: HashMap<u32, (paragon_core::conversation::ReleaseShown, Option<i32>)> = HashMap::default();
+    let mut shown: HashMap<u32, (paragon_core::conversation::scene_objects::ReleaseShown, Option<i32>)> =
+        HashMap::default();
     for (object, s, before) in std::mem::take(&mut world.0.release_shown) {
         shown.insert(object, (s, before));
     }

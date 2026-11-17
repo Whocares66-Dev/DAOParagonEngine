@@ -1380,7 +1380,7 @@ mod tests {
             &mut self,
             _: &mut paragon_core::world::World,
             _: u32,
-        ) -> Option<paragon_core::conversation::ReleaseShown> {
+        ) -> Option<paragon_core::conversation::scene_objects::ReleaseShown> {
             None
         }
 

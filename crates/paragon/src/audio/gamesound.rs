@@ -487,7 +487,7 @@ fn script_requests(
                 };
                 // `BuildVoiceOverName` (0x007F2B70, called by `PlaySoundSetVoice` 0x0069FE50) asks the party leader's gender.
                 // PlaySoundSetVoice's CALL to BuildVoiceOverName, 0x0069FED3.
-                let female = paragon_core::conversation::playing::voice_female(&world.0);
+                let female = paragon_core::conversation::voice::voice_female(&world.0);
                 // The draws come before the audibility gates (0x006B58C6 takes the bag's line whatever the listener's
                 // distance), so the shuffle bag and the shared generator advance as the exe's do.
                 let Some((set, strref)) =

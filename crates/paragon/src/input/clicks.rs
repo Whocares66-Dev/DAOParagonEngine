@@ -90,7 +90,7 @@ pub(crate) fn handle(
             }
             KeyMessage::PerformPrimaryActionUnderCursor => {
                 if let Some(target) = object {
-                    let talkers = paragon_core::conversation::with_conversation(&world.0);
+                    let talkers = paragon_core::conversation::asking::with_conversation(&world.0);
                     crate::input::controls::act_on(
                         &mut world,
                         &install.0,

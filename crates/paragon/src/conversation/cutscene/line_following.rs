@@ -71,7 +71,11 @@ pub(super) fn follow_dialogue(
                 // The party leader (+0x1E8): the stage's nearest entry is measured from it, and a stage at the speaker's place faces it
                 // (SetStageByTag 0x007D2AA0).
                 let hero = place(paragon_core::game::party::membership::leader(&world.0)).unwrap_or(Vec3::ZERO);
-                let speaker = place(paragon_core::conversation::speaker_of(&world.0, owner, &line.speaker));
+                let speaker = place(paragon_core::conversation::tags::speaker_of(
+                    &world.0,
+                    owner,
+                    &line.speaker,
+                ));
                 // `GameModeDialog::ShowLine`'s CALL to `SetStageByTag` (0x0068E584).
                 let set_stage = set_stage_by_tag(line, shown.0.as_ref(), hero, speaker);
                 // The player's constructor leaves the identity where the stage was not set (0x007E27A7).
@@ -112,7 +116,7 @@ pub(super) fn follow_dialogue(
                 // and is staged at the current location (0x007F0B5C) lets go of every participant but the line's speaker and
                 // the conversation's player (its +0x30, set by the start line, read at 0x007F0C15; not the leader of now), before
                 // its own are bound; a cut that won't load releases no one.
-                let speaker = paragon_core::conversation::speaker_of(&world.0, owner, &line.speaker);
+                let speaker = paragon_core::conversation::tags::speaker_of(&world.0, owner, &line.speaker);
                 let released = dialogue.make_line_cutscene(line.stage_at_speaker, speaker); // CALL 0x007F0C29
                 if !released.is_empty() {
                     let mut scripts = crate::conversation::dialogue::rules_host::Installed {
@@ -177,7 +181,7 @@ pub(super) fn follow_dialogue(
         && cutscenes.playing.is_none()
         && let Some((_, _, line, owner)) = &current
     {
-        let speaker = paragon_core::conversation::speaker_of(&world.0, *owner, &line.speaker);
+        let speaker = paragon_core::conversation::tags::speaker_of(&world.0, *owner, &line.speaker);
         let partner = paragon_core::game_modes::staging::partner_is(
             paragon_core::game::party::selection::controlled(&world.0),
             *owner,

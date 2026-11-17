@@ -20,7 +20,7 @@ pub(super) fn talk(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     let object = object_of(world, tag)?;
     let file = match param(&params, "file").and_then(Value::as_str) {
         Some(f) => f.to_owned(),
-        None => paragon_core::conversation::conversation_resref(&world.resource::<ScriptWorld>().0, object)
+        None => paragon_core::conversation::asking::conversation_resref(&world.resource::<ScriptWorld>().0, object)
             .map(str::to_owned)
             .ok_or_else(|| bad(format!("{tag} has no conversation")))?,
     };

@@ -495,7 +495,7 @@ impl World {
     }
 
     /// [`Self::switch_mode_now`] with the host whose conversation the dialogue mode's leave deletes: the bridge as a
-    /// conversation's close makes it ([`crate::conversation::playing::Playing::close`]).
+    /// conversation's close makes it ([`crate::conversation::dialogue_mode::DialogueMode::close`]).
     pub(crate) fn switch_mode_now_with(&mut self, host: &mut dyn FrameHost) {
         self.switch_mode(host, false);
     }
@@ -521,7 +521,7 @@ impl World {
     /// leave deletes it (`~Conversation` 0x007F0F50, its end action), after the hostiles' reactivation and while the
     /// mode is still 4, before the next mode's enter and its event 60. Where the take switches no mode (it takes
     /// another conversation, or the mode is no longer 4), it runs all the same, once. The bridge's piece for a
-    /// conversation stopped without its end ([`crate::conversation::playing::Playing::finish`]).
+    /// conversation stopped without its end ([`crate::conversation::dialogue_mode::DialogueMode::stop`]).
     pub(crate) fn leave_dialogue_with(&mut self, during_leave: impl FnOnce(&mut World)) {
         let mut during_leave = Some(during_leave);
         let mut once = |w: &mut World| {

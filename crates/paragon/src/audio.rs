@@ -236,7 +236,7 @@ impl VoiceSource for InstallVoices {
                 .iter()
                 .any(|f| self.bank(f, bank).is_some_and(|b| b.find(name).is_some()))
         };
-        let chosen = paragon_core::conversation::playing::build_voice_over_name(bank, strref, female, |event| {
+        let chosen = paragon_core::conversation::voice::build_voice_over_name(bank, strref, female, |event| {
             has(&sample_of(event.rsplit('/').next().unwrap_or(event)))
         });
         let names = [sample_of(&chosen.line)];

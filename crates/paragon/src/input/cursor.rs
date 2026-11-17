@@ -286,7 +286,7 @@ fn choose(
                         Picked::Name(name) => Some(Request::Name(name.to_owned())),
                         Picked::Object(id) => {
                             let secondary = inputs.is_down(NumberedInput::ShowSecondaryInteraction);
-                            let dialog = paragon_core::conversation::conversation_resref(w, id).is_some();
+                            let dialog = paragon_core::conversation::asking::conversation_resref(w, id).is_some();
                             // The creature's conversation byte (+0x860) the click's kind asks for.
                             let talkers = if dialog { vec![id] } else { Vec::new() };
                             let host = crate::input::controls::ClickHost::new(&install.0, talkers);

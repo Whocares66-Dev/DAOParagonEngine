@@ -486,7 +486,7 @@ mod combat_tests {
         /// 0x007E5670) sends EXIT to the creatures listed in it and inside. A creature of no party goes through all of it.
         #[test]
         fn remove_from_area_0x006b6e60_ends_barks_clears_the_path_and_removes_its_areas_of_effect() {
-            use crate::conversation::BarkClear;
+            use crate::conversation::ambient::BarkClear;
             /// Fixture: the health of the creature inside the area of effect, any above 0.
             const HEALTH: f32 = 10.0;
             let (mut w, owner, aoe) = owner_with_area_of_effect();

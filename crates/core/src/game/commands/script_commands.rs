@@ -140,7 +140,7 @@ pub(crate) const ADD_COMMAND_FRONT: i32 = 1;
 /// was cleared.
 pub(crate) fn remove_from_area(f: &mut Functions<'_>, creature: u32) -> bool {
     // CALL 0x006B6E81; `Clear` is idempotent, so a request already waiting for the same creature (its destructor's) is the same one.
-    let clear = crate::conversation::BarkClear::of(creature, true);
+    let clear = crate::conversation::ambient::BarkClear::of(creature, true);
     if !f.world.bark_clears.contains(&clear) {
         f.world.bark_clears.push(clear);
     }

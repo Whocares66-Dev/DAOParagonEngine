@@ -146,7 +146,7 @@ pub fn cycle(
         let is_creature = o.kind == paragon_core::world::state::object::ObjectType::Creature;
         // `GetPrimaryActionKind` (0x0070CAD0, called at 0x0070EF2A and 0x0070EFAA) is not 0: the core's kind for any type,
         // a placeable's 8 only where it is interactive and offers an action.
-        let dialog = is_creature && paragon_core::conversation::conversation_resref(w, id).is_some();
+        let dialog = is_creature && paragon_core::conversation::asking::conversation_resref(w, id).is_some();
         let has_primary_action = creature_kind(w, &install.0, id, dialog) != 0;
         let position = at.translation();
         let size = camera.logical_viewport_size();
@@ -300,7 +300,7 @@ pub fn perform_actions(
         if world.0.get(target).is_none() {
             continue;
         }
-        let talkers = paragon_core::conversation::with_conversation(&world.0);
+        let talkers = paragon_core::conversation::asking::with_conversation(&world.0);
         let host = crate::input::controls::ClickHost::new(&install.0, talkers);
         crate::input::controls::order_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
             if secondary {

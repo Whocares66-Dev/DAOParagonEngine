@@ -37,7 +37,7 @@ pub(super) fn portrait_talk(
     {
         return;
     }
-    if let Some(dialog) = paragon_core::conversation::conversation_resref(&world.0, member) {
+    if let Some(dialog) = paragon_core::conversation::asking::conversation_resref(&world.0, member) {
         let tag = world.0.get(member).map_or_else(String::new, |o| o.tag.clone());
         info!("portrait right click: talk to {tag}");
         starts.write(crate::conversation::dialogue::StartConversation {

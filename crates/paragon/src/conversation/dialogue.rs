@@ -1,53 +1,22 @@
-//! Conversations (dev/plan.md, milestone S4): a creature's conversation (`.dlg`, core's
-//! ConversationFile) played on screen, its lines' text from the talk tables. The engine takes the
-//! first line whose condition holds, from the conversation's starts and then each line's
-//! children (0x007F1100); an NPC line offers the player lines among its children whose
-//! conditions hold, and a chosen one is answered by the first of its children that holds.
+//! Conversations as the app plays them: the rules are core's (`paragon_core::conversation`: the walk, the dialogue mode,
+//! the barks), and this folder is their host. It reads the keys and the remote control into the dialogue's two messages,
+//! runs the mode's entry and update and the bark manager's update in the game mode controller's order, and plays what they
+//! ask: a line's voice, its gesture, the camera's pose, the text on screen, a bark's text over its speaker.
 //!
-//! A line's condition and action, as lib-agent-2 read them (0x007F0D30, 0x007EF090, 0x007EEDC0):
-//! a plot's flag tested or set, and a script. The test is a bool: the line holds when the flag's
-//! being set equals it (255 and 1 "set", 0 "clear"), and an action writes it as the flag's value.
-//! A script runs at once with the conversation's owner as OBJECT_SELF; a condition's holds when
-//! it returns an int other than 0 (an empty one passes). A plot's flag is read and set as the engine does it, the plot's
-//! script called (DAOLib dev/PLOTS.md; paragon-core's plots.rs): a defined flag (128 and up) is its answer. Every
-//! action and condition first sets the two globals GetConversationEntryParameter and DialogIsAmbient read (`run_action`,
-//! `Runner::holds`). An action answers whether its script could be run (RunScript 0x00A31E70's 1, not the script's own
-//! return), and a reply's that cannot ends the conversation (`advance`, 0x007F1910). A conversation's end action
-//! (ConversationEnd, 12003) runs as its object goes, whichever way it goes (`~Conversation` 0x007F0F50): a dialogue's end,
-//! a bark's, a start that found no line. When the conversation ends the creature is sent
-//! EVENT_TYPE_AMBIENT_CONTINUE with itself as object 0 (0x007F2800), so its ambient behaviour
-//! resumes. A dialogue that reaches an ambient line after its first becomes a bark (`show_line`, PlayLine 0x007F1FF0).
+//! - `starting.rs`: the mode's entry (the requests taken, `BeginConversation`'s movements), T and PARAGON_TALK;
+//! - `lines.rs`: the mode's frame (select, skip, the update) and the line shown voiced;
+//! - `barks.rs`: the bark manager's frame and what it asks played, a save's barks;
+//! - `open_conversation.rs`: the [`Dialogue`] resource the cutscene, the camera and the movie read;
+//! - `rules_host.rs`: the scripts and the install's files as core's rules take them;
+//! - `talks.rs`, `text.rs`: the talk tables, a reply's text, Paragon's own text where the interface is not played.
 //!
-//! The conversation reading behind the end action, Advance and the ambient switch is paragon-agent-2's conv-4 (reconciled,
-//! 2026-10-31, GOG 1.05), the condition's globals read in Ghidra at 0x007F0420 for this port.
-//!
-//! A line's Visibility (12206) limits how often it is offered (IsLineAvailable, 0x007F05B0 and
-//! 0x007F0C80; PlayLine records the line, 0x007F1640 and 0x007F1700): 1 once in a conversation (by
-//! its index, on the conversation), 2 once in a game (by its text's string reference, on the
-//! player: paragon-core's `World::lines_spoken`). A line refused so is passed over as one whose
-//! condition fails: an opening, an NPC answer, a reply offered, a bark's next line (#22: Mouse's
-//! barks and lessons in the Harrowing are once in a game).
-//!
-//! A conversation whose opening line is ambient (ConversationLineAmbient), or that reaches an ambient line, is a bark, as
-//! lib-agent-2 read the engine (DAOLib #174, dev/ notes on ambient lines): no dialogue mode, no
-//! camera and no replies, play going on. Each line floats over its speaker's head, shown only when
-//! the hero is within 35 m of it, for its voice's length but 2 s at least, or 7 s without a voice,
-//! its action done; then the first player child that holds is taken by itself and answered by its
-//! first NPC child that holds, while the lines are ambient. A bark clears the barks of its owner and
-//! speaker, and a conversation the barks of its owner.
-//!
-//! A line's voice (audio.rs, #30) is its text's string reference in the conversation's voice bank,
-//! the female variant first for a female hero, none for a line marked NoVOIngame. A conversation's
-//! line that offers no reply, or only an empty "continue", goes on by itself when its voice ends
-//! (inferred from play, not yet read in the exe); one without a voice waits for Space as before.
-//!
-//! T talks to the nearest creature with a conversation within 4 m of the camera; 1 to 9 choose a
-//! reply, Space goes on past a line with none; PARAGON_TALK="tag" opens one at the start.
+//! T talks to the nearest creature with a conversation within 4 m of the camera; 1 to 9 choose a reply, Space goes on past a
+//! line with none; PARAGON_TALK="tag" opens one at the start.
 
-use crate::conversation::dialogue::barks::{bark_on, bark_place, clear_asked_barks, restore_barks};
+use crate::conversation::dialogue::barks::{Barks, bark_on, bark_place, restore_barks};
 use crate::conversation::dialogue::lines::{choose, voice_began, voice_line};
 use crate::conversation::dialogue::open_conversation::{OpenAt, RepliesHeld};
-use crate::conversation::dialogue::starting::{EntryAct, asked, entry_acts, start, talk_key, test_talk};
+use crate::conversation::dialogue::starting::{EntryAct, entry_acts, start, talk_key, test_talk};
 use crate::conversation::dialogue::talks::talk_tables_follow_hero;
 use crate::conversation::dialogue::text::{setup_text, show};
 use bevy::prelude::*;
@@ -58,8 +27,6 @@ pub(crate) mod open_conversation;
 pub(crate) mod rules_host;
 mod starting;
 pub(crate) mod talks;
-#[cfg(test)]
-mod tests_support;
 mod text;
 
 pub(crate) use open_conversation::Dialogue;
@@ -113,6 +80,7 @@ pub struct DialoguePlugin;
 impl Plugin for DialoguePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Dialogue>()
+            .init_resource::<Barks>()
             .init_resource::<DialogueInput>()
             .init_resource::<RepliesHeld>()
             .init_resource::<OpenAt>()
@@ -122,7 +90,7 @@ impl Plugin for DialoguePlugin {
             .add_systems(PreUpdate, talk_tables_follow_hero)
             .add_systems(
                 Update,
-                (talk_key, test_talk, asked, start, restore_barks, entry_acts)
+                (talk_key, test_talk, restore_barks, start, entry_acts)
                     .chain()
                     .in_set(DialogueSystems)
                     .in_set(DialogueEntry)
@@ -130,15 +98,7 @@ impl Plugin for DialoguePlugin {
             )
             .add_systems(
                 Update,
-                (
-                    choose,
-                    voice_began,
-                    voice_line,
-                    show,
-                    clear_asked_barks,
-                    bark_on,
-                    bark_place,
-                )
+                (choose, voice_began, voice_line, show, bark_on, bark_place)
                     .chain()
                     .in_set(DialogueSystems)
                     .in_set(DialogueUpdate)

@@ -111,7 +111,7 @@ pub fn action_speak_line(kind_type: u8, stop: f32) -> f32 {
 /// byte set (field 5565, the JNZ at 0x007DC2E3 past the event), not without a Text field (`text` none, JZ at 0x007DC312:
 /// no event name built, so no instance at 0x007DC33D), and not without a bank, whose name `<bank>/VO/<strref>` no event
 /// of the game resolves (`Resolve` false at 0x007DC383). The event the host then looks for is
-/// [`crate::conversation::playing::build_voice_over_name`]'s.
+/// [`crate::conversation::voice::build_voice_over_name`]'s.
 pub fn action_speak_line_voice(text: u32, bank: &str, no_vo_in_game: bool) -> bool {
     !no_vo_in_game && text != u32::MAX && !bank.is_empty()
 }

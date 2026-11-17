@@ -3,12 +3,10 @@
 //! conversation's own texts (a reply's text and icon).
 
 use crate::audio::{VoiceClip, Voices};
-use crate::conversation::dialogue::rules_host::LineRef;
 #[cfg(feature = "gui")]
 use crate::conversation::dialogue::text::CONTINUE;
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
-use daolib_sys::{Conversation, ConversationLine};
 use paragon_core::conversation as rules;
 use std::sync::Arc;
 
@@ -76,10 +74,10 @@ impl Talks {
     /// A reply's text and icon as `GameModeDialog::AddResponse` (0x00690810, core's `text::reply_text`) gives them to the
     /// movie, "(Continue.)" being string 181162 when `continue_text` (dialog +0x1B4).
     #[cfg(feature = "gui")]
-    pub(super) fn reply(&self, line: &ConversationLine, continue_text: bool) -> (String, i32) {
+    pub(super) fn reply(&self, text: u32, icon: i32, continue_text: bool) -> (String, i32) {
         rules::text::reply_text(
-            self.text(line.text),
-            line.icon,
+            self.text(text),
+            icon,
             |icon| self.icon_label(icon),
             || self.empty_reply(continue_text).0,
         )
@@ -112,23 +110,20 @@ pub fn dialog_tags(install: &daolib_sys::Index) -> Vec<(String, String)> {
         .collect()
 }
 
-/// A conversation's lines as the core's rules read them, by index.
-pub(super) fn lines_of(c: &Conversation) -> Vec<Option<LineRef<'_>>> {
-    c.lines.iter().map(|l| l.as_ref().map(LineRef::new)).collect()
-}
-
-/// A line's voice, unless it is the player's or marked to play without one in the game.
+/// A line's voice (`ShowLine` 0x0068E89C, `CAmbientDialogManager::PlayLine` 0x006FE4A0: `BuildVoiceOverName` of the bank and
+/// the text, the female variant first for a female party leader), none for a line marked to play without one in the game.
 pub(super) fn voice_of(
     voices: &Voices,
     world: &ScriptWorld,
-    c: &Conversation,
-    l: &ConversationLine,
+    bank: &str,
+    text: u32,
+    no_vo_in_game: bool,
 ) -> Option<VoiceClip> {
-    if l.no_vo_in_game || l.player {
+    if no_vo_in_game {
         return None;
     }
-    let female = rules::playing::voice_female(&world.0); // ShowLine's CALL to BuildVoiceOverName, 0x0068E89C
-    voices.voice(&c.voice_bank, l.text, female)
+    let female = rules::voice::voice_female(&world.0);
+    voices.voice(bank, text, female)
 }
 
 /// The talk tables' order follows the gender last set: the hero's, or the party leader's after `SetPartyLeader` (`Talks::set_female`).
@@ -140,7 +135,7 @@ pub(super) fn talk_tables_follow_hero(world: Option<Res<ScriptWorld>>, talks: Re
                 .0
                 .party_state
                 .talk_female
-                .unwrap_or_else(|| rules::playing::hero_female(&world.0)),
+                .unwrap_or_else(|| rules::voice::hero_female(&world.0)),
         );
     }
 }

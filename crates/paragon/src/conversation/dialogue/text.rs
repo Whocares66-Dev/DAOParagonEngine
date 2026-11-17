@@ -1,7 +1,6 @@
 //! The conversation's text on screen.
 
 use crate::conversation::dialogue::RealConversation;
-use crate::conversation::dialogue::lines::line;
 use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
 use crate::conversation::dialogue::talks::{Talks, dialog_tags};
 use crate::scripting::ScriptWorld;
@@ -51,7 +50,7 @@ pub(super) fn setup_text(mut commands: Commands) {
 }
 
 pub(super) fn show(
-    mut dialogue: ResMut<Dialogue>,
+    dialogue: Res<Dialogue>,
     talks: Res<Talks>,
     world: Res<ScriptWorld>,
     held: Res<RepliesHeld>,
@@ -69,44 +68,58 @@ pub(super) fn show(
     let Ok((mut text, mut back)) = text.single_mut() else {
         return;
     };
-    let Some(playing) = dialogue.0.as_mut() else {
+    let mode = &dialogue.mode;
+    let (Some(line), Some(file), Some(owner)) = (mode.shown_line(), mode.file(), dialogue.owner()) else {
         if !text.0.is_empty() {
             text.0.clear();
             back.0 = Color::srgba(0.0, 0.0, 0.0, 0.0);
         }
         return;
     };
-    let Some(npc) = line(&playing.conversation, playing.line).cloned() else {
+    let Some(npc) = file.line(line) else {
         return;
     };
-    // Who speaks as resolved (an inactive speaker's line is the owner's); a passed-over line shows
-    // its replies alone.
-    let speaker = world
-        .0
-        .get(rules::speaker_of(&world.0, playing.owner, &npc.speaker))
-        .map_or_else(|| playing.owner_tag.clone(), |o| o.tag.clone());
+    // Who speaks as resolved (an inactive speaker's line is the owner's).
+    let speaker = mode
+        .speaker()
+        .and_then(|s| world.0.get(s))
+        .or_else(|| world.0.get(owner));
+    let speaker = speaker.map(|o| o.tag.clone()).unwrap_or_default();
     let words = rules::text::plain_line(&tags, &world.0, &talks.text(npc.text));
     let mut shown = if words.is_empty() {
         String::new()
     } else {
-        format!("{speaker}: {words}\n")
+        format!(
+            "{speaker}: {words}
+"
+        )
     };
-    let offered = playing.timer.offered() && !held.0;
+    let offered = mode.offered() && !held.0;
     if !offered {
         // A line's cut playing, or its voice: its replies come at its timer.
-        shown.push_str("\n[Space: skip]");
-    } else if playing.replies.is_empty() {
-        shown.push_str("\n[Space]");
+        shown.push_str(
+            "
+[Space: skip]",
+        );
+    } else if mode.replies().is_empty() {
+        shown.push_str(
+            "
+[Space]",
+        );
     }
-    for (i, r) in playing.replies.iter().enumerate().filter(|_| offered) {
-        let said = line(&playing.conversation, *r).map(|l| l.text).unwrap_or(u32::MAX);
+    for (i, r) in mode.replies().iter().enumerate().filter(|_| offered) {
+        let said = r.line().map_or(u32::MAX, |i| file.text(i));
         let words = rules::text::plain_line(&tags, &world.0, &talks.text(said));
         let words = if words.is_empty() {
             "[Continue]".to_owned()
         } else {
             words
         };
-        shown.push_str(&format!("\n{}. {words}", i + 1));
+        shown.push_str(&format!(
+            "
+{}. {words}",
+            i + 1
+        ));
     }
     if text.0 != shown {
         text.0 = shown;

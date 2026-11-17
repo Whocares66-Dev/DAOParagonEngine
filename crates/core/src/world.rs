@@ -121,10 +121,6 @@ pub struct World {
     pub cutscenes_asked: Vec<(String, Vec<(String, u32)>)>,
     /// `conversation` came off the stack: accepting it switches the mode as the take does, refusing it goes on to the next.
     pub(crate) conversation_taken: bool,
-    /// Conversations the scripts asked for (BeginConversation): initiator, target (whose
-    /// conversation it is), and the conversation named ("" for the target's own). The host takes
-    /// them.
-    pub conversations: Vec<(u32, u32, String)>,
     /// The conversation lines spoken whose Visibility is 2, offered once in a game, by their text's
     /// string reference: the engine keeps them on the player (PlayLine's 0x007F1700 adds a line's
     /// text id to a list at +0x2F0 of the player object, IsLineAvailable's 0x007F0C80 refuses one
@@ -377,18 +373,15 @@ pub struct World {
     /// What each release made (`Functions::release_look_at`, run inside the call that lets the creature go) asks the creature's
     /// model to play, with its current row before the release where the caller knows it: for the host to play on the
     /// creature's entity, as `death_notices` hands its own over.
-    pub release_shown: Vec<(u32, crate::conversation::ReleaseShown, Option<i32>)>,
+    pub release_shown: Vec<(u32, crate::conversation::scene_objects::ReleaseShown, Option<i32>)>,
     /// The creatures' updates called out of the pass's order (`CCCreature::Update` 0x006BE4B0 through the creature's slot
     /// 0x15C, as `Conversation::SendAmbientContinue` 0x007F26F0 calls it at 0x007F27B3), each with the time its `ObjectTimer`
     /// read at the call: the world pass runs them whole before its levels' walk ([`crate::world_update::take_owed`]).
     pub(crate) owed_updates: Vec<crate::frame::Owed>,
     /// The barks asked to end (`CAmbientDialogManager::Clear` 0x006FF8E0) by the world's side: `ClearAmbientDialogs`, an
     /// object's destruction, a creature taken out of its area, a cut's first bind of a conversation's participant. The barks
-    /// are the host's (its ambient manager), which ends each one a request takes, in order, and takes the list.
-    pub bark_clears: Vec<crate::conversation::BarkClear>,
-    /// The buckets of the ambient manager's map of entries ([`crate::conversation::BarkBuckets`]), which set the order
-    /// `CAmbientDialogManager::Clear` (0x006FF8E0) ends the entries in: grown by the host as it makes each bark, never shrunk.
-    pub bark_buckets: crate::conversation::BarkBuckets,
+    /// are [`crate::conversation::ambient::AmbientDialogs`]'s, which ends each one a request takes, in order, and takes the list.
+    pub bark_clears: Vec<crate::conversation::ambient::BarkClear>,
     /// The objects destroyed whose visual effects the host removes (`VfxManager::RemoveEffectsOfObject` 0x0079EC20), each with
     /// the call's `stopGracefully`: true has each effect stopped, its cessation played (`~CCObject` 0x0069A140 at 0x0069A440);
     /// false has it destroyed at once, no cessation (`DestroyEffect` 0x0079DF10), which is a creature's (`~CCCreature`
@@ -466,12 +459,12 @@ pub struct World {
     /// The ambient manager's writes of a creature's conversation look-at target (slot 1, `CCCreature::SetLookAtTarget(id, 1)`
     /// 0x0069EAA0) since the host last looked, in the order of the calls: the creature, and the object it is to look at or
     /// none for the -1 that clears it. A bark's line sets its speaker's and listener's
-    /// ([`crate::conversation::play_line_look_ats`]) and its entry's end clears its owner's and its other party's
-    /// ([`crate::conversation::end_entry_look_ats`]); drained by the look-at.
+    /// ([`crate::conversation::ambient::play_line_look_ats`]) and its entry's end clears its owner's and its other party's
+    /// ([`crate::conversation::ambient::end_entry_look_ats`]); drained by the look-at.
     pub talk_look_ats: Vec<(u32, Option<u32>)>,
     /// The creatures whose look-at's eye offset a conversation's end cleared and no longer keeps since the host last looked
     /// (`~Conversation` 0x007F0F50: `ClearEyeOffsetRotation` 0x006CA130 at 0x007F1071, the look-at's +0x16D zeroed at
-    /// 0x007F1083; [`crate::conversation::conversation_end_look_ats`]), in the order of the calls; drained by the look-at.
+    /// 0x007F1083; [`crate::conversation::walk::conversation_end_look_ats`]), in the order of the calls; drained by the look-at.
     pub eye_offset_releases: Vec<u32>,
     /// The creatures a pooled creature's reset has played the idle row on (`ResetPooledCreature`'s slot 0xB0 call
     /// `Play(1, 1.0, -1.0, 1)`, 0x006ABA30): the host plays row 1 on each at the blend code -1.0 and drains the list.
@@ -568,7 +561,6 @@ impl Default for World {
             plots: PlotManager::default(),
             plot_depth: 0,
             listeners: Vec::new(),
-            conversations: Vec::new(),
             lines_spoken: Default::default(),
             conversation_globals: Default::default(),
             dialog_deactivated: Vec::new(),
@@ -648,7 +640,6 @@ impl Default for World {
             release_shown: Vec::new(),
             owed_updates: Vec::new(),
             bark_clears: Vec::new(),
-            bark_buckets: crate::conversation::BarkBuckets::default(),
             vfx_removals: Vec::new(),
 
             registrations: 0,

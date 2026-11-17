@@ -28,7 +28,7 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
     let mut out = Vec::new();
     for (id, speed) in listed {
         let Some(o) = script.get(id) else { continue };
-        let dialog = paragon_core::conversation::conversation_resref(script, id);
+        let dialog = paragon_core::conversation::asking::conversation_resref(script, id);
         // Its room and that room's seen state (0 never, 1 in view, 2 seen before) and darkness, as Eluvian's creatures
         // tool gives them (rooms.rs); `shown` is false for one the room visibility culls.
         let room = ground.as_ref().and_then(|g| g.room_of(script, id));

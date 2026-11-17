@@ -245,7 +245,11 @@ pub fn follower_realign(t: f32, timer: &PoseTimer, loop_begun: bool, has_look_at
 /// The rows a release (`Conversation::ReleaseLookAt` 0x007F2800, [`crate::conversation::release_look_at`]) has the creature play, in order:
 /// its current row applied again at once (`ReapplyCurrentAnimation` 0x00A5FDA0: the pause where the release made it current,
 /// else the row it had, `before` where known, else `now`, the row it plays now), then the row `ReplayEffectAnimation` asks.
-pub fn release_rows(shown: crate::conversation::ReleaseShown, before: Option<i32>, now: i32) -> Vec<i32> {
+pub fn release_rows(
+    shown: crate::conversation::scene_objects::ReleaseShown,
+    before: Option<i32>,
+    now: i32,
+) -> Vec<i32> {
     let current = if shown.pause {
         crate::game::performing::PAUSE_ROW
     } else {
@@ -871,7 +875,7 @@ mod cutscene_tests {
     /// row it plays now where that is not known); `ReplayEffectAnimation`'s row follows either way.
     #[test]
     fn a_release_reapplies_the_pause_or_the_row_it_had() {
-        use crate::conversation::ReleaseShown;
+        use crate::conversation::scene_objects::ReleaseShown;
         let pause_row = crate::game::performing::PAUSE_ROW;
         let pause = ReleaseShown {
             pause: true,

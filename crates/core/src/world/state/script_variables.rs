@@ -377,7 +377,7 @@ mod tests {
     fn an_engine_write_sets_the_changed_byte() {
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-        assert!(crate::conversation::restore_ambient(&mut world, c, 4));
+        assert!(crate::conversation::scene_objects::restore_ambient(&mut world, c, 4));
         let l = &world.get(c).unwrap().locals;
         assert!(l.is_changed(LocalKind::Int, "AMBIENT_ANIM_PATTERN"));
         assert!(l.is_changed(LocalKind::Int, "AMBIENT_SYSTEM_STATE"));
@@ -490,7 +490,7 @@ mod saved_tests {
     fn an_engine_written_variable_is_saved() {
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-        assert!(crate::conversation::restore_ambient(&mut world, c, 4));
+        assert!(crate::conversation::scene_objects::restore_ambient(&mut world, c, 4));
         let names: Vec<String> = world
             .get(c)
             .unwrap()

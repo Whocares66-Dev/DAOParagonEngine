@@ -224,7 +224,7 @@ pub fn bound_object(world: &World, tag: &str, owner: &[(String, u32)], taken: &m
 }
 
 /// `CutscenePlayer::ResolveTag` (0x007CD0A0): an actor's mapping tag through the conversation's resolver
-/// (`Conversation::ResolveObjectTag` 0x007F2D80, [`crate::conversation::resolve_object_tag_at`]) given the cut player's
+/// (`Conversation::ResolveObjectTag` 0x007F2D80, [`crate::conversation::tags::resolve_object_tag_at`]) given the cut player's
 /// owner (+0x244), inactive objects passed over (`PUSH 0` at 0x007CD0B5) and `index` (`PUSH EDX` at 0x007CD0B4: the cut's
 /// `HENCHMAN` counter, 0 for any other tag). The owner is the conversation's owner for a line's cut (`MakeLineCutscene`
 /// 0x007F0B07) and -1 for any other (the constructors 0x007E26E0 and 0x007E2A70); here it is the cut's `OWNER`
@@ -239,7 +239,7 @@ pub fn resolve_tag(world: &World, tag: &str, replacements: &[(String, u32)], ind
         .find(|(t, _)| t == "OWNER")
         .map_or(crate::scripting::value::OBJECT_INVALID, |(_, o)| *o);
     // The resolver's -1 is none; its `OWNER` branch hands back the owner it was given (0x007F2DC8), -1 with it.
-    crate::conversation::resolve_object_tag_at(world, tag, owner, false, index)
+    crate::conversation::tags::resolve_object_tag_at(world, tag, owner, false, index)
         .filter(|&id| id != crate::scripting::value::OBJECT_INVALID)
 }
 
@@ -1209,7 +1209,7 @@ mod tests {
         assert_eq!(resolve_tag(&world, "OWNER", &[], 0), None);
         // The nearness branch would have found the decoy: the OWNER compare comes first.
         assert_eq!(
-            crate::conversation::nearest_by_tag_of_owner_or_leader(
+            crate::conversation::tags::nearest_by_tag_of_owner_or_leader(
                 &world,
                 "OWNER",
                 crate::scripting::value::OBJECT_INVALID,
@@ -1225,14 +1225,14 @@ mod tests {
     fn resolve_tag_player_is_the_leader_only_in_capitals() {
         let (mut world, area, _, _) = resolve_world();
         assert_eq!(
-            resolve_tag(&world, crate::conversation::PLAYER_TAG, &[], 0),
+            resolve_tag(&world, crate::conversation::tags::PLAYER_TAG, &[], 0),
             Some(crate::game::party::membership::leader(&world))
         );
         assert_eq!(resolve_tag(&world, "Player", &[], 0), None);
         let named = world.add(ObjectType::Creature, "Player", "named", area, Vec3::new(1.0, 0.0, 0.0));
         assert_eq!(resolve_tag(&world, "Player", &[], 0), Some(named));
         assert_eq!(
-            resolve_tag(&world, crate::conversation::PLAYER_TAG, &[], 0),
+            resolve_tag(&world, crate::conversation::tags::PLAYER_TAG, &[], 0),
             Some(crate::game::party::membership::leader(&world))
         );
     }

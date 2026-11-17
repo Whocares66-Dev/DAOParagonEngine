@@ -297,7 +297,7 @@ impl World {
         let o = self.objects.remove(&id)?;
         self.destroyed.push(id);
         // ~CCObject (0x0069A140) ends every bark the object owns or takes part in, its voice's fade cut (`Clear(id, 0, 1)`).
-        let clear = crate::conversation::BarkClear::of(id, true);
+        let clear = crate::conversation::ambient::BarkClear::of(id, true);
         if !self.bark_clears.contains(&clear) {
             self.bark_clears.push(clear);
         }

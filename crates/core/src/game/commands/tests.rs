@@ -2240,9 +2240,9 @@ fn remove_from_area_0x006b6e60_ends_the_creatures_barks() {
     let mut w = World::default();
     let c = creature(&mut w);
     crate::game::commands::script_commands::remove_from_area(&mut Functions::new(&mut w), c);
-    assert_eq!(w.bark_clears, [crate::conversation::BarkClear::of(c, true)]);
+    assert_eq!(w.bark_clears, [crate::conversation::ambient::BarkClear::of(c, true)]);
     crate::game::commands::script_commands::remove_from_area(&mut Functions::new(&mut w), c);
-    assert_eq!(w.bark_clears, [crate::conversation::BarkClear::of(c, true)]);
+    assert_eq!(w.bark_clears, [crate::conversation::ambient::BarkClear::of(c, true)]);
 }
 
 /// `CCCreature::RemoveFromArea` (0x006B6E60): the creature's movement path is cleared (`MovementPath::Clear` on its

@@ -288,7 +288,7 @@ pub fn play_sound_set_voice(
     emitter_reverb: &str,
 ) -> SoundSetVoice {
     SoundSetVoice {
-        event: crate::conversation::playing::build_voice_over_name(set, strref, leader_female, event_exists).event,
+        event: crate::conversation::voice::build_voice_over_name(set, strref, leader_female, event_exists).event,
         stop_previous: force,
         reverb: emitter_reverb.to_owned(),
     }
@@ -1327,7 +1327,7 @@ mod tests {
     #[test]
     fn play_sound_set_voice_0x0069fe50_plays_the_event_path_not_the_line_name() {
         let v = play_sound_set_voice("ss_x", 12, false, true, |_| true, "");
-        let name = crate::conversation::playing::build_voice_over_name("ss_x", 12, true, |_| true);
+        let name = crate::conversation::voice::build_voice_over_name("ss_x", 12, true, |_| true);
         assert_eq!(v.event, name.event);
         assert_ne!(v.event, name.line);
     }

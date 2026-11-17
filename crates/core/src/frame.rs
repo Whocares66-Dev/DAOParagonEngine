@@ -640,7 +640,7 @@ mod tests {
         }
         w.frozen.clear();
         assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, before, "held: no update");
-        crate::conversation::send_ambient_continue(&mut Functions::new(&mut w), c);
+        crate::conversation::scene_objects::send_ambient_continue(&mut Functions::new(&mut w), c);
         let mut stepped = Vec::new();
         update_creatures(&mut Functions::new(&mut w), 16.0, false, &OpenHost, &mut |f, id| {
             stepped.push((id, f.world.update_ms(id, 0.0)))

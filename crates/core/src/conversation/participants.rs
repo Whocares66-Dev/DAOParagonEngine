@@ -223,7 +223,7 @@ pub fn bind_object(
         }
         world
             .bark_clears
-            .push(crate::conversation::BarkClear::of(object, false));
+            .push(crate::conversation::ambient::BarkClear::of(object, false));
     }
     bind_effects(world, scripts, object)
 }
@@ -301,11 +301,11 @@ pub fn release_effects(
     world: &mut crate::world::World,
     scripts: &mut dyn crate::conversation::Scripts,
     released: &[Released],
-) -> Vec<(u32, crate::conversation::ReleaseShown)> {
+) -> Vec<(u32, crate::conversation::scene_objects::ReleaseShown)> {
     let mut shown = Vec::new();
     for r in released {
         // ReleaseParticipant (0x007F0790): the ambient restore first (0x007F07D3..0x007F0833), then ReleaseLookAtByObjectId.
-        crate::conversation::restore_ambient(world, r.id, r.ambient);
+        crate::conversation::scene_objects::restore_ambient(world, r.id, r.ambient);
         let_go(world, r);
         if let Some(s) = scripts.release_look_at(world, r.id) {
             shown.push((r.id, s));
@@ -620,7 +620,7 @@ mod tests {
             &mut self,
             _: &mut crate::world::World,
             _: u32,
-        ) -> Option<crate::conversation::ReleaseShown> {
+        ) -> Option<crate::conversation::scene_objects::ReleaseShown> {
             None
         }
         fn deliver_now(
@@ -649,7 +649,7 @@ mod tests {
             &mut self,
             world: &mut crate::world::World,
             creature: u32,
-        ) -> Option<crate::conversation::ReleaseShown> {
+        ) -> Option<crate::conversation::scene_objects::ReleaseShown> {
             crate::scripting::commands::Functions::new(world).release_look_at(creature, None)
         }
         fn deliver_now(
@@ -688,7 +688,7 @@ mod tests {
             world
                 .take_raised_now()
                 .iter()
-                .any(|(_, e)| e.kind == crate::conversation::AMBIENT_CONTINUE),
+                .any(|(_, e)| e.kind == crate::conversation::scene_objects::AMBIENT_CONTINUE),
             "AMBIENT_CONTINUE is delivered inside the release"
         );
         assert_eq!(world.release_shown.len(), 1);
@@ -918,7 +918,7 @@ mod tests {
             &mut self,
             _: &mut crate::world::World,
             _: u32,
-        ) -> Option<crate::conversation::ReleaseShown> {
+        ) -> Option<crate::conversation::scene_objects::ReleaseShown> {
             None
         }
         fn deliver_now(&mut self, _: &mut crate::world::World, _: u32, event: crate::scripting::events::EventData) {
@@ -958,7 +958,10 @@ mod tests {
         assert_eq!(told.0, 1);
         assert!(world.get(c).unwrap().commands.is_empty());
         assert!(world.frozen.contains(&c));
-        assert_eq!(world.bark_clears, [crate::conversation::BarkClear::of(c, false)]);
+        assert_eq!(
+            world.bark_clears,
+            [crate::conversation::ambient::BarkClear::of(c, false)]
+        );
     }
 
     /// BindParticipant (0x007F1E90) binds on the first bind only: a second BindObject of the same creature, even after a cut
@@ -1022,7 +1025,7 @@ mod tests {
             &mut self,
             _: &mut crate::world::World,
             _: u32,
-        ) -> Option<crate::conversation::ReleaseShown> {
+        ) -> Option<crate::conversation::scene_objects::ReleaseShown> {
             None
         }
         fn deliver_now(&mut self, world: &mut crate::world::World, _: u32, event: crate::scripting::events::EventData) {
@@ -1057,7 +1060,10 @@ mod tests {
         world.bark_clears.clear();
         bind_object(&mut world, &mut told, Some(&mut list), c);
         assert_eq!(told.0, 2, "told again");
-        assert_eq!(world.bark_clears, [crate::conversation::BarkClear::of(c, false)]);
+        assert_eq!(
+            world.bark_clears,
+            [crate::conversation::ambient::BarkClear::of(c, false)]
+        );
         assert!(list.is_bound(c));
         assert_eq!(list.remove_marked(), (Vec::new(), Vec::new()), "unmarked");
     }
@@ -1272,7 +1278,7 @@ mod tests {
             &mut self,
             world: &mut crate::world::World,
             creature: u32,
-        ) -> Option<crate::conversation::ReleaseShown> {
+        ) -> Option<crate::conversation::scene_objects::ReleaseShown> {
             let ints = &world.get(creature)?.locals.ints;
             self.0.push((
                 ints.get("AMBIENT_SYSTEM_STATE").copied(),

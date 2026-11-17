@@ -28,7 +28,7 @@ pub(super) fn keeping(f: &mut Functions<'_>, holder: u32, walk: impl FnOnce(&mut
 
 /// Part of `CCObject::ResumeEffects` (0x006978F0): the ask, which the host runs ([`World::effects_requests`], [`apply_requested_effects`]
 /// to [`request_resume_effects`]). Its callers: `CCObject::SetActive`'s activation (0x00698E22, `World::set_active`) and
-/// `GameModeDialog::AbortConversation` (0x0068F470, [`crate::conversation::abort_conversation`]).
+/// `GameModeDialog::AbortConversation` (0x0068F470, [`crate::conversation::walk::abort_conversation`]).
 pub(crate) fn request_resume_effects(world: &mut World, object: u32) {
     world.effects_requests.push((object, HolderEffects::Resume));
 }
