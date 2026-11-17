@@ -14,6 +14,12 @@ use paragon_core::conversation as rules;
 use paragon_core::conversation::participants::erase;
 use std::collections::HashSet;
 
+/// The interface's tree, which hears of a reply chosen; nothing in a build without the interface.
+#[cfg(feature = "gui")]
+type InterfaceTree<'w> = Option<Res<'w, crate::ui::gui::SharedTree>>;
+#[cfg(not(feature = "gui"))]
+type InterfaceTree<'w> = std::marker::PhantomData<&'w ()>;
+
 /// A conversation's voice began to sound (its speaker's face started it, 0x00850FB0, or no face did): the line's voice ends its
 /// length after, where the line was waiting for it to begin.
 pub(super) fn voice_began(
@@ -114,7 +120,7 @@ pub(super) fn choose(
         Query<(&ScriptObject, &crate::creature::face::FacePlay)>,
         Option<Res<crate::conversation::cutscene::Cutscenes>>,
         BarkVoice,
-        Option<Res<crate::ui::gui::SharedTree>>,
+        InterfaceTree,
     ),
     mut tags: Local<Vec<(String, String)>>,
 ) {
@@ -177,11 +183,14 @@ pub(super) fn choose(
                     .then(|| line(&playing.conversation, r).is_some_and(|r| !talks.text(r.text).is_empty()))
             })
             .collect();
-        if let Some(call) = playing.handle_select_response_message(continue_text, &texts, index)
-            && let Some(tree) = tree.as_ref()
-        {
+        let call = playing.handle_select_response_message(continue_text, &texts, index);
+        // The interface's reply list hears of the choice; a build without the interface has none to tell.
+        #[cfg(feature = "gui")]
+        if let (Some(call), Some(tree)) = (call, tree.as_ref()) {
             tree.0.lock().unwrap().invokes.push(call);
         }
+        #[cfg(not(feature = "gui"))]
+        let _ = (call, tree);
     }
     // `SkipDialogMessage` (0x0068DC10), handled as the message is, before the update and its lockout's tick: while a line's
     // cut plays it is cutscene.rs's `skip`, which asks the cut for its next marker; else core's

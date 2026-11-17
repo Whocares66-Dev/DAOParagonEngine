@@ -537,7 +537,8 @@ pub fn event_now_with(
 
 /// The player's order to use an ability queued as `QueuePlayerCommand` does (0x0073D060), with QueueCommand's modal check run
 /// at once inside it (0x0073CEF3): a mode of the ability's condition group is switched off, its DEACTIVATE event delivered,
-/// before this returns. What the scripts print is logged.
+/// before this returns. What the scripts print is logged. The remote control's orders are its only caller.
+#[cfg(feature = "remote")]
 pub(crate) fn queue_player_order(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,

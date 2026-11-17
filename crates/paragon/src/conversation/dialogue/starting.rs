@@ -424,6 +424,7 @@ pub(super) fn test_talk(
 mod tests {
 
     use super::*;
+    #[cfg(feature = "gui")]
     use daolib_sys::ConversationLine;
 
     /// #355: a reply's text as AddResponse (0x00690810) gives it, against the install's tables: a Persuade reply (icon 3,
