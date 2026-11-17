@@ -37,6 +37,8 @@ pub mod holder;
 pub mod projectiles;
 
 #[cfg(test)]
+mod contract_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::scripting::commands::Functions;

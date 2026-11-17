@@ -1417,7 +1417,7 @@ fn a_visual_effect_on_any_object() {
     );
 }
 
-struct Table(std::collections::HashMap<String, Arc<Script>>);
+pub(super) struct Table(std::collections::HashMap<String, Arc<Script>>);
 
 impl crate::scripting::events::Scripts for Table {
     fn load(&mut self, name: &str) -> Option<Arc<Script>> {
@@ -1498,7 +1498,7 @@ fn handler(reject: bool) -> Arc<Script> {
     Arc::new(Script::assemble("handler", ops))
 }
 
-fn table() -> Table {
+pub(super) fn table() -> Table {
     Table(
         [("keeper", handler(false)), ("rejecter", handler(true))]
             .into_iter()
