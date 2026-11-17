@@ -203,6 +203,14 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "maxInventory": script.max_slots(o.id),
         "sharedInventory": script.pack_of(o.id) != o.id,
         "item": o.item.as_ref().map(|i| json!({ "owner": i.owner, "baseItem": i.base_item, "material": i.material, "stack": i.stack })),
+        // A placeable's state machine (paragon-core's world/objects/placeable.rs): its state, the action a use is
+        // carrying out, whether a transition plays, the trap's detected word.
+        "placeable": o.placeable.as_ref().map(|p| json!({
+            "state": p.state(),
+            "actionInUse": p.action_in_use(),
+            "transitionPlaying": p.transition_playing(),
+            "trapDetected": p.trap_detected(),
+        })),
         "areaTransition": script.area_transition,
     })
 }
