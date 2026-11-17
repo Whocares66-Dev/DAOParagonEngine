@@ -193,7 +193,15 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
             }));
             // The world's maps and their pins, objects of the module from the start (SetWorldMapPrimary is among the first things
             // sp_module_start does); they are made in the same order each time, so their ids are the same in a saved game.
-            world.add_world_maps(crate::world::worldmap_files::map_defs(install));
+            match paragon_data::world_maps::read_world_maps(install) {
+                Ok(files) => {
+                    for (name, why) in &files.unreadable {
+                        warn!("world map {name} unreadable: {why}");
+                    }
+                    world.add_world_maps(files.maps);
+                }
+                Err(why) => warn!("no world maps: {why}"),
+            }
             info!(
                 "campaign: module script {}, starts in {}, {lists} areas in lists",
                 campaign.script, campaign.entry_area
@@ -770,7 +778,7 @@ fn module_update(
 /// 0x005D6740 keeps one flag). Without it a travel's pause, taken when the map came up and kept through the load the map
 /// was the screen of, outlived the journey.
 fn load_step_pause(mut world: ResMut<ScriptWorld>, mut time: ResMut<Time<Virtual>>) {
-    match world.0.interface.world_map.step_pause.take() {
+    match world.0.take_load_step_pause() {
         Some(true) if !time.is_paused() => time.pause(),
         Some(false) if time.is_paused() => {
             info!("area load: step 7 lets the pause go");

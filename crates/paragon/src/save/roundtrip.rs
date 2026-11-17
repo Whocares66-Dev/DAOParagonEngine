@@ -365,7 +365,7 @@ fn a_das_reloads_with_what_the_json_keeps() {
 /// What a capture is known to give differently from the file, by path prefix, with the reason (each a gap, listed on #373).
 const KNOWN: &[&str] = &[
     // A map whose player pin names an area no pin of the game's data has is saved with none (the pin is looked up by its area
-    // in the data, `restore_world_map_routes`).
+    // in the data, `World::read_world_map_from_save`).
     ".campaign.world_map_maps[].player",
     // A write adds the current module to the hero's list (GetModuleListWithCurrent 0x0062A3B0), as every save of the engine
     // does: a file that lacks it gains it.

@@ -85,11 +85,11 @@ pub(super) fn screen_message(
             // The key N and a script's open alike, after the toggle's hide (0x0060B260, `world_map_refused`): the refusal
             // comes before the mode's request and the mode's screen (`JZ` at 0x0060B299 over 0x0060B2A7 and 0x0060B2C2), so
             // a refused map asked under a conversation is not kept, and the screen kept before it stays.
-            if !hides && world_map_refused(asked, world.0.interface.world_map.gui_status) {
+            if !hides && world_map_refused(asked, world.0.world_map.gui_status()) {
                 debug!("gui: the world map's GUI status is 0: no world map");
                 return true;
             }
-            let status = world.0.interface.world_map.gui_status;
+            let status = world.0.world_map.gui_status();
             if name.starts_with("SetFullScreenGUI") && tree.keep_full_screen_request(args, status) {
                 return true;
             }
@@ -825,7 +825,7 @@ pub(super) fn screen_keys(
         && !tree.closing
         && !tree.popup
         && tree.screen != Screen::PartyPicker
-        && tree.map_leg == paragon_core::gui::panels::map::Leg::None
+        && tree.map_leg == paragon_core::gui::panels::world_map::Leg::None
     {
         if let Some(top) = tree.pushed.last() {
             out.push(format!("GameModeController.HideGUIScreen {}", top.class()));

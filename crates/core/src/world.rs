@@ -42,6 +42,7 @@ pub mod properties;
 pub mod rooms;
 pub mod state;
 pub mod transition;
+pub mod worldmap;
 
 /// script.ldf's `EVENT_TYPE_TRAINING_UNPAUSE` (0x42D), the event a training step waits for to let the player unpause.
 pub const TRAINING_UNPAUSE: i32 = 1069;
@@ -178,6 +179,8 @@ pub struct World {
     /// What the interface, the options and the game's meta functions keep (gui.rs): the
     /// game mode, the world map, map pins, level-up flags, achievements, ...
     pub interface: crate::gui::Interface,
+    /// The module's world map (`CCModule` +0x48C): its maps and pins, which are shown, and the journey (world/worldmap.rs).
+    pub world_map: crate::world::worldmap::WorldMap,
     /// The game mode controller (`CClientExoApp`'s, made at 0x005DC030): the current mode, the base request and the
     /// queue of requests (game_modes/game_mode_controller.rs).
     pub game_mode_controller: crate::game_modes::game_mode_controller::GameModeController,
@@ -591,6 +594,7 @@ impl Default for World {
             hostile: HashMap::new(),
             declared_vars: HashMap::new(),
             interface: Default::default(),
+            world_map: Default::default(),
             game_mode_controller: Default::default(),
             melee: Default::default(),
             swing_rows: Default::default(),

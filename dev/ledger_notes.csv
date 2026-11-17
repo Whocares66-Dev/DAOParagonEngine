@@ -7309,7 +7309,7 @@ gog,decision,note
 0x00652430,replaced,"ECBase::ECDynArray<?>::Resize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00652550,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00652570,not-needed,GUI::InvokeCallbackMessage::InvokeCallbackMessage: Constructor or copy constructor of a GUI class (the data it sets is in core's interface/tree.rs and ui/scenes.rs): construction plumbing.
-0x00652600,replaced,MapLocation::SetLocName: interface/worldmap.rs PinDef's name
+0x00652600,replaced,MapLocation::SetLocName: core's world/worldmap/pins.rs WorldMap::set_pin_name
 0x00652650,not-needed,AutoLevelUpMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x006526c0,not-needed,AutoLevelUpMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x00652780,not-needed,OpenStoreMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
@@ -8778,7 +8778,7 @@ gog,decision,note
 0x006ffe20,not-needed,WorldMapSwapMapsMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x006ffe80,not-needed,WorldMapPreTransitionMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x006ffee0,not-needed,"WorldMap::StaticClassInfo: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
-0x00700160,replaced,"WorldMap::GetTravelState: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x00700160,replaced,"WorldMap::GetTravelState: core's world/worldmap/journey.rs WorldMap::travel_state, the journey's TravelState"
 0x00700170,not-needed,HideGUIScreenMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x007001e0,not-needed,HideGUIScreenMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x00700250,not-needed,WorldMapClosedMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
@@ -8794,12 +8794,9 @@ gog,decision,note
 0x007005b0,replaced,"SmartData::Attribute<CCCreature*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetMemberCount: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (core's interface/tree.rs)."
 0x007005d0,replaced,"SmartData::Attribute<CCCreature*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::vfunction20: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (core's interface/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x007005f0,not-needed,"SmartData::Attribute<MapObject*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
-0x00700610,left,"WorldMap::HandleMessage_WorldMapClosedMessage: the event is queued at the current time and drained in the same update, where the exe delivers it inside the handler; the open and animating flags are the host's own state and are cleared with the screen."
-0x00700973,left,"WorldMap::RaisePostTransitionEvent: CCModule::EventHandler (0x005FF850) runs the module scripts inside the call and the function returns right after (0x00700989); the area-load step raises the area events only after the return, and the AI queue hands events out in due-time order, first in first out among equals (AIMaster::AddEventDeltaTime 0x0064ACE0), so the module script runs before the area load events that are queued after it."
 0x00700a90,left,WorldMap::RefreshPlayerPins: #1 (the module's CurrentArea against the hero's area) differs only while the module holds its own area during a transition; #2 is ported (exact tags).
 0x00700b10,not-needed,"WorldMap::RegisterHandler_WorldMapClosedMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
-0x00700ca0,left,WorldMap::BeginTravelFromAreaTransition: #2 is the same queued event drained in the same update; #1 is ported (exact area strings).
-0x00700e60,replaced,WorldMap::ResolveMapConnections: interface/worldmap.rs add_world_maps connects the routes as the maps load
+0x00700e60,replaced,"WorldMap::ResolveMapConnections: core's world/worldmap/route.rs makes each pin's connections from the map's trails at each search, in the same order"
 0x00700fe0,replaced,"WorldMap::WriteToSave: save/capture.rs writes the primary and secondary map, the pins and the routes"
 0x007011c0,not-needed,"WorldMap::RegisterHandler_WorldMapPreTransitionMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x007014a0,not-needed,"WorldMap::RegisterHandler_WorldMapSwapMapsMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
@@ -11918,7 +11915,7 @@ gog,decision,note
 0x007c4120,not-needed,"MapNoteList::~MapNoteList: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c41c0,not-needed,"MapNoteList::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c41e0,replaced,"SaveSchema::MakeWPT1Template: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
-0x007c4300,replaced,"MapNoteList::GetMapNotes: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007c4300,replaced,"MapNoteList::GetMapNotes: core's gui/panels/map.rs update_map_note_list, the list's rule over the waypoints, read where the map is shown"
 0x007c4420,not-needed,"CCWayPoint::~CCWayPoint: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c4910,replaced,"CCWayPoint::RequestAILevelUpdate: Refreshes the global map-note list after an AI level update: the map builds its pin list from the waypoints' state when shown (ui/fog.rs, ui/map.rs)."
 0x007c4950,not-needed,"CCWayPoint::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -11948,14 +11945,14 @@ gog,decision,note
 0x007c58f0,replaced,"ECBase::ECDynArray<unsigned int>::TryGet: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007c5930,replaced,"SmartData::Attribute<CCCreature*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::RemoveMember: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (core's interface/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x007c5960,replaced,"SmartData::Attribute<CCCreature*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetMemberName: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (core's interface/tree.rs), views::number the float; a written value is kept as text in Tree::written."
-0x007c5a70,replaced,"MapTravelPoint::GetConnectionCount: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007c5a70,replaced,"MapTravelPoint::GetConnectionCount: core's world/worldmap/route.rs connections, a pin's list of its trails' ends"
 0x007c5a90,not-needed,"MapTravelPoint::MapTravelPoint: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c5bf0,not-needed,"MapTravelPoint::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c5c10,not-needed,"MapTravelPoint::MapTravelPoint: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
-0x007c63c0,replaced,"MapObject::RegisterObjects: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
-0x007c66e0,replaced,"MapTravelPoint::LoadFromSave: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007c63c0,replaced,MapObject::RegisterObjects: core's world/worldmap/maps.rs World::add_world_maps makes each map and pin an object of the module found by its tag
+0x007c66e0,replaced,MapTravelPoint::LoadFromSave: core's world/worldmap/saved.rs takes a map's route points from the save; paragon-data's world_maps.rs reads them from DAOLib's save
 0x007c6750,not-needed,"MapPathSearch::~MapPathSearch: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
-0x007c68e0,replaced,MapObject::SetPlayerLocationByPinId: interface/worldmap.rs sets a map's player pin (refresh_player_pins and the travel code)
+0x007c68e0,replaced,MapObject::SetPlayerLocationByPinId: core's world/worldmap/shown.rs WorldMap::set_player_location
 0x007c6940,not-needed,"SmartData::Attribute<ECBase::ECDynArray<MapTravelPoint*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x007c69b0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<MapTravelPoint*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x007c69c0,replaced,SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<MapTravelPoint*>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (core's interface/tree.rs).
@@ -11979,18 +11976,18 @@ gog,decision,note
 0x007c7690,not-needed,"MapObject::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c76a0,not-needed,"MapObject::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c76b0,not-needed,"MapObject::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
-0x007c76c0,replaced,"MapObject::GetTrail: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007c76c0,replaced,MapObject::GetTrail: core's world/worldmap/route.rs reads the map's trails by index
 0x007c7cb0,not-needed,MapObject::SaveTemplate: declares the map object's save template
 0x007c81f0,not-needed,"MapObject::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c89f0,not-needed,MapObject::MapObject: object construction or destruction plumbing; Rust values own their fields
 0x007c9580,left,MapExploredGrid::Init: a degenerate area rectangle (width or height 0 or negative) does not occur in the shipped areas' map data.
-0x007c9680,replaced,"MapExploredGrid::GetBits: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007c9680,replaced,"MapExploredGrid::GetBits: core's gui/panels/fog.rs Grid::bytes, the explored cells the save writes"
 0x007c9840,replaced,"MinimapRenderOperation::Execute: the render thread's stamp of one explored cell's brush into the mask target (BeginMaskRender, StampBrush, EndMaskRender); core's Grid::mask (interface/panels/fog.rs) adds every cell's brush into one 256 by 256 image."
 0x007c9870,not-needed,IGameRenderOperation::`scalar deleting destructor': Destructor or deleting-destructor thunk: Rust drops it.
 0x007c9940,not-needed,"ExploredAreaMap::~ExploredAreaMap: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c9c40,replaced,GetFullMapScene: GetFullMapScene (the GUI system's scene 0xF): core's interface/tree.rs's Screen::Map.
 0x007c9dd0,not-needed,MinimapRefreshOperation::Restore: asks the mask to be repainted after a Direct3D 9 device reset; Paragon's mask is a CPU image made from the grid whenever it is drawn (fog.rs Grid::mask).
-0x007c9de0,replaced,"MapExploredGrid::MakeCurrent: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007c9de0,replaced,"MapExploredGrid::MakeCurrent: the app's ui/map.rs makes the grid of the hero's area when the area changes (Fog::make), the last cell forgotten"
 0x007c9f50,not-needed,"Money::UpdateDenominations: not-needed by the sweep-game comparison (no Paragon counterpart a player, script or save meets): Straight-line, no branches."
 0x007c9f82,left,"Money::UpdateDenominations: the gold, silver and copper attributes (+0x60, +0x70, +0x80) are read by no movie: every GUI path to the purse is Party.Money.Total (DAOLib dev/gui_data_paths.csv: inventory, itemexamine, popuplayer, store), which the movies split themselves (ItemUtils.FormatMoneyString, ITEMS.md:535), and no script command returns a denomination."
 0x007ca060,replaced,Money::Save: writes the purse as Money 16212; written by the .das writer and capture.rs (the party's money).
@@ -12347,10 +12344,10 @@ gog,decision,note
 0x007f68c0,not-needed,"MapLocationConnection::~MapLocationConnection: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007f6930,not-needed,"MapLocationConnection::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007f6950,replaced,"ECBase::ECDynArray<MapLocationConnection>::operator[]: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
-0x007f6a80,replaced,"MapLocation::RegisterObject: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007f6a80,replaced,MapLocation::RegisterObject: core's world/worldmap/maps.rs World::add_world_maps makes each pin an object found by its tag
 0x007f6b60,replaced,"MapLocation::SaveToStruct: save/capture.rs writes the pin's status, activation and name"
-0x007f6c60,replaced,MapLocation::GetConnection: interface/worldmap.rs PinDef's connections
-0x007f6ce0,replaced,"MapLocation::LoadFromResource: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007f6c60,replaced,MapLocation::GetConnection: core's world/worldmap/route.rs connections
+0x007f6ce0,replaced,MapLocation::LoadFromResource: paragon-data's world_maps.rs reads the pin's fields; core's world/worldmap.rs Pin::new takes the file's status as State and LastState
 0x007f73e0,not-needed,"MapLocation::~MapLocation: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007f7570,not-needed,"MapLocation::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007f7580,not-needed,"MapLocation::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -12359,7 +12356,7 @@ gog,decision,note
 0x007f75b0,not-needed,"MapLocation::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007f7ae0,not-needed,"MapLocation::MapLocation: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007f81a0,replaced,"Gff4::DefineMapLocationStruct: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
-0x007f82c0,replaced,MapLocation::AddConnection: interface/worldmap.rs PinDef's connections
+0x007f82c0,replaced,"MapLocation::AddConnection: core's world/worldmap/route.rs connections, both ends of each trail"
 0x007f8330,not-needed,"ItemFilter::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x007f84a0,not-needed,"FilteredGroupedItemView::Entry::Entry: constructor of a list entry, a plain value in Paragon."
 0x007f8510,not-needed,"FilteredGroupedItemView::Entry::`scalar deleting destructor'`adjustor{28}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
@@ -12578,13 +12575,13 @@ gog,decision,note
 0x0080d410,not-needed,"MapTrailPoint::MapTrailPoint: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0080d420,not-needed,"MapTrailPoint::~MapTrailPoint: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0080d430,replaced,"ECBase::ECDynArray<MapTrailPoint>::operator[]: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
-0x0080d540,replaced,"MapTrailPoint::LoadFromResource: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
-0x0080d5d0,replaced,"MapTrail::GetPoint: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x0080d540,replaced,MapTrailPoint::LoadFromResource: paragon-data's world_maps.rs reads each trail's points
+0x0080d5d0,replaced,MapTrail::GetPoint: core's world/worldmap/route.rs walks a trail's points forward or backward
 0x0080d700,not-needed,"MapTrail::~MapTrail: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0080d770,not-needed,"MapTrail::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0080dd50,not-needed,"MapTrail::MapTrail_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0080de40,not-needed,"MapTrail::MapTrail: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
-0x0080deb0,replaced,"MapTrail::LoadFromResource: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x0080deb0,replaced,MapTrail::LoadFromResource: paragon-data's world_maps.rs reads each trail's two pin tags and points
 0x0080e010,not-needed,ItemFilterWeapons::Accept: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
 0x0080e030,not-needed,ItemFilterArmour::Accept: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
 0x0080e070,not-needed,ItemFilterAccessories::Accept: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.

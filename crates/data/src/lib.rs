@@ -12,6 +12,7 @@
 //! - [`templates`]: a creature's, placeable's, item's, store's and trigger's template as the script world takes it.
 //! - [`placeable_types`]: a placeable's type: its state controller, its transition animations, its walk-grid patches.
 //! - [`animation_clips`]: a clip read once and shared.
+//! - [`world_maps`]: the world maps' files, and the world map's part of a save.
 //!
 //! `examples/` are the tools that read the install's scripts (the disassembler, the census, the command names, the
 //! coverage, an event's run); `tests/` check core against the real install and are skipped where there is none.
@@ -22,6 +23,7 @@ pub mod placeable_types;
 pub mod talk_tables;
 pub mod templates;
 pub mod visual_clips;
+pub mod world_maps;
 
 #[cfg(test)]
 mod test_support;

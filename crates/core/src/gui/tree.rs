@@ -140,12 +140,12 @@ pub struct Tree {
     /// The scale the minimap told the area (`Area.OnMinimapScaleChanged`, CCArea +0x574, 0x0067A370): the distance a creature is
     /// from the centre is multiplied by it before the rim's test. 0 until told.
     pub minimap_scale: f32,
-    pub worldmap: super::panels::map::WorldMapView,
+    pub worldmap: super::panels::world_map::WorldMapView,
     /// The world map's movie is among those played (else the screen's travel is done without it, gui_map.rs's `travel`).
     pub map_movie: bool,
     /// A travel's leg on the world map (gui_map.rs): where it is, the movie's last `GetTravelling` and `GetAnimating`, and
     /// whether the movie has been told the area is loaded (`AreaLoadedNotify`).
-    pub map_leg: super::panels::map::Leg,
+    pub map_leg: super::panels::world_map::Leg,
     /// The main interface hidden by `ToggleMainInterfaceMessage` (the GUI system's +0x1F8, 0x00606720).
     pub interface_hidden: bool,
     pub map_motion: Option<(bool, bool)>,

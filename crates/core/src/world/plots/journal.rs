@@ -1,7 +1,7 @@
 //! `Journal` and `PlotGroup`: the quests, their groups and the conversation record.
 
-use crate::gui::worldmap::NO_STRING;
 use crate::world::codex;
+use crate::world::worldmap::NO_STRING;
 
 /// A journal entry as a save keeps it (`QEST`).
 #[derive(Clone, Debug, Default, PartialEq)]

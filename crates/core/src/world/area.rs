@@ -524,7 +524,7 @@ pub const SAVED_LOAD_STEP: i32 = 4;
 ///   0x00700A90, CALL 0x006C8F74).
 /// - **Step 2** (0x006C8FBA): with the world map the load's screen (`GameModeLoading` +0x14C == 0x10,
 ///   [`World::loading_screen_is_world_map`]) and a travel in progress (`WorldMap::IsTravelInProgress` 0x006FFB20),
-///   `WorldMap::RaisePostTransitionEvent` (0x007008D0, [`World::world_map_area_load`]).
+///   `WorldMap::RaisePostTransitionEvent` (0x007008D0, [`World::world_map_post_transition`]): its script runs in the call.
 /// - **Step 3** (0x006C8FF4): the area's AREALOAD_SPECIAL ([`raise_area_load_special_event`], CALL 0x006C9030).
 /// - **Step 4** (0x006C9043): AREALOAD_PRELOADEXIT, 0x26, or 0x2A after a saved game's load (0x006C90B8..0x006C90D1), its
 ///   creator the controlled creature (its id stored at the event's +0x24, 0x006C90DC), queued to the creature's area
@@ -560,9 +560,7 @@ pub const SAVED_LOAD_STEP: i32 = 4;
 ///   (+0x144, +0x150).
 pub fn area_load_steps(world: &mut World, area: u32, saved: bool) {
     world.refresh_player_pins(); // step 1, CALL 0x00700A90 at 0x006C8F74
-    if world.loading_screen_is_world_map() {
-        world.world_map_area_load(); // step 2, CALL 0x007008D0 at 0x006C8FE1
-    }
+    world.world_map_post_transition(); // step 2, CALL 0x007008D0 at 0x006C8FE1
     raise_area_load_special_event(world, area, saved); // step 3, CALL 0x0067F1C0 at 0x006C9030
     let saved_step = SAVED_LOAD_STEP * i32::from(saved);
     for kind in [AREALOAD_PRELOADEXIT + saved_step, AREALOAD_POSTLOADEXIT + saved_step] {
@@ -1844,88 +1842,6 @@ mod tests {
         (w, hero, a, area)
     }
 
-    /// `GameModeLoading::AreaLoadSteps` (0x006C8EF0) step 1: `WorldMap::RefreshPlayerPins` (CALL 0x00700A90 at 0x006C8F74)
-    /// makes the pin of the area entered the primary map's player pin.
-    #[test]
-    fn area_load_steps_0x006c8ef0_refreshes_the_world_maps_player_pins() {
-        use crate::gui::worldmap::{MapDef, PinDef};
-        let (mut w, _, _, area) = at_the_load_steps(7);
-        let pin = |tag: &str, area: &str| PinDef {
-            tag: tag.into(),
-            name: 1,
-            tooltip: 2,
-            area: area.into(),
-            waypoint: String::new(),
-            terrain: 0,
-            icon: 0,
-            state: 2,
-            x: 0,
-            y: 0,
-        };
-        w.add_world_maps(vec![MapDef {
-            name: "wm.map".into(),
-            parent: String::new(),
-            tag: "wm".into(),
-            kind: 1,
-            pins: vec![pin("p_other", "elsewhere"), pin("p_here", "x")],
-            trails: Vec::new(),
-        }]);
-        let map = w.by_tag("wm", 0).unwrap();
-        let here = w.by_tag("p_here", 0).unwrap();
-        w.interface.world_map.primary = map;
-        assert_ne!(w.interface.world_map.maps[&map].player, here);
-        area_load_steps(&mut w, area, false);
-        assert_eq!(w.interface.world_map.maps[&map].player, here);
-    }
-
-    /// Step 2 (0x006C8FBA..0x006C8FE1): with the world map the load's screen (+0x14C == 0x10: a transition's load with a
-    /// travel state) and a travel in progress (`WorldMap` +0x100), POSTTRANSITION (103) goes to the module.
-    #[test]
-    fn area_load_steps_0x006c8ef0_raises_posttransition_under_the_world_map_while_travelling() {
-        use crate::gui::worldmap::POST_TRANSITION;
-        let (mut w, _, _, area) = at_the_load_steps(7);
-        w.interface.world_map.travel.state = 1;
-        w.interface.world_map.travelling = true;
-        area_load_steps(&mut w, area, false);
-        let module = w.module();
-        assert_eq!(
-            drained(&mut w).first(),
-            Some(&(module, POST_TRANSITION, crate::scripting::value::OBJECT_INVALID))
-        );
-    }
-
-    /// Step 2's `JNZ` at 0x006C8FC1: a load whose screen is not the world map (a saved game's, whose kind sets the Loading
-    /// scene; a transition with no travel state, which `UseWorldMapAsScreen` 0x006C6092 refuses) raises no POSTTRANSITION,
-    /// though +0x100 is set.
-    #[test]
-    fn area_load_steps_0x006c8ef0_raises_no_posttransition_under_another_screen() {
-        use crate::gui::worldmap::POST_TRANSITION;
-        let (mut w, _, _, area) = at_the_load_steps(2);
-        w.interface.world_map.travel.state = 1;
-        w.interface.world_map.travelling = true;
-        area_load_steps(&mut w, area, true);
-        assert!(drained(&mut w).iter().all(|e| e.1 != POST_TRANSITION), "a save's load");
-        let (mut w, _, _, area) = at_the_load_steps(7);
-        w.interface.world_map.travel.state = 0;
-        w.interface.world_map.travelling = true;
-        area_load_steps(&mut w, area, false);
-        assert!(
-            drained(&mut w).iter().all(|e| e.1 != POST_TRANSITION),
-            "no travel state"
-        );
-    }
-
-    /// Step 2's `JZ` at 0x006C8FDD: the world map the screen but `IsTravelInProgress` (0x006FFB20) false, no POSTTRANSITION.
-    #[test]
-    fn area_load_steps_0x006c8ef0_raises_no_posttransition_with_no_travel_in_progress() {
-        use crate::gui::worldmap::POST_TRANSITION;
-        let (mut w, _, _, area) = at_the_load_steps(7);
-        w.interface.world_map.travel.state = 2;
-        w.interface.world_map.travelling = false;
-        area_load_steps(&mut w, area, false);
-        assert!(drained(&mut w).iter().all(|e| e.1 != POST_TRANSITION));
-    }
-
     /// Step 3 (CALL 0x0067F1C0 at 0x006C9030): the area's AREALOAD_SPECIAL with the saved flag, 40 or 41, its creator the
     /// controlled creature.
     #[test]
@@ -2004,14 +1920,24 @@ mod tests {
     /// once a load.
     #[test]
     fn area_load_steps_0x006c8ef0_raises_its_events_in_the_steps_order_once_each() {
-        use crate::gui::worldmap::POST_TRANSITION;
+        /// script.ldf's `EVENT_TYPE_WORLDMAP_POSTTRANSITION`.
+        const POST_TRANSITION: i32 = 103;
         let (mut w, hero, _, area) = at_the_load_steps(7);
-        w.interface.world_map.travel.state = 2;
-        w.interface.world_map.travelling = true;
+        // A journey whose transition has begun: an encounter the module has no area for goes on to the destination.
+        w.world_map_start_travelling("no_such_area", "start", None);
+        w.world_map_pre_transition();
+        w.take_raised_now();
         area_load_steps(&mut w, area, false);
         let module = w.module();
+        // POSTTRANSITION is delivered in its step, the area's own events queued after it.
+        let mut given: Vec<_> = w
+            .take_raised_now()
+            .into_iter()
+            .map(|(to, e)| (to, e.kind, e.creator))
+            .collect();
+        given.extend(drained(&mut w));
         assert_eq!(
-            drained(&mut w),
+            given,
             [
                 (module, POST_TRANSITION, crate::scripting::value::OBJECT_INVALID),
                 (area, AREALOAD_SPECIAL, hero),

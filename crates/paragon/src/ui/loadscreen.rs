@@ -208,7 +208,7 @@ fn run(
         if paragon_core::gui::system::keeps_world_map_up(
             script.0.interface.loading_world_map_asked,
             screen.world_map,
-            script.0.interface.world_map.travel.state,
+            script.0.world_map.travel_state().number(),
         ) {
             screen.kind = Kind::WorldMap;
         }

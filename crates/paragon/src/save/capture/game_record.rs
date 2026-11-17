@@ -94,7 +94,7 @@ pub fn capture_of_kind(
     let groups = world.saved_hostility_rows();
     // The journal's three lists (`Journal::WriteToSave` 0x006ED770).
     let journal_lists = world.journal.write_to_save();
-    let campaign = SavedCampaign {
+    let mut campaign = SavedCampaign {
         id: world.module(),
         resource: base.map(|b| b.campaign.resource.clone()).unwrap_or_default(),
         creature_time_before_decay: decay_total(world, base),
@@ -156,15 +156,6 @@ pub fn capture_of_kind(
         },
         plot_actions_enabled: world.plot_actions.enabled,
         plot_actions_set: Some(world.plot_actions.set),
-        world_map: {
-            let wm = &world.interface.world_map;
-            wm.maps.get(&wm.primary).map(|m| m.tag.clone()).unwrap_or_default()
-        },
-        world_map_secondary: {
-            let wm = &world.interface.world_map;
-            wm.maps.get(&wm.secondary).map(|m| m.tag.clone()).unwrap_or_default()
-        },
-        world_map_gui: world.interface.world_map.gui_status,
         plot_destinations: world.interface.plot_destinations.clone(),
         journal_marked: world.journal.marked.clone(),
         // The journal's story text (+0x1A4), written as 0x407F by `Journal::WriteToSave` (0x006ED770: `LEA EAX,[ESI+0x1a4] / PUSH
@@ -173,85 +164,10 @@ pub fn capture_of_kind(
         journal_conversations: world.journal.conversations.clone(),
         // The barks are the dialogue's (`capture_any` fills them).
         ambient_dialogs: Vec::new(),
-        // Every pin by its map's tag and its own, with its status.
-        world_map_pins: {
-            let wm = &world.interface.world_map;
-            let mut pins: Vec<(String, String, i32)> = wm
-                .pins
-                .values()
-                .map(|p| {
-                    let map = wm.maps.get(&p.map).map(|m| m.tag.clone()).unwrap_or_default();
-                    (map, p.def.tag.clone(), p.status)
-                })
-                .collect();
-            pins.sort();
-            pins
-        },
-        world_map_activated: {
-            let wm = &world.interface.world_map;
-            let mut flagged: Vec<(String, String)> = wm
-                .pins
-                .values()
-                .filter(|p| p.activated)
-                .map(|p| {
-                    let map = wm.maps.get(&p.map).map(|m| m.tag.clone()).unwrap_or_default();
-                    (map, p.def.tag.clone())
-                })
-                .collect();
-            flagged.sort();
-            Some(flagged)
-        },
-        world_map_flashing: {
-            let wm = &world.interface.world_map;
-            wm.pins
-                .values()
-                .filter(|p| p.flash)
-                .map(|p| {
-                    (
-                        wm.maps.get(&p.map).map(|m| m.tag.clone()).unwrap_or_default(),
-                        p.def.tag.clone(),
-                    )
-                })
-                .collect()
-        },
-        // The pins' `LastState` (+0x98, field 0x4199, written by `MapLocation::SaveToStruct` 0x007F6B60 at 0x007F6BF7): those
-        // that are not 0, which the Fade map's movie sets.
-        world_map_pin_last_states: {
-            let wm = &world.interface.world_map;
-            wm.pins
-                .values()
-                .filter(|p| p.last_state != 0)
-                .map(|p| {
-                    let map = wm.maps.get(&p.map).map(|m| m.tag.clone()).unwrap_or_default();
-                    (map, p.def.tag.clone(), p.last_state)
-                })
-                .collect()
-        },
-        // The pins given a name of their own (`SetWorldMapLocationLocName`): the others show their file's.
-        world_map_pin_names: {
-            let wm = &world.interface.world_map;
-            wm.pins
-                .values()
-                .filter(|p| p.name != p.def.name)
-                .map(|p| {
-                    let map = wm.maps.get(&p.map).map(|m| m.tag.clone()).unwrap_or_default();
-                    (map, p.def.tag.clone(), p.name)
-                })
-                .collect()
-        },
-        world_map_last_pin: world.interface.world_map.last_pin_clicked,
-        // Each map's player pin and route (fields 16785, 16796, 16797).
-        world_map_maps: world
-            .world_map_routes()
-            .into_iter()
-            .map(|(tag, player, before, after)| daolib_sys::save::SavedWorldMapMap {
-                tag,
-                player,
-                before,
-                after,
-            })
-            .collect(),
+        ..SavedCampaign::default()
     };
+    // The world map's struct (`WorldMap::WriteToSave` 0x00700FE0, called by `CCModule::WriteToSave` 0x005FEC00).
+    paragon_data::world_maps::write_saved_world_map(&world.world_map_for_save(), &mut campaign);
     let party_id = world.party();
     let pack: Vec<u32> = world.backpack(hero).to_vec();
     let (plot_items, backpack): (Vec<u32>, Vec<u32>) = pack

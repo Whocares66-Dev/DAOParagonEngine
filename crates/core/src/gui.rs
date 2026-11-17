@@ -30,7 +30,6 @@ pub mod target_cycle;
 pub mod tree;
 pub mod views;
 use views::Invoke;
-pub mod worldmap;
 
 pub mod adjacent_character;
 pub mod explore_drag_select;
@@ -329,8 +328,6 @@ pub struct Interface {
     /// screens' creature, which the host sets; none where it has not. `UpdateQuickbarUsable` refreshes its bar besides
     /// the controlled creature's (0x0071D50F).
     pub selected_char: Option<u32>,
-    /// The world map: its maps and pins, GUI status and travel (worldmap.rs).
-    pub world_map: crate::gui::worldmap::WorldMap,
     /// Achievements unlocked, by id and by name, and the counts scripts added to.
     pub achievements: HashSet<i32>,
     pub achievement_names: HashSet<String>,
@@ -701,7 +698,6 @@ impl Default for Interface {
             quickbars: HashMap::new(),
             quickbar_cursor: HashMap::new(),
             selected_char: None,
-            world_map: crate::gui::worldmap::WorldMap::default(),
             achievements: HashSet::new(),
             achievement_names: HashSet::new(),
             achievement_counts: HashMap::new(),

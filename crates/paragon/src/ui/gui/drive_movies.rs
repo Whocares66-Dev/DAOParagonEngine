@@ -697,7 +697,8 @@ pub(super) fn drive(
         }
         // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and animating its
         // route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`); gui_map.rs's `travel` holds the load.
-        if movie.name == "worldmap" && tree.0.lock().unwrap().map_leg != paragon_core::gui::panels::map::Leg::None {
+        if movie.name == "worldmap" && tree.0.lock().unwrap().map_leg != paragon_core::gui::panels::world_map::Leg::None
+        {
             let travelling = matches!(gui.invoke("WorldMap", "GetTravelling", &[]), ExternalValue::Bool(true));
             let animating = matches!(gui.invoke("WorldMap", "GetAnimating", &[]), ExternalValue::Bool(true));
             tree.0.lock().unwrap().map_motion = Some((travelling, animating));

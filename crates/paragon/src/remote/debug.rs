@@ -7,6 +7,7 @@ use crate::scripting::ScriptWorld;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
+use paragon_core::world::worldmap::PinStatus;
 use serde_json::{Value, json};
 
 /// sf-objects: sets a creature's property (properties.gda's row) of a value type (1 total, 2
@@ -217,32 +218,23 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
 /// #112, debug: the primary map's pins as `{tag, area, status}`; with `pin` (a tag) and `status` (1 not active, 2 active) that pin's
 /// status is set as SetWorldMapLocationStatus sets it (the flash suppressed).
 pub(super) fn pin(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let script = &mut world.resource_mut::<ScriptWorld>().0;
-    let wm = &script.interface.world_map;
+    let wm = &mut world.resource_mut::<ScriptWorld>().0.world_map;
     if let Some(tag) = param(&params, "pin").and_then(Value::as_str) {
         let status = param(&params, "status").and_then(Value::as_i64).unwrap_or(2) as i32;
         let id = wm
-            .maps
-            .values()
-            .find_map(|m| {
-                m.pins
-                    .iter()
-                    .copied()
-                    .find(|p| wm.pins.get(p).is_some_and(|p| p.def.tag == tag))
-            })
+            .maps()
+            .find_map(|(map, _)| wm.pins_of(map).find(|(_, p)| p.tag() == tag).map(|(id, _)| id))
             .ok_or_else(|| bad(format!("no pin {tag}")))?;
-        script.set_world_map_location_status(id, status, true);
+        wm.set_pin_status(id, PinStatus(status), true);
     }
-    let wm = &script.interface.world_map;
+    let Some((primary, map)) = wm.primary() else {
+        return Ok(json!({ "pins": [], "player": null }));
+    };
     let pins: Vec<Value> = wm
-        .primary_pins()
-        .map(|(_, p)| json!({ "tag": p.def.tag, "area": p.def.area, "status": p.status, "terrain": p.def.terrain }))
+        .pins_of(primary)
+        .map(|(_, p)| json!({ "tag": p.tag(), "area": p.area(), "status": p.status().0, "terrain": p.terrain() }))
         .collect();
-    let player = wm
-        .maps
-        .get(&wm.primary)
-        .and_then(|m| wm.pins.get(&m.player))
-        .map(|p| p.def.tag.clone());
+    let player = map.player().and_then(|p| wm.pin(p)).map(|p| p.tag().to_owned());
     Ok(json!({ "pins": pins, "player": player }))
 }
 

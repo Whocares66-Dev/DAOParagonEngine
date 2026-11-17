@@ -19,5 +19,3 @@ mod system;
 pub(crate) mod tests_support;
 mod training;
 mod world_map;
-#[cfg(test)]
-pub(crate) mod worldmap_tests_support;

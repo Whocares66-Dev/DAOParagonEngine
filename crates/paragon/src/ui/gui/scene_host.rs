@@ -154,7 +154,7 @@ pub(super) fn book_scene(tree: Res<SharedTree>, mut was_up: Local<bool>, mut was
 /// `GUI::GUIBookback::RegisterHandler_HideBookBackMessage` (0x00717420) is the same for `HideBookBackMessage`: it is
 /// registered to GUIBookback's `HandleMessage` (0x00717120, [`paragon_core::gui::views::BookBack::hide_book_back`]).
 pub(super) fn book_message(message: &str, tree: &SharedTree, world: &ScriptWorld) -> bool {
-    let state = world.0.interface.world_map.travel.state;
+    let state = world.0.world_map.travel_state().number();
     tree.0.lock().unwrap().book_message(message, state)
 }
 
@@ -212,7 +212,7 @@ pub(super) fn screen_pause(
             let map_loading = keeps_world_map_up(
                 map_loading,
                 t.screen == Screen::WorldMap,
-                interface.world_map.travel.state,
+                world.0.world_map.travel_state().number(),
             );
             if !map_loading {
                 t.pop_full_screens();
@@ -896,13 +896,24 @@ mod tests {
         }
     }
 
+    /// Puts the world map's journey in the travel state the interface reads as `state`: 1 on the way to an encounter, 2 to
+    /// the destination.
+    fn in_travel_state(world: &mut ScriptWorld, state: u8) {
+        match state {
+            1 => world.0.world_map_start_travelling("ran270ar", "start", None),
+            2 => world.0.world_map_complete_random_encounter(),
+            _ => {}
+        }
+        assert_eq!(world.0.world_map.travel_state().number(), state);
+    }
+
     /// `RegisterHandler_ShowBookFrontMessage` (0x00717320) binds the class `ShowBookFrontMessage` to GUIBookback's
     /// `HandleMessage` (0x007170C0, stored at 0x0071733F): away from travel to the destination, the front scene shows.
     #[test]
     fn register_handler_show_book_front_message_0x00717320_routes_the_message_to_show_the_front() {
         for state in [0, 1] {
             let mut world = ScriptWorld::default();
-            world.0.interface.world_map.travel.state = state;
+            in_travel_state(&mut world, state);
             for message in ["ShowBookFrontMessage", "GUIBookback.ShowBookFrontMessage"] {
                 let tree = shared_tree();
                 assert!(!tree.0.lock().unwrap().bookback.front_up);
@@ -918,13 +929,12 @@ mod tests {
         }
     }
 
-    /// While the world map travels to its destination (`TRAVEL_STATE_EVENT`), the handler 0x007170C0 still takes the
+    /// While the world map travels to its destination (travel state 2), the handler 0x007170C0 still takes the
     /// message but leaves the front scene as it was.
     #[test]
     fn register_handler_show_book_front_message_0x00717320_is_taken_but_shows_nothing_while_travelling() {
-        use paragon_core::gui::worldmap::TRAVEL_STATE_EVENT;
         let mut world = ScriptWorld::default();
-        world.0.interface.world_map.travel.state = TRAVEL_STATE_EVENT;
+        in_travel_state(&mut world, 2);
         for front_up in [false, true] {
             let tree = shared_tree();
             tree.0.lock().unwrap().bookback.front_up = front_up;
@@ -968,10 +978,9 @@ mod tests {
     /// it does not check the world map's travel state.
     #[test]
     fn register_handler_hide_book_front_message_0x007173a0_routes_the_message_to_hide_the_front() {
-        use paragon_core::gui::worldmap::TRAVEL_STATE_EVENT;
-        for state in [0, 1, TRAVEL_STATE_EVENT] {
+        for state in [0, 1, 2] {
             let mut world = ScriptWorld::default();
-            world.0.interface.world_map.travel.state = state;
+            in_travel_state(&mut world, state);
             for message in ["HideBookFrontMessage", "GUIBookback.HideBookFrontMessage"] {
                 let tree = shared_tree();
                 tree.0.lock().unwrap().bookback.front_up = true;

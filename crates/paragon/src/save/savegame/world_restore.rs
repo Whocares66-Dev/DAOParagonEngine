@@ -153,26 +153,9 @@ pub fn world_from_save(
     }
     // The plot manager's unread codex list (PLMR 0x4089): the codex plots' stored flags replayed, the entries it names Updated.
     crate::scripting::plots::load_codex(&mut world, install, &save.party.unread_codex);
-    let routes: Vec<_> = save
-        .campaign
-        .world_map_maps
-        .iter()
-        .map(|m| (m.tag.clone(), m.player.clone(), m.before.clone(), m.after.clone()))
-        .collect();
-    world.restore_world_map_routes(&routes);
-    world.restore_world_map(
-        &save.campaign.world_map,
-        &save.campaign.world_map_secondary,
-        save.campaign.world_map_gui,
-        &save.campaign.world_map_pins,
-        save.campaign.world_map_activated.as_deref(),
-        &paragon_core::gui::worldmap::SavedPinDetails {
-            flashing: save.campaign.world_map_flashing.clone(),
-            names: save.campaign.world_map_pin_names.clone(),
-            last_states: save.campaign.world_map_pin_last_states.clone(),
-            last_pin_clicked: save.campaign.world_map_last_pin,
-        },
-    );
+    // The world map's struct (`WorldMap::ReadFromSave` 0x00701250, called by `CCModule::ReadFromSave` 0x005FF8B0 at
+    // 0x005FFB01), then `ApplyLoadedMaps`' setting of the maps again.
+    world.read_world_map_from_save(&paragon_data::world_maps::saved_world_map(&save.campaign));
     // The destinations (field 0x4081, one `AddPlotDestination` per tag and GUID, 0x006F7F2D) as saved: a save holds the map as
     // `AddPlotDestination` built it (sorted by tag, each tag's GUIDs in the order pushed), so replaying it gives the same list.
     world.interface.plot_destinations = save.campaign.plot_destinations.clone();

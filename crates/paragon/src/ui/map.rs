@@ -13,13 +13,9 @@
 //! for atlas.rs to find. The same module's grid says which of the area's plot givers, plot destinations and map notes show
 //! (`MapNoteVisible`), and [`pins`] builds those three lists the movie observes.
 //!
-//! **The world map.** The maps are the game's `.map` files (DAOLib dev/gff4_fields.csv, 24000 to 24020): each pin its place on
-//! the picture, name, tooltip, area, type and state; its picture the row of worldmaps (table 171) names. A pin's state is what
-//! the script world keeps (script crate worldmap.rs: the map and pin objects, made from these files when the world is made, which
-//! the scripts' `SetWorldMapLocationStatus` and a save's `SavegameWorldmap` change). Travel is a click on an active pin, which asks
-//! the script world for `EVENT_TYPE_BEGIN_TRAVEL`; the module's travel script (`sp_module_travel`) does the rest, as in the game
-//! (random encounters included). Its `WorldMapStartTravelling` finds the route along the map's trails, which the movie draws and
-//! animates while the leg's area loads behind it, the world map being the load's screen (`travel`).
+//! **The world map.** The movie shows core's record (`world::worldmap`) as `panels::world_map::WorldMapView` gives it, its
+//! picture the row of worldmaps (table 171) names; its messages and the journey's leg each frame are core's too
+//! (`panels::world_map`), this file only carrying them between the movie and the world.
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::save::savegame::SaveTree;
@@ -29,17 +25,18 @@ use crate::world::level::{Install, LevelName};
 use bevy::prelude::*;
 use daolib_sys::Gff4;
 use paragon_core::gui::panels::fog::{Grid, compose};
-use paragon_core::gui::tree::{PinView, Screen};
+use paragon_core::gui::tree::Screen;
 use paragon_gui::atlas::decode_dds;
 use paragon_gui::gfx::Image;
 use std::collections::HashMap;
 
 use paragon_core::gui::panels::map::{
-    AreaMap, Built, DestinationView, Leg, MAP_ON_SHOW_DT, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT,
-    MapObject, MapView, MiniMapInfo, NoteView, WorldMapView, area_load_minimap, camera_orientation,
-    shared_map_batch_due, update_shared_map_creatures,
+    AreaMap, Built, DestinationView, MAP_ON_SHOW_DT, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT, MapObject,
+    MapView, MiniMapInfo, NoteView, area_load_minimap, camera_orientation, shared_map_batch_due,
+    update_shared_map_creatures,
 };
-use paragon_core::gui::worldmap::map_image_name;
+use paragon_core::gui::panels::world_map::{TravelPoll, WorldMapView};
+use paragon_core::world::worldmap::maps::map_image_name;
 
 /// A level's map as the area's load sets it (core's `area_load_minimap`, `CCArea::Load` 0x0068B1B0): the level's
 /// `<layout>_mmi.gff` read, or the layout's bounds where it has none, and the picture's size read from the texture chosen
@@ -400,42 +397,22 @@ pub fn map_view(
     if !screens_up {
         return;
     }
-    // The primary map the scripts set (`SetWorldMapPrimary`), its pins as the script world keeps them.
-    let wm = &w.interface.world_map;
-    if let Some(m) = wm.maps.get(&wm.primary) {
+    // The primary map the scripts set (`SetWorldMapPrimary`), its pins as the script world keeps them; its picture the
+    // `Map` text of its row of worldmaps (`MapObject::LoadFromResource`, CALL 0x00701B2A).
+    let text = |id: u32| talks.string(id).unwrap_or_default();
+    let resource = |kind: i32| {
         let rows = install.0.worksheet_rows(171).unwrap_or_default();
-        let row_of = |kind: i32| rows.iter().copied().find(|r| *r == kind);
-        let resource = row_of(m.kind)
+        rows.iter()
+            .copied()
+            .find(|r| *r == kind)
             .and_then(|r| install.0.worksheet_cell(171, r, "Map").ok()?.text().map(str::to_owned))
-            .map(|n| map_image_name(&n, &daolib_sys::language(), |file| install.0.has(file))) // LoadFromResource, CALL 0x00701B2A
-            .unwrap_or_default();
-        let view = WorldMapView {
-            map_tag: m.tag.clone(),
-            kind: m.kind,
-            other: wm.maps.get(&wm.secondary).map(|s| s.kind),
-            resource,
-            // The player pin's area (`PlayerLocation.AreaTag`), not the party's: the travel's source (#522).
-            player_area: wm.player_area(m),
-            travel_status: wm.travel.state,
-            before: m.before.clone(),
-            after: m.after.clone(),
-            pins: wm
-                .primary_pins()
-                .map(|(_, p)| PinView {
-                    name: talks.string(p.name).unwrap_or_default(),
-                    tooltip: talks.string(p.def.tooltip).unwrap_or_default(),
-                    tag: p.def.tag.clone(),
-                    area: p.def.area.clone(),
-                    kind: p.def.icon,
-                    state: p.status,
-                    x: p.def.x,
-                    y: p.def.y,
-                })
-                .collect(),
-        };
-        if t.worldmap != view {
-            t.worldmap = view;
-        }
+            .map(|n| map_image_name(&n, &daolib_sys::language(), |file| install.0.has(file)))
+            .unwrap_or_default()
+    };
+    if let Some(view) = WorldMapView::of(&w.world_map, &text, resource)
+        && t.worldmap != view
+    {
+        t.worldmap = view;
     }
 }
 
@@ -619,7 +596,7 @@ fn pins(
     )
 }
 
-/// A leg of a travel, each frame (paragon-core's `panels::map::travel`, with the reading).
+/// A leg of a journey, each frame (paragon-core's `panels::world_map::travel_with`).
 /// The events it raises to the module (the pre-transition, the close) are delivered at once, with the scripts
 /// (`AIMaster::DeliverNow` 0x0064AD80): the game is paused under the world map, and the frame's drain does not run.
 pub fn travel(
@@ -628,12 +605,11 @@ pub fn travel(
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut leg: Local<Leg>,
-    mut area: Local<u32>,
+    mut poll: Local<TravelPoll>,
 ) {
     let mut log = Vec::new();
     crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-        paragon_core::gui::panels::map::travel_with(&mut tree.0.lock().unwrap(), f, &mut leg, &mut area, &mut log);
+        paragon_core::gui::panels::world_map::travel_with(&mut tree.0.lock().unwrap(), f, &mut poll, &mut log);
     });
     for line in log {
         info!("{line}");
@@ -665,7 +641,7 @@ pub fn message(
 /// An open asked while the screen cannot come up (out of the game, another screen closing, a load's mode) waits until it can,
 /// rather than being taken as done (#158).
 pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Local<bool>) {
-    let want = world.0.interface.world_map.open;
+    let want = world.0.world_map.screen_asked();
     if want == *last {
         return;
     }
@@ -677,7 +653,7 @@ pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Loc
         *last = true;
         // OpenPrimaryWorldMap (0x006FFF40) only sends SetFullScreenGUIMessage("WorldMap"), which the handler (0x0060B260)
         // drops while the world map's GUI status is 0: the open is taken as done and nothing shows.
-        let status = world.0.interface.world_map.gui_status;
+        let status = world.0.world_map.gui_status();
         let refused = paragon_core::gui::screens::world_map_refused(Some(Screen::WorldMap), status); // Send, 0x006FFFB2
         if refused {
             // 0x006FFF40

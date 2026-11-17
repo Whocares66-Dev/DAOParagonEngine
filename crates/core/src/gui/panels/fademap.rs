@@ -1,24 +1,32 @@
 //! The Fade map's data (#222): the world map's `FadeMap` (the map of `fade_map.map`) and what `WorldMap.FadeMap.*` answers in
 //! the data tree. The scene's reading is at the head of the app's ui/fademap.rs, which opens it.
 
+use crate::gui::panels::world_map::pin_view;
 use crate::gui::tree::{PinView, Tree};
-
-/// The map the engine's `WorldMap.FadeMap` is (its file `fade_map.map`).
-const FADE_MAP: &str = "fade_map.map";
-
-/// The world map's `FadeMap` (+0x88): the map whose resource is `fade_map.map` (0x00701B5D's `==`).
-pub fn map_for_fading(wm: &crate::gui::worldmap::WorldMap) -> Option<&crate::gui::worldmap::Map> {
-    wm.maps.values().find(|m| m.name == FADE_MAP)
-}
+use crate::world::worldmap::WorldMap;
 
 /// The Fade map as the movie reads it (`WorldMap.FadeMap.*`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FadeMapView {
     pub pins: Vec<PinView>,
-    /// Each pin's `LastState` (+0x98), by the pins' order.
+    /// Each pin's `LastState`, by the pins' order: the status before its last change, which the movie animates from.
     pub last_states: Vec<i32>,
-    /// The Fade map's player pin's area (`PlayerLocation.AreaTag`, [`crate::gui::worldmap::WorldMap::player_area`]).
+    /// The Fade map's player pin's area (`PlayerLocation.AreaTag`).
     pub player_area: String,
+}
+
+impl FadeMapView {
+    /// The world map's Fade map as the movie reads it, empty where there is none; `text` gives a string id's text.
+    pub fn of(wm: &WorldMap, text: &dyn Fn(u32) -> String) -> Self {
+        let Some((id, map)) = wm.fade_map() else {
+            return Self::default();
+        };
+        Self {
+            pins: wm.pins_of(id).map(|(_, p)| pin_view(p, text)).collect(),
+            last_states: wm.pins_of(id).map(|(_, p)| p.last_state().0).collect(),
+            player_area: wm.player_area(map).to_owned(),
+        }
+    }
 }
 
 /// A path the screen answers: `Some(answer)`, `None` for one it does not know.
@@ -40,7 +48,7 @@ pub fn get(tree: &Tree, path: &str) -> Option<Option<String>> {
             match *f {
                 "Name" => Some(p.name.clone()),
                 "State" => Some(p.state.to_string()),
-                // The pin's own attribute, 0 from its constructor until the movie writes it (sync takes the write back).
+                // The pin's own attribute, the status before its last change (sync takes the movie's write back).
                 "LastState" => Some(
                     view.last_states
                         .get(n.parse::<usize>().ok()?)
@@ -69,22 +77,6 @@ mod tests {
     use super::*;
     use crate::gui::tree::Screen;
 
-    /// `WorldMap::LoadMapResources` (0x00701990 at 0x00701B5D): `FadeMap` is the map whose resource name is `fade_map.map`, whatever
-    /// its tag.
-    #[test]
-    fn the_fade_map_is_the_map_of_that_resource() {
-        let mut wm = crate::gui::worldmap::WorldMap::default();
-        let map = |name: &str, tag: &str| crate::gui::worldmap::Map {
-            name: name.into(),
-            tag: tag.into(),
-            ..Default::default()
-        };
-        wm.maps.insert(1, map("wide_open_world.map", "fade_map"));
-        assert!(map_for_fading(&wm).is_none());
-        wm.maps.insert(u32::MAX, map("fade_map.map", "other"));
-        assert_eq!(map_for_fading(&wm).map(|m| m.tag.as_str()), Some("other"));
-    }
-
     #[test]
     fn the_pins_and_their_last_state() {
         let pin = |tag: &str, state| PinView {
@@ -105,7 +97,7 @@ mod tests {
         };
         assert_eq!(tree.count("WorldMap.FadeMap.Locations"), 2);
         assert_eq!(tree.get("WorldMap.FadeMap.Locations.1.State").as_deref(), Some("3"));
-        // The constructor's 0 (0x007F7AE0), not the pin's state.
+        // The pin's `LastState` as the view gives it, not its state.
         assert_eq!(tree.get("WorldMap.FadeMap.Locations.1.LastState").as_deref(), Some("0"));
         assert_eq!(
             tree.get("WorldMap.FadeMap.Locations.0.AreaTag").as_deref(),
