@@ -12,6 +12,8 @@ pub mod combat_state;
 mod contract_tests;
 pub mod deathblow;
 pub mod decay;
+#[cfg(test)]
+mod ground_contract_tests;
 pub mod melee_ring;
 pub mod modal;
 pub mod perception;
