@@ -27,7 +27,6 @@ use crate::game::commands::SUCCESSFUL;
 use crate::game::commands::USE_ABILITY;
 use crate::game::sync::Placement;
 use crate::math::Vec3;
-use crate::random::Randoms;
 use crate::scripting::commands::Functions;
 use crate::world::World;
 
@@ -53,9 +52,6 @@ pub trait AttackHost: CarrierHost {
     fn play_pause(&mut self);
     /// The events of the row's clip as a swing uses them, where they could be read.
     fn swing_events(&self, row: i32) -> Option<SwingEvents>;
-    /// The row of a swing's clip (`CombatAnimTable::PickAnimation` 0x00A3B0D0 over table 104 and the pick the creature
-    /// keeps from its last swings, [`crate::game::performing::SwingPick::pick_non_repeating`]), its draws `random`'s.
-    fn pick_swing(&mut self, random: &mut Randoms, result: i32, mask: u8) -> i32;
     /// Whether the creature's figure was built with a weapon in each hand: the style of a bare model, with nothing
     /// equipped in the world.
     fn built_dual_wield(&self) -> bool;
@@ -592,7 +588,10 @@ impl AttackState {
             self.end(f, host, object, SUCCESSFUL);
             return None;
         }
-        let row = host.pick_swing(&mut f.world.random, result, mask);
+        // The row of table 104 for the merged result and the hands that struck, never the attacker's last for that key
+        // (`PickNonRepeating` 0x00A3AFE0, the call at 0x007A8A2D).
+        let World { swing_rows, random, .. } = &mut *f.world;
+        let row = swing_rows.pick(f.data, object, result, mask, random);
         // `HasAnimation(row)` else Attack v1 (0x006A41A0).
         let row = if host.clip(row).is_some() { row } else { ATTACK_SWING };
         let clip = host.clip(row);
@@ -769,9 +768,6 @@ mod tests {
         }
         fn swing_events(&self, row: i32) -> Option<SwingEvents> {
             self.swing_events.get(&row).cloned()
-        }
-        fn pick_swing(&mut self, _random: &mut Randoms, _result: i32, _mask: u8) -> i32 {
-            self.picked.unwrap_or(ATTACK_SWING)
         }
         fn built_dual_wield(&self) -> bool {
             false
@@ -1346,15 +1342,38 @@ mod tests {
         }
     }
 
-    /// Drives an attack in reach, forcing a hit, through its draw and its turn to the swing, with `host`'s clips and pick;
-    /// answers the swing's state.
-    fn swing_played(host: &mut Recorded) -> AttackState {
+    /// Table 104 with one row for a main hand's hit, its animation `row`: the row every forced hit picks. Its second row,
+    /// an off hand's miss, makes the key's hands field two bits wide, as the game's table is (`ComputeColumnWidths`
+    /// 0x00A3AE10): a key of both hands is past a field one bit wide and finds nothing.
+    fn one_hit_row(row: i32) -> crate::test_support::TableRows {
+        use crate::game::swing::{NO_LIST_ANSWER, SWING_TABLE};
+        /// The table's row id of the one row, and its hands and result: the main hand's hit.
+        const ID: i32 = 1;
+        const MAIN_HAND: i32 = 1;
+        const HIT: i32 = 1;
+        /// The second row's id, hands and result: the off hand's miss.
+        const OFF_ID: i32 = 2;
+        const OFF_HAND: i32 = 2;
+        const MISS: i32 = 3;
+        crate::test_support::TableRows::default()
+            .int(SWING_TABLE, "WeaponWield", ID, MAIN_HAND)
+            .int(SWING_TABLE, "AttackerResult", ID, HIT)
+            .int(SWING_TABLE, "AttackerAnimation", ID, row)
+            .int(SWING_TABLE, "WeaponWield", OFF_ID, OFF_HAND)
+            .int(SWING_TABLE, "AttackerResult", OFF_ID, MISS)
+            .ids(SWING_TABLE, &[NO_LIST_ANSWER, ID, OFF_ID])
+    }
+
+    /// Drives an attack in reach, forcing a hit, through its draw and its turn to the swing, with `host`'s clips and the
+    /// swings' table `data`; answers the swing's state.
+    fn swing_played(host: &mut Recorded, data: &dyn crate::world::game::Data) -> AttackState {
         let mut world = World::default();
         let (attacker, _, mut state) = attacking(&mut world, 1);
         state.turning = true;
         host.stance = Some(1.0);
         host.grid = Some(open_ground());
         let mut f = Functions::new(&mut world);
+        f.data = Some(data);
         let mut state = state.carry_out(&mut f, host, attacker).expect("the draw is waited for");
         for now in [1.0, 1.0] {
             host.now = now;
@@ -1367,12 +1386,9 @@ mod tests {
     /// plays Attack v1 (row 0x6B) instead, timed by Attack v1's clip.
     #[test]
     fn a_swing_row_the_creature_lacks_plays_attack_v1_timed_by_its_clip() {
-        let mut host = Recorded {
-            picked: Some(ATTACK_SWING + 1),
-            ..host()
-        };
+        let mut host = host();
         host.clips.insert(ATTACK_SWING, 2.0);
-        let state = swing_played(&mut host);
+        let state = swing_played(&mut host, &one_hit_row(ATTACK_SWING + 1));
         assert_eq!(host.played, [ATTACK_SWING]);
         let swing = state.swing.as_ref().expect("a swing");
         // Attack v1's 2000 ms less its fade of 400 ms, from the swing's start at 1.0 s.
@@ -1383,13 +1399,10 @@ mod tests {
     #[test]
     fn a_swing_row_the_creature_has_plays_itself_timed_by_its_own_clip() {
         let row = ATTACK_SWING + 1;
-        let mut host = Recorded {
-            picked: Some(row),
-            ..host()
-        };
+        let mut host = host();
         host.clips.insert(ATTACK_SWING, 2.0);
         host.clips.insert(row, 1.0);
-        let state = swing_played(&mut host);
+        let state = swing_played(&mut host, &one_hit_row(row));
         assert_eq!(host.played, [row]);
         let swing = state.swing.as_ref().expect("a swing");
         // 1000 ms less its fade of 200 ms.

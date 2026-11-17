@@ -17,6 +17,7 @@ pub mod deathblow_sync_position;
 pub mod line_of_sight;
 pub mod reach;
 pub mod swing;
+pub mod swing_row;
 #[cfg(test)]
 pub(crate) mod tests_support;
 pub mod turn_toward;

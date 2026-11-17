@@ -7,7 +7,7 @@ use crate::scripting::performer::weapons::Blow;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use effects::Pose;
-use paragon_core::game::swing::{CombatAnimTable, SwingEvents};
+use paragon_core::game::swing::SwingEvents;
 use std::time::Duration;
 
 pub(crate) mod clips;
@@ -85,7 +85,6 @@ pub struct Performer {
     /// Its cast clips' events by row (`cast_events`: 7, 9, 10).
     pub cast_events: HashMap<i32, [Option<f32>; 3]>,
     pub dual_wield: bool,
-    swing_pick: paragon_core::game::performing::SwingPick,
     /// The override layer playing over what it does (a hit's flinch, anim_base 103): its node, when it
     /// began and its length (`additive_animations`).
     flinch: Option<(AnimationNodeIndex, f32, f32)>,
@@ -146,7 +145,6 @@ impl Performer {
             swing_events: HashMap::default(),
             cast_events: HashMap::default(),
             dual_wield: false,
-            swing_pick: Default::default(),
             flinch: None,
             layers: None,
             kinds: Default::default(),
@@ -205,26 +203,6 @@ impl Performer {
     /// The next of a small generator (xorshift), for the picks the engine makes with rand().
     pub(super) fn random(&mut self) -> u32 {
         paragon_core::game::performing::xorshift(&mut self.rng)
-    }
-
-    /// The row of a swing's clip (`CombatAnimTable::PickAnimation` 0x00A3B0D0, the picker 0x00A3AFE0, lib-agent-2 anim2-hits): of the
-    /// table's rows for the swing's merged result (`paragon_core::game::combat::attack::swing::swing_key`: 1 a hit, 3 a miss, 9 a backstab, or the forced
-    /// result) and the hands that landed (`mask`: 1 the main hand's, 2 the off hand's, 3 both, and for every creature that does
-    /// not dual wield, which takes the rows of either hand: [`CombatAnimTable::animations_for`]), at random, never the one it
-    /// last swung for the same key (with more than two, nor the one before it). The pool is the table's, whatever clips the
-    /// creature has: a row it has no clip for plays Attack v1 (`0x006A41A0`'s fallback to row 107, DAOLib dev/ANIMATION.md). An
-    /// empty pool (a dual wielder's mask of 0 finds no row) answers the table's row 0's animation (0x00A3B0C6,
-    /// `CombatAnimTable::no_rows_animation`), played as any row is. The draws are the C runtime's `rand()` (0x008E6A8E, called
-    /// at 0x00A3B057 and 0x00A3B06E), the world's shared stream.
-    pub(super) fn pick_swing(
-        &mut self,
-        table: &CombatAnimTable,
-        result: i32,
-        mask: u8,
-        random: &mut paragon_core::random::Randoms,
-    ) -> i32 {
-        self.swing_pick
-            .pick_non_repeating(table, result, mask, || random.crt_rand())
     }
 
     /// A move's cycle, where the creature is already moving (a move retargeted, a path found again): from a standstill

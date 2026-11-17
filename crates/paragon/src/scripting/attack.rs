@@ -355,12 +355,6 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
         performer.swing_events.get(&node).cloned()
     }
 
-    fn pick_swing(&mut self, random: &mut paragon_core::random::Randoms, result: i32, mask: u8) -> i32 {
-        let table = combat_anims(self.install);
-        let Body { performer, .. } = self.attacker();
-        performer.pick_swing(table, result, mask, random)
-    }
-
     fn built_dual_wield(&self) -> bool {
         self.performer().dual_wield
     }

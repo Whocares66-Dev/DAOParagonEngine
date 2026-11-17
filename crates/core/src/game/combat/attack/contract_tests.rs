@@ -352,6 +352,66 @@ fn p3_a_swing_lasts_the_clip_less_its_blend_or_the_scripts_duration() {
     assert_eq!(result_heard(&mut s, a), SUCCESSFUL);
 }
 
+/// Property 3 (`CSSubActionHandler::Swing` 0x007A87C0 asks `CombatAnimTable::PickNonRepeating` 0x00A3AFE0 for the row of
+/// table 104 under the key of the merged result and the hands that struck, and plays that row's AttackerAnimation): a
+/// forced hit plays one of the table's hit rows and a forced miss its miss row; and over a run of hits the attacker
+/// never plays the row it played last, the key having three.
+#[test]
+fn p3_a_swing_plays_a_row_of_the_table_for_its_result_and_never_the_same_row_twice_running() {
+    use crate::game::swing::{NO_LIST_ANSWER, SWING_TABLE};
+    /// The table's WeaponWield of a main hand's row and of an off hand's.
+    const MAIN_HAND: i32 = 1;
+    const OFF_HAND: i32 = 2;
+    /// A result no swing of this test has, and the animation of the off hand's row for it: the row makes the key's
+    /// hands field two bits wide, as the game's table is (`ComputeColumnWidths` 0x00A3AE10).
+    const BACKSTAB: i32 = 9;
+    const OFF_HAND_ROW: i32 = 399;
+    /// The animations of the table's three hit rows and of its one miss row.
+    const HIT_ROWS: [i32; 3] = [301, 302, 303];
+    const MISS_ROW: i32 = 310;
+    /// The swings of the run of hits.
+    const SWINGS: usize = 12;
+    let mut table = crate::test_support::TableRows::default().float(crate::TABLE_APPEARANCE, "PerSpace", ANY, 0.35);
+    let mut ids = vec![NO_LIST_ANSWER];
+    let rows = HIT_ROWS
+        .map(|row| (MAIN_HAND, row, HIT))
+        .into_iter()
+        .chain([(MAIN_HAND, MISS_ROW, RESULT_MISS), (OFF_HAND, OFF_HAND_ROW, BACKSTAB)]);
+    for (hand, animation, result) in rows {
+        let id = ids.len() as i32;
+        ids.push(id);
+        table = table
+            .int(SWING_TABLE, "WeaponWield", id, hand)
+            .int(SWING_TABLE, "AttackerResult", id, result)
+            .int(SWING_TABLE, "AttackerAnimation", id, animation);
+    }
+    let (mut s, a, t) = fight(CLOSE);
+    let table: &'static crate::test_support::TableRows = Box::leak(Box::new(table.ids(SWING_TABLE, &ids)));
+    s.data = Some(table);
+    let body = s.fighters.get_mut(&a).unwrap();
+    for row in HIT_ROWS.into_iter().chain([MISS_ROW]) {
+        body.clips.insert(row, CLIP);
+    }
+    // The clip of one attack command of the forced result, the command run to its end.
+    let swung = |s: &mut Stage, forced: i32| {
+        s.fighters.get_mut(&a).unwrap().played.clear();
+        attack(s, a, t, forced);
+        until_swing(s, a);
+        let played = s.fighters[&a].played.clone();
+        until_ended(s, a);
+        assert_eq!(played.len(), 1, "one clip a swing: {played:?}");
+        played[0]
+    };
+    let mut last = None;
+    for _ in 0..SWINGS {
+        let row = swung(&mut s, HIT);
+        assert!(HIT_ROWS.contains(&row), "a hit plays a hit's row, not {row}");
+        assert_ne!(Some(row), last, "the same row twice running");
+        last = Some(row);
+    }
+    assert_eq!(swung(&mut s, RESULT_MISS), MISS_ROW);
+}
+
 /// Property 4 (`CCCreature::OnAnimEventAttackImpact` 0x006A6230 takes the main hand's record for an event not named
 /// with "Left"; `CCCreature::RaiseAttackImpact` 0x006A6080 queues the event with `AIMaster::AddEventDeltaTime`): at the
 /// clip's attack-impact event ATTACK_IMPACT (29) is queued, not run, to the attacker: creator and object 0 the

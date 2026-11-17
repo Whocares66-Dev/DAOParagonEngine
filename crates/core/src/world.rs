@@ -181,6 +181,8 @@ pub struct World {
     pub game_mode_controller: crate::game_modes::game_mode_controller::GameModeController,
     /// The creatures' melee rings and who holds their places (melee_ring.rs).
     pub melee: crate::game::combat::melee_ring::Rings,
+    /// The swings' animation table and each attacker's last pick from it (combat/attack/swing_row.rs).
+    pub swing_rows: crate::game::combat::attack::swing_row::CombatAnimPicker,
     /// The area's script triggers and their outlines in x and y, as the host read them from its layout (the area's +0x1C0
     /// triggers, `CCTrigger::SetLocation` 0x0079B6B0; the containment 0x00799130): what a creature's regions are sought
     /// among (aoe.rs `regions_at`), each frame and inside `SetActive` (`RefreshTriggerMembership` 0x006B2F70).
@@ -594,6 +596,7 @@ impl Default for World {
             interface: Default::default(),
             game_mode_controller: Default::default(),
             melee: Default::default(),
+            swing_rows: Default::default(),
             triggers: Vec::new(),
             path_blockers: HashMap::new(),
             destroyed: Vec::new(),
