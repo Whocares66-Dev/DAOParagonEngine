@@ -177,12 +177,11 @@ pub fn apply(
     // The light lists' limits, set again by the level (`SetGraphicsDetailLevel` 0x00458EB0 calls the graphics' slot +0x14
     // at 0x00458FF4, `ApplyLightQuality` 0x00528450 -> `ApplySceneLightQuality` 0x005272F0 -> `ApplyQuality` 0x00462210).
     // A figure's choice and an effect's light follow with the next frame; a level mesh keeps the lamps it was given at
-    // the load (world/level.rs `level_choice`, chosen once) until the area is loaded again.
-    if let Some(mut lights) = lights {
-        let limits = paragon_core::rendering::light_group::apply_quality(detail);
-        if lights.limits != limits {
-            lights.limits = limits;
-        }
+    // the load (world/level/lights.rs `level_choice`, chosen once) until the area is loaded again.
+    if let Some(mut lights) = lights
+        && lights.scene.manager.graphics_detail() != detail
+    {
+        lights.scene.manager.set_graphics_detail(detail);
     }
     if definitions.0.detail() != detail {
         definitions.0.set_detail(detail);

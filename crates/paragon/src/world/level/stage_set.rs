@@ -3,7 +3,9 @@
 use crate::render::material::{DefaultTextures, static_mesh::DaoStatic};
 use crate::render::state::Sampler;
 use crate::world::level::layout::variant_told;
-use crate::world::level::lights::{LevelBody, ObjectLighting, area_look, level_choice, room_lights};
+use crate::world::level::lights::{
+    LevelBody, LevelChoice, ObjectLighting, RoomsLights, SceneLights, area_look, room_lights,
+};
 use crate::world::level::loader::{Cache, Loader};
 use crate::world::level::{Install, MaterialDefinitions, bevy_space, quat, room_names};
 use bevy::math::Rect;
@@ -11,7 +13,6 @@ use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{LevelLayout, Room};
-use paragon_core::rendering::light_group::apply_quality;
 
 /// A level drawn as a set beside the area (the party picker's stage, gui_picker_stage.rs): the figures' lights in Bevy's
 /// space (position, reach, colour) and the layout's ambient, for the figures the set is lit by; and what the stage's scene
@@ -162,8 +163,20 @@ pub(crate) fn spawn_stage_set(
         ))
         .id();
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
-    // The stage's light manager's lists' limits (its constructor 0x00464BE0, `ApplyQuality` 0x00462210).
-    let limits = apply_quality(crate::render::shadow::graphics_detail());
+    // The stage's light manager (its constructor 0x00464BE0), its rooms' lights joined, its lists' capacities by the
+    // graphics detail (`ApplyQuality` 0x00462210). Its own sun is none: the area's shows.
+    let scene = SceneLights::new(
+        crate::render::shadow::graphics_detail(),
+        paragon_core::rendering::lights::sun::SceneLayout::None,
+        Vec::new(),
+        RoomsLights {
+            lamps: &loader.lamps,
+            fills: &[],
+            probes: &loader.probes,
+            ambients: &[],
+            light_vis,
+        },
+    );
     for (room_name, room) in rooms.iter() {
         let room_id = id_of(room_name);
         let (at, turn) = room.transform();
@@ -248,19 +261,13 @@ pub(crate) fn spawn_stage_set(
                     let handle = loader.unskinned(&handle);
                     let centre = matrix.transform_point3((low + high) * 0.5);
                     let radius = (high - low).length() * 0.5;
-                    let (lamps, probe) = level_choice(
-                        &loader.lamps,
-                        &loader.probes,
-                        &light_vis,
-                        LevelBody {
-                            centre,
-                            radius,
-                            room: room_id,
-                            kind: paragon_core::rendering::light_choice::RENDERABLE_MESH,
-                            owner_prop: false,
-                        },
-                        limits,
-                    );
+                    let LevelChoice { lamps, probe, .. } = scene.level_choice(LevelBody {
+                        centre,
+                        radius,
+                        room: room_id,
+                        kind: paragon_core::rendering::lights::manager::RENDERABLE_MESH,
+                        owner_prop: false,
+                    });
                     let lighting = ObjectLighting {
                         lamps,
                         // As the area's room meshes: no ambient (see there).

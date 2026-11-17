@@ -7,8 +7,8 @@ use crate::render::vfx::emitter::EmitterSim;
 use crate::render::vfx::start::BoundShape;
 use bevy::prelude::*;
 use paragon_core::physics::object_node::{ExportValue, NodeField, get_export_value};
-use paragon_core::rendering::effect_light::{LightSim, drive_lights};
 use paragon_core::rendering::emitter::tag;
+use paragon_core::rendering::lights::effect::{LightSim, drive_lights};
 use paragon_core::rendering::visual_effect::{PhaseClip, channel_value};
 use std::sync::Arc;
 

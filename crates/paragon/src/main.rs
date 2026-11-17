@@ -434,8 +434,7 @@ fn main() -> AppExit {
         render::cloth::ClothPlugin,
         render::trees::TreesPlugin,
         camera::CameraFadePlugin,
-        render::figure_light::FigureLightPlugin,
-        render::lamp_flicker::LampFlickerPlugin,
+        render::lights::SceneLightsPlugin,
         world::room_anim::RoomAnimationPlugin,
     ))
     .insert_resource(render::grade::AreaGradeSetting(area_grade))

@@ -43,7 +43,7 @@ pub(crate) mod start;
 use crate::audio::effect_sounds::{EffectSounds, effect_sounds};
 use crate::render::vfx::emitter::fill::QuadBudget;
 use crate::render::vfx::emitter::{Lcg, simulate_emitters};
-use crate::render::vfx::lights::light_meshes;
+use crate::render::vfx::lights::light_effects;
 use crate::render::vfx::materials::fog_to_materials;
 use crate::render::vfx::playing::advance_effects;
 use crate::render::vfx::projectile::land_projectiles;
@@ -87,7 +87,7 @@ impl Plugin for VfxPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (simulate_emitters, light_meshes, effect_sounds)
+                (simulate_emitters, light_effects, effect_sounds)
                     .after(TransformSystems::Propagate)
                     .after(crate::camera::CameraFadeSystems),
             )

@@ -1,0 +1,618 @@
+//! The scene's lights in the frame: the draw's side of core's light manager (`paragon_core::rendering::lights`), which
+//! holds the rules; here are the Bevy systems that hand it what it asks of the host and bind what it gives.
+//!
+//! Each frame, in order (as `TickScene` 0x0052A090 and `Renderer::DrawVisible` 0x0045BDB0 run it):
+//! 1. [`prepare_lights`]: the manager is told the controlled creature's place and the focus room's dynamic shadow, and
+//!    prepares the frame (the frame stamp, the shadows' way, the sun); the lights' waves step;
+//! 2. [`light_figures`]: each figure a camera sees is chosen for once, as one body (a model of class `character` has
+//!    one light state, 0x00568590), from its meshes' bounds, its room and its light subset; its registers go into each of
+//!    its meshes' materials;
+//! 3. [`light_level_meshes`]: while the level has dynamic lights (an effect's), each level mesh a camera sees has its
+//!    dynamic group chosen, and its dynamic register bound on a copy of its material while a light is held;
+//! 4. [`flicker_statics`]: the static meshes' instance rows take their lamps' flicker (their lamps were chosen as the
+//!    level loaded, world/level/lights.rs).
+
+use crate::render::material::TakesDynamicLight;
+use crate::render::material::character::{DaoCharacter, DaoCharacterParams};
+use crate::render::material::static_mesh::{DaoStatic, PointLight, set_static_instance_colours, static_instance_feeds};
+use crate::render::render_path::{PathMaterials, Vanilla};
+use crate::vector::{ToCore, ToGlam};
+use crate::world::level::lights::LevelLights;
+use crate::world::level::{LevelRoot, creature_spawn::DrawnAs, hero::Player};
+use bevy::camera::primitives::Aabb;
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use paragon_core::rendering::lights::node::Body;
+use paragon_core::rendering::lights::state::{LightState, LitBy, Registers};
+use paragon_core::rendering::lights::subset::light_subset_of;
+
+pub struct SceneLightsPlugin;
+
+impl Plugin for SceneLightsPlugin {
+    fn build(&self, app: &mut App) {
+        // After the cameras' culling and before the lights' (which marks visible what only a shadow sees): the meshes a
+        // camera draws this frame, as the engine's visible list.
+        app.add_systems(
+            PostUpdate,
+            prepare_lights
+                .after(TransformSystems::Propagate)
+                .before(bevy::light::SimulationLightSystems::UpdateDirectionalLightCascades),
+        )
+        .add_systems(
+            PostUpdate,
+            (light_figures, light_level_meshes, flicker_statics)
+                .chain()
+                .after(prepare_lights)
+                .after(bevy::camera::visibility::VisibilitySystems::CheckVisibility)
+                .before(bevy::light::SimulationLightSystems::CheckLightVisibility),
+        );
+    }
+}
+
+/// A figure's light state (one for its whole model, `ObjectBlueprint::Instantiate` 0x00568590), on the figure.
+#[derive(Component, Default)]
+pub struct FigureLit(LightState);
+
+/// A level mesh's light state, kept while effects' lights may reach it.
+#[derive(Component, Default)]
+pub struct LevelLit(LightState);
+
+/// The light subset index a cut set on an actor's model (`Actor::SetModelPlace` 0x007CF450, core's
+/// `lights::subset::CutActorSubset`): the figure is shaded by it in place of the one under where it stands, until the
+/// cut lets the actor go. -1 is none.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldSubset(pub i32);
+
+/// The room a cut gave the model of a figure of its own (`EC::Cutscene::Actor::UpdateRoom` 0x007D06C0 through
+/// `Object::SetRoom` 0x00548D50): the figure's lights are chosen by it in place of the room under where it stands.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldRoom(pub i32);
+
+/// A mesh drawn with an effect's light: its own copy of its material while lit, and the shared one it had, put back
+/// when no effect's light reaches it.
+#[derive(Component)]
+pub struct EffectLit<M: Material> {
+    shared: Handle<M>,
+    own: Handle<M>,
+}
+
+/// `PrepareFrame` (0x00462360) and the controllers' update: the controlled creature's place is the scene's player
+/// position (`CCCreature::OnPositionChanged` 0x006B5EF0 -> `SetPlayerPosition` 0x005387B0); the focus room is the room
+/// of the controlled creature (`CCObject::UpdateControlledRoom` 0x00697930), or of the cutscene's camera while one plays
+/// (`GameModeCutscene::Update` 0x00692C60); then the frame is prepared and every light's wave steps.
+pub(crate) fn prepare_lights(
+    lights: Option<ResMut<LevelLights>>,
+    script: Option<Res<crate::scripting::ScriptWorld>>,
+    cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
+    creatures: Query<(&Transform, &crate::scripting::ScriptObject)>,
+    time: Res<Time>,
+) {
+    let Some(mut lights) = lights else { return };
+    let lights = &mut *lights;
+    let controlled = script
+        .as_ref()
+        .map(|s| paragon_core::game::party::selection::controlled(&s.0))
+        .and_then(|id| creatures.iter().find(|(_, o)| o.0 == id))
+        .map(|(t, _)| t.translation);
+    let ground = crate::movement::ground::current();
+    let camera = cutscenes
+        .as_ref()
+        .and_then(|c| c.playing.as_ref())
+        .and_then(|p| p.camera)
+        .map(|(eye, _, _)| eye.core());
+    let focus = controlled.and_then(|at| {
+        let place = paragon_core::rendering::shadow_partition::focus_place(at.core(), camera);
+        let room = ground.as_ref()?.room_at(place.to_array())?;
+        lights.shadow_rooms.get(&room).copied()
+    });
+    let manager = &mut lights.scene.manager;
+    if let Some(at) = controlled {
+        manager.set_player_position(at.core());
+    }
+    manager.prepare_frame(focus);
+    manager.advance_flicker(time.delta_secs());
+}
+
+/// A figure's meshes as the frame finds them: their bounds in the level's space, and whether a camera draws any.
+#[derive(Default)]
+struct FigureMeshes {
+    meshes: Vec<Entity>,
+    spheres: Vec<(Vec3, f32)>,
+    seen: bool,
+}
+
+/// `ChooseForMoving` (0x00464560) for each figure a camera draws this frame, and `LightState::Fill` (0x0046B260) into
+/// its meshes' materials. A figure no camera draws keeps its held lights as they were until it is seen again.
+fn light_figures(
+    mut commands: Commands,
+    lights: Option<Res<LevelLights>>,
+    grid: Option<Res<crate::movement::walk::Grid>>,
+    script: Option<Res<crate::scripting::ScriptWorld>>,
+    time: Res<Time>,
+    roots: Query<&GlobalTransform, With<LevelRoot>>,
+    parents: Query<&ChildOf>,
+    mut figures: Query<
+        (
+            &Transform,
+            Option<&crate::scripting::ScriptObject>,
+            Option<&HeldSubset>,
+            Option<&HeldRoom>,
+            Option<&mut FigureLit>,
+        ),
+        Or<(With<DrawnAs>, With<Player>)>,
+    >,
+    meshes: Query<(
+        Entity,
+        &PathMaterials,
+        Option<&MeshMaterial3d<DaoCharacter>>,
+        &GlobalTransform,
+        &Aabb,
+        &ViewVisibility,
+    )>,
+    mut materials: ResMut<Assets<DaoCharacter>>,
+) {
+    let (Some(lights), Ok(root)) = (lights, roots.single()) else {
+        return;
+    };
+    let to_level = root.affine().inverse();
+    let mut by_figure: HashMap<Entity, FigureMeshes> = HashMap::default();
+    for (entity, path, _, global, aabb, seen) in &meshes {
+        if !matches!(path.vanilla, Vanilla::Character(_)) {
+            continue;
+        }
+        // The figure the mesh is a part of: the creature (or the hero) it is, or is under.
+        let Some(figure) = std::iter::once(entity)
+            .chain(parents.iter_ancestors(entity))
+            .find(|e| figures.contains(*e))
+        else {
+            continue;
+        };
+        let part = by_figure.entry(figure).or_default();
+        part.meshes.push(entity);
+        // The mesh's bounding sphere in the level's space, its radius not scaled by the node's matrix (0x00A24A0C).
+        let centre = to_level.transform_point3(global.transform_point(Vec3::from(aabb.center)));
+        part.spheres.push((centre, Vec3::from(aabb.half_extents).length()));
+        part.seen |= seen.get();
+    }
+    let ground = crate::movement::ground::current();
+    let manager = &lights.scene.manager;
+    let dt = time.delta_secs();
+    for (figure, part) in by_figure {
+        // Only what a camera draws this frame (0x0045BE65).
+        if !part.seen {
+            continue;
+        }
+        let Ok((transform, object, held_subset, held_room, lit)) = figures.get_mut(figure) else {
+            continue;
+        };
+        let at = transform.translation;
+        let room = ground.as_ref().and_then(|g| match (held_room, object, &script) {
+            (Some(held), ..) => Some(held.0),
+            (None, Some(object), Some(script)) => g.room_of(&script.0, object.0),
+            _ => g.room_at(at.to_array()),
+        });
+        let subset = light_subset_of(held_subset.map(|h| h.0), || {
+            grid.as_ref().and_then(|g| g.0.light_subset(at.truncate().core()))
+        });
+        let body = sphere_about(&part.spheres, room);
+        let registers = match lit {
+            Some(mut lit) => {
+                manager.choose_for_figure(&mut lit.0, &body, subset, dt);
+                lit.0.registers(|id| manager.light(id))
+            }
+            None => {
+                let mut state = LightState::default();
+                manager.choose_for_figure(&mut state, &body, subset, dt);
+                let registers = state.registers(|id| manager.light(id));
+                commands.entity(figure).insert(FigureLit(state));
+                registers
+            }
+        };
+        for mesh in part.meshes {
+            let Ok((_, path, bound, ..)) = meshes.get(mesh) else {
+                continue;
+            };
+            let Vanilla::Character(vanilla) = &path.vanilla else {
+                continue;
+            };
+            let mut handles = vec![vanilla.clone()];
+            if let Some(bound) = bound
+                && bound.0 != *vanilla
+            {
+                handles.push(bound.0.clone());
+            }
+            for handle in handles {
+                fill_figure(&mut materials, &handle, &registers, &lights, root);
+            }
+        }
+    }
+}
+
+/// One body about a figure's meshes' spheres: the object's world bounding sphere, which `BoundsOf` (0x00462520) takes for
+/// a state of the whole model (+0x21C).
+fn sphere_about(spheres: &[(Vec3, f32)], room: Option<i32>) -> Body {
+    let (low, high) = spheres
+        .iter()
+        .fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(l, h), (c, _)| {
+            (l.min(*c), h.max(*c))
+        });
+    let centre = (low + high) * 0.5;
+    let radius = spheres.iter().map(|(c, r)| c.distance(centre) + r).fold(0.0, f32::max);
+    Body {
+        centre: centre.core(),
+        radius,
+        room,
+    }
+}
+
+/// The irradiance of a state with no probe: `Math::Matrix4x4f::GetZero`'s (0x004D33C0) zero matrix, thrice
+/// (0x0046B859-0x0046B8F2).
+const NO_IRRADIANCE: [f32; 48] = [0.0; 48];
+/// The ambient register's w (`FLD1` at 0x0046B2B0).
+const AMBIENT_W: f32 = 1.0;
+
+/// A held light's registers in Bevy's world space: its place and reach, and its colour.
+fn registers_of(lit: &LitBy, root: &GlobalTransform) -> [Vec4; 2] {
+    let place = root.transform_point(lit.place.glam());
+    [place.extend(lit.reach), Vec4::from_array(lit.colour)]
+}
+
+/// `LightState::Fill` (0x0046B260) into a figure's material: the static lights' registers, the registers past them
+/// zero; the first dynamic light's (the material binds one, registers 9 and 11); the sun; the ambient's w 1 (a figure
+/// holds no ambient light: `ChooseLightsOf` 0x00465587 asks for none); the probe's irradiance and cube, or zero and the
+/// black cube. A material whose registers are already these is left unchanged.
+fn fill_figure(
+    materials: &mut Assets<DaoCharacter>,
+    handle: &Handle<DaoCharacter>,
+    registers: &Registers,
+    lights: &LevelLights,
+    root: &GlobalTransform,
+) {
+    let Some(material) = materials.get(handle) else { return };
+    let mut params: DaoCharacterParams = material.params.clone();
+    params.ambient.w = AMBIENT_W;
+    params.light_position_reach = [Vec4::ZERO; 4];
+    params.light_color = [Vec4::ZERO; 4];
+    let statics: Vec<PointLight> = registers
+        .statics
+        .iter()
+        .map(|lit| {
+            let [position, colour] = registers_of(lit, root);
+            PointLight {
+                position: position.truncate(),
+                reach: position.w,
+                colour: colour.truncate(),
+            }
+        })
+        .collect();
+    params.set_lights(&statics);
+    params.dynamic_light = registers
+        .dynamic
+        .first()
+        .map_or([Vec4::ZERO; 2], |lit| registers_of(lit, root));
+    params.sun_color = Vec4::from_array(registers.sun.colour);
+    params.sun_direction = crate::coords::to_bevy(registers.sun.direction.glam())
+        .normalize_or_zero()
+        .extend(1.0);
+    let probe = registers.probe.and_then(|id| lights.scene.probe_index(id));
+    let irradiance = probe
+        .and_then(|i| lights.probes.get(i))
+        .map_or(&NO_IRRADIANCE, |p| &p.irradiance);
+    for (row, v) in params.irradiance.iter_mut().zip(irradiance.as_chunks().0) {
+        *row = Vec4::from_array(*v);
+    }
+    let cube = probe
+        .and_then(|i| lights.probe_cubes.get(i))
+        .unwrap_or(&lights.black_cube)
+        .clone();
+    let changed = params.ambient != material.params.ambient
+        || params.light_position_reach != material.params.light_position_reach
+        || params.light_color != material.params.light_color
+        || params.misc != material.params.misc
+        || params.dynamic_light != material.params.dynamic_light
+        || params.sun_color != material.params.sun_color
+        || params.sun_direction != material.params.sun_direction
+        || params.irradiance != material.params.irradiance
+        || cube != material.reflection;
+    if changed && let Some(mut material) = materials.get_mut(handle) {
+        material.params = params;
+        material.reflection = cube;
+    }
+}
+
+/// `ChooseForLevel` (0x00464310) for each level mesh a camera draws, while the level has dynamic lights: its dynamic
+/// group chosen each frame, the first held light bound on its own copy of its material (registers 9 and 11), and the
+/// shared material put back when it holds none. Its static lamps, probe and ambient are its instance row's, chosen as
+/// the level loaded (world/level/lights.rs `level_choice`).
+fn light_level_meshes(
+    mut commands: Commands,
+    lights: Option<Res<LevelLights>>,
+    time: Res<Time>,
+    roots: Query<&GlobalTransform, With<LevelRoot>>,
+    mut meshes: Query<(
+        Entity,
+        &MeshMaterial3d<DaoStatic>,
+        &GlobalTransform,
+        &Aabb,
+        &ViewVisibility,
+        Option<&crate::world::rooms::RoomMember>,
+        Option<&mut LevelLit>,
+        Option<&EffectLit<DaoStatic>>,
+    )>,
+    mut materials: ResMut<Assets<DaoStatic>>,
+) {
+    let (Some(lights), Ok(root)) = (lights, roots.single()) else {
+        return;
+    };
+    let manager = &lights.scene.manager;
+    let any_dynamic = !manager
+        .list(paragon_core::rendering::lights::manager::ListKind::LevelDynamic)
+        .is_empty();
+    let to_level = root.affine().inverse();
+    let dt = time.delta_secs();
+    for (entity, material, global, aabb, seen, room, lit, effect_lit) in &mut meshes {
+        if !seen.get() || (!any_dynamic && lit.is_none()) {
+            continue;
+        }
+        // A copy put aside by another change of the mesh's material is let go.
+        let effect_lit = match effect_lit {
+            Some(own) if own.own == material.0 => Some(own),
+            Some(own) => {
+                materials.remove(&own.own);
+                commands.entity(entity).remove::<EffectLit<DaoStatic>>();
+                None
+            }
+            None => None,
+        };
+        let centre = to_level.transform_point3(global.transform_point(Vec3::from(aabb.center)));
+        let body = Body {
+            centre: centre.core(),
+            radius: Vec3::from(aabb.half_extents).length() * global.scale().max_element(),
+            room: room.map(|r| r.0),
+        };
+        let registers = match lit {
+            Some(mut lit) => {
+                manager.choose_for_level(&mut lit.0, &body, None, true, false, dt);
+                lit.0.registers(|id| manager.light(id))
+            }
+            None => {
+                let mut state = LevelLit::default();
+                manager.choose_for_level(&mut state.0, &body, None, true, false, dt);
+                let registers = state.0.registers(|id| manager.light(id));
+                commands.entity(entity).insert(state);
+                registers
+            }
+        };
+        let light = registers.dynamic.first().map(|lit| registers_of(lit, root));
+        bind_dynamic_light(&mut commands, &mut materials, entity, material, effect_lit, light);
+    }
+}
+
+/// A level mesh's dynamic register on its own copy of its material: made when a light is first held, changed as the
+/// light changes, and let go (the shared material put back) when it holds none.
+fn bind_dynamic_light<M: TakesDynamicLight>(
+    commands: &mut Commands,
+    materials: &mut Assets<M>,
+    entity: Entity,
+    material: &MeshMaterial3d<M>,
+    lit: Option<&EffectLit<M>>,
+    light: Option<[Vec4; 2]>,
+) {
+    match (light, lit) {
+        (Some(light), Some(lit)) => {
+            if materials.get(&lit.own).is_some_and(|m| m.dynamic_light() != light)
+                && let Some(mut m) = materials.get_mut(&lit.own)
+            {
+                m.set_dynamic_light(light);
+            }
+        }
+        (Some(light), None) => {
+            let Some(mut own) = materials.get(&material.0).cloned() else {
+                return;
+            };
+            own.set_dynamic_light(light);
+            let own = materials.add(own);
+            commands.entity(entity).insert((
+                MeshMaterial3d(own.clone()),
+                EffectLit {
+                    shared: material.0.clone(),
+                    own,
+                },
+            ));
+        }
+        (None, Some(lit)) => {
+            commands
+                .entity(entity)
+                .insert(MeshMaterial3d(lit.shared.clone()))
+                .remove::<EffectLit<M>>();
+            materials.remove(&lit.own);
+        }
+        (None, None) => {}
+    }
+}
+
+/// The colour registers of the level's static meshes that a flickering lamp feeds (their rows of the instance buffer,
+/// the lamps of their registers in order): each lamp's colour times its flicker (`LightState::Fill` 0x0046B260). Lightmaps
+/// do not flicker: they are baked.
+fn flicker_statics(lights: Option<Res<LevelLights>>) {
+    let Some(lights) = lights else { return };
+    let flickers = |i: usize| lights.lamp(i).is_some_and(|lamp| lamp.flicker.variation > 0.0);
+    if !(0..lights.lamp_count()).any(flickers) {
+        return;
+    }
+    let manager = &lights.scene.manager;
+    let flicker_of = |i: usize| {
+        lights
+            .scene
+            .lamp_id(i)
+            .and_then(|id| manager.light(id))
+            .and_then(|light| light.point())
+            .map_or(1.0, |point| point.flicker)
+    };
+    for (row, fed_by) in static_instance_feeds() {
+        if !fed_by.iter().any(|&i| flickers(i)) {
+            continue;
+        }
+        let colours: Vec<Vec4> = fed_by
+            .iter()
+            .take(4)
+            .map(|&i| {
+                lights
+                    .lamp(i)
+                    .map_or(Vec4::ZERO, |lamp| (lamp.colour * flicker_of(i)).extend(1.0))
+            })
+            .collect();
+        set_static_instance_colours(row, &colours);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::level::lights::LevelLamp;
+    use paragon_core::rendering::lights::choice::Fade;
+    use paragon_core::rendering::lights::manager::Flicker;
+
+    fn lamp(x: f32) -> LevelLamp {
+        LevelLamp {
+            at: Vec3::new(x, 0.0, 0.0),
+            colour: Vec3::splat(3.0),
+            radius: 10.0,
+            version: 0,
+            is_static: true,
+            room: None,
+            flicker: Flicker::default(),
+        }
+    }
+
+    /// A level of one figure lamp beside the origin, its root, and the frame's choice as `Renderer::DrawVisible`
+    /// (0x0045BDB0) runs it: no device, no window.
+    fn level() -> App {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .insert_resource(LevelLights::of_fills(vec![lamp(1.0)], 3))
+            .add_systems(Update, (prepare_lights, light_figures).chain());
+        app.world_mut().spawn((LevelRoot, GlobalTransform::default()));
+        app
+    }
+
+    /// Fixture: a figure's material, its registers empty.
+    fn character() -> DaoCharacter {
+        use crate::render::state::Draw;
+        use bevy::render::render_resource::{CompareFunction, Face};
+        DaoCharacter {
+            params: DaoCharacterParams::default(),
+            decal: default(),
+            tint_mask: default(),
+            normal_map: default(),
+            specular_mask: default(),
+            noise: default(),
+            reflection: default(),
+            emissive: default(),
+            emotions_mask0: default(),
+            emotions_mask1: default(),
+            emotions_normal: default(),
+            age_normal: default(),
+            brow_stubble: default(),
+            brow_stubble_normal: default(),
+            gore: default(),
+            remote_decal: default(),
+            state: Draw {
+                depth_test: true,
+                depth_write: true,
+                depth_compare: CompareFunction::LessEqual,
+                cull: Some(Face::Back),
+                blend: None,
+                color_write_mask: 0xF,
+                depth_bias: 0,
+                slope_bias: 0,
+                alpha_test: None,
+            },
+            order: 0.0,
+            after_opaque: false,
+        }
+    }
+
+    /// A figure with one mesh at the origin, in the camera's visible list or out of it.
+    fn figure(app: &mut App, seen: ViewVisibility) -> Entity {
+        let material = app.world_mut().resource_mut::<Assets<DaoCharacter>>().add(character());
+        app.world_mut()
+            .spawn((
+                Player,
+                Transform::default(),
+                GlobalTransform::default(),
+                PathMaterials {
+                    vanilla: Vanilla::Character(material),
+                    instance: None,
+                },
+                Aabb::from_min_max(Vec3::splat(-0.5), Vec3::splat(0.5)),
+                seen,
+            ))
+            .id()
+    }
+
+    fn frame(app: &mut App, seconds: f32) {
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(seconds));
+        app.update();
+    }
+
+    fn held(app: &App, figure: Entity) -> Option<Vec<(Fade, f32)>> {
+        let lit = app.world().get::<FigureLit>(figure)?;
+        let [_, statics, ..] = lit.0.held();
+        Some(statics.slots().iter().map(|s| (s.fade, s.weight())).collect())
+    }
+
+    /// `DrawVisible` (0x0045BDB0, 0x0045BE65): only a figure a camera draws is chosen for, in the very frame it comes
+    /// into view (its first choice at once, in full); one out of view keeps what it held, its fades not run.
+    #[test]
+    fn a_figure_is_chosen_only_while_a_camera_draws_it() {
+        let mut app = level();
+        let seen = figure(&mut app, ViewVisibility::VISIBLE);
+        let never = figure(&mut app, ViewVisibility::HIDDEN);
+        frame(&mut app, 0.0);
+        assert_eq!(held(&app, seen), Some(vec![(Fade::Held, 1.0)]));
+        assert!(held(&app, never).is_none());
+        *app.world_mut().get_mut::<ViewVisibility>(seen).unwrap() = ViewVisibility::HIDDEN;
+        frame(&mut app, 0.1);
+        assert_eq!(
+            held(&app, seen),
+            Some(vec![(Fade::Held, 1.0)]),
+            "out of view: as it was"
+        );
+        *app.world_mut().get_mut::<ViewVisibility>(never).unwrap() = ViewVisibility::VISIBLE;
+        frame(&mut app, 0.1);
+        assert_eq!(
+            held(&app, never),
+            Some(vec![(Fade::Held, 1.0)]),
+            "chosen the frame it is seen"
+        );
+    }
+
+    /// `LightState::Fill` (0x0046B260): the held static light's place and reach (the radius) and its colour times its
+    /// weight go into the figure's material; the registers past it are zero; with no probe, zero irradiance and the
+    /// black cube; the ambient's w is 1.
+    #[test]
+    fn a_figures_registers_go_into_its_material() {
+        let mut app = level();
+        let seen = figure(&mut app, ViewVisibility::VISIBLE);
+        frame(&mut app, 0.0);
+        let Some(PathMaterials {
+            vanilla: Vanilla::Character(handle),
+            ..
+        }) = app.world().get::<PathMaterials>(seen)
+        else {
+            panic!("a figure's material")
+        };
+        let material = app.world().resource::<Assets<DaoCharacter>>().get(handle).unwrap();
+        let params = &material.params;
+        assert_eq!(params.light_position_reach[0], Vec4::new(1.0, 0.0, 0.0, 10.0));
+        assert_eq!(params.light_color[0].truncate(), Vec3::splat(3.0));
+        assert_eq!(params.light_position_reach[1], Vec4::ZERO);
+        assert!(params.irradiance.iter().all(|row| *row == Vec4::ZERO));
+        assert_eq!(params.ambient.w, AMBIENT_W);
+        assert_eq!(material.reflection, app.world().resource::<LevelLights>().black_cube);
+    }
+}

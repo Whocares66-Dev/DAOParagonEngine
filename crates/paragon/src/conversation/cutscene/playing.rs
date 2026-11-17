@@ -722,7 +722,7 @@ impl Playing {
     /// actor advanced through it (`Actor::Advance` 0x007DA1E0); then what the whole of it shows: the camera, and the frame
     /// effects live at t. An actor's state carries from one step to the next: its place and turn are what the actions last set.
     /// At its end each actor's room is found again where it has none or the step moved it (0x007DD770, core's
-    /// `step::step_update_room`); a figure of the cut's own is lit by that room (`figure_light::HeldRoom`, set in `update`).
+    /// `step::step_update_room`); a figure of the cut's own is lit by that room (`render::lights::HeldRoom`, set in `update`).
     ///
     /// Left:
     /// - The time since the time before that `Step` hands `Advance` with each time (`*it - previous`, 0x007DD673, the

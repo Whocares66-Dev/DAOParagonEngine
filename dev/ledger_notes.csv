@@ -186,7 +186,7 @@ gog,decision,note
 0x004517c0,not-needed,"Direct3D render-target restore/bind, Umbra cell and commander plumbing: Bevy's shadow pass and Paragon's every-caster test replace it"
 0x004517d0,replaced,render/shadow.rs: a map with no object in its slice is the identity's and empty; no HasCasters query
 0x004517e0,not-needed,"Direct3D render-target restore/bind, Umbra cell and commander plumbing: Bevy's shadow pass and Paragon's every-caster test replace it"
-0x004517f0,not-needed,"Direct3D render-target restore/bind, Umbra cell and commander plumbing: Bevy's shadow pass and Paragon's every-caster test replace it"
+0x004517f0,replaced,Partition::Invalidate: the restart of a map's smoothing; render/shadow.rs `fit` forgets a view's last bounds when core's shadow_partition::camera_jumped (SetCamera 0x00452960) says its camera jumped
 0x00451800,replaced,render/shadow.rs: the maps exist by graphics detail (Quality(None) at detail 0) and PARAGON_NO_SUN_SHADOWS; no runtime enable flag
 0x00451820,replaced,render/shadow.rs: the maps exist by graphics detail (Quality(None) at detail 0) and PARAGON_NO_SUN_SHADOWS; no runtime enable flag
 0x00451830,not-needed,getters of partition state for the D3D draw loop and Umbra frame stamps: Bevy's cascades hold their own
@@ -215,7 +215,7 @@ gog,decision,note
 0x00451d00,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
 0x004522e0,replaced,"Math::CollisionObject::operator=: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00452910,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
-0x00452960,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
+0x00452960,replaced,"ShadowMaps::SetCamera: its jump test is core's shadow_partition::camera_jumped; the camera's place and clips are Bevy's view, which render/shadow.rs `fit` reads each frame"
 0x00452cb0,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
 0x00452e10,not-needed,"Renderer::IPartitionUmbraCommander::EnsureInstance: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x00452e90,replaced,"ResolveCasterVisibility asks Umbra (Camera::resolveVisibility, with the commander that marks the slice's casters) which objects the slice's light camera sees; Umbra is a closed library Paragon does not link: the casters are the spheres the light camera meets (core light_camera.rs, the frustum SetUpLightCamera 0x00452F90 sets; render/shadow.rs), occlusion and cells not taken into account"
@@ -440,19 +440,15 @@ gog,decision,note
 0x00461b30,replaced,"Renderer::FBRenderTargetResource::AdoptShared: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
 0x00461c00,replaced,"Renderer::FBRenderTargetResource::Create: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
 0x00461e10,replaced,"Renderer::FBTextureResource::Create: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
-0x00461f10,replaced,Renderer::LightList::SetLimits: stores the list's two caps; Paragon's per-figure lamp choice keeps four slots (render/figure_light.rs)
+0x00461f10,replaced,"Renderer::LightList::SetLimits: core's lights::manager::ListKind::capacity gives a list's capacity from the graphics detail the manager holds (set_graphics_detail), read at each choice"
 0x00461f20,not-needed,Renderer::AdvanceLightGroupFades: Forwarding thunk to LightList::AdvanceFades; the fades are ported with the light manager (tri-lights).
-0x00461f40,replaced,"MarkChanged bumps the lights-changed stamp; Paragon re-chooses every frame from the current lamps, so it keeps no stamp (render/figure_light.rs)."
-0x00461f60,replaced,MarkLayoutChanged bumps the layout stamp the cutscene player raises; Paragon has no per-state stamp and re-chooses each frame (render/figure_light.rs).
-0x00461f80,replaced,NextFrame bumps the frame stamp that limits ChooseForMoving to once a frame; light_figures runs once a frame (render/figure_light.rs).
 0x00461fa0,replaced,"Math::Vector4f::operator=: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00461fd0,replaced,"Math::Vector4f::UnitW: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00462010,replaced,"Math::Vector4f::ScaledXYZ: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
-0x00462060,replaced,"Math::Vector4f::NormalizedXYZ: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
+0x00462060,replaced,"Math::Vector4f::NormalizedXYZ: folded into core's lights::sun::shadow_direction, the way from a room's shadow place to the player over its four-lane length"
 0x00462180,replaced,"Math::Vector4f::Vector4f: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x004621a0,replaced,"Math::VectorUA4f::VectorUA4f: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
-0x004621d0,not-needed,"ScoreGreater is stored in each list but never called; the sort is LightBefore (0x00461EB0), which figure_light.rs `choose` follows."
-0x004622c0,replaced,"LightSubsetOf gives the walk grid subset under a figure; figure_light.rs reads the grid cell directly (SunShare); the cutscene byte that clears it (CutscenePlayer +0x28) is not read, see the report."
+0x004621d0,not-needed,"ScoreGreater is stored in each list but never called; the rank is LightBefore (0x00461EB0), core's lights::choice::ranks_before."
 0x004622f0,not-needed,vector at-or-empty accessor.
 0x00462320,not-needed,"LightGroup::SlotAt accessor (only the tree probe walker calls it, see UpdateLightProbe)."
 0x004628a0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
@@ -469,14 +465,12 @@ gog,decision,note
 0x004633a0,not-needed,"General::SafePointerList<Renderer::ObjectNodeLightReference>::`scalar deleting destructor': Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
 0x00463790,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
 0x004637b0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
-0x00464200,not-needed,"ChooseForPoint: the forest's call (mask 8, probes, room -1) picks the best-scoring probe as figure_light.rs nearest_probe does for a figure; its one tree consumer's result is read by no shader, so no tree uses it."
+0x00464200,not-needed,"ChooseForPoint: the forest's call (mask 8, probes, room -1) picks the best-scoring probe as core's lights::manager does for a figure's probe group; its one tree consumer's result is read by no shader, so no tree uses it."
 0x00464960,not-needed,swap-remove on the list's vector.
 0x00464a30,not-needed,constructor.
-0x00464a50,replaced,"Renderer::LightList::Insert: appends a light reference unless that node is already in the list; the lamp set of render/figure_light.rs is built once per level from the layout's lamps, so it holds each once (AddLights 0x00464E30 adds only statistics counters beyond this)"
+0x00464a50,replaced,"Renderer::LightList::Insert: appends a light reference unless that node is already in the list; the lamp set of render/lights.rs is built once per level from the layout's lamps, so it holds each once (AddLights 0x00464E30 adds only statistics counters beyond this)"
 0x00464b50,not-needed,LightList::Erase finds a reference by light and swap-removes it: container upkeep of the lists Paragon replaces with Vec.
-0x00464be0,not-needed,"LightManagerDefault constructor: the lists, stamps and the shadow direction starting at (0, 0, -1) (core light.rs ShadowDirection::default)."
-0x00464e30,replaced,"AddLights sorts an object's lights into the six lists by kind and affect domain; Paragon builds its lamp, fill and probe lists once at level load (world/level/lights.rs room_lights, LevelLights) and the effect lights in render/vfx/lights.rs."
-0x00465190,replaced,RemoveLights takes an object's lights out of the lists; the level's are fixed and an effect's light is dropped with its entity (render/vfx/lights.rs).
+0x00464be0,not-needed,"LightManagerDefault constructor: the lists, stamps and the shadow direction starting at (0, 0, -1) (core's lights::manager::LightManager::new)."
 0x004655a0,not-needed,"camera object plumbing, submission queue and unread fields (+0x138 never written in the shipped game, +0x13C is the sky time read by sky.rs): Bevy's camera components replace the class"
 0x004655b0,replaced,Bevy's Camera viewport and window resize; pixel-aspect factor is camera/projection.rs's PixelAspect (the only part of ApplyViewport the picture shows)
 0x00465600,replaced,Bevy's Camera viewport and window resize; pixel-aspect factor is camera/projection.rs's PixelAspect (the only part of ApplyViewport the picture shows)
@@ -591,11 +585,11 @@ gog,decision,note
 0x0046b1e0,replaced,"SetDefaultProbeCube loads default_blackcubemap.dds for a state with no probe; LevelLights.black_cube (world/level.rs, 0x0046B80F-0x0046B8F9)."
 0x0046b920,not-needed,constructor.
 0x0046bae0,not-needed,destructor.
-0x0046baf0,replaced,"ProvideLightParams hands the 0xD0-byte light register block to the material; the DaoCharacter material carries the same registers (render/figure_light.rs, material.rs)."
-0x0046bb30,replaced,ProvideLightProbeCube hands the state's cube handle to the material (smpCubemap0); DaoCharacter takes the probe's cube (render/figure_light.rs).
-0x0046bb70,not-needed,Renderer::LightState::Reset: clears a per-object light slot array before a choice; figure_light.rs builds each frame's choice fresh
-0x0046bb80,replaced,"LightState::SetSun stores the sun direction and colour at +0x60/+0x70; the sun registers of DaoCharacterParams, set by SunShare (render/figure_light.rs)."
-0x0046bc40,replaced,ProvideLightProbeIrradiance copies the probe's three irradiance matrices into the shader constants; DaoCharacterParams holds them (render/figure_light.rs).
+0x0046baf0,replaced,"ProvideLightParams hands the 0xD0-byte light register block to the material; the DaoCharacter material carries the same registers (render/lights.rs, material.rs)."
+0x0046bb30,replaced,ProvideLightProbeCube hands the state's cube handle to the material (smpCubemap0); DaoCharacter takes the probe's cube (render/lights.rs).
+0x0046bb70,not-needed,Renderer::LightState::Reset: clears a per-object light slot array before a choice; render/lights.rs builds each frame's choice fresh
+0x0046bb80,replaced,"LightState::SetSun stores the sun direction and colour at +0x60/+0x70; the sun registers of DaoCharacterParams, set by SunShare (render/lights.rs)."
+0x0046bc40,replaced,ProvideLightProbeIrradiance copies the probe's three irradiance matrices into the shader constants; DaoCharacterParams holds them (render/lights.rs).
 0x0046be70,replaced,SetShaderControlBooleans picks shader variants by whether each static light slot and the sun are present; the ported shader runs its lights at zero colour for an empty slot (render/material/character.rs DaoCharacter).
 0x0046c440,not-needed,LightState_Complete: the constructor plus three fields and two shared Vector4 arrays' sizes.
 0x0046c4f0,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
@@ -3142,7 +3136,7 @@ gog,decision,note
 0x005272a0,not-needed,"Eclipse::IGraphics::~IGraphics: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
 0x005272b0,not-needed,"Eclipse::IGraphics::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
 0x005272d0,replaced,Eclipse::UpdateAndRenderLoadingGUITask::WaitUntilFinished: UpdateAndRenderLoadingGUITask: the loading screen drawn every 66 ms on a thread while the level loads: Bevy keeps drawing the frame while the load runs on its own threads (ui/loadscreen.rs).
-0x005272f0,not-needed,ApplySceneLightQuality hands a scene its detail-level light capacities; Paragon starts at one detail (render/figure_light.rs STATIC_LIGHTS) and reads the options once.
+0x005272f0,not-needed,ApplySceneLightQuality hands a scene its detail-level light capacities; the options menu sets the manager's detail (ui/options_menu.rs, core's LightManager::set_graphics_detail).
 0x00527310,replaced,the camera's ClearColor in Bevy
 0x00527320,not-needed,"console and debug overlay, debug geometry, display-mode enumeration, movie player getter and the cutscene flag (read nowhere in the draw): none has a use here"
 0x00527520,replaced,"Bevy's world, cameras and entities: scenes are level roots, models spawn through Paragon's loader, off-screen scenes are ui/portrait.rs and ui/paperdoll.rs cameras; world-visible switch not ported (a full-screen GUI scene hiding the world is on the list below)"
@@ -3189,7 +3183,6 @@ gog,decision,note
 0x00528100,not-needed,GuiMovieRef::GuiMovieRef: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x00528170,replaced,"Bevy's world, cameras and entities: scenes are level roots, models spawn through Paragon's loader, off-screen scenes are ui/portrait.rs and ui/paperdoll.rs cameras; world-visible switch not ported (a full-screen GUI scene hiding the world is on the list below)"
 0x00528380,replaced,"GuiMovieSet::Advance: GuiMovieSet, the ordered set of open movie records (ordered by layer, found by view): Paragon's Movies list in ui/gui.rs, drawn in order by GlobalZIndex."
-0x00528450,not-needed,ApplyLightQuality re-applies the capacities on a detail change at run time; Paragon reads the options once.
 0x005284e0,replaced,PARAGON_SCREENSHOT and the remote screenshot (bevy's screenshot); numbered TGA dump not needed
 0x0052865b,left,"Eclipse::IGraphicsInternal::DisplayMovies: the byte at +0x154 is written only by RequestScreenshot (0x00527F90, when its deferred or hide-interface argument is set) and cleared by EndFrame (0x00528BB0); the screenshot key's message is made by TakeScreenshotMessage::TakeScreenshotMessage (0x00650CE0) with its first field 0 and its handler (0x00642050) passes that field as both arguments (PUSH EAX twice, 0x0064290C and 0x0064290D), so the key never sets it and the interface stays in the picture; only a message read from a stream could."
 0x005287b0,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
@@ -3510,7 +3503,7 @@ gog,decision,note
 0x0053c770,not-needed,"constructor, copy or assignment: plumbing"
 0x0053c850,not-needed,GetName adjustor: the node's blueprint name; debug naming.
 0x0053c860,not-needed,GetExportValue forwards to the exporter (editor).
-0x0053c870,replaced,"ObjectNodePointLight::Reach: the lamp's reach, +0x1B0; render/figure_light.rs uses the lamp's radius as the reach in the score and in the fill"
+0x0053c870,replaced,"ObjectNodePointLight::Reach: the lamp's reach, +0x1B0; render/lights.rs uses the lamp's radius as the reach in the score and in the fill"
 0x0053c8d0,not-needed,ObjectNodePointLight::BlueprintFlag: read in LightManagerDefault::AddLights (0x00464E30) only to pick which statistics counter is raised; both branches insert the light alike
 0x0053c8e0,replaced,the probe's cube handle; LevelProbe.cube.
 0x0053c8f0,replaced,the probe's red irradiance matrix; LevelProbe.irradiance.
@@ -3561,7 +3554,7 @@ gog,decision,note
 0x0053d0c0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
 0x0053d110,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
 0x0053d130,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
-0x0053d150,replaced,"ObjectNodeLight::SetRoom stores the room id and room on the light and its children; a lamp's or probe's room is its .rml's (LevelLamp.room, LevelProbe.room), the room test is figure_light.rs room_passes."
+0x0053d150,replaced,"ObjectNodeLight::SetRoom stores the room id and room on the light and its children; a lamp's or probe's room is its .rml's (LevelLamp.room, LevelProbe.room), the room test is render/lights.rs room_passes."
 0x0053d4e0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
 0x0053d520,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
 0x0053d5a0,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
@@ -5682,7 +5675,7 @@ gog,decision,note
 0x005d6610,replaced,"CClientExoApp::UpdateSoundListener: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d6b50,replaced,CClientExoApp::RunScriptOnControlledCreature: Runs a named script on the controlled creature with the area as its context (CVirtualMachine::RunScript): the remote control's and the debug console's runscript; Paragon has no console.
 0x005d6c20,not-needed,CClientExoApp::RemakeTreeBounds: Rebuilds the area's chunk manager tree bounds after the tree option changes: trees are drawn from baked geometry (render/trees.rs).
-0x005d6d10,replaced,RefreshAreaCreatureLightSubsets re-reads every creature's cell light subset after the party is placed; figure_light.rs reads the grid under each figure every frame.
+0x005d6d10,replaced,RefreshAreaCreatureLightSubsets re-reads every creature's cell light subset after the party is placed; render/lights.rs reads the grid under each figure every frame.
 0x005d6d90,not-needed,"ModuleInfo::ModuleInfo: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x005d6f60,not-needed,"ModuleInfo::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x005d6f70,not-needed,"ModuleInfo::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -7825,7 +7818,7 @@ gog,decision,note
 0x0069e3a0,not-needed,UnequipItemMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0069e3e0,not-needed,SwitchWeaponSetMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0069e420,not-needed,SwitchWeaponSetMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
-0x0069e550,replaced,"SetLightSubsetIndex stores the index if the visual accepts it, on each position change; figure_light.rs queries the grid each frame (no cache)."
+0x0069e550,replaced,"SetLightSubsetIndex stores the index if the visual accepts it, on each position change; render/lights.rs queries the grid each frame (no cache)."
 0x0069e680,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
 0x0069e720,replaced,"CCCreature::EventStringHasPlayHit: a string find for ""|PlayHit"" on a clip event; the app's audio reads its events (audio/creature_sound.rs)"
 0x0069e7b0,replaced,CCCreature::GetHandWeaponSoundMaterial: the hand weapon's sound material: audio/creature_sound.rs materials() reads the same tables
@@ -7949,7 +7942,7 @@ gog,decision,note
 0x006a4d50,replaced,"Gff4::Block::ReadUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x006a4f00,replaced,"LoadFromCreatureTemplate reads a creature template's appearance fields and its Equip_ItemList into the appearance: DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) does the same from the template (Character.cpp Equip_ItemList), used for cut actors made from a CreatureResRef."
 0x006a52c3,left,"CCCreature::UpdateInteractionMarker: the three inputs are the exe's: +0xA10 by UpdateSelectedTargetMarker (0x00712700, the common attack target), +0x42D by SetHighlighted (UpdateHighlightedObject 0x0070D6E0, glow hover) and force the highlight key's IsDown passed by GameModeExplore::UpdateInteractionMarkers (0x0070D340), which calls the slot only in the explore and combat modes, so nothing is evaluated or destroyed outside them."
-0x006a5490,replaced,UpdateLightSubsetIndex reads the cell's light subset at the creature and stores it; figure_light.rs reads the grid cell under the figure when it lights it.
+0x006a5490,replaced,UpdateLightSubsetIndex reads the cell's light subset at the creature and stores it; render/lights.rs reads the grid cell under the figure when it lights it.
 0x006a5ad0,replaced,CCCreature::MakeBodyfallSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
 0x006a5b00,replaced,CCCreature::MakeAbilityCastSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
 0x006a5b70,not-needed,"CCCreature::OnAnimEventWeaponBlocked: plays the weapon-blocked effect (vfx 8) at a clip event; effects, the app's"
@@ -15629,3 +15622,4 @@ gog,decision,note
 0x00770a10,replaced,CameraControllerExplore::IsHostileTargetInCentre: folded into CameraController::keep_in_view (crates/core/src/camera/controller.rs); the hostile targets are the host's list (Party::hostile_targets).
 0x0079f2c0,replaced,"EffectMatcher::IsSync: the matcher's test is the closure of Functions::remove_sync_effects in crates/core/src/game/effects/sync_pair.rs, which asks sync_pair::is_sync of each effect."
 0x0079f4f0,replaced,"CGameEffect::IsHolderCreator: one comparison of the effect's creator with its holder, written where it is asked: sync_pair::partner and sync_pair::take_holder in crates/core/src/game/effects/sync_pair.rs."
+0x004d4750,replaced,"Math::Vector4f::SubHomogeneous: folded into core's lights::sun::shadow_direction (the player less a room's shadow place, both points)"

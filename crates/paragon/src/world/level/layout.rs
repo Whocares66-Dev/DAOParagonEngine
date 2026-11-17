@@ -1,11 +1,11 @@
 //! The level's load: every room of its layout, each room's placed models and lamps, spawned under the root.
 
-use crate::render::lamp_flicker::LampSlot;
 use crate::render::material::{DefaultTextures, static_mesh::DaoStatic};
 use crate::render::render_path::{AreaLight, AreaLook, PathMaterials, Vanilla};
 use crate::render::state::Sampler;
 use crate::world::level::lights::{
-    LevelBody, LevelLights, ObjectLighting, area_look, best_ambient, lamp_flicker, level_choice, room_lights,
+    LevelBody, LevelChoice, LevelLights, ObjectLighting, RoomsLights, SceneLights, area_look, light_subsets,
+    room_lights, scene_layout,
 };
 use crate::world::level::loader::{Cache, Loader};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
@@ -17,7 +17,6 @@ use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Index, LevelLayout, Room};
-use paragon_core::rendering::light_group::apply_quality;
 use std::f32::consts::FRAC_PI_2;
 use std::time::Instant;
 
@@ -66,13 +65,12 @@ pub fn spawn_level(
         Res<GameDir>,
     ),
     mut characters: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
-    (mut flows, mut lavas, mut clouds, mut vistas, mut distortions, mut wave_seed): (
+    (mut flows, mut lavas, mut clouds, mut vistas, mut distortions): (
         ResMut<Assets<crate::render::material::water::DaoFlowingWater>>,
         ResMut<Assets<crate::render::material::water::DaoLava>>,
         ResMut<Assets<crate::render::material::sky::DaoClouds>>,
         ResMut<Assets<crate::render::material::terrain::DaoVista>>,
         ResMut<Assets<crate::render::material::distortion::DaoDistortion>>,
-        ResMut<crate::render::lamp_flicker::RandomWaveSeed>,
     ),
     mut images: ResMut<Assets<Image>>,
     mut bounds: ResMut<LevelBounds>,
@@ -80,8 +78,9 @@ pub fn spawn_level(
 ) {
     let started = Instant::now();
     let _phase = daolib_sys::profile::phase("spawn_level (self)");
-    // The light manager's lists' limits, set by its constructor (0x00464BE0) through `ApplyQuality` (0x00462210).
-    let limits = apply_quality(crate::render::shadow::graphics_detail());
+    // The light manager's lists' capacities by the graphics detail (its constructor 0x00464BE0 through `ApplyQuality`
+    // 0x00462210).
+    let detail = crate::render::shadow::graphics_detail();
     let mut loader = Loader {
         install: &install.0,
         shared: install.0.clone(),
@@ -244,32 +243,46 @@ pub fn spawn_level(
     // Every room's lamps and ambient light first: an object near a room's edge is lit by the next
     // room's lamps as well. A room whose layout has no ambient light takes the level's commonest.
     let mut fills = Vec::new();
-    let ambients: Vec<Option<Vec3>> = rooms
+    let ambients: Vec<(Option<Vec3>, Option<i32>)> = rooms
         .iter()
         .map(|(name, room)| {
             let id = room_ids
                 .get(&name.strip_suffix(".rml").unwrap_or(name).to_ascii_lowercase())
                 .copied();
-            room_lights(&install.0, room, id, &mut loader.lamps, &mut fills, &mut loader.probes)
+            (
+                room_lights(&install.0, room, id, &mut loader.lamps, &mut fills, &mut loader.probes),
+                id,
+            )
         })
         .collect();
     let mut counted: HashMap<[u32; 3], (usize, Vec3)> = HashMap::default();
-    for ambient in ambients.iter().flatten() {
+    for ambient in ambients.iter().filter_map(|(a, _)| a.as_ref()) {
         counted
             .entry(ambient.to_array().map(f32::to_bits))
             .or_insert((0, *ambient))
             .0 += 1;
     }
     let commonest = counted.values().max_by_key(|(n, _)| *n).map_or(Vec3::ZERO, |(_, a)| *a);
-    let override_ambient = std::env::var_os("PARAGON_AMBIENT").is_some();
-    // What a flagged object's ambient group holds: the level's one best ambient light (below), whatever its room.
-    let prop_ambient = if override_ambient {
-        area.ambient
-    } else {
-        best_ambient(ambients.iter().flatten().copied()).unwrap_or(Vec3::ZERO)
-    };
+    // PARAGON_AMBIENT: its colour in place of the room layouts' own, the props' ambient light's too.
+    let override_ambient = std::env::var_os("PARAGON_AMBIENT").is_some().then_some(area.ambient);
+    // The scene's light manager, the rooms' layout models' lights joined to it.
+    let room_ambients: Vec<(Vec3, Option<i32>)> = ambients.iter().filter_map(|(a, id)| a.map(|a| (a, *id))).collect();
+    let scene = SceneLights::new(
+        detail,
+        level_layout
+            .as_ref()
+            .map_or(paragon_core::rendering::lights::sun::SceneLayout::None, scene_layout),
+        level_layout.as_ref().map_or_else(Vec::new, light_subsets),
+        RoomsLights {
+            lamps: &loader.lamps,
+            fills: &fills,
+            probes: &loader.probes,
+            ambients: &room_ambients,
+            light_vis,
+        },
+    );
     info!("level ambient (the commonest of the room layouts'): {commonest:?}");
-    if !override_ambient {
+    if override_ambient.is_none() {
         area.ambient = commonest;
     }
     if let Some((direction, _)) = loader.look.sun {
@@ -287,23 +300,6 @@ pub fn spawn_level(
         // The maps' own gates are that Update's: a camera (0x0045392D) and bits 1 and 2 of the flags at 0x00C1E7E4 (0x00453935,
         // 0x0045393D; the options' `Quality`, shadow.rs).
         commands.spawn((crate::render::shadow::vanilla_sun(Vec3::NEG_Z), ChildOf(world)));
-    }
-    // A lamp with an IntensityVariation above 0 flickers (render/lamp_flicker.rs): its entity holds the one factor the
-    // shaders' registers read.
-    for (i, lamp) in loader.lamps.iter().enumerate() {
-        if let Some(flicker) = lamp_flicker(LampSlot::Lamp(i), lamp, &mut wave_seed) {
-            commands.spawn((
-                Name::new(format!("lamp {}", lamp.name)),
-                Transform::from_translation(lamp.at),
-                flicker,
-                ChildOf(world),
-            ));
-        }
-    }
-    for (i, fill) in fills.iter().enumerate() {
-        if let Some(flicker) = lamp_flicker(LampSlot::Fill(i), fill, &mut wave_seed) {
-            commands.spawn((Name::new(format!("fill {}", fill.name)), flicker, ChildOf(world)));
-        }
     }
     let (mut placed_count, mut drawn, mut ported) = (0usize, 0usize, 0usize);
     let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
@@ -475,19 +471,13 @@ pub fn spawn_level(
                     // The lamps and the probe in the chunk's room: a room's mesh is of the room whose .rml placed it
                     // (`CRoom::TakeInObjects` 0x005D2970 gives each model object of its placements the room, 0x005D2A24:
                     // `Object::SetRoom`, whose nodes keep the room's id), as its layout's lamps are.
-                    let (lamps, probe) = level_choice(
-                        &loader.lamps,
-                        &loader.probes,
-                        &light_vis,
-                        LevelBody {
-                            centre,
-                            radius,
-                            room: room_id,
-                            kind: paragon_core::rendering::light_choice::RENDERABLE_MESH,
-                            owner_prop,
-                        },
-                        limits,
-                    );
+                    let LevelChoice { lamps, probe, ambient } = scene.level_choice(LevelBody {
+                        centre,
+                        radius,
+                        room: room_id,
+                        kind: paragon_core::rendering::lights::manager::RENDERABLE_MESH,
+                        owner_prop,
+                    });
                     let lighting = ObjectLighting {
                         lamps,
                         // A room model's mesh is a level draw: ChooseForLevel (0x00464310, DAOLib dev/EFFECTS.md "What a draw
@@ -498,8 +488,12 @@ pub fn spawn_level(
                         // hanging lamp's bowl (PropAlpha1, prp_icicle) matches the game's to 3 of 255 with no ambient, and
                         // was neutral grey and twice as bright with the room's (#260). The group is the level's whole
                         // ambient list scored by `ObjectNodeAmbientLight::Score` (0x0053D040: no room, distance or size
-                        // test), capacity 1 (`ApplyQuality`, 0x00462210): [`best_ambient`].
-                        ambient: if owner_prop { prop_ambient } else { Vec3::ZERO },
+                        // test), capacity 1 (`ApplyQuality`, 0x00462210): the scene's choice.
+                        ambient: if owner_prop {
+                            override_ambient.unwrap_or(ambient)
+                        } else {
+                            Vec3::ZERO
+                        },
                         probe,
                         owner_prop,
                     };
@@ -576,22 +570,20 @@ pub fn spawn_level(
                         (l.min(Vec3::from_array(*p)), h.max(Vec3::from_array(*p)))
                     });
                     let centre = matrix.transform_point3((low + high) * 0.5);
-                    let (lamps, probe) = level_choice(
-                        &loader.lamps,
-                        &loader.probes,
-                        &light_vis,
-                        LevelBody {
-                            centre,
-                            radius: (high - low).length() * 0.5,
-                            room: room_id,
-                            kind: paragon_core::rendering::light_choice::RENDERABLE_CLOTH,
-                            owner_prop,
-                        },
-                        limits,
-                    );
+                    let LevelChoice { lamps, probe, ambient } = scene.level_choice(LevelBody {
+                        centre,
+                        radius: (high - low).length() * 0.5,
+                        room: room_id,
+                        kind: paragon_core::rendering::lights::manager::RENDERABLE_CLOTH,
+                        owner_prop,
+                    });
                     let lighting = ObjectLighting {
                         lamps,
-                        ambient: if owner_prop { prop_ambient } else { Vec3::ZERO },
+                        ambient: if owner_prop {
+                            override_ambient.unwrap_or(ambient)
+                        } else {
+                            Vec3::ZERO
+                        },
                         probe,
                         owner_prop,
                     };
@@ -666,19 +658,13 @@ pub fn spawn_level(
         })
         .collect();
     commands.insert_resource(LevelLights {
+        scene,
         lamps: loader.lamps.clone(),
         probes: loader.probes.clone(),
         fills: fills.clone(),
-        light_vis,
         shadow_rooms,
-        sun_occluded_char: level_layout
-            .as_ref()
-            .is_some_and(|l| l.chunked && l.sun_occluded_char == Some(true)),
-        sun_subsets: level_layout.as_ref().map_or_else(Vec::new, |l| l.light_subsets.clone()),
-        sun_char: loader.look.sun_char,
         probe_cubes,
         black_cube: loader.defaults.black_cube.clone(),
-        limits,
     });
     let cache = &loader.cache;
     info!(

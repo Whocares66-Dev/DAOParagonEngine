@@ -361,8 +361,8 @@ pub(super) fn release(
         let mut e = commands.entity(entity);
         e.try_remove::<Acting>()
             .try_remove::<CutHidden>()
-            .try_remove::<crate::render::figure_light::HeldSubset>()
-            .try_remove::<crate::render::figure_light::HeldRoom>()
+            .try_remove::<crate::render::lights::HeldSubset>()
+            .try_remove::<crate::render::lights::HeldRoom>()
             .try_insert(Released);
     }
     // Then each bound object in the order bound (`CutscenePlayer::~CutscenePlayer` 0x007E10A0 over +0xEC): its automatic
@@ -994,11 +994,7 @@ mod tests {
                 Vec3::ZERO.core(),
             );
             let entity = ecs
-                .spawn((
-                    Transform::default(),
-                    crate::render::figure_light::HeldSubset(HELD),
-                    Acting,
-                ))
+                .spawn((Transform::default(), crate::render::lights::HeldSubset(HELD), Acting))
                 .id();
             playing.actors[i].entity = Some(entity);
             playing.actors[i].object = Some(object);
@@ -1015,7 +1011,7 @@ mod tests {
         let unlisted = ecs.get::<crate::creature::lookat::ActorReset>(entities[1]).unwrap();
         assert!(listed.participant && !unlisted.participant);
         for e in entities {
-            assert!(ecs.get::<crate::render::figure_light::HeldSubset>(e).is_none());
+            assert!(ecs.get::<crate::render::lights::HeldSubset>(e).is_none());
         }
     }
 

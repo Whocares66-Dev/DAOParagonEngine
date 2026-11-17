@@ -23,7 +23,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::game::effects::held_pictures;
-use paragon_core::rendering::effect_light::LightSim;
+use paragon_core::rendering::lights::effect::LightSim;
 use paragon_core::rendering::visual_effect::{
     DURATION, EffectObjects, EffectRemoval, ItemModelObject, ModelOf, WearerModel, get_model_object, model_object_id,
 };
@@ -1122,7 +1122,6 @@ pub(crate) fn spawn_effect(
                     light.intensity_period,
                     light.intensity_period_delta,
                 ),
-                flicker: None,
                 intensity: 1.0,
             });
         }
@@ -1271,7 +1270,8 @@ mod tests {
     }
 
     /// `ObjectNodePointLightBlueprint::Instantiate` (0x0055FAC0) as an effect's light is made: the blueprint's colour
-    /// (`SetColor`, 0x0055FB0C), radius (0x0055FB11), domain and flicker values, its flicker 1.0 and no controller yet.
+    /// (`SetColor`, 0x0055FB0C), radius (0x0055FB11), domain and flicker values; its wave is made as it joins the scene
+    /// (render/vfx/lights.rs).
     #[test]
     fn an_effect_light_takes_its_blueprints_colour_radius_and_flicker() {
         let light = daolib_sys::EffectLight {
@@ -1316,7 +1316,6 @@ mod tests {
         assert_eq!(sim.domain, 1);
         assert_eq!(sim.wave, (0.2, 0.1, 0.05));
         assert_eq!((sim.intensity, sim.tint), (1.0, [1.0; 4]));
-        assert!(sim.flicker.is_none());
     }
 
     /// Fixture: a scale and a tint an effect gives its visual.

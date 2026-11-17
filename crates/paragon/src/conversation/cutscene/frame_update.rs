@@ -313,14 +313,14 @@ pub(super) fn update(
         if let (Some(entity), Some(held)) = (acted.entity, acted.subset.held) {
             commands
                 .entity(entity)
-                .try_insert(crate::render::figure_light::HeldSubset(held));
+                .try_insert(crate::render::lights::HeldSubset(held));
         }
         // The room `Actor::UpdateRoom` (0x007D06C0) gave the model of a figure of the cut's own, which nothing else gives one.
         let own = acted.figure || acted.object.is_none();
         if let (Some(entity), Some(room), true) = (acted.entity, acted.room, own) {
             commands
                 .entity(entity)
-                .try_insert(crate::render::figure_light::HeldRoom(room));
+                .try_insert(crate::render::lights::HeldRoom(room));
         }
     }
     let live: Vec<Vec<(usize, f32, f32)>> = (0..playing.actors.len()).map(|i| playing.weights(i)).collect();

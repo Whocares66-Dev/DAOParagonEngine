@@ -168,7 +168,7 @@ pub(super) fn drive_render_state(
     mut cutscenes: ResMut<Cutscenes>,
     mut reach: ResMut<crate::render::shadow::Reach>,
     effects: Option<ResMut<crate::render::frame::FrameEffects>>,
-    mut layout: ResMut<crate::render::figure_light::LightLayout>,
+    mut lights: Option<ResMut<crate::world::level::lights::LevelLights>>,
     mut kept: Local<Option<f32>>,
 ) {
     let mut effects = effects;
@@ -182,8 +182,9 @@ pub(super) fn drive_render_state(
         }
         // The teardown sets the light-subset switch back on (0x007E1752) and changes the light layout (`CutscenePlayer::Teardown`,
         // CALL 0x00461F60 at 0x007E1759).
-        layout.light_occlusion = true;
-        layout.stamp.mark_layout_changed();
+        if let Some(lights) = lights.as_mut() {
+            lights.scene.manager.end_cut();
+        }
     }
     if let Some(playing) = cutscenes.playing.as_mut().filter(|p| !p.render_loaded) {
         playing.render_loaded = true;
@@ -194,8 +195,9 @@ pub(super) fn drive_render_state(
         // The cut's start of play sets the light-subset switch to its CutsceneLightOcclusion (0x007E4294, the player's +0x28 from
         // field 5021, `CutscenePlayer::Load` 0x007E21DC) and changes the light layout (`CutscenePlayer::Update`, CALL 0x00461F60 at
         // 0x007E429C).
-        layout.light_occlusion = playing.cut.light_occlusion;
-        layout.stamp.mark_layout_changed();
+        if let Some(lights) = lights.as_mut() {
+            lights.scene.manager.begin_cut(playing.cut.light_occlusion);
+        }
     }
 }
 
@@ -238,15 +240,17 @@ mod tests {
         app.init_resource::<Cutscenes>()
             .init_resource::<crate::render::shadow::Reach>()
             .init_resource::<crate::render::frame::FrameEffects>()
-            .init_resource::<crate::render::figure_light::LightLayout>()
+            .insert_resource(crate::world::level::lights::LevelLights::of_fills(Vec::new(), 3))
             .add_systems(Update, drive_render_state);
-        let layout = |app: &App| app.world().resource::<crate::render::figure_light::LightLayout>().stamp;
-        let occlusion = |app: &App| {
-            app.world()
-                .resource::<crate::render::figure_light::LightLayout>()
-                .light_occlusion
+        let layout = |app: &App| {
+            let lights = app.world().resource::<crate::world::level::lights::LevelLights>();
+            lights.scene.manager.layout_stamp()
         };
-        let mut stamp = paragon_core::rendering::light_group::LayoutStamp::default();
+        let occlusion = |app: &App| {
+            let lights = app.world().resource::<crate::world::level::lights::LevelLights>();
+            lights.scene.manager.light_occlusion()
+        };
+        let mut stamp = layout(&app);
         let cut = Cutscene {
             shadow_radius: RANGE,
             enable_level_fbes: false,
@@ -255,7 +259,7 @@ mod tests {
         app.world_mut().resource_mut::<Cutscenes>().playing =
             Some(Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None));
         app.update();
-        stamp.mark_layout_changed();
+        stamp += 1;
         assert_eq!(layout(&app), stamp, "the cut's start of play changes the light layout");
         assert!(
             !occlusion(&app),
@@ -271,7 +275,7 @@ mod tests {
         );
         app.world_mut().resource_mut::<Cutscenes>().playing = None;
         app.update();
-        stamp.mark_layout_changed();
+        stamp += 1;
         assert_eq!(layout(&app), stamp, "the teardown changes it again");
         assert!(occlusion(&app), "the teardown turns the switch back on (0x007E1752)");
         assert_eq!(

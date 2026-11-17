@@ -150,8 +150,9 @@ impl Loader<'_> {
                 *rows = Vec4::from_array(*v);
             }
         }
-        // The lamps of its registers that flicker: render/lamp_flicker.rs gives the row their colours times the factor.
-        let fed_by = if lighting.lamps.iter().any(|&i| self.lamps[i].variation > 0.0) {
+        // The lamps of its registers that flicker: render/lights.rs `flicker_statics` gives the row their colours times
+        // the factor.
+        let fed_by = if lighting.lamps.iter().any(|&i| self.lamps[i].flicker.variation > 0.0) {
             lighting.lamps.clone()
         } else {
             Vec::new()

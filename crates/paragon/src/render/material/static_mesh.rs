@@ -124,7 +124,7 @@ impl StaticInstance {
 /// The buffer of every static mesh's [`StaticInstance`], found by the same handle in every [`DaoStatic`].
 pub const STATIC_INSTANCES: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("6c1d6d0a-2f5e-4d5b-9d0b-3a2d5c1e7f10");
 
-/// The rows, and which of them a flickering lamp feeds (render/lamp_flicker.rs: the lamps of its registers in order).
+/// The rows, and which of them a flickering lamp feeds (render/lights.rs `flicker_statics`: the lamps of its registers in order).
 struct InstanceTable {
     rows: Vec<StaticInstance>,
     feeds: Vec<(u32, Vec<usize>)>,
