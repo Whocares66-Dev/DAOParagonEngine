@@ -2810,6 +2810,11 @@ extern "C"
     } dl_fev_group_property_info;
     uint32_t dl_fev_group_property_count(const dl_fev *fev);
     int dl_fev_group_property(const dl_fev *fev, uint32_t at, dl_fev_group_property_info *out);
+    // The user properties of event `at` (core's fev::Event::properties), in file order, as the group's are given: `group`
+    // is the event's path. The exe reads them by name (`CContent_FMOD` slot +0x84, `UseMaxPlaybacksFix` in
+    // SoundEventInstance::Resolve 0x005BA530).
+    uint32_t dl_fev_event_property_count(const dl_fev *fev, uint32_t at);
+    int dl_fev_event_property(const dl_fev *fev, uint32_t at, uint32_t property, dl_fev_group_property_info *out);
 
     // The reverb presets of master_reverb.fev (core's fev::Reverb), in file order: the name and the
     // fourteen values (room, roomHF, roomRolloff, decayTime, decayHFRatio, reflections, reflectDelay, reverb,

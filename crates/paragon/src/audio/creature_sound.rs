@@ -240,6 +240,11 @@ pub fn start_event(
         debug!("sound: no event {path}");
         return Vec::new();
     };
+    // A `music` event outside the group `cutscene` does not resolve (0x005BAC30).
+    if !paragon_core::audio::sound_manager::resolves_in_its_group(event.path(), &event.event().category) {
+        debug!("sound: {what} {path} refused, a music event outside a cutscene");
+        return Vec::new();
+    }
     // Ambient VO beyond sound_settings row 1's limit is not started (the resolver, 0x005BA66C).
     if mixer.refuses_ambient_vo(path, &event.event().category, 0) {
         debug!(

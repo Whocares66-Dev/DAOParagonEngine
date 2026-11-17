@@ -217,6 +217,13 @@ mod ffi {
         pub fn dl_fev_definition_name(fev: *const Fev, at: u32) -> *const c_char;
         pub fn dl_fev_group_property_count(fev: *const Fev) -> u32;
         pub fn dl_fev_group_property(fev: *const Fev, at: u32, out: *mut dl_fev_group_property_info) -> i32;
+        pub fn dl_fev_event_property_count(fev: *const Fev, at: u32) -> u32;
+        pub fn dl_fev_event_property(
+            fev: *const Fev,
+            at: u32,
+            property: u32,
+            out: *mut dl_fev_group_property_info,
+        ) -> i32;
         pub fn dl_fev_entry(fev: *const Fev, definition: u32, entry: u32, out: *mut dl_fev_entry_info) -> i32;
         pub fn dl_fev_entry_bank(fev: *const Fev, definition: u32, entry: u32) -> *const c_char;
         pub fn dl_fev_entry_file(fev: *const Fev, definition: u32, entry: u32) -> *const c_char;
@@ -451,6 +458,20 @@ pub struct FevEvent {
     pub simple: bool,
     pub parameters: Vec<FevParameter>,
     pub layers: Vec<FevLayer>,
+    /// The event's user properties, by name, in file order.
+    pub properties: Vec<(String, FevPropertyValue)>,
+}
+
+impl FevEvent {
+    /// A user property as an integer (`CContent_FMOD::GetProperty`, slot +0x84: the value as a 32-bit word, which a
+    /// float gives as its bits); None where the event has none of the name, or it is a string.
+    pub fn property_integer(&self, name: &str) -> Option<i32> {
+        match &self.properties.iter().find(|(n, _)| n == name)?.1 {
+            FevPropertyValue::Integer(v) => Some(*v),
+            FevPropertyValue::Float(v) => Some(v.to_bits() as i32),
+            FevPropertyValue::Text(_) => None,
+        }
+    }
 }
 
 /// A sound definition's entry: a wave of a bank by its sample's index, or an oscillator or a silence.
@@ -531,6 +552,32 @@ pub struct FevReverb {
     pub hf_reference: f32,
     pub room_lf: i32,
     pub lf_reference: f32,
+}
+
+/// A user property's value by its type, core's `fev::Property::type`.
+fn property_value(info: &ffi::dl_fev_group_property_info) -> FevPropertyValue {
+    match info.kind {
+        0 => FevPropertyValue::Integer(info.integer),
+        1 => FevPropertyValue::Float(info.real),
+        _ => FevPropertyValue::Text(text(info.text)),
+    }
+}
+
+/// The user properties of event `at`, by name, in file order.
+fn event_properties(raw: *const ffi::Fev, at: u32) -> Vec<(String, FevPropertyValue)> {
+    (0..unsafe { ffi::dl_fev_event_property_count(raw, at) })
+        .filter_map(|i| {
+            let mut p = ffi::dl_fev_group_property_info {
+                group: std::ptr::null(),
+                name: std::ptr::null(),
+                kind: 0,
+                integer: 0,
+                real: 0.0,
+                text: std::ptr::null(),
+            };
+            (unsafe { ffi::dl_fev_event_property(raw, at, i, &mut p) } != 0).then(|| (text(p.name), property_value(&p)))
+        })
+        .collect()
 }
 
 impl Fev {
@@ -623,6 +670,7 @@ impl Fev {
                     simple: e.simple != 0,
                     parameters,
                     layers,
+                    properties: event_properties(raw, i),
                 })
             })
             .collect();
@@ -702,11 +750,7 @@ impl Fev {
                 (unsafe { ffi::dl_fev_group_property(raw, i, &mut p) } != 0).then(|| FevGroupProperty {
                     group: text(p.group),
                     name: text(p.name),
-                    value: match p.kind {
-                        0 => FevPropertyValue::Integer(p.integer),
-                        1 => FevPropertyValue::Float(p.real),
-                        _ => FevPropertyValue::Text(text(p.text)),
-                    },
+                    value: property_value(&p),
                 })
             })
             .collect();

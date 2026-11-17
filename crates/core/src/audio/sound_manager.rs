@@ -4,6 +4,19 @@ use crate::gui::GameMode;
 
 // --- The sound manager's rules over its event instances -----------------------------------------------------------------
 
+/// The category a music event is made in (the string at 0x00AFEC1C).
+const MUSIC_CATEGORY: &str = "music";
+/// The one group a `music` event may be played from as a sound (the string at 0x00AFEC68).
+const CUTSCENE_GROUP: &str = "cutscene";
+
+/// `SoundEventInstance::Resolve` (0x005BA530) refuses an event of the `music` category (0x005BABC3) whose group is not
+/// `cutscene` (0x005BABF8; the refusal at 0x005BAC30): the music plays through the theme, and a sound of it only as a
+/// cutscene's switch event. Both names are compared exactly. The group is the event's own, the folder its path names last.
+pub fn resolves_in_its_group(path: &str, category: &str) -> bool {
+    let group = path.rsplit('/').nth(1).unwrap_or("");
+    category != MUSIC_CATEGORY || group == CUTSCENE_GROUP
+}
+
 /// What `SoundEventInstance::Start`'s cutscene block (0x005BAD48..0x005BADF9) does to an event as it starts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CutsceneStart {

@@ -406,6 +406,11 @@ fn script_requests(
                     debug!("PlaySound: no event {event}");
                     continue;
                 };
+                // A `music` event outside the group `cutscene` does not resolve (0x005BAC30).
+                if !paragon_core::audio::sound_manager::resolves_in_its_group(e.path(), &e.event().category) {
+                    debug!("PlaySound: {event} refused, a music event outside a cutscene");
+                    continue;
+                }
                 let max = e.event().max_distance;
                 let mut ids = Vec::new();
                 for part in parts(&e, &[]) {

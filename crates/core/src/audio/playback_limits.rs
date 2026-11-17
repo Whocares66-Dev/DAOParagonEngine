@@ -22,6 +22,8 @@ pub fn limited_fade_out_ms(is_3d: bool, head_relative: bool, fade_out_ms: i32) -
 /// when the event's user property `UseMaxPlaybacksFix` is 1, instance +0xBF).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LimitedVoice {
+    /// The host's key for the instance, carried through the sort.
+    pub key: u64,
     /// Where it is (`GetPosition` 0x005B67A0, the content's 3-D position; the origin without content).
     pub at: Vec3,
     /// The event's maximum distance (instance +0x10).
@@ -61,7 +63,8 @@ const LIMIT_START_SLACK: f64 = 2.0;
 /// and the threshold distance 0.
 ///
 /// `group` is the engine's vector of the event's instances, and is left sorted nearest first, as the exe sorts its
-/// vector in place (so the next pass starts from this order); the orders are for indices of the sorted group. The sort
+/// vector in place (so the next pass starts from this order); the orders are for indices of the sorted group, whose
+/// [`LimitedVoice::key`] names the instance. The sort
 /// is the exe's own `std::sort` (`std::_Sort` 0x007C51D0, [`crate::msvc_sort`]), so which of two instances at exactly
 /// the same distance is nearer is the exe's: the group's order up to 32 instances, the introsort's beyond. The distance
 /// (instance +0xC4) is the square root of the squared offsets summed at the x87's double precision (0x005BC0E3..0x005BC0FD)
@@ -109,6 +112,7 @@ mod tests {
 
     fn limited(x: f32, playing: bool) -> LimitedVoice {
         LimitedVoice {
+            key: 0,
             at: Vec3::new(x, 0.0, 0.0),
             max_distance: 20.0,
             max_playbacks: 2,

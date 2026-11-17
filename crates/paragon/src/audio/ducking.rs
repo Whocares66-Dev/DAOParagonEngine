@@ -17,6 +17,8 @@
 //!   `SoundBank::event`, which compares paths ignoring ASCII case),
 //!   and by the music's track as it changes (0x005BCCD0) `OnExploreMusic` from when `main` sounds, `OnCombatMusic`
 //!   from when `combat` does, while the music's volume is above silence;
+//! - each category's ducking event (`audio_categories/CategoryDucking/<category>`) while one or more sounds of the
+//!   category are started (the counts are the mixer's, `paragon_core::audio::ducking::CategoryDucking`; 0x005BD486);
 //! - every event started as an instance, while its first voice sounds (`Mixer::on_start`, `SoundEventInstance::OnStart`
 //!   0x005B9170, which every start runs whatever plays it): a voice line's own (`bhm100_jowan/VO/36451_m`'s
 //!   `#duck:music,500,0,2000,-6`), the music's stingers, the cutscenes' sound actions (`arl100cs_sunset`'s own score ducks
@@ -25,9 +27,6 @@
 //! A duck reaches its category's direct children too, and one with no category name every category
 //! (`paragon_core::audio::categories::duck_gain`, 0x005C3A80). The duck's pitch is not kept (`paragon_core::audio::ducking::parse_duck_order`
 //! says why: no event the game plays has one).
-//!
-//! Not done: the `CategoryDucking` events by their counts (0x005BD486: each of the map at +0xF4 started while its count is
-//! above 0, stopped otherwise): what raises and lowers a count is unread (DAOLib dev/AUDIO.md, "Each mode change").
 
 use crate::audio::mixer::{Mixer, VoiceId};
 use crate::audio::soundbank::EventRef;
@@ -52,6 +51,8 @@ pub(crate) enum Source {
     /// An instance of an event the manager played (the game modes', the pause's and the music's ducking events), by its
     /// number in [`paragon_core::audio::music_ducks::MusicDucks`], and its path.
     Music(u32, &'static str),
+    /// A category's ducking event, by its path, which plays while its count is 1 or more.
+    Category(String),
     Event(VoiceId),
 }
 
@@ -66,27 +67,40 @@ pub struct DuckingPlugin;
 impl Plugin for DuckingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Ducking>()
-            .add_systems(Update, duck.after(crate::audio::music::MusicSystems));
+            .add_systems(Update, duck.before(crate::audio::music::MusicSystems));
     }
 }
 
+/// `SoundManager::UpdateDucking` (0x005BD220), first in the manager's update: the modes' and the music's ducking events
+/// (the track the music left sounding last frame), the categories' ducking events, then every duck stepped.
 fn duck(
     time: Res<Time<Real>>,
     music: Res<crate::audio::music::Music>,
     mut ducking: ResMut<Ducking>,
     mut mixer: ResMut<Mixer>,
     volumes: Res<crate::audio::mixer::Volumes>,
+    mut loaded: Local<bool>,
 ) {
     let _phase = daolib_sys::profile::phase("sys ducking::duck");
     let dt = time.delta_secs();
     let mut on: Vec<(Source, Option<EventRef>)> = Vec::new();
     // `ApplyVolumeOptions` (0x005BC2F0): a music option silenced stops the music's ducking events.
     ducking.0.music.apply_volume_options(volumes.music);
+    // `SoundManager::Initialize` loads the category ducking events once (`LoadCategoryDuckingEvents` 0x005BCF60).
+    if !std::mem::replace(&mut *loaded, true)
+        && let Some(fev) = mixer.bank.project("audio_categories")
+    {
+        mixer.category_ducking =
+            paragon_core::audio::ducking::CategoryDucking::load(fev.events.iter().map(|e| e.path.as_str()));
+    }
     ducking
         .0
-        .update_ducking(mixer.mode, music.sounding_track(&mixer), volumes.music);
+        .update_ducking(mixer.mode, music.sounding_track(), volumes.music);
     for &(id, path) in &ducking.0.music.instances {
         on.push((Source::Music(id, path), None));
+    }
+    for path in mixer.category_ducking.sounding() {
+        on.push((Source::Category(path.to_owned()), None));
     }
     for (v, event) in mixer.ducking_events() {
         on.push((Source::Event(*v), Some(event.clone())));
@@ -98,6 +112,7 @@ fn duck(
         // Started (again): its orders from its event, the attack from 0 (0x005B9170 → 0x005B6240).
         let event = event.clone().or_else(|| match source {
             Source::Music(_, path) => mixer.bank.event(path),
+            Source::Category(path) => mixer.bank.event(path),
             Source::Event(_) => None,
         });
         // A duck the event already made is restarted by `OnStart`; the orders are made as the instance is.

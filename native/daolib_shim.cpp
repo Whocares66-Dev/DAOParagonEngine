@@ -8511,6 +8511,25 @@ extern "C"
         return 0;
     }
 
+    uint32_t dl_fev_event_property_count(const dl_fev *fev, uint32_t at)
+    {
+        return at < fev->events.size() ? static_cast<uint32_t>(fev->events[at].event->properties.size()) : 0;
+    }
+
+    int dl_fev_event_property(const dl_fev *fev, uint32_t at, uint32_t property, dl_fev_group_property_info *out)
+    {
+        if (at >= fev->events.size() || property >= fev->events[at].event->properties.size())
+            return 0;
+        const core::fev::Property &p = fev->events[at].event->properties[property];
+        out->group = fev->events[at].path.c_str();
+        out->name = p.name.c_str();
+        out->type = p.type;
+        out->integer = p.integer;
+        out->real = p.real;
+        out->text = p.text.c_str();
+        return 1;
+    }
+
     const char *dl_fev_event_category(const dl_fev *fev, uint32_t at)
     {
         return at < fev->events.size() ? fev->events[at].event->category.c_str() : "";

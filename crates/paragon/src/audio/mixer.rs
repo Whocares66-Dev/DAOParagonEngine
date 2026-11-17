@@ -28,6 +28,7 @@ use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use daolib_sys::FevEnvelope;
+use paragon_core::audio::ducking::CategoryDucking;
 use paragon_core::audio::mixer::SoundSettings;
 use paragon_core::audio::mixer::pause_names;
 use paragon_core::audio::mixer::voice_category_gain;
@@ -37,7 +38,7 @@ use paragon_core::audio::voice;
 use paragon_core::gui::GameMode;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 /// The gains a voice's source reads each few hundred samples.
@@ -50,6 +51,8 @@ pub struct Controls {
     send: AtomicU32,
     /// The voice is held where it is (`Event::setPaused`): its source plays silence and does not move on.
     paused: AtomicBool,
+    /// A place to move to, in frames, plus one (0 for none): `SetChannelGroupPositionMs` (0x005BF470).
+    seek: AtomicU64,
 }
 
 impl Default for Controls {
@@ -59,6 +62,7 @@ impl Default for Controls {
             wet: Default::default(),
             send: AtomicU32::new(NO_SEND),
             paused: AtomicBool::new(false),
+            seek: AtomicU64::new(0),
         }
     }
 }
@@ -70,6 +74,17 @@ impl Controls {
 
     fn is_paused(&self) -> bool {
         self.paused.load(Ordering::Relaxed)
+    }
+
+    fn seek_to(&self, frame: usize) {
+        self.seek.store(frame as u64 + 1, Ordering::Relaxed);
+    }
+
+    fn take_seek(&self) -> Option<usize> {
+        match self.seek.swap(0, Ordering::Relaxed) {
+            0 => None,
+            frame => Some((frame - 1) as usize),
+        }
     }
 
     fn set_wet(&self, left: f32, right: f32, send: u32) {
@@ -199,6 +214,9 @@ impl Iterator for ClipDecoder {
                 self.target = self.clip.controls.get();
                 (self.wet_target, self.send) = self.clip.controls.get_wet();
                 self.paused = self.clip.controls.is_paused();
+                if let Some(frame) = self.clip.controls.take_seek() {
+                    (self.frame, self.lead) = (frame, 0);
+                }
             }
             // A paused voice holds its place and sounds nothing.
             self.pair = if self.paused { [0.0; 2] } else { self.next_pair()? };
@@ -292,10 +310,6 @@ pub struct VoiceSpec {
     pub start: f32,
     pub lead: f32,
     pub spatial: Option<Spatial>,
-    /// Starts on a marker of another voice's timeline (the music's switch from `main` to `combat`):
-    /// where that voice will be 0.4 s on, snapped forward to a sync point of this wave within 15 s,
-    /// with the silence until the other voice gets there.
-    pub sync: Option<VoiceId>,
     /// A music voice: the music volume's, not the effects'.
     pub music: bool,
     /// The FMOD category of its event, lower case (`music`, `ambient`, `footsteps`), whose duck it takes.
@@ -321,7 +335,6 @@ impl VoiceSpec {
             start: 0.0,
             lead: 0.0,
             spatial: None,
-            sync: None,
             music: false,
             category: String::new(),
             fade_out: paragon_core::audio::event::fade_out_seconds(0),
@@ -336,6 +349,8 @@ pub type VoiceId = u64;
 
 struct Live {
     entity: Entity,
+    /// The wave, whose markers are the sound's sync points.
+    pcm: Arc<PcmData>,
     start: f32,
     lead: f32,
     controls: Arc<Controls>,
@@ -366,7 +381,30 @@ struct Entry {
     /// The event instance the voice is of, by the instance's first voice ([`Mixer::on_start`]); its own id for a voice of
     /// no event. The manager counts instances (`SoundManager::Update` 0x005BD880), and an event of several parts is one.
     instance: VoiceId,
+    /// Held by its owner (`Event::setPaused`), apart from its category's pause.
+    paused: bool,
+    /// Its owner's volume on it (the theme's fade of its track, `CMusicThemeContent_FMOD::SetVolume` 0x005BFFC0).
+    volume: f32,
+    /// The category its instance's start counted for the category ducking ([`CategoryDucking`]), as the project spells
+    /// it; set on the instance's first voice only.
+    counted: Option<String>,
+    /// The playback limit its instance is registered under (its event's `UseMaxPlaybacksFix`), on the instance's first
+    /// voice only.
+    limit: Option<PlaybackLimit>,
+    /// Stopped by the playback limits and still wanted: silent and held until the limits start it again.
+    limited: bool,
 }
+
+/// An instance registered for its event's playback limit (`SoundEventInstance::Resolve` 0x005BA530: the user property
+/// `UseMaxPlaybacksFix` equal to 1 puts it, by the path it was asked by, in the manager's map at +0xB8).
+struct PlaybackLimit {
+    path: String,
+    max_playbacks: i32,
+    max_distance: f32,
+}
+
+/// The event's user property that registers its instances for the playback limits (the string `Resolve` 0x005BA530 asks).
+const USE_MAX_PLAYBACKS_FIX: &str = "UseMaxPlaybacksFix";
 
 /// Every voice, and the sound files they come from.
 #[derive(Resource)]
@@ -397,6 +435,9 @@ pub struct Mixer {
     /// The tracks the events started since the last frame hand the music controller ([`Mixer::on_start`],
     /// `paragon_core::audio::event::start_track`), taken by gamesound.rs.
     music: Vec<paragon_core::audio::event::MusicOrder>,
+    /// The category ducking events and each category's count of sounds started (the manager's +0xF4), loaded once from the
+    /// `audio_categories` project.
+    pub category_ducking: CategoryDucking,
 }
 
 /// Whether an event has a `#duck:` order among its parameter names (`ParseEventParameters` 0x005B9750 finds the prefix
@@ -452,6 +493,7 @@ impl Mixer {
             mode: GameMode::default(),
             ducking: Vec::new(),
             music: Vec::new(),
+            category_ducking: CategoryDucking::default(),
         }
     }
 
@@ -471,6 +513,35 @@ impl Mixer {
                 e.event = Some(event.project_name());
                 e.instance = voices[0];
             }
+        }
+        // `Resolve` registers the instance for its event's limit, and raises a 3-D event's fade-out to at least 100 ms
+        // (0x005BAB1D).
+        let e = event.event();
+        if e.property_integer(USE_MAX_PLAYBACKS_FIX) == Some(1) {
+            let three_d = e.mode & paragon_core::audio::event::MODE_3D != 0;
+            let relative = e.mode & paragon_core::audio::event::MODE_HEAD_RELATIVE != 0;
+            let fade_out =
+                paragon_core::audio::playback_limits::limited_fade_out_ms(three_d, relative, e.fade_out_ms as i32);
+            for v in voices {
+                if let Some(entry) = self.voices.get_mut(v) {
+                    entry.spec.fade_out = paragon_core::audio::event::fade_out_seconds(fade_out.max(0) as u32);
+                }
+            }
+            if let Some(first) = voices.first().and_then(|v| self.voices.get_mut(v)) {
+                first.limit = Some(PlaybackLimit {
+                    path: event.asked.clone(),
+                    max_playbacks: e.max_playbacks as i32,
+                    max_distance: e.max_distance,
+                });
+            }
+        }
+        // `SoundEventInstance::Start` raises its category's ducking count once the event plays (0x005BAE7E).
+        let category = &event.event().category;
+        if !category.is_empty()
+            && let Some(first) = voices.first().and_then(|v| self.voices.get_mut(v))
+        {
+            first.counted = Some(category.clone());
+            self.category_ducking.started(category);
         }
         if let Some(&first) = voices.first()
             && has_duck_orders(event)
@@ -540,7 +611,127 @@ impl Mixer {
             for category in entry.pauses {
                 self.set_category_paused(&category, false);
             }
+            // The instance's deletion stops it (`~SoundEventInstance` 0x005BA350 calls `Stop`), which lowers the count.
+            if let Some(category) = entry.counted {
+                self.category_ducking.stopped(&category);
+            }
         }
+    }
+
+    /// A stop asked of an instance (`SoundEventInstance::Stop` 0x005B9330) lowers its category's ducking count
+    /// (0x005B93D0), whether it still plays or not.
+    fn count_stop(&mut self, id: VoiceId) {
+        if let Some(category) = self.voices.get(&id).and_then(|e| e.counted.clone()) {
+            self.category_ducking.stopped(&category);
+        }
+    }
+
+    /// Holds or lets go one voice (`Event::setPaused`), apart from its category's pause.
+    pub fn set_paused(&mut self, id: VoiceId, paused: bool) {
+        if let Some(e) = self.voices.get_mut(&id) {
+            e.paused = paused;
+        }
+    }
+
+    /// The owner's volume on a voice (a factor of its gain).
+    pub fn set_volume(&mut self, id: VoiceId, volume: f32) {
+        if let Some(e) = self.voices.get_mut(&id) {
+            e.volume = volume;
+        }
+    }
+
+    /// Whether the voice's wave is still loading (FMOD's `FMOD_EVENT_STATE_LOADING` for the event it plays).
+    pub fn is_loading(&self, id: VoiceId) -> bool {
+        self.voices
+            .get(&id)
+            .is_some_and(|e| matches!(e.state, State::Loading(_)))
+    }
+
+    /// Whether the voice has its channel (loaded and not ended; FMOD's `CHANNELSACTIVE`), held or not.
+    pub fn is_sounding(&self, id: VoiceId) -> bool {
+        self.voices.get(&id).is_some_and(|e| matches!(e.state, State::Live(_)))
+    }
+
+    /// Moves a voice to a place in its wave, ms (`SetChannelGroupPositionMs` 0x005BF470): one still loading starts there.
+    pub fn set_position_ms(&mut self, id: VoiceId, ms: u32) {
+        let Some(e) = self.voices.get_mut(&id) else { return };
+        let secs = Duration::from_millis(u64::from(ms)).as_secs_f32();
+        match &mut e.state {
+            State::Loading(_) => (e.spec.start, e.spec.lead) = (secs, 0.0),
+            State::Live(l) => {
+                let at = secs % l.pcm.seconds().max(0.001);
+                l.controls.seek_to((at * l.pcm.rate.max(1) as f32) as usize);
+                (l.start, l.lead, l.age) = (at, 0.0, 0.0);
+            }
+        }
+    }
+
+    /// `SoundManager::UpdatePlaybackLimits` (0x005BBFF0), once a frame: each event's registered instances, by the path
+    /// they were asked by, ordered by distance to the listener ([`paragon_core::audio::playback_limits::update_playback_limits`]);
+    /// an instance past the limit is stopped and stays wanted (silent, held), one within it that is silent is started again
+    /// from its start. Each stop and start moves its category's ducking count as the instance's own do (0x005B93D0,
+    /// 0x005BAE7E).
+    fn update_playback_limits(&mut self, listener: Vec3) {
+        let mut groups: BTreeMap<&str, Vec<paragon_core::audio::playback_limits::LimitedVoice>> = BTreeMap::new();
+        for (&id, e) in &self.voices {
+            let Some(limit) = &e.limit else { continue };
+            groups
+                .entry(limit.path.as_str())
+                .or_default()
+                .push(paragon_core::audio::playback_limits::LimitedVoice {
+                    key: id,
+                    at: e.spec.spatial.as_ref().map_or(Vec3::ZERO, |s| s.at).core(),
+                    max_distance: limit.max_distance,
+                    max_playbacks: limit.max_playbacks,
+                    playing: !e.limited,
+                    valid: true,
+                    stopped: match &e.state {
+                        State::Loading(_) => e.stop_after.is_some(),
+                        State::Live(l) => l.stopping,
+                    },
+                });
+        }
+        let mut orders = Vec::new();
+        for mut group in groups.into_values() {
+            for order in paragon_core::audio::playback_limits::update_playback_limits(&mut group, listener.core()) {
+                orders.push(match order {
+                    paragon_core::audio::playback_limits::LimitOrder::Stop(i) => (group[i].key, true),
+                    paragon_core::audio::playback_limits::LimitOrder::Start(i) => (group[i].key, false),
+                });
+            }
+        }
+        for (instance, stop) in orders {
+            if stop {
+                self.count_stop(instance);
+            } else if let Some(category) = self.voices.get(&instance).and_then(|e| e.counted.clone()) {
+                self.category_ducking.started(&category);
+            }
+            for e in self.voices.values_mut().filter(|e| e.instance == instance) {
+                e.limited = stop;
+                if let State::Live(l) = &mut e.state {
+                    if stop {
+                        l.target = 0.0;
+                        l.rate = voice::fade_rate(Some(e.spec.fade_out), 0.0);
+                    } else {
+                        l.controls.seek_to((e.spec.start * l.pcm.rate.max(1) as f32) as usize);
+                        (l.start, l.lead, l.age, l.fade, l.target) = (e.spec.start, 0.0, 0.0, 0.0, 1.0);
+                        l.rate = voice::fade_rate(None, e.spec.fade_in);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The sync points of the voice's wave, ms, in order (`CollectSyncPoints` 0x005C47D0); none before it has loaded.
+    pub fn sync_points_ms(&self, id: VoiceId) -> Vec<u32> {
+        let Some(State::Live(l)) = self.voices.get(&id).map(|e| &e.state) else {
+            return Vec::new();
+        };
+        l.pcm
+            .markers
+            .iter()
+            .map(|m| Duration::from_secs_f32(m.max(0.0)).as_millis() as u32)
+            .collect()
     }
 
     /// Where a voice is, in ms, as `GetChannelGroupPositionMs` (0x005BF2C0) answers for an event's channel group: the position of
@@ -642,6 +833,11 @@ impl Mixer {
                 stop_after: None,
                 event: None,
                 instance: id,
+                paused: false,
+                volume: 1.0,
+                counted: None,
+                limit: None,
+                limited: false,
             },
         );
         id
@@ -667,6 +863,7 @@ impl Mixer {
 
     /// Stops the voice as the game stops an event: by its own fade-out (`Event::stop(e, false)`).
     pub fn stop_event(&mut self, id: VoiceId) {
+        self.count_stop(id);
         let fade = self.voices.get(&id).map(|e| e.spec.fade_out);
         if let Some(fade) = fade {
             self.fade_out(id, fade);
@@ -694,6 +891,7 @@ impl Mixer {
 
     /// Ends the voice at once.
     pub fn stop(&mut self, id: VoiceId) {
+        self.count_stop(id);
         self.fade_out(id, 0.0);
     }
 
@@ -807,7 +1005,13 @@ impl Plugin for MixerPlugin {
             .add_systems(PreUpdate, track_mode)
             .add_systems(
                 PostUpdate,
-                (place_listener, drive.in_set(DriveSet), reverb_buses).chain(),
+                (
+                    place_listener,
+                    crate::audio::ambience::listener_reverb,
+                    drive.in_set(DriveSet),
+                    reverb_buses,
+                )
+                    .chain(),
             );
     }
 }
@@ -969,13 +1173,6 @@ fn drive(
     let buses = mixer.buses.clone();
     let dt = time.delta_secs();
     let mut ended = Vec::new();
-    // Where the live voices are, for a voice that starts on a marker of one.
-    // The sync reads each voice's place as `GetChannelGroupPositionMs` gives it (0x005BF2C0), in ms.
-    let positions: std::collections::HashMap<VoiceId, u32> = mixer
-        .voices
-        .keys()
-        .filter_map(|&id| mixer.position_ms(id).map(|ms| (id, ms)))
-        .collect();
     let ids: Vec<VoiceId> = mixer.voices.keys().copied().collect();
     let ducks = mixer.ducks.clone();
     let paused_categories = mixer.paused_categories.clone();
@@ -999,20 +1196,7 @@ fn drive(
                     let controls = Arc::new(Controls::default());
                     controls.set(0.0, 0.0);
                     let rate = pcm.rate.max(1) as f32;
-                    let (mut start, mut lead) = (spec.start, spec.lead);
-                    if let Some(&p) = spec.sync.and_then(|o| positions.get(&o)) {
-                        // The wave's markers are kept in seconds; the exe's sync points and positions are ms.
-                        let points = pcm
-                            .markers
-                            .iter()
-                            .map(|m| Duration::from_secs_f32(m.max(0.0)).as_millis() as u32);
-                        // With no point the exe sets the new track no position; the mixer's own, kept from before the
-                        // rule was read: where the old voice will be when the lead is over.
-                        let at = voice::sync_point(p, points).unwrap_or(p + voice::SYNC_LEAD_MS);
-                        let seconds = |ms: u32| Duration::from_millis(u64::from(ms)).as_secs_f32();
-                        start = seconds(at) % pcm.seconds().max(0.001);
-                        lead = seconds(at - p);
-                    }
+                    let (start, lead) = (spec.start, spec.lead);
                     let clip = Clip {
                         pcm: pcm.clone(),
                         controls: controls.clone(),
@@ -1041,6 +1225,7 @@ fn drive(
                     let stopping = entry.stop_after.is_some();
                     entry.state = State::Live(Live {
                         entity,
+                        pcm: pcm.clone(),
                         start,
                         lead,
                         controls,
@@ -1056,9 +1241,12 @@ fn drive(
         }
         let State::Live(live) = &mut entry.state else { continue };
         // A paused voice holds its time and its fade; one being stopped is not held (it ends).
-        let held = paragon_core::audio::categories::category_is_paused(&entry.spec.category, |c| {
-            paused_categories.contains(c)
-        }) && !live.stopping;
+        let held = (entry.paused
+            || (entry.limited && live.fade <= 0.0)
+            || paragon_core::audio::categories::category_is_paused(&entry.spec.category, |c| {
+                paused_categories.contains(c)
+            }))
+            && !live.stopping;
         live.controls.set_paused(held);
         if !held {
             live.age += dt;
@@ -1067,7 +1255,7 @@ fn drive(
         let spec = &entry.spec;
         // The duck's gain per category as the backend's SetCategory holds it (0x005B6224).
         let duck = paragon_core::audio::categories::duck_gain(&spec.category, &ducks); // 0x005B6224
-        let category = volumes.of(spec.music, &spec.category) * duck;
+        let category = volumes.of(spec.music, &spec.category) * duck * entry.volume;
         let (mut left, mut right) = (spec.gain * live.fade * category, spec.gain * live.fade * category);
         let (mut wet_left, mut wet_right) = (left, right);
         if let Some(s) = &spec.spatial {
@@ -1094,6 +1282,7 @@ fn drive(
     for id in ended {
         mixer.end_voice(id);
     }
+    mixer.update_playback_limits(listener.at);
     // The manager's recount of the ambient VO instances (0x005BD8EE..0x005BDBC1), for the next frame's starts. Without a
     // backend (the `JZ` at 0x005BD8CB; here the mixer off) the count is left as it was.
     if mixer.off {
@@ -1176,6 +1365,16 @@ fn reverb_buses(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A wave of no samples, for a voice made live by hand.
+    fn silent_pcm() -> Arc<PcmData> {
+        Arc::new(PcmData {
+            samples: Vec::new(),
+            rate: 100,
+            channels: 1,
+            markers: Vec::new(),
+        })
+    }
 
     fn clip(samples: Vec<i16>, channels: u16, start: usize, lead: usize, looping: bool) -> Clip {
         let controls = Arc::new(Controls::default());
@@ -1427,6 +1626,7 @@ mod tests {
                 })
                 .collect(),
             layers: Vec::new(),
+            properties: Vec::new(),
         };
         EventRef {
             fev: Arc::new(daolib_sys::Fev {
@@ -1630,6 +1830,7 @@ mod tests {
         assert_eq!(seen, 0, "still loading: no event to test (0x005B72E8)");
         let live = State::Live(Live {
             entity: World::new().spawn_empty().id(),
+            pcm: silent_pcm(),
             start: 0.0,
             lead: 0.0,
             controls: Arc::new(Controls::default()),
@@ -1781,6 +1982,7 @@ mod tests {
         let live = |age| {
             State::Live(Live {
                 entity: World::new().spawn_empty().id(),
+                pcm: silent_pcm(),
                 start: 1.0,
                 lead: 0.0,
                 controls: Arc::new(Controls::default()),
@@ -1829,6 +2031,7 @@ mod tests {
         let id = test_voice(&mut m, category);
         m.voices.get_mut(&id).unwrap().state = State::Live(Live {
             entity,
+            pcm: silent_pcm(),
             start: 0.0,
             lead: 0.0,
             controls: Arc::new(Controls::default()),
@@ -2031,6 +2234,7 @@ mod tests {
         e.spec.fade_out = own;
         e.state = State::Live(Live {
             entity: World::new().spawn_empty().id(),
+            pcm: silent_pcm(),
             start: 0.0,
             lead: 0.0,
             controls: Arc::new(Controls::default()),
