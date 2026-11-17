@@ -19,7 +19,7 @@ use crate::conversation::cutscene::actor_realign::Realign;
 use crate::conversation::cutscene::curve::Vertex;
 use crate::math::angle::degrees_to_radians;
 use crate::math::{Quat, Vec3};
-use crate::rendering::light_group::{CutActorSubset, NO_CELL_SUBSET};
+use crate::rendering::lights::subset::{CutActorSubset, NO_CELL_SUBSET};
 
 const ANIMATION: u8 = ActionKind::PlayAnimation as u8;
 const ACTIVE_CAMERA: u8 = ActionKind::MakeActiveCamera as u8;

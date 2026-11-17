@@ -25,6 +25,7 @@ mod mat4;
 mod quat;
 mod vec2;
 mod vec3;
+pub mod vec4;
 
 pub use mat4::Mat4;
 pub use quat::{

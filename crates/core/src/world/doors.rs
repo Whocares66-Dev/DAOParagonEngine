@@ -14,9 +14,9 @@ use crate::world::state::object::Object;
 /// ([`crate::game::combat::attack::line_of_sight::placeable_strike_point`] finds the node).
 pub fn aim_point(position: Vec3, node: Option<[f32; 4]>) -> Vec3 {
     match node {
-        // `Vector4f::NormalizeW` 0x004D4650 ([`crate::rendering::light::normalize_w`]).
+        // `Vector4f::NormalizeW` 0x004D4650 ([`crate::math::vec4::normalize_w`]).
         Some(node) => {
-            let [x, y, z, _] = crate::rendering::light::normalize_w(node);
+            let [x, y, z, _] = crate::math::vec4::normalize_w(node);
             Vec3::new(x, y, z)
         }
         None => position,

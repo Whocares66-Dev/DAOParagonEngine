@@ -71,9 +71,9 @@ impl Mat4 {
 
     /// A point through the matrix, as `ObjectNodeEmitter::Birth` places a spawn volume's sample (0x0053F980):
     /// [`Self::multiply_vector4`] of (p, 1), then `Math::Vector4f::NormalizeW` (0x004D4650), which divides all four by the
-    /// w unless the w is 0 ([`crate::rendering::light::normalize_w`]).
+    /// w unless the w is 0 ([`crate::math::vec4::normalize_w`]).
     pub fn transform_point(&self, p: Vec3) -> Vec3 {
-        let [x, y, z, _] = crate::rendering::light::normalize_w(self.multiply_vector4([p.x, p.y, p.z, 1.0]));
+        let [x, y, z, _] = crate::math::vec4::normalize_w(self.multiply_vector4([p.x, p.y, p.z, 1.0]));
         Vec3::new(x, y, z)
     }
 

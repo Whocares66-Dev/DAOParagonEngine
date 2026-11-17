@@ -179,7 +179,7 @@ pub fn bounds_from_mesh_nodes(place: Vec3, nodes: &[NodeBox]) -> (Vec3, Vec3) {
 
 /// The object's flag 0x10000: a world bounding sphere made from its box is held
 /// (`GetWorldBoundingSphere`, the `TEST ..., 0x10000` at 0x0054576C). The flag a prop-class mesh gives its
-/// object (light_choice's `prop`).
+/// object (the light manager's `prop`).
 pub const KEEPS_SPHERE: u32 = 0x1_0000;
 
 /// `GraphicsStructures::Object::SetTextureVariant` (0x005459E0): the object is given the name of its texture variant.

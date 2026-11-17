@@ -178,11 +178,11 @@ pub const OBJECT_VISTA: u32 = 0x800;
 /// `FLAG_0X100`).
 pub const OBJECT_CHARACTER: u32 = crate::rendering::scene_object::FLAG_0X100;
 /// The object flag a prop-class mesh gives its object (the `PUSH 0x10000` at 0x0055A2D5): what makes its level meshes
-/// lit as props (light_choice's `OWNER_PROP`).
-pub const OBJECT_PROP: u32 = crate::rendering::light_choice::OWNER_PROP;
+/// lit as props (the light manager's `OWNER_PROP`).
+pub const OBJECT_PROP: u32 = crate::rendering::lights::manager::OWNER_PROP;
 /// The mesh node's own flag (its renderable's +0x24, the object's +0x1A4) a character-category mesh sets (the
-/// `OR EAX, 0x4000` at 0x0055A296): lit as a moving object (light_choice's `LIT_AS_MOVING`).
-pub const NODE_CHARACTER: u32 = crate::rendering::light_choice::LIT_AS_MOVING;
+/// `OR EAX, 0x4000` at 0x0055A296): lit as a moving object (the light manager's `LIT_AS_FIGURE`).
+pub const NODE_CHARACTER: u32 = crate::rendering::lights::manager::LIT_AS_FIGURE;
 /// The mesh node's flag a material with a "PSSM" semantic clears (the `AND EAX, 0xfffdffff` at 0x0055A329).
 pub const NODE_NO_PSSM: u32 = 0x2_0000;
 /// The semantic `CreateMaterialInstance` looks the instance's material up for (the wide string at 0x00AF7000).
@@ -971,7 +971,7 @@ mod tests {
     }
 
     /// 0x0055A25F..0x0055A29D: a character semantic flags its object 0x100 and ORs 0x4000 into the node, its other bits
-    /// kept; the node bit is what light_choice lights as moving.
+    /// kept; the node bit is what the light manager lights as a figure.
     #[test]
     fn a_character_mesh_flags_its_object_and_its_node() {
         let flags = create_material_instance(parse_material_category("character"), false, 0x201);
@@ -984,16 +984,16 @@ mod tests {
         );
         assert_eq!((OBJECT_CHARACTER, NODE_CHARACTER), (0x100, 0x4000));
         assert_eq!(
-            crate::rendering::light_choice::choose_lights_of(
-                crate::rendering::light_choice::RENDERABLE_MESH,
+            crate::rendering::lights::manager::choice_for(
+                crate::rendering::lights::manager::RENDERABLE_MESH,
                 flags.node,
                 flags.object
             ),
-            Some(crate::rendering::light_choice::LightsChoice::Moving)
+            Some(crate::rendering::lights::manager::LightsChoice::Figure)
         );
     }
 
-    /// 0x0055A2B3..0x0055A2DA: a prop semantic (1 << 28) flags its object 0x10000, which light_choice reads as a prop.
+    /// 0x0055A2B3..0x0055A2DA: a prop semantic (1 << 28) flags its object 0x10000, which the light manager reads as a prop.
     #[test]
     fn a_prop_mesh_flags_its_object_prop() {
         let flags = create_material_instance(1 << 28, false, 0);
@@ -1006,12 +1006,12 @@ mod tests {
         );
         assert_eq!(OBJECT_PROP, 0x1_0000);
         assert_eq!(
-            crate::rendering::light_choice::choose_lights_of(
-                crate::rendering::light_choice::RENDERABLE_MESH,
+            crate::rendering::lights::manager::choice_for(
+                crate::rendering::lights::manager::RENDERABLE_MESH,
                 flags.node,
                 flags.object
             ),
-            Some(crate::rendering::light_choice::LightsChoice::Level { prop: true })
+            Some(crate::rendering::lights::manager::LightsChoice::Level { prop: true })
         );
     }
 
