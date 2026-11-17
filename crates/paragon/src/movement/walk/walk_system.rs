@@ -149,11 +149,7 @@ pub(super) fn walk(
         } else {
             None
         };
-        let table_speed = match strafe {
-            Some(set) => set.speed,
-            None if run => walker.run_speed,
-            None => walker.walk_speed,
-        };
+        let table_speed = walker.table_speed(in_combat);
         // The speed wanted (`GetSpeed` 0x00A63120): the table's plus the follow's catch-up (the offset +0xDC, for a follower
         // out of the camera's view, `PartyFollow::SetCatchUp`), times the movement rate effects' multiplier (+0xD4).
         let pace = object.map_or(table_speed, |o| {

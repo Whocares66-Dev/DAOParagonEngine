@@ -3,6 +3,7 @@
 use crate::ai::in_way;
 use crate::ai::in_way::Blocked;
 use crate::ai::in_way::Verdict;
+use crate::ai::movement::undrawn_step::UndrawnFrame;
 use crate::game::approach;
 use crate::game::approach::TIMEOUT;
 use crate::game::carry_out::carrying::StartAt;
@@ -167,7 +168,8 @@ pub(super) fn walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, up
     if !points && host.parts().0.growing.is_some() && grow_path(cx, host) {
         return true;
     }
-    let here = host.here();
+    step_undrawn(cx, host, update_ms);
+    let here = standing_at(cx, host);
     let met_controlled = in_the_way(cx, host, here);
     // The move update's walk part then keeps the walker out of a conversation's space (`KeepWalkerOutOfConversation` 0x007A3B90,
     // called at 0x007A961A after the in-the-way reaction): in the dialogue mode only, a walker outside the box whose point two
@@ -217,6 +219,75 @@ pub(super) fn walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, up
         return true;
     }
     arrive(cx, host)
+}
+
+/// The least a step must move the creature, squared metres, for the world to take its direction as the creature's
+/// move direction: under it the direction of the last step that moved is kept.
+const MOVED_SQUARED: f32 = 1e-10;
+
+/// The move update's own step of a creature that is not drawn (0x007A9130, 0x007A94EC to 0x007A9521): its movement
+/// controller is updated here, on the creature's own timer step (the frame's +0x30 from `ObjectTimer` +8, 0x007A9499),
+/// and the creature is put where the controller says (`CCObject::SetPosition` with no capsule step, 0x007A9516, which
+/// snaps a move over 0.05 m to the ground) and faced as the controller faces (`CCObject::SetOrientation` 0x00694CE0,
+/// the call at 0x007A9521). A creature that is drawn is stepped by its own update in the client pass, not here. What the snap's
+/// search reads of a mover (`World::moving`, `World::move_direction`) is kept as the walk system keeps it for a
+/// creature drawn.
+fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: f32) {
+    let object = cx.object;
+    if crate::world::objects::scene::controller_drawn(cx.f.world, object) || !cx.f.world.movement_enabled(object) {
+        return;
+    }
+    let Some(was) = cx.f.world.get(object).map(|o| o.position) else {
+        return;
+    };
+    let in_combat = approach::is_in_combat(cx.f.world, object);
+    let pace = crate::ai::movement::get_speed(cx.f.world, object, host.table_speed(in_combat));
+    let (moved, moving, facing) = {
+        let f = &*cx.f;
+        let w = host.parts().1;
+        let target = w.move_target;
+        let aim = |from: Vec3| {
+            target.map(|t| crate::ai::strafe::direction_to_target(from, crate::ai::strafe::aim_point(f, t, from)))
+        };
+        let mut frame = UndrawnFrame {
+            ms: update_ms as i32,
+            position: was,
+            pace,
+            in_combat,
+            aim: &aim,
+        };
+        let updated = w.update_undrawn(&mut frame);
+        (
+            updated.then_some(frame.position),
+            w.is_moving(true, false),
+            w.orientation,
+        )
+    };
+    let world = &mut *cx.f.world;
+    if moving {
+        world.moving.insert(object);
+    } else {
+        world.moving.remove(&object);
+        world.move_direction.remove(&object);
+    }
+    if let Some(to) = moved {
+        let stepped = (to - was).xy();
+        if stepped.length_squared() > MOVED_SQUARED {
+            world.move_direction.insert(object, stepped);
+        }
+        cx.f.set_position(object, to, false);
+    }
+    if let Some(o) = cx.f.world.get_mut(object) {
+        o.orientation = facing;
+    }
+}
+
+/// Where the creature is for the move update: a creature drawn where its body is drawn; one not drawn where the world
+/// has it, its own step having put it there ([`step_undrawn`]).
+fn standing_at<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>) -> Vec3 {
+    let drawn = crate::world::objects::scene::controller_drawn(cx.f.world, cx.object);
+    let placed = cx.f.world.get(cx.object).map(|o| o.position);
+    placed.filter(|_| !drawn).unwrap_or_else(|| host.here())
 }
 
 /// The walk part's look at who is in its way (0x007A95DF: out of combat 0x007A3810, then 0x007A3A20 on 1; in combat
@@ -279,7 +350,7 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
 /// -8). Whether the walk has ended its moving and goes on to its arrival.
 fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: f32) -> bool {
     let (object, now) = (cx.object, cx.now);
-    let here = host.here();
+    let here = standing_at(cx, host);
     // Standing too long fails the move with -4 (#72): sub-action 14, a move to a location (0x007A99B0), ends in the move
     // update 0x007A9130, whose counter fails a walker that has stood under 2 cm for 1 s of updates under 300 ms (2 s out of
     // combat) (DAOLib dev/TURN_BASED.md, [`crate::game::combat::melee_ring::Stall`]); a use's walk is ApproachMelee's, the same update. A move to an
@@ -536,4 +607,100 @@ pub(super) fn move_to_location<N>(
     }
     host.set_weapon_state(cx.f.world, cx.object, mode, cx.now);
     Some((place, (most, least)))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ai::pathfinding::grid::WalkGrid;
+    use crate::game::commands::contract_tests::{FRAME_MS, Stage};
+    use crate::game::commands::{CommandData, Location, MOVE_TO_LOCATION, SUCCESSFUL};
+    use crate::math::Vec3;
+
+    /// Where the tests' walker starts and where it is sent, on [`open_ground`].
+    const START: Vec3 = Vec3::new(5.0, 10.0, 0.0);
+    const GOAL: Vec3 = Vec3::new(9.0, 10.0, 0.0);
+    /// The walker's walking speed, metres a second.
+    const WALK_SPEED: f32 = 2.0;
+    /// How near its place a walk that arrived has put its creature, metres: the search may move the goal to the
+    /// nearest free spot of the grid's half-metre cells.
+    const ARRIVED_WITHIN: f32 = 0.5;
+    /// How near the way it walked a creature faces at its walk's end, degrees.
+    const FACED_WITHIN: f32 = 1.0;
+    /// The most frames a test waits for a walk's end.
+    const MOST_FRAMES: usize = 400;
+
+    /// A walk grid of open ground, 20 m a side in half-metre cells.
+    fn open_ground() -> WalkGrid {
+        let side = 40;
+        WalkGrid::test_grid(vec![0u8; (side * side) as usize], side)
+    }
+
+    /// A stage on open ground with a creature at [`START`] that walks at [`WALK_SPEED`].
+    fn walker() -> (Stage, u32) {
+        let mut s = Stage::new();
+        s.ground = Some(open_ground());
+        let c = s.creature(START);
+        s.bodies.get_mut(&c).unwrap().controller.walk_speed = WALK_SPEED;
+        (s, c)
+    }
+
+    /// A move to `to` queued on `c`, with no facing asked there: a zero orientation vector, as a click's move has,
+    /// which the move's last turn takes as no way to turn to.
+    fn move_to(s: &mut Stage, c: u32, to: Vec3) {
+        let location = Location {
+            area: s.area,
+            position: to,
+            facing: 0.0,
+            orientation: Some(Vec3::ZERO),
+        };
+        s.w.add_command(
+            c,
+            CommandData {
+                kind: MOVE_TO_LOCATION,
+                location: Some(location),
+                ..CommandData::default()
+            },
+        );
+    }
+
+    /// How far `c` is from `from` over the ground, metres.
+    fn away(s: &Stage, c: u32, from: Vec3) -> f32 {
+        s.w.get(c).unwrap().position.xy().distance(from.xy())
+    }
+
+    /// The move update's own step (0x007A9130, 0x007A94EC to 0x007A9521): a creature that is not drawn is carried
+    /// along its path by its move's own runs, each updating its movement controller and placing the creature, so it
+    /// arrives at its place and its command ends with success with no update of its body.
+    #[test]
+    fn a_creature_that_is_not_drawn_is_walked_to_its_place_by_its_moves_own_runs() {
+        let (mut s, c) = walker();
+        s.hide(c);
+        move_to(&mut s, c, GOAL);
+        for _ in 0..MOST_FRAMES {
+            s.frame(FRAME_MS);
+            if s.current(c) == 0 {
+                break;
+            }
+        }
+        let o = s.w.get(c).unwrap();
+        assert!(away(&s, c, GOAL) < ARRIVED_WITHIN, "{:?}", o.position);
+        assert!(
+            o.orientation.angle_between(GOAL - START) < FACED_WITHIN,
+            "it faces the way it walked: {:?}",
+            o.orientation
+        );
+        assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
+    }
+
+    /// The step is taken only where the controller's drawn byte is clear (0x007A94EC): a creature that is drawn is
+    /// moved by its own update in the client pass, which the stage's bare body has none of, so its move's runs leave
+    /// it where it stands.
+    #[test]
+    fn a_creature_that_is_drawn_is_not_moved_by_its_moves_runs() {
+        let (mut s, c) = walker();
+        move_to(&mut s, c, GOAL);
+        s.frames(20);
+        assert_eq!(away(&s, c, START), 0.0);
+        assert_eq!(s.current(c), MOVE_TO_LOCATION);
+    }
 }

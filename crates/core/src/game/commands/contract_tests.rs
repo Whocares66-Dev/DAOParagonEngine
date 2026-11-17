@@ -258,6 +258,8 @@ pub(crate) struct Stage {
     pub(crate) fighters: HashMap<u32, Recorded>,
     /// What the clip events' hand-out asked of the bodies.
     pub(crate) heard: Heard,
+    /// The area's walk grid for the command steps' path searches; none: an area with no grid, where no path is found.
+    pub(crate) ground: Option<crate::ai::pathfinding::grid::WalkGrid>,
     /// None: no object has a script, and an event the engine delivers now runs none; a test reads it from the
     /// deliveries made ([`Stage::queued`]).
     pub(crate) scripts: Option<Book>,
@@ -275,6 +277,7 @@ impl Stage {
             bodies: HashMap::new(),
             fighters: HashMap::new(),
             heard: Heard::default(),
+            ground: None,
             scripts: None,
             data: None,
         }
@@ -367,13 +370,17 @@ impl Stage {
         // The world's count of steps, which the host's frame moves on (a finished command ends at a later step's head).
         self.w.step += 1;
         self.install_machine();
-        let (bodies, fighters) = (&mut self.bodies, &mut self.fighters);
+        let (bodies, fighters, ground) = (&mut self.bodies, &mut self.fighters, &mut self.ground);
         let mut f = Functions::new(&mut self.w);
         f.scripts = self.scripts.as_mut().map(|s| s as &mut dyn Scripts);
         f.data = self.data.map(|d| d as &dyn Data);
         hand_out_clip_events(&mut f, &mut self.heard);
         crate::frame::update_creatures(&mut f, ms, false, &crate::frame::OpenHost, &mut |f, id| {
             let Some(body) = bodies.get_mut(&id) else { return };
+            // The body is drawn where the world has its creature, as the app's drawing follows the world's place.
+            if let Some(o) = f.world.get(id) {
+                body.here = o.position;
+            }
             let update_ms = f.world.update_ms(id, ms);
             let outcome = {
                 let mut cx = StepCx {
@@ -384,7 +391,7 @@ impl Stage {
                         focus: None,
                         safe_spot: &nowhere,
                     },
-                    grid: None,
+                    grid: ground.as_mut(),
                     object: id,
                     now,
                     frame_ms: ms,

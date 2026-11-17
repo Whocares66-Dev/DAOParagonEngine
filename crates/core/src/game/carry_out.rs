@@ -2731,6 +2731,8 @@ pub(crate) mod tests {
     pub(crate) struct Bare {
         pub(crate) carrying: Carrying,
         pub(crate) controller: MovementController<()>,
+        /// Where it is drawn: the origin by default.
+        pub(crate) here: Vec3,
         /// The draws or sheathes (sub-action 48) it was asked: the command's ints and the time.
         pub(crate) sheathed: Vec<(Vec<i32>, f32)>,
         /// The data each draw or sheathe was handed, with the object's active weapon set when it was asked.
@@ -2776,7 +2778,7 @@ pub(crate) mod tests {
             (&mut self.carrying, &mut self.controller)
         }
         fn here(&self) -> Vec3 {
-            Vec3::ZERO
+            self.here
         }
         fn forward(&self) -> Vec3 {
             Vec3::Y
@@ -2786,6 +2788,13 @@ pub(crate) mod tests {
         }
         fn strafes(&self) -> bool {
             self.strafes
+        }
+        fn table_speed(&self, _in_combat: bool) -> f32 {
+            if self.controller.running {
+                self.controller.run_speed
+            } else {
+                self.controller.walk_speed
+            }
         }
         fn has_clip(&self, _: i32) -> bool {
             false

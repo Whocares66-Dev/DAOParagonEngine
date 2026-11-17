@@ -12,6 +12,7 @@ pub mod movement_controller;
 pub mod path_search;
 pub mod root_motion;
 pub mod transition;
+pub mod undrawn_step;
 pub mod walksmooth;
 
 use crate::ai::ai_slice::SECONDS_PER_MS;
