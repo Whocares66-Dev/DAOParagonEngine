@@ -17,11 +17,17 @@ impl Functions<'_> {
         command: u16,
         key: &'static str,
         default: i32,
+        args: u8,
     ) -> Result<(), String> {
         let refused = |w: &crate::world::World, o: u32| {
             PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
-        let o = m.pop_object()?;
+        // The trap getters are `ScriptCommand::GetObjectProperty`'s (0x00668A20), which pops by the count for all its commands.
+        let o = if crate::scripting::commands::OBJECT_PROPERTY_GETTERS.contains(&command) {
+            Self::pop_object_property(m, args)?.0
+        } else {
+            m.pop_object()?
+        };
         // HasConversation (0x0065DB60 over `ForScript_HasConversation` 0x00A29F60: the resref's first byte, +0x21, non-zero;
         // DAOLib dev/script_commands/dialog.md) and
         // GetNameStrref (0x00669370, objects.md) find the object with `GetObjectById`: an

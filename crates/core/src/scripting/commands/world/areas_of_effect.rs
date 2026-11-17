@@ -6,19 +6,18 @@ use crate::scripting::value::Value;
 use crate::world::objects::script_commands::OBJECTS;
 
 impl Functions<'_> {
-    pub(super) fn get_aoe_flags(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn get_aoe_flags(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetAOEFlags (0x00668A20, the AOE cast's block at 0x00668CA7, aoe.md): the area of effect's +0x4DC;
         // 0 for anything else.
-        let o = m.pop_object()?;
+        let (o, _, _) = Self::pop_object_property(m, args)?;
         let flags = self.world.get(o).and_then(|o| o.aoe.as_ref()).map_or(0, |a| a.flags);
         m.push(Value::Int(flags));
         Ok(())
     }
 
-    pub(super) fn set_aoe_flags(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_aoe_flags(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetAOEFlags (0x0066BE50, at 0x0066C0EE): the int whole into +0x4DC; nothing for anything else.
-        let o = m.pop_object()?;
-        let flags = m.pop_int()?;
+        let (o, flags) = Self::pop_object_property_value(m, args)?;
         if let Some(a) = self.world.get_mut(o).and_then(|o| o.aoe.as_mut()) {
             a.flags = flags;
         }

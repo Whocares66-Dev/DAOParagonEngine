@@ -419,6 +419,8 @@ const COUNT_READERS: &[u16] = &[
     SET_LOAD_HINT,
     SET_COOLDOWN,
     SET_QUICKSLOT,
+    SHOW_POPUP,
+    SET_APPEARANCE_TYPE,
 ];
 
 /// The cell left under a command's arguments by the script that called it.
@@ -603,4 +605,155 @@ fn a_number_with_no_handler_fails_the_script_and_pops_nothing() {
         }
     }
     assert!(wrong.is_empty(), "handled here, null in the exe: {wrong:?}");
+}
+
+/// The handlers that test the call's count before a pop, a row a command: the cells popped whatever the count, then
+/// each cell popped only for a count above the number beside it (`CMP count,N` and a jump over the pop, in the handler
+/// at the address given). Rows whose cells include a location or an effect are tested beside their handlers.
+mod count_readers {
+    use super::{BELOW, Cell, Cell::Int, Cell::Object, Cell::Str};
+    use crate::scripting::commands::Functions;
+    use crate::scripting::commands::names as n;
+    use crate::scripting::commands::{OBJECT_PROPERTY_GETTERS, OBJECT_PROPERTY_SETTERS};
+    use crate::scripting::machine::{Host, Machine};
+    use crate::scripting::value::Value;
+    use crate::world::World;
+    use std::sync::Arc;
+
+    struct Reader {
+        command: u16,
+        fixed: &'static [Cell],
+        above: &'static [(u8, Cell)],
+    }
+
+    const fn reader(command: u16, fixed: &'static [Cell], above: &'static [(u8, Cell)]) -> Reader {
+        Reader { command, fixed, above }
+    }
+
+    /// A resource cell, which [`Cell`] has no variant for: the rows that pop one name it here.
+    const RESOURCE: Cell = Cell::Str;
+
+    const READERS: &[Reader] = &[
+        reader(n::GET_FACING, &[Object], &[(1, Int)]),              // 0x00655090
+        reader(n::SET_FACING, &[Object, Cell::Float], &[(2, Int)]), // 0x006551D0
+        reader(n::SET_OBJECT_ACTIVE, &[Object, Int], &[(2, Int), (3, Int)]), // 0x006618B0
+        reader(n::SET_APPEARANCE_TYPE, &[Object, Int], &[(2, Int)]), // 0x00674C80
+        reader(n::SHOW_POPUP, &[Int, Int, Object], &[(3, Int), (4, Int)]), // 0x00663810
+        reader(n::OPEN_INVENTORY, &[Object, Object], &[(2, Int)]),  // 0x0065FA40
+        reader(n::HAS_ABILITY, &[Object, Int], &[(2, Int)]),        // 0x00669AB0
+        reader(n::ADD_ABILITY, &[Object, Int], &[(2, Int)]),        // 0x00669AB0
+        reader(n::REMOVE_ABILITY, &[Object, Int], &[(2, Int)]),     // 0x00669AB0
+        reader(n::GET_NEAREST_OBJECT, &[Object, Int, Int, Int, Int], &[(5, Int)]), // 0x00671510
+        reader(
+            n::GET_NEAREST_OBJECT_BY_TAG,
+            &[Object, Str, Int, Int, Int, Int],
+            &[(6, Int)],
+        ), // 0x00671510
+        reader(
+            n::GET_NEAREST_OBJECT_BY_GROUP,
+            &[Object, Int, Int, Int, Int, Int],
+            &[(6, Int)],
+        ), // 0x00671510
+        reader(
+            n::GET_NEAREST_OBJECT_BY_HOSTILITY,
+            &[Object, Int, Int, Int, Int, Int],
+            &[(6, Int)],
+        ), // 0x00671510
+        reader(n::COMMAND_ATTACK, &[Object], &[(1, Int)]),          // 0x0066E710
+        reader(n::COMMAND_PLAY_ANIMATION, &[Int], &[(1, Int), (2, Int), (3, Int)]), // 0x0066FC20
+        reader(n::COMMAND_START_CONVERSATION, &[Object], &[(1, RESOURCE)]), // 0x0066E1F0
+        reader(n::SET_NUM_TACTICS, &[Object, Int], &[(2, Int)]),    // 0x0066D600
+        reader(n::GET_EFFECTS, &[Object, Int, Int], &[(3, Object), (4, Int), (5, Int)]), // 0x00673D70
+        reader(
+            n::GET_HAS_EFFECTS,
+            &[Object, Int, Int],
+            &[(3, Object), (4, Int), (5, Int)],
+        ), // 0x00673D70
+        reader(n::GET_EFFECTS_BY_CREATOR, &[Object, Int], &[(2, Int)]), // 0x00673FB0
+        reader(n::BEGIN_CONVERSATION, &[], &[(0, Object), (0, Object), (0, RESOURCE)]), // 0x0065D9A0
+        reader(
+            n::TAKE_SCREENSHOT,
+            &[],
+            &[(0, Int), (0, Int), (0, Int), (0, Int), (0, Str)],
+        ), // 0x00653700
+        reader(n::SCREENSHOT, &[Str, Str], &[(2, Int)]),            // 0x0064E7B0
+        reader(n::OPEN_JOURNAL_PRC_TAB, &[], &[(0, Str)]),          // 0x00666CB0
+    ];
+
+    fn value(cell: Cell, resource: bool) -> Value {
+        if resource {
+            Value::Resource(Arc::from(""))
+        } else {
+            cell.value()
+        }
+    }
+
+    /// The command run at `count` over [`BELOW`] and exactly the cells its handler pops at that count: what is wrong,
+    /// if the handler fails or leaves the caller's cell touched or a cell of its own behind.
+    fn check(r: &Reader, count: u8) -> Option<String> {
+        let resource_at = |i: usize| {
+            matches!(r.command, n::COMMAND_START_CONVERSATION if i == 1)
+                || matches!(r.command, n::BEGIN_CONVERSATION if i == 2)
+        };
+        let popped: Vec<Cell> = r
+            .fixed
+            .iter()
+            .copied()
+            .chain(r.above.iter().filter(|(above, _)| count > *above).map(|(_, c)| *c))
+            .collect();
+        let mut world = World::default();
+        let mut machine = Machine::default();
+        machine.push(Value::Int(BELOW));
+        for (i, cell) in popped.iter().enumerate().rev() {
+            machine.push(value(*cell, resource_at(i)));
+        }
+        let result = Host::call(&mut Functions::new(&mut world), &mut machine, r.command, count);
+        let stack = machine.stack();
+        let whole = result.is_ok() && stack.len() <= 2 && stack.first() == Some(&Value::Int(BELOW));
+        (!whole).then(|| format!("command {} at count {count}: {result:?}, left {stack:?}", r.command))
+    }
+
+    /// Every count a row distinguishes: the fixed cells alone, and one past each number a cell is popped above.
+    fn counts(r: &Reader) -> Vec<u8> {
+        let mut counts = vec![r.fixed.len() as u8];
+        counts.extend(r.above.iter().map(|(above, _)| above + 1));
+        counts.sort_unstable();
+        counts.dedup();
+        counts
+    }
+
+    /// A handler that tests the count pops, at each count, its fixed cells and the cells that count is above, and no
+    /// other: the caller's cell below them is where it was.
+    #[test]
+    fn a_handler_pops_the_cells_its_count_calls_for_and_no_other() {
+        let wrong: Vec<String> = READERS
+            .iter()
+            .flat_map(|r| counts(r).into_iter().filter_map(move |count| check(r, count)))
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// `ScriptCommand::GetObjectProperty` (0x00668A20) pops the object, then an integer for more than 1 argument and
+    /// another for more than 2, for every command it serves.
+    #[test]
+    fn get_object_property_0x00668a20_pops_by_the_count_for_each_of_its_commands() {
+        let wrong: Vec<String> = OBJECT_PROPERTY_GETTERS
+            .iter()
+            .map(|&command| reader(command, &[Object], &[(1, Int), (2, Int)]))
+            .flat_map(|r| [1, 2, 3].into_iter().filter_map(move |count| check(&r, count)))
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// `ScriptCommand::SetObjectProperty` (0x0066BE50) pops the object, then the value for more than 1 argument, for
+    /// every command it serves.
+    #[test]
+    fn set_object_property_0x0066be50_pops_by_the_count_for_each_of_its_commands() {
+        let wrong: Vec<String> = OBJECT_PROPERTY_SETTERS
+            .iter()
+            .map(|&command| reader(command, &[Object], &[(1, Int)]))
+            .flat_map(|r| [1, 2].into_iter().filter_map(move |count| check(&r, count)))
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
 }

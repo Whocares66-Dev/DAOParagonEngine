@@ -81,3 +81,54 @@ fn every_function_here_is_declared_and_every_declared_one_is_here() {
         )
     );
 }
+
+/// The shipped calls whose count lies outside script.ldf's declaration (the parameters without a default to all of
+/// them): scripts compiled against an older declaration. The exe checks no count (`ExecuteCommand` 0x0064DD60), so each
+/// runs its handler, which pops what its own code pops: SetFacingPosition (0x006556B0) and IsInTrigger (0x0066DA90) take
+/// their cells whatever the count, SetFacingObject (0x00655790) and CommandFly (0x0066F5C0) test it.
+const OUTSIDE_THE_DECLARATION: [(i32, u8); 4] = [(23, 1), (24, 1), (39, 0), (811, 2)];
+
+/// Every call in the shipped scripts passes a count its function's declaration allows, but for the four pinned above:
+/// the compiler writes a declared default at the call, so a handler meets a short count from those scripts alone.
+#[test]
+fn every_shipped_calls_count_is_within_its_declaration_but_four() {
+    use daolib_sys::Ncs;
+    use paragon_core::scripting::decode::{Fields, op_of};
+    use paragon_core::scripting::machine::Op;
+    use std::collections::BTreeSet;
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let functions = ldf_functions(&index.read("script.ldf").expect("script.ldf")).expect("parse script.ldf");
+    let range: HashMap<i32, (usize, usize)> = functions
+        .iter()
+        .map(|f| {
+            let least = f.parameters.iter().filter(|p| !p.contains('=')).count();
+            (f.number, (least, f.parameters.len()))
+        })
+        .collect();
+    let mut outside = BTreeSet::new();
+    for name in index.names().filter(|n| n.ends_with(".ncs")) {
+        let Ok(script) = index.read(&name).and_then(|b| Ncs::parse(&b)) else {
+            continue;
+        };
+        for i in &script.code {
+            let fields = Fields {
+                opcode: i.opcode,
+                kind: i.kind,
+                value: i.value,
+                second: i.second,
+                third: i.third,
+                real: i.real,
+                text: &i.text,
+            };
+            if let Ok(Op::Action { command, args }) = op_of(&fields)
+                && let Some(&(least, most)) = range.get(&i32::from(command))
+                && !(least..=most).contains(&usize::from(args))
+            {
+                outside.insert((i32::from(command), args));
+            }
+        }
+    }
+    assert_eq!(outside.into_iter().collect::<Vec<_>>(), OUTSIDE_THE_DECLARATION);
+}

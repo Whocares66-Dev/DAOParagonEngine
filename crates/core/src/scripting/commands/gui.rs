@@ -102,13 +102,13 @@ impl Functions<'_> {
             return self.quickslot_command(m, command, args);
         }
         if command == SET_PHYSICS_CONTROLLER {
-            return self.set_physics_controller(m);
+            return self.set_physics_controller(m, args);
         }
         if command == SET_SOUND_SET {
             return self.set_sound_set(m);
         }
         if command == SET_LOOK_AT_ENABLED {
-            return self.set_look_at_enabled(m);
+            return self.set_look_at_enabled(m, args);
         }
         if command == SET_LOAD_HINT {
             return self.set_load_hint(m, args);
@@ -122,8 +122,8 @@ impl Functions<'_> {
         if matches!(command, PLAY_MUSIC | STOP_MUSIC) {
             return play_or_stop_music(m);
         }
-        if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
-            return self.take_screenshot(m, args);
+        if let Some(&(_, cells)) = NOTHING_YET.iter().find(|n| n.0 == command) {
+            return self.take_screenshot(m, command, cells, args);
         }
         if command == SET_GAME_MODE {
             return self.set_game_mode(m);
@@ -138,7 +138,7 @@ impl Functions<'_> {
             return self.show_start_menu(m, args);
         }
         if command == OPEN_INVENTORY {
-            return self.open_inventory(m);
+            return self.open_inventory(m, args);
         }
         if command == OPEN_ITEM_UPGRADE_GUI {
             return self.open_item_upgrade_gui();
@@ -214,7 +214,7 @@ impl Functions<'_> {
             DISPLAY_FLOATY_MESSAGE => self.display_floaty_message(m, args),
             DISPLAY_PORTRAIT_MESSAGE => self.display_portrait_message(m),
             DISPLAY_STATUS_MESSAGE => self.display_status_message(m),
-            SHOW_POPUP => self.show_popup(m),
+            SHOW_POPUP => self.show_popup(m, args),
             READ_INI_ENTRY => self.read_ini_entry(m),
             SET_TRAINING_MODE => self.set_training_mode_command(m),
             GET_CAN_LEVEL_UP => self.get_can_level_up(m),
@@ -266,8 +266,8 @@ impl Functions<'_> {
         match command {
             SET_QUICKSLOT => self.set_quickslot(m, args),
             GET_QUICKSLOT => self.get_quickslot(m),
-            SET_QUICKSLOT_BAR => self.set_quickslot_bar(m),
-            _ => self.lock_quickslot_bar(m),
+            SET_QUICKSLOT_BAR => self.set_quickslot_bar(m, args),
+            _ => self.lock_quickslot_bar(m, args),
         }
     }
 }

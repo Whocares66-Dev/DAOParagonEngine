@@ -141,13 +141,13 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn clear_creature_properties(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn clear_creature_properties(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // ClearCreatureProperties (0x0066BE50 into `CreatureProperties::ResetToDefaults` 0x00795C10 on the
         // stats' own set, +0x190, stats.md): each property of the main list (ids below 1000) given max(Min, 0)
         // within Max as its base and, a depletable, its current within its new total, as the template load
         // resets them (so health 1, DamageScale 1, Healing_Effect_Factor 100, not script.ldf's "all else 0").
         // The modifiers are kept, ids of 1000 and up untouched; no event, no notice. A creature alone.
-        let o = m.pop_object()?;
+        let (o, _) = Self::pop_object_property_value(m, args)?;
         let rows = self.property_rows();
         if let Some(o) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
             crate::world::properties::reset_to_defaults(&rows, o);

@@ -89,7 +89,7 @@ impl Functions<'_> {
 
     // Space.
     /// The handler of `GET_OBJECTS_IN_SHAPE | FILTER_OBJECTS_IN_SHAPE`.
-    pub(super) fn get_objects_in_shape(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(super) fn get_objects_in_shape(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         let among = if command == FILTER_OBJECTS_IN_SHAPE {
             Some(Self::pop_objects(m)?)
         } else {
@@ -101,7 +101,11 @@ impl Functions<'_> {
         let a = m.pop_float()?;
         let b = m.pop_float()?;
         m.pop_float()?; // fC: no shape here uses it
-        let exclude_dead = m.pop_int()? != 0;
+        let exclude_dead = (if usize::from(args) > among.as_ref().map_or(6, |_| 7) {
+            m.pop_int()?
+        } else {
+            0
+        }) != 0;
         let found = self.filter_or_get_objects_in_shape(among, kind, shape, &l, a, b, exclude_dead);
         m.push(Value::array(OBJECTS, found));
         Ok(())

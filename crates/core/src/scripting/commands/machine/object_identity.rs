@@ -7,8 +7,12 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    pub(in crate::scripting::commands) fn get_object_active(&mut self, m: &mut Machine) -> Result<(), String> {
-        let object = m.pop_object()?;
+    pub(in crate::scripting::commands) fn get_object_active(
+        &mut self,
+        m: &mut Machine,
+        args: u8,
+    ) -> Result<(), String> {
+        let (object, _, _) = Self::pop_object_property(m, args)?;
         m.push(Value::Int(self.world.get(object).is_some_and(|o| o.is_active()).into()));
         Ok(())
     }

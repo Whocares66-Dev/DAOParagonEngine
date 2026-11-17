@@ -49,13 +49,13 @@ pub(crate) mod tests_support;
 mod variables;
 
 impl Functions<'_> {
-    /// An object, place and space function by its number (one `arity` lists).
+    /// An object, place and space function by its number (one `handles` lists).
     pub(crate) fn object_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         if command == SET_PLOT_GIVER {
             return self.set_plot_giver(m);
         }
         if let Some(&(_, _, key, default)) = FIELDS.iter().find(|f| f.0 != 0 && f.0 == command) {
-            return self.get_placeable_state(m, command, key, default);
+            return self.get_placeable_state(m, command, key, default, args);
         }
         if let Some(&(_, _, key, _)) = FIELDS.iter().find(|f| f.1 != 0 && f.1 == command) {
             return self.set_placeable_state_command(m, command, key);
@@ -65,13 +65,13 @@ impl Functions<'_> {
         }
         match command {
             UT_GET_NEAREST_OBJECT_BY_TAG => self.ut_get_nearest_object_by_tag(m),
-            SET_OBJECT_ACTIVE => self.set_object_active(m),
+            SET_OBJECT_ACTIVE => self.set_object_active(m, args),
             GET_TEAM => self.get_team(m, args),
             IS_OBJECT_HOSTILE => self.is_object_hostile(m),
             DESTROY_OBJECT => self.destroy_object(m),
             IS_DESTROYABLE => self.is_destroyable(m),
             SET_DESTROYABLE => self.set_destroyable(m),
-            CREATE_OBJECT => self.create_object_command(m),
+            CREATE_OBJECT => self.create_object_command(m, args),
             GET_OBJECTS_IN_AREA => self.get_objects_in_area(m, args),
             SET_NAME => self.set_name(m),
             SET_TAG => self.set_tag(m),
@@ -92,12 +92,12 @@ impl Functions<'_> {
             GET_MELEE_RING_POSITION => self.get_melee_ring_position(m),
             GET_VISUAL_EFFECT_LOCATION => self.get_visual_effect_location(m),
             GET_CLUSTER_CENTER => self.get_cluster_center(m),
-            GET_OBJECTS_IN_SHAPE | FILTER_OBJECTS_IN_SHAPE => self.get_objects_in_shape(m, command),
+            GET_OBJECTS_IN_SHAPE | FILTER_OBJECTS_IN_SHAPE => self.get_objects_in_shape(m, command, args),
             CHECK_LINE_OF_SIGHT_OBJECT => self.check_line_of_sight_object(m),
             CHECK_LINE_OF_SIGHT_VECTOR => self.check_line_of_sight_vector(m),
             IS_IN_TRIGGER => self.is_in_trigger(m),
-            GET_AOE_FLAGS => self.get_aoe_flags(m),
-            SET_AOE_FLAGS => self.set_aoe_flags(m),
+            GET_AOE_FLAGS => self.get_aoe_flags(m, args),
+            SET_AOE_FLAGS => self.set_aoe_flags(m, args),
             GET_CREATURES_IN_AOE => self.get_creatures_in_aoe(m),
             IS_IN_AOE => self.is_in_aoe(m),
             DO_AREA_TRANSITION => self.do_area_transition(m),
@@ -116,7 +116,7 @@ impl Functions<'_> {
             DIALOG_IS_AMBIENT => self.dialog_is_ambient(m),
             GET_CONVERSATION_ENTRY_PARAMETER => self.get_conversation_entry_parameter(m),
             GET_PC_SPEAKER => self.get_pc_speaker(m),
-            BEGIN_CONVERSATION => self.begin_conversation(m),
+            BEGIN_CONVERSATION => self.begin_conversation(m, args),
             CLEAR_AMBIENT_DIALOGS => self.clear_ambient_dialogs(m),
             GET_LOCAL_RESOURCE => self.get_local_resource(m),
             SET_LOCAL_RESOURCE => self.set_local_resource(m),
@@ -137,7 +137,7 @@ impl Functions<'_> {
         }
     }
 
-    /// A game-state function by its number (one `arity` lists).
+    /// A game-state function by its number (one `handles` lists).
     pub(crate) fn game_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
             for _ in 0..args {

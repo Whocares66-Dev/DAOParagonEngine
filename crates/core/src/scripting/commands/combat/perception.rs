@@ -23,22 +23,22 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn is_perceiving_hostiles(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn is_perceiving_hostiles(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // IsPerceivingHostiles (0x006AC230, DAOLib dev/script_commands/get_nearest.md):
         // any hostile in the creature's perception list; FALSE for anything not a
         // creature.
-        let o = m.pop_object()?;
+        let (o, _, _) = Self::pop_object_property(m, args)?;
         let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
         let yes = creature && self.perceives_hostiles(o);
         m.push(Value::Int(yes.into()));
         Ok(())
     }
 
-    pub(super) fn is_party_perceiving_hostiles(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn is_party_perceiving_hostiles(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // IsPartyPerceivingHostiles (0x0062F9F0, get_nearest.md): the creature is only a
         // gate (FALSE unless it is a creature); the answer is the active party's, whoever
         // asks: any member perceiving a hostile. The pool outside the party is not asked.
-        let o = m.pop_object()?;
+        let (o, _, _) = Self::pop_object_property(m, args)?;
         let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
         let yes = creature
             && crate::game::party::membership::members_in_order(self.world)

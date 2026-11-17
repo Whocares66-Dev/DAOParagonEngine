@@ -24,11 +24,11 @@ mod events;
 mod locations;
 
 impl Functions<'_> {
-    /// A command or location function, by its number (one `arity` lists), called with `args` arguments.
+    /// A command or location function, by its number (one `handles` lists), called with `args` arguments.
     pub(crate) fn command_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         match command {
-            GET_FACING => self.get_facing(m),
-            SET_FACING => self.set_facing(m),
+            GET_FACING => self.get_facing(m, args),
+            SET_FACING => self.set_facing(m, args),
             GET_POSITION => self.get_position(m),
             VECTOR => self.vector(m),
             LOCATION_COMMAND => self.location(m),
@@ -46,15 +46,15 @@ impl Functions<'_> {
             GET_COMMAND_TYPE => self.get_command_type(m),
             GET_COMMAND_INT | GET_COMMAND_FLOAT | GET_COMMAND_OBJECT => self.get_command_int(m, command),
             SET_COMMAND_RESULT => self.set_command_result(m),
-            COMMAND_PLAY_ANIMATION => self.command_play_animation(m),
+            COMMAND_PLAY_ANIMATION => self.command_play_animation(m, args),
             COMMAND_WAIT => self.command_wait(m),
-            COMMAND_MOVE_TO_LOCATION | COMMAND_JUMP_TO_LOCATION => self.command_move_to_location(m, command),
+            COMMAND_MOVE_TO_LOCATION | COMMAND_JUMP_TO_LOCATION => self.command_move_to_location(m, command, args),
             COMMAND_MOVE_TO_OBJECT => self.command_move_to_object(m),
             COMMAND_JUMP_TO_OBJECT => self.command_jump_to_object(m),
             SET_COMMAND_INT => self.set_command_int(m),
             SET_COMMAND_FLOAT | SET_COMMAND_OBJECT => self.set_command_float(m, command),
             COMMAND_MOVE_TO_MULTI_LOCATIONS => self.command_move_to_multi_locations(m),
-            COMMAND_ATTACK => self.command_attack(m),
+            COMMAND_ATTACK => self.command_attack(m, args),
             COMMAND_TURN => self.command_turn(m),
             COMMAND_USE_ABILITY => self.command_use_ability(m),
             COMMAND_USE_OBJECT => self.command_use_object(m),
@@ -63,7 +63,7 @@ impl Functions<'_> {
             COMMAND_SWITCH_WEAPON_SET => self.command_switch_weapon_set(m),
             COMMAND_SHEATHE_WEAPONS | COMMAND_UNSHEATHE_WEAPONS => self.command_sheathe_weapons(m, command),
             COMMAND_DEATH_BLOW => self.command_death_blow(m, args),
-            COMMAND_START_CONVERSATION => self.command_start_conversation(m),
+            COMMAND_START_CONVERSATION => self.command_start_conversation(m, args),
             INTERACT_WITH_OBJECT => self.interact_with_object_command(m),
             GET_PREVIOUS_COMMAND => self.get_previous_command(m),
             REMOVE_COMMAND_BY_INDEX => self.remove_command_by_index(m),

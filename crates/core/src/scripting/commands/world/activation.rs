@@ -6,14 +6,14 @@ use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     // COMMAND_SETACTIVE (140: `00676068 PUSH 0x6618b0 / PUSH 0x8c` in InitializeCommands 0x00675210), 0x006618B0.
-    pub(super) fn set_object_active(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_object_active(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetObjectActive(oObject, bActive, nAnimation = 0, nVFX = 0). A disabled object's commands are cleared, as
         // script.ldf says. The object's top effect animation priority is read first (0x006618B0 calls
         // `GetTopEffectAnimationPriority` 0x0079F270): above 0 it skips the clip, the Wait and the vfx.
         let o = m.pop_object()?;
         let active = m.pop_int()? != 0;
-        let animation = m.pop_int()?;
-        let vfx = m.pop_int()?;
+        let animation = if args > 2 { m.pop_int()? } else { 0 };
+        let vfx = if args > 3 { m.pop_int()? } else { 0 };
         // `GetObjectById` (0x005D5BE0, called at 0x00661958): an area, the module or the party answers null as no
         // object does, and nothing is done (0x00661961): `World::object`.
         let Some(object) = self.world.object(o) else {

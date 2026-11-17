@@ -32,7 +32,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_num_tactics(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_num_tactics(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetNumTactics (0x0066D600, Party.md; `PartyTactics::SetNumTactics` 0x007AFB70 through
         // `PartyTactics::ResizeEntries` 0x007AF2E0): a creature's tactics resized to n, those past it deleted, no clamp; bSendNotification's notice of new slots is the interface's.
         // A negative n changes nothing: taken unsigned it is at least the row count, so no row is deleted
@@ -40,7 +40,7 @@ impl Functions<'_> {
         // row is made, the live rows' first (0x007AFB86), and the handler's alert (0x0066D697) is not reached.
         let o = m.pop_object()?;
         let n = m.pop_int()?;
-        let notify = m.pop_int()? != 0;
+        let notify = (if args >= 3 { m.pop_int()? } else { 0 }) != 0;
         if let Some(c) = self.tactics_mut(o) {
             let gained = n.wrapping_sub(c.num_tactics);
             if n >= 0 {

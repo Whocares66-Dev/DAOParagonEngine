@@ -9,7 +9,7 @@ use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     // Locations and places.
-    pub(super) fn get_facing(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn get_facing(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetFacing (0x00655090, DAOLib dev/script_commands/posorient.md): the object's orientation (+0x130,
         // copied at 0x006550FD), its y negated (`FMUL -1.0` at 0x00655121) when bMirrorYAxis is EXACTLY 1 (the
         // default, `CMP 1` at 0x006550F8), then `Vector3::ToAngle` (0x00655130): atan2(-x, y) of the vector as
@@ -17,11 +17,10 @@ impl Functions<'_> {
         // value gives the engine angle itself. An id `GetObjectById` (0x005D5BE0 at 0x006550EF, `World::object`)
         // does not answer, one not found or an area's, the module's or the party's, gives -1.0 (the float at
         // 0x00AE2E00, stored first at 0x006550A9).
-        // Left: the int is popped only with more than 1 argument (`JLE` at 0x006550CE), the flag else 1; the
-        // compiler pushes defaults too and `arity` takes 2 alone. The -0x27E of a push out of memory
+        // The int is popped only with more than 1 argument (`JLE` at 0x006550CE), the flag else 1. The -0x27E of a push out of memory
         // (0x0065514F): `Machine::push` cannot fail.
         let object = m.pop_object()?;
-        let mirror = m.pop_int()?;
+        let mirror = if args > 1 { m.pop_int()? } else { 1 }; // `JLE` at 0x006550CE
         m.push(Value::Float(self.world.object(object).map_or(-1.0, |o| {
             let mut v = o.orientation;
             if mirror == 1 {
@@ -32,7 +31,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_facing(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_facing(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetFacing (0x006551D0, posorient.md): the direction `Vector3::FromAngle` (0x0065523B) of the float as
         // given, unwrapped, its y negated (`FMUL -1.0` at 0x0065524E) when bMirrorYAxis is EXACTLY 1 (`CMP 1` at
         // 0x00655243): a script facing; any other value takes the engine angle. An active creature turns over
@@ -40,7 +39,7 @@ impl Functions<'_> {
         // [I]: the host's walker takes the facing the moment the object is placed.
         let object = m.pop_object()?;
         let facing = m.pop_float()?;
-        let mirror = m.pop_int()?;
+        let mirror = if args > 2 { m.pop_int()? } else { 1 }; // `JLE` at 0x00655218
         let mut direction = Vec3::from_angle(facing); // `Vector3::FromAngle` 0x004EAE30
         if mirror == 1 {
             direction.y = -direction.y;
@@ -54,8 +53,7 @@ impl Functions<'_> {
         // Slot 0x6C of the holder at +0x70 is `IsActive` (0x00699FA0), the not-active branch above.
         // The object is `GetObjectById`'s (0x005D5BE0 at 0x00655263, `World::object`): an id not found, or an
         // area's, the module's or the party's, changes nothing (`JZ` at 0x0065526A) and the command succeeds.
-        // Left: the int is popped only with more than 2 arguments (`JLE` at 0x00655218), the flag else 1; the
-        // compiler pushes defaults too and `arity` takes 3 alone.
+        // The int is popped only with more than 2 arguments (`JLE` at 0x00655218), the flag else 1.
         if self.world.object(object).is_some() {
             crate::world::objects::shapes::apply_facing(self.world, self.data, object, direction); // SETFACING's call, 0x00655272
             self.world.place(object);

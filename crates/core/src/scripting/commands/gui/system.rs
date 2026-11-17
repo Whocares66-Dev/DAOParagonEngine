@@ -16,9 +16,45 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// The handler of the commands `NOTHING_YET` lists.
-    pub(super) fn take_screenshot(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        for _ in 0..args {
+    /// The handler of the commands `NOTHING_YET` lists, which pops `cells` cells and does nothing, but for the three whose
+    /// exe handlers test the call's count (`count`), which pop as those do: TakeScreenshot (0x00653700) four integers and
+    /// a string for any argument at all; Screenshot (0x0064E7B0) two strings, then an integer for more than 2 arguments;
+    /// OpenJournalPRCTab (0x00666CB0) a string for any argument at all.
+    pub(super) fn take_screenshot(
+        &mut self,
+        m: &mut Machine,
+        command: u16,
+        cells: u8,
+        count: u8,
+    ) -> Result<(), String> {
+        use crate::scripting::commands::names::{OPEN_JOURNAL_PRC_TAB, SCREENSHOT, TAKE_SCREENSHOT};
+        match command {
+            TAKE_SCREENSHOT => {
+                if count > 0 {
+                    for _ in 0..4 {
+                        m.pop_int()?;
+                    }
+                    m.pop_string()?;
+                }
+                return Ok(());
+            }
+            SCREENSHOT => {
+                m.pop_string()?;
+                m.pop_string()?;
+                if count > 2 {
+                    m.pop_int()?;
+                }
+                return Ok(());
+            }
+            OPEN_JOURNAL_PRC_TAB => {
+                if count > 0 {
+                    m.pop_string()?;
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+        for _ in 0..cells {
             m.pop()?;
         }
         Ok(())

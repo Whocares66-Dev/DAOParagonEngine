@@ -134,13 +134,13 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn create_item_on_object(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn create_item_on_object(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let resref = m.stack_pop_resource()?; // StackPopResource, 0x00673690
         let target = m.pop_object()?;
         let count = m.pop_int()?;
         let tag = m.pop_string()?;
         let suppress = m.pop_int()? != 0;
-        let droppable = m.pop_int()? != 0;
+        let droppable = (if args >= 6 { m.pop_int()? } else { 1 }) != 0;
         // The global inventory flags 0x10, or 0x14 with bSuppressNotification, around the adds (0x00673630,
         // DAOLib dev/ITEMS.md): 0x4 keeps the party's "Items received" alert back (OnItemAdded 0x006313A0).
         let bits = if suppress { NO_CAN_ADD | NO_ALERT } else { NO_CAN_ADD };

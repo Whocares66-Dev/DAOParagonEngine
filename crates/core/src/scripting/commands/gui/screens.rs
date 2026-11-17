@@ -98,7 +98,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn open_inventory(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn open_inventory(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // OpenInventory(oObject, oPlayer, bCanAddItems) (0x0065FA40, DAOLib dev/PLACEABLES.md, "Containers and the
         // loot panel"; dev/script_commands/inventory.md): nothing unless oObject is an object (GetObjectById
         // 0x005D5BE0), oPlayer a creature (GetCreatureById 0x005D58C0) and oObject has an inventory (its vtable +0x34,
@@ -108,7 +108,7 @@ impl Functions<'_> {
         // (scene 8) as the container's view (0x0060C670), the host's.
         let container = m.pop_object()?;
         let player = m.pop_object()?;
-        let can_add = m.pop_int()? != 0;
+        let can_add = (if args > 2 { m.pop_int()? } else { 0 }) != 0;
         let opener = self.world.get(player).is_some_and(|p| p.kind == ObjectType::Creature);
         let kind = self.world.get(container).map(|o| o.kind);
         let inventory = matches!(

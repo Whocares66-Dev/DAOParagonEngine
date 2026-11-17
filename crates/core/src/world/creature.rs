@@ -421,7 +421,7 @@ impl Functions<'_> {
         // GetWeaponsUnsheathedStatus (0x00668A20 case 0): `CCCombatData::WeaponsDrawn` on a creature's combat block, 0 for
         // anything else.
         if command == GET_WEAPONS_UNSHEATHED_STATUS {
-            let o = m.pop_object()?;
+            let (o, _, _) = Self::pop_object_property(m, args)?;
             let v = self
                 .world
                 .get(o)
@@ -455,7 +455,11 @@ impl Functions<'_> {
             return Ok(());
         }
         if let Some(&(_, _, key, default)) = STATES.iter().find(|s| s.0 == command) {
-            let o = m.pop_object()?;
+            let o = if crate::scripting::commands::OBJECT_PROPERTY_GETTERS.contains(&command) {
+                Self::pop_object_property(m, args)?.0
+            } else {
+                m.pop_object()?
+            };
             // GetGroupId (0x0065BAA0) finds its object with `GetObjectById` (CALL 0x005D5BE0 at 0x0065BACB), which answers
             // null for an area, the module or the party: -1, the answer it starts with (`OR ESI, -1` at 0x0065BAC8).
             let found = if command == GET_GROUP_ID {
@@ -498,16 +502,19 @@ impl Functions<'_> {
             // SetObjectInteractive (case 0x2A4 of `ScriptCommand::SetObjectProperty` 0x0066BE50, 0x0066C163): any object
             // `GetObjectById` (0x005D5BE0, `JZ` at 0x0066BEA9) finds, an area, the module and the party none, given whether the
             // int is not 0 (`SETNZ` at 0x0066C172) through `CCObject::SetObjectInteractive` (CALL 0x0069BA70 at 0x0066C176).
-            let o = m.pop_object()?;
-            let on = m.pop_int()? != 0;
+            let (o, on) = Self::pop_object_property_value(m, args)?;
+            let on = on != 0;
             if self.world.object(o).is_some() {
                 self.set_object_interactive(o, on);
             }
             return Ok(());
         }
         if let Some(&(_, _, key, _)) = STATES.iter().find(|s| s.1 == command) {
-            let o = m.pop_object()?;
-            let v = m.pop_int()?;
+            let (o, v) = if crate::scripting::commands::OBJECT_PROPERTY_SETTERS.contains(&command) {
+                Self::pop_object_property_value(m, args)?
+            } else {
+                (m.pop_object()?, m.pop_int()?)
+            };
             // SetCanChangeEquipment, SetObjectAlwaysVisible (0x00661C00) and SetPlot (0x00659B70)
             // keep the int as a flag; so does ShowAsAllyOnMap (0x006665C0), its `SETNZ` at 0x00666635 handed to the
             // bool attribute's setter (+0xCB4, slot +0x54).
@@ -680,6 +687,9 @@ impl Functions<'_> {
                 // hand the row is not asked for (as AddAbility).
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
+                if args > 2 {
+                    m.pop_int()?; // 0x00669AB0's third pop, read by AddAbility alone
+                }
                 let row = self
                     .data
                     .is_none_or(|d| d.m2da_int(1, "AbilityType", ability, "").is_some());
@@ -729,7 +739,7 @@ impl Functions<'_> {
                 // ability (refused silently); with no tables at hand the row is not asked for (as RemoveAbility).
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
-                let uber = m.pop_int()? != 0;
+                let uber = (if args > 2 { m.pop_int()? } else { 0 }) != 0;
                 let kind = self.data.map(|d| d.m2da_int(1, "AbilityType", ability, ""));
                 let allowed = ability > 0 && !matches!(kind, Some(None) | Some(Some(4)));
                 if !allowed || !self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
@@ -763,6 +773,9 @@ impl Functions<'_> {
                 // its cooldown stays (see below).
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
+                if args > 2 {
+                    m.pop_int()?; // 0x00669AB0's third pop, read by AddAbility alone
+                }
                 let kind = self.data.map(|d| d.m2da_int(1, "AbilityType", ability, ""));
                 let removable = ability > 0 && !matches!(kind, Some(None) | Some(Some(4)));
                 if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && removable {
@@ -795,7 +808,8 @@ impl Functions<'_> {
                 let count = m.pop_int()?;
                 let living = m.pop_int()? != 0;
                 let perceived = m.pop_int()? != 0;
-                let include_self = m.pop_int()? != 0;
+                let include_self_from = if command == GET_NEAREST_OBJECT { 6 } else { 7 };
+                let include_self = (if args >= include_self_from { m.pop_int()? } else { 0 }) != 0;
                 // The source found by `GetObjectById` (CALL 0x005D5BE0 at 0x006717B7: an area, the module or the party is none)
                 // and its area by `CCObject::Area` (CALL 0x00695180 at 0x006717C4: none where its area id names no area); either
                 // missing pushes the empty array (`JZ` at 0x006717C0 and 0x006717CB to 0x00671828).

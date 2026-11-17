@@ -35,15 +35,17 @@ impl Functions<'_> {
     }
 
     // BeginConversation 0x0065D9A0: handler (DAOLib dev/script_commands)
-    pub(super) fn begin_conversation(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn begin_conversation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // BeginConversation(oInitiator, oTarget, rDialogFile): the name cut at its first '.', the initiator the
         // controlled creature where it is the target; a target missing, inactive or dead asks nothing and answers 0
         // (`crate::conversation::begin_conversation_initiator`). Else asked of the host, which plays the target's
         // conversation (or the one named) as the mode's request (dialogue.rs), and 1; 0 where it does not open
         // (`Conversation::Open` 0x007EF310: no name, no resource, or no conversation header).
-        let initiator = m.pop_object()?;
-        let target = m.pop_object()?;
-        let file = m.stack_pop_resource()?.to_string(); // StackPopResource, 0x0065DA3E
+        let (initiator, target, file) = if args >= 1 {
+            (m.pop_object()?, m.pop_object()?, m.stack_pop_resource()?.to_string()) // StackPopResource, 0x0065DA3E
+        } else {
+            (OBJECT_INVALID, OBJECT_INVALID, String::new())
+        };
         let file = crate::conversation::conversation_name(&file).to_owned();
         self.log
             .push(format!("BeginConversation {initiator} {target} {file:?}"));

@@ -92,14 +92,12 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_ability_count(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn get_ability_count(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetAbilityCount (GetObjectProperty 0x00668A20 over `CCCreatureStats::CountAbilities`
         // 0x0071A2F0, stats.md): the stats' type vectors (abilities.rs); nType 0 counts the
         // four (+0x150 to +0x180), 1 to 4 one, any other the talents (0x007199D0's fallback).
         // Anything not a creature, 0.
-        let o = m.pop_object()?;
-        let kind = m.pop_int()?;
-        let gui = m.pop_int()?;
+        let (o, kind, gui) = Self::pop_object_property(m, args)?;
         m.push(Value::Int(self.count_abilities(o, kind, gui)));
         Ok(())
     }

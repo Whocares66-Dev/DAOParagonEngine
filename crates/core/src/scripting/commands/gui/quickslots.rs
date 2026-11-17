@@ -31,11 +31,10 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_quickslot_bar(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_quickslot_bar(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetQuickslotBar (0x0066BE50 case 0x148, 0x00719AE0): the current bar, when it differs and is below 5
         // (a signed test: a negative bar is stored).
-        let o = m.pop_object()?;
-        let n = m.pop_int()?;
+        let (o, n) = Self::pop_object_property_value(m, args)?;
         if let Some(b) = self.quickbar(o)
             && n != b.current
             && n < QUICKBARS
@@ -47,10 +46,9 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn lock_quickslot_bar(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn lock_quickslot_bar(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // LockQuickslotBar (0x0066BE50 case 0x149, 0x00719AC0): locked when bLock > 0.
-        let o = m.pop_object()?;
-        let lock = m.pop_int()?;
+        let (o, lock) = Self::pop_object_property_value(m, args)?;
         if let Some(b) = self.quickbar(o) {
             b.locked = lock > 0;
         }

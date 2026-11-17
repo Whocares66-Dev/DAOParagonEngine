@@ -26,7 +26,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_physics_controller(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_physics_controller(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetPhysicsController (0x0066BE50, case at 0x0066C01D; DAOLib dev/script_commands/effect_access.md, the key
         // read in dev/COMBAT.md "PHYSICS_DISABLED"): on a creature alone, its local PHYSICS_DISABLED (the engine's
         // well-known variable {0, 0xB}) set to !bEnable through ForScript_SetLocalInt (0x0066C046), then the
@@ -42,8 +42,8 @@ impl Functions<'_> {
         // Left: the destroy for a creature with no PHYSICS_DISABLED to write. The exe frees its capsule (+0x770) all
         // the same, until the next build; `has_controller` keeps no capsule of its own to free and goes on answering
         // from the gates, so such a creature is only taken out of the controllers' interaction (the count's 0, below).
-        let o = m.pop_object()?;
-        let enable = m.pop_int()? != 0;
+        let (o, enable) = Self::pop_object_property_value(m, args)?;
+        let enable = enable != 0;
         if !self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
             return Ok(()); // the creature cast, slot 0x10 at 0x0066BEB8
         }
@@ -72,12 +72,12 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_look_at_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_look_at_enabled(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetLookAtEnabled(oCreature, bEnabled) (case 0x325 of 0x0066BE50, into `CCCreature::SetLookAtEnabled` 0x0069EA50): the look-at applies it, on its next update (the byte +0x76C).
         // A case of the creature cast alone (slot 0x10 at 0x0066BEB8, `JZ` at 0x0066BEC2): any other object falls
         // through to cases that do not take 0x325, and nothing is asked. The flag is any non-zero (`SETNZ` at 0x0066BFDF).
-        let o = m.pop_object()?;
-        let enabled = m.pop_int()? != 0;
+        let (o, enabled) = Self::pop_object_property_value(m, args)?;
+        let enabled = enabled != 0;
         if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
             self.world.look_at_asked.push((o, enabled)); // CALL 0x0069EA50 at 0x0066BFE3
         }

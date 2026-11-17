@@ -14,8 +14,15 @@ use crate::world::World;
 
 impl Functions<'_> {
     // The constructors.
-    pub(super) fn command_play_animation(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ints = (0..4).map(|_| m.pop_int()).collect::<Result<Vec<_>, _>>()?;
+    pub(super) fn command_play_animation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+        // CommandPlayAnimation 0x0066FC20: the animation, then one integer each for more than 1, 2 and 3 arguments,
+        // which else stay 0, 0 and 1.
+        let mut ints = vec![m.pop_int()?, 0, 0, 1];
+        for (i, slot) in ints.iter_mut().enumerate().skip(1) {
+            if usize::from(args) > i {
+                *slot = m.pop_int()?;
+            }
+        }
         let v = self.keep_command(CommandData {
             kind: PLAY_ANIMATION,
             ints,
@@ -43,14 +50,14 @@ impl Functions<'_> {
     }
 
     /// The handler of `COMMAND_MOVE_TO_LOCATION | COMMAND_JUMP_TO_LOCATION`.
-    pub(super) fn command_move_to_location(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(super) fn command_move_to_location(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         // CommandMoveToLocation (0x0066F080, lib-agent-2's reading): flag 1 bRunToLocation,
         // flag 10 bDeactivateAtEnd, no ints in the exe; int 0 holds the run too, where the
         // host reads it (Paragon's own).
         let l = self.pop_location(m)?;
         let (ints, flags) = if command == COMMAND_MOVE_TO_LOCATION {
             let run = m.pop_int()? != 0;
-            let deactivate = m.pop_int()? != 0;
+            let deactivate = (if args > 2 { m.pop_int()? } else { 0 }) != 0; // 0x0066F104
             let mut flags = vec![false; FLAG_DEACTIVATE + 1];
             (flags[FLAG_RUN], flags[FLAG_DEACTIVATE]) = (run, deactivate);
             (vec![i32::from(run)], flags)
@@ -156,9 +163,9 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn command_attack(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn command_attack(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let target = m.pop_object()?;
-        let forced = m.pop_int()?;
+        let forced = if args > 1 { m.pop_int()? } else { 0 };
         let v = self.keep_command(CommandData {
             kind: ATTACK,
             ints: vec![forced],
@@ -308,12 +315,16 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn command_start_conversation(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn command_start_conversation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // CommandStartConversation (0x0066E1F0, commands.md): filled only when the script
         // runs for a valid OBJECT_SELF; else a command of no type and no arguments. The
         // exe faults when one is started with an invalid target; here the host fails it.
         let target = m.pop_object()?;
-        let dialog = m.stack_pop_resource()?.to_string(); // StackPopResource, 0x0066E274
+        let dialog = if args > 1 {
+            m.stack_pop_resource()?.to_string() // StackPopResource, 0x0066E274
+        } else {
+            String::new()
+        };
         let c = if self.world.get(m.caller).is_some() {
             CommandData {
                 kind: START_CONVERSATION,

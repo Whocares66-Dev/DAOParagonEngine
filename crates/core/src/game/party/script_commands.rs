@@ -71,7 +71,7 @@ impl Functions<'_> {
         }
     }
 
-    /// A party function by its number (one `arity` lists).
+    /// A party function by its number (one `handles` lists).
     pub(crate) fn party_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         match command {
             // Money, a creature's alone, in copper: a member of the party pool's is the party's purse,

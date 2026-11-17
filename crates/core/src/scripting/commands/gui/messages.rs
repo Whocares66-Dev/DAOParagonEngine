@@ -124,7 +124,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn show_popup(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn show_popup(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let ui = &mut self.world.interface;
         // ShowPopup(nMessageStrRef, nPopupType, oOwner, bShowInputField, nDefaultInputStrRef) (0x00663810,
         // DAOLib dev/script_commands/inventory.md): type 0 shows nothing; any other is queued for the host's popup
@@ -137,8 +137,8 @@ impl Functions<'_> {
         let message = m.pop_int()?;
         let kind = m.pop_int()?;
         let owner = m.pop_object()?;
-        let input = m.pop_int()? != 0;
-        let default_input = m.pop_int()?;
+        let input = (if args > 3 { m.pop_int()? } else { 0 }) != 0;
+        let default_input = if args > 4 { m.pop_int()? } else { 0 };
         let text = self
             .data
             .and_then(|d| d.string(message))

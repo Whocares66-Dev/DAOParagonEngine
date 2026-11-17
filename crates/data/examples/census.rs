@@ -2,7 +2,8 @@
 //! functions they call how often: `cargo run -p paragon-data --example census`. Prints the
 //! scripts core could not decode whole, the instructions the machine does not take, and the
 //! script functions by calls, the most called first (dev/plan.md, workstream 3's order), marked
-//! where the machine has them, and every call whose argument count is not the machine's.
+//! where the machine has them, with the counts each is called with, and every call whose count lies outside
+//! script.ldf's declaration (the parameters without a default to all of them).
 use daolib_sys::{Index, Ncs};
 use paragon_core::scripting::{
     commands::is_here,
@@ -70,11 +71,36 @@ fn main() {
     calls.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(b.1.0.cmp(&a.1.0)));
     let here = calls.iter().filter(|c| is_here(c.0)).count();
     println!(
-        "{} script functions called, {here} of them here; by the scripts calling each (number, scripts, calls, here):",
+        "{} script functions called, {here} of them here; by the scripts calling each (number, scripts, calls, here, the counts it is called with):",
         calls.len()
     );
     for (command, (n, in_scripts)) in &calls {
         let mark = if is_here(*command) { "here" } else { "-" };
-        println!("{command}\t{in_scripts}\t{n}\t{mark}");
+        println!("{command}\t{in_scripts}\t{n}\t{mark}\t{:?}", counts[command]);
+    }
+    // The declarations' own range for each count: script.ldf gives a function its parameters, those with a default
+    // marked by `=`; a call's count lies from the parameters without one to all of them, or it is printed here.
+    let functions = daolib_sys::ldf_functions(&index.read("script.ldf").unwrap()).unwrap();
+    for f in &functions {
+        let most = f.parameters.len();
+        let least = f.parameters.iter().filter(|p| !p.contains('=')).count();
+        let called = counts.get(&(f.number as u16));
+        if least != most {
+            println!(
+                "defaults: {} {} declared {least}..={most}, called with {called:?}",
+                f.number, f.name
+            );
+        }
+        for &n in called.into_iter().flatten() {
+            if !(least..=most).contains(&usize::from(n)) {
+                println!(
+                    "outside: {} {} declared {least}..={most}, called with {n}",
+                    f.number, f.name
+                );
+            }
+        }
+    }
+    if let Some(f) = functions.iter().find(|f| f.number == 24) {
+        println!("parameters of 24: {:?}", f.parameters);
     }
 }

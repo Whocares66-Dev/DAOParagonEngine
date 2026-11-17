@@ -27,15 +27,15 @@ impl Functions<'_> {
                 self.item_property_function(m, command)
             }
             REMOVE_ITEM_VISUAL_EFFECT | REMOVE_ALL_ITEM_VISUAL_EFFECTS => self.remove_item_visual_effect(m, command),
-            c if GETTERS.contains(&c) => self.get_base_item_type(m, command),
-            c if SETTERS.contains(&c) => self.set_item_material_type(m, command),
+            c if GETTERS.contains(&c) => self.get_base_item_type(m, command, args),
+            c if SETTERS.contains(&c) => self.set_item_material_type(m, command, args),
             c if crate::game::store::is_store_command(c) => self.store_function(m, command),
             GET_MAX_INVENTORY_SIZE => self.get_max_inventory_size(m),
             SET_MAX_INVENTORY_SIZE => self.set_max_inventory_size(m),
             GET_ITEMS_IN_INVENTORY => self.get_items_in_inventory(m, args),
             EQUIP_ITEM => self.equip_item(m),
             UNEQUIP_ITEM => self.unequip_item(m),
-            CREATE_ITEM_ON_OBJECT => self.create_item_on_object(m),
+            CREATE_ITEM_ON_OBJECT => self.create_item_on_object(m, args),
             LOAD_ITEMS_FROM_TEMPLATE => self.load_items_from_template_command(m),
             REMOVE_ITEM => self.remove_item_command(m, args),
             REMOVE_ITEMS_BY_TAG => self.remove_items_by_tag(m, args),

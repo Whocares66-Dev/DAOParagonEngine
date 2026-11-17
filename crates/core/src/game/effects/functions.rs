@@ -297,7 +297,7 @@ impl Functions<'_> {
                 let l = self.pop_location(m)?;
                 let duration = m.pop_float()?;
                 let creator = m.pop_object()?;
-                let ability = m.pop_int()?;
+                let ability = if args > 5 { m.pop_int()? } else { 0 };
                 // A null effect copy: nothing (effect_access.md).
                 let Some(mut e) = e else { return Ok(()) };
                 if self.world.get(l.area).is_none_or(|a| a.kind != ObjectType::Area) {
@@ -393,9 +393,9 @@ impl Functions<'_> {
                 let object = m.pop_object()?;
                 let kind = m.pop_int()?;
                 let ability = m.pop_int()?;
-                let creator = m.pop_object()?;
-                let duration_type = m.pop_int()?;
-                let id = m.pop_int()?;
+                let creator = if args > 3 { m.pop_object()? } else { OBJECT_INVALID };
+                let duration_type = if args > 4 { m.pop_int()? } else { 0 };
+                let id = if args > 5 { m.pop_int()? } else { -1 };
                 // GetEffects (`ScriptCommand::GetEffectsOrHasEffects` 0x00673D70, command 0x2C8): an ability of -1 is taken as 0
                 // (0x00673DD0), then the holder's `EffectsHolder::CollectMatchingEffects` (0x00A64D10), which asks
                 // `EffectList::CollectMatchingEffects` (0x00A64950) with includeInvalid 0: valid effects only, the type (0
@@ -427,6 +427,16 @@ impl Functions<'_> {
                 let object = m.pop_object()?;
                 let kind = m.pop_int()?;
                 let ability = m.pop_int()?;
+                // GetEffectsOrHasEffects 0x00673D70 pops the creator, the duration type and the id for more than 3, 4
+                // and 5 arguments, whichever of its two commands runs.
+                if args > 3 {
+                    m.pop_object()?;
+                }
+                for above in [4, 5] {
+                    if args > above {
+                        m.pop_int()?;
+                    }
+                }
                 let any = self.world.get(object).is_some_and(|o| {
                     o.effects.list.iter().any(|e| {
                         !e.invalid
@@ -447,13 +457,12 @@ impl Functions<'_> {
                 // module, or an object in no area, has none and the array is empty (`JZ` at 0x0067408B, 0x006740A7). The
                 // area's objects are walked in its list's order (+0x690 at 0x006740AD, `area_by_x`), its own holder (+0xCC
                 // at 0x00674135) last.
-                // Left: nType is popped only with more than 2 arguments (`JLE` at 0x00674044), else 0; the compiler
-                // pushes defaults too and `arity` takes 3 alone. A creator that is no game object is called through
+                // nType is popped only with more than 2 arguments (`JLE` at 0x00674044), else 0. A creator that is no game object is called through
                 // unchecked (0x0067406C), a crash; here the array is empty. The -0x27F and -0x27E of a failed pop or
                 // push (0x0067401D, 0x00674184): `?` here, `Machine::push` cannot fail.
                 let creator = m.pop_object()?;
                 let ability = m.pop_int()?;
-                let kind = m.pop_int()?;
+                let kind = if args > 2 { m.pop_int()? } else { 0 };
                 let area = self
                     .world
                     .get(creator)
@@ -480,8 +489,8 @@ impl Functions<'_> {
                 // effect a valid death-duration one (`HasTopDeathEffect` 0x0079F4A0, called at 0x00668B90 on the holder,
                 // `ADD ECX,0x70`), and with the first int above 0 (`SETG`, 0x00668B89) its flag 3 set too; dead by health alone,
                 // or anything not a creature, FALSE.
-                let object = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00668A2E
-                let require_flag3 = m.pop_int()? > 0; // CALL 0x00A2F3C0 at 0x00668A5F
+                let (object, flag, _) = Self::pop_object_property(m, args)?; // CALL 0x00A2F6D0 at 0x00668A2E
+                let require_flag3 = flag > 0; // CALL 0x00A2F3C0 at 0x00668A5F
                 let dying = self
                     .world
                     .get(object)
@@ -492,7 +501,7 @@ impl Functions<'_> {
                 // GetEffectsFlags (0x00668A20, effect_access.md): the flags of its valid effects
                 // together with a creature's base flags (0x006A9000, apr_base's DefaultEffectFlags, 0x00748434); 0 for an
                 // area or the module.
-                let object = m.pop_object()?;
+                let (object, _, _) = Self::pop_object_property(m, args)?;
                 m.push(Value::Int(effects_flags(self.world, self.data, object)));
             }
             APPLY_EFFECT_VISUAL_EFFECT => {
@@ -816,7 +825,7 @@ impl Functions<'_> {
                 let target = m.pop_object()?;
                 let ability = m.pop_int()?;
                 let l = self.pop_location(m)?;
-                let delay = m.pop_int()?;
+                let delay = if args > 4 { m.pop_int()? } else { 0 };
                 let me = m.caller;
                 let delay = delay.wrapping_add(self.random(150));
                 let (_, time_of_day) = self.world.world_timer();

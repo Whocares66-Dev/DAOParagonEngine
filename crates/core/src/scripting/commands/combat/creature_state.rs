@@ -7,7 +7,7 @@ use crate::scripting::value::Value;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    pub(super) fn set_appearance_type(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn set_appearance_type(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetAppearanceType (0x00674C80, DAOLib dev/script_commands/bio_appearance.md), on
         // a creature alone: only -1 (back to the original row) or a row above 0, taken as
         // its low 16 bits. bSetAsOriginal with a row makes it the original first; the same
@@ -15,8 +15,8 @@ impl Functions<'_> {
         // racial type is not touched. A row whose kind the creature's animation base cannot
         // take is refused (`Data::model_takes_appearance`); a row taken goes through
         // `SetAppearance`.
-        // Left: the third argument popped only where 3 are given (0x00674CE6: every shipped
-        // call has 3, script.ldf's default); a failed pop's -639 (0x00674CC2: `pop_*`'s Err
+        // The third argument is popped only where 3 are given (0x00674CE6), else 0.
+        // Left: a failed pop's -639 (0x00674CC2: `pop_*`'s Err
         // aborts the script the same); a creature with no appearance record (0x00674D37:
         // none in the script world); the copy's allocation and deletion (0x00674D62,
         // 0x00674E74: the row is written directly); the head morph handle (+0x1E4) cleared
@@ -28,7 +28,7 @@ impl Functions<'_> {
         // base, the exe's `SetAppearance` answers at once (0x006C1452) and the row stays.
         let o = m.pop_object()?;
         let id = m.pop_int()?;
-        let as_original = m.pop_int()? != 0;
+        let as_original = (if args >= 3 { m.pop_int()? } else { 0 }) != 0;
         if !(id == -1 || id > 0) {
             return Ok(());
         }
@@ -147,9 +147,8 @@ impl Functions<'_> {
     // 0x0066C123) that is a body bag (+0x600, `JZ` at 0x0066C134) whose creature (+0x664) `GetCreatureById` (0x005D58C0,
     // `JZ` at 0x0066C14A) finds has that creature's decay delay set (0x0069F360 at 0x0066C153; decay.rs). Anything
     // else, a creature given itself too, nothing: a creature's own cases do not take 0x2BA (0x0066BF6C).
-    pub(super) fn set_bodybag_decay_delay(&mut self, m: &mut Machine) -> Result<(), String> {
-        let o = m.pop_object()?;
-        let ms = m.pop_int()?;
+    pub(super) fn set_bodybag_decay_delay(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+        let (o, ms) = Self::pop_object_property_value(m, args)?;
         let creature = self
             .world
             .get(o)

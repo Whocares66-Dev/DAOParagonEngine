@@ -60,7 +60,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn create_object_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(super) fn create_object_command(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // CreateObject(nType, rTemplate, lLocation, sOverrideScript, bSpawnActive,
         // bNoPermDeath): the object made from its template as an area's spawn makes a
         // placed one (level.rs): its tag, script, VarTable, state, abilities, perception
@@ -79,7 +79,7 @@ impl Functions<'_> {
         let l = self.pop_location(m)?;
         let script = m.pop_string()?;
         let active = m.pop_int()? != 0;
-        let no_perm_death = m.pop_int()?; // kept as +0xBD8 by a pooled creature only (0x00669550)
+        let no_perm_death = if args > 5 { m.pop_int()? } else { 0 }; // kept as +0xBD8 by a pooled creature only (0x00669550)
         let made = self.create_object(kind, &template, l, &script, active, no_perm_death); // CALL 0x00687830 at 0x00669705
         m.push(Value::Object(made));
         Ok(())
