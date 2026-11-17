@@ -217,7 +217,7 @@ fn requested(w: &mut World, data: Option<&dyn Data>) -> Vec<String> {
     let mut f = Functions::new(w);
     f.scripts = Some(&mut scripts);
     f.data = data;
-    super::apply_requested_effects(&mut f);
+    crate::game::effects::suspend::apply_requested_effects(&mut f);
     std::mem::take(&mut f.log)
 }
 
@@ -798,8 +798,7 @@ fn p9_a_save_is_given_the_list_without_its_invalid_effects() {
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
     apply_kind(&mut w, None, c, TYPE_CAMERA_SHAKE, DURATION_PERMANENT, 0.0);
     assert_eq!(listed(&w, c), [(TYPE_DAMAGE, false), (TYPE_CAMERA_SHAKE, true)]);
-    let saved: Vec<i32> = super::holder::saved_effects(&w.get(c).unwrap().effects)
-        .iter()
+    let saved: Vec<i32> = crate::game::effects::queries::saved_effects(&w.get(c).unwrap().effects)
         .map(|e| e.kind)
         .collect();
     assert_eq!(saved, [TYPE_DAMAGE]);
@@ -819,7 +818,7 @@ fn p9_a_loaded_effect_raises_no_event_when_its_holders_placement_applies_it() {
     };
     loaded.engine.ints = vec![0, 0, VISUAL];
     w.get_mut(c).unwrap().effects.push(loaded);
-    super::request_resume_effects(&mut w, c);
+    crate::game::effects::suspend::request_resume_effects(&mut w, c);
     assert!(requested(&mut w, None).is_empty(), "no APPLY_EFFECT");
     assert_eq!(w.visuals.shown(), [(c, 7, VISUAL)], "applied all the same");
     assert_eq!(listed(&w, c), [(SCRIPTED, false)]);
@@ -1116,7 +1115,7 @@ fn p10_a_resume_starts_no_effects_time_again_and_shows_no_innate_visual_under_a_
     update(&mut w, None, c);
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
     w.now = 12.0;
-    super::request_resume_effects(&mut w, c);
+    crate::game::effects::suspend::request_resume_effects(&mut w, c);
     assert!(requested(&mut w, None).is_empty());
     w.now = 14.9;
     assert!(update(&mut w, None, c).is_empty());
@@ -1132,7 +1131,7 @@ fn p10_a_resume_starts_no_effects_time_again_and_shows_no_innate_visual_under_a_
     apply_visual(&mut w, c, VISUAL, DURATION_INNATE);
     write_health(&mut w, c, 0.0);
     w.visuals.forget_shown();
-    super::request_resume_effects(&mut w, c);
+    crate::game::effects::suspend::request_resume_effects(&mut w, c);
     requested(&mut w, None);
     assert!(
         w.visuals.shown().iter().all(|v| v.2 != VISUAL),
