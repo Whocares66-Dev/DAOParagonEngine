@@ -127,6 +127,9 @@ mod machine;
 pub mod names;
 pub(crate) mod world;
 
+#[cfg(test)]
+mod contract_tests;
+
 /// The type byte of an event's handle: ENGINE_STRUCTURE_0 (script.ldf), 0x10 and up as NWN's.
 const EVENT: u8 = 0x10;
 
