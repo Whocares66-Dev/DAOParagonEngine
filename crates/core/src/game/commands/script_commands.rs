@@ -1,6 +1,7 @@
 //! The script functions of commands and locations, by their numbers in script.ldf.
 
 use super::{COMMAND, CommandData, INTERACT, LOCATION, Location};
+use crate::game::effects::life::Notify;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -244,7 +245,7 @@ pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, positi
         f.world.place(object);
         // The object's effects applied again with the events off, the holder's slot 0x14 with 0 (`ApplyAllEffects`;
         // CALL EAX at 0x00697057), whenever the area is given, taken out or not.
-        crate::game::effects::apply_all_effects(f, object, false);
+        crate::game::effects::apply_all_effects(f, object, Notify::Quiet);
     }
     if creature {
         creature_set_location_tail(f, object, area, position, to_area);

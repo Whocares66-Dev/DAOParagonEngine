@@ -116,6 +116,32 @@ impl EngineType {
     }
 }
 
+/// Whether a holder's scripts hear of what is done to its effects: the holder's events byte (+4). Its constructor sets
+/// it (0x0079F460), so an effect handed over, ended or aged is told of; the holder's passes over all its effects at
+/// once clear it for their walk (`RemoveAllEffectsAndDropQuiet` 0x007A16F0, `RemoveAllEffects` 0x007A1710 and
+/// `ApplyAllEffects` 0x007A17D0, which sets it to its argument, 0 from every caller), so an effect applied again with
+/// the others or removed with them is not. Neither a script nor a save sees the byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Notify {
+    /// The holder's script runs APPLY_EFFECT and REMOVE_EFFECT, a new area of effect sends ENTER to those inside, a
+    /// sync effect's part of its pair's animation is started (the byte 1).
+    Told,
+    /// None of that (the byte 0).
+    Quiet,
+}
+
+/// Which apply of an effect this is ([`Functions::apply_effect`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Applying {
+    /// The effect is handed to its holder and not yet on its list (`EffectsManager::AddEffect` 0x007A1920).
+    HandedOver,
+    /// The effect is on the list and applied again with the holder's other effects: a resume, an object shown or
+    /// made active, a placement after a load (`ApplyAllEffects` 0x007A17D0's walk). What was made once is not made
+    /// twice: a visual refused for the holder's level of detail leaves the effect standing, and a death does not
+    /// make its holder die again.
+    Again,
+}
+
 /// What an apply made of an effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Applied {
@@ -153,7 +179,7 @@ impl Functions<'_> {
             e.invalid = true;
             Applied::Refused
         } else {
-            self.apply_effect(holder, &mut e, true, false)
+            self.apply_effect(holder, &mut e, Notify::Told, Applying::HandedOver)
         };
         // The host plays the pose of an effect that stands and lasts; an instant one is over at the holder's next update.
         let lasts = applied == Applied::Stands && e.duration_type != DURATION_INSTANT;
@@ -168,10 +194,15 @@ impl Functions<'_> {
     }
 
     /// Applies an effect to its holder: step 2 of the module's head (`EffectsManager::ApplyEffect` 0x007A0E30). The
-    /// effect is not on the holder's list yet when it is handed over; `again` says it is, and is being applied again
-    /// with the holder's other effects (a resume, a placement after a load), where what was made once is not made
-    /// twice. `events` is the holder's notify byte (+4): off, no script hears of the apply.
-    pub(super) fn apply_effect(&mut self, holder: u32, e: &mut EffectData, events: bool, again: bool) -> Applied {
+    /// effect is not on the holder's list yet when it is handed over ([`Applying`]: or it is, applied again with the
+    /// holder's other effects); [`Notify`] says whether the holder's script hears of the apply.
+    pub(super) fn apply_effect(
+        &mut self,
+        holder: u32,
+        e: &mut EffectData,
+        notify: Notify,
+        applying: Applying,
+    ) -> Applied {
         if e.invalid || e.kind == 0 {
             e.invalid = true; // 0x007A0E80
             return Applied::Refused;
@@ -180,8 +211,8 @@ impl Functions<'_> {
         let engine_type = EngineType::of(e.kind);
         let applied = match engine_type {
             Some(_) if !self.holder_is_active(holder) => return Applied::Waits,
-            Some(engine_type) => self.apply_engine_type(engine_type, holder, e, events, again),
-            None => self.apply_scripted_type(holder, e, events),
+            Some(engine_type) => self.apply_engine_type(engine_type, holder, e, notify, applying),
+            None => self.apply_scripted_type(holder, e, notify),
         };
         if applied == Applied::Refused {
             e.invalid = true;
@@ -219,8 +250,8 @@ impl Functions<'_> {
         engine_type: EngineType,
         holder: u32,
         e: &mut EffectData,
-        events: bool,
-        again: bool,
+        notify: Notify,
+        applying: Applying,
     ) -> Applied {
         match engine_type {
             EngineType::Nothing => Applied::Stands,
@@ -228,12 +259,11 @@ impl Functions<'_> {
                 MarkerApplied::Stands => Applied::Stands,
                 MarkerApplied::Refused => Applied::Refused,
             },
-            EngineType::Visual => self.apply_visual(holder, e, again),
-            // `ApplyAreaOfEffect` 0x007A0230 answers 1 where it finds no area to put its object in.
-            EngineType::AreaOfEffect if self.apply_area_of_effect(holder, e, events) == 1 => Applied::Refused,
+            EngineType::Visual => self.apply_visual(holder, e, applying),
+            EngineType::AreaOfEffect if self.apply_area_of_effect(holder, e, notify).refuses() => Applied::Refused,
             EngineType::AreaOfEffect => Applied::Stands,
             EngineType::CameraShake => apply_camera_shake(self.world, holder, e),
-            EngineType::Death => self.apply_death(holder, e, events, again),
+            EngineType::Death => self.apply_death(holder, e, notify, applying),
             EngineType::Paralysis => self.apply_paralysis(holder, e),
             EngineType::Total => {
                 totals::recompute(self.world, holder, e, Change::Applied);
@@ -245,12 +275,12 @@ impl Functions<'_> {
     /// A visual effect's step: its visual made ([`visuals::make`], `EffectsManager::ApplyVisualEffect` 0x007A00A0). An
     /// effect whose visual is refused for the holder's level of detail is refused with it, when it is handed over;
     /// applied again with the holder's other effects it stands whatever the answer.
-    fn apply_visual(&mut self, holder: u32, e: &mut EffectData, again: bool) -> Applied {
+    fn apply_visual(&mut self, holder: u32, e: &mut EffectData, applying: Applying) -> Applied {
         match visuals::make(self.world, holder, e) {
-            VisualApplied::Refused if !again => Applied::Refused,
+            VisualApplied::Refused if applying == Applying::HandedOver => Applied::Refused,
             // An effect handed over with its visual made already (a copy of one that is on a holder) is shown on this
             // holder too; the exe leaves it with the first holder's visual.
-            VisualApplied::Kept if !again => {
+            VisualApplied::Kept if applying == Applying::HandedOver => {
                 visuals::show_kept(self.world, holder, e);
                 Applied::Stands
             }
@@ -263,7 +293,7 @@ impl Functions<'_> {
     /// execute-effect command, engine int 3), the holder's script is told and may refuse it; if it stands the holder's
     /// innate visuals are stopped and the death is queued as its animation. The creature's dying itself
     /// ([`Functions::apply_death_natively`]) is begun once, not when the holder's effects are applied again.
-    fn apply_death(&mut self, holder: u32, e: &mut EffectData, events: bool, again: bool) -> Applied {
+    fn apply_death(&mut self, holder: u32, e: &mut EffectData, notify: Notify, applying: Applying) -> Applied {
         e.duration_type = DURATION_DEATH;
         e.priority = DEATH_PRIORITY;
         let row = e.ints.first().copied().unwrap_or(0);
@@ -272,11 +302,11 @@ impl Functions<'_> {
         if unsync {
             put(&mut e.engine.ints, super::death::ENGINE_INT_UNSYNC, 0, 1);
         }
-        self.raise_apply_effect(holder, e, events);
+        self.raise_apply_effect(holder, e, notify);
         if e.invalid {
             return Applied::Refused; // the test at 0x007A137B
         }
-        if again {
+        if applying == Applying::Again {
             super::death::stop_innate_visuals(self.world, holder);
         } else {
             self.apply_death_natively(holder, e.creator);
@@ -299,11 +329,11 @@ impl Functions<'_> {
     /// The apply of a type that is the scripts' (the second branch of `ApplyEffect` 0x007A0E30, from 0x007A0F21): the
     /// sync refusal; the script's event with the visual's start and, for an upkeep effect, the holder's upkeep cost;
     /// the clip's length; and, for an effect still valid, the holder's animation and a sync effect's start.
-    fn apply_scripted_type(&mut self, holder: u32, e: &mut EffectData, events: bool) -> Applied {
+    fn apply_scripted_type(&mut self, holder: u32, e: &mut EffectData, notify: Notify) -> Applied {
         if sync_pair::refused(self, holder, e) {
             e.invalid = true;
         } else {
-            self.raise_apply_effect(holder, e, events);
+            self.raise_apply_effect(holder, e, notify);
             // The upkeep cost counts an effect its script has just refused too: the exe tests the invalid mark no more
             // after the event (0x007A1114).
             if e.kind == TYPE_UPKEEP {
@@ -320,7 +350,7 @@ impl Functions<'_> {
             super::death::on_death(self.world, holder); // the holder's slot 0x78, 0x007A1226
         }
         self.execute_effect(holder, e); // the holder's slot 0x1C, 0x007A129E
-        sync_pair::start(self, holder, e, events);
+        sync_pair::start(self, holder, e, notify);
         Applied::Stands
     }
 
@@ -328,8 +358,8 @@ impl Functions<'_> {
     /// (`EffectsHolder::RaiseApplyEffect` 0x0079FE90: EVENT_TYPE_APPLY_EFFECT unless the holder's notify byte is off,
     /// 0x0079FEB2, then `StartEffectVisual` at 0x007A0078 whatever the script said: an invalid effect has its visual's
     /// row cleared there).
-    fn raise_apply_effect(&mut self, holder: u32, e: &mut EffectData, events: bool) {
-        if events && !self.raise_effect_event(EVENT_APPLY, holder, e) {
+    fn raise_apply_effect(&mut self, holder: u32, e: &mut EffectData, notify: Notify) {
+        if notify == Notify::Told && !self.raise_effect_event(EVENT_APPLY, holder, e) {
             e.invalid = true;
         }
         visuals::make_named(self.world, holder, e);
@@ -338,7 +368,7 @@ impl Functions<'_> {
     /// Ends a holder's valid effect of an id, as a script's RemoveEffect does. One not there, or already ended, is left
     /// alone.
     pub(crate) fn remove_effect(&mut self, holder: u32, id: i32) {
-        if self.end_effect(holder, id, true) == Walked::Drop {
+        if self.end_effect(holder, id, Notify::Told) == Walked::Drop {
             self.drop_ended_effect(holder, id);
         }
     }
@@ -365,7 +395,7 @@ impl Functions<'_> {
                 .exclude(Test::DurationType(DURATION_INNATE))
                 .exclude(Test::DurationType(DURATION_EQUIPPED))
         };
-        self.for_each_matching_effect(holder, &filter, Callback::End, true);
+        self.for_each_matching_effect(holder, &filter, Callback::End, Notify::Told);
     }
 
     /// Ends the holder's valid effect of an id: step 3 of the module's head (`EffectsManager::EndEffect` 0x007A0A90).
@@ -375,7 +405,7 @@ impl Functions<'_> {
     ///
     /// Not ported: the undo (a removal answering other than 1 puts the invalid mark back, 0x007A0AD8); every removal
     /// the exe installs, and the scripted path, answers 1.
-    pub(super) fn end_effect(&mut self, holder: u32, id: i32, events: bool) -> Walked {
+    pub(super) fn end_effect(&mut self, holder: u32, id: i32, notify: Notify) -> Walked {
         if self.world.effect_events.removing.contains(&(holder, id)) {
             return Walked::Keep;
         }
@@ -386,7 +416,7 @@ impl Functions<'_> {
             return Walked::Keep;
         };
         o.effects.list[at].invalid = true;
-        self.remove(holder, id, at, events);
+        self.remove(holder, id, at, notify);
         crate::game::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34, 0x007A0ABE
         self.world.effect_poses.push((holder, id, false));
         if self.world.effect_events.keeping.contains(&holder) {
@@ -399,7 +429,7 @@ impl Functions<'_> {
     /// Undoes the apply of the effect the holder lists at `at` under `id`: step 4 of the module's head
     /// (`EffectsManager::RemoveEffect` 0x007A08E0). The effect itself is left as it is, on the list: an end has marked
     /// it invalid before, and a holder being suspended keeps it valid, to apply it again.
-    pub(super) fn remove(&mut self, holder: u32, id: i32, at: usize, events: bool) {
+    pub(super) fn remove(&mut self, holder: u32, id: i32, at: usize, notify: Notify) {
         let Some(e) = listed(self.world, holder, id, at).cloned() else {
             return;
         };
@@ -407,8 +437,8 @@ impl Functions<'_> {
             self.world.interface.camera_followed.retain(|&c| c != holder); // 0x007A0928
         }
         match EngineType::of(e.kind) {
-            Some(engine_type) => self.remove_engine_type(engine_type, holder, id, at, &e, events),
-            None => self.remove_scripted_type(holder, id, at, e, events),
+            Some(engine_type) => self.remove_engine_type(engine_type, holder, id, at, &e, notify),
+            None => self.remove_scripted_type(holder, id, at, e, notify),
         }
     }
 
@@ -420,7 +450,7 @@ impl Functions<'_> {
         id: i32,
         at: usize,
         e: &EffectData,
-        events: bool,
+        notify: Notify,
     ) {
         match engine_type {
             EngineType::Nothing | EngineType::CameraShake => {}
@@ -440,8 +470,8 @@ impl Functions<'_> {
             }
             // `RemoveDeathEffectHandler` 0x007A1410: the script told, then the holder's innate visuals shown again.
             EngineType::Death => {
-                self.raise_remove_effect(holder, e, events);
-                self.restart_innate_visuals(holder, events);
+                self.raise_remove_effect(holder, e, notify);
+                self.restart_innate_visuals(holder, notify);
             }
             EngineType::Total => totals::recompute(self.world, holder, e, Change::Removed),
         }
@@ -452,8 +482,8 @@ impl Functions<'_> {
     /// the effect, written back to the listed one); a
     /// simulated death's holder revived unless a death or another simulated death still holds it down (the holder's
     /// slot 0x7C, 0x007A09B0); an upkeep effect's cost taken out of the holder's total.
-    fn remove_scripted_type(&mut self, holder: u32, id: i32, at: usize, mut e: EffectData, events: bool) {
-        self.raise_remove_effect(holder, &e, events);
+    fn remove_scripted_type(&mut self, holder: u32, id: i32, at: usize, mut e: EffectData, notify: Notify) {
+        self.raise_remove_effect(holder, &e, notify);
         sync_pair::release(self.world, self.data, holder, &mut e);
         if let Some(listed) = listed_mut(self.world, holder, id, at) {
             listed.marks.clone_from(&e.marks);
@@ -469,8 +499,8 @@ impl Functions<'_> {
     /// Tells the holder's script of an effect being removed, then stops the effect's visual
     /// (`EffectsManager::RaiseRemoveEffect` 0x007A0840: EVENT_TYPE_REMOVE_EFFECT unless the holder's notify byte is
     /// off, 0x007A0874, then `RemoveVisualEffect` at 0x007A08C0 either way).
-    pub(super) fn raise_remove_effect(&mut self, holder: u32, e: &EffectData, events: bool) {
-        if events {
+    pub(super) fn raise_remove_effect(&mut self, holder: u32, e: &EffectData, notify: Notify) {
+        if notify == Notify::Told {
             self.world.effect_events.removing.push((holder, e.id));
             self.raise_effect_event(EVENT_REMOVE, holder, e);
             self.world.effect_events.removing.retain(|&r| r != (holder, e.id));

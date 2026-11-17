@@ -20,6 +20,7 @@
 #[cfg(test)]
 use super::DURATION_TEMPORARY;
 use super::EffectData;
+use crate::game::effects::life::Notify;
 use crate::scripting::commands::Functions;
 use crate::world::World;
 
@@ -112,14 +113,14 @@ impl Functions<'_> {
     /// are its `Vec`, and a missing object walks nothing) and a null pointer in the list (JZ 0x0079F652; the list holds only
     /// effects that were added).
     ///
-    /// `events` is the holder's events byte (+4, set by its constructor, cleared by the quiet removals 0x007A16F0): off, no
-    /// REMOVE_EFFECT is raised (`RaiseRemoveEffect` 0x007A0840 tests it).
+    /// [`Notify`] is the holder's events byte (+4): quiet, no REMOVE_EFFECT is raised (`RaiseRemoveEffect` 0x007A0840
+    /// tests it).
     pub(crate) fn for_each_matching_effect(
         &mut self,
         holder: u32,
         filter: &EffectFilter<'_>,
         callback: Callback,
-        events: bool,
+        notify: Notify,
     ) {
         let ids: Vec<i32> = self
             .world
@@ -154,7 +155,7 @@ impl Functions<'_> {
             {
                 continue;
             }
-            if self.run_callback(holder, id, at, callback, events) != Walked::Drop {
+            if self.run_callback(holder, id, at, callback, notify) != Walked::Drop {
                 continue; // JNZ 0x0079F673
             }
             // The answer alone sets the mark (MOV BL, 0x1 at 0x0079F681).
@@ -179,7 +180,7 @@ impl Functions<'_> {
     }
 
     /// The walk's callback on the entry at `at`, the holder's effect `id`.
-    fn run_callback(&mut self, holder: u32, id: i32, at: usize, callback: Callback, events: bool) -> Walked {
+    fn run_callback(&mut self, holder: u32, id: i32, at: usize, callback: Callback, notify: Notify) -> Walked {
         let Some(invalid) = self
             .world
             .get(holder)
@@ -194,23 +195,23 @@ impl Functions<'_> {
             // one its answer is 1 (drop) only on a holder whose immediate byte (+5) is set (0x007A0AC1; the item visual
             // removals and `RemoveAllEffects` set it), else the effect stays listed, invalid, until the holder's update.
             Callback::End if invalid => Walked::Keep,
-            Callback::End => self.end_effect(holder, id, events),
+            Callback::End => self.end_effect(holder, id, notify),
             Callback::RemoveAndDrop => {
                 // `RemoveEffectAndDrop` (0x007A0C20): `EndEffect`, then the answer 1 whatever it answered.
                 if !invalid {
-                    self.end_effect(holder, id, events);
+                    self.end_effect(holder, id, notify);
                 }
                 Walked::Drop
             }
             Callback::Age => super::age::age_one(self, holder, id, at), // PUSH 0x7A0B10 in `Update` 0x007A1500
             Callback::Apply => {
                 // The callback `ApplyAllEffects` pushes for the walk.
-                super::apply::apply_listed_effect(self, holder, id, at, events); // PUSH 0x7A0E30 at 0x007A1699
+                super::apply::apply_listed_effect(self, holder, id, at, notify); // PUSH 0x7A0E30 at 0x007A1699
                 Walked::Keep
             }
             Callback::RemoveKeep => {
                 // 0x007A0C50: the removal alone, not the invalid mark; a scripted type's REMOVE_EFFECT is raised still.
-                self.remove(holder, id, at, events);
+                self.remove(holder, id, at, notify);
                 // `RemoveEffect` answers 1 on every path a listed effect takes (its native path at 0x007A0A6E; each handler
                 // of the table, 0x007A0150, 0x007A05F0, 0x007A0520, 0x007A0690, 0x0079FA30, 0x007A1410, answers 1), so
                 // the holder's slot 0x34 runs (CMP at 0x007A0C64, CALL EDX at 0x007A0C70) before the answer 3.
@@ -225,7 +226,7 @@ impl Functions<'_> {
     /// not yet ended ends with its native handler and no REMOVE_EFFECT, and the list is left empty, protected effects too.
     #[allow(dead_code)] // The tests' and the host's: `World::destroy` has no `Functions`, and does the AOE end itself.
     pub(crate) fn remove_all_effects_and_drop_quiet(&mut self, holder: u32) {
-        self.for_each_matching_effect(holder, &EffectFilter::default(), Callback::RemoveAndDrop, false);
+        self.for_each_matching_effect(holder, &EffectFilter::default(), Callback::RemoveAndDrop, Notify::Quiet);
     }
 
     /// `SEffectsHolder::RemoveAllEffects` (0x007A1710, through `RemoveAllEffectsKeep` 0x007A15E0): the holder's events off and
@@ -236,7 +237,7 @@ impl Functions<'_> {
     /// With the keep byte set, a visual it stops goes at once, its cessation not played (`RemoveVisualEffect` 0x007A0150).
     pub(crate) fn remove_all_effects_keep(&mut self, holder: u32) {
         super::apply::keeping(self, holder, |f| {
-            f.for_each_matching_effect(holder, &EffectFilter::default(), Callback::RemoveKeep, false);
+            f.for_each_matching_effect(holder, &EffectFilter::default(), Callback::RemoveKeep, Notify::Quiet);
         });
     }
 }
@@ -435,7 +436,12 @@ mod tests {
     #[test]
     fn remove_effect_and_drop_ends_a_valid_effect_and_drops_it() {
         let (mut w, c) = holder_with(&[DURATION_TEMPORARY]);
-        Functions::new(&mut w).for_each_matching_effect(c, &EffectFilter::default(), Callback::RemoveAndDrop, true);
+        Functions::new(&mut w).for_each_matching_effect(
+            c,
+            &EffectFilter::default(),
+            Callback::RemoveAndDrop,
+            Notify::Told,
+        );
         assert!(listed(&w, c).is_empty());
         assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
     }
@@ -446,14 +452,24 @@ mod tests {
     fn remove_effect_and_drop_drops_an_ended_effect_without_ending_it_again() {
         let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_TEMPORARY]);
         w.get_mut(c).unwrap().effects[0].invalid = true;
-        Functions::new(&mut w).for_each_matching_effect(c, &EffectFilter::default(), Callback::RemoveAndDrop, true);
+        Functions::new(&mut w).for_each_matching_effect(
+            c,
+            &EffectFilter::default(),
+            Callback::RemoveAndDrop,
+            Notify::Told,
+        );
         assert!(listed(&w, c).is_empty());
         // Only the valid effect's handler ran: from 0.5, the product without it over no valid alpha effect is 1.0.
         assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
 
         let (mut w, c) = holder_with(&[DURATION_TEMPORARY]);
         w.get_mut(c).unwrap().effects[0].invalid = true;
-        Functions::new(&mut w).for_each_matching_effect(c, &EffectFilter::default(), Callback::RemoveAndDrop, true);
+        Functions::new(&mut w).for_each_matching_effect(
+            c,
+            &EffectFilter::default(),
+            Callback::RemoveAndDrop,
+            Notify::Told,
+        );
         assert!(listed(&w, c).is_empty());
         assert_eq!(w.get(c).unwrap().fade_scale, 0.5);
     }
@@ -523,7 +539,12 @@ mod tests {
             let o = w.get_mut(c).unwrap();
             o.effects[0].invalid = invalid;
             o.creature.timers.effects_dirty = false;
-            Functions::new(&mut w).for_each_matching_effect(c, &EffectFilter::default(), Callback::RemoveAndDrop, true);
+            Functions::new(&mut w).for_each_matching_effect(
+                c,
+                &EffectFilter::default(),
+                Callback::RemoveAndDrop,
+                Notify::Told,
+            );
             assert!(w.get(c).unwrap().creature.timers.effects_dirty, "invalid {invalid}");
         }
     }
@@ -534,7 +555,7 @@ mod tests {
     fn for_each_matching_effect_gives_only_matching_effects_in_list_order() {
         let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_TEMPORARY, DURATION_TEMPORARY]);
         let filter = EffectFilter::default().exclude(Test::Id(2));
-        Functions::new(&mut w).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, true);
+        Functions::new(&mut w).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, Notify::Told);
         // Each callback's end hands its pose (`effect_poses`) in the order the walk reached it.
         assert_eq!(w.effect_poses, [(c, 1, false), (c, 3, false)]);
         assert_eq!(listed(&w, c), [(2, true)]);
@@ -570,7 +591,7 @@ mod tests {
         w.get_mut(c).unwrap().effects = vec![death, crust].into();
         let stopped = |e: &EffectData| e.kind == TYPE_DEATH || !e.visual.is_made();
         let filter = EffectFilter::default().require(Test::When(&stopped));
-        Functions::new(&mut w).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, false);
+        Functions::new(&mut w).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, Notify::Quiet);
         assert_eq!(w.visuals.shown(), [(c, 1, 77)]);
         assert_eq!(listed(&w, c), [(1, true)]);
     }
@@ -585,7 +606,7 @@ mod tests {
             (Callback::Apply, true),
         ] {
             let (mut w, c) = holder_with(&[DURATION_TEMPORARY]);
-            Functions::new(&mut w).for_each_matching_effect(c, &EffectFilter::default(), callback, false);
+            Functions::new(&mut w).for_each_matching_effect(c, &EffectFilter::default(), callback, Notify::Quiet);
             assert_eq!(listed(&w, c).len(), usize::from(kept), "{callback:?}");
         }
     }
@@ -604,7 +625,7 @@ mod tests {
                 c,
                 &EffectFilter::default(),
                 Callback::RemoveAndDrop,
-                false,
+                Notify::Quiet,
             );
             assert!(w.get(c).unwrap().creature.timers.effects_dirty, "ended {ended}");
             assert!(listed(&w, c).is_empty(), "ended {ended}");
@@ -619,7 +640,7 @@ mod tests {
         let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_TEMPORARY]);
         w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
         let filter = EffectFilter::default().require(Test::Id(9));
-        Functions::new(&mut w).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, false);
+        Functions::new(&mut w).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, Notify::Quiet);
         assert!(!w.get(c).unwrap().creature.timers.effects_dirty);
         assert_eq!(listed(&w, c), [(1, true), (2, true)]);
     }
@@ -630,7 +651,12 @@ mod tests {
     fn for_each_matching_effect_over_no_effects_does_nothing() {
         let (mut w, c) = holder_with(&[]);
         w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
-        Functions::new(&mut w).for_each_matching_effect(c, &EffectFilter::default(), Callback::RemoveAndDrop, true);
+        Functions::new(&mut w).for_each_matching_effect(
+            c,
+            &EffectFilter::default(),
+            Callback::RemoveAndDrop,
+            Notify::Told,
+        );
         assert!(w.effect_poses.is_empty());
         assert!(!w.get(c).unwrap().creature.timers.effects_dirty);
         assert_eq!(w.get(c).unwrap().fade_scale, 0.5);

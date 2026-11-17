@@ -6,6 +6,7 @@
 
 use crate::ai::pathfinding::grid::WalkGrid;
 use crate::game::effects::EffectData;
+use crate::game::effects::life::Notify;
 use crate::gui::GameMode;
 use crate::math::Vec2;
 use crate::math::Vec3;
@@ -589,6 +590,32 @@ pub fn read_fields(functions: &mut Functions<'_>, id: u32, mut saved: AoeData) {
     }
 }
 
+/// What the apply of an area-of-effect effect did (`ApplyAreaOfEffect` 0x007A0230's answer 0, 1 or 3, which the apply
+/// answers in turn: `AddEffect` 0x007A1920 marks the effect invalid on a 1). Neither a script nor a save sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AreaOfEffectApplied {
+    /// The area of effect is made (0, 0x007A04E3).
+    Made,
+    /// The effect's area of effect was made before; its visual is started again where the holder is in an area
+    /// (3, 0x007A0375).
+    MadeAlready,
+    /// The holder is in no area, and nothing is made: with the holder's scripts told the effect is refused (1), quiet
+    /// it stands (3) (`SETZ AL; LEA EAX,[EAX+EAX+1]` at 0x007A04EC).
+    NoArea(Notify),
+    /// The holder is not there: the effect is refused (1, 0x007A028E).
+    NoHolder,
+}
+
+impl AreaOfEffectApplied {
+    /// Whether the apply refuses the effect (the exe's answer 1).
+    pub(crate) fn refuses(self) -> bool {
+        matches!(
+            self,
+            AreaOfEffectApplied::NoArea(Notify::Told) | AreaOfEffectApplied::NoHolder
+        )
+    }
+}
+
 impl Functions<'_> {
     /// EFFECT_TYPE_AOE's apply handler (0x007A0230, from the manager's table at 0x007A1840; DAOLib dev/COMBAT.md), the
     /// effect not yet kept on `holder`. An area holder means a location: the place the effect's vector 0 and the facing
@@ -597,7 +624,7 @@ impl Functions<'_> {
     /// is not a `CCObject`; its shape and tag from the effect's int 0 (0x007E4DA0); stationary at a location; the
     /// ability; the effect's string 0, where there is one, its script (0x00651A90); attached to the holder (0x007E64D0);
     /// added to the area at the place (slot 62, 0x007E60D0), whose scan lists those already inside and sends them ENTER
-    /// only when the holder's events byte (+4, `events`) is set: the area of effect's ENTER is switched to that byte for
+    /// only when the holder's events byte (+4, [`Notify::Told`]) is set: the area of effect's ENTER is switched to that byte for
     /// the join and put back after (0x007A0435..0x007A047D). The byte is its constructor's 1 (0x0079F460) but for the
     /// holder's bulk passes over its effects (0x007A16F0, slot 7's 0x007A1710 and slot 6's 0x007A17D0, which sets it to
     /// its argument, 0 from every caller): an effect kept through a removal of them all (`remove_all_effects_keep`, its
@@ -610,12 +637,17 @@ impl Functions<'_> {
     /// (0x0079FC10, CALLs at 0x007A0348 and 0x007A0396) runs only where there is an area, both for one made already and
     /// before one is made.
     ///
-    /// The answer is the handler's, which the apply answers (0x007A0E30) and on which `AddEffect` (0x007A1920) marks the
-    /// effect invalid where it is 1: 0 where the area of effect was made (0x007A04E3); 3 where one was made already
-    /// (0x007A0375); where none is made for want of an area, 1 with the holder's events byte (+4, `events`) set and 3
-    /// with it clear (0x007A04E7-0x007A04EF); 1 for a holder not there (0x007A028E).
-    pub(crate) fn apply_area_of_effect(&mut self, holder: u32, e: &mut EffectData, events: bool) -> i32 {
-        let Some(h) = self.world.get(holder) else { return 1 };
+    /// The answer ([`AreaOfEffectApplied`]) is the handler's, which the apply answers (0x007A0E30) and on which
+    /// `AddEffect` (0x007A1920) marks the effect invalid where it refuses.
+    pub(crate) fn apply_area_of_effect(
+        &mut self,
+        holder: u32,
+        e: &mut EffectData,
+        notify: Notify,
+    ) -> AreaOfEffectApplied {
+        let Some(h) = self.world.get(holder) else {
+            return AreaOfEffectApplied::NoHolder;
+        };
         let at_location = h.kind == ObjectType::Area;
         let in_area = |area: u32| self.world.get(area).is_some_and(|a| a.kind == ObjectType::Area);
         let (area, centre, facing) = if at_location {
@@ -632,10 +664,10 @@ impl Functions<'_> {
             if area.is_some() {
                 crate::game::effects::visuals::make_named(self.world, holder, e); // CALL 0x0079FC10 at 0x007A0348
             }
-            return 3;
+            return AreaOfEffectApplied::MadeAlready;
         }
         let Some(area) = area else {
-            return if events { 1 } else { 3 };
+            return AreaOfEffectApplied::NoArea(notify);
         };
         crate::game::effects::visuals::make_named(self.world, holder, e); // CALL 0x0079FC10 at 0x007A0396
         let row = e.ints.first().copied().unwrap_or(0);
@@ -668,10 +700,10 @@ impl Functions<'_> {
         // The join's ENTERs pass only with the holder's events byte set: the type is switched to it for the join and put
         // back after (0x007A0435..0x007A047D), a new area of effect having it on.
         let enter_enabled = self.world.get(id).is_some_and(|o| !o.disabled_events.contains(&ENTER)); // 0x007A043D
-        self.world.set_event_enabled(id, ENTER, events);
+        self.world.set_event_enabled(id, ENTER, notify == Notify::Told);
         scan_area_of_effect(self.world, id, None, None);
         self.world.set_event_enabled(id, ENTER, enter_enabled);
-        0
+        AreaOfEffectApplied::Made
     }
 
     /// `EffectsManager::RemoveAreaOfEffect` (0x007A0520), EFFECT_TYPE_AOE's remove handler (DAOLib
@@ -1844,10 +1876,10 @@ mod tests {
     }
 
     /// `ApplyAreaOfEffect` (0x007A0230) on `holder`, the holder's events byte set: its answer.
-    fn apply_handler(w: &mut World, holder: u32, e: &mut EffectData) -> i32 {
+    fn apply_handler(w: &mut World, holder: u32, e: &mut EffectData) -> AreaOfEffectApplied {
         let mut f = Functions::new(w);
         f.data = Some(&PERSISTENT);
-        f.apply_area_of_effect(holder, e, true)
+        f.apply_area_of_effect(holder, e, Notify::Told)
     }
 
     fn areas_of_effect(w: &World) -> usize {
@@ -1864,7 +1896,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let mut e = aoe_effect(1);
         e.vectors = vec![Vec3::new(2.0, 3.0, 0.0), Vec3::new(45.0, 0.0, 0.0)];
-        assert_eq!(apply_handler(&mut w, area, &mut e), 0);
+        assert_eq!(apply_handler(&mut w, area, &mut e), AreaOfEffectApplied::Made);
         let o = w.get(the_aoe(&w).unwrap()).unwrap();
         assert_eq!((o.area, o.position), (area, Vec3::new(2.0, 3.0, 0.0)));
         assert!((o.facing() - 45.0).abs() < 1e-3, "{}", o.facing());
@@ -1879,7 +1911,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(4.0, 5.0, 0.0));
         w.get_mut(c).unwrap().set_facing(30.0);
         let mut e = aoe_effect(1);
-        assert_eq!(apply_handler(&mut w, c, &mut e), 0);
+        assert_eq!(apply_handler(&mut w, c, &mut e), AreaOfEffectApplied::Made);
         let o = w.get(the_aoe(&w).unwrap()).unwrap();
         assert_eq!((o.area, o.position), (area, Vec3::new(4.0, 5.0, 0.0)));
         assert!((o.facing() - 30.0).abs() < 1e-3, "{}", o.facing());
@@ -1889,12 +1921,15 @@ mod tests {
     /// An object in no area (slot 0xA0 null): nothing made, object 0 untouched, the answer 1 (0x007A04E7 with +4 set), on
     /// which the effect is listed invalid (`AddEffect` 0x007A1920).
     #[test]
-    fn apply_area_of_effect_0x007a0230_in_no_area_makes_nothing_and_answers_1() {
+    fn apply_area_of_effect_0x007a0230_in_no_area_makes_nothing_and_refuses_the_effect() {
         let mut w = World::default();
         let module = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         let mut e = aoe_effect(1);
-        assert_eq!(apply_handler(&mut w, c, &mut e), 1);
+        assert_eq!(
+            apply_handler(&mut w, c, &mut e),
+            AreaOfEffectApplied::NoArea(Notify::Told)
+        );
         assert!(e.objects.is_empty());
         assert_eq!(areas_of_effect(&w), 0);
         // Through the script's apply: listed, invalid.
@@ -1923,7 +1958,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let mut e = aoe_effect(1);
-        assert_eq!(apply_handler(&mut w, area, &mut e), 0);
+        assert_eq!(apply_handler(&mut w, area, &mut e), AreaOfEffectApplied::Made);
         assert!(e.visual.is_made());
         assert_eq!(e.shown_row(), Some(5));
     }
@@ -2004,7 +2039,10 @@ mod tests {
         let mut e = aoe_effect(row);
         let mut f = Functions::new(&mut w);
         f.data = Some(&SHAPE_ROWS);
-        assert_eq!(f.apply_area_of_effect(area, &mut e, true), 0);
+        assert_eq!(
+            f.apply_area_of_effect(area, &mut e, Notify::Told),
+            AreaOfEffectApplied::Made
+        );
         let id = e.objects[0];
         (w, id)
     }
@@ -2216,7 +2254,10 @@ mod tests {
         let mut e = aoe_effect(2);
         let mut f = Functions::new(&mut w);
         f.data = Some(&SHAPE_ROWS);
-        assert_eq!(f.apply_area_of_effect(area, &mut e, true), 0);
+        assert_eq!(
+            f.apply_area_of_effect(area, &mut e, Notify::Told),
+            AreaOfEffectApplied::Made
+        );
         let id = e.objects[0];
         assert_eq!(w.tagged("ROW_2"), vec![id, older]);
         assert_eq!(w.by_tag("ROW_2", 0), Some(id));
@@ -2426,28 +2467,31 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let mut e = aoe_effect(1);
-        assert_eq!(apply_handler(&mut w, area, &mut e), 0);
+        assert_eq!(apply_handler(&mut w, area, &mut e), AreaOfEffectApplied::Made);
         let first = e.objects.clone();
-        assert_eq!(apply_handler(&mut w, area, &mut e), 3);
+        assert_eq!(apply_handler(&mut w, area, &mut e), AreaOfEffectApplied::MadeAlready);
         assert_eq!(areas_of_effect(&w), 1);
         assert_eq!(e.objects, first);
     }
 
     /// `ApplyAreaOfEffect` (0x007A0230) on `holder`, the holder's events byte clear (a bulk apply, 0x007A17D0): its answer.
-    fn apply_handler_quiet(w: &mut World, holder: u32, e: &mut EffectData) -> i32 {
+    fn apply_handler_quiet(w: &mut World, holder: u32, e: &mut EffectData) -> AreaOfEffectApplied {
         let mut f = Functions::new(w);
         f.data = Some(&PERSISTENT);
-        f.apply_area_of_effect(holder, e, false)
+        f.apply_area_of_effect(holder, e, Notify::Quiet)
     }
 
     /// No area and the holder's events byte clear: `SETZ AL; LEA EAX,[EAX+EAX+1]` (0x007A04EC) answers 3, nothing made.
     #[test]
-    fn apply_area_of_effect_0x007a0230_in_no_area_with_the_events_off_answers_3() {
+    fn apply_area_of_effect_0x007a0230_in_no_area_with_the_scripts_not_told_leaves_the_effect_standing() {
         let mut w = World::default();
         let module = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         let mut e = aoe_effect(1);
-        assert_eq!(apply_handler_quiet(&mut w, c, &mut e), 3);
+        assert_eq!(
+            apply_handler_quiet(&mut w, c, &mut e),
+            AreaOfEffectApplied::NoArea(Notify::Quiet)
+        );
         assert!(e.objects.is_empty());
         assert_eq!(areas_of_effect(&w), 0);
     }
@@ -2462,7 +2506,7 @@ mod tests {
         w.set_dead_for_test(inside, false);
         let mut e = aoe_effect(1);
         e.vectors = vec![Vec3::ZERO, Vec3::ZERO];
-        assert_eq!(apply_handler_quiet(&mut w, area, &mut e), 0);
+        assert_eq!(apply_handler_quiet(&mut w, area, &mut e), AreaOfEffectApplied::Made);
         assert!(listed(&w, inside, e.objects[0]));
         assert!(crossings(&mut w).is_empty());
     }
@@ -2470,19 +2514,19 @@ mod tests {
     /// `SetEventEnabled(8, was)` at 0x007A047D after the join: the ENTER of one made with the events off is on again.
     #[test]
     fn apply_area_of_effect_0x007a0230_puts_the_enter_setting_back_after_the_join() {
-        for events in [false, true] {
+        for notify in [Notify::Quiet, Notify::Told] {
             let mut w = World::default();
             let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
             let mut e = aoe_effect(1);
-            let answer = if events {
+            let answer = if notify == Notify::Told {
                 apply_handler(&mut w, area, &mut e)
             } else {
                 apply_handler_quiet(&mut w, area, &mut e)
             };
-            assert_eq!(answer, 0);
+            assert_eq!(answer, AreaOfEffectApplied::Made);
             assert!(
                 !w.get(e.objects[0]).unwrap().disabled_events.contains(&ENTER),
-                "events {events}"
+                "{notify:?}"
             );
         }
     }
@@ -2493,9 +2537,9 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let mut e = aoe_effect(1);
-        assert_eq!(apply_handler(&mut w, area, &mut e), 0);
+        assert_eq!(apply_handler(&mut w, area, &mut e), AreaOfEffectApplied::Made);
         e.visual = crate::game::effects::Visual::None;
-        assert_eq!(apply_handler(&mut w, area, &mut e), 3);
+        assert_eq!(apply_handler(&mut w, area, &mut e), AreaOfEffectApplied::MadeAlready);
         assert!(e.visual.is_made());
     }
 
@@ -2507,20 +2551,20 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let mut e = aoe_effect(1);
-        assert_eq!(apply_handler(&mut w, c, &mut e), 0);
+        assert_eq!(apply_handler(&mut w, c, &mut e), AreaOfEffectApplied::Made);
         w.get_mut(c).unwrap().area = module;
         e.visual = crate::game::effects::Visual::None;
-        assert_eq!(apply_handler(&mut w, c, &mut e), 3);
+        assert_eq!(apply_handler(&mut w, c, &mut e), AreaOfEffectApplied::MadeAlready);
         assert!(!e.visual.is_made());
         assert_eq!(areas_of_effect(&w), 1);
     }
 
     /// A holder id no object has (`GetGameObjectById` null, `JZ` at 0x007A029F): the answer 1 (0x007A028E), nothing made.
     #[test]
-    fn apply_area_of_effect_0x007a0230_answers_1_for_a_holder_not_there() {
+    fn apply_area_of_effect_0x007a0230_refuses_the_effect_for_a_holder_not_there() {
         let mut w = World::default();
         let mut e = aoe_effect(1);
-        assert_eq!(apply_handler(&mut w, 0xBEEF, &mut e), 1);
+        assert_eq!(apply_handler(&mut w, 0xBEEF, &mut e), AreaOfEffectApplied::NoHolder);
         assert!(e.objects.is_empty());
         assert_eq!(areas_of_effect(&w), 0);
     }
@@ -2535,7 +2579,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let mut e = aoe_effect(1);
-        assert_eq!(apply_handler(&mut w, area, &mut e), 0);
+        assert_eq!(apply_handler(&mut w, area, &mut e), AreaOfEffectApplied::Made);
         let aoe = e.objects[0];
         (w, area, e, aoe)
     }
@@ -2615,7 +2659,7 @@ mod tests {
         assert_eq!(kept.objects, [OBJECT_INVALID]);
         frame(&mut w, 16);
         assert!(w.get(first).is_none());
-        assert_eq!(apply_handler(&mut w, plate, &mut kept), 0);
+        assert_eq!(apply_handler(&mut w, plate, &mut kept), AreaOfEffectApplied::Made);
         let second = the_aoe(&w).unwrap();
         assert_ne!(second, first);
         assert_eq!(kept.objects, [second]);

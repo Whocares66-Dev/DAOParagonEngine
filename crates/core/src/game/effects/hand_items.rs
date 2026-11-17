@@ -20,6 +20,7 @@
 use super::apply::apply_all_effects;
 use super::manager::{EffectFilter, Test};
 use super::{DURATION_EQUIPPED, TYPE_VISUAL_EFFECT};
+use crate::game::effects::life::Notify;
 use crate::scripting::commands::Functions;
 
 /// The visual rows: `s_stealthCrustVfxId` (0x00C021BC) and `GHOST_VFX`.
@@ -114,7 +115,7 @@ pub(crate) fn reapply_hand_item_effects(f: &mut Functions<'_>, creature: u32) {
     }
     if f.world.get(creature).is_some_and(|o| o.active) {
         for item in items {
-            apply_all_effects(f, item, false);
+            apply_all_effects(f, item, Notify::Quiet);
         }
     }
 }
@@ -128,13 +129,13 @@ pub(crate) fn build_model_effects(f: &mut Functions<'_>, creature: u32) {
     if f.world.game_mode_controller.mode() == crate::gui::GameMode::Loading {
         return;
     }
-    apply_all_effects(f, creature, false);
+    apply_all_effects(f, creature, Notify::Quiet);
     let items: Vec<u32> = f
         .world
         .get(creature)
         .map_or_else(Vec::new, |o| o.equipped.values().copied().collect());
     for item in items {
-        apply_all_effects(f, item, false);
+        apply_all_effects(f, item, Notify::Quiet);
     }
 }
 

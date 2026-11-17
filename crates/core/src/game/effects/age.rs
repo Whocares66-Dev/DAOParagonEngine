@@ -43,6 +43,7 @@ use super::manager::{Callback, EffectFilter, Walked, place_of};
 use super::shimmer::{self, TYPE_INTERACTIVE_MARKER};
 use super::{DURATION_INSTANT, DURATION_TEMPORARY, EffectData};
 use crate::ai::ai_slice::MS_PER_SECOND;
+use crate::game::effects::life::Notify;
 use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -84,7 +85,7 @@ pub(crate) fn age_area_effects(functions: &mut Functions<'_>, area: u32) {
 /// Every effect the holder lists, aged at its turn in list order ([`age_one`]); the walk takes each one off the list at
 /// once when its age says so (`EffectsManager::Update` 0x007A1500: `ForEachMatchingEffect` 0x0079F5D0 with no matcher).
 fn age_listed(functions: &mut Functions<'_>, holder: u32) {
-    functions.for_each_matching_effect(holder, &EffectFilter::default(), Callback::Age, true);
+    functions.for_each_matching_effect(holder, &EffectFilter::default(), Callback::Age, Notify::Told);
 }
 
 /// What an update reads of a listed effect.
@@ -136,7 +137,7 @@ pub(super) fn age_one(functions: &mut Functions<'_>, holder: u32, id: i32, at: u
     // exe reads it (0x007A0B75).
     let is_temporary = Aged::read(functions.world, holder, id, at).is_some_and(|now| now.is_temporary);
     if is_temporary && started && add_holders_step(functions.world, holder, id, at) == Time::UsedUp {
-        functions.end_effect(holder, id, true);
+        functions.end_effect(holder, id, Notify::Told);
     }
     if effect.is_marker {
         shimmer::show_or_hide(functions.world, holder, id);

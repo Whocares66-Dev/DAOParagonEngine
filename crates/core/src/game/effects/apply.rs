@@ -9,6 +9,7 @@ use super::{
     DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, EffectData, LAST_NATIVE, TABLE_EFFECTS, TYPE_VISUAL_EFFECT,
     VALUE_MODIFIER,
 };
+use crate::game::effects::life::{Applying, Notify};
 use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -37,7 +38,7 @@ pub(crate) fn request_resume_effects(world: &mut World, object: u32) {
 /// host in [`World::effect_animation_replays`]), then, with a top effect (the object's +0x158, null or not, 0x00697911 to
 /// 0x0069791A), `QueueExecuteEffect` of it (CALL at 0x0069791F).
 fn resume_effects(f: &mut Functions<'_>, object: u32) {
-    apply_all_effects(f, object, false);
+    apply_all_effects(f, object, Notify::Quiet);
     if let Some(row) = f.replay_effect_animation(object, false) {
         f.world.effect_animation_replays.push((object, row));
     }
@@ -75,7 +76,7 @@ pub(crate) fn request_equipped_items_effects_active(world: &mut World, creature:
 pub(crate) fn set_equipped_items_effects_active(f: &mut Functions<'_>, creature: u32, active: bool) {
     for item in equipped_items(f.world, creature) {
         if active {
-            apply_all_effects(f, item, false);
+            apply_all_effects(f, item, Notify::Quiet);
         } else {
             f.remove_all_effects_keep(item);
         }
@@ -129,12 +130,12 @@ pub fn has_top_death_effect(o: &crate::world::state::object::Object, require_fla
 /// handlers (items/equipment.rs `build_model`); an object whose location is set in another area (commands/functions.rs `set_location`, CALL
 /// at 0x00697057), whose equipped items follow ([`Functions::set_equipped_items_effects_active`]); a cutscene actor shown
 /// ([`set_effects_active`]).
-pub(crate) fn apply_all_effects(f: &mut Functions<'_>, holder: u32, events: bool) {
+pub(crate) fn apply_all_effects(f: &mut Functions<'_>, holder: u32, notify: Notify) {
     f.for_each_matching_effect(
         holder,
         &EffectFilter::default(),
         super::manager::Callback::Apply,
-        events,
+        notify,
     );
     crate::game::creature_update::mark_effects_dirty(f.world, holder); // the holder's slot 0x34 (CALL EAX at 0x007A16C5)
 }
@@ -147,7 +148,7 @@ pub(crate) fn apply_all_effects(f: &mut Functions<'_>, holder: u32, events: bool
 pub fn apply_requested_effects(f: &mut Functions<'_>) {
     for (holder, what) in std::mem::take(&mut f.world.effects_requests) {
         match what {
-            HolderEffects::Apply => apply_all_effects(f, holder, false),
+            HolderEffects::Apply => apply_all_effects(f, holder, Notify::Quiet),
             HolderEffects::Remove => f.remove_all_effects_keep(holder),
             HolderEffects::Resume => resume_effects(f, holder),
             HolderEffects::RemoveSync => f.remove_sync_effects(holder),
@@ -171,7 +172,7 @@ pub fn apply_requested_effects(f: &mut Functions<'_>) {
 /// the visual already made ([`super::visuals::make`]), and the death handler's dying (sub-action 51's DEATH queue), while the
 /// stop of the crust, a death effect's slot 0x1C and a timed effect's added clip are done at each apply as the exe's apply does
 /// them. An area of effect made already is only attached ([`Functions::apply_area_of_effect`]).
-pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, at: usize, events: bool) {
+pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, at: usize, notify: Notify) {
     let Some(mut e) = super::manager::place_of(f.world, holder, id, at)
         .and_then(|p| f.world.get(holder).map(|o| o.effects.list[p].clone()))
     else {
@@ -180,7 +181,7 @@ pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, a
     if e.invalid {
         return;
     }
-    f.apply_effect(holder, &mut e, events, true);
+    f.apply_effect(holder, &mut e, notify, Applying::Again);
     if let Some(p) = super::manager::place_of(f.world, holder, id, at)
         && let Some(o) = f.world.get_mut(holder)
     {
@@ -232,14 +233,14 @@ impl Functions<'_> {
     /// its REMOVE_EFFECT, `Functions::raise_remove_effect`): each valid innate visual effect applied again, by its walk over the
     /// effects of duration type 5 and type 4 that are not invalid (the matchers pushed at 0x007A1460..0x007A14BC), with the
     /// apply 0x007A0E30 as the callback (PUSH at 0x007A14C1; [`apply_listed_effect`]: a visual stopped by the death's apply is
-    /// made again, 0x007A00A0). The apply reads the holder's events byte (`events`, +4) as any apply does: a quiet removal's
+    /// made again, 0x007A00A0). The apply reads the holder's events byte (+4, [`Notify`]) as any apply does: a quiet removal's
     /// (0x007A16F0) leaves it off for the walk too.
-    pub(super) fn restart_innate_visuals(&mut self, holder: u32, events: bool) {
+    pub(super) fn restart_innate_visuals(&mut self, holder: u32, notify: Notify) {
         let filter = EffectFilter::default()
             .require(Test::DurationType(DURATION_INNATE))
             .require(Test::Type(TYPE_VISUAL_EFFECT))
             .require(Test::Invalid(false));
-        self.for_each_matching_effect(holder, &filter, super::manager::Callback::Apply, events);
+        self.for_each_matching_effect(holder, &filter, super::manager::Callback::Apply, notify);
     }
 
     /// AddItemVisualEffect (0x0065D4A0, DAOLib dev/script_commands/effect_access.md, read 2026-10-29 by lib-agent-2): a
@@ -276,7 +277,7 @@ impl Functions<'_> {
     /// its holder. The record is not added to. The on-unequip's slot 6 (0x007A1710) stops the visual effects and keeps
     /// them, which here is the host's: it draws an item's effects only while it is drawn on its wearer.
     pub(crate) fn replay_item_effects(&mut self, item: u32) {
-        apply_all_effects(self, item, false);
+        apply_all_effects(self, item, Notify::Quiet);
     }
 
     /// RemoveItemVisualEffect (0x006747F0) by an effect's id (not a row: the ids

@@ -7,6 +7,7 @@ use super::apply::ALL_ATTRIBUTES;
 use super::death::{SPAWN_DEAD, SPAWNED_DEAD_MARK, TYPE_SIMULATE_DEATH, death_shown, play_death};
 use super::life::{EVENT_APPLY, EVENT_REMOVE};
 use super::script_commands::null_effect;
+use crate::game::effects::life::Notify;
 use crate::math::Vec3;
 use crate::scripting::commands::names::{
     APPLY_EFFECT_MODIFY_PROPERTY, APPLY_EFFECT_VISUAL_EFFECT, EFFECT as EFFECT_COMMAND, EFFECT_AREA_OF_EFFECT,
@@ -3157,8 +3158,8 @@ fn raise_apply_effect_0x0079fe90_with_the_events_off_raises_nothing_and_still_st
     let mut scripts = table();
     let mut f = Functions::new(&mut world);
     f.scripts = Some(&mut scripts);
-    super::apply_all_effects(&mut f, c, false);
-    super::apply_all_effects(&mut f, d, false);
+    super::apply_all_effects(&mut f, c, Notify::Quiet);
+    super::apply_all_effects(&mut f, d, Notify::Quiet);
     assert!(f.log.is_empty(), "no event: {:?}", f.log);
     let id = world.get(c).unwrap().effects[0].id;
     assert_eq!(world.visuals.shown(), [(c, id, 10)]);
@@ -3166,7 +3167,7 @@ fn raise_apply_effect_0x0079fe90_with_the_events_off_raises_nothing_and_still_st
 }
 
 /// Runs `RaiseRemoveEffect` (0x007A0840) on `holder`'s listed effect `id` with the holder's events byte `events`; the scripts' log.
-fn raise_remove(world: &mut World, holder: u32, id: i32, events: bool) -> Vec<String> {
+fn raise_remove(world: &mut World, holder: u32, id: i32, notify: Notify) -> Vec<String> {
     let e = world
         .get(holder)
         .and_then(|o| o.effects.iter().find(|e| e.id == id))
@@ -3175,7 +3176,7 @@ fn raise_remove(world: &mut World, holder: u32, id: i32, events: bool) -> Vec<St
     let mut scripts = table();
     let mut f = Functions::new(world);
     f.scripts = Some(&mut scripts);
-    f.raise_remove_effect(holder, &e, events);
+    f.raise_remove_effect(holder, &e, notify);
     std::mem::take(&mut f.log)
 }
 
@@ -3187,7 +3188,7 @@ fn raise_remove_effect_0x007a0840_leaves_an_effect_with_no_visual_made() {
     let mut e = held(SCRIPTED_TYPE, DURATION_PERMANENT, 0, c, FIRST_ID);
     e.engine.ints = vec![0, 0, 0];
     world.get_mut(c).unwrap().effects.push(e);
-    let log = raise_remove(&mut world, c, FIRST_ID, true);
+    let log = raise_remove(&mut world, c, FIRST_ID, Notify::Told);
     assert_eq!(log.first(), Some(&EVENT_REMOVE.to_string()));
     assert!(world.visuals.stops().is_empty());
     assert!(!world.get(c).unwrap().effects[0].visual.is_made());
@@ -4037,11 +4038,11 @@ fn hold_logged(
 }
 
 /// `ApplyAllEffects` over a holder with the events byte given, the handler scripts on: what they printed.
-fn apply_all_logged(world: &mut World, holder: u32, events: bool) -> Vec<String> {
+fn apply_all_logged(world: &mut World, holder: u32, notify: Notify) -> Vec<String> {
     let mut scripts = table();
     let mut functions = Functions::new(world);
     functions.scripts = Some(&mut scripts);
-    super::apply_all_effects(&mut functions, holder, events);
+    super::apply_all_effects(&mut functions, holder, notify);
     functions.log
 }
 
@@ -4179,7 +4180,7 @@ fn apply_effect_0x007a0e30_sums_the_upkeep_whether_refused_or_quiet() {
     assert_eq!(o.creature.ability_upkeep_cost, -50.0);
     let quiet = creature(&mut world, "keeper");
     world.get_mut(quiet).unwrap().effects.push(upkeep(quiet, 3, -20.0));
-    apply_all_logged(&mut world, quiet, false);
+    apply_all_logged(&mut world, quiet, Notify::Quiet);
     assert_eq!(world.get(quiet).unwrap().creature.ability_upkeep_cost, -20.0);
 }
 
@@ -4231,7 +4232,7 @@ fn apply_effect_0x007a0e30_a_listed_top_sync_effect_applied_again_outranks_itsel
     let mut functions = Functions::new(&mut world);
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&SYNC_ROWS);
-    super::apply_all_effects(&mut functions, hero, true);
+    super::apply_all_effects(&mut functions, hero, Notify::Told);
     let log = functions.log;
     assert!(log.iter().all(|l| l != &EVENT_APPLY.to_string()), "{log:?}");
     assert!(world.get(hero).unwrap().effects[0].invalid);
@@ -4455,7 +4456,7 @@ fn the_walk_matches_all_its_matchers_and_a_quiet_drop_empties_the_holder() {
     let filter = EffectFilter::default()
         .require(Test::Type(1014))
         .exclude(Test::DurationType(DURATION_INNATE));
-    Functions::new(&mut world).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, true);
+    Functions::new(&mut world).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, Notify::Told);
     assert_eq!(ids(&world), vec![2, 3]);
     Functions::new(&mut world).remove_all_effects_and_drop_quiet(c);
     assert!(ids(&world).is_empty());
@@ -4771,7 +4772,7 @@ fn apply_all_effects_0x007a17d0_applies_every_effect_of_the_holder_with_the_even
     hold_scripted(&mut world, c, 20);
     hold_scripted(&mut world, other, 30);
     world.visuals.forget_shown();
-    let log = apply_all_logged(&mut world, c, false);
+    let log = apply_all_logged(&mut world, c, Notify::Quiet);
     assert!(log.is_empty(), "{log:?}");
     let ids: Vec<i32> = world.get(c).unwrap().effects.iter().map(|e| e.id).collect();
     assert_eq!(
@@ -4788,7 +4789,7 @@ fn apply_all_effects_0x007a17d0_puts_the_events_back_on_after() {
     let mut world = World::default();
     let c = creature(&mut world, "keeper");
     hold_scripted(&mut world, c, 0);
-    assert!(apply_all_logged(&mut world, c, false).is_empty());
+    assert!(apply_all_logged(&mut world, c, Notify::Quiet).is_empty());
     let log = hold_scripted(&mut world, c, 0);
     assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()), "{log:?}");
 }
@@ -4804,7 +4805,7 @@ fn applying_all_effects_leaves_an_invalid_effect_as_it_is() {
     let mut scripts = table();
     let mut f = Functions::new(&mut world);
     f.scripts = Some(&mut scripts);
-    super::apply::apply_all_effects(&mut f, keeper, true);
+    super::apply::apply_all_effects(&mut f, keeper, Notify::Told);
     assert!(f.log.is_empty());
     assert_eq!(f.world.get(keeper).unwrap().effects, vec![stale]);
 }
@@ -4821,7 +4822,7 @@ fn apply_all_effects_0x007a1650_applies_every_listed_effect_once_in_order() {
         held(1015, DURATION_PERMANENT, 0, c, 3),
     ]
     .into();
-    let log = apply_all_logged(&mut world, c, true);
+    let log = apply_all_logged(&mut world, c, Notify::Told);
     // The handler prints five lines an event: the event's type, the effect's type, its integer 0, its id, the holder's has-effects.
     let raised: Vec<[&str; 3]> = log
         .chunks(5)
@@ -4849,7 +4850,7 @@ fn apply_all_effects_0x007a1650_keeps_every_effect_listed() {
         vfx,
     ]
     .into();
-    apply_all_logged(&mut world, c, false);
+    apply_all_logged(&mut world, c, Notify::Quiet);
     let listed: Vec<(i32, bool)> = world
         .get(c)
         .unwrap()
@@ -4874,7 +4875,7 @@ fn apply_all_effects_0x007a1650_marks_the_holders_effects_dirty() {
         .push(held(1014, DURATION_PERMANENT, 0, holding, 1));
     for c in [bare, holding] {
         world.get_mut(c).unwrap().creature.timers.effects_dirty = false;
-        apply_all_logged(&mut world, c, false);
+        apply_all_logged(&mut world, c, Notify::Quiet);
         assert!(world.get(c).unwrap().creature.timers.effects_dirty, "creature {c}");
     }
 }
@@ -4892,18 +4893,18 @@ fn a_visual_stopped_by_remove_all_effects_starts_again_at_the_next_apply_all_and
     assert_eq!(world.visuals.shown(), [(c, 1, 77)]);
     world.visuals.forget_shown();
     // Made already: nothing.
-    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
+    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, Notify::Quiet);
     assert!(world.visuals.shown().is_empty());
     // Stopped, the effect stays listed and valid.
     Functions::new(&mut world).remove_all_effects_keep(c);
     let e = world.get(c).unwrap().effects[0].clone();
     assert!(!e.visual.is_made() && !e.invalid);
     assert_eq!(e.shown_row(), None, "the host draws nothing of it");
-    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
+    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, Notify::Quiet);
     assert_eq!(world.visuals.shown(), [(c, 1, 77)]);
     assert!(world.get(c).unwrap().effects[0].visual.is_made());
     world.visuals.forget_shown();
-    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
+    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, Notify::Quiet);
     assert!(world.visuals.shown().is_empty());
 }
 
@@ -4995,7 +4996,7 @@ fn a_temporary_effect_with_a_clip_ends_later_by_the_clip_at_each_apply_again() {
     world.now = 4.0;
     let mut f = Functions::new(&mut world);
     f.data = Some(&clips);
-    super::apply::apply_all_effects(&mut f, c, false);
+    super::apply::apply_all_effects(&mut f, c, Notify::Quiet);
     let e = &f.world.get(c).unwrap().effects[0];
     assert_eq!((e.duration, e.elapsed_ms), (2.5, 300));
 }
@@ -5666,7 +5667,7 @@ fn remove_visual_effect_0x007a0150_is_immediate_under_remove_all_effects_and_not
     Functions::new(&mut world).remove_all_effects_keep(c);
     assert_eq!(world.visuals.stops(), [(c, FIRST_ID, true)]);
     world.visuals.forget_stops();
-    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
+    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, Notify::Quiet);
     super::visuals::stop_all_effect_visuals(&mut world, c);
     assert_eq!(world.visuals.stops(), [(c, FIRST_ID, false)]);
 }
@@ -5938,7 +5939,7 @@ fn remove_visual_effect_0x007a0150_a_stopped_visual_is_made_again_by_the_next_ap
     hold_visual(&mut world, c, FIRST_ID);
     super::visuals::stop(&mut world, c, FIRST_ID);
     world.visuals.forget_shown();
-    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
+    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, Notify::Quiet);
     assert_eq!(world.visuals.shown(), [(c, FIRST_ID, 77)]);
     assert!(world.get(c).unwrap().effects[0].visual.is_made());
 }

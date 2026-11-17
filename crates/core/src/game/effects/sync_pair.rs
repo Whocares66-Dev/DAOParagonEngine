@@ -55,6 +55,7 @@
 use super::animation::{animation_priority, top_animation_effect};
 use super::{EffectData, TYPE_DEATH, put};
 use crate::animation::sync_align::{self, SyncRequest};
+use crate::game::effects::life::Notify;
 use crate::game::sync::TABLE_SYNC_ABILITIES;
 use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
@@ -201,9 +202,9 @@ impl EffectData {
 /// Starts the holder's part of the shared animation for a sync effect that stands: step 3 of the module's head (the
 /// end of `ApplyEffect` 0x007A0E30, from 0x007A12A0). `events` is the holder's notify byte (+4, read at 0x007A12AE):
 /// off, while the holder's effects are applied again quietly, nothing is started.
-pub(super) fn start(f: &mut Functions<'_>, holder: u32, e: &mut EffectData, events: bool) {
+pub(super) fn start(f: &mut Functions<'_>, holder: u32, e: &mut EffectData, notify: Notify) {
     let Some(data) = f.data else { return };
-    if may_start(f.world, data, holder, e) && events {
+    if may_start(f.world, data, holder, e) && notify == Notify::Told {
         take_holder(f.world, data, holder, e);
     }
 }
@@ -925,7 +926,7 @@ mod tests {
             ),
             ("nor a wait", Holder::CarriesOut(WAIT), GRAB, true, true),
         ];
-        for (name, state, ability, events, started) in cases {
+        for (name, state, ability, told, started) in cases {
             let mut w = World::default();
             let ogre = creature(&mut w, Vec3::ZERO);
             let victim = creature(&mut w, Vec3::ZERO);
@@ -954,7 +955,8 @@ mod tests {
             let mut half = effect(VICTIMS, TYPE_GRABBED, ogre, ability, victim);
             let mut f = Functions::new(&mut w);
             f.data = Some(&ROWS);
-            start(&mut f, holder, &mut half, events);
+            let notify = if told { Notify::Told } else { Notify::Quiet };
+            start(&mut f, holder, &mut half, notify);
             assert_eq!(half.took(Taken::Clip), started, "{name}");
         }
     }
@@ -976,7 +978,7 @@ mod tests {
         };
         let mut f = Functions::new(&mut w);
         f.data = Some(&ROWS);
-        start(&mut f, victim, &mut half, true);
+        start(&mut f, victim, &mut half, Notify::Told);
         assert!(half.took(Taken::Clip));
     }
 
@@ -1091,7 +1093,7 @@ mod tests {
             };
             let mut f = Functions::new(&mut w);
             f.data = Some(&ROWS);
-            start(&mut f, holder, &mut half, true);
+            start(&mut f, holder, &mut half, Notify::Told);
             assert_eq!(taken(&half), expected, "{name}");
             if expected.2 {
                 assert_eq!(controller_counts(&w, holder), Some(0), "{name}: no sweep meets it");
@@ -1121,7 +1123,7 @@ mod tests {
         let mut half = effect(VICTIMS, TYPE_GRABBED, ogre, GRAB, door);
         let mut f = Functions::new(&mut w);
         f.data = Some(&ROWS);
-        start(&mut f, door, &mut half, true);
+        start(&mut f, door, &mut half, Notify::Told);
         assert_eq!(taken(&half), (false, false, false));
         assert!(w.sync_requests.is_empty());
     }
@@ -1174,7 +1176,7 @@ mod tests {
             };
             let mut f = Functions::new(&mut w);
             f.data = Some(&ROWS);
-            start(&mut f, holder, &mut half, true);
+            start(&mut f, holder, &mut half, Notify::Told);
             let offset = w.sync_align(holder).and_then(|s| s.record()).map(|r| r.dwarf_offset);
             assert_eq!(offset, Some(after), "{name}");
         }
@@ -1190,8 +1192,18 @@ mod tests {
         let other = creature(&mut w, Vec3::ZERO);
         let mut f = Functions::new(&mut w);
         f.data = Some(&ROWS);
-        start(&mut f, holder, &mut effect(1, TYPE_GRABBED, other, GRAB, holder), true);
-        start(&mut f, other, &mut effect(2, TYPE_GRABBING, other, GRAB, holder), true);
+        start(
+            &mut f,
+            holder,
+            &mut effect(1, TYPE_GRABBED, other, GRAB, holder),
+            Notify::Told,
+        );
+        start(
+            &mut f,
+            other,
+            &mut effect(2, TYPE_GRABBING, other, GRAB, holder),
+            Notify::Told,
+        );
         w.sync_requests.push(SyncRequest::RebaseRootMotion(holder));
         w.root_motion_replaced(holder);
         assert_eq!(
@@ -1391,7 +1403,7 @@ mod tests {
     fn only_the_removal_of_a_scripted_type_gives_back() {
         let mut w = World::default();
         let holder = holder_of_a_started_effect(&mut w, TYPE_GRABBED);
-        Functions::new(&mut w).end_effect(holder, VICTIMS, false);
+        Functions::new(&mut w).end_effect(holder, VICTIMS, Notify::Quiet);
         assert_eq!(
             w.sync_effects_removed,
             [Released {
@@ -1404,7 +1416,7 @@ mod tests {
 
         let mut w = World::default();
         let holder = holder_of_a_started_effect(&mut w, TYPE_VISUAL_EFFECT);
-        Functions::new(&mut w).end_effect(holder, VICTIMS, false);
+        Functions::new(&mut w).end_effect(holder, VICTIMS, Notify::Quiet);
         assert!(w.sync_effects_removed.is_empty());
         assert_eq!(controller_counts(&w, holder), Some(0));
     }
@@ -1453,7 +1465,7 @@ mod tests {
             assert!(!w.get(holder).unwrap().effects[0].took(Taken::Tree), "{name}: the tree");
             let mut f = Functions::new(&mut w);
             f.data = Some(&ROWS);
-            f.end_effect(holder, VICTIMS, false);
+            f.end_effect(holder, VICTIMS, Notify::Quiet);
             let expected: Vec<Released> = owed
                 .then_some(Released {
                     holder,
