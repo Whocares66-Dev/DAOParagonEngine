@@ -202,10 +202,6 @@ impl Script {
             .collect();
         Self::new(name, code)
     }
-
-    pub fn code(&self) -> &[Instruction] {
-        &self.code
-    }
 }
 
 /// A delayed action's frame, as the command that takes the action makes it of the `STORE_STATE` before it

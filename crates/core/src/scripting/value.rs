@@ -107,13 +107,6 @@ impl Value {
         }
     }
 
-    pub fn string(&self) -> Option<&str> {
-        match self {
-            Value::String(s) => Some(s),
-            _ => None,
-        }
-    }
-
     pub fn object(&self) -> Option<u32> {
         match self {
             Value::Object(o) => Some(*o),
