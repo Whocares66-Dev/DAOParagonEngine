@@ -1529,7 +1529,7 @@ gog,decision,note
 0x004bff90,not-needed,EngineServices::GetByte_0xE4: Logging plumbing; Paragon logs through tracing.
 0x004bffc0,not-needed,"EngineServices::Get: The services locator (build number 13263, performance frequency, log): Rust statics and Bevy resources stand in."
 0x004bffd0,not-needed,EngineServices::GetLog: Logging plumbing; Paragon logs through tracing.
-0x004bfff0,replaced,"Clock::Microseconds: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
+0x004bfff0,replaced,"Clock::Microseconds: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world/state/timer.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
 0x004c0010,not-needed,"ECFileAccess::Aliases::Get: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
 0x004c0030,replaced,EngineServices::GetRandomGenerator: the process-wide generator is the Randoms the host hands from world to world (random.rs).
 0x004c0050,not-needed,EngineServices::EngineServices: Logging plumbing; Paragon logs through tracing.
@@ -1657,12 +1657,12 @@ gog,decision,note
 0x004caf60,not-needed,"Multithreading::SynchSafeDeleteQueue::SynchSafeDeleteQueue: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004cafd0,not-needed,"Multithreading::SynchSafeDeleteQueue::Get: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004cb040,not-needed,"Multithreading::SynchSafeDeleteQueue::Add: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
-0x004cb130,replaced,"EC::ITimer::ITimer: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
-0x004cb160,replaced,"EC::ITimer::Update: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
-0x004cb1d0,replaced,"EC::ITimer::SinceUpdate: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
+0x004cb130,replaced,"EC::ITimer::ITimer: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world/state/timer.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
+0x004cb160,replaced,"EC::ITimer::Update: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world/state/timer.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
+0x004cb1d0,replaced,"EC::ITimer::SinceUpdate: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world/state/timer.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
 0x004cb220,not-needed,"EC::ITimer::~ITimer: Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
-0x004cb230,replaced,"EC::ITimer::GetDeltaSeconds: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
-0x004cb250,replaced,"EC::ITimer::GetTotalSeconds: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
+0x004cb230,replaced,"EC::ITimer::GetDeltaSeconds: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world/state/timer.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
+0x004cb250,replaced,"EC::ITimer::GetTotalSeconds: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world/state/timer.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
 0x004cb260,not-needed,"EC::ITimer::`scalar deleting destructor': Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
 0x004cb280,not-needed,"Multithreading::Mutex::Mutex: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004cb2b0,not-needed,"Multithreading::Mutex::Lock: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
@@ -7107,7 +7107,7 @@ gog,decision,note
 0x00640c30,not-needed,scalar deleting destructor: Rust drops the mode
 0x00640c40,not-needed,scalar deleting destructor: Rust drops the mode
 0x00640c50,not-needed,scalar deleting destructor: Rust drops the mode
-0x00640cae,left,"GameModeController::TakeRequest #1: left: Paragon switches a stack mode's request at once under every mode but a cutscene, a movie and a conversation (world.rs set_game_mode), which is the vanilla take with its gate open (an interruptible screen with a non-empty stack, a finished or base mode) made in the same frame, so the mode switched to and its event 60 are the same; only the frame the take happens in is not modelled."
+0x00640cae,left,"GameModeController::TakeRequest #1: left: Paragon switches a stack mode's request at once under every mode but a cutscene, a movie and a conversation (game_modes/game_mode_controller.rs set_game_mode), which is the vanilla take with its gate open (an interruptible screen with a non-empty stack, a finished or base mode) made in the same frame, so the mode switched to and its event 60 are the same; only the frame the take happens in is not modelled."
 0x00640e40,not-needed,scalar deleting destructor: Rust drops the mode
 0x00641050,not-needed,copy constructor: Clone derives
 0x00641370,not-needed,constructor: the mode is a plain struct or Bevy state
@@ -7118,7 +7118,7 @@ gog,decision,note
 0x00641870,replaced,"GameModeController::Initialize: Registers inputs, makes the camera rig and explore controller and the 13 modes, switches to mode 0 then the start mode and publishes CurrentGameMode; core's game_mode table, Interface::default and input/ do these, the start mode being the app's."
 0x00641e7e,left,"GameModeController::SwitchMode: left for CameraRig::ClearBehaviours before Enter (0x00641E7E): the app keeps no scene rig with a behaviour list across modes (paragon_core::camera_rig::Rig is built only by the portrait and paperdoll cameras, ui/portrait.rs and ui/stage.rs), each mode's camera is a pose the app sets from its own state, so there are no behaviours to survive into the new mode."
 0x00641eb7,left,"GameModeController::SwitchMode: left for the base slot's word +0x94 zeroed at 0x00641EB7: Paragon's base slot holds the mode alone (Interface::base_mode), no request data, so there is no word to carry into the next switch."
-0x00641f71,left,"GameModeController::SwitchMode #1: left: the event 60 is the switch's last step, and Paragon queues it due now (world.rs switch_game_mode_with) to be dispatched in the same frame's script pass; nothing the switch does follows it, so a handler's effects see the same mode state whether it runs inline or at that dispatch."
+0x00641f71,left,"GameModeController::SwitchMode #1: left: the event 60 is the switch's last step, and Paragon queues it due now (game_modes/game_mode_controller.rs switch_game_mode_with) to be dispatched in the same frame's script pass; nothing the switch does follows it, so a handler's effects see the same mode state whether it runs inline or at that dispatch."
 0x00642010,not-needed,"GameModeController::Shutdown: Leaves the current mode, clears requests and switches to -1 at exit."
 0x00642050,not-needed,"GameModeController::HandleMessage_TakeScreenshotMessage: Telemetry or debug-only (online features, screenshot, debug labels, teleport cheat): not part of the game's rules."
 0x00642a50,not-needed,"GameModeController::RegisterHandler_TakeScreenshotMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
@@ -8721,7 +8721,7 @@ gog,decision,note
 0x006fa660,replaced,CSAreaList::RestoreStateOnAreas: save/savegame.rs restores each area's objects as the save is read
 0x006fa790,replaced,"CSAreaList::GetAreaById: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x006fa8b0,replaced,"CSAreaList::GetAreaByIndex: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
-0x006fa910,replaced,"CSAreaList::FindArea: World::by_tag and the area list lookup (world.rs, list_named)"
+0x006fa910,replaced,"CSAreaList::FindArea: World::by_tag and the area list lookup (world/area_list.rs, list_named)"
 0x006faaf0,not-needed,CSAreaList::FindAreaIndexById: index of an area in the list's entry vector
 0x006fc3a0,not-needed,"CSAreaList::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x006fc3c0,not-needed,ArmyControl::StaticClassInfo: class registration and run-time class info; Rust types.
@@ -14571,10 +14571,10 @@ gog,decision,note
 0x00a35760,not-needed,"CNetLayer::~CNetLayer: the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
 0x00a35860,not-needed,"CNetLayer::CreateInstance: the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
 0x00a358d0,not-needed,"CNetLayer::`scalar deleting destructor': the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
-0x00a35980,replaced,"EC::WorldTimer::SinceUpdate: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
-0x00a359e0,replaced,"EC::WorldTimer::SetFrozen: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
-0x00a35a70,replaced,"EC::WorldTimer::TotalMicroseconds: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
-0x00a35ed0,replaced,"EC::WorldTimer::SubtractTimes: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
+0x00a35980,replaced,"EC::WorldTimer::SinceUpdate: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world/state/timer.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
+0x00a359e0,replaced,"EC::WorldTimer::SetFrozen: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world/state/timer.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
+0x00a35a70,replaced,"EC::WorldTimer::TotalMicroseconds: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world/state/timer.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
+0x00a35ed0,replaced,"EC::WorldTimer::SubtractTimes: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world/state/timer.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
 0x00a36080,replaced,"EC::WorldTimer::DefineSaveStruct: WorldTimer::DefineSaveStruct: the save's schema, which DAOLib core's save reader and writer define (daolib-sys save/write.rs)."
 0x00a36130,not-needed,CResGFF::~CResGFF: destructor or thunk; Rust drops it.
 0x00a361b0,replaced,"CResGFF::GetRootStruct: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
@@ -15497,7 +15497,7 @@ gog,decision,note
 0x00501850,not-needed,"Map<unsigned int,ECBase::ECDynArray<Math::VectorUA4f>>::_Insert: C++ container, smart-pointer, copy and destructor plumbing: Rust's std collections, Clone and Drop."
 0x00501790,not-needed,"Map<unsigned int,ECBase::ECDynArray<Math::VectorUA4f>>::_Copy_nodes: C++ container, smart-pointer, copy and destructor plumbing: Rust's std collections, Clone and Drop."
 0x005016e0,not-needed,"Map<unsigned int,ECBase::ECDynArray<Math::VectorUA4f>>::_Buynode: C++ container, smart-pointer, copy and destructor plumbing: Rust's std collections, Clone and Drop."
-0x004e8560,replaced,ScriptVariableNames::CreateEntry: The script world keeps a variable's name as a Rust string compared exactly (the exe compares the wstring with operator==); world.rs's variable table is keyed by it.
+0x004e8560,replaced,ScriptVariableNames::CreateEntry: The script world keeps a variable's name as a Rust string compared exactly (the exe compares the wstring with operator==); world/state/script_variables.rs's variable table is keyed by it.
 0x004dc350,replaced,"unnamed, beside Gff4::Block::Clear 0x004DC430: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004db5b0,replaced,"Gff4::File::IsRootBlockValid: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004db100,replaced,"Gff4::File::IsBlockSizeValid: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -15526,10 +15526,10 @@ gog,decision,note
 0x00741cf0,replaced,"ThreatTable::ThreatTable: the table's constructor (an empty vector, resized to a count); creature.threat is a Vec, as ThreatTable::Resize 0x00670BA0's row says."
 0x00702e30,replaced,"Gff4::ValueRef::ReadString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00702e20,replaced,"Gff4::ValueRef::ReadDword: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
-0x00702c70,replaced,"ScriptVariableTable::AddValueField: adds a value's field to the save struct's template; DAOLib core's save writer lays the struct out, from world.rs's label and value (WriteValueField 0x00702BC0)."
+0x00702c70,replaced,"ScriptVariableTable::AddValueField: adds a value's field to the save struct's template; DAOLib core's save writer lays the struct out, from world/state/script_variables.rs's label and value (WriteValueField 0x00702BC0)."
 0x00702b80,replaced,"Gff4::GenericRef::SetUInt32: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00702ac0,replaced,"Gff4::GenericRef::SetWideString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
-0x00702970,replaced,ScriptVariableKey::operator==: The script world keeps a variable's name as a Rust string compared exactly (the exe compares the wstring with operator==); world.rs's variable table is keyed by it.
+0x00702970,replaced,ScriptVariableKey::operator==: The script world keeps a variable's name as a Rust string compared exactly (the exe compares the wstring with operator==); world/state/script_variables.rs's variable table is keyed by it.
 0x006eb700,replaced,"Gff4::Block::ReadUInt16Checked: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00649cf0,not-needed,"ClientAIMaster::InsertListElementAfter<void *>: C++ container, smart-pointer, copy and destructor plumbing: Rust's std collections, Clone and Drop."
 0x005f8d50,not-needed,"AddInsManager::VectorClear<AddInRecord>: the add-in records' C++ copy, destroy, compare and vector plumbing: Rust's Clone, Drop, Ord and Vec."
@@ -15554,7 +15554,7 @@ gog,decision,note
 0x0058c660,replaced,"Gff4::ReadMatrix4At: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00501e40,not-needed,"Map<unsigned int,ECBase::ECDynArray<Math::VectorUA4f>>::insert: C++ container, smart-pointer, copy and destructor plumbing: Rust's std collections, Clone and Drop."
 0x005011f0,not-needed,"Map<unsigned int,ECBase::ECDynArray<Math::VectorUA4f>>::erase(iterator): C++ container, smart-pointer, copy and destructor plumbing: Rust's std collections, Clone and Drop."
-0x004e8750,replaced,ScriptVariableKey::ScriptVariableKey: The script world keeps a variable's name as a Rust string compared exactly (the exe compares the wstring with operator==); world.rs's variable table is keyed by it.
+0x004e8750,replaced,ScriptVariableKey::ScriptVariableKey: The script world keeps a variable's name as a Rust string compared exactly (the exe compares the wstring with operator==); world/state/script_variables.rs's variable table is keyed by it.
 0x004dea20,replaced,"Gff4::File::DefineRootTemplate: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004de780,replaced,"Gff4::File::SetRootTemplate: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004dc300,replaced,"unnamed, beside Gff4::Block::Clear 0x004DC430: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
