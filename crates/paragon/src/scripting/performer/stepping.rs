@@ -69,7 +69,7 @@ pub(in crate::scripting) fn step_seconds(
     let tree = crate::scripting::approach::clip_tree_of(world, object);
     let clips = &performer.clips;
     let node = |r: i32| -> i32 {
-        let seconds = clips.get(&r).map(|c| c.1).or_else(|| {
+        let seconds = performer.clip(r).map(|c| c.1).or_else(|| {
             tree.as_ref()
                 .and_then(|t| data.animation_length(t.appearance, t.gender, r))
         });
@@ -125,7 +125,7 @@ pub(in crate::scripting) fn play_row(
     blend: paragon_core::game::commands::animation::Blend,
     looping: bool,
 ) {
-    let Some(&(node, seconds)) = performer.clips.get(&row) else {
+    let Some((node, seconds)) = performer.clip(row) else {
         return;
     };
     if let Some(on) = paragon_core::game::performing::combat_trees_asked_by(row) {
@@ -153,13 +153,12 @@ pub(crate) fn let_clip_run_out(
         .and_then(|m| player.animation(m))
         .is_some_and(|a| a.repeat_mode() == bevy::animation::RepeatAnimation::Never);
     if ends {
-        let clips = &performer.clips;
         transitions.follow(
             row,
             performer.pause,
             |r| row_transition(data, r),
             |r| row_loops(data, r),
-            |r| clips.get(&r).map(|c| c.0),
+            |r| performer.clip(r).map(|c| c.0),
         );
     }
 }

@@ -40,12 +40,13 @@ use install_data::InstallData;
 use paragon_core::world::World;
 use performer::effects::effect_poses;
 use performer::{
-    clips::fetch_clips, combat_moves::additive_animations, combat_moves::bound_to_cut, combat_moves::deathblow,
-    combat_moves::evade, level_of_detail::lod_bands, level_of_detail::scene_fades, mode_trees::appear_clips,
-    mode_trees::apply_mode_trees, places::mark_named_nodes, places::place_early, places::places_to_world,
-    play_rows::PlayRow, play_rows::animation_requests, play_rows::effect_animation_replays, play_rows::freeze_statues,
-    play_rows::idle_plays, play_rows::idle_twitch, play_rows::pause_plays, play_rows::play_rows, play_rows::start_rows,
-    play_rows::statues, stepping::trace_clips, weapons::hang_weapons, weapons::move_weapons,
+    clips::fetch_clips, combat_moves::additive_animations, combat_moves::bound_to_cut,
+    combat_moves::deathblow_safe_places, combat_moves::evade, level_of_detail::lod_bands, level_of_detail::scene_fades,
+    mode_trees::appear_clips, mode_trees::apply_mode_trees, places::mark_named_nodes, places::place_early,
+    places::places_to_world, play_rows::PlayRow, play_rows::animation_requests, play_rows::effect_animation_replays,
+    play_rows::freeze_statues, play_rows::idle_plays, play_rows::idle_twitch, play_rows::pause_plays,
+    play_rows::play_rows, play_rows::start_rows, play_rows::statues, stepping::trace_clips, weapons::hang_weapons,
+    weapons::move_weapons,
 };
 use std::sync::Arc;
 
@@ -645,7 +646,7 @@ impl Plugin for ScriptPlugin {
                     effect_poses,
                     appear_clips,
                     play_rows,
-                    deathblow,
+                    deathblow_safe_places,
                     bound_to_cut,
                     die,
                     places_to_world,

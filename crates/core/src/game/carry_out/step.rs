@@ -3,8 +3,9 @@
 //! and which runs the sub-action under way or, with none, begins the next command (`StartNextCommand`, each command's
 //! `Commands::*Start`). The sub-actions run here are the walks and their move update (`CSSubActionHandler::MoveUpdate`
 //! 0x007A9130), the turns (`TurnToward` 0x007A51F0), the talk (12), the use (21), the jump (32, 33), the flight (47), the walk
-//! through places (52), the wait (36) and the animation's steps (37, [`play_animation`]); an attack's and an interaction's
-//! animation are the host's carriers ([`Outcome`]), as are the clips each plays.
+//! through places (52), the wait (36) and the animation's steps (37, [`play_animation`]), a deathblow's cast among them
+//! ([`deathblow`]); an attack's and an interaction's animation are the host's carriers ([`Outcome`]), as are the clips each
+//! plays.
 //!
 //! What the command asks of the creature's body (its clips, its root motion, its drawn place) and of the level (the use
 //! spot's and the jump's searches, the rays) it asks of its [`CommandHost`]; the app answers with Bevy's players and the
@@ -20,6 +21,7 @@ use crate::game::carry_out::carrying::Carrying;
 use crate::game::carry_out::search::step_search;
 use crate::game::carry_out::step::approach_ranged::begin_move_to_object;
 use crate::game::carry_out::step::approach_ranged::follow;
+use crate::game::carry_out::step::deathblow::begin_deathblow;
 use crate::game::carry_out::step::fly::begin_flight;
 use crate::game::carry_out::step::interact::begin_interaction;
 use crate::game::carry_out::step::interact::interaction;
@@ -65,6 +67,7 @@ use crate::world::placement::SafeProbe;
 use crate::world::state::object::Object;
 
 pub(super) mod approach_ranged;
+pub(super) mod deathblow;
 pub(super) mod fly;
 pub(super) mod interact;
 pub(super) mod jump;
@@ -110,7 +113,7 @@ pub trait CommandHost<N> {
     fn here(&self) -> Vec3;
     /// The way its drawing faces (its turn's y axis).
     fn forward(&self) -> Vec3;
-    /// Whether it gives a deathblow or stands in an effect's pose: nothing else is done until that ends.
+    /// Whether it stands in an effect's pose: nothing else is done until that ends.
     fn posed(&self) -> bool;
     /// Whether it has the combat movement tree's strafe leaves: only such a one takes a move target.
     fn strafes(&self) -> bool;
@@ -163,6 +166,16 @@ pub trait CommandHost<N> {
     fn play_looping(&mut self, row: i32);
     /// The row's clip played at `blend`, looping or once (`CCCreature::Play` 0x006AA7E0), where the creature has one.
     fn play_row(&mut self, row: i32, blend: Blend, looping: bool);
+    /// The row's clip, playing, given its placement (`ApplyAnimationPlacement` 0x007A3370): its root motion eased to the
+    /// placement's target over `seconds`, the step's length.
+    fn clip_placed(&mut self, row: i32, seconds: f32, placement: Placement);
+    /// The clips of `row` and of what its TransitionTo leads on to made ready, where the creature's clips were not
+    /// fetched with them: a deathblow's cast, known only when the blow starts.
+    fn fetch_clips(&mut self, row: i32);
+    /// What a deathblow's start reads of this creature's figure and of its `target`'s ([`deathblow::DeathblowFigures`]).
+    fn deathblow_figures(&self, target: u32) -> deathblow::DeathblowFigures;
+    /// The next draw of the body's own generator, for a pick the engine makes with `rand()` among a deathblow's rows.
+    fn random(&mut self) -> u32;
     /// The draw or sheathe (sub-action 48, `CSSubActionHandler::DrawOrSheathe` 0x007A26E0) on `command`'s data: a Sheathing
     /// command's, its wait ([`sheathing_start`]) out, or a weapon switch's draw ([`switch_weapon_sets_start`]).
     fn sheathing(&mut self, world: &mut World, object: u32, command: &CommandData, now: f32);
@@ -226,7 +239,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
     // CCCreature::Update's commands' step (CCObject::StepCommands, its last call, 0x006BE4B0), run at the creature's turn,
     // which the world pass gives it.
     let update_ms = cx.update_ms;
-    // In a deathblow's Cast, or an effect's pose: nothing else is done until it ends.
+    // In an effect's pose: nothing else is done until it ends.
     if host.posed() {
         return Outcome::Done;
     }
@@ -458,8 +471,10 @@ fn begin_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_
             begin_animation(cx, host, &command, resumed_animation);
             Outcome::Done
         }
-        // A deathblow is the deathblow's carrier's, from the next frame.
-        crate::game::commands::DEATHBLOW => Outcome::Done,
+        crate::game::commands::DEATHBLOW => {
+            begin_deathblow(cx, host, &command);
+            Outcome::Done
+        }
         _ => {
             begin_other(cx, host, &command);
             Outcome::Done

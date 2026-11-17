@@ -1,6 +1,7 @@
 //! Each creature's current command carried out on its entity, step by step (`carry_out`, over core's
 //! `paragon_core::game::carry_out::step_commands`, whose rule it is: moves, turns, waits, a conversation begun, a placeable used, a
-//! command a load put back resumed); and the creature's combat or exploring stance and its being drawn as active.
+//! command a load put back resumed, a deathblow begun); and the creature's combat or exploring stance and its being drawn
+//! as active.
 
 use super::attack::{Attacking, Body};
 use super::install_data::InstallData;
@@ -416,12 +417,16 @@ pub(crate) fn carry_out(
         Option<&mut crate::creature::root_motion::RootMotion>,
         Option<&crate::creature::update_gate::UpdateGate>,
         Option<&crate::world::level::ClipTree>,
+        Option<&AnimationGraphHandle>,
+        Option<&crate::world::level::ClipRest>,
     )>,
     mut trace_lines: ResMut<ScriptTrace>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     mut projectile_sounds: MessageWriter<crate::audio::creature_sound::ProjectileSound>,
     mut arrows_seen: MessageWriter<crate::render::arrows::ArrowSeen>,
     pass: Res<super::world_pass::PassCreature>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut clip_assets: crate::audio::creature_sound::NamedClips,
 ) {
     let now = creature_clock(&world);
     // RequestPath lifts and puts back a mover's stamp in place (`paragon_core::ai::move_update::request_path`): not a change the
@@ -434,6 +439,23 @@ pub(crate) fn carry_out(
     let mut shots = Vec::new();
     let mut arrows = Vec::new();
     let mut motions = Vec::new();
+    // A deathblow about to start reads its target's figure (`Commands::DeathblowStart` 0x00745E10: the target's appearance and
+    // its playing animation, `GetPlayingAnimation` 0x006956B0), another creature's components: read here, before the turn's
+    // own are borrowed. The command at the queue's head is the one the step starts: no script runs between here and the start.
+    let blow_target = world
+        .0
+        .get(pass.id)
+        .and_then(|o| o.commands.front())
+        .filter(|c| c.kind == paragon_core::game::commands::DEATHBLOW)
+        .and_then(|c| c.objects.first().copied())
+        .and_then(|target| {
+            let found = creatures.iter().find(|c| c.1.0 == target)?;
+            Some(TargetFigure {
+                object: target,
+                look: found.9.map(|tree| tree.appearance),
+                playing: found.4.row(),
+            })
+        });
     let mut turn = creatures.iter_many_mut(&pass.entities);
     while let Some(item) = turn.fetch_next() {
         // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
@@ -448,6 +470,8 @@ pub(crate) fn carry_out(
             mut motion,
             _,
             clip_tree,
+            graph,
+            rest,
         )) = item
         else {
             continue;
@@ -471,6 +495,10 @@ pub(crate) fn carry_out(
                 ground: ground.as_deref(),
                 trace: &mut trace_lines,
                 log,
+                graphs: &mut graphs,
+                clip_assets: &mut clip_assets,
+                figure: graph.zip(rest),
+                blow_target,
             };
             with_world_functions(&mut world.0, &install.0, &mut cache, talks.as_deref(), |f| {
                 let mut cx = StepCx {
@@ -536,7 +564,7 @@ pub(crate) fn carry_out(
             ..
         } = ask
         {
-            if let Some((entity, _, performer, mut player, mut transitions, at, walker, _, _, tree)) =
+            if let Some((entity, _, performer, mut player, mut transitions, at, walker, _, _, tree, ..)) =
                 creatures.iter_mut().find(|(_, o, ..)| o.0 == object)
                 && let Some((node, length)) = performer.clips.get(&row).copied()
             {
@@ -570,7 +598,7 @@ pub(crate) fn carry_out(
             }
             continue;
         }
-        let Some((entity, _, performer, _, _, at, walker, _, _, tree)) =
+        let Some((entity, _, performer, _, _, at, walker, _, _, tree, ..)) =
             creatures.iter().find(|(_, o, ..)| o.0 == object)
         else {
             continue;
@@ -618,7 +646,7 @@ pub(crate) fn carry_out(
 /// What a creature's command step asks of its body and the level ([`CommandHost`]): its components for the frame, the
 /// install's files and the physics scene. The rule is core's; this plays the clips, places the root motion and the drawing,
 /// and asks the level's searches and rays.
-struct CommandBody<'a, 'w, 's> {
+struct CommandBody<'a, 'w, 's, 'c> {
     performer: &'a mut Performer,
     player: &'a mut AnimationPlayer,
     transitions: &'a mut ClipSet,
@@ -635,9 +663,24 @@ struct CommandBody<'a, 'w, 's> {
     trace: &'a mut ScriptTrace,
     /// PARAGON_SCRIPT_TRACE: the trace's lines logged too.
     log: bool,
+    /// What a clip not fetched with the creature's is made with ([`CommandHost::fetch_clips`]): the animation graphs, the
+    /// clip assets, and the figure's own graph and rest pose, where it has them.
+    graphs: &'a mut Assets<AnimationGraph>,
+    clip_assets: &'a mut crate::audio::creature_sound::NamedClips<'c>,
+    figure: Option<(&'a AnimationGraphHandle, &'a crate::world::level::ClipRest)>,
+    /// The target of the deathblow at its queue's head, as its figure shows it.
+    blow_target: Option<TargetFigure>,
 }
 
-impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
+/// A deathblow's target as its figure shows it when the attacker's turn begins: its apr_base row and the animation it plays.
+#[derive(Clone, Copy)]
+struct TargetFigure {
+    object: u32,
+    look: Option<i32>,
+    playing: i32,
+}
+
+impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
     fn parts(&mut self) -> (&mut Carrying, &mut MovementController<AnimationNodeIndex>) {
         (&mut self.performer.carrying, &mut self.walker.controller)
     }
@@ -651,7 +694,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
     }
 
     fn posed(&self) -> bool {
-        self.performer.blow.is_some() || self.performer.pose.is_some()
+        self.performer.pose.is_some()
     }
 
     fn strafes(&self) -> bool {
@@ -774,6 +817,66 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
 
     fn play_row(&mut self, row: i32, blend: paragon_core::game::commands::animation::Blend, looping: bool) {
         super::performer::stepping::play_row(self.performer, self.transitions, self.player, row, blend, looping);
+    }
+
+    fn clip_placed(&mut self, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement) {
+        // Only a clip with a gob track moves the creature.
+        if let Some(tree) = self.clip_tree {
+            super::performer::effects::start_motion(
+                self.commands,
+                self.entity,
+                self.install,
+                tree,
+                &*self.performer,
+                row,
+                seconds,
+                self.at.translation,
+                self.walker.orientation,
+                Some(placement),
+            );
+        }
+    }
+
+    fn fetch_clips(&mut self, row: i32) {
+        /// The most rows of a chain made ready: a clip and what it hands on to, as far as core's `death_chain_lengths` walks.
+        const CHAIN_ROWS: usize = 6;
+        let (Some((graph, rest)), Some(tree)) = (self.figure, self.clip_tree) else {
+            return;
+        };
+        let data = InstallData::new(self.install, None);
+        let mut at = row;
+        for _ in 0..CHAIN_ROWS {
+            super::performer::clips::load_row(
+                self.install,
+                self.graphs,
+                self.clip_assets,
+                graph,
+                rest,
+                tree,
+                self.performer,
+                at,
+            );
+            at = paragon_core::game::performing::row_transition(&data, at);
+            if at <= 0 {
+                break;
+            }
+        }
+    }
+
+    fn deathblow_figures(&self, target: u32) -> carry_out::DeathblowFigures {
+        let seen = self.blow_target.filter(|figure| figure.object == target);
+        carry_out::DeathblowFigures {
+            // The gore option taken as on (the game's default; its byte, 0x00838210, is not identified).
+            gore: true,
+            built_wield: self.performer.wield,
+            attacker_look: self.clip_tree.map(|tree| tree.appearance),
+            target_look: seen.and_then(|figure| figure.look),
+            target_playing: seen.map(|figure| figure.playing),
+        }
+    }
+
+    fn random(&mut self) -> u32 {
+        self.performer.random()
     }
 
     fn sheathing(&mut self, world: &mut paragon_core::world::World, object: u32, command: &CommandData, now: f32) {

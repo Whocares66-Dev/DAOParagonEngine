@@ -13,6 +13,7 @@ mod step;
 
 pub use carrying::{Carrying, Follow, Using};
 pub use search::{Growing, Searching, Then};
+pub use step::deathblow::DeathblowFigures;
 pub use step::{CommandHost, Outcome, StepCx, step_commands};
 
 use crate::game::commands::saved::DataArrays;
@@ -2752,6 +2753,12 @@ pub(crate) mod tests {
         pub(crate) played: Vec<(i32, crate::game::commands::animation::Blend, bool)>,
         /// The rows whose clips it was asked to let run out.
         pub(crate) ran_out: Vec<Option<i32>>,
+        /// A row's step length where its clip runs on into another: longer than the clip's own seconds.
+        pub(crate) step_lengths: std::collections::HashMap<i32, f32>,
+        /// The clips it was asked to place: the row, the seconds and the placement.
+        pub(crate) placed: Vec<(i32, f32, crate::game::sync::Placement)>,
+        /// What a deathblow's start reads of its figure and its target's.
+        pub(crate) figures: super::DeathblowFigures,
     }
 
     impl CommandHost<()> for Bare {
@@ -2777,7 +2784,8 @@ pub(crate) mod tests {
             None
         }
         fn step_seconds(&self, _: &World, _: u32, row: i32) -> f32 {
-            self.clips.get(&row).copied().unwrap_or(0.0)
+            let seconds = self.step_lengths.get(&row).or_else(|| self.clips.get(&row));
+            seconds.copied().unwrap_or(0.0)
         }
         fn clip_seconds(&self, row: i32) -> Option<f32> {
             self.clips.get(&row).copied()
@@ -2828,6 +2836,16 @@ pub(crate) mod tests {
         fn play_looping(&mut self, _: i32) {}
         fn play_row(&mut self, row: i32, blend: crate::game::commands::animation::Blend, looping: bool) {
             self.played.push((row, blend, looping));
+        }
+        fn clip_placed(&mut self, row: i32, seconds: f32, placement: crate::game::sync::Placement) {
+            self.placed.push((row, seconds, placement));
+        }
+        fn fetch_clips(&mut self, _: i32) {}
+        fn deathblow_figures(&self, _: u32) -> super::DeathblowFigures {
+            self.figures
+        }
+        fn random(&mut self) -> u32 {
+            0
         }
         fn sheathing(&mut self, world: &mut World, object: u32, command: &CommandData, now: f32) {
             self.sheathed.push((command.ints.clone(), now));

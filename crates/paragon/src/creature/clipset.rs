@@ -413,11 +413,6 @@ impl ClipSet {
         self.next.push(next);
     }
 
-    /// Whether the main clip is to hand on when it is done.
-    pub fn handing_on(&self) -> bool {
-        !self.next.is_empty()
-    }
-
     /// Whether the main clip is done: not looping, and played to its end, or gone from the player (the Done rule's test).
     pub fn done(&self, player: &AnimationPlayer) -> bool {
         self.main
@@ -1282,7 +1277,7 @@ mod tests {
         let next = queue.remove(0);
         set.play(&mut player, next.row, next.node, DONE_BLEND);
         set.next = queue;
-        assert_eq!((set.main(), set.handing_on()), (Some(b), true));
+        assert_eq!((set.main(), set.next.is_empty()), (Some(b), false));
         set.play(&mut player, ROW_C, c, Duration::ZERO).repeat();
         set.then(Next::once(a, ROW_A));
         player.animation_mut(c).unwrap().set_seek_time(9.0);

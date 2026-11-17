@@ -88,12 +88,14 @@ pub struct PlayRows<'a> {
 /// the TransitionTo itself, which the exe leaves to its animation player, at 3.0 (the Done handler).
 ///
 /// Departure: the exe leaves a one-shot's TransitionTo to its animation player, where here the host is asked to play it at
-/// the player's 3.0. Not modelled: the speed (float 3), flag 3's cut, flags 1, 2, 5 and 6 and int 6 (the placement's target
-/// place and yaw, the controller interaction count, the play skipped for the clip already playing), which
-/// `Commands::PlayAnimationStart` (0x00744870) never copies into the sub-action; the other makers of a sub-action 37 have
-/// their own steps. The set-up still calls `ApplyAnimationPlacement` (0x007A3370, at 0x007A460D) with that empty placement:
-/// no target is set, and only the root motion's end time is stored, 101 ms (float 1 of 0 times the length, raised to 0x65),
-/// which nothing reads with no target to ease to; it is not kept here.
+/// the player's 3.0. A play another command's start adds ([`PlayingAnimation::added_by_start`], a deathblow's cast)
+/// carries its clip's placement (flags 1 and 2, floats 1 and 2, vector 1) and flag 5, the controller interaction count,
+/// which the step's driver carries out (`carry_out/step/play_animation.rs`). Not modelled: the speed (float 3), flag 3's
+/// cut, flag 6 (the play skipped for the clip already playing) and int 6, which neither `Commands::PlayAnimationStart`
+/// (0x00744870) nor the deathblow's start sets. For a command's own play the set-up still calls `ApplyAnimationPlacement`
+/// (0x007A3370, at 0x007A460D) with an empty placement: no target is set, and only the root motion's end time is stored,
+/// 101 ms (float 1 of 0 times the length, raised to 0x65), which nothing reads with no target to ease to; it is not kept
+/// here.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayingAnimation {
     pub animation: i32,
@@ -109,6 +111,11 @@ pub struct PlayingAnimation {
     /// The sub-action's int 3: 0 a one-shot playing, 1 a loop, 2 the play-next tail; none before
     /// the first step.
     phase: Option<u8>,
+    /// Flag 5: the creature's movement controller is counted out of the others' way from the first run until the play's
+    /// time is out (0x007A462F, 0x007A467E).
+    counted_out: bool,
+    /// The first clip's placement (the sub-action's flags 1 and 2, floats 1 and 2 and vector 1, read at 0x007A4590).
+    placement: Option<crate::game::sync::Placement>,
 }
 
 /// The ints a PlayAnimation command carries here before the tree kind of a mode's change: `[animation, nLoops, play next, blend in,
@@ -158,7 +165,43 @@ impl PlayingAnimation {
             explicit: int(4),
             lead: int(5),
             phase: None,
+            counted_out: false,
+            placement: None,
         }
+    }
+
+    /// The play another command's start adds for one of its clips (`CCObject::AddPlayAnimationSubAction` 0x007A5FC0, as
+    /// `Commands::DeathblowStart` 0x00745E10 calls it for its cast): the row once at the default blend, with no next clip.
+    /// `placement` is the clip's, as the adding worked it out (`ComputeClipPlacement` 0x007A5A30); with `counted_out`
+    /// (flag 5) the creature's movement controller is out of the others' way while the play lasts.
+    pub fn added_by_start(animation: i32, placement: Option<crate::game::sync::Placement>, counted_out: bool) -> Self {
+        Self {
+            animation,
+            loops: 0,
+            next: false,
+            blend_in: true,
+            follow_on: false,
+            explicit: 0,
+            lead: 0,
+            phase: None,
+            counted_out,
+            placement,
+        }
+    }
+
+    /// Whether the creature's movement controller is still counted out for this play (its flag 5).
+    pub fn counted_out(&self) -> bool {
+        self.counted_out
+    }
+
+    /// The controller counted in again: flag 5 cleared (`SetFlag(5, 0)` at 0x007A4690).
+    pub fn count_in(&mut self) {
+        self.counted_out = false;
+    }
+
+    /// The first clip's placement, where the play was added with one.
+    pub fn placement(&self) -> Option<crate::game::sync::Placement> {
+        self.placement
     }
 
     /// The animation of a command put back by a load with its set-up done (flag 0 of its sub-action, 0x007A4390): the

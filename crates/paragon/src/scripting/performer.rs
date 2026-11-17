@@ -3,7 +3,6 @@
 //! stance's pause and move, the level of detail bands, and the model's places given back to the script world.
 
 use crate::creature::clipset::ClipSet;
-use crate::scripting::performer::weapons::Blow;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use effects::Pose;
@@ -104,8 +103,6 @@ pub struct Performer {
     /// How it wields as its model was built (table 102's WeaponWield: 1 one weapon, 2 two, 3 two-handed): the stand-in for
     /// a creature whose weapons the script world does not hold (spawned from a template, not equipped there).
     pub wield: i32,
-    /// A deathblow it gives, under way (`deathblow`).
-    pub(super) blow: Option<Blow>,
     /// The pose of an effect it stands under (`effect_poses`).
     pub(super) pose: Option<Pose>,
 }
@@ -154,7 +151,6 @@ impl Performer {
             arrows_away: Vec::new(),
             wield: 1,
             pose: None,
-            blow: None,
         }
     }
 
@@ -198,6 +194,12 @@ impl Performer {
         // The new figure's weapons hang sheathed: `hang_weapons` hangs them by the creature's hands again.
         self.hung = (false, false);
         changed
+    }
+
+    /// The clip of a row and its seconds: the one fetched from a tree lent to the creature (a deathblow's sync tree), else
+    /// its own.
+    pub(super) fn clip(&self, row: i32) -> Option<(AnimationNodeIndex, f32)> {
+        self.borrowed_clips.get(&row).or_else(|| self.clips.get(&row)).copied()
     }
 
     /// The next of a small generator (xorshift), for the picks the engine makes with rand().

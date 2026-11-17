@@ -7,13 +7,6 @@ use crate::scripting::{ScriptObject, ScriptWorld, creature_clock};
 use bevy::prelude::*;
 use paragon_core::game::commands::{CommandData, SUCCESSFUL};
 
-/// A deathblow under way, on the attacker (CommandDeathBlow, its start 0x00745E10 and sub-action 37: lib-agent-2).
-pub(in crate::scripting) struct Blow {
-    pub(super) command: u64,
-    /// When the attacker's clip ends.
-    pub(super) until: f32,
-}
-
 /// A clip's events that move the weapons: 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL, each its time
 /// in seconds and id, by time; and its BlendStart (11), which fades an override layer out (`additive_animations`).
 pub fn weapon_events(install: &daolib_sys::Index, file: &str) -> Vec<(f32, i32)> {

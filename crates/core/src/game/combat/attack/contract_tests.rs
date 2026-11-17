@@ -587,12 +587,21 @@ fn g4_a_commands_end_releases_its_claim_on_the_targets_ring() {
 /// type 7, is made with the attacker its creator and added to the target inside the start): after the step that starts
 /// a deathblow command its target holds a death effect whose creator is the attacker.
 #[test]
-#[ignore = "closed by the reshape: a deathblow's start (combat/deathblow.rs deathblow_start, World::deathblow_begun) is called by the app's carrier (paragon scripting/performer/combat_moves.rs); core's step begins nothing for the command"]
 fn p12_a_deathblows_start_gives_its_target_a_death_effect_made_by_the_attacker() {
     /// A script's death type that names its row itself (`Commands::DeathblowStart` 0x00745E10, a row other than 0).
     const SCRIPT_ROW: i32 = 3;
+    /// Every appearance a combat humanoid's, and every animation row named: the cast the start adds is a play of a
+    /// row the animation table knows (`CSSubActionHandler::PlayAnimation` 0x007A4390 fails a row without a name).
     const HUMANOIDS: Tables = Tables {
-        strings: &[(crate::TABLE_APPEARANCE, "CombatModelTree", ANY, "combat_humanoid")],
+        strings: &[
+            (crate::TABLE_APPEARANCE, "CombatModelTree", ANY, "combat_humanoid"),
+            (
+                crate::game::commands::animation::TABLE_ANIMATIONS,
+                "AnimName",
+                ANY,
+                "clip",
+            ),
+        ],
         ..Tables::NONE
     };
     let (mut s, a, t) = fight(CLOSE);

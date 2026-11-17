@@ -1,16 +1,12 @@
-//! The performer's combat moves: overlays, additive animations, the evade, the deathblow.
+//! The performer's combat moves: overlays, additive animations, the evade, the ended deathblows' safe places.
 
-use crate::creature::clipset::{ClipSet, PAUSE_ROW};
+use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::clips::load_row;
-use crate::scripting::performer::stops::{hard_stop, state_zero};
-use crate::scripting::performer::weapons::Blow;
-use crate::scripting::performer::{BLEND, Performer, effects};
+use crate::scripting::performer::Performer;
+use crate::scripting::performer::stops::hard_stop;
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld, creature_clock, with_functions};
-use crate::vector::ToCore;
 use bevy::prelude::*;
-use paragon_core::game::commands::SUCCESSFUL;
-use paragon_core::game::performing::{EVADE_V1, row_loops, row_transition};
+use paragon_core::game::performing::EVADE_V1;
 
 /// `CCObject::PlayOverlayAnimation` (0x00696B50) of the draw or sheathe row at a 3.0 blend, not forced: played only where the
 /// weapons are not as asked, the creature has the clip, an override or additive one, and its own layer has no weight yet
@@ -203,253 +199,16 @@ pub(in crate::scripting) fn evade(
     }
 }
 
-/// CommandDeathBlow (type 38, on the attacker alone: the scripts queue it at the front after SetAttackResult 4, combat_h.nss:957),
-/// its start handler 0x00745E10 (DAOLib dev/ANIMATION.md, "The deathblow", and the Deathblow entry above it; lib-agent-2,
-/// 2026-10-23; its disassembly re-read 2026-11-06), run by `paragon_core::game::combat::deathblow::deathblow_start` up to the cast this plays (the
-/// humanoid gate, the temporary trees, the kill, the lent sync tree and the pair's binding): the row, placement and victim by
-/// `paragon_core::game::combat::attack::deathblow_start::deathblow_choice` (the
-/// exact match, `rand() % n` among several; the plain death for a target busy with a static command other than ExecuteEffect,
-/// no kill for one already under a death effect; with no target creature the row looked up all the same and the cast played).
-/// The kill lands here, at the start: a type-7 death effect on the target, the attacker its creator, its ints the row and 1
-/// (`Functions::deathblow_death`, 0x007461C3-0x00746234 through 0x007A1A20), whose handler 0x007A12E0 raises APPLY_EFFECT and
-/// queues the target's ExecuteEffect (32), which plays the row's React (`die`, from the effect's animation). No animation
-/// event and no scripted damage: event 30 only paints a visual effect (0x006A62F0). The target is given no command and is
-/// neither moved nor turned; the attacker plays the row's CastAnim (sub-action 37, 0x007A5FC0) where it stands, turned to the
-/// target. Its placement record (0x0074639D's 0.15 s) reaches only the root-motion object, whose update (0x00A65ED0) moves a
-/// creature for a clip with a gob track (field 4008) alone, which no deathblow clip has (DAOLib dev/ANIMATION.md, "Who carries
-/// out the placement"): in vanilla the attacker moved 0.004 m across a deathblow (#298, Eluvian). No row: the attacker plays
-/// 107 and the target dies table 103's
-/// row 1. Its cast begun, the attacker holds the time scale and, at a large creature's spot, the camera's follow, and is out of
-/// the other creatures' way until the clip runs out (`World::deathblow_begun`, core's combat/deathblow.rs); the command's end,
-/// however it ends, gives them back and puts the attacker on a safe place (`Commands::DeathblowEnd` 0x00747360, run by core
-/// at the end; the place here, `Functions::deathblow_safe_places`). The attacker is bound to its victim, its cast placed
-/// (`paragon_core::game::combat::deathblow::deathblow_bind`: the large creatures' own spots, tables 118 to 122, or the stand-off from the victim), and the
-/// cast's clip, where it has a gob track, slides it there (`start_motion`); the clips' attach-point events then walk its root
-/// (`creature/root_motion.rs`'s `apply_sync`).
-pub(in crate::scripting) fn deathblow(
-    mut commands: Commands,
+/// The ended manual placements' snaps (`EndManualPlacement` 0x006BA870, from DeathblowEnd, ExecuteEffectEnd and InteractEnd) and
+/// the ended deathblows' safe places (`Commands::DeathblowEnd` 0x00747360, the search at 0x00747447), whatever ended them:
+/// core's `Functions::deathblow_safe_places`, run here because it asks the level's search with the install's tables. The
+/// deathblow's start and its cast are the command step's (core's `carry_out/step/deathblow.rs`).
+pub(in crate::scripting) fn deathblow_safe_places(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: crate::audio::creature_sound::NamedClips,
-    mut creatures: Query<(
-        &ScriptObject,
-        &mut Performer,
-        &mut AnimationPlayer,
-        &mut ClipSet,
-        &mut crate::world::level::Walker,
-        &AnimationGraphHandle,
-        &crate::world::level::ClipRest,
-        &crate::world::level::ClipTree,
-        &mut Transform,
-        Entity,
-    )>,
 ) {
-    let now = creature_clock(&world);
-    let data = InstallData::new(&install.0, None);
-    // The deathblows begun this frame: attacker, its command and the target.
-    let starts: Vec<(u32, u64, u32, i32)> = creatures
-        .iter()
-        .filter_map(|(object, performer, ..)| {
-            // A finished deathblow (its sub-actions done, waiting for its next step) is not begun again.
-            let c = world.0.under_way(object.0)?;
-            (c.kind == paragon_core::game::commands::DEATHBLOW && performer.blow.is_none()).then(|| {
-                (
-                    object.0,
-                    c.id,
-                    c.objects
-                        .first()
-                        .copied()
-                        .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID),
-                    c.ints.first().copied().unwrap_or(0),
-                )
-            })
-        })
-        .collect();
-    for (attacker, command, target, kind) in starts {
-        let (from, wield) = creatures
-            .iter()
-            .find(|c| c.0.0 == attacker)
-            .map_or((Vec2::ZERO, 1), |c| (c.8.translation.truncate(), c.1.wield));
-        // A creature with nothing equipped in the script world (a bare model; placed and created creatures carry their
-        // template's items, level.rs give_template_items and objects.rs create_object) is taken as wielding a blade in the
-        // style its model was built in, where the engine would find no row for an empty hand.
-        let look = creatures.iter().find(|c| c.0.0 == target).map(|c| c.7.appearance);
-        // The target's playing animation (`GetPlayingAnimation` 0x006956B0), whose state the automatic choice reads.
-        let playing = creatures.iter().find(|c| c.0.0 == target).map(|c| c.3.row()); // 0x006956B8
-        let standin = world
-            .0
-            .get(attacker)
-            .is_some_and(|o| o.equipped.is_empty())
-            .then_some((1, wield));
-        let attacker_look = creatures.iter().find(|c| c.0.0 == attacker).map(|c| c.7.appearance);
-        // The start (paragon_core::game::combat::deathblow::deathblow_start, the handler 0x00745E10), the gore option taken as on (the game's default; its
-        // byte, 0x00838210, is not identified).
-        let started = {
-            let mut rand = || {
-                creatures
-                    .iter_mut()
-                    .find(|c| c.0.0 == attacker)
-                    .map_or(0, |mut c| c.1.random())
-            };
-            let host = paragon_core::game::combat::deathblow::DeathblowHost {
-                gore: true,
-                standin,
-                attacker_look,
-                target_look: look,
-                target_playing: playing,
-                rand: &mut rand,
-            };
-            with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                paragon_core::game::combat::deathblow::deathblow_start(f, attacker, target, kind, host)
-            })
-        };
-        let (choice, cast, placed) = match started {
-            paragon_core::game::combat::deathblow::DeathblowStarted::NotHumanoid => {
-                // The handler answers 0; `StartNextCommand` (0x0073C7D0) drops it and the command, with no sub-action, ends in
-                // success at the next step's head (`paragon_core::game::commands::START_REFUSED_END`, `StepCommands` 0x0073D320).
-                world
-                    .0
-                    .complete(attacker, paragon_core::game::commands::START_REFUSED_END);
-                info!(
-                    "{now:.2} s: object {attacker}'s deathblow on {target} is refused: the attacker is no combat humanoid"
-                );
-                continue;
-            }
-            paragon_core::game::combat::deathblow::DeathblowStarted::Refused(choice) => {
-                // The weapon class test refused it (0x00745F3D), the movement controller already in state 0 (0x00745EC4).
-                info!(
-                    "{now:.2} s: object {attacker}'s deathblow on {target} is refused ({})",
-                    choice.why
-                );
-                if let Some(mut c) = creatures.iter_mut().find(|c| c.0.0 == attacker) {
-                    state_zero(&mut c.1, &mut c.4);
-                }
-                world
-                    .0
-                    .complete(attacker, paragon_core::game::commands::START_REFUSED_END);
-                continue;
-            }
-            paragon_core::game::combat::deathblow::DeathblowStarted::Begun { choice, cast, placed } => {
-                (choice, cast, placed)
-            }
-        };
-        let paragon_core::game::combat::attack::deathblow_start::DeathblowChoice {
-            row,
-            placement,
-            victim,
-            why,
-        } = choice;
-        info!("{now:.2} s: object {attacker}'s deathblow row {row}, placement {placement}, victim {victim:?} ({why})");
-        if let Some(victim) = victim {
-            world.0.melee.release(victim, None);
-        }
-        let chosen = creatures
-            .iter_mut()
-            .find(|c| c.0.0 == attacker)
-            .and_then(|mut c| load_row(&install.0, &mut graphs, &mut clip_assets, c.5, c.6, c.7, &mut c.1, cast));
-        let Some((cast_node, cast_len)) = chosen else {
-            // No clip to play: the command done.
-            world.0.complete(attacker, SUCCESSFUL);
-            info!("{now:.2} s: object {attacker}'s deathblow on {target} has no clip (row {row}, cast {cast})");
-            continue;
-        };
-        // Turned to the victim (the placement record is made only with one, 0x0074631D).
-        let to = victim.and_then(|v| {
-            creatures
-                .iter()
-                .find(|c| c.0.0 == v)
-                .map(|c| c.8.translation.truncate())
-        });
-        if let Some(mut c) = creatures.iter_mut().find(|c| c.0.0 == attacker) {
-            let p = &mut *c.1;
-            p.carrying.attack = None;
-            p.carrying.until = None;
-            p.carrying.moving = false;
-            p.blow = Some(Blow {
-                command,
-                until: now + cast_len,
-            });
-            c.4.stop_movement(true);
-            c.4.speed = 0.0;
-            c.4.running = false;
-            c.3.play(&mut c.2, cast, cast_node, BLEND);
-            // The cast's placement reaches the root motion (`ApplyAnimationPlacement` 0x007A3370 through `PlayAnimation` 0x007A4390, at
-            // its step length): a clip with a gob track slides the attacker to it over the share of the clip, by the controller (here
-            // plainly: its manual placement is set).
-            let lengths = paragon_core::game::performing::death_chain_lengths(&data, cast, |r| {
-                load_row(&install.0, &mut graphs, &mut clip_assets, c.5, c.6, c.7, &mut c.1, r).map(|x| x.1)
-            });
-            let step_seconds =
-                effects::clip_step_seconds(&install.0, &data, c.7, &c.1, &world.0, attacker, cast, &lengths);
-            effects::start_motion(
-                &mut commands,
-                c.9,
-                &install.0,
-                c.7,
-                &c.1,
-                cast,
-                step_seconds,
-                c.8.translation,
-                c.4.orientation,
-                placed,
-            );
-            // The cast clip hands back to the pause when it is done (0x00696C50, at 3.0), the command ending with it.
-            let pause = c.1.pause;
-            let (graph, rest, tree) = (c.5, c.6, c.7);
-            let (performer, clips) = (&mut c.1, &mut c.3);
-            clips.follow(
-                cast,
-                pause,
-                |r| row_transition(&data, r),
-                |r| row_loops(&data, r),
-                |r| {
-                    load_row(
-                        &install.0,
-                        &mut graphs,
-                        &mut clip_assets,
-                        graph,
-                        rest,
-                        tree,
-                        performer,
-                        r,
-                    )
-                    .map(|c| c.0)
-                },
-            );
-            if let Some(to) = to {
-                c.4.orientation = paragon_core::math::Vec3::from_angle((to - from).extend(0.0).core().to_angle());
-            }
-        }
-        // The cast added: the time scale held, the camera's follow at a placement, the controller out of the way.
-        world.0.deathblow_begun(attacker, placement);
-        info!(
-            "{now:.2} s: object {attacker} deathblows {target}: row {row}, cast {cast} ({cast_len:.2} s), victim {victim:?}"
-        );
-    }
-    // The blows under way: their end.
-    for (object, mut performer, mut player, mut transitions, _, _, _, _, _, _) in &mut creatures {
-        if let Some(blow) = performer.blow.as_ref()
-            && now >= blow.until
-        {
-            let command = blow.command;
-            performer.blow = None;
-            // The cast's clip run out: the controller counted in again (PlayAnimation 0x007A467E).
-            world.0.deathblow_cast_ended(object.0);
-            if world.0.get(object.0).and_then(|o| o.current.as_ref()).map(|c| c.id) == Some(command) {
-                world.0.complete(object.0, SUCCESSFUL);
-            }
-            // The pause comes by the clip's Done, asked at its start; a clip that had not ended is handed back now.
-            if !transitions.handing_on() {
-                let pause = performer.pause;
-                transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
-            }
-        }
-    }
-    // The ended manual placements' snaps (`EndManualPlacement` 0x006BA870, from DeathblowEnd, ExecuteEffectEnd and InteractEnd) and the ended
-    // blows' safe places (DeathblowEnd 0x00747447), whatever ended them.
     if !world.0.deathblow_ends.is_empty() || !world.0.placement_snaps.is_empty() {
         with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
             f.deathblow_safe_places()

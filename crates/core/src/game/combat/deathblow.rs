@@ -1,6 +1,7 @@
 //! What a deathblow holds while it lasts and gives back at its end: the game's time scale, the explore camera's follow, the
-//! attacker's movement controller and its place. The row, the kill and the clips are the start's other half
-//! (`deathblow_choice`, `Functions::deathblow_death`, paragon's `deathblow`).
+//! attacker's movement controller and its place. The row and the kill are the start's other half (`deathblow_choice`,
+//! `Functions::deathblow_death`); the command's start that calls them and plays the cast is the command step's
+//! (`carry_out/step/deathblow.rs`).
 //!
 //! Read in the GOG exe (2026-11-06, ghidra-dao, the disassembly checked against the decompilation):
 //! - **The start** (`Commands::DeathblowStart` 0x00745E10, its tail): once its cast is added (sub-action 37,
@@ -57,10 +58,10 @@ pub fn adjust_controller_interaction_count(world: &mut World, object: u32, up: b
 }
 
 impl World {
-    /// DeathblowStart's tail, its cast added (0x00746406-0x0074644D) and run (PlayAnimation's flag 5, 0x007A462F): the
-    /// controller's count down, the time scale held and, with a placement, the camera following the attacker.
+    /// DeathblowStart's tail, its cast added (0x00746406-0x0074644D): the time scale held and, with a placement, the
+    /// camera following the attacker. The controller's count is the cast's play's (its flag 5,
+    /// `carry_out/step/play_animation.rs`).
     pub fn deathblow_begun(&mut self, attacker: u32, placement: i32) {
-        adjust_controller_interaction_count(self, attacker, false);
         self.interface.time_scale.acquire(attacker);
         if placement == 0 {
             return;
@@ -76,11 +77,6 @@ impl World {
             }
             c.flags[FLAG_FOLLOWED] = true;
         }
-    }
-
-    /// The cast's clip has run out (PlayAnimation 0x007A467E): the count given back.
-    pub fn deathblow_cast_ended(&mut self, attacker: u32) {
-        adjust_controller_interaction_count(self, attacker, true);
     }
 
     /// `Commands::DeathblowEnd` (0x00747360) for whatever ended the command: the follow and the time scale let go, the controller
@@ -153,7 +149,7 @@ fn appearance_of(world: &World, id: u32, look: Option<i32>) -> Option<i32> {
 }
 
 /// `Commands::DeathblowStart` (0x00745E10) of `attacker`'s blow at `target` (the command's object 0), the script's type `kind`
-/// (its int 0), up to the cast the host plays (`AddPlayAnimationSubAction` 0x007A5FC0) and what follows it
+/// (its int 0), up to the cast the command step adds (`AddPlayAnimationSubAction` 0x007A5FC0) and what follows it
 /// ([`World::deathblow_begun`]):
 /// - an attacker that is no creature (its slot 0x10 null, `JZ` at 0x00745EA7) or no combat humanoid (0x00745EB6) starts
 ///   nothing;
@@ -353,19 +349,6 @@ mod tests {
         assert_eq!(script_placement(19), 1);
         assert_eq!(script_placement(23), 5);
         assert_eq!(script_placement(5), 0);
-    }
-
-    /// While the cast plays no other creature's sweep meets the attacker, and after the command it is met again even where
-    /// the clip was cut short (0x007A462F, 0x007473E7).
-    #[test]
-    fn the_attacker_is_out_of_the_others_way_only_while_the_blow_lasts() {
-        let mut w = World::default();
-        let a = attacker(&mut w);
-        w.deathblow_begun(a, 0);
-        assert!(w.get(a).unwrap().state[INTERACTION_COUNT] <= 0);
-        let done = w.get_mut(a).unwrap().current.take().unwrap();
-        w.command_ended(a, &done, CLEARED, false);
-        assert_eq!(w.get(a).unwrap().state[INTERACTION_COUNT], 1);
     }
 
     /// The end's search (0x00747447): within 5 m of the attacker, as a standing creature's (no direction).
@@ -700,20 +683,6 @@ mod tests {
         let at = placed.position.expect("moved");
         assert_eq!(at.x, 0.0);
         assert!(at.y < 10.0);
-    }
-
-    /// The cast's flag 5 (0x007463E7) with int 6 unset: the count is down by one while it plays and back up by one once the clip
-    /// has run out, before and whether or not the command has ended.
-    #[test]
-    fn the_cast_takes_the_count_down_while_it_plays_and_gives_it_back() {
-        let mut w = World::default();
-        let a = attacker(&mut w);
-        w.get_mut(a).unwrap().state.insert(INTERACTION_COUNT, 2);
-        w.deathblow_begun(a, 0);
-        assert_eq!(w.get(a).unwrap().state[INTERACTION_COUNT], 1);
-        w.deathblow_cast_ended(a);
-        assert_eq!(w.get(a).unwrap().state[INTERACTION_COUNT], 2);
-        assert!(w.get(a).unwrap().current.is_some());
     }
 
     /// Without the manual placement set the end clears nothing and asks for no snap (EndManualPlacement's test of +0x420).
