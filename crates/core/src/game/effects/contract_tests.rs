@@ -1306,3 +1306,16 @@ fn p4_a_second_instant_animated_effect_is_refused_while_an_ended_one_of_the_type
     apply_kind(&mut w, Some(&data), c, KNOCKDOWN, DURATION_INSTANT, 0.0);
     assert_eq!(listed(&w, c), [(KNOCKDOWN, false)], "the list is clear of the type");
 }
+
+/// Property 4, the instant effect's visual: an instant effect's visual is made once, at the apply, and is not among the
+/// pictures its holder holds, which a placement of the holder's graphics makes again (`ApplyVisualEffect` 0x007A00A0 makes
+/// none while the effect's handle is set, so applying the holder's effects again plays no second one).
+#[test]
+fn p4_an_instant_effects_visual_is_made_once_and_not_held() {
+    let (mut w, c) = holder("");
+    let e = made(&mut w, None, c, TYPE_DAMAGE);
+    let e = set(&mut w, c, SET_EFFECT_ENGINE_INTEGER, e, 2, Value::Int(VISUAL));
+    apply(&mut w, None, c, c, e, DURATION_INSTANT, 0.0);
+    assert_eq!(listed(&w, c), [(TYPE_DAMAGE, false)]);
+    assert!(held_pictures(&w, c).is_empty());
+}

@@ -2179,4 +2179,27 @@ mod tests {
             assert_eq!(count, Some(if left { 1 } else { 0 }), "looping {looping}");
         }
     }
+
+    /// [`pose_end_row`]: the row's TransitionTo; where that row loops (the table's Type bit 0), its TransitionTo in turn; the
+    /// pause where the chain gives none.
+    #[test]
+    fn pose_end_row_follows_the_transition_once_more_past_a_loop_and_ends_at_the_pause() {
+        use crate::game::commands::animation::TABLE_ANIMATIONS;
+        use crate::game::performing::PAUSE_ROW;
+        const ROWS: crate::test_support::Tables = crate::test_support::Tables {
+            ints: &[
+                (TABLE_ANIMATIONS, "TransitionTo", 10, 11),
+                (TABLE_ANIMATIONS, "TransitionTo", 20, 21),
+                (TABLE_ANIMATIONS, "Type", 21, 1),
+                (TABLE_ANIMATIONS, "TransitionTo", 21, 22),
+                (TABLE_ANIMATIONS, "TransitionTo", 40, 41),
+                (TABLE_ANIMATIONS, "Type", 41, 1),
+            ],
+            ..crate::test_support::Tables::NONE
+        };
+        assert_eq!(pose_end_row(&ROWS, 10), 11, "its TransitionTo");
+        assert_eq!(pose_end_row(&ROWS, 20), 22, "past a loop");
+        assert_eq!(pose_end_row(&ROWS, 30), PAUSE_ROW, "no TransitionTo");
+        assert_eq!(pose_end_row(&ROWS, 40), PAUSE_ROW, "a loop with none");
+    }
 }
