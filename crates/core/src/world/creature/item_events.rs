@@ -72,11 +72,11 @@ mod tests {
 
     /// A pool member's backpack is the party's (`pack_of`), whose possessor is `CCParty` (`CCParty::OnItemAdded` 0x006313A0),
     /// not the creature's 0x006A2EE0: an add into a member at camp (AVAILABLE, in the pool but not the active party) is told
-    /// to the party, as any add to the party's pack.
+    /// as any add to the party's pack is, to the controlled creature (0x00631415).
     #[test]
     fn on_item_added_0x006a2ee0_is_not_the_possessor_of_a_pool_member_at_camp() {
         let mut w = World::default();
-        let party = w.party();
+        let controlled = crate::game::party::selection::controlled(&w);
         let member = w.add(ObjectType::Creature, "m", "m", w.module(), Vec3::ZERO);
         w.get_mut(member)
             .unwrap()
@@ -85,7 +85,7 @@ mod tests {
         assert!(!crate::game::party::membership::in_party(&w, member));
         assert!(super::raises_item_added(&w, member));
         let (item, told) = told_of_add(&mut w, member);
-        assert!(told.contains(&party), "{told:?}");
+        assert_eq!(told, [controlled]);
         assert!(w.backpack(member).contains(&item));
     }
 }

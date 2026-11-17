@@ -1,10 +1,12 @@
 //! An item equipped: the weapon sets and their slots, the stats an equipped item adds and takes off, the weapon style
 //! and the hands, and the weapons' ammunition and projectiles.
 
+use super::stacking::Merge;
 use super::{
     BITM_BASE, EQUIP_EVENT_FLAG, EVENT_EQUIP, EVENT_UNEQUIP, ItemData, ItemTemplate, NO_AMMO, NO_CAN_ADD, NO_EVENTS,
-    NO_NEW_MARK, NO_WRAPPER_CHECK, SLOT_BITE, SLOT_INVALID, SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO, TABLE_APPEARANCE,
-    TABLE_AREA_DATA, TS_MATERIAL, WEAPON_SLOTS, active_set, hands_of, in_slot, resolve_set, stat_of, stats_of,
+    NO_MERGE, NO_NEW_MARK, NO_WRAPPER_CHECK, SLOT_BITE, SLOT_INVALID, SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO,
+    TABLE_APPEARANCE, TABLE_AREA_DATA, TS_MATERIAL, WEAPON_SLOTS, active_set, hands_of, in_slot, resolve_set, stat_of,
+    stats_of,
 };
 use crate::animation::character::{MODEL_KIND_S, get_model_kind};
 use crate::game::combat::attack::reach::RANGED_CAP;
@@ -227,9 +229,8 @@ impl Functions<'_> {
     /// the item just added, whatever the main hand holds. Nothing is taken off first: the made ammunition's own equip
     /// moves whatever was there out, so ammunition the slot refuses leaves the old item in place.
     ///
-    /// Not ported: the equipment with no owning creature (0x00797D1C: Paragon's equipment is the creature's own maps);
-    /// the on-equip skipped for an add that merged onto a stack (0x00797D4A: [`Self::equip_move`] never merges, it
-    /// displaces); the dirty byte (0x00797DFB: the exe's bookkeeping, no rule reads it).
+    /// Not ported: the equipment with no owning creature (0x00797D1C: Paragon's equipment is the creature's own maps); the
+    /// dirty byte (0x00797DFB: the exe's bookkeeping, no rule reads it).
     fn equipment_on_item_added_ammunition(&mut self, creature: u32, item: u32, set: i32) {
         let ammo = self.base_column(item, "Ammo").unwrap_or(0);
         if ammo != 0
@@ -970,8 +971,11 @@ impl Functions<'_> {
             self.equipment_on_item_added_ammunition(creature, item, set);
             return Some(slot);
         }
-        if let Some(old) = in_slot(self.world, creature, slot, set) {
-            self.displace(old);
+        if let Some(occupant) = in_slot(self.world, creature, slot, set) {
+            if self.merged_into_occupant(creature, item, occupant, set) {
+                return Some(slot);
+            }
+            self.displace(occupant);
         }
         let in_active = set == active;
         let o = self.world.get_mut(creature)?;
@@ -1012,6 +1016,30 @@ impl Functions<'_> {
         // The end of `Equipment::OnItemAdded` (0x00797D7E), for the active set and a stowed one alike.
         self.equipment_on_item_added_ammunition(creature, item, set);
         Some(slot)
+    }
+
+    /// The occupant's merge of `ItemLocation::Add` (0x00762240), which an equip is: unless the flags hold 0x1 (0x0076231D), an
+    /// arriving item that stacks onto what the slot holds (`CanStack` 0x0076232E, `MergeStack` 0x0076233E), arrows equipped
+    /// onto the same arrows, merges into it, and the move is done. Merged whole, the arriving item is destroyed (its slot
+    /// 0x198 at 0x00762354); merged in part, the rest goes on the move's list of items put out (0x007623E1), which `Equip`
+    /// moves into the backpack (0x006BCA5D, under the call's 0x10). Either way the equipment's hook is told of the stack with
+    /// the record's merged byte set (0x0076235D, 0x007623D9), so it runs no on-equip (0x00797D4A: the stack is worn already)
+    /// and only its ammunition step. Whether the item merged.
+    fn merged_into_occupant(&mut self, creature: u32, item: u32, occupant: u32, set: i32) -> bool {
+        if self.world.inventory_flags & NO_MERGE != 0 {
+            return false;
+        }
+        match self.merge_stack(occupant, item) {
+            Merge::Refused => return false,
+            Merge::Whole => {
+                self.world.destroy(item);
+            }
+            Merge::Part => {
+                self.move_into(item, creature);
+            }
+        }
+        self.equipment_on_item_added_ammunition(creature, occupant, set);
+        true
     }
 
     /// `CCCreature::Unequip(item)` (0x006B7690) on `creature`, under the global flags 0x42 for the call (no inventory

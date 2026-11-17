@@ -22,7 +22,7 @@
 //!   `Ingredient` (0x007273C0, ctor 0x00725E70) per CountN above 0: its tag, Name and Icon from the template of that name,
 //!   Need the count. Then `CountIngredientsMessage` (0x007262D0): each ingredient's Have is the backpack's count of it,
 //!   and HaveAllIngredients is 1 unless some Have is below its Need.
-//! - The count (0x007615F0): over the party backpack's items (the `Inventory`'s +8, its plot items too), those whose tag
+//! - The count (0x007615F0): over the party's `Backpack` (the `Inventory`'s +8; the plot items are another list), those whose tag
 //!   (+0xB8) equals the name (0x004C0DE0) add their stack (+0x5F0) where they stack (0x00753C60), else 1.
 //! - CraftItemMessage(recipe, character) (`GUICrafting::HandleMessage_CraftItemMessage` 0x00726430): nothing without the
 //!   party's `Inventory`; else the craft (0x0073FE00, below), then EVENT_TYPE_CRAFT_ITEM (102) with object 0 the character,
@@ -185,13 +185,22 @@ pub fn handle_message_count_ingredients_message(
     }
 }
 
-/// The party backpack's items, in order, its plot items too: `Backpack::CountByTag` (0x007615F0) and `FindByTag` (0x007613A0)
-/// walk the container's whole item list with no filter (0x0073FF6C), the plot flag being only a filter the screens apply.
+/// The party's `Backpack`, in order: the craft counts and takes from the inventory's +8 (0x0073FF6C), whose
+/// `Backpack::CountByTag` (0x007615F0) and `FindByTag` (0x007613A0) walk that list alone. The plot items are another list of
+/// the inventory (+0x18, `Inventory::Add` 0x00740950 routes a plot item there), so a plot item is never an ingredient.
 fn backpack(world: &World) -> Vec<u32> {
+    use crate::game::items::inventory::InventoryList;
     world
-        .get(world.party())
-        .map(|p| p.inventory.clone())
-        .unwrap_or_default()
+        .backpack(world.party())
+        .iter()
+        .copied()
+        .filter(|&i| {
+            world
+                .get(i)
+                .and_then(|o| o.item.as_ref())
+                .is_some_and(|d| InventoryList::of(d) == InventoryList::Backpack)
+        })
+        .collect()
 }
 
 impl Functions<'_> {
@@ -1103,10 +1112,10 @@ mod craft_ingredients_tests {
     use crate::test_support::world;
     use crate::world::state::object::ObjectType;
 
-    /// `Backpack::CountByTag` walks the container's whole item list with no filter (0x0073FF6C): a plot item with the tag counts, and
-    /// the tag is compared exactly (a tag that differs only in case does not).
+    /// The craft counts the `Inventory`'s +8, the `Backpack` (LEA ECX, [EDI + 0x8] at 0x0073FF6C): a plot item, kept in the plot
+    /// items' list, is no ingredient; and the tag is compared exactly (a tag that differs only in case does not count).
     #[test]
-    fn craft_recipe_0x0073fe00_counts_plot_items_and_compares_tags_exactly() {
+    fn crafting_counts_the_backpack_alone_and_compares_tags_exactly() {
         let (mut w, _) = world();
         let party = w.party();
         for (tag, plot) in [("elfroot", true), ("elfroot", false), ("Elfroot", false)] {
@@ -1121,6 +1130,6 @@ mod craft_ingredients_tests {
             w.get_mut(i).unwrap().item = Some(data);
             w.get_mut(party).unwrap().inventory.push(i);
         }
-        assert_eq!(Functions::new(&mut w).backpack_count("elfroot"), 2);
+        assert_eq!(Functions::new(&mut w).backpack_count("elfroot"), 1);
     }
 }

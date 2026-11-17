@@ -75,25 +75,4 @@ impl World {
             })
             .count()
     }
-
-    /// Who an inventory's events (INVENTORY_ADDED, INVENTORY_REMOVED) go to. An object's own inventory:
-    /// the object. The party's shared one (CCParty+0x20C, every pool member's +0xBF0): the party object
-    /// first, then the main controlled creature, never the creature that took or gave (the backpack's
-    /// owner id at +4 is the party's; its possessor callbacks 0x006313A0 / 0x00631470 raise the event to
-    /// the party by 0x00763390, then to GetMainControlled 0x005D5CA0 by 0x00763100, unless the global
-    /// flag 2 is set, as a pool join's move sets it; lib-agent-2's reading, 2026-10-19,
-    /// lib-agent-2-pinv-events.md). So player_core's ADDED handler, the one that sends
-    /// CAMPAIGN_ITEM_ACQUIRED, runs on whoever is controlled.
-    pub fn inventory_recipients(&self, o: u32) -> Vec<u32> {
-        let holder = self.pack_of(o);
-        if holder != self.party {
-            return vec![holder];
-        }
-        let mut to = vec![self.party];
-        let controlled = crate::game::party::selection::controlled(self);
-        if self.get(controlled).is_some() && controlled != self.party {
-            to.push(controlled);
-        }
-        to
-    }
 }

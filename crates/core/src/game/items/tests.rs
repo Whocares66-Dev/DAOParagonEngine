@@ -124,17 +124,17 @@ fn stores_keep_their_values() {
 /// shield and arrows; the template "mage" equips the robe (4) and boots (6) and carries a
 /// sword in its backpack.
 #[derive(Default)]
-struct Tables {
-    ints: HashMap<(i32, String, i32), i32>,
-    floats: HashMap<(i32, String, i32), f32>,
-    strings: HashMap<(i32, String, i32), String>,
-    items: HashMap<String, ItemTemplate>,
+pub(super) struct Tables {
+    pub(super) ints: HashMap<(i32, String, i32), i32>,
+    pub(super) floats: HashMap<(i32, String, i32), f32>,
+    pub(super) strings: HashMap<(i32, String, i32), String>,
+    pub(super) items: HashMap<String, ItemTemplate>,
     creatures: HashMap<String, TemplateItems>,
     placeables: HashMap<String, Vec<TemplateItem>>,
 }
 
 impl Tables {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut t = Tables::default();
         let mut int = |table, column: &str, row, v| _ = t.ints.insert((table, column.to_ascii_lowercase(), row), v);
         // bitm_base: EquippableSlots, Type, StackSize, Ammo.
@@ -332,7 +332,7 @@ impl Data for Tables {
 }
 
 /// Calls a script function with arguments, with the tables, and answers what it left.
-fn call(world: &mut World, data: &Tables, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
+pub(super) fn call(world: &mut World, data: &Tables, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
     call_over(world, data, caller, command, None, args)
 }
 
@@ -365,15 +365,15 @@ fn call_over(
 use Value::{Float as F, Int as I, Object as O};
 
 /// A resource cell: what the exe's `StackPopResource` (0x00A2F5F0) takes where a command wants a resource.
-fn r(text: &str) -> Value {
+pub(super) fn r(text: &str) -> Value {
     Value::Resource(Arc::from(text))
 }
 
-fn s(text: &str) -> Value {
+pub(super) fn s(text: &str) -> Value {
     Value::String(Arc::from(text))
 }
 
-fn armour(w: &World, c: u32) -> f32 {
+pub(super) fn armour(w: &World, c: u32) -> f32 {
     crate::game::combat::property(w.get(c).unwrap(), 11, crate::world::properties::TOTAL)
 }
 
@@ -1383,11 +1383,6 @@ fn the_pool_join_merges_stacks_keeps_the_limit_and_events_go_to_the_party_and_th
         "the refused shield is in no list"
     );
     assert!(!w.get(party).unwrap().inventory.contains(&b));
-    // The shared pack's events: the party object, then the controlled creature (the hero).
-    assert_eq!(w.inventory_recipients(f), [party, hero]);
-    assert_eq!(w.inventory_recipients(hero), [party, hero]);
-    let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
-    assert_eq!(w.inventory_recipients(chest), [chest]);
 }
 
 #[test]
@@ -3049,7 +3044,7 @@ fn made_ammunition_is_made_on_adds_spent_by_real_arrows_and_never_kept() {
     assert!(!crate::game::combat::body_bag::has_loot(&w, w.get(c).unwrap()));
     // Made ammunition raises no inventory event and is not used up by a shot.
     let queued = w.queue_len();
-    run(&mut w, &mut |f| f.inventory_event(EVENT_INVENTORY_REMOVED, c, made));
+    run(&mut w, &mut |f| f.tell_owner_removed(c, made));
     assert_eq!(w.queue_len(), queued);
     run(&mut w, &mut |f| f.shot_fired(c));
     assert_eq!(ammo(&w, 0), Some(made));
@@ -7955,7 +7950,7 @@ fn a_rune_goes_into_an_empty_slot_and_back_to_the_party() {
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
     assert!(f.world.backpack(party).contains(&rune));
     // The add under the flags 0x14 (0x00759C60): no "Items received" alert, the flags put back, INVENTORY_ADDED
-    // queued to the party and the controlled creature (0x006313A0 tests 0x2 alone for those).
+    // queued to the controlled creature (0x006313A0 tests 0x2 alone for it).
     assert!(
         !crate::gui::interface_queues::take_items_alert(f.world),
         "no items alert"
@@ -7964,7 +7959,7 @@ fn a_rune_goes_into_an_empty_slot_and_back_to_the_party() {
     // The rune's own ability, new to the pool again as the item re-enters the pack, is announced too
     // (ABILITY_ACQUIRED, `QueueAbilityAcquiredEvent` 0x0071A450), which is not one of those two.
     let acquired = acquired_events(f.world) - acquired_before;
-    assert_eq!(f.world.queue_len() - acquired, queued + 2);
+    assert_eq!(f.world.queue_len() - acquired, queued + 1);
     // ADDITEMSUBITEM and REMOVEITEMSUBITEM (the commands 822 and 823, 0x00654E40 and 0x00654F30) send the item the same two messages.
     let script = Arc::new(Script::assemble(
         "test",
@@ -8918,9 +8913,9 @@ fn for_script_remove_item_0x00762100_takes_a_held_item_from_its_backpack_and_tel
     assert_ne!(holder, OBJECT_INVALID);
     assert!(!w.get(w.pack_of(c)).unwrap().inventory.contains(&item));
     assert_eq!(w.get(item).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
-    // The holder's Remove tells its owner: for the party's shared pack that is the party, then the controlled creature
-    // (`OnItemRemoved` 0x00631470 -> 0x00763390, 0x00763100), one event each.
-    let want = w.inventory_recipients(c);
+    // The holder's Remove tells its owner: for the party's shared pack that is the controlled creature alone
+    // (`OnItemRemoved` 0x00631470, the party no object a script runs on, 0x00763145).
+    let want = [crate::game::party::selection::controlled(&w)];
     let told: Vec<u32> = w
         .take_due_for_test()
         .into_iter()
