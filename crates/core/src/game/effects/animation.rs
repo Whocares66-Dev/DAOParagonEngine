@@ -510,11 +510,12 @@ pub fn executing_effect_subactions(
         return None;
     }
     let shown = execute_effect_subaction(world, object)?;
-    let kept = world.get(object)?.resumed.as_ref().filter(|subs| {
-        subs.iter()
-            .any(|s| s.kind == shown.kind && s.ints.first() == shown.ints.first())
-    });
-    Some(kept.cloned().unwrap_or_else(|| vec![shown]))
+    let kept = world
+        .get(object)?
+        .sub_actions
+        .kept_effect()
+        .filter(|s| s.kind == shown.kind && s.ints.first() == shown.ints.first());
+    Some(vec![kept.cloned().unwrap_or(shown)])
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@ use crate::scripting::performer::combat_moves::play_overlay_animation;
 use crate::scripting::performer::{BLEND, Performer};
 use crate::scripting::{ScriptObject, ScriptWorld, creature_clock};
 use bevy::prelude::*;
-use paragon_core::game::commands::{CommandData, SUCCESSFUL};
+use paragon_core::game::commands::CommandData;
 
 /// A clip's events that move the weapons: 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL, each its time
 /// in seconds and id, by time; and its BlendStart (11), which fades an override layer out (`additive_animations`).
@@ -29,7 +29,7 @@ pub fn weapon_events(install: &daolib_sys::Index, file: &str) -> Vec<(f32, i32)>
 /// (`paragon_core`'s step, `Commands::SheathingStart` 0x007429F0), as the engine runs it: done at once if the weapons are already as
 /// asked; else the draw or sheathing clip of its weapon style plays, the row 100 or 101 and, while
 /// the combat state is set, 177 or 178, its weapons moving at the clip's events (`move_weapons`) and
-/// the command done when it ends (`carry_out`'s `until`). A creature with no such clip changes at once, and plays its unarmed
+/// the step's length the clip's (sub-action 48's, on the command's list). A creature with no such clip changes at once, and plays its unarmed
 /// row 110 or 111 where it has one (`paragon_core::game::performing::draw_or_sheathe_step`).
 pub(in crate::scripting) fn sheathing(
     world: &mut paragon_core::world::World,
@@ -39,7 +39,7 @@ pub(in crate::scripting) fn sheathing(
     object: u32,
     command: &CommandData,
     now: f32,
-) {
+) -> Option<f32> {
     let (was, combat_state) = world.get(object).map_or((false, 0), |o| {
         (
             paragon_core::world::creature::drawn_weapons::weapons_drawn(o),
@@ -50,21 +50,16 @@ pub(in crate::scripting) fn sheathing(
     let flag0 = command.flags.first().copied().unwrap_or(false);
     let skipped = paragon_core::game::performing::stance_skipped(flag0, combat_state); // `IsInCombat`, CALL 0x007A2733
     if skipped {
-        world.complete(object, SUCCESSFUL); // RET 0x007A298A
-        return;
+        return None; // RET 0x007A298A
     }
     let drawn = paragon_core::game::performing::sheathing_drawn(command, was);
     // Done at once with the weapons as asked, or while the other half's overlay (108 for a draw, 109 for a sheathe) has weight.
     let overlay = performer.upper.and(performer.drawing.map(|d| d.1));
     if paragon_core::game::performing::stance_already(drawn, was, overlay) {
-        world.complete(object, SUCCESSFUL); // RET 0x007A298A
-        return;
+        return None; // RET 0x007A298A
     }
     let step = play_stance(world, performer, player, transitions, object, drawn, combat_state, now); // CALL 0x007A2883
-    match step {
-        Some(seconds) => performer.carrying.until = Some(now + seconds),
-        None => world.complete(object, SUCCESSFUL),
-    }
+    step
 }
 
 /// Sub-action 48's change of stance (0x007A26E0): the drawn state set, and the draw or sheathing clip of its weapon style

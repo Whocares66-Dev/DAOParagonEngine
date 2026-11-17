@@ -891,7 +891,13 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
         self.performer.random()
     }
 
-    fn sheathing(&mut self, world: &mut paragon_core::world::World, object: u32, command: &CommandData, now: f32) {
+    fn sheathing(
+        &mut self,
+        world: &mut paragon_core::world::World,
+        object: u32,
+        command: &CommandData,
+        now: f32,
+    ) -> Option<f32> {
         sheathing(
             world,
             self.performer,
@@ -900,28 +906,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
             object,
             command,
             now,
-        );
-    }
-
-    fn fly_played(&mut self, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement) {
-        if let Some(&(node, _)) = self.performer.clips.get(&row) {
-            self.transitions.play(self.player, row, node, BLEND);
-        }
-        // Only a clip with a gob track moves the creature.
-        if let Some(tree) = self.clip_tree {
-            super::performer::effects::start_motion(
-                self.commands,
-                self.entity,
-                self.install,
-                tree,
-                &*self.performer,
-                row,
-                seconds,
-                self.at.translation,
-                self.walker.orientation,
-                Some(placement),
-            );
-        }
+        )
     }
 
     fn controller_off_at(&mut self, at: f32) {
@@ -1019,23 +1004,16 @@ pub(super) fn test_move(mut world: ResMut<ScriptWorld>, time: Res<Time>, mut don
 
 use paragon_core::game::performing::is_animation_active;
 
-/// The running game's commands' sub-actions for a save, derived from the performers when it is taken (no per-frame copy:
-/// `Carrying::saved_subactions`): what `capture` asks of an object and its command under way.
+/// The sub-actions a save takes of an object's command under way where the list alone does not say them: an
+/// ExecuteEffect's pose, made of the effect shown (`executing_effect_subactions`); every other command's are its list's.
 pub(crate) fn live_of(
     world: &bevy::ecs::world::World,
 ) -> impl Fn(u32, &CommandData) -> Option<Vec<paragon_core::game::commands::Subaction>> + '_ {
     let script = world.get_resource::<ScriptWorld>();
-    let now = script.map_or(0.0, creature_clock);
-    let mut held = std::collections::HashMap::new();
-    for entity in world.iter_entities() {
-        if let (Some(object), Some(performer)) = (entity.get::<ScriptObject>(), entity.get::<Performer>()) {
-            held.insert(object.0, &performer.carrying);
-        }
-    }
     move |object, command| {
-        if command.kind == paragon_core::game::commands::EXECUTE_EFFECT {
-            return paragon_core::game::effects::animation::executing_effect_subactions(&script?.0, object); // 0x00743C70, the save's write of the sub-action
+        if command.kind != paragon_core::game::commands::EXECUTE_EFFECT {
+            return None;
         }
-        held.get(&object)?.saved_subactions(command, now)
+        paragon_core::game::effects::animation::executing_effect_subactions(&script?.0, object) // 0x00743C70, the save's write of the sub-action
     }
 }

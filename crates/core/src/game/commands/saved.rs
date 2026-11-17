@@ -246,7 +246,7 @@ impl World {
     /// An object's commands as a save keeps them: its queue, the command under way and that command's sub-actions
     /// (`SubAction::Write` 0x00743C70, from `CCObject::SaveToStruct` 0x00697EE0, which writes the action queue whole). The
     /// sub-actions are an empty list for a command all done (it ends with success on a load), those the body gives for an
-    /// animation, an ExecuteEffect or a move through points (`live`), a load's not yet taken up (`Object::resumed`), else
+    /// ExecuteEffect's pose (`live`), else
     /// the list as it is ([`crate::game::carry_out::SubActionList::saved`]): the command under way always comes back
     /// under way.
     pub fn saved_commands(
@@ -264,9 +264,7 @@ impl World {
         let subs = if self.finished(object) {
             Vec::new()
         } else {
-            live(object, current)
-                .or_else(|| o.resumed.clone())
-                .unwrap_or_else(|| o.sub_actions.saved(current))
+            live(object, current).unwrap_or_else(|| o.sub_actions.saved(current))
         };
         (queue, Some(current.to_saved()), Some(subs))
     }
@@ -826,9 +824,9 @@ mod tests {
         let o = world.get(hero).unwrap();
         assert_eq!(o.current.as_ref().map(|c| c.kind), Some(14));
         assert!(o.commands.is_empty());
-        let resumed = o.resumed.as_ref().expect("its sub-actions");
+        let list = o.sub_actions.entries();
         assert_eq!(
-            (resumed[0].kind, resumed[0].elapsed_ms, resumed[0].length_ms),
+            (list[0].action.number(), list[0].spent_ms, list[0].length_ms),
             (37, 1500, 4000)
         );
         // Of a save with no list (0x00747199 reads it apart): it stays current with an empty list, which the first step
@@ -836,13 +834,11 @@ mod tests {
         world.load_commands(hero, Some(&animation), &[], None);
         let o = world.get(hero).unwrap();
         assert_eq!(o.current.as_ref().map(|c| c.kind as u8), Some(animation.kind));
-        assert!(o.commands.is_empty() && o.resumed.is_none());
+        assert!(o.commands.is_empty());
         assert!(world.finished(hero));
     }
 
-    /// Fixture: a wait as a save holds it, its milliseconds int 0.
-    /// An animation saved under way: a command the body's state carries, whose saved records the load keeps for it as
-    /// read.
+    /// An animation saved under way, whose saved records the load reads as its list.
     fn saved_carried() -> SavedCommand {
         SavedCommand {
             kind: crate::game::commands::PLAY_ANIMATION as u8,
@@ -850,6 +846,7 @@ mod tests {
         }
     }
 
+    /// Fixture: a wait as a save holds it, its milliseconds int 0.
     fn saved_wait(ms: i32) -> SavedCommand {
         SavedCommand {
             kind: WAIT as u8,
@@ -894,7 +891,6 @@ mod tests {
         world.load_commands(hero, Some(&saved_wait(500)), &[], None);
         let o = world.get(hero).unwrap();
         assert_eq!(o.current.as_ref().map(|c| c.kind), Some(WAIT));
-        assert!(o.resumed.is_none());
         assert!(world.finished(hero));
     }
 
@@ -912,122 +908,33 @@ mod tests {
             })
             .collect();
         world.load_commands(hero, Some(&saved_carried()), &[], Some(subs));
-        let resumed = world.get(hero).unwrap().resumed.clone().expect("the list");
-        assert_eq!(resumed.iter().map(|s| s.kind).collect::<Vec<_>>(), [36, 37, 42]);
+        let list = world.get(hero).unwrap().sub_actions.entries();
+        assert_eq!(list.iter().map(|e| e.action.number()).collect::<Vec<_>>(), [36, 37, 42]);
     }
 
-    /// `SubAction::Read` (0x00744FC0), called for each element by `CurrentActionQueue::Read` (0x00747100), reads every field
-    /// raw: the bytes, the four millisecond dwords and the data as saved, none rebased.
+    /// `SubAction::Read` (0x00744FC0), called for each element by `CurrentActionQueue::Read` (0x00747100): the core byte
+    /// (field 0x415C, SETNZ at 0x00745024), the time spent and the length (fields 0x415E and 0x4160) are read as saved,
+    /// none rebased against a clock, a negative one included.
     #[test]
-    fn current_action_queue_read_0x00747100_reads_each_sub_action_raw() {
-        let mut world = World::default();
-        let hero = world.hero();
-        let sub = Subaction {
-            kind: SUBACTION_WAIT,
-            flag: true,
-            interruptable: 1,
-            elapsed_ms: 1200,
-            last_ms: 1150,
-            length_ms: 3000,
-            delay_ms: 250,
-            ints: vec![3000],
-            flags: vec![true, false],
-            floats: vec![0.25],
-            ..Subaction::default()
-        };
-        world.load_commands(hero, Some(&saved_carried()), &[], Some(vec![sub.clone()]));
-        assert_eq!(world.get(hero).unwrap().resumed, Some(vec![sub]));
-    }
-
-    /// The sub-action of a hero's turn loaded from `sub`, as the hero then holds it for its body to resume from.
-    fn read_back(sub: Subaction) -> Subaction {
-        let mut world = World::default();
-        let hero = world.hero();
-        world.load_commands(hero, Some(&saved_carried()), &[], Some(vec![sub]));
-        let mut resumed = world.get(hero).unwrap().resumed.clone().expect("the list");
-        assert_eq!(resumed.len(), 1);
-        resumed.remove(0)
-    }
-
-    /// `SubAction::Read` (0x00744FC0) reads the type, field 0x415B, raw (GetRawDword at 0x00744FFE into +0x0).
-    #[test]
-    fn subaction_read_0x00744fc0_keeps_the_type_as_saved() {
-        for kind in [SUBACTION_WAIT, 0, 99] {
+    fn subaction_read_0x00744fc0_keeps_the_core_byte_and_the_times_as_saved() {
+        for (flag, elapsed_ms, length_ms) in [(true, 7, 0), (false, -3, 900), (true, 1200, 3000)] {
+            let mut world = World::default();
+            let hero = world.hero();
             let sub = Subaction {
-                kind,
-                ..Subaction::default()
-            };
-            assert_eq!(read_back(sub).kind, kind);
-        }
-    }
-
-    /// `SubAction::Read` (0x00744FC0) makes the core byte, field 0x415C, a bool (SETNZ at 0x00745024): set and clear are kept.
-    #[test]
-    fn subaction_read_0x00744fc0_keeps_the_core_byte_as_a_bool() {
-        for flag in [true, false] {
-            let sub = Subaction {
+                kind: SUBACTION_WAIT,
                 flag,
+                elapsed_ms,
+                length_ms,
+                ints: vec![3000],
                 ..Subaction::default()
             };
-            assert_eq!(read_back(sub).flag, flag);
+            world.load_commands(hero, Some(&saved_wait(3000)), &[], Some(vec![sub]));
+            let e = &world.get(hero).unwrap().sub_actions.entries()[0];
+            assert_eq!(
+                (e.uninterruptible, e.spent_ms, e.length_ms),
+                (flag, elapsed_ms, length_ms)
+            );
         }
-    }
-
-    /// `SubAction::Read` (0x00744FC0) widens the interruptable byte, field 0x415D, with no sign (MOVZX at 0x0074503F): a
-    /// high byte stays the same unsigned value.
-    #[test]
-    fn subaction_read_0x00744fc0_keeps_the_interruptable_byte_unsigned() {
-        for interruptable in [0, 1, 200, 255] {
-            let sub = Subaction {
-                interruptable,
-                ..Subaction::default()
-            };
-            assert_eq!(read_back(sub).interruptable, interruptable);
-        }
-    }
-
-    /// `SubAction::Read` (0x00744FC0) reads the four millisecond dwords, fields 0x415E-0x4161, raw: none is rebased against
-    /// a clock, a negative one included.
-    #[test]
-    fn subaction_read_0x00744fc0_keeps_the_four_ms_fields_raw() {
-        let sub = Subaction {
-            elapsed_ms: 7,
-            last_ms: -3,
-            length_ms: 0,
-            delay_ms: 123_456,
-            ..Subaction::default()
-        };
-        let back = read_back(sub);
-        assert_eq!(
-            (back.elapsed_ms, back.last_ms, back.length_ms, back.delay_ms),
-            (7, -3, 0, 123_456)
-        );
-    }
-
-    /// `SubAction::Read` (0x00744FC0) reads the data, struct 0x4162, as saved where the save has it (`ReadFromSave` at
-    /// 0x007450E7), and leaves none where it has not (the JZ at 0x007450A3).
-    #[test]
-    fn subaction_read_0x00744fc0_reads_the_data_only_where_saved() {
-        let with = Subaction {
-            kind: SUBACTION_WAIT,
-            ints: vec![3000, 4],
-            flags: vec![false, true],
-            floats: vec![0.5],
-            objects: vec![9],
-            strings: vec!["a".into()],
-            vectors: vec![crate::math::Vec3::new(1.0, 2.0, 3.0)],
-            quaternions: vec![[0.0, 0.0, 0.0, 1.0]],
-            ..Subaction::default()
-        };
-        assert_eq!(read_back(with.clone()), with);
-        let without = Subaction {
-            kind: SUBACTION_WAIT,
-            ..Subaction::default()
-        };
-        let back = read_back(without);
-        assert!(back.ints.is_empty() && back.flags.is_empty() && back.floats.is_empty());
-        assert!(back.objects.is_empty() && back.strings.is_empty());
-        assert!(back.vectors.is_empty() && back.quaternions.is_empty());
     }
 
     /// `CurrentActionQueue::Read` (0x00747100) reads no command where reference 0x4150 is null (0x0074712C): none is under

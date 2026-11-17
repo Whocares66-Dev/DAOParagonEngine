@@ -18,20 +18,19 @@ pub use step::approach_ranged::ApproachRanged;
 pub use step::deathblow::DeathblowFigures;
 pub use step::move_to_location::MoveToLocation;
 pub use step::move_to_points::PointsWalk;
+pub use step::play_animation::{PlayAddedBy, PlayAnimationStep};
 pub use step::turn::{Toward, Turning};
 pub use step::use_object::ApproachMelee;
 pub use step::{CommandHost, Outcome, StepCx, step_commands, step_object_commands};
-pub use sub_actions::{Answer, Entry, SubAction, SubActionList};
+pub use sub_actions::{Answer, DrawOn, Entry, SubAction, SubActionList};
 pub use walk::{Growing, Search, Searching, Walk};
 
-use crate::game::commands::saved::DataArrays;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::{
     game::commands::{
-        ATTACK, CommandData, JUMP_TO_LOCATION, MOVE_TO_LOCATION, MOVE_TO_OBJECT, PLAY_ANIMATION, SHEATHING,
-        SUBACTION_ANIMATION, SUBACTION_CONJURE, SUBACTION_MOVE_POINTS, SUBACTION_SWING, SUBACTION_WAIT, SUCCESSFUL,
-        Subaction, USE_ABILITY, WAIT, animation::PlayingAnimation,
+        CommandData, JUMP_TO_LOCATION, MOVE_TO_LOCATION, MOVE_TO_OBJECT, PLAY_ANIMATION, SHEATHING,
+        SUBACTION_MOVE_POINTS, SUCCESSFUL, WAIT,
     },
     scripting::events::{EventData, Queued},
     world::World,
@@ -753,63 +752,6 @@ pub fn test_move_command(area: u32, x: f32, y: f32) -> CommandData {
     }
 }
 
-/// What a command put back by a load does at its first step. (A saved list that is empty ends the command with success
-/// before the host sees it: `World::restore_commands`.)
-#[derive(Debug, PartialEq)]
-pub enum Resume {
-    /// A wait with so many seconds left, or a swing or a conjure saved after its first step (flag 0 set): its set-up is
-    /// skipped and only the time left counts down. No clip is restarted and the impact event is lost, as the exe's (DAOLib
-    /// dev/SAVES.md :98); the creature stands in its pause for that time, the command then ending with success.
-    Timed(f32),
-    /// An animation set up (flag 0): the animation now playing (the record's int 0), its phase (int 3: 0 a one-shot, 1 a
-    /// loop, 2 the play-next tail) and the record itself, whose TimeIndex and Length say where the step is (0x007A4390).
-    Animation {
-        animation: i32,
-        phase: u8,
-        saved: Subaction,
-    },
-    /// The handler's first step as for a new command: a swing or a conjure saved before its first step (flag 0 clear), a
-    /// one-tick step still in the list (50, 8, 2, 48).
-    Begin,
-}
-
-/// How a command with these saved sub-actions resumes. The waits' and animations' own time and phase are kept; the
-/// others are the nearest behaviour, a fresh begin, which is said.
-pub fn resume_of(command: &CommandData, subs: &[Subaction]) -> Resume {
-    let find = |kind: u32| subs.iter().find(|s| s.kind == kind);
-    match command.kind {
-        WAIT => find(SUBACTION_WAIT).map_or(Resume::Begin, |s| {
-            // The duration is Length, seeded from data int 0 only where Length is 0 (0x007A20C0); the runner counts
-            // TimeIndex only for a timed sub-action, so an untimed one has all its duration left.
-            let (total, elapsed) = if s.length_ms > 0 {
-                (s.length_ms, s.elapsed_ms)
-            } else {
-                (s.ints.first().copied().unwrap_or(0), 0)
-            };
-            Resume::Timed((total - elapsed).max(0) as f32 / 1000.0)
-        }),
-        // Flag 0 is the set-up's: set, the handler only counts Length - TimeIndex down (a timed one, else nothing left).
-        ATTACK | USE_ABILITY => subs
-            .iter()
-            .find(|s| {
-                matches!(s.kind, SUBACTION_SWING | SUBACTION_CONJURE) && s.flags.first().copied().unwrap_or(false)
-            })
-            .map_or(Resume::Begin, |s| {
-                let left = if s.length_ms > 0 { s.length_ms - s.elapsed_ms } else { 0 };
-                Resume::Timed(left.max(0) as f32 / 1000.0)
-            }),
-        // Flag 0 clear: the set-up has not run, the handler plays the clip from its top.
-        PLAY_ANIMATION => find(SUBACTION_ANIMATION)
-            .filter(|s| s.flags.first().copied().unwrap_or(false))
-            .map_or(Resume::Begin, |s| Resume::Animation {
-                animation: s.ints.first().copied().unwrap_or(0),
-                phase: s.ints.get(3).copied().unwrap_or(0).clamp(0, 2) as u8,
-                saved: s.clone(),
-            }),
-        _ => Resume::Begin,
-    }
-}
-
 /// The types whose flag 0 `SubAction::Write` (0x00743C70) writes cleared (0x00743C9F..0x00743CB9: `iVar1 == 0xE, 0xF, 4 or 0x34`,
 /// then `SetFlag(0, 0)` before `WriteToSave` and the old value put back after, 0x00743D6A): a move to an object (4), the
 /// animation (14, 15) and the move through places (52, [`SUBACTION_MOVE_POINTS`]) are set up again on a load.
@@ -829,125 +771,13 @@ pub fn saved_subaction_flags(kind: u32, flags: &[bool]) -> Vec<i32> {
     bools
 }
 
-/// The data array index the play's speed is at, which `Commands::PlayAnimationStart` (0x00744870) copies (`GetFloat(3)` at
-/// 0x00744949, `SetFloat(3, ..)` at 0x00744956) and `CSSubActionHandler::PlayAnimation` (0x007A4390) applies above 0.
-const PLAY_SPEED_FLOAT: usize = 3;
-
-/// The play-next flag's index in a PlayAnimation's data (`GetFlag(4)` at 0x00744960, `SetFlag(4, ..)` at 0x0074496A).
-const PLAY_NEXT_FLAG: usize = 4;
-
-/// The ints of a PlayAnimation command's data that `Commands::PlayAnimationStart` (0x00744870) copies to its sub-action 37, in
-/// the order it copies them (0x007448E5 to 0x0074493F): the animation, nLoops, the explicit next, the lead and the blend.
-const PLAY_COPIED_INTS: [usize; 5] = [0, 2, 4, 5, 7];
-
-/// `Commands::PlayAnimationStart` (0x00744870): the data of the play's sub-action 37, a new `CDataArrays` (0x00A59E10, every
-/// array empty) given the command data's ints 0, 2, 4, 5 and 7, its float 3 and its flag 4, each read as 0 past its array
-/// (`GetInteger` 0x00A5A220, `GetFloat` 0x00A5A250, `GetFlag` 0x00A5A280) and each set growing its array to reach it
-/// (`SetInteger` 0x00A5B710, `SetFloat` 0x00A5B7D0, `SetFlag` 0x00A5B890): so 8 ints, 4 floats and 5 flags, nothing else of
-/// the command's. Its int 1 and string 0 are the tree's sub-action 5 ([`crate::game::performing::animation_tree_order`]), its flag 7
-/// the sub-action's byte +4. `record` is the command's data in the save's layout ([`CommandData::to_saved`]); the answer is
-/// the sub-action's ints, floats and flags. Left: a queued block's float 3 of 1.0 (`QueuePlayAnimation` 0x0073D150 at
-/// 0x0073D1C1) is copied as 0, no command here keeping the speed, which at 1.0 changes nothing of the play (0x007A4390).
-pub fn play_animation_start(record: &DataArrays) -> (Vec<i32>, Vec<f32>, Vec<i32>) {
-    // Each set grows its array to the index (the last int's, 7, the highest).
-    let mut ints = vec![0; PLAY_COPIED_INTS[PLAY_COPIED_INTS.len() - 1] + 1];
-    for index in PLAY_COPIED_INTS {
-        ints[index] = record.ints.get(index).copied().unwrap_or(0);
-    }
-    let mut floats = vec![0.0; PLAY_SPEED_FLOAT + 1];
-    floats[PLAY_SPEED_FLOAT] = record.floats.get(PLAY_SPEED_FLOAT).copied().unwrap_or(0.0);
-    let mut flags = vec![0; PLAY_NEXT_FLAG + 1];
-    flags[PLAY_NEXT_FLAG] = record.flags.get(PLAY_NEXT_FLAG).copied().unwrap_or(0);
-    (ints, floats, flags)
-}
-
-/// The sub-actions of the command under way that a save keeps (`SubAction::Write` 0x00743C70: type, flag, interruptible
-/// byte, TimeIndex, LastTimeIndex, Length, StartTime, data; DAOLib dev/SAVES.md :158) for the two the host can say, read
-/// back by `resume_of`: the wait (36), whose Length is the whole wait and TimeIndex what has gone (0x007A20C0), and the
-/// animation (37) with its flag 0 set once its set-up is done, the animation now playing in int 0 and the phase in int 3
-/// (0x007A4390), the rest of its data what `PlayAnimationStart` copied of the command's ([`play_animation_start`]). Any other
-/// command is none here: the host gives an ExecuteEffect's from its own state, the list's own steps are saved by the list
-/// ([`SubActionList::saved`]), and a save of any other begins it again. The animation's Length and TimeIndex are the step's own: the exe adds the
-/// next step's length to the TimeIndex at each phase change (`PlayAnimation` 0x007A4390 sets +0x14 = +0xC + length), so it
-/// accumulates them over the phases, and only what is left, Length - TimeIndex, is read (`SubAction::RemainingMs` 0x007A1AE0), the same.
-/// The interruptible byte is 0 (`SubAction::SubAction` 0x00742120 clears it, and the animation's creators leave it).
-/// `saved_data` gives a command's data in the save's layout, of which the animation's is [`play_animation_start`]'s copy.
-pub fn live_subactions(
-    command: &CommandData,
-    until: Option<f32>,
-    animating: Option<(&PlayingAnimation, (f32, f32))>,
-    kept: Option<&Subaction>,
-    now: f32,
-    saved_data: &dyn Fn(&CommandData) -> DataArrays,
-) -> Option<Vec<Subaction>> {
-    let ms = |seconds: f32| (seconds * 1000.0).round() as i32;
-    match command.kind {
-        WAIT => {
-            let total = ms(command.floats.first().copied().unwrap_or(0.0)).max(0);
-            let left = ms((until? - now).max(0.0)).min(total);
-            Some(vec![Subaction {
-                kind: SUBACTION_WAIT,
-                elapsed_ms: total - left,
-                last_ms: total - left,
-                length_ms: total,
-                ints: vec![total],
-                ..Subaction::default()
-            }])
-        }
-        PLAY_ANIMATION => {
-            let (playing, (began, seconds)) = animating?;
-            let length = ms(seconds).max(0);
-            let elapsed = ms((now - began).max(0.0)).min(length);
-            let (mut ints, floats, bools) = play_animation_start(&saved_data(command));
-            ints.resize(ints.len().max(6), 0);
-            ints[0] = playing.animation;
-            ints[3] = i32::from(playing.phase().unwrap_or(0));
-            // The lead as the step holds it now: raised to 100 at the set-up, cleared once the next clip is taken up (0x007A4390).
-            ints[5] = playing.lead();
-            let mut flags: Vec<bool> = bools.iter().map(|b| *b != 0).collect();
-            flags.resize(flags.len().max(1), false);
-            flags[0] = true;
-            Some(vec![Subaction {
-                kind: SUBACTION_ANIMATION,
-                elapsed_ms: elapsed,
-                length_ms: length,
-                ints,
-                flags,
-                // What a load put back stands as read, the sub-action's own bytes (CoreSubaction, the interruptible byte,
-                // LastTimeIndex, the delay): nothing in the exe's runner (0x0073CB60) moves them.
-                // A new one's CoreSubaction is the start's: `Commands::PlayAnimationStart` (0x00744870) passes GetFlag(7) == 0
-                // (`SETZ` at 0x0074497B) to `AddSubAction` (0x0073D4D0, which stores it at +4): set for a script's command
-                // (0x0066FC20 sets no flag 7), clear for the idle twitch's (0x006AB6E0 sets it).
-                flag: kept.map_or(
-                    !command.flag(crate::game::commands::queue::PLAY_INTERRUPTIBLE_FLAG),
-                    |k| k.flag,
-                ),
-                interruptable: kept.map_or(0, |k| k.interruptable),
-                last_ms: kept.map_or(0, |k| k.last_ms),
-                delay_ms: kept.map_or(0, |k| k.delay_ms),
-                // The data's other arrays (the four floats of an animation) as read, a new one's the start's.
-                floats: kept.map_or(floats, |k| k.floats.clone()),
-                objects: kept.map(|k| k.objects.clone()).unwrap_or_default(),
-                strings: kept.map(|k| k.strings.clone()).unwrap_or_default(),
-                vectors: kept.map(|k| k.vectors.clone()).unwrap_or_default(),
-                quaternions: kept.map(|k| k.quaternions.clone()).unwrap_or_default(),
-            }])
-        }
-        _ => None,
-    }
-}
-
-/// Whether a resumed `PlayAnimation` step shows a clip: `CSSubActionHandler::PlayAnimation` (0x007A4390) makes no play call
-/// for a step whose flag 0 is set, so the clip the creature shows after a load is the one the loader plays,
-/// `CCObject::LoadFromStruct`'s ObjectLoopingAnimation (0x3F80, 0x00698F9D to 0x00699045: the saved id played from its start),
-/// which is a loop's: the step's phase 1. A one-shot's or a tail's step runs out standing.
-pub fn resumed_clip_plays(phase: u8) -> bool {
-    phase == 1
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::game::commands::{
+        ATTACK, SUBACTION_ANIMATION, SUBACTION_CONJURE, SUBACTION_SWING, SUBACTION_WAIT, Subaction, USE_ABILITY,
+        animation::PlayingAnimation,
+    };
     use crate::game::commands::{
         MOVE_TO_POINTS, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT,
         SUBACTION_PENDING,
@@ -1684,26 +1514,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// What the save layout makes of an animation command's data: the app's `saved_from_command`, here as the test needs it
-    /// (ints 5, 1, 0, 1: animation 5, one loop, not play-next).
-    fn saved(command: &CommandData) -> DataArrays {
-        let int = |i: usize| command.ints.get(i).copied().unwrap_or(0);
-        DataArrays {
-            ints: vec![
-                int(0),
-                0,
-                int(1),
-                0,
-                0,
-                0,
-                0,
-                if command.ints.len() > 3 && int(3) == 0 { 2 } else { 0 },
-            ],
-            flags: vec![0, 0, 0, 0, i32::from(int(2) != 0)],
-            ..DataArrays::default()
-        }
-    }
-
     /// `Commands::MoveToLocationStart` (0x00745630) puts a wait of the command's delay first (sub-action 36, its int 0 the
     /// command's), then the walk (14) and the turn (42): a group move's member with 300 ms waits 300 ms of its steps before
     /// it sets off; one with none has a wait of nothing, done at its first run.
@@ -1725,107 +1535,110 @@ pub(crate) mod tests {
         }
     }
 
-    /// A timed sub-action's time index goes up by the frame's time, never past its length (0x0073CBFE..0x0073CC1A): a wait
-    /// of 1 s overdue keeps 1000 ms of 1000, one with 0.25 s left 750 ms.
-    #[test]
-    fn a_timed_sub_actions_time_never_passes_its_length() {
-        let wait = CommandData {
-            kind: WAIT,
-            floats: vec![1.0],
-            ..CommandData::default()
-        };
-        let subs = live_subactions(&wait, Some(10.0), None, None, 12.0, &saved).expect("a wait is kept");
-        assert_eq!((subs[0].elapsed_ms, subs[0].length_ms), (1000, 1000));
-        let subs = live_subactions(&wait, Some(10.0), None, None, 9.75, &saved).expect("a wait is kept");
-        assert_eq!((subs[0].elapsed_ms, subs[0].length_ms), (750, 1000));
+    /// A list saved and read back (`SubAction::Write` 0x00743C70 for each step, then `CurrentActionQueue::Read`
+    /// 0x00747100).
+    fn saved_and_read(command: &CommandData, entries: Vec<Entry>) -> Vec<Entry> {
+        sub_actions::loaded(command, SubActionList::of(entries).saved(command))
     }
 
-    /// What a save keeps of a wait and an animation under way is what `resume_of` reads back (SubAction::Write 0x00743C70).
+    /// A wait saved mid-way comes back with its time spent and its length (the runner counted them, 0x0073CB60), so only
+    /// what was left of it is waited; a wait saved before its first run (untimed, its int 0 the milliseconds) comes back
+    /// untimed with all of them, its first run taking its length from its int 0 (`CSSubActionHandler::Wait` 0x007A20C0).
     #[test]
-    fn a_wait_and_an_animation_under_way_are_kept_for_a_save() {
-        let wait = CommandData {
-            kind: WAIT,
-            floats: vec![2.0],
-            ..CommandData::default()
+    fn a_wait_saved_mid_way_comes_back_with_what_is_left_of_it() {
+        let wait = wait_of(2.0);
+        let mut steps = sub_actions::started(&World::default(), None, 0, &wait);
+        steps[0].length_ms = 2000;
+        steps[0].spent_ms = 500;
+        let back = saved_and_read(&wait, steps);
+        let [front] = &back[..] else {
+            panic!("one wait: {back:?}")
         };
-        // 2 s from t = 10 s, now 10.5: 500 ms gone.
-        let subs = live_subactions(&wait, Some(12.0), None, None, 10.5, &saved).expect("a wait is kept");
+        assert!(matches!(front.action, SubAction::Wait { ms: 2000 }));
         assert_eq!(
-            (subs[0].kind, subs[0].length_ms, subs[0].elapsed_ms),
-            (SUBACTION_WAIT, 2000, 500)
+            (front.spent_ms, front.length_ms, front.remaining_ms()),
+            (500, 2000, 1500)
         );
-        assert_eq!(resume_of(&wait, &subs), Resume::Timed(1.5));
-        // A wait with no end set (not yet begun) is none: it begins again.
-        assert_eq!(live_subactions(&wait, None, None, None, 1.0, &saved), None);
+        assert!(!front.uninterruptible, "a wait gives way to a soft clear");
+        let untimed = Subaction {
+            kind: SUBACTION_WAIT,
+            ints: vec![3000],
+            ..Subaction::default()
+        };
+        let back = sub_actions::loaded(&wait, vec![untimed]);
+        assert!(matches!(back[0].action, SubAction::Wait { ms: 3000 }));
+        assert_eq!(back[0].length_ms, 0, "untimed until its first run");
+    }
+
+    /// A play saved mid-way (`SubAction::Write` 0x00743C70 of sub-action 37) comes back set up at the animation and the
+    /// phase it was in, with its loops, its next, its lead and its blend, its time spent and its length, and its byte:
+    /// `CSSubActionHandler::PlayAnimation` (0x007A4390) makes no play call for a step set up and goes on counting.
+    #[test]
+    fn a_play_saved_mid_way_comes_back_set_up_at_its_animation_phase_and_time() {
+        use crate::game::carry_out::step::play_animation::PlayAddedBy;
         let play = CommandData {
             kind: PLAY_ANIMATION,
-            ints: vec![5, 1, 0, 1],
+            ints: vec![5, 3, 1, 1],
             ..CommandData::default()
         };
-        // The tail (phase 2) of animation 9, its step began at 11 s and lasts 2 s, now 12.25 s: the record keeps the
-        // animation now playing (int 0) and the phase (int 3), flag 0 set and the play-next flag (4) as it was.
-        let playing = PlayingAnimation::resumed(&play, 9, 2);
-        let subs = live_subactions(&play, Some(13.0), Some((&playing, (11.0, 2.0))), None, 12.25, &saved)
-            .expect("an animation is kept");
-        assert_eq!(
-            (subs[0].kind, subs[0].length_ms, subs[0].elapsed_ms),
-            (SUBACTION_ANIMATION, 2000, 1250)
-        );
-        assert_eq!((subs[0].ints[0], subs[0].ints[3]), (9, 2));
-        assert!(subs[0].flags[0]);
-        assert_eq!(
-            resume_of(&play, &subs),
-            Resume::Animation {
-                animation: 9,
-                phase: 2,
-                saved: subs[0].clone()
-            }
-        );
-        assert_eq!(live_subactions(&of(ATTACK), None, None, None, 0.0, &saved), None);
+        let record = Subaction {
+            kind: SUBACTION_ANIMATION,
+            ints: vec![9, 0, 3, 2, 0, 0, 0, 0],
+            flags: vec![true, false, false, false, true, false],
+            ..Subaction::default()
+        };
+        let playing = PlayingAnimation::read(&record);
+        assert_eq!(playing.phase(), Some(2));
+        let mut steps = sub_actions::started(&World::default(), None, 0, &play);
+        let SubAction::PlayAnimation(step) = &mut steps[0].action else {
+            panic!("the play first");
+        };
+        step.playing = playing.clone();
+        steps[0].spent_ms = 1250;
+        steps[0].length_ms = 2000;
+        let back = saved_and_read(&play, steps);
+        let SubAction::PlayAnimation(step) = &back[0].action else {
+            panic!("the play back: {back:?}");
+        };
+        assert_eq!(step.playing, playing);
+        assert_eq!(step.added_by, PlayAddedBy::Command);
+        assert_eq!((back[0].spent_ms, back[0].length_ms), (1250, 2000));
+        assert!(back[0].uninterruptible, "a script's play keeps its byte");
     }
 
-    /// `PlayAnimationStart` (0x00744870) passes GetFlag(7) == 0 as `AddSubAction`'s (0x0073D4D0) byte, stored at +4: a new
-    /// animation's record has its core byte set, and the rest of its own fields as `SubAction::SubAction` (0x00742120)
-    /// cleared them.
+    /// `Commands::PlayAnimationStart` (0x00744870) copies the command's ints 0, 2, 4, 5 and 7 and its flag 4 to the play
+    /// (0x007448E5 to 0x0074496A), which a save writes where the handler reads them: the idle twitch's lead (`SetInteger(5,
+    /// 0x190)` at 0x006AB890, with nLoops -1 and flag 4) and a queued block's blend of 1 reach the record; a script's play
+    /// has 0 at 4 and 5, and 0 or 2 (no blend-in) at 7. The record of a play not yet run has its flag 0 clear.
     #[test]
-    fn add_sub_action_0x0073d4d0_a_new_animation_has_its_core_byte_set() {
-        let play = CommandData {
+    fn a_new_plays_record_carries_the_commands_loops_next_lead_and_blend() {
+        use crate::game::commands::animation::{BLOCK_BLEND_FOLLOW_ON, block_ints};
+        let record = |c: &CommandData| {
+            let mut r = Subaction::default();
+            PlayingAnimation::new(c).write(&mut r);
+            r
+        };
+        let twitch = crate::animation::idle_twitch::queued_commands(false, 640).remove(0);
+        let r = record(&twitch);
+        assert_eq!(r.ints, [640, 0, -1, 0, 0, 400, 0, 0]);
+        assert!(!r.flags[0] && r.flags[4], "not set up, play next");
+        let block = CommandData {
             kind: PLAY_ANIMATION,
-            ints: vec![5, 1, 0, 1],
+            ints: block_ints(181, 1, BLOCK_BLEND_FOLLOW_ON),
             ..CommandData::default()
         };
-        let playing = PlayingAnimation::resumed(&play, 5, 0);
-        let subs = live_subactions(&play, None, Some((&playing, (1.0, 2.0))), None, 1.0, &saved)
-            .expect("an animation is kept");
-        assert_eq!(subs[0].kind, SUBACTION_ANIMATION);
-        assert!(subs[0].flag);
-        assert_eq!((subs[0].interruptable, subs[0].last_ms, subs[0].delay_ms), (0, 0, 0));
-    }
-
-    /// `Commands::PlayAnimationStart` (0x00744870): the play's sub-action data is a new array given the command's ints 0, 2, 4,
-    /// 5 and 7 (0x007448E5 to 0x0074493F), float 3 (0x00744956) and flag 4 (0x0074496A) alone, each set growing its array:
-    /// 8 ints (1, 3 and 6 left 0), 4 floats, 5 flags. A field past the command's array is read as 0.
-    #[test]
-    fn play_animation_start_0x00744870_copies_ints_0_2_4_5_7_float_3_and_flag_4() {
-        let record = DataArrays {
-            ints: vec![10, 11, 12, 13, 14, 15, 16, 17, 18],
-            floats: vec![1.0, 2.0, 3.0, 4.5, 6.0],
-            flags: vec![1, 1, 1, 1, 1, 1, 1, 1],
-            strings: vec!["tree".into()],
-            ..DataArrays::default()
+        assert_eq!(record(&block).ints, [181, 0, 0, 0, 0, 0, 0, BLOCK_BLEND_FOLLOW_ON]);
+        let script = |blend_in: i32| CommandData {
+            kind: PLAY_ANIMATION,
+            ints: vec![5, 3, 0, blend_in],
+            ..CommandData::default()
         };
-        let (ints, floats, flags) = play_animation_start(&record);
-        assert_eq!(ints, [10, 0, 12, 0, 14, 15, 0, 17]);
-        assert_eq!(floats, [0.0, 0.0, 0.0, 4.5]);
-        assert_eq!(flags, [0, 0, 0, 0, 1]);
-        let (ints, floats, flags) = play_animation_start(&DataArrays::default());
-        assert_eq!(ints, [0; 8]);
-        assert_eq!(floats, [0.0; 4]);
-        assert_eq!(flags, [0; 5]);
+        assert_eq!(record(&script(1)).ints, [5, 0, 3, 0, 0, 0, 0, 0]);
+        assert_eq!(record(&script(0)).ints, [5, 0, 3, 0, 0, 0, 0, 2]);
     }
 
-    /// `Commands::PlayAnimationStart` (0x00744870): the sub-action's byte +4 is GetFlag(7) == 0 (`SETZ` at 0x0074497B): set for
-    /// a script's PlayAnimation, clear for one with flag 7 (the idle twitch's), and a twitch under way gives way to a soft
+    /// `Commands::PlayAnimationStart` (0x00744870): the play's byte +4 is GetFlag(7) == 0 (`SETZ` at 0x0074497B): set for a
+    /// script's PlayAnimation, clear for one with flag 7 (the idle twitch's), and a twitch under way gives way to a soft
     /// clear where a script's play does not.
     #[test]
     fn play_animation_start_0x00744870_core_byte_is_flag_7_clear() {
@@ -1836,14 +1649,7 @@ pub(crate) mod tests {
         };
         let mut twitch = script.clone();
         twitch.set_flag(crate::game::commands::queue::PLAY_INTERRUPTIBLE_FLAG, true);
-        let core = |c: &CommandData| {
-            let playing = PlayingAnimation::resumed(c, 5, 0);
-            live_subactions(c, None, Some((&playing, (0.0, 1.0))), None, 0.5, &|c: &CommandData| {
-                c.to_saved().data
-            })
-            .expect("an animation is kept")[0]
-                .flag
-        };
+        let core = |c: &CommandData| sub_actions::started(&World::default(), None, 0, c)[0].uninterruptible;
         assert!(core(&script));
         assert!(!core(&twitch));
         for (command, gives_way) in [(script, false), (twitch, true)] {
@@ -1920,228 +1726,82 @@ pub(crate) mod tests {
         }
     }
 
-    /// `Commands::PlayAnimationStart` (0x00744870) then `CSSubActionHandler::PlayAnimation` (0x007A4390): a new play's saved
-    /// sub-action is the start's copy (8 ints, 4 floats, the play-next flag 4) with the handler's writes over it, int 0 the
-    /// animation playing, int 3 the phase and flag 0 set. The command's tree kind (its int 1) is not in it.
+    /// A swing (1) or a conjure (7) saved with its set-up done (flag 0) comes back as that step counting down what is
+    /// left of its length (`SubAction::RemainingMs` 0x007A1AE0: length less time spent, nothing for a length not above
+    /// 0, the signed `JLE` at 0x007A1AED; a time spent past the length leaves nothing); one saved before its set-up, or a
+    /// list with no swing or conjure, comes back as the carried command its carrier begins again (DAOLib dev/SAVES.md
+    /// :98). Named cases: the saved list, the command, what is left (none: begun again).
     #[test]
-    fn play_animation_start_0x00744870_a_new_plays_saved_data_is_the_starts_copy() {
-        use crate::animation::trees::REMOVE;
-        let mut play = tree_play("t", REMOVE);
-        play.ints[2] = 1;
-        let playing = PlayingAnimation::resumed(&play, 9, 2);
-        let subs = live_subactions(
-            &play,
-            None,
-            Some((&playing, (0.0, 1.0))),
-            None,
-            0.5,
-            &|c: &CommandData| c.to_saved().data,
-        )
-        .expect("an animation is kept");
-        let s = &subs[0];
-        assert_eq!(s.ints.len(), 8);
-        assert_eq!((s.ints[0], s.ints[1], s.ints[3]), (9, 0, 2));
-        assert_eq!(s.floats, [0.0; 4]);
-        assert_eq!(s.flags, [true, false, false, false, true]);
-        assert!(s.strings.is_empty());
-    }
-
-    /// `Commands::PlayAnimationStart` (0x00744870): the command's ints 4, 5 and 7 are copied (0x00744917, 0x0074492B,
-    /// 0x0074493F), so the idle twitch's lead (`SetInteger(5, 0x190)` at 0x006AB890, with nLoops -1 and flag 4) and a queued
-    /// block's blend of 1 reach the play's sub-action; a script's play has 0 at 4 and 5, and 0 or 2 (no blend-in) at 7.
-    #[test]
-    fn play_animation_start_0x00744870_copies_the_twitchs_lead_and_a_blocks_blend() {
-        use crate::game::commands::animation::{BLOCK_BLEND_FOLLOW_ON, block_ints};
-        let data = |c: &CommandData| {
-            let playing = PlayingAnimation::resumed(c, c.ints[0], 0);
-            let s = live_subactions(c, None, Some((&playing, (0.0, 1.0))), None, 0.5, &|c: &CommandData| {
-                c.to_saved().data
-            })
-            .expect("an animation is kept")
-            .remove(0);
-            (s.ints, s.flags)
-        };
-        let twitch = crate::animation::idle_twitch::queued_commands(false, 640).remove(0);
-        let (ints, flags) = data(&twitch);
-        assert_eq!(ints, [640, 0, -1, 0, 0, 400, 0, 0]);
-        assert_eq!(flags, [true, false, false, false, true]);
-        let block = CommandData {
-            kind: PLAY_ANIMATION,
-            ints: block_ints(181, 1, BLOCK_BLEND_FOLLOW_ON),
-            ..CommandData::default()
-        };
-        assert_eq!(data(&block).0, [181, 0, 0, 0, 0, 0, 0, BLOCK_BLEND_FOLLOW_ON]);
-        let script = |blend_in: i32| CommandData {
-            kind: PLAY_ANIMATION,
-            ints: vec![5, 3, 0, blend_in],
-            ..CommandData::default()
-        };
-        assert_eq!(data(&script(1)).0, [5, 0, 3, 0, 0, 0, 0, 0]);
-        assert_eq!(data(&script(0)).0, [5, 0, 3, 0, 0, 0, 0, 2]);
-    }
-
-    /// A resumed animation is saved again as it was read but for the time that has passed: its Length stays, its TimeIndex
-    /// goes on from the record's, and the other fields stand (the file kept CoreSubaction 1 and LastTimeIndex 0).
-    #[test]
-    fn a_resumed_animation_is_kept_whole_for_the_next_save() {
-        let play = CommandData {
-            kind: PLAY_ANIMATION,
-            ints: vec![5, 1, 0, 1],
-            ..CommandData::default()
-        };
-        let record = Subaction {
-            flag: true,
-            interruptable: 1,
-            last_ms: 0,
-            delay_ms: 0,
-            ints: vec![9, 0, 0, 1],
-            floats: vec![1.0, 0.0, 0.0, 0.5],
-            ..flagged(sub(SUBACTION_ANIMATION, 10_888, 13_299))
-        };
-        let playing = PlayingAnimation::resumed(&play, 9, 1);
-        // Resumed at t = 100 s: the step began 10.888 s before, and 2 s later 12 888 ms of 13 299 have gone.
-        let kept = live_subactions(
-            &play,
-            None,
-            Some((&playing, (100.0 - 10.888, 13.299))),
-            Some(&record),
-            102.0,
-            &saved,
-        )
-        .expect("an animation is kept");
-        let back = &kept[0];
-        assert_eq!((back.length_ms, back.elapsed_ms), (13_299, 12_888));
-        assert_eq!((back.flag, back.interruptable, back.last_ms), (true, 1, 0));
-        assert_eq!(back.floats, record.floats);
-    }
-
-    #[test]
-    fn only_a_loops_clip_is_shown_after_a_load() {
-        assert!(!resumed_clip_plays(0), "a one-shot is not played again");
-        assert!(resumed_clip_plays(1), "the loader plays the saved loop");
-        assert!(!resumed_clip_plays(2), "a tail is not played again");
-    }
-
-    /// A command put back by a load resumes from its saved sub-actions (DAOLib dev/SAVES.md :92): an empty list ends it
-    /// with success (the queue's), a wait and an animation keep their time left, the rest begins again.
-    #[test]
-    fn a_resumed_command_goes_on_from_its_sub_actions() {
-        assert_eq!(
-            resume_of(&of(WAIT), &[sub(SUBACTION_WAIT, 400, 1000)]),
-            Resume::Timed(0.6)
-        );
-        assert_eq!(
-            resume_of(&of(WAIT), &[sub(SUBACTION_WAIT, 2000, 1000)]),
-            Resume::Timed(0.0)
-        );
-        let untimed = Subaction {
-            ints: vec![1500],
-            ..sub(SUBACTION_WAIT, 500, 0)
-        };
-        assert_eq!(
-            resume_of(&of(WAIT), &[untimed]),
-            Resume::Timed(1.5),
-            "the duration from the data where none is kept, none of it spent (the runner counts only a timed one)"
-        );
-        let record = Subaction {
-            ints: vec![7, 0, 0, 1],
-            ..flagged(sub(SUBACTION_ANIMATION, 1250, 3000))
-        };
-        assert_eq!(
-            resume_of(&of(PLAY_ANIMATION), std::slice::from_ref(&record)),
-            Resume::Animation {
-                animation: 7,
-                phase: 1,
-                saved: record
-            }
-        );
-        assert_eq!(
-            resume_of(&of(PLAY_ANIMATION), &[sub(SUBACTION_ANIMATION, 1250, 3000)]),
-            Resume::Begin,
-            "flag 0 clear: set up from the top"
-        );
-        assert_eq!(
-            resume_of(&of(PLAY_ANIMATION), &[sub(SUBACTION_WAIT, 0, 0)]),
-            Resume::Begin
-        );
-        assert_eq!(resume_of(&of(ATTACK), &[sub(SUBACTION_PENDING, 0, 0)]), Resume::Begin);
-    }
-
-    /// A swing or a conjure saved after its first step only counts its time down, with no impact; before it, it runs
-    /// normally (DAOLib dev/SAVES.md :98).
-    #[test]
-    fn a_swing_or_conjure_waits_out_its_time_with_no_impact() {
-        assert_eq!(
-            resume_of(&of(ATTACK), &[flagged(sub(SUBACTION_SWING, 300, 1000))]),
-            Resume::Timed(0.7)
-        );
-        assert_eq!(
-            resume_of(&of(USE_ABILITY), &[flagged(sub(SUBACTION_CONJURE, 2500, 2000))]),
-            Resume::Timed(0.0)
-        );
-        assert_eq!(
-            resume_of(&of(ATTACK), &[sub(SUBACTION_SWING, 0, 0)]),
-            Resume::Begin,
-            "saved before its first step: PENDING and the clip, as new"
-        );
-        // A one-tick step in front of it is not a swing; the swing behind it decides.
-        assert_eq!(
-            resume_of(
-                &of(ATTACK),
-                &[sub(SUBACTION_PENDING, 0, 0), flagged(sub(SUBACTION_SWING, 100, 400))]
+    fn a_swing_or_conjure_set_up_before_a_save_comes_back_counting_down_what_is_left() {
+        let cases: [(&str, i32, Vec<Subaction>, Option<i32>); 9] = [
+            (
+                "a swing with 300 of 1000 gone",
+                ATTACK,
+                vec![flagged(sub(SUBACTION_SWING, 300, 1000))],
+                Some(700),
             ),
-            Resume::Timed(0.3)
-        );
-        for one_tick in [50, 8, 2, 48] {
-            assert_eq!(resume_of(&of(USE_ABILITY), &[sub(one_tick, 0, 0)]), Resume::Begin);
+            (
+                "a conjure past its length",
+                USE_ABILITY,
+                vec![flagged(sub(SUBACTION_CONJURE, 2500, 2000))],
+                Some(0),
+            ),
+            (
+                "a conjure with none gone",
+                USE_ABILITY,
+                vec![flagged(sub(SUBACTION_CONJURE, 0, 1500))],
+                Some(1500),
+            ),
+            (
+                "an untimed swing",
+                ATTACK,
+                vec![flagged(sub(SUBACTION_SWING, 0, 0))],
+                Some(0),
+            ),
+            (
+                "an untimed conjure with time spent",
+                USE_ABILITY,
+                vec![flagged(sub(SUBACTION_CONJURE, 700, 0))],
+                Some(0),
+            ),
+            (
+                "a negative length",
+                ATTACK,
+                vec![flagged(sub(SUBACTION_SWING, -500, -100))],
+                Some(0),
+            ),
+            (
+                "the swing behind a step of one tick",
+                ATTACK,
+                vec![sub(SUBACTION_PENDING, 0, 0), flagged(sub(SUBACTION_SWING, 100, 400))],
+                Some(300),
+            ),
+            (
+                "a swing saved before its set-up",
+                ATTACK,
+                vec![sub(SUBACTION_SWING, 0, 0)],
+                None,
+            ),
+            (
+                "a step of one tick alone",
+                USE_ABILITY,
+                vec![sub(SUBACTION_PENDING, 0, 0)],
+                None,
+            ),
+        ];
+        for (name, kind, saved, left) in cases {
+            let back = sub_actions::loaded(&of(kind), saved);
+            let [front] = &back[..] else {
+                panic!("{name}: one step: {back:?}")
+            };
+            match left {
+                Some(left) => {
+                    assert!(matches!(front.action, SubAction::CountedDown { .. }), "{name}");
+                    assert_eq!(front.remaining_ms().max(0), left, "{name}");
+                }
+                None => assert!(matches!(front.action, SubAction::Carried { .. }), "{name}"),
+            }
         }
-    }
-
-    /// `SubAction::RemainingMs` (0x007A1AE0, 0x007A1AEF): a timed sub-action has its length less its time index left: a
-    /// swing of 1000 ms with 400 gone resumes with 600 ms.
-    #[test]
-    fn remaining_ms_0x007a1ae0_a_timed_step_has_length_less_time_index_left() {
-        assert_eq!(
-            resume_of(&of(ATTACK), &[flagged(sub(SUBACTION_SWING, 400, 1000))]),
-            Resume::Timed(0.6)
-        );
-        assert_eq!(
-            resume_of(&of(USE_ABILITY), &[flagged(sub(SUBACTION_CONJURE, 0, 1500))]),
-            Resume::Timed(1.5)
-        );
-    }
-
-    /// 0x007A1AED `JLE`: a length of 0 is untimed, nothing left whatever its time index.
-    #[test]
-    fn remaining_ms_0x007a1ae0_an_untimed_step_has_nothing_left() {
-        assert_eq!(
-            resume_of(&of(ATTACK), &[flagged(sub(SUBACTION_SWING, 0, 0))]),
-            Resume::Timed(0.0)
-        );
-        assert_eq!(
-            resume_of(&of(USE_ABILITY), &[flagged(sub(SUBACTION_CONJURE, 700, 0))]),
-            Resume::Timed(0.0)
-        );
-    }
-
-    /// 0x007A1AED `JLE` is signed: a negative length is untimed too, with nothing left, not a negative length less the
-    /// time index.
-    #[test]
-    fn remaining_ms_0x007a1ae0_a_negative_length_is_untimed() {
-        assert_eq!(
-            resume_of(&of(ATTACK), &[flagged(sub(SUBACTION_SWING, -500, -100))]),
-            Resume::Timed(0.0)
-        );
-    }
-
-    /// 0x007A1AEF `SUB` with no floor: a time index past the length leaves a negative remainder, which the swing's and the
-    /// conjure's resume floor at 0 themselves; it never wraps into a long wait.
-    #[test]
-    fn remaining_ms_0x007a1ae0_a_time_index_past_the_length_leaves_no_time() {
-        assert_eq!(
-            resume_of(&of(ATTACK), &[flagged(sub(SUBACTION_SWING, 1300, 1000))]),
-            Resume::Timed(0.0)
-        );
     }
 
     /// `CurrentActionQueue::Read` (0x00747100) appends each saved step as it was: the walks come back not begun (their flag
@@ -2155,7 +1815,7 @@ pub(crate) mod tests {
                 flags: vec![true],
                 ..sub(kind, 700, 0)
             };
-            let (list, _) = sub_actions::loaded(&of(command), vec![saved]);
+            let list = sub_actions::loaded(&of(command), vec![saved]);
             Some(match &list.first()?.action {
                 SubAction::MoveToLocation(step) => step.walk.begun,
                 SubAction::ApproachMelee(step) => step.walk.begun,
@@ -2179,7 +1839,7 @@ pub(crate) mod tests {
             ints: vec![0, 0, 1, 0, 0, 2],
             ..sub(SUBACTION_MOVE_POINTS, 0, 0)
         };
-        let (list, _) = sub_actions::loaded(&through, vec![points]);
+        let list = sub_actions::loaded(&through, vec![points]);
         let Some(SubAction::MoveToMultiLocations(walk)) = list.first().map(|e| &e.action) else {
             panic!("the walk through places comes back as its step");
         };
@@ -2550,7 +2210,8 @@ pub(crate) mod tests {
     /// command's (0x00A5B4A0): int 0 the wait's whole milliseconds, as a save writes it.
     #[test]
     fn wait_start_0x00742950_adds_one_wait_sub_action_with_the_milliseconds() {
-        let subs = live_subactions(&wait_of(2.0), Some(12.0), None, None, 10.0, &saved).expect("a wait is kept");
+        let wait = wait_of(2.0);
+        let subs = SubActionList::of(sub_actions::started(&World::default(), None, 0, &wait)).saved(&wait);
         assert_eq!(subs.len(), 1);
         assert_eq!((subs[0].kind, subs[0].ints.clone()), (SUBACTION_WAIT, vec![2000]));
     }
@@ -2563,53 +2224,13 @@ pub(crate) mod tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.add_command(c, wait_of(5.0));
         assert!(w.start_next(c, None).is_some());
+        assert!(
+            !w.get(c).unwrap().sub_actions.entries()[0].uninterruptible,
+            "byte +4 clear"
+        );
         assert!(w.clear_current_command(c, false, false), "a soft clear ends it");
         assert!(w.get(c).unwrap().current.is_none());
         assert_eq!(w.get(c).unwrap().previous.as_ref().map(|q| q.kind), Some(WAIT));
-        let subs = live_subactions(&wait_of(5.0), Some(15.0), None, None, 10.0, &saved).expect("a wait is kept");
-        assert!(!subs[0].flag, "byte +4 clear");
-    }
-
-    /// `Commands::WaitStart` (0x00742950) adds the sub-action untimed (Length 0, `PUSH 0` stored at +0x14 by 0x0073D506), so
-    /// the runner (0x007A20C0) takes its length from data int 0: a save in progress keeps the whole wait as Length and the
-    /// time gone as TimeIndex, and an untimed one read back has all of its milliseconds left.
-    #[test]
-    fn wait_start_0x00742950_takes_the_length_from_the_milliseconds() {
-        let wait = wait_of(3.0);
-        let subs = live_subactions(&wait, Some(13.0), None, None, 11.0, &saved).expect("a wait is kept");
-        assert_eq!((subs[0].length_ms, subs[0].elapsed_ms), (3000, 1000));
-        let untimed = Subaction {
-            kind: SUBACTION_WAIT,
-            ints: vec![3000],
-            ..Subaction::default()
-        };
-        assert_eq!(resume_of(&wait, &[untimed]), Resume::Timed(3.0));
-    }
-
-    /// `CSSubActionHandler::Wait` (0x007A20C0): a sub-action whose Length is 0 takes its Length from its data int 0 (`CMP
-    /// [ESI+0x14],0 / JNZ` at 0x007A20D2, the store at 0x007A20D8): an untimed wait of 2500 ms read back has all of them left.
-    #[test]
-    fn wait_0x007a20c0_an_untimed_wait_takes_its_length_from_int_0() {
-        let untimed = Subaction {
-            kind: SUBACTION_WAIT,
-            ints: vec![2500],
-            ..Subaction::default()
-        };
-        assert_eq!(resume_of(&wait_of(2.5), &[untimed]), Resume::Timed(2.5));
-    }
-
-    /// `CSSubActionHandler::Wait` (0x007A20C0): a Length already set is kept (`JNZ 0x007a20db` past the store), so a wait
-    /// saved in progress has its Length less its TimeIndex left (`RemainingMs` 0x007A1AE0), not its int 0.
-    #[test]
-    fn wait_0x007a20c0_a_length_already_set_is_kept() {
-        let timed = Subaction {
-            kind: SUBACTION_WAIT,
-            length_ms: 2000,
-            elapsed_ms: 500,
-            ints: vec![3000],
-            ..Subaction::default()
-        };
-        assert_eq!(resume_of(&wait_of(3.0), &[timed]), Resume::Timed(1.5));
     }
 
     /// `CSSubActionHandler::Wait` (0x007A20C0): while Length - TimeIndex is above 0 the wait answers 0 (`SETLE` at 0x007A20F9
@@ -2677,7 +2298,7 @@ pub(crate) mod tests {
         let mut host = tree_player();
         step_with_tables(&mut w, &mut host, c, 0.0, Some(&TREE_PLAY_ROWS));
         assert_eq!(w.get(c).unwrap().creature.tree_orders.len(), 1);
-        assert!(host.carrying.animation.is_some(), "the clip begins");
+        assert!(w.get(c).unwrap().sub_actions.plays_animation(), "the clip begins");
         assert_eq!(w.get(c).unwrap().current.as_ref().map(|q| q.kind), Some(PLAY_ANIMATION));
         assert!(!w.finished(c), "the command goes on with its clip");
     }
@@ -2689,7 +2310,7 @@ pub(crate) mod tests {
         let (mut w, c) = tree_playing(crate::animation::trees::REMOVE);
         let mut host = tree_player();
         step_with_tables(&mut w, &mut host, c, 0.0, Some(&TREE_PLAY_ROWS));
-        assert!(host.carrying.animation.is_some(), "the clip plays first");
+        assert!(w.get(c).unwrap().sub_actions.plays_animation(), "the clip plays first");
         assert!(w.get(c).unwrap().creature.tree_orders.is_empty());
     }
 
@@ -2880,16 +2501,15 @@ pub(crate) mod tests {
         fn random(&mut self) -> u32 {
             0
         }
-        fn sheathing(&mut self, world: &mut World, object: u32, command: &CommandData, now: f32) {
+        fn sheathing(&mut self, world: &mut World, object: u32, command: &CommandData, now: f32) -> Option<f32> {
             self.sheathed.push((command.ints.clone(), now));
             let set = world
                 .get(object)
                 .and_then(|o| o.state.get(crate::world::state::object::WEAPON_SET).copied());
             self.drew.push((command.clone(), set));
-            // The draw's clip runs a second, as the app's carrier's `until` holds it.
-            self.carrying.until = Some(now + 1.0);
+            // The draw's clip runs a second.
+            Some(DRAW_SECONDS)
         }
-        fn fly_played(&mut self, _: i32, _: f32, _: crate::game::sync::Placement) {}
         fn controller_off_at(&mut self, _: f32) {}
         fn end_commands(&mut self, _: &mut World, _: u32) {}
         fn place(&mut self, _: Vec3, _: Option<Vec3>) {}
@@ -2898,6 +2518,9 @@ pub(crate) mod tests {
         fn info(&mut self, _: &str) {}
         fn debug(&mut self, _: &str) {}
     }
+
+    /// The seconds of the [`Bare`] body's draw or sheathe clip.
+    const DRAW_SECONDS: f32 = 1.0;
 
     pub(crate) fn nowhere(
         _: &WalkGrid,
@@ -3114,7 +2737,6 @@ pub(crate) mod tests {
         let mut host = Bare::default();
         step(&mut w, &mut host, c, 0.0);
         assert!(w.clear_current_command(c, true, false));
-        host.carrying.until = None;
         w.add_command(
             c,
             CommandData {
@@ -4808,6 +4430,42 @@ pub(crate) mod tests {
         }
     }
 
+    /// The animation table naming the flight's two clips, so that their play is a valid one (`GdaTables::HasAnimName`
+    /// 0x005CAAF0).
+    const FLY_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        strings: &[
+            (
+                crate::game::commands::animation::TABLE_ANIMATIONS,
+                "AnimName",
+                FLY_CLIP,
+                "fly",
+            ),
+            (
+                crate::game::commands::animation::TABLE_ANIMATIONS,
+                "AnimName",
+                FLY_TURN_CLIP,
+                "fly_turn",
+            ),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
+
+    /// The seconds of a body's flight clips ([`fly_body`]).
+    const FLY_SECONDS: f32 = 2.0;
+
+    /// A body with the flight's two clips.
+    fn fly_body() -> Bare {
+        let mut body = Bare::default();
+        body.clips.insert(FLY_CLIP, FLY_SECONDS);
+        body.clips.insert(FLY_TURN_CLIP, FLY_SECONDS);
+        body
+    }
+
+    /// [`step`] with the flight's clips named.
+    fn fly_step(w: &mut World, host: &mut Bare, c: u32, now: f32) -> Outcome {
+        step_with_tables(w, host, c, now, Some(&FLY_ROWS))
+    }
+
     /// A live creature at the origin facing +y with `command` queued.
     fn flier(command: CommandData) -> (World, u32) {
         let (mut w, c) = mover(command);
@@ -4848,10 +4506,13 @@ pub(crate) mod tests {
     #[test]
     fn fly_start_0x00742c30_flies_a_creature_to_the_commands_point() {
         let (mut w, c) = flier(fly_to(Vec3::new(0.0, 5.0, 0.0), Vec3::Y, true));
-        let mut host = Bare::default();
-        step(&mut w, &mut host, c, 2.0);
+        let mut host = fly_body();
+        fly_step(&mut w, &mut host, c, 2.0);
         assert!(!w.finished(c), "the flight plays");
-        assert_eq!(host.carrying.until, Some(2.0));
+        assert!(
+            w.get(c).unwrap().sub_actions.plays_animation(),
+            "the clip's play is on the list"
+        );
         assert!(
             w.get(c)
                 .unwrap()
@@ -4860,10 +4521,27 @@ pub(crate) mod tests {
         );
 
         let (mut w, c) = flier(fly_to(Vec3::ZERO, Vec3::Y, true));
-        step(&mut w, &mut Bare::default(), c, 0.0);
+        fly_step(&mut w, &mut fly_body(), c, 0.0);
         assert!(w.finished(c));
         w.advance_step();
         assert_eq!(ends(&mut w, c), [(crate::game::commands::FLY, SUCCESSFUL)]);
+    }
+
+    /// `CSSubActionHandler::Fly` (0x007A2B60) adds the clip's play with byte 1 (`AddSubAction(0x25, .., 0, 1, 0)` at
+    /// 0x007A3053) behind the flight's own step, whose byte is 0 (`Commands::FlyStart` 0x00742C30): once the clip plays, a
+    /// soft clear (`ClearCurrentCommand` 0x0073C730 reads the front's byte) leaves the flight; a hard one ends it. The
+    /// play's placement turns the creature, so it clears the movement controller's desired facing (`ApplyAnimationPlacement`
+    /// 0x007A3370 at 0x007A33CB).
+    #[test]
+    fn a_flight_whose_clip_plays_does_not_give_way_to_a_soft_clear() {
+        let (mut w, c) = flier(fly_to(Vec3::new(0.0, 5.0, 0.0), Vec3::Y, true));
+        let mut host = fly_body();
+        host.controller.desired_facing = Vec3::X;
+        fly_step(&mut w, &mut host, c, 0.0);
+        assert!(w.get(c).unwrap().sub_actions.plays_animation(), "the clip plays");
+        assert_eq!(host.controller.desired_facing, Vec3::ZERO);
+        assert!(!w.clear_current_command(c, false, false), "a soft clear leaves it");
+        assert!(w.clear_current_command(c, true, false), "a hard clear ends it");
     }
 
     /// `Commands::FlyStart` (0x00742C30) copies the command's data whole (`CDataArrays_copy` 0x00A5B4A0 at 0x00742C86): its
@@ -4875,12 +4553,12 @@ pub(crate) mod tests {
         let to = Vec3::new(0.0, 3.0, 0.0);
         // A failure ends the command in its own step (`World::complete`, 0x0073D3C3): none is left current.
         let (mut w, c) = flier(fly_to(to, Vec3::Y, false));
-        step(&mut w, &mut Bare::default(), c, 0.0);
+        fly_step(&mut w, &mut fly_body(), c, 0.0);
         assert!(w.get(c).unwrap().current.is_none());
         assert_eq!(ends(&mut w, c), [(crate::game::commands::FLY, -4)]);
 
         let (mut w, c) = flier(fly_to(to, Vec3::Y, true));
-        step(&mut w, &mut Bare::default(), c, 0.0);
+        fly_step(&mut w, &mut fly_body(), c, 0.0);
         assert!(!w.finished(c), "flag 0 set: no walk test");
 
         let (mut w, c) = flier(fly_to(to, Vec3::Y, false));
@@ -4888,7 +4566,7 @@ pub(crate) mod tests {
         assert!(!w.finished(c), "a straight way: the flight plays");
 
         let (mut w, c) = flier(fly_to(Vec3::ZERO, Vec3::X, true));
-        step(&mut w, &mut Bare::default(), c, 0.0);
+        fly_step(&mut w, &mut fly_body(), c, 0.0);
         assert!(!w.finished(c), "turned away from vector 1: the turn plays");
     }
 
@@ -4898,7 +4576,7 @@ pub(crate) mod tests {
     fn fly_start_0x00742c30_leaves_the_end_to_the_sub_action() {
         let far = Vec3::new(0.0, FLY_MAX_DISTANCE + 1.0, 0.0);
         let (mut w, c) = flier(fly_to(far, Vec3::Y, true));
-        step(&mut w, &mut Bare::default(), c, 0.0);
+        fly_step(&mut w, &mut fly_body(), c, 0.0);
         // A failure ends the command in its own step (`World::complete`, 0x0073D3C3): none is left current.
         assert!(w.get(c).unwrap().current.is_none());
         assert_eq!(ends(&mut w, c), [(crate::game::commands::FLY, -4)]);

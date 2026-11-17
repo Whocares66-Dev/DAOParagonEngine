@@ -257,7 +257,7 @@ impl World {
     /// game's load: DAOLib dev/SAVES.md :92). The queue is appended in order, each command with a new id (the saved id
     /// is never read: 0x00744DF0), none started. The command that was under way (the action queue's, never in the
     /// queue: :98) goes back as `current` with its sub-actions where they were (0x00747100: raw, the start handler not
-    /// called), for the host to resume from them (`Object::resumed`). The two are read apart (0x00747199: the 0x415A list
+    /// called), read as the command's steps ([`crate::game::carry_out::sub_actions::loaded`]). The two are read apart (0x00747199: the 0x415A list
     /// is read whether or not a current command was): a current command with no list stays current with an empty list,
     /// which the object's first step ends (0x0073D360), and a list with no current command is kept on the object, where
     /// nothing takes it up. Paragon's own save writer never writes a current command without its list (it queues one it
@@ -287,12 +287,13 @@ impl World {
         // The list read as the command's steps ([`crate::game::carry_out::sub_actions::loaded`]); a command saved with no
         // sub-action left (its own finished one, or one whose last answered 1 before the save) has an empty list and is
         // ended by the object's first step, as StepCommands' head ends it (0x0073D360).
-        let (list, resumed) = match (o.current.as_ref(), resume) {
+        // A list read with no command (0x00747199 reads it apart) is kept by the exe where nothing runs it; here it is
+        // dropped with nothing to read it.
+        let list = match (o.current.as_ref(), resume) {
             (Some(c), Some(saved)) => crate::game::carry_out::sub_actions::loaded(c, saved),
-            (_, resume) => (Vec::new(), resume),
+            _ => Vec::new(),
         };
         o.sub_actions = crate::game::carry_out::SubActionList::of(list);
-        o.resumed = resumed;
         // An attack's start writes its target (0x00742FD0), which the resumed command does not run.
         let target = o
             .current

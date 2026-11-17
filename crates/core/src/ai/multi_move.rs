@@ -875,7 +875,7 @@ mod tests {
         let flags = crate::game::carry_out::saved_subaction_flags(saved.kind, &saved.flags);
         assert_eq!(flags[0], 0, "set up again on a load");
         // Read back, the walk goes on from the place it was walking to, with the start's mode.
-        let (list, _) = crate::game::carry_out::sub_actions::loaded(&command, vec![saved]);
+        let list = crate::game::carry_out::sub_actions::loaded(&command, vec![saved]);
         let Some(crate::game::carry_out::SubAction::MoveToMultiLocations(back)) = list.first().map(|e| &e.action)
         else {
             panic!("the walk through places comes back as its step");

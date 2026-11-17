@@ -455,8 +455,6 @@ pub(in crate::scripting) fn effect_poses(
                 // The commands wait and begin again after the pose.
                 let p = &mut *performer;
                 p.carrying.attack = None;
-                p.carrying.until = None;
-                p.carrying.animation = None;
                 walker.stop_movement(true);
                 walker.stop_pending = false;
                 walker.speed = 0.0;

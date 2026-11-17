@@ -134,9 +134,6 @@ pub struct Object {
     /// Its commands waiting, and the one under way.
     pub commands: VecDeque<CommandData>,
     pub current: Option<CommandData>,
-    /// The saved sub-actions of `current`, put back by a load and not yet taken up by the host: the command resumes from
-    /// them, it does not begin (`restore_commands`).
-    pub resumed: Option<Vec<crate::game::commands::Subaction>>,
     /// The command it last finished (`GetPreviousCommand`).
     pub previous: Option<CommandData>,
     /// What `SetCommandResult` last set.

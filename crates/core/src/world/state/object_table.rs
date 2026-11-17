@@ -65,7 +65,6 @@ impl World {
                 locals: Locals::default(),
                 commands: VecDeque::new(),
                 current: None,
-                resumed: None,
                 previous: None,
                 command_result: 0,
                 appearance: 0,

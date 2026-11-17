@@ -66,10 +66,10 @@ pub(in crate::scripting) fn fetch_clips(
         let Ok((object, mut performer, graph, rest, tree)) = item else {
             continue;
         };
-        if performer.carrying.animation.is_some() {
+        let Some(o) = world.0.get(object.0) else { continue };
+        if o.sub_actions.plays_animation() {
             continue;
         }
-        let Some(o) = world.0.get(object.0) else { continue };
         let Some(command) = o.current.as_ref().or(o.commands.front()).filter(|c| {
             c.kind == PLAY_ANIMATION || c.kind == USE_ABILITY || c.kind == paragon_core::game::commands::INTERACT
         }) else {

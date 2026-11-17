@@ -1,12 +1,43 @@
-//! `Commands::JumpToObjectStart` and `JumpToLocationStart`: sub-actions 32 and 33.
+//! A jump as a step of its command (sub-actions 32 and 33, `CSSubActionHandler::JumpToObject` 0x007A3C80 and
+//! `JumpToLocation` 0x007A4100).
+//!
+//! For the game: a creature put at once at a place or beside an object, as the party is gathered at an area's arrival
+//! and scripts move a creature out of sight. The command's start (`Commands::JumpToObjectStart` 0x007426D0,
+//! `JumpToLocationStart` 0x00742770) puts the one step on the list; its run ([`run`]) finds where the command aims,
+//! then the safe spot about it, and places the creature there, done in that run, or fails.
 
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
+use crate::game::carry_out::sub_actions::Answer;
 use crate::game::commands::CommandData;
 use crate::game::commands::JUMP_TO_LOCATION;
 use crate::game::commands::JUMP_TO_OBJECT;
-use crate::game::commands::SUCCESSFUL;
 use crate::math::Vec3;
+
+/// One run of a jump on its command's data: to a location's place or to an object's; a target that is not there fails
+/// the command (`crate::game::carry_out::no_target_status`).
+pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Answer {
+    let (object, now) = (cx.object, cx.now);
+    let Some(command) = cx.f.world.get(object).and_then(|o| o.current.clone()) else {
+        return Answer::GoingOn;
+    };
+    let target = match command.kind {
+        JUMP_TO_LOCATION => command.location.map(|l| l.position),
+        _ => command
+            .objects
+            .first()
+            .and_then(|o| cx.f.world.get(*o))
+            .map(|o| o.position),
+    };
+    let Some(target) = target else {
+        host.log(&format!(
+            "{now:.2} s: object {object} has no target to jump to ({:?})",
+            command.objects
+        ));
+        return Answer::Failed(crate::game::carry_out::no_target_status(command.kind));
+    };
+    jump(cx, host, &command, target)
+}
 
 /// A jump (`Commands::JumpToObjectStart` 0x007426D0 adds sub-action 32, `JumpToLocationStart` 0x00742770 sub-action 33, and each
 /// answers 0 for no object; their reach is [`crate::game::carry_out::jump_reach`]; DAOLib dev/PATHFINDING.md, B): to GetSafeLocation's point
@@ -14,7 +45,7 @@ use crate::math::Vec3;
 /// as given. A jump to an object (`CSSubActionHandler::JumpToObject` 0x007A3C80) aims where [`crate::game::party::follow::jump_spot`] puts it by
 /// the target's kind, turned as it says, in the target's area. A jump to a location (`CSSubActionHandler::JumpToLocation`
 /// 0x007A4100) first plays the pause, past its refusals and whether or not a safe spot is then found (0x007A41F5).
-pub(super) fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData, target: Vec3) {
+fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData, target: Vec3) -> Answer {
     let object = cx.object;
     let kind = command.kind;
     // JumpToLocation's own refusals (`CSSubActionHandler::JumpToLocation` 0x007A4100): the creature dead (slot 0x1D0 answering
@@ -32,12 +63,11 @@ pub(super) fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, co
                 .get(area)
                 .is_none_or(|a| a.kind != crate::world::state::object::ObjectType::Area)
         {
-            cx.f.world.complete(object, crate::game::combat::attack::FAILED);
-            return;
+            return Answer::Failed(crate::game::combat::attack::FAILED);
         }
         let in_area = world.get(object).and_then(|o| world.get(o.area)).is_some();
         if !in_area && world.is_hero(object) {
-            return;
+            return Answer::GoingOn;
         }
         // Past its refusals the jump plays the pause (slot 0xB0, `CCCreature::Play(1, 1.0, -2.0, 1)` at 0x007A41F5), before the
         // safe spot is asked, so a jump that finds none stands in it too; the host plays it (`World::pause_plays`). Its fourth
@@ -53,8 +83,7 @@ pub(super) fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, co
             // refusal of a dead creature (slot 0x1D0 answering 1, 0x007A3CFB) is not reached: the dead step no commands
             // (`step_commands`).
             if to == object {
-                cx.f.world.complete(object, crate::game::commands::INVALID_DATA);
-                return;
+                return Answer::Failed(crate::game::commands::INVALID_DATA);
             }
             // Where the target's kind puts the creature and the way it is turned there (`jump_spot`).
             let (spot, facing) = crate::game::party::follow::jump_spot(cx.f, object, to).unwrap_or((target, None));
@@ -68,8 +97,7 @@ pub(super) fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, co
                     .is_some_and(|a| a.kind == crate::world::state::object::ObjectType::Area)
             });
             let Some(area) = area else {
-                cx.f.world.complete(object, crate::game::combat::attack::FAILED);
-                return;
+                return Answer::Failed(crate::game::combat::attack::FAILED);
             };
             jump_area = Some(area);
             // `MovementPath::Clear` (0x00A62F30 on `Movement`, 0x007A3F00) before the safe-location search.
@@ -104,8 +132,7 @@ pub(super) fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, co
                     if kind == JUMP_TO_LOCATION {
                         host.parts().1.clear_path();
                     }
-                    cx.f.world.complete(object, crate::game::combat::attack::FAILED);
-                    return;
+                    return Answer::Failed(crate::game::combat::attack::FAILED);
                 }
             }
         }
@@ -133,8 +160,7 @@ pub(super) fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, co
             .flatten();
         cx.f.set_location(object, area, target, orientation);
         host.parts().1.stop_movement(true);
-        cx.f.world.complete(object, SUCCESSFUL);
-        return;
+        return Answer::Done;
     }
     // The jump ends in SetPosition, whose snap (0x006B1790, placement.rs) moves the creature off a shape or another creature's
     // controller its capsule would overlap there.
@@ -164,5 +190,5 @@ pub(super) fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, co
     // set where it landed, as walking never does.
     cx.f.carry_attached(object);
     host.parts().1.stop_movement(true);
-    cx.f.world.complete(object, SUCCESSFUL);
+    Answer::Done
 }

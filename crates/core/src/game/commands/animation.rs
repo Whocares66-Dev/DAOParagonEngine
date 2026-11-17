@@ -141,6 +141,10 @@ pub const BLOCK_BLEND_INT: usize = COMMAND_INTS + 1;
 /// (`CSSubActionHandler::PlayAnimation` 0x007A4390: `CMP EAX, 0x1` at 0x007A456B, the float at 0x00AE7130).
 pub const BLOCK_BLEND_FOLLOW_ON: i32 = 1;
 
+/// The data's int 7 that plays the first clip at once, bBlendIn FALSE (the constructor's int 7 = 2, 0x0066FC20; the
+/// rate -1.0 at 0x007A4566).
+pub const BLEND_CODE_INSTANT: i32 = 2;
+
 /// A PlayAnimation command's ints as `QueuePlayAnimation` (0x0073D150) makes them of a block with a blend of its own (the
 /// block's +4, the data's int 7): [`command_ints`] of the row and the kind (the block's +8), then the blend at
 /// [`BLOCK_BLEND_INT`].
@@ -204,16 +208,6 @@ impl PlayingAnimation {
         self.placement
     }
 
-    /// The animation of a command put back by a load with its set-up done (flag 0 of its sub-action, 0x007A4390): the
-    /// animation now playing (the record's int 0) and its phase (int 3), the loops and the play-next from the command.
-    pub fn resumed(c: &CommandData, animation: i32, phase: u8) -> Self {
-        Self {
-            animation,
-            phase: Some(phase),
-            ..Self::new(c)
-        }
-    }
-
     /// Whether the next step is the sub-action's set-up (its flag 0 still clear, `CSSubActionHandler::PlayAnimation`
     /// 0x007A4390: before the first step). The set-up plays the clip and then, for a creature, `CCCreature::DropWalk`
     /// (0x006A2A20, at 0x007A4636): the path cleared and the movement state set to 0, so a stop the command's own start
@@ -245,9 +239,70 @@ impl PlayingAnimation {
         self.lead
     }
 
-    /// The same, with the lead a load put back (the record's int 5) in place of the command's.
-    pub fn with_lead(self, lead: i32) -> Self {
-        Self { lead, ..self }
+    /// The play as its sub-action's data holds it, which a save writes (`SubAction::Write` 0x00743C70): the animation
+    /// now playing (int 0), nLoops (int 2), the phase (int 3), the explicit next and the lead (ints 4 and 5), the first
+    /// clip's blend (int 7: 1 the 3.0 fade, 2 at once); the placement's share and yaw (floats 1 and 2) and place (vector
+    /// 1); flag 0 the set-up done, flags 1 and 2 the placement's place and yaw given, flag 4 play next, flag 5 the
+    /// controller counted out. These are the indices `CSSubActionHandler::PlayAnimation` (0x007A4390) reads them from and
+    /// `Commands::PlayAnimationStart` (0x00744870) copies a command's into.
+    pub fn write(&self, record: &mut crate::game::commands::Subaction) {
+        let blend = if !self.blend_in {
+            BLEND_CODE_INSTANT
+        } else if self.follow_on {
+            BLOCK_BLEND_FOLLOW_ON
+        } else {
+            0
+        };
+        record.ints = vec![
+            self.animation,
+            0,
+            self.loops,
+            i32::from(self.phase.unwrap_or(0)),
+            self.explicit,
+            self.lead,
+            0,
+            blend,
+        ];
+        let placement = self.placement.unwrap_or(crate::game::sync::Placement {
+            position: None,
+            facing: None,
+            percentage: 0.0,
+        });
+        record.floats = vec![0.0, placement.percentage, placement.facing.unwrap_or(0.0), 0.0];
+        record.flags = vec![
+            self.phase.is_some(),
+            placement.position.is_some(),
+            placement.facing.is_some(),
+            false,
+            self.next,
+            self.counted_out,
+        ];
+        record.vectors = vec![crate::math::Vec3::ZERO, placement.position.unwrap_or_default()];
+    }
+
+    /// The play a save's record holds ([`Self::write`]'s indices; `CurrentActionQueue::Read` 0x00747100 puts it back as
+    /// written): set up where its flag 0 is, at the animation and the phase the record names.
+    pub fn read(record: &crate::game::commands::Subaction) -> Self {
+        let int = |i: usize| record.ints.get(i).copied().unwrap_or(0);
+        let flag = |i: usize| record.flags.get(i).copied().unwrap_or(false);
+        let float = |i: usize| record.floats.get(i).copied().unwrap_or(0.0);
+        let placed = flag(1) || flag(2);
+        Self {
+            animation: int(0),
+            loops: int(2),
+            next: flag(4),
+            blend_in: int(7) != BLEND_CODE_INSTANT,
+            follow_on: int(7) == BLOCK_BLEND_FOLLOW_ON,
+            explicit: int(4),
+            lead: int(5),
+            phase: flag(0).then(|| int(3).clamp(0, 2) as u8),
+            counted_out: flag(5),
+            placement: placed.then(|| crate::game::sync::Placement {
+                position: flag(1).then(|| record.vectors.get(1).copied().unwrap_or_default()),
+                facing: flag(2).then(|| float(2)),
+                percentage: float(1),
+            }),
+        }
     }
 
     /// One step (`CSSubActionHandler::PlayAnimation` 0x007A4390), at the command's start and each time the last one's time is
@@ -706,13 +761,17 @@ mod tests {
         assert_eq!(end(step(&mut p, &Host::default())), (INVALID_DATA, None));
     }
 
-    /// A load's animation goes on with the lead its record holds (int 5), not the command's: a one-shot saved with its lead
-    /// cleared runs its next clip whole, at the TransitionTo's 3.0.
+    /// A load's animation goes on with the lead its record holds (int 5), whatever the command's was: a one-shot saved
+    /// with its lead cleared runs its next clip whole, at the TransitionTo's 3.0.
     #[test]
     fn play_animation_0x007a4390_a_resumed_step_keeps_the_records_lead() {
-        let p = PlayingAnimation::resumed(&command(&[ENTER, 1, 1, 1, 0, 400]), ENTER, 0);
-        assert_eq!(p.lead(), 400);
-        let mut p = p.with_lead(0);
+        let record = crate::game::commands::Subaction {
+            ints: vec![ENTER, 0, 1, 0, 0, 0, 0, 0],
+            flags: vec![true, false, false, false, true],
+            ..crate::game::commands::Subaction::default()
+        };
+        let mut p = PlayingAnimation::read(&record);
+        assert_eq!((p.phase(), p.lead()), (Some(0), 0));
         assert_eq!(
             run(step(&mut p, &Host::default())),
             (Some(LOOP), length(LOOP), Blend::TRANSITION)

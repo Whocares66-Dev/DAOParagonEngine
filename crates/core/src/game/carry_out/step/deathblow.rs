@@ -12,21 +12,22 @@
 //!    the pair is bound;
 //! 3. a start that added no cast (no humanoid, a refused weapon, a row with no cast animation) leaves a command with
 //!    nothing to do, which ends with success at the attacker's next step;
-//! 4. else the attacker turns to its victim, the body makes the cast's clips ready, and the cast is played as any play a
-//!    start adds
-//!    ([`PlayingAnimation::added_by_start`], run by [`step_animation`]): placed against the victim, its movement
-//!    controller out of the others' way until the clip's time is out;
+//! 4. else the attacker turns to its victim, the body makes the cast's clips ready, and the cast's play is put on the
+//!    command's list ([`PlayingAnimation::added_by_start`], byte 0, so a soft clear ends the blow), which the runner
+//!    runs in the same step (`super::play_animation`): placed against the victim, its movement controller out of the
+//!    others' way until the clip's time is out;
 //! 5. the attacker takes hold of the time scale and, with a placement, of the camera's follow ([`World::deathblow_begun`]).
 //!
-//! Stands for `Commands::DeathblowStart` (0x00745E10) as the command's start handler, with the first run of the cast's
-//! sub-action 37 (`CSSubActionHandler::PlayAnimation` 0x007A4390) folded in. The end is `Commands::DeathblowEnd`
-//! (0x00747360), run by the command's end whatever ends it (`World::deathblow_end`).
+//! Stands for `Commands::DeathblowStart` (0x00745E10) as the command's start handler, which reads the attacker's body
+//! and so runs in the creature's step ([`super::step_commands`]) as the command is started. The end is
+//! `Commands::DeathblowEnd` (0x00747360), run by the command's end whatever ends it (`World::deathblow_end`).
 //!
 //! [`World::deathblow_begun`]: crate::world::World::deathblow_begun
 
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
-use crate::game::carry_out::step::play_animation::step_animation;
+use crate::game::carry_out::step::play_animation::{PlayAddedBy, PlayAnimationStep};
+use crate::game::carry_out::sub_actions::{Entry, SubAction};
 use crate::game::combat::deathblow::DeathblowHost;
 use crate::game::combat::deathblow::DeathblowStarted;
 use crate::game::combat::deathblow::deathblow_start;
@@ -115,15 +116,14 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
         face(cx, host, victim);
     }
     host.fetch_clips(cast);
-    let carrying = host.parts().0;
-    carrying.attack = None;
-    carrying.until = None;
-    carrying.animation = Some(PlayingAnimation::added_by_start(cast, placed, true));
-    let ended = step_animation(cx, host);
-    if !ended {
-        // The cast's clip hands on by itself when it is done, along its row's TransitionTo (the animation player's Done
-        // handler, `CCObject::OnAnimEventAnimationDone` 0x00696C50).
-        host.let_clip_run_out(Some(cast));
+    host.parts().0.attack = None;
+    // `AddPlayAnimationSubAction(cast, 0, 0, 1, -1, placement)` at 0x007463EF: the play at the list's back with byte 0
+    // (`AddSubAction(0x25, .., 0, 0, 0)` at 0x007A5FC0), which the runner runs in this step.
+    let play = PlayingAnimation::added_by_start(cast, placed, true);
+    if let Some(o) = cx.f.world.get_mut(attacker) {
+        o.sub_actions.push(Entry::giving_way(SubAction::PlayAnimation(Box::new(
+            PlayAnimationStep::new(play, PlayAddedBy::Deathblow),
+        ))));
     }
     cx.f.world.deathblow_begun(attacker, choice.placement);
 }
@@ -292,7 +292,21 @@ mod tests {
         assert_eq!(interaction_count(&s, a), Some(1));
         s.frame(FRAME_MS);
         assert_eq!(interaction_count(&s, a), Some(1));
-        assert!(s.bodies[&a].carrying.animation.is_none(), "the cast is let go");
+        assert!(!s.w.get(a).unwrap().sub_actions.plays_animation(), "the cast is let go");
+    }
+
+    /// The cast's play is added with byte 0 (`AddSubAction(0x25, .., 0, 0, 0)` in `AddPlayAnimationSubAction` 0x007A5FC0,
+    /// called at 0x007463EF): a soft clear (`ClearCurrentCommand` 0x0073C730 reads the front's byte) ends the blow while its
+    /// cast plays, the count put back by its end.
+    #[test]
+    fn a_soft_clear_ends_the_blow_while_its_cast_plays() {
+        let (mut s, a, t) = stage(true);
+        deathblow(&mut s, a, t);
+        s.frame(FRAME_MS);
+        assert!(s.w.get(a).unwrap().sub_actions.plays_animation(), "the cast plays");
+        s.clear(a, false);
+        assert_eq!(s.current(a), 0);
+        assert_eq!(interaction_count(&s, a), Some(1));
     }
 
     /// An attacker that is no combat humanoid starts nothing (`ForScript_IsHumanoid` 0x006A25A0, `JZ` at 0x00745EB6):
