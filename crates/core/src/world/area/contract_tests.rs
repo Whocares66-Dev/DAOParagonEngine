@@ -1,0 +1,398 @@
+//! The areas' contract (the module, the area list, the area and its lists, rooms, the creature tree, teams): what a script,
+//! a player or a save can observe of where objects are, asked at core's boundary, each property with the exe's addresses.
+//! A property today's code does not meet is asserted as the exe has it and ignored with what must change.
+
+use crate::game::commands::script_commands::{SET_LOCATION_MODE_MOVE, SET_LOCATION_MODE_READD, set_location};
+use crate::math::Vec3;
+use crate::scripting::commands::Functions;
+use crate::scripting::commands::names::{DO_AREA_TRANSITION, GET_OBJECT_BY_TAG, GET_TEAM, SET_TAG, SET_TEAM_ID};
+use crate::scripting::events::EventData;
+use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::test_support::call;
+use crate::world::World;
+use crate::world::area::{AREALOAD_POSTLOADEXIT, AREALOAD_PRELOADEXIT, AREALOAD_SPECIAL, area_load_steps, arrive};
+use crate::world::area_objects::{ENTER, EXIT};
+use crate::world::rooms::{DARK_HIDDEN, DARK_SEEN_BEFORE, IN_VIEW, NEVER_SEEN, RoomVisibility, SEEN_BEFORE};
+use crate::world::state::object::ObjectType;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+fn text(t: &str) -> Value {
+    Value::String(Arc::from(t))
+}
+
+/// A module with two areas, "a" and "b", and the hero, alive and controlled, standing in "a".
+fn two_areas() -> (World, u32, u32, u32) {
+    let (mut w, a) = crate::test_support::world();
+    let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let hero = w.hero();
+    w.set_dead_for_test(hero, false);
+    assert!(crate::game::party::selection::set_selection_list(&mut w, &[hero], true));
+    w.take_due_for_test();
+    (w, hero, a, b)
+}
+
+/// The script's SetLocation of `object` into `area` (`ScriptCommand::SETLOCATION` 0x0065B3B0 through the class's
+/// SetLocation, mode 0).
+fn script_moves(w: &mut World, object: u32, area: u32) {
+    Functions::new(w).set_location(object, area, Vec3::ZERO, None);
+}
+
+/// The area events due now, as (area, kind, creator), in the queue's order: queued with no delay, and none run yet.
+fn area_events(w: &mut World) -> Vec<(u32, i32, u32)> {
+    std::iter::from_fn(|| w.next_due_to())
+        .filter(|(_, q)| matches!(q.event.kind, ENTER | EXIT))
+        .map(|(to, q)| (to, q.event.kind, q.event.creator))
+        .collect()
+}
+
+/// Property 1 (`CCObject::SetLocation` 0x00696F90, `CCArea::RemoveObject` 0x0068B050, `CCArea::AddObject` 0x0068BF90): the
+/// controlled creature put into another area makes the area it left hear EXIT and the one it entered ENTER, each from the
+/// creature, queued, so neither script runs inside the call. Exact.
+#[test]
+fn the_controlled_creature_moving_between_areas_makes_them_hear_exit_then_enter() {
+    let (mut w, hero, a, b) = two_areas();
+    script_moves(&mut w, hero, b);
+    assert_eq!(w.get(hero).unwrap().area, b);
+    assert_eq!(area_events(&mut w), [(a, EXIT, hero), (b, ENTER, hero)]);
+}
+
+/// Property 1's gates (0x0068B0DC, 0x0068C061, 0x006800F0 at 0x0068B11B and 0x0068C067): a dead creature sends no EXIT, a
+/// forced re-add no ENTER, an area with the event switched off neither, and any other object tells the area nothing.
+/// Exact.
+#[test]
+fn exit_and_enter_are_withheld_for_the_dead_the_readded_the_switched_off_and_any_other_object() {
+    struct Case {
+        name: &'static str,
+        set_up: fn(&mut World, u32, u32, u32) -> u32,
+        mode: i32,
+        heard: fn(u32, u32, u32) -> Vec<(u32, i32, u32)>,
+    }
+    let cases = [
+        Case {
+            name: "a dead controlled creature sends no EXIT, still ENTER",
+            set_up: |w, hero, _, _| {
+                w.set_dead_for_test(hero, true);
+                hero
+            },
+            mode: SET_LOCATION_MODE_MOVE,
+            heard: |hero, _, b| vec![(b, ENTER, hero)],
+        },
+        Case {
+            name: "a re-add into its own area sends EXIT and no ENTER",
+            set_up: |_, hero, _, _| hero,
+            mode: SET_LOCATION_MODE_READD,
+            heard: |hero, a, _| vec![(a, EXIT, hero)],
+        },
+        Case {
+            name: "areas with both events off hear neither",
+            set_up: |w, hero, a, b| {
+                w.set_event_enabled(a, EXIT, false);
+                w.set_event_enabled(b, ENTER, false);
+                hero
+            },
+            mode: SET_LOCATION_MODE_MOVE,
+            heard: |_, _, _| vec![],
+        },
+        Case {
+            name: "another creature tells the areas nothing",
+            set_up: |w, _, a, _| w.add(ObjectType::Creature, "c", "c", a, Vec3::ZERO),
+            mode: SET_LOCATION_MODE_MOVE,
+            heard: |_, _, _| vec![],
+        },
+    ];
+    for case in cases {
+        let (mut w, hero, a, b) = two_areas();
+        let mover = (case.set_up)(&mut w, hero, a, b);
+        let to = if case.mode == SET_LOCATION_MODE_READD { a } else { b };
+        set_location(&mut Functions::new(&mut w), mover, to, Vec3::ZERO, case.mode);
+        assert_eq!(area_events(&mut w), (case.heard)(hero, a, b), "{}", case.name);
+    }
+}
+
+/// Property 2 (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, `CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0, the light
+/// loading's placement 0x006C8420): an area's script hears AREALOAD_SPECIAL at once, then, from one drain, the arrival's
+/// ENTER and PRELOADEXIT, then POSTLOADEXIT; the creator of each the controlled creature, on every load of the area.
+/// Exact.
+#[test]
+fn an_areas_load_runs_its_special_at_once_then_enter_and_its_load_events_from_the_drain() {
+    for saved in [false, true] {
+        for load in 0..2 {
+            let (mut w, hero, a, _) = two_areas();
+            let mut heard: Vec<(i32, u32)> = Vec::new();
+            arrive(&mut w, a);
+            area_load_steps(&mut w, a, saved, &mut |_, area, e: EventData| {
+                assert_eq!(area, a);
+                heard.push((e.kind, e.creator));
+            });
+            heard.extend(
+                std::iter::from_fn(|| w.next_due_to())
+                    .filter(|(to, _)| *to == a)
+                    .map(|(_, q)| (q.event.kind, q.event.creator)),
+            );
+            let step = crate::world::area::SAVED_LOAD_STEP * i32::from(saved);
+            assert_eq!(
+                heard,
+                [
+                    (AREALOAD_SPECIAL + i32::from(saved), hero),
+                    (ENTER, hero),
+                    (AREALOAD_PRELOADEXIT + step, hero),
+                    (AREALOAD_POSTLOADEXIT + step, hero)
+                ],
+                "saved {saved}, load {load}"
+            );
+        }
+    }
+}
+
+/// GetObjectByTag (command 211) run by the hero.
+fn by_tag(w: &mut World, tag: &str, nth: i32) -> Value {
+    let hero = w.hero();
+    call(w, hero, GET_OBJECT_BY_TAG, &[text(tag), Value::Int(nth)])[0].clone()
+}
+
+/// Property 3 (`CCModule::ForScript_GetObjectByTag` 0x005FF450 over the tag index 0x00602650, 0x005FF370): the n-th of the
+/// objects registered under exactly the tag, the latest registered first, whatever their type or area, none past the
+/// last; the case counts. Exact.
+#[test]
+fn get_object_by_tag_answers_the_latest_registered_first_whatever_its_type_or_area() {
+    let (mut w, _, a, b) = two_areas();
+    let first = w.add(ObjectType::Placeable, "gate", "p", a, Vec3::ZERO);
+    let second = w.add(ObjectType::Creature, "gate", "c", b, Vec3::ZERO);
+    let third = w.add(ObjectType::Waypoint, "gate", "w", a, Vec3::ZERO);
+    w.add(ObjectType::Waypoint, "Gate", "w", a, Vec3::ZERO);
+    let found: Vec<Value> = (0..4).map(|n| by_tag(&mut w, "gate", n)).collect();
+    assert_eq!(
+        found,
+        [
+            Value::Object(third),
+            Value::Object(second),
+            Value::Object(first),
+            Value::Object(OBJECT_INVALID)
+        ]
+    );
+}
+
+/// Property 3's SetTag (command 210, `CCObject::SetTag` registering again 0x00600270) and its cut (64 characters,
+/// 0x005FF370): an object given a tag is registered under it then, so it is found ahead of those registered before it;
+/// tags equal in their first 64 characters are one tag. Exact.
+#[test]
+fn an_object_given_a_tag_is_found_first_under_it_and_tags_are_cut_to_64_characters() {
+    let (mut w, hero, a, _) = two_areas();
+    let old = w.add(ObjectType::Placeable, "gate", "p", a, Vec3::ZERO);
+    let renamed = w.add(ObjectType::Placeable, "door", "p", a, Vec3::ZERO);
+    call(&mut w, hero, SET_TAG, &[Value::Object(renamed), text("gate")]);
+    assert_eq!(by_tag(&mut w, "gate", 0), Value::Object(renamed));
+    assert_eq!(by_tag(&mut w, "gate", 1), Value::Object(old));
+    let long = "x".repeat(64);
+    let tagged = w.add(ObjectType::Placeable, &format!("{long}a"), "p", a, Vec3::ZERO);
+    assert_eq!(by_tag(&mut w, &format!("{long}b"), 0), Value::Object(tagged));
+}
+
+/// The objects of `area` nearest `at` that the outward sweep over the x list finds, `count` asked
+/// (`CCArea::GetNearestObjectsToLocation` 0x00684DD0).
+fn nearest(w: &World, area: u32, at: Vec3, count: usize) -> Vec<u32> {
+    let sorted = crate::world::creature::nearest::area_by_x(w, area);
+    crate::world::area_index::nearest_objects(
+        &sorted,
+        at,
+        u32::MAX,
+        count,
+        |id| {
+            w.get(id).map(|o| crate::world::area_index::Spatial {
+                kind: o.kind as u8,
+                pos: o.position,
+            })
+        },
+        |id| w.get(id).map(|o| o.position.x),
+    )
+}
+
+/// Property 4 (`CCArea::GetNearestObjectsToLocation` 0x00684DD0, `FindObjectIndexByX` 0x0067CD00): candidates in ascending
+/// squared distance in three axes, an equal distance after the one found before it; the candidate whose x distance alone
+/// ends a side once the count is held is still put in (0x00684CAD); a position whose x is above every object's finds
+/// nothing. Exact.
+#[test]
+fn the_nearest_objects_come_by_distance_in_three_axes_and_none_past_the_last_x() {
+    let (mut w, _, a, _) = two_areas();
+    let place = |w: &mut World, at: Vec3| w.add(ObjectType::Placeable, "p", "p", a, at);
+    let anchor = place(&mut w, Vec3::new(10.0, 0.0, 0.0));
+    let high = place(&mut w, Vec3::new(11.0, 0.0, 3.0));
+    let near = place(&mut w, Vec3::new(12.0, 0.0, 0.0));
+    let left = place(&mut w, Vec3::new(8.0, 0.0, 0.0));
+    let found = nearest(&w, a, Vec3::new(10.0, 0.0, 0.0), 3);
+    assert!(
+        !found.contains(&anchor),
+        "the first object at or past the x is never visited"
+    );
+    let hero = w.hero();
+    assert_eq!(
+        found,
+        [left, near, high, hero],
+        "2 m left, then 2 m right found after it, then 3.16 m; the hero at the origin ends the left side and is still put in"
+    );
+    assert!(nearest(&w, a, Vec3::new(50.0, 0.0, 0.0), 3).is_empty());
+}
+
+/// GetTeam (command 808) of creatures, run by the hero.
+fn team(w: &mut World, team: i32) -> Vec<u32> {
+    let hero = w.hero();
+    match call(
+        w,
+        hero,
+        GET_TEAM,
+        &[Value::Int(team), Value::Int(ObjectType::Creature.bit())],
+    )
+    .as_slice()
+    {
+        [Value::Array(_, members)] => members
+            .to_vec()
+            .iter()
+            .map(|v| match v {
+                Value::Object(o) => *o,
+                v => panic!("a member that is no object: {v:?}"),
+            })
+            .collect(),
+        other => panic!("GetTeam answers one array, not {other:?}"),
+    }
+}
+
+fn join_team(w: &mut World, o: u32, team: i32) {
+    let hero = w.hero();
+    call(w, hero, SET_TEAM_ID, &[Value::Object(o), Value::Int(team)]);
+}
+
+/// Property 5 (`CCArea::GetTeam` 0x0066E3D0, `CCArea::AddObjectToTeam` 0x00687980): the current area's members of the team
+/// in the order they joined it; team -1 has none. Exact.
+#[test]
+fn get_team_lists_the_current_areas_members_in_join_order_and_team_minus_one_has_none() {
+    let (mut w, _, a, b) = two_areas();
+    let [x, y, z] = [0, 1, 2].map(|_| w.add(ObjectType::Creature, "c", "c", a, Vec3::ZERO));
+    let away = w.add(ObjectType::Creature, "c", "c", b, Vec3::ZERO);
+    for o in [z, away, x, y] {
+        join_team(&mut w, o, 7);
+    }
+    join_team(&mut w, x, -1);
+    assert_eq!(team(&mut w, 7), [z, y]);
+    assert!(team(&mut w, -1).is_empty());
+}
+
+/// Property 5's second join (`CCObject::SetLocation` 0x00696F90 calling `AddObjectToTeam` at 0x0069703B whether or not the
+/// object moved; 0x00687980 pushes with no test for the id already listed): an object placed again in the area it is in is
+/// in its team's list twice. Exact.
+#[test]
+#[ignore = "a team must be the area's kept list of joins: today each object holds one join number (team_seq), so a second join moves it to the back instead of listing it twice"]
+fn an_object_placed_again_in_its_own_area_is_listed_twice_in_its_team() {
+    let (mut w, _, a, _) = two_areas();
+    let [x, y] = [0, 1].map(|_| w.add(ObjectType::Creature, "c", "c", a, Vec3::ZERO));
+    join_team(&mut w, x, 7);
+    join_team(&mut w, y, 7);
+    script_moves(&mut w, x, a);
+    assert_eq!(team(&mut w, 7), [x, y, x]);
+}
+
+/// Rooms 1, 2 and 3, each seeing the others; 1 and 2 joined, 2 and 3 joined, and with `round`, 1 and 3 joined too.
+fn three_rooms(round: bool, seen_before: Vec<i32>) -> RoomVisibility {
+    let sees = HashMap::from([(1, vec![2, 3]), (2, vec![1, 3]), (3, vec![1, 2])]);
+    let connects = if round {
+        HashMap::from([(1, vec![2, 3]), (2, vec![1, 3]), (3, vec![2, 1])])
+    } else {
+        HashMap::from([(1, vec![2]), (2, vec![1, 3]), (3, vec![2])])
+    };
+    RoomVisibility::for_level("level".into(), sees, connects, seen_before)
+}
+
+/// One frame of the area's rooms (`CCArea::Update` 0x0068AF30): the seen states worked out where due, then each room's
+/// fade stepped by `dt` (`CRoom::UpdateDarkness` 0x005D2DF0). Whether the states were worked out.
+fn frame(rooms: &mut RoomVisibility, party: &[i32], doors: &[crate::world::rooms::Door], dt: f32) -> bool {
+    let worked = rooms.rooms_seen(party, doors).is_some();
+    rooms.advance_fades(dt);
+    worked
+}
+
+/// Property 6 (`CCArea::RoomsSeen` 0x006886F0, the pair test 0x00686A70, `CRoom::SetSeen` 0x005D2210): a room the party
+/// stands in or sees through rooms with no blocking door between is in view (no darkness, shown); one seen before is
+/// shown at 0.7; one never seen is hidden. A closed door hides what is beyond it only where no other open way leads there.
+/// Exact.
+#[test]
+fn rooms_are_in_view_seen_before_or_never_seen_and_a_closed_door_hides_only_what_has_no_other_way() {
+    let door = [crate::world::rooms::Door {
+        pair: (2, 3),
+        blocks: true,
+    }];
+    let mut rooms = three_rooms(false, Vec::new());
+    frame(&mut rooms, &[1], &door, 0.0);
+    let states = |r: &RoomVisibility| [1, 2, 3].map(|room| r.state_of(room));
+    assert_eq!(states(&rooms), [Some(IN_VIEW), Some(IN_VIEW), Some(NEVER_SEEN)]);
+    frame(&mut rooms, &[3], &[], 0.0);
+    frame(&mut rooms, &[1], &door, 0.0);
+    assert_eq!(states(&rooms), [Some(IN_VIEW), Some(IN_VIEW), Some(SEEN_BEFORE)]);
+    let mut round = three_rooms(true, Vec::new());
+    frame(&mut round, &[1], &door, 0.0);
+    assert_eq!(states(&round), [Some(IN_VIEW), Some(IN_VIEW), Some(IN_VIEW)]);
+    assert_eq!(
+        [Some(IN_VIEW), Some(SEEN_BEFORE), Some(NEVER_SEEN)].map(crate::world::rooms::dark_target),
+        [0.0, DARK_SEEN_BEFORE, DARK_HIDDEN]
+    );
+    assert!(!crate::world::rooms::room_shown(DARK_HIDDEN));
+}
+
+/// Property 6's timing and save (`CCArea::Update` 0x0068AF30, the area's field 0x3E92 written at 0x00683C80 and read at
+/// 0x0068B1B0): the states are worked out again only when the party's rooms change or a door is registered, and the rooms
+/// ever seen come back with a saved area. Exact.
+#[test]
+fn rooms_change_only_when_the_partys_rooms_or_a_door_change_and_the_rooms_seen_are_kept_by_a_save() {
+    let mut rooms = three_rooms(false, Vec::new());
+    assert!(frame(&mut rooms, &[1], &[], 0.0));
+    assert!(!frame(&mut rooms, &[1], &[], 0.0), "the same rooms, no door");
+    let door = [crate::world::rooms::Door {
+        pair: (2, 3),
+        blocks: true,
+    }];
+    rooms.note_doors(&door);
+    assert!(frame(&mut rooms, &[1], &door, 0.0), "a door registered");
+    let restored = {
+        let mut r = three_rooms(false, vec![3]);
+        frame(&mut r, &[1], &door, 0.0);
+        r.state_of(3)
+    };
+    assert_eq!(restored, Some(SEEN_BEFORE));
+}
+
+/// Property 7 (`CCArea::BuildCreatureTree` 0x00686C10, `KDCreatureTree` 0x00685B50, `RemoveCreature` 0x0067B4F0): a sphere
+/// query answers from the tree built at the frame's start, but each creature is measured where it stands now, and one
+/// that left the area since is not met. Exact.
+#[test]
+#[ignore = "the creature tree's leaf must hold the creature, measured where it stands now, and be cleared as it leaves: today it keeps the place of the build and the creature that left"]
+fn a_sphere_query_measures_each_creature_where_it_stands_now_and_never_meets_one_that_left() {
+    let (mut w, hero, a, b) = two_areas();
+    let walker = w.add(ObjectType::Creature, "c", "c", a, Vec3::ZERO);
+    let leaver = w.add(ObjectType::Creature, "c", "c", a, Vec3::new(1.0, 0.0, 0.0));
+    w.get_mut(hero).unwrap().position = Vec3::new(100.0, 0.0, 0.0);
+    crate::game::combat::perception::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| {
+        crate::world::rooms::RoomMask::ALL
+    });
+    w.get_mut(walker).unwrap().position = Vec3::new(50.0, 0.0, 0.0);
+    script_moves(&mut w, leaver, b);
+    let met =
+        crate::game::combat::perception::creatures_near(&w, a, crate::world::rooms::RoomMask::ALL, Vec3::ZERO, 5.0);
+    assert!(met.is_empty(), "met {met:?}");
+}
+
+/// Property 9 (`CCModule::ForScript_DoAreaTransition` 0x00600A40, the loading mode's 0x006C7080): a tag no area has answers
+/// 0 and asks nothing; the area the controlled creature is in answers 1 and the load drops it; another area answers 1
+/// and is asked for. Exact.
+#[test]
+fn do_area_transition_answers_by_the_tag_and_drops_the_area_the_party_is_in() {
+    let (mut w, hero, _, _) = two_areas();
+    let go = |w: &mut World, tag: &str| call(w, hero, DO_AREA_TRANSITION, &[text(tag), text("wp")]);
+    assert_eq!(go(&mut w, "nowhere"), [Value::Int(0)]);
+    assert_eq!(w.area_transition, None);
+    assert_eq!(go(&mut w, "a"), [Value::Int(1)]);
+    assert!(
+        crate::world::transition::is_current_area(Some("a"), "a"),
+        "the load drops it"
+    );
+    assert_eq!(go(&mut w, "b"), [Value::Int(1)]);
+    assert_eq!(w.area_transition, Some(("b".into(), "wp".into())));
+}
