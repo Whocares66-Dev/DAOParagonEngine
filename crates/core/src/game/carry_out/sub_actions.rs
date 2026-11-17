@@ -473,3 +473,282 @@ const SUBACTION_FLY: u32 = 47;
 /// The effect's pose (51, `ExecuteEffectStart` 0x00742B70).
 const SUBACTION_EXECUTE_EFFECT: u32 = 51;
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A runner's side that answers each run from a script: the steps it ran with the time spent at each run, and, where
+    /// asked, a clear or a carrier's success made during a run.
+    struct Scripted {
+        world: World,
+        object: u32,
+        answers: Vec<Answer>,
+        ran: Vec<(u32, i32)>,
+        during: Option<During>,
+    }
+
+    /// What a run does to the command besides answering.
+    #[derive(Clone, Copy)]
+    enum During {
+        /// A script's hard clear ends the command.
+        Clear,
+        /// The command's carrier tells its success ([`World::complete`]).
+        CarrierDone,
+    }
+
+    impl Runs for Scripted {
+        fn world(&mut self) -> &mut World {
+            &mut self.world
+        }
+
+        fn run(&mut self, entry: &mut Entry) -> Answer {
+            self.ran.push((entry.action.number(), entry.spent_ms));
+            match self.during.take() {
+                Some(During::Clear) => {
+                    self.world.clear_current_command(self.object, true, false);
+                }
+                Some(During::CarrierDone) => self.world.complete(self.object, crate::game::commands::SUCCESSFUL),
+                None => {}
+            }
+            if self.answers.is_empty() {
+                Answer::GoingOn
+            } else {
+                self.answers.remove(0)
+            }
+        }
+    }
+
+    /// An owner with a command under way whose list is `entries`, its handlers answering `answers` in turn.
+    fn scripted(entries: Vec<Entry>, answers: Vec<Answer>) -> Scripted {
+        let mut world = World::default();
+        let object = world.hero();
+        let o = world.get_mut(object).expect("the hero");
+        o.current = Some(CommandData {
+            id: 1,
+            kind: WAIT,
+            ..CommandData::default()
+        });
+        o.sub_actions = SubActionList::of(entries);
+        Scripted {
+            world,
+            object,
+            answers,
+            ran: Vec::new(),
+            during: None,
+        }
+    }
+
+    /// A wait of `ms` with that length already taken (0: untimed, its first run not yet made).
+    fn wait(ms: i32, length_ms: i32) -> Entry {
+        Entry {
+            length_ms,
+            ..Entry::new(SubAction::Wait { ms }, false)
+        }
+    }
+
+    /// A draw or sheathe as a Sheathing's start adds it.
+    fn draw() -> Entry {
+        Entry::new(SubAction::DrawOrSheathe { begun: false }, true)
+    }
+
+    /// The types of the steps left on the owner's list.
+    fn left(s: &Scripted) -> Vec<u32> {
+        s.world
+            .get(s.object)
+            .expect("the hero")
+            .sub_actions
+            .entries()
+            .iter()
+            .map(|e| e.action.number())
+            .collect()
+    }
+
+    /// The runner's rules (`CCObject::RunCurrentCommand` 0x0073CB60), each a named case: the list, the handlers' answers
+    /// and the step's milliseconds; what ran (each step's type and its time spent as it ran), what is left, the answer.
+    #[test]
+    fn the_runner_takes_the_lists_front_for_the_steps_time() {
+        struct Case {
+            name: &'static str,
+            list: Vec<Entry>,
+            answers: Vec<Answer>,
+            step_ms: i32,
+            ran: Vec<(u32, i32)>,
+            left: Vec<u32>,
+            answer: Answer,
+        }
+        let nearly_out = |spent_ms| Entry {
+            spent_ms,
+            ..wait(500, 500)
+        };
+        let cases = [
+            Case {
+                name: "a step of no time runs nothing",
+                list: vec![wait(0, 0), draw()],
+                answers: vec![Answer::Done, Answer::Done],
+                step_ms: 0,
+                ran: vec![],
+                left: vec![36, 48],
+                answer: Answer::Done,
+            },
+            Case {
+                name: "a step going on stays at the front and nothing behind it runs",
+                list: vec![wait(500, 500), draw()],
+                answers: vec![Answer::GoingOn],
+                step_ms: 100,
+                ran: vec![(36, 100)],
+                left: vec![36, 48],
+                answer: Answer::GoingOn,
+            },
+            Case {
+                name: "an untimed step has no time counted against it",
+                list: vec![wait(500, 0)],
+                answers: vec![Answer::GoingOn],
+                step_ms: 100,
+                ran: vec![(36, 0)],
+                left: vec![36],
+                answer: Answer::GoingOn,
+            },
+            Case {
+                name: "a timed step is counted never past its length",
+                list: vec![nearly_out(450)],
+                answers: vec![Answer::GoingOn],
+                step_ms: 100,
+                ran: vec![(36, 500)],
+                left: vec![36],
+                answer: Answer::GoingOn,
+            },
+            Case {
+                name: "a done step leaves the list and the next runs with the time it left",
+                list: vec![nearly_out(450), draw()],
+                answers: vec![Answer::Done, Answer::GoingOn],
+                step_ms: 100,
+                ran: vec![(36, 500), (48, 0)],
+                left: vec![48],
+                answer: Answer::GoingOn,
+            },
+            Case {
+                name: "a done step that took the whole step leaves the next for the owner's next step",
+                list: vec![nearly_out(400), draw()],
+                answers: vec![Answer::Done, Answer::GoingOn],
+                step_ms: 100,
+                ran: vec![(36, 500)],
+                left: vec![48],
+                answer: Answer::Done,
+            },
+            Case {
+                name: "the last step done empties the list",
+                list: vec![wait(0, 0)],
+                answers: vec![Answer::Done],
+                step_ms: 100,
+                ran: vec![(36, 0)],
+                left: vec![],
+                answer: Answer::Done,
+            },
+            Case {
+                name: "a failure is answered at once and nothing behind it runs",
+                list: vec![wait(0, 0), draw()],
+                answers: vec![Answer::Failed(-1)],
+                step_ms: 100,
+                ran: vec![(36, 0)],
+                left: vec![48],
+                answer: Answer::Failed(-1),
+            },
+            Case {
+                name: "an empty list answers done",
+                list: vec![],
+                answers: vec![],
+                step_ms: 100,
+                ran: vec![],
+                left: vec![],
+                answer: Answer::Done,
+            },
+        ];
+        for case in cases {
+            let mut s = scripted(case.list, case.answers);
+            let object = s.object;
+            let answer = run_current_command(&mut s, object, case.step_ms);
+            assert_eq!(s.ran, case.ran, "{}", case.name);
+            assert_eq!(left(&s), case.left, "{}", case.name);
+            assert_eq!(answer, case.answer, "{}", case.name);
+        }
+    }
+
+    /// `ReleaseSubActions` (0x00745B10) under a run: a clear that ends the command while a step runs ends the walk with
+    /// nothing more for the step to end, and the step does not come back; a carrier's success lets the list go and the
+    /// command is done, its owner's next step ending it.
+    #[test]
+    fn a_list_let_go_under_a_run_does_not_take_its_step_back() {
+        let mut s = scripted(vec![wait(500, 500), draw()], vec![Answer::GoingOn]);
+        s.during = Some(During::Clear);
+        let object = s.object;
+        assert_eq!(run_current_command(&mut s, object, 100), Answer::GoingOn);
+        let o = s.world.get(object).expect("the hero");
+        assert!(o.current.is_none() && o.sub_actions.is_empty());
+        assert_eq!(o.previous.as_ref().map(|c| c.id), Some(1));
+        let mut s = scripted(vec![wait(500, 500), draw()], vec![Answer::GoingOn]);
+        s.during = Some(During::CarrierDone);
+        assert_eq!(run_current_command(&mut s, object, 100), Answer::Done);
+        assert!(s.world.finished(object), "under way with an empty list");
+    }
+
+    /// The soft clear's question (`ClearCurrentCommand` 0x0073C730 at 0x0073C76D..0x0073C77F), named cases: an empty
+    /// list gives way, else the running step's byte, else the front's.
+    #[test]
+    fn a_soft_clear_reads_the_running_step_or_else_the_front() {
+        let mut running = SubActionList::of(vec![draw(), wait(0, 0)]);
+        assert!(running.take_front().is_some_and(|e| e.uninterruptible));
+        let cases = [
+            ("an empty list", SubActionList::default(), true),
+            (
+                "a front that gives way",
+                SubActionList::of(vec![wait(0, 0), draw()]),
+                true,
+            ),
+            (
+                "a front that does not",
+                SubActionList::of(vec![draw(), wait(0, 0)]),
+                false,
+            ),
+            ("a running step that does not, one that does behind it", running, false),
+        ];
+        for (name, list, gives_way) in cases {
+            assert_eq!(list.front_gives_way(), gives_way, "{name}");
+        }
+    }
+
+    /// The starts' steps (`CSSubActionHandler::Initialize` 0x00747480's starts), named cases: a Wait's one wait, a
+    /// Sheathing's wait then its draw (byte 1), an attack's first step giving way, a weapon switch's not, and an equip
+    /// adding nothing.
+    #[test]
+    fn a_start_puts_its_commands_steps_on_the_list() {
+        use crate::game::commands::{ATTACK, EQUIP_ITEM, SWITCH_WEAPON_SETS};
+        let mut world = World::default();
+        let hero = world.hero();
+        world.get_mut(hero).expect("the hero").kind = ObjectType::Creature;
+        let of = |kind, ints: Vec<i32>| CommandData {
+            kind,
+            ints,
+            ..CommandData::default()
+        };
+        let steps = |c: &CommandData| -> Vec<(u32, bool)> {
+            started(&world, hero, c)
+                .iter()
+                .map(|e| (e.action.number(), e.uninterruptible))
+                .collect()
+        };
+        let cases = [
+            ("a wait", of(WAIT, vec![500]), vec![(36, false)]),
+            (
+                "a sheathing",
+                of(SHEATHING, vec![1, 500]),
+                vec![(36, false), (48, true)],
+            ),
+            ("an attack", of(ATTACK, vec![]), vec![(4, false)]),
+            ("a weapon switch", of(SWITCH_WEAPON_SETS, vec![]), vec![(22, true)]),
+            ("an equip", of(EQUIP_ITEM, vec![]), vec![]),
+        ];
+        for (name, command, expected) in cases {
+            assert_eq!(steps(&command), expected, "{name}");
+        }
+    }
+}

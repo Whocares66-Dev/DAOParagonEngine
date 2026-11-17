@@ -1028,7 +1028,6 @@ fn p2_a_static_command_under_way_survives_every_script_clear_and_ends_by_its_own
 /// the command's type; each start adds its first sub-action with the byte 0: an attack's approach at 0x007431E3, a
 /// turn's at 0x00742254): a soft clear ends an attack still approaching and a turn still turning with -2.
 #[test]
-#[ignore = "closed by the reshape: the soft clear reads the front sub-action's byte, which needs the sub-action list (queue.rs interruptible is a table by command type)"]
 fn p2_a_soft_clear_ends_any_command_whose_front_sub_action_is_interruptible() {
     // An attack walking to a target out of reach.
     let (mut s, c, target) = duel();
@@ -1088,7 +1087,6 @@ fn p3_a_queued_command_is_not_current_until_the_owners_next_step() {
 /// `CCObject::StepCommands` 0x0073D320 then finds no command under way and starts the queue's head): the command behind
 /// a cleared attack is started at the owner's next step.
 #[test]
-#[ignore = "closed by the reshape: a cleared attack's carrier (Carrying::attack, an AttackState outside any list) takes the owner's next step to let go, so the next command starts a step late"]
 fn p3_the_command_behind_a_cleared_attack_starts_at_the_owners_next_step() {
     let (mut s, c, target) = duel();
     let attack = s.cmd(c, COMMAND_ATTACK, &[O(target), I(1)]).remove(0);
@@ -1183,7 +1181,6 @@ fn p3_a_start_that_adds_no_sub_action_is_current_one_step_and_ends_with_success(
 /// `Commands::MoveToLocationStart` 0x00745630 adds its sub-actions only through the owner's creature cast): a
 /// placeable's move is started at its step, is current for that step, and ends with result 1 at the next.
 #[test]
-#[ignore = "closed by the reshape: frame::object_update ends a finished command of an object that is no creature and starts none; the one runner must step every object's queue"]
 fn p3_a_move_by_an_object_that_is_no_creature_ends_with_success_at_its_next_step() {
     let mut s = Stage::new();
     let chest = s.w.add(ObjectType::Placeable, "chest", "chest", s.area, Vec3::ZERO);
@@ -1263,7 +1260,6 @@ fn p4_a_failing_sub_action_ends_the_command_in_that_step_with_its_answer() {
 /// `ForScript_IsDead` names; `CCObject::StepCommands` 0x0073D320 and `CCCreature::Update` 0x006BE4B0 have no test of the
 /// owner's death): a dead creature's wait is started at its step and fails with -1 in that step.
 #[test]
-#[ignore = "closed by the reshape: step_commands returns at its head for a dead creature (carry_out/step.rs), where the exe's step runs the wait's handler, which answers -1"]
 fn p4_a_dead_owners_wait_fails_with_minus_one_at_its_first_step() {
     let (mut s, c) = alone();
     let wait = s.wait(c, 5.0);
@@ -1461,26 +1457,43 @@ fn p7_a_wait_counts_the_owners_timer_steps_from_the_step_after_its_first() {
 }
 
 /// Property 7 (`Commands::SheathingStart` 0x007429F0: the wait takes the command's int 1 as its milliseconds, then the
-/// draw; `CCObject::RunCurrentCommand` 0x0073CB60 calls what follows a sub-action that answered 1 in the same step): the
-/// draw behind a wait of 500 ms begins in the step in which the owner's timer steps reach 500, and not before.
+/// draw; `CCObject::RunCurrentCommand` 0x0073CB60 calls what follows a sub-action that answered 1 in the same step with
+/// the time it left, and none while the time used is not below the step's, `CMP EBP, EDX / JNC` at 0x0073CBEC): the draw
+/// behind a wait of 500 ms begins in the step in which the owner's timer steps pass 500 when the wait leaves some of that
+/// step, and in the step after when the wait takes all of it.
 #[test]
 fn p7_what_follows_a_wait_runs_in_the_step_the_wait_runs_out() {
-    let (mut s, c) = alone();
-    // As the engine queues a draw with a delay (`CCCreature::EnterCombat` 0x006ABA40): int 0 the draw, int 1 the ms.
-    s.w.add_command(
-        c,
-        CommandData {
-            kind: SHEATHING,
-            ints: vec![1, 500],
-            ..CommandData::default()
-        },
-    );
-    s.frame(250.0);
-    assert!(s.bodies[&c].sheathed.is_empty(), "not at the start");
-    s.frame(250.0);
+    /// The Sheathing with a wait, as the engine queues a draw with a delay (`CCCreature::EnterCombat` 0x006ABA40): int 0
+    /// the draw, int 1 the ms.
+    const WAIT_MS: i32 = 500;
+    fn drawing(step_ms: f32) -> (Stage, u32) {
+        let (mut s, c) = alone();
+        s.w.add_command(
+            c,
+            CommandData {
+                kind: SHEATHING,
+                ints: vec![1, WAIT_MS],
+                ..CommandData::default()
+            },
+        );
+        // The step that starts the command counts nothing of the wait.
+        s.frame(step_ms);
+        assert!(s.bodies[&c].sheathed.is_empty(), "not at the start");
+        (s, c)
+    }
+    // Steps of 300 ms: the wait's 500 are reached 200 ms into the third step, and the draw runs in it.
+    let (mut s, c) = drawing(300.0);
+    s.frame(300.0);
     assert!(s.bodies[&c].sheathed.is_empty(), "not within the wait");
-    s.frame(250.0);
+    s.frame(300.0);
     assert_eq!(s.bodies[&c].sheathed.len(), 1, "in the step the wait runs out");
+    // Steps of 250 ms: the third step's whole time goes to the wait, and the draw runs at the fourth.
+    let (mut s, c) = drawing(250.0);
+    s.frame(250.0);
+    s.frame(250.0);
+    assert!(s.bodies[&c].sheathed.is_empty(), "the wait took the whole step");
+    s.frame(250.0);
+    assert_eq!(s.bodies[&c].sheathed.len(), 1, "at the step after");
 }
 
 /// Property 7 (`CCObject::RunCurrentCommand` 0x0073CB60: a sub-action is called only while the time used is below the
@@ -1608,7 +1621,6 @@ fn p10_a_wait_saved_under_way_goes_on_for_what_was_left_of_it() {
 /// list. Here an attack saved on its approach, its list the approach and the command's own step (`Commands::AttackStart`
 /// 0x00742FD0).
 #[test]
-#[ignore = "closed by the reshape: a save writes the sub-action list as it is; today live_subactions knows a wait and an animation and saved_commands puts any other command back in the queue to begin again"]
 fn p10_a_command_saved_mid_way_comes_back_under_way_with_its_sub_action_list() {
     let (mut s, c, target) = duel();
     let attack = s.cmd(c, COMMAND_ATTACK, &[O(target), I(1)]).remove(0);
