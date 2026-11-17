@@ -218,21 +218,28 @@ pub(crate) struct Heard {
     pub(crate) evades: Vec<(u32, u32)>,
     /// The events the movement's animation was told.
     pub(crate) movement: Vec<ClipEvent>,
+    /// What was asked, in order: "node", "head", "evade", "movement".
+    pub(crate) order: Vec<&'static str>,
     pub(crate) lines: Vec<String>,
 }
 
 impl ClipEventBody for Heard {
     fn show_node(&mut self, object: u32, node: &str, shown: bool) {
+        self.order.push("node");
         self.nodes.push((object, node.to_owned(), shown));
     }
+    /// The model has no head part's node: each part's walk ends at its first.
     fn set_head_node(&mut self, object: u32, node: &str, hidden: bool) -> bool {
+        self.order.push("head");
         self.nodes.push((object, node.to_owned(), !hidden));
-        true
+        false
     }
     fn evade(&mut self, attacker: u32, target: u32) {
+        self.order.push("evade");
         self.evades.push((attacker, target));
     }
     fn movement_animation_hears(&mut self, event: &ClipEvent) {
+        self.order.push("movement");
         self.movement.push(event.clone());
     }
     fn say(&mut self, line: String) {
@@ -286,6 +293,23 @@ impl Stage {
         crate::world::objects::scene::set_visibility_immediate(&mut self.w, o, true);
         crate::world::objects::scene::set_visible(&mut self.w, o, true, 0.0, 0.0);
         assert!(self.w.visible_order().contains(&o), "fixture: listed");
+    }
+
+    /// `o` is taken out of the scene at once: off the client pass's list, a creature's controller not drawn.
+    pub(crate) fn hide(&mut self, o: u32) {
+        crate::world::objects::scene::set_visible(&mut self.w, o, false, 0.0, 0.0);
+        crate::world::objects::scene::set_visibility_immediate(&mut self.w, o, false);
+        assert!(!self.w.visible_order().contains(&o), "fixture: off the list");
+    }
+
+    /// A playhead of `o` crossed a mark of kind `id` (the number in a clip's file) with `text`.
+    pub(crate) fn raise(&mut self, o: u32, id: u32, text: &str) {
+        self.w.clip_events.raise(ClipEvent {
+            owner: o,
+            kind: ClipEventKind::of(id),
+            clip: Arc::from(""),
+            text: text.to_owned(),
+        });
     }
 
     /// `o`'s events go to a [`recorder`] with `tail`.

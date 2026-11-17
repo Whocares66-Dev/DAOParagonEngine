@@ -44,8 +44,12 @@ const SWING: f32 = CLIP - CLIP / 5.0;
 const DURATION: f32 = 1.25;
 /// A hit, as the scripts' COMBAT_RESULT_HIT.
 const HIT: i32 = 1;
-/// The id of the clip's attack-impact event (`CCCreature::OnAnimationEvent` 0x006C0BF0, its case for id 1).
+/// The id of the clip's attack-impact event (`CCCreature::OnAnimationEvent` 0x006C0BF0, its case for id 1), and of
+/// its impact-reaction event (its case for id 2).
 const EVENT_ATTACK_IMPACT: u32 = 1;
+const EVENT_ATTACK_IMPACT_REACTION: u32 = 2;
+/// The time of the reaction event in a test's clip that has one, seconds.
+const REACTION: f32 = 0.5;
 /// The most frames a test waits for a stage of the attack.
 const MOST_FRAMES: usize = 100;
 /// The effect type of a death (`CGameEffect::CGameEffect(effect, 7)` in `Commands::DeathblowStart` 0x00745E10).
@@ -471,6 +475,64 @@ fn p4_the_impact_carries_the_record_as_it_stands_at_the_event() {
     until(&mut s, began, IMPACT + FRAME_MS / 1000.0);
     let raised: Vec<i32> = impacts(&mut s).iter().map(|(_, e)| e.ints[0]).collect();
     assert_eq!(raised, [RESULT_MISS]);
+}
+
+/// Property 4 (the blow is raised by the clip's impact event alone, `CCCreature::OnAnimationEvent` 0x006C0BF0's case
+/// 1; `CSSubActionHandler::Swing` 0x007A87C0 raises none): a swing whose clip has no impact event runs its time and
+/// ends with success, and no ATTACK_IMPACT is raised.
+#[test]
+fn p4_a_swing_whose_clip_has_no_impact_event_strikes_nothing() {
+    let (mut s, a, t) = fight(CLOSE);
+    s.fighters.get_mut(&a).unwrap().marks.clear();
+    answers(&mut s, a, HIT, 0);
+    attack(&mut s, a, t, 0);
+    until_swing(&mut s, a);
+    until_ended(&mut s, a);
+    s.frames(2);
+    assert!(impacts(&mut s).is_empty());
+    assert_eq!(result_heard(&mut s, a), SUCCESSFUL);
+}
+
+/// Property 4 with animation's property 7 (`ClientAIMaster::Update` 0x0064A2D0 hands events out to the objects on
+/// its shown list and drops the rest, 0x0064A4A1): an attacker out of the scene hears none of its clip's events, so
+/// its swing strikes nothing.
+#[test]
+fn p4_an_attacker_that_is_not_shown_strikes_nothing() {
+    let mut s = Stage::new();
+    s.data = Some(&crate::world::game::HUMAN_SPACES);
+    let a = s.creature(HERE);
+    let t = s.creature(HERE + Vec3::X * CLOSE);
+    s.fighters.insert(a, body(HERE));
+    s.hide(a);
+    answers(&mut s, a, HIT, 0);
+    attack(&mut s, a, t, 0);
+    until_swing(&mut s, a);
+    until_ended(&mut s, a);
+    s.frames(2);
+    assert!(impacts(&mut s).is_empty());
+}
+
+/// Property 4's other event (`CCCreature::OnAttackImpactReactionEvent` 0x006AB040, the switch's case 2): at the
+/// clip's reaction event a hand whose record is a miss asks its target's evade, once; a hit asks none.
+#[test]
+fn p4_the_clips_reaction_event_asks_the_evade_of_a_miss_target() {
+    for (result, evades) in [(RESULT_MISS, 1), (HIT, 0)] {
+        let (mut s, a, t) = fight(CLOSE);
+        s.fighters
+            .get_mut(&a)
+            .unwrap()
+            .marks
+            .insert(ATTACK_SWING, vec![(REACTION, EVENT_ATTACK_IMPACT_REACTION, "")]);
+        answers(&mut s, a, result, 0);
+        attack(&mut s, a, t, 0);
+        let began = until_swing(&mut s, a);
+        until(&mut s, began, REACTION + 2.0 * FRAME_MS / 1000.0);
+        let asked: Vec<(u32, u32)> = s.heard.evades.clone();
+        assert_eq!(asked.len(), evades, "{result}");
+        assert!(asked.iter().all(|&pair| pair == (a, t)));
+        until_ended(&mut s, a);
+        assert_eq!(s.heard.evades.len(), evades, "once");
+    }
 }
 
 /// Property 4 (`CCCreature::RaiseAttackImpact` 0x006A6080 returns at once for a record whose result is 0;

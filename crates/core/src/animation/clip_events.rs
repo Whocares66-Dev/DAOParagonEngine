@@ -346,3 +346,175 @@ fn object_reader(f: &mut Functions<'_>, event: &ClipEvent) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ClipEventKind;
+    use crate::game::commands::contract_tests::{FRAME_MS, Stage};
+    use crate::math::Vec3;
+    use crate::world::state::object::ObjectType;
+
+    /// The numbers a clip's file holds for the marks the tests raise (events.gda).
+    const FOOTSTEP: u32 = 17;
+    const DECAPITATE: u32 = 28;
+    const CONTROLLER_ON: u32 = 36;
+    const VFX_INSTANT: u32 = 38;
+    const HIDE_NODE: u32 = 39;
+    const SHOW_NODE: u32 = 40;
+    /// A row of the visual effects' table, as a VFXInstant mark's text names one.
+    const EFFECT_ROW: &str = "1014";
+
+    /// A creature that is shown: on the client pass's list.
+    fn shown_creature(s: &mut Stage) -> u32 {
+        let c = s.creature(Vec3::ZERO);
+        s.show(c);
+        c
+    }
+
+    /// The nodes hidden and shown so far, by name.
+    fn nodes(s: &Stage) -> Vec<(u32, &str, bool)> {
+        s.heard
+            .nodes
+            .iter()
+            .map(|(o, n, shown)| (*o, n.as_str(), *shown))
+            .collect()
+    }
+
+    /// A clip file's number is a kind as it is raised and the same number again for the body's readers.
+    #[test]
+    fn a_clip_files_number_turns_into_its_kind_and_back() {
+        for id in 0..64 {
+            assert_eq!(ClipEventKind::of(id).id(), id);
+        }
+        assert_eq!(ClipEventKind::of(1), ClipEventKind::AttackImpact);
+        assert_eq!(ClipEventKind::of(37), ClipEventKind::AttackerAttach);
+        assert_eq!(ClipEventKind::of(FOOTSTEP), ClipEventKind::Other(FOOTSTEP));
+    }
+
+    /// An event is a frame old when it is heard: raised after one frame's update, it is handed out in the next
+    /// frame's client pass (`ClientAIMaster::Update` 0x0064A2D0 before the level pass), and once
+    /// (`CCObject::DispatchAnimationEvents` 0x0069A600 takes it off the list).
+    #[test]
+    fn an_event_is_heard_in_the_frame_after_it_was_raised_and_once() {
+        let mut s = Stage::new();
+        let c = shown_creature(&mut s);
+        s.raise(c, HIDE_NODE, "hood");
+        assert!(s.heard.nodes.is_empty(), "raised, not yet heard");
+        s.frame(FRAME_MS);
+        assert_eq!(nodes(&s), [(c, "hood", false)]);
+        s.frame(FRAME_MS);
+        assert_eq!(s.heard.nodes.len(), 1, "heard once");
+    }
+
+    /// One object's events come to it in the order they were raised (`TakeEventsFor` 0x0080F380 keeps the list's
+    /// order), and the objects are served in the shown list's order, whoever's event was raised first.
+    #[test]
+    fn events_are_handed_out_object_by_object_in_the_shown_lists_order_each_objects_in_the_order_raised() {
+        let mut s = Stage::new();
+        let (first, second) = (shown_creature(&mut s), shown_creature(&mut s));
+        s.raise(second, HIDE_NODE, "a");
+        s.raise(first, HIDE_NODE, "b");
+        s.raise(second, SHOW_NODE, "c");
+        s.raise(first, SHOW_NODE, "d");
+        s.frame(FRAME_MS);
+        assert_eq!(
+            nodes(&s),
+            [
+                (first, "b", false),
+                (first, "d", true),
+                (second, "a", false),
+                (second, "c", true)
+            ]
+        );
+    }
+
+    /// An owner that is not on the shown list at the pass never hears its event: the pass drops what nobody took
+    /// (`ClearEvents` 0x0080E3A0, the call at 0x0064A4A1), so being shown a frame later is too late.
+    #[test]
+    fn an_owner_not_shown_at_the_pass_never_hears_its_event() {
+        let mut s = Stage::new();
+        let c = s.creature(Vec3::ZERO);
+        s.hide(c);
+        s.raise(c, HIDE_NODE, "hood");
+        s.frame(FRAME_MS);
+        assert!(s.heard.nodes.is_empty());
+        assert_eq!(s.w.clip_events.waiting(), 0, "dropped at the pass's end");
+        s.show(c);
+        s.frame(FRAME_MS);
+        assert!(s.heard.nodes.is_empty());
+    }
+
+    /// While the world's clocks are stopped the pass hands nothing out and drops nothing (the paused branch returns
+    /// first, 0x0064A30B): the event waits and is heard in the first pass after the clocks run again.
+    #[test]
+    fn while_the_clocks_are_stopped_an_event_waits_and_is_heard_when_they_run_again() {
+        let mut s = Stage::new();
+        let c = shown_creature(&mut s);
+        s.raise(c, HIDE_NODE, "hood");
+        s.w.set_paused(true);
+        s.frame(FRAME_MS);
+        assert!(s.heard.nodes.is_empty());
+        assert_eq!(s.w.clip_events.waiting(), 1, "kept");
+        s.w.set_paused(false);
+        s.frame(FRAME_MS);
+        assert_eq!(nodes(&s), [(c, "hood", false)]);
+    }
+
+    /// `CCCreature::OnAnimationEvent` 0x006C0BF0: after the reader of its kind every event of a drawn creature is
+    /// told to its movement's animation (0x006A05B0), an event with no reader of its own too.
+    #[test]
+    fn a_creatures_event_goes_to_the_reader_of_its_kind_and_then_to_its_movements_animation() {
+        let mut s = Stage::new();
+        let c = shown_creature(&mut s);
+        s.raise(c, HIDE_NODE, "hood");
+        s.raise(c, FOOTSTEP, "");
+        s.frame(FRAME_MS);
+        assert_eq!(s.heard.order, ["node", "movement", "movement"]);
+        let told: Vec<ClipEventKind> = s.heard.movement.iter().map(|e| e.kind).collect();
+        assert_eq!(told, [ClipEventKind::HideNode, ClipEventKind::Other(FOOTSTEP)]);
+    }
+
+    /// An event no reader of the creature's takes goes on to the reader every object has (0x006C0D2E,
+    /// `CCObject::OnAnimationEvent` 0x00694EE0): a VFXInstant mark makes the creature's instant visual effect of the
+    /// row its text names.
+    #[test]
+    fn an_event_no_reader_of_the_creatures_takes_goes_to_the_reader_every_object_has() {
+        let mut s = Stage::new();
+        let c = shown_creature(&mut s);
+        s.raise(c, VFX_INSTANT, EFFECT_ROW);
+        s.frame(FRAME_MS);
+        let made: Vec<u32> = s.w.instant_visuals.iter().map(|(on, _)| *on).collect();
+        assert_eq!(made, [c]);
+    }
+
+    /// An object that is no creature has the one reader every object has: a VFXInstant mark makes its effect, a mark
+    /// only a creature reads does nothing, and nothing is told to a movement's animation.
+    #[test]
+    fn an_object_that_is_no_creature_hears_only_what_every_object_reads() {
+        let mut s = Stage::new();
+        let p = s.w.add(ObjectType::Placeable, "p", "", s.area, Vec3::ZERO);
+        s.show(p);
+        s.raise(p, HIDE_NODE, "lid");
+        s.raise(p, VFX_INSTANT, EFFECT_ROW);
+        s.frame(FRAME_MS);
+        assert!(s.heard.order.is_empty());
+        assert_eq!(s.w.instant_visuals.len(), 1);
+    }
+
+    /// The creature's readers that change the game's own state (the cases of 0x006C0BF0's switch): a Decapitate mark
+    /// makes the creature headless and asks its head parts' nodes of the body (`OnDecapitateEvent` 0x006AAC20); a
+    /// controller-on mark counts the creature's controller in again (`EnableControllerCollision` 0x006A0E10).
+    #[test]
+    fn a_mark_changes_the_creature_as_the_reader_of_its_kind_says() {
+        let mut s = Stage::new();
+        let c = shown_creature(&mut s);
+        crate::ai::movement::disable_controller_collision(&mut s.w, c);
+        s.raise(c, DECAPITATE, "");
+        s.raise(c, CONTROLLER_ON, "");
+        s.frame(FRAME_MS);
+        let o = s.w.get(c).unwrap();
+        assert!(o.creature.decapitated);
+        assert!(s.heard.order.contains(&"head"));
+        assert_eq!(crate::ai::movement::interaction_count(o), 1);
+    }
+}
