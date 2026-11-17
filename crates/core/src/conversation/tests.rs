@@ -1564,7 +1564,15 @@ fn first_available_passes_over_an_index_get_line_answers_none_for() {
     let mut scripts = Recorder::default();
     let lines = vec![Some(npc(&[1, 2])), None, Some(npc(&[]))];
     let once = HashSet::new();
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[1, 2], false, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[1, 2],
+        false,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, Some(2));
 }
 
@@ -1584,10 +1592,26 @@ fn first_available_0x007f1100_answers_the_first_available_in_list_order() {
     let lines = vec![Some(npc_if("no")), Some(npc_if("yes")), Some(npc_if("yes"))];
     let once = HashSet::new();
     let mut scripts = Recorder::default();
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1, 2], false, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[0, 1, 2],
+        false,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, Some(1));
     let mut scripts = Recorder::default();
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[2, 1], false, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[2, 1],
+        false,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, Some(2));
 }
 
@@ -1603,9 +1627,25 @@ fn first_available_0x007f1100_passes_over_a_reply() {
     };
     let lines = vec![Some(held), Some(npc(&[]))];
     let once = HashSet::new();
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1], false, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[0, 1],
+        false,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, Some(1));
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0], false, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[0],
+        false,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, None);
 }
 
@@ -1621,7 +1661,15 @@ fn first_available_0x007f1100_runs_no_condition_of_a_reply_or_no_line() {
     };
     let lines = vec![Some(held), None, Some(L::default())];
     let once = HashSet::new();
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1, 2], false, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[0, 1, 2],
+        false,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, Some(2));
     assert!(scripts.log.is_empty(), "{:?}", scripts.log);
 }
@@ -1634,7 +1682,15 @@ fn first_available_0x007f1100_evaluates_nothing_after_the_one_found() {
     let mut scripts = Recorder::default();
     let lines = vec![Some(npc_if("no")), Some(npc_if("yes")), Some(npc_if("no"))];
     let once = HashSet::new();
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1, 2], false, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[0, 1, 2],
+        false,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, Some(1));
     assert_eq!(scripts.ran, ["no", "yes"]);
 }
@@ -1646,11 +1702,27 @@ fn first_available_0x007f1100_answers_none_when_nothing_is_available() {
     let mut scripts = Recorder::default();
     let lines = vec![Some(npc_if("no")), Some(npc_if("missing"))];
     let once = HashSet::new();
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1], false, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[0, 1],
+        false,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, None);
     assert_eq!(scripts.ran, ["no", "missing"]);
     let mut scripts = Recorder::default();
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[], false, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[],
+        false,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, None);
     assert!(scripts.ran.is_empty());
 }
@@ -1667,7 +1739,15 @@ fn first_available_0x007f1100_asks_availability_by_the_candidates_index() {
     };
     let lines = vec![Some(once_line.clone()), Some(once_line)];
     let once = HashSet::from([0]);
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1], false, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[0, 1],
+        false,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, Some(1));
 }
 
@@ -1687,10 +1767,26 @@ fn first_available_reply_0x007f11f0_answers_the_first_available_in_list_order() 
     let lines = vec![Some(reply_if("no")), Some(reply_if("yes")), Some(reply_if("yes"))];
     let once = HashSet::new();
     let mut scripts = Recorder::default();
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1, 2], true, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[0, 1, 2],
+        true,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, Some(1));
     let mut scripts = Recorder::default();
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[2, 1], true, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[2, 1],
+        true,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, Some(2));
 }
 
@@ -1702,9 +1798,25 @@ fn first_available_reply_0x007f11f0_passes_over_an_npc_line() {
     let mut scripts = Recorder::default();
     let lines = vec![Some(npc_if("yes")), Some(reply(&[]))];
     let once = HashSet::new();
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1], true, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[0, 1],
+        true,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, Some(1));
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0], true, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[0],
+        true,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, None);
 }
 
@@ -1720,7 +1832,15 @@ fn first_available_reply_0x007f11f0_runs_no_condition_of_an_npc_line_or_no_line(
     };
     let lines = vec![Some(conditioned("yes", Some(0))), None, Some(plain_reply)];
     let once = HashSet::new();
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1, 2], true, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[0, 1, 2],
+        true,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, Some(2));
     assert!(scripts.log.is_empty(), "{:?}", scripts.log);
 }
@@ -1733,7 +1853,15 @@ fn first_available_reply_0x007f11f0_evaluates_nothing_after_the_one_found() {
     let mut scripts = Recorder::default();
     let lines = vec![Some(reply_if("no")), Some(reply_if("yes")), Some(reply_if("no"))];
     let once = HashSet::new();
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1, 2], true, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[0, 1, 2],
+        true,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, Some(1));
     assert_eq!(scripts.ran, ["no", "yes"]);
 }
@@ -1745,11 +1873,27 @@ fn first_available_reply_0x007f11f0_answers_none_when_nothing_is_available() {
     let mut scripts = Recorder::default();
     let lines = vec![Some(reply_if("no")), Some(reply_if("missing"))];
     let once = HashSet::new();
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[0, 1], true, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[0, 1],
+        true,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, None);
     assert_eq!(scripts.ran, ["no", "missing"]);
     let mut scripts = Recorder::default();
-    let found = first_available(&mut world, &mut scripts, 0, &lines, &[], true, &once, 0);
+    let found = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[],
+        true,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(found, None);
     assert!(scripts.ran.is_empty());
 }
@@ -1933,7 +2077,15 @@ fn mark_line_used_this_conversation_0x007f1640_advance_marks_a_reply_whose_actio
     let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, Some(1), false);
     assert_eq!(next, None);
     assert!(once.contains(&1));
-    let offered = first_available(&mut world, &mut scripts, 0, &lines, &[1], true, &once, 0);
+    let offered = first_available(
+        &mut world,
+        &mut scripts,
+        0,
+        &lines,
+        &[1],
+        true,
+        Said { once: &once, passed: 0 },
+    );
     assert_eq!(offered, None);
 }
 

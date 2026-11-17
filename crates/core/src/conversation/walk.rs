@@ -25,7 +25,7 @@
 use super::ambient::AmbientDialogs;
 use super::dialogue_mode::{self, Screen};
 use super::file::{ConversationFile, FileLine, line_at};
-use super::line_rules::{self, first_available, is_line_available, passed_over, run_action, spoken, switch};
+use super::line_rules::{self, Said, first_available, is_line_available, passed_over, run_action, spoken, switch};
 use super::participants::{Participants, erase, release_effects};
 use super::{Files, Scripts, tags};
 use crate::math::Vec3;
@@ -570,10 +570,26 @@ pub fn advance(
     let reply = match reply {
         Some(reply) => reply,
         None if !ambient => {
-            return first_available(world, scripts, owner, lines, &left.children, false, once, passed);
+            return first_available(
+                world,
+                scripts,
+                owner,
+                lines,
+                &left.children,
+                false,
+                Said { once, passed },
+            );
         }
         None => {
-            let reply = first_available(world, scripts, owner, lines, &left.children, true, once, passed)?;
+            let reply = first_available(
+                world,
+                scripts,
+                owner,
+                lines,
+                &left.children,
+                true,
+                Said { once, passed },
+            )?;
             switch(world, owner, left, false);
             reply
         }
@@ -583,7 +599,7 @@ pub fn advance(
     if !run_action(world, scripts, owner, &r.action, ambient) {
         return None;
     }
-    first_available(world, scripts, owner, lines, &r.children, false, once, passed)
+    first_available(world, scripts, owner, lines, &r.children, false, Said { once, passed })
 }
 
 /// What `Conversation::Start`'s probe (0x007F2210 with +0x40 = -1) found.
@@ -614,7 +630,15 @@ pub fn probe_start(
     passed: &mut u32,
     empty: impl Fn(u32) -> bool,
 ) -> StartProbe {
-    let Some(mut at) = first_available(world, scripts, owner, lines, starts, false, once, *passed) else {
+    let Some(mut at) = first_available(
+        world,
+        scripts,
+        owner,
+        lines,
+        starts,
+        false,
+        Said { once, passed: *passed },
+    ) else {
         return StartProbe::Refused;
     };
     loop {

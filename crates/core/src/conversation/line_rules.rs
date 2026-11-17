@@ -99,7 +99,14 @@ pub fn is_line_available(
 /// The first of `candidates` of the kind wanted (a reply with `player`, else an NPC line) that is available (`FirstAvailable`
 /// 0x007F1100 over a children list; `FirstAvailableStart` 0x007F14D0 over the starting list). The conditions are run in the
 /// list's order up to the first that holds.
-#[allow(clippy::too_many_arguments)]
+/// What the walk has said so far that a line's offer asks: the lines spoken once in this conversation (Visibility 1)
+/// and how many lines were passed over in a row (`Conversation` +0x90).
+#[derive(Clone, Copy)]
+pub struct Said<'a> {
+    pub once: &'a HashSet<u32>,
+    pub passed: u32,
+}
+
 pub fn first_available(
     world: &mut World,
     scripts: &mut dyn Scripts,
@@ -107,12 +114,12 @@ pub fn first_available(
     lines: &[Option<FileLine>],
     candidates: &[u32],
     player: bool,
-    once: &HashSet<u32>,
-    passed: u32,
+    said: Said<'_>,
 ) -> Option<u32> {
     candidates.iter().copied().find(|&i| {
-        line_at(lines, i)
-            .is_some_and(|l| l.player == player && is_line_available(world, scripts, owner, once, passed, i, l))
+        line_at(lines, i).is_some_and(|l| {
+            l.player == player && is_line_available(world, scripts, owner, said.once, said.passed, i, l)
+        })
     })
 }
 
