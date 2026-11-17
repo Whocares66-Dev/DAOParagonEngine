@@ -10,6 +10,8 @@
 
 pub mod combat_anim_table;
 pub mod combat_data;
+#[cfg(test)]
+mod contract_tests;
 pub mod deathblow_start;
 pub mod deathblow_sync_position;
 pub mod line_of_sight;
