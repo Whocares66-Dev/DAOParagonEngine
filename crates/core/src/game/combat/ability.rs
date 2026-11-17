@@ -1528,45 +1528,31 @@ mod tests {
 
     /// `cla_data` (table 3) as `SetClassHasMana` (0x0071A070) reads it: class 1 `BUsesMana` 0, class 2 1, class 3 5, class
     /// 4 no value.
-    struct ClassRows;
-
-    impl Data for ClassRows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (3, "BUsesMana", 1) => Some(0),
-                (3, "BUsesMana", 2) => Some(1),
-                (3, "BUsesMana", 3) => Some(5),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const CLASS_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[(3, "BUsesMana", 1, 0), (3, "BUsesMana", 2, 1), (3, "BUsesMana", 3, 5)],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// `SetClassHasMana` 0x0071A070: the flag is `BUsesMana != 0` (SETNZ at 0x0071A0B2), so any non-zero value has mana,
     /// not only 1.
     #[test]
     fn set_class_has_mana_0x0071a070_a_non_zero_uses_mana_has_mana() {
-        assert!(uses_mana(Some(&ClassRows), 2));
-        assert!(uses_mana(Some(&ClassRows), 3));
+        assert!(uses_mana(Some(&CLASS_ROWS), 2));
+        assert!(uses_mana(Some(&CLASS_ROWS), 3));
     }
 
     /// `SetClassHasMana` 0x0071A070: a class whose `BUsesMana` is 0 has stamina.
     #[test]
     fn set_class_has_mana_0x0071a070_a_zero_uses_mana_has_stamina() {
-        assert!(!uses_mana(Some(&ClassRows), 1));
+        assert!(!uses_mana(Some(&CLASS_ROWS), 1));
     }
 
     /// `SetClassHasMana` 0x0071A070: the value read starts as 0 (0x0071A09D), so a class with no row or no value has stamina;
     /// with no table the flag keeps the stats' constructor's false (0x0071A085 skips the write).
     #[test]
     fn set_class_has_mana_0x0071a070_no_row_or_no_table_has_stamina() {
-        assert!(!uses_mana(Some(&ClassRows), 4));
-        assert!(!uses_mana(Some(&ClassRows), 99));
+        assert!(!uses_mana(Some(&CLASS_ROWS), 4));
+        assert!(!uses_mana(Some(&CLASS_ROWS), 99));
         assert!(!uses_mana(None, 2));
     }
 
@@ -1607,13 +1593,13 @@ mod tests {
         set_class(&mut world, 1.0);
         assert!(!crate::gui::floaty_stats::class_has_mana(
             &world,
-            Some(&ClassRows),
+            Some(&CLASS_ROWS),
             caster
         ));
         set_class(&mut world, 2.0);
         assert!(crate::gui::floaty_stats::class_has_mana(
             &world,
-            Some(&ClassRows),
+            Some(&CLASS_ROWS),
             caster
         ));
         // The can't-pay reason: Arcane Bolt costs more than the caster's 10.
@@ -3069,37 +3055,40 @@ mod target_tests {
 
     /// Fireball's row (a spell, AutoDraw 2), Critical Strike's (a talent, AutoDraw 1) and a talent asking nothing; base item
     /// 16 is a staff (bitm_base `Type` 5), 2 a sword.
-    struct StanceRows;
-
-    impl Data for StanceRows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (TABLE_ABILITIES, "AbilityType", 10_003) => Some(crate::game::combat::abilities::SPELL),
-                (TABLE_ABILITIES, "AutoDraw", 10_003) => Some(2),
-                (TABLE_ABILITIES, "AbilityType", 3) => Some(crate::game::combat::abilities::TALENT),
-                (TABLE_ABILITIES, "AutoDraw", 3) => Some(1),
-                (TABLE_ABILITIES, "AbilityType", 5) => Some(crate::game::combat::abilities::TALENT),
-                (TABLE_ABILITIES, "AutoDraw", 5) => Some(0),
-                (6, "Type", 16) => Some(5),
-                (6, "Type", 2) => Some(2),
-                _ => None,
-            }
-        }
-
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const STANCE_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (
+                TABLE_ABILITIES,
+                "AbilityType",
+                10_003,
+                crate::game::combat::abilities::SPELL,
+            ),
+            (TABLE_ABILITIES, "AutoDraw", 10_003, 2),
+            (
+                TABLE_ABILITIES,
+                "AbilityType",
+                3,
+                crate::game::combat::abilities::TALENT,
+            ),
+            (TABLE_ABILITIES, "AutoDraw", 3, 1),
+            (
+                TABLE_ABILITIES,
+                "AbilityType",
+                5,
+                crate::game::combat::abilities::TALENT,
+            ),
+            (TABLE_ABILITIES, "AutoDraw", 5, 0),
+            (6, "Type", 16, 5),
+            (6, "Type", 2, 2),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     #[test]
     fn a_staff_draws_for_a_spell_alone_and_any_other_hand_goes_by_the_row() {
         let mut world = World::default();
         let hero = creature(&mut world, 0, "hero");
-        let stance = |w: &World, ability| ability_stance(w, &StanceRows, hero, ability);
+        let stance = |w: &World, ability| ability_stance(w, &STANCE_ROWS, hero, ability);
         // Empty hands, and a sword: the row's AutoDraw.
         assert_eq!(stance(&world, 10_003), Some(false));
         assert_eq!(stance(&world, 3), Some(true));
@@ -3152,7 +3141,7 @@ mod target_tests {
     #[test]
     fn get_ability_auto_draw_0x00742f20_a_staff_draws_for_a_spell_whatever_its_row() {
         let (world, hero) = holding(STAFF_BASE, crate::game::items::SLOT_MAIN);
-        assert_eq!(ability_stance(&world, &StanceRows, hero, SPELL_SHEATHES), Some(true));
+        assert_eq!(ability_stance(&world, &STANCE_ROWS, hero, SPELL_SHEATHES), Some(true));
     }
 
     /// A staff in the main hand and an ability of another type give 0 (0x00742F9E falls to 0x00742FC6 with local_8 still 0),
@@ -3160,17 +3149,17 @@ mod target_tests {
     #[test]
     fn get_ability_auto_draw_0x00742f20_a_staff_asks_nothing_for_another_type() {
         let (world, hero) = holding(STAFF_BASE, crate::game::items::SLOT_MAIN);
-        assert_eq!(ability_stance(&world, &StanceRows, hero, TALENT_DRAWS), None);
-        assert_eq!(ability_stance(&world, &StanceRows, hero, TALENT_ASKS_NOTHING), None);
+        assert_eq!(ability_stance(&world, &STANCE_ROWS, hero, TALENT_DRAWS), None);
+        assert_eq!(ability_stance(&world, &STANCE_ROWS, hero, TALENT_ASKS_NOTHING), None);
     }
 
     /// Any other main hand takes the row's AutoDraw (0x00742FAB-0x00742FC6): 1 draws, 2 sheathes, 0 asks nothing.
     #[test]
     fn get_ability_auto_draw_0x00742f20_another_main_hand_takes_the_rows_auto_draw() {
         let (world, hero) = holding(SWORD_BASE, crate::game::items::SLOT_MAIN);
-        assert_eq!(ability_stance(&world, &StanceRows, hero, TALENT_DRAWS), Some(true));
-        assert_eq!(ability_stance(&world, &StanceRows, hero, SPELL_SHEATHES), Some(false));
-        assert_eq!(ability_stance(&world, &StanceRows, hero, TALENT_ASKS_NOTHING), None);
+        assert_eq!(ability_stance(&world, &STANCE_ROWS, hero, TALENT_DRAWS), Some(true));
+        assert_eq!(ability_stance(&world, &STANCE_ROWS, hero, SPELL_SHEATHES), Some(false));
+        assert_eq!(ability_stance(&world, &STANCE_ROWS, hero, TALENT_ASKS_NOTHING), None);
     }
 
     /// An empty main hand skips the type's read (0x00742F4D), its type 0 (local_4 cleared at 0x00742F34): the row's
@@ -3179,23 +3168,23 @@ mod target_tests {
     fn get_ability_auto_draw_0x00742f20_an_empty_main_hand_takes_the_rows_auto_draw() {
         let mut world = World::default();
         let hero = creature(&mut world, 0, "hero");
-        assert_eq!(ability_stance(&world, &StanceRows, hero, SPELL_SHEATHES), Some(false));
-        assert_eq!(ability_stance(&world, &StanceRows, hero, TALENT_DRAWS), Some(true));
+        assert_eq!(ability_stance(&world, &STANCE_ROWS, hero, SPELL_SHEATHES), Some(false));
+        assert_eq!(ability_stance(&world, &STANCE_ROWS, hero, TALENT_DRAWS), Some(true));
     }
 
     /// Only the main hand is asked (`ItemIn(0)`, 0x00742F41-0x00742F46): a staff in the off hand leaves the spell to its row.
     #[test]
     fn get_ability_auto_draw_0x00742f20_a_staff_in_the_off_hand_is_not_asked() {
         let (world, hero) = holding(STAFF_BASE, crate::game::items::SLOT_OFFHAND);
-        assert_eq!(ability_stance(&world, &StanceRows, hero, SPELL_SHEATHES), Some(false));
-        assert_eq!(ability_stance(&world, &StanceRows, hero, TALENT_DRAWS), Some(true));
+        assert_eq!(ability_stance(&world, &STANCE_ROWS, hero, SPELL_SHEATHES), Some(false));
+        assert_eq!(ability_stance(&world, &STANCE_ROWS, hero, TALENT_DRAWS), Some(true));
     }
 
     /// An ability with no AutoDraw in its row gives 0 (local_8 cleared at 0x00742F2D), asking nothing of the weapons.
     #[test]
     fn get_ability_auto_draw_0x00742f20_no_auto_draw_asks_nothing() {
         let (world, hero) = holding(SWORD_BASE, crate::game::items::SLOT_MAIN);
-        assert_eq!(ability_stance(&world, &StanceRows, hero, 999), None);
+        assert_eq!(ability_stance(&world, &STANCE_ROWS, hero, 999), None);
     }
 }
 
@@ -5230,29 +5219,20 @@ mod abilities_tests {
     /// has none, its approach being to melee reach or the point.
     #[test]
     fn use_ability_start_0x00743f50_the_reach_is_the_primary_range_capped_at_60() {
-        struct Ranges;
-        impl Data for Ranges {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-                match (table, column, row) {
-                    (134, "PrimaryRange", 2) => Some(5.0),
-                    (134, "PrimaryRange", 3) => Some(70.0),
-                    (134, "PrimaryRange", 4) => Some(f32::NAN),
-                    _ => None,
-                }
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const RANGES: crate::test_support::Tables = crate::test_support::Tables {
+            floats: &[
+                (134, "PrimaryRange", 2, 5.0),
+                (134, "PrimaryRange", 3, 70.0),
+                (134, "PrimaryRange", 4, f32::NAN),
+            ],
+            ..crate::test_support::Tables::NONE
+        };
         let reach = |range: i32| {
             AbilityRow {
                 range,
                 ..Default::default()
             }
-            .reach(&Ranges)
+            .reach(&RANGES)
         };
         assert_eq!(reach(0), None);
         assert_eq!(reach(2), Some(5.0));

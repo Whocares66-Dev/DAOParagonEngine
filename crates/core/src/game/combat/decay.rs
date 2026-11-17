@@ -1444,19 +1444,9 @@ mod corpse_tests {
     };
 
     /// No tables: every appearance's DecayBehaviour is 0 (it decays).
-    struct NoTables;
-
-    impl crate::world::game::Data for NoTables {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const NO_TABLES: crate::test_support::Tables = crate::test_support::Tables {
+        ..crate::test_support::Tables::NONE
+    };
 
     /// A death effect (duration type 6), its flag 3 (DEATH raised, the effect's +0x54 flags) as given.
     fn death_effect(raised: bool, invalid: bool) -> EffectData {
@@ -1481,7 +1471,7 @@ mod corpse_tests {
         for _ in 0..n {
             w.now += f64::from(seconds);
             let mut f = Functions::new(w);
-            f.data = Some(&NoTables);
+            f.data = Some(&NO_TABLES);
             decay_corpses_shown(&mut f, seconds);
             for id in f.world.update_order() {
                 decay_corpse_hidden(&mut f, id, seconds);

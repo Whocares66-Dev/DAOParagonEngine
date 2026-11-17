@@ -1222,20 +1222,11 @@ mod tests {
     /// 0x006FDA77 and 0x006FDA8E: no table, or one with no rows, makes no action.
     #[test]
     fn load_army_infos_from_gda_0x006fda30_no_table_makes_nothing() {
-        struct Missing;
-        impl crate::world::game::Data for Missing {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const MISSING: crate::test_support::Tables = crate::test_support::Tables {
+            ..crate::test_support::Tables::NONE
+        };
         let mut a = PlotActions::default();
-        a.load_army_infos_from_gda(&Missing);
+        a.load_army_infos_from_gda(&MISSING);
         assert!(a.table.is_empty());
         assert!(loaded(Vec::new()).table.is_empty());
     }

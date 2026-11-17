@@ -2599,20 +2599,10 @@ mod set_active_tests {
     const PLAIN_ABILITY: i32 = 2;
 
     /// The sync table with one row, [`SYNC_ABILITY`]'s.
-    struct SyncRows;
-
-    impl crate::world::game::Data for SyncRows {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            (table == crate::game::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == SYNC_ABILITY)
-                .then_some(0.5)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const SYNC_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[(crate::game::sync::TABLE_SYNC_ABILITIES, "Percentage", SYNC_ABILITY, 0.5)],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// A temporary grab of an ability, with an animation and a priority: sync where the ability has a sync row.
     fn grab(id: i32, ability: i32) -> crate::game::effects::EffectData {
@@ -2639,7 +2629,7 @@ mod set_active_tests {
             let listed = &w.get(c).unwrap().effects;
             listed.iter().filter(|e| !e.invalid).map(|e| e.id).collect::<Vec<_>>()
         };
-        let rows = SyncRows;
+        let rows = SYNC_ROWS;
         let set = |w: &mut World, active: bool| {
             let mut f = crate::scripting::commands::Functions::new(w);
             f.data = Some(&rows);

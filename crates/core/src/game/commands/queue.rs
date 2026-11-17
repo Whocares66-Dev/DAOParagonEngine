@@ -2361,19 +2361,10 @@ mod filter_move_result_tests {
     };
 
     /// commands.gda with every command type respecting hold position.
-    struct Respects;
-
-    impl crate::world::game::Data for Respects {
-        fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
-            (table == TABLE_COMMANDS && column == "RespectHoldPosition").then_some(1)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const RESPECTS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[(TABLE_COMMANDS, "RespectHoldPosition", crate::test_support::ANY, 1)],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// A party member moving on its own (not the player's order), with the party's HoldPositions as given: held where it is
     /// set (`MoveBlockedByHoldPosition` 0x007A2AE0 true), free where it is not.
@@ -2394,7 +2385,7 @@ mod filter_move_result_tests {
     }
 
     fn filter(w: &World, c: u32, result: i32) -> i32 {
-        filter_move_result(w, Some(&Respects), c, result)
+        filter_move_result(w, Some(&RESPECTS), c, result)
     }
 
     /// 0x007A3195 (`TEST ESI, ESI; JZ`): a going-on answer of a held creature becomes -8 (`MOV EAX, 0xfffffff8` at 0x007A31AA).
@@ -2445,26 +2436,13 @@ mod move_blocked_by_hold_position_tests {
     };
 
     /// commands.gda whose `RespectHoldPosition` is 1 for a move to a location and 0 for a wait.
-    struct Rows;
-
-    impl crate::world::game::Data for Rows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != TABLE_COMMANDS || column != "RespectHoldPosition" {
-                return None;
-            }
-            match row {
-                MOVE_TO_LOCATION => Some(1),
-                WAIT => Some(0),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (TABLE_COMMANDS, "RespectHoldPosition", MOVE_TO_LOCATION, 1),
+            (TABLE_COMMANDS, "RespectHoldPosition", WAIT, 0),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// An ACTIVE party member running its own move to a location, the party's HoldPositions set: held.
     fn held() -> (World, u32) {
@@ -2484,7 +2462,7 @@ mod move_blocked_by_hold_position_tests {
     }
 
     fn blocked(w: &World, c: u32) -> bool {
-        move_blocked_by_hold_position(w, Some(&Rows), c)
+        move_blocked_by_hold_position(w, Some(&ROWS), c)
     }
 
     fn disable_movement(w: &mut World, c: u32) {
@@ -2611,26 +2589,13 @@ mod respects_hold_position_tests {
     const NO_ROW: i32 = 200;
 
     /// commands.gda whose `RespectHoldPosition` is 1 for a move to a location, 0 for a wait, and has no other row.
-    struct Rows;
-
-    impl crate::world::game::Data for Rows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != TABLE_COMMANDS || column != "RespectHoldPosition" {
-                return None;
-            }
-            match row {
-                MOVE_TO_LOCATION => Some(1),
-                WAIT => Some(0),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (TABLE_COMMANDS, "RespectHoldPosition", MOVE_TO_LOCATION, 1),
+            (TABLE_COMMANDS, "RespectHoldPosition", WAIT, 0),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// A party member running its own (not the player's) command of `kind`, with the party's HoldPositions set: only the
     /// command's type is left to decide whether it is held.
@@ -2654,16 +2619,16 @@ mod respects_hold_position_tests {
     #[test]
     fn respects_hold_position_0x007420f0_answers_the_types_row() {
         let (w, c) = held_party_member(MOVE_TO_LOCATION);
-        assert!(move_blocked_by_hold_position(&w, Some(&Rows), c));
+        assert!(move_blocked_by_hold_position(&w, Some(&ROWS), c));
         let (w, c) = held_party_member(WAIT);
-        assert!(!move_blocked_by_hold_position(&w, Some(&Rows), c));
+        assert!(!move_blocked_by_hold_position(&w, Some(&ROWS), c));
     }
 
     /// 0x00742108 and 0x00A2CD2C: with no commands.gda the zeroed answer stands, false, for a type whose row would hold it.
     #[test]
     fn respects_hold_position_0x007420f0_is_false_without_a_table() {
         let (w, c) = held_party_member(MOVE_TO_LOCATION);
-        assert!(move_blocked_by_hold_position(&w, Some(&Rows), c));
+        assert!(move_blocked_by_hold_position(&w, Some(&ROWS), c));
         assert!(!move_blocked_by_hold_position(&w, None, c));
     }
 
@@ -2671,7 +2636,7 @@ mod respects_hold_position_tests {
     #[test]
     fn respects_hold_position_0x007420f0_is_false_without_a_row() {
         let (w, c) = held_party_member(NO_ROW);
-        assert!(!move_blocked_by_hold_position(&w, Some(&Rows), c));
+        assert!(!move_blocked_by_hold_position(&w, Some(&ROWS), c));
     }
 }
 

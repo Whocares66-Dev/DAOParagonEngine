@@ -5062,19 +5062,10 @@ fn a_visual_effects_location_and_the_traps() {
 }
 
 /// placeable_types' BaseType 220 for appearance 7.
-struct BaseTypes;
-
-impl crate::world::game::Data for BaseTypes {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        (table == 93 && column == "BaseType" && row == 7).then_some(220)
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const BASE_TYPES: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[(93, "BaseType", 7, 220)],
+    ..crate::test_support::Tables::NONE
+};
 
 /// The placeables' getters answer a placeable alone (-1 for GetPlaceableState, else 0 or "");
 /// GetAOEFlags and SetAOEFlags an area of effect alone (DAOLib dev/script_commands/placeables.md, aoe.md).
@@ -5112,7 +5103,7 @@ fn placeable_and_aoe_fields_by_the_objects_kind() {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     let mut functions = Functions::new(&mut world);
-    functions.data = Some(&BaseTypes);
+    functions.data = Some(&BASE_TYPES);
     machine.run(&script, &mut functions).unwrap();
     assert_eq!(machine.stack(), [I(220)]);
     // SetAOEFlags on what is not an area of effect: nothing.
@@ -6065,24 +6056,10 @@ fn a_destroyed_object_asks_for_its_visual_effects_to_stop_gracefully() {
 }
 
 /// apr_base's Height and Height_F of appearance 1, and placeable_types' Height of appearance 7.
-struct Heights;
-
-impl crate::world::game::Data for Heights {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-        match (table, column, row) {
-            (2, "Height", 1) => Some(1.75),
-            (2, "Height_F", 1) => Some(1.6),
-            (93, "Height", 7) => Some(2.5),
-            _ => None,
-        }
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const HEIGHTS: crate::test_support::Tables = crate::test_support::Tables {
+    floats: &[(2, "Height", 1, 1.75), (2, "Height_F", 1, 1.6), (93, "Height", 7, 2.5)],
+    ..crate::test_support::Tables::NONE
+};
 
 /// `UpdateRoom` 0x00695DA5: a creature's ray starts its appearance's height above it (`CCCreature::GetHeight` 0x006A1A30,
 /// the appearance's +0x64), the female column for a woman (`SizeFromAprBase` 0x00748A7C) and 1.8 for a row with none
@@ -6102,7 +6079,7 @@ fn update_room_starts_the_ray_at_the_objects_height() {
     let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 0.0, 3.0));
     w.get_mut(chest).unwrap().appearance = 7;
     let waypoint = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
-    let d: Option<&dyn crate::world::game::Data> = Some(&Heights);
+    let d: Option<&dyn crate::world::game::Data> = Some(&HEIGHTS);
     assert_eq!(get_height(&w, d, man, true), 1.75);
     assert_eq!(get_height(&w, d, woman, true), 1.6);
     assert_eq!(get_height(&w, d, unknown, true), 1.8);
@@ -6124,30 +6101,22 @@ fn placeable_of(row: i32, z: f32) -> (World, u32) {
 #[test]
 fn ccplaceable_get_height_0x00750f80_a_model_with_a_type_height_has_it() {
     let (w, p) = placeable_of(7, 0.0);
-    assert_eq!(get_height(&w, Some(&Heights), p, true), 2.5);
+    assert_eq!(get_height(&w, Some(&HEIGHTS), p, true), 2.5);
 }
 
 /// 0x00750F80: a placeable with no model has +0x6C8 0; nor does a type with no Height, or a Height of 0, give one with no
 /// model box at hand.
 #[test]
 fn ccplaceable_get_height_0x00750f80_no_model_or_no_type_height_is_0() {
-    struct ZeroHeight;
-    impl crate::world::game::Data for ZeroHeight {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-            (table == 93 && column == "Height").then_some(0.0)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const ZERO_HEIGHT: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[(93, "Height", crate::test_support::ANY, 0.0)],
+        ..crate::test_support::Tables::NONE
+    };
     let (w, p) = placeable_of(7, 0.0);
-    assert_eq!(get_height(&w, Some(&Heights), p, false), 0.0, "no model");
+    assert_eq!(get_height(&w, Some(&HEIGHTS), p, false), 0.0, "no model");
     let (w, q) = placeable_of(8, 0.0);
-    assert_eq!(get_height(&w, Some(&Heights), q, true), 0.0, "a row with no Height");
-    assert_eq!(get_height(&w, Some(&ZeroHeight), q, true), 0.0, "a Height of 0");
+    assert_eq!(get_height(&w, Some(&HEIGHTS), q, true), 0.0, "a row with no Height");
+    assert_eq!(get_height(&w, Some(&ZERO_HEIGHT), q, true), 0.0, "a Height of 0");
     assert_eq!(get_height(&w, None, q, true), 0.0, "no tables");
 }
 
@@ -6158,10 +6127,10 @@ fn ccplaceable_get_height_0x00750f80_the_place_does_not_change_it() {
     let (w, low) = placeable_of(7, 0.0);
     let (v, high) = placeable_of(7, 40.0);
     assert_eq!(
-        get_height(&w, Some(&Heights), low, true),
-        get_height(&v, Some(&Heights), high, true)
+        get_height(&w, Some(&HEIGHTS), low, true),
+        get_height(&v, Some(&HEIGHTS), high, true)
     );
-    assert_eq!(get_height(&v, Some(&Heights), high, true), 2.5);
+    assert_eq!(get_height(&v, Some(&HEIGHTS), high, true), 2.5);
 }
 
 /// A host with a talk table of one string.

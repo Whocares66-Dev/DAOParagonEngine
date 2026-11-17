@@ -2350,111 +2350,83 @@ mod tests {
     /// Fixture: a one-shot with no TransitionTo.
     const GESTURE_ROW: i32 = 802;
 
-    struct AnimRows;
-
-    impl Data for AnimRows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
-            match (table, column, row) {
-                (TABLE_ANIMATIONS, "Type", LOOP_ROW) => Some(1),
-                (TABLE_ANIMATIONS, "TransitionTo", ENTER_ROW) => Some(LOOP_ROW),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<String> {
-            None
-        }
-    }
+    const ANIM_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (TABLE_ANIMATIONS, "Type", LOOP_ROW, 1),
+            (TABLE_ANIMATIONS, "TransitionTo", ENTER_ROW, LOOP_ROW),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// anim_base `State` cells for PLAYOVERLAYANIMATION's test: row 0 and row 3 State 1, row 2 State 2, row 4 State 0, row 5 none.
-    struct StateRows;
-
-    impl Data for StateRows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
-            match (table, column, row) {
-                (TABLE_ANIMATIONS, "State", 0 | 3) => Some(1),
-                (TABLE_ANIMATIONS, "State", 2) => Some(2),
-                (TABLE_ANIMATIONS, "State", 4) => Some(0),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<String> {
-            None
-        }
-    }
+    const STATE_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (TABLE_ANIMATIONS, "State", 0, 1),
+            (TABLE_ANIMATIONS, "State", 3, 1),
+            (TABLE_ANIMATIONS, "State", 2, 2),
+            (TABLE_ANIMATIONS, "State", 4, 0),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// anim_base `DisableLookAt` cells for `GetAnimDisableLookAt`'s tests: rows 0 and 10 set to 1, row 11 to 0, row 12
     /// to 2; row 13 has only a Type cell; row 14 has DisableLookAt 1 in table 1 alone.
-    struct LookAtRows;
-
-    impl Data for LookAtRows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
-            match (table, column, row) {
-                (TABLE_ANIMATIONS, "DisableLookAt", 0 | 10) => Some(1),
-                (TABLE_ANIMATIONS, "DisableLookAt", 11) => Some(0),
-                (TABLE_ANIMATIONS, "DisableLookAt", 12) => Some(2),
-                (TABLE_ANIMATIONS, "Type", 13) => Some(1),
-                (1, "DisableLookAt", 14) => Some(1),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<String> {
-            None
-        }
-    }
+    const LOOK_AT_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (TABLE_ANIMATIONS, "DisableLookAt", 0, 1),
+            (TABLE_ANIMATIONS, "DisableLookAt", 10, 1),
+            (TABLE_ANIMATIONS, "DisableLookAt", 11, 0),
+            (TABLE_ANIMATIONS, "DisableLookAt", 12, 2),
+            (TABLE_ANIMATIONS, "Type", 13, 1),
+            (1, "DisableLookAt", 14, 1),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// 0x005CA668-0x005CA66E (`TEST ESI, ESI; JBE`): id 0 is no animation and answers false (AL zeroed at 0x005CA666),
     /// even when row 0's cell is set.
     #[test]
     fn get_anim_disable_look_at_0x005ca660_id_0_is_false_whatever_row_0_holds() {
-        assert!(!disables_look_at(&LookAtRows, 0));
+        assert!(!disables_look_at(&LOOK_AT_ROWS, 0));
     }
 
     /// The byte the getter at slot +0x2C writes (0x005CA69A, read back at 0x005CA69C): a row with DisableLookAt 1 disables.
     #[test]
     fn get_anim_disable_look_at_0x005ca660_a_set_row_disables() {
-        assert!(disables_look_at(&LookAtRows, 10));
+        assert!(disables_look_at(&LOOK_AT_ROWS, 10));
     }
 
     /// A row with DisableLookAt 0 does not disable.
     #[test]
     fn get_anim_disable_look_at_0x005ca660_a_clear_row_does_not_disable() {
-        assert!(!disables_look_at(&LookAtRows, 11));
+        assert!(!disables_look_at(&LOOK_AT_ROWS, 11));
     }
 
     /// `ResumeLookAt` tests the byte for non-zero (`TEST AL, AL` at 0x006A0061): 2 disables as 1 does.
     #[test]
     fn get_anim_disable_look_at_0x005ca660_any_non_zero_value_disables() {
-        assert!(disables_look_at(&LookAtRows, 12));
+        assert!(disables_look_at(&LOOK_AT_ROWS, 12));
     }
 
     /// No such row, or a row with another column's cell (Type) and no DisableLookAt: the getter writes nothing and the 0
     /// stored at 0x005CA66A comes back.
     #[test]
     fn get_anim_disable_look_at_0x005ca660_no_row_or_no_column_is_false() {
-        assert!(!disables_look_at(&LookAtRows, 99));
-        assert!(!disables_look_at(&LookAtRows, 13));
+        assert!(!disables_look_at(&LOOK_AT_ROWS, 99));
+        assert!(!disables_look_at(&LOOK_AT_ROWS, 13));
     }
 
     /// `FindTable(0)` (PUSH 0x0 at 0x005CA67D): the animation table is the one read, not another table's cell.
     #[test]
     fn get_anim_disable_look_at_0x005ca660_reads_the_animation_table() {
         assert_eq!(TABLE_ANIMATIONS, 0);
-        assert!(!disables_look_at(&LookAtRows, 14));
+        assert!(!disables_look_at(&LOOK_AT_ROWS, 14));
     }
 
     /// 0x00659387 (`CMP EAX,1 / JZ` past the play): a playing animation of State 1 declines the overlay.
     #[test]
     fn play_overlay_animation_0x00659300_declines_while_the_playing_row_is_state_1() {
-        assert!(!script_command_play_overlay_animation(&StateRows, 3));
+        assert!(!script_command_play_overlay_animation(&STATE_ROWS, 3));
         assert_eq!(crate::animation::rows::STATE_LYING, 1);
     }
 
@@ -2462,7 +2434,7 @@ mod tests {
     #[test]
     fn play_overlay_animation_0x00659300_any_other_state_goes_on() {
         for row in [2, 4, 5] {
-            assert!(script_command_play_overlay_animation(&StateRows, row), "row {row}");
+            assert!(script_command_play_overlay_animation(&STATE_ROWS, row), "row {row}");
         }
     }
 
@@ -2471,7 +2443,7 @@ mod tests {
     fn play_overlay_animation_0x00659300_no_animation_base_reads_row_0() {
         let playing = crate::animation::play::get_playing_animation(None);
         assert_eq!(playing, 0);
-        assert!(!script_command_play_overlay_animation(&StateRows, playing));
+        assert!(!script_command_play_overlay_animation(&STATE_ROWS, playing));
     }
 
     /// The 5.0 blend (0x00AE7308, pushed at 0x0065939F): the weight rises to 1 over 1/5 s and holds.
@@ -2487,10 +2459,10 @@ mod tests {
     /// a one-shot its TransitionTo (`SetNextAnimationIfNotLooping` 0x00A5F480), a one-shot with none the next it found.
     #[test]
     fn set_current_animation_0x00a5fcc0_leaves_the_next_animation() {
-        assert_eq!(next_animation(None, LOOP_ROW, &AnimRows), Some(LOOP_ROW));
-        assert_eq!(next_animation(Some(PAUSE_ROW), ENTER_ROW, &AnimRows), Some(LOOP_ROW));
-        assert_eq!(next_animation(Some(LOOP_ROW), GESTURE_ROW, &AnimRows), Some(LOOP_ROW));
-        assert_eq!(next_animation(None, GESTURE_ROW, &AnimRows), None);
+        assert_eq!(next_animation(None, LOOP_ROW, &ANIM_ROWS), Some(LOOP_ROW));
+        assert_eq!(next_animation(Some(PAUSE_ROW), ENTER_ROW, &ANIM_ROWS), Some(LOOP_ROW));
+        assert_eq!(next_animation(Some(LOOP_ROW), GESTURE_ROW, &ANIM_ROWS), Some(LOOP_ROW));
+        assert_eq!(next_animation(None, GESTURE_ROW, &ANIM_ROWS), None);
     }
 
     /// Rows for `GetAnimTransitionTo` (0x005CA6B0): TransitionTo cells, a row with other columns only, and other tables'

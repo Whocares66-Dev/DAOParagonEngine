@@ -2155,29 +2155,24 @@ mod tests {
     const ATTACKER_OFFSET: f32 = 0.3;
 
     /// apr_base rows [`PLAIN_ROW`], [`WIDE_ROW`] and [`OFFSET_ATTACKER_ROW`]; no meleering table.
-    struct SpotTables;
+    const SPOT_TABLES: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[
+            (TABLE_APPEARANCE, "PerSpace", WIDE_ROW, WIDE_SPACE),
+            (TABLE_APPEARANCE, "PerSpace", crate::test_support::ANY, PLAIN_SPACE),
+            (
+                TABLE_APPEARANCE,
+                "MeleeRingOffset",
+                OFFSET_ATTACKER_ROW,
+                ATTACKER_OFFSET,
+            ),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
-    impl crate::world::game::Data for SpotTables {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, column, row) {
-                (TABLE_APPEARANCE, "PerSpace", WIDE_ROW) => Some(WIDE_SPACE),
-                (TABLE_APPEARANCE, "PerSpace", _) => Some(PLAIN_SPACE),
-                (TABLE_APPEARANCE, "MeleeRingOffset", OFFSET_ATTACKER_ROW) => Some(ATTACKER_OFFSET),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
-
-    /// `MeleeRingSpot` of `attacker` on `target`'s rings over [`SpotTables`], every point fitting.
+    /// `MeleeRingSpot` of `attacker` on `target`'s rings over [`SPOT_TABLES`], every point fitting.
     fn ask(world: &mut World, attacker: u32, target: u32, claim: bool) -> Option<Vec2> {
         let mut f = Functions::new(world);
-        f.data = Some(&SpotTables);
+        f.data = Some(&SPOT_TABLES);
         melee_ring_spot(&mut f, attacker, target, claim, &|_| Some(0.0))
     }
 
@@ -2525,7 +2520,7 @@ mod tests {
         };
         grid.place_creature(a, stamp);
         let mut f = Functions::new(&mut world);
-        f.data = Some(&SpotTables);
+        f.data = Some(&SPOT_TABLES);
         // The stamp left on the grid: the place under the attacker is not given.
         let blocked = melee_ring_spot(&mut f, a, target, false, &|p| ring_fits(Some(&grid), p, PLAIN_SPACE));
         assert!(blocked.is_none_or(|p| apart(p, want) > 1e-3), "{blocked:?}");
@@ -2811,22 +2806,10 @@ mod tests {
     }
 
     /// Appearance row 9 with `MeleeRingUpdateAlways` set on ring 0, every other column missing.
-    struct AlwaysTables;
-
-    impl crate::world::game::Data for AlwaysTables {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            matches!((table, column, row), (2, "MeleeRingUpdateAlways", 9)).then_some(1.0)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn m2da_rows(&self, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-    }
+    const ALWAYS_TABLES: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[(2, "MeleeRingUpdateAlways", 9, 1.0)],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// A ring with every place marked: near-only, claimed by 2, margin of 3, guarded by 4, body 5 at 1.5.
     fn marked_ring() -> Ring {
@@ -2842,7 +2825,7 @@ mod tests {
     }
 
     /// `ring` as target ring 0 after its owner's `RefreshMeleeRing` (0x006AC510), with no wall and nobody perceived, the owner
-    /// of appearance row 9 under [`AlwaysTables`] when `always`.
+    /// of appearance row 9 under [`ALWAYS_TABLES`] when `always`.
     fn refreshed(ring: Ring, always: bool) -> Ring {
         let mut world = World::default();
         let target = creature(&mut world, Vec3::ZERO);
@@ -2850,7 +2833,7 @@ mod tests {
             world.get_mut(target).unwrap().appearance = 9;
         }
         world.melee.by_target.insert(target, vec![ring]);
-        let tables = AlwaysTables;
+        let tables = ALWAYS_TABLES;
         let mut f = Functions::new(&mut world);
         if always {
             f.data = Some(&tables);
@@ -4547,11 +4530,11 @@ mod tests {
         assert_eq!(held_by(&world, target, a, |r| r.claim).len(), places);
     }
 
-    /// `MeleeRingSpot` over [`SpotTables`] where a point fits only within 1.5 of the origin, inside the plain stand radius:
+    /// `MeleeRingSpot` over [`SPOT_TABLES`] where a point fits only within 1.5 of the origin, inside the plain stand radius:
     /// only `StandPoint`'s inward retry (0x007CBA90), which the near flag allows, finds one.
     fn ask_inside(world: &mut World, attacker: u32, target: u32) -> Option<Vec2> {
         let mut f = Functions::new(world);
-        f.data = Some(&SpotTables);
+        f.data = Some(&SPOT_TABLES);
         melee_ring_spot(&mut f, attacker, target, true, &|p| (p.length() <= 1.5).then_some(0.0))
     }
 
@@ -4665,7 +4648,7 @@ mod tests {
         let target = of_row(&mut world, PLAIN_ROW, Vec3::ZERO);
         let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
         let mut f = Functions::new(&mut world);
-        f.data = Some(&SpotTables);
+        f.data = Some(&SPOT_TABLES);
         assert!(melee_ring_spot(&mut f, a, target, true, &|_| None).is_none());
         assert!(held_by(&world, target, a, |r| r.claim).is_empty());
         assert!(held_by(&world, target, a, |r| r.margin).is_empty());
@@ -4806,7 +4789,7 @@ mod tests {
         let target = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 0.0, target_z));
         let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, target_z));
         let mut f = Functions::new(&mut world);
-        f.data = Some(&SpotTables);
+        f.data = Some(&SPOT_TABLES);
         melee_ring_place(&mut f, a, target, false, fits)
     }
 
@@ -4889,24 +4872,14 @@ mod tests {
     const POINT_TARGET_ROW: i32 = 20;
     const POINT_ATTACKER_ROW: i32 = 21;
 
-    struct PointTables;
-
-    impl crate::world::game::Data for PointTables {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, column, row) {
-                (TABLE_APPEARANCE, "PerSpace", POINT_TARGET_ROW) => Some(-MELEE_REACH),
-                (TABLE_APPEARANCE, "PerSpace", POINT_ATTACKER_ROW) => Some(0.0),
-                (TABLE_APPEARANCE, "PerSpace", _) => Some(PLAIN_SPACE),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const POINT_TABLES: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[
+            (TABLE_APPEARANCE, "PerSpace", POINT_TARGET_ROW, -MELEE_REACH),
+            (TABLE_APPEARANCE, "PerSpace", POINT_ATTACKER_ROW, 0.0),
+            (TABLE_APPEARANCE, "PerSpace", crate::test_support::ANY, PLAIN_SPACE),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// `Vector3::Normalized` (0x00451A30, CALL 0x007CB123) gives (1, 0, 0) for a difference within a millimetre, so a stand
     /// point on the ring's centre is level whatever the small height difference: half a millimetre up fits, where the same
@@ -4917,7 +4890,7 @@ mod tests {
         let target = of_row(&mut world, POINT_TARGET_ROW, Vec3::ZERO);
         let a = of_row(&mut world, POINT_ATTACKER_ROW, Vec3::new(0.0, 5.0, 0.0));
         let mut f = Functions::new(&mut world);
-        f.data = Some(&PointTables);
+        f.data = Some(&POINT_TABLES);
         let got = melee_ring_place(&mut f, a, target, false, &|_| Some(0.0005)).unwrap();
         assert!(got.xy().length() < 1e-5, "{got:?}");
         assert_eq!(got.z, 0.0005);
@@ -5723,7 +5696,7 @@ mod tests {
             let body = of_row(&mut world, row, Vec3::new(1.8, 0.0, 0.0));
             world.get_mut(target).unwrap().creature.perceived = vec![body];
             let mut f = Functions::new(&mut world);
-            f.data = Some(&SpotTables);
+            f.data = Some(&SPOT_TABLES);
             refresh_melee_ring(&mut f, target, &RingWalls::open());
             world.melee.by_target[&target][0]
                 .body

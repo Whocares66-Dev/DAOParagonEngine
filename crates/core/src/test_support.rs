@@ -64,3 +64,51 @@ pub(crate) fn events(w: &mut World) -> Vec<(u32, i32, u32, Vec<i32>)> {
         })
         .collect()
 }
+
+/// In a [`Tables`] row: any table, or any row.
+pub(crate) const ANY: i32 = i32::MIN;
+/// In a [`Tables`] row: any column.
+pub(crate) const ANY_COLUMN: &str = "*";
+
+/// The game's data tables as a test gives them: one row a cell, `(table, column, row, value)`, the first row that fits a
+/// read answering it (as the arms of a `match` do), [`ANY`] and [`ANY_COLUMN`] fitting every table, row or column. A cell
+/// no row gives is absent, as a table without it is to the engine; every other answer of [`Data`] is the trait's own.
+/// A column is compared as written.
+///
+/// [`Data`]: crate::world::game::Data
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Tables {
+    pub(crate) ints: &'static [(i32, &'static str, i32, i32)],
+    pub(crate) floats: &'static [(i32, &'static str, i32, f32)],
+    pub(crate) strings: &'static [(i32, &'static str, i32, &'static str)],
+}
+
+impl Tables {
+    /// No cell at all.
+    pub(crate) const NONE: Tables = Tables {
+        ints: &[],
+        floats: &[],
+        strings: &[],
+    };
+}
+
+/// The value of the first of `rows` that fits the cell asked.
+fn cell<T: Copy>(rows: &[(i32, &str, i32, T)], table: i32, column: &str, row: i32) -> Option<T> {
+    rows.iter()
+        .find(|(t, c, r, _)| {
+            (*t == ANY || *t == table) && (*c == ANY_COLUMN || *c == column) && (*r == ANY || *r == row)
+        })
+        .map(|found| found.3)
+}
+
+impl crate::world::game::Data for Tables {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        cell(self.ints, table, column, row)
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+        cell(self.floats, table, column, row)
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        cell(self.strings, table, column, row).map(str::to_owned)
+    }
+}

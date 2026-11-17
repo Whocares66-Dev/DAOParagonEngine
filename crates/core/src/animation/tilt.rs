@@ -394,26 +394,17 @@ mod tests {
     fn the_probes_take_the_creatures_own_height_and_personal_space() {
         use crate::world::World;
         use crate::world::state::object::ObjectType;
-        struct Rows;
-        impl crate::world::game::Data for Rows {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-                match (table, column, row) {
-                    (crate::TABLE_APPEARANCE, "Height", 1) => Some(1.75),
-                    (crate::TABLE_APPEARANCE, "Height_F", 1) => Some(1.5),
-                    (crate::TABLE_APPEARANCE, "PerSpace", 1) => Some(0.25),
-                    _ => None,
-                }
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const ROWS: crate::test_support::Tables = crate::test_support::Tables {
+            floats: &[
+                (crate::TABLE_APPEARANCE, "Height", 1, 1.75),
+                (crate::TABLE_APPEARANCE, "Height_F", 1, 1.5),
+                (crate::TABLE_APPEARANCE, "PerSpace", 1, 0.25),
+            ],
+            ..crate::test_support::Tables::NONE
+        };
         let mut w = World::default();
         let area = w.module();
-        let data: Option<&dyn crate::world::game::Data> = Some(&Rows);
+        let data: Option<&dyn crate::world::game::Data> = Some(&ROWS);
         let probes = |w: &World, id: u32| {
             let p = Params {
                 space: crate::game::combat::attack::reach::per_space_of(data, w.get(id).unwrap().appearance),

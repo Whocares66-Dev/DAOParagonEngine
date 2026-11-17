@@ -886,21 +886,18 @@ mod tests {
 
     /// Fixture tables: apr_base (2) names every row's CombatModelTree "combat_humanoid"; bitm_base (6) gives base item 10
     /// Type 6, a bow.
-    struct BowTables;
+    const BOW_TABLES: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[(6, "Type", 10, 6)],
+        strings: &[(
+            crate::TABLE_APPEARANCE,
+            "CombatModelTree",
+            crate::test_support::ANY,
+            "combat_humanoid",
+        )],
+        ..crate::test_support::Tables::NONE
+    };
 
-    impl crate::world::game::Data for BowTables {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == 6 && column == "Type" && row == 10).then_some(6)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
-            (table == crate::TABLE_APPEARANCE && column == "CombatModelTree").then(|| "combat_humanoid".into())
-        }
-    }
-
-    /// The attacker given a bow (base item 10 of [`BowTables`]) in its main hand.
+    /// The attacker given a bow (base item 10 of [`BOW_TABLES`]) in its main hand.
     fn give_bow(world: &mut World, attacker: u32) {
         let bow = world.add(
             ObjectType::Item,
@@ -932,7 +929,7 @@ mod tests {
         world.clear_all_commands(attacker);
         let mut host = host();
         let mut f = Functions::new(&mut world);
-        f.data = Some(&BowTables);
+        f.data = Some(&BOW_TABLES);
         assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
         assert_eq!(host.asked, ["pause_at_end"]);
     }
@@ -947,7 +944,7 @@ mod tests {
         world.destroy(target);
         let mut host = host();
         let mut f = Functions::new(&mut world);
-        f.data = Some(&BowTables);
+        f.data = Some(&BOW_TABLES);
         assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
         assert_eq!(host.asked, ["pause_at_end"]);
         assert!(
@@ -969,7 +966,7 @@ mod tests {
         world.destroy(target);
         let mut host = host();
         let mut f = Functions::new(&mut world);
-        f.data = Some(&BowTables);
+        f.data = Some(&BOW_TABLES);
         assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
         assert_eq!(host.asked, ["pause_at_end"]);
     }
@@ -1002,7 +999,7 @@ mod tests {
         state.swing = Some(swing);
         let mut host = Recorded { now: 2.0, ..host() };
         let mut f = Functions::new(&mut world);
-        f.data = Some(&BowTables);
+        f.data = Some(&BOW_TABLES);
         assert!(
             crate::game::combat::attack::reach::has_ranged_weapon(&f, attacker),
             "the fixture's bow is a ranged weapon"
@@ -1586,18 +1583,10 @@ mod tests {
         /// Fixture: the arrows' base item and their crust effect.
         const ARROWS: i32 = 27;
         const CRUST: i32 = 12;
-        struct Bows;
-        impl crate::world::game::Data for Bows {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-                (table == crate::game::items::BITM_BASE && column == "ProjectileOffset" && row == BOW).then_some(OFFSET)
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const BOWS: crate::test_support::Tables = crate::test_support::Tables {
+            floats: &[(crate::game::items::BITM_BASE, "ProjectileOffset", BOW, OFFSET)],
+            ..crate::test_support::Tables::NONE
+        };
         let mut world = World::default();
         let (attacker, target, mut state) = attacking(&mut world, 0);
         let mut item = |base: i32, slot: i32| {
@@ -1626,7 +1615,7 @@ mod tests {
             .ints
             .insert("ITEM_CRUST".into(), CRUST);
         state.swing = Some(shooting(target, 1));
-        let data = Bows;
+        let data = BOWS;
         let mut host = Recorded { now: 1.2, ..host() };
         {
             let mut f = Functions::new(&mut world);

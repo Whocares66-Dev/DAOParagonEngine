@@ -7431,34 +7431,29 @@ fn play_overlay_animation_0x00659300_pops_three_in_order_and_pushes_nothing() {
 /// Fixture: abi_base (table 1) and guitypes (table 0x6F) for `CCCreatureStats::CountAbilities` (0x0071A2F0). 1 a talent, 2 a
 /// spell, 4 an item ability, 5 of AbilityType 9 (kept in the talents' vector), all GUIType 5; 3 a skill of GUIType 6; 6 of
 /// AbilityType 0 and 7 with no row (in no vector); 8 a talent of GUIType 7, which has no guitypes row (so no GUI record).
-struct CountRows;
+const COUNT_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (0x6F, "CombatTraining", 5, 0),
+        (0x6F, "CombatTraining", 6, 0),
+        (1, "AbilityType", 1, abilities::TALENT),
+        (1, "AbilityType", 8, abilities::TALENT),
+        (1, "AbilityType", 2, abilities::SPELL),
+        (1, "AbilityType", 3, abilities::SKILL),
+        (1, "AbilityType", 4, abilities::ITEM),
+        (1, "AbilityType", 5, 9),
+        (1, "AbilityType", 6, 0),
+        (1, "GUIType", 1, 5),
+        (1, "GUIType", 2, 5),
+        (1, "GUIType", 4, 5),
+        (1, "GUIType", 5, 5),
+        (1, "GUIType", 3, 6),
+        (1, "GUIType", 6, 5),
+        (1, "GUIType", 8, 7),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
-impl crate::world::game::Data for CountRows {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        match (table, column, row) {
-            (0x6F, "CombatTraining", 5 | 6) => Some(0),
-            (1, "AbilityType", 1 | 8) => Some(abilities::TALENT),
-            (1, "AbilityType", 2) => Some(abilities::SPELL),
-            (1, "AbilityType", 3) => Some(abilities::SKILL),
-            (1, "AbilityType", 4) => Some(abilities::ITEM),
-            (1, "AbilityType", 5) => Some(9),
-            (1, "AbilityType", 6) => Some(0),
-            (1, "GUIType", 1 | 2 | 4 | 5) => Some(5),
-            (1, "GUIType", 3) => Some(6),
-            (1, "GUIType", 6) => Some(5),
-            (1, "GUIType", 8) => Some(7),
-            _ => None,
-        }
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
-
-/// GetAbilityCount (`CCCreatureStats::CountAbilities` 0x0071A2F0) of `o` with [`CountRows`] at hand.
+/// GetAbilityCount (`CCCreatureStats::CountAbilities` 0x0071A2F0) of `o` with [`COUNT_ROWS`] at hand.
 fn count_abilities_of(w: &mut World, o: u32, kind: i32, gui: i32) -> Vec<Value> {
     let ops = vec![
         Op::Const(I(gui)),
@@ -7473,7 +7468,7 @@ fn count_abilities_of(w: &mut World, o: u32, kind: i32, gui: i32) -> Vec<Value> 
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     let mut f = Functions::new(w);
-    f.data = Some(&CountRows);
+    f.data = Some(&COUNT_ROWS);
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }
@@ -8959,37 +8954,29 @@ fn on_health_changed_0x006bc4b0_runs_the_revive_hook_unless_a_simulate_death_is_
 /// apr_base's AppearanceRestrictionGroup (m2da 2) by row, 1 the group 0b0001, 2 the groups 0b0110, any other row 0; and
 /// abi_base (m2da 1): 200 and 201 conditioned on the appearance group alone (Conditions 0x100), their Condition_AppGroup
 /// 0b0010 and 0b1000.
-struct GroupRows;
-
-impl crate::world::game::Data for GroupRows {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        match (table, column, row) {
-            (2, "AppearanceRestrictionGroup", 1) => Some(0b0001),
-            (2, "AppearanceRestrictionGroup", 2) => Some(0b0110),
-            (2, "AppearanceRestrictionGroup", _) => Some(0),
-            (1, "Conditions", 200 | 201) => Some(0x100),
-            (1, "Condition_AppGroup", 200) => Some(0b0010),
-            (1, "Condition_AppGroup", 201) => Some(0b1000),
-            (1, _, 200 | 201) => Some(0),
-            _ => None,
-        }
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const GROUP_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (2, "AppearanceRestrictionGroup", 1, 0b0001),
+        (2, "AppearanceRestrictionGroup", 2, 0b0110),
+        (2, "AppearanceRestrictionGroup", crate::test_support::ANY, 0),
+        (1, "Conditions", 200, 0x100),
+        (1, "Conditions", 201, 0x100),
+        (1, "Condition_AppGroup", 200, 0b0010),
+        (1, "Condition_AppGroup", 201, 0b1000),
+        (1, crate::test_support::ANY_COLUMN, 200, 0),
+        (1, crate::test_support::ANY_COLUMN, 201, 0),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
 /// The appearance-group bit of `ForScript_CanUseConditionedAbility` (0x0071C310).
 const APPEARANCE_GROUP_CONDITION: i32 = 0x100;
 
-/// `use_conditions` of `ability` for `c`, asked the appearance group, with [`GroupRows`].
+/// `use_conditions` of `ability` for `c`, asked the appearance group, with [`GROUP_ROWS`].
 fn group_conditions(w: &World, c: u32, ability: i32, asked: i32) -> (bool, Option<i32>) {
     super::use_conditions(
         w,
-        Some(&GroupRows),
+        Some(&GROUP_ROWS),
         &crate::world::properties::Rows::default(),
         c,
         ability,

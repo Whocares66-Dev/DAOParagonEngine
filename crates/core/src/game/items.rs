@@ -2370,22 +2370,9 @@ mod items_tests {
     }
 
     /// A host with no tables.
-    struct NoTables;
-
-    impl Data for NoTables {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn ini_value(&self, _: &str, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const NO_TABLES: crate::test_support::Tables = crate::test_support::Tables {
+        ..crate::test_support::Tables::NONE
+    };
 
     /// `CCCreature::LoadEquipmentLayout` 0x006A3EB0 at 0x006A3FA9: the row-0 row gives the Layout (+0x634), the weapon sets
     /// switch (EnableWeaponSets != 0, +0x644) and the slots (+0xCB0); no table leaves the constructor's values.
@@ -2393,7 +2380,7 @@ mod items_tests {
     fn load_equipment_layout_0x006a3eb0_reads_layout_and_weapon_sets() {
         let l = crate::game::items::can_use::equipment_layout(&LayoutRow, "anyone");
         assert_eq!((l.layout, l.can_switch_weapon_sets, l.available_slots), (5, false, 7));
-        let none = crate::game::items::can_use::equipment_layout(&NoTables, "anyone");
+        let none = crate::game::items::can_use::equipment_layout(&NO_TABLES, "anyone");
         assert_eq!(
             (none.layout, none.can_switch_weapon_sets, none.available_slots),
             (0, true, -1)

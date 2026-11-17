@@ -3749,19 +3749,10 @@ mod placeable_rule_tests {
     /// the panel on a placeable: the open sound of its type (placeable_types' `OpenContainerSound` at its appearance) is asked for.
     #[test]
     fn play_open_container_sound_0x0074c2b0_plays_as_open_inventory_opens_the_panel() {
-        struct Sound;
-        impl Data for Sound {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-                (table == super::PLACEABLE_TYPES && column == "OpenContainerSound" && row == 7)
-                    .then(|| "chest_open".to_owned())
-            }
-        }
+        const SOUND: crate::test_support::Tables = crate::test_support::Tables {
+            strings: &[(super::PLACEABLE_TYPES, "OpenContainerSound", 7, "chest_open")],
+            ..crate::test_support::Tables::NONE
+        };
         let mut w = World::default();
         let hero = w.hero();
         let area = w.module();
@@ -3779,7 +3770,7 @@ mod placeable_rule_tests {
         ];
         let script = Arc::new(Script::assemble("test", ops));
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Sound);
+        f.data = Some(&SOUND);
         Machine::default().run(&script, &mut f).unwrap();
         assert_eq!(w.interface.open_container, Some(chest));
         assert_eq!(w.interface.open_container_sound.as_deref(), Some("chest_open"));
@@ -4667,66 +4658,56 @@ mod tests {
 
     /// An Animations table (worksheet 0) whose `Type` is 1 at row 0, 3 at row 5, 0 at row 6 and 4 at row 7; worksheet 1
     /// gives `Type` 1 at row 9; there is nothing else.
-    struct Types;
-
-    impl crate::world::game::Data for Types {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (0, "Type", 0) => Some(1),
-                (0, "Type", 5) => Some(3),
-                (0, "Type", 6) => Some(0),
-                (0, "Type", 7) => Some(4),
-                (1, "Type", 9) => Some(1),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const TYPES: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (0, "Type", 0, 1),
+            (0, "Type", 5, 3),
+            (0, "Type", 6, 0),
+            (0, "Type", 7, 4),
+            (1, "Type", 9, 1),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// 0x005CA614 `TEST EAX, EAX` / `JBE`: row 0 answers false, though its `Type` has every bit asked.
     #[test]
     fn anim_type_has_flag_0x005ca610_row_0_has_no_flag() {
-        assert!(!super::anim_type_has_flag(&Types, 0, 1));
-        assert!(!super::anim_type_has_flag(&Types, 0, -1));
+        assert!(!super::anim_type_has_flag(&TYPES, 0, 1));
+        assert!(!super::anim_type_has_flag(&TYPES, 0, -1));
     }
 
     /// 0x005CA63C `CMP AL, 0x1` / `JNZ`: a row with no `Type` cell in worksheet 0 answers false, whatever the mask; a cell
     /// of another worksheet is not asked (`PUSH 0x0` at 0x005CA62D).
     #[test]
     fn anim_type_has_flag_0x005ca610_a_row_with_no_type_answers_false() {
-        assert!(!super::anim_type_has_flag(&Types, 8, -1));
-        assert!(!super::anim_type_has_flag(&Types, 9, 1));
+        assert!(!super::anim_type_has_flag(&TYPES, 8, -1));
+        assert!(!super::anim_type_has_flag(&TYPES, 9, 1));
     }
 
     /// 0x005CA640..0x005CA64C: `Type & mask` non-zero answers true, one shared bit enough.
     #[test]
     fn anim_type_has_flag_0x005ca610_a_shared_bit_answers_true() {
-        assert!(super::anim_type_has_flag(&Types, 5, crate::animation::ANIM_TYPE_LOOPS));
-        assert!(super::anim_type_has_flag(&Types, 5, 2));
-        assert!(super::anim_type_has_flag(&Types, 7, 6));
-        assert!(super::anim_type_has_flag(&Types, 5, -1));
+        assert!(super::anim_type_has_flag(&TYPES, 5, crate::animation::ANIM_TYPE_LOOPS));
+        assert!(super::anim_type_has_flag(&TYPES, 5, 2));
+        assert!(super::anim_type_has_flag(&TYPES, 7, 6));
+        assert!(super::anim_type_has_flag(&TYPES, 5, -1));
     }
 
     /// 0x005CA644 `AND` giving 0: no shared bit answers false, `Type` 0 and mask 0 included.
     #[test]
     fn anim_type_has_flag_0x005ca610_no_shared_bit_answers_false() {
-        assert!(!super::anim_type_has_flag(&Types, 7, crate::animation::ANIM_TYPE_LOOPS));
-        assert!(!super::anim_type_has_flag(&Types, 6, -1));
-        assert!(!super::anim_type_has_flag(&Types, 5, 0));
-        assert!(!super::anim_type_has_flag(&Types, 5, 4));
+        assert!(!super::anim_type_has_flag(&TYPES, 7, crate::animation::ANIM_TYPE_LOOPS));
+        assert!(!super::anim_type_has_flag(&TYPES, 6, -1));
+        assert!(!super::anim_type_has_flag(&TYPES, 5, 0));
+        assert!(!super::anim_type_has_flag(&TYPES, 5, 4));
     }
 
     /// `AnimBase::IsAnimationLooping` (0x00A5E940) with no model asks it with [`crate::animation::ANIM_TYPE_LOOPS`]
     /// (0x00A5E9C3): row 0 does not loop though its `Type` has bit 0; row 5 loops, row 7 does not.
     #[test]
     fn anim_type_has_flag_0x005ca610_decides_looping_without_a_model() {
-        assert!(!crate::animation::is_animation_looping(&Types, 0, None));
-        assert!(crate::animation::is_animation_looping(&Types, 5, None));
-        assert!(!crate::animation::is_animation_looping(&Types, 7, None));
+        assert!(!crate::animation::is_animation_looping(&TYPES, 0, None));
+        assert!(crate::animation::is_animation_looping(&TYPES, 5, None));
+        assert!(!crate::animation::is_animation_looping(&TYPES, 7, None));
     }
 }

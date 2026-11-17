@@ -1884,25 +1884,15 @@ mod tests {
 
     /// The rows the refresh's `CanUseAbility` reads: the potion an item ability (AbilityType 4), the melee-and-shield
     /// ability's conditions, and the hands' bitm_base `Type`s.
-    struct RefreshRows;
-
-    impl Data for RefreshRows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (1, "AbilityType", POTION) => Some(4),
-                (1, "Conditions", MELEE_AND_SHIELD) => Some(0x1 | 0x2),
-                (6, "Type", STAFF_BASE) => Some(5),
-                (6, "Type", SHIELD_BASE) => Some(3),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const REFRESH_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (1, "AbilityType", POTION, 4),
+            (1, "Conditions", MELEE_AND_SHIELD, 0x1 | 0x2),
+            (6, "Type", STAFF_BASE, 5),
+            (6, "Type", SHIELD_BASE, 3),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// The hero, controlled, with a quickbar whose current bar is `current`, holding `slots`.
     fn refresh_bar(current: i32, slots: &[((i32, i32), QuickSlot)]) -> (World, u32) {
@@ -1929,7 +1919,7 @@ mod tests {
     /// One step of the usable marks (`UpdateQuickbarUsable` 0x0071D4A0), which refreshes the cursor's record.
     fn refresh_step(w: &mut World, o: u32) {
         let mut f = Functions::new(w);
-        f.data = Some(&RefreshRows);
+        f.data = Some(&REFRESH_ROWS);
         update_quickbar_usable(&mut f, o);
     }
 
@@ -2089,7 +2079,7 @@ mod tests {
         }
         {
             let mut f = Functions::new(&mut w);
-            f.data = Some(&RefreshRows);
+            f.data = Some(&REFRESH_ROWS);
             assert_eq!(
                 quickslot_usable(&mut f, hero, 0, None),
                 Ok(()),
@@ -2185,7 +2175,7 @@ mod tests {
     /// `SetSelectedChar` (0x0060C830) with `o`, the abilities' rows at hand.
     fn select(w: &mut World, o: u32) {
         let mut f = Functions::new(w);
-        f.data = Some(&RefreshRows);
+        f.data = Some(&REFRESH_ROWS);
         set_selected_char(&mut f, o);
     }
 

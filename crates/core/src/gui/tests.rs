@@ -6424,27 +6424,12 @@ fn has_achievement_by_a_shared_name_answers_the_smallest_ids_record() {
 /// the sets hold.
 #[test]
 fn has_achievement_by_name_with_no_records_is_false() {
-    struct NoTables;
-    impl crate::world::game::Data for NoTables {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn m2da_rows(&self, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_row_id(&self, _: i32, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-    }
+    const NO_TABLES: crate::test_support::Tables = crate::test_support::Tables {
+        ..crate::test_support::Tables::NONE
+    };
     let mut world = World::default();
     world.interface.unlock_achievement(3, "ACH_A".to_owned());
-    assert!(!world.interface.has_achievement_by_name(Some(&NoTables), "ACH_A"));
+    assert!(!world.interface.has_achievement_by_name(Some(&NO_TABLES), "ACH_A"));
 }
 
 /// GetHasAchievement (0x00651CF0) answers `HasAchievementByName`'s rule as an int: of a shared name the smallest id's record,

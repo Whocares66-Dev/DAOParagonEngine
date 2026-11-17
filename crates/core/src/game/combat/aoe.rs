@@ -15,7 +15,7 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
-/// m2da_base's `VFX Persistent`, `persistent.gda`: an area's shape by its row.
+/// m2da_base's `VFX PERSISTENT`, `persistent.gda`: an area's shape by its row.
 const TABLE_PERSISTENT: i32 = 96;
 
 /// events_h's `EVENT_TYPE_ENTER`, `EVENT_TYPE_EXIT`, `EVENT_TYPE_AOE_HEARTBEAT`.
@@ -1614,28 +1614,19 @@ mod tests {
     }
 
     /// persistent.gda's rows the tests use: 10 the dwarven pressure plate (a 1.5 by 1.5 rectangle), 1 a sphere of 3.
-    struct Persistent;
-
-    impl crate::world::game::Data for Persistent {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, row, column) {
-                (TABLE_PERSISTENT, 10, "Width" | "Length") => Some(1.5),
-                (TABLE_PERSISTENT, 1, "Radius") => Some(3.0),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            match (table, row, column) {
-                (TABLE_PERSISTENT, 10, "Shape") => Some("R".into()),
-                (TABLE_PERSISTENT, 1, "Shape") => Some("C".into()),
-                (TABLE_PERSISTENT, 10, "Label") => Some("AOE_PRESSURE_PLATE_SQR_DWF".into()),
-                _ => None,
-            }
-        }
-    }
+    const PERSISTENT: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[
+            (TABLE_PERSISTENT, "Width", 10, 1.5),
+            (TABLE_PERSISTENT, "Length", 10, 1.5),
+            (TABLE_PERSISTENT, "Radius", 1, 3.0),
+        ],
+        strings: &[
+            (TABLE_PERSISTENT, "Shape", 10, "R"),
+            (TABLE_PERSISTENT, "Shape", 1, "C"),
+            (TABLE_PERSISTENT, "Label", 10, "AOE_PRESSURE_PLATE_SQR_DWF"),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// The area of effect's script: prints its event's type, creator, target, int 0 and object 0, and whether the
     /// target is listed in OBJECT_SELF (IsInAOE).
@@ -1750,7 +1741,7 @@ mod tests {
         let mut scripts = Table;
         let mut functions = Functions::new(world);
         functions.scripts = Some(&mut scripts);
-        functions.data = Some(&Persistent);
+        functions.data = Some(&PERSISTENT);
         machine.run(&script, &mut functions).unwrap();
         functions.log
     }
@@ -1760,11 +1751,11 @@ mod tests {
         let mut scripts = Table;
         let mut functions = Functions::new(world);
         functions.scripts = Some(&mut scripts);
-        functions.data = Some(&Persistent);
+        functions.data = Some(&PERSISTENT);
         update_areas_of_effect(&mut functions, ms);
         let mut log = std::mem::take(&mut functions.log);
         creatures_moved(world);
-        log.extend(crate::scripting::events::dispatch(world, &mut Table, Some(&Persistent)).log);
+        log.extend(crate::scripting::events::dispatch(world, &mut Table, Some(&PERSISTENT)).log);
         log
     }
 
@@ -1772,7 +1763,7 @@ mod tests {
         let mut scripts = Table;
         let mut functions = Functions::new(world);
         functions.scripts = Some(&mut scripts);
-        functions.data = Some(&Persistent);
+        functions.data = Some(&PERSISTENT);
         crate::game::effects::expire_effects(&mut functions);
         functions.log
     }
@@ -1832,7 +1823,7 @@ mod tests {
         assert_eq!(w.get(aoe).unwrap().script, "plate");
     }
 
-    /// An EFFECT_TYPE_AOE effect of persistent.gda row `row` (Persistent: 1 a sphere of 3), its script "plate", its
+    /// An EFFECT_TYPE_AOE effect of persistent.gda row `row` (PERSISTENT: 1 a sphere of 3), its script "plate", its
     /// visual marked stopped so a run of `StartEffectVisual` (0x0079FC10, which clears it) shows.
     fn aoe_effect(row: i32) -> EffectData {
         EffectData {
@@ -1855,7 +1846,7 @@ mod tests {
     /// `ApplyAreaOfEffect` (0x007A0230) on `holder`, the holder's events byte set: its answer.
     fn apply_handler(w: &mut World, holder: u32, e: &mut EffectData) -> i32 {
         let mut f = Functions::new(w);
-        f.data = Some(&Persistent);
+        f.data = Some(&PERSISTENT);
         f.apply_area_of_effect(holder, e, true)
     }
 
@@ -2449,7 +2440,7 @@ mod tests {
     /// `ApplyAreaOfEffect` (0x007A0230) on `holder`, the holder's events byte clear (a bulk apply, 0x007A17D0): its answer.
     fn apply_handler_quiet(w: &mut World, holder: u32, e: &mut EffectData) -> i32 {
         let mut f = Functions::new(w);
-        f.data = Some(&Persistent);
+        f.data = Some(&PERSISTENT);
         f.apply_area_of_effect(holder, e, false)
     }
 
@@ -2705,7 +2696,7 @@ mod tests {
         let mut scripts = Table;
         let mut f = Functions::new(w);
         f.scripts = Some(&mut scripts);
-        f.data = Some(&Persistent);
+        f.data = Some(&PERSISTENT);
         leave_areas_of_effect(&mut f, plate);
         f.log
     }
@@ -2828,7 +2819,7 @@ mod tests {
             ..AoeData::default()
         });
         scan_area_of_effect(w, aoe, None, None);
-        crate::scripting::events::dispatch(w, &mut Table, Some(&Persistent));
+        crate::scripting::events::dispatch(w, &mut Table, Some(&PERSISTENT));
         (owner, near, aoe)
     }
 
@@ -2842,7 +2833,7 @@ mod tests {
         move_linked_objects(&mut w, owner);
         assert_eq!(w.get(aoe).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
         assert!(listed(&w, near, aoe));
-        let log = crate::scripting::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
+        let log = crate::scripting::events::dispatch(&mut w, &mut Table, Some(&PERSISTENT)).log;
         assert_eq!(log, printed(ENTER, OBJECT_INVALID, near, 0, aoe, true));
     }
 
@@ -2884,7 +2875,7 @@ mod tests {
         let (_, near, aoe) = linked(&mut w, false);
         Functions::new(&mut w).set_position(aoe, Vec3::new(10.0, 0.0, 0.0), false);
         assert!(listed(&w, near, aoe), "a member straight after the call");
-        let log = crate::scripting::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
+        let log = crate::scripting::events::dispatch(&mut w, &mut Table, Some(&PERSISTENT)).log;
         assert!(
             has_event(&log, &printed(ENTER, OBJECT_INVALID, near, 0, aoe, true)),
             "{log:?}"
@@ -2900,7 +2891,7 @@ mod tests {
         assert!(listed(&w, owner, aoe), "inside at the origin");
         Functions::new(&mut w).set_position(aoe, Vec3::new(10.0, 0.0, 0.0), false);
         assert!(!listed(&w, owner, aoe));
-        let log = crate::scripting::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
+        let log = crate::scripting::events::dispatch(&mut w, &mut Table, Some(&PERSISTENT)).log;
         assert!(
             has_event(&log, &printed(EXIT, OBJECT_INVALID, owner, 0, aoe, false)),
             "{log:?}"
@@ -2943,10 +2934,10 @@ mod tests {
         let mut w = World::default();
         let (_, near, aoe) = linked(&mut w, false);
         Functions::new(&mut w).set_position(aoe, Vec3::new(10.0, 0.0, 0.0), false);
-        crate::scripting::events::dispatch(&mut w, &mut Table, Some(&Persistent));
+        crate::scripting::events::dispatch(&mut w, &mut Table, Some(&PERSISTENT));
         Functions::new(&mut w).set_position(aoe, Vec3::new(10.5, 0.0, 0.0), false);
         assert!(listed(&w, near, aoe));
-        let log = crate::scripting::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
+        let log = crate::scripting::events::dispatch(&mut w, &mut Table, Some(&PERSISTENT)).log;
         assert!(log.is_empty(), "{log:?}");
     }
 
@@ -2967,7 +2958,7 @@ mod tests {
             ..AoeData::default()
         });
         scan_area_of_effect(w, aoe, None, None);
-        crate::scripting::events::dispatch(w, &mut Table, Some(&Persistent));
+        crate::scripting::events::dispatch(w, &mut Table, Some(&PERSISTENT));
         (area, plate, near, aoe)
     }
 
@@ -2982,7 +2973,7 @@ mod tests {
         assert_eq!(w.get(plate).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
         assert_eq!(w.get(aoe).unwrap().position, Vec3::ZERO);
         assert!(!listed(&w, near, aoe));
-        let log = crate::scripting::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
+        let log = crate::scripting::events::dispatch(&mut w, &mut Table, Some(&PERSISTENT)).log;
         assert!(log.is_empty(), "{log:?}");
     }
 
@@ -3327,7 +3318,7 @@ mod tests {
         assert_eq!(w.get(area).unwrap().effects[0].objects, [aoe]);
         let listed_now = |w: &World| [inside, outside, dead, asleep].map(|c| listed(w, c, aoe));
         assert_eq!(listed_now(&w), [true, false, false, false]);
-        let entered = crate::scripting::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
+        let entered = crate::scripting::events::dispatch(&mut w, &mut Table, Some(&PERSISTENT)).log;
         assert_eq!(entered, printed(ENTER, OBJECT_INVALID, inside, 7, aoe, true));
 
         assert_eq!(call(&mut w, inside, GET_AOE_FLAGS, &[O(aoe)]), [I(0)]);
@@ -3585,14 +3576,14 @@ mod tests {
             let mut scripts = Table;
             let mut f = Functions::new(&mut w);
             f.scripts = Some(&mut scripts);
-            f.data = Some(&Persistent);
+            f.data = Some(&PERSISTENT);
             f.carry_attached(owner);
             // The jump's re-attaching (0x007E5D80) sends EXIT at once to those inside, the one near.
             assert_eq!(f.log, printed(EXIT, OBJECT_INVALID, near, 0, aoe, false));
         }
         assert_eq!(w.get(aoe).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
         assert!(listed(&w, owner, aoe) && listed(&w, near, aoe));
-        let entered = crate::scripting::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
+        let entered = crate::scripting::events::dispatch(&mut w, &mut Table, Some(&PERSISTENT)).log;
         let mut got: Vec<Vec<String>> = entered.chunks(6).map(<[String]>::to_vec).collect();
         got.sort();
         // The owner is listed on it again with no second ENTER; the one near enters again.
@@ -3604,7 +3595,7 @@ mod tests {
             let mut scripts = Table;
             let mut f = Functions::new(&mut w);
             f.scripts = Some(&mut scripts);
-            f.data = Some(&Persistent);
+            f.data = Some(&PERSISTENT);
             f.carry_attached(owner);
         }
         assert_eq!(w.get(aoe).unwrap().area, elsewhere);
@@ -4035,7 +4026,7 @@ mod tests {
         let mut scripts = Table;
         let mut f = Functions::new(w);
         f.scripts = Some(&mut scripts);
-        f.data = Some(&Persistent);
+        f.data = Some(&PERSISTENT);
         update_area_of_effect(&mut f, aoe, 0.0);
         std::mem::take(&mut f.log)
     }
@@ -4252,7 +4243,7 @@ mod tests {
         let mut scripts = Table;
         let mut f = Functions::new(w);
         f.scripts = Some(&mut scripts);
-        f.data = Some(&Persistent);
+        f.data = Some(&PERSISTENT);
         f.carry_attached(owner);
         std::mem::take(&mut f.log)
     }
@@ -4349,7 +4340,7 @@ mod tests {
         let mut scripts = Table;
         let mut f = Functions::new(w);
         f.scripts = Some(&mut scripts);
-        f.data = Some(&Persistent);
+        f.data = Some(&PERSISTENT);
         let on = update_area_of_effect(&mut f, aoe, ms);
         (on, f.log)
     }

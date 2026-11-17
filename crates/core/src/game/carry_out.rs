@@ -5637,19 +5637,10 @@ mod tests {
     }
 
     /// The sync table with one row, ability 1's: its effects are sync.
-    struct SyncRows;
-
-    impl crate::world::game::Data for SyncRows {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            (table == crate::game::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == 1).then_some(0.5)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const SYNC_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[(crate::game::sync::TABLE_SYNC_ABILITIES, "Percentage", 1, 0.5)],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// 0x007A42AA-0x007A42AD: on a safe spot the creature's sync effects are ended (`EffectsHolder::RemoveSyncEffects` on its
     /// holder +0x70); an effect that is not sync stays.
@@ -5666,7 +5657,7 @@ mod tests {
             ..crate::game::effects::EffectData::default()
         };
         w.get_mut(c).unwrap().effects = vec![held(1, 1), held(2, 2)].into();
-        let rows = SyncRows;
+        let rows = SYNC_ROWS;
         let mut f = Functions::new(&mut w);
         f.data = Some(&rows);
         let mut cx = StepCx {

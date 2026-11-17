@@ -620,21 +620,15 @@ mod tests {
         const TARGET_X: f32 = 3.0;
         /// Fixture: the offset the record held before the blow.
         const HELD: f32 = 2.0;
-        struct Dwarf;
-        impl crate::world::game::Data for Dwarf {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-                (table == crate::game::sync::TABLE_DEATHBLOW_DEFAULT
-                    && column == COLUMN_DWARF_OFFSET
-                    && row == TARGET_ROW)
-                    .then_some(OFFSET)
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const DWARF: crate::test_support::Tables = crate::test_support::Tables {
+            floats: &[(
+                crate::game::sync::TABLE_DEATHBLOW_DEFAULT,
+                COLUMN_DWARF_OFFSET,
+                TARGET_ROW,
+                OFFSET,
+            )],
+            ..crate::test_support::Tables::NONE
+        };
         for (attacker_row, offset) in [(DWARF_APPEARANCE, OFFSET), (TARGET_ROW, HELD)] {
             let mut w = World::default();
             let a = attacker(&mut w);
@@ -647,7 +641,7 @@ mod tests {
             );
             w.sync_align_mut(a).set_dwarf_offset(HELD);
             let mut f = Functions::new(&mut w);
-            f.data = Some(&Dwarf);
+            f.data = Some(&DWARF);
             deathblow_bind(&mut f, a, t, 0, Some(attacker_row), Some(TARGET_ROW));
             assert_eq!(w.sync_align(a).unwrap().bound, Some(t));
             assert_eq!(w.get(a).unwrap().state[MANUAL_PLACEMENT], 1);

@@ -2141,23 +2141,10 @@ mod tests {
     }
 
     /// bitm_base (table 6) with one sized base item: InvSlotWidth 2 and InvSlotHeight 3 at row 1, nothing else.
-    struct SizedBase;
-
-    impl crate::world::game::Data for SizedBase {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (6, "InvSlotWidth", 1) => Some(2),
-                (6, "InvSlotHeight", 1) => Some(3),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const SIZED_BASE: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[(6, "InvSlotWidth", 1, 2), (6, "InvSlotHeight", 1, 3)],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// `CCItem::RegisterDataTree` (0x007546F0): SizeX and SizeY are `CItem::GetInventorySize` (0x00A66570, the call at
     /// 0x0075473A) of the base item, stored at 0x00754771 and 0x00754787: the row's width and height, -1 each where bitm_base
@@ -2165,13 +2152,13 @@ mod tests {
     #[test]
     fn register_data_tree_0x007546f0_sizes_are_the_base_items_inventory_size() {
         let sized = ItemView {
-            size: crate::game::items::get_inventory_size(&SizedBase, 1),
+            size: crate::game::items::get_inventory_size(&SIZED_BASE, 1),
             ..attribute_item()
         };
         assert_eq!(sized.field(&["SizeX"]).as_deref(), Some("2"));
         assert_eq!(sized.field(&["SizeY"]).as_deref(), Some("3"));
         let rowless = ItemView {
-            size: crate::game::items::get_inventory_size(&SizedBase, 9),
+            size: crate::game::items::get_inventory_size(&SIZED_BASE, 9),
             ..attribute_item()
         };
         assert_eq!(rowless.field(&["SizeX"]).as_deref(), Some("-1"));

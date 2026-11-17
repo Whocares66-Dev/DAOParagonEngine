@@ -211,24 +211,14 @@ mod tests {
     }
 
     /// apr_base row 9 a wolf: PerSpace 0.45 and MeleeRingOffset 0.4 (the other rows 0.35 and 0).
-    struct Wolves;
-
-    impl crate::world::game::Data for Wolves {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, column, row) {
-                (TABLE_APPEARANCE, "PerSpace", 9) => Some(0.45),
-                (TABLE_APPEARANCE, "PerSpace", _) => Some(0.35),
-                (TABLE_APPEARANCE, "MeleeRingOffset", 9) => Some(0.4),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const WOLVES: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[
+            (TABLE_APPEARANCE, "PerSpace", 9, 0.45),
+            (TABLE_APPEARANCE, "PerSpace", crate::test_support::ANY, 0.35),
+            (TABLE_APPEARANCE, "MeleeRingOffset", 9, 0.4),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// InStrikingReach measures to the target's slot 29 point (`CCCreature::GetStrikePoint`, 0x006A4EA0): the centre of its nearest usable melee ring,
     /// a wolf's 0.24 m along its facing (0.6 of its `MeleeRingOffset` 0.4, `CreateMeleeRings` 0x006AC39E). Reach
@@ -241,7 +231,7 @@ mod tests {
         let mut reaches = |facing: f32| {
             world.get_mut(target).unwrap().set_facing(facing);
             let mut f = Functions::new(&mut world);
-            f.data = Some(&Wolves);
+            f.data = Some(&WOLVES);
             in_striking_reach(&f, attacker, target)
         };
         // Facing 90 degrees the centre is 0.24 toward the attacker (-x): 2.96 away; facing 270, 3.44.
@@ -256,7 +246,7 @@ mod tests {
             fn m2da_float(&self, table: i32, column: &str, row: i32, c: &str) -> Option<f32> {
                 match column {
                     "MeleeRingDisabledEnd" => Some(360.0),
-                    _ => Wolves.m2da_float(table, column, row, c),
+                    _ => WOLVES.m2da_float(table, column, row, c),
                 }
             }
             fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
@@ -276,14 +266,14 @@ mod tests {
         assert!((reach(&f, attacker, door) - 1.55).abs() < 1e-6);
     }
 
-    /// The fight with its target's appearance `appearance` placed at `at`, the attacker at the origin, under [`Wolves`]'
+    /// The fight with its target's appearance `appearance` placed at `at`, the attacker at the origin, under [`WOLVES`]'
     /// tables; whether the attacker is within striking reach, and the reach (both spaces + 1.2 + 1.0).
     fn striking_at(appearance: i32, at: Vec3) -> (bool, f32) {
         let (mut world, _, attacker, target) = fight(1, 0);
         world.get_mut(target).unwrap().appearance = appearance;
         world.get_mut(target).unwrap().position = at;
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Wolves);
+        f.data = Some(&WOLVES);
         (
             in_striking_reach(&f, attacker, target),
             reach(&f, attacker, target) + STRIKING_EXTRA,
@@ -344,28 +334,19 @@ mod tests {
     /// is in reach at 2.95 m (0.35 + 0.45 + 2.2 = 3.0), one of 0.35 is not (2.9); no ring offset in these tables.
     #[test]
     fn striking_reach_counts_both_personal_spaces() {
-        struct Wide;
-        impl crate::world::game::Data for Wide {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-                match (table, column, row) {
-                    (TABLE_APPEARANCE, "PerSpace", 9) => Some(0.45),
-                    (TABLE_APPEARANCE, "PerSpace", _) => Some(0.35),
-                    _ => None,
-                }
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const WIDE: crate::test_support::Tables = crate::test_support::Tables {
+            floats: &[
+                (TABLE_APPEARANCE, "PerSpace", 9, 0.45),
+                (TABLE_APPEARANCE, "PerSpace", crate::test_support::ANY, 0.35),
+            ],
+            ..crate::test_support::Tables::NONE
+        };
         let (mut world, _, attacker, target) = fight(1, 0);
         world.get_mut(target).unwrap().position = Vec3::new(2.95, 0.0, 0.0);
         let mut reaches = |appearance: i32| {
             world.get_mut(target).unwrap().appearance = appearance;
             let mut f = Functions::new(&mut world);
-            f.data = Some(&Wide);
+            f.data = Some(&WIDE);
             in_striking_reach(&f, attacker, target)
         };
         assert!(reaches(9));
@@ -374,7 +355,7 @@ mod tests {
         world.get_mut(target).unwrap().appearance = 7;
         world.get_mut(attacker).unwrap().appearance = 9;
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Wide);
+        f.data = Some(&WIDE);
         assert!(in_striking_reach(&f, attacker, target));
     }
 
@@ -433,7 +414,7 @@ mod tests {
         })
         .collect();
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Wolves);
+        f.data = Some(&WOLVES);
         for o in others {
             assert_eq!(ranged_spaces(&f, attacker, o), 0.35);
         }
@@ -447,7 +428,7 @@ mod tests {
         let (mut world, _, attacker, target) = fight(1, 0);
         world.get_mut(target).unwrap().appearance = 9;
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Wolves);
+        f.data = Some(&WOLVES);
         assert!((ranged_spaces(&f, attacker, target) - 0.8).abs() < 1e-6);
         assert!((ranged_spaces(&f, target, attacker) - 0.8).abs() < 1e-6);
         assert!((reach(&f, attacker, target) - (0.8 + MELEE_REACH)).abs() < 1e-6);
@@ -462,7 +443,7 @@ mod tests {
         let chest = world.add(ObjectType::Placeable, "c", "c", area, Vec3::new(1.0, 0.0, 0.0));
         world.get_mut(chest).unwrap().appearance = 9;
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Wolves);
+        f.data = Some(&WOLVES);
         assert_eq!(ranged_spaces(&f, attacker, chest), 0.35);
         assert!((reach(&f, attacker, chest) - (0.35 + MELEE_REACH)).abs() < 1e-6);
     }
@@ -474,7 +455,7 @@ mod tests {
         let (mut world, _, _, target) = fight(1, 0);
         world.get_mut(target).unwrap().appearance = 9;
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Wolves);
+        f.data = Some(&WOLVES);
         assert_eq!(ranged_spaces(&f, OBJECT_INVALID, target), 0.45);
     }
 
@@ -484,7 +465,7 @@ mod tests {
     fn personal_spaces_0x00695320_a_missing_second_adds_nothing() {
         let (mut world, _, attacker, _) = fight(1, 0);
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Wolves);
+        f.data = Some(&WOLVES);
         assert_eq!(ranged_spaces(&f, attacker, OBJECT_INVALID), 0.35);
         assert_eq!(ranged_spaces(&f, OBJECT_INVALID, OBJECT_INVALID), 0.0);
     }
@@ -502,7 +483,7 @@ mod tests {
         let target_at = world.get(target).unwrap().position;
         world.get_mut(lever).unwrap().position = Vec3::new(target_at.x + 0.6, target_at.y, target_at.z);
         let mut f = Functions::new(&mut world);
-        f.data = Some(&Wolves);
+        f.data = Some(&WOLVES);
         assert_eq!(ranged_spaces(&f, lever, target), 0.45);
         assert_eq!(ranged_spaces(&f, target, lever), 0.45);
         assert_eq!(ranged_spaces(&f, lever, lever), 0.0);
@@ -557,7 +538,6 @@ mod combat_tests {
     use crate::math::Vec3;
     use crate::scripting::commands::Functions;
     use crate::test_support::world;
-    use crate::world::game::Data;
     use crate::world::state::object::ObjectType;
 
     /// `CCCreature::HasRangedWeapon` (0x006A2AD0): a creature that is no humanoid (`ForScript_IsHumanoid` 0x006A25A0 false, its
@@ -680,31 +660,18 @@ mod combat_tests {
     }
 
     /// apr_base (2) of `PerSpace` alone: row 5 0.45, row 3 0, no other row a cell.
-    struct Spaces;
-
-    impl Data for Spaces {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, column, row) {
-                (2, "PerSpace", 5) => Some(0.45),
-                (2, "PerSpace", 3) => Some(0.0),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const SPACES: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[(2, "PerSpace", 5, 0.45), (2, "PerSpace", 3, 0.0)],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// `CCCreature::PersonalSpace` (0x006A21A0, the record there: 0x006A21A8 not taken, `FLD [EAX + 0x60]` at 0x006A21AA) is the
     /// radius `SizeFromAprBase` (0x00748A40) stored through `SetRadius` (0x007484A7): apr_base's `PerSpace` as the cell holds it,
     /// a found 0 kept as 0.
     #[test]
     fn personal_space_0x006a21a0_is_the_per_space_cell_as_stored() {
-        assert_eq!(per_space_of(Some(&Spaces), 5), 0.45);
-        assert_eq!(per_space_of(Some(&Spaces), 3), 0.0);
+        assert_eq!(per_space_of(Some(&SPACES), 5), 0.45);
+        assert_eq!(per_space_of(Some(&SPACES), 3), 0.0);
         assert_eq!(per_space_of(Some(&PLAIN), 3), 0.0);
     }
 
@@ -712,7 +679,7 @@ mod combat_tests {
     /// its preset (`SizeFromAprBase` 0x00748A40), [`APPEARANCE_RADIUS`].
     #[test]
     fn personal_space_0x006a21a0_with_no_cell_is_the_preset() {
-        assert_eq!(per_space_of(Some(&Spaces), 1), APPEARANCE_RADIUS);
+        assert_eq!(per_space_of(Some(&SPACES), 1), APPEARANCE_RADIUS);
         assert_eq!(per_space_of(Some(&PLAIN), 1), APPEARANCE_RADIUS);
         assert_eq!(per_space_of(None, 5), APPEARANCE_RADIUS);
     }
@@ -725,7 +692,7 @@ mod combat_tests {
         let wide = armed(&mut w, area, 5, None);
         let plain = armed(&mut w, area, 1, None);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Spaces);
+        f.data = Some(&SPACES);
         assert_eq!(crate::game::combat::attack::reach::per_space(&f, wide), 0.45);
         assert_eq!(
             crate::game::combat::attack::reach::per_space(&f, plain),

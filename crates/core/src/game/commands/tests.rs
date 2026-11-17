@@ -4133,18 +4133,10 @@ fn hold_positions_holds_back_the_ai_moves_of_a_party_member_only() {
 /// creature outside the party are never held, and a finished move (1) stands.
 #[test]
 fn a_held_party_members_ai_move_fails_but_the_players_order_does_not() {
-    struct Respects;
-    impl crate::world::game::Data for Respects {
-        fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
-            (table == TABLE_COMMANDS && column == "RespectHoldPosition").then_some(1)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const RESPECTS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[(TABLE_COMMANDS, "RespectHoldPosition", crate::test_support::ANY, 1)],
+        ..crate::test_support::Tables::NONE
+    };
     let mut w = World::default();
     let member = creature(&mut w);
     let stranger = creature(&mut w);
@@ -4159,7 +4151,7 @@ fn a_held_party_members_ai_move_fails_but_the_players_order_does_not() {
         );
         w.start_next(o);
     }
-    let data: Option<&dyn crate::world::game::Data> = Some(&Respects);
+    let data: Option<&dyn crate::world::game::Data> = Some(&RESPECTS);
     let filter = |w: &World, o, r| queue::filter_move_result(w, data, o, r);
     // Not held: the move goes on.
     assert_eq!(filter(&w, member, 0), 0);

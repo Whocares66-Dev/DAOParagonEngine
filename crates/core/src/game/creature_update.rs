@@ -851,22 +851,18 @@ mod tests {
     /// whatever its caller: `RefreshPoolMemberState` (0x006BBCB0) given the data takes the equipment lock from that word too.
     #[test]
     fn refresh_pool_member_state_0x006bbcb0_takes_the_appearances_base_flags() {
-        struct Locked;
-        impl crate::world::game::Data for Locked {
-            fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
-                (table == crate::TABLE_APPEARANCE && column == "DefaultEffectFlags")
-                    .then_some(1 << FLAG_EQUIPMENT_LOCK_SHIFT)
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const LOCKED: crate::test_support::Tables = crate::test_support::Tables {
+            ints: &[(
+                crate::TABLE_APPEARANCE,
+                "DefaultEffectFlags",
+                crate::test_support::ANY,
+                1 << FLAG_EQUIPMENT_LOCK_SHIFT,
+            )],
+            ..crate::test_support::Tables::NONE
+        };
         let (mut w, _) = setup();
         let hero = w.hero();
-        refresh_pool_member_state(&mut w, Some(&Locked), hero);
+        refresh_pool_member_state(&mut w, Some(&LOCKED), hero);
         assert_eq!(w.get(hero).unwrap().state.get(CAN_CHANGE_EQUIPMENT), Some(&0));
     }
 

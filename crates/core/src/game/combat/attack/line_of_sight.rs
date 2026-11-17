@@ -223,18 +223,10 @@ mod tests {
     /// block), and the right is horizontal and of unit length whatever the target's height (0x0067C7B7-0x0067C827).
     #[test]
     fn the_sight_offset_needs_drawn_weapons_and_is_horizontal() {
-        struct Bow;
-        impl crate::world::game::Data for Bow {
-            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-                (table == 6 && column == "Type" && row == 9).then_some(6)
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const BOW: crate::test_support::Tables = crate::test_support::Tables {
+            ints: &[(6, "Type", 9, 6)],
+            ..crate::test_support::Tables::NONE
+        };
         let (mut world, _, attacker, target) = fight(1, 0);
         world.get_mut(target).unwrap().position = Vec3::new(3.0, 0.0, 4.0);
         let bow = world.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, Vec3::ZERO);
@@ -250,7 +242,7 @@ mod tests {
             .insert(crate::game::items::SLOT_MAIN, bow);
         let start = |world: &mut World| {
             let mut f = Functions::new(world);
-            f.data = Some(&Bow);
+            f.data = Some(&BOW);
             attack_sight_ray(&f, attacker, target).unwrap().from
         };
         let sheathed = start(&mut world);

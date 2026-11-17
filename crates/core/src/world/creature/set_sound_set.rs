@@ -451,34 +451,25 @@ mod tests {
     /// gives the default sound set again; another row takes apr_base's `Default_Sound_Set`, where the table has one.
     #[test]
     fn build_model_resets_the_sound_set_by_the_appearance() {
-        struct Sets;
         const OTHER_ROW: i32 = 7;
         const ORIGINAL_ROW: i32 = 3;
-        impl crate::world::game::Data for Sets {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-                (table == crate::TABLE_APPEARANCE && column == "Default_Sound_Set" && row == OTHER_ROW)
-                    .then(|| "ss_other".to_owned())
-            }
-        }
+        const SETS: crate::test_support::Tables = crate::test_support::Tables {
+            strings: &[(crate::TABLE_APPEARANCE, "Default_Sound_Set", OTHER_ROW, "ss_other")],
+            ..crate::test_support::Tables::NONE
+        };
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         super::set_sound_set(&mut w, c, "ss_own", true);
         super::set_sound_set(&mut w, c, "ss_scripted", false);
         w.get_mut(c).unwrap().appearance = OTHER_ROW;
-        super::rebuild_sound_set(&mut w, Some(&Sets), c, ORIGINAL_ROW);
+        super::rebuild_sound_set(&mut w, Some(&SETS), c, ORIGINAL_ROW);
         assert_eq!(super::sound_set(&w, c), "ss_other");
         // A row the table has no set for leaves the set as it is.
         w.get_mut(c).unwrap().appearance = 9;
-        super::rebuild_sound_set(&mut w, Some(&Sets), c, ORIGINAL_ROW);
+        super::rebuild_sound_set(&mut w, Some(&SETS), c, ORIGINAL_ROW);
         assert_eq!(super::sound_set(&w, c), "ss_other");
         w.get_mut(c).unwrap().appearance = ORIGINAL_ROW;
-        super::rebuild_sound_set(&mut w, Some(&Sets), c, ORIGINAL_ROW);
+        super::rebuild_sound_set(&mut w, Some(&SETS), c, ORIGINAL_ROW);
         assert_eq!(super::sound_set(&w, c), "ss_own");
     }
 

@@ -486,23 +486,20 @@ mod tests {
     /// `HasRangedWeapon` (0x006A2AD0, tested at 0x006A8462): a humanoid holding a bow takes no move target, even beside its target.
     #[test]
     fn a_ranged_fighter_takes_no_move_target_0x006a8462() {
-        struct Bow;
-        impl crate::world::game::Data for Bow {
-            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-                (table == 6 && column == "Type" && row == 9).then_some(6)
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
-                (table == crate::game::combat::attack::TABLE_APPEARANCE && column == "CombatModelTree")
-                    .then(|| "combat_humanoid".to_string())
-            }
-        }
+        const BOW: crate::test_support::Tables = crate::test_support::Tables {
+            ints: &[(6, "Type", 9, 6)],
+            strings: &[(
+                crate::game::combat::attack::TABLE_APPEARANCE,
+                "CombatModelTree",
+                crate::test_support::ANY,
+                "combat_humanoid",
+            )],
+            ..crate::test_support::Tables::NONE
+        };
         let (mut w, hero, foe) = fight(Vec3::new(1.0, 0.0, 0.0));
         let point = Vec3::new(0.1, 0.0, 0.0);
         assert_eq!(
-            asked(&mut w, &Bow, hero, point, false),
+            asked(&mut w, &BOW, hero, point, false),
             Some(foe),
             "a humanoid with nothing in hand is melee"
         );
@@ -522,7 +519,7 @@ mod tests {
             .unwrap()
             .equipped
             .insert(crate::game::items::SLOT_MAIN, bow);
-        assert_eq!(asked(&mut w, &Bow, hero, point, false), None);
+        assert_eq!(asked(&mut w, &BOW, hero, point, false), None);
     }
 
     /// A target that is not a creature is measured from its position with slot 39's 0.0 (0x006A840B): the range is 1.5 + the

@@ -763,34 +763,25 @@ mod tests {
     /// 0x00B0F284) where `IsActivePartyMember` (0x006A2CE0) is true; with the party gone it is false and no floor applies.
     #[test]
     fn an_active_party_members_controller_has_the_floors_and_none_without_a_party() {
-        struct Small;
-        impl crate::world::game::Data for Small {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-                match column {
-                    "Height" => Some(1.0),
-                    "PerSpace" => Some(0.2),
-                    _ => None,
-                }
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const SMALL: crate::test_support::Tables = crate::test_support::Tables {
+            floats: &[
+                (crate::test_support::ANY, "Height", crate::test_support::ANY, 1.0),
+                (crate::test_support::ANY, "PerSpace", crate::test_support::ANY, 0.2),
+            ],
+            ..crate::test_support::Tables::NONE
+        };
         let mut w = crate::world::World::default();
         let hero = w.hero();
         let f = {
             let mut f = Functions::new(&mut w);
-            f.data = Some(&Small);
+            f.data = Some(&SMALL);
             f.controller_of(hero)
         };
         assert_eq!(f, Controller::new(PARTY_HEIGHT, PARTY_SPACE));
         let party = w.party();
         w.destroy(party);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Small);
+        f.data = Some(&SMALL);
         assert_eq!(f.controller_of(hero), Controller::new(1.0, 0.2));
     }
 

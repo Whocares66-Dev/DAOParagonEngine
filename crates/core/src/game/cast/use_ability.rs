@@ -2091,27 +2091,14 @@ mod tests {
     }
 
     /// Fixture: ability 1's row, a spell (AbilityType 2) of Range 1, so its use asks no striking reach.
-    struct SpellRow;
-
-    impl crate::world::game::Data for SpellRow {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != crate::TABLE_ABILITIES || row != 1 {
-                return None;
-            }
-            match column {
-                "AbilityType" => Some(2),
-                "TargetType" => Some(4),
-                "Range" => Some(1),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const SPELL_ROW: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (crate::TABLE_ABILITIES, "AbilityType", 1, 2),
+            (crate::TABLE_ABILITIES, "TargetType", 1, 4),
+            (crate::TABLE_ABILITIES, "Range", 1, 1),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// Fixture: the direct cast's row.
     const CAST_ROW: i32 = 246;
@@ -2145,7 +2132,7 @@ mod tests {
         };
         let left = {
             let mut f = Functions::new(&mut world);
-            f.data = Some(&SpellRow);
+            f.data = Some(&SPELL_ROW);
             state.cast(&mut f, host, caster).0
         };
         let mut impacts = Vec::new();

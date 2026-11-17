@@ -227,32 +227,23 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
     use crate::world::World;
-    use crate::world::game::Data;
     use crate::world::state::object::ObjectType;
 
     /// Property 10 is an on-hit property with a visual, 11 another (power compared), 12 a passive one with a visual, 13 an
     /// on-hit one with none; base item 1 suppresses property visuals.
-    struct Tables;
-
-    impl Data for Tables {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (107, "IPType", 10 | 11 | 13) => Some(2),
-                (107, "IPType", 12) => Some(1),
-                (107, "VFX", 10) => Some(5000),
-                (107, "VFX", 11) => Some(5001),
-                (107, "VFX", 12) => Some(5002),
-                (6, "SuppressPropertyVFX", 1) => Some(1),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const TABLES: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (107, "IPType", 10, 2),
+            (107, "IPType", 11, 2),
+            (107, "IPType", 13, 2),
+            (107, "IPType", 12, 1),
+            (107, "VFX", 10, 5000),
+            (107, "VFX", 11, 5001),
+            (107, "VFX", 12, 5002),
+            (6, "SuppressPropertyVFX", 1, 1),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// A worn weapon of a base item with the given properties (ids with powers).
     fn worn(w: &mut World, base: i32, props: &[(i32, i32)]) -> (u32, u32) {
@@ -282,7 +273,7 @@ mod tests {
     fn the_strongest_on_hit_property_is_the_one_shown() {
         let mut w = World::default();
         let (_, item) = worn(&mut w, 2, &[(10, 3), (11, 2)]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         f.apply_property_vfx(item, item, 0, 10, 3);
@@ -305,7 +296,7 @@ mod tests {
     fn suppressed_or_stealthed_nothing_is_shown_and_clearing_restores_it() {
         let mut w = World::default();
         let (_, plain) = worn(&mut w, 1, &[(10, 3)]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         assert!(f.apply_last_on_hit_property_vfx(plain, plain));
@@ -334,7 +325,7 @@ mod tests {
     fn taking_the_item_off_takes_its_visuals_off() {
         let mut w = World::default();
         let (_, item) = worn(&mut w, 2, &[(12, 1), (10, 3)]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         f.apply_passive_property_vfx(item, item, 0, 12);
@@ -352,7 +343,7 @@ mod tests {
     fn is_current_vfx_property_is_true_for_the_shown_id_only() {
         let mut w = World::default();
         let (_, item) = worn(&mut w, 2, &[(10, 3), (11, 2)]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         f.apply_property_vfx(item, item, 0, 10, 3);
@@ -377,7 +368,7 @@ mod tests {
     fn is_current_vfx_property_is_false_once_the_shown_visual_is_taken_off() {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, 2, &[(10, 3)]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         f.apply_property_vfx(item, item, 0, 10, 3);
@@ -388,7 +379,7 @@ mod tests {
     }
 
     /// Functions over a world with the test tables.
-    fn with_tables<'a>(w: &'a mut World, data: &'a Tables) -> Functions<'a> {
+    fn with_tables<'a>(w: &'a mut World, data: &'a crate::test_support::Tables) -> Functions<'a> {
         let mut f = Functions::new(w);
         f.data = Some(data);
         f
@@ -400,7 +391,7 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, 2, &[(10, 3)]);
         w.get_mut(hero).unwrap().equipped.clear();
-        let data = Tables;
+        let data = TABLES;
         let mut f = with_tables(&mut w, &data);
         f.set_property_vfx_id(item, 0, 77);
         f.apply_property_vfx(item, item, 0, 10, 3);
@@ -416,7 +407,7 @@ mod tests {
         let (hero, item) = worn(&mut w, 2, &[(10, 3)]);
         w.get_mut(hero).unwrap().state.insert("stealth", 1);
         w.get_mut(hero).unwrap().creature.timers.party_byte = true;
-        let data = Tables;
+        let data = TABLES;
         let mut f = with_tables(&mut w, &data);
         f.set_property_vfx_id(item, 0, 77);
         f.apply_property_vfx(item, item, 0, 10, 3);
@@ -432,7 +423,7 @@ mod tests {
             let (hero, item) = worn(&mut w, 2, &[(10, 3)]);
             w.get_mut(hero).unwrap().state.insert("stealth", stealth);
             w.get_mut(hero).unwrap().creature.timers.party_byte = party;
-            let data = Tables;
+            let data = TABLES;
             let mut f = with_tables(&mut w, &data);
             f.apply_property_vfx(item, item, 0, 10, 3);
             assert_eq!(shown(f.world, item), vec![10], "stealth {stealth}, party byte {party}");
@@ -444,7 +435,7 @@ mod tests {
     fn apply_property_vfx_of_the_shown_property_changes_nothing() {
         let mut w = World::default();
         let (_, item) = worn(&mut w, 2, &[(10, 3), (10, 9)]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = with_tables(&mut w, &data);
         f.apply_property_vfx(item, item, 0, 10, 3);
         let before = ids(f.world, item);
@@ -460,7 +451,7 @@ mod tests {
     fn apply_property_vfx_of_a_suppressing_base_item_stores_minus_one() {
         let mut w = World::default();
         let (_, item) = worn(&mut w, 1, &[(10, 3)]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = with_tables(&mut w, &data);
         f.set_property_vfx_id(item, 0, 77);
         f.apply_property_vfx(item, item, 0, 10, 3);
@@ -475,7 +466,7 @@ mod tests {
     fn apply_property_vfx_of_a_weaker_power_stores_minus_one_and_keeps_the_shown() {
         let mut w = World::default();
         let (_, item) = worn(&mut w, 2, &[(10, 3), (11, 2)]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = with_tables(&mut w, &data);
         f.apply_property_vfx(item, item, 0, 10, 3);
         let first = f.property_vfx_id(item, 0);
@@ -493,7 +484,7 @@ mod tests {
     fn apply_property_vfx_of_an_equal_power_replaces_the_shown() {
         let mut w = World::default();
         let (_, item) = worn(&mut w, 2, &[(10, 3), (11, 3)]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = with_tables(&mut w, &data);
         f.apply_property_vfx(item, item, 0, 10, 3);
         f.apply_property_vfx(item, item, 1, 11, 3);
@@ -506,7 +497,7 @@ mod tests {
     fn apply_property_vfx_of_a_property_without_a_visual_changes_nothing() {
         let mut w = World::default();
         let (_, item) = worn(&mut w, 2, &[(10, 3), (13, 5)]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = with_tables(&mut w, &data);
         f.apply_property_vfx(item, item, 0, 10, 3);
         let first = f.property_vfx_id(item, 0);
@@ -525,7 +516,7 @@ mod tests {
     fn apply_property_vfx_puts_a_visual_effect_of_the_row_on_the_outer_item() {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, 2, &[(10, 3), (11, 4)]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = with_tables(&mut w, &data);
         f.apply_property_vfx(item, item, 0, 10, 3);
         f.apply_property_vfx(item, item, 1, 11, 4);
@@ -553,7 +544,7 @@ mod tests {
         data.props.properties = vec![12, 10];
         data.props.powers = vec![1, 3];
         w.get_mut(rune).unwrap().item = Some(data);
-        let tables = Tables;
+        let tables = TABLES;
         let mut f = with_tables(&mut w, &tables);
         f.apply_property_vfx(rune, outer, 1, 10, 3);
         let id = ids(f.world, outer);
@@ -641,7 +632,7 @@ mod tests {
     fn remove_property_effects_takes_the_visual_off_the_item_at_once() {
         let mut w = World::default();
         let (hero, item) = kept(&mut w);
-        let data = Tables;
+        let data = TABLES;
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         let (on_hit, _) = shown_both(&mut f, item);
@@ -656,7 +647,7 @@ mod tests {
     fn remove_property_effects_takes_the_visual_off_the_item_protected_too() {
         let mut w = World::default();
         let (hero, item) = kept(&mut w);
-        let data = Tables;
+        let data = TABLES;
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         f.apply_passive_property_vfx(item, item, 1, 12);
@@ -671,7 +662,7 @@ mod tests {
     fn remove_property_effects_leaves_the_keep_byte_off() {
         let mut w = World::default();
         let (hero, item) = kept(&mut w);
-        let data = Tables;
+        let data = TABLES;
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         let (_, passive) = shown_both(&mut f, item);
@@ -686,7 +677,7 @@ mod tests {
     fn remove_property_effects_leaves_the_items_other_visuals() {
         let mut w = World::default();
         let (hero, item) = kept(&mut w);
-        let data = Tables;
+        let data = TABLES;
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         let (_, passive) = shown_both(&mut f, item);
@@ -699,7 +690,7 @@ mod tests {
     fn remove_property_effects_forgets_the_visual_id() {
         let mut w = World::default();
         let (hero, item) = kept(&mut w);
-        let data = Tables;
+        let data = TABLES;
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         let (_, passive) = shown_both(&mut f, item);
@@ -714,7 +705,7 @@ mod tests {
     fn remove_property_effects_lets_the_shown_property_go_when_it_is_this_one() {
         let mut w = World::default();
         let (hero, item) = kept(&mut w);
-        let data = Tables;
+        let data = TABLES;
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         f.apply_property_vfx(item, item, 0, 10, 3);
@@ -728,7 +719,7 @@ mod tests {
     fn remove_property_effects_keeps_the_shown_property_when_it_is_another() {
         let mut w = World::default();
         let (hero, item) = kept(&mut w);
-        let data = Tables;
+        let data = TABLES;
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         f.apply_property_vfx(item, item, 0, 10, 3);
@@ -760,7 +751,7 @@ mod tests {
     fn apply_last_on_hit_property_vfx_shows_the_last_on_hit_property_with_its_power() {
         let mut w = World::default();
         let (_, item) = worn(&mut w, 2, &[(10, 3), (11, 2)]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = with_tables(&mut w, &data);
         assert!(f.apply_last_on_hit_property_vfx(item, item));
         assert_eq!(shown(f.world, item), vec![11]);
@@ -775,7 +766,7 @@ mod tests {
     fn apply_last_on_hit_property_vfx_tries_only_the_last_on_hit_property() {
         let mut w = World::default();
         let (_, item) = worn(&mut w, 2, &[(10, 3), (13, 1)]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = with_tables(&mut w, &data);
         assert!(f.apply_last_on_hit_property_vfx(item, item));
         assert!(shown(f.world, item).is_empty());
@@ -787,7 +778,7 @@ mod tests {
     fn apply_last_on_hit_property_vfx_passes_over_properties_not_on_hit() {
         let mut w = World::default();
         let (_, item) = worn(&mut w, 2, &[(10, 3), (12, 1), (99, 1)]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = with_tables(&mut w, &data);
         assert!(f.apply_last_on_hit_property_vfx(item, item));
         assert_eq!(shown(f.world, item), vec![10]);
@@ -802,7 +793,7 @@ mod tests {
         let (_, item) = worn(&mut w, 2, &[(10, 3)]);
         let r = rune(&mut w, &[(11, 5)], &[]);
         set_runes(&mut w, item, &[r]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = with_tables(&mut w, &data);
         assert!(f.apply_last_on_hit_property_vfx(item, item));
         assert_eq!(shown(f.world, item), vec![10]);
@@ -819,7 +810,7 @@ mod tests {
         let first = rune(&mut w, &[(12, 1)], &[inner]);
         let second = rune(&mut w, &[(10, 9)], &[]);
         set_runes(&mut w, item, &[first, second]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = with_tables(&mut w, &data);
         assert!(f.apply_last_on_hit_property_vfx(item, item));
         assert_eq!(shown(f.world, item), vec![11], "the visual is on the outer item");
@@ -838,7 +829,7 @@ mod tests {
         let (_, item) = worn(&mut w, 2, &[]);
         let r = rune(&mut w, &[(10, 3)], &[]);
         set_runes(&mut w, item, &[9999, r]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = with_tables(&mut w, &data);
         assert!(f.apply_last_on_hit_property_vfx(item, item));
         assert_eq!(shown(f.world, item), vec![10]);
@@ -851,7 +842,7 @@ mod tests {
         let (_, item) = worn(&mut w, 2, &[(12, 1)]);
         let r = rune(&mut w, &[(12, 1)], &[]);
         set_runes(&mut w, item, &[r]);
-        let data = Tables;
+        let data = TABLES;
         let mut f = with_tables(&mut w, &data);
         assert!(!f.apply_last_on_hit_property_vfx(item, item));
         assert!(shown(f.world, item).is_empty());

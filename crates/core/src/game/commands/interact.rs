@@ -627,37 +627,29 @@ mod tests {
         assert_ne!(base.1, turned_atk.1);
     }
 
-    struct Table;
-    impl Data for Table {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, row, column) {
-                (123, 1, "Enter") => Some(969),
-                (123, 1, "Pose1") => Some(912),
-                (123, 1, "Exit") => Some(911),
-                (124, 1, "EnterSync") => Some(920),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, row, column) {
-                (123, 1, "Percentage") => Some(0.15),
-                (123, 1, "Distance") => Some(1.37),
-                (123, 1, "AngleATK" | "AngleTarg") => Some(0.0),
-                (123, 0, "Percentage") => Some(0.0),
-                (123, 0, _) => Some(1.0),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const TABLE: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (123, "Enter", 1, 969),
+            (123, "Pose1", 1, 912),
+            (123, "Exit", 1, 911),
+            (124, "EnterSync", 1, 920),
+        ],
+        floats: &[
+            (123, "Percentage", 1, 0.15),
+            (123, "Distance", 1, 1.37),
+            (123, "AngleATK", 1, 0.0),
+            (123, "AngleTarg", 1, 0.0),
+            (123, "Percentage", 0, 0.0),
+            (123, crate::test_support::ANY_COLUMN, 0, 1.0),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     #[test]
     fn a_row_places_only_with_a_percentage() {
-        assert_eq!(sync_placement(&Table, 1), Some(row(1.37, 0.0, 0.0)));
-        assert_eq!(sync_placement(&Table, 0), None);
-        assert_eq!(sync_placement(&Table, 7), None);
+        assert_eq!(sync_placement(&TABLE, 1), Some(row(1.37, 0.0, 0.0)));
+        assert_eq!(sync_placement(&TABLE, 0), None);
+        assert_eq!(sync_placement(&TABLE, 7), None);
     }
 
     #[test]
@@ -684,7 +676,7 @@ mod tests {
         assert_eq!(
             reposition(
                 false,
-                sync_placement(&Table, 0).map(|r| (r, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0))),
+                sync_placement(&TABLE, 0).map(|r| (r, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0))),
                 Vec3::new(3.0, 3.0, 3.0),
                 0.5
             ),
@@ -779,11 +771,11 @@ mod tests {
 
     #[test]
     fn a_clip_is_the_cell_or_zero() {
-        assert_eq!(clip_of(&Table, 123, true, ENTER, 1, 1), 969);
-        assert_eq!(clip_of(&Table, 123, true, POSE, 1, 1), 912);
-        assert_eq!(clip_of(&Table, 123, true, POSE, 1, 2), 0);
-        assert_eq!(clip_of(&Table, 124, false, ENTER, 1, 1), 920);
-        assert_eq!(clips_of(&Table, 123, true, 1), [969, 912, 911]);
+        assert_eq!(clip_of(&TABLE, 123, true, ENTER, 1, 1), 969);
+        assert_eq!(clip_of(&TABLE, 123, true, POSE, 1, 1), 912);
+        assert_eq!(clip_of(&TABLE, 123, true, POSE, 1, 2), 0);
+        assert_eq!(clip_of(&TABLE, 124, false, ENTER, 1, 1), 920);
+        assert_eq!(clips_of(&TABLE, 123, true, 1), [969, 912, 911]);
     }
 
     /// A table of every column 0x007A4BC0 may name, each cell its own value, row 5 only, in both sync tables.
@@ -977,31 +969,22 @@ mod tests {
     }
 
     /// Each sync table's Enter and EnterSync distinct, row 5.
-    struct Sides;
-    impl Data for Sides {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (TABLE_SYNC_PLACEABLE, "Enter", 5) => Some(1),
-                (TABLE_SYNC_PLACEABLE, "EnterSync", 5) => Some(2),
-                (TABLE_SYNC_CREATURE, "Enter", 5) => Some(3),
-                (TABLE_SYNC_CREATURE, "EnterSync", 5) => Some(4),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const SIDES: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (TABLE_SYNC_PLACEABLE, "Enter", 5, 1),
+            (TABLE_SYNC_PLACEABLE, "EnterSync", 5, 2),
+            (TABLE_SYNC_CREATURE, "Enter", 5, 3),
+            (TABLE_SYNC_CREATURE, "EnterSync", 5, 4),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// 0x007A6F00..0x007A6F36: table 124 for a creature partner, else 123; the plain side for the initiator or any
     /// partner that is no creature.
     #[test]
     fn interact_with_object_table_and_side() {
         let row = |creature, initiator| {
-            interact_with_object_clips(&Sides, creature, initiator, ENTER, 5, 0, 0)
+            interact_with_object_clips(&SIDES, creature, initiator, ENTER, 5, 0, 0)
                 .unwrap()
                 .row
         };
@@ -1096,7 +1079,7 @@ mod tests {
             Err(crate::game::commands::INVALID_DATA)
         );
         assert_eq!(
-            interact_with_object_clips(&Sides, true, true, EXIT, 5, 0, 0),
+            interact_with_object_clips(&SIDES, true, true, EXIT, 5, 0, 0),
             Err(crate::game::commands::INVALID_DATA)
         );
     }
@@ -1243,26 +1226,18 @@ mod tests {
 
     /// Fixture for `Commands::InteractStart` (0x00743690) through [`begin`]: table 123 row 1 places at Distance 2 with both
     /// angles 0, row 0 has a Percentage of 0; the creature's appearance (row 9) has a PerSpace of 0.5.
-    struct StartRows;
-    impl Data for StartRows {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, row, column) {
-                (TABLE_SYNC_PLACEABLE, 1, "Percentage") => Some(0.5),
-                (TABLE_SYNC_PLACEABLE, 1, "Distance") => Some(2.0),
-                (TABLE_SYNC_PLACEABLE, 1, "AngleATK" | "AngleTarg") => Some(0.0),
-                (TABLE_SYNC_PLACEABLE, 0, "Percentage") => Some(0.0),
-                (TABLE_SYNC_PLACEABLE, 0, _) => Some(1.0),
-                (crate::TABLE_APPEARANCE, 9, "PerSpace") => Some(0.5),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const START_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[
+            (TABLE_SYNC_PLACEABLE, "Percentage", 1, 0.5),
+            (TABLE_SYNC_PLACEABLE, "Distance", 1, 2.0),
+            (TABLE_SYNC_PLACEABLE, "AngleATK", 1, 0.0),
+            (TABLE_SYNC_PLACEABLE, "AngleTarg", 1, 0.0),
+            (TABLE_SYNC_PLACEABLE, "Percentage", 0, 0.0),
+            (TABLE_SYNC_PLACEABLE, crate::test_support::ANY_COLUMN, 0, 1.0),
+            (crate::TABLE_APPEARANCE, "PerSpace", 9, 0.5),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// A world with the creature at `me` (appearance 9) and its partner of `kind` at the origin facing +y, and the interact
     /// command for interaction `id`, its skip flag `skip`.
@@ -1291,7 +1266,7 @@ mod tests {
             ..CommandData::default()
         };
         c.flags[FLAG_SKIP] = skip;
-        begin(&w, Some(&StartRows), creature, &c).expect("the partner is there")
+        begin(&w, Some(&START_ROWS), creature, &c).expect("the partner is there")
     }
 
     /// Flag 1 set: no sub-action 14 or 15, the command begins with sub-action 53 (0x007436E8 jumps to 0x00743915), however
@@ -1390,24 +1365,15 @@ mod tests {
         const EXIT_SYNC: i32 = 703;
         /// Fixture: the interaction's row in the test's table.
         const ROW: i32 = 5;
-        struct Rows;
-        impl Data for Rows {
-            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-                match (table, column, row) {
-                    (124, "Enter", 5) => Some(700),
-                    (TABLE_SYNC_CREATURE, "EnterSync", ROW) => Some(ENTER_SYNC),
-                    (124, "Exit", 5) => Some(702),
-                    (TABLE_SYNC_CREATURE, "ExitSync", ROW) => Some(EXIT_SYNC),
-                    _ => None,
-                }
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const ROWS: crate::test_support::Tables = crate::test_support::Tables {
+            ints: &[
+                (124, "Enter", 5, 700),
+                (TABLE_SYNC_CREATURE, "EnterSync", ROW, ENTER_SYNC),
+                (124, "Exit", 5, 702),
+                (TABLE_SYNC_CREATURE, "ExitSync", ROW, EXIT_SYNC),
+            ],
+            ..crate::test_support::Tables::NONE
+        };
         let mut w = World::default();
         let actor = w.add(
             ObjectType::Creature,
@@ -1434,14 +1400,14 @@ mod tests {
         w.get_mut(actor).unwrap().commands.push_back(c);
         // The initiator takes the plain family (Enter, Exit); its partner is owed the Sync family.
         assert_eq!(
-            partner_rows(&w, actor, &Rows),
+            partner_rows(&w, actor, &ROWS),
             Some((partner, vec![ENTER_SYNC, EXIT_SYNC]))
         );
         // The partner's own step readies nothing: the rows are the actor's step's.
-        assert_eq!(partner_rows(&w, partner, &Rows), None);
+        assert_eq!(partner_rows(&w, partner, &ROWS), None);
         // A partner that is no creature, or the actor itself, is owed none.
         w.get_mut(actor).unwrap().commands[0].objects = vec![actor];
-        assert_eq!(partner_rows(&w, actor, &Rows), None);
+        assert_eq!(partner_rows(&w, actor, &ROWS), None);
     }
 
     /// The statuses an interact command can end with: a success, a failure, a clear.

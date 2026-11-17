@@ -247,20 +247,10 @@ mod tests {
     const PLAIN_ABILITY: i32 = 2;
 
     /// The sync table with one row, [`SYNC_ABILITY`]'s.
-    struct SyncRows;
-
-    impl crate::world::game::Data for SyncRows {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            (table == crate::game::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == SYNC_ABILITY)
-                .then_some(0.5)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const SYNC_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[(crate::game::sync::TABLE_SYNC_ABILITIES, "Percentage", SYNC_ABILITY, 0.5)],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// A scripted effect with an ability, an animation and a priority: sync where its ability has a sync row.
     fn scripted(id: i32, ability: i32, duration_type: i32) -> EffectData {
@@ -282,7 +272,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         w.get_mut(c).unwrap().effects = effects.into();
-        let rows = SyncRows;
+        let rows = SYNC_ROWS;
         let mut f = Functions::new(&mut w);
         f.data = Some(&rows);
         f.remove_sync_effects(c);

@@ -741,25 +741,15 @@ mod tests {
     const ONE_SHOT_ROW: i32 = 601;
 
     /// effects.gda's stun (1027: Priority 1, its loop 271) and feign death (1041: Priority 997).
-    struct Rows;
-
-    impl crate::world::game::Data for Rows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (136, "Priority", 1027) => Some(1),
-                (136, "Priority", 1041) => Some(997),
-                (0, "Type", LOOP_ROW) => Some(1),
-                (0, "Type", ONE_SHOT_ROW) => Some(0),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (136, "Priority", 1027, 1),
+            (136, "Priority", 1041, 997),
+            (0, "Type", LOOP_ROW, 1),
+            (0, "Type", ONE_SHOT_ROW, 0),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     fn effect(id: i32, kind: i32, animation: i32) -> EffectData {
         EffectData {
@@ -767,7 +757,7 @@ mod tests {
             kind,
             animation,
             // The stored priority the constructor read from the row (`ReadEffectRow` 0x00A650C0).
-            priority: crate::world::game::Data::m2da_int(&Rows, 136, "Priority", kind, "").unwrap_or(0),
+            priority: crate::world::game::Data::m2da_int(&ROWS, 136, "Priority", kind, "").unwrap_or(0),
             duration_type: DURATION_TEMPORARY,
             ..EffectData::default()
         }
@@ -1204,10 +1194,10 @@ mod tests {
         assert_eq!(world.get(holder).unwrap().effects, before);
     }
 
-    /// What `ReplayEffectAnimation` (0x006964D0) plays on `c` with [`Rows`], the caller of `GetTopEffectAnimation` (0x0079F240).
+    /// What `ReplayEffectAnimation` (0x006964D0) plays on `c` with [`ROWS`], the caller of `GetTopEffectAnimation` (0x0079F240).
     fn replay_with_rows(world: &mut World, c: u32, play_pause: bool) -> Option<i32> {
         let mut f = Functions::new(world);
-        f.data = Some(&Rows);
+        f.data = Some(&ROWS);
         f.replay_effect_animation(c, play_pause)
     }
 
@@ -1232,7 +1222,7 @@ mod tests {
     /// animation priority, whatever its place, and of equals the latest listed.
     #[test]
     fn get_top_effect_animation_0x0079f240_reads_the_lists_top() {
-        /// Fixture: effects.gda's stun (Priority 1) and feign death (Priority 997) in [`Rows`].
+        /// Fixture: effects.gda's stun (Priority 1) and feign death (Priority 997) in [`ROWS`].
         const LOW: i32 = 1027;
         const HIGH: i32 = 1041;
         /// Fixture: two animations.
@@ -1282,24 +1272,21 @@ mod tests {
         );
     }
 
-    /// Fixture: the ability that makes an effect sync in [`TryStartRows`].
+    /// Fixture: the ability that makes an effect sync in [`TRY_START_ROWS`].
     const TRY_START_ABILITY: i32 = 90036;
     /// Fixture: the new effect's animation priority.
     const SYNC_PRIORITY: i32 = 2;
 
-    /// Rows where [`TRY_START_ABILITY`] is a sync ability (`CGameEffect::IsSync` 0x00A653D0, [`crate::game::sync::is_sync`]) and nothing else is.
-    struct TryStartRows;
-    impl crate::world::game::Data for TryStartRows {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, row: i32, _: &str) -> Option<f32> {
-            (row == TRY_START_ABILITY).then_some(1.0)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    /// ROWS where [`TRY_START_ABILITY`] is a sync ability (`CGameEffect::IsSync` 0x00A653D0, [`crate::game::sync::is_sync`]) and nothing else is.
+    const TRY_START_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[(
+            crate::test_support::ANY,
+            crate::test_support::ANY_COLUMN,
+            TRY_START_ABILITY,
+            1.0,
+        )],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// A sync effect of the given id and priority, with an animation.
     fn try_start_sync_effect(id: i32, priority: i32) -> EffectData {
@@ -1324,9 +1311,14 @@ mod tests {
     fn try_start_effect_animation_0x0079f180_refuses_a_holder_with_no_object() {
         let (world, holder) = try_start_world();
         let new = try_start_sync_effect(1, SYNC_PRIORITY);
-        assert!(try_start_effect_animation(&world, &TryStartRows, holder, &new));
-        assert!(!try_start_effect_animation(&world, &TryStartRows, u32::MAX - 1, &new));
-        assert!(!try_start_effect_animation(&world, &TryStartRows, OBJECT_INVALID, &new));
+        assert!(try_start_effect_animation(&world, &TRY_START_ROWS, holder, &new));
+        assert!(!try_start_effect_animation(&world, &TRY_START_ROWS, u32::MAX - 1, &new));
+        assert!(!try_start_effect_animation(
+            &world,
+            &TRY_START_ROWS,
+            OBJECT_INVALID,
+            &new
+        ));
     }
 
     /// `TryStartEffectAnimation` (0x0079F180) refuses where the holder's top effect has an animation priority strictly above the
@@ -1342,7 +1334,7 @@ mod tests {
             .effects
             .push(try_start_sync_effect(2, SYNC_PRIORITY));
         assert!(
-            try_start_effect_animation(&world, &TryStartRows, holder, &new),
+            try_start_effect_animation(&world, &TRY_START_ROWS, holder, &new),
             "equal: not above"
         );
         world
@@ -1350,16 +1342,16 @@ mod tests {
             .unwrap()
             .effects
             .push(try_start_sync_effect(3, SYNC_PRIORITY + 1));
-        assert!(!try_start_effect_animation(&world, &TryStartRows, holder, &new));
+        assert!(!try_start_effect_animation(&world, &TRY_START_ROWS, holder, &new));
         let (mut world, holder) = try_start_world();
         world.get_mut(holder).unwrap().effects.push(EffectData {
             duration_type: DURATION_DEATH,
             ..try_start_sync_effect(2, 0)
         });
-        assert!(!try_start_effect_animation(&world, &TryStartRows, holder, &new));
+        assert!(!try_start_effect_animation(&world, &TRY_START_ROWS, holder, &new));
         // A new effect of the death top's own priority is not under one strictly above: it passes.
         let higher = try_start_sync_effect(4, DEATH_PRIORITY);
-        assert!(try_start_effect_animation(&world, &TryStartRows, holder, &higher));
+        assert!(try_start_effect_animation(&world, &TRY_START_ROWS, holder, &higher));
     }
 
     /// With no top effect (`SafePointer::Get` 0x004621C0 null, `JZ` at 0x0079F1A3) `TryStartEffectAnimation` (0x0079F180) skips
@@ -1370,7 +1362,7 @@ mod tests {
         let (mut world, holder) = try_start_world();
         assert!(try_start_effect_animation(
             &world,
-            &TryStartRows,
+            &TRY_START_ROWS,
             holder,
             &try_start_sync_effect(1, SYNC_PRIORITY)
         ));
@@ -1382,7 +1374,7 @@ mod tests {
         assert!(top_animation_effect(world.get(holder).unwrap()).is_none());
         assert!(try_start_effect_animation(
             &world,
-            &TryStartRows,
+            &TRY_START_ROWS,
             holder,
             &try_start_sync_effect(3, SYNC_PRIORITY)
         ));
@@ -1397,7 +1389,7 @@ mod tests {
             ability: 0,
             ..try_start_sync_effect(1, SYNC_PRIORITY)
         };
-        assert!(!try_start_effect_animation(&world, &TryStartRows, holder, &plain));
+        assert!(!try_start_effect_animation(&world, &TRY_START_ROWS, holder, &plain));
     }
 
     /// Past its tests `TryStartEffectAnimation` (0x0079F180) answers the holder's slot 0x68 (tail `JMP EDX` at 0x0079F1D0),
@@ -1409,12 +1401,12 @@ mod tests {
         let new = try_start_sync_effect(1, SYNC_PRIORITY);
         let (mut world, holder) = try_start_world();
         world.get_mut(holder).unwrap().current = Some(command(DEATHBLOW));
-        assert!(!try_start_effect_animation(&world, &TryStartRows, holder, &new));
+        assert!(!try_start_effect_animation(&world, &TRY_START_ROWS, holder, &new));
         world.get_mut(holder).unwrap().current = None;
         world.get_mut(holder).unwrap().commands.push_back(command(DEATHBLOW));
-        assert!(try_start_effect_animation(&world, &TryStartRows, holder, &new));
+        assert!(try_start_effect_animation(&world, &TRY_START_ROWS, holder, &new));
         world.get_mut(holder).unwrap().current = Some(command(WAIT));
-        assert!(try_start_effect_animation(&world, &TryStartRows, holder, &new));
+        assert!(try_start_effect_animation(&world, &TRY_START_ROWS, holder, &new));
     }
 
     /// A command of a type, nothing else set.
@@ -1880,10 +1872,10 @@ mod tests {
         world.get_mut(hero).unwrap().area = area;
         let c = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         world.get_mut(c).unwrap().effects.push(effect(1, 1041, 250));
-        assert!(start_execute_effect(&mut world, c, &Rows, None));
+        assert!(start_execute_effect(&mut world, c, &ROWS, None));
         for _ in 0..5 {
             assert!(executing_effect(&world, c));
-            assert!(!start_execute_effect(&mut world, c, &Rows, None));
+            assert!(!start_execute_effect(&mut world, c, &ROWS, None));
         }
         assert_eq!(world.get(c).unwrap().commands.len(), 0);
     }
@@ -1908,12 +1900,12 @@ mod tests {
             },
         );
         world.get_mut(c).unwrap().effects.push(effect(1, 1027, 271));
-        start_execute_effect(&mut world, c, &Rows, None);
+        start_execute_effect(&mut world, c, &ROWS, None);
         assert!(executing_effect(&world, c));
         assert!(shows_an_effect(&world, c));
         // Ended under its standing effect, the 32 comes back on the next update (CCCreature::Update 0x006BE6FF).
         world.complete(c, crate::game::commands::CLEARED);
-        start_execute_effect(&mut world, c, &Rows, None);
+        start_execute_effect(&mut world, c, &ROWS, None);
         assert!(executing_effect(&world, c));
         while world.next_due_to().is_some() {}
         world.get_mut(c).unwrap().effects.clear();
@@ -1940,7 +1932,7 @@ mod tests {
                 ..CommandData::default()
             },
         );
-        start_execute_effect(&mut world, c, &Rows, None);
+        start_execute_effect(&mut world, c, &ROWS, None);
         assert!(
             world.get(c).unwrap().current.is_none(),
             "a Wait first is not the 32's to begin"
@@ -2014,18 +2006,18 @@ mod tests {
         assert!(!death_hold(
             &mut world,
             c,
-            &Rows,
+            &ROWS,
             Some(crate::game::performing::PAUSE_ROW)
         ));
-        assert!(!death_hold(&mut world, c, &Rows, Some(ONE_SHOT_ROW)));
+        assert!(!death_hold(&mut world, c, &ROWS, Some(ONE_SHOT_ROW)));
         assert!(!world.creature_dead(c));
-        assert!(death_hold(&mut world, c, &Rows, Some(LOOP_ROW)));
+        assert!(death_hold(&mut world, c, &ROWS, Some(LOOP_ROW)));
         assert!(world.creature_dead(c));
         // Without the death effect on top, nothing.
         let other = world.add(ObjectType::Creature, "o", "", world.module(), Vec3::ZERO);
         world.set_dead_for_test(other, false);
         world.get_mut(other).unwrap().effects.push(effect(2, 1027, 271));
-        assert!(!death_hold(&mut world, other, &Rows, Some(LOOP_ROW)));
+        assert!(!death_hold(&mut world, other, &ROWS, Some(LOOP_ROW)));
     }
 
     /// Fixture: a scripted effect type, which has no handler in the manager's table (types 1, 2 and 4 to 11 do).

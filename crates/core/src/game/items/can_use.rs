@@ -449,51 +449,39 @@ mod tests {
     use crate::math::Vec3;
 
     /// A sword asking 20 strength and 10 dexterity, of a material whose rule adds 2; base item 1 asks nothing.
-    struct Rows;
-
-    impl Data for Rows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (BITM_BASE, "ReqProp1", 2) => Some(1),
-                (BITM_BASE, "ReqProp2", 2) => Some(2),
-                (MATERIAL_TYPES, "Material", 7) => Some(3),
-                _ => None,
-            }
-        }
-
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, column, row) {
-                (BITM_BASE, "ReqProp1Val", 2) => Some(20.0),
-                (BITM_BASE, "ReqProp2Val", 2) => Some(10.0),
-                (MATERIAL_RULES, "ReqProp1Mod", 3) => Some(2.0),
-                (MATERIAL_RULES, "ReqProp2Mod", 3) => Some(100.0),
-                _ => None,
-            }
-        }
-
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (BITM_BASE, "ReqProp1", 2, 1),
+            (BITM_BASE, "ReqProp2", 2, 2),
+            (MATERIAL_TYPES, "Material", 7, 3),
+        ],
+        floats: &[
+            (BITM_BASE, "ReqProp1Val", 2, 20.0),
+            (BITM_BASE, "ReqProp2Val", 2, 10.0),
+            (MATERIAL_RULES, "ReqProp1Mod", 3, 2.0),
+            (MATERIAL_RULES, "ReqProp2Mod", 3, 100.0),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     #[test]
     fn the_count_goes_by_the_first_then_the_second() {
-        assert_eq!(requirement_count(&Rows, 1), 0);
-        assert_eq!(requirement_count(&Rows, 2), 2);
+        assert_eq!(requirement_count(&ROWS, 1), 0);
+        assert_eq!(requirement_count(&ROWS, 2), 2);
     }
 
     /// 0x007552C0, 0x007552B4: requirement 0 is ReqProp1/ReqProp1Val, requirement 1 ReqProp2/ReqProp2Val.
     #[test]
     fn get_requirement_0x00755270_reads_the_indexed_columns() {
-        assert_eq!(item_requirement(&Rows, 2, 0, 0, None), (1, 20.0));
-        assert_eq!(item_requirement(&Rows, 2, 0, 1, None), (2, 10.0));
+        assert_eq!(item_requirement(&ROWS, 2, 0, 0, None), (1, 20.0));
+        assert_eq!(item_requirement(&ROWS, 2, 0, 1, None), (2, 10.0));
     }
 
     /// 0x0075527C, 0x00755282: missing cells answer no property and a value of 0.
     #[test]
     fn get_requirement_0x00755270_missing_cells_read_zero() {
-        assert_eq!(item_requirement(&Rows, 1, 0, 0, None), (0, 0.0));
-        assert_eq!(item_requirement(&Rows, 1, 0, 1, None), (0, 0.0));
+        assert_eq!(item_requirement(&ROWS, 1, 0, 0, None), (0, 0.0));
+        assert_eq!(item_requirement(&ROWS, 1, 0, 1, None), (0, 0.0));
     }
 
     /// [`has_item_ability`], what the party's item abilities ask (`party/item_abilities.rs`): neither 200000 nor a negative
@@ -508,15 +496,15 @@ mod tests {
     /// 0x00755333: the material rule's ReqProp1Mod is added to either requirement (never ReqProp2Mod); no rule adds nothing.
     #[test]
     fn get_requirement_0x00755270_the_materials_first_mod_raises_either_value() {
-        assert_eq!(item_requirement(&Rows, 2, 7, 0, None).1, 22.0);
-        assert_eq!(item_requirement(&Rows, 2, 7, 1, None).1, 12.0);
-        assert_eq!(item_requirement(&Rows, 2, 5, 0, None).1, 20.0);
+        assert_eq!(item_requirement(&ROWS, 2, 7, 0, None).1, 22.0);
+        assert_eq!(item_requirement(&ROWS, 2, 7, 1, None).1, 12.0);
+        assert_eq!(item_requirement(&ROWS, 2, 5, 0, None).1, 20.0);
     }
 
     /// 0x0075533F: without a creature, strength stays strength.
     #[test]
     fn get_requirement_0x00755270_without_a_creature_keeps_the_property() {
-        assert_eq!(item_requirement(&Rows, 2, 0, 0, None).0, 1);
+        assert_eq!(item_requirement(&ROWS, 2, 0, 0, None).0, 1);
     }
 
     /// 0x00755368, 0x00755411: with Combat Magic, strength strictly below magic reads as magic; equal or above stays strength.
@@ -526,9 +514,9 @@ mod tests {
         let below = |p: i32| if p == 4 { 30.0 } else { 15.0 };
         let equal = |_: i32| 20.0;
         let above = |p: i32| if p == 4 { 10.0 } else { 15.0 };
-        assert_eq!(item_requirement(&Rows, 2, 0, 0, Some((&has, &below))).0, 4);
-        assert_eq!(item_requirement(&Rows, 2, 0, 0, Some((&has, &equal))).0, 1);
-        assert_eq!(item_requirement(&Rows, 2, 0, 0, Some((&has, &above))).0, 1);
+        assert_eq!(item_requirement(&ROWS, 2, 0, 0, Some((&has, &below))).0, 4);
+        assert_eq!(item_requirement(&ROWS, 2, 0, 0, Some((&has, &equal))).0, 1);
+        assert_eq!(item_requirement(&ROWS, 2, 0, 0, Some((&has, &above))).0, 1);
     }
 
     /// 0x00755349: only strength is switched; dexterity stays, and without Combat Magic strength stays.
@@ -537,8 +525,8 @@ mod tests {
         let has = |a: i32| a == COMBAT_MAGIC;
         let has_not = |_: i32| false;
         let below = |p: i32| if p == 4 { 30.0 } else { 15.0 };
-        assert_eq!(item_requirement(&Rows, 2, 0, 1, Some((&has, &below))).0, 2);
-        assert_eq!(item_requirement(&Rows, 2, 0, 0, Some((&has_not, &below))).0, 1);
+        assert_eq!(item_requirement(&ROWS, 2, 0, 1, Some((&has, &below))).0, 2);
+        assert_eq!(item_requirement(&ROWS, 2, 0, 0, Some((&has_not, &below))).0, 1);
     }
 
     /// The switch to magic keeps the value, the material's change with it.
@@ -546,7 +534,7 @@ mod tests {
     fn get_requirement_0x00755270_the_switch_keeps_the_value() {
         let has = |a: i32| a == COMBAT_MAGIC;
         let below = |p: i32| if p == 4 { 30.0 } else { 15.0 };
-        assert_eq!(item_requirement(&Rows, 2, 7, 0, Some((&has, &below))), (4, 22.0));
+        assert_eq!(item_requirement(&ROWS, 2, 7, 0, Some((&has, &below))), (4, 22.0));
     }
 
     #[test]
@@ -672,7 +660,7 @@ mod tests {
         assert_eq!(layout_of(&t, "gen00fl_do"), (1, true, 7));
     }
 
-    /// Rows apply in order, each over the last: the last match stands.
+    /// ROWS apply in order, each over the last: the last match stands.
     #[test]
     fn load_equipment_layout_last_matching_row_stands() {
         let t = Table(Some(vec![

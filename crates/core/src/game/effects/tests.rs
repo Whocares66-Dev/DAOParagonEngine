@@ -1174,23 +1174,14 @@ fn effects_table_int_missing_cell_is_the_default() {
 }
 
 /// An effects table whose `IgnoreDeath` is -1 for type 1016, 2 for 1017 and 0 for 1018.
-struct IgnoreDeathValues;
-impl crate::world::game::Data for IgnoreDeathValues {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        match (table, column, row) {
-            (TABLE_EFFECTS, "IgnoreDeath", 1016) => Some(-1),
-            (TABLE_EFFECTS, "IgnoreDeath", 1017) => Some(2),
-            (TABLE_EFFECTS, "IgnoreDeath", 1018) => Some(0),
-            _ => None,
-        }
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const IGNORE_DEATH_VALUES: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (TABLE_EFFECTS, "IgnoreDeath", 1016, -1),
+        (TABLE_EFFECTS, "IgnoreDeath", 1017, 2),
+        (TABLE_EFFECTS, "IgnoreDeath", 1018, 0),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
 /// `EffectMatcher::IgnoreDeathIs` (0x00651830) compares `GetIgnoreDeath` (0x00A653A0) for equality (SETZ at 0x0065183F) with
 /// the 0 RemoveAllEffects asks (0x00673B75): a death's removal takes an IgnoreDeath of exactly 0 alone; -1 and 2 stay.
@@ -1204,26 +1195,17 @@ fn ignore_death_any_value_but_zero_spares_the_effect() {
         held(1018, DURATION_PERMANENT, 0, c, 3),
     ]
     .into();
-    assert_eq!(left_after_death_removal(&mut w, c, Some(&IgnoreDeathValues)), [1, 2]);
+    assert_eq!(left_after_death_removal(&mut w, c, Some(&IGNORE_DEATH_VALUES)), [1, 2]);
 }
 
 /// An effects table whose `IgnoreDeath` is 0 for type 1020 and 1 for 1021.
-struct IgnoreDeathZeroOne;
-impl crate::world::game::Data for IgnoreDeathZeroOne {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        match (table, column, row) {
-            (TABLE_EFFECTS, "IgnoreDeath", 1020) => Some(0),
-            (TABLE_EFFECTS, "IgnoreDeath", 1021) => Some(1),
-            _ => None,
-        }
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const IGNORE_DEATH_ZERO_ONE: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (TABLE_EFFECTS, "IgnoreDeath", 1020, 0),
+        (TABLE_EFFECTS, "IgnoreDeath", 1021, 1),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
 /// `EffectMatcher::IgnoreDeathIs` (0x00651830): true exactly where IgnoreDeath equals the value asked (SETZ at 0x0065183F);
 /// with the 0 a death's removal asks, a cell of 0 matches and is removed, a cell of 1 does not and stays.
@@ -1236,7 +1218,7 @@ fn ignore_death_is_0x00651830_matches_the_value_asked_exactly() {
         held(1021, DURATION_PERMANENT, 0, c, 2),
     ]
     .into();
-    assert_eq!(left_after_death_removal(&mut w, c, Some(&IgnoreDeathZeroOne)), [2]);
+    assert_eq!(left_after_death_removal(&mut w, c, Some(&IGNORE_DEATH_ZERO_ONE)), [2]);
 }
 
 /// Without bDeath, RemoveAllEffects adds no IgnoreDeathIs matcher (`CMP [ESP+0x8],0` / JZ at 0x00673B66): an effect that
@@ -1260,7 +1242,7 @@ fn ignore_death_is_asked_only_for_a_deaths_removal() {
         },
         Op::Retn,
     ];
-    run_with_data(&mut w, c, ops, Some(&IgnoreDeathValues));
+    run_with_data(&mut w, c, ops, Some(&IGNORE_DEATH_VALUES));
     assert!(effect_on(&w, c).is_empty());
 }
 
@@ -1605,30 +1587,18 @@ fn creature(world: &mut World, script: &str) -> u32 {
 }
 
 /// effects.gda's knockdown, overwhelm rows and the giant spider's syncabilityanimations row (Distance 2.1).
-struct SyncRows;
-
-impl crate::world::game::Data for SyncRows {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        match (table, column, row) {
-            (136, "Priority", 1014) => Some(981),
-            (136, "Animation", 1014) => Some(148),
-            (136, "Priority", 1042 | 1043) => Some(10),
-            (136, "Animation", 1042) => Some(2055),
-            (136, "Animation", 1043) => Some(2019),
-            _ => None,
-        }
-    }
-    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-        match (table, row, column) {
-            (101, 90133, "Percentage") => Some(0.1),
-            (101, 90133, "Distance") => Some(2.1),
-            _ => None,
-        }
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const SYNC_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (136, "Priority", 1014, 981),
+        (136, "Animation", 1014, 148),
+        (136, "Priority", 1042, 10),
+        (136, "Priority", 1043, 10),
+        (136, "Animation", 1042, 2055),
+        (136, "Animation", 1043, 2019),
+    ],
+    floats: &[(101, "Percentage", 90133, 0.1), (101, "Distance", 90133, 2.1)],
+    ..crate::test_support::Tables::NONE
+};
 
 /// ApplyEffectOnObject(duration type, SetEffectObject(Effect(kind), 1, victim), target, duration, OBJECT_SELF, ability).
 fn apply_sync(world: &mut World, caller: u32, target: u32, kind: i32, victim: u32, duration_type: i32) -> Vec<String> {
@@ -1655,7 +1625,7 @@ fn apply_sync(world: &mut World, caller: u32, target: u32, kind: i32, victim: u3
         },
         Op::Retn,
     ];
-    run_with_data(world, caller, ops, Some(&SyncRows))
+    run_with_data(world, caller, ops, Some(&SYNC_ROWS))
 }
 
 #[test]
@@ -1669,7 +1639,15 @@ fn a_sync_effect_shown_over_is_refused_and_ends_its_makers() {
     world.get_mut(hero).unwrap().position = Vec3::new(0.0, 2.0, 0.0);
     apply_sync(&mut world, spider, spider, 1043, hero, DURATION_TEMPORARY);
     assert_eq!(world.get(spider).unwrap().effects.len(), 1);
-    apply_with_data(&mut world, spider, hero, 1014, DURATION_TEMPORARY, 5.0, Some(&SyncRows));
+    apply_with_data(
+        &mut world,
+        spider,
+        hero,
+        1014,
+        DURATION_TEMPORARY,
+        5.0,
+        Some(&SYNC_ROWS),
+    );
     let log = apply_sync(&mut world, spider, hero, 1042, hero, DURATION_PERMANENT);
     assert!(log.iter().any(|l| l.contains("refused")), "{log:?}");
     // Refused: it does not hold (listed invalid until the prey's next age, 0x007A1920).
@@ -2468,12 +2446,12 @@ fn an_unsync_death_is_not_placed() {
     let killer = creature(&mut world, "");
     let victim = creature(&mut world, "keeper");
     assert_eq!(
-        super::death::death_placement(&world, &DeathRows, victim),
+        super::death::death_placement(&world, &DEATH_ROWS, victim),
         None,
         "no death effect"
     );
     apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
-    assert_eq!(super::death::death_placement(&world, &DeathRows, victim), None);
+    assert_eq!(super::death::death_placement(&world, &DEATH_ROWS, victim), None);
 }
 
 /// A death with no clip to play has a step of 0 (`AnimationStepLength` 0x006957A0 is 0 with no animation base): the host gives
@@ -2492,26 +2470,16 @@ fn a_death_with_no_clip_is_due_at_the_next_tick() {
 
 /// Table 102's row 3 (React 321, CastAnim 107) and table 103's row 1 (React 260): the death animations 0x005CA740 reads.
 /// Each table has the other's row too (102's row 1, 103's row 3), so a read of the wrong table shows.
-struct DeathRows;
-
-impl crate::world::game::Data for DeathRows {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        match (table, column, row) {
-            (102, "React", 3) => Some(321),
-            (102, "CastAnim", 3) => Some(107),
-            (102, "React", 1) => Some(322),
-            (103, "React", 1) => Some(260),
-            (103, "React", 3) => Some(261),
-            _ => None,
-        }
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const DEATH_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (102, "React", 3, 321),
+        (102, "CastAnim", 3, 107),
+        (102, "React", 1, 322),
+        (103, "React", 1, 260),
+        (103, "React", 3, 261),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
 /// A deathblow's kill (0x00745E10 at 0x007461C3-0x00746234): a death effect on the target at the blow's start, its
 /// creator the attacker, its ints the row and 1, its animation the row's sync React (not its CastAnim: the cast byte 0 at
@@ -2528,7 +2496,7 @@ fn a_deathblow_kills_at_its_start_with_a_sync_death_effect() {
     let mut scripts = table();
     let mut f = Functions::new(&mut world);
     f.scripts = Some(&mut scripts);
-    f.data = Some(&DeathRows);
+    f.data = Some(&DEATH_ROWS);
     f.deathblow_death(attacker, target, 3, 0);
     assert_eq!(f.log.first().map(String::as_str), Some("33"));
     f.deathblow_death(attacker, target, 3, 0);
@@ -3858,12 +3826,12 @@ fn the_death_stops_an_innate_visual_effect_and_keeps_it_listed() {
 }
 
 /// A death effect (type 7) with `ints` added to `c` through `EffectsManager::AddEffect` (0x007A1920), so the native handler
-/// `ApplyDeathEffectHandler` (0x007A12E0) runs on it, with the death tables of [`DeathRows`]: what the scripts printed.
+/// `ApplyDeathEffectHandler` (0x007A12E0) runs on it, with the death tables of [`DEATH_ROWS`]: what the scripts printed.
 fn apply_death(world: &mut World, c: u32, ints: Vec<i32>) -> Vec<String> {
     let mut scripts = table();
     let mut f = Functions::new(world);
     f.scripts = Some(&mut scripts);
-    f.data = Some(&DeathRows);
+    f.data = Some(&DEATH_ROWS);
     let mut e = f.new_effect(TYPE_DEATH, c);
     e.duration_type = DURATION_PERMANENT;
     e.priority = 5;
@@ -4382,18 +4350,10 @@ fn has_top_death_effect_0x0079f4a0_reads_the_top_alone() {
 /// creature only; the spawned-dead mark is not in the flags word.
 #[test]
 fn effects_flags_take_the_appearances_base_and_not_the_spawned_dead_mark() {
-    struct Base;
-    impl crate::world::game::Data for Base {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == 2 && column == "DefaultEffectFlags" && row == 10).then_some(3)
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const BASE: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[(2, "DefaultEffectFlags", 10, 3)],
+        ..crate::test_support::Tables::NONE
+    };
     let mut world = World::default();
     let c = creature(&mut world, "");
     world.get_mut(c).unwrap().appearance = 10;
@@ -4401,7 +4361,7 @@ fn effects_flags_take_the_appearances_base_and_not_the_spawned_dead_mark() {
     stun.flags = FLAG_DISABLE_SPELLS;
     world.get_mut(c).unwrap().effects = vec![stun].into();
     assert_eq!(effects_flags(&world, None, c), FLAG_DISABLE_SPELLS);
-    assert_eq!(effects_flags(&world, Some(&Base), c), FLAG_DISABLE_SPELLS | 3);
+    assert_eq!(effects_flags(&world, Some(&BASE), c), FLAG_DISABLE_SPELLS | 3);
     // Placed dead (CREATURE_SPAWN_DEAD 2): its SimulateDeath has the mark at index 4 and flags 0.
     let faker = creature(&mut world, "");
     world.get_mut(faker).unwrap().locals.ints.insert(SPAWN_DEAD.into(), 2);
@@ -5292,7 +5252,7 @@ fn apply_effect_0x007a0e30_a_sync_refused_upkeep_effect_leaves_the_upkeep_cost()
         floats: vec![-20.0],
         ..held(TYPE_UPKEEP, DURATION_PERMANENT, 90133, c, 2)
     };
-    let log = hold_logged(&mut world, c, e, Some(&SyncRows));
+    let log = hold_logged(&mut world, c, e, Some(&SYNC_ROWS));
     assert!(log.iter().all(|l| l != &EVENT_APPLY.to_string()), "{log:?}");
     let o = world.get(c).unwrap();
     assert!(o.effects.iter().find(|e| e.id == 2).unwrap().invalid);
@@ -5339,7 +5299,7 @@ fn apply_effect_0x007a0e30_a_listed_top_sync_effect_applied_again_outranks_itsel
     let mut scripts = table();
     let mut functions = Functions::new(&mut world);
     functions.scripts = Some(&mut scripts);
-    functions.data = Some(&SyncRows);
+    functions.data = Some(&SYNC_ROWS);
     super::apply_all_effects(&mut functions, hero, true);
     let log = functions.log;
     assert!(log.iter().all(|l| l != &EVENT_APPLY.to_string()), "{log:?}");
@@ -5928,25 +5888,16 @@ fn a_deaths_command_cleared_before_death_waits_for_it_and_death_comes_once() {
 
 /// The animation table's rows the first tick of a death reads: Die (250) and Dead (3) of one lying state, Dead looping, Die
 /// going on to it; the pause (1) of none, and a row (10) of state 1.
-struct DeathStates;
-
-impl crate::world::game::Data for DeathStates {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        match (table, column, row) {
-            (0, "State", 250 | 3) => Some(2),
-            (0, "State", 10) => Some(1),
-            (0, "Type", 3) => Some(1),
-            (0, "TransitionTo", 250) => Some(3),
-            _ => None,
-        }
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const DEATH_STATES: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (0, "State", 250, 2),
+        (0, "State", 3, 2),
+        (0, "State", 10, 1),
+        (0, "Type", 3, 1),
+        (0, "TransitionTo", 250, 3),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
 /// Sub-action 51's first tick (`CSSubActionHandler::ExecuteEffect` 0x007AAC10): a standing creature plays its death's row
 /// at 2.5 for its step, at -3.0 for the appearance 0x4E29; one already lying in the row's state goes to the state's loop
@@ -5967,7 +5918,7 @@ fn a_deaths_first_tick_skips_to_the_loop_for_a_creature_already_down() {
         },
         ..Default::default()
     });
-    let rows = DeathStates;
+    let rows = DEATH_STATES;
     assert_eq!(death_step(&mut world, &rows, c, 1), Some((250, DeathPlay::Once)));
     assert_eq!(death_step(&mut world, &rows, c, 3), Some((3, DeathPlay::Loop)));
     world.get_mut(c).unwrap().appearance = 0x4E29;
@@ -5990,7 +5941,7 @@ fn a_deaths_first_tick_skips_to_the_loop_for_a_creature_already_down() {
 fn a_release_replays_the_top_effects_loop_or_the_pause_when_asked() {
     let mut world = World::default();
     let c = creature(&mut world, "");
-    let rows = DeathStates;
+    let rows = DEATH_STATES;
     let mut f = Functions::new(&mut world);
     f.data = Some(&rows);
     assert_eq!(f.replay_effect_animation(c, false), None);
@@ -6798,19 +6749,10 @@ fn effect_requests_are_done_in_the_order_asked() {
 
 /// Looping animation rows for `ReplayEffectAnimation`: the Animations table's `Type` bit 0 (worksheet 0, `AnimTypeHasFlag`
 /// 0x005CA610).
-struct Loops;
-
-impl crate::world::game::Data for Loops {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        (table == 0 && column == "Type" && row == 148).then_some(1)
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+const LOOPS: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[(0, "Type", 148, 1)],
+    ..crate::test_support::Tables::NONE
+};
 
 /// `CCObject::ResumeEffects` (0x006978F0): after the apply (CALL at 0x006978FE), `ReplayEffectAnimation(0)` (CALL at 0x00697904) hands the
 /// top effect's looping animation to the host, and `QueueExecuteEffect` (CALL at 0x0069791F) queues its ExecuteEffect; an object with no top
@@ -6827,7 +6769,7 @@ fn resume_effects_0x006978f0_replays_the_top_effects_animation_and_queues_its_ex
     super::request_resume_effects(&mut world, bare);
     super::request_resume_effects(&mut world, c);
     let mut f = Functions::new(&mut world);
-    f.data = Some(&Loops);
+    f.data = Some(&LOOPS);
     super::apply_requested_effects(&mut f);
     assert_eq!(world.effect_animation_replays, [(c, 148)]);
     let queued = |w: &World, o: u32| {
@@ -6883,7 +6825,7 @@ fn resume_effects_0x006978f0_replays_no_pause_without_a_top_animation() {
     world.get_mut(c).unwrap().effects = vec![held(1014, DURATION_PERMANENT, 0, c, FIRST_ID)].into();
     super::request_resume_effects(&mut world, c);
     let mut f = Functions::new(&mut world);
-    f.data = Some(&Loops);
+    f.data = Some(&LOOPS);
     super::apply_requested_effects(&mut f);
     assert!(world.effect_animation_replays.is_empty());
 }
@@ -6911,7 +6853,7 @@ fn resume_effects_0x006978f0_queues_an_invalid_top_even_with_one_queued() {
         });
     super::request_resume_effects(&mut world, c);
     let mut f = Functions::new(&mut world);
-    f.data = Some(&Loops);
+    f.data = Some(&LOOPS);
     super::apply_requested_effects(&mut f);
     assert_eq!(execute_effects(&world, c), 2);
 }
@@ -6929,7 +6871,7 @@ fn resume_effects_0x006978f0_applies_before_it_queues() {
     world.get_mut(c).unwrap().effects = vec![stun].into();
     super::request_resume_effects(&mut world, c);
     let mut f = Functions::new(&mut world);
-    f.data = Some(&Loops);
+    f.data = Some(&LOOPS);
     super::apply_requested_effects(&mut f);
     assert_eq!(world.effect_animation_replays, [(c, 148)]);
     assert_eq!(execute_effects(&world, c), 2);
@@ -7821,35 +7763,22 @@ fn set_active_0x00698cd0_hands_the_host_each_change() {
 
 /// apr_base's `BCanBleed` for `CCCreature::CanBleed` (0x006A3A30): appearance 1 reads 0, appearance 2 reads 1; any other
 /// appearance, table or column reads nothing.
-struct Bleeding;
+const BLEEDING: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (crate::TABLE_APPEARANCE, "BCanBleed", 1, 0),
+        (crate::TABLE_APPEARANCE, "BCanBleed", 2, 1),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
-impl crate::world::game::Data for Bleeding {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        if table != crate::TABLE_APPEARANCE || column != "BCanBleed" {
-            return None;
-        }
-        match row {
-            1 => Some(0),
-            2 => Some(1),
-            _ => None,
-        }
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
-
-/// A creature of the appearance given, its decapitation's blood event run with [`Bleeding`].
+/// A creature of the appearance given, its decapitation's blood event run with [`BLEEDING`].
 fn decapitate_vfx(appearance: i32) -> (World, u32) {
     let mut world = World::default();
     let module = world.module();
     let c = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
     world.get_mut(c).unwrap().appearance = appearance;
     let mut f = Functions::new(&mut world);
-    f.data = Some(&Bleeding);
+    f.data = Some(&BLEEDING);
     on_anim_event_decapitate_vfx(&mut f, c);
     (world, c)
 }
@@ -7887,7 +7816,7 @@ fn on_anim_event_decapitate_vfx_makes_no_effect() {
     assert!(effect_on(&world, c).is_empty());
 }
 
-/// A creature of the appearance given, a deathblow's blood event of the text given run on it with [`Bleeding`]; the
+/// A creature of the appearance given, a deathblow's blood event of the text given run on it with [`BLEEDING`]; the
 /// other is a second creature beside it. Answers the world, the creature and the other.
 fn deathblow_damage(appearance: i32, text: &str) -> (World, u32, u32) {
     let mut world = World::default();
@@ -7896,7 +7825,7 @@ fn deathblow_damage(appearance: i32, text: &str) -> (World, u32, u32) {
     let other = world.add(ObjectType::Creature, "o", "o", module, Vec3::ZERO);
     world.get_mut(c).unwrap().appearance = appearance;
     let mut f = Functions::new(&mut world);
-    f.data = Some(&Bleeding);
+    f.data = Some(&BLEEDING);
     on_anim_event_deathblow_damage(&mut f, c, text);
     (world, c, other)
 }

@@ -1364,7 +1364,6 @@ mod animation_tests {
         use crate::scripting::commands::Functions;
         use crate::test_support::{creature, world};
         use crate::world::World;
-        use crate::world::game::Data;
 
         /// Fixture: how close two floats of a test must be to be the same.
         const TOLERANCE: f32 = 1e-5;
@@ -1374,19 +1373,9 @@ mod animation_tests {
         }
 
         /// No tables: every appearance has the default personal space, no sync row, no dwarf offset.
-        struct NoTables;
-
-        impl Data for NoTables {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const NO_TABLES: crate::test_support::Tables = crate::test_support::Tables {
+            ..crate::test_support::Tables::NONE
+        };
 
         /// Fixture: where the victim stands, along +x.
         const VICTIM_AT: Vec3 = Vec3::new(4.0, 0.0, 0.0);
@@ -1414,7 +1403,7 @@ mod animation_tests {
         fn a_paired_deathblow_places_its_attacker_walks_its_root_and_ends_in_a_reverse() {
             let (mut w, attacker, victim) = deathblow_pair();
             let mut f = Functions::new(&mut w);
-            f.data = Some(&NoTables);
+            f.data = Some(&NO_TABLES);
             let stand_off = ranged_spaces(&f, attacker, victim) + crate::game::sync::DEATHBLOW_STAND_OFF;
             let placed =
                 crate::game::combat::deathblow::deathblow_bind(&mut f, attacker, victim, 0, Some(1), Some(1)).unwrap();
@@ -1484,7 +1473,7 @@ mod animation_tests {
         #[test]
         fn a_living_attacker_with_its_manual_placement_set_is_placed_plainly() {
             let (mut w, attacker, victim) = deathblow_pair();
-            assert!(!crate::ai::movement::plain_placed(&mut w, Some(&NoTables), attacker));
+            assert!(!crate::ai::movement::plain_placed(&mut w, Some(&NO_TABLES), attacker));
             crate::game::combat::deathblow::deathblow_bind(
                 &mut Functions::new(&mut w),
                 attacker,
@@ -1493,7 +1482,7 @@ mod animation_tests {
                 Some(1),
                 Some(1),
             );
-            assert!(crate::ai::movement::plain_placed(&mut w, Some(&NoTables), attacker));
+            assert!(crate::ai::movement::plain_placed(&mut w, Some(&NO_TABLES), attacker));
         }
     }
 
@@ -1592,7 +1581,6 @@ mod animation_tests {
         use crate::scripting::value::Value;
         use crate::test_support::{creature, world};
         use crate::world::World;
-        use crate::world::game::Data;
         use crate::world::state::engine_structures::EngineData;
         use std::sync::Arc;
 
@@ -1613,21 +1601,16 @@ mod animation_tests {
         /// Fixture: the effect's engine int 0 at 1, which takes the holder out of the controllers' sweeps (0x006B92D4).
         const UNCOLLIDE: i32 = 1;
 
-        struct Tables;
-
-        impl Data for Tables {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-                (table == crate::game::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == ABILITY)
-                    .then_some(SHARE)
-            }
-            fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-                (table == crate::TABLE_APPEARANCE && column == "OverrideTree" && row == ATTACKER_APPEARANCE)
-                    .then(|| "sync_tree".to_owned())
-            }
-        }
+        const TABLES: crate::test_support::Tables = crate::test_support::Tables {
+            floats: &[(crate::game::sync::TABLE_SYNC_ABILITIES, "Percentage", ABILITY, SHARE)],
+            strings: &[(
+                crate::TABLE_APPEARANCE,
+                "OverrideTree",
+                ATTACKER_APPEARANCE,
+                "sync_tree",
+            )],
+            ..crate::test_support::Tables::NONE
+        };
 
         /// `ApplyEffectOnObject` run by `attacker` on `victim` with the tables: the sync effect, its engine int 0 `int0`.
         fn apply(w: &mut World, attacker: u32, victim: u32, int0: i32) {
@@ -1664,7 +1647,7 @@ mod animation_tests {
             let mut machine = Machine::default();
             machine.caller = attacker;
             let mut f = Functions::new(w);
-            f.data = Some(&Tables);
+            f.data = Some(&TABLES);
             machine.run(&script, &mut f).unwrap();
         }
 

@@ -7647,33 +7647,21 @@ mod tests {
 
     /// bitm_base for the weapon condition: base item 1 a bow (Type 6), 2 a staff (5), 3 a one-handed sword (2,
     /// EquippableSlots 3), 4 a two-handed sword (2, EquippableSlots 1), 5 a shield (3), 6 an item of Type 0, 7 one of Type 4.
-    struct Hands;
-
-    impl crate::world::game::Data for Hands {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != crate::game::items::BITM_BASE {
-                return None;
-            }
-            match (column, row) {
-                ("Type", 1) => Some(6),
-                ("Type", 2) => Some(5),
-                ("Type", 3 | 4) => Some(2),
-                ("Type", 5) => Some(3),
-                ("Type", 6) => Some(0),
-                ("Type", 7) => Some(4),
-                ("EquippableSlots", 3) => Some(3),
-                ("EquippableSlots", 4) => Some(1),
-                ("EquippableSlots", 5) => Some(2),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const HANDS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (crate::game::items::BITM_BASE, "Type", 1, 6),
+            (crate::game::items::BITM_BASE, "Type", 2, 5),
+            (crate::game::items::BITM_BASE, "Type", 3, 2),
+            (crate::game::items::BITM_BASE, "Type", 4, 2),
+            (crate::game::items::BITM_BASE, "Type", 5, 3),
+            (crate::game::items::BITM_BASE, "Type", 6, 0),
+            (crate::game::items::BITM_BASE, "Type", 7, 4),
+            (crate::game::items::BITM_BASE, "EquippableSlots", 3, 3),
+            (crate::game::items::BITM_BASE, "EquippableSlots", 4, 1),
+            (crate::game::items::BITM_BASE, "EquippableSlots", 5, 2),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// An item of base item `base`.
     fn hand_item(w: &mut World, base: i32) -> u32 {
@@ -7700,7 +7688,7 @@ mod tests {
             }
         }
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Hands);
+        f.data = Some(&HANDS);
         f.weapon_condition(c)
     }
 
@@ -7762,7 +7750,7 @@ mod tests {
         o.equipped.insert(crate::game::items::SLOT_MAIN, sword);
         o.weapon_sets.insert((1, crate::game::items::SLOT_MAIN), bow);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Hands);
+        f.data = Some(&HANDS);
         assert_eq!(f.weapon_condition(c), 1);
     }
 
@@ -7872,7 +7860,7 @@ mod tests {
             .equipped
             .insert(crate::game::items::SLOT_MAIN, bow);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Hands);
+        f.data = Some(&HANDS);
         assert_eq!(f.weapon_condition(p), NO_CONDITION);
         assert_eq!(
             f.weapon_condition(crate::scripting::value::OBJECT_INVALID),
@@ -7886,42 +7874,26 @@ mod tests {
 mod passives_tests {
     use crate::math::Vec3;
     use crate::scripting::commands::names::ADD_ABILITY;
-    use crate::test_support::{creature, world};
-    use crate::{
-        scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-            value::Value,
-        },
-        world::game::Data,
+    use crate::scripting::{
+        commands::Functions,
+        machine::{Machine, Op, Script},
+        value::Value,
     };
+    use crate::test_support::{creature, world};
     use std::sync::Arc;
 
-    /// Passive 30 of the shipped table (Prop1 11, Prop2 0, Prop3 45), given by an ability that has it as its Passive_ID.
-    struct Passive;
-
-    impl Data for Passive {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            match (table, column, row) {
-                (1, "Passive_ID", 90_300) => Some(30),
-                (1, "AbilityType", _) => Some(1),
-                (117, "Prop1", 30) => Some(11),
-                (117, "Prop2", 30) => Some(0),
-                (117, "Prop3", 30) => Some(45),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            match (table, column, row) {
-                (117, "Modifier1", 30) => Some(10.0),
-                (117, "Modifier3", 30) => Some(7.0),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    /// PASSIVE 30 of the shipped table (Prop1 11, Prop2 0, Prop3 45), given by an ability that has it as its Passive_ID.
+    const PASSIVE: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (1, "Passive_ID", 90_300, 30),
+            (1, "AbilityType", crate::test_support::ANY, 1),
+            (117, "Prop1", 30, 11),
+            (117, "Prop2", 30, 0),
+            (117, "Prop3", 30, 45),
+        ],
+        floats: &[(117, "Modifier1", 30, 10.0), (117, "Modifier3", 30, 7.0)],
+        ..crate::test_support::Tables::NONE
+    };
 
     /// The Prop/Modifier loop leaves at the first Prop that is 0 (0x0071B7DA), so a passive with Prop1 set, Prop2 empty and Prop3 set
     /// gives its first property alone.
@@ -7944,7 +7916,7 @@ mod passives_tests {
         let mut machine = Machine::default();
         machine.caller = c;
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Passive);
+        f.data = Some(&PASSIVE);
         machine.run(&script, &mut f).unwrap();
         let modifier = |p| crate::world::properties::property(&w, c, p, 4);
         assert_eq!(modifier(11), 10.0);

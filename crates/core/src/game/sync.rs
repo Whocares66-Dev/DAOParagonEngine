@@ -742,38 +742,30 @@ mod tests {
 
     #[test]
     fn an_interaction_clip_is_placed_by_the_partners_row_and_the_role() {
-        struct Table123;
-        impl Data for Table123 {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-                match (table, row, column) {
-                    (123, 7, "Percentage") => Some(0.5),
-                    (123, 7, "Distance") => Some(1.0),
-                    (123, 7, "AngleATK" | "AngleTarg") => Some(0.0),
-                    _ => None,
-                }
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        const TABLE123: crate::test_support::Tables = crate::test_support::Tables {
+            floats: &[
+                (123, "Percentage", 7, 0.5),
+                (123, "Distance", 7, 1.0),
+                (123, "AngleATK", 7, 0.0),
+                (123, "AngleTarg", 7, 0.0),
+            ],
+            ..crate::test_support::Tables::NONE
+        };
         let mut w = World::default();
         let placeable = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
         let hero = creature(&mut w, Vec3::new(3.0, 3.0, 0.0), 0.0);
         // A row: one metre along the partner's facing (+y), facing back at it, over half the clip.
-        let p = clip_placement(&w, &Table123, hero, placeable, true, 123, 7).unwrap();
+        let p = clip_placement(&w, &TABLE123, hero, placeable, true, 123, 7).unwrap();
         let at = p.position.unwrap();
         assert!(at.x.abs() < 1e-4 && (at.y - 1.0).abs() < 1e-4);
         assert!((p.facing.unwrap().abs() - 180.0).abs() < 1e-3);
         assert_eq!(p.percentage, 0.5);
         // No row: only turned to face the partner, over the record's 0.25.
-        let p = clip_placement(&w, &Table123, hero, placeable, true, 123, 8).unwrap();
+        let p = clip_placement(&w, &TABLE123, hero, placeable, true, 123, 8).unwrap();
         assert_eq!((p.position, p.percentage), (None, DEFAULT_PERCENTAGE));
         // Its own partner, or one that is gone: nothing.
-        assert_eq!(clip_placement(&w, &Table123, hero, hero, true, 123, 7), None);
-        assert_eq!(clip_placement(&w, &Table123, hero, 0x7ffe_0001, true, 123, 7), None);
+        assert_eq!(clip_placement(&w, &TABLE123, hero, hero, true, 123, 7), None);
+        assert_eq!(clip_placement(&w, &TABLE123, hero, 0x7ffe_0001, true, 123, 7), None);
     }
 
     /// A deathblow's record (`DeathblowParams`, filled by `DeathblowStart` 0x0074632F-0x0074639D): no table, so the attacker only turns to its
