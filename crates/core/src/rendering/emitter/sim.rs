@@ -1,18 +1,34 @@
-//! The emitters of the effects (`ObjectNodeEmitterSprite`, 0x00552CF0) as they run: an emitter's particles and live
-//! values, the frames it is stepped between, its update of a frame and its presimulation. The steps, births and quads of
-//! the particles and the splats they leave are the modules beside this one; the app owns what is drawn (meshes, entities)
-//! and calls [`update`] each frame.
+//! An emitter as it runs (`GraphicsStructures::ObjectNodeEmitter` and its kinds: the sprite's `Update` 0x00552CF0, the
+//! mesh emitter's 0x00583F80): its live values, its particles, its spawn carry and burst, its motion frames, the shapes
+//! it is bound to, its splats and its distance fade, all private to the area. The host gives it each frame a [`Frame`]
+//! and asks two things of it, in order:
+//!
+//! 1. [`EmitterSim::update`]: the gate (no opacity, or updated only when seen and not seen: nothing ages or is born, and
+//!    the carry restarts from 0); the presimulation, at its first update that passes the gate; its motion frames (where
+//!    it and its carrying frame were at its last update, or now after a teleport); then one step of the frame's time,
+//!    a step of no time included: the particles are turned again and a burst or a move still bears.
+//! 2. [`EmitterSim::fill`]: its quads asked of the frame's particle pools, which every sprite and ribbon emitter with an
+//!    opacity and its Object's emit bit does, seen or not, faded or not; and given back to be drawn only where it is
+//!    shown.
+//!
+//! A mesh emitter has no gate and no emit bit, and draws its particles as models, not quads.
 
-use super::blueprint::{Emitter, ShapeKind};
+use super::blueprint::{Emitter, NodeKind, ShapeKind};
+use super::fade::{DistanceFade, EmitterBounds};
+use super::fill::{LinkedFill, Quad, QuadBudget, fill_bounds, quads};
+use super::instancing::Target;
+use super::particle::Particle;
+use super::spawn_count::{
+    PRESIMULATE_STEP, SpawnDraws, presimulate_steps, random_signed_unit_float, random_unit_float,
+};
 use super::splats::SplatRecord;
-use super::step::{step_emitter, step_emitter_over};
-use super::{DistanceFade, EmitterBounds, tag};
+use super::step::Step;
+use super::tag;
 use crate::math::{Mat4, Quat, Vec3};
-use crate::rendering::particle_orientation::{Axes, Eye};
+use crate::rendering::emitter::orientation::Eye;
 
-/// An emitter node's place in the level: its world matrix (the node's +0x60, scale and all) and its orientation (+0x490),
-/// which the exe keeps beside the matrix and reads for the node's turned axes (`GetXAxis`, `GetYAxis`, `GetZAxis`) and to
-/// turn a normal (`Quaternion::RotateVector` 0x004CB6D0).
+/// An emitter node's place in the level: its world matrix (scale and all) and its orientation, which the exe keeps
+/// beside the matrix and reads for the node's turned axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NodeFrame {
     pub matrix: Mat4,
@@ -20,8 +36,7 @@ pub struct NodeFrame {
 }
 
 impl NodeFrame {
-    /// The node's own place and orientation as an inheritance frame, which is what an emitter that inherits from itself
-    /// keeps (`UpdateMotionFrames` 0x00542440, inheritance 1: +0x2CC into +0x2EC, +0x30C into +0x31C).
+    /// The node's own place and orientation as a carrying frame (inheritance 1, `UpdateMotionFrames` 0x00542440).
     pub fn pose(&self) -> Pose {
         Pose {
             position: self.matrix.translation(),
@@ -40,9 +55,8 @@ impl Default for NodeFrame {
     }
 }
 
-/// An emitter's inheritance frame (`ObjectNodeEmitter::UpdateMotionFrames` 0x00542440): the place (+0x2EC, the step
-/// before's at +0x2FC) and orientation (+0x31C, the step before's conjugate at +0x32C) its particles are carried with. No
-/// scale: the exe keeps none here.
+/// The frame an emitter's particles are carried with (`UpdateMotionFrames` 0x00542440, by its ParticleInheritance: the
+/// node, its parent or the model's root): a place and an orientation, no scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
     pub position: Vec3,
@@ -59,7 +73,7 @@ impl Default for Pose {
     }
 }
 
-/// What a physics particle and a splat ask of the level's collision, which the app answers from its physics scene.
+/// What a physics particle and a splat ask of the level's collision, which the host answers from its physics scene.
 pub trait ParticleScene {
     /// A sphere of `radius` swept from `from` to `to` over the level's statics: its centre at the touch and the touch's
     /// outward normal, or none where it goes clear.
@@ -70,10 +84,10 @@ pub trait ParticleScene {
     fn splat_ground(&self, at: Vec3) -> Option<f32>;
 }
 
-/// The attachment type bound to the actor the owner follows (`CMP dword ptr [ESI], 0x4` at 0x00548BD6).
+/// The attachment type bound to the actor the owner follows (0x00548BD6).
 pub const FOLLOWED_ACTOR_ATTACHMENT: u32 = 4;
 
-/// A bound shape in the level's space this frame: what PhysX's world getters give the sampler.
+/// A bound shape in the level's space this frame: what the physics scene's world getters give the sampler.
 #[derive(Clone, Copy, Debug)]
 pub struct WorldShape {
     pub kind: ShapeKind,
@@ -82,17 +96,30 @@ pub struct WorldShape {
     pub b: Vec3,
     pub radius: f32,
     pub half: Vec3,
-    /// The shape's turn's columns, its local x, y and z in the level (`getGlobalOrientation` +0x48): a box's surface
-    /// normals (0x0081D284).
+    /// The shape's local x, y and z in the level: a box's surface normals.
     pub axes: [Vec3; 3],
     pub volume: f32,
 }
 
-/// A presimulation's step (0x00AF8A3C).
-const PRESIMULATE_STEP: f32 = 0.0666;
+/// The shapes an emitter with an attachment and no spawn volume is born on this frame, none where its binding stays as
+/// it was: any type but 4 the owner's own (`BindEmittersToPhysics` 0x0054DD80); type 4 a crust effect's bone's
+/// (`crust_bone`, 0x0054B760), else the shapes of the actor the owner follows (`followed`, 0x00548A70).
+pub fn attachment_shapes(
+    emitter: &Emitter,
+    owner: &[WorldShape],
+    crust_bone: impl FnOnce() -> Option<Vec<WorldShape>>,
+    followed: &[WorldShape],
+) -> Option<Vec<WorldShape>> {
+    let a = emitter.attachment.filter(|_| emitter.spawn_volume.is_none())?;
+    if a.kind != FOLLOWED_ACTOR_ATTACHMENT {
+        return Some(owner.to_vec());
+    }
+    crust_bone().or_else(|| (!followed.is_empty()).then(|| followed.to_vec()))
+}
 
-/// MSVC's `rand` (`s = s * 0x343FD + 0x269EC3; r = (s >> 16) & 0x7FFF`), which every emitter
-/// shares, never seeded (0x0053DF30): the distributions match the game's, not the sequence.
+/// MSVC's `rand` (`s = s * 0x343FD + 0x269EC3; r = (s >> 16) & 0x7FFF`), never seeded, for every draw of the area: the
+/// exe's several streams give the same distributions, and their sequences cannot be matched (they are stepped from
+/// several threads).
 pub struct Lcg(pub u32);
 
 impl Default for Lcg {
@@ -102,40 +129,36 @@ impl Default for Lcg {
 }
 
 impl Lcg {
-    pub(crate) fn next(&mut self) -> f32 {
-        self.0 = self.0.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
-        ((self.0 >> 16) & 0x7FFF) as f32
-    }
-
-    /// `RandomSignedUnitFloat` (0x0053DF30): one draw in [-1, 1], `r * 2 / 32767 - 1` in doubles, rounded once to a float.
-    pub fn signed(&mut self) -> f32 {
-        (f64::from(self.raw()) * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32
-    }
-
-    /// In [0, 1], as the spawn volumes and the ribbon draw it (rand / 32767).
-    pub fn u(&mut self) -> f32 {
-        self.next() / 32767.0
-    }
-
-    /// The draw itself, 0 to 32767, for a choice by `%`.
+    /// The next 15 bits, 0 to 32767, for a choice by `%`.
     pub fn raw(&mut self) -> u32 {
-        self.next() as u32
+        self.0 = self.0.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
+        (self.0 >> 16) & 0x7FFF
+    }
+
+    /// A draw from -1 to 1 (`RandomSignedUnitFloat` 0x0053DF30).
+    pub fn signed_unit(&mut self) -> f32 {
+        random_signed_unit_float(self.raw())
+    }
+
+    /// A draw from 0 to 1 (`RandomUnitFloat` 0x0053DEF0).
+    pub fn unit(&mut self) -> f32 {
+        random_unit_float(self.raw())
     }
 }
 
-/// The spawn count's draws (0x0053EC80): `RandomSignedUnitFloat` (0x0053DF30) and `RandomUnitFloat` (0x0053DEF0, rand / 32767).
-impl super::SpawnDraws for Lcg {
+impl SpawnDraws for Lcg {
     fn signed_unit(&mut self) -> f32 {
-        super::random_signed_unit_float(self.raw())
+        Lcg::signed_unit(self)
     }
 
     fn unit(&mut self) -> f32 {
-        super::random_unit_float(self.raw())
+        Lcg::unit(self)
     }
 }
 
-/// An emitter's live values: the blueprint's, as the clips' channels set them (a key replaces
-/// the value: the wisp's duration keys its model's own). Angles in radians.
+/// An emitter's live values (the node's block from +0x33C, copied from the blueprint by
+/// `LoadLiveParametersFromBlueprint` 0x0053EEB0): what a clip writes through its export tag, and what the steps read.
+/// Angles in radians.
 #[derive(Clone, Debug)]
 pub struct Live {
     pub birth_rate: f32,
@@ -157,28 +180,20 @@ pub struct Live {
     pub scale_x: f32,
     pub scale_y: f32,
     pub world_acceleration: Vec3,
-    /// The splat's colour multiplier: clip tag 37's value, which `ObjectNodeEmitter::GetExportValue` (0x0053DAD0) answers
-    /// as +0x18 of the object at the node's +0x354, the emitter's splat (none, and so no value, where that is null).
+    /// The splat's colour multiplier (tag 37): its splat's, where it has one (0x0053DAD0).
     pub splat_colour: [f32; 4],
-    /// TargetAttraction and TargetRadius (live +0x390, +0x394; clip tags 22 and 23).
     pub attraction: f32,
     pub radius: f32,
 }
 
 impl Live {
-    /// The maker's copy (0x00560A0E): the physics maker (0x00560E10) copies no acceleration or rotational acceleration
-    /// and forces the movement spread to 0 (0x00560F33-0x00560F39).
+    /// The blueprint's values as the maker copies them (0x00560A0E): a physics emitter (0x00560E10) copies no
+    /// acceleration or rotational acceleration and has no movement spread (0x00560F33-0x00560F39). The spreads are
+    /// degrees in the file, radians from the loader (0x00592C60).
     pub fn of(e: &Emitter) -> Self {
-        let mut live = Self::blueprint(e);
-        if e.is_physics_emitter {
-            live.acceleration = 0.0;
-            live.spin_acceleration = 0.0;
-            live.movement_spread = [0.0; 2];
-        }
-        live
-    }
-
-    fn blueprint(e: &Emitter) -> Self {
+        let physics = e.is_physics_emitter;
+        let unless_physics = |x: f32| if physics { 0.0 } else { x };
+        let radians = crate::math::angle::degrees_to_radians;
         Self {
             birth_rate: e.birth_rate,
             birth_rate_range: e.birth_rate_range,
@@ -187,15 +202,13 @@ impl Live {
             scale_range: e.scale_range,
             speed: e.initial_speed,
             speed_range: e.initial_speed_range,
-            acceleration: e.acceleration,
+            acceleration: unless_physics(e.acceleration),
             gravity: e.gravity_multiplier,
             spin: e.initial_rotation_speed,
             spin_range: e.initial_rotation_speed_range,
-            spin_acceleration: e.rotational_acceleration,
-            // The spreads are degrees in the file, made radians by the loader (0x00592C60: each times the double at
-            // 0x00AF14C0, `FMUL` at 0x00593178 to 0x0059321D).
-            spawn_spread: [e.spawn_spread_x, e.spawn_spread_y].map(crate::math::angle::degrees_to_radians),
-            movement_spread: [e.movement_spread_x, e.movement_spread_y].map(crate::math::angle::degrees_to_radians),
+            spin_acceleration: unless_physics(e.rotational_acceleration),
+            spawn_spread: [e.spawn_spread_x, e.spawn_spread_y].map(radians),
+            movement_spread: [e.movement_spread_x, e.movement_spread_y].map(|s| unless_physics(radians(s))),
             movement_delay: e.inv_movement_spread_update_delay,
             colour: e.age_map_colour_multiplier,
             scale_x: e.age_map_scale_x_multiplier,
@@ -207,7 +220,8 @@ impl Live {
         }
     }
 
-    /// What `set` writes, as a key gives it: a channel's rest for the clips that do not key it.
+    /// The value its export tag reads (`ObjectNodeEmitter::GetExportValue` 0x0053DAD0), as a clip's key holds it; a
+    /// tag that is not an emitter's reads zeros.
     pub fn value(&self, parameter: u32) -> [f32; 4] {
         let one = |x: f32| [x, 0.0, 0.0, 0.0];
         match parameter {
@@ -242,11 +256,8 @@ impl Live {
         }
     }
 
-    /// A clip's key written to the value its tag names, as the exe's animation writes it: through the address
-    /// `ObjectNodeEmitter::GetExportValue` (0x0053DAD0) answers for the tag, the live float itself, with no conversion. So a
-    /// keyed spread (tags 16 to 19: the node's +0x36C to +0x378) is taken in radians as it is keyed: those floats are the
-    /// ones `LoadLiveParametersFromBlueprint` (0x0053EEB0, 0x0053EF84 to 0x0053EFAE) copies the blueprint's spreads to,
-    /// which `ReadEmitterBlueprint` made radians (0x00593178 to 0x005931F5).
+    /// A clip's key written to the value its tag names, as it is keyed, with no conversion: a keyed spread is taken in
+    /// radians, the unit the live value holds.
     pub fn set(&mut self, parameter: u32, v: [f32; 4]) {
         match parameter {
             tag::LIFE => self.life = v[0],
@@ -278,300 +289,93 @@ impl Live {
     }
 }
 
-/// A particle (0x80 bytes in the engine): in the level's space.
+/// What the host gives an emitter each frame (part 6 of the area's page): where its node and its carrying frame are,
+/// the step, its Object's emit bit, whether it was seen, its opacity, the camera.
 #[derive(Clone, Copy, Debug)]
-pub struct Particle {
-    pub position: Vec3,
-    pub velocity: Vec3,
-    /// A physics particle's body velocity: the exe reads only the body's position back (0x00554220), so `velocity`
-    /// keeps its birth value, which the facing modes read.
-    pub body: Vec3,
-    pub age: f32,
-    /// 1 / its life; -1 for one that never ages out.
-    pub inv_life: f32,
-    pub size: f32,
-    /// Revolutions a second.
-    pub spin: f32,
-    pub angle: f32,
-    pub frame: f32,
-    /// Its axes A and B and their normal (+0x40, +0x50, +0x60): set at its birth (`InitOrientation` 0x0057C520) and each
-    /// step (`UpdateOrientation` 0x0057C7B0) by its facing; a mesh particle's A is its roll axis (`InitRoll` 0x005AC9A0).
-    pub axes: Axes,
-}
-
-/// An emitter's place and inheritance frame the step before: its own where it has been stepped, else where it now is, and
-/// where it now is again after a teleport (`UpdateMotionFrames(1)`).
-fn motion_frames(
-    previous: Option<(NodeFrame, Pose)>,
-    now: NodeFrame,
-    frame: Pose,
-    teleported: bool,
-) -> (NodeFrame, Pose) {
-    previous.filter(|_| !teleported).unwrap_or((now, frame))
-}
-
-/// `GraphicsStructures::Object::PresimulateEmitters` 0x00548320, for one of the effect's emitters before its first step: with
-/// a blueprint presimulate time above 0 (`+0xD0`; 0, a negative time or a NaN runs nothing, 0x00548331-0x0054833E), each
-/// emitter is presimulated with it (slot +0x88 with (1, -1.0), 0x0054839C): max(1, trunc(T / 0.0666)) steps of 0.0666 s
-/// where it is, with the blueprint's values, emitting, no clip and no vertices. A mesh emitter has no visibility, emit-bit
-/// or opacity gate on its update, so it ages and spawns culled or faded (0x00583F80), and its presimulation has no minimum
-/// step and updates only the particles it had before its first step (`ObjectNodeEmitterMesh<MeshParticle>::Update`
-/// 0x00583F80, the count read at 0x005841D8), so what its steps bear is born and not aged by them; an emitter updated only
-/// when seen is not run (not yet seen then). The steps' count is `presimulate_steps`.
-pub fn presimulate_emitter(
-    sim: &mut EmitterSim,
-    emitter: &Emitter,
-    time: f32,
-    chunky: bool,
-    now: NodeFrame,
-    frame: Pose,
-    orientation: Quat,
-    target: Option<Vec3>,
-    ground: Option<&dyn ParticleScene>,
-    scale: f32,
-    random: &mut Lcg,
-    eye: &Eye,
-) {
-    // `time > 0.0` is false for a NaN, as the exe's unordered compare skips (JP 0x0054833E).
-    if sim.previous.is_some() || time.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
-        return;
-    }
-    if !chunky && emitter.update_only_when_visible {
-        return;
-    }
-    let steps = crate::rendering::emitter_update::presimulate_steps(time, !chunky);
-    // A mesh emitter's update reads the count of particles it updates once, before its steps (`+0x504` at 0x005841D8,
-    // the steps' loop coming back to 0x005841EA), less one for each death (0x005843CC).
-    let mut updated = sim.particles.len();
-    for _ in 0..steps {
-        step_emitter_over(
-            sim,
-            emitter,
-            PRESIMULATE_STEP,
-            now,
-            now,
-            frame,
-            frame,
-            orientation,
-            target,
-            true,
-            ground,
-            scale,
-            random,
-            chunky.then_some(&mut updated),
-            eye,
-        );
-    }
-}
-
-/// What an emitter's update reads of its frame (see [`update`]).
-#[derive(Clone, Copy, Debug)]
-pub struct UpdateInput {
-    /// The effect's presimulate time (blueprint +0xD0).
-    pub presimulate: f32,
-    /// A mesh emitter, whose own update has no gate (0x00583F80).
-    pub chunky: bool,
-    /// Whether the emitter's object was seen (the graphics singleton's slot 0xF8 off, or the object's flag 0x20).
-    pub seen: bool,
-    /// The emitter's opacity (+0x4E0).
-    pub opacity: f32,
-    /// This frame's step (the object's frame delta, 0x00552E02-0x00552E3B).
+pub struct Frame {
+    /// The Object's step of animation time: 0 while the game is paused and the Object does not animate in pause.
     pub step: f32,
-    pub now: NodeFrame,
-    pub frame: Pose,
-    /// The object's orientation (`Object::GetOrientation` 0x0054F720).
+    /// The node's world matrix and orientation now.
+    pub node: NodeFrame,
+    /// The frame its particles are carried with, now.
+    pub carrier: Pose,
+    /// The Object's orientation, which an object-space world-axis acceleration is turned by (`Object::GetOrientation`
+    /// 0x0054F720).
     pub orientation: Quat,
+    /// Where its target is now, for an emitter with one ([`Target`]).
     pub target: Option<Vec3>,
-    /// The owner's emit bit (0x005530EF).
+    /// The Object's emit bit (its flags' bit 0): clear, a sprite emitter bears nothing and draws nothing.
     pub emit: bool,
-    /// Placed by a teleport this frame (`SetPlaceTeleport` 0x00547940).
+    /// Whether its Object was seen (its flags' bit 0x20).
+    pub seen: bool,
+    /// Its opacity (+0x4E0), the cutoff's included and the distance fade not.
+    pub opacity: f32,
+    /// Placed by a teleport or re-attached since its last update (`SetPlaceTeleport` 0x00547940, `AttachToObjectNode`
+    /// 0x0054D860): its motion frames start again here.
     pub teleported: bool,
+    /// Its Object's presimulate time.
+    pub presimulate: f32,
+    /// The camera.
+    pub eye: Eye,
+    /// The Object's scale.
+    pub scale: f32,
 }
 
-/// `ObjectNodeEmitterSprite<SpriteParticle>::Update` 0x00552CF0 for one emitter's frame: its presimulation (the call with
-/// (1, -1) from `PresimulateEmitters`, [`presimulate_emitter`]), then its one step of the frame's delta from its motion
-/// frames ([`step_emitter`]).
-///
-/// An update that does not run (`update_runs`: unseen where it is updated only when seen, or an opacity of 0 or less;
-/// 0x00552D40-0x00552D57) does nothing of it, the presimulation's call included, which is the only one the exe makes: an
-/// emitter gated then is not presimulated when its opacity rises. `UpdateMotionFrames(0)` (0x00552D7F) comes after the
-/// gate, so the emitter's previous place stays what its last update left, and its next update is born along the whole move
-/// since; a teleport's reset (`UpdateMotionFrames(1)` from `SetPlaceTeleport` 0x00547940, outside the update) is taken
-/// gated or not. A mesh emitter's update has no gate (0x00583F80). What follows the gate in the exe, the draw preparation
-/// (slot 0xAC, 0x005534B2), is the caller's, gated or not.
-///
-/// Left out: the float at +0x398 written 0 where the update is gated or the emit bit clear (0x0055349C, 0x0055348D), which
-/// Paragon does not keep; the one-time reset while +0x4DC is set (slot 0xA4, 0x00552D72), the state an `EmitterSim` is made
-/// in; `SetCapacity(0x100)` (0x00553142), storage only; and the camera vectors gathered for `BuildUpdateContext`
-/// (0x00552E41-0x00552F84), which the fill reads as its `Eye`.
-pub fn update(
-    sim: &mut EmitterSim,
-    emitter: &Emitter,
-    input: UpdateInput,
-    ground: Option<&dyn ParticleScene>,
-    scale: f32,
-    random: &mut Lcg,
-    eye: &Eye,
-) {
-    let UpdateInput {
-        presimulate,
-        chunky,
-        seen,
-        opacity,
-        step,
-        now,
-        frame,
-        orientation,
-        target,
-        emit,
-        teleported,
-    } = input;
-    if !chunky && !crate::rendering::emitter_update::update_runs(emitter.update_only_when_visible, seen, opacity) {
-        if teleported || sim.previous.is_none() {
-            sim.previous = Some((now, frame));
-        }
-        return;
-    }
-    presimulate_emitter(
-        sim,
-        emitter,
-        presimulate,
-        chunky,
-        now,
-        frame,
-        orientation,
-        target,
-        ground,
-        scale,
-        random,
-        eye,
-    );
-    let (previous, previous_frame) = motion_frames(sim.previous, now, frame, teleported);
-    step_emitter(
-        sim,
-        emitter,
-        step,
-        previous,
-        now,
-        previous_frame,
-        frame,
-        orientation,
-        target,
-        emit,
-        ground,
-        scale,
-        random,
-        eye,
-    );
-    sim.previous = Some((now, frame));
-}
-
-/// The shapes an emitter with an attachment and no spawn volume is born on this frame, None where its binding stays as it
-/// was (see `simulate_emitters`): any type but 4 the owner's own; type 4 a crust effect's bone's (`crust_bone`, 0x0054B760),
-/// else the shapes of the actor the owner follows (`followed`, `BindEmittersToFollowedActorShapes` 0x00548A70, every type-4
-/// emitter of the effect, 0x00548BD6), none of those leaving it as it was.
-pub fn attachment_shapes(
-    emitter: &Emitter,
-    owner: &[WorldShape],
-    crust_bone: impl FnOnce() -> Option<Vec<WorldShape>>,
-    followed: &[WorldShape],
-) -> Option<Vec<WorldShape>> {
-    let a = emitter.attachment.filter(|_| emitter.spawn_volume.is_none())?;
-    if a.kind != FOLLOWED_ACTOR_ATTACHMENT {
-        return Some(owner.to_vec());
-    }
-    crust_bone().or_else(|| (!followed.is_empty()).then(|| followed.to_vec()))
-}
-
-/// A ribbon's own state (`ObjectNodeEmitterSpriteLinked`, 0x00586090): its frame, one for the
-/// whole ribbon (+0x52C), and its UV counter (+0x528, -1 at first).
+/// A ribbon's own state (`ObjectNodeEmitterSpriteLinked`, 0x00586090): its frame, one for the whole ribbon (+0x52C),
+/// and its UV counter (+0x528, -1 at first).
 #[derive(Clone, Copy, Debug)]
 pub struct Ribbon {
     pub frame: f32,
     pub uv_count: i64,
 }
 
-/// Whether an emitter is a ribbon: linked, and not a mesh emitter ([`is_mesh_emitter`]: the instance maker 0x005609E0
-/// takes a mesh emitter over the link).
-pub fn is_ribbon(emitter: &Emitter) -> bool {
-    emitter.link_particles_together && !is_mesh_emitter(emitter)
-}
-
-/// Whether an emitter's particles are meshes: a mesh particle model, built by the standard maker
-/// (`CreateStandardEmitter` 0x005609E0, `CMP dword ptr [ESI + 0x2c0], 0x0` at 0x00560A0E). The physics maker
-/// (`ObjectNodeEmitterBlueprint::CreatePhysicsEmitter` 0x00560E10) never looks at the model: it builds a physics sprite
-/// node, linked where +0x130 has bit 0x20 (`TEST byte ptr [ESI + 0x130], 0x20` at 0x00560E3E, 0x005601A0) and plain
-/// otherwise (0x00560200), and copies no mesh axes.
-pub fn is_mesh_emitter(emitter: &Emitter) -> bool {
-    !emitter.is_physics_emitter && !emitter.mesh_particle_model.is_empty()
-}
-
-/// A particle's place in its life, for its age map.
-pub fn life_share(p: &Particle) -> f32 {
-    // `GetPercentLifeElapsed` (0x0053F380): 0 for an inverse life of exactly -1 (never ages out, tested first, 0x0053F391), then
-    // 1 for an age below 0; else the age's share, whatever the inverse life's sign, held at 1 from 1 up. A share
-    // that is not a number (a NaN age, or 0 age by an infinite inverse life) is not held: it compares unordered
-    // (`TEST AH, 0x41; JP` at 0x0053F3A9) and is returned as it is.
-    if p.inv_life == -1.0 {
-        0.0
-    } else if p.age < 0.0 {
-        1.0
-    } else {
-        let share = p.age * p.inv_life;
-        if share >= 1.0 { 1.0 } else { share }
-    }
-}
-
-/// An emitter as it runs: its particles, its live values, its place last step and now.
+/// An emitter as it runs.
 pub struct EmitterSim {
-    pub item: usize,
-    /// Which copy of a crust hook's subtree it is (0 for any other): its node is `node_of(item, copy)`.
-    pub copy: usize,
-    pub live: Live,
-    /// Its live values at rest: what a channel falls back to with no clip keying it.
-    pub rest: Live,
-    pub particles: Vec<Particle>,
-    /// The spawn count's carry (0x0053EC80).
-    pub carry: f32,
+    /// Its model's node, and which copy of a crust hook's subtree it is (0 for any other).
+    pub(super) item: usize,
+    pub(super) copy: usize,
+    /// The node its blueprint's maker built.
+    pub(super) kind: NodeKind,
+    /// Its quads take the tangent vertex (the distortion's material) rather than the plain one.
+    pub(super) tangents: bool,
+    pub(super) target: Target,
+    pub(super) live: Live,
+    pub(super) particles: Vec<Particle>,
+    /// The spawn count's carry (+0x398).
+    pub(super) carry: f32,
     /// A burst's arming by an event (+0x410).
-    pub armed: bool,
-    /// Its world place and turn, and its inheritance frame's, the step before.
-    pub previous: Option<(NodeFrame, Pose)>,
+    pub(super) armed: bool,
+    /// Its node's frame and its carrying frame at its last update; none before its first.
+    pub(super) previous: Option<(NodeFrame, Pose)>,
     /// A ribbon's own state, made at its first step.
-    pub ribbon: Option<Ribbon>,
-    /// Its distance fade: a second from shown to gone.
-    pub fade: DistanceFade,
-    /// Its box, which the distance fade measures to ([`EmitterBounds::turn_fade`]).
-    pub bounds: EmitterBounds,
-    /// The shapes its particles are born on, in the level's space this frame, and each one's carry of the births
-    /// not yet whole (0x005420F0's per-record accumulator).
-    pub shapes: Vec<WorldShape>,
-    pub shares: Vec<f32>,
+    pub(super) ribbon: Option<Ribbon>,
+    pub(super) fade: DistanceFade,
+    pub(super) bounds: EmitterBounds,
+    /// The shapes its particles are born on this frame, and each one's carry of births not yet whole.
+    pub(super) shapes: Vec<WorldShape>,
+    pub(super) shares: Vec<f32>,
     /// Its splats, at most [`super::splats::MOST_SPLATS`].
-    pub splats: Vec<SplatRecord>,
+    pub(super) splats: Vec<SplatRecord>,
+}
+
+/// Whether a sprite emitter's update runs (0x00552D00-0x00552D57): not for one updated only when seen whose Object was
+/// not seen, nor for an opacity of 0 or less (or NaN).
+pub fn update_runs(update_only_when_visible: bool, seen: bool, opacity: f32) -> bool {
+    (seen || !update_only_when_visible) && opacity > 0.0
 }
 
 impl EmitterSim {
-    /// How far its particles lie from where it last was, in the level's metres.
-    pub fn reach(&self) -> f32 {
-        let Some((at, _)) = self.previous else { return 0.0 };
-        let at = at.matrix.translation();
-        self.particles
-            .iter()
-            .map(|p| p.position.distance(at))
-            .fold(0.0, f32::max)
-    }
-}
-
-impl EmitterSim {
-    /// The emitter of item `item` (copy `copy` of a crust hook's subtree) as its node is made: its live values the
-    /// blueprint's, nothing born, not armed, never stepped.
-    pub fn new(item: usize, copy: usize, emitter: &Emitter) -> Self {
+    /// The emitter of model node `item` (copy `copy` of a crust hook's subtree) as its node is made: its live values the
+    /// blueprint's, nothing born, not armed, never updated. `tangents` says its material's vertex; `target` is what its
+    /// maker resolved.
+    pub fn new(item: usize, copy: usize, emitter: &Emitter, tangents: bool, target: Target) -> Self {
         Self {
             item,
             copy,
+            kind: emitter.node_kind(),
+            tangents,
+            target,
             live: Live::of(emitter),
-            rest: Live::of(emitter),
             particles: Vec::new(),
             carry: 0.0,
             armed: false,
@@ -585,10 +389,176 @@ impl EmitterSim {
         }
     }
 
-    /// An emitter's sim with nothing born from it yet, as the tests begin.
+    /// An emitter of no target and the plain vertex, as the tests begin.
     #[cfg(test)]
     pub fn bare(emitter: &Emitter) -> Self {
-        Self::new(0, 0, emitter)
+        Self::new(0, 0, emitter, false, Target::Untargeted)
+    }
+
+    pub fn item(&self) -> usize {
+        self.item
+    }
+
+    pub fn copy(&self) -> usize {
+        self.copy
+    }
+
+    pub fn kind(&self) -> NodeKind {
+        self.kind
+    }
+
+    pub fn target(&self) -> Target {
+        self.target
+    }
+
+    pub fn live(&self) -> &Live {
+        &self.live
+    }
+
+    pub fn particles(&self) -> &[Particle] {
+        &self.particles
+    }
+
+    pub fn splats(&self) -> &[SplatRecord] {
+        &self.splats
+    }
+
+    pub fn is_armed(&self) -> bool {
+        self.armed
+    }
+
+    /// Its distance fade's amount, which its quads' alpha takes.
+    pub fn fade_amount(&self) -> f32 {
+        self.fade.amount
+    }
+
+    /// Armed by an animation's burst event (`TriggerEmitterBurst` 0x00549800 picks which): its next count that reaches
+    /// the births bears the burst.
+    pub fn arm_burst(&mut self) {
+        self.armed = true;
+    }
+
+    /// A clip's key written to its live value (see [`Live::set`]).
+    pub fn set_live(&mut self, parameter: u32, value: [f32; 4]) {
+        self.live.set(parameter, value);
+    }
+
+    /// Bound to these shapes (`BindToPhysicsShapes` 0x005420F0): its births are shared among them by volume, each
+    /// shape's carry kept while the binding has as many shapes.
+    pub fn bind_shapes(&mut self, shapes: Vec<WorldShape>) {
+        self.shares.resize(shapes.len(), 0.0);
+        self.shapes = shapes;
+    }
+
+    /// How far its particles lie from where it last was, in metres: the reach its visibility is judged by.
+    pub fn reach(&self) -> f32 {
+        let Some((at, _)) = self.previous else { return 0.0 };
+        let at = at.matrix.translation();
+        self.particles
+            .iter()
+            .map(|p| p.position.distance(at))
+            .fold(0.0, f32::max)
+    }
+
+    /// One frame's update (`Update` 0x00552CF0 with no presimulation; the mesh emitter's 0x00583F80): the gate, the
+    /// presimulation at its first update, its motion frames, and one step of the frame's time, whatever it is.
+    pub fn update(&mut self, emitter: &Emitter, frame: &Frame, scene: Option<&dyn ParticleScene>, random: &mut Lcg) {
+        let mesh = self.kind == NodeKind::Mesh;
+        if !mesh && !update_runs(emitter.update_only_when_visible, frame.seen, frame.opacity) {
+            // Gated: nothing runs, and the carry restarts (0x0055349C). The motion frames stay those of its last
+            // update, so its next births lie along the whole move since; a teleport is taken all the same.
+            self.carry = 0.0;
+            if frame.teleported || self.previous.is_none() {
+                self.previous = Some((frame.node, frame.carrier));
+            }
+            return;
+        }
+        self.presimulate(emitter, frame, scene, random);
+        let (before, carrier_before) = self
+            .previous
+            .filter(|_| !frame.teleported)
+            .unwrap_or((frame.node, frame.carrier));
+        let step = Step {
+            dt: frame.step,
+            before,
+            carrier_before,
+            frame,
+            // A mesh emitter does not test the emit bit (0x00583F80).
+            emit: frame.emit || mesh,
+        };
+        self.step(emitter, &step, scene, random, None);
+        self.previous = Some((frame.node, frame.carrier));
+    }
+
+    /// `Object::PresimulateEmitters` (0x00548320) for this emitter, before its first step: with a presimulate time
+    /// above 0, [`presimulate_steps`] steps of [`PRESIMULATE_STEP`] where it stands, with its values as they are,
+    /// emitting, nothing drawn. A mesh emitter has no minimum step, and its steps age only the particles it had before
+    /// them (the count it reads once, 0x005841D8), so what they bear is not aged by them.
+    ///
+    /// Departure: Paragon runs it at the emitter's first update that passes the gate, where the exe runs it at the
+    /// scene's add; an emitter updated only when seen is not presimulated (inferred, #169: the exe tests the graphics
+    /// switch at slot 0xF8 and the Object's flag at the add, 0x0053A260, which DAOLib's reading has and Paragon has not).
+    pub(super) fn presimulate(
+        &mut self,
+        emitter: &Emitter,
+        frame: &Frame,
+        scene: Option<&dyn ParticleScene>,
+        random: &mut Lcg,
+    ) {
+        let mesh = self.kind == NodeKind::Mesh;
+        // A NaN time is not above 0 (0x0054833E).
+        if self.previous.is_some() || frame.presimulate.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+            return;
+        }
+        if !mesh && emitter.update_only_when_visible {
+            return;
+        }
+        let mut updated = self.particles.len();
+        for _ in 0..presimulate_steps(frame.presimulate, !mesh) {
+            let step = Step {
+                dt: PRESIMULATE_STEP,
+                before: frame.node,
+                carrier_before: frame.carrier,
+                frame,
+                emit: true,
+            };
+            self.step(emitter, &step, scene, random, mesh.then_some(&mut updated));
+        }
+    }
+
+    /// Its quads for this frame (`Render`'s fill 0x00550260, from the end of `Update`): asked of the frame's pools by
+    /// every sprite and ribbon emitter with an opacity above 0 and its Object's emit bit (or gated, which skips the emit
+    /// bit's test), seen or not, faded or not, so that the share each emitter is granted is the exe's; then given back
+    /// only where it is shown: not faded out by distance, and seen where it is updated only when seen. None draws
+    /// nothing. A mesh emitter has none (`mesh`).
+    pub fn fill(&mut self, emitter: &Emitter, frame: &Frame, budget: &mut QuadBudget) -> Option<Vec<Quad>> {
+        if self.kind == NodeKind::Mesh {
+            return None;
+        }
+        let gated = !update_runs(emitter.update_only_when_visible, frame.seen, frame.opacity);
+        // A NaN opacity fills nothing (0x00550277).
+        if frame.opacity.is_nan() || frame.opacity <= 0.0 || !(gated || frame.emit) {
+            return None;
+        }
+        let at = frame.node.matrix.translation();
+        let linked = LinkedFill {
+            emitter_opacity: frame.opacity,
+            seen: frame.seen,
+            frame_delta: frame.step,
+        };
+        let opacity = frame.opacity * self.fade.amount;
+        let tangents = self.tangents;
+        let quads = quads(self, emitter, at, frame.scale, opacity, tangents, linked, budget);
+        let granted = quads.as_ref().map_or(0, Vec::len);
+        fill_bounds(self, emitter, frame.scale, tangents, granted);
+        let shown = !self.fade.hidden && (frame.seen || !emitter.update_only_when_visible);
+        quads.filter(|_| shown)
+    }
+
+    /// Its distance fade for the frame (`EclipseUmbraScene::UpdateEmitters` 0x00467380): `step` real seconds, the eye,
+    /// and the reach of its LOD.
+    pub fn fade_by_distance(&mut self, step: f32, eye: Vec3, reach: f32) {
+        self.bounds.update_emitters(&mut self.fade, step, eye, reach);
     }
 }
 
@@ -599,6 +569,8 @@ mod tests {
     use crate::math::{Quat, Vec2, Vec3};
     #[allow(unused_imports)]
     use crate::rendering::emitter::blueprint::*;
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::particle::*;
     #[allow(unused_imports)]
     use crate::rendering::emitter::sim::*;
     #[allow(unused_imports)]
@@ -766,13 +738,13 @@ mod tests {
     #[test]
     fn a_signed_draw_advances_the_shared_state_once() {
         let mut random = Lcg(0);
-        random.signed();
+        random.signed_unit();
         assert_eq!(random.0, 0x269EC3);
-        random.signed();
+        random.signed_unit();
         assert_eq!(random.0, 0x269EC3_u32.wrapping_mul(0x343FD).wrapping_add(0x269EC3));
         // The state wraps.
         let mut random = Lcg(u32::MAX);
-        random.signed();
+        random.signed_unit();
         assert_eq!(random.0, u32::MAX.wrapping_mul(0x343FD).wrapping_add(0x269EC3));
     }
 
@@ -805,46 +777,11 @@ mod tests {
     }
 
     #[test]
-    fn a_signed_draw_scales_bits_16_to_30_in_doubles_and_rounds_once() {
-        // From 0 the state is 0x269EC3: its draw is 0x26.
-        assert_eq!(Lcg(0).signed(), (38.0 * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32);
-        // Bit 31 is not drawn: 0x8123_0000 draws 0x0123.
-        assert_eq!(
-            state_before(0x8123_0000).signed(),
-            (291.0 * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32
-        );
-        // The low 16 bits are not drawn.
-        assert_eq!(
-            state_before(0x4000_FFFF).signed(),
-            (16384.0 * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32
-        );
-        for r in [1_u32, 7, 12345, 16383, 32766] {
-            assert_eq!(
-                state_before(r << 16).signed(),
-                (f64::from(r) * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32
-            );
-        }
-    }
-
-    #[test]
     fn a_signed_draw_spans_minus_1_to_1() {
-        assert_eq!(state_before(0).signed(), -1.0);
-        assert_eq!(state_before(0x8000_0000).signed(), -1.0);
-        assert_eq!(state_before(0x7FFF_0000).signed(), 1.0);
-        assert_eq!(state_before(u32::MAX).signed(), 1.0);
-    }
-
-    #[test]
-    fn a_teleport_gives_the_emitter_its_new_place_as_the_one_before() {
-        let (old, new): (NodeFrame, NodeFrame) = (from_translation(Vec3::X), from_translation(Vec3::Y * 9.0));
-        let was = Some((old, old.pose()));
-        assert_eq!(
-            motion_frames(was, new, new.pose(), false),
-            (old, old.pose()),
-            "a plain place leaves the frames"
-        );
-        assert_eq!(motion_frames(was, new, new.pose(), true), (new, new.pose()));
-        assert_eq!(motion_frames(None, new, new.pose(), false), (new, new.pose()));
+        assert_eq!(state_before(0).signed_unit(), -1.0);
+        assert_eq!(state_before(0x8000_0000).signed_unit(), -1.0);
+        assert_eq!(state_before(0x7FFF_0000).signed_unit(), 1.0);
+        assert_eq!(state_before(u32::MAX).signed_unit(), 1.0);
     }
 
     /// A physics emitter has no blueprint acceleration or movement spread (0x00560E10).
@@ -964,7 +901,7 @@ mod tests {
                 spin: 0.0,
                 angle: 0.0,
                 frame: 0.0,
-                axes: crate::rendering::particle_orientation::WORLD_AXES,
+                axes: crate::rendering::emitter::orientation::WORLD_AXES,
             });
             let a = NodeFrame::default();
             presimulate_emitter(
@@ -1014,7 +951,7 @@ mod tests {
                 spin: 0.0,
                 angle: 0.0,
                 frame: 0.0,
-                axes: crate::rendering::particle_orientation::WORLD_AXES,
+                axes: crate::rendering::emitter::orientation::WORLD_AXES,
             });
             let a = NodeFrame::default();
             presimulate_emitter(
@@ -1048,7 +985,6 @@ mod tests {
         let mut sim = EmitterSim::bare(&emitter);
         sim.previous = Some((at(0.0), at(0.0).pose()));
         let unseen = UpdateInput {
-            chunky: true,
             seen: false,
             ..input(0.0, 0.5, at(0.0))
         };
@@ -1083,7 +1019,6 @@ mod tests {
         let mut sim = EmitterSim::bare(&emitter);
         let frame = UpdateInput {
             presimulate: 1.0,
-            chunky: true,
             ..input(1.0, 0.0, at(0.0))
         };
         update(
@@ -1118,10 +1053,9 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: crate::rendering::particle_orientation::WORLD_AXES,
+            axes: crate::rendering::emitter::orientation::WORLD_AXES,
         });
         let frame = UpdateInput {
-            chunky: true,
             ..input(1.0, 0.25, at(0.0))
         };
         update(
@@ -1179,7 +1113,6 @@ mod tests {
     fn input(opacity: f32, step: f32, now: NodeFrame) -> UpdateInput {
         UpdateInput {
             presimulate: 0.0,
-            chunky: false,
             seen: true,
             opacity,
             step,
@@ -1326,7 +1259,7 @@ mod tests {
                 spin: 0.0,
                 angle: 0.0,
                 frame: 0.0,
-                axes: crate::rendering::particle_orientation::WORLD_AXES,
+                axes: crate::rendering::emitter::orientation::WORLD_AXES,
             });
             let frame = UpdateInput {
                 seen,
@@ -1542,7 +1475,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: crate::rendering::particle_orientation::WORLD_AXES,
+            axes: crate::rendering::emitter::orientation::WORLD_AXES,
         }
     }
 
@@ -1602,5 +1535,28 @@ mod tests {
         assert_eq!(life_share(&aged_particle(-0.25, f32::NAN)), 1.0);
         assert!(life_share(&aged_particle(0.0, f32::NAN)).is_nan());
         assert!(life_share(&aged_particle(0.5, f32::NAN)).is_nan());
+    }
+
+    /// 0x00552D44-0x00552D46: limited to updates when seen and not seen, the update runs nothing.
+    #[test]
+    fn an_emitter_updated_only_when_seen_does_not_run_unseen() {
+        assert!(!update_runs(true, false, 1.0));
+        assert!(update_runs(true, true, 1.0));
+    }
+
+    /// 0x00552D4C-0x00552D57: an opacity of 0 or less, or a NaN, runs nothing, even when seen.
+    #[test]
+    fn an_emitter_with_no_opacity_does_not_run() {
+        for opacity in [0.0, -0.5, f32::NAN] {
+            assert!(!update_runs(false, true, opacity), "opacity {opacity}");
+            assert!(!update_runs(true, true, opacity), "opacity {opacity}");
+        }
+        assert!(update_runs(false, true, 0.01));
+    }
+
+    /// 0x00552D40-0x00552D57: not limited to updates when seen, it runs whether or not it is seen.
+    #[test]
+    fn an_emitter_not_limited_to_being_seen_runs_unseen() {
+        assert!(update_runs(false, false, 1.0));
     }
 }

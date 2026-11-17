@@ -2,10 +2,10 @@
 //! emitter's move, in a spawn volume or on the owner's shapes, and the direction and speed it leaves with.
 
 use super::blueprint::{Emitter, ShapeKind, SpawnVolume};
-use super::sim::{Lcg, Live, NodeFrame, Particle, WorldShape};
-use super::{box_axis_of, box_face_of};
+use super::particle::Particle;
+use super::sim::{Lcg, Live, NodeFrame, WorldShape};
 use crate::math::{Quat, Vec3};
-use crate::rendering::particle_orientation::{Axes, Eye};
+use crate::rendering::emitter::orientation::{Axes, Eye};
 
 /// A point on or in an owner's shape and its normal, as the attachment's sampler draws it (lib-agent-2's emat2 note): on
 /// the surface `Physics::GetRandomPointAndNormalInShape`'s (0x0081D190), inside `Physics::GetRandomPointInShape`'s
@@ -41,10 +41,10 @@ pub fn sample_shape(shape: &WorldShape, surface: bool, random: &mut Lcg) -> (Vec
     (p, n)
 }
 
-/// The sphere's yaw span in degrees (the double at 0x00AF2658, `FMUL` at 0x0053E420).
-const SPHERE_YAW_SPAN: f64 = 360.0;
-/// The sphere's pitch span in degrees (the double at 0x00AF7ED8, `FMUL` at 0x0053E436).
-const SPHERE_PITCH_SPAN: f64 = 180.0;
+/// The sphere's yaw span in degrees (the double at 0x00AF2658).
+const SPHERE_YAW_SPAN: f32 = 360.0;
+/// The sphere's pitch span in degrees (the double at 0x00AF7ED8).
+const SPHERE_PITCH_SPAN: f32 = 180.0;
 
 /// `GraphicsStructures::SpawnVolumeSphere::Sample` (0x0053E380): the radius (+0x4), times a draw u within (crowding the
 /// centre); then a yaw of u * 360 and a pitch of u * 180 degrees (crowding the poles), each product rounded to a float,
@@ -54,23 +54,17 @@ const SPHERE_PITCH_SPAN: f64 = 180.0;
 fn spawn_volume_sphere_sample(v: &SpawnVolume, random: &mut Lcg, as_direction: impl Fn(Vec3) -> Vec3) -> (Vec3, Vec3) {
     let mut r = v.radius;
     if v.within {
-        r *= random.u();
+        r *= random.unit();
     }
-    let yaw = (f64::from(random.u()) * SPHERE_YAW_SPAN) as f32;
-    let pitch = (f64::from(random.u()) * SPHERE_PITCH_SPAN) as f32;
+    let yaw = random.unit() * SPHERE_YAW_SPAN;
+    let pitch = random.unit() * SPHERE_PITCH_SPAN;
     let turn = Quat::from_yaw_pitch_roll(yaw, pitch, 0.0);
     let n = turn.rotate(Vec3::Z).normalized();
     (n * r, as_direction(n))
 }
 
-/// What the height's draw is centred by (the double 1.0 at 0x00ADE218, `FSUB` at 0x0053E586), and the birth's draws
-/// (`FSUB` at 0x0053FB4C, 0x0053FC04 and 0x0053FC7D); the sprite's spawn draws by the same 1 (`FLD1` at 0x00552B6C);
-/// the sprite's angle draw (`FSUB` at 0x0057C564).
-const SIGNED_SHIFT: f64 = 1.0;
-/// The share of the length the height spans each way (the double 0.5 at 0x00AE70F8, `FMUL` at 0x0053E597).
-const CYLINDER_HALF: f64 = 0.5;
-/// Pi as a float, held as a double (0x00AF14C8, `FMUL` at 0x0053E60A): the turn about the axis is 2u times it.
-const CYLINDER_PI: f64 = 3.141_592_741_012_573_2;
+/// The share of the length the height spans each way (the double 0.5 at 0x00AE70F8).
+const CYLINDER_HALF: f32 = 0.5;
 
 /// `GraphicsStructures::SpawnVolumeCylinder::Sample` (0x0053E540): a height h = (u * 2 - 1) * length (+0x8) * 0.5 along the
 /// axis (+0x10, unnormalised, so its length scales the height too); the radius (+0x4), times a second draw within; then unit z
@@ -84,15 +78,12 @@ fn spawn_volume_cylinder_sample(
     as_direction: impl Fn(Vec3) -> Vec3,
 ) -> (Vec3, Vec3) {
     let axis = v.cylinder_axis;
-    let s = (f64::from(random.raw()) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32;
-    let h = (f64::from(s) * f64::from(v.cylinder_length) * CYLINDER_HALF) as f32;
+    let h = random.signed_unit() * v.cylinder_length * CYLINDER_HALF;
     let mut r = v.radius;
     if v.within {
-        r *= (f64::from(random.raw()) * crate::random::UNIT_SCALE) as f32;
+        r *= random.unit();
     }
-    let u = (f64::from(random.raw()) * crate::random::UNIT_SCALE) as f32;
-    // `FADD ST0, ST0` (0x0053E608): the draw doubled, then times pi.
-    let theta = (f64::from(u + u) * CYLINDER_PI) as f32;
+    let theta = random.unit() * std::f32::consts::TAU;
     let across = Vec3::Z.cross(Vec3::from_array(axis)).normalized();
     let turn = Quat::from_axis_angle(Vec3::from_array(axis), theta);
     let n = turn.rotate(across).normalized();
@@ -108,12 +99,11 @@ fn spawn_volume_cylinder_sample(
 fn spawn_volume_box_sample(v: &SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
     let mut drawn = [0.0f32; 3];
     for ((p, min), max) in drawn.iter_mut().zip(v.box_min).zip(v.box_max) {
-        let u = (f64::from(random.raw()) * crate::random::UNIT_SCALE) as f32;
-        *p = ((f64::from(max) - f64::from(min)) * f64::from(u) + f64::from(min)) as f32;
+        *p = (max - min) * random.unit() + min;
     }
     let (min, max) = (Vec3::from_array(v.box_min), Vec3::from_array(v.box_max));
     let mut p = Vec3::from_array(drawn);
-    let face = box_face_of(random.raw());
+    let face = random.raw() % 6;
     let mut normal = Vec3::Z;
     if !v.within {
         // The jump table at 0x0053E88B (`CMP ECX, 0x4`, `JA` to +z at 0x0053E968).
@@ -154,16 +144,12 @@ fn spawn_volume_box_sample(v: &SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
     if !v.within {
         return (p, normal);
     }
-    // `SUB ECX, 0x0` and `SUB ECX, 0x1` (0x0053E9F3, 0x0053E9FC): x, y, else z.
-    let (lo, at, hi, unit) = match box_axis_of(pick) {
+    let (lo, at, hi, unit) = match pick % 3 {
         0 => (min.x, p.x, max.x, Vec3::X),
         1 => (min.y, p.y, max.y, Vec3::Y),
         _ => (min.z, p.z, max.z, Vec3::Z),
     };
-    // `FCOMPP` then `TEST AH, 0x41` (0x0053EA0D, 0x0053EA64, 0x0053EAAD): + unless max - p is above p - min.
-    // The differences are taken on the x87 stack, unrounded.
-    let (lo, at, hi) = (f64::from(lo), f64::from(at), f64::from(hi));
-    // Not above, or unordered: C0 and C3 are both set for an unordered compare, so a NaN takes +.
+    // + unless max - p is above p - min (0x0053EA0D): a NaN takes +.
     let above = matches!((hi - at).partial_cmp(&(at - lo)), Some(std::cmp::Ordering::Greater));
     let n = if above { -unit } else { unit };
     (p, if v.invert_normals { -n } else { n })
@@ -208,13 +194,12 @@ fn sample_volume(v: &SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
 ///
 /// Without NormalsAsDirection the normal is unit z; inverted, it is negated.
 fn spawn_volume_mesh_sample(v: &SpawnVolume, random: &mut Lcg, as_direction: impl Fn(Vec3) -> Vec3) -> (Vec3, Vec3) {
-    let unit = |random: &mut Lcg| (f64::from(random.raw()) * crate::random::UNIT_SCALE) as f32;
     let points = &v.points;
     let n = points.len();
     if v.within && n > 1 {
         let i = (random.raw() as usize) % (n - 1);
         let j = (random.raw() as usize) % (n - 1);
-        let t = unit(random);
+        let t = random.unit();
         let (a, b) = (Vec3::from_array(points[j]), Vec3::from_array(points[i]));
         let direction = (a - b).normalized();
         return (b * t + a * (1.0 - t), as_direction(direction));
@@ -225,10 +210,9 @@ fn spawn_volume_mesh_sample(v: &SpawnVolume, random: &mut Lcg, as_direction: imp
         return (Vec3::ZERO, Vec3::Z);
     }
     let tri = triangles[(random.raw() as usize) % triangles.len()];
-    let (r1, r2, r3) = (unit(random), unit(random), unit(random));
-    // The sum is taken on the x87 stack (w2 + w1, then + w3) and only its reciprocal stored as a float (0x0053F765-0x0053F781);
-    // three zero draws give an infinite reciprocal and NaN weights, as there.
-    let inverse = (1.0 / (f64::from(r2) + f64::from(r1) + f64::from(r3))) as f32;
+    let (r1, r2, r3) = (random.unit(), random.unit(), random.unit());
+    // Three zero draws give an infinite reciprocal and NaN weights, as the exe's (0x0053F765-0x0053F781).
+    let inverse = 1.0 / (r2 + r1 + r3);
     let (r1, r2, r3) = (r1 * inverse, r2 * inverse, r3 * inverse);
     let [a, b, c] = tri.map(|i| points.get(usize::from(i)).map_or(Vec3::ZERO, |p| Vec3::from_array(*p)));
     // The vertex normals it weighs are the post-load's (0x00561E30, 0x00561F3B-0x0056220A: the normalised sum of the unit
@@ -262,12 +246,6 @@ fn vertex_normal(v: &SpawnVolume, vertex: usize) -> Vec3 {
         .normalized()
 }
 
-/// A draw in [-1, 1] as the birth makes it (0x0053FB37-0x0053FB52, 0x0053FBEF-0x0053FC0A, 0x0053FC73-0x0053FC83): rand
-/// times the double at 0x00AF7EB8, less the double at 0x00ADE218, rounded to a float. They are the cylinder's doubles.
-fn birth_signed(random: &mut Lcg) -> f32 {
-    (f64::from(random.raw()) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32
-}
-
 /// `GraphicsStructures::ObjectNodeEmitter::Birth` (0x0053F980): a particle's place and velocity.
 /// - With a spawn volume (the blueprint's +0x130 bit 0x40), its sample (`SampleSpawnVolume` 0x00560010) through the node's
 ///   matrix (+0x60, `MultiplyVector4` 0x004D3730 of (p, 1) over its w, 0x004D4650), its normal turned by the node's
@@ -279,10 +257,6 @@ fn birth_signed(random: &mut Lcg) -> f32 {
 /// - The spreads, X then Y, each unless exactly 0 (a NaN spreads, `TEST AH, 0x44`/`JNP` at 0x0053FAE7, 0x0053FB9F): a draw s,
 ///   the angle the float s * spread, about the node's turned unit x, then y (`Vector3::RotateAboutAxis` 0x0053DFA0,
 ///   [`Vec3::rotate_about_axis`]).
-/// - Left as Paragon has them: the node's orientation (+0x490) is [`NodeFrame::orientation`], which the caller gives beside
-///   the matrix, and its turned unit x and y that orientation's (`GetXAxis` 0x004CBCE0, `GetYAxis` 0x004CBD30); the draws
-///   are the emitters' own
-///   `Lcg`, not the exe's shared stream (0x00C31994), in the same order and number; the vectors' w lanes are not kept.
 /// - The speed, a draw always: the float s * SpeedRange (+0x350) + Speed (+0x34C), the direction times it.
 /// - InheritVelocityInsteadOfPos (+0x131 bit 0x08): plus the frame's move times the step's float reciprocal
 ///   (`DivideScalar` 0x004D47E0, [`Vec3::divide_scalar`]), the caller's `inherited`.
@@ -308,7 +282,7 @@ fn object_node_emitter_birth(
     };
     let mut direction = aim.map_or(direction, |target| (target - position).normalized());
     let mut spread = |direction: Vec3, axis: Vec3, by: f32| {
-        let angle = birth_signed(random) * by;
+        let angle = random.signed_unit() * by;
         direction.rotate_about_axis(axis, angle)
     };
     let [spread_x, spread_y] = live.spawn_spread;
@@ -318,8 +292,7 @@ fn object_node_emitter_birth(
     if spread_y != 0.0 {
         direction = spread(direction, y_axis, spread_y);
     }
-    // `FMUL` then `FADD` on the x87 stack, stored once (0x0053FC87-0x0053FC97).
-    let speed = (f64::from(birth_signed(random)) * f64::from(live.speed_range) + f64::from(live.speed)) as f32;
+    let speed = random.signed_unit() * live.speed_range + live.speed;
     (position, direction * speed + inherited)
 }
 
@@ -367,20 +340,10 @@ pub fn birth(
     )
 }
 
-/// `GraphicsStructures::ObjectNodeEmitterSpriteLinked<GraphicsStructures.SpriteParticle>::SpawnParticle` (0x00584A90): a
-/// ribbon's joint. The UV counter's step (+0x528, modulo UVDistributionSize +0x2B0 when that is not 0, 0x00584AA6-0x00584AC3)
-/// and the ring's full test (256 slots, `NextRingIndex` 0x00584920, the next tail at the head dropping the spawn,
-/// 0x00584AC9) are `step_emitter`'s, in that order. Then:
-/// - its life is Life (+0x344) alone, its inverse unguarded (`FDIVRP` at 0x00584AF2); its age 0;
-/// - two draws of its own stream (0x00C32234), each the float s = rand * the double at 0x00AF7EB8 less 1 (`FLD1` at
-///   0x00584AE7), then `FMUL` and `FADD` on the x87 stack, stored once: the spin, s * spin range (+0x360) + spin (+0x35C)
-///   (0x00584B4D-0x00584B67), then the size, s * ScaleRange (+0x368) + 1 (0x00584B6A-0x00584B80);
-/// - then its place and velocity (`Birth` 0x0053F980) with no direction given (`PUSH 0x0` at 0x00584B12): an owner's shape
-///   gives its point, never its direction, which is the node's z;
-/// - with a physics blueprint (+0x130 bit 1) its actor (`CreatePhysicsActor` 0x00554080), `step_emitter`'s body.
-///
-/// No angle, frame or axes are written: a joint has no InitOrientation. The node matrix's quaternion it makes
-/// (`ToQuaternion` 0x004D33F0 at 0x00584BB8) goes to a local nothing reads.
+/// A ribbon's joint (`ObjectNodeEmitterSpriteLinked::SpawnParticle` 0x00584A90): its life the blueprint's Life alone
+/// (its inverse unguarded), age 0; two draws, its spin `s * range + spin` and its size `s * ScaleRange + 1`; then its
+/// place and velocity ([`object_node_emitter_birth`]) with no direction given: an owner's shape gives its point, never
+/// its direction, which is the node's z. A joint has no angle, frame or axes of its own.
 fn object_node_emitter_sprite_linked_spawn_particle(
     emitter: &Emitter,
     live: &Live,
@@ -392,9 +355,7 @@ fn object_node_emitter_sprite_linked_spawn_particle(
     inherited: Vec3,
     random: &mut Lcg,
 ) -> Particle {
-    let drawn = |random: &mut Lcg, range: f32, base: f32| {
-        (f64::from(birth_signed(random)) * f64::from(range) + f64::from(base)) as f32
-    };
+    let drawn = |random: &mut Lcg, range: f32, base: f32| random.signed_unit() * range + base;
     let spin = drawn(random, live.spin_range, live.spin);
     let size = drawn(random, live.scale_range, 1.0);
     let at = placed.map_or(at, |(p, _)| p);
@@ -413,20 +374,10 @@ fn object_node_emitter_sprite_linked_spawn_particle(
     }
 }
 
-/// `GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures.SpriteParticle>::SpawnParticle` (0x00552AF0): a sprite
-/// particle's birth. The caller's full test (256 at 0x00552AFE) is `step_emitter`'s. Its own draws come first, each the float
-/// s = rand * the double at 0x00AF7EB8 less 1 (`FLD1` at 0x00552B6C), then `FMUL` and `FADD` on the x87 stack, stored once:
-/// - the life, s * LifeRange (+0x348) + Life (+0x344), Life itself at or below 0 (a NaN kept: `FCOM`, `TEST AH, 1` at
-///   0x00552B8C-0x00552B95), and its inverse stored unguarded (`FDIVR` at 0x00552BAB): a Life of 0 gives an infinite one;
-/// - the spin, s * spin range (+0x360) + spin (+0x35C) (0x00552BF8-0x00552C04);
-/// - the size, s * ScaleRange (+0x368) + 1 (0x00552C19-0x00552C23);
-/// - the start frame, with FlipbookRandomStartFrame (blueprint +0x203), rand * the double at 0x00AF7EB0 (0x00552C5A), else 0;
-///   the age 0.
-///
-/// Then the place and velocity (`Birth` 0x0053F980), and the orientation (`InitOrientation` 0x0057C520: its angle draw, its
-/// axes). A physics emitter's actor (`CreatePhysicsActor` 0x00554080, blueprint +0x130 bit 1) is `step_emitter`'s body.
-/// The exe's three streams (0x00C31A6C here, 0x00C31994 for `Birth`, 0x00C31FC4 for `InitOrientation`) are the emitter's one
-/// `Lcg`, drawn in the exe's order.
+/// A sprite particle's birth (`ObjectNodeEmitterSprite::SpawnParticle` 0x00552AF0), its draws in the exe's order: its
+/// life `s * LifeRange + Life`, Life itself where that is not above 0 (a Life of 0 gives an infinite inverse); its spin;
+/// its size `s * ScaleRange + 1`; its start frame, a unit draw with FlipbookRandomStartFrame, else 0; its place and
+/// velocity ([`object_node_emitter_birth`]); then its angle and axes (`InitOrientation` 0x0057C520).
 fn object_node_emitter_sprite_spawn_particle(
     emitter: &Emitter,
     live: &Live,
@@ -439,9 +390,7 @@ fn object_node_emitter_sprite_spawn_particle(
     eye: &Eye,
     random: &mut Lcg,
 ) -> Particle {
-    let drawn = |random: &mut Lcg, range: f32, base: f32| {
-        (f64::from(birth_signed(random)) * f64::from(range) + f64::from(base)) as f32
-    };
+    let drawn = |random: &mut Lcg, range: f32, base: f32| random.signed_unit() * range + base;
     let mut life = drawn(random, live.life_range, live.life);
     if life <= 0.0 {
         life = live.life;
@@ -449,7 +398,7 @@ fn object_node_emitter_sprite_spawn_particle(
     let spin = drawn(random, live.spin_range, live.spin);
     let size = drawn(random, live.scale_range, 1.0);
     let frame = if emitter.flipbook_random_start_frame {
-        (f64::from(random.raw()) * crate::random::UNIT_SCALE) as f32
+        random.unit()
     } else {
         0.0
     };
@@ -461,7 +410,7 @@ fn object_node_emitter_sprite_spawn_particle(
     // node's matrix `now` turning each, made unit, as the birth's x and y are.
     let z_axis = now.orientation.z_axis();
     let mut axes = Axes::default();
-    crate::rendering::particle_orientation::sprite_particle_init_orientation(
+    crate::rendering::emitter::orientation::sprite_particle_init_orientation(
         emitter.orientation_behavior,
         eye,
         position,
@@ -484,26 +433,26 @@ fn object_node_emitter_sprite_spawn_particle(
     }
 }
 
-/// `GraphicsStructures::SpriteParticle::InitOrientation` (0x0057C520): the particle's angle (+0x70), one draw of its own
-/// stream (0x00C31FC4): the float s = rand * the double at 0x00AF7EB8 less the double at 0x00ADE218, then s * the blueprint's
-/// InitialRotationRange (+0x1A0) + InitialRotation (+0x19C) by `FMUL` and `FADD` on the x87 stack, stored once
-/// (0x0057C550-0x0057C578). The blueprint's, not the live values: the caller pushes +0x310's floats (0x00552CAB-0x00552CD7).
-///
-/// Its axes A (+0x40), B (+0x50) and normal (+0x60) by the facing (+0x334, OrientationBehavior), turned about the normal by
-/// the angle unless it is exactly 0, are [`crate::rendering::particle_orientation::sprite_particle_init_orientation`]'s, which
-/// the spawn calls with this angle.
+/// A sprite's starting angle (`InitOrientation` 0x0057C520): `s * InitialRotationRange + InitialRotation`, the
+/// blueprint's values, not the live ones. Its axes are
+/// [`crate::rendering::emitter::orientation::sprite_particle_init_orientation`]'s at this angle.
 fn sprite_particle_init_orientation(emitter: &Emitter, random: &mut Lcg) -> f32 {
-    (f64::from(birth_signed(random)) * f64::from(emitter.initial_rotation_range) + f64::from(emitter.initial_rotation))
-        as f32
+    random.signed_unit() * emitter.initial_rotation_range + emitter.initial_rotation
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The x87's 1 the signed draws are centred by, and pi's float widened, as the tests compute their draws.
+    const SIGNED_SHIFT: f64 = 1.0;
+    const CYLINDER_PI: f64 = std::f32::consts::PI as f64;
     #[allow(unused_imports)]
     use crate::math::{Quat, Vec2, Vec3};
     #[allow(unused_imports)]
     use crate::rendering::emitter::blueprint::*;
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::particle::*;
     #[allow(unused_imports)]
     use crate::rendering::emitter::sim::*;
     #[allow(unused_imports)]
@@ -565,8 +514,8 @@ mod tests {
         for seed in [1u32, 7, 12345, 0xDEAD_BEEF, 0x8000_0001] {
             let mut random = Lcg(seed);
             let mut expected = Lcg(seed);
-            let yaw = (f64::from(expected.u()) * SPHERE_YAW_SPAN) as f32;
-            let pitch = (f64::from(expected.u()) * SPHERE_PITCH_SPAN) as f32;
+            let yaw = (f64::from(expected.unit()) * f64::from(SPHERE_YAW_SPAN)) as f32;
+            let pitch = (f64::from(expected.unit()) * f64::from(SPHERE_PITCH_SPAN)) as f32;
             let (p, n) = sample_volume(&v, &mut random);
             assert_eq!(random.0, expected.0, "two draws, no more");
             let d = turned_z(yaw, pitch);
@@ -583,9 +532,9 @@ mod tests {
         for seed in [1u32, 99, 0x1234_5678] {
             let mut random = Lcg(seed);
             let mut expected = Lcg(seed);
-            let r = 2.5 * expected.u();
-            let yaw = (f64::from(expected.u()) * SPHERE_YAW_SPAN) as f32;
-            let pitch = (f64::from(expected.u()) * SPHERE_PITCH_SPAN) as f32;
+            let r = 2.5 * expected.unit();
+            let yaw = (f64::from(expected.unit()) * f64::from(SPHERE_YAW_SPAN)) as f32;
+            let pitch = (f64::from(expected.unit()) * f64::from(SPHERE_PITCH_SPAN)) as f32;
             let (p, n) = sample_volume(&v, &mut random);
             assert_eq!(random.0, expected.0, "three draws");
             let d = turned_z(yaw, pitch);
@@ -642,9 +591,9 @@ mod tests {
         let pitch_state = 0x3FFF_0000u32;
         let yaw_state = before(pitch_state);
         let mut random = Lcg(before(yaw_state));
-        let yaw = (f64::from(((yaw_state >> 16) & 0x7FFF) as f32 / 32767.0) * SPHERE_YAW_SPAN) as f32;
+        let yaw = (f64::from(((yaw_state >> 16) & 0x7FFF) as f32 / 32767.0) * f64::from(SPHERE_YAW_SPAN)) as f32;
         let (_, n) = sample_volume(&v, &mut random);
-        let pitch = (f64::from(16383.0f32 / 32767.0) * SPHERE_PITCH_SPAN) as f32;
+        let pitch = (f64::from(16383.0f32 / 32767.0) * f64::from(SPHERE_PITCH_SPAN)) as f32;
         assert!((n - turned_z(yaw, pitch)).length() < 1e-5, "{n:?}");
         assert!((n.z - pitch.to_radians().cos()).abs() < 1e-5, "the yaw leaves z alone");
     }
@@ -735,9 +684,9 @@ mod tests {
         for seed in [3u32, 4096, 0x0BAD_CAFE] {
             let raw = draw_of(Lcg(seed).0.wrapping_mul(0x343FD).wrapping_add(0x269EC3));
             let s = (f64::from(raw) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32;
-            let h = (f64::from(s) * 4.0 * CYLINDER_HALF) as f32;
+            let h = (f64::from(s) * 4.0 * f64::from(CYLINDER_HALF)) as f32;
             let (p, _) = sample_volume(&v, &mut Lcg(seed));
-            assert_eq!(p.z, h);
+            assert_close!(p.z, h);
             assert!(p.z.abs() <= 2.0);
         }
     }
@@ -839,7 +788,7 @@ mod tests {
             for within in [false, true] {
                 let mut expected = Lcg(seed);
                 let s = (f64::from(expected.raw()) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32;
-                let h = (f64::from(s) * 4.0 * CYLINDER_HALF) as f32;
+                let h = (f64::from(s) * 4.0 * f64::from(CYLINDER_HALF)) as f32;
                 let r = if within {
                     2.0 * (f64::from(expected.raw()) * crate::random::UNIT_SCALE) as f32
                 } else {
@@ -951,7 +900,7 @@ mod tests {
         for seed in [2u32, 4000, 0x0ACE_0FBA] {
             let want = box_point(&v, &mut Lcg(seed));
             let (p, _) = sample_volume(&v, &mut Lcg(seed));
-            assert_eq!(p, want);
+            assert_close!(p, want);
             for axis in 0..3 {
                 assert!(
                     v.box_min[axis] <= p.to_array()[axis] && p.to_array()[axis] <= v.box_max[axis],
@@ -991,7 +940,7 @@ mod tests {
             let (p, n) = sample_volume(&v, &mut drawn);
             assert_eq!(n, normal, "draw {draw}");
             for k in 0..3 {
-                assert_eq!(
+                assert_close!(
                     p.to_array()[k],
                     if k == axis { bound } else { inside.to_array()[k] },
                     "draw {draw}, axis {k}"
@@ -1018,7 +967,7 @@ mod tests {
             let mut drawn = rewound((draw << 16) | 0x0000_4321, 4);
             let inside = box_point(&v, &mut Lcg(drawn.0));
             let (p, _) = sample_volume(&v, &mut drawn);
-            assert_eq!(p, inside, "face draw {draw}");
+            assert_close!(p, inside, "face draw {draw}");
         }
     }
 
@@ -1219,7 +1168,7 @@ mod tests {
             let (p, _) = sample_volume(&v, &mut Lcg(seed));
             let want =
                 Vec3::from_array(points[0]) * w1 + Vec3::from_array(points[1]) * w2 + Vec3::from_array(points[2]) * w3;
-            assert_eq!(p, want);
+            assert_close!(p, want);
             assert!(p.x >= 0.0 && p.y >= 0.0 && p.x / 4.0 + p.y / 8.0 <= 1.0 + 1e-5, "{p:?}");
         }
     }
@@ -1452,7 +1401,7 @@ mod tests {
             let want = Vec3::new(0.0, -a.sin(), a.cos());
             assert!((v - want).length() < 1e-5, "{v:?} against {want:?}");
             let exact = Vec3::Z.rotate_about_axis(Vec3::X, a);
-            assert_eq!(v, exact, "by RotateAboutAxis (0x0053DFA0), the speed 1");
+            assert_close!(v, exact, "by RotateAboutAxis (0x0053DFA0), the speed 1");
         }
     }
 
@@ -1719,8 +1668,8 @@ mod tests {
             &mut random,
         );
         let mut stepped = Lcg(plain);
-        stepped.next();
-        stepped.next();
+        stepped.raw();
+        stepped.raw();
         assert_eq!(random.0, stepped.0);
     }
 
@@ -1786,7 +1735,7 @@ mod tests {
             .find(|&seed| {
                 let mut s = Lcg(seed);
                 for _ in 0..DRAWS_BEFORE_ANGLE {
-                    s.next();
+                    s.raw();
                 }
                 s.raw() == r
             })
@@ -1851,11 +1800,11 @@ mod tests {
         live.life_range = 1.0;
         let mut reference = Lcg(7);
         let p = sprite(&emitter, &live, 7);
-        assert_eq!(p.inv_life, 1.0 / (2.0 + reference.signed()));
+        assert_eq!(p.inv_life, 1.0 / (2.0 + reference.signed_unit()));
         assert_eq!(p.age, 0.0);
         // A range taking it to 0 or less: the bare life.
         live.life_range = 100.0;
-        let seed = (1..1000).find(|&s| 2.0 + Lcg(s).signed() * 100.0 <= 0.0).unwrap();
+        let seed = (1..1000).find(|&s| 2.0 + Lcg(s).signed_unit() * 100.0 <= 0.0).unwrap();
         assert_eq!(sprite(&emitter, &live, seed).inv_life, 0.5);
         // A negative bare life keeps its sign.
         live.life = -2.0;
@@ -1874,9 +1823,9 @@ mod tests {
         live.spin_range = 0.5;
         live.scale_range = 0.25;
         let mut reference = Lcg(11);
-        reference.signed();
-        let spin = 1.0 + reference.signed() * 0.5;
-        let size = 1.0 + reference.signed() * 0.25;
+        reference.signed_unit();
+        let spin = 1.0 + reference.signed_unit() * 0.5;
+        let size = 1.0 + reference.signed_unit() * 0.25;
         let p = sprite(&emitter, &live, 11);
         assert_eq!(p.spin, spin);
         assert_eq!(p.size, size);
@@ -1894,9 +1843,9 @@ mod tests {
         live.life = 1.0;
         let mut reference = Lcg(13);
         for _ in 0..3 {
-            reference.signed();
+            reference.signed_unit();
         }
-        let frame = reference.next() / 32767.0;
+        let frame = reference.unit();
         assert_eq!(sprite(&emitter, &live, 13).frame, frame);
         emitter.flipbook_random_start_frame = false;
         assert_eq!(sprite(&emitter, &live, 13).frame, 0.0);
@@ -1917,10 +1866,10 @@ mod tests {
         live.speed_range = 1.0;
         let mut reference = Lcg(17);
         for _ in 0..3 {
-            reference.signed();
+            reference.signed_unit();
         }
-        let speed = 2.0 + reference.signed() * 1.0;
-        let angle = 1.0 + reference.signed() * 0.5;
+        let speed = 2.0 + reference.signed_unit() * 1.0;
+        let angle = 1.0 + reference.signed_unit() * 0.5;
         let p = sprite(&emitter, &live, 17);
         assert_eq!(p.velocity, Vec3::Z * speed);
         assert_eq!(p.angle, angle);
@@ -2165,7 +2114,7 @@ mod tests {
         expect.raw();
         expect.raw();
         let size = (s_of(expect.raw()) * 0.5 + 1.0) as f32;
-        assert_eq!(spawn(&emitter, &live, &mut Lcg(seed)).size, size);
+        assert_close!(spawn(&emitter, &live, &mut Lcg(seed)).size, size);
     }
 
     /// FlipbookRandomStartFrame: a fourth draw, rand * the double at 0x00AF7EB0 (0x00552C5A); else 0 and no draw.
@@ -2217,8 +2166,8 @@ mod tests {
             let angle = (s_of(expect.raw()) * f64::from(0.2f32) + f64::from(0.3f32)) as f32;
             let p = spawn(&emitter, &live, &mut Lcg(seed));
             assert_eq!(p.inv_life, 1.0 / life);
-            assert_eq!(p.velocity, Vec3::new(0.0, 0.0, speed));
-            assert_eq!(p.angle, angle);
+            assert_close!(p.velocity, Vec3::new(0.0, 0.0, speed));
+            assert_close!(p.angle, angle);
         }
     }
 
@@ -2351,7 +2300,7 @@ mod tests {
         expect.raw();
         expect.raw();
         let speed = (s_of(expect.raw()) * 1.0 + 1.0) as f32;
-        assert_eq!(
+        assert_close!(
             joint(&joint_emitter(), None, &mut Lcg(seed)).velocity,
             Vec3::new(0.0, 0.0, speed)
         );

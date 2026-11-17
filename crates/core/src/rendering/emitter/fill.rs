@@ -2,8 +2,9 @@
 //! axes, and the particle pools' budget (`ParticleVertexPool`) the quads are asked of. The app writes the quads into its
 //! mesh.
 
-use super::blueprint::{AgeKey, Emitter};
-use super::sim::{EmitterSim, Particle, is_ribbon, life_share};
+use super::blueprint::{AgeKey, Emitter, NodeKind};
+use super::particle::{Particle, life_share};
+use super::sim::EmitterSim;
 use crate::math::Vec3;
 
 /// A particle pool's numbers (`ParticleVertexPool`, constructed at 0x0054FF1B and 0x0054FF59): the 32-byte vertices' quads
@@ -179,7 +180,7 @@ pub fn quads(
     linked: LinkedFill,
     budget: &mut QuadBudget,
 ) -> Option<Vec<Quad>> {
-    let ribbon = is_ribbon(emitter);
+    let ribbon = sim.kind == NodeKind::Ribbon;
     // 0 against the opacity, `FCOMP`'s C0 tested alone: 0 or less leaves, and an unordered NaN (C0 set) goes on.
     let no_opacity = linked.emitter_opacity <= 0.0;
     if ribbon && (no_opacity || !linked.seen) {
@@ -229,7 +230,7 @@ pub const LEAST_BOX_PAD: f32 = 0.05;
 /// not at all in the 68-byte ones), at least [`LEAST_BOX_PAD`]. With no particles a fill does nothing (its count, vtable
 /// +0x9C, is 0), and a ribbon's fill (`ObjectNodeEmitterSpriteLinked::FillQuads` 0x005850E0) leaves no box.
 pub fn fill_bounds(sim: &mut EmitterSim, emitter: &Emitter, scale: f32, tangents: bool, granted: usize) {
-    if sim.particles.is_empty() || is_ribbon(emitter) {
+    if sim.particles.is_empty() || sim.kind == NodeKind::Ribbon {
         return;
     }
     let live = &sim.live;
@@ -368,6 +369,8 @@ mod tests {
     use crate::math::{Quat, Vec2, Vec3};
     #[allow(unused_imports)]
     use crate::rendering::emitter::blueprint::*;
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::particle::*;
     #[allow(unused_imports)]
     use crate::rendering::emitter::sim::*;
     #[allow(unused_imports)]
@@ -796,7 +799,7 @@ mod tests {
             spin: 0.0,
             angle,
             frame: 0.0,
-            axes: crate::rendering::particle_orientation::Axes {
+            axes: crate::rendering::emitter::orientation::Axes {
                 a: axes.0,
                 b: axes.1,
                 normal: axes.0.cross(axes.1),
@@ -814,7 +817,7 @@ mod tests {
 
     /// The A and B InitOrientation (0x0057C520) gives the newborn `p` by the emitter's facing.
     fn axes_of(emitter: &Emitter, p: &Particle, eye: &Eye) -> (Vec3, Vec3) {
-        let eye = crate::rendering::particle_orientation::Eye {
+        let eye = crate::rendering::emitter::orientation::Eye {
             at: eye.at,
             forward: eye.forward,
             up: eye.up,
@@ -822,7 +825,7 @@ mod tests {
         };
         let node = [p.axes.a, p.axes.b, p.axes.normal];
         let mut axes = p.axes;
-        crate::rendering::particle_orientation::sprite_particle_init_orientation(
+        crate::rendering::emitter::orientation::sprite_particle_init_orientation(
             emitter.orientation_behavior,
             &eye,
             p.position,
@@ -972,8 +975,8 @@ mod tests {
     }
 
     /// A box from its least corner to its greatest.
-    fn box_of(min: [f32; 3], max: [f32; 3]) -> crate::rendering::emitter::EmitterBox {
-        crate::rendering::emitter::EmitterBox {
+    fn box_of(min: [f32; 3], max: [f32; 3]) -> crate::rendering::emitter::fade::EmitterBox {
+        crate::rendering::emitter::fade::EmitterBox {
             min: Vec3::from_array(min),
             max: Vec3::from_array(max),
         }
@@ -1453,7 +1456,7 @@ mod tests {
         let mut sim = holding(&ribbon, &[Vec3::ZERO]);
         fill_bounds(&mut sim, &ribbon, 1.0, false, 1);
         assert!(!sim.bounds.boxed);
-        assert_eq!(sim.bounds, crate::rendering::emitter::EmitterBounds::default());
+        assert_eq!(sim.bounds, crate::rendering::emitter::fade::EmitterBounds::default());
     }
 
     /// A ribbon (linked) whose age map holds the half-sizes 1 and `sy` and the colour `colour` all its life, its live

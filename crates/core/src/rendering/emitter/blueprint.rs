@@ -1,6 +1,7 @@
-//! An emitter's blueprint as the simulation reads it: the model's "nemt" node with its age map, spawn volume, attachment
-//! and splat, plain data. The app fills these from the shim's structs of the same names when an effect's model is loaded;
-//! the three-float fields are the file's own arrays.
+//! An emitter's blueprint (`ObjectNodeEmitterBlueprint`): the model's "nemt" node as read, shared by every instance of
+//! the model, with its age map, spawn volume, attachment and splat. The app fills it from the shim's structs of the same
+//! names when an effect's model is loaded; the three-float fields are the file's own arrays. What the file's numbers
+//! mean to the area (the emit type, the kind of node the maker builds) is read from it here, once.
 
 /// A key of an emitter's age map: a particle's scale and colour at a share of its life.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -45,7 +46,7 @@ pub struct SpawnVolume {
 /// the file has them, rotation speeds in revolutions a second, times in seconds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Emitter {
-    /// 0 emits at its birth rate; 1 a burst, `birth_rate` particles each time an event arms it.
+    /// MMHNodeEmitType as the file has it: [`Emitter::emit_type`] says what it means.
     pub kind: u32,
     pub birth_rate: f32,
     pub birth_rate_range: f32,
@@ -148,4 +149,216 @@ pub enum ShapeKind {
     Box,
     Capsule,
     Other,
+}
+
+/// When an emitter bears particles (MMHNodeEmitType, the node's +0x414, read by `ComputeSpawnCount` 0x0053EC80).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmitType {
+    /// 0: at its birth rate, every step.
+    Continuous,
+    /// 1: once each time an animation's event 16 arms it (`TriggerEmitterBurst` 0x00549800).
+    Burst,
+    /// Any other number: never.
+    Never,
+}
+
+impl EmitType {
+    /// The type the file's number stands for.
+    pub fn from_file(value: u32) -> Self {
+        match value {
+            0 => Self::Continuous,
+            1 => Self::Burst,
+            _ => Self::Never,
+        }
+    }
+}
+
+/// The kind of node the blueprint's maker builds (`CreateStandardEmitter` 0x005609E0, `CreatePhysicsEmitter`
+/// 0x00560E10): each has its own way of stepping its particles and bearing one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeKind {
+    /// Sprites, each a quad (`ObjectNodeEmitterSprite<SpriteParticle>`).
+    Sprite,
+    /// A ribbon through its particles, a ring of them in birth order (`ObjectNodeEmitterSpriteLinked`).
+    Ribbon,
+    /// Small models (`ObjectNodeEmitterMesh<MeshParticle>`): no gate, no emit bit, no quads.
+    Mesh,
+}
+
+impl Emitter {
+    /// What its emit type means.
+    pub fn emit_type(&self) -> EmitType {
+        EmitType::from_file(self.kind)
+    }
+
+    /// The node its maker builds: a physics emitter is a sprite node, linked or plain, whatever model it names (the
+    /// physics maker never looks at the model, 0x00560E3E); a standard one with a mesh particle model is a mesh node
+    /// (0x00560A0E), else linked or plain (0x00560A29).
+    pub fn node_kind(&self) -> NodeKind {
+        if !self.is_physics_emitter && !self.mesh_particle_model.is_empty() {
+            NodeKind::Mesh
+        } else if self.link_particles_together {
+            NodeKind::Ribbon
+        } else {
+            NodeKind::Sprite
+        }
+    }
+
+    /// The contact sheet its material instance is given (`mml_vContactSheetParams`, `CreateStandardEmitter` 0x005609E0
+    /// at 0x00560C5F-0x00560CD9; the physics maker's the same, 0x00561066-0x005610E4): with a flipbook type, (columns,
+    /// rows, rows times columns, 0), the counts as they are; without one, none, and the material keeps its own.
+    pub fn contact_sheet(&self) -> Option<[f32; 4]> {
+        contact_sheet(self.flipbook_type, self.flipbook_rows, self.flipbook_columns)
+    }
+
+    /// The splat a physics emitter makes, only for a splat width above 0 (`CreatePhysicsEmitter` 0x00560E10 at
+    /// 0x005610F9: 0, below or NaN makes none).
+    pub fn made_splat(&self) -> Option<&Splat> {
+        self.splat.as_ref().filter(|_| self.splat_width > 0.0)
+    }
+}
+
+impl Splat {
+    /// The contact sheet its material instance is given (0x00561171-0x005611E4): the emitter's rule on its own flipbook.
+    pub fn contact_sheet(&self) -> Option<[f32; 4]> {
+        contact_sheet(self.flipbook_type, self.flipbook_rows, self.flipbook_columns)
+    }
+}
+
+/// (columns, rows, rows times columns, 0) for a flipbook with a type, none without one.
+fn contact_sheet(flipbook_type: u32, rows: u32, columns: u32) -> Option<[f32; 4]> {
+    (flipbook_type != 0).then(|| [columns as f32, rows as f32, (rows * columns) as f32, 0.0])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The contact sheet of an emitter with that flipbook.
+    fn sheet_of(flipbook_type: u32, flipbook_rows: u32, flipbook_columns: u32) -> Option<[f32; 4]> {
+        Emitter {
+            flipbook_type,
+            flipbook_rows,
+            flipbook_columns,
+            ..Emitter::default()
+        }
+        .contact_sheet()
+    }
+
+    /// The splat sheet of a physics emitter with a splat of that width and flipbook: none where no splat is made.
+    fn splat_sheet_of(
+        splat_width: f32,
+        flipbook_type: u32,
+        flipbook_rows: u32,
+        flipbook_columns: u32,
+    ) -> Option<Option<[f32; 4]>> {
+        let emitter = Emitter {
+            is_physics_emitter: true,
+            splat_width,
+            splat: Some(Splat {
+                flipbook_type,
+                flipbook_rows,
+                flipbook_columns,
+                ..Splat::default()
+            }),
+            ..Emitter::default()
+        };
+        emitter.made_splat().map(Splat::contact_sheet)
+    }
+
+    /// The maker builds a mesh node for a standard emitter naming a model, a sprite node for a physics one whatever it
+    /// names (0x00560A0E, 0x00560E3E), and a ribbon for a linked one of either.
+    #[test]
+    fn the_maker_builds_the_node_its_flags_name() {
+        let named = |physics: bool, linked: bool, model: &str| Emitter {
+            is_physics_emitter: physics,
+            link_particles_together: linked,
+            mesh_particle_model: model.to_owned(),
+            ..Emitter::default()
+        };
+        assert_eq!(named(false, false, "").node_kind(), NodeKind::Sprite);
+        assert_eq!(named(false, true, "").node_kind(), NodeKind::Ribbon);
+        assert_eq!(named(false, true, "fx_rock").node_kind(), NodeKind::Mesh);
+        assert_eq!(named(true, false, "fx_rock").node_kind(), NodeKind::Sprite);
+        assert_eq!(named(true, true, "fx_rock").node_kind(), NodeKind::Ribbon);
+    }
+
+    /// MMHNodeEmitType: 0 continuous, 1 a burst, any other never (0x0053EC80).
+    #[test]
+    fn the_emit_type_is_continuous_burst_or_never() {
+        assert_eq!(EmitType::from_file(0), EmitType::Continuous);
+        assert_eq!(EmitType::from_file(1), EmitType::Burst);
+        assert_eq!(EmitType::from_file(2), EmitType::Never);
+        assert_eq!(EmitType::from_file(u32::MAX), EmitType::Never);
+    }
+
+    /// CreateStandardEmitter 0x005609E0: the parameter is set only where the flipbook's type byte (+0x200) is not 0
+    /// (`CMP byte ptr [ESI + 0x200], BL; JZ` at 0x00560C5F); a type of 0 leaves the material's own value, whatever the
+    /// counts.
+    #[test]
+    fn create_standard_emitter_0x005609e0_no_flipbook_type_sets_no_contact_sheet() {
+        assert_eq!(sheet_of(0, 4, 2), None);
+        assert_eq!(sheet_of(0, 0, 0), None);
+        assert!(sheet_of(1, 4, 2).is_some());
+        assert!(sheet_of(3, 4, 2).is_some());
+    }
+
+    /// CreateStandardEmitter 0x005609E0: (columns, rows, rows times columns, 0). x is the byte +0x202 (FILD at
+    /// 0x00560CAA, the first float pushed), y the byte +0x201 (0x00560CA2), z their product (0x00560C8E), w 0 (0x00560C72).
+    #[test]
+    fn create_standard_emitter_0x005609e0_the_sheet_is_columns_rows_frames_and_0() {
+        // 3 rows of 5 columns.
+        assert_eq!(sheet_of(1, 3, 5), Some([5.0, 3.0, 15.0, 0.0]));
+        // Swapped, the components swap: columns lead.
+        assert_eq!(sheet_of(1, 5, 3), Some([3.0, 5.0, 15.0, 0.0]));
+        // The largest byte counts: 255 x 255 = 65025, exact.
+        assert_eq!(sheet_of(2, 255, 255), Some([255.0, 255.0, 65025.0, 0.0]));
+    }
+
+    /// CreateStandardEmitter 0x005609E0: the counts are written as they are (0x00560C6B-0x00560CAE have no minimum): a
+    /// zero count gives 0 in its place and in the product, not 1.
+    #[test]
+    fn create_standard_emitter_0x005609e0_zero_counts_are_not_raised_to_1() {
+        assert_eq!(sheet_of(1, 0, 4), Some([4.0, 0.0, 0.0, 0.0]));
+        assert_eq!(sheet_of(1, 4, 0), Some([0.0, 4.0, 0.0, 0.0]));
+        assert_eq!(sheet_of(1, 0, 0), Some([0.0, 0.0, 0.0, 0.0]));
+    }
+
+    /// CreatePhysicsEmitter 0x00560E10: the node's own sheet is the standard maker's rule on the same bytes (+0x200 type,
+    /// +0x201 rows, +0x202 columns; 0x00561066-0x005610E4): none with type 0, else (columns, rows, product, 0) unclamped.
+    #[test]
+    fn create_physics_emitter_0x00560e10_the_node_sheet_is_the_standard_rule() {
+        assert_eq!(sheet_of(0, 3, 5), None);
+        assert_eq!(sheet_of(1, 3, 5), Some([5.0, 3.0, 15.0, 0.0]));
+        assert_eq!(sheet_of(1, 0, 5), Some([5.0, 0.0, 0.0, 0.0]));
+    }
+
+    /// CreatePhysicsEmitter 0x00560E10: a splat is made only for a width above 0 (`FLDZ; FCOMP; TEST AH, 0x5; JP` at
+    /// 0x005610F9): 0, a negative width and NaN make none, whatever its flipbook.
+    #[test]
+    fn create_physics_emitter_0x00560e10_no_splat_without_a_positive_width() {
+        assert_eq!(splat_sheet_of(0.0, 1, 2, 2), None);
+        assert_eq!(splat_sheet_of(-1.0, 1, 2, 2), None);
+        assert_eq!(splat_sheet_of(f32::NAN, 1, 2, 2), None);
+        assert!(splat_sheet_of(0.5, 1, 2, 2).is_some());
+        assert!(splat_sheet_of(f32::INFINITY, 0, 2, 2).is_some());
+    }
+
+    /// CreatePhysicsEmitter 0x00560E10: a splat whose flipbook type (+0x228) is 0 is given no parameter (`JZ` at
+    /// 0x0056116B) and keeps its material's own, not 1 by 1.
+    #[test]
+    fn create_physics_emitter_0x00560e10_a_splat_without_flipbook_type_keeps_its_own_sheet() {
+        assert_eq!(splat_sheet_of(1.0, 0, 4, 2), Some(None));
+        assert_eq!(splat_sheet_of(1.0, 0, 0, 0), Some(None));
+    }
+
+    /// CreatePhysicsEmitter 0x00560E10: the splat's sheet is (columns +0x22A, rows +0x229, rows times columns, 0)
+    /// (0x00561171-0x005611E4), its counts not raised to 1.
+    #[test]
+    fn create_physics_emitter_0x00560e10_the_splat_sheet_is_columns_rows_frames_and_0() {
+        assert_eq!(splat_sheet_of(1.0, 1, 3, 5), Some(Some([5.0, 3.0, 15.0, 0.0])));
+        assert_eq!(splat_sheet_of(1.0, 2, 5, 3), Some(Some([3.0, 5.0, 15.0, 0.0])));
+        assert_eq!(splat_sheet_of(1.0, 1, 0, 4), Some(Some([4.0, 0.0, 0.0, 0.0])));
+        assert_eq!(splat_sheet_of(1.0, 1, 4, 0), Some(Some([0.0, 4.0, 0.0, 0.0])));
+    }
 }

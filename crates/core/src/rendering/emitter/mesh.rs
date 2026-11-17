@@ -1,42 +1,32 @@
-//! A mesh emitter's particle (`GraphicsStructures::MeshParticle`): the turn its model is drawn at.
-//!
-//! A mesh particle's step (`MeshParticle::Update` 0x005AC5E0, from `ObjectNodeEmitterMesh<MeshParticle>::Update`
-//! 0x00583F80 after the particle has aged).
+//! A mesh emitter's particles as drawn (`ObjectNodeEmitterMesh<MeshParticle>::Render` 0x00583640): each particle is
+//! the emitter's model, placed at the particle, turned from the emitter's up axis onto its velocity and rolled by its
+//! angle, scaled and coloured by its age map. Their motion is the one particle rule (`particle`); this is their look.
 
+use super::blueprint::AgeKey;
+use super::fill::{Colour, evaluate_age_map};
+use super::particle::{Particle, life_share};
+use super::sim::Live;
 use crate::math::{Quat, Vec3};
-use crate::rendering::emitter::blueprint::AgeKey;
-use crate::rendering::emitter::fill::{Colour, evaluate_age_map};
-use crate::rendering::emitter::sim::{Live, Particle, life_share};
 
-/// How a mesh emitter's particle is drawn: its model's colour, one uniform scale, place and turn.
+/// How a mesh particle is drawn: its model's colour, one uniform scale, place and turn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshParticleLook {
-    /// The submission's +0xD0.
     pub colour: Colour,
-    /// The model's scale (the +0xAC call at 0x005838E1).
     pub scale: f32,
-    /// The particle's place (slot +0x14 with the particle, 0x005838AA).
     pub at: Vec3,
-    /// The model's turn (slot +0x1C, 0x005838CD).
     pub turn: Quat,
 }
 
-/// `GraphicsStructures::ObjectNodeEmitterMesh<MeshParticle>::Render` (0x00583640), how many of `count` particles are
-/// drawn: none with the opacity (+0x360) at 0 or below, else all of them, in order (0x0058370C-0x00583912). The test is
-/// 0 against the opacity (`FLDZ` / `FCOMP` / `TEST AH, 0x1` / `JZ` at 0x00583674-0x00583681): only C0 clear leaves, so
-/// an opacity that is not a number, comparing unordered with C0 set, is not turned away.
+/// How many of `count` particles are drawn (0x00583674-0x00583681): none with an opacity of 0 or below, else all of
+/// them, in order (a NaN opacity is not turned away).
 pub fn object_node_emitter_mesh_shown(opacity: f32, count: usize) -> usize {
     if opacity <= 0.0 { 0 } else { count }
 }
 
-/// `GraphicsStructures::ObjectNodeEmitterMesh<MeshParticle>::Render` (0x00583640), one particle's look:
-/// - The particle's share of life as `GetPercentLifeElapsed` gives it, inlined (0x00583769-0x005837B5, [`life_share`]).
-/// - The age map there ([`evaluate_age_map`], the call at 0x00583802), its tail (0x0056098A) multiplying the colour by
-///   the emitter's colour multiplier (+0x21C) and ScaleX by its multiplier (+0x22C), then by the particle's size (+0x28);
-///   the model's scale call (slot +0xAC, 0x005838E1) is passed that ScaleX alone (`FLD [ESP + 0x2c]` at 0x005838CF).
-/// - The alpha times the opacity (0x00583807), not saturated; then, where the blueprint answers its slot +0x28 (its
-///   UseVariationTint), every channel times the owner's tint (+0x2D4, 0x00583826-0x00583859), after the opacity.
-/// - Its place the particle's, its turn [`get_orientation`] with the emitter's up axis (+0x280, 0x005838BC).
+/// One particle's look (0x00583640): its colour the age map's at its share of life times the emitter's colour
+/// multiplier, its alpha times the opacity (not saturated), then every channel times the owner's tint where the
+/// emitter takes it (UseVariationTint); its scale the age map's ScaleX times its multiplier and the particle's size; its
+/// place the particle's; its turn [`get_orientation`] with the emitter's up axis.
 pub fn object_node_emitter_mesh_render(
     age_map: &[AgeKey],
     up_axis: Vec3,
@@ -59,16 +49,11 @@ pub fn object_node_emitter_mesh_render(
     }
 }
 
-/// `GraphicsStructures::MeshParticle::GetOrientation` (0x005ACA20): the turn of a mesh particle's model. Where its velocity's
-/// squared length (y² + x² + z² on the x87 stack, stored as a float, 0x005ACA3E) is over 0 the emitter's up axis is turned
-/// onto the velocity (`Quaternion::FromTo` 0x004EDF80 from the up axis to the velocity, the call at 0x005ACA9C); at 0 or a
-/// NaN (the `jp` at 0x005ACA51) it is [`Vec3::Z`] turned onto the up axis instead. That turn is then multiplied by the roll,
-/// `FromAxisAngle` (0x004CBC40) of the roll axis as it is, not made unit, and the angle (`Multiply` 0x004CB640: turn * roll,
-/// 0x005ACAD9).
+/// `MeshParticle::GetOrientation` (0x005ACA20): the turn of a mesh particle's model. A moving particle's up axis is
+/// turned onto its velocity; a still one (or a NaN velocity) has unit z turned onto the up axis. That turn is then
+/// rolled by the angle about the roll axis as it is, not made unit (turn * roll).
 pub fn get_orientation(velocity: Vec3, up_axis: Vec3, roll_axis: Vec3, angle: f32) -> Quat {
-    let [x, y, z] = velocity.to_array().map(f64::from);
-    let squared = ((y * y + x * x) + z * z) as f32;
-    let turn = if squared > 0.0 {
+    let turn = if velocity.length_squared() > 0.0 {
         Quat::from_to(up_axis, velocity)
     } else {
         Quat::from_to(Vec3::Z, up_axis)
@@ -76,215 +61,97 @@ pub fn get_orientation(velocity: Vec3, up_axis: Vec3, roll_axis: Vec3, angle: f3
     turn * Quat::from_axis_angle(roll_axis, angle)
 }
 
-/// The double 1.0 at 0x00ADE218 (`FSUB` at 0x005ACC31, 0x005ACCA2) centring a draw on 0.
-pub const MESH_PARTICLE_SIGNED_SHIFT: f64 = 1.0;
-
-/// `GraphicsStructures::MeshParticle::ApplyMovementSpread` (0x005ACB00): now and then, the velocity turned by a random
-/// share of the spreads. `draw` gives the next 15 bits of the mesh particles' stream (MSVC's `rand`, 0x00C323A4).
-/// - A first draw times [`crate::random::UNIT_SCALE`], as a float, against the delay (params +0x4C) times `dt`, as a float:
-///   only at or under it does the rest run (`FCOMPP` / `TEST AH, 0x1` at 0x005ACB54; a NaN does not).
-/// - Two axes from the velocity before any turn: c1 = forward x v (the update context's +0x10, the camera's forward),
-///   then c2 = v x c1, each component a product difference on the x87 rounded to a float (0x005ACB61-0x005ACBE9); not
-///   made unit.
-/// - With the spread in x (params +0x44) not exactly 0 (a NaN is not, `TEST AH, 0x44` / `JNP` at 0x005ACBFD): a draw,
-///   s = rand x [`crate::random::SIGNED_UNIT_SCALE`] - [`MESH_PARTICLE_SIGNED_SHIFT`] as a float, and v turned about c1 by
-///   s x spread (`RotateAboutAxis` 0x0053DFA0, at 0x005ACC50).
-/// - Then the same for the spread in y (+0x48) about c2 (0x005ACC64-0x005ACCCC), turning the turned v.
-pub fn mesh_particle_apply_movement_spread(
-    velocity: &mut Vec3,
-    forward: Vec3,
-    spread: [f32; 2],
-    delay: f32,
-    dt: f32,
-    draw: &mut impl FnMut() -> u32,
-) {
-    let chance = (f64::from(draw()) * crate::random::UNIT_SCALE) as f32;
-    // At or under the delay's share runs; over it, or a NaN, does not.
-    let runs = chance <= delay * dt;
-    if !runs {
-        return;
-    }
-    let product_difference =
-        |a: f32, b: f32, c: f32, d: f32| (f64::from(a) * f64::from(b) - f64::from(c) * f64::from(d)) as f32;
-    let Vec3 { x: vx, y: vy, z: vz } = *velocity;
-    let Vec3 { x: ox, y: oy, z: oz } = forward;
-    let c1 = Vec3::new(
-        product_difference(oy, vz, oz, vy),
-        product_difference(vx, oz, vz, ox),
-        product_difference(vy, ox, vx, oy),
-    );
-    let Vec3 { x: c1x, y: c1y, z: c1z } = c1;
-    let c2 = Vec3::new(
-        product_difference(vy, c1z, vz, c1y),
-        product_difference(vz, c1x, vx, c1z),
-        product_difference(vx, c1y, vy, c1x),
-    );
-    for (spread, axis) in [(spread[0], c1), (spread[1], c2)] {
-        if spread != 0.0 {
-            let s = (f64::from(draw()) * crate::random::SIGNED_UNIT_SCALE - MESH_PARTICLE_SIGNED_SHIFT) as f32;
-            *velocity = (*velocity).rotate_about_axis(axis, s * spread);
-        }
-    }
-}
-
-/// The float at 0x00BF9380 (`s_twoPi`, `FMUL` at 0x005ACD38) turning a mesh particle's spin, revolutions a second, into
-/// radians.
-pub const MESH_PARTICLE_TWO_PI: f32 = std::f32::consts::TAU;
-
-/// `GraphicsStructures::MeshParticle::UpdateSpinAndMovementSpread` (0x005ACCE0), from
-/// `ObjectNodeEmitterMesh<MeshParticle>::Update` 0x00583F80 after `MeshParticle::Update`:
-/// - with a spread in x or y (params +0x44, +0x48) not exactly 0 (a NaN is not, `TEST AH, 0x44` at 0x005ACCF4-0x005ACD06),
-///   [`mesh_particle_apply_movement_spread`] (0x005ACD14). The particle's byte +0x54, which skips it (0x005ACCE9), is
-///   zeroed by the particle's constructor (0x005AC5D0) and written by no spawn (0x00583DC0), and is not kept;
-/// - the spin (+0x2C) gains the spin's acceleration (params +0x34) times `dt` when that is not exactly 0, the product
-///   and sum on the x87 and stored once (0x005ACD1F-0x005ACD31);
-/// - the angle (+0x50) gains `dt` x the stored spin x [`MESH_PARTICLE_TWO_PI`], on the x87 and stored once
-///   (0x005ACD34-0x005ACD41).
-pub fn mesh_particle_update_spin_and_movement_spread(
-    velocity: &mut Vec3,
-    spin: &mut f32,
-    angle: &mut f32,
-    forward: Vec3,
-    spread: [f32; 2],
-    delay: f32,
-    spin_acceleration: f32,
-    dt: f32,
-    draw: &mut impl FnMut() -> u32,
-) {
-    if spread[0] != 0.0 || spread[1] != 0.0 {
-        mesh_particle_apply_movement_spread(velocity, forward, spread, delay, dt, draw);
-    }
-    if spin_acceleration != 0.0 {
-        *spin = (f64::from(spin_acceleration) * f64::from(dt) + f64::from(*spin)) as f32;
-    }
-    *angle = (f64::from(dt) * f64::from(*spin) * f64::from(MESH_PARTICLE_TWO_PI) + f64::from(*angle)) as f32;
-}
-
-/// The float 1e-6 at 0x00AFDD34: the distance to the target from which the pull runs along it (0x005AC86C).
-pub const MESH_PARTICLE_NEAR: f32 = 1e-6;
-
-/// The float 1e-6 at 0x00AFDD34 as the carry reads it (0x005AC605): the step a particle's carry with its emitter's frame
-/// needs more than.
-pub const MESH_PARTICLE_CARRY_STEP: f32 = 1e-6;
-
-/// The double 0.5 at 0x00AE70F8: the half of the step's change the position also takes (0x005AC6B5).
-pub const MESH_PARTICLE_HALF: f64 = 0.5;
-
-/// The double -9.8 at 0x00AFA648: the fall gravity scales (0x005AC809).
-pub const MESH_PARTICLE_FALL: f64 = -9.8;
-
-/// The fall's x and y, the 0 `FLDZ` loads at 0x005AC7F1 (stored at 0x005AC7F3 and 0x005AC7F7), added with the fall's z
-/// (`ADDPS` at 0x005AC81B).
-pub const MESH_PARTICLE_FALL_ACROSS: f32 = 0.0;
-
-/// The float -1 at 0x00AE2E00: the radius that reaches everywhere (0x005AC8BE), and the age that kills a particle
-/// that hit its target (0x005AC97F).
-pub const MESH_PARTICLE_EVERYWHERE: f32 = -1.0;
-
-/// The emitter's target as a mesh particle's step reads it: its place (params +0x50), attraction (+0x60), radius (+0x64)
-/// and whether a hit kills (params byte +2 bit 1). Present only with the target bit (params byte +1 bit 0x40).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MeshParticleTarget {
-    pub position: Vec3,
-    pub attraction: f32,
-    pub radius: f32,
-    pub kill_when_hit: bool,
-}
-
-/// Whether `MeshParticle::Update` (0x005AC5E0) first carries the particle with its emitter's frame (0x005AC618-0x005AC697:
-/// the position less the previous translation, turned by the previous rotation's conjugate and the rotation now, plus
-/// the translation now; the velocity turned the same): with the update context's inheritance byte (+0x40, 0x005AC5F5)
-/// and a `dt` over [`MESH_PARTICLE_CARRY_STEP`] (`FCOMP` / `TEST AH, 0x5` / `JP` at 0x005AC60B-0x005AC612: at or under
-/// it, or a NaN, none). The carry itself is the emitter step's, one affine move for sprites and mesh particles alike,
-/// where the exe turns each vector by `Quaternion::RotateVector` (0x004CB6D0) four times.
-pub fn mesh_particle_update_carries(inherits: bool, dt: f32) -> bool {
-    inherits && dt > MESH_PARTICLE_CARRY_STEP
-}
-
-/// `MeshParticle::Update` (0x005AC5E0) from 0x005AC69A, after the carry with the emitter's frame (0x005AC5F5-0x005AC697,
-/// the emitter's step, gated by [`mesh_particle_update_carries`]): `acceleration` (params +0x24) along the velocity and `world_acceleration` (+0xA0) into the
-/// velocity, the position moved by the new velocity and half the change, then the fall (`gravity`, +0x28) between the
-/// age less `dt` and the age, then the pull toward the target and its hit test.
-pub fn mesh_particle_update(
-    position: &mut Vec3,
-    velocity: &mut Vec3,
-    age: &mut f32,
-    acceleration: f32,
-    world_acceleration: Vec3,
-    gravity: f32,
-    target: Option<MeshParticleTarget>,
-    dt: f32,
-) {
-    // 0x005AC69A-0x005AC6BF: a dt and half of it, each a float.
-    let ad = acceleration * dt;
-    let half_ad = (MESH_PARTICLE_HALF * f64::from(ad)) as f32;
-    // 0x005AC6C3-0x005AC701: the world acceleration's step, and its half.
-    let world = world_acceleration * dt;
-    let half = |c: f32| (MESH_PARTICLE_HALF * f64::from(c)) as f32;
-    let half_world = Vec3::new(half(world.x), half(world.y), half(world.z));
-    let v = *velocity;
-    // 0x005AC719-0x005AC762: v + v a dt, then the world's step (two ADDPS).
-    let new_v = (v + v * ad) + world;
-    // 0x005AC765-0x005AC77B: the half change, v (a dt / 2) + the world's half step.
-    let half_dv = v * half_ad + half_world;
-    // 0x005AC780-0x005AC7E4: the position moved by (v' + half change x dt) x dt.
-    let moved = *position + (new_v + half_dv * dt) * dt;
-    *velocity = new_v;
-    // 0x005AC7D1-0x005AC81E: the fall, (t^2 - (t - dt)^2) / 2 x -9.8 x gravity on the x87, t - dt rounded to a float.
-    let t = f64::from(*age);
-    let before = f64::from(*age - dt);
-    let fall = ((t * t - before * before) * MESH_PARTICLE_HALF * MESH_PARTICLE_FALL * f64::from(gravity)) as f32;
-    let Vec3 { x: mx, y: my, z: mz } = moved;
-    *position = Vec3::new(
-        mx + MESH_PARTICLE_FALL_ACROSS,
-        my + MESH_PARTICLE_FALL_ACROSS,
-        mz + fall,
-    );
-    let Some(target) = target else {
-        return;
-    };
-    // 0x005AC82B-0x005AC868: the distance, ((dx^2 + dy^2) + dz^2) rounded to a float, then its root.
-    let d = target.position - *position;
-    let [dx, dy, dz] = d.to_array().map(f64::from);
-    let distance = ((dx * dx + dy * dy + dz * dz) as f32).sqrt();
-    // 0x005AC86C-0x005AC8B9: nearer than 1e-6 the pull runs along the velocity normalised (CALL 0x00451A30 at
-    // 0x005AC889); from it on (and for a NaN, `TEST AH, 0x5` / `JP` at 0x005AC87C) along d times the float reciprocal
-    // of the distance.
-    let near = distance < MESH_PARTICLE_NEAR;
-    let direction = if near {
-        (*velocity).normalized()
-    } else {
-        let k = 1.0 / distance;
-        d * k
-    };
-    // 0x005AC8BE-0x005AC912: radius -1 pulls by the attraction, else only within the radius (not at it), falling off
-    // linearly to it, all on the x87 and rounded once; either times dt.
-    let pull = if target.radius == MESH_PARTICLE_EVERYWHERE {
-        Some(target.attraction * dt)
-    } else if target.radius > distance {
-        let share = 1.0 - f64::from(distance) / f64::from(target.radius);
-        Some((share * f64::from(target.attraction) * f64::from(dt)) as f32)
-    } else {
-        None
-    };
-    // 0x005AC916-0x005AC937: the position moved by the pull.
-    if let Some(s) = pull {
-        *position += direction * s;
-    }
-    // 0x005AC93A-0x005AC985: a hit is the speed's step (the length rounded to a float, times dt on the x87) past the
-    // distance; the particle is then aged -1.
-    if target.kill_when_hit {
-        let [vx, vy, vz] = velocity.to_array().map(f64::from);
-        let speed = ((vx * vx + vy * vy + vz * vz) as f32).sqrt();
-        if f64::from(speed) * f64::from(dt) > f64::from(distance) {
-            *age = MESH_PARTICLE_EVERYWHERE;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rendering::emitter::particle::{
+        FALL as MESH_PARTICLE_FALL, Pull as MeshParticleTarget, REACHES_EVERYWHERE as MESH_PARTICLE_EVERYWHERE,
+        apply_movement_spread, mesh_spread_axes, step_spin,
+    };
+    use crate::rendering::emitter::test_frames::assert_close;
+
+    // The mesh particle's step as the exe writes it (0x005AC5E0, 0x005ACB00, 0x005ACCE0), asked of the one particle rule
+    // its tests now follow.
+
+    const MESH_PARTICLE_HALF: f32 = 0.5;
+    const MESH_PARTICLE_SIGNED_SHIFT: f32 = 1.0;
+    const MESH_PARTICLE_TWO_PI: f32 = std::f32::consts::TAU;
+    const MESH_PARTICLE_CARRY_STEP: f32 = 1e-6;
+
+    /// Whether the step carries the particle with its frame: inheritance, and a step over 1e-6 s (0x005AC605).
+    fn mesh_particle_update_carries(inherits: bool, dt: f32) -> bool {
+        inherits && dt > MESH_PARTICLE_CARRY_STEP
+    }
+
+    /// The draws of a closure of raw bits, as the mesh particles' stream gives them.
+    struct Bits<'a, F: FnMut() -> u32>(&'a mut F);
+
+    impl<F: FnMut() -> u32> crate::rendering::emitter::spawn_count::SpawnDraws for Bits<'_, F> {
+        fn signed_unit(&mut self) -> f32 {
+            crate::rendering::emitter::spawn_count::random_signed_unit_float((self.0)())
+        }
+
+        fn unit(&mut self) -> f32 {
+            crate::rendering::emitter::spawn_count::random_unit_float((self.0)())
+        }
+    }
+
+    fn mesh_particle_apply_movement_spread(
+        velocity: &mut Vec3,
+        forward: Vec3,
+        spread: [f32; 2],
+        delay: f32,
+        dt: f32,
+        draw: &mut impl FnMut() -> u32,
+    ) {
+        let (first, second) = mesh_spread_axes(*velocity, forward);
+        *velocity = apply_movement_spread(*velocity, first, second, delay, spread, dt, &mut Bits(draw));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mesh_particle_update_spin_and_movement_spread(
+        velocity: &mut Vec3,
+        spin: &mut f32,
+        angle: &mut f32,
+        forward: Vec3,
+        spread: [f32; 2],
+        delay: f32,
+        spin_acceleration: f32,
+        dt: f32,
+        draw: &mut impl FnMut() -> u32,
+    ) {
+        if spread != [0.0, 0.0] {
+            mesh_particle_apply_movement_spread(velocity, forward, spread, delay, dt, draw);
+        }
+        step_spin(spin, angle, spin_acceleration, dt);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mesh_particle_update(
+        position: &mut Vec3,
+        velocity: &mut Vec3,
+        age: &mut f32,
+        acceleration: f32,
+        world_acceleration: Vec3,
+        gravity: f32,
+        target: Option<MeshParticleTarget>,
+        dt: f32,
+    ) {
+        let mut p = Particle {
+            position: *position,
+            velocity: *velocity,
+            body: *velocity,
+            age: *age,
+            inv_life: 1.0,
+            size: 1.0,
+            spin: 0.0,
+            angle: 0.0,
+            frame: 0.0,
+            axes: Default::default(),
+        };
+        p.advance(acceleration, world_acceleration, gravity, target, dt);
+        (*position, *velocity, *age) = (p.position, p.velocity, p.age);
+    }
     use crate::math::{FROM_TO_OPPOSITE_DOT, FROM_TO_OPPOSITE_TOLERANCE, NORMALIZE_MIN_LENGTH_SQUARED};
 
     const NO_ROLL_AXIS: Vec3 = Vec3::new(0.0, 0.0, 1.0);
@@ -514,7 +381,7 @@ mod tests {
 
     /// The turn's share for a draw: rand x [`crate::random::SIGNED_UNIT_SCALE`] - [`MESH_PARTICLE_SIGNED_SHIFT`] as a float.
     fn share(draw: u32) -> f32 {
-        (f64::from(draw) * crate::random::SIGNED_UNIT_SCALE - MESH_PARTICLE_SIGNED_SHIFT) as f32
+        (f64::from(draw) * crate::random::SIGNED_UNIT_SCALE - f64::from(MESH_PARTICLE_SIGNED_SHIFT)) as f32
     }
 
     /// 0x005ACB09-0x005ACB5B: the first draw x [`crate::random::UNIT_SCALE`] at or under delay x dt runs the spread; over it
@@ -567,7 +434,7 @@ mod tests {
         let (both, used) = spread_with(v, forward, [0.5, 0.75], 1.0, 1.0, &[0, 5000, 25000]);
         assert_eq!(used, 3);
         let first = v.rotate_about_axis(Vec3::new(0.0, 1.0, 0.0), share(5000) * 0.5);
-        assert_eq!(
+        assert_close!(
             both,
             first.rotate_about_axis(Vec3::new(0.0, 0.0, 1.0), share(25000) * 0.75)
         );
@@ -707,6 +574,7 @@ mod tests {
             attraction,
             radius,
             kill_when_hit,
+            mesh_particle: true,
         })
     }
 
@@ -789,7 +657,7 @@ mod tests {
     #[test]
     fn gravity_drops_the_place_between_the_age_less_dt_and_the_age() {
         let (p, v, _) = step(Vec3::ZERO, Vec3::ZERO, 1.0, 0.0, Vec3::ZERO, 2.0, None, 0.5);
-        let fall = ((1.0 - 0.25) * MESH_PARTICLE_HALF * MESH_PARTICLE_FALL * 2.0) as f32;
+        let fall = (1.0 - 0.25) * MESH_PARTICLE_HALF * MESH_PARTICLE_FALL * 2.0;
         assert_eq!(p, Vec3::new(0.0, 0.0, fall));
         assert_eq!(v, Vec3::ZERO);
     }
@@ -923,7 +791,7 @@ mod tests {
             spin: 0.0,
             angle: 0.5,
             frame: 4.0,
-            axes: crate::rendering::particle_orientation::Axes {
+            axes: crate::rendering::emitter::orientation::Axes {
                 a: Vec3::Z,
                 b: Vec3::X,
                 normal: Vec3::ZERO,

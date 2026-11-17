@@ -137,12 +137,19 @@ pub fn sprite_particle_update_orientation(
     angle: &mut f32,
     axes: &mut Axes,
 ) {
-    if spin_acceleration != 0.0 {
-        *spin = (f64::from(spin_acceleration) * f64::from(dt) + f64::from(*spin)) as f32;
+    let turn = crate::rendering::emitter::particle::step_spin(spin, angle, spin_acceleration, dt);
+    update_axes(facing, eye, position, velocity, *angle, turn, axes);
+}
+
+/// The axes a sprite's movement spread turns about, by its facing (`ApplyMovementSpread` 0x0057C340, its table at
+/// 0x0057C4D0): for the screen, the emitter's Z and the world's Z, its A then B; along its velocity or the world's Z, its
+/// normal then B; past the table, none (zero axes, which turn nothing).
+pub fn spread_axes(facing: u32, axes: &Axes) -> (Vec3, Vec3) {
+    match facing {
+        0..FACING_VELOCITY => (axes.a, axes.b),
+        FACING_VELOCITY | FACING_WORLD_Z_AXIS => (axes.normal, axes.b),
+        _ => (Vec3::ZERO, Vec3::ZERO),
     }
-    let step = f64::from(*spin) * f64::from(dt) * f64::from(TWO_PI);
-    *angle = (f64::from(*angle) + step) as f32;
-    update_axes(facing, eye, position, velocity, *angle, step as f32, axes);
 }
 
 /// The axes' part of `SpriteParticle::UpdateOrientation` (0x0057C7B0, from 0x0057C82D): `angle` the particle's angle

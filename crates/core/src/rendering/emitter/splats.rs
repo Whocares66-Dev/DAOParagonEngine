@@ -21,7 +21,7 @@ pub struct SplatRecord {
 
 /// How far over the ground a splat's sample is laid: the double at 0x00AF70B0, added to the hit's height at 0x00540B8D and
 /// 0x00540C83.
-const SPLAT_LIFT: f64 = 0.05;
+const SPLAT_LIFT: f32 = 0.05;
 
 /// The share of the larger of the grid's steps a sample's largest step to a neighbour may reach and the sample still be
 /// shown: the double at 0x00AF7EE8, multiplied at 0x00540D15.
@@ -58,7 +58,7 @@ pub fn spawn_splat(
     ground: Option<&dyn ParticleScene>,
     random: &mut Lcg,
 ) {
-    let a = random.signed() * splat.orientation_range;
+    let a = random.signed_unit() * splat.orientation_range;
     let (columns, rows) = (splat.samples_width as usize, splat.samples_height as usize);
     if records.len() >= MOST_SPLATS || columns < 2 || rows < 2 {
         return;
@@ -75,7 +75,7 @@ pub fn spawn_splat(
         .map(|(r, c)| {
             let row = down * r as f32 + first_row;
             let p = (first_column + across * c as f32) + row;
-            let lifted = |z: f32| (f64::from(z) + SPLAT_LIFT) as f32;
+            let lifted = |z: f32| z + SPLAT_LIFT;
             (p, ground.and_then(|g| g.splat_ground(p)).map(lifted))
         })
         .collect();
@@ -86,7 +86,7 @@ pub fn spawn_splat(
         age: 0.0,
         inv_life: 1.0 / splat.life,
         frame: if splat.flipbook_random_start_frame {
-            (f64::from(random.raw()) * crate::random::UNIT_SCALE) as f32
+            random.unit()
         } else {
             0.0
         },
@@ -208,6 +208,8 @@ mod tests {
     #[allow(unused_imports)]
     use crate::rendering::emitter::blueprint::*;
     #[allow(unused_imports)]
+    use crate::rendering::emitter::particle::*;
+    #[allow(unused_imports)]
     use crate::rendering::emitter::sim::*;
     #[allow(unused_imports)]
     use crate::rendering::emitter::test_frames::*;
@@ -260,7 +262,7 @@ mod tests {
 
     /// The height a hit at `z` lays a sample at: `z` plus [`SPLAT_LIFT`] in doubles, rounded once (0x00540B8D).
     fn lifted(z: f32) -> f32 {
-        (f64::from(z) + SPLAT_LIFT) as f32
+        (f64::from(z) + f64::from(SPLAT_LIFT)) as f32
     }
 
     /// SpawnSplat 0x005405E0, 0x00540612-0x0054066F and 0x00540CD0: the turn's draw comes before the slot is asked for,
@@ -305,7 +307,7 @@ mod tests {
             orientation_range: 1.5,
             ..grid(2.0, 4.0, 2, 2)
         };
-        let a = Lcg::default().signed() * 1.5;
+        let a = Lcg::default().signed_unit() * 1.5;
         assert!(a.abs() > 0.1, "the draw turns the grid");
         let record = laid(&splat, Vec3::ZERO, None);
         let (x, y) = (Vec3::new(a.cos(), -a.sin(), 0.0), Vec3::new(-a.sin(), -a.cos(), 0.0));
