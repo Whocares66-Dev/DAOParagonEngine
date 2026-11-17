@@ -40,7 +40,7 @@ pub fn announce_money(world: &mut World, member: u32) {
 mod party_tests {
     use crate::game::party::tests_support::party_of;
     use crate::math::Vec3;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
 
     /// `CCParty::UpdateMemberGuiStats` 0x0062FD60, 0x0062FE98 and 0x0062FEBB: the Money attribute's change byte, set by any
     /// write (a write of the same value too), queues EVENT_TYPE_PARTY_MONEY_CHANGED once per pass however many members are

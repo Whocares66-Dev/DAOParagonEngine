@@ -101,10 +101,10 @@ pub(crate) fn worksheet_named(install: &daolib_sys::Index, name: &str) -> Option
 pub fn with_install_data<T>(
     world: &mut World,
     install: &daolib_sys::Index,
-    call: impl FnOnce(&mut paragon_core::scripting::functions::Functions<'_>) -> T,
+    call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
 ) -> T {
     let data = InstallData::new(install, None);
-    let mut functions = paragon_core::scripting::functions::Functions::new(world);
+    let mut functions = paragon_core::scripting::commands::Functions::new(world);
     functions.data = Some(&data);
     let answer = call(&mut functions);
     for line in functions.log.drain(..) {
@@ -117,7 +117,7 @@ pub fn with_install_data<T>(
 /// No script runs.
 pub fn give_placeable_items(world: &mut World, install: &daolib_sys::Index, placeable: u32, utp: &str) {
     let data = InstallData::new(install, None);
-    let mut functions = paragon_core::scripting::functions::Functions::new(world);
+    let mut functions = paragon_core::scripting::commands::Functions::new(world);
     functions.data = Some(&data);
     paragon_core::game::items::give_placeable_items(&mut functions, placeable, utp);
 }

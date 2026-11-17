@@ -620,7 +620,7 @@ pub fn module_presave_event(world: &World) -> Option<EventData> {
 }
 
 /// Raises the module's presave event ([`module_presave_event`]); whether it was raised.
-pub fn raise_module_presave(f: &mut crate::scripting::functions::Functions<'_>) -> bool {
+pub fn raise_module_presave(f: &mut crate::scripting::commands::Functions<'_>) -> bool {
     let Some(e) = module_presave_event(f.world) else {
         return false;
     };
@@ -2073,7 +2073,7 @@ mod tests {
 
     /// A module script printing its event's type, then its creator.
     fn module_printer() -> Table {
-        use crate::scripting::commands::{
+        use crate::scripting::commands::names::{
             GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TYPE, INT_TO_STRING, PRINT_OBJECT, PRINT_STRING,
         };
         use crate::scripting::machine::{Op, Script};
@@ -2131,7 +2131,7 @@ mod tests {
     /// What the module's script printed, whether the event was raised, and the events left queued.
     fn raise(w: &mut World) -> (Vec<String>, bool, usize) {
         let mut scripts = module_printer();
-        let mut f = crate::scripting::functions::Functions::new(w);
+        let mut f = crate::scripting::commands::Functions::new(w);
         f.scripts = Some(&mut scripts);
         let raised = raise_module_presave(&mut f);
         let log = std::mem::take(&mut f.log);

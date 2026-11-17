@@ -6,7 +6,8 @@ use super::system::{gui_closed, gui_opened, gui_opened_int, training_event};
 use super::*;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::commands::{
+use crate::scripting::commands::Functions;
+use crate::scripting::commands::names::{
     ACTIVATE_SOUND_BY_TAG, BEGIN_SLIDESHOW, BEGIN_TRAINING_STEP, CHAR_GEN_CLEAR_ABILITY_LIST, DEBUG_CONSOLE_COMMAND,
     DISPLAY_FLOATY_MESSAGE, DISPLAY_STATUS_MESSAGE, DO_AUTO_SAVE, GET_ACHIEVEMENT_COUNT_BY_ID, GET_AUTO_LEVEL_UP,
     GET_CAN_LEVEL_UP, GET_GAME_MODE, GET_GAME_PLOT_ASSIST, GET_HAS_ACHIEVEMENT, GET_HAS_ACHIEVEMENT_BY_ID,
@@ -24,7 +25,6 @@ use crate::scripting::commands::{
     SHOW_SPEC_UNLOCKED_NOTIFICATION, SHOW_START_MENU, SHOW_TUTORIAL, SIGNAL_DAMAGE, START_CHAR_GEN, STOP_SOUND,
     TOGGLE_GAME_PAUSE, UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID, UPDATE_ONLINE_STATISTIC,
 };
-use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -876,7 +876,7 @@ impl crate::world::game::Data for PotionRow {
 
 /// SetQuickslot on a creature, as the script command makes it (no template).
 fn put_slot(world: &mut World, o: u32, slot: i32, ability: i32, tag: &str) {
-    let mut f = crate::scripting::functions::Functions::new(world);
+    let mut f = crate::scripting::commands::Functions::new(world);
     f.data = Some(&PotionRow);
     set_quickslot(&mut f, o, slot, ability, tag, "");
 }
@@ -925,7 +925,7 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
         }
     );
     let usable = |w: &mut World, slot: i32| {
-        let mut f = crate::scripting::functions::Functions::new(w);
+        let mut f = crate::scripting::commands::Functions::new(w);
         f.data = Some(&PotionRow);
         quickslot_usable(&mut f, hero, slot, None)
     };
@@ -1116,7 +1116,7 @@ fn autosave_0x00660b20_is_taken_in_every_mode_away_from_a_load() {
 fn display_portrait_message(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, String> {
     let mut ops = pushed;
     ops.push(Op::Action {
-        command: crate::scripting::commands::DISPLAY_PORTRAIT_MESSAGE,
+        command: crate::scripting::commands::names::DISPLAY_PORTRAIT_MESSAGE,
         args: 3,
     });
     ops.push(Op::Retn);
@@ -3225,15 +3225,15 @@ fn event_printer(name: &str) -> Arc<Script> {
         vec![
             Op::Const(Value::Int(0)),
             Op::Action {
-                command: crate::scripting::commands::GET_CURRENT_EVENT,
+                command: crate::scripting::commands::names::GET_CURRENT_EVENT,
                 args: 0,
             },
             Op::Action {
-                command: crate::scripting::commands::GET_EVENT_TYPE,
+                command: crate::scripting::commands::names::GET_EVENT_TYPE,
                 args: 1,
             },
             Op::Action {
-                command: crate::scripting::commands::INT_TO_STRING,
+                command: crate::scripting::commands::names::INT_TO_STRING,
                 args: 1,
             },
             Op::Action {
@@ -3243,15 +3243,15 @@ fn event_printer(name: &str) -> Arc<Script> {
             Op::Const(Value::Int(0)),
             Op::Const(Value::Int(0)),
             Op::Action {
-                command: crate::scripting::commands::GET_CURRENT_EVENT,
+                command: crate::scripting::commands::names::GET_CURRENT_EVENT,
                 args: 0,
             },
             Op::Action {
-                command: crate::scripting::commands::GET_EVENT_OBJECT,
+                command: crate::scripting::commands::names::GET_EVENT_OBJECT,
                 args: 2,
             },
             Op::Action {
-                command: crate::scripting::commands::PRINT_OBJECT,
+                command: crate::scripting::commands::names::PRINT_OBJECT,
                 args: 2,
             },
             Op::Retn,
@@ -3600,12 +3600,12 @@ fn init_fields_0x0074ea90_cannot_add_is_cleared_only_by_open_inventory_with_can_
     assert_eq!(flag(&world, chest), Some(1));
     open_inventory(&mut world, chest, hero, 1);
     assert_eq!(flag(&world, chest), Some(0));
-    crate::scripting::functions::Functions::new(&mut world).emptied(chest);
+    crate::scripting::commands::Functions::new(&mut world).emptied(chest);
     assert!(!world.get(chest).unwrap().state.contains_key("interactive"));
     let other = world.add(ObjectType::Placeable, "other", "", OBJECT_INVALID, Vec3::ZERO);
     open_inventory(&mut world, other, hero, 0);
     assert_eq!(flag(&world, other), Some(1));
-    crate::scripting::functions::Functions::new(&mut world).emptied(other);
+    crate::scripting::commands::Functions::new(&mut world).emptied(other);
     assert_eq!(world.get(other).unwrap().state.get("interactive"), Some(&0));
 }
 
@@ -4602,7 +4602,7 @@ fn fb_set_effect_resource_0x00651880_pops_effect_resource_then_value() {
     let call = |world: &mut World, pushed: Vec<Op>| {
         let mut ops = pushed;
         ops.push(Op::Action {
-            command: crate::scripting::commands::FB_SET_EFFECT_RESOURCE,
+            command: crate::scripting::commands::names::FB_SET_EFFECT_RESOURCE,
             args: 3,
         });
         ops.push(Op::Retn);
@@ -4634,7 +4634,7 @@ fn fb_set_effect_resource_0x00651880_pops_effect_resource_then_value() {
 fn run_fb_set_effect_enabled(world: &mut World, pushed: Vec<Op>) -> (Result<(), String>, Machine) {
     let mut ops = pushed;
     ops.push(Op::Action {
-        command: crate::scripting::commands::FB_SET_EFFECT_ENABLED,
+        command: crate::scripting::commands::names::FB_SET_EFFECT_ENABLED,
         args: 2,
     });
     ops.push(Op::Retn);
@@ -4862,7 +4862,7 @@ fn show_floaty_icon_0x00662db0_pushes_nothing() {
 fn scoreboard_call(cells: [Op; 6]) -> Vec<Op> {
     let mut ops: Vec<Op> = cells.into_iter().rev().collect();
     ops.push(Op::Action {
-        command: crate::scripting::commands::ADD_GENERAL_SCOREBOARD_ENTRY,
+        command: crate::scripting::commands::names::ADD_GENERAL_SCOREBOARD_ENTRY,
         args: 6,
     });
     ops.push(Op::Retn);
@@ -5381,7 +5381,7 @@ struct TutorialScript;
 
 impl crate::scripting::events::Scripts for TutorialScript {
     fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        use crate::scripting::commands::{
+        use crate::scripting::commands::names::{
             GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
         };
         let action = |command, args| Op::Action { command, args };
@@ -6118,13 +6118,13 @@ impl crate::world::game::Data for AchievementRows {
             9 => "",
             _ => return None,
         };
-        (table == super::functions::ACHIEVEMENTS && column == "AchievementID").then(|| name.to_owned())
+        (table == super::script_commands::ACHIEVEMENTS && column == "AchievementID").then(|| name.to_owned())
     }
     fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-        (table == super::functions::ACHIEVEMENTS).then_some(2)
+        (table == super::script_commands::ACHIEVEMENTS).then_some(2)
     }
     fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-        (table == super::functions::ACHIEVEMENTS)
+        (table == super::script_commands::ACHIEVEMENTS)
             .then(|| [7, 9].get(index as usize).copied())
             .flatten()
     }
@@ -7333,7 +7333,7 @@ fn send_online_telemetry_changes_no_state_for_any_text() {
 /// the text), pushes nothing, and the script runs on: a value below them stays on the stack.
 #[test]
 fn send_online_telemetry_takes_three_arguments_and_returns_nothing() {
-    assert_eq!(super::functions::arity(SEND_ONLINE_TELEMETRY), Some(3));
+    assert_eq!(super::script_commands::arity(SEND_ONLINE_TELEMETRY), Some(3));
     let mut world = World::default();
     let (_, stack) = run(
         &mut world,
@@ -7402,7 +7402,7 @@ fn update_online_statistic_without_an_online_service_changes_nothing() {
 /// value below them stays and the script runs on.
 #[test]
 fn update_online_statistic_takes_five_arguments_and_returns_nothing() {
-    assert_eq!(super::functions::arity(UPDATE_ONLINE_STATISTIC), Some(5));
+    assert_eq!(super::script_commands::arity(UPDATE_ONLINE_STATISTIC), Some(5));
     let (stack, _) = update_online_statistic("STAT", 1, 7, 1.5, "text");
     assert_eq!(stack, [Value::Int(42), Value::Int(43)]);
 }
@@ -7471,7 +7471,7 @@ fn offline_increment(world: &mut World, table: &OfflineAchievements, id: i32, by
 /// A table of 401 rows, one more than the initialiser reads: each row's id its index, but the last row's as given, and
 /// each row's name "ACH_" and its index.
 fn one_row_too_many(last_id: i32) -> OfflineAchievements {
-    let rows = super::functions::MAX_ACHIEVEMENTS;
+    let rows = super::script_commands::MAX_ACHIEVEMENTS;
     OfflineAchievements(Some(
         (0..=rows)
             .map(|i| (if i == rows { last_id } else { i }, format!("ACH_{i}"), Some(1)))
@@ -7497,7 +7497,7 @@ fn offline_achievements_without_a_table_have_no_record() {
 /// them gives no record, so neither its id nor its name unlocks anything, while the last row read does.
 #[test]
 fn offline_achievements_read_the_first_400_rows_only() {
-    let rows = super::functions::MAX_ACHIEVEMENTS;
+    let rows = super::script_commands::MAX_ACHIEVEMENTS;
     let table = one_row_too_many(rows);
     let mut world = World::default();
     offline_achievement_command(&mut world, &table, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(rows)]);
@@ -7587,7 +7587,7 @@ fn offline_achievements_take_unlocked_at_as_the_target() {
 /// below -1 does not unlock, and one that reaches -1 unlocks and is held at -1.
 #[test]
 fn offline_achievements_take_a_negative_unlocked_at_as_a_target_of_minus_one() {
-    let none = super::functions::NO_ACHIEVEMENT_TARGET;
+    let none = super::script_commands::NO_ACHIEVEMENT_TARGET;
     let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(-7))]);
     let mut world = World::default();
     assert_eq!(
@@ -7664,7 +7664,7 @@ fn increment_achievement_count_by_id_on_an_unlocked_record_answers_false_and_pin
 /// (`FIRST_ACHIEVEMENT_TARGET`): one increment of 1 reaches it, and the count is held there.
 #[test]
 fn increment_achievement_count_by_id_takes_a_target_of_1_without_unlocked_at() {
-    let first = super::functions::FIRST_ACHIEVEMENT_TARGET;
+    let first = super::script_commands::FIRST_ACHIEVEMENT_TARGET;
     let table = OfflineAchievements::rows(&[(2, "ACH_B", None), (6, "ACH_F", Some(9))]);
     let mut world = World::default();
     assert_eq!(offline_increment(&mut world, &table, 2, first), [Value::Int(1)]);
@@ -7681,7 +7681,7 @@ fn increment_achievement_count_by_id_takes_a_target_of_1_without_unlocked_at() {
 /// GetStat (0x00652050) with the cells as given, under its two arguments, over a world of its own: the run's result, the
 /// stack it leaves and the world after.
 fn get_stat_over_cells(cells: &[Value]) -> (bool, Vec<Value>, World) {
-    two_argument_command_over_cells(crate::scripting::commands::GET_ONLINE_STATISTIC, cells)
+    two_argument_command_over_cells(crate::scripting::commands::names::GET_ONLINE_STATISTIC, cells)
 }
 
 /// A command of two arguments with the cells as given, over a world of its own: the run's result, the stack it leaves
@@ -7755,7 +7755,7 @@ fn get_stat_0x00652050_answers_0_whatever_it_is_asked() {
 
 /// IsPRC (0x00652260) with the cells as given, under its two arguments.
 fn is_prc_over_cells(cells: &[Value]) -> (bool, Vec<Value>, World) {
-    two_argument_command_over_cells(crate::scripting::commands::IS_PRC, cells)
+    two_argument_command_over_cells(crate::scripting::commands::names::IS_PRC, cells)
 }
 
 /// The string is popped first (StackPopString at 0x006522B2), the int second (StackPopInteger at 0x006522DE), nothing
@@ -8251,7 +8251,7 @@ fn set_object_property_0x0066be50_physics_controller_leaves_a_placeable() {
 fn set_object_property_0x0066be50_look_at_enabled_is_a_flag() {
     let mut world = World::default();
     let c = physics_creature(&mut world);
-    use crate::scripting::commands::SET_LOOK_AT_ENABLED;
+    use crate::scripting::commands::names::SET_LOOK_AT_ENABLED;
     crate::test_support::call(&mut world, c, SET_LOOK_AT_ENABLED, &[O(c), I(5)]);
     crate::test_support::call(&mut world, c, SET_LOOK_AT_ENABLED, &[O(c), I(0)]);
     assert_eq!(world.look_at_asked, [(c, true), (c, false)]);
@@ -8261,7 +8261,7 @@ fn set_object_property_0x0066be50_look_at_enabled_is_a_flag() {
 /// to cases that do not take it, `CCCreature::SetLookAtEnabled` (0x0069EA50) is not reached, and the script goes on.
 #[test]
 fn set_object_property_0x0066be50_look_at_enabled_asks_nothing_of_another_object() {
-    use crate::scripting::commands::SET_LOOK_AT_ENABLED;
+    use crate::scripting::commands::names::SET_LOOK_AT_ENABLED;
     let mut world = World::default();
     let c = physics_creature(&mut world);
     let p = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);

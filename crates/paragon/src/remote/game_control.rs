@@ -7,7 +7,7 @@ use crate::remote::{bad, float3, object_of, param};
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
-use paragon_core::scripting::functions::NO_PERM_DEATH_CLEAR;
+use paragon_core::scripting::commands::NO_PERM_DEATH_CLEAR;
 use serde_json::{Value, json};
 
 /// Quits, as closing the window does.
@@ -96,7 +96,7 @@ pub(super) fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         // As SetLoadHint resolves it at the call (core's `set_load_hint`, 0x00660EE0): the row's StrRef, the earlier hint
         // kept for a table or row not found.
         let data = crate::scripting::install_data::InstallData::new(&install, None);
-        if let Some(strref) = paragon_core::gui::functions::set_load_hint(&data, table as i32, hint as i32) {
+        if let Some(strref) = paragon_core::gui::script_commands::set_load_hint(&data, table as i32, hint as i32) {
             script.0.interface.load_hint = Some(strref);
         }
     }

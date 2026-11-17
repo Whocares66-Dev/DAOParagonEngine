@@ -10,8 +10,8 @@
 
 use super::{BITM_BASE, ITEM_PROPERTIES, MATERIAL_RULES, MATERIAL_TYPES};
 use crate::game::combat::{TOTAL, read_unsigned};
+use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
-use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -1409,7 +1409,7 @@ mod tests {
         use crate::scripting::machine::Op;
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
-            command: crate::scripting::commands::CAN_USE_ITEM,
+            command: crate::scripting::commands::names::CAN_USE_ITEM,
             args: 2,
         });
         ops.push(Op::Retn);
@@ -1434,7 +1434,7 @@ mod tests {
             Op::Const(Text(std::sync::Arc::from("ran"))),
             Op::Const(Object(item)),
             Op::Action {
-                command: crate::scripting::commands::SET_LOCAL_INT,
+                command: crate::scripting::commands::names::SET_LOCAL_INT,
                 args: 3,
             },
         ];
@@ -1704,7 +1704,7 @@ mod tests {
     /// object 0 the item, object 1 the creature, int 0 the property.
     #[test]
     fn can_use_item_0x006ae8b0_a_restriction_runs_event_70_with_item_creature_and_property() {
-        use crate::scripting::commands::{
+        use crate::scripting::commands::names::{
             GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_LOCAL_INT,
             SET_LOCAL_OBJECT,
         };
@@ -1905,7 +1905,7 @@ mod tests {
             Op::Const(Int(value)),
             Op::Const(Object(creature)),
             Op::Action {
-                command: crate::scripting::commands::SET_CAN_USE_ITEM,
+                command: crate::scripting::commands::names::SET_CAN_USE_ITEM,
                 args: 2,
             },
         ]
@@ -1955,7 +1955,7 @@ mod tests {
     /// run on the creature at once.
     #[test]
     fn meets_item_property_condition_0x006acf60_runs_event_70_with_item_creature_and_property() {
-        use crate::scripting::commands::{
+        use crate::scripting::commands::names::{
             GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_LOCAL_INT,
             SET_LOCAL_OBJECT,
         };
@@ -2083,7 +2083,7 @@ mod tests {
     /// the creature for the script.
     #[test]
     fn meets_item_property_condition_0x006acf60_event_target_is_the_creature() {
-        use crate::scripting::commands::{GET_CURRENT_EVENT, GET_EVENT_TARGET, SET_LOCAL_OBJECT};
+        use crate::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_TARGET, SET_LOCAL_OBJECT};
         use crate::scripting::machine::Op;
         use crate::scripting::value::Value::{Object, String as Text};
         let (mut world, creature, item) = creature_and_item();
@@ -2114,7 +2114,7 @@ mod tests {
     /// is sent `EVENT_TYPE_LISTENER` (21), its creator the creature; the answer is the script's all the same.
     #[test]
     fn meets_item_property_condition_0x006acf60_tells_the_creatures_listeners() {
-        use crate::scripting::commands::{
+        use crate::scripting::commands::names::{
             GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TYPE, SET_LOCAL_INT, SET_LOCAL_OBJECT,
         };
         use crate::scripting::machine::Op;

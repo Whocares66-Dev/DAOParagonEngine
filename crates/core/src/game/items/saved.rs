@@ -3,7 +3,7 @@
 use super::{ItemData, ItemProps, ItemTemplate, WEAPON_SLOTS, active_set, stats_of};
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;

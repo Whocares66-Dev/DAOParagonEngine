@@ -895,7 +895,7 @@ mod tests {
         assert!(!kinds_to(&mut w, t).contains(&SPAWN));
         w.get_mut(t).unwrap().disabled_events.clear();
         let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        crate::scripting::functions::Functions::new(&mut w).set_location(t, other, Vec3::ZERO, None);
+        crate::scripting::commands::Functions::new(&mut w).set_location(t, other, Vec3::ZERO, None);
         assert!(!kinds_to(&mut w, t).contains(&SPAWN));
     }
 
@@ -907,7 +907,7 @@ mod tests {
         let t = trigger_with(&mut w, &InstanceReactions::default());
         assert!(kinds_to(&mut w, t).contains(&SPAWN));
         let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        crate::scripting::functions::Functions::new(&mut w).set_location(t, other, Vec3::ZERO, None);
+        crate::scripting::commands::Functions::new(&mut w).set_location(t, other, Vec3::ZERO, None);
         assert!(!kinds_to(&mut w, t).contains(&SPAWN));
     }
 
@@ -925,7 +925,7 @@ mod tests {
             Vec3::ZERO,
         );
         let at = Vec3::new(3.0, 4.0, 0.0);
-        crate::scripting::functions::Functions::new(&mut w).set_location(t, area, at, None);
+        crate::scripting::commands::Functions::new(&mut w).set_location(t, area, at, None);
         let o = w.get(t).unwrap();
         assert_eq!((o.area, o.position), (area, at));
         assert!(kinds_to(&mut w, t).contains(&SPAWN), "the first entry's SPAWN queued");

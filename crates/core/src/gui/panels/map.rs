@@ -3,7 +3,7 @@
 
 use crate::gui::tree::{Screen, Tree};
 use crate::gui::views::{Invoke, PinView};
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::{gui::GameMode, world::World};
 use std::collections::HashMap;
 
@@ -1050,7 +1050,7 @@ mod batch_clock_tests {
 mod creature_list_tests {
     use super::*;
     use crate::math::Vec3;
-    use crate::scripting::commands::SHOW_AS_ALLY_ON_MAP;
+    use crate::scripting::commands::names::SHOW_AS_ALLY_ON_MAP;
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 

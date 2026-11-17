@@ -131,7 +131,7 @@ pub fn request_path(
     // The rays of RequestPath's end repairs (NearestFree, FanSearch: IsLocationSafe 0x0073DE70) count the other creatures'
     // controllers: the probe is made only for a call that repairs an end.
     let probe = grid.ends_need_rays(search, from, to, mover).then(|| {
-        let mut functions = crate::scripting::functions::Functions::new(world);
+        let mut functions = crate::scripting::commands::Functions::new(world);
         functions.data = ctx.data;
         functions.safe_probe(object, false)
     });
@@ -478,7 +478,7 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
     // Game_CbtSpeed (GetSpeed 0x00A63120), and it faces its target and strafes. The attack's own approach is such a move.
     if cx.strafes {
         let end = cx.walker.path.last().copied().unwrap_or_else(|| goal.extend(0.0));
-        let mut f = crate::scripting::functions::Functions::new(cx.world);
+        let mut f = crate::scripting::commands::Functions::new(cx.world);
         f.data = cx.ctx.data;
         let target =
             crate::ai::strafe::within_approach_range(&f, cx.object, end, false, cx.walker.move_target.is_some());
@@ -491,7 +491,7 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
     if let Some(next) = cx.walker.path.get(cx.walker.next).copied() {
         let at = cx.here.extend(cx.z);
         let fight = is_in_combat(cx.world, cx.object);
-        let mut f = crate::scripting::functions::Functions::new(cx.world);
+        let mut f = crate::scripting::commands::Functions::new(cx.world);
         f.data = cx.ctx.data;
         let verdict = crate::ai::in_way::step(
             &mut f,

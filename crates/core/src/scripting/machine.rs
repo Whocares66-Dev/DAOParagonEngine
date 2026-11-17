@@ -1062,7 +1062,7 @@ fn same_cell(a: &Value, b: &Value) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scripting::commands::{PRINT_FLOAT, PRINT_OBJECT, PRINT_STRING, PRINT_VECTOR};
+    use crate::scripting::commands::names::{PRINT_FLOAT, PRINT_OBJECT, PRINT_STRING, PRINT_VECTOR};
 
     /// StackPopString (0x00A2F4C0) takes a string cell (tag 5, 0x00A2F4E7) and StackPopResource (0x00A2F5F0) a resource's (tag 0x60,
     /// 0x00A2F61B): each refuses the other's, and a refused pop leaves the stack as it was.

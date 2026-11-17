@@ -567,7 +567,7 @@ pub fn ambient_idle_row(
 /// see [`crate::game::effects::refresh_hand_item_stealth`].
 pub fn refresh_hand_item_stealth(world: &mut World, id: u32) {
     if client_update_combatant_block(world, id) {
-        crate::game::effects::refresh_hand_item_stealth(&mut crate::scripting::functions::Functions::new(world), id);
+        crate::game::effects::refresh_hand_item_stealth(&mut crate::scripting::commands::Functions::new(world), id);
     }
 }
 

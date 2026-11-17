@@ -1,7 +1,7 @@
 //! Tests of items: their script functions, equipping, the inventory, the weapon style and ammunition.
 
 use crate::math::Vec3;
-use crate::scripting::commands::{
+use crate::scripting::commands::names::{
     ADD_ITEM_PROPERTY, ADD_ITEM_SUB_ITEM, ADD_ITEM_VISUAL_EFFECT, COUNT_ITEMS_BY_TAG, CREATE_ITEM_ON_OBJECT,
     DESTROY_OBJECT, EQUIP_ITEM, GET_BASE_ITEM_TYPE, GET_CREATURE_MONEY, GET_ITEM_ABILITY_ID, GET_ITEM_ATTACK_RATING,
     GET_ITEM_EQUIP_SLOT, GET_ITEM_HERALDRY, GET_ITEM_IN_EQUIP_SLOT, GET_ITEM_MATERIAL_PROGRESSION,
@@ -23,7 +23,7 @@ use super::saved::{Holding, SavedItem, restore_item};
 use super::*;
 use crate::game::items::item_props::{EVENT_ITEM_ONHIT, landed_blow};
 use crate::gui::GameMode;
-use crate::scripting::functions::{Functions, NO_PERM_DEATH_CLEAR};
+use crate::scripting::commands::{Functions, NO_PERM_DEATH_CLEAR};
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -2760,7 +2760,7 @@ fn a_created_creature_has_its_templates_appearance_and_items() {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
     let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-    crate::game::party::selection::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
+    crate::game::party::selection::select(&mut crate::scripting::commands::Functions::new(&mut w), hero, false);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     let l = crate::game::commands::Location {
@@ -3968,7 +3968,9 @@ impl crate::scripting::events::Scripts for AmmoWatch {
 }
 
 fn ammo_watch(ammo: u32) -> AmmoWatch {
-    use crate::scripting::commands::{GET_CURRENT_EVENT, GET_EVENT_TYPE, INT_TO_STRING, IS_OBJECT_VALID, PRINT_STRING};
+    use crate::scripting::commands::names::{
+        GET_CURRENT_EVENT, GET_EVENT_TYPE, INT_TO_STRING, IS_OBJECT_VALID, PRINT_STRING,
+    };
     let int = |i| Op::Const(Value::Int(i));
     let action = |command, args| Op::Action { command, args };
     let ops = vec![
@@ -7486,15 +7488,15 @@ fn active_set_printer() -> Script {
             Op::Const(Value::Int(0)),
             Op::SelfObject,
             Op::Action {
-                command: crate::scripting::commands::GET_ACTIVE_WEAPON_SET,
+                command: crate::scripting::commands::names::GET_ACTIVE_WEAPON_SET,
                 args: 1,
             },
             Op::Action {
-                command: crate::scripting::commands::INT_TO_STRING,
+                command: crate::scripting::commands::names::INT_TO_STRING,
                 args: 1,
             },
             Op::Action {
-                command: crate::scripting::commands::PRINT_STRING,
+                command: crate::scripting::commands::names::PRINT_STRING,
                 args: 2,
             },
             Op::Retn,
@@ -10457,7 +10459,7 @@ fn add_property_0x00756800_re_adds_the_item_to_its_backpack() {
 /// behind it, as `AddProperty`'s re-add does.
 #[test]
 fn set_damaged_0x00753250_re_adds_an_item_not_worn_to_its_backpack() {
-    use crate::scripting::commands::SET_ITEM_DAMAGED;
+    use crate::scripting::commands::names::SET_ITEM_DAMAGED;
     /// Fixture: a base item row.
     const FIRST: i32 = 2;
     /// Fixture: another base item row, so the two items don't merge.
@@ -10833,7 +10835,7 @@ fn backpack_sword(w: &mut World, data: &Tables, c: u32) -> u32 {
 /// the flag is set and nothing else of the item changes.
 #[test]
 fn no_op_0x005bdcf0_after_set_item_indestructible_leaves_the_item_as_set() {
-    use crate::scripting::commands::{IS_ITEM_INDESTRUCTIBLE, SET_ITEM_INDESTRUCTIBLE};
+    use crate::scripting::commands::names::{IS_ITEM_INDESTRUCTIBLE, SET_ITEM_INDESTRUCTIBLE};
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
@@ -13551,7 +13553,7 @@ fn plain_item(w: &mut World) -> u32 {
 /// (`SETNZ` at 0x0066C0DB).
 #[test]
 fn set_object_property_0x0066be50_item_droppable_is_a_flag() {
-    use crate::scripting::commands::SET_ITEM_DROPPABLE;
+    use crate::scripting::commands::names::SET_ITEM_DROPPABLE;
     let mut w = World::default();
     let i = plain_item(&mut w);
     for (n, droppable) in [(5, true), (0, false), (-1, true)] {
@@ -13563,7 +13565,7 @@ fn set_object_property_0x0066be50_item_droppable_is_a_flag() {
 /// Case 0x285 into `CCItem::SetDamaged` (0x00753250): an item worn (+0x4A8 not -1, `JNZ` at 0x0075325A) is left as it is.
 #[test]
 fn set_object_property_0x0066be50_item_damaged_leaves_a_worn_item() {
-    use crate::scripting::commands::SET_ITEM_DAMAGED;
+    use crate::scripting::commands::names::SET_ITEM_DAMAGED;
     let mut w = World::default();
     let i = plain_item(&mut w);
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);

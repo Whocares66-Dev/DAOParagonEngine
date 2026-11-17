@@ -47,7 +47,7 @@ use crate::game::party::membership::members_in_order;
 use crate::game::party::selection::controlled;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
@@ -1143,7 +1143,7 @@ mod tests {
     use crate::game::commands::JUMP_TO_LOCATION;
     use crate::game::party::selection::set_selection;
     use crate::gui::GameMode;
-    use crate::scripting::commands::SET_LOCAL_INT;
+    use crate::scripting::commands::names::SET_LOCAL_INT;
 
     const ACTIVE: i32 = 1;
 

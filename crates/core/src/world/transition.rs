@@ -475,7 +475,7 @@ pub const POST_CAMPAIGN_ORIENTATION_HASHES: [u32; 3] = [0x256D_749B, 0x3C76_45DA
 /// and the post-campaign save that finds no hero creature (`JZ` at 0x006C6719), which writes no player at all: the party
 /// of a game in play has its hero.
 pub fn game_mode_loading_worker_hero_place(
-    f: &mut crate::scripting::functions::Functions<'_>,
+    f: &mut crate::scripting::commands::Functions<'_>,
     save_kind: i32,
 ) -> Option<([f32; 3], [f32; 4])> {
     if save_kind != SAVE_KIND_POST_CAMPAIGN {
@@ -1238,7 +1238,7 @@ mod tests {
 
     /// The worker's state 5 for a save of `kind`, over `cells` as the install's tables.
     fn hero_place(w: &mut World, kind: i32, cells: Option<&Floats>) -> Option<([f32; 3], [f32; 4])> {
-        let mut f = crate::scripting::functions::Functions::new(w);
+        let mut f = crate::scripting::commands::Functions::new(w);
         f.data = cells.map(|c| c as &dyn crate::world::game::Data);
         game_mode_loading_worker_hero_place(&mut f, kind)
     }
@@ -1405,7 +1405,7 @@ mod area_list_step_tests {
     use crate::frame::update_step;
     use crate::game::effects::EffectData;
     use crate::math::Vec3;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 

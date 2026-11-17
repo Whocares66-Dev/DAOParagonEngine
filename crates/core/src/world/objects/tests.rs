@@ -1,7 +1,7 @@
 //! Tests of objects: their script functions, place and shapes, creating them, placeables and plot actions.
 
-use super::functions::{ITEM_PROPERTY, OBJECTS, PLAYER, SAFE_POSITION_REACH, get_plot_summary};
 use super::plot_actions::PlotActions;
+use super::script_commands::{ITEM_PROPERTY, OBJECTS, PLAYER, SAFE_POSITION_REACH, get_plot_summary};
 use super::shapes::{CONE_WIDEST, foot_on_segment, in_cone_2d, in_shape, touches_edge};
 use super::shapes::{SHAPE_CONE, SHAPE_SPHERE, STEALTH_RADIUS};
 use super::*;
@@ -11,7 +11,7 @@ use crate::game::effects::EFFECT;
 use crate::gui::GameMode;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::commands::{
+use crate::scripting::commands::names::{
     APPLY_EFFECT_VISUAL_EFFECT, BEGIN_CONVERSATION, CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR,
     CREATE_OBJECT, DESTROY_OBJECT, FILTER_OBJECTS_IN_SHAPE, GET_ANGLE_BETWEEN_OBJECTS, GET_LOCAL_ITEM_PROPERTY,
     GET_LOCAL_LOCATION, GET_LOCAL_PLAYER, GET_LOCAL_RESOURCE, GET_LOCATION, GET_NAME, GET_OBJECTS_IN_AREA,
@@ -23,7 +23,7 @@ use crate::scripting::commands::{
     SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_STATE, SET_PLOT_ACTION_STATE, SET_POSITION, SET_TAG, SET_TEAM_ID,
     SET_TRAP_DETECTED, UT_GET_NEAREST_OBJECT_BY_TAG,
 };
-use crate::scripting::functions::{Functions, NO_PERM_DEATH_CLEAR};
+use crate::scripting::commands::{Functions, NO_PERM_DEATH_CLEAR};
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
@@ -462,7 +462,7 @@ fn area_with(world: &mut World) -> u32 {
 /// The party's controlled creature in an area, as CreateObject needs one for its area (0x00669550 makes nothing without).
 fn controlled_in(world: &mut World, area: u32) -> u32 {
     let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-    crate::game::party::selection::select(&mut crate::scripting::functions::Functions::new(world), hero, false);
+    crate::game::party::selection::select(&mut crate::scripting::commands::Functions::new(world), hero, false);
     hero
 }
 
@@ -1353,7 +1353,7 @@ fn load_template_0x006a27b0_keeps_the_resref_getresref_answers() {
     let answer = crate::game::combat::tests::call(
         &mut w,
         id,
-        crate::scripting::commands::GET_RES_REF,
+        crate::scripting::commands::names::GET_RES_REF,
         &[Value::Object(id)],
     );
     assert_eq!(answer, [Value::String("wolf".into())]);
@@ -3218,7 +3218,7 @@ fn by_tag(world: &mut World, tag: &str, nth: i32) -> Value {
     let out = crate::game::combat::tests::call(
         world,
         caller,
-        crate::scripting::commands::GET_OBJECT_BY_TAG,
+        crate::scripting::commands::names::GET_OBJECT_BY_TAG,
         &[Value::String(Arc::from(tag)), Value::Int(nth)],
     );
     out[0].clone()
@@ -3349,7 +3349,7 @@ fn areas_are_not_objects_to_these() {
 #[test]
 fn has_conversation_0x0065db60_an_object_with_a_dialog_answers_1() {
     use crate::game::combat::tests::call;
-    use crate::scripting::commands::HAS_CONVERSATION;
+    use crate::scripting::commands::names::HAS_CONVERSATION;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
@@ -3365,7 +3365,7 @@ fn has_conversation_0x0065db60_an_object_with_a_dialog_answers_1() {
 #[test]
 fn has_conversation_0x0065db60_an_object_without_a_dialog_answers_0() {
     use crate::game::combat::tests::call;
-    use crate::scripting::commands::HAS_CONVERSATION;
+    use crate::scripting::commands::names::HAS_CONVERSATION;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
@@ -3380,7 +3380,7 @@ fn has_conversation_0x0065db60_an_object_without_a_dialog_answers_0() {
 #[test]
 fn has_conversation_0x0065db60_no_object_answers_0() {
     use crate::game::combat::tests::call;
-    use crate::scripting::commands::HAS_CONVERSATION;
+    use crate::scripting::commands::names::HAS_CONVERSATION;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
@@ -3394,7 +3394,7 @@ fn has_conversation_0x0065db60_no_object_answers_0() {
 #[test]
 fn has_conversation_0x0065db60_an_area_the_module_or_the_party_answers_0() {
     use crate::game::combat::tests::call;
-    use crate::scripting::commands::HAS_CONVERSATION;
+    use crate::scripting::commands::names::HAS_CONVERSATION;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
@@ -3413,7 +3413,7 @@ fn has_conversation_0x0065db60_an_area_the_module_or_the_party_answers_0() {
 #[test]
 fn has_conversation_0x0065db60_follows_the_instance_conversation() {
     use crate::game::combat::tests::call;
-    use crate::scripting::commands::HAS_CONVERSATION;
+    use crate::scripting::commands::names::HAS_CONVERSATION;
     use crate::world::area::{InstanceReactions, load_template_dialog};
     use Value::{Int as I, Object as O};
     let mut world = World::default();
@@ -4662,7 +4662,7 @@ fn no_cluster() -> Location {
 /// reads, and pushes one location: the value under the five stays.
 #[test]
 fn get_cluster_center_pops_five_and_pushes_one_location() {
-    use crate::scripting::commands::GET_CLUSTER_CENTER;
+    use crate::scripting::commands::names::GET_CLUSTER_CENTER;
     let (mut world, area, me, _) = cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 1)], true);
     // No tables: the radius is 0, so the enemy is a cluster of one.
     let args = [
@@ -5301,7 +5301,7 @@ fn the_conversation_globals_are_the_last_actions() {
 #[test]
 fn dialog_is_ambient_0x0065dc00_pushes_the_ambient_byte_as_one_or_zero() {
     use crate::game::combat::tests::call;
-    use crate::scripting::commands::DIALOG_IS_AMBIENT;
+    use crate::scripting::commands::names::DIALOG_IS_AMBIENT;
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -5317,7 +5317,7 @@ fn dialog_is_ambient_0x0065dc00_pushes_the_ambient_byte_as_one_or_zero() {
 #[test]
 fn dialog_is_ambient_0x0065dc00_leaves_the_flag_as_it_is() {
     use crate::game::combat::tests::call;
-    use crate::scripting::commands::DIALOG_IS_AMBIENT;
+    use crate::scripting::commands::names::DIALOG_IS_AMBIENT;
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -5332,7 +5332,7 @@ fn dialog_is_ambient_0x0065dc00_leaves_the_flag_as_it_is() {
 /// `DIALOGISAMBIENT` (0x0065DC00) pops nothing: what lay on the stack stays under the one int pushed, whatever the caller.
 #[test]
 fn dialog_is_ambient_0x0065dc00_pops_nothing_whatever_the_caller() {
-    use crate::scripting::commands::DIALOG_IS_AMBIENT;
+    use crate::scripting::commands::names::DIALOG_IS_AMBIENT;
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -5361,7 +5361,7 @@ fn dialog_is_ambient_0x0065dc00_pops_nothing_whatever_the_caller() {
 #[test]
 fn get_conversation_entry_parameter_0x0065dbd0_pushes_the_last_parameter_set() {
     use crate::game::combat::tests::call;
-    use crate::scripting::commands::GET_CONVERSATION_ENTRY_PARAMETER;
+    use crate::scripting::commands::names::GET_CONVERSATION_ENTRY_PARAMETER;
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -5383,7 +5383,7 @@ fn get_conversation_entry_parameter_0x0065dbd0_pushes_the_last_parameter_set() {
 #[test]
 fn get_conversation_entry_parameter_0x0065dbd0_leaves_the_parameter_as_it_is() {
     use crate::game::combat::tests::call;
-    use crate::scripting::commands::GET_CONVERSATION_ENTRY_PARAMETER;
+    use crate::scripting::commands::names::GET_CONVERSATION_ENTRY_PARAMETER;
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -5405,7 +5405,7 @@ fn get_conversation_entry_parameter_0x0065dbd0_leaves_the_parameter_as_it_is() {
 /// one int pushed, and the caller, an object or none, does not change the answer.
 #[test]
 fn get_conversation_entry_parameter_0x0065dbd0_pops_nothing_whatever_the_caller() {
-    use crate::scripting::commands::GET_CONVERSATION_ENTRY_PARAMETER;
+    use crate::scripting::commands::names::GET_CONVERSATION_ENTRY_PARAMETER;
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -6168,10 +6168,10 @@ impl crate::world::game::Data for PopupTalk {
 /// (0x0065F35D), where it was always empty.
 #[test]
 fn get_placeable_popup_text_0x0065f2e0_resolves_the_loc_string() {
-    use crate::scripting::commands::GET_PLACEABLE_POPUP_TEXT;
+    use crate::scripting::commands::names::GET_PLACEABLE_POPUP_TEXT;
     use crate::scripting::value::Value::Object as O;
     use crate::scripting::{
-        functions::Functions,
+        commands::Functions,
         machine::{Machine, Op, Script},
         value::Value,
     };
@@ -6209,7 +6209,7 @@ fn get_placeable_popup_text(
         Op::Const(under),
         object(o),
         Op::Action {
-            command: crate::scripting::commands::GET_PLACEABLE_POPUP_TEXT,
+            command: crate::scripting::commands::names::GET_PLACEABLE_POPUP_TEXT,
             args: 1,
         },
         Op::Retn,
@@ -6344,7 +6344,7 @@ fn get_plot_reward_id(under: i32, plot: &str, flag: i32) -> Vec<Value> {
         int(flag),
         s(plot),
         Op::Action {
-            command: crate::scripting::commands::GET_PLOT_FLAG_REWARD_ID,
+            command: crate::scripting::commands::names::GET_PLOT_FLAG_REWARD_ID,
             args: 2,
         },
         Op::Retn,
@@ -6496,7 +6496,7 @@ fn get_placeable_popup_text_0x0065f2e0_pops_one_object_and_pushes_one_string() {
 mod pooled_creature {
     use crate::game::commands::Location;
     use crate::math::Vec3;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
     use crate::test_support::world;
     use crate::world::state::object::ObjectType;
 
@@ -6504,7 +6504,7 @@ mod pooled_creature {
     fn pooled_world() -> (crate::world::World, u32, u32) {
         let (mut w, area) = world();
         let hero = w.hero();
-        crate::game::party::selection::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
+        crate::game::party::selection::select(&mut crate::scripting::commands::Functions::new(&mut w), hero, false);
         let id = w.add(
             ObjectType::Creature,
             "pool_hurlock0",
@@ -7235,7 +7235,7 @@ fn get_placeable_auto_remove_key(world: &mut World, o: u32) -> Vec<Value> {
         vec![
             object(o),
             Op::Action {
-                command: crate::scripting::commands::GET_PLACEABLE_AUTO_REMOVE_KEY,
+                command: crate::scripting::commands::names::GET_PLACEABLE_AUTO_REMOVE_KEY,
                 args: 1,
             },
         ],
@@ -7307,7 +7307,7 @@ fn get_placeable_key_required(world: &mut World, o: u32) -> Vec<Value> {
         vec![
             object(o),
             Op::Action {
-                command: crate::scripting::commands::GET_PLACEABLE_KEY_REQUIRED,
+                command: crate::scripting::commands::names::GET_PLACEABLE_KEY_REQUIRED,
                 args: 1,
             },
         ],
@@ -7376,7 +7376,7 @@ fn get_placeable_key_tag(world: &mut World, o: u32) -> Vec<Value> {
         vec![
             object(o),
             Op::Action {
-                command: crate::scripting::commands::GET_PLACEABLE_KEY_TAG,
+                command: crate::scripting::commands::names::GET_PLACEABLE_KEY_TAG,
                 args: 1,
             },
         ],
@@ -7432,7 +7432,7 @@ fn get_placeable_pick_lock_level(world: &mut World, o: u32) -> Vec<Value> {
         vec![
             object(o),
             Op::Action {
-                command: crate::scripting::commands::GET_PLACEABLE_PICK_LOCK_LEVEL,
+                command: crate::scripting::commands::names::GET_PLACEABLE_PICK_LOCK_LEVEL,
                 args: 1,
             },
         ],
@@ -7505,7 +7505,7 @@ fn get_placeable_treasure_rank(world: &mut World, o: u32) -> Vec<Value> {
         vec![
             object(o),
             Op::Action {
-                command: crate::scripting::commands::GET_PLACEABLE_TREASURE_RANK,
+                command: crate::scripting::commands::names::GET_PLACEABLE_TREASURE_RANK,
                 args: 1,
             },
         ],
@@ -7575,7 +7575,7 @@ fn get_placeable_treasure_category(world: &mut World, o: u32) -> Vec<Value> {
         vec![
             object(o),
             Op::Action {
-                command: crate::scripting::commands::GET_PLACEABLE_TREASURE_CATEGORY,
+                command: crate::scripting::commands::names::GET_PLACEABLE_TREASURE_CATEGORY,
                 args: 1,
             },
         ],

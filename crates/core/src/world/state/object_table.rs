@@ -261,8 +261,8 @@ impl World {
                 .get(&id)
                 .is_some_and(|o| self.objects.get(&o.area).is_some_and(|a| a.kind == ObjectType::Area));
         if in_area {
-            crate::game::commands::functions::remove_from_area(
-                &mut crate::scripting::functions::Functions::new(self),
+            crate::game::commands::script_commands::remove_from_area(
+                &mut crate::scripting::commands::Functions::new(self),
                 id,
             ); // CALL 0x006BB143
         }

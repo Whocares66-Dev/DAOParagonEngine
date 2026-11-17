@@ -29,7 +29,7 @@ use daolib_sys::save::{
 use paragon_core::game::effects::EffectData;
 use paragon_core::game::items::saved::Holding;
 use paragon_core::gui::GameMode;
-use paragon_core::scripting::functions::Functions;
+use paragon_core::scripting::commands::Functions;
 use paragon_core::world::World;
 use paragon_core::world::area::template_name;
 use paragon_core::world::state::object::ObjectType;
@@ -2001,7 +2001,7 @@ pub fn aoe_of(o: &paragon_core::world::state::object::Object) -> Option<daolib_s
 /// `LinkedToObject`). The creatures inside are found by their next crossing (`creatures_moved`), each sent ENTER again,
 /// as nothing kept them.
 pub fn restore_aoe(
-    functions: &mut paragon_core::scripting::functions::Functions<'_>,
+    functions: &mut paragon_core::scripting::commands::Functions<'_>,
     area: u32,
     s: &daolib_sys::save::SavedAoe,
 ) -> u32 {
@@ -3312,7 +3312,7 @@ mod tests {
         );
         // Greyed on the current bar (1): the has-item test, first of CanUseAbility's, whatever the tables.
         let usable = {
-            let mut f = paragon_core::scripting::functions::Functions::new(&mut world);
+            let mut f = paragon_core::scripting::commands::Functions::new(&mut world);
             f.data = Some(&ItemAbility);
             paragon_core::gui::quickbar::quickslot_usable(&mut f, hero, 7, None)
         };

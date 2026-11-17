@@ -3,8 +3,8 @@
 use crate::game::combat::ability::{Flight, PROJECTILES_TABLE};
 use crate::game::combat::attack::{Flying, Struck};
 use crate::math::Vec3;
+use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
-use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -829,7 +829,7 @@ mod tests {
         ops.extend([
             Op::Const(Value::Int(ROW)),
             Op::Action {
-                command: crate::scripting::commands::FIRE_PROJECTILE,
+                command: crate::scripting::commands::names::FIRE_PROJECTILE,
                 args: 6,
             },
             Op::Retn,

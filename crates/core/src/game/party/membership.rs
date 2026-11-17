@@ -9,7 +9,7 @@ use crate::game::party::item_abilities;
 use crate::game::party::names;
 use crate::game::party::selection::controlled;
 use crate::game::party::selection::set_selection;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -730,14 +730,14 @@ mod tests {
     use crate::game::party::tests_support::non_party_followers;
     use crate::game::party::tests_support::tagged_follower;
     use crate::math::Vec3;
-    use crate::scripting::commands::ADD_NON_PARTY_FOLLOWER;
-    use crate::scripting::commands::ADD_TO_PARTY;
-    use crate::scripting::commands::GET_FOLLOWER_STATE;
-    use crate::scripting::commands::GET_NUM_TACTICS;
-    use crate::scripting::commands::REMOVE_FROM_PARTY;
-    use crate::scripting::commands::REMOVE_NON_PARTY_FOLLOWER;
-    use crate::scripting::commands::SET_FOLLOWER_STATE;
-    use crate::scripting::commands::SET_PARTY_LEADER;
+    use crate::scripting::commands::names::ADD_NON_PARTY_FOLLOWER;
+    use crate::scripting::commands::names::ADD_TO_PARTY;
+    use crate::scripting::commands::names::GET_FOLLOWER_STATE;
+    use crate::scripting::commands::names::GET_NUM_TACTICS;
+    use crate::scripting::commands::names::REMOVE_FROM_PARTY;
+    use crate::scripting::commands::names::REMOVE_NON_PARTY_FOLLOWER;
+    use crate::scripting::commands::names::SET_FOLLOWER_STATE;
+    use crate::scripting::commands::names::SET_PARTY_LEADER;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;
 
@@ -2448,7 +2448,7 @@ mod tests {
     fn set_party_leader_0x00636180_reorders_the_stored_active_list_once() {
         use crate::game::party::membership::members_in_order;
         use crate::game::party::membership::restore_follower_state;
-        use crate::scripting::commands::SET_PARTY_LEADER;
+        use crate::scripting::commands::names::SET_PARTY_LEADER;
         use crate::scripting::value::Value::Object as O;
         use crate::test_support::{call, creature, world};
         let (mut w, area) = world();
@@ -2829,8 +2829,8 @@ mod party_tests {
     use crate::game::party::membership::set_follower_state;
     use crate::game::party::tests_support::party_of;
     use crate::math::Vec3;
-    use crate::scripting::commands::ADD_NON_PARTY_FOLLOWER;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
+    use crate::scripting::commands::names::ADD_NON_PARTY_FOLLOWER;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;

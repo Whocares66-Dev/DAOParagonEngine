@@ -639,7 +639,7 @@ mod tests {
             world: &mut crate::world::World,
             creature: u32,
         ) -> Option<crate::conversation::ReleaseShown> {
-            crate::scripting::functions::Functions::new(world).release_look_at(creature, None)
+            crate::scripting::commands::Functions::new(world).release_look_at(creature, None)
         }
         fn deliver_now(
             &mut self,
@@ -647,7 +647,7 @@ mod tests {
             receiver: u32,
             event: crate::scripting::events::EventData,
         ) {
-            crate::scripting::functions::Functions::new(world).run_event_script(receiver, event);
+            crate::scripting::commands::Functions::new(world).run_event_script(receiver, event);
         }
     }
 

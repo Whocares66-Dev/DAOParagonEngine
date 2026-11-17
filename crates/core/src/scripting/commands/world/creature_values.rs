@@ -1,0 +1,145 @@
+//! The script commands' handlers of a creature's name, appearance, gore, death and properties, each a slot of the exe's `CVirtualMachineCommands` table.
+
+use crate::scripting::commands::Functions;
+use crate::scripting::machine::Machine;
+use crate::scripting::value::Value;
+use crate::world::state::object::ObjectType;
+use std::sync::Arc;
+
+impl Functions<'_> {
+    // SetCreaturesGlobalMaxTimeBeforeDecay (0x00665630): the engine's global, stored as given (decay.rs).
+    pub(super) fn set_creatures_global_max_time_before_decay(&mut self, m: &mut Machine) -> Result<(), String> {
+        self.world.decay.total_ms = f64::from(m.pop_int()?);
+        Ok(())
+    }
+
+    pub(super) fn get_appearance_type(&mut self, m: &mut Machine) -> Result<(), String> {
+        // GetAppearanceType (0x0065D6D0, DAOLib dev/script_commands/bio_appearance.md): a
+        // creature's apr_base row, a placeable's placeable_types row, each a u16; -1 for
+        // anything else and no object.
+        let o = m.pop_object()?;
+        let v = self.world.get(o).map_or(-1, |o| match o.kind {
+            ObjectType::Creature | ObjectType::Placeable => o.appearance & 0xFFFF,
+            _ => -1,
+        });
+        m.push(Value::Int(v));
+        Ok(())
+    }
+
+    // GetName 0x0066BBA0: handler (DAOLib dev/script_commands)
+    pub(super) fn get_name(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?; // CALL StackPopObject at 0x0066BBF2
+        // The talk table's text of the name's strref, where it has one with text.
+        let text = |x: &crate::world::state::object::Object| {
+            let strref = x.state.get("name_strref").copied().filter(|&id| id >= 0);
+            strref.and_then(|id| self.data.and_then(|d| d.string(id)))
+        };
+        // The id is tried as an object (`GetObjectById` 0x005D5BE0 at 0x0066BC1D), then as an area
+        // (`GetAreaById` 0x005D5960 at 0x0066BC4F), then as the module (`GetModuleById` 0x005D5910 at 0x0066BC7A);
+        // none of them (the party, an id naming nothing) leaves the empty string the handler began with
+        // (0x0066BBDA).
+        let name = match self.world.get(o) {
+            // `LocString::GetText` of the name attribute (+0xD4): the text SetName gave, else the talk table's text
+            // of the strref SetLocName gave (`state["name_strref"]`); the tag stands in for a name with neither: the
+            // object's template name is kept apart from the object (#169).
+            Some(x) if x.kind.is_object() => x
+                .strings
+                .get("name")
+                .cloned()
+                .unwrap_or_else(|| text(x).unwrap_or_else(|| x.tag.clone())),
+            // An area answers its LocString at +0x158 alone (0x0066BC58), whose default text is empty.
+            Some(x) if x.kind == ObjectType::Area => text(x).unwrap_or_default(),
+            // The module answers its name (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, at 0x0066BC8A).
+            Some(x) if x.kind == ObjectType::Module => self.world.module_name.clone(),
+            _ => String::new(),
+        };
+        m.push(Value::String(Arc::from(name))); // CALL StackPushString at 0x0066BCB7
+        Ok(())
+    }
+
+    pub(super) fn get_creature_gore_level(&mut self, m: &mut Machine) -> Result<(), String> {
+        // GetCreatureGoreLevel (0x0065D5D0, bio_appearance.md): a creature's gore (its
+        // appearance's +0x180); 0.0 for anything else. The exe answers 0.0 when the gore option is off:
+        // the option is `ShowGore`, the client options' byte at +0x88 (`[0x00C32938]+0x88` read by
+        // 0x00838210; registered with the id 0x4F7C9 just before `ShowTutorials`, +0x98: [I], strong;
+        // bio_appearance.md): the host's `interface.show_gore`.
+        let o = m.pop_object()?;
+        let v = self.world.gore_level(o);
+        m.push(Value::Float(v));
+        Ok(())
+    }
+
+    pub(super) fn set_creature_gore_level(&mut self, m: &mut Machine) -> Result<(), String> {
+        // SetCreatureGoreLevel (0x0065D650, bio_appearance.md): on a creature, within 0
+        // and 1 (CAppearance::SetGore stores 1.0 for a NaN, 0x0065D6AD: its compare is unordered); the model's
+        // blood is the host's to draw from it.
+        let o = m.pop_object()?;
+        let g = m.pop_float()?;
+        if let Some(o) = self.world.get_mut(o) {
+            o.set_gore(g); // CALL 0x00747C40 in 0x0065D650
+        }
+        Ok(())
+    }
+
+    pub(super) fn is_dead(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        // IsDead (0x0065A3A0 -> 0x00695300): the slot +0x120's health, GetHealth's, at or
+        // below 0; an invalid object, 0. There is no dead flag.
+        self.property_rows();
+        m.push(Value::Int(self.world.is_dead(o).into()));
+        Ok(())
+    }
+
+    pub(super) fn get_creature_property(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let property = m.pop_int()?;
+        let kind = m.pop_int()?;
+        // GetCreatureProperty (over 0x0066CF60): the result starts at -1.0 and only a creature (0x0066CFC3)
+        // and a kind of 1 to 4 (0x0066CFE9) write it, with the total worked out as the engine does (properties.rs).
+        let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
+        let known_kind = (1..=4).contains(&kind); // 0x0066CF60
+        let v = if creature && known_kind {
+            self.property(o, property, kind).unwrap_or(-1.0)
+        } else {
+            -1.0
+        };
+        m.push(Value::Float(v));
+        Ok(())
+    }
+
+    pub(super) fn get_creature_property_type(&mut self, m: &mut Machine) -> Result<(), String> {
+        // GetCreaturePropertyType (0x0066D120, over ForScript_GetCreaturePropertyType 0x0066C770: ids below 1000 the creature's own store, 1000 to 1999 a second one, 2000 and up the party's, the property object's class answering): the
+        // class of the property object the creature's store built from properties.gda's
+        // Type (PROPERTY_TYPE_*: attribute 1, simple 2, depletable 3, derived 4);
+        // 0 for anything not a creature or a property the store has not (properties.rs's
+        // rows; none with no tables at hand).
+        let o = m.pop_object()?;
+        let property = m.pop_int()?;
+        let creature = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
+        let rows = self.property_rows();
+        let v = match rows.get(&property).map(|r| r.kind) {
+            Some(_) if !creature => 0,
+            Some(kind) => crate::world::properties::kind_id(kind),
+            None => 0,
+        };
+        m.push(Value::Int(v));
+        Ok(())
+    }
+
+    // SetCreatureProperty 0x00669890: handler (DAOLib dev/script_commands)
+    pub(super) fn set_creature_property(&mut self, m: &mut Machine) -> Result<(), String> {
+        use crate::world::properties::{MODIFIER, TOTAL};
+        let o = m.pop_object()?;
+        let property = m.pop_int()?;
+        let value = m.pop_float()?;
+        let kind = m.pop_int()?;
+        // Only a creature (`GetCreatureById` 0x005D58C0, the JZ at 0x00669907) and a kind of 1 to 4 (the jump
+        // table's bound, `ADD EAX,-1; CMP EAX,3; JA` at 0x00669923) reach a setter: TOTAL and BASE `SetBase`, CURRENT
+        // `SetCurrent`, MODIFIER `SetModifier`. Anything else writes nothing and notifies nothing.
+        let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
+        if creature && (TOTAL..=MODIFIER).contains(&kind) {
+            self.set_property(o, property, kind, value);
+        }
+        Ok(())
+    }
+}

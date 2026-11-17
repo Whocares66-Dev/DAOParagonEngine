@@ -1,0 +1,156 @@
+//! SetObjectActive's handler, a slot of the exe's `CVirtualMachineCommands` table.
+
+use crate::scripting::commands::Functions;
+use crate::scripting::machine::Machine;
+use crate::world::state::object::ObjectType;
+
+impl Functions<'_> {
+    // COMMAND_SETACTIVE (140: `00676068 PUSH 0x6618b0 / PUSH 0x8c` in InitializeCommands 0x00675210), 0x006618B0.
+    pub(super) fn set_object_active(&mut self, m: &mut Machine) -> Result<(), String> {
+        // SetObjectActive(oObject, bActive, nAnimation = 0, nVFX = 0). A disabled object's commands are cleared, as
+        // script.ldf says. The object's top effect animation priority is read first (0x006618B0 calls
+        // `GetTopEffectAnimationPriority` 0x0079F270): above 0 it skips the clip, the Wait and the vfx.
+        let o = m.pop_object()?;
+        let active = m.pop_int()? != 0;
+        let animation = m.pop_int()?;
+        let vfx = m.pop_int()?;
+        // `GetObjectById` (0x005D5BE0, called at 0x00661958): an area, the module or the party answers null as no
+        // object does, and nothing is done (0x00661961): `World::object`.
+        let Some(object) = self.world.object(o) else {
+            return Ok(());
+        };
+        let (kind, appearance, gender, is_active, pending) = (
+            object.kind,
+            object.appearance,
+            object.state.get("gender").copied().unwrap_or(1),
+            object.is_active(), // slot 0x6C, called at 0x00661992 (activate) and 0x00661A91 (deactivate)
+            object.deactivating,
+        );
+        // GetTopEffectAnimationPriority, called at 0x00661977.
+        let priority = crate::game::effects::animation::top_animation_effect(object) // 0x00661977
+            .map_or(0, crate::game::effects::animation::animation_priority); // 0x00661977
+        let animated = animation != 0 && priority <= 0; // 0x006619C3/0x006619CB, 0x00661AA0/0x00661AA8
+        // `CCCreature::AnimationLength` (0x00694E50, called at 0x00661A0F and 0x00661B9E): the clip's whole
+        // milliseconds, of the host's length in seconds (`crate::animation::animation_length`).
+        let length_ms = self
+            .data
+            .and_then(|d| d.animation_length(appearance, gender, animation))
+            .map(|s| crate::animation::animation_length(true, animation, Some(s), false));
+        if active {
+            // Slot 0x6C (IsActive) true: nothing is done (0x00661996).
+            if is_active {
+                return Ok(());
+            }
+            // The pending animated deactivation (+0x421) is ended by clearing every command first (0x006619A2).
+            if pending {
+                self.world.clear_all_commands_with(o, true, true); // ClearAllCommands(1, 1) called at 0x006619AA
+            }
+            self.set_active(o, true); // slot 0x140(1), with the tables: a creature's activation snaps it
+            // The clip is for the host to play at once (`World::appear_clips`, slot 0xB0), and a STATIC Wait of the
+            // clip's milliseconds less their blend (`Animation::BlendLength` 0x00694FE0 with the code -2.0 at
+            // 0x00AFF63C, called at 0x00661A23: a fifth, in whole ms) is queued at the front (DAOLib dev/PARTY.md
+            // "Activating with an animation queues a Wait"): the Harrowing's wisps wait 2.64 s, the demon 3.333 s,
+            // which holds the creature's AI.
+            // Left: the exe plays the clip and queues the Wait on any CCObject; Paragon on a creature only, as
+            // `Data::animation_length` reads creature appearance rows and has no placeable's clip length. Left too:
+            // with no length from the host no Wait is queued, where the exe's `AnimationLength` answers 0 for an
+            // object with no animation object (0x00694E58) and queues a Wait of 0 ms, which holds nothing.
+            if animated && kind == ObjectType::Creature {
+                self.world.appear_clips.push((o, animation));
+                if let Some(ms) = length_ms {
+                    let wait_ms =
+                        ms - crate::game::performing::blend_length(ms, crate::game::performing::BLEND_CODE_FIFTH); // SUB EDI, EAX at 0x00661A28
+                    let wait = crate::game::commands::CommandData {
+                        kind: crate::game::commands::WAIT,
+                        floats: vec![wait_ms as f32 / crate::ai::ai_slice::MS_PER_SECOND],
+                        is_static: true,
+                        ..crate::game::commands::CommandData::default()
+                    };
+                    crate::game::commands::queue::queue_new_command(self, o, wait, -1, true); // QueueCommand(wait, 1, -1) called at 0x00661A79
+                }
+            }
+        } else {
+            // Slot 0x6C false while deactivating: nothing is done (0x00661A95).
+            if !is_active {
+                return Ok(());
+            }
+            if animated {
+                // A command of type 0xE (PlayAnimation) with the animation, static, queued at the front; the
+                // pending-deactivation byte +0x421 set and the object made non-interactive (0x00661AA8). The
+                // object goes inactive when that command ends (`PlayAnimationEnd` 0x00746E80 calls slot 0x140(0)
+                // once +0x421 was set: `World::command_ended`).
+                let play = crate::game::commands::CommandData {
+                    kind: crate::game::commands::PLAY_ANIMATION,
+                    ints: vec![animation],
+                    is_static: true,
+                    ..crate::game::commands::CommandData::default()
+                };
+                crate::game::commands::queue::queue_new_command(self, o, play, -1, true); // QueueCommand(play, 1, -1) called at 0x00661B16
+                if let Some(x) = self.world.get_mut(o) {
+                    x.deactivating = true;
+                }
+                self.set_object_interactive(o, false); // SetObjectInteractive(0), 0x0069BA70
+            } else {
+                // A creature in the active party is not deactivated: CCCreature's SetActive(false) (0x006B5D90) only
+                // clears its +0x421 when IsFollower (0x00631830) holds it (0x006B5D9C-0x006B5DC6, DAOLib
+                // dev/PARTY.md), so it stays active with its commands.
+                self.set_active(o, false); // slot 0x140(0), called at 0x00661B40
+            }
+        }
+        // The visual effect, for either path where an animation was given and no effect animation outranks it
+        // (0x00661B42): a type-4 effect for the clip's whole milliseconds (duration type 2, the ms into +0x2C at
+        // 0x00661BC2), its creator the object itself (0x0079F410 at 0x00661BCB), on the object. Paragon needs the
+        // clip's length from the host's tables; without it none is made.
+        if vfx != 0
+            && animated
+            && let Some(ms) = length_ms
+        {
+            // Duration type 2, 0x00661B99 in 0x006618B0, the effect type 4 made at 0x00661B7A.
+            let seconds = ms as f32 / crate::ai::ai_slice::MS_PER_SECOND;
+            crate::game::effects::apply_visual_effect(self, o, vfx, 2, seconds, 0); // 0x006618B0: 0x00661B7A
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::math::Vec3;
+
+    use crate::scripting::commands::world::tests_support::tests::DEACTIVATE_ANIMATION;
+    use crate::scripting::value::Value;
+    use crate::test_support::{creature, world};
+
+    /// SetObjectActive(o, FALSE, animation) that plays its animation makes the object non-interactive through
+    /// `CCObject::SetObjectInteractive(0)` (0x0069BA70, from 0x00661AA8), the whole function: with the byte clear no slot 0x94
+    /// answers yes, so the object's interactive marker (its innate type 2 effects) is ended (`RemoveInnateType2Effects`
+    /// 0x0069B830) and no script or player sees it on an object that is going away.
+    #[test]
+    fn set_object_active_0x006618b0_an_animated_deactivation_ends_the_interactive_marker() {
+        use crate::scripting::commands::names::SET_OBJECT_ACTIVE;
+        const MARKER: i32 = crate::game::combat::INTERACTIVE_EFFECT_TYPE;
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().effects = vec![crate::game::effects::EffectData {
+            id: 1,
+            kind: MARKER,
+            duration_type: crate::game::effects::DURATION_INNATE,
+            ..Default::default()
+        }]
+        .into();
+        let args = [
+            Value::Object(c),
+            Value::Int(0),
+            Value::Int(DEACTIVATE_ANIMATION),
+            Value::Int(0),
+        ];
+        crate::test_support::call(&mut w, c, SET_OBJECT_ACTIVE, &args);
+        let o = w.get(c).unwrap();
+        assert!(o.deactivating, "the animation plays");
+        assert_eq!(o.state["interactive"], 0);
+        assert!(
+            o.effects.iter().all(|e| e.kind != MARKER || e.invalid),
+            "the marker ended"
+        );
+    }
+}

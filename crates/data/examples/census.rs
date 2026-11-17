@@ -5,8 +5,8 @@
 //! where the machine has them, and every call whose argument count is not the machine's.
 use daolib_sys::{Index, Ncs};
 use paragon_core::scripting::{
+    commands::arity_of,
     decode::{Fields, op_of},
-    functions::arity_of,
     machine::Op,
 };
 use std::collections::HashMap;

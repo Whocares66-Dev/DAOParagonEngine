@@ -3,7 +3,7 @@
 use crate::ai::ai_level::update_ai_level;
 use crate::game::party::membership::ACTIVE;
 use crate::game::party::membership::in_pool;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::World;
 
 /// `CCCreature::RestoreState` (vtable +0x158, 0x006A8AC0), run after a creature's load from a template (`CCPlayer::

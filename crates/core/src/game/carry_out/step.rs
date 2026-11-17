@@ -44,7 +44,7 @@ use crate::game::commands::interact::{self, AfterWalk};
 use crate::game::performing::{run_flag, runs};
 use crate::game::sync::Placement;
 use crate::math::{Vec2, Vec3};
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::placement::SafeProbe;
 use crate::world::state::object::Object;

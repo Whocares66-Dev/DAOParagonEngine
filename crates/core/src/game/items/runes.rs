@@ -36,7 +36,7 @@
 //! An item in a backpack or in the other weapon set has no wearer, so a rune put in it changes no effects.
 
 use super::{BITM_BASE, MATERIAL_RULES, MATERIAL_TYPES, NO_ALERT, NO_CAN_ADD};
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 
 /// The item variable the slot count asks first (the well-known id 13, above).

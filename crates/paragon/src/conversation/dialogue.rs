@@ -2708,7 +2708,7 @@ mod tests {
             world: &mut paragon_core::world::World,
             creature: u32,
         ) -> Option<rules::ReleaseShown> {
-            paragon_core::scripting::functions::Functions::new(world).release_look_at(creature, None)
+            paragon_core::scripting::commands::Functions::new(world).release_look_at(creature, None)
         }
 
         fn deliver_now(
@@ -2717,7 +2717,7 @@ mod tests {
             receiver: u32,
             event: paragon_core::scripting::events::EventData,
         ) {
-            paragon_core::scripting::functions::Functions::new(world).run_event_script(receiver, event);
+            paragon_core::scripting::commands::Functions::new(world).run_event_script(receiver, event);
         }
     }
 

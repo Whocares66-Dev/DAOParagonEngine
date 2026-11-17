@@ -268,7 +268,7 @@ impl Abilities<'_> {
         self.trace.push(line);
     }
 
-    fn with<T>(&mut self, call: impl FnOnce(&mut paragon_core::scripting::functions::Functions<'_>) -> T) -> T {
+    fn with<T>(&mut self, call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T) -> T {
         with_functions(self.world, self.install, self.cache, self.talks, call)
     }
 
@@ -276,7 +276,7 @@ impl Abilities<'_> {
     fn hosted<T>(
         &mut self,
         body: &mut Caster<'_>,
-        rule: impl FnOnce(&mut paragon_core::scripting::functions::Functions<'_>, &mut Host<'_, '_, ()>) -> T,
+        rule: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>, &mut Host<'_, '_, ()>) -> T,
     ) -> T {
         let mut host = Host {
             ground: self.ground,
@@ -520,7 +520,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
 
     fn ranged_goal(
         &mut self,
-        f: &mut paragon_core::scripting::functions::Functions<'_>,
+        f: &mut paragon_core::scripting::commands::Functions<'_>,
         object: u32,
         here: CoreVec2,
         place: CoreVec3,

@@ -167,7 +167,7 @@ impl World {
         self.queue = kept;
         for (target, q, ..) in due {
             if q.event.kind == 0x10 && self.get(target).is_some_and(|o| o.kind == ObjectType::Item) {
-                crate::scripting::functions::Functions::new(self).consume_one(target);
+                crate::scripting::commands::Functions::new(self).consume_one(target);
             }
         }
     }
@@ -200,12 +200,12 @@ impl World {
         }
         let Some(area) = self.area(receiver) else { return };
         let place = Vec3::from_array(std::array::from_fn(float));
-        crate::game::commands::functions::set_location(
-            &mut crate::scripting::functions::Functions::new(self),
+        crate::game::commands::script_commands::set_location(
+            &mut crate::scripting::commands::Functions::new(self),
             mover,
             area,
             place,
-            crate::game::commands::functions::SET_LOCATION_MODE_MOVE,
+            crate::game::commands::script_commands::SET_LOCATION_MODE_MOVE,
         );
     }
 
@@ -546,7 +546,7 @@ impl World {
             match self.next_due_event()? {
                 Due::Handled => {}
                 Due::AreaOfEffectDestroy(aoe) => {
-                    crate::scripting::functions::Functions::new(self).area_of_effect_destroy_event(aoe);
+                    crate::scripting::commands::Functions::new(self).area_of_effect_destroy_event(aoe);
                 }
                 Due::Script(to, queued) => return Some((to, *queued)),
             }

@@ -509,8 +509,8 @@ mod tests {
 
     /// SetLocation (0x00696F90) with `area` and `mode`, which takes the object out of its area through its class's slot 0xFC.
     fn set_location(world: &mut crate::world::World, id: u32, area: u32, mode: i32) {
-        crate::game::commands::functions::set_location(
-            &mut crate::scripting::functions::Functions::new(world),
+        crate::game::commands::script_commands::set_location(
+            &mut crate::scripting::commands::Functions::new(world),
             id,
             area,
             Vec3::new(3.0, 4.0, 1.0),
@@ -529,7 +529,7 @@ mod tests {
             &mut world,
             id,
             crate::scripting::value::OBJECT_INVALID,
-            crate::game::commands::functions::SET_LOCATION_MODE_MOVE,
+            crate::game::commands::script_commands::SET_LOCATION_MODE_MOVE,
         );
         assert_eq!(walk_patch_stamp(world.get(id).unwrap(), || false), None);
     }
@@ -553,7 +553,7 @@ mod tests {
             &mut world,
             id,
             crate::scripting::value::OBJECT_INVALID,
-            crate::game::commands::functions::SET_LOCATION_MODE_MOVE,
+            crate::game::commands::script_commands::SET_LOCATION_MODE_MOVE,
         );
         assert_eq!(walk_patch_stamp(world.get(id).unwrap(), || false), None);
     }
@@ -568,7 +568,7 @@ mod tests {
             &mut world,
             id,
             crate::scripting::value::OBJECT_INVALID,
-            crate::game::commands::functions::SET_LOCATION_MODE_MOVE,
+            crate::game::commands::script_commands::SET_LOCATION_MODE_MOVE,
         );
         let o = world.get(id).unwrap();
         assert!(o.active);
@@ -586,7 +586,7 @@ mod tests {
             &mut world,
             id,
             crate::scripting::value::OBJECT_INVALID,
-            crate::game::commands::functions::SET_LOCATION_MODE_MOVE,
+            crate::game::commands::script_commands::SET_LOCATION_MODE_MOVE,
         );
         assert_eq!(world.get(id).unwrap().area, crate::scripting::value::OBJECT_INVALID);
     }
@@ -602,7 +602,7 @@ mod tests {
             &mut world,
             id,
             crate::scripting::value::OBJECT_INVALID,
-            crate::game::commands::functions::SET_LOCATION_MODE_MOVE,
+            crate::game::commands::script_commands::SET_LOCATION_MODE_MOVE,
         );
         let o = world.get(id).unwrap();
         assert_eq!(o.area, crate::scripting::value::OBJECT_INVALID);
@@ -619,7 +619,7 @@ mod tests {
             &mut world,
             id,
             area,
-            crate::game::commands::functions::SET_LOCATION_MODE_READD,
+            crate::game::commands::script_commands::SET_LOCATION_MODE_READD,
         );
         let o = world.get(id).unwrap();
         assert_eq!(o.area, area);

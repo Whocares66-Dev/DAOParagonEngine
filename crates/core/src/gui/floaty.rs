@@ -3987,7 +3987,7 @@ mod tests {
         crate::game::combat::tests::call(
             &mut h.w,
             hero,
-            crate::scripting::commands::DISPLAY_FLOATY_MESSAGE,
+            crate::scripting::commands::names::DISPLAY_FLOATY_MESSAGE,
             &args,
         );
         let requests = std::mem::take(&mut h.w.interface.floaties);
@@ -4136,7 +4136,7 @@ mod tests {
         crate::game::combat::tests::call(
             &mut h.w,
             hero,
-            crate::scripting::commands::SIGNAL_DAMAGE,
+            crate::scripting::commands::names::SIGNAL_DAMAGE,
             &[Value::Object(damager), Value::Object(target)],
         );
         let requests = std::mem::take(&mut h.w.interface.floaties);

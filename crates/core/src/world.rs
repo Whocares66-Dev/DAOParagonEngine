@@ -151,7 +151,7 @@ pub struct World {
     /// with what it changed to, since the host last took them: it stores their update throttles' wake-up value for a show and 0
     /// for a hide (+0xD00, [`crate::game::creature_throttle::UpdateThrottle`]).
     pub visible_changed: Vec<(u32, bool)>,
-    /// The creatures whose location was set ([`crate::scripting::functions::Functions::set_location`]: `CCCreature::SetLocation` 0x006B6BC0, which the
+    /// The creatures whose location was set ([`crate::scripting::commands::Functions::set_location`]: `CCCreature::SetLocation` 0x006B6BC0, which the
     /// script's SetLocation, CreateObject and JumpToLocation go through) since the host last took them: it places their
     /// selection ring again (0x006B6DE3).
     pub located: Vec<u32>,

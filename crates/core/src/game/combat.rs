@@ -11,11 +11,11 @@ pub mod attack;
 pub(crate) mod body_bag;
 pub mod deathblow;
 pub mod decay;
-pub(crate) mod functions;
 pub mod melee_ring;
 pub mod modal;
 pub mod perception;
 pub mod projectile_manager;
+pub(crate) mod script_commands;
 pub mod tactics;
 pub(crate) mod threat;
 
@@ -25,7 +25,7 @@ pub(crate) mod tests;
 use std::collections::{BTreeMap, HashMap};
 use tactics::Tactic;
 
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -40,7 +40,7 @@ pub const MANA_STAMINA: i32 = 8;
 const MANA_STAM_DEPLETED: i32 = 64;
 
 /// The int[] and object[] type bytes.
-const INTS: u8 = 0x40;
+pub(crate) const INTS: u8 = 0x40;
 pub(crate) const OBJECTS: u8 = 0x43;
 
 /// A creature's cast record as `SetAbilityResult` fills it (the exe's 0x50-byte record behind
@@ -803,7 +803,7 @@ impl Functions<'_> {
         }
     }
 
-    fn creature_data(&self, o: u32) -> Option<&CreatureData> {
+    pub(crate) fn creature_data(&self, o: u32) -> Option<&CreatureData> {
         self.world.get(o).map(|o| &o.creature)
     }
 
@@ -813,14 +813,14 @@ impl Functions<'_> {
 
     /// A creature's own data; none for any other object (the exe's handlers find the creature
     /// with `GetCreatureById`, null for anything else).
-    fn creature_only_mut(&mut self, o: u32) -> Option<&mut CreatureData> {
+    pub(crate) fn creature_only_mut(&mut self, o: u32) -> Option<&mut CreatureData> {
         self.world
             .get_mut(o)
             .filter(|o| o.kind == ObjectType::Creature)
             .map(|o| &mut o.creature)
     }
 
-    fn is_creature(&self, o: u32) -> bool {
+    pub(crate) fn is_creature(&self, o: u32) -> bool {
         self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
     }
 
@@ -907,7 +907,7 @@ impl Functions<'_> {
     /// Whether a creature meets an ability's use conditions, as `ScriptBackend::ForScript_CanUseConditionedAbility`
     /// 0x0071C310 tests them for CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): [`use_conditions`]
     /// passed.
-    fn conditions_met(&mut self, o: u32, ability: i32, asked: i32) -> bool {
+    pub(crate) fn conditions_met(&mut self, o: u32, ability: i32, asked: i32) -> bool {
         let rows = self.property_rows();
         use_conditions(self.world, self.data, &rows, o, ability, asked).0
     }

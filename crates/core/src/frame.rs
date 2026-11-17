@@ -34,8 +34,8 @@
 
 use crate::game::combat::perception::PerceptionFrame;
 use crate::math::Vec2;
+use crate::scripting::commands::Functions;
 use crate::scripting::events::Dispatched;
-use crate::scripting::functions::Functions;
 use crate::world::World;
 
 /// What the creatures' updates ask of the host: its level's rooms, sight and walk grid, and its animation.
@@ -698,7 +698,7 @@ mod tests {
     /// and the command ends after it, in the same update.
     #[test]
     fn update_0x0074da40_the_effects_end_before_the_finished_command_does() {
-        use crate::scripting::commands::{GET_COMMAND_TYPE, GET_CURRENT_COMMAND, INT_TO_STRING, PRINT_STRING};
+        use crate::scripting::commands::names::{GET_COMMAND_TYPE, GET_CURRENT_COMMAND, INT_TO_STRING, PRINT_STRING};
         use crate::scripting::machine::{Op, Script};
         use crate::scripting::value::Value;
         use std::sync::Arc;
@@ -910,7 +910,7 @@ mod tests {
     /// REMOVE_EFFECT of an effect whose time is up runs while the command a past step finished is still the current one.
     #[test]
     fn update_0x00752b40_the_effects_end_before_the_finished_command_does() {
-        use crate::scripting::commands::{GET_COMMAND_TYPE, GET_CURRENT_COMMAND, INT_TO_STRING, PRINT_STRING};
+        use crate::scripting::commands::names::{GET_COMMAND_TYPE, GET_CURRENT_COMMAND, INT_TO_STRING, PRINT_STRING};
         use crate::scripting::machine::{Op, Script};
         use crate::scripting::value::Value;
         use std::sync::Arc;

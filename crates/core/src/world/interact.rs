@@ -4,8 +4,8 @@
 use crate::game::commands::CommandData;
 use crate::math::Vec2;
 use crate::math::Vec3;
+use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
-use crate::scripting::functions::Functions;
 use crate::world::state::object::Object;
 
 /// Whether a point is inside a trigger's outline (`CCTrigger::ContainsPoint` 0x00799130): the count of the outline's edges

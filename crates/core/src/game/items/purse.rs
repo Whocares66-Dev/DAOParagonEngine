@@ -1,7 +1,7 @@
 //! `Money`: whose purse a creature's money is.
 
 use crate::game::party::membership::is_creature;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 
 impl Functions<'_> {
     /// Whose money a creature's is: the party's purse (`Inventory`+0x28 of the party object) for a member

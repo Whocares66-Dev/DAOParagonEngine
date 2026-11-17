@@ -38,8 +38,8 @@ mod tests {
     use super::*;
     use crate::game::combat::tests::call;
     use crate::math::Vec3;
-    use crate::scripting::commands::ADD_CREATURE_MONEY;
-    use crate::scripting::commands::SET_CREATURE_MONEY;
+    use crate::scripting::commands::names::ADD_CREATURE_MONEY;
+    use crate::scripting::commands::names::SET_CREATURE_MONEY;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;
     use crate::world::state::object::ObjectType;

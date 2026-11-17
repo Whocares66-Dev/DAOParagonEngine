@@ -248,11 +248,11 @@ mod tests {
     use crate::game::party::tests_support::approving;
     use crate::gui::interface_queues::take_approval_notices;
     use crate::math::Vec3;
-    use crate::scripting::commands::ADJUST_FOLLOWER_APPROVAL;
-    use crate::scripting::commands::GET_FOLLOWER_APPROVAL;
-    use crate::scripting::commands::SET_FOLLOWER_APPROVAL_DESCRIPTION;
-    use crate::scripting::commands::SET_FOLLOWER_APPROVAL_ENABLED;
-    use crate::scripting::commands::SET_FOLLOWER_STATE;
+    use crate::scripting::commands::names::ADJUST_FOLLOWER_APPROVAL;
+    use crate::scripting::commands::names::GET_FOLLOWER_APPROVAL;
+    use crate::scripting::commands::names::SET_FOLLOWER_APPROVAL_DESCRIPTION;
+    use crate::scripting::commands::names::SET_FOLLOWER_APPROVAL_ENABLED;
+    use crate::scripting::commands::names::SET_FOLLOWER_STATE;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;

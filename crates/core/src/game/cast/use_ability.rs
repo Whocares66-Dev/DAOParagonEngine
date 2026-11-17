@@ -23,7 +23,7 @@ use crate::game::carrier::{Blend, CarrierHost, turn_to_face};
 use crate::game::performing::CASTS;
 use crate::game::swing::{AIM, AIM_LOOP, FIRE, NO_SPACE, WITHDRAW};
 use crate::math::Vec3;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::{
     game::commands::{
         ATTACK, CommandData, SUBACTION_ANIMATION, SUBACTION_CAST, SUBACTION_CONJURE, SUBACTION_PENDING, SUCCESSFUL,
@@ -1939,7 +1939,7 @@ mod tests {
                         Op::Const(Value::Int(crate::game::combat::ability::RESULT_SUCCESS)),
                         Op::SelfObject,
                         Op::Action {
-                            command: crate::scripting::commands::SET_COMMAND_RESULT,
+                            command: crate::scripting::commands::names::SET_COMMAND_RESULT,
                             args: 2,
                         },
                         Op::Retn,
@@ -1998,7 +1998,7 @@ mod tests {
                         Op::Const(Value::Int(self.0)),
                         Op::SelfObject,
                         Op::Action {
-                            command: crate::scripting::commands::SET_COMMAND_RESULT,
+                            command: crate::scripting::commands::names::SET_COMMAND_RESULT,
                             args: 2,
                         },
                         Op::Retn,

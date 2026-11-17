@@ -166,7 +166,7 @@ pub(super) fn stance(
                 carry_out::Draw::Animation(row) => {
                     // Override -1: commands.gda's row of the PlayAnimation (14), read through the install's data (0x0073CD10).
                     let data = install.as_ref().map(|i| InstallData::new(&i.0, None));
-                    let mut f = paragon_core::scripting::functions::Functions::new(&mut world.0);
+                    let mut f = paragon_core::scripting::commands::Functions::new(&mut world.0);
                     f.data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
                     let command = if row == carry_out::ENTER {
                         carry_out::enter_command()

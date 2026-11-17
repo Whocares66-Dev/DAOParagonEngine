@@ -1,6 +1,6 @@
 //! `GameModeGUI`'s GiftItemMessage: the gift screen's give and its event.
 
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 
 /// EVENT_TYPE_GIFT_ITEM (script.ldf).
 pub const GIFT_ITEM: i32 = 82;

@@ -27,8 +27,8 @@
 //! (DAOLib dev/CAMERA.md, "After a talk or a use"). The camera does nothing after either.
 
 use crate::game::commands::{ATTACK, CommandData, START_CONVERSATION};
+use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
-use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -1382,7 +1382,7 @@ mod explore_mode_tests {
     use crate::gui::explore_actions::KIND_INVALID;
     use crate::gui::explore_actions::creature_cursor_name;
     use crate::gui::explore_actions::perform_use_object;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
 
     /// GameModeExplore::BeginTargeting 0x0070BA30 (0x0070BA69): with the option byte at ClientOptions +0x614 set the order shows
     /// "Target Required" (colour 0xFF1493) and begins no aim; with it clear nothing is shown.

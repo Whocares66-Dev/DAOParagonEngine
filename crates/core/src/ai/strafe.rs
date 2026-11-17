@@ -13,7 +13,7 @@
 //!   `UpdateStrafeWeights` (0x00A6B9B0) sets the six leaves of the combat movement tree by them: [`weights`].
 
 use crate::math::Vec3;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::World;
 
 /// The range a melee creature takes its target as the move target from, beyond both its personal space and the target's (the

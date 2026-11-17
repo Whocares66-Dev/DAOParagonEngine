@@ -27,11 +27,11 @@
 //!   copy of an infinite original is destroyed (vtable +0x198), any other has its state restored and goes back to the
 //!   store's location (+0x444). The buyer's purse is `+0xBF0` -> `+0x28` -> `+0x90`, the party's for a pool member.
 
-use crate::scripting::commands::{
+use crate::scripting::commands::Functions;
+use crate::scripting::commands::names::{
     GET_STORE_MARK_DOWN, GET_STORE_MARK_UP, GET_STORE_MAX_BUY_PRICE, GET_STORE_MONEY, SET_STORE_MARK_DOWN,
     SET_STORE_MARK_UP, SET_STORE_MAX_BUY_PRICE, SET_STORE_MONEY,
 };
-use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;

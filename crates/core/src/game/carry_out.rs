@@ -143,7 +143,7 @@ pub struct Entered {
 /// `WR_ClearAllCommands(OBJECT_SELF, TRUE)`, which frees it, then `AI_DetermineCombatRound`): it was queued behind the AI's
 /// first command, the AI asked again at that command's end found it queued and chose nothing, and the draw, sending no
 /// COMMAND_COMPLETE, ended without asking the AI again: hostiles that never acted (#521).
-pub fn enter_combat_commands(f: &mut crate::scripting::functions::Functions<'_>, object: u32) -> Entered {
+pub fn enter_combat_commands(f: &mut crate::scripting::commands::Functions<'_>, object: u32) -> Entered {
     let humanoid = if f.data.is_some() {
         crate::game::combat::attack::combat_humanoid(f, object)
     } else {
@@ -369,7 +369,7 @@ pub const EVENT_TYPE_DIALOGUE: i32 = 18;
 /// (-1, `JZ`/`JNZ 0x007a37f8` at 0x007A3741 and 0x007A3750) and nothing is said. The data's flag 0, set by the first step
 /// ([`talk_waits`]), is not kept: an event's flags are read by no script command. Nor are the data's two vector lists (+0x18,
 /// +0x1C), which the copy takes too: a start-conversation command has none (its constructor sets object 0 and string 0 alone).
-pub fn speak_to(f: &mut crate::scripting::functions::Functions<'_>, target: u32, speaker: u32, command: &CommandData) {
+pub fn speak_to(f: &mut crate::scripting::commands::Functions<'_>, target: u32, speaker: u32, command: &CommandData) {
     if f.world.get(target).is_none() || f.world.is_dead(target) {
         f.world.complete(speaker, crate::game::combat::attack::FAILED);
         return;
@@ -2706,7 +2706,7 @@ mod tests {
             combat::attack::FAILED,
             commands::{COMMAND_COMPLETE, SUCCESSFUL, SWITCH_WEAPON_SETS, WAIT},
         },
-        scripting::functions::Functions,
+        scripting::commands::Functions,
         world::World,
     };
 
@@ -5884,7 +5884,7 @@ mod subaction_tests {
             },
         );
         assert!(crate::game::commands::queue::queue_new_command(
-            &mut crate::scripting::functions::Functions::new(&mut w),
+            &mut crate::scripting::commands::Functions::new(&mut w),
             cr,
             enter_command(),
             -1,
@@ -5964,7 +5964,7 @@ mod subaction_tests {
             },
         );
         assert!(crate::game::commands::queue::queue_new_command(
-            &mut crate::scripting::functions::Functions::new(&mut w),
+            &mut crate::scripting::commands::Functions::new(&mut w),
             cr,
             c,
             0,
@@ -6116,7 +6116,7 @@ mod subaction_tests {
             },
         );
         assert!(crate::game::commands::queue::queue_new_command(
-            &mut crate::scripting::functions::Functions::new(&mut w),
+            &mut crate::scripting::commands::Functions::new(&mut w),
             cr,
             exit_command(),
             -1,
@@ -6211,7 +6211,7 @@ mod subaction_tests {
             },
         );
         assert!(crate::game::commands::queue::queue_new_command(
-            &mut crate::scripting::functions::Functions::new(&mut w),
+            &mut crate::scripting::commands::Functions::new(&mut w),
             cr,
             c,
             0,

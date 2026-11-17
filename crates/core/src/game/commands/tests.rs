@@ -1,12 +1,13 @@
 //! Tests of commands: their script functions, the queue, locations and facing, and PlayAnimation's steps.
 
 use super::animation::{AnimationStep, PlayingAnimation, TABLE_ANIMATIONS};
-use super::functions::{SET_LOCATION_MODE_MOVE, SET_LOCATION_MODE_READD};
 use super::queue::{TABLE_COMMANDS, move_blocked_by_hold_position, queue_player_command};
+use super::script_commands::{SET_LOCATION_MODE_MOVE, SET_LOCATION_MODE_READD};
 use super::*;
 use crate::game::combat::tests::call;
 use crate::math::Vec3;
-use crate::scripting::commands::{
+use crate::scripting::commands::Functions;
+use crate::scripting::commands::names::{
     ADD_COMMAND, CLEAR_ALL_COMMANDS, COMMAND_ATTACK, COMMAND_EQUIP_ITEM, COMMAND_FLY, COMMAND_JUMP_TO_LOCATION,
     COMMAND_MOVE_TO_MULTI_LOCATIONS, COMMAND_MOVE_TO_OBJECT, COMMAND_PLAY_ANIMATION, COMMAND_SHEATHE_WEAPONS,
     COMMAND_START_CONVERSATION, COMMAND_UNEQUIP_ITEM, COMMAND_UNSHEATHE_WEAPONS, COMMAND_WAIT, GET_COMMAND_BY_INDEX,
@@ -17,7 +18,6 @@ use crate::scripting::commands::{
     SET_LOCATION_ORIENTATION,
 };
 use crate::scripting::events::EventData;
-use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::World;
@@ -661,7 +661,7 @@ fn removecommand_0x0066eb20_a_null_command_for_an_id_not_found_changes_nothing()
 /// GETCOMMANDTYPE (0x0066EBA0): the type byte (+2, read at 0x0066EBD4) each constructor wrote.
 #[test]
 fn getcommandtype_0x0066eba0_pushes_the_constructors_type() {
-    use crate::scripting::commands::GET_COMMAND_TYPE;
+    use crate::scripting::commands::names::GET_COMMAND_TYPE;
     let mut w = World::default();
     let c = creature(&mut w);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
@@ -676,7 +676,7 @@ fn getcommandtype_0x0066eba0_pushes_the_constructors_type() {
 /// for a getter's null command and a handle to none.
 #[test]
 fn getcommandtype_0x0066eba0_a_null_command_pushes_0() {
-    use crate::scripting::commands::GET_COMMAND_TYPE;
+    use crate::scripting::commands::names::GET_COMMAND_TYPE;
     let mut w = World::default();
     let c = creature(&mut w);
     let none = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
@@ -688,7 +688,7 @@ fn getcommandtype_0x0066eba0_a_null_command_pushes_0() {
 /// GETCOMMANDTYPE (0x0066EBA0): the command is popped (0x0066EBB8) and one int alone pushed (0x0066EBE1).
 #[test]
 fn getcommandtype_0x0066eba0_pops_the_command_and_pushes_one_int() {
-    use crate::scripting::commands::GET_COMMAND_TYPE;
+    use crate::scripting::commands::names::GET_COMMAND_TYPE;
     let mut w = World::default();
     let c = creature(&mut w);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(2.0)]).remove(0);
@@ -701,7 +701,7 @@ fn getcommandtype_0x0066eba0_pops_the_command_and_pushes_one_int() {
 /// command and its queued copy keep their type and data, and read the same again.
 #[test]
 fn getcommandtype_0x0066eba0_leaves_the_command_as_it_is() {
-    use crate::scripting::commands::GET_COMMAND_TYPE;
+    use crate::scripting::commands::names::GET_COMMAND_TYPE;
     let mut w = World::default();
     let c = creature(&mut w);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(2.0)]).remove(0);
@@ -726,7 +726,7 @@ fn getcommandtype_0x0066eba0_leaves_the_command_as_it_is() {
 /// constructor's, a static one under way, a queued one and a player's order alike.
 #[test]
 fn getcommandpriority_0x0066ec10_is_0_for_any_command() {
-    use crate::scripting::commands::GET_COMMAND_PRIORITY;
+    use crate::scripting::commands::names::GET_COMMAND_PRIORITY;
     let mut w = World::default();
     let c = creature(&mut w);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
@@ -757,7 +757,7 @@ fn getcommandpriority_0x0066ec10_is_0_for_any_command() {
 /// GETCOMMANDPRIORITY (0x0066EC10): a null command pushes the same 0, no read of it to skip.
 #[test]
 fn getcommandpriority_0x0066ec10_a_null_command_pushes_0() {
-    use crate::scripting::commands::GET_COMMAND_PRIORITY;
+    use crate::scripting::commands::names::GET_COMMAND_PRIORITY;
     let mut w = World::default();
     let c = creature(&mut w);
     let none = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
@@ -769,7 +769,7 @@ fn getcommandpriority_0x0066ec10_a_null_command_pushes_0() {
 /// GETCOMMANDPRIORITY (0x0066EC10): the command is popped (0x0066EC29) and one int alone pushed (0x0066EC44).
 #[test]
 fn getcommandpriority_0x0066ec10_pops_the_command_and_pushes_one_int() {
-    use crate::scripting::commands::GET_COMMAND_PRIORITY;
+    use crate::scripting::commands::names::GET_COMMAND_PRIORITY;
     let mut w = World::default();
     let c = creature(&mut w);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
@@ -781,7 +781,7 @@ fn getcommandpriority_0x0066ec10_pops_the_command_and_pushes_one_int() {
 /// queued copy are as they were.
 #[test]
 fn getcommandpriority_0x0066ec10_leaves_the_command_as_it_is() {
-    use crate::scripting::commands::GET_COMMAND_PRIORITY;
+    use crate::scripting::commands::names::GET_COMMAND_PRIORITY;
     let mut w = World::default();
     let c = creature(&mut w);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(3.0)]).remove(0);
@@ -798,7 +798,7 @@ fn get_command_int(w: &mut World, by: u32, v: &Value, index: i32) -> Vec<Value> 
     call(
         w,
         by,
-        crate::scripting::commands::GET_COMMAND_INT,
+        crate::scripting::commands::names::GET_COMMAND_INT,
         &[v.clone(), I(index)],
     )
 }
@@ -821,7 +821,7 @@ fn getcommandint_0x0066ec70_a_waits_int_0_is_its_milliseconds() {
 /// (0x0066F080), so its int 0 reads 0 whatever the run.
 #[test]
 fn getcommandint_0x0066ec70_reads_the_constructors_ints_in_the_exes_layout() {
-    use crate::scripting::commands::COMMAND_MOVE_TO_LOCATION;
+    use crate::scripting::commands::names::COMMAND_MOVE_TO_LOCATION;
     let mut w = World::default();
     let c = creature(&mut w);
     let attack = call(&mut w, c, COMMAND_ATTACK, &[O(c), I(7)]).remove(0);
@@ -1205,7 +1205,7 @@ fn removecommandbyindex_0x0065c040_pops_the_object_then_the_index_and_pushes_not
 /// the last write kept.
 #[test]
 fn setcommandresult_0x0065c0b0_stores_the_int_as_given() {
-    use crate::scripting::commands::SET_COMMAND_RESULT;
+    use crate::scripting::commands::names::SET_COMMAND_RESULT;
     let mut w = World::default();
     let c = creature(&mut w);
     for result in [7, -3, 0, i32::MIN] {
@@ -1219,7 +1219,7 @@ fn setcommandresult_0x0065c0b0_stores_the_int_as_given() {
 /// succeeds.
 #[test]
 fn setcommandresult_0x0065c0b0_an_id_getobjectbyid_does_not_find_keeps_nothing() {
-    use crate::scripting::commands::SET_COMMAND_RESULT;
+    use crate::scripting::commands::names::SET_COMMAND_RESULT;
     let mut w = World::default();
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
@@ -1244,7 +1244,7 @@ fn setcommandresult_0x0065c0b0_an_id_getobjectbyid_does_not_find_keeps_nothing()
 /// pushed (0x0065C102 returns 0).
 #[test]
 fn setcommandresult_0x0065c0b0_pops_the_object_then_the_int_and_pushes_nothing() {
-    use crate::scripting::commands::SET_COMMAND_RESULT;
+    use crate::scripting::commands::names::SET_COMMAND_RESULT;
     let mut w = World::default();
     let c = creature(&mut w);
     let stack = call(&mut w, c, SET_COMMAND_RESULT, &[O(c), I(4)]);
@@ -1300,7 +1300,12 @@ fn set_command_float_0x0066ee60_replaces_a_float_inside_the_list() {
     let set = set_command_float(&mut w, c, &v, 5.0, 1);
     assert_eq!(command(&w, &set).floats, [3.0, 5.0]);
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_COMMAND_FLOAT, &[set, I(1)]),
+        call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_FLOAT,
+            &[set, I(1)]
+        ),
         [F(5.0)]
     );
 }
@@ -1331,7 +1336,7 @@ fn set_command_float_0x0066ee60_index_minus_one_clears_the_floats() {
         call(
             &mut w,
             c,
-            crate::scripting::commands::GET_COMMAND_FLOAT,
+            crate::scripting::commands::names::GET_COMMAND_FLOAT,
             &[cleared, I(0)]
         ),
         [F(0.0)]
@@ -1350,13 +1355,18 @@ fn set_command_float_0x0066ee60_returns_a_null_command_as_it_is() {
         call(
             &mut w,
             c,
-            crate::scripting::commands::GET_COMMAND_TYPE,
+            crate::scripting::commands::names::GET_COMMAND_TYPE,
             std::slice::from_ref(&set)
         ),
         [I(0)]
     );
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_COMMAND_FLOAT, &[set, I(0)]),
+        call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_FLOAT,
+            &[set, I(0)]
+        ),
         [F(0.0)]
     );
 }
@@ -1389,7 +1399,7 @@ fn set_command_float_0x0066ee60_never_changes_a_waits_time() {
             call(
                 &mut w,
                 c,
-                crate::scripting::commands::GET_COMMAND_INT,
+                crate::scripting::commands::names::GET_COMMAND_INT,
                 &[set.clone(), I(0)]
             ),
             [I(1000)],
@@ -1899,7 +1909,7 @@ fn set_location_0x00696f90_joins_the_team_again_at_the_back() {
         FIXTURE_JOINS[0],
         "the script's move within the area"
     );
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         first,
         here,
@@ -1907,7 +1917,7 @@ fn set_location_0x00696f90_joins_the_team_again_at_the_back() {
         SET_LOCATION_MODE_MOVE,
     );
     assert!(w.get(first).unwrap().state["team_seq"] > w.get(second).unwrap().state["team_seq"]);
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         loner,
         here,
@@ -1961,11 +1971,17 @@ fn class_set_location_0x00696f90_applies_effects_whenever_an_area_is_given() {
         vfx.visual_stopped = true;
         w.get_mut(holder).unwrap().effects.push(vfx);
     }
-    crate::game::commands::functions::set_location(&mut Functions::new(&mut w), c, here, HERE, SET_LOCATION_MODE_MOVE);
+    crate::game::commands::script_commands::set_location(
+        &mut Functions::new(&mut w),
+        c,
+        here,
+        HERE,
+        SET_LOCATION_MODE_MOVE,
+    );
     assert_eq!(w.applied_visuals, [(c, IDS[0], ROW), (item, IDS[1], ROW)]);
     assert_eq!(w.located, [c]);
     assert!(!w.has_queued(EXIT), "not taken out");
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         c,
         here,
@@ -1974,7 +1990,7 @@ fn class_set_location_0x00696f90_applies_effects_whenever_an_area_is_given() {
     );
     assert!(w.has_queued(EXIT) && !w.has_queued(ENTER));
     assert_eq!(w.get(c).unwrap().area, here);
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         c,
         OBJECT_INVALID,
@@ -2000,7 +2016,7 @@ fn controlled_in_area(w: &mut World) -> (u32, u32, u32) {
 fn set_location_0x00696f90_takes_the_object_out_of_another_area_and_adds_it() {
     let mut w = World::default();
     let (c, _, there) = controlled_in_area(&mut w);
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         c,
         there,
@@ -2020,7 +2036,7 @@ fn set_location_0x00696f90_keeps_an_object_in_its_own_area_with_mode_0() {
     let (c, here, _) = controlled_in_area(&mut w);
     let joined = w.get(c).unwrap().area_joined;
     let later = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         c,
         here,
@@ -2041,7 +2057,7 @@ fn set_location_0x00696f90_keeps_an_object_in_its_own_area_with_mode_0() {
 fn set_location_0x00696f90_mode_1_takes_the_object_out_of_its_own_area_with_no_enter() {
     let mut w = World::default();
     let (c, here, _) = controlled_in_area(&mut w);
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         c,
         here,
@@ -2062,7 +2078,7 @@ fn set_location_0x00696f90_mode_1_puts_the_object_at_the_end_of_its_areas_list()
     let (c, here, _) = controlled_in_area(&mut w);
     let later = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
     assert!(w.get(c).unwrap().area_joined < w.get(later).unwrap().area_joined);
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         c,
         here,
@@ -2079,7 +2095,7 @@ fn set_location_0x00696f90_with_no_area_leaves_the_object_in_none() {
     let mut w = World::default();
     let (c, _, _) = controlled_in_area(&mut w);
     let before = w.get(c).unwrap().position;
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         c,
         OBJECT_INVALID,
@@ -2098,7 +2114,7 @@ fn remove_from_area_0x00697060_leaves_an_object_in_no_area_as_it_is() {
     let mut w = World::default();
     let c = w.hero();
     w.get_mut(c).unwrap().area = OBJECT_INVALID;
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         c,
         OBJECT_INVALID,
@@ -2118,7 +2134,7 @@ fn remove_from_area_0x00697060_leaves_the_object_in_no_area() {
     let p = w.add(ObjectType::Placeable, "p", "p", here, Vec3::ZERO);
     let d = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
     for o in [p, d] {
-        crate::game::commands::functions::set_location(
+        crate::game::commands::script_commands::set_location(
             &mut Functions::new(&mut w),
             o,
             OBJECT_INVALID,
@@ -2139,9 +2155,9 @@ fn remove_from_area_0x00697060_takes_the_object_off_its_team() {
     let (c, here, _) = controlled_in_area(&mut w);
     let d = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
     w.get_mut(d).unwrap().state.insert("team", TEAM);
-    let team = |w: &mut World| call(w, c, crate::scripting::commands::GET_TEAM, &[I(TEAM)]);
+    let team = |w: &mut World| call(w, c, crate::scripting::commands::names::GET_TEAM, &[I(TEAM)]);
     assert!(matches!(&team(&mut w)[..], [Value::Array(_, l)] if l.to_vec() == [O(d)]));
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         d,
         OBJECT_INVALID,
@@ -2159,7 +2175,7 @@ fn remove_from_area_0x00697060_puts_the_object_back_at_the_end_of_the_list() {
     let mut w = World::default();
     let (_, here, _) = controlled_in_area(&mut w);
     let d = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         d,
         OBJECT_INVALID,
@@ -2167,7 +2183,7 @@ fn remove_from_area_0x00697060_puts_the_object_back_at_the_end_of_the_list() {
         SET_LOCATION_MODE_MOVE,
     );
     let e = w.add(ObjectType::Creature, "e", "e", here, Vec3::ZERO);
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         d,
         here,
@@ -2185,7 +2201,7 @@ fn remove_from_area_0x00697060_queues_exit_for_the_controlled_creature_alone() {
     let (c, here, _) = controlled_in_area(&mut w);
     let d = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
     let remove = |w: &mut World, o: u32| {
-        crate::game::commands::functions::set_location(
+        crate::game::commands::script_commands::set_location(
             &mut Functions::new(w),
             o,
             OBJECT_INVALID,
@@ -2219,9 +2235,9 @@ fn playing(w: &mut World) -> u32 {
 fn remove_from_area_0x006b6e60_ends_the_creatures_barks() {
     let mut w = World::default();
     let c = creature(&mut w);
-    crate::game::commands::functions::remove_from_area(&mut Functions::new(&mut w), c);
+    crate::game::commands::script_commands::remove_from_area(&mut Functions::new(&mut w), c);
     assert_eq!(w.bark_clears, [crate::conversation::BarkClear::of(c, true)]);
-    crate::game::commands::functions::remove_from_area(&mut Functions::new(&mut w), c);
+    crate::game::commands::script_commands::remove_from_area(&mut Functions::new(&mut w), c);
     assert_eq!(w.bark_clears, [crate::conversation::BarkClear::of(c, true)]);
 }
 
@@ -2232,8 +2248,8 @@ fn remove_from_area_0x006b6e60_clears_the_movement_path() {
     let mut w = World::default();
     let c = creature(&mut w);
     let d = w.add(ObjectType::Creature, "d", "d", OBJECT_INVALID, Vec3::ZERO);
-    crate::game::commands::functions::remove_from_area(&mut Functions::new(&mut w), c);
-    crate::game::commands::functions::remove_from_area(&mut Functions::new(&mut w), d);
+    crate::game::commands::script_commands::remove_from_area(&mut Functions::new(&mut w), c);
+    crate::game::commands::script_commands::remove_from_area(&mut Functions::new(&mut w), d);
     assert_eq!(w.path_clears, [c, d]);
 }
 
@@ -2244,7 +2260,7 @@ fn remove_from_area_0x006b6e60_clears_the_movement_path() {
 fn remove_from_area_0x006b6e60_clears_the_commands_hard_in_an_area() {
     let mut w = World::default();
     let c = playing(&mut w);
-    assert!(crate::game::commands::functions::remove_from_area(
+    assert!(crate::game::commands::script_commands::remove_from_area(
         &mut Functions::new(&mut w),
         c
     ));
@@ -2260,7 +2276,7 @@ fn remove_from_area_0x006b6e60_keeps_the_commands_of_a_creature_in_no_area() {
     let mut w = World::default();
     let c = playing(&mut w);
     w.get_mut(c).unwrap().area = OBJECT_INVALID;
-    assert!(!crate::game::commands::functions::remove_from_area(
+    assert!(!crate::game::commands::script_commands::remove_from_area(
         &mut Functions::new(&mut w),
         c
     ));
@@ -2281,7 +2297,7 @@ fn remove_from_area_0x006b6e60_leaves_every_region_with_exit() {
         ..crate::game::combat::aoe::AoeData::default()
     });
     w.get_mut(c).unwrap().creature.regions = vec![region];
-    crate::game::commands::functions::remove_from_area(&mut Functions::new(&mut w), c);
+    crate::game::commands::script_commands::remove_from_area(&mut Functions::new(&mut w), c);
     assert!(w.get(c).unwrap().creature.regions.is_empty());
     let exits: Vec<_> = crate::test_support::events(&mut w)
         .into_iter()
@@ -2316,7 +2332,7 @@ fn remove_from_area_0x006b6e60_takes_its_areas_of_effect_out_of_the_area() {
     let others = aoe_of(&mut w, other);
     crate::game::combat::aoe::enter_regions(&mut w, inside, vec![held, others]);
     assert_eq!(w.get(inside).unwrap().creature.regions, [held, others]);
-    crate::game::commands::functions::remove_from_area(&mut Functions::new(&mut w), owner);
+    crate::game::commands::script_commands::remove_from_area(&mut Functions::new(&mut w), owner);
     assert_eq!(w.get(inside).unwrap().creature.regions, [others]);
 }
 
@@ -2351,7 +2367,7 @@ fn remove_from_area_0x006b6e60_switches_off_the_equipped_items_effects() {
             },
             ..Default::default()
         });
-        crate::game::commands::functions::set_location(
+        crate::game::commands::script_commands::set_location(
             &mut Functions::new(&mut w),
             c,
             OBJECT_INVALID,
@@ -2381,7 +2397,7 @@ fn remove_from_area_0x006b6e60_clears_the_commands_before_leaving_the_area() {
     add(&mut w, c, &play);
     w.start_next(c);
     assert!(w.get(c).unwrap().current.is_some());
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         c,
         OBJECT_INVALID,
@@ -2400,7 +2416,7 @@ fn remove_from_area_0x006b6e60_clears_the_commands_before_leaving_the_area() {
 fn remove_from_area_0x006b6e60_resets_the_root_motion() {
     let mut w = World::default();
     let c = creature(&mut w);
-    crate::game::commands::functions::remove_from_area(&mut Functions::new(&mut w), c);
+    crate::game::commands::script_commands::remove_from_area(&mut Functions::new(&mut w), c);
     assert_eq!(
         w.sync_requests,
         [crate::animation::sync_align::SyncRequest::ResetRootMotion(c)]
@@ -2414,7 +2430,7 @@ fn set_location_0x00696f90_sets_the_position_whenever_an_area_is_given() {
     let mut w = World::default();
     let (c, here, there) = controlled_in_area(&mut w);
     for (area, at) in [(here, Vec3::new(1.0, 2.0, 0.0)), (there, Vec3::new(3.0, 4.0, 0.0))] {
-        crate::game::commands::functions::set_location(
+        crate::game::commands::script_commands::set_location(
             &mut Functions::new(&mut w),
             c,
             area,
@@ -2439,7 +2455,7 @@ fn set_location_0x00696f90_puts_an_active_visible_object_in_the_new_areas_scene(
     crate::world::objects::scene::set_visible(&mut w, hidden, false, 0.0, 0.0);
     for c in [shown, hidden] {
         w.get_mut(c).unwrap().active = true;
-        crate::game::commands::functions::set_location(
+        crate::game::commands::script_commands::set_location(
             &mut Functions::new(&mut w),
             c,
             there,
@@ -2472,7 +2488,7 @@ fn set_location_0x00696f90_refreshes_the_regions_of_a_creature_moved_within_its_
         ],
     )];
     assert!(!crate::game::combat::aoe::listed(&w, c, trigger));
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         c,
         here,
@@ -2497,7 +2513,7 @@ fn set_location_0x00696f90_leaves_a_placeables_area_of_effect_where_it_was() {
         ..Default::default()
     });
     let at = Vec3::new(10.0, 2.0, 0.0);
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         plate,
         there,
@@ -2518,7 +2534,7 @@ fn set_location_0x00696f90_works_out_the_ai_level_of_a_creature_placed() {
     let d = w.add(ObjectType::Creature, "d", "d", there, Vec3::ZERO);
     crate::ai::ai_level::clear_ai_level(&mut w, d);
     assert_eq!(crate::ai::ai_level::ai_level(&w, d), -1);
-    crate::game::commands::functions::set_location(
+    crate::game::commands::script_commands::set_location(
         &mut Functions::new(&mut w),
         d,
         here,
@@ -2848,7 +2864,7 @@ fn register(w: &mut World, caller: u32, target: u32, listener: u32, kind: i32) -
     call(
         w,
         caller,
-        crate::scripting::commands::REGISTER_EVENT_LISTENER,
+        crate::scripting::commands::names::REGISTER_EVENT_LISTENER,
         &[O(target), O(listener), I(kind)],
     )
 }
@@ -2956,7 +2972,7 @@ fn enable_event(w: &mut World, caller: u32, object: u32, enable: i32, kind: i32)
     call(
         w,
         caller,
-        crate::scripting::commands::ENABLEV_EVENT,
+        crate::scripting::commands::names::ENABLEV_EVENT,
         &[O(object), I(enable), I(kind)],
     )
 }
@@ -3143,7 +3159,7 @@ fn set_event_script_0x00658aa0_is_what_a_queued_event_runs() {
     call(
         &mut w,
         c,
-        crate::scripting::commands::DELAY_EVENT,
+        crate::scripting::commands::names::DELAY_EVENT,
         &[F(0.0), O(c), ev, Value::String("".into())],
     );
     set_event_script(&mut w, c, c, "no_such_script.ncs");
@@ -3393,7 +3409,7 @@ fn location_command(w: &mut World, caller: u32, area: u32, position: Vec3, facin
         Op::Const(F(position.z)),
         Op::Const(O(area)),
         Op::Action {
-            command: crate::scripting::commands::LOCATION,
+            command: crate::scripting::commands::names::LOCATION,
             args: 3,
         },
         Op::Retn,
@@ -3426,7 +3442,12 @@ fn location_0x0065ace0_keeps_the_area_id_unchecked() {
     let c = creature(&mut w);
     for area in [OBJECT_INVALID, c, 12345] {
         let l = location_command(&mut w, c, area, Vec3::ZERO, 0.0).remove(0);
-        let got = call(&mut w, c, crate::scripting::commands::GET_AREA_FROM_LOCATION, &[l]);
+        let got = call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_AREA_FROM_LOCATION,
+            &[l],
+        );
         assert_eq!(got, [O(area)]);
     }
 }
@@ -3439,7 +3460,12 @@ fn location_0x0065ace0_keeps_the_position_as_given() {
     let c = creature(&mut w);
     let p = Vec3::new(-4.5, 1e6, 0.125);
     let l = location_command(&mut w, c, OBJECT_INVALID, p, 0.0).remove(0);
-    let got = call(&mut w, c, crate::scripting::commands::GET_POSITION_FROM_LOCATION, &[l]);
+    let got = call(
+        &mut w,
+        c,
+        crate::scripting::commands::names::GET_POSITION_FROM_LOCATION,
+        &[l],
+    );
     assert_eq!(got, [F(p.x), F(p.y), F(p.z)]);
 }
 
@@ -4575,7 +4601,7 @@ fn near(a: Vec3, b: Vec3) -> bool {
 fn command_turn_0x0066e9d0_pops_a_float_and_pushes_a_command() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let out = call(&mut w, c, crate::scripting::commands::COMMAND_TURN, &[F(30.0)]);
+    let out = call(&mut w, c, crate::scripting::commands::names::COMMAND_TURN, &[F(30.0)]);
     assert_eq!(out.len(), 1);
     assert!(matches!(out[0], Value::Engine(Engine { kind: COMMAND, .. })));
 }
@@ -4585,10 +4611,10 @@ fn command_turn_0x0066e9d0_pops_a_float_and_pushes_a_command() {
 fn command_turn_0x0066e9d0_is_of_type_turn() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let turn = call(&mut w, c, crate::scripting::commands::COMMAND_TURN, &[F(30.0)]).remove(0);
+    let turn = call(&mut w, c, crate::scripting::commands::names::COMMAND_TURN, &[F(30.0)]).remove(0);
     assert_eq!(command(&w, &turn).kind, TURN);
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_COMMAND_TYPE, &[turn]),
+        call(&mut w, c, crate::scripting::commands::names::GET_COMMAND_TYPE, &[turn]),
         [I(TURN)]
     );
 }
@@ -4598,7 +4624,7 @@ fn command_turn_0x0066e9d0_is_of_type_turn() {
 fn command_turn_0x0066e9d0_is_not_static() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let turn = call(&mut w, c, crate::scripting::commands::COMMAND_TURN, &[F(30.0)]).remove(0);
+    let turn = call(&mut w, c, crate::scripting::commands::names::COMMAND_TURN, &[F(30.0)]).remove(0);
     assert!(!command(&w, &turn).is_static);
     assert!(!command_turn(30.0).is_static);
 }
@@ -4620,7 +4646,7 @@ fn command_turn_0x0066e9d0_keeps_the_script_facings_direction_in_vector_0() {
     // The script command's is the same.
     let mut w = World::default();
     let c = creature(&mut w);
-    let turn = call(&mut w, c, crate::scripting::commands::COMMAND_TURN, &[F(30.0)]).remove(0);
+    let turn = call(&mut w, c, crate::scripting::commands::names::COMMAND_TURN, &[F(30.0)]).remove(0);
     assert_eq!(command(&w, &turn).vectors, [v]);
 }
 
@@ -4633,9 +4659,14 @@ fn command_turn_0x0066e9d0_keeps_no_other_datum() {
     assert!(t.flags.is_empty() && t.location.is_none() && t.locations.is_empty());
     let mut w = World::default();
     let c = creature(&mut w);
-    let turn = call(&mut w, c, crate::scripting::commands::COMMAND_TURN, &[F(30.0)]).remove(0);
+    let turn = call(&mut w, c, crate::scripting::commands::names::COMMAND_TURN, &[F(30.0)]).remove(0);
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_COMMAND_FLOAT, &[turn, I(0)]),
+        call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_FLOAT,
+            &[turn, I(0)]
+        ),
         [F(0.0)]
     );
 }
@@ -4672,7 +4703,7 @@ fn command_turn_0x0066e9d0_takes_any_angle_by_its_direction() {
 fn command_turn_0x0066e9d0_keeps_its_direction_through_add_command() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let turn = call(&mut w, c, crate::scripting::commands::COMMAND_TURN, &[F(30.0)]).remove(0);
+    let turn = call(&mut w, c, crate::scripting::commands::names::COMMAND_TURN, &[F(30.0)]).remove(0);
     add(&mut w, c, &turn);
     let o = w.get(c).unwrap();
     let queued = o.current.as_ref().or(o.commands.front()).unwrap();
@@ -4706,7 +4737,7 @@ fn c_data_arrays_0x00a59e10_fresh_data_answers_each_getters_default() {
             call(
                 &mut w,
                 c,
-                crate::scripting::commands::GET_COMMAND_INT,
+                crate::scripting::commands::names::GET_COMMAND_INT,
                 &[v.clone(), I(index)]
             ),
             [I(0)],
@@ -4716,7 +4747,7 @@ fn c_data_arrays_0x00a59e10_fresh_data_answers_each_getters_default() {
             call(
                 &mut w,
                 c,
-                crate::scripting::commands::GET_COMMAND_FLOAT,
+                crate::scripting::commands::names::GET_COMMAND_FLOAT,
                 &[v.clone(), I(index)]
             ),
             [F(0.0)],
@@ -4726,7 +4757,7 @@ fn c_data_arrays_0x00a59e10_fresh_data_answers_each_getters_default() {
             call(
                 &mut w,
                 c,
-                crate::scripting::commands::GET_COMMAND_OBJECT,
+                crate::scripting::commands::names::GET_COMMAND_OBJECT,
                 &[v.clone(), I(index)]
             ),
             [O(OBJECT_INVALID)],
@@ -4742,13 +4773,19 @@ fn get_object_0x00a5a2b0_answers_the_id_at_an_index_in_the_list() {
     let mut w = World::default();
     let c = creature(&mut w);
     let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
-    let attack = call(&mut w, c, crate::scripting::commands::COMMAND_ATTACK, &[O(t), I(0)]).remove(0);
+    let attack = call(
+        &mut w,
+        c,
+        crate::scripting::commands::names::COMMAND_ATTACK,
+        &[O(t), I(0)],
+    )
+    .remove(0);
     assert_eq!(command(&w, &attack).objects, [t]);
     assert_eq!(
         call(
             &mut w,
             c,
-            crate::scripting::commands::GET_COMMAND_OBJECT,
+            crate::scripting::commands::names::GET_COMMAND_OBJECT,
             &[attack, I(0)]
         ),
         [O(t)]
@@ -4762,13 +4799,19 @@ fn get_object_0x00a5a2b0_answers_invalid_past_the_end() {
     let mut w = World::default();
     let c = creature(&mut w);
     let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
-    let attack = call(&mut w, c, crate::scripting::commands::COMMAND_ATTACK, &[O(t), I(0)]).remove(0);
+    let attack = call(
+        &mut w,
+        c,
+        crate::scripting::commands::names::COMMAND_ATTACK,
+        &[O(t), I(0)],
+    )
+    .remove(0);
     for index in [1, 2, 100, -1] {
         assert_eq!(
             call(
                 &mut w,
                 c,
-                crate::scripting::commands::GET_COMMAND_OBJECT,
+                crate::scripting::commands::names::GET_COMMAND_OBJECT,
                 &[attack.clone(), I(index)]
             ),
             [O(OBJECT_INVALID)],
@@ -4790,7 +4833,7 @@ fn get_object_0x00a5a2b0_answers_invalid_for_an_empty_list() {
             call(
                 &mut w,
                 c,
-                crate::scripting::commands::GET_COMMAND_OBJECT,
+                crate::scripting::commands::names::GET_COMMAND_OBJECT,
                 &[wait.clone(), I(index)]
             ),
             [O(OBJECT_INVALID)],
@@ -4811,7 +4854,7 @@ fn get_command_object_0x0066ef20_a_null_command_answers_invalid() {
             call(
                 &mut w,
                 c,
-                crate::scripting::commands::GET_COMMAND_OBJECT,
+                crate::scripting::commands::names::GET_COMMAND_OBJECT,
                 &[null.clone(), I(index)]
             ),
             [O(OBJECT_INVALID)],
@@ -4838,7 +4881,7 @@ fn get_command_object_0x0066ef20_pops_the_command_then_the_index_and_changes_not
             call(
                 &mut w,
                 c,
-                crate::scripting::commands::GET_COMMAND_OBJECT,
+                crate::scripting::commands::names::GET_COMMAND_OBJECT,
                 &[v.clone(), I(1)]
             ),
             [O(9)]
@@ -4871,7 +4914,7 @@ fn set_command_object_0x0066efc0_pops_command_object_index_and_pushes_one_comman
     let out = call(
         &mut w,
         c,
-        crate::scripting::commands::SET_COMMAND_OBJECT,
+        crate::scripting::commands::names::SET_COMMAND_OBJECT,
         &[v, O(7), I(1)],
     );
     assert_eq!(out.len(), 1);
@@ -4889,7 +4932,7 @@ fn set_command_object_0x0066efc0_an_index_inside_replaces_that_object() {
     let set = call(
         &mut w,
         c,
-        crate::scripting::commands::SET_COMMAND_OBJECT,
+        crate::scripting::commands::names::SET_COMMAND_OBJECT,
         &[v, O(7), I(0)],
     )
     .remove(0);
@@ -4906,13 +4949,18 @@ fn set_command_object_0x0066efc0_past_the_end_grows_the_list_with_id_0() {
     let set = call(
         &mut w,
         c,
-        crate::scripting::commands::SET_COMMAND_OBJECT,
+        crate::scripting::commands::names::SET_COMMAND_OBJECT,
         &[v, O(7), I(3)],
     )
     .remove(0);
     assert_eq!(command(&w, &set).objects, [5, 0, 0, 7]);
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_COMMAND_OBJECT, &[set, I(1)]),
+        call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_OBJECT,
+            &[set, I(1)]
+        ),
         [O(0)]
     );
 }
@@ -4927,7 +4975,7 @@ fn set_command_object_0x0066efc0_index_minus_1_empties_the_objects() {
     let set = call(
         &mut w,
         c,
-        crate::scripting::commands::SET_COMMAND_OBJECT,
+        crate::scripting::commands::names::SET_COMMAND_OBJECT,
         &[v, O(7), I(-1)],
     )
     .remove(0);
@@ -4937,7 +4985,7 @@ fn set_command_object_0x0066efc0_index_minus_1_empties_the_objects() {
             call(
                 &mut w,
                 c,
-                crate::scripting::commands::GET_COMMAND_OBJECT,
+                crate::scripting::commands::names::GET_COMMAND_OBJECT,
                 &[set.clone(), I(index)]
             ),
             [O(OBJECT_INVALID)],
@@ -4957,7 +5005,7 @@ fn set_command_object_0x0066efc0_a_jumps_area_is_its_object_0() {
     let moved = call(
         &mut w,
         c,
-        crate::scripting::commands::SET_COMMAND_OBJECT,
+        crate::scripting::commands::names::SET_COMMAND_OBJECT,
         &[v.clone(), O(12), I(0)],
     )
     .remove(0);
@@ -4966,7 +5014,7 @@ fn set_command_object_0x0066efc0_a_jumps_area_is_its_object_0() {
         call(
             &mut w,
             c,
-            crate::scripting::commands::GET_COMMAND_OBJECT,
+            crate::scripting::commands::names::GET_COMMAND_OBJECT,
             &[moved, I(0)]
         ),
         [O(12)]
@@ -4974,13 +5022,18 @@ fn set_command_object_0x0066efc0_a_jumps_area_is_its_object_0() {
     let set = call(
         &mut w,
         c,
-        crate::scripting::commands::SET_COMMAND_OBJECT,
+        crate::scripting::commands::names::SET_COMMAND_OBJECT,
         &[v, O(12), I(-1)],
     )
     .remove(0);
     assert_eq!(command(&w, &set).location.map(|l| l.area), Some(OBJECT_INVALID));
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_COMMAND_OBJECT, &[set, I(0)]),
+        call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_OBJECT,
+            &[set, I(0)]
+        ),
         [O(OBJECT_INVALID)]
     );
 }
@@ -4995,14 +5048,19 @@ fn set_command_object_0x0066efc0_a_null_command_is_returned_as_it_is() {
     let set = call(
         &mut w,
         c,
-        crate::scripting::commands::SET_COMMAND_OBJECT,
+        crate::scripting::commands::names::SET_COMMAND_OBJECT,
         &[null, O(7), I(0)],
     )
     .remove(0);
     let back = command(&w, &set);
     assert_eq!((back.kind, back.objects.len()), (0, 0));
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_COMMAND_OBJECT, &[set, I(0)]),
+        call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_OBJECT,
+            &[set, I(0)]
+        ),
         [O(OBJECT_INVALID)]
     );
 }
@@ -5017,13 +5075,13 @@ fn set_command_object_0x0066efc0_leaves_the_command_passed_unchanged() {
     call(
         &mut w,
         c,
-        crate::scripting::commands::SET_COMMAND_OBJECT,
+        crate::scripting::commands::names::SET_COMMAND_OBJECT,
         &[v.clone(), O(7), I(0)],
     );
     call(
         &mut w,
         c,
-        crate::scripting::commands::SET_COMMAND_OBJECT,
+        crate::scripting::commands::names::SET_COMMAND_OBJECT,
         &[v.clone(), O(7), I(-1)],
     );
     assert_eq!(command(&w, &v).objects, [5, 9]);
@@ -5038,7 +5096,7 @@ fn set_command_object_0x0066efc0_keeps_everything_else() {
     let set = call(
         &mut w,
         c,
-        crate::scripting::commands::SET_COMMAND_OBJECT,
+        crate::scripting::commands::names::SET_COMMAND_OBJECT,
         &[v, O(7), I(0)],
     )
     .remove(0);
@@ -5069,7 +5127,7 @@ fn get_float_0x00a5a250_answers_the_float_at_an_index_in_the_list() {
             call(
                 &mut w,
                 c,
-                crate::scripting::commands::GET_COMMAND_FLOAT,
+                crate::scripting::commands::names::GET_COMMAND_FLOAT,
                 &[v.clone(), I(index)]
             ),
             [F(expected)],
@@ -5090,7 +5148,7 @@ fn get_float_0x00a5a250_answers_0_past_the_end() {
             call(
                 &mut w,
                 c,
-                crate::scripting::commands::GET_COMMAND_FLOAT,
+                crate::scripting::commands::names::GET_COMMAND_FLOAT,
                 &[v.clone(), I(index)]
             ),
             [F(0.0)],
@@ -5105,14 +5163,14 @@ fn get_float_0x00a5a250_answers_0_past_the_end() {
 fn get_float_0x00a5a250_answers_0_for_an_empty_list() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let turn = call(&mut w, c, crate::scripting::commands::COMMAND_TURN, &[F(30.0)]).remove(0);
+    let turn = call(&mut w, c, crate::scripting::commands::names::COMMAND_TURN, &[F(30.0)]).remove(0);
     assert!(command(&w, &turn).floats.is_empty());
     for index in [0, 1, -1] {
         assert_eq!(
             call(
                 &mut w,
                 c,
-                crate::scripting::commands::GET_COMMAND_FLOAT,
+                crate::scripting::commands::names::GET_COMMAND_FLOAT,
                 &[turn.clone(), I(index)]
             ),
             [F(0.0)],
@@ -5134,7 +5192,7 @@ fn get_command_float_0x0066edb0_a_wait_keeps_no_float() {
             call(
                 &mut w,
                 c,
-                crate::scripting::commands::GET_COMMAND_FLOAT,
+                crate::scripting::commands::names::GET_COMMAND_FLOAT,
                 &[wait.clone(), I(index)]
             ),
             [F(0.0)],
@@ -5142,7 +5200,12 @@ fn get_command_float_0x0066edb0_a_wait_keeps_no_float() {
         );
     }
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_COMMAND_INT, &[wait, I(0)]),
+        call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_INT,
+            &[wait, I(0)]
+        ),
         [I(1500)]
     );
 }
@@ -5159,7 +5222,7 @@ fn get_command_float_0x0066edb0_a_null_command_answers_0() {
             call(
                 &mut w,
                 c,
-                crate::scripting::commands::GET_COMMAND_FLOAT,
+                crate::scripting::commands::names::GET_COMMAND_FLOAT,
                 &[null.clone(), I(index)]
             ),
             [F(0.0)],
@@ -5181,7 +5244,7 @@ fn get_command_float_0x0066edb0_pops_the_command_then_the_index_and_changes_noth
             call(
                 &mut w,
                 c,
-                crate::scripting::commands::GET_COMMAND_FLOAT,
+                crate::scripting::commands::names::GET_COMMAND_FLOAT,
                 &[v.clone(), I(1)]
             ),
             [F(7.5)]
@@ -5385,7 +5448,7 @@ fn move_to_location(w: &mut World, place: Value, run: i32, deactivate: i32) -> C
     let v = call(
         w,
         c,
-        crate::scripting::commands::COMMAND_MOVE_TO_LOCATION,
+        crate::scripting::commands::names::COMMAND_MOVE_TO_LOCATION,
         &[place, I(run), I(deactivate)],
     )
     .remove(0);
@@ -5629,7 +5692,7 @@ fn command_jump_to_location_0x00670010_object_0_is_the_area() {
         call(
             &mut w,
             c,
-            crate::scripting::commands::GET_COMMAND_OBJECT,
+            crate::scripting::commands::names::GET_COMMAND_OBJECT,
             &[v.clone(), I(0)]
         ),
         [O(7)]
@@ -5652,13 +5715,18 @@ fn command_jump_to_location_0x00670010_set_object_0_moves_the_jump_area() {
     let set = call(
         &mut w,
         c,
-        crate::scripting::commands::SET_COMMAND_OBJECT,
+        crate::scripting::commands::names::SET_COMMAND_OBJECT,
         &[v, O(12), I(0)],
     )
     .remove(0);
     assert_eq!(command(&w, &set).location.map(|l| l.area), Some(12));
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_COMMAND_OBJECT, &[set, I(0)]),
+        call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_OBJECT,
+            &[set, I(0)]
+        ),
         [O(12)]
     );
 }
@@ -5674,7 +5742,7 @@ fn command_jump_to_location_0x00670010_writes_nothing_else() {
         call(
             &mut w,
             c,
-            crate::scripting::commands::GET_COMMAND_INT,
+            crate::scripting::commands::names::GET_COMMAND_INT,
             &[v.clone(), I(0)]
         ),
         [I(0)]
@@ -5692,7 +5760,7 @@ fn run_vector(cells: Vec<Value>) -> (Result<(), String>, Vec<Value>) {
     let mut ops: Vec<crate::scripting::machine::Op> =
         cells.into_iter().map(crate::scripting::machine::Op::Const).collect();
     ops.push(crate::scripting::machine::Op::Action {
-        command: crate::scripting::commands::VECTOR,
+        command: crate::scripting::commands::names::VECTOR,
         args: 3,
     });
     ops.push(crate::scripting::machine::Op::Retn);
@@ -5713,7 +5781,7 @@ fn vector_0x0064f0a0_pushes_its_three_floats_as_x_y_z() {
     let got = call(
         &mut w,
         c,
-        crate::scripting::commands::VECTOR,
+        crate::scripting::commands::names::VECTOR,
         &[F(1.5), F(-2.25), F(1e7)],
     );
     assert_eq!(got, [F(1.5), F(-2.25), F(1e7)]);
@@ -5755,7 +5823,12 @@ fn getareafromlocation_0x00650f90_pushes_the_locations_area_as_stored() {
             orientation: None,
         });
         assert_eq!(
-            call(&mut w, c, crate::scripting::commands::GET_AREA_FROM_LOCATION, &[l]),
+            call(
+                &mut w,
+                c,
+                crate::scripting::commands::names::GET_AREA_FROM_LOCATION,
+                &[l]
+            ),
             [O(stored)],
             "area {stored}"
         );
@@ -5763,7 +5836,12 @@ fn getareafromlocation_0x00650f90_pushes_the_locations_area_as_stored() {
     // GetLocation's location of an object reads back its area.
     let l = call(&mut w, c, GET_LOCATION, &[O(c)]).remove(0);
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_AREA_FROM_LOCATION, &[l]),
+        call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_AREA_FROM_LOCATION,
+            &[l]
+        ),
         [O(area)]
     );
 }
@@ -5772,7 +5850,7 @@ fn getareafromlocation_0x00650f90_pushes_the_locations_area_as_stored() {
 /// pushed as an int: 1 for an order QueuePlayerCommand (0x0073D060) queued, 0 for a script's own.
 #[test]
 fn iscommandplayerissued_0x00651090_pushes_the_commands_player_word() {
-    use crate::scripting::commands::GET_COMMAND_IS_PLAYER_ISSUED;
+    use crate::scripting::commands::names::GET_COMMAND_IS_PLAYER_ISSUED;
     let mut w = World::default();
     let c = creature(&mut w);
     w.add_command(
@@ -5807,7 +5885,7 @@ fn iscommandplayerissued_0x00651090_pushes_the_commands_player_word() {
 /// none under way, and GetCommandByIndex past the queue, give one.
 #[test]
 fn iscommandplayerissued_0x00651090_a_null_command_gives_0() {
-    use crate::scripting::commands::GET_COMMAND_IS_PLAYER_ISSUED;
+    use crate::scripting::commands::names::GET_COMMAND_IS_PLAYER_ISSUED;
     let mut w = World::default();
     let c = creature(&mut w);
     let none = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
@@ -5830,7 +5908,7 @@ fn iscommandplayerissued_0x00651090_fails_on_a_cell_not_a_command() {
             .map(crate::scripting::machine::Op::Const)
             .collect();
         ops.push(crate::scripting::machine::Op::Action {
-            command: crate::scripting::commands::GET_COMMAND_IS_PLAYER_ISSUED,
+            command: crate::scripting::commands::names::GET_COMMAND_IS_PLAYER_ISSUED,
             args: 1,
         });
         ops.push(crate::scripting::machine::Op::Retn);
@@ -5876,15 +5954,19 @@ fn popequipslotandweaponset_0x00651150_a_failed_pop_fails_the_caller() {
         // EquipItem(creature, item, slot, set): the same.
         (
             vec![I(0), F(1.0), O(item), O(c)],
-            crate::scripting::commands::EQUIP_ITEM,
+            crate::scripting::commands::names::EQUIP_ITEM,
             4,
         ),
         (
             vec![F(0.0), I(1), O(item), O(c)],
-            crate::scripting::commands::EQUIP_ITEM,
+            crate::scripting::commands::names::EQUIP_ITEM,
             4,
         ),
-        (vec![I(1), O(item), O(c)], crate::scripting::commands::EQUIP_ITEM, 4),
+        (
+            vec![I(1), O(item), O(c)],
+            crate::scripting::commands::names::EQUIP_ITEM,
+            4,
+        ),
     ];
     for (cells, handler, args) in cases {
         let mut ops: Vec<crate::scripting::machine::Op> = cells
@@ -5913,7 +5995,7 @@ fn getcurrentscriptname_0x00654d40_pushes_the_running_scripts_name() {
     let ops = vec![
         crate::scripting::machine::Op::Const(I(7)),
         crate::scripting::machine::Op::Action {
-            command: crate::scripting::commands::GET_CURRENT_SCRIPT_NAME,
+            command: crate::scripting::commands::names::GET_CURRENT_SCRIPT_NAME,
             args: 0,
         },
         crate::scripting::machine::Op::Retn,
@@ -5953,7 +6035,7 @@ impl crate::scripting::machine::Host for Nesting<'_> {
 #[test]
 fn getcurrentscriptname_0x00654d40_a_nested_script_reads_its_own_name() {
     let name = || crate::scripting::machine::Op::Action {
-        command: crate::scripting::commands::GET_CURRENT_SCRIPT_NAME,
+        command: crate::scripting::commands::names::GET_CURRENT_SCRIPT_NAME,
         args: 0,
     };
     let inner = std::sync::Arc::new(crate::scripting::machine::Script::assemble(
@@ -6257,7 +6339,7 @@ fn setfacing_0x006551d0_a_failed_pop_fails_the_command() {
 /// vector, x first (StackPushVector 0x00A2D6D0), z as it is.
 #[test]
 fn getposition_0x00655400_pushes_an_objects_position() {
-    use crate::scripting::commands::GET_POSITION;
+    use crate::scripting::commands::names::GET_POSITION;
     let mut w = World::default();
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
@@ -6272,7 +6354,7 @@ fn getposition_0x00655400_pushes_an_objects_position() {
 /// answers 0), so (0, 0, 0) whatever they store.
 #[test]
 fn getposition_0x00655400_an_area_the_module_or_the_party_is_zero() {
-    use crate::scripting::commands::GET_POSITION;
+    use crate::scripting::commands::names::GET_POSITION;
     let mut w = World::default();
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
@@ -6291,7 +6373,7 @@ fn getposition_0x00655400_an_area_the_module_or_the_party_is_zero() {
 /// GetPosition (0x00655400): an id not found (GetGameObjectById 0, 0x0065544C) pushes the zeros stored first (0x00655409).
 #[test]
 fn getposition_0x00655400_an_id_not_found_is_zero() {
-    use crate::scripting::commands::GET_POSITION;
+    use crate::scripting::commands::names::GET_POSITION;
     let mut w = World::default();
     let c = creature(&mut w);
     w.get_mut(c).unwrap().position = Vec3::new(1.0, 2.0, 3.0);
@@ -6308,7 +6390,7 @@ fn getposition_0x00655400_an_id_not_found_is_zero() {
 /// or an empty stack fails the command (-0x27F, 0x0065542C), nothing pushed.
 #[test]
 fn getposition_0x00655400_pops_one_object_or_fails() {
-    use crate::scripting::commands::GET_POSITION;
+    use crate::scripting::commands::names::GET_POSITION;
     let mut w = World::default();
     let c = creature(&mut w);
     w.get_mut(c).unwrap().position = Vec3::new(1.0, 2.0, 3.0);
@@ -6342,7 +6424,7 @@ fn get_local_command(w: &mut World, by: u32, o: u32, name: &str) -> Value {
     let mut stack = call(
         w,
         by,
-        crate::scripting::commands::GET_LOCAL_COMMAND,
+        crate::scripting::commands::names::GET_LOCAL_COMMAND,
         &[O(o), Value::String(name.into())],
     );
     assert_eq!(stack.len(), 1, "{stack:?}");
@@ -6351,7 +6433,7 @@ fn get_local_command(w: &mut World, by: u32, o: u32, name: &str) -> Value {
 
 /// The type of the command `v` names, as GetCommandType reads it: 0 for the null command.
 fn command_type(w: &mut World, by: u32, v: Value) -> Value {
-    call(w, by, crate::scripting::commands::GET_COMMAND_TYPE, &[v]).remove(0)
+    call(w, by, crate::scripting::commands::names::GET_COMMAND_TYPE, &[v]).remove(0)
 }
 
 fn stored_wait() -> CommandData {
@@ -6537,7 +6619,7 @@ fn getlocalcommand_0x00657500_a_failed_pop_fails_the_command() {
             .map(crate::scripting::machine::Op::Const)
             .collect();
         ops.push(crate::scripting::machine::Op::Action {
-            command: crate::scripting::commands::GET_LOCAL_COMMAND,
+            command: crate::scripting::commands::names::GET_LOCAL_COMMAND,
             args: 2,
         });
         ops.push(crate::scripting::machine::Op::Retn);
@@ -6552,7 +6634,7 @@ fn getlocalcommand_0x00657500_a_failed_pop_fails_the_command() {
 /// The call GetCurrentScriptResource (308) with no arguments.
 fn get_current_script_resource() -> crate::scripting::machine::Op {
     crate::scripting::machine::Op::Action {
-        command: crate::scripting::commands::GET_CURRENT_SCRIPT_RESOURCE,
+        command: crate::scripting::commands::names::GET_CURRENT_SCRIPT_RESOURCE,
         args: 0,
     }
 }
@@ -6653,7 +6735,7 @@ fn getareafromlocation_0x00650f90_fails_on_a_cell_not_a_location() {
             .map(crate::scripting::machine::Op::Const)
             .collect();
         ops.push(crate::scripting::machine::Op::Action {
-            command: crate::scripting::commands::GET_AREA_FROM_LOCATION,
+            command: crate::scripting::commands::names::GET_AREA_FROM_LOCATION,
             args: 1,
         });
         ops.push(crate::scripting::machine::Op::Retn);
@@ -6684,7 +6766,12 @@ fn getlocation_0x0065b2a0_copies_the_objects_position() {
     let l = call(&mut w, c, GET_LOCATION, &[O(c)]).remove(0);
     assert_eq!(location(&w, &l).position, Vec3::new(1.0, 2.0, 3.0));
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_POSITION_FROM_LOCATION, &[l]),
+        call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_POSITION_FROM_LOCATION,
+            &[l]
+        ),
         [F(1.0), F(2.0), F(3.0)]
     );
 }
@@ -6922,7 +7009,12 @@ fn getpositionfromlocation_0x0065b4d0_pushes_the_position_as_stored() {
         orientation: None,
     });
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_POSITION_FROM_LOCATION, &[l]),
+        call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_POSITION_FROM_LOCATION,
+            &[l]
+        ),
         [F(-1.25), F(7.5), F(0.125)]
     );
 }
@@ -6941,7 +7033,12 @@ fn getpositionfromlocation_0x0065b4d0_ignores_the_locations_area() {
             orientation: None,
         });
         assert_eq!(
-            call(&mut w, c, crate::scripting::commands::GET_POSITION_FROM_LOCATION, &[l]),
+            call(
+                &mut w,
+                c,
+                crate::scripting::commands::names::GET_POSITION_FROM_LOCATION,
+                &[l]
+            ),
             [F(4.0), F(5.0), F(6.0)],
             "{area}"
         );
@@ -6963,7 +7060,12 @@ fn getpositionfromlocation_0x0065b4d0_ignores_the_orientation() {
             orientation,
         });
         assert_eq!(
-            call(&mut w, c, crate::scripting::commands::GET_POSITION_FROM_LOCATION, &[l]),
+            call(
+                &mut w,
+                c,
+                crate::scripting::commands::names::GET_POSITION_FROM_LOCATION,
+                &[l]
+            ),
             [F(1.0), F(2.0), F(3.0)]
         );
     }
@@ -6972,7 +7074,7 @@ fn getpositionfromlocation_0x0065b4d0_ignores_the_orientation() {
         call(
             &mut w,
             c,
-            crate::scripting::commands::GET_POSITION_FROM_LOCATION,
+            crate::scripting::commands::names::GET_POSITION_FROM_LOCATION,
             &[nowhere]
         ),
         [F(0.0), F(0.0), F(0.0)]
@@ -7013,7 +7115,7 @@ fn cscriptlocation_0x007abd00_reads_back_area_invalid_and_a_zero_orientation() {
         call(
             &mut w,
             c,
-            crate::scripting::commands::GET_AREA_FROM_LOCATION,
+            crate::scripting::commands::names::GET_AREA_FROM_LOCATION,
             std::slice::from_ref(&l)
         ),
         [O(OBJECT_INVALID)]
@@ -7022,7 +7124,7 @@ fn cscriptlocation_0x007abd00_reads_back_area_invalid_and_a_zero_orientation() {
         call(
             &mut w,
             c,
-            crate::scripting::commands::GET_ORIENTATION_FROM_LOCATION,
+            crate::scripting::commands::names::GET_ORIENTATION_FROM_LOCATION,
             &[l]
         ),
         [F(0.0), F(0.0), F(0.0)]
@@ -7347,7 +7449,13 @@ fn creature_in_two_areas(w: &mut World) -> (u32, u32, u32) {
 
 /// The class's SetLocation of `object` with mode 0.
 fn place(w: &mut World, object: u32, area: u32, at: Vec3) {
-    crate::game::commands::functions::set_location(&mut Functions::new(w), object, area, at, SET_LOCATION_MODE_MOVE);
+    crate::game::commands::script_commands::set_location(
+        &mut Functions::new(w),
+        object,
+        area,
+        at,
+        SET_LOCATION_MODE_MOVE,
+    );
 }
 
 /// `CCCreature::SetLocation` (0x006B6BC0): a creature given an area other than its own (0x006B6C07) whose first-entry flag
@@ -7478,7 +7586,13 @@ fn placed_on_ground(appearance: i32) -> Vec3 {
     w.get_mut(c).unwrap().appearance = appearance;
     let mut f = Functions::new(&mut w);
     f.data = Some(&Ground);
-    crate::game::commands::functions::set_location(&mut f, c, there, Vec3::new(1.0, 2.0, 0.0), SET_LOCATION_MODE_MOVE);
+    crate::game::commands::script_commands::set_location(
+        &mut f,
+        c,
+        there,
+        Vec3::new(1.0, 2.0, 0.0),
+        SET_LOCATION_MODE_MOVE,
+    );
     w.get(c).unwrap().position
 }
 
@@ -7588,7 +7702,7 @@ fn creature_set_location_0x006b6bc0_a_snap_that_moves_it_refreshes_its_triggers(
     )];
     let mut f = Functions::new(&mut w);
     f.data = Some(&SafeSpot);
-    crate::game::commands::functions::set_location(&mut f, c, there, GIVEN, SET_LOCATION_MODE_MOVE);
+    crate::game::commands::script_commands::set_location(&mut f, c, there, GIVEN, SET_LOCATION_MODE_MOVE);
     assert_eq!(w.get(c).unwrap().position, SAFE_SPOT);
     assert_eq!(w.get(c).unwrap().creature.regions, [trigger]);
     assert_eq!(w.map_icons.get(&c), Some(&Some((SAFE_SPOT.x, SAFE_SPOT.y))));
@@ -7639,7 +7753,12 @@ fn command_attack_0x0066e710_makes_a_command_of_type_attack() {
     let attack = command_attack(&mut w, c, t, 0);
     assert_eq!(command(&w, &attack).kind, ATTACK);
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_COMMAND_TYPE, &[attack]),
+        call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_TYPE,
+            &[attack]
+        ),
         [I(ATTACK)]
     );
 }
@@ -7657,7 +7776,7 @@ fn command_attack_0x0066e710_keeps_the_target_as_object_0_and_the_forced_result(
         call(
             &mut w,
             c,
-            crate::scripting::commands::GET_COMMAND_OBJECT,
+            crate::scripting::commands::names::GET_COMMAND_OBJECT,
             &[attack.clone(), I(0)]
         ),
         [O(t)]
@@ -7928,7 +8047,7 @@ fn add_command_0x0066e0e0_pushes_one_when_queued() {
     let mut w = World::default();
     let c = creature(&mut w);
     let wait = wait_for(&mut w, c, 1.0);
-    let front = super::functions::ADD_COMMAND_FRONT;
+    let front = super::script_commands::ADD_COMMAND_FRONT;
     assert_eq!(
         add_command_with(&mut w, c, &wait, front, 0, Some(super::queue::ADD_APPEND), false),
         [I(1)]
@@ -8023,7 +8142,7 @@ fn death_blow(w: &mut World, caller: u32, target: u32, death: i32) -> Value {
     call(
         w,
         caller,
-        crate::scripting::commands::COMMAND_DEATH_BLOW,
+        crate::scripting::commands::names::COMMAND_DEATH_BLOW,
         &[O(target), I(death)],
     )
     .remove(0)
@@ -8111,7 +8230,7 @@ fn command_death_blow_0x0066e860_pops_its_arguments_alone_and_pushes_one_command
             Op::Const(I(1)),
             Op::Const(O(t)),
             Op::Action {
-                command: crate::scripting::commands::COMMAND_DEATH_BLOW,
+                command: crate::scripting::commands::names::COMMAND_DEATH_BLOW,
                 args,
             },
             Op::Retn,
@@ -8163,7 +8282,7 @@ fn set_local_command(
         Op::Const(Value::String(name.into())),
         Op::Const(O(object)),
         Op::Action {
-            command: crate::scripting::commands::SET_LOCAL_COMMAND,
+            command: crate::scripting::commands::names::SET_LOCAL_COMMAND,
             args: 3,
         },
         Op::Retn,
@@ -8182,7 +8301,7 @@ fn local_command(w: &mut World, caller: u32, object: u32, name: &str) -> Command
     let v = call(
         w,
         caller,
-        crate::scripting::commands::GET_LOCAL_COMMAND,
+        crate::scripting::commands::names::GET_LOCAL_COMMAND,
         &[O(object), Value::String(name.into())],
     )
     .remove(0);
@@ -8516,7 +8635,7 @@ fn move_away_from_object_run(w: &mut World, c: u32, args: &[Value]) -> (Result<(
     use crate::scripting::machine::{Op, Script};
     let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
     ops.push(Op::Action {
-        command: crate::scripting::commands::COMMAND_MOVE_AWAY_FROM_OBJECT,
+        command: crate::scripting::commands::names::COMMAND_MOVE_AWAY_FROM_OBJECT,
         args: 3,
     });
     ops.push(Op::Retn);
@@ -8635,7 +8754,14 @@ fn command_move_away_from_object_0x0066f430_floats_read_back_by_get_command_floa
     let c = creature(&mut w);
     let (_, mut stack) = move_away_from_object_run(&mut w, c, &[O(c), F(6.0), I(1)]);
     let v = stack.remove(0);
-    let read = |w: &mut World, i: i32| call(w, c, crate::scripting::commands::GET_COMMAND_FLOAT, &[v.clone(), I(i)]);
+    let read = |w: &mut World, i: i32| {
+        call(
+            w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_FLOAT,
+            &[v.clone(), I(i)],
+        )
+    };
     for (i, want) in [(0, 0.5), (1, 0.0), (2, 0.0), (3, 0.0), (4, 6.0)] {
         assert_eq!(read(&mut w, i), [F(want)], "float {i}");
     }
@@ -8802,7 +8928,7 @@ fn use_object_run(w: &mut World, c: u32, cells: &[Value]) -> (Result<(), String>
     use crate::scripting::machine::{Op, Script};
     let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
     ops.push(Op::Action {
-        command: crate::scripting::commands::COMMAND_USE_OBJECT,
+        command: crate::scripting::commands::names::COMMAND_USE_OBJECT,
         args: 2,
     });
     ops.push(Op::Retn);
@@ -8853,7 +8979,12 @@ fn command_use_object_0x0066f770_stores_the_target_unchecked() {
         let (_, mut stack) = use_object_run(&mut w, c, &[O(target), I(0)]);
         let v = stack.remove(0);
         assert_eq!(command(&w, &v).objects, [target], "{target}");
-        let read = call(&mut w, c, crate::scripting::commands::GET_COMMAND_OBJECT, &[v, I(0)]);
+        let read = call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_OBJECT,
+            &[v, I(0)],
+        );
         assert_eq!(read, [O(target)], "{target}");
     }
 }
@@ -8868,7 +8999,12 @@ fn command_use_object_0x0066f770_keeps_the_action_as_int_0() {
         let (_, mut stack) = use_object_run(&mut w, c, &[O(c), I(action)]);
         let v = stack.remove(0);
         assert_eq!(command(&w, &v).ints, [action], "{action}");
-        let read = call(&mut w, c, crate::scripting::commands::GET_COMMAND_INT, &[v, I(0)]);
+        let read = call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_INT,
+            &[v, I(0)],
+        );
         assert_eq!(read, [I(action)], "{action}");
     }
 }
@@ -8969,7 +9105,7 @@ fn command_equip_or_unequip_item_0x0066f8b0_equip_is_type_0x1d_with_the_slot_and
     assert_eq!(EQUIP_ITEM, 0x1D);
     let v = call(&mut w, c, COMMAND_EQUIP_ITEM, &[O(item), I(5), I(2)]).remove(0);
     assert_eq!(command(&w, &v).kind, EQUIP_ITEM);
-    let get = crate::scripting::commands::GET_COMMAND_INT;
+    let get = crate::scripting::commands::names::GET_COMMAND_INT;
     assert_eq!(call(&mut w, c, get, &[v.clone(), I(0)]), [I(5)]);
     assert_eq!(call(&mut w, c, get, &[v, I(1)]), [I(2)]);
 }
@@ -9036,7 +9172,13 @@ fn command_equip_or_unequip_item_0x0066f8b0_makes_a_new_command_each_call() {
 
 /// The command CommandSwitchWeaponSet(set) (0x0066FA20) pushes.
 fn switch_weapon_set(w: &mut World, c: u32, set: i32) -> CommandData {
-    let v = call(w, c, crate::scripting::commands::COMMAND_SWITCH_WEAPON_SET, &[I(set)]).remove(0);
+    let v = call(
+        w,
+        c,
+        crate::scripting::commands::names::COMMAND_SWITCH_WEAPON_SET,
+        &[I(set)],
+    )
+    .remove(0);
     command(w, &v)
 }
 
@@ -9046,7 +9188,7 @@ fn switch_weapon_set(w: &mut World, c: u32, set: i32) -> CommandData {
 fn command_switch_weapon_set_0x0066fa20_pops_one_int() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let switch = crate::scripting::commands::COMMAND_SWITCH_WEAPON_SET;
+    let switch = crate::scripting::commands::names::COMMAND_SWITCH_WEAPON_SET;
     assert!(equip_or_unequip_run(&mut w, c, switch, &[], 1).0.is_err());
     assert!(equip_or_unequip_run(&mut w, c, switch, &[F(1.0)], 1).0.is_err());
     let (result, stack) = equip_or_unequip_run(&mut w, c, switch, &[I(1), I(9)], 1);
@@ -9078,12 +9220,17 @@ fn command_switch_weapon_set_0x0066fa20_keeps_the_set_as_int_0() {
         let v = call(
             &mut w,
             c,
-            crate::scripting::commands::COMMAND_SWITCH_WEAPON_SET,
+            crate::scripting::commands::names::COMMAND_SWITCH_WEAPON_SET,
             &[I(set)],
         )
         .remove(0);
         assert_eq!(command(&w, &v).ints, [set], "{set}");
-        let read = call(&mut w, c, crate::scripting::commands::GET_COMMAND_INT, &[v, I(0)]);
+        let read = call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_INT,
+            &[v, I(0)],
+        );
         assert_eq!(read, [I(set)], "{set}");
     }
 }
@@ -9141,7 +9288,12 @@ fn command_sheathe_or_unsheathe_weapons_0x0066fb30_sheathes_with_int_0_zero() {
     assert_eq!(got.ints, [0]);
     let v = call(&mut w, c, COMMAND_SHEATHE_WEAPONS, &[]).remove(0);
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_COMMAND_INT, &[v, I(0)]),
+        call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_INT,
+            &[v, I(0)]
+        ),
         [I(0)]
     );
 }
@@ -9157,7 +9309,12 @@ fn command_sheathe_or_unsheathe_weapons_0x0066fb30_draws_with_int_0_one() {
     assert_eq!(got.ints, [1]);
     let v = call(&mut w, c, COMMAND_UNSHEATHE_WEAPONS, &[]).remove(0);
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_COMMAND_INT, &[v, I(0)]),
+        call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_INT,
+            &[v, I(0)]
+        ),
         [I(1)]
     );
 }
@@ -9196,7 +9353,7 @@ fn command_sheathe_or_unsheathe_weapons_0x0066fb30_pops_nothing() {
 fn command_jump_to_object_0x0066fef0_pops_one_object() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let jump = crate::scripting::commands::COMMAND_JUMP_TO_OBJECT;
+    let jump = crate::scripting::commands::names::COMMAND_JUMP_TO_OBJECT;
     assert!(equip_or_unequip_run(&mut w, c, jump, &[], 1).0.is_err());
     assert!(equip_or_unequip_run(&mut w, c, jump, &[I(1)], 1).0.is_err());
     let (result, stack) = equip_or_unequip_run(&mut w, c, jump, &[O(c), I(9)], 1);
@@ -9216,9 +9373,15 @@ fn command_jump_to_object_0x0066fef0_makes_a_jump_to_object_command() {
     let mut w = World::default();
     let c = creature(&mut w);
     assert_eq!(super::JUMP_TO_OBJECT, 9);
-    let v = call(&mut w, c, crate::scripting::commands::COMMAND_JUMP_TO_OBJECT, &[O(c)]).remove(0);
+    let v = call(
+        &mut w,
+        c,
+        crate::scripting::commands::names::COMMAND_JUMP_TO_OBJECT,
+        &[O(c)],
+    )
+    .remove(0);
     assert_eq!(command(&w, &v).kind, super::JUMP_TO_OBJECT);
-    let kind = call(&mut w, c, crate::scripting::commands::GET_COMMAND_TYPE, &[v]);
+    let kind = call(&mut w, c, crate::scripting::commands::names::GET_COMMAND_TYPE, &[v]);
     assert_eq!(kind, [I(super::JUMP_TO_OBJECT)]);
 }
 
@@ -9234,7 +9397,7 @@ fn command_jump_to_object_0x0066fef0_keeps_the_target_as_object_0() {
         let v = call(
             &mut w,
             c,
-            crate::scripting::commands::COMMAND_JUMP_TO_OBJECT,
+            crate::scripting::commands::names::COMMAND_JUMP_TO_OBJECT,
             &[O(target)],
         )
         .remove(0);
@@ -9247,7 +9410,12 @@ fn command_jump_to_object_0x0066fef0_keeps_the_target_as_object_0() {
         );
         assert!(saved.strings.is_empty() && saved.vectors.is_empty(), "{got:?}");
         assert!(!got.is_static && !got.player_issued, "{got:?}");
-        let read = call(&mut w, c, crate::scripting::commands::GET_COMMAND_OBJECT, &[v, I(0)]);
+        let read = call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_OBJECT,
+            &[v, I(0)],
+        );
         assert_eq!(read, [O(target)], "{target}");
     }
     let o = w.get(c).unwrap();
@@ -9279,7 +9447,8 @@ fn use_ability(
     tag: &str,
 ) -> (Value, CommandData) {
     let cells = use_ability_cells(ability, target, point, conjure, tag);
-    let (result, mut stack) = equip_or_unequip_run(w, c, crate::scripting::commands::COMMAND_USE_ABILITY, &cells, 5);
+    let (result, mut stack) =
+        equip_or_unequip_run(w, c, crate::scripting::commands::names::COMMAND_USE_ABILITY, &cells, 5);
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(stack.len(), 1, "{stack:?}");
     let v = stack.remove(0);
@@ -9295,7 +9464,7 @@ fn use_ability(
 fn command_use_ability_0x006701b0_pops_its_five_arguments_in_order() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let use_ability = crate::scripting::commands::COMMAND_USE_ABILITY;
+    let use_ability = crate::scripting::commands::names::COMMAND_USE_ABILITY;
     let good = use_ability_cells(3, c, Vec3::new(1.0, 2.0, 3.0), 0.5, "tag");
     for wrong in 0..good.len() {
         let mut cells = good.clone();
@@ -9337,7 +9506,7 @@ fn command_use_ability_0x006701b0_makes_a_use_ability_command() {
     assert_eq!(got.kind, USE_ABILITY);
     assert_ne!(got.id, 0);
     assert_eq!(
-        call(&mut w, c, crate::scripting::commands::GET_COMMAND_TYPE, &[v]),
+        call(&mut w, c, crate::scripting::commands::names::GET_COMMAND_TYPE, &[v]),
         [I(USE_ABILITY)]
     );
     let o = w.get(c).unwrap();
@@ -9364,11 +9533,16 @@ fn command_use_ability_0x006701b0_keeps_ability_conjure_time_and_tag() {
         let int = call(
             &mut w,
             c,
-            crate::scripting::commands::GET_COMMAND_INT,
+            crate::scripting::commands::names::GET_COMMAND_INT,
             &[v.clone(), I(0)],
         );
         assert_eq!(int, [I(ability)]);
-        let float = call(&mut w, c, crate::scripting::commands::GET_COMMAND_FLOAT, &[v, I(0)]);
+        let float = call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_FLOAT,
+            &[v, I(0)],
+        );
         assert_eq!(float, [F(conjure)]);
     }
 }
@@ -9387,7 +9561,12 @@ fn command_use_ability_0x006701b0_keeps_the_target_and_the_point() {
         let saved = got.to_saved().data;
         assert_eq!(saved.objects[0], target, "{got:?}");
         assert_eq!(saved.vectors, [point], "{got:?}");
-        let read = call(&mut w, c, crate::scripting::commands::GET_COMMAND_OBJECT, &[v, I(0)]);
+        let read = call(
+            &mut w,
+            c,
+            crate::scripting::commands::names::GET_COMMAND_OBJECT,
+            &[v, I(0)],
+        );
         assert_eq!(read, [O(target)], "{target}");
     }
 }
@@ -9405,19 +9584,24 @@ fn command_use_ability_0x006701b0_sets_object_1_invalid() {
     let read = call(
         &mut w,
         c,
-        crate::scripting::commands::GET_COMMAND_OBJECT,
+        crate::scripting::commands::names::GET_COMMAND_OBJECT,
         &[v.clone(), I(1)],
     );
     assert_eq!(read, [O(OBJECT_INVALID)]);
     let set = call(
         &mut w,
         c,
-        crate::scripting::commands::SET_COMMAND_OBJECT,
+        crate::scripting::commands::names::SET_COMMAND_OBJECT,
         &[v, O(c), I(2)],
     )
     .remove(0);
     assert_eq!(command(&w, &set).objects, [c, OBJECT_INVALID, c]);
-    let read = call(&mut w, c, crate::scripting::commands::GET_COMMAND_OBJECT, &[set, I(1)]);
+    let read = call(
+        &mut w,
+        c,
+        crate::scripting::commands::names::GET_COMMAND_OBJECT,
+        &[set, I(1)],
+    );
     assert_eq!(read, [O(OBJECT_INVALID)]);
 }
 
@@ -9426,7 +9610,7 @@ fn register_listener(w: &mut World, caller: u32, target: u32, listener: u32, kin
     let got = call(
         w,
         caller,
-        crate::scripting::commands::REGISTER_EVENT_LISTENER,
+        crate::scripting::commands::names::REGISTER_EVENT_LISTENER,
         &[O(target), O(listener), I(kind)],
     );
     assert!(got.is_empty(), "{got:?}");
@@ -9437,7 +9621,7 @@ fn unregister_listener(w: &mut World, caller: u32, target: u32, listener: u32, k
     let got = call(
         w,
         caller,
-        crate::scripting::commands::UNREGISTER_EVENT_LISTENER,
+        crate::scripting::commands::names::UNREGISTER_EVENT_LISTENER,
         &[O(target), O(listener), I(kind)],
     );
     assert!(got.is_empty(), "{got:?}");

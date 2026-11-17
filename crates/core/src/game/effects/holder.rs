@@ -7,7 +7,7 @@
 //! 0x00699F30, `SetFadeScale` 0x00699F60 only forward to the object's own slots), which `World` does as one object type.
 
 use super::EffectData;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 
 impl Functions<'_> {
     /// `EffectsHolder::RemoveSyncEffects` (0x007A0DC0): the holder's sync effects ([`crate::game::sync::is_sync`], the
@@ -410,7 +410,7 @@ mod effects_save_game7_tests {
     /// once on the show, through the public requests the host drains.
     #[test]
     fn set_visible_0x0069a950_applies_the_effects_again_once_the_host_drains_the_request() {
-        use crate::scripting::functions::Functions;
+        use crate::scripting::commands::Functions;
         use crate::world::World;
         use crate::world::objects::scene::set_visible;
         use crate::world::state::effects_holder::HolderEffects;

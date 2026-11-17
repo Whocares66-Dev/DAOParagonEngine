@@ -39,7 +39,7 @@ pub mod projectiles;
 #[cfg(test)]
 mod tests;
 
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 use death::finish_death;

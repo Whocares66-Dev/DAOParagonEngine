@@ -757,7 +757,7 @@ const EVADE_BLOCK_KIND: i32 = crate::animation::trees::APPLY_FIRST;
 /// (0x006AB040) drops, going straight from its CALL (0x006AB0D2) to its epilogue; and the record's own test for a miss (0x006AAE7C), made where the reaction is raised
 /// (`crate::game::swing::carry_out`), with the hand the event names.
 pub fn play_miss_evade_reaction(
-    f: &mut crate::scripting::functions::Functions<'_>,
+    f: &mut crate::scripting::commands::Functions<'_>,
     attacker: u32,
     target: u32,
     target_attack: Option<&crate::game::swing::AttackState>,
@@ -1583,7 +1583,7 @@ mod tests {
         attack: Option<&crate::game::swing::AttackState>,
         random: impl FnOnce() -> u32,
     ) -> Option<i32> {
-        let mut f = crate::scripting::functions::Functions::new(w);
+        let mut f = crate::scripting::commands::Functions::new(w);
         f.data = Some(&EvadeTables);
         play_miss_evade_reaction(&mut f, attacker, target, attack, true, random)
     }
@@ -1652,7 +1652,7 @@ mod tests {
         };
         w.get_mut(target).unwrap().current = Some(command.clone());
         let mut attack = crate::game::swing::attack_start(
-            &crate::scripting::functions::Functions::new(w),
+            &crate::scripting::commands::Functions::new(w),
             target,
             at,
             &command,
@@ -1685,7 +1685,7 @@ mod tests {
     #[test]
     fn play_miss_evade_reaction_needs_the_evade_clip() {
         let (mut w, attacker, target) = evade_pair();
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         f.data = Some(&EvadeTables);
         assert_eq!(
             play_miss_evade_reaction(&mut f, attacker, target, None, false, || ODD),

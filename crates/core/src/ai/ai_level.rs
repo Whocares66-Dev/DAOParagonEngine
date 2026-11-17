@@ -242,10 +242,10 @@ mod tests {
     use crate::game::party::tests_support::banded_creature;
     use crate::math::Vec3;
     use crate::rendering::lod_band::set_band;
-    use crate::scripting::commands::GET_AI_LEVEL;
-    use crate::scripting::commands::SET_AI_LEVEL;
-    use crate::scripting::commands::SET_COMBAT_STATE;
-    use crate::scripting::commands::SET_FOLLOWER_STATE;
+    use crate::scripting::commands::names::GET_AI_LEVEL;
+    use crate::scripting::commands::names::SET_AI_LEVEL;
+    use crate::scripting::commands::names::SET_COMBAT_STATE;
+    use crate::scripting::commands::names::SET_FOLLOWER_STATE;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;

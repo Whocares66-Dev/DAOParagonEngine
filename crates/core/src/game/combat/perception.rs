@@ -467,7 +467,7 @@ pub struct SurvivalTables {
     primary: f32,
 }
 
-impl crate::scripting::functions::Functions<'_> {
+impl crate::scripting::commands::Functions<'_> {
     /// [`refresh_survival`] with the functions' tables.
     pub fn refresh_survival(&mut self) {
         let data = self.data;
@@ -1107,7 +1107,7 @@ fn update(
 mod tests {
     use crate::game::combat::perception::{APPEAR, DISAPPEAR, Survival};
     use crate::gui::GameMode;
-    use crate::scripting::commands::{
+    use crate::scripting::commands::names::{
         ADD_ABILITY, GET_CURRENT_EVENT, GET_EVENT_OBJECT, GET_EVENT_TYPE, GET_GROUP_HOSTILITY, INT_TO_STRING,
         IS_PARTY_PERCEIVING_HOSTILES, IS_PERCEIVING, PRINT_STRING, SET_GROUP_HOSTILITY, SET_GROUP_ID,
         SET_REACTION_OVERRIDE, TRIGGER_PERCEPTION,
@@ -1337,11 +1337,11 @@ mod tests {
         let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
         perceive(&mut w, SEE);
         events(&mut w);
-        crate::scripting::functions::Functions::new(&mut w).put_with_snap(me, Vec3::new(-21.0, 0.0, 0.0));
+        crate::scripting::commands::Functions::new(&mut w).put_with_snap(me, Vec3::new(-21.0, 0.0, 0.0));
         assert!(events(&mut w).is_empty() && perceives(&w, me, foe) && perceives(&w, foe, me));
         perceive(&mut w, BLIND);
         assert!(events(&mut w).is_empty() && perceives(&w, me, foe));
-        crate::scripting::functions::Functions::new(&mut w).put_with_snap(me, Vec3::new(-51.0, 5.0, 0.0));
+        crate::scripting::commands::Functions::new(&mut w).put_with_snap(me, Vec3::new(-51.0, 5.0, 0.0));
         assert!(events(&mut w).is_empty() && perceives(&w, me, foe));
         perceive(&mut w, SEE);
         assert_eq!(
@@ -1404,7 +1404,7 @@ mod tests {
         crate::ai::ai_level::store_ai_level(&mut w, b, 3);
         w.get_mut(a).unwrap().script = "a_handler".into();
         fn frame<'a>(w: &'a mut World, scripts: Option<&'a mut (dyn crate::scripting::events::Scripts + 'a)>) {
-            let mut f = crate::scripting::functions::Functions::new(w);
+            let mut f = crate::scripting::commands::Functions::new(w);
             f.scripts = scripts;
             crate::frame::update_creatures(&mut f, 16.0, false, &crate::frame::OpenHost, &mut |_, _| {});
         }
@@ -2020,7 +2020,7 @@ mod tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = crate::scripting::machine::Machine::default();
-        let mut f = crate::scripting::functions::Functions::new(w);
+        let mut f = crate::scripting::commands::Functions::new(w);
         f.data = data;
         machine.run(&script, &mut f).ok()?;
         Some(machine.stack().to_vec())
@@ -3888,7 +3888,7 @@ mod tests {
         assert_eq!(survival(&w).detect, 8);
         // AddAbility (253) is one: the level is read again.
         {
-            let mut f = crate::scripting::functions::Functions::new(&mut w);
+            let mut f = crate::scripting::commands::Functions::new(&mut w);
             f.data = Some(&Tables);
             let ops = vec![
                 Op::Const(I(0)),
@@ -3909,7 +3909,7 @@ mod tests {
         assert_eq!((s.rank, s.detect), (2, 12));
         // The death of a member that is in the party, and its revive, are callers.
         let set_health = |w: &mut World, health: f32| {
-            let mut f = crate::scripting::functions::Functions::new(w);
+            let mut f = crate::scripting::commands::Functions::new(w);
             f.data = Some(&Tables);
             f.set_property(hero, crate::game::combat::HEALTH, crate::game::combat::CURRENT, health);
         };

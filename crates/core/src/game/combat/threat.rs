@@ -1,6 +1,6 @@
 //! A creature's threat table: each enemy's threat, kept in order, raised and decayed each frame.
 
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::properties::TOTAL;
 use crate::world::state::object::ObjectType;
 
@@ -146,7 +146,7 @@ mod tests {
     };
     use crate::ai::ai_slice::SECONDS_PER_MS;
     use crate::math::Vec3;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::world::World;
     use crate::world::properties::{BASE, Kind, MODIFIER, Row, Rows};

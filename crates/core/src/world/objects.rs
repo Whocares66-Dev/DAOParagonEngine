@@ -13,7 +13,7 @@
 //! `CCObject`, the base of every object, is held as [`crate::world::state::object::Object`] and these modules; its functions by address:
 //! - `GetNameText` 0x00640310: Object.strings["name"] (SetName/GetName).
 //! - `SetOrientation` 0x00694CE0: Object.facing in degrees, vector (-sin, cos) (objects.rs head, commands/interact.rs).
-//! - `CreateAnimBase` 0x00694DB0: host model/animation set; cited combat/functions.rs.
+//! - `CreateAnimBase` 0x00694DB0: host model/animation set; cited scripting/commands/combat/creature_state.rs.
 //! - `OnAnimationEvent` 0x00694EE0: the clip-event ids dispatch (9, 10, 11, 13, 16, 33, 38): the host raises them, core consumes by id (swing.rs, cast.rs, end_shared.rs, anim_event_vfx_instant).
 //! - `GetAppliedFade` 0x00695140: party::scene_alpha.
 //! - `GetObjectById` 0x00695C80: World::get.
@@ -41,14 +41,14 @@
 //! - `MeleeRingSpot` 0x0069A0E0: [`melee_ring_spot`] (base: the position, +0x120..+0x12C), the use approach's spot (carry_out/step.rs).
 //! - `DispatchAnimationEvents` 0x0069A600: party.rs Scene / swing.rs (cited).
 //! - `GetPreviousCommand` 0x0073C5E0: Object.previous (commands/queue.rs).
-//! - `GetCommandByIndex` 0x0073C6D0: commands/functions.rs 536 over the queue.
-//! - `ForScript_RemoveCommandByIndex` 0x0073CA90: commands/functions.rs 535.
+//! - `GetCommandByIndex` 0x0073C6D0: scripting/commands/creature_commands/command_queue.rs 536 over the queue.
+//! - `ForScript_RemoveCommandByIndex` 0x0073CA90: scripting/commands/creature_commands/command_queue.rs 535.
 //! - `SetCurrentCommand` 0x0073CB20: Object.previous set by the command's end (commands/queue.rs).
 
 mod create;
-pub(crate) mod functions;
 pub mod placeables;
 pub mod plot_actions;
+pub(crate) mod script_commands;
 pub mod shapes;
 
 pub mod scene;

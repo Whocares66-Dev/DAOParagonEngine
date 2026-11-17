@@ -21,8 +21,8 @@
 //!
 //! The scripts guard themselves (a plot flag each, `prm000_add_*` and the rest): the engine runs them on every new list.
 
+use crate::scripting::commands::Functions;
 use crate::scripting::events::{Dispatched, Scripts};
-use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::world::World;
 
@@ -461,7 +461,7 @@ mod tests {
             vec![
                 Op::Const(crate::scripting::value::Value::Object(f)),
                 Op::Action {
-                    command: crate::scripting::commands::SET_PRIMARY_CONTROLLED,
+                    command: crate::scripting::commands::names::SET_PRIMARY_CONTROLLED,
                     args: 1,
                 },
                 Op::Retn,

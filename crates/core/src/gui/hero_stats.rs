@@ -9,7 +9,7 @@ use crate::TABLE_ABILITIES;
 use crate::game::combat::abilities::{SKILL, SPELL, TALENT};
 use crate::game::combat::{HEALTH, MANA_STAMINA};
 use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO};
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL, property};
 use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;

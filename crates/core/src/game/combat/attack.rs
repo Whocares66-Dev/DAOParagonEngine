@@ -9,17 +9,15 @@
 //! ([`attack_pending`] and [`attack_impact`] are its calls); the records are kept here.
 
 use crate::game::combat::ability::Flight;
-use crate::game::effects::{EFFECT, EffectData};
+use crate::game::effects::EffectData;
 use crate::math::{Quat, Vec2, Vec3};
-use crate::scripting::commands::{
+use crate::scripting::commands::Functions;
+use crate::scripting::commands::names::{
     GET_ATTACK_IMPACT_DAMAGE_EFFECT, SET_AIM_LOOP_DURATION, SET_ATTACK_DURATION, SET_ATTACK_RESULT,
 };
 use crate::scripting::events::{EventData, Queued};
-use crate::scripting::functions::Functions;
-use crate::scripting::machine::Machine;
-use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
+use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
-use crate::world::state::engine_structures::EngineData;
 
 /// script.ldf's `EVENT_TYPE_COMMAND_PENDING` and `EVENT_TYPE_ATTACK_IMPACT`.
 pub const COMMAND_PENDING: i32 = 35;
@@ -613,7 +611,7 @@ pub fn block_arrow(swing: &mut Swing) {
 
 /// How many impact effects an attacker keeps for `GetAttackImpactDamageEffect`: `CCCombatData::StoreImpactEffect`
 /// (0x007C3840, read 2026-11-06) drops the oldest once a push leaves more than 5.
-const KEPT_EFFECTS: usize = 5;
+pub(crate) const KEPT_EFFECTS: usize = 5;
 
 /// One hand's record of an attack, as `SetAttackResult` leaves it: the result (`COMBAT_RESULT_*`,
 /// 0 for no attack with the hand), the target (the attack command's object 0), and the id of its
@@ -2033,87 +2031,6 @@ pub fn script_placement(kind: i32) -> i32 {
     }
 }
 
-impl Functions<'_> {
-    /// An attack function by its number (one `arity` lists).
-    pub(crate) fn attack_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        match command {
-            SET_ATTACK_RESULT => {
-                // SetAttackResult (`ScriptCommand::SETATTACKRESULT` 0x0065DE40, read 2026-11-06): only for a creature with a
-                // current command whose object 0 is not -1 (any command, finished or not); per hand the result and that
-                // target; for a result other than a miss with an effect of a type (+0x24) not 0, the hand's effect is the
-                // effect's own id (+0x20) and a copy is kept (`CCCombatData::StoreImpactEffect` 0x007C3840); else the
-                // hand's effect is left as it was (-1 after a command's end). Disassembly: 0x0065DF14 `JZ 0x0065e00d` (no
-                // creature), 0x0065DF25 (`GetCurrentCommand` null), 0x0065DF38 `CMP ESI, -0x1; JZ` (object 0 is -1); per hand
-                // 0x0065DF48/0x0065DF4F +4 and +0 written, 0x0065DF51 `CMP result, 0x3; JZ`, 0x0065DF5C effect null, 0x0065DF60
-                // `CMP [ECX + 0x24], 0` (its type), then 0x0065DF6A `MOV [EAX + 0x8], [ECX + 0x20]` and 0x0065DFA0 the store; the
-                // off hand the same at 0x0065DFAC-0x0065E008.
-                let attacker = m.pop_object()?;
-                let result1 = m.pop_int()?;
-                let effect1 = self.pop_effect(m)?;
-                let result2 = m.pop_int()?;
-                let effect2 = self.pop_effect(m)?;
-                let Some(o) = self.world.get_mut(attacker) else {
-                    return Ok(());
-                };
-                let Some(target) = o
-                    .current
-                    .as_ref()
-                    .and_then(|c| c.objects.first().copied())
-                    .filter(|t| *t != OBJECT_INVALID)
-                else {
-                    return Ok(());
-                };
-                let record = &mut o.creature.attack;
-                for (hand, (result, effect)) in [(result1, effect1), (result2, effect2)].into_iter().enumerate() {
-                    record.hands[hand].result = result;
-                    record.hands[hand].target = target;
-                    if result != RESULT_MISS && effect.kind != 0 {
-                        record.hands[hand].effect = effect.id;
-                        record.effects.push((effect.id, effect));
-                        if record.effects.len() > KEPT_EFFECTS {
-                            record.effects.remove(0);
-                        }
-                    }
-                }
-            }
-            SET_ATTACK_DURATION | SET_AIM_LOOP_DURATION => {
-                // SetAttackDuration, SetAimLoopDuration: seconds for the swing the host plays.
-                let object = m.pop_object()?;
-                let seconds = m.pop_float()?;
-                if let Some(o) = self.world.get_mut(object) {
-                    if command == SET_ATTACK_DURATION {
-                        o.creature.attack.duration = Some(seconds);
-                    } else {
-                        o.creature.attack.aim_loop = Some(seconds);
-                    }
-                }
-            }
-            GET_ATTACK_IMPACT_DAMAGE_EFFECT => {
-                // GetAttackImpactDamageEffect (0x0065E180): the kept effect of that id, else an
-                // empty one. It is taken, not copied: the store's getter (0x007C3770, finding it by `CCCombatData::FindImpactEffect` 0x007C36E0 on the effect's id) removes the effect
-                // from its list (std::remove and erase, 0x004E9640) and the command deletes it after the
-                // script's copy is made, so a second impact event for the same effect (a clip with two
-                // AttackImpact at one time, the bear's atk_v3) finds none and strikes for nothing; seen in
-                // Eluvian, a pair of impacts and one damage.
-                let attacker = m.pop_object()?;
-                let id = m.pop_int()?;
-                let e = self
-                    .world
-                    .get_mut(attacker)
-                    .and_then(|o| {
-                        let kept = &mut o.creature.attack.effects;
-                        kept.iter().position(|(i, _)| *i == id).map(|at| kept.remove(at).1)
-                    })
-                    .unwrap_or_default();
-                let kept = self.world.keep(EngineData::Effect(e));
-                m.push(Value::Engine(Engine { kind: EFFECT, id: kept }));
-            }
-            _ => unreachable!("arity() lists only these"),
-        }
-        Ok(())
-    }
-}
-
 /// The arguments the attack functions take (script.ldf).
 pub(crate) fn arity(command: u16) -> Option<u8> {
     Some(match command {
@@ -2125,9 +2042,13 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use crate::scripting::commands::{
+    use crate::game::effects::EFFECT;
+    use crate::scripting::commands::names::{
         EFFECT_IMPACT, GET_ATTACK_IMPACT_DAMAGE_EFFECT, SET_ATTACK_DURATION, SET_ATTACK_RESULT,
     };
+    use crate::scripting::value::Engine;
+    use crate::scripting::value::Value;
+    use crate::world::state::engine_structures::EngineData;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -5738,7 +5659,7 @@ mod tests {
     /// the creator as "creator" and the type as "kind" (GetCurrentEvent 108, GetEventInteger 113, GetEventObject 117,
     /// GetEventCreator 109, GetEventType 111, SetLocalInt 64, SetLocalObject 73); then `tail`.
     fn pending_turn_recorder(tail: Vec<Op>) -> Arc<Script> {
-        use crate::scripting::commands::{
+        use crate::scripting::commands::names::{
             GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_LOCAL_INT,
             SET_LOCAL_OBJECT,
         };
@@ -5791,7 +5712,7 @@ mod tests {
             Op::Const(Value::Int(result)),
             Op::SelfObject,
             Op::Action {
-                command: crate::scripting::commands::SET_COMMAND_RESULT,
+                command: crate::scripting::commands::names::SET_COMMAND_RESULT,
                 args: 2,
             },
         ]
@@ -5827,17 +5748,17 @@ mod tests {
     fn record_target() -> Vec<Op> {
         vec![
             Op::Action {
-                command: crate::scripting::commands::GET_CURRENT_EVENT,
+                command: crate::scripting::commands::names::GET_CURRENT_EVENT,
                 args: 0,
             },
             Op::Action {
-                command: crate::scripting::commands::GET_EVENT_TARGET,
+                command: crate::scripting::commands::names::GET_EVENT_TARGET,
                 args: 1,
             },
             Op::Const(Value::String("target".into())),
             Op::SelfObject,
             Op::Action {
-                command: crate::scripting::commands::SET_LOCAL_OBJECT,
+                command: crate::scripting::commands::names::SET_LOCAL_OBJECT,
                 args: 3,
             },
         ]
@@ -6020,7 +5941,7 @@ mod tests {
             Op::Const(Value::Float(180.0)),
             Op::SelfObject,
             Op::Action {
-                command: crate::scripting::commands::SET_FACING,
+                command: crate::scripting::commands::names::SET_FACING,
                 args: 3,
             },
         ];
@@ -6178,8 +6099,10 @@ mod combat_tests {
     use crate::game::items::ItemTemplate;
     use crate::game::swing::aim_wait_failure;
     use crate::math::Vec3;
-    use crate::scripting::commands::{ADD_TACTIC_PRESET_ID, ENGINE_APPLY_EFFECT_ON_OBJECT, SET_TACTIC_PRESET_ID};
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
+    use crate::scripting::commands::names::{
+        ADD_TACTIC_PRESET_ID, ENGINE_APPLY_EFFECT_ON_OBJECT, SET_TACTIC_PRESET_ID,
+    };
     use crate::scripting::value::OBJECT_INVALID;
     use crate::test_support::{call, creature, set_health, world};
     use crate::world::World;
@@ -7128,8 +7051,8 @@ mod combat_tests {
     mod aoe {
         use crate::game::combat::aoe::AoeData;
         use crate::math::Vec3;
-        use crate::scripting::commands::GET_CREATURES_IN_AOE;
-        use crate::scripting::functions::Functions;
+        use crate::scripting::commands::Functions;
+        use crate::scripting::commands::names::GET_CREATURES_IN_AOE;
         use crate::test_support::{creature, set_health, world};
         use crate::world::World;
         use crate::world::state::object::ObjectType;
@@ -7294,7 +7217,7 @@ mod combat_tests {
     /// 0 is no death (no death effect); `SetCreatureProperty` (0x00669890), which does notify with its flag 1, kills.
     #[test]
     fn set_max_health_0x0065a330_does_not_notify_a_health_change_as_set_creature_property_does() {
-        use crate::scripting::commands::{SET_CREATURE_PROPERTY, SET_MAX_HEALTH};
+        use crate::scripting::commands::names::{SET_CREATURE_PROPERTY, SET_MAX_HEALTH};
         use crate::scripting::value::Value::{Float, Int, Object};
         /// Fixture: `PROPERTY_VALUE_CURRENT`, the value kind of a depletable's current.
         const CURRENT: i32 = 3;
@@ -7530,9 +7453,9 @@ mod combat_tests {
 #[cfg(test)]
 mod sight_tests {
     use super::*;
-    use crate::scripting::commands::CHECK_LINE_OF_SIGHT_OBJECT;
+    use crate::scripting::commands::names::CHECK_LINE_OF_SIGHT_OBJECT;
     use crate::scripting::value::Value::{Int as I, Object as O};
-    use crate::scripting::{functions::Functions, value::OBJECT_INVALID};
+    use crate::scripting::{commands::Functions, value::OBJECT_INVALID};
     use crate::test_support::{call, creature, world};
     use crate::world::World;
     use crate::world::doors;

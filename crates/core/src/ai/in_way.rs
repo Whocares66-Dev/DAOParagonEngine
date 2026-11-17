@@ -15,7 +15,7 @@
 
 use crate::game::commands::{Location, PLAY_ANIMATION, WAIT};
 use crate::math::Vec3;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::World;
 
 /// The farthest the probe goes toward the next waypoint (the float 0x00C0F69C, 0x007A3869).

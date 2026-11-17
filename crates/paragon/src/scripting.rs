@@ -411,7 +411,7 @@ pub(crate) fn run_now_in(
     };
     let script = scripts.load(name).ok_or_else(|| format!("no script {name}"))?;
     let data = InstallData::new(install, talks);
-    let mut functions = paragon_core::scripting::functions::Functions::new(world);
+    let mut functions = paragon_core::scripting::commands::Functions::new(world);
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
     let mut machine = paragon_core::scripting::machine::Machine::default();
@@ -475,7 +475,7 @@ pub fn event_now_with(
     };
     let script = scripts.load(&name).ok_or_else(|| format!("no script {name}"))?;
     let data = InstallData::new(install, talks);
-    let mut functions = paragon_core::scripting::functions::Functions::new(&mut world.0);
+    let mut functions = paragon_core::scripting::commands::Functions::new(&mut world.0);
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
     let result = paragon_core::scripting::events::run_event(&mut functions, &script, target, event);
@@ -520,7 +520,7 @@ pub(crate) fn with_functions<T>(
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
-    call: impl FnOnce(&mut paragon_core::scripting::functions::Functions<'_>) -> T,
+    call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
 ) -> T {
     with_world_functions(&mut world.0, install, cache, talks, call)
 }
@@ -531,14 +531,14 @@ pub(crate) fn with_world_functions<T>(
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
-    call: impl FnOnce(&mut paragon_core::scripting::functions::Functions<'_>) -> T,
+    call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
 ) -> T {
     let mut scripts = InstallScripts {
         install,
         cache: &mut cache.0,
     };
     let data = InstallData::new(install, talks);
-    let mut functions = paragon_core::scripting::functions::Functions::new(world);
+    let mut functions = paragon_core::scripting::commands::Functions::new(world);
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
     let answer = call(&mut functions);
@@ -978,7 +978,7 @@ pub(crate) fn run_scripts(
     }
     // An inactive creature's effects do not age: their ends move on with the clock.
     paragon_core::game::effects::hold_inactive_effects(&mut world.0, time.delta_secs());
-    let mut functions = paragon_core::scripting::functions::Functions::new(&mut world.0);
+    let mut functions = paragon_core::scripting::commands::Functions::new(&mut world.0);
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
     // The client pass's parts (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160): the cooldowns' tick (`TickCooldowns`

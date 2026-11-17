@@ -1397,7 +1397,7 @@ pub enum TeardownPlace {
     /// Its actor's final place on the stage, its orientation that place's turn flattened (0x007E1402..0x007E14CA): a
     /// creature still exactly where it was bound (`Vector3::Equals` 0x004D4EB0 of both, 0x007E13D5 and 0x007E13FC). Only
     /// here is a creature's attached areas of effect carried to it (`CCCreature::ReattachAreasOfEffect` 0x006B3070,
-    /// CALL at 0x007E14FC, for a creature with an area: [`crate::scripting::functions::Functions::carry_attached`]).
+    /// CALL at 0x007E14FC, for a creature with an area: [`crate::scripting::commands::Functions::carry_attached`]).
     Stage,
 }
 

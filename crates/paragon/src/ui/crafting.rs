@@ -82,7 +82,7 @@ fn template(install: &daolib_sys::Index, talks: &crate::conversation::dialogue::
 /// The screen's `GUICrafting` from the world: core's `gui_crafting_on_show` (0x007276E0, then 0x007262D0), the templates
 /// read from the install.
 fn build(
-    f: &paragon_core::scripting::functions::Functions<'_>,
+    f: &paragon_core::scripting::commands::Functions<'_>,
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::Talks,
     skill: i32,

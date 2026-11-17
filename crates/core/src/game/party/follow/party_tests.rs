@@ -20,7 +20,7 @@ use crate::game::party::selection::selection;
 use crate::game::party::tests_support::party_of;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::test_support::creature;
 use crate::test_support::world;
 

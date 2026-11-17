@@ -11,7 +11,7 @@ use crate::ai::pathfinding::grid::WalkGrid;
 use crate::game::approach::Approach;
 use crate::game::combat::attack::{TURN_NO_WAY_SQUARED, TurnRun, turn_toward_run};
 use crate::math::{Vec2, Vec3};
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::World;
 
 /// How the handler asks a clip to be blended in: the usual blend, or a TransitionTo's (the app's `BLEND` and

@@ -12,7 +12,6 @@ mod console;
 pub mod explore_actions;
 pub mod explore_targeting;
 pub mod floaty;
-pub mod functions;
 mod game_mode;
 pub mod hero_stats;
 pub mod levelup;
@@ -24,6 +23,7 @@ pub mod portrait;
 pub mod quickbar;
 pub mod scenes;
 pub mod screens;
+pub mod script_commands;
 pub mod sound;
 pub mod system;
 pub mod target_cycle;
@@ -626,12 +626,12 @@ impl Interface {
 
     /// `OnlineFeatures::HasAchievementByName` (0x0047A610): the unlocked byte (+0x10C, 0x0047A6D4) of the first record,
     /// walked from index 0 up, whose name is the string exactly (`std::operator==` 0x004C0DE0, the same walk as
-    /// `UnlockAchievementByName`'s, `functions::achievement_id`); so of equal names the smallest id's, and a name no
+    /// `UnlockAchievementByName`'s, `script_commands::achievement_id`); so of equal names the smallest id's, and a name no
     /// record has, or no records at all (0x0047A628), is false. With no tables the names alone are asked.
     pub fn has_achievement_by_name(&self, data: Option<&dyn crate::world::game::Data>, name: &str) -> bool {
         match data {
             None => self.achievement_names.contains(name),
-            Some(d) => functions::achievement_id(d, name).is_some_and(|id| self.achievements.contains(&id)),
+            Some(d) => script_commands::achievement_id(d, name).is_some_and(|id| self.achievements.contains(&id)),
         }
     }
 

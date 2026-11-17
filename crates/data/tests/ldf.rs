@@ -4,11 +4,11 @@
 //! (PARAGON_GAME names another).
 
 use daolib_sys::{Index, ldf_functions};
-use paragon_core::scripting::commands::{
+use paragon_core::scripting::commands::arity_of;
+use paragon_core::scripting::commands::names::{
     ADD_ITEM_SUB_ITEM, ADD_TO_PARTY, GET_ABILITY_LIST, GET_CONVERSATION_ENTRY_PARAMETER, GET_PARTY_SIZE,
     IS_PACKAGE_LOADED, REMOVE_FROM_PARTY, REMOVE_ITEM_SUB_ITEM, SET_PLOT_ACTION_COOLDOWN,
 };
-use paragon_core::scripting::functions::arity_of;
 use std::collections::HashMap;
 use std::path::PathBuf;
 

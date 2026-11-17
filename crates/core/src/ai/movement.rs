@@ -16,7 +16,7 @@ pub mod walksmooth;
 
 use crate::ai::ai_slice::SECONDS_PER_MS;
 use crate::animation::clip_set::WeightTween;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::state::object::ObjectType;
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -1128,7 +1128,7 @@ impl crate::world::World {
     }
 }
 
-impl crate::scripting::functions::Functions<'_> {
+impl crate::scripting::commands::Functions<'_> {
     /// The snaps the ended manual placements asked for (`SnapToGround(0)` in `EndManualPlacement` 0x006BA870): each creature put on
     /// the ground under it where that is elsewhere.
     pub fn snap_ended_placements(&mut self) {
@@ -1209,7 +1209,7 @@ pub fn plain_placed(
     if !world.creature_dead(creature) {
         return false;
     }
-    let mut f = crate::scripting::functions::Functions::new(world);
+    let mut f = crate::scripting::commands::Functions::new(world);
     f.data = data;
     !f.has_controller(creature)
 }
@@ -3338,7 +3338,7 @@ mod controller_tests {
     };
     use crate::math::Vec2;
     use crate::math::Vec3;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
     use crate::test_support::{creature, world};
     use crate::world::state::object::ObjectType;
     use std::collections::HashMap;

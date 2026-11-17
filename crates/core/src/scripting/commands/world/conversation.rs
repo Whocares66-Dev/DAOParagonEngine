@@ -1,0 +1,76 @@
+//! The conversation script commands' handlers (BeginConversation, GetPCSpeaker, the ambient dialogs), each a slot of the exe's `CVirtualMachineCommands` table.
+
+use crate::scripting::commands::Functions;
+use crate::scripting::machine::Machine;
+use crate::scripting::value::{OBJECT_INVALID, Value};
+
+impl Functions<'_> {
+    // DialogIsAmbient (0x0065DC00): the client app's +0x214, which the conversation's last action or condition set.
+    pub(super) fn dialog_is_ambient(&mut self, m: &mut Machine) -> Result<(), String> {
+        m.push(Value::Int(self.world.conversation_globals.ambient.into()));
+        Ok(())
+    }
+
+    // GetConversationEntryParameter (0x0065DBD0): the client app's +0x210, the last action's or condition's
+    // ScriptParameter.
+    pub(super) fn get_conversation_entry_parameter(&mut self, m: &mut Machine) -> Result<(), String> {
+        m.push(Value::Int(self.world.conversation_globals.parameter));
+        Ok(())
+    }
+
+    // GetPCSpeaker (0x00661870, DAOLib dev/script_commands/dialog.md): the creature the
+    // player controls, whatever conversation runs or none; no conversation state is read,
+    // so a controlled follower is answered rather than the hero. Only in a script run on a
+    // valid object (the command object's +0x4, `CMP [ECX + 0x4], 1` at 0x00661873, RunScript
+    // 0x00A31E70's fourth argument): one run with none, as Deprecated_ExecuteScript of a target
+    // not found (0x00653E99) and a cutscene's end script (0x006925DC) are, OBJECT_SELF invalid
+    // in Paragon, answers OBJECT_INVALID (the -1 at 0x00661870).
+    pub(super) fn get_pc_speaker(&mut self, m: &mut Machine) -> Result<(), String> {
+        m.push(Value::Object(if m.caller == OBJECT_INVALID {
+            OBJECT_INVALID
+        } else {
+            crate::game::party::selection::controlled(self.world)
+        }));
+        Ok(())
+    }
+
+    // BeginConversation 0x0065D9A0: handler (DAOLib dev/script_commands)
+    pub(super) fn begin_conversation(&mut self, m: &mut Machine) -> Result<(), String> {
+        // BeginConversation(oInitiator, oTarget, rDialogFile): the name cut at its first '.', the initiator the
+        // controlled creature where it is the target; a target missing, inactive or dead asks nothing and answers 0
+        // (`crate::conversation::begin_conversation_initiator`). Else asked of the host, which plays the target's
+        // conversation (or the one named) as the mode's request (dialogue.rs), and 1; 0 where it does not open
+        // (`Conversation::Open` 0x007EF310: no name, no resource, or no conversation header).
+        let initiator = m.pop_object()?;
+        let target = m.pop_object()?;
+        let file = m.stack_pop_resource()?.to_string(); // StackPopResource, 0x0065DA3E
+        let file = crate::conversation::conversation_name(&file).to_owned();
+        self.log
+            .push(format!("BeginConversation {initiator} {target} {file:?}"));
+        // CCObject::BeginConversation (0x006976B0): the name given or the object's own; `GameModeDialogData::Create`
+        // (0x0068CEE0) opens it, 0x00697750 `test eax, eax; jz` -> 0x00697790 `xor al, al` where it does not open,
+        // else `SetGameMode(4, 1, data)` (0x00697765) and 0x0069777B `mov al, 1`.
+        let asked = crate::conversation::begin_conversation_initiator(self.world, initiator, target).and_then(|i| {
+            let name = crate::conversation::conversation_to_open(self.world, target, &file);
+            self.data
+                .is_some_and(|d| d.conversation_opens(&name))
+                .then_some((i, name))
+        });
+        let answer = asked.is_some();
+        if let Some((initiator, name)) = asked {
+            self.world.conversations.push((initiator, target, name));
+        }
+        m.push(Value::Int(answer.into()));
+        Ok(())
+    }
+
+    // ClearAmbientDialogs 0x006510F0: handler (DAOLib dev/script_commands)
+    pub(super) fn clear_ambient_dialogs(&mut self, m: &mut Machine) -> Result<(), String> {
+        // `ScriptCommand::CLEARAMBIENTDIALOGS` (0x006510F0): the manager's `Clear(id, id == -1, 1)` (after the pop's success test at 0x00651115, call at 0x00651129), its barks the
+        // host's (`World::bark_clears`), then 1.
+        let id = m.pop_object()?;
+        self.world.bark_clears.push(crate::conversation::BarkClear::script(id));
+        m.push(Value::Int(1));
+        Ok(())
+    }
+}

@@ -519,7 +519,7 @@ fn placeable_script(file: &Placeable, fields: &daolib_sys::Gff3) -> TemplateScri
             .map(|s| ("name_strref", s as i32)),
     )
     // LocPopupText (+0x5B8): the string reference, which GetPlaceablePopupText (0x0065F2E0) resolves through the talk table
-    // when it is asked (core's objects/functions.rs).
+    // when it is asked (core's scripting/commands/world/placeable_fields.rs).
     .chain(
         file.strref(daolib_sys::PlaceableLoc::PopupText)
             .map(|s| ("popup_strref", s as i32)),

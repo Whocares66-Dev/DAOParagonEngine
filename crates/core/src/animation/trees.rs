@@ -1599,7 +1599,7 @@ mod ability_animation_tests {
 mod weapon_tree_tests {
     use super::*;
     use crate::math::Vec3;
-    use crate::scripting::commands::{EQUIP_ITEM, UNEQUIP_ITEM};
+    use crate::scripting::commands::names::{EQUIP_ITEM, UNEQUIP_ITEM};
     use crate::world::World;
     use crate::world::creature::DrawnHand;
     use crate::world::game::Data;
@@ -2496,7 +2496,7 @@ mod weapon_tree_tests {
     /// An EquipItem script command (392) run over the cells: what it leaves in the wearer's queue of tree orders.
     fn equip(w: &mut World, d: &Cells, creature: u32, item: u32, slot: i32) -> bool {
         use crate::scripting::{
-            functions::Functions,
+            commands::Functions,
             machine::{Machine, Op, Script},
             value::Value,
         };
@@ -2563,7 +2563,7 @@ mod weapon_tree_tests {
         );
         // Taken off (UnequipItem, 393): `OnItemUnequipped` 0x006C1A95 asks them removed.
         use crate::scripting::{
-            functions::Functions,
+            commands::Functions,
             machine::{Machine, Op, Script},
             value::Value,
         };
@@ -2704,7 +2704,7 @@ mod weapon_tree_tests {
         let mut w = World::default();
         let module = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         f.data = Some(&cells);
         f.set_modal_ability(c, MODE, true, false);
         f.set_modal_ability(c, MODE, false, false);

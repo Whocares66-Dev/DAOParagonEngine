@@ -34,7 +34,7 @@ impl World {
 mod clock_tests {
     use super::*;
     use crate::math::Vec3;
-    use crate::scripting::commands::IS_HERO;
+    use crate::scripting::commands::names::IS_HERO;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::world::destroy;
 
@@ -139,7 +139,7 @@ mod clock_tests {
     /// pushes nothing (the JNZ at 0x00660A32 to the failed return).
     #[test]
     fn is_hero_0x00660a20_pops_one_object_pushes_one_int() {
-        use crate::scripting::functions::Functions;
+        use crate::scripting::commands::Functions;
         use crate::scripting::machine::{Machine, Op, Script};
         use crate::scripting::value::Value::{Int as I, Object as O, String as S};
         use std::sync::Arc;

@@ -641,7 +641,7 @@ mod tests {
         ops.push(Op::Const(Value::Int(ROW)));
         ops.extend([
             Op::Action {
-                command: paragon_core::scripting::commands::FIRE_PROJECTILE,
+                command: paragon_core::scripting::commands::names::FIRE_PROJECTILE,
                 args: 6,
             },
             Op::Retn,
@@ -649,7 +649,7 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("fire", ops));
         let mut machine = Machine::default();
         machine
-            .run(&script, &mut paragon_core::scripting::functions::Functions::new(world))
+            .run(&script, &mut paragon_core::scripting::commands::Functions::new(world))
             .expect("FireProjectile runs");
         match machine.stack().last() {
             Some(Value::Object(id)) => *id,

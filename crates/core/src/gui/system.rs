@@ -1,8 +1,8 @@
 //! A GUI opened and closed by the host: GUI_OPENED raised once per opening, and the training events of the inventory,
 //! level-up and tactics screens.
 
+use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
-use crate::scripting::functions::Functions;
 
 /// script.ldf's `EVENT_TYPE_GUI_OPENED`, raised with the scene's `GUI_*` id as int 0.
 pub const GUI_OPENED: i32 = 84;
@@ -930,7 +930,7 @@ mod tests {
 
     impl crate::scripting::events::Scripts for Recorder {
         fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
-            use crate::scripting::commands::{
+            use crate::scripting::commands::names::{
                 GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_TARGET, GET_EVENT_TYPE,
                 INT_TO_STRING, OBJECT_TO_STRING, PRINT_STRING,
             };

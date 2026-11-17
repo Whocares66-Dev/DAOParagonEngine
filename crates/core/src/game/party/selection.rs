@@ -279,7 +279,7 @@ pub fn on_death(world: &mut World, o: u32) {
 /// A click's select (Party::Select 0x00639E50; `SelectCharacterMessage`'s handler 0x00639F90 is `Select(id, 0)`), of a controllable living creature: `add` false makes
 /// it the selection, so controlled, and sends it ON_SELECT (89, the id its creator and its target, no object); `add`
 /// true (Shift) appends it (`AppendToSelection` 0x006355A0), or takes it out where others are selected, control kept.
-pub fn select(f: &mut crate::scripting::functions::Functions<'_>, o: u32, add: bool) -> bool {
+pub fn select(f: &mut crate::scripting::commands::Functions<'_>, o: u32, add: bool) -> bool {
     let world = &mut *f.world;
     // The Shift path takes a selected creature out whether or not it is still selectable (0x00639EB9, then 0x00639ED7),
     // where more than one is selected (+0x184's size, 0x00639EBB-0x00639ED4): the selection as read, the exe's list holding
@@ -315,7 +315,7 @@ pub fn select(f: &mut crate::scripting::functions::Functions<'_>, o: u32, add: b
 /// message's byte (+4, the `1` of `SelectPartyMemberUnderCursorMessage 1`, bound with Shift) as `add`. The message is
 /// handled whatever the select answers (`MOV AL,0x1` at 0x0070C0D2), so a member the select refuses is not passed on.
 pub fn handle_message_select_party_member_under_cursor_message(
-    f: &mut crate::scripting::functions::Functions<'_>,
+    f: &mut crate::scripting::commands::Functions<'_>,
     object: u32,
     add: bool,
 ) -> bool {
@@ -409,7 +409,7 @@ pub fn select_all(world: &mut World) {
 /// 0x00639FE3; the exe's empty slot holds -1, which `Select` finds no creature for). The message is always taken
 /// (`MOV AL, 0x1` at 0x0063A014).
 pub fn handle_message_select_party_member_index_message(
-    f: &mut crate::scripting::functions::Functions<'_>,
+    f: &mut crate::scripting::commands::Functions<'_>,
     index: u16,
     add: bool,
 ) -> bool {
@@ -461,14 +461,14 @@ mod tests {
     use crate::game::party::tests_support::hero_a_b;
     use crate::game::party::tests_support::party_of_three;
     use crate::math::Vec3;
-    use crate::scripting::commands::GET_MAIN_CONTROLLED;
-    use crate::scripting::commands::GET_PARTY_LEADER;
-    use crate::scripting::commands::IS_CONTROLLED;
-    use crate::scripting::commands::SET_CONTROLLABLE;
-    use crate::scripting::commands::SET_FOLLOWER_STATE;
-    use crate::scripting::commands::SET_PARTY_LEADER;
-    use crate::scripting::commands::SET_PRIMARY_CONTROLLED;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
+    use crate::scripting::commands::names::GET_MAIN_CONTROLLED;
+    use crate::scripting::commands::names::GET_PARTY_LEADER;
+    use crate::scripting::commands::names::IS_CONTROLLED;
+    use crate::scripting::commands::names::SET_CONTROLLABLE;
+    use crate::scripting::commands::names::SET_FOLLOWER_STATE;
+    use crate::scripting::commands::names::SET_PARTY_LEADER;
+    use crate::scripting::commands::names::SET_PRIMARY_CONTROLLED;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;
     use crate::world::state::object::ObjectType;
@@ -1295,7 +1295,7 @@ mod tests {
         // A click's select: control to it, AI levels 4 and 3, ON_SELECT to it; queues kept.
         w.add_command(hero, crate::game::commands::CommandData::default());
         assert!(select(
-            &mut crate::scripting::functions::Functions::new(&mut w),
+            &mut crate::scripting::commands::Functions::new(&mut w),
             a,
             false
         ));
@@ -1317,11 +1317,11 @@ mod tests {
         assert_eq!(controlled(&w), b);
         assert!(w.next_due_to().is_none());
         // Shift adds without moving control; IsControlled answers for every one selected.
-        select(&mut crate::scripting::functions::Functions::new(&mut w), hero, true);
+        select(&mut crate::scripting::commands::Functions::new(&mut w), hero, true);
         assert_eq!(selection(&w), [b, hero]);
         assert_eq!(call(&mut w, hero, IS_CONTROLLED, &[O(hero)]), [I(1)]);
         assert_eq!(call(&mut w, hero, IS_CONTROLLED, &[O(a)]), [I(0)]);
-        select(&mut crate::scripting::functions::Functions::new(&mut w), hero, true);
+        select(&mut crate::scripting::commands::Functions::new(&mut w), hero, true);
         assert_eq!(selection(&w), [b]);
         // Select all, and back to the first selected.
         select_all(&mut w);
@@ -1506,8 +1506,8 @@ mod tests {
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(AVAILABLE)]);
         assert_eq!(selection(&w), [hero]);
         // A selected one dying is deselected; the only one selected gives way to the next.
-        select(&mut crate::scripting::functions::Functions::new(&mut w), b, false);
-        select(&mut crate::scripting::functions::Functions::new(&mut w), hero, true);
+        select(&mut crate::scripting::commands::Functions::new(&mut w), b, false);
+        select(&mut crate::scripting::commands::Functions::new(&mut w), hero, true);
         on_death(&mut w, hero);
         assert_eq!(selection(&w), [b]);
         w.set_dead_for_test(b, true);
@@ -1774,9 +1774,9 @@ mod party_tests {
     use crate::game::party::selection::selection;
     use crate::game::party::tests_support::party_of;
     use crate::math::Vec3;
-    use crate::scripting::commands::SET_CONTROLLABLE;
-    use crate::scripting::commands::SET_LOCAL_INT;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
+    use crate::scripting::commands::names::SET_CONTROLLABLE;
+    use crate::scripting::commands::names::SET_LOCAL_INT;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;
     use crate::test_support::call;
@@ -2141,7 +2141,7 @@ mod party_tests {
         };
         assert_eq!(SELECTION_CLICK, 0x2B);
         crate::game::party::selection::select(
-            &mut crate::scripting::functions::Functions::new(&mut w),
+            &mut crate::scripting::commands::Functions::new(&mut w),
             members[0],
             false,
         );
@@ -2149,7 +2149,7 @@ mod party_tests {
         // Already just it: no second click.
         w.interface.sounds.clear();
         crate::game::party::selection::select(
-            &mut crate::scripting::functions::Functions::new(&mut w),
+            &mut crate::scripting::commands::Functions::new(&mut w),
             members[0],
             false,
         );
@@ -2160,7 +2160,7 @@ mod party_tests {
         // Shift appends, with no SetSelection.
         w.interface.sounds.clear();
         crate::game::party::selection::select(
-            &mut crate::scripting::functions::Functions::new(&mut w),
+            &mut crate::scripting::commands::Functions::new(&mut w),
             members[0],
             true,
         );
@@ -2406,7 +2406,7 @@ mod party_tests {
         select_all(&mut w);
         for o in [hero, members[0], members[1]] {
             assert_eq!(
-                call(&mut w, hero, crate::scripting::commands::IS_CONTROLLED, &[O(o)]),
+                call(&mut w, hero, crate::scripting::commands::names::IS_CONTROLLED, &[O(o)]),
                 [I(1)]
             );
         }
@@ -2415,14 +2415,14 @@ mod party_tests {
             call(
                 &mut w,
                 hero,
-                crate::scripting::commands::IS_CONTROLLED,
+                crate::scripting::commands::names::IS_CONTROLLED,
                 &[O(members[0])]
             ),
             [I(1)]
         );
         for o in [hero, members[1]] {
             assert_eq!(
-                call(&mut w, hero, crate::scripting::commands::IS_CONTROLLED, &[O(o)]),
+                call(&mut w, hero, crate::scripting::commands::names::IS_CONTROLLED, &[O(o)]),
                 [I(0)]
             );
         }

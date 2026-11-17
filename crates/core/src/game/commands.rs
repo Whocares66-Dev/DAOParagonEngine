@@ -10,10 +10,10 @@
 
 use crate::math::{Vec2, Vec3};
 pub mod animation;
-pub(crate) mod functions;
 pub mod interact;
 pub mod queue;
 pub mod saved;
+pub(crate) mod script_commands;
 
 #[cfg(test)]
 mod tests;
@@ -389,7 +389,7 @@ impl CommandData {
             _ => put(
                 &mut self.objects,
                 index,
-                crate::scripting::functions::EVENT_OBJECT_FILL,
+                crate::scripting::commands::EVENT_OBJECT_FILL,
                 value,
             ),
         }
@@ -413,7 +413,7 @@ impl CommandData {
     }
 }
 
-fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
+pub(crate) fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
     if list.len() <= index {
         list.resize(index + 1, zero);
     }

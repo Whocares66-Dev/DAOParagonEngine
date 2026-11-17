@@ -39,8 +39,8 @@
 //! The product's add to the backpack (0x00761940, the add with the global flag 8 set) is `add_item` here: it merges onto a
 //! stack and raises INVENTORY_ADDED as a take does.
 
+use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
-use crate::scripting::functions::Functions;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -924,7 +924,7 @@ mod tests {
 
     /// The module's script: prints its event's type, creator, target and object 0, one line each.
     fn module_script() -> ModuleScripts {
-        use crate::scripting::commands::{
+        use crate::scripting::commands::names::{
             GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_OBJECT, GET_EVENT_TARGET, GET_EVENT_TYPE, INT_TO_STRING,
             OBJECT_TO_STRING, PRINT_STRING,
         };
@@ -1097,7 +1097,7 @@ mod craft_ingredients_tests {
     use crate::game::items::ItemData;
     use crate::game::items::ItemTemplate;
     use crate::math::Vec3;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::test_support::world;
     use crate::world::state::object::ObjectType;

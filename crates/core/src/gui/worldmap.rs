@@ -66,7 +66,7 @@
 //! (`build_route`, `route`); the movie reads the two halves under `WorldMap.PrimaryMap.TravelPath*RandomEncounter`.
 
 use crate::math::Vec3;
-use crate::scripting::commands::{
+use crate::scripting::commands::names::{
     CLOSE_PRIMARY_WORLD_MAP, OPEN_PRIMARY_WORLD_MAP, SET_WORLD_MAP_GUI_STATUS, SET_WORLD_MAP_LOCATION_LOC_NAME,
     SET_WORLD_MAP_LOCATION_STATUS, SET_WORLD_MAP_PLAYER_LOCATION, SET_WORLD_MAP_PRIMARY, SET_WORLD_MAP_SECONDARY,
     WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER, WORLD_MAP_START_TRAVELLING,
@@ -75,8 +75,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::gui::GameMode;
+use crate::scripting::commands::Functions;
 use crate::scripting::events::{EventData, Queued};
-use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -1029,7 +1029,7 @@ pub const FALLBACK_LANGUAGE: &str = "en-us";
 mod tests {
     use super::*;
     use crate::math::Vec3;
-    use crate::scripting::commands::{
+    use crate::scripting::commands::names::{
         OPEN_PRIMARY_WORLD_MAP, SET_WORLD_MAP_LOCATION_STATUS, SET_WORLD_MAP_PLAYER_LOCATION, SET_WORLD_MAP_PRIMARY,
         SET_WORLD_MAP_SECONDARY, WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER, WORLD_MAP_START_TRAVELLING,
     };
@@ -1447,7 +1447,7 @@ mod tests {
             Op::Const(Int(0)),
             Op::Const(Text(Arc::from("ran"))),
             Op::Action {
-                command: crate::scripting::commands::PRINT_STRING,
+                command: crate::scripting::commands::names::PRINT_STRING,
                 args: 2,
             },
             Op::Retn,

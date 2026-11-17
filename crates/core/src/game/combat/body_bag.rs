@@ -1,6 +1,6 @@
 //! A dead creature's body bag: whether it has loot, and the bag spawned for it.
 
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -73,7 +73,7 @@ fn bag_name(f: &Functions<'_>, creature: u32) -> (Option<String>, Option<i32>) {
 /// into it here (the bag's slot 0x130 only copies the creature's name, lib-agent-2's reading; `bag_name`): the
 /// creature's droppable items, backpack then worn, and its money go into the bag when it is opened or the corpse decays
 /// (0x006B9620; decay.rs). Nothing for a creature in no area. The bag is the script world's: drawing it is the host's.
-pub(super) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) {
+pub(crate) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) {
     if f.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
     }

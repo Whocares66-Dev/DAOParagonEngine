@@ -5,7 +5,7 @@
 
 use crate::game::carrier::Blend;
 use crate::math::Vec3;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::World;
 
 pub mod carry_out;
@@ -252,7 +252,7 @@ pub struct AttackState {
 /// 0x0074304B, the range at 0x0074305D), its spaces with it ([`AttackState::spaces`]) and its timeout the command's float 5. The sub-actions' data is a fresh
 /// `CDataArrays` each (0x007430D6, 0x00743162) or the command's copied (0x00743209), allocations that fail only out of memory.
 pub fn attack_start(
-    f: &crate::scripting::functions::Functions<'_>,
+    f: &crate::scripting::commands::Functions<'_>,
     attacker: u32,
     target: u32,
     command: &crate::game::commands::CommandData,

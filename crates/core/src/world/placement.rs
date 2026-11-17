@@ -35,7 +35,7 @@
 
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::state::object::ObjectType;
 
@@ -621,7 +621,7 @@ impl Functions<'_> {
 /// at 0x006B5F06; [`Functions::has_controller`]), is not in manual placement (+0x420, 0x006B5F13; [`crate::ai::movement::MANUAL_PLACEMENT`])
 /// and not inside its own snap (+0x774, 0x006B5F20: `SnapToGround` sets it around its own SetPosition, 0x006B18F6 to
 /// 0x006B1914; [`Functions::snap_placement`] places through no SetPosition, so it is never set here); then the new place is
-/// more than [`crate::world::objects::functions::SNAP_MOVE_SQUARED`] squared from the controller's (its position less the +0x784 lift, 0x006B5F36: the
+/// more than [`crate::world::objects::script_commands::SNAP_MOVE_SQUARED`] squared from the controller's (its position less the +0x784 lift, 0x006B5F36: the
 /// creature's place before the move, as each OnPositionChanged leaves the controller), or `force` (the call's flag,
 /// 0x006B5F61). The squared distance is `DistanceSquared` (0x0045B080): x, y and z summed as a float; a NaN goes to the flag.
 pub(crate) fn on_position_changed(f: &Functions<'_>, object: u32, was: Vec3, to: Vec3, force: bool) -> bool {
@@ -636,7 +636,7 @@ pub(crate) fn on_position_changed(f: &Functions<'_>, object: u32, was: Vec3, to:
     let (Vec3 { x: tx, y: ty, z: tz }, Vec3 { x: wx, y: wy, z: wz }) = (to, was);
     let [dx, dy, dz] = [tx - wx, ty - wy, tz - wz];
     let squared = dz * dz + (dy * dy + dx * dx);
-    f64::from(squared) > crate::world::objects::functions::SNAP_MOVE_SQUARED || force
+    f64::from(squared) > crate::world::objects::script_commands::SNAP_MOVE_SQUARED || force
 }
 
 #[cfg(test)]

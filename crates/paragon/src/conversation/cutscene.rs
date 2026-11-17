@@ -2020,7 +2020,7 @@ fn release(
         if place == Some(rules::TeardownPlace::Stage)
             && let Some(object) = acted.object
         {
-            paragon_core::scripting::functions::Functions::new(&mut world.0).carry_attached(object);
+            paragon_core::scripting::commands::Functions::new(&mut world.0).carry_attached(object);
         }
     }
     // UnbindObject (0x007CF3D0): a line's cut only marks its creatures for removal from the conversation's participants,

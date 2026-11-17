@@ -1236,7 +1236,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-        crate::game::party::selection::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
+        crate::game::party::selection::select(&mut crate::scripting::commands::Functions::new(&mut w), hero, false);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.get_mut(c).unwrap().state.insert("group", 1);
         crate::game::combat::perception::cache_hostility(&mut w, c);

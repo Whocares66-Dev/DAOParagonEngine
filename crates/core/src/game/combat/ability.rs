@@ -17,8 +17,8 @@ use crate::game::combat::CastRecord;
 use crate::game::combat::attack::{COMMAND_PENDING, FAILED};
 use crate::game::commands::{Location, USE_ABILITY};
 use crate::math::Vec3;
+use crate::scripting::commands::Functions;
 use crate::scripting::events::{EventData, Queued};
-use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -1244,7 +1244,7 @@ pub fn animation_impact(world: &mut World, data: Option<&dyn Data>, creature: u3
 
 #[cfg(test)]
 mod tests {
-    use crate::scripting::commands::{
+    use crate::scripting::commands::names::{
         GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, SET_ABILITY_RESULT, SET_COMMAND_RESULT, SET_LOCAL_INT,
         SET_LOCAL_OBJECT,
     };
@@ -1845,7 +1845,7 @@ mod tests {
             Op::Const(Value::String("e".into())),
             Op::SelfObject,
             Op::Action {
-                command: crate::scripting::commands::SET_LOCAL_EVENT,
+                command: crate::scripting::commands::names::SET_LOCAL_EVENT,
                 args: 3,
             },
         ];
@@ -2060,7 +2060,7 @@ mod tests {
                 Op::Const(Value::String("e".into())),
                 Op::SelfObject,
                 Op::Action {
-                    command: crate::scripting::commands::SET_LOCAL_EVENT,
+                    command: crate::scripting::commands::names::SET_LOCAL_EVENT,
                     args: 3,
                 },
                 Op::Retn,
@@ -2082,7 +2082,7 @@ mod tests {
                 Op::Const(Value::String("e".into())),
                 Op::SelfObject,
                 Op::Action {
-                    command: crate::scripting::commands::SET_LOCAL_EVENT,
+                    command: crate::scripting::commands::names::SET_LOCAL_EVENT,
                     args: 3,
                 },
                 Op::Retn,
@@ -3201,7 +3201,7 @@ mod target_tests {
 
 #[cfg(test)]
 mod item_tests {
-    use crate::scripting::commands::{GET_CURRENT_EVENT, GET_EVENT_OBJECT, SET_LOCAL_OBJECT};
+    use crate::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_OBJECT, SET_LOCAL_OBJECT};
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -3309,7 +3309,7 @@ mod item_tests {
     /// `ability_pending` of the poultice by `hero` from `item`, its script keeping the event as "e" and answering success where
     /// `allow`, else 0.
     fn item_pending(world: &mut World, hero: u32, item: u32, allow: bool) -> Result<(), i32> {
-        use crate::scripting::commands::{SET_COMMAND_RESULT, SET_LOCAL_EVENT};
+        use crate::scripting::commands::names::{SET_COMMAND_RESULT, SET_LOCAL_EVENT};
         world.get_mut(hero).unwrap().script = "hero_core".into();
         let result = if allow { RESULT_SUCCESS } else { 0 };
         let script = Arc::new(Script::assemble(
@@ -3779,7 +3779,7 @@ mod engine_cost_tests {
 #[cfg(test)]
 mod abilities_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::{
+    use crate::scripting::commands::names::{
         GET_CURRENT_EVENT, GET_EVENT_OBJECT, HAS_ABILITY, REMOVE_ABILITY, SET_LOCAL_OBJECT, UNEQUIP_ITEM,
     };
     use std::sync::Arc;
@@ -3823,8 +3823,8 @@ mod abilities_tests {
     use crate::game::party::item_abilities::ItemInstance;
     use crate::game::party::item_abilities::has_ability_source;
     use crate::game::party::membership::set_follower_state;
+    use crate::scripting::commands::Functions;
     use crate::scripting::events::Scripts;
-    use crate::scripting::functions::Functions;
     use crate::scripting::machine::Op;
     use crate::scripting::machine::Script;
     use crate::scripting::value::OBJECT_INVALID;

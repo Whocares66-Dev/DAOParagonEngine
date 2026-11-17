@@ -24,34 +24,34 @@ use crate::game::party::selection::controlled;
 use crate::game::party::selection::for_script_set_controllable;
 use crate::game::party::selection::set_selection;
 use crate::math::Vec3;
-use crate::scripting::commands::ADD_CREATURE_MONEY;
-use crate::scripting::commands::ADD_NON_PARTY_FOLLOWER;
-use crate::scripting::commands::ADD_TO_PARTY;
-use crate::scripting::commands::ADJUST_FOLLOWER_APPROVAL;
-use crate::scripting::commands::END_HEARTBEAT;
-use crate::scripting::commands::GET_AUTO_LEVEL_FOLLOWERS;
-use crate::scripting::commands::GET_CREATURE_MONEY;
-use crate::scripting::commands::GET_FOLLOW_PARTY_LEADER;
-use crate::scripting::commands::GET_FOLLOWER_APPROVAL;
-use crate::scripting::commands::GET_FOLLOWER_SUB_STATE;
-use crate::scripting::commands::GET_FOLLOWER_WOULD_BE_LOCATION;
-use crate::scripting::commands::GET_MAIN_CONTROLLED;
-use crate::scripting::commands::INIT_HEARTBEAT;
-use crate::scripting::commands::IS_FOLLOWER_LOCKED;
-use crate::scripting::commands::IS_PARTY_AI_ENABLED;
-use crate::scripting::commands::REMOVE_FROM_PARTY;
-use crate::scripting::commands::REMOVE_NON_PARTY_FOLLOWER;
-use crate::scripting::commands::SET_CONTROLLABLE;
-use crate::scripting::commands::SET_CREATURE_MONEY;
-use crate::scripting::commands::SET_FOLLOW_PARTY_LEADER;
-use crate::scripting::commands::SET_FOLLOWER_APPROVAL_DESCRIPTION;
-use crate::scripting::commands::SET_FOLLOWER_APPROVAL_ENABLED;
-use crate::scripting::commands::SET_FOLLOWER_LOCKED;
-use crate::scripting::commands::SET_FOLLOWER_STATE;
-use crate::scripting::commands::SET_FOLLOWER_SUB_STATE;
-use crate::scripting::commands::SET_PARTY_LEADER;
-use crate::scripting::commands::SET_PRIMARY_CONTROLLED;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
+use crate::scripting::commands::names::ADD_CREATURE_MONEY;
+use crate::scripting::commands::names::ADD_NON_PARTY_FOLLOWER;
+use crate::scripting::commands::names::ADD_TO_PARTY;
+use crate::scripting::commands::names::ADJUST_FOLLOWER_APPROVAL;
+use crate::scripting::commands::names::END_HEARTBEAT;
+use crate::scripting::commands::names::GET_AUTO_LEVEL_FOLLOWERS;
+use crate::scripting::commands::names::GET_CREATURE_MONEY;
+use crate::scripting::commands::names::GET_FOLLOW_PARTY_LEADER;
+use crate::scripting::commands::names::GET_FOLLOWER_APPROVAL;
+use crate::scripting::commands::names::GET_FOLLOWER_SUB_STATE;
+use crate::scripting::commands::names::GET_FOLLOWER_WOULD_BE_LOCATION;
+use crate::scripting::commands::names::GET_MAIN_CONTROLLED;
+use crate::scripting::commands::names::INIT_HEARTBEAT;
+use crate::scripting::commands::names::IS_FOLLOWER_LOCKED;
+use crate::scripting::commands::names::IS_PARTY_AI_ENABLED;
+use crate::scripting::commands::names::REMOVE_FROM_PARTY;
+use crate::scripting::commands::names::REMOVE_NON_PARTY_FOLLOWER;
+use crate::scripting::commands::names::SET_CONTROLLABLE;
+use crate::scripting::commands::names::SET_CREATURE_MONEY;
+use crate::scripting::commands::names::SET_FOLLOW_PARTY_LEADER;
+use crate::scripting::commands::names::SET_FOLLOWER_APPROVAL_DESCRIPTION;
+use crate::scripting::commands::names::SET_FOLLOWER_APPROVAL_ENABLED;
+use crate::scripting::commands::names::SET_FOLLOWER_LOCKED;
+use crate::scripting::commands::names::SET_FOLLOWER_STATE;
+use crate::scripting::commands::names::SET_FOLLOWER_SUB_STATE;
+use crate::scripting::commands::names::SET_PARTY_LEADER;
+use crate::scripting::commands::names::SET_PRIMARY_CONTROLLED;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value;
@@ -508,20 +508,20 @@ mod tests {
     use crate::game::party::tests_support::tagged_follower;
     use crate::gui::interface_queues::take_alert_requests;
     use crate::gui::interface_queues::take_approval_notices;
-    use crate::scripting::commands::ADD_TACTIC_PRESET_ID;
-    use crate::scripting::commands::GET_FOLLOWER_STATE;
-    use crate::scripting::commands::GET_NUM_TACTICS;
-    use crate::scripting::commands::GET_PARTY_LEADER;
-    use crate::scripting::commands::GET_PARTY_LIST;
-    use crate::scripting::commands::GET_PARTY_POOL_LIST;
-    use crate::scripting::commands::GET_PARTY_SIZE;
-    use crate::scripting::commands::GET_TACTIC_COMMAND;
-    use crate::scripting::commands::IS_CONTROLLED;
-    use crate::scripting::commands::IS_FOLLOWER;
-    use crate::scripting::commands::IS_TACTIC_ENABLED;
-    use crate::scripting::commands::SET_GROUP_ID;
-    use crate::scripting::commands::SET_NUM_TACTICS;
-    use crate::scripting::commands::SET_TACTIC_ENTRY;
+    use crate::scripting::commands::names::ADD_TACTIC_PRESET_ID;
+    use crate::scripting::commands::names::GET_FOLLOWER_STATE;
+    use crate::scripting::commands::names::GET_NUM_TACTICS;
+    use crate::scripting::commands::names::GET_PARTY_LEADER;
+    use crate::scripting::commands::names::GET_PARTY_LIST;
+    use crate::scripting::commands::names::GET_PARTY_POOL_LIST;
+    use crate::scripting::commands::names::GET_PARTY_SIZE;
+    use crate::scripting::commands::names::GET_TACTIC_COMMAND;
+    use crate::scripting::commands::names::IS_CONTROLLED;
+    use crate::scripting::commands::names::IS_FOLLOWER;
+    use crate::scripting::commands::names::IS_TACTIC_ENABLED;
+    use crate::scripting::commands::names::SET_GROUP_ID;
+    use crate::scripting::commands::names::SET_NUM_TACTICS;
+    use crate::scripting::commands::names::SET_TACTIC_ENTRY;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;
     use crate::world::World;
@@ -534,7 +534,7 @@ mod tests {
             m.push(v.clone());
         }
         let r = crate::scripting::machine::Host::call(
-            &mut crate::scripting::functions::Functions::new(w),
+            &mut crate::scripting::commands::Functions::new(w),
             &mut m,
             SET_PARTY_LEADER,
             1,
@@ -642,7 +642,7 @@ mod tests {
             m.push(v.clone());
         }
         let r = crate::scripting::machine::Host::call(
-            &mut crate::scripting::functions::Functions::new(w),
+            &mut crate::scripting::commands::Functions::new(w),
             &mut m,
             GET_AUTO_LEVEL_FOLLOWERS,
             0,
@@ -1298,7 +1298,7 @@ mod tests {
             m.push(v.clone());
         }
         let r = crate::scripting::machine::Host::call(
-            &mut crate::scripting::functions::Functions::new(w),
+            &mut crate::scripting::commands::Functions::new(w),
             &mut m,
             REMOVE_NON_PARTY_FOLLOWER,
             1,
@@ -1416,7 +1416,7 @@ mod tests {
             m.push(v.clone());
         }
         let r = crate::scripting::machine::Host::call(
-            &mut crate::scripting::functions::Functions::new(w),
+            &mut crate::scripting::commands::Functions::new(w),
             &mut m,
             ADJUST_FOLLOWER_APPROVAL,
             args,
@@ -1541,7 +1541,7 @@ mod tests {
             m.push(v.clone());
         }
         let r = crate::scripting::machine::Host::call(
-            &mut crate::scripting::functions::Functions::new(w),
+            &mut crate::scripting::commands::Functions::new(w),
             &mut m,
             GET_FOLLOWER_APPROVAL,
             1,
@@ -1591,7 +1591,7 @@ mod tests {
             m.push(v.clone());
         }
         let r = crate::scripting::machine::Host::call(
-            &mut crate::scripting::functions::Functions::new(w),
+            &mut crate::scripting::commands::Functions::new(w),
             &mut m,
             SET_FOLLOWER_APPROVAL_ENABLED,
             2,
@@ -1746,7 +1746,7 @@ mod tests {
             m.push(v.clone());
         }
         let r = crate::scripting::machine::Host::call(
-            &mut crate::scripting::functions::Functions::new(w),
+            &mut crate::scripting::commands::Functions::new(w),
             &mut m,
             SET_FOLLOWER_APPROVAL_DESCRIPTION,
             2,
@@ -2928,7 +2928,7 @@ mod tests {
         ground: Option<crate::game::party::follow::Ground>,
     ) -> Option<Vec3> {
         crate::game::party::follow::get_follower_would_be_location(
-            &crate::scripting::functions::Functions::new(w),
+            &crate::scripting::commands::Functions::new(w),
             o,
             leader,
             ground,
@@ -3161,11 +3161,11 @@ mod party_tests {
     use crate::game::party::selection::selection;
     use crate::game::party::tests_support::party_of;
     use crate::math::Vec3;
-    use crate::scripting::commands::ADD_NON_PARTY_FOLLOWER;
-    use crate::scripting::commands::SET_CONTROLLABLE;
-    use crate::scripting::commands::SET_PARTY_LEADER;
-    use crate::scripting::commands::SET_PRIMARY_CONTROLLED;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
+    use crate::scripting::commands::names::ADD_NON_PARTY_FOLLOWER;
+    use crate::scripting::commands::names::SET_CONTROLLABLE;
+    use crate::scripting::commands::names::SET_PARTY_LEADER;
+    use crate::scripting::commands::names::SET_PRIMARY_CONTROLLED;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;

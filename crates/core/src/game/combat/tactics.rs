@@ -2,7 +2,7 @@
 //! entry is checked by.
 
 use super::{CreatureData, hostile_to};
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -196,7 +196,7 @@ pub fn restore_tactics(world: &mut World, o: u32, t: TacticsData) -> bool {
 }
 
 /// script.ldf's `EVENT_TYPE_LOAD_TACTICS_PRESET`.
-pub(super) const LOAD_TACTICS_PRESET: i32 = 83;
+pub(crate) const LOAD_TACTICS_PRESET: i32 = 83;
 
 /// #34: the rows a new tactics object has (`PartyTactics`' ctor 0x007B1120 resizes its list to 4,
 /// 0x007B162E; DAOLib dev/PARTY.md, "Tactics: the engine's share").
@@ -225,7 +225,7 @@ pub(crate) fn fresh_tactics(c: &mut CreatureData) {
 impl CreatureData {
     /// What GetTacticPresetID answers (0x00651650, over ForScript_GetTacticPresetID 0x007ADAB0): `PresetIdList[PresetIndex]` only if PresetType is 2 and the
     /// preset is not dirty, else 0.
-    pub(super) fn tactic_preset(&self) -> i32 {
+    pub(crate) fn tactic_preset(&self) -> i32 {
         if self.tactic_preset_type == 2 && !self.tactic_dirty {
             self.tactic_presets
                 .get(usize::from(self.tactic_preset_index))
@@ -241,12 +241,12 @@ impl Functions<'_> {
     /// #34: whether a creature has a tactics object (creature +0xC00): only one in the party's
     /// follower map, the pool's (DAOLib dev/PARTY.md: "non-followers have no object: every getter
     /// answers its default, and GetNumTactics answers 0"; a monster runs its package table).
-    pub(super) fn has_tactics(&self, o: u32) -> bool {
+    pub(crate) fn has_tactics(&self, o: u32) -> bool {
         self.is_creature(o) && crate::game::party::membership::in_pool(self.world, o)
     }
 
     /// The tactics data of a creature with a tactics object, to change.
-    pub(super) fn tactics_mut(&mut self, o: u32) -> Option<&mut CreatureData> {
+    pub(crate) fn tactics_mut(&mut self, o: u32) -> Option<&mut CreatureData> {
         if !self.has_tactics(o) {
             return None;
         }
@@ -256,7 +256,7 @@ impl Functions<'_> {
     /// Whether a creature has a tactic at `index`, counted from 1 to its number of tactics (the
     /// exe's entry by index, 0x007ADCF0, takes index - 1 unsigned, over `PartyTactics::GetEntryAt` 0x007ADA40: the list's entry
     /// at a zero-based index, null past its end).
-    pub(super) fn has_tactic(&self, o: u32, index: i32) -> bool {
+    pub(crate) fn has_tactic(&self, o: u32, index: i32) -> bool {
         self.has_tactics(o)
             && self
                 .creature_data(o)
@@ -270,7 +270,7 @@ impl Functions<'_> {
     /// FollowerAI flag (1 on a write) where the list builders pass its row, and the item -1 (0x0066179D), so the item test
     /// never runs; the ability parameter is compared only where Use Ability is not offered. With no tables at hand every
     /// tactic is taken.
-    pub(super) fn tactic_allowed(&self, o: u32, t: &Tactic) -> bool {
+    pub(crate) fn tactic_allowed(&self, o: u32, t: &Tactic) -> bool {
         let Some(d) = self.data else { return true };
         let ai = |table: i32, row: i32| d.m2da_int(table, "FollowerAI", row, "").unwrap_or(0);
         let base = d.m2da_int(137, "ConditionBase", t.condition, "").unwrap_or(0);
@@ -368,12 +368,12 @@ impl Functions<'_> {
     /// Whether a creature perceives a hostile (0x006AC230, get_nearest.md): each of its perception
     /// list asked `IsObjectHostile`, with no test of death or activity, so one that died counts
     /// until perception drops it. Nothing is updated.
-    pub(super) fn perceives_hostiles(&self, o: u32) -> bool {
+    pub(crate) fn perceives_hostiles(&self, o: u32) -> bool {
         self.creature_data(o)
             .is_some_and(|c| c.perceived.iter().any(|&p| hostile_to(self.world, o, p)))
     }
 
-    pub(super) fn tactic(&self, o: u32, index: i32) -> Tactic {
+    pub(crate) fn tactic(&self, o: u32, index: i32) -> Tactic {
         if !self.has_tactics(o) {
             return Tactic::default();
         }
@@ -391,7 +391,7 @@ mod tests {
     };
     use crate::game::combat::tests::call;
     use crate::math::Vec3;
-    use crate::scripting::commands::{
+    use crate::scripting::commands::names::{
         ADD_TACTIC_PRESET_ID, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT,
         GET_EVENT_TYPE, GET_NUM_TACTICS, GET_TACTIC_COMMAND, GET_TACTIC_COMMAND_ITEM_TAG, GET_TACTIC_CONDITION_OBJECT,
         GET_TACTIC_PRESET_ID, GET_TACTIC_TARGET_OBJECT, IS_PERCEIVING_HOSTILES, RESET_REACTION, SET_LOCAL_INT,
@@ -399,8 +399,8 @@ mod tests {
     };
     use crate::scripting::value::{OBJECT_INVALID, Value};
     use crate::scripting::{
+        commands::Functions,
         events::Scripts,
-        functions::Functions,
         machine::{Machine, Op, Script},
     };
     use crate::world::World;

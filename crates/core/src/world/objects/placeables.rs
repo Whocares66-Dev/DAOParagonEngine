@@ -4,14 +4,14 @@ use super::{PLACEABLE_STATE, PLACEABLE_STATE_BEFORE, PLACEABLE_TRANSITION};
 use crate::math::Mat4;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     /// An object's state by key, or its default.
     /// A placeable's state controller row for a state (its current one by default): none where
     /// the data tables or its appearance's controller are not at hand.
-    pub(super) fn placeable_row(&self, o: u32, state: Option<i32>) -> Option<[i32; 7]> {
+    pub(crate) fn placeable_row(&self, o: u32, state: Option<i32>) -> Option<[i32; 7]> {
         row_of(self.world, self.data, o, state)
     }
 
@@ -188,7 +188,7 @@ impl Functions<'_> {
         );
     }
 
-    pub(super) fn state_of(&self, o: u32, key: &str, default: i32) -> i32 {
+    pub(crate) fn state_of(&self, o: u32, key: &str, default: i32) -> i32 {
         self.world
             .get(o)
             .and_then(|o| o.state.get(key))
@@ -207,7 +207,7 @@ const NO_ACTION_RESULT: u16 = 0xFFFF;
 /// 0xFFFF matches none. The first match gives its Success (0x00A3BB63), or its Success-a with the variation
 /// (0x00A3BB70), as 16 bits; none for no match or a result of 0xFFFF. The state's range (0x00A3BB1B..0x00A3BB20) is
 /// the row's own lookup, which finds no row outside the table.
-pub(super) fn get_action_result(row: [i32; 7], action: i32, variation: bool) -> Option<i32> {
+pub(crate) fn get_action_result(row: [i32; 7], action: i32, variation: bool) -> Option<i32> {
     let entry = |at: usize| u32::from(row[at] as u16);
     let n = [0, 3].into_iter().find(|&n| action != 0 && entry(n) == action as u32)?;
     let result = row[if variation { n + 2 } else { n + 1 }] as u16;
@@ -2814,8 +2814,8 @@ mod rules {
 #[cfg(test)]
 mod placeable_rule_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::SET_PLACEABLE_STATE;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
+    use crate::scripting::commands::names::SET_PLACEABLE_STATE;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
     use crate::scripting::machine::Script;
@@ -3676,12 +3676,12 @@ mod placeable_rule_tests {
 
     /// The class SetLocation as the script's command passes it (mode 0).
     fn set_location(w: &mut World, p: u32, area: u32) {
-        crate::game::commands::functions::set_location(
+        crate::game::commands::script_commands::set_location(
             &mut Functions::new(w),
             p,
             area,
             Vec3::new(1.0, 2.0, 0.0),
-            crate::game::commands::functions::SET_LOCATION_MODE_MOVE,
+            crate::game::commands::script_commands::SET_LOCATION_MODE_MOVE,
         );
     }
 
@@ -3772,7 +3772,7 @@ mod placeable_rule_tests {
             o(hero),
             o(chest),
             Op::Action {
-                command: crate::scripting::commands::OPEN_INVENTORY,
+                command: crate::scripting::commands::names::OPEN_INVENTORY,
                 args: 3,
             },
             Op::Retn,

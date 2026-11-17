@@ -8,8 +8,8 @@ use super::{
     DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData, LAST_NATIVE,
     TABLE_EFFECTS, TYPE_AOE, TYPE_DEATH, TYPE_UPKEEP, TYPE_VISUAL_EFFECT, VALUE_MODIFIER, put,
 };
+use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
-use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::effects_holder::HolderEffects;
@@ -1227,7 +1227,7 @@ pub(crate) fn remove_effect_by_id(f: &mut Functions<'_>, holder: u32, id: i32) {
 mod tests {
     use crate::game::effects::{DURATION_DEATH, DURATION_PERMANENT, TYPE_DEATH};
     use crate::math::Vec3;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
     use crate::test_support::{creature, world};
     use crate::world::World;
 

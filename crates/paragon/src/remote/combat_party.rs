@@ -258,7 +258,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
 /// commands.gda's add behaviours read.
 fn with_orders<T>(
     world: &mut World,
-    call: impl FnOnce(&mut paragon_core::scripting::functions::Functions<'_>) -> T,
+    call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
 ) -> T {
     let install = world.resource::<crate::world::level::Install>().0.clone();
     world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
@@ -300,14 +300,14 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     if let Some(o) = control {
         paragon_core::game::party::selection::select(
-            &mut paragon_core::scripting::functions::Functions::new(script),
+            &mut paragon_core::scripting::commands::Functions::new(script),
             o,
             false,
         );
     }
     if let Some(o) = add {
         paragon_core::game::party::selection::select(
-            &mut paragon_core::scripting::functions::Functions::new(script),
+            &mut paragon_core::scripting::commands::Functions::new(script),
             o,
             true,
         );

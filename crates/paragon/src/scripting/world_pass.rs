@@ -180,7 +180,7 @@ impl Core<'_, '_> {
     fn turn(
         &mut self,
         part: impl FnOnce(
-            &mut paragon_core::scripting::functions::Functions<'_>,
+            &mut paragon_core::scripting::commands::Functions<'_>,
             &mut paragon_core::scripting::events::Dispatched,
         ),
     ) {

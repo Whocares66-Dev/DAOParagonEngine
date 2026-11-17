@@ -174,7 +174,7 @@ impl<'a> IntoIterator for &'a Abilities {
 /// `AddAbility`'s animation tree for a new ability (0x0071EBED) is not counted here: every guitypes row of the install
 /// has an empty `BlendTree`, for which `ApplyAnimationTree` does nothing (0x006B5B3E).
 pub fn load_from_struct(
-    f: &mut crate::scripting::functions::Functions<'_>,
+    f: &mut crate::scripting::commands::Functions<'_>,
     creature: u32,
     talents: &[i32],
     spells: &[i32],
@@ -227,7 +227,7 @@ mod tests {
     }
 
     fn load(world: &mut crate::world::World, id: u32, lists: [&[i32]; 3], modal: &[i32]) {
-        let mut f = crate::scripting::functions::Functions::new(world);
+        let mut f = crate::scripting::commands::Functions::new(world);
         load_from_struct(&mut f, id, lists[0], lists[1], lists[2], modal);
     }
 
@@ -305,7 +305,7 @@ mod tests {
     fn load_from_struct_0x0071edc0_gives_no_ability_without_a_typed_row() {
         let (mut world, id) = creature();
         {
-            let mut f = crate::scripting::functions::Functions::new(&mut world);
+            let mut f = crate::scripting::commands::Functions::new(&mut world);
             f.data = Some(&Rows);
             load_from_struct(&mut f, id, &[100, 9, 200], &[8, 1000], &[600], &[]);
         }

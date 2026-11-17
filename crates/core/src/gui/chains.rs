@@ -13,7 +13,7 @@
 //! CHARGEN.md has them the other way, from the names Data.cpp gave.) Siblings go in the order of the list Build
 //! fills, the table's, which AddNodeRecursive (0x0062DB40) walks front to back.
 
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 
 /// abi_base, and guitypes, by their numbers among the m2da tables (DAOLib dev/gda_tables.csv).
 const ABI_BASE: i32 = 1;
@@ -668,7 +668,7 @@ mod ability_chains_tests {
     use crate::test_support::world;
     use crate::{
         gui::chains::{ability_chains, handle_message_find_ability_chains_message},
-        scripting::functions::Functions,
+        scripting::commands::Functions,
         world::game::Data,
     };
 

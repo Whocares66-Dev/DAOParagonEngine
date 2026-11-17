@@ -9,7 +9,7 @@
 //! it. Every query passes over an invalid effect; the list's top animation effect does not, until the list drops it.
 
 use super::{DURATION_TEMPORARY, EffectData};
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::World;
 
 /// The type of a movement rate effect (the manager's table entry 9, `ApplyMovementRate` 0x007A0610).

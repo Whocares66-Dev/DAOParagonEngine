@@ -277,7 +277,7 @@ mod tests {
             w.journal.groups[0].priority,
             crate::world::plots::journal::PLOT_GROUP_UNSET
         );
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         f.file_entry(grouped("second_quest", OTHER_GROUP));
         f.file_entry(grouped("first_quest", GROUP));
         f.file_entry(grouped("third_quest", OTHER_GROUP));
@@ -327,7 +327,7 @@ mod tests {
     fn assign_id_if_unset_0x006eb5c0_reaches_the_group_filed_under_in_any_case() {
         let mut w = crate::world::World::default();
         w.journal.add_plot_group(GROUP, GROUP_NAME);
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         f.file_entry(grouped("a_quest", &GROUP.to_ascii_uppercase()));
         assert_eq!(w.journal.groups[0].priority, 0);
     }
@@ -395,7 +395,7 @@ mod tests {
         );
         assert_eq!(w.journal.plot_group_last_id, SAVED_HIGH);
         w.journal.add_plot_group("new_group", GROUP_NAME);
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         f.file_entry(grouped("new_quest", "new_group"));
         let new = w.journal.groups.iter().find(|g| g.resref == "new_group").unwrap();
         assert_eq!(new.priority, SAVED_HIGH + 1);
@@ -736,7 +736,7 @@ mod tests {
         /// Fixture: the saved story text's string id.
         const STORY: u32 = 345_678;
         let mut w = crate::world::World::default();
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         crate::world::plots::read_from_save(&mut f, Vec::new(), Vec::new(), Vec::new(), STORY, "");
         assert_eq!(w.interface.story_text, STORY);
     }

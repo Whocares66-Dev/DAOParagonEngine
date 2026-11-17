@@ -248,7 +248,7 @@ impl Host for Hook {
                 Some(ExternalValue::Bool(has).into())
             }
             // "<creature> <ability>": `GuiFSCommand::HasAbilityPreRequisites` 0x00715E10, asked of the world's creature
-            // (`paragon_core::scripting::functions::Functions::has_ability_pre_requisites`); no such creature, no answer.
+            // (`paragon_core::scripting::commands::Functions::has_ability_pre_requisites`); no such creature, no answer.
             "HasAbilityPreRequisites" => {
                 let open = self.lend.with(|lent| {
                     crate::scripting::with_functions(
@@ -267,7 +267,7 @@ impl Host for Hook {
                 Some(ExternalValue::Number(f64::from(first_prereq_of(&data, args))).into())
             }
             // "<creature> <item>": `GuiFSCommand::CreatureCanUseItem` 0x00715180, asked of the world's creature and item
-            // (`paragon_core::scripting::functions::Functions::creature_can_use_item`), the number 1 or 0; either missing, no answer.
+            // (`paragon_core::scripting::commands::Functions::creature_can_use_item`), the number 1 or 0; either missing, no answer.
             "CreatureCanUseItem" => {
                 let can = self.lend.with(|lent| {
                     crate::scripting::with_functions(

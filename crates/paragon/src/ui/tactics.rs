@@ -44,7 +44,7 @@ use paragon_core::gui::panels::tactics::{
     load_preset, mark_dirty, save_preset,
 };
 use paragon_core::gui::tree::Tree;
-use paragon_core::scripting::commands::{SET_CREATURE_PROPERTY, SET_TACTIC_PRESET_ID};
+use paragon_core::scripting::commands::names::{SET_CREATURE_PROPERTY, SET_TACTIC_PRESET_ID};
 use std::collections::HashMap;
 use std::sync::Mutex;
 

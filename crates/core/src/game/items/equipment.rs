@@ -9,7 +9,7 @@ use super::{
 use crate::animation::character::{MODEL_KIND_S, get_model_kind};
 use crate::game::combat::attack::RANGED_CAP;
 use crate::math::Vec3;
-use crate::scripting::commands::{GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE};
+use crate::scripting::commands::names::{GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE};
 
 /// `CanEquipItemInSlot`'s answers (its reason byte).
 pub(crate) const EQUIP_NO: u8 = 0;
@@ -22,8 +22,8 @@ pub(super) const EQUIPMENT_SLOTS: i32 = 20;
 /// The weapon sets a creature's equipment has (`Equipment::GetSetCount` 0x007977B0 of a creature's two sets): a switch to
 /// one not below it returns at once (`SwitchToSet` 0x0079780C).
 const WEAPON_SET_COUNT: i32 = 2;
+use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
-use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::creature::{WEAPON_RECORD, WEAPON_STYLE};
 use crate::world::properties::MODIFIER;
@@ -303,7 +303,7 @@ impl Functions<'_> {
     }
 
     /// Whether an item is the engine's made ammunition.
-    pub(super) fn is_made(&self, item: u32) -> bool {
+    pub(crate) fn is_made(&self, item: u32) -> bool {
         self.item(item).is_some_and(|i| i.made)
     }
 

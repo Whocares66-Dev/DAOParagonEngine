@@ -5,8 +5,8 @@ use super::{
     MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAY_ANIMATION, PLAYER_COMMAND_ADDED,
     SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, TURN, UNEQUIP_ITEM, USE_ABILITY, WAIT,
 };
+use crate::scripting::commands::Functions;
 use crate::scripting::events::{EventData, Queued};
-use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -95,7 +95,7 @@ pub const PLAY_INTERRUPTIBLE_FLAG: usize = 7;
 
 /// A queue index as the exe reads it: its low 16 bits, unsigned (`movzx ... word`, commands.md:
 /// RemoveCommandByIndex, GetCommandByIndex), so -1 is 65535 and 65536 is 0.
-pub(super) fn queue_index(index: i32) -> usize {
+pub(crate) fn queue_index(index: i32) -> usize {
     usize::from(index as u16)
 }
 
@@ -832,7 +832,7 @@ impl Functions<'_> {
     /// list being empty (ClearCurrentCommand(result, immediate, a3, a4): cleared where the list is empty, or a3 is 1, or a3
     /// is 0 and the first sub-action's +4 is 0; ClearAllCommands(x, y) passes (-2, 0, x, y); DAOLib 7713a03 commands.md).
     /// Whether there was anything to clear ([`World::clear_all_commands_with`]).
-    pub(super) fn clear(&mut self, object: u32, hard: bool) -> bool {
+    pub(crate) fn clear(&mut self, object: u32, hard: bool) -> bool {
         self.world.clear_all_commands_with(object, hard, false)
     }
 
@@ -1018,7 +1018,7 @@ pub(crate) fn queue_command(
 #[cfg(test)]
 mod commands_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::{
+    use crate::scripting::commands::names::{
         ADD_COMMAND, CLEAR_ALL_COMMANDS, CLEAR_CURRENT_COMMAND, COMMAND_WAIT, ENGINE_APPLY_EFFECT_ON_OBJECT,
         GET_REMAINING_COOLDOWN, SET_COOLDOWN, SET_OBJECT_ACTIVE,
     };
@@ -1745,7 +1745,7 @@ mod commands_tests {
     fn add_command_0x0066e0e0_fronts_only_for_one_and_takes_a_default_behaviour() {
         use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
         use crate::scripting::{
-            functions::Functions,
+            commands::Functions,
             machine::{Machine, Op, Script},
         };
         use std::sync::Arc;

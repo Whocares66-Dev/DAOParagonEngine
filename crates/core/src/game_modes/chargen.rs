@@ -1219,7 +1219,7 @@ pub const COMMIT_EMPTIED_APPEARANCE: u16 = 0;
 /// has its slot +0x98 called with no argument (0x0080328F): a call on the model the host holds, of which the script
 /// world has nothing.
 pub fn commit_head_morph(
-    f: &mut crate::scripting::functions::Functions<'_>,
+    f: &mut crate::scripting::commands::Functions<'_>,
     paper_creature: bool,
     paper_head: impl FnOnce() -> Option<Vec<u8>>,
     saved: Option<&mut Vec<u8>>,
@@ -2024,7 +2024,7 @@ mod tests {
         let mut saved = vec![9, 9];
         let mut asked = false;
         let committed = commit_head_morph(
-            &mut crate::scripting::functions::Functions::new(&mut world),
+            &mut crate::scripting::commands::Functions::new(&mut world),
             false,
             || {
                 asked = true;
@@ -2046,7 +2046,7 @@ mod tests {
         let mut made: Option<Vec<u8>> = None;
         let mut saved = Vec::new();
         let committed = commit_head_morph(
-            &mut crate::scripting::functions::Functions::new(&mut world),
+            &mut crate::scripting::commands::Functions::new(&mut world),
             true,
             || {
                 // The queued command makes the head; only then is it read.
@@ -2066,7 +2066,7 @@ mod tests {
         let (mut world, hero) = world_with_hero(5);
         let mut saved = vec![9, 9];
         let committed = commit_head_morph(
-            &mut crate::scripting::functions::Functions::new(&mut world),
+            &mut crate::scripting::commands::Functions::new(&mut world),
             true,
             || None,
             Some(&mut saved),
@@ -2085,7 +2085,7 @@ mod tests {
             let (mut world, _) = world_with_hero(5);
             let mut saved = before;
             let committed = commit_head_morph(
-                &mut crate::scripting::functions::Functions::new(&mut world),
+                &mut crate::scripting::commands::Functions::new(&mut world),
                 true,
                 || Some(vec![1, 2, 3]),
                 Some(&mut saved),
@@ -2102,7 +2102,7 @@ mod tests {
     fn commit_head_morph_sets_the_appearance_again_without_a_save_field() {
         let (mut world, hero) = world_with_hero(5);
         let committed = commit_head_morph(
-            &mut crate::scripting::functions::Functions::new(&mut world),
+            &mut crate::scripting::commands::Functions::new(&mut world),
             true,
             || Some(vec![1, 2, 3]),
             None,
@@ -2118,7 +2118,7 @@ mod tests {
         let (mut world, hero) = world_with_hero(5);
         let mut saved = Vec::new();
         let committed = commit_head_morph(
-            &mut crate::scripting::functions::Functions::new(&mut world),
+            &mut crate::scripting::commands::Functions::new(&mut world),
             true,
             || Some(vec![1, 2, 3]),
             Some(&mut saved),
@@ -2137,7 +2137,7 @@ mod tests {
         let (mut world, hero) = world_with_hero(5);
         let mut saved = Vec::new();
         let committed = commit_head_morph(
-            &mut crate::scripting::functions::Functions::new(&mut world),
+            &mut crate::scripting::commands::Functions::new(&mut world),
             true,
             || Some(vec![1]),
             Some(&mut saved),
@@ -2154,7 +2154,7 @@ mod tests {
     fn commit_head_morph_sets_an_unchanged_appearance_on_a_hero_at_row_0() {
         let (mut world, hero) = world_with_hero(i32::from(COMMIT_EMPTIED_APPEARANCE));
         let committed = commit_head_morph(
-            &mut crate::scripting::functions::Functions::new(&mut world),
+            &mut crate::scripting::commands::Functions::new(&mut world),
             true,
             || Some(vec![1]),
             None,
@@ -5345,7 +5345,7 @@ mod chargen_tests {
     use crate::game_modes::chargen::{IMPORT_HERO, SavedHero, create_hero_from_chargen, reset_for_char_gen};
     use crate::gui::views::{HeroEntry, SaveView};
     use crate::math::Vec3;
-    use crate::scripting::commands::{GET_BACKGROUND_DEFAULTS_INDEX, START_CHAR_GEN};
+    use crate::scripting::commands::names::{GET_BACKGROUND_DEFAULTS_INDEX, START_CHAR_GEN};
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 

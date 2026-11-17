@@ -9,8 +9,8 @@ use crate::game::effects::EffectData;
 use crate::gui::GameMode;
 use crate::math::Vec2;
 use crate::math::Vec3;
+use crate::scripting::commands::Functions;
 use crate::scripting::events::{EventData, Queued};
-use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -1133,7 +1133,7 @@ impl Functions<'_> {
 mod tests {
     use super::*;
     use crate::game::combat::tests::call;
-    use crate::scripting::commands::{
+    use crate::scripting::commands::names::{
         DESTROY_OBJECT, EFFECT_AREA_OF_EFFECT, ENGINE_APPLY_EFFECT_AT_LOCATION, ENGINE_APPLY_EFFECT_ON_OBJECT,
         GET_AOE_FLAGS, GET_CREATURES_IN_AOE, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT,
         GET_EVENT_TARGET, GET_EVENT_TYPE, IS_IN_AOE, PRINT_INTEGER, PRINT_OBJECT, SET_AOE_FLAGS,
@@ -4553,7 +4553,7 @@ mod tests {
 mod trigger_membership_tests {
     use crate::math::Vec2;
     use crate::math::Vec3;
-    use crate::scripting::commands::{IS_IN_TRIGGER, SET_CREATURE_PROPERTY, SET_OBJECT_ACTIVE, SET_POSITION};
+    use crate::scripting::commands::names::{IS_IN_TRIGGER, SET_CREATURE_PROPERTY, SET_OBJECT_ACTIVE, SET_POSITION};
     use crate::scripting::value::Value;
     use crate::test_support::{call, call_counted, creature, events, set_health, world};
     use crate::world::state::object::ObjectType;
@@ -4770,7 +4770,7 @@ mod trigger_membership_tests {
     fn deathblow_end_0x00747403_refreshes_the_triggers_as_set_position_does() {
         let (mut w, trigger, c) = plate(OUTSIDE);
         w.deathblow_ends.push(c);
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         f.data = Some(&SafePlace);
         f.deathblow_safe_places();
         assert_eq!(w.get(c).unwrap().position, SAFE);
@@ -4788,7 +4788,7 @@ mod trigger_membership_tests {
         let (mut w, trigger, c) = plate(SAFE);
         w.get_mut(c).unwrap().creature.regions.clear();
         w.deathblow_ends.push(c);
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         f.data = Some(&SafePlace);
         f.deathblow_safe_places();
         assert_eq!(w.get(c).unwrap().position, SAFE);

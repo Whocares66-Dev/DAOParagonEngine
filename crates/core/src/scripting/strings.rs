@@ -2,27 +2,18 @@
 //! of their arguments, by their script.ldf numbers. Angles are in degrees (NWN's; Dragon Age's
 //! not read).
 
-use crate::math::Vec3;
-use crate::math::angle::RADIANS_PER_DEGREE;
-use crate::scripting::commands::{
+use crate::scripting::commands::names::{
     // The exe's pi/180 (double 0x00AF14C0, a little short of the true value) and 180/pi (0x00AF0E50).
     // FeetToMeters's command id, from script.ldf (handler ScriptCommand::FEETTOMETERS 0x0064FD70; registered by the PUSH at 0x006758FE, its immediate at 0x006758FF).
-    ABS,
-    ACOS,
     ANGLE_TO_VECTOR,
-    ASIN,
-    ATAN,
     CHAR_TO_INT,
-    COS,
     EC_SPLIT_STRING,
-    FABS,
     FEET_TO_METERS,
     FIND_SUB_STRING,
     GET_DISTANCE_BETWEEN_LOCATIONS,
     GET_VECTOR_MAGNITUDE,
     GET_VECTOR_NORMALIZE,
     HEX_STRING_TO_INT,
-    INSERT_STRING,
     INT_TO_CHAR,
     INT_TO_HEX_STRING,
     IS_VECTOR_EMPTY,
@@ -31,7 +22,6 @@ use crate::scripting::commands::{
     POW,
     PRINT_RESOURCE,
     RESOURCE_TO_STRING,
-    SIN,
     SQRT,
     STRING_LEFT,
     STRING_LOWER_CASE,
@@ -39,19 +29,15 @@ use crate::scripting::commands::{
     STRING_TO_FLOAT,
     STRING_TO_VECTOR,
     STRING_UPPER_CASE,
-    SUB_STRING,
-    TAN,
     VECTOR_TO_ANGLE,
     VECTOR_TO_STRING,
     YARDS_TO_METERS,
 };
 use std::sync::Arc;
 
-use crate::scripting::functions::Functions;
-use crate::scripting::machine::Machine;
-use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::scripting::value::Value;
 
-fn text(s: impl Into<Arc<str>>) -> Value {
+pub(crate) fn text(s: impl Into<Arc<str>>) -> Value {
     Value::String(s.into())
 }
 
@@ -86,14 +72,14 @@ pub(crate) fn insert_string(dest: &str, s: &str, at: i32) -> String {
 }
 
 /// `StringRight` (0x00650030): the last `min(n, len)` units, `n` unsigned, so a negative count gives the whole string.
-fn string_right(s: &str, n: i32) -> String {
+pub(crate) fn string_right(s: &str, n: i32) -> String {
     let u = units(s);
     let n = unsigned(n).min(u.len());
     from_units(&u[u.len() - n..])
 }
 
 /// `StringLeft` (0x00650170): the first `min(n, len)` units, `n` unsigned.
-fn string_left(s: &str, n: i32) -> String {
+pub(crate) fn string_left(s: &str, n: i32) -> String {
     let u = units(s);
     from_units(&u[..unsigned(n).min(u.len())])
 }
@@ -109,7 +95,7 @@ fn string_left(s: &str, n: i32) -> String {
 /// is no answer of the exe's to port, and a script that got there would not have shipped running. The empty string here
 /// stands in for it and is not the exe's. 0x004C3250 is the library's `std::wstring::substr` by the decompile's name for
 /// the call at 0x006504B3.
-fn sub_string(s: &str, start: i32, count: i32) -> String {
+pub(crate) fn sub_string(s: &str, start: i32, count: i32) -> String {
     let u = units(s);
     let start = unsigned(start);
     if start > u.len() {
@@ -121,7 +107,7 @@ fn sub_string(s: &str, start: i32, count: i32) -> String {
 /// `FindSubString` (0x00650550, `std::wstring::find` 0x004C0F70): the unit index of the first match at or after `start`
 /// (unsigned: past the end, or negative, finds nothing), exact in case; -1 for none. An empty `sub` is found at `start`
 /// (`std::wstring::find` 0x004C0F70 answers -1 past the end, then its search 0x004C03F0 returns the start (its param_3) for a length-0 `sub` not past the end).
-fn find_sub_string(s: &str, sub: &str, start: i32) -> i32 {
+pub(crate) fn find_sub_string(s: &str, sub: &str, start: i32) -> i32 {
     let (u, sub) = (units(s), units(sub));
     let start = unsigned(start);
     if start > u.len() {
@@ -291,227 +277,6 @@ fn is_tie_at_six_places(f: f32) -> bool {
 /// The type byte of a string array.
 pub(crate) const STRINGS: u8 = 0x42;
 
-impl Functions<'_> {
-    pub(crate) fn string_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        match command {
-            // abs 0x0064EB80: (x ^ x>>31) - x>>31, so abs(i32::MIN) wraps.
-            ABS => {
-                let i = m.pop_int()?;
-                m.push(Value::Int(i.wrapping_abs()));
-            }
-            27..=LOG | SQRT | FEET_TO_METERS | YARDS_TO_METERS => {
-                let f = m.pop_float()?;
-                // fabs 0x0064EBD0, cos 0x0064EC30, sin 0x0064EC90, tan 0x0064ECF0, acos 0x0064ED50 (radians, no
-                // conversion); asin 0x0064EDB0 and atan 0x0064EE20 take the argument times pi/180 (k, 0x00AF14C0, though
-                // script.ldf says radians), their results in radians; log 0x0064EE90 and sqrt 0x0064EFA0 answer 0.0 unless
-                // the argument is greater than 0 (a NaN too). The x87 works in double and the result is stored as a float.
-                let d = f64::from(f);
-                let (k, positive) = (RADIANS_PER_DEGREE, f > 0.0);
-                m.push(Value::Float(match command {
-                    FABS => f.abs(),
-                    // cos 0x0064EC30: the float is loaded onto the x87 (`FLD float` at 0x0064EC51), `_CIcos` takes its
-                    // cosine in double, and the result is rounded once to a float (`FSTP float` at 0x0064EC59).
-                    COS => d.cos() as f32,
-                    // sin 0x0064EC90: the float is loaded onto the x87 (`FLD float` at 0x0064ECB1), `_CIsin` takes its
-                    // sine in double, and the result is rounded once to a float (`FSTP float` at 0x0064ECB9).
-                    SIN => d.sin() as f32,
-                    // tan 0x0064ECF0: the float is loaded onto the x87 (`FLD float` at 0x0064ED11), `_CItan` takes its
-                    // tangent in double, and the result is rounded once to a float (`FSTP float` at 0x0064ED19).
-                    TAN => d.tan() as f32,
-                    // acos 0x0064ED50: the float is loaded onto the x87 (`FLD float` at 0x0064ED71), `_CIacos` takes its
-                    // arc cosine in double, and the result is rounded once to a float (`FSTP float` at 0x0064ED79).
-                    ACOS => d.acos() as f32,
-                    ASIN => (f64::from((d * k) as f32)).asin() as f32,
-                    ATAN => (f64::from((d * k) as f32)).atan() as f32,
-                    // log 0x0064EE90: `FCOM` of the argument against 0 and `TEST AH,0x41` (0x0064EEC1) skip the log when
-                    // C0 or C3 is set, for less, equal or a NaN; `_CIlog` (0x008E33E0) takes the natural log in double and
-                    // the result is rounded once to a float (`FSTP float` at 0x0064EECB).
-                    LOG => {
-                        if positive {
-                            d.ln() as f32
-                        } else {
-                            0.0
-                        }
-                    }
-                    SQRT => {
-                        if positive {
-                            f.sqrt()
-                        } else {
-                            0.0
-                        }
-                    }
-                    // FeetToMeters 0x0064FD70 (0.3048 as a float) and YardsToMeters 0x0064FDD0, whose factor is 0.9114: the
-                    // exe's error, as script.ldf's.
-                    // The product is made in double (`FMUL qword ptr` at 0x0064FD95 and 0x0064FDF5) and rounded once to a float.
-                    // FeetToMeters 0x0064FD70.
-                    FEET_TO_METERS => (d * 0.3048) as f32,
-                    // YardsToMeters 0x0064FDD0.
-                    _ => (d * 0.9114) as f32,
-                }));
-            }
-            POW => {
-                let f = m.pop_float()?;
-                let e = m.pop_float()?;
-                // pow 0x0064EF00: a zero base to a negative exponent is 0.0, not infinity; the rest is the CRT's.
-                // The test is `FCOM` of the exponent against 0 and `TEST AH,1` (0x0064EF4D): C0 is set for a NaN as for less,
-                // so a NaN exponent answers 0.0 too. A NaN base fails the zero test (`FUCOM`, `TEST AH,0x44 / JP` at
-                // 0x0064EF44) and goes to the CRT. `_CIpow` (0x0064EF60) raises the base, ST1 after the `FXCH`, to the exponent
-                // in double, and the result is rounded once to a float (`FSTP float` at 0x0064EF65).
-                m.push(Value::Float(if f == 0.0 && (e.is_nan() || e < 0.0) {
-                    0.0
-                } else {
-                    f64::from(f).powf(f64::from(e)) as f32
-                }));
-            }
-            // GetDistanceBetweenLocations 0x00655B70: the 3D distance when both areas' ids are equal, else -1.0.
-            GET_DISTANCE_BETWEEN_LOCATIONS => {
-                let a = self.pop_location(m)?;
-                let b = self.pop_location(m)?;
-                let d = a.position.distance(b.position);
-                m.push(Value::Float(if a.area == b.area { d } else { -1.0 }));
-            }
-            // IsVectorEmpty 0x0064F010: each component exactly 0.0, no tolerance.
-            IS_VECTOR_EMPTY => {
-                let v = m.pop_vector()?;
-                m.push(Value::Int((v == Vec3::ZERO).into()));
-            }
-            // GetVectorMagnitude 0x0064F120.
-            GET_VECTOR_MAGNITUDE => {
-                let v = m.pop_vector()?;
-                m.push(Value::Float(v.length()));
-            }
-            GET_VECTOR_NORMALIZE => {
-                let v = m.pop_vector()?;
-                // GetVectorNormalize 0x0064F1B0 normalizes only when x, y and z are ALL non-zero (the exe's test is
-                // `!= 0` on each, so (3, 4, 0) answers the zero vector); the normalize is 0x00451A30.
-                m.push_vector(if v.x == 0.0 || v.y == 0.0 || v.z == 0.0 {
-                    Vec3::ZERO
-                } else {
-                    v.normalized()
-                });
-            }
-            ANGLE_TO_VECTOR => {
-                // AngleToVector 0x0064F260: a' = -angle * k (degrees), the vector (sin a', cos a', 0): 0 degrees is +Y
-                // and 90 is -X, counter-clockwise.
-                // The product is stored to a float before `FSINCOS` (`FSTP dword ptr` at 0x0064F2B4), so the angle is rounded to f32.
-                let a = f64::from((-f64::from(m.pop_float()?) * RADIANS_PER_DEGREE) as f32);
-                m.push_vector(Vec3::new(a.sin() as f32, a.cos() as f32, 0.0));
-            }
-            VECTOR_TO_ANGLE => {
-                let v = m.pop_vector()?;
-                // VectorToAngle 0x0064F310: `Vector3::ToAngle` (CALL 0x004EE570 at 0x0064F362) of the normalized vector
-                // (CALL 0x00451A30 at 0x0064F350), 0 degrees being +Y; the range is (-180, 180], not 0..360.
-                m.push(Value::Float(v.normalized().to_angle()));
-            }
-            // StringToFloat 0x0064F7C0: handler (DAOLib dev/script_commands)
-            STRING_TO_FLOAT => {
-                let s = m.pop_string()?;
-                m.push(Value::Float(wcstod_f32(&s)));
-            }
-            OBJECT_TO_STRING => {
-                // ObjectToString 0x0064F890: "%d" of the raw id, the object not looked up (OBJECT_INVALID is -1).
-                let o = m.pop_object()?;
-                m.push(text(if o == OBJECT_INVALID { -1 } else { o as i32 }.to_string()));
-            }
-            VECTOR_TO_STRING => {
-                // VectorToString 0x0064F9D0: "%f %f %f", six decimals each.
-                let v = m.pop_vector()?;
-                // "%f %f %f" of the three floats widened to double, the CRT's %f (`msvc_fixed`).
-                let [x, y, z] = v.to_array().map(msvc_fixed); // 0x0064FA6F
-                m.push(text(format!("{x} {y} {z}")));
-            }
-            STRING_TO_VECTOR => {
-                // StringToVector 0x0064FAD0 always pushes (0, 0, 0): the exe's handler formats into the popped string with
-                // printf where it meant scanf, and pushes its untouched zero vector (DAOLib conversions.md). Kept.
-                m.pop_string()?;
-                m.push_vector(Vec3::ZERO);
-            }
-            EC_SPLIT_STRING => {
-                // ECSplitString (COMMAND_SPLITSTRING 0x00672EA0): pops the string and splits it at ',' (the delimiter at
-                // 0x00AE8300) with ECString::Split 0x004C4C20, which keeps no empty piece, into a vector that is then never
-                // used: the array pushed is built from a fresh empty vector, so vanilla answers an empty string[] whatever
-                // the string. Kept (no shipped script calls it).
-                m.pop_string()?;
-                m.push(Value::array(STRINGS, Vec::new()));
-            }
-            // IntToHexString 0x0064FBC0: handler (DAOLib dev/script_commands)
-            INT_TO_HEX_STRING => {
-                let i = m.pop_int()?;
-                m.push(text(format!("0x{:08x}", i as u32)));
-            }
-            HEX_STRING_TO_INT => {
-                // HexStringToInt shares StringToInt's handler (0x0064F510): wcstol with base 0, so a string
-                // without "0x" is read as decimal.
-                let s = m.pop_string()?;
-                m.push(Value::Int(wcstol(&s)));
-            }
-            CHAR_TO_INT => {
-                let s = m.pop_string()?;
-                // CharToInt 0x006692A0: the first UTF-16 unit, zero-extended (0 for the empty string).
-                m.push(Value::Int(s.encode_utf16().next().map_or(0, i32::from)));
-            }
-            INT_TO_CHAR => {
-                let i = m.pop_int()?;
-                // IntToChar 0x0064FCA0: the DECIMAL text of the int's low byte, sign-extended ("%ld" of a char), not a
-                // character: IntToChar(65) is "65", (200) is "-56".
-                m.push(text((i as i8).to_string()));
-            }
-            // StringUpperCase 0x0064FE30, StringLowerCase 0x0064FF30: handler (DAOLib dev/script_commands)
-            STRING_UPPER_CASE | STRING_LOWER_CASE => {
-                // ForScript_StringUpperCase (0x004C38E0) and LowerCase (0x004C3A50): the ASCII letters only, unit by
-                // unit; no locale (strings.md).
-                let s = m.pop_string()?;
-                m.push(text(if command == STRING_UPPER_CASE {
-                    s.to_ascii_uppercase()
-                } else {
-                    s.to_ascii_lowercase()
-                }));
-            }
-            STRING_RIGHT | STRING_LEFT => {
-                let s = m.pop_string()?;
-                let n = m.pop_int()?;
-                m.push(text(if command == STRING_LEFT {
-                    string_left(&s, n)
-                } else {
-                    string_right(&s, n)
-                }));
-            }
-            // InsertString 0x006502B0: handler (DAOLib dev/script_commands)
-            INSERT_STRING => {
-                let dest = m.pop_string()?;
-                let s = m.pop_string()?;
-                let at = m.pop_int()?;
-                m.push(text(insert_string(&dest, &s, at)));
-            }
-            SUB_STRING => {
-                let s = m.pop_string()?;
-                let start = m.pop_int()?;
-                let count = m.pop_int()?;
-                m.push(text(sub_string(&s, start, count)));
-            }
-            FIND_SUB_STRING => {
-                let s = m.pop_string()?;
-                let sub = m.pop_string()?;
-                let start = m.pop_int()?;
-                m.push(Value::Int(find_sub_string(&s, &sub, start)));
-            }
-            // ResourceToString 0x00655E90: handler (DAOLib dev/script_commands)
-            RESOURCE_TO_STRING => {
-                let r = m.stack_pop_resource()?; // StackPopResource, 0x00655EE7
-                m.push(text(r));
-            }
-            // PrintResource 0x00653650: handler (DAOLib dev/script_commands)
-            PRINT_RESOURCE => {
-                let r = m.stack_pop_resource()?; // StackPopResource, 0x0065369A
-                m.pop_int()?;
-                self.log.push(r.to_string());
-            }
-            _ => unreachable!("arity() lists only these"),
-        }
-        Ok(())
-    }
-}
-
 pub(crate) fn arity(command: u16) -> Option<u8> {
     Some(match command {
         26..=LOG | SQRT | FEET_TO_METERS | YARDS_TO_METERS => 1,
@@ -529,11 +294,26 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scripting::commands::{
+    use crate::math::Vec3;
+    use crate::math::angle::RADIANS_PER_DEGREE;
+    use crate::scripting::commands::Functions;
+    use crate::scripting::commands::names::ABS;
+    use crate::scripting::commands::names::ACOS;
+    use crate::scripting::commands::names::ASIN;
+    use crate::scripting::commands::names::ATAN;
+    use crate::scripting::commands::names::COS;
+    use crate::scripting::commands::names::FABS;
+    use crate::scripting::commands::names::INSERT_STRING;
+    use crate::scripting::commands::names::SIN;
+    use crate::scripting::commands::names::SUB_STRING;
+    use crate::scripting::commands::names::TAN;
+    use crate::scripting::commands::names::{
         ANGLE_TO_VECTOR, EC_SPLIT_STRING, HEX_STRING_TO_INT, POW, STRING_LOWER_CASE, STRING_TO_FLOAT, STRING_TO_VECTOR,
         STRING_UPPER_CASE, VECTOR_TO_ANGLE, VECTOR_TO_STRING,
     };
+    use crate::scripting::machine::Machine;
     use crate::scripting::machine::{Op, Script};
+    use crate::scripting::value::OBJECT_INVALID;
     use crate::world::World;
 
     fn run(ops: Vec<Op>) -> Vec<Value> {

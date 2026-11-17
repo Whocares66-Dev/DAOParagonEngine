@@ -257,7 +257,7 @@ pub(super) fn actions(
             if world.0.interface.game_mode == paragon_core::gui::GameMode::Gui {
                 let selected_char = tree.0.lock().unwrap().selected_char;
                 let hide = paragon_core::gui::explore_targeting::handle_message_perform_ability_message_gui(
-                    &mut paragon_core::scripting::functions::Functions::new(&mut world.0),
+                    &mut paragon_core::scripting::commands::Functions::new(&mut world.0),
                     targeting.is_in_targeting_mode(),
                     selected_char,
                 );

@@ -27,7 +27,7 @@
 
 use crate::gui::GameMode;
 use crate::gui::views::Invoke;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::World;
 
 impl Functions<'_> {
@@ -311,7 +311,7 @@ impl TutorialControl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
     use crate::world::World;
     use crate::world::plots::{PlotData, PlotFlagData};
     use std::sync::Arc;
@@ -942,7 +942,7 @@ mod tests {
     /// set leaves it (the jump at 0x00692F00), and a change of mode sets it back to 0 (0x00692F18).
     #[test]
     fn the_tokens_training_step_follows_the_script_commands() {
-        use crate::scripting::commands::{BEGIN_TRAINING_STEP, SET_TRAINING_MODE};
+        use crate::scripting::commands::names::{BEGIN_TRAINING_STEP, SET_TRAINING_MODE};
         use crate::scripting::value::Value::Int as I;
         use crate::test_support::call;
         let (mut w, _) = crate::test_support::world();

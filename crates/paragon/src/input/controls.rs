@@ -973,7 +973,7 @@ pub fn order_functions<T>(
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
-    call: impl FnOnce(&mut paragon_core::scripting::functions::Functions<'_>) -> T,
+    call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
 ) -> T {
     crate::scripting::with_functions(world, install, cache, talks, call)
 }
@@ -1250,7 +1250,7 @@ mod tests {
         );
         w.get_mut(other).unwrap().active = true;
         assert!(
-            paragon_core::scripting::functions::Functions::new(&mut w)
+            paragon_core::scripting::commands::Functions::new(&mut w)
                 .safe_probe(hero, false)
                 .discs
                 .is_empty()

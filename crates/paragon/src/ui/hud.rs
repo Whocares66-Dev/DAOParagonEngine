@@ -311,7 +311,7 @@ pub fn pick(
         // `SelectHostileUnderCursorMessage` alone (DAOLib dev/input_modes.csv). The message is handled whatever the select
         // answers (0x0070C0D2), so a member it refuses is not marked.
         if paragon_core::input::contexts::is_cursor_party_member(&world.0, object) {
-            let mut f = paragon_core::scripting::functions::Functions::new(&mut world.0);
+            let mut f = paragon_core::scripting::commands::Functions::new(&mut world.0);
             taken.0 = paragon_core::game::party::selection::handle_message_select_party_member_under_cursor_message(
                 &mut f, object, add,
             );
@@ -408,7 +408,7 @@ pub fn center_on_object(
     targets: &mut MessageWriter<crate::camera::CameraTarget>,
 ) {
     paragon_core::game::party::selection::select(
-        &mut paragon_core::scripting::functions::Functions::new(world),
+        &mut paragon_core::scripting::commands::Functions::new(world),
         id,
         false,
     );

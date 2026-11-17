@@ -5,7 +5,7 @@
 
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::commands::{
+use crate::scripting::commands::names::{
     DEBUG_PRINT_TO_SCREEN, GET_APPEARANCE_TYPE, GET_ARRAY_SIZE, GET_CREATURE_GORE_LEVEL, GET_CREATURE_PROPERTY,
     GET_CREATURE_PROPERTY_TYPE, GET_FOLLOWER_STATE, GET_GAME_DIFFICULTY, GET_GAME_MODE, GET_HERO, GET_LOW_RES_TIMER,
     GET_M2DA_COLUMNS, GET_M2DA_FLOAT, GET_M2DA_INT, GET_M2DA_RESOURCE, GET_M2DA_STRING, GET_NAME, GET_PARTY,
@@ -14,12 +14,7 @@ use crate::scripting::commands::{
     LOG_TRACE, SEND_GAME_EVENT_RUN_DATABASE, SET_CREATURE_GORE_LEVEL, SET_CREATURE_PROPERTY,
     SET_CREATURES_GLOBAL_MAX_TIME_BEFORE_DECAY, SET_PARTY_PLOT_FLAG, TO_STRING, WARNING,
 };
-use std::sync::Arc;
 
-use crate::gui::GameMode;
-use crate::scripting::functions::Functions;
-use crate::scripting::machine::Machine;
-use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::state::object::ObjectType;
 
 /// The game's data tables, as `GetM2DA*` read them: a cell of a table by its m2da_base number
@@ -43,8 +38,8 @@ impl Data for HumanSpaces {
 
 /// Functions over `world` with [`HumanSpaces`] for tables.
 #[cfg(test)]
-pub(crate) fn human_spaces(world: &mut crate::world::World) -> crate::scripting::functions::Functions<'_> {
-    let mut f = crate::scripting::functions::Functions::new(world);
+pub(crate) fn human_spaces(world: &mut crate::world::World) -> crate::scripting::commands::Functions<'_> {
+    let mut f = crate::scripting::commands::Functions::new(world);
     f.data = Some(&HumanSpaces);
     f
 }
@@ -390,7 +385,7 @@ pub struct ObjectTemplate {
 
 /// Functions whose systems Paragon does not have yet (sound, ...), by number and argument
 /// count: they take their arguments and do nothing, and return nothing.
-const NOTHING_YET: &[(u16, u8)] = &[];
+pub(crate) const NOTHING_YET: &[(u16, u8)] = &[];
 
 /// The engine log's Script channel, the one `LogTrace` (0x006688A0) writes every entry on (`PUSH 0x14` at 0x006689B5,
 /// the channel `ECLog::LogNoFlush` 0x004BFA20 reads at 0x004BFA21 of the log `EngineServices::GetLog` 0x004BFFD0
@@ -405,407 +400,6 @@ impl crate::world::World {
         self.get(object)
             .filter(|o| o.kind == ObjectType::Creature)
             .map_or(0.0, |o| if shown { o.gore } else { 0.0 })
-    }
-}
-
-impl Functions<'_> {
-    /// A game-state function by its number (one `arity` lists).
-    pub(crate) fn game_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
-            for _ in 0..args {
-                m.pop()?;
-            }
-            return Ok(());
-        }
-        match command {
-            // GetHero 0x00660AA0: handler (DAOLib dev/script_commands)
-            GET_HERO => m.push(Value::Object(self.world.hero())),
-            // SetCreaturesGlobalMaxTimeBeforeDecay (0x00665630): the engine's global, stored as given (decay.rs).
-            SET_CREATURES_GLOBAL_MAX_TIME_BEFORE_DECAY => self.world.decay.total_ms = f64::from(m.pop_int()?),
-            // #34: GetPartyLeader: the leader (+0x1E8), apart from control (party.rs).
-            // GetPartyLeader 0x0066AC20: the client party's leader attribute (+0x1E8, 0x0066AC33) where there is a party
-            // (`CClientExoApp::GetParty` 0x005D57C0, the JZ at 0x0066AC31: `get_party`), else OBJECT_INVALID (`OR ESI,-1` at
-            // 0x0066AC27).
-            GET_PARTY_LEADER => {
-                let leader = match crate::game::party::membership::get_party(self.world) {
-                    Some(_) => crate::game::party::membership::leader(self.world),
-                    None => OBJECT_INVALID,
-                };
-                m.push(Value::Object(leader)); // CALL 0x00A2D980 at 0x0066AC47
-            }
-            GET_APPEARANCE_TYPE => {
-                // GetAppearanceType (0x0065D6D0, DAOLib dev/script_commands/bio_appearance.md): a
-                // creature's apr_base row, a placeable's placeable_types row, each a u16; -1 for
-                // anything else and no object.
-                let o = m.pop_object()?;
-                let v = self.world.get(o).map_or(-1, |o| match o.kind {
-                    ObjectType::Creature | ObjectType::Placeable => o.appearance & 0xFFFF,
-                    _ => -1,
-                });
-                m.push(Value::Int(v));
-            }
-            // GetName 0x0066BBA0: handler (DAOLib dev/script_commands)
-            GET_NAME => {
-                let o = m.pop_object()?; // CALL StackPopObject at 0x0066BBF2
-                // The talk table's text of the name's strref, where it has one with text.
-                let text = |x: &crate::world::state::object::Object| {
-                    let strref = x.state.get("name_strref").copied().filter(|&id| id >= 0);
-                    strref.and_then(|id| self.data.and_then(|d| d.string(id)))
-                };
-                // The id is tried as an object (`GetObjectById` 0x005D5BE0 at 0x0066BC1D), then as an area
-                // (`GetAreaById` 0x005D5960 at 0x0066BC4F), then as the module (`GetModuleById` 0x005D5910 at 0x0066BC7A);
-                // none of them (the party, an id naming nothing) leaves the empty string the handler began with
-                // (0x0066BBDA).
-                let name = match self.world.get(o) {
-                    // `LocString::GetText` of the name attribute (+0xD4): the text SetName gave, else the talk table's text
-                    // of the strref SetLocName gave (`state["name_strref"]`); the tag stands in for a name with neither: the
-                    // object's template name is kept apart from the object (#169).
-                    Some(x) if x.kind.is_object() => x
-                        .strings
-                        .get("name")
-                        .cloned()
-                        .unwrap_or_else(|| text(x).unwrap_or_else(|| x.tag.clone())),
-                    // An area answers its LocString at +0x158 alone (0x0066BC58), whose default text is empty.
-                    Some(x) if x.kind == ObjectType::Area => text(x).unwrap_or_default(),
-                    // The module answers its name (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, at 0x0066BC8A).
-                    Some(x) if x.kind == ObjectType::Module => self.world.module_name.clone(),
-                    _ => String::new(),
-                };
-                m.push(Value::String(Arc::from(name))); // CALL StackPushString at 0x0066BCB7
-            }
-            IS_HERO => {
-                // IsHero (0x00660A20, DAOLib dev/script_commands/players.md): the creature's CharType is 1.
-                let o = m.pop_object()?;
-                m.push(Value::Int(self.world.is_hero(o).into()));
-            }
-            // IsFollower 0x00660CF0: handler (DAOLib dev/script_commands)
-            IS_FOLLOWER => {
-                // A member of the player's party, the hero too (core_h's IsPartyMember is this):
-                // party.rs. Asked only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at
-                // 0x00660D20 and 0x00660D27); with none, 0 is pushed (`XOR ESI,ESI` at 0x00660CFD).
-                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00660CFF
-                let v = crate::game::party::membership::get_party(self.world).is_some()
-                    && crate::game::party::membership::in_party(self.world, o); // CALL 0x00631830 at 0x00660D2E
-                m.push(Value::Int(v.into())); // CALL 0x00A2D650 at 0x00660D3C
-            }
-            // GetFollowerState 0x0065E670 (ForScript_GetFollowerState 0x00632810: the party's follower map's entry, 0 for none)
-            GET_FOLLOWER_STATE => {
-                // As SetFollowerState set it; FOLLOWER_STATE_INVALID until then, but for the hero,
-                // FOLLOWER_STATE_ACTIVE (1): read, the hero's making calls SetFollowerState(hero, 1) (`RestoreState`
-                // 0x006A8AC0 after `CreateHero` 0x0069D910's template load; an import's `CreateHeroFromChargen` 0x0069DF10 at
-                // 0x0069E015, its one caller 0x006D19E4; DAOLib dev/PARTY.md:581 and :645). sys_rewards_h's
-                // RewardXP gives XP only to a creature whose state is not INVALID ("is party member"), and
-                // the hero gets its XP in the game. The handler asks only where the client has a party
-                // (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065E6A8 and 0x0065E6AF: `get_party`); with none,
-                // 0 is pushed (`XOR ESI,ESI` at 0x0065E685).
-                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E687
-                let v = if crate::game::party::membership::get_party(self.world).is_some() {
-                    crate::game::party::membership::follower_state(self.world, o) // CALL 0x00632810 at 0x0065E6B6
-                } else {
-                    0
-                };
-                m.push(Value::Int(v)); // CALL 0x00A2D650 at 0x0065E6C4
-            }
-            GET_PARTY => {
-                // GetParty (0x00651610) is a stub: it pops its argument and pushes OBJECT_INVALID, whatever it is given
-                // (DAOLib dev/script_commands/plotman.md; `GetPartyLeader` and `GetPartyPoolList` are the working ones).
-                m.pop_object()?;
-                m.push(Value::Object(OBJECT_INVALID));
-            }
-            GET_PARTY_LIST => {
-                // GetPartyList (COMMAND_GETPARTYLIST 0x00672BA0): the party object's member vector (+0x234), whichever
-                // object is asked about; empty with no party. The player's party (party.rs). The vector is copied (0x00672C24)
-                // only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00672C11 and
-                // 0x00672C18: `get_party`); else the empty vector made at 0x00672BF6 is pushed as an object array (0x00672C5E).
-                m.pop_object()?; // CALL 0x00A2F6D0 at 0x00672BCF
-                let party = match crate::game::party::membership::get_party(self.world) {
-                    Some(_) => crate::game::party::membership::members(self.world)
-                        .into_iter()
-                        .map(Value::Object)
-                        .collect(),
-                    None => Vec::new(),
-                };
-                m.push(Value::array(0x43, party));
-            }
-            // GetPartyList (504, GETPARTYLIST 0x00672BA0, whose object argument is popped and ignored) is above; GETPARTYSIZE (398) is not in script.ldf.
-            // GETPARTYSIZE (398, not in script.ldf; 0x0065E610 over ForScript_GETPARTYSIZE 0x0062F9D0): the object popped and ignored, the
-            // length of the party's member list (the one GetPartyList copies); 0 with no party.
-            GET_PARTY_SIZE => {
-                m.pop_object()?;
-                m.push(Value::Int(
-                    crate::game::party::membership::members(self.world).len() as i32
-                ));
-            }
-            // GetPartyPoolList: the party and every follower in its pool (party.rs).
-            // GetPartyPoolList 0x00672AC0: nothing popped; the party's pool vector (+0x244, copied at 0x00672B1C) where the client
-            // has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00672B03 and 0x00672B0A: `get_party`), else the
-            // empty vector made at 0x00672AE9; pushed as an object array (0x00672B3F).
-            GET_PARTY_POOL_LIST => {
-                let pool = match crate::game::party::membership::get_party(self.world) {
-                    Some(_) => crate::game::party::membership::pool(self.world)
-                        .into_iter()
-                        .map(Value::Object)
-                        .collect(),
-                    None => Vec::new(),
-                };
-                m.push(Value::array(0x43, pool));
-            }
-            TO_STRING => {
-                // ToString 0x00668F30: an int as "%ld", a float as "%f" (six decimals, cut at 30 characters; `ForScript_FloatToString` 0x004C2B80), an object as
-                // its tag (the `CCObject`'s +0xB8 string, read at 0x00669037); any other type, a string too, is the text below.
-                // An id `GetGameObjectById` (0x005D5840) finds no object for leaves the empty string (the JZ at 0x0066901F skips
-                // the assign); one it finds that is no `CCObject` (the slot +0x18 cast null at 0x0066902C: the module, an area,
-                // the party) is "OBJECT_INVALID" (0x00B082C0).
-                let v = m.pop()?;
-                let s = match v {
-                    Value::Int(i) => i.to_string(),
-                    Value::Float(f) => format!("{f:.6}").chars().take(30).collect(),
-                    Value::Object(o) => match self.world.get(o) {
-                        None => String::new(),
-                        Some(x) if x.kind.is_object() => x.tag.clone(),
-                        Some(_) => "OBJECT_INVALID".to_string(),
-                    },
-                    _ => "(can not cast variable to string)".to_string(),
-                };
-                m.push(Value::String(Arc::from(s)));
-            }
-            // LogTrace 0x006688A0: the int, the entry and the target popped in that order, any failed pop failing the command
-            // (0x00668905, 0x00668928, 0x00668953) with nothing logged. The popped int is never read: the entry goes on the
-            // Script channel ([`SCRIPT_LOG_CHANNEL`], 0x006689B5), and the target is looked up (0x0066897C) but never appears.
-            // The line is Paragon's script trace's own form, as its other commands' are: the exe's file line (its format
-            // 0x00B03AB0, the source file and line 0x00B082F8 and 0x10E6) is `ECLog`'s to shape.
-            LOG_TRACE => {
-                m.pop_int()?; // CALL 0x00A2F3C0 at 0x006688FA
-                let entry = m.pop_string()?; // CALL 0x00A2F4C0 at 0x00668921
-                m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066894C
-                self.log.push(format!("[{SCRIPT_LOG_CHANNEL}] {entry}")); // CALL 0x004BFA20 at 0x006689C7
-            }
-            // DEBUG_PrintToScreen 0x0064E290: three pops, nothing shown.
-            DEBUG_PRINT_TO_SCREEN => {
-                // DEBUG_PrintToScreen: to the log.
-                let text = m.pop_string()?;
-                m.pop_int()?;
-                m.pop_float()?;
-                self.log.push(format!("screen: {text}"));
-            }
-            // Warning 0x0064E450 (shared with SendToRunDatabase 174): pops the string, shows nothing.
-            WARNING => {
-                let s = m.pop_string()?;
-                self.log.push(format!("warning: {s}"));
-            }
-            // IsStringEmpty 0x00657D80: handler (DAOLib dev/script_commands)
-            IS_STRING_EMPTY => {
-                let s = m.pop_string()?;
-                m.push(Value::Int(s.is_empty().into()));
-            }
-            // GetArraySize 0x006608F0: handler (DAOLib dev/script_commands)
-            GET_ARRAY_SIZE => match m.pop()? {
-                Value::Array(_, elements) => m.push(Value::Int(elements.len() as i32)),
-                // A value that is not an array has size 0, pushed as the command's answer (0x006609AD).
-                _ => m.push(Value::Int(0)),
-            },
-            // GetGameMode (0x0065E490, DAOLib dev/script_commands/game_modes.md): the mode as the
-            // last switch set it, GM_EXPLORE at first; in GM_FLYCAM (6) the mode it was switched
-            // from, so a script never sees FlyCam unless FlyCam followed FlyCam.
-            GET_GAME_MODE => {
-                let ui = &self.world.interface;
-                let mode = if ui.game_mode == GameMode::FlyCam {
-                    ui.previous_game_mode
-                } else {
-                    ui.game_mode
-                };
-                m.push(Value::Int(mode as i32));
-            }
-            // GetGameDifficulty (0x00654CB0, DAOLib dev/script_commands/actionsys.md): the client options' difficulty,
-            // which the host puts here (gui_options.rs); GAME_DIFFICULTY_NORMAL, 1, without one.
-            GET_GAME_DIFFICULTY => m.push(Value::Int(self.world.interface.game_difficulty)),
-            GET_CREATURE_GORE_LEVEL => {
-                // GetCreatureGoreLevel (0x0065D5D0, bio_appearance.md): a creature's gore (its
-                // appearance's +0x180); 0.0 for anything else. The exe answers 0.0 when the gore option is off:
-                // the option is `ShowGore`, the client options' byte at +0x88 (`[0x00C32938]+0x88` read by
-                // 0x00838210; registered with the id 0x4F7C9 just before `ShowTutorials`, +0x98: [I], strong;
-                // bio_appearance.md): the host's `interface.show_gore`.
-                let o = m.pop_object()?;
-                let v = self.world.gore_level(o);
-                m.push(Value::Float(v));
-            }
-            SET_CREATURE_GORE_LEVEL => {
-                // SetCreatureGoreLevel (0x0065D650, bio_appearance.md): on a creature, within 0
-                // and 1 (CAppearance::SetGore stores 1.0 for a NaN, 0x0065D6AD: its compare is unordered); the model's
-                // blood is the host's to draw from it.
-                let o = m.pop_object()?;
-                let g = m.pop_float()?;
-                if let Some(o) = self.world.get_mut(o) {
-                    o.set_gore(g); // CALL 0x00747C40 in 0x0065D650
-                }
-            }
-            // GetLowResTimer: the game's clock in milliseconds.
-            // GetLowResTimer 0x0064E960 pushes GetTickCount() (ms since Windows started); the world clock stands in.
-            GET_LOW_RES_TIMER => m.push(Value::Int((self.world.now * 1000.0) as i32)),
-            IS_DEAD => {
-                let o = m.pop_object()?;
-                // IsDead (0x0065A3A0 -> 0x00695300): the slot +0x120's health, GetHealth's, at or
-                // below 0; an invalid object, 0. There is no dead flag.
-                self.property_rows();
-                m.push(Value::Int(self.world.is_dead(o).into()));
-            }
-            // GetPlotResRef 0x0065FD30 (ForScript_GetPlotResRef 0x0075F070, over PlotManager::FindPlot 0x0075E850, which takes a GUID or a resref)
-            GET_PLOT_RES_REF => {
-                // GetPlotResRef: the plot's resref; "" for a plot not known (wrappers_h then
-                // names it by what it was given).
-                let plot = m.pop_string()?;
-                let resref = self.plot(&plot).map(|p| p.resref.clone()).unwrap_or_default();
-                m.push(Value::String(Arc::from(resref)));
-            }
-            // GetPlotEntryName 0x00660390: handler (DAOLib dev/script_commands)
-            GET_PLOT_ENTRY_NAME => {
-                // GetPlotEntryName: the plot's name, its id in the talk table; -1 for none.
-                let plot = m.pop_string()?;
-                let name = self.plot(&plot).map_or(-1, |p| p.name as i32);
-                m.push(Value::Int(name));
-            }
-            // GetPlotFlagName 0x0065FFB0 (PlotManager::GetFlagName 0x0075F420)
-            GET_PLOT_FLAG_NAME => {
-                // GetPlotFlagName: the flag's constant as the plot names it; "" for none.
-                let plot = m.pop_string()?;
-                let flag = m.pop_int()?;
-                let name = self
-                    .plot(&plot)
-                    .and_then(|p| p.flag(flag).map(|f| f.name.clone()))
-                    .unwrap_or_default();
-                m.push(Value::String(Arc::from(name)));
-            }
-            // GetPartyPlotFlag 0x00660200: handler (DAOLib dev/script_commands)
-            GET_PARTY_PLOT_FLAG => {
-                // GetPartyPlotFlag(oParty, strPlot, nFlag, nCallScript): the object, the plot, the flag and nCallScript popped in
-                // that order (0x00660255, 0x00660280, 0x006602BB, 0x006602D6), a failed pop the script's -639. The plot is read
-                // from the client's party's plot manager (+0x210, 0x0066030D): `CClientExoApp::GetParty` (0x005D57C0), else
-                // oParty's own `CCCreature::GetParty` (0x006A2CC0), which reads the same client party, so oParty decides
-                // nothing. With no party nothing is read and FALSE is pushed (ESI zeroed at 0x00660233, the JZs at
-                // 0x00660300 and 0x0066030B). The plot script's GET_PLOT event is given the command's caller as its owner
-                // (`MOV EDX,[EDI+0x8]` at 0x00660323), as SetPartyPlotFlag's is.
-                m.pop_object()?;
-                let plot = m.pop_string()?;
-                let flag = m.pop_int()?;
-                let call_script = m.pop_int()? != 0;
-                let set = crate::game::party::membership::get_party(self.world).is_some()
-                    && self.plot_flag(&plot, flag, m.caller, call_script); // CALL 0x0075EA60 at 0x00660337
-                m.push(Value::Int(set.into())); // CALL 0x00A2D650 at 0x00660346
-            }
-            SET_PARTY_PLOT_FLAG => {
-                // SetPartyPlotFlag (0x0065FB90, DAOLib dev/script_commands/plotman.md): oParty is
-                // not read while there is a party (there always is here); the plot event's object
-                // 0 is the calling script's OBJECT_SELF; any non-zero value is TRUE. A plot the
-                // party's plot manager doesn't know: nothing. The fifth argument is popped by the exe only where the
-                // instruction's count is above 4, else 0 (`Functions::call` puts the 0 in for a shorter call).
-                m.pop_object()?;
-                let plot = m.pop_string()?;
-                let flag = m.pop_int()?;
-                let value = m.pop_int()? != 0;
-                let call_script = m.pop_int()? != 0;
-                if self.plot(&plot).is_some() {
-                    self.set_plot_flag(&plot, flag, value, m.caller, call_script);
-                }
-            }
-            GET_CREATURE_PROPERTY => {
-                let o = m.pop_object()?;
-                let property = m.pop_int()?;
-                let kind = m.pop_int()?;
-                // GetCreatureProperty (over 0x0066CF60): the result starts at -1.0 and only a creature (0x0066CFC3)
-                // and a kind of 1 to 4 (0x0066CFE9) write it, with the total worked out as the engine does (properties.rs).
-                let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
-                let known_kind = (1..=4).contains(&kind); // 0x0066CF60
-                let v = if creature && known_kind {
-                    self.property(o, property, kind).unwrap_or(-1.0)
-                } else {
-                    -1.0
-                };
-                m.push(Value::Float(v));
-            }
-            GET_CREATURE_PROPERTY_TYPE => {
-                // GetCreaturePropertyType (0x0066D120, over ForScript_GetCreaturePropertyType 0x0066C770: ids below 1000 the creature's own store, 1000 to 1999 a second one, 2000 and up the party's, the property object's class answering): the
-                // class of the property object the creature's store built from properties.gda's
-                // Type (PROPERTY_TYPE_*: attribute 1, simple 2, depletable 3, derived 4);
-                // 0 for anything not a creature or a property the store has not (properties.rs's
-                // rows; none with no tables at hand).
-                let o = m.pop_object()?;
-                let property = m.pop_int()?;
-                let creature = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
-                let rows = self.property_rows();
-                let v = match rows.get(&property).map(|r| r.kind) {
-                    Some(_) if !creature => 0,
-                    Some(kind) => crate::world::properties::kind_id(kind),
-                    None => 0,
-                };
-                m.push(Value::Int(v));
-            }
-            // SetCreatureProperty 0x00669890: handler (DAOLib dev/script_commands)
-            SET_CREATURE_PROPERTY => {
-                use crate::world::properties::{MODIFIER, TOTAL};
-                let o = m.pop_object()?;
-                let property = m.pop_int()?;
-                let value = m.pop_float()?;
-                let kind = m.pop_int()?;
-                // Only a creature (`GetCreatureById` 0x005D58C0, the JZ at 0x00669907) and a kind of 1 to 4 (the jump
-                // table's bound, `ADD EAX,-1; CMP EAX,3; JA` at 0x00669923) reach a setter: TOTAL and BASE `SetBase`, CURRENT
-                // `SetCurrent`, MODIFIER `SetModifier`. Anything else writes nothing and notifies nothing.
-                let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
-                if creature && (TOTAL..=MODIFIER).contains(&kind) {
-                    self.set_property(o, property, kind, value);
-                }
-            }
-            // GetM2DAString 0x00653EF0, GetM2DAResource 0x00654150, GetM2DAFloat 0x006547C0: handler (DAOLib dev/script_commands)
-            GET_M2DA_STRING | GET_M2DA_RESOURCE | GET_M2DA_FLOAT | GET_M2DA_INT => {
-                let table = m.pop_int()?;
-                let popped = m.pop_string()?;
-                let row = m.pop_int()?;
-                let file = m.pop_string()?;
-                // The column is cut of spaces and tabs at its ends (`ECString::Trim` with 0x00ADEE0C: 0x0065404E in
-                // GetM2DAString, 0x006542AB, 0x0065461E, 0x006548F0) and lowered (`String::ToLowerAscii` 0x004C3970) into the
-                // CRC-32 the table's getter takes (0x004C1150); the host's column hash lowers it, the cut is here. A column
-                // of only spaces and tabs, or none, makes the exe's `substr` throw: it is handed on as it was.
-                let column = crate::trim(&popped, &crate::SPACE_AND_TAB).unwrap_or(&popped);
-                // No data tables (no rules loaded) is no table found: the command's own empty answer is pushed (0x0065424E,
-                // GetM2DAString's `JZ` at 0x0065400F: the lookup is skipped, not the push).
-                let data = self.data;
-                m.push(match command {
-                    GET_M2DA_INT => Value::Int(data.and_then(|d| d.m2da_int(table, column, row, &file)).unwrap_or(0)),
-                    GET_M2DA_FLOAT => Value::Float(
-                        data.and_then(|d| d.m2da_float(table, column, row, &file))
-                            .unwrap_or(0.0),
-                    ),
-                    GET_M2DA_RESOURCE => Value::Resource(Arc::from(
-                        data.and_then(|d| d.m2da_string(table, column, row, &file))
-                            .unwrap_or_default(),
-                    )),
-                    _ => Value::String(Arc::from(
-                        data.and_then(|d| d.m2da_string(table, column, row, &file))
-                            .unwrap_or_default(),
-                    )),
-                });
-            }
-            // GetM2DAColumns: 0 where the table is not there.
-            // GetM2DAColumns 0x00654AE0: handler (DAOLib dev/script_commands)
-            GET_M2DA_COLUMNS => {
-                let table = m.pop_int()?;
-                let columns = self.data.and_then(|d| d.m2da_columns(table));
-                m.push(Value::Int(columns.unwrap_or(0)));
-            }
-            // GetTlkTableString 0x00654B50: the talk table's string of the id, empty where there is none (the lookup's
-            // failure leaves the empty string the push reads, 0x00654C28).
-            GET_TLK_TABLE_STRING => {
-                let id = m.pop_int()?;
-                // The gender is popped and answers nothing: the exe makes one other than 0 or 1 a 0 (0x00654BFA, 0x00654C05)
-                // and stores it as the table's current gender (+0x1C, 0x00654C17), but `CTlkTable::GetString` (0x004E4990) is
-                // handed the id alone (its third argument the constant 0, 0x00654C1A) and walks its tables in order without
-                // reading +0x1C; the hero's gender ordered those tables (`Talks::set_female`).
-                m.pop_int()?;
-                let s = self.data.and_then(|d| d.string(id));
-                m.push(Value::String(Arc::from(s.unwrap_or_default())));
-            }
-            _ => unreachable!("arity() lists only these"),
-        }
-        Ok(())
     }
 }
 
@@ -843,9 +437,15 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gui::GameMode;
+    use crate::scripting::commands::Functions;
+    use crate::scripting::machine::Machine;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value;
     use crate::test_support::{call, creature, set_health, world};
     use crate::world::World;
     use crate::world::properties::{BASE, CURRENT, MODIFIER, PARTY_FIRST, TOTAL};
+    use std::sync::Arc;
 
     /// A world with the hero and three followers set ACTIVE, UNAVAILABLE and SUSPENDED, in that order, and a creature with
     /// no follower state.
@@ -3424,7 +3024,7 @@ mod tests {
     /// there, so `GetText` 0x004D1EB0 does not look the strref up).
     #[test]
     fn get_name_0x0066bba0_answers_the_name_set_name_gave() {
-        use crate::scripting::commands::{SET_LOC_NAME, SET_NAME};
+        use crate::scripting::commands::names::{SET_LOC_NAME, SET_NAME};
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         run_named(&mut w, SET_NAME, &[Value::Object(c), text("Rex")]);
@@ -3438,7 +3038,7 @@ mod tests {
     /// GetName (0x0066BBA0): the name attribute given a strref by SetLocName answers the talk table's text of it.
     #[test]
     fn get_name_0x0066bba0_answers_the_strrefs_text_set_loc_name_gave() {
-        use crate::scripting::commands::{SET_LOC_NAME, SET_NAME};
+        use crate::scripting::commands::names::{SET_LOC_NAME, SET_NAME};
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         run_named(&mut w, SET_NAME, &[Value::Object(c), text("Rex")]);

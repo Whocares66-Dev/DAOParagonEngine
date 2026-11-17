@@ -8,7 +8,7 @@
 //! the fade 2000 ms, the step at 1500 ms left (lib-agent-2's notes, part 2). The engine's two calls `Decay(self, 0)` and
 //! `Decay(self, 1)` (the end) are one [`step`] with `atEnd` false or true.
 
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
@@ -1439,7 +1439,7 @@ mod corpse_tests {
             combat::decay::{decay_corpse_hidden, decay_corpses_shown},
             effects::{DURATION_DEATH, EffectData},
         },
-        scripting::functions::Functions,
+        scripting::commands::Functions,
         world::World,
     };
 

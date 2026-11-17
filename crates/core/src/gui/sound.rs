@@ -1,11 +1,11 @@
 //! Sound and music: the sounds the scripts ask the host for, kept on their objects, and the music's volume.
 
 use crate::math::Vec3;
-use crate::scripting::commands::{
+use crate::scripting::commands::Functions;
+use crate::scripting::commands::names::{
     ACTIVATE_SOUND_BY_TAG, PLAY_SOUND, PLAY_SOUND_OBJECT, PLAY_SOUND_SET, SET_MUSIC_INTENSITY,
     SET_MUSIC_VOLUME_STATE_BY_TAG, STOP_SOUND, STOP_SOUND_OBJECT,
 };
-use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::world::state::object::ObjectType;
 
@@ -161,7 +161,7 @@ impl crate::world::World {
 }
 
 /// The sound functions `sound_function` answers.
-pub(super) const SOUNDS: &[u16] = &[
+pub(crate) const SOUNDS: &[u16] = &[
     PLAY_SOUND,
     STOP_SOUND,
     PLAY_SOUND_OBJECT,
@@ -176,7 +176,7 @@ impl Functions<'_> {
     /// A sound function (DAOLib dev/script_commands/sounds.md): what it changes kept on the
     /// objects, what the audio should do queued for the host (`Interface::sounds`). None fails the
     /// script.
-    pub(super) fn sound_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn sound_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let mut queue = Vec::new();
         match command {
             PLAY_SOUND => {

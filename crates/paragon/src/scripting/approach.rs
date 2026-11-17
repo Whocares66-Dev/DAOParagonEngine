@@ -49,7 +49,7 @@ pub(super) fn stop_left(
 /// the target's `place` with the least distance toward the walker, made safe where the level has a walk grid; for a rule of
 /// core's asking its host, the script functions in hand.
 pub(super) fn ranged_goal_in(
-    f: &mut paragon_core::scripting::functions::Functions<'_>,
+    f: &mut paragon_core::scripting::commands::Functions<'_>,
     install: &daolib_sys::Index,
     grid: Option<&crate::movement::walk::Grid>,
     object: u32,

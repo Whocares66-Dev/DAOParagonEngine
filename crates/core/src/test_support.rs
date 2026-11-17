@@ -5,7 +5,7 @@
 use crate::math::Vec3;
 use std::sync::Arc;
 
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::Op;
 use crate::scripting::machine::Script;

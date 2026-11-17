@@ -3,8 +3,8 @@
 
 use super::manager::{EffectFilter, Test};
 use super::{DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, TYPE_DEATH, TYPE_VISUAL_EFFECT, put};
+use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
-use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -673,7 +673,7 @@ mod tests {
     use crate::game::combat::aoe::{ENTER, EXIT, refresh_trigger_membership};
     use crate::game::effects::{DURATION_EQUIPPED, EffectData};
     use crate::math::{Vec2, Vec3};
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::test_support::{creature, events, world};
     use crate::world::World;
@@ -989,7 +989,7 @@ mod tests {
     /// A script that keeps its event's type as the local int "kind" and its creator as the local object "creator" on
     /// OBJECT_SELF (GetCurrentEvent, GetEventType, GetEventCreator, SetLocalInt, SetLocalObject).
     fn recorder() -> Table {
-        use crate::scripting::commands::{
+        use crate::scripting::commands::names::{
             GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TYPE, SET_LOCAL_INT, SET_LOCAL_OBJECT,
         };
         use crate::scripting::machine::{Op, Script};

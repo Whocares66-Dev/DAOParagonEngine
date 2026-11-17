@@ -1,6 +1,6 @@
 //! The plot actions control: the actions offered on screen, by set and state.
 
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use std::collections::HashMap;
 
 /// The plot actions control (ArmyControl, 0x006FD5C2): which set it shows (0 hides it), whether the player can use it
@@ -224,7 +224,7 @@ impl PlotActions {
 impl Functions<'_> {
     /// The plot actions' list loaded from plotactiondefines ([`PlotActions::load_army_infos_from_gda`]) the first time it is
     /// needed.
-    pub(super) fn plot_action_table(&mut self) {
+    pub(crate) fn plot_action_table(&mut self) {
         if self.world.plot_actions.table.is_empty()
             && let Some(d) = self.data
         {
@@ -457,7 +457,7 @@ mod tests {
         let ops = vec![
             Op::Const(I(2)),
             Op::Action {
-                command: crate::scripting::commands::SET_PLOT_ACTION_SET,
+                command: crate::scripting::commands::names::SET_PLOT_ACTION_SET,
                 args: 1,
             },
             Op::Retn,
@@ -482,7 +482,7 @@ mod tests {
                 Op::Const(I(9)),
                 Op::Const(top),
                 Op::Action {
-                    command: crate::scripting::commands::SET_PLOT_ACTION_SET,
+                    command: crate::scripting::commands::names::SET_PLOT_ACTION_SET,
                     args: 1,
                 },
                 Op::Retn,
@@ -516,7 +516,7 @@ mod tests {
             Op::Const(crate::scripting::value::Value::Int(9)),
             Op::Const(top),
             Op::Action {
-                command: crate::scripting::commands::SET_PLOT_ACTIONS_ENABLED,
+                command: crate::scripting::commands::names::SET_PLOT_ACTIONS_ENABLED,
                 args: 1,
             },
             Op::Retn,
@@ -614,7 +614,7 @@ mod tests {
         use crate::scripting::machine::{Op, Script};
         let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
-            command: crate::scripting::commands::SET_PLOT_ACTION_STATE,
+            command: crate::scripting::commands::names::SET_PLOT_ACTION_STATE,
             args: 2,
         });
         ops.push(Op::Retn);
@@ -703,7 +703,7 @@ mod tests {
         use crate::scripting::machine::{Op, Script};
         let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
-            command: crate::scripting::commands::SET_PLOT_ACTION_COUNT,
+            command: crate::scripting::commands::names::SET_PLOT_ACTION_COUNT,
             args: 2,
         });
         ops.push(Op::Retn);
@@ -922,7 +922,7 @@ mod tests {
         use crate::scripting::machine::{Op, Script};
         let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
-            command: crate::scripting::commands::GET_PLOT_ACTION_COUNT,
+            command: crate::scripting::commands::names::GET_PLOT_ACTION_COUNT,
             args: 1,
         });
         ops.push(Op::Retn);
@@ -1007,7 +1007,7 @@ mod tests {
         use crate::scripting::machine::{Op, Script};
         let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
-            command: crate::scripting::commands::GET_PLOT_ACTION_STATE,
+            command: crate::scripting::commands::names::GET_PLOT_ACTION_STATE,
             args: 1,
         });
         ops.push(Op::Retn);
@@ -1265,13 +1265,13 @@ mod tests {
         let ops = vec![
             Op::Const(I(4)),
             Op::Action {
-                command: crate::scripting::commands::GET_PLOT_ACTION_COUNT,
+                command: crate::scripting::commands::names::GET_PLOT_ACTION_COUNT,
                 args: 1,
             },
             Op::Const(S("count".into())),
             Op::Const(O(target)),
             Op::Action {
-                command: crate::scripting::commands::SET_LOCAL_INT,
+                command: crate::scripting::commands::names::SET_LOCAL_INT,
                 args: 3,
             },
             Op::Retn,
@@ -1505,7 +1505,7 @@ mod tests {
             Op::Const(F(5.0)),
             Op::Const(I(1)),
             Op::Action {
-                command: crate::scripting::commands::SET_PLOT_ACTION_COOLDOWN,
+                command: crate::scripting::commands::names::SET_PLOT_ACTION_COOLDOWN,
                 args: 5,
             },
             Op::Retn,
@@ -1529,7 +1529,7 @@ mod tests {
         let left = crate::test_support::call(
             &mut w,
             hero,
-            crate::scripting::commands::SET_PLOT_ACTION_COOLDOWN,
+            crate::scripting::commands::names::SET_PLOT_ACTION_COOLDOWN,
             &[I(1), F(5.0), I(7), O(target), S("named".into())],
         );
         assert!(left.is_empty());
@@ -1549,7 +1549,7 @@ mod tests {
         let left = crate::test_support::call_counted(
             &mut w,
             hero,
-            crate::scripting::commands::SET_PLOT_ACTION_COOLDOWN,
+            crate::scripting::commands::names::SET_PLOT_ACTION_COOLDOWN,
             &[I(1), F(5.0), I(7), O(target), S("below".into())],
             4,
         );
@@ -1567,7 +1567,7 @@ mod tests {
         let left = crate::test_support::call(
             &mut w,
             hero,
-            crate::scripting::commands::SET_PLOT_ACTION_COOLDOWN,
+            crate::scripting::commands::names::SET_PLOT_ACTION_COOLDOWN,
             &[I(2), F(3.0), I(7), O(target), S("".into())],
         );
         assert!(left.is_empty());
@@ -1588,7 +1588,7 @@ mod tests {
             Op::Const(I(5)),
             Op::Const(I(1)),
             Op::Action {
-                command: crate::scripting::commands::SET_PLOT_ACTION_COOLDOWN,
+                command: crate::scripting::commands::names::SET_PLOT_ACTION_COOLDOWN,
                 args: 5,
             },
             Op::Retn,
@@ -1748,7 +1748,7 @@ mod tests {
             Op::Const(S(name.into())),
             Op::Const(O(object)),
             Op::Action {
-                command: crate::scripting::commands::SET_LOCAL_INT,
+                command: crate::scripting::commands::names::SET_LOCAL_INT,
                 args: 3,
             },
         ]
@@ -1930,7 +1930,7 @@ mod tests {
             Op::Const(I(0)),
             Op::Const(I(2)),
             Op::Action {
-                command: crate::scripting::commands::SET_PLOT_ACTION_STATE,
+                command: crate::scripting::commands::names::SET_PLOT_ACTION_STATE,
                 args: 2,
             },
         ];

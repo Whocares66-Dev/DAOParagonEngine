@@ -12,7 +12,7 @@
 //! does). A body bag's fill (0x006B9620) is the same move without them, the events queued.
 
 use crate::game::items::{DELIVER_NOW, NO_ALERT};
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::state::object::ObjectType;
 
 /// A backpack's most entries by default, stacks counting one each: the base constructor `ListItemLocation`
@@ -274,10 +274,10 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::{
+    use crate::scripting::commands::Functions;
+    use crate::scripting::commands::names::{
         COUNT_ITEMS_BY_TAG, GET_CURRENT_EVENT, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
     };
-    use crate::scripting::functions::Functions;
     use crate::test_support::{creature, world};
     use crate::world::state::object::ObjectType;
     use std::collections::HashMap;

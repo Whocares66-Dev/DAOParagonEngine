@@ -66,7 +66,7 @@ use std::collections::HashMap;
 use crate::game::combat::attack::{MELEE_REACH, per_space};
 use crate::game::combat::hostile_to;
 use crate::game::commands::{ATTACK, USE_ABILITY};
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 
@@ -7237,7 +7237,7 @@ mod tests {
         caller: u32,
         args: &[Value],
     ) -> Result<Vec<Value>, crate::scripting::machine::Error> {
-        use crate::scripting::commands::GET_CREATURES_IN_MELEE_RING;
+        use crate::scripting::commands::names::GET_CREATURES_IN_MELEE_RING;
         use crate::scripting::machine::{Machine, Op, Script};
         let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
@@ -7464,7 +7464,7 @@ mod melee_ring_tests {
             RingWalls, melee_ring_spot, place_covered_by_circle, refresh_melee_ring as refresh_melee_rings,
             width_in_places,
         },
-        scripting::functions::Functions,
+        scripting::commands::Functions,
         world::World,
     };
 

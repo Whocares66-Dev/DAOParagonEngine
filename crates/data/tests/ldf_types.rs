@@ -7,8 +7,8 @@
 //! name (`-- --nocapture`). Skipped where there is no install (PARAGON_GAME names another).
 
 use daolib_sys::{Index, LdfFunction, ldf_functions};
-use paragon_core::scripting::functions::Functions;
-use paragon_core::scripting::functions::arity_of;
+use paragon_core::scripting::commands::Functions;
+use paragon_core::scripting::commands::arity_of;
 use paragon_core::scripting::machine::Host;
 use paragon_core::scripting::machine::Machine;
 use paragon_core::scripting::value::Engine;

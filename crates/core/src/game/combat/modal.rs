@@ -32,8 +32,8 @@
 //!     starting to move or attack switches off every AutoCancel mode (9611394): [`Functions::cancel_auto_modals`], which the
 //!     host's sub-actions call (drive.rs, the route search of scripting/route.rs).
 
+use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
-use crate::scripting::functions::Functions;
 use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EFFECT_TYPE_SHAPECHANGE`.
@@ -421,7 +421,7 @@ pub fn order_modal_off(
 #[cfg(test)]
 mod tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::{
+    use crate::scripting::commands::names::{
         ENABLE_WEAPON_TRAIL, ENGINE_SET_MODAL_ABILITY_GUI, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER,
         GET_EVENT_OBJECT, SET_APPEARANCE_TYPE, SET_LOCAL_INT, SET_LOCAL_OBJECT,
     };
@@ -737,7 +737,7 @@ mod tests {
                     Op::Const(Value::Int(gender)),
                     Op::SelfObject,
                     Op::Action {
-                        command: crate::scripting::commands::SET_CREATURE_GENDER,
+                        command: crate::scripting::commands::names::SET_CREATURE_GENDER,
                         args: 2,
                     },
                     Op::Retn,
@@ -1182,7 +1182,7 @@ mod tests {
                 Op::Const(Value::Int(1)),
                 Op::SelfObject,
                 Op::Action {
-                    command: crate::scripting::commands::CLEAR_ALL_COMMANDS,
+                    command: crate::scripting::commands::names::CLEAR_ALL_COMMANDS,
                     args: 2,
                 },
                 Op::MovSp(-4),

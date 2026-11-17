@@ -1865,7 +1865,7 @@ mod approach_tests {
         crate::game::combat::perception::rebuild_creature_trees(&mut w, &see, &|_, _| {
             crate::world::rooms::RoomMask::ALL
         });
-        let f = crate::scripting::functions::Functions::new(&mut w);
+        let f = crate::scripting::commands::Functions::new(&mut w);
         // The root splits x at -0.9 (the left tail), the query centre is past it: the right side first, whose y split puts the
         // centre's own leaf, then the east one; the west leaf last. By id it would be west, east.
         let order: Vec<u32> = crate::ai::in_way::near(&f, me, &see).iter().map(|n| n.id).collect();

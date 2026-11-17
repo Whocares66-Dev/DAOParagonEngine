@@ -2410,7 +2410,7 @@ mod tests {
             ..Default::default()
         };
         {
-            let mut f = paragon_core::scripting::functions::Functions::new(&mut world);
+            let mut f = paragon_core::scripting::commands::Functions::new(&mut world);
             savegame::apply_creature(&mut f, id, &saved);
         }
         let again = creature_of(&world, id, false, &|_, _| None).expect("captured");
@@ -2862,7 +2862,7 @@ mod tests {
             will_not_buy: vec![5, 7],
             will_only_buy: Vec::new(),
         });
-        let mut f = paragon_core::scripting::functions::Functions::new(&mut world);
+        let mut f = paragon_core::scripting::commands::Functions::new(&mut world);
         for (resref, stack, infinite) in [("gen_im_wep_sword", 1, false), ("gen_im_potion", 3, true)] {
             let item = paragon_core::game::items::saved::SavedItem {
                 resref: resref.into(),
@@ -2923,7 +2923,7 @@ mod tests {
             ..Default::default()
         });
         savegame::apply_store(
-            &mut paragon_core::scripting::functions::Functions::new(&mut again),
+            &mut paragon_core::scripting::commands::Functions::new(&mut again),
             store2,
             &saved,
         );
@@ -3122,7 +3122,7 @@ mod tests {
         );
         paragon_core::game::party::membership::adopt_party(&mut again, area2);
         let id = savegame::restore_aoe(
-            &mut paragon_core::scripting::functions::Functions::new(&mut again),
+            &mut paragon_core::scripting::commands::Functions::new(&mut again),
             area2,
             &saved,
         );
@@ -3189,7 +3189,7 @@ mod tests {
             Vec3::new(4.0, 5.0, 0.0).core(),
         );
         world.get_mut(store).unwrap().store = Some(paragon_core::game::store::StoreData::default());
-        let mut f = paragon_core::scripting::functions::Functions::new(&mut world);
+        let mut f = paragon_core::scripting::commands::Functions::new(&mut world);
         let boots = paragon_core::game::items::saved::SavedItem {
             resref: "gen_im_arm_boo".into(),
             stack: 1,
@@ -3247,7 +3247,7 @@ mod tests {
         );
         again.get_mut(store2).unwrap().store = Some(paragon_core::game::store::StoreData::default());
         savegame::apply_store(
-            &mut paragon_core::scripting::functions::Functions::new(&mut again),
+            &mut paragon_core::scripting::commands::Functions::new(&mut again),
             store2,
             &saved,
         );
@@ -3268,7 +3268,7 @@ mod tests {
             effects: vec![visual],
             ..boots
         };
-        let mut f = paragon_core::scripting::functions::Functions::new(&mut again);
+        let mut f = paragon_core::scripting::commands::Functions::new(&mut again);
         let w = paragon_core::game::items::saved::restore_item(
             &mut f,
             hero,
@@ -3527,7 +3527,7 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         {
-            let mut f = paragon_core::scripting::functions::Functions::new(&mut fresh);
+            let mut f = paragon_core::scripting::commands::Functions::new(&mut fresh);
             savegame::apply_creature(&mut f, corpse, &creature);
             savegame::apply_placeable(&mut f, bag, &placeable);
         }
@@ -3588,7 +3588,7 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         {
-            let mut f = paragon_core::scripting::functions::Functions::new(&mut fresh);
+            let mut f = paragon_core::scripting::commands::Functions::new(&mut fresh);
             savegame::apply_placeable(&mut f, bag, &placeable);
         }
         assert_eq!(
@@ -3615,7 +3615,7 @@ mod tests {
         };
         let pack = |world: &mut World| {
             let party = world.party();
-            let mut f = paragon_core::scripting::functions::Functions::new(world);
+            let mut f = paragon_core::scripting::commands::Functions::new(world);
             let new = paragon_core::game::items::saved::restore_item(
                 &mut f,
                 party,
@@ -3677,7 +3677,7 @@ mod tests {
         paragon_core::game::party::membership::adopt_party(&mut again, area);
         let party = again.party();
         {
-            let mut f = paragon_core::scripting::functions::Functions::new(&mut again);
+            let mut f = paragon_core::scripting::commands::Functions::new(&mut again);
             for (id, resref) in [(new, "gen_im_new"), (old, "gen_im_old")] {
                 paragon_core::game::items::saved::restore_item(
                     &mut f,
@@ -4089,7 +4089,7 @@ mod tests {
             ..Default::default()
         };
         let [plot, pack, old] = {
-            let mut f = paragon_core::scripting::functions::Functions::new(&mut world);
+            let mut f = paragon_core::scripting::commands::Functions::new(&mut world);
             ["gen_im_plot", "gen_im_new", "gen_im_old"].map(|r| {
                 paragon_core::game::items::saved::restore_item(
                     &mut f,
@@ -4362,7 +4362,7 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         {
-            let mut f = paragon_core::scripting::functions::Functions::new(&mut fresh);
+            let mut f = paragon_core::scripting::commands::Functions::new(&mut fresh);
             savegame::apply_placeable(&mut f, chest, &placeable);
         }
         assert_eq!(fresh.get(chest).unwrap().state.get("trap_detected"), Some(&1));
@@ -4416,7 +4416,7 @@ mod tests {
         );
         fresh.get_mut(chest).unwrap().state.insert("pick_lock_level", 10_000);
         {
-            let mut f = paragon_core::scripting::functions::Functions::new(&mut fresh);
+            let mut f = paragon_core::scripting::commands::Functions::new(&mut fresh);
             savegame::apply_placeable(&mut f, chest, &placeable);
         }
         let state = &fresh.get(chest).unwrap().state;

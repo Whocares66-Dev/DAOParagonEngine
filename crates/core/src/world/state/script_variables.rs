@@ -327,7 +327,7 @@ mod tests {
         crate::test_support::call(
             &mut w,
             hero,
-            crate::scripting::commands::SET_LOCAL_INT,
+            crate::scripting::commands::names::SET_LOCAL_INT,
             &args("DECLARED", 5),
         );
         let locals = &w.get(hero).unwrap().locals;

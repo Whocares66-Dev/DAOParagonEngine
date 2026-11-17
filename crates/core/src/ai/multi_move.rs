@@ -644,7 +644,7 @@ pub fn first_goals(
     let Some(grid) = grid else {
         return places.to_vec();
     };
-    let mut f = crate::scripting::functions::Functions::new(world);
+    let mut f = crate::scripting::commands::Functions::new(world);
     f.data = ctx.data;
     let probe = f.safe_probe(object, false);
     let mover = mover_of(ctx.data, f.world, object);

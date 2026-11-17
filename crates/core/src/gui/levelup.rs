@@ -19,7 +19,7 @@
 //! gate and the level-up mode's `ShowInCharGen`) and a point of its kind. A specialization is not in the screen's chains
 //! (it has its own list), so it is asked for `IsAbilityAvailable` and a specialization point alone.
 
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 
 /// The simple properties that hold the points to spend (core's `PROPERTY_SIMPLE_*`; 38 is the specialization points, which
 /// `sys_chargen` uses as a bare number).

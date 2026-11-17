@@ -1,0 +1,169 @@
+//! The script commands' handlers of a creature's body in combat (SetAppearanceType, IsMoving, the body bag, SetDead, PlayAdditiveAnimation), each a slot of the exe's `CVirtualMachineCommands` table.
+
+use crate::game::combat::body_bag::{get_creature_body_bag, spawn_body_bag};
+use crate::scripting::commands::Functions;
+use crate::scripting::machine::Machine;
+use crate::scripting::value::Value;
+use crate::world::state::object::ObjectType;
+
+impl Functions<'_> {
+    pub(super) fn set_appearance_type(&mut self, m: &mut Machine) -> Result<(), String> {
+        // SetAppearanceType (0x00674C80, DAOLib dev/script_commands/bio_appearance.md), on
+        // a creature alone: only -1 (back to the original row) or a row above 0, taken as
+        // its low 16 bits. bSetAsOriginal with a row makes it the original first; the same
+        // row as now changes nothing. The row is not checked against apr_base, and the
+        // racial type is not touched. A row whose kind the creature's animation base cannot
+        // take is refused (`Data::model_takes_appearance`); a row taken goes through
+        // `SetAppearance`.
+        // Left: the third argument popped only where 3 are given (0x00674CE6: every shipped
+        // call has 3, script.ldf's default); a failed pop's -639 (0x00674CC2: `pop_*`'s Err
+        // aborts the script the same); a creature with no appearance record (0x00674D37:
+        // none in the script world); the copy's allocation and deletion (0x00674D62,
+        // 0x00674E74: the row is written directly); the head morph handle (+0x1E4) cleared
+        // for a new row (0x00674DB2, 0x00674E32: the host's model resource). And the
+        // creature that may not build its model (+0x7B4 clear, 0x00674E09), whose own
+        // appearance is only sized to the row (0x00674E2D) with no `SetAppearance`: the
+        // script world keeps no such byte (equipment.rs's `set_appearance`), so its row is
+        // taken here too, but through `set_appearance`; with the byte set and no animation
+        // base, the exe's `SetAppearance` answers at once (0x006C1452) and the row stays.
+        let o = m.pop_object()?;
+        let id = m.pop_int()?;
+        let as_original = m.pop_int()? != 0;
+        if !(id == -1 || id > 0) {
+            return Ok(());
+        }
+        let row = id & 0xFFFF;
+        // The animation base is made once, at the creature's load (`CCCreature::ReadFields` 0x006C0780: `CreateAnimBase`
+        // 0x00694DB0 with `GetModelKind` of the appearance it has read, `AnimBase::Create` 0x00A61770, which makes none
+        // for a kind of 0), and no later call makes another for a creature: the kind mask it gives (+0x10) is that of
+        // the first row, whatever the creature becomes after, and a creature whose first row has no kind has no base
+        // and no test (0x00674DEB: the base's virtual 0x60, called at 0x00674DE7, answers none).
+        let Some(c) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) else {
+            return Ok(()); // GetCreatureById 0x005D58C0 at 0x00674D20
+        };
+        let first = *c.creature.first_appearance.get_or_insert(c.appearance);
+        // `SetOriginalType` (0x00747B40 at 0x00674D4E) comes first, before the row's compare and the model's test, so
+        // the original is kept even where the row is the same or the model refuses it.
+        let original = c.creature.original_appearance.get_or_insert(c.appearance);
+        if as_original && id > 0 {
+            *original = row;
+        }
+        let original = *original;
+        // 0x00674D57: the popped value's low 16 bits against the row (+0x58); -1's 0xFFFF is no row, so -1 goes on
+        // even where the original is the row already.
+        if id > 0 && row == c.appearance {
+            return Ok(());
+        }
+        let before = c.appearance;
+        // The copy's row (0x00674D9F for -1, the original +0x5A; 0x00674DA7 for a row).
+        let target = if id == -1 { original } else { row };
+        // A loaded model whose kind bits do not overlap the copy's (0x00674DF6 to 0x00674E04: `(base +0x10) &
+        // GetModelKind(copy)` zero) is left as it is, the creature's row too.
+        if !self
+            .data
+            .and_then(|d| d.model_takes_appearance(first, target))
+            .unwrap_or(true)
+        {
+            return Ok(());
+        }
+        if let Some(c) = self.world.get_mut(o) {
+            c.appearance = target;
+        }
+        // `SetAppearance` (CALL 0x006C1400 at 0x00674E1B, unforced): a changed row has the modal check, the
+        // stuck projectiles' removal and the visuals stopped, then the model built again with the change.
+        crate::game::items::equipment::set_appearance(self, o, target != before); // CALL at 0x00674E1B
+        Ok(())
+    }
+
+    // IsMoving 0x00666550: handler (DAOLib dev/script_commands)
+    pub(super) fn is_moving(&mut self, m: &mut Machine) -> Result<(), String> {
+        // IsMoving (0x00666550): a creature (`GetCreatureById`, 0x00666582) whose mover's state (+0xB20, the movement
+        // controller's +0xF0) is not 0 (`CMP [EAX+0xB20], EDX` at 0x0066658D, `SETNZ`): walking, running, stopping or
+        // turning in place, whatever drives it, not only a move command. The host keeps those creatures in
+        // `World::moving` as its walkers move.
+        let o = m.pop_object()?;
+        let moving = self
+            .world
+            .get(o)
+            .is_some_and(|c| c.kind == ObjectType::Creature && self.world.moving.contains(&o));
+        m.push(Value::Int(moving.into()));
+        Ok(())
+    }
+
+    // Death and bodies.
+    pub(super) fn get_can_die_permanently(&mut self, m: &mut Machine) -> Result<(), String> {
+        // GetCanDiePermanently (0x006645A0, spells_combat.md): a creature not in the party
+        // pool whose template's NoPermDeath (+0xBD8, where the host gives it:
+        // "no_perm_death") is 0; anything not a creature FALSE. Death is not consulted. The pool is
+        // `CCParty::IsInPartyPool` (0x006316F0, called at 0x0066460B), which holds the hero too.
+        let o = m.pop_object()?;
+        let can = self.is_creature(o)
+            && !crate::game::party::membership::in_pool(self.world, o)
+            && self
+                .world
+                .get(o)
+                .is_some_and(|o| o.state.get("no_perm_death").copied().unwrap_or(0) == 0);
+        m.push(Value::Int(can.into()));
+        Ok(())
+    }
+
+    // GetCreatureBodyBag 0x0065F3D0: handler (DAOLib dev/script_commands)
+    pub(super) fn get_creature_body_bag(&mut self, m: &mut Machine) -> Result<(), String> {
+        // The body bag SpawnBodyBag recorded (the exe's CCCreature +0x790), a destroyed one's id too; else none.
+        let o = m.pop_object()?;
+        m.push(Value::Object(get_creature_body_bag(self.world, o)));
+        Ok(())
+    }
+
+    // SpawnBodyBag 0x0065E3A0: handler (DAOLib dev/script_commands)
+    pub(super) fn spawn_body_bag(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let force = m.pop_int()? != 0;
+        spawn_body_bag(self, o, force);
+        Ok(())
+    }
+
+    // PlayAdditiveAnimation(object, animation, bForceRestart): the animation row asked of the
+    // creature for the host to play over what it does (the hit reaction's 103, an override
+    // layer: lib-agent-2, anim2-hits).
+    // The first argument is on top, as for every command (rules_core 0x678e pushes 0, 103,
+    // then the target).
+    pub(super) fn play_additive_animation(&mut self, m: &mut Machine) -> Result<(), String> {
+        // PLAYOVERLAYANIMATION (0x00659300): GetObjectById must find the object (0x00659375); the row's state tests
+        // (the playing animation's State 1 declines, 0x00659387: `performing::script_command_play_overlay_animation`;
+        // the clip an override or additive one, a weight not 0 unless forced: 0x00696B50) are asked by the host,
+        // which holds the animations.
+        let o = m.pop_object()?;
+        let row = m.pop_int()?;
+        let force = m.pop_int()? != 0; // 0x00659358
+        if self.world.get(o).is_some() {
+            self.world.additive_animations.push((o, row, force));
+        }
+        Ok(())
+    }
+
+    // SetBodybagDecayDelay (0x0066BE50, case 0x2BA at 0x0066C118): only a placeable (the object's slot 0x24, `JZ` at
+    // 0x0066C123) that is a body bag (+0x600, `JZ` at 0x0066C134) whose creature (+0x664) `GetCreatureById` (0x005D58C0,
+    // `JZ` at 0x0066C14A) finds has that creature's decay delay set (0x0069F360 at 0x0066C153; decay.rs). Anything
+    // else, a creature given itself too, nothing: a creature's own cases do not take 0x2BA (0x0066BF6C).
+    pub(super) fn set_bodybag_decay_delay(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let ms = m.pop_int()?;
+        let creature = self
+            .world
+            .get(o)
+            .filter(|b| b.kind == ObjectType::Placeable)
+            .filter(|b| {
+                b.state
+                    .get(crate::world::objects::placeables::IS_BODY_BAG)
+                    .is_some_and(|&v| v != 0)
+            })
+            .and_then(|b| b.state.get("body_bag_of"))
+            .map(|&c| c as u32)
+            .filter(|&c| self.is_creature(c));
+        if let Some(creature) = creature {
+            crate::game::combat::decay::set_decay_delay(self.world, creature, f64::from(ms)); // CALL 0x0069F360 at 0x0066C153
+        }
+        Ok(())
+    }
+}

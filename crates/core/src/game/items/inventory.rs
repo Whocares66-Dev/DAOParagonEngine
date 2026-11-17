@@ -12,8 +12,8 @@ use super::{
 };
 use crate::gui::GameMode;
 use crate::math::Vec3;
+use crate::scripting::commands::Functions;
 use crate::scripting::events::{EventData, Queued, gated};
-use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -54,7 +54,7 @@ impl Functions<'_> {
     }
 
     /// An item's count where items are counted: its stack for one that stacks, else 1.
-    pub(super) fn count_of(&self, item: u32) -> i32 {
+    pub(crate) fn count_of(&self, item: u32) -> i32 {
         if self.stacks(item) {
             self.item(item).map_or(0, |i| i.stack)
         } else {
@@ -457,7 +457,7 @@ impl Functions<'_> {
 
     /// The items an object holds: equipped (each weapon set's) and in its backpack, by
     /// `GET_ITEMS_OPTION_*`.
-    pub(super) fn held(&self, o: u32, option: i32) -> Vec<u32> {
+    pub(crate) fn held(&self, o: u32, option: i32) -> Vec<u32> {
         let Some(object) = self.world.get(o) else {
             return Vec::new();
         };
@@ -475,7 +475,7 @@ impl Functions<'_> {
     /// 0x00740530 appends the two lists in that order; `Inventory::RemoveByTag` 0x00740430 walks them in it). An item with the plot
     /// flag is kept in PlotItems, any other in the Backpack (`Inventory::FindLocationFor` 0x0073F710 tests the byte +0x2C4 first), so the
     /// plot items go last, each group in the pack's own order.
-    pub(super) fn backpack_then_plot(&self, items: Vec<u32>) -> Vec<u32> {
+    pub(crate) fn backpack_then_plot(&self, items: Vec<u32>) -> Vec<u32> {
         let (plot, rest): (Vec<u32>, Vec<u32>) = items
             .into_iter()
             .partition(|&i| self.world.get(i).and_then(|o| o.item.as_ref()).is_some_and(|d| d.plot));
@@ -514,7 +514,7 @@ impl Functions<'_> {
     /// location (slot +0x18) counted by `Backpack::CountByTag` (JMP 0x007615F0 at 0x007630EA), 0 for none (0x007630EF). The
     /// party's location is its Inventory (+0x20C), walked by the same iterator as a creature's, so its copper is not
     /// counted either; a placeable's or a store's one list is counted whole.
-    pub(super) fn held_by_tag(&self, o: u32, tag: &str) -> Vec<u32> {
+    pub(crate) fn held_by_tag(&self, o: u32, tag: &str) -> Vec<u32> {
         let inventory = self.world.is_inventory(o);
         let mut pack = self.held(o, OPTION_BACKPACK);
         if inventory {
@@ -530,19 +530,19 @@ impl Functions<'_> {
     }
 
     /// The items with a tag an object holds, by `GET_ITEMS_OPTION_*`.
-    pub(super) fn held_by_tag_in(&self, o: u32, tag: &str, option: i32) -> Vec<u32> {
+    pub(crate) fn held_by_tag_in(&self, o: u32, tag: &str, option: i32) -> Vec<u32> {
         self.held(o, option)
             .into_iter()
             .filter(|i| self.world.get(*i).is_some_and(|i| i.tag.eq_ignore_ascii_case(tag)))
             .collect()
     }
 
-    pub(super) fn is_placeable(&self, o: u32) -> bool {
+    pub(crate) fn is_placeable(&self, o: u32) -> bool {
         self.world.get(o).is_some_and(|o| o.kind == ObjectType::Placeable)
     }
 
     /// A placeable's items the party's map (+0x434, `PartyData::stored_items`) notes as stored for `owner`.
-    pub(super) fn stored_in(&self, chest: u32, owner: u32) -> Vec<u32> {
+    pub(crate) fn stored_in(&self, chest: u32, owner: u32) -> Vec<u32> {
         let stored = &self.world.party_state.stored_items;
         self.held(chest, OPTION_BACKPACK)
             .into_iter()
@@ -695,7 +695,7 @@ impl Functions<'_> {
     /// effects left as they are); then, when the wearer has an appearance and the item's slot maps to an appearance slot
     /// (`CAppearance::SlotOfInventorySlot` 0x007480D0: inventory slots 0, 1, 2, 4, 5, 6, 7 and 8; any other maps to none), the model's
     /// part reloaded (`0x006C1400`) and `RecheckWeaponsDrawn(1, 1)` (0x00756634).
-    pub(super) fn set_material(&mut self, item: u32, material: i32) {
+    pub(crate) fn set_material(&mut self, item: u32, material: i32) {
         let wearer = self.wearer(item);
         if let Some(owner) = wearer {
             self.remove_stat_modifiers(owner, item);
@@ -1895,7 +1895,7 @@ mod merge_tests {
 mod removal_tests {
     use super::*;
     use crate::game::items::ItemTemplate;
-    use crate::scripting::commands::{
+    use crate::scripting::commands::names::{
         COUNT_ITEMS_BY_TAG, GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
     };
     use crate::scripting::events::Scripts;
@@ -2407,7 +2407,7 @@ mod re_add_item_tests {
 mod added_event_tests {
     use super::*;
     use crate::game::items::ItemTemplate;
-    use crate::scripting::commands::{
+    use crate::scripting::commands::names::{
         GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
     };
     use crate::scripting::events::Scripts;
@@ -2598,7 +2598,7 @@ mod tests {
     use super::*;
     use crate::game::items::ItemTemplate;
     use crate::game::items::can_use::NO_ITEM_ABILITY;
-    use crate::scripting::commands::{HAS_ABILITY, INT_TO_STRING, PRINT_STRING};
+    use crate::scripting::commands::names::{HAS_ABILITY, INT_TO_STRING, PRINT_STRING};
     use crate::scripting::events::Scripts;
     use crate::scripting::machine::{Op, Script};
     use crate::scripting::value::Value;

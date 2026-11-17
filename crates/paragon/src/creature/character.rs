@@ -454,7 +454,7 @@ pub fn reset_head() {
 /// ([`EMBEDDED_MORPH`], always there) takes it. The made head stays the figure's. True where a head was committed.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the creation screen's (ui/gui.rs)
 pub fn commit_head_morph(
-    f: &mut paragon_core::scripting::functions::Functions<'_>,
+    f: &mut paragon_core::scripting::commands::Functions<'_>,
     paper_creature: bool,
     run_queued: impl FnOnce(),
     hero: Option<u32>,

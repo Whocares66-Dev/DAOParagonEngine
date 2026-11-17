@@ -364,7 +364,7 @@ mod tests {
                 crate::math::Vec3::ZERO,
             );
             let d = rows(model);
-            let mut f = crate::scripting::functions::Functions::new(&mut world);
+            let mut f = crate::scripting::commands::Functions::new(&mut world);
             f.data = Some(&d);
             f.animation_loops(c, row)
         };
@@ -1362,7 +1362,7 @@ mod animation_tests {
                 combat::attack::ranged_spaces,
                 commands::{CommandData, DEATHBLOW},
             },
-            scripting::functions::Functions,
+            scripting::commands::Functions,
             world::{World, game::Data},
         };
 
@@ -1583,8 +1583,8 @@ mod animation_tests {
         use crate::game::effects::animation::SYNC_FLAG_TREE_ADDED;
         use crate::game::effects::animation::SYNC_FLAG_UNCOLLIDED;
         use crate::math::Vec3;
-        use crate::scripting::commands::ENGINE_APPLY_EFFECT_ON_OBJECT;
-        use crate::scripting::functions::Functions;
+        use crate::scripting::commands::Functions;
+        use crate::scripting::commands::names::ENGINE_APPLY_EFFECT_ON_OBJECT;
         use crate::scripting::machine::Machine;
         use crate::scripting::machine::Op;
         use crate::scripting::machine::Script;

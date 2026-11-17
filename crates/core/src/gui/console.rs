@@ -1,7 +1,7 @@
 //! The console's commands (`DEBUG_ConsoleCommand`).
 
 use crate::gui::RUNSCRIPT_VAR;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 
 impl Functions<'_> {
@@ -85,7 +85,7 @@ impl Functions<'_> {
                 if rest.is_empty() || self.world.get(self.world.party()).is_none() {
                     "AddRecipe [recipe ID]".to_owned()
                 } else {
-                    let id = crate::scripting::functions::leading_int(rest);
+                    let id = crate::scripting::commands::leading_int(rest);
                     if !self.world.recipes.contains(&id) {
                         self.world.recipes.push(id);
                     }
@@ -157,8 +157,10 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::RUNSCRIPT_VAR;
-    use crate::scripting::commands::{DEBUG_CONSOLE_COMMAND, GET_LOCAL_STRING, GET_MODULE, PRINT_OBJECT, PRINT_STRING};
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
+    use crate::scripting::commands::names::{
+        DEBUG_CONSOLE_COMMAND, GET_LOCAL_STRING, GET_MODULE, PRINT_OBJECT, PRINT_STRING,
+    };
     use crate::scripting::machine::{Machine, Op, Script};
     use crate::scripting::value::{OBJECT_INVALID, Value};
     use crate::world::World;
@@ -427,7 +429,7 @@ mod tests {
 /// Contracts of the console (`DEBUG_ConsoleCommand`, script command 704), through the script machine's public entry point.
 #[cfg(test)]
 mod console_tests {
-    use crate::scripting::commands::DEBUG_CONSOLE_COMMAND;
+    use crate::scripting::commands::names::DEBUG_CONSOLE_COMMAND;
     use crate::scripting::value::Value;
     use std::sync::Arc;
 
@@ -448,7 +450,7 @@ mod console_tests {
 
     /// The command's script run with `cells` pushed under it (the first on top): whether the run failed, and the stack left.
     fn run_with(world: &mut crate::world::World, cells: &[Value]) -> (bool, Vec<Value>) {
-        use crate::scripting::functions::Functions;
+        use crate::scripting::commands::Functions;
         use crate::scripting::machine::{Machine, Op, Script};
         let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {

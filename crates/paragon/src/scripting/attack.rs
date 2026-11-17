@@ -171,7 +171,7 @@ impl Attacking<'_> {
         let now = self.now;
         let mut away = std::mem::take(&mut performer.arrows_away);
         let data = InstallData::new(self.install, self.talks);
-        let mut functions = paragon_core::scripting::functions::Functions::new(&mut self.world.0);
+        let mut functions = paragon_core::scripting::commands::Functions::new(&mut self.world.0);
         functions.data = Some(&data);
         let mut host = Arrows {
             ground: self.ground,

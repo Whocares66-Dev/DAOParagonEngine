@@ -7,7 +7,7 @@ use super::apply::{ALL_ATTRIBUTES, EVENT_APPLY, EVENT_REMOVE};
 use super::death::{SPAWN_DEAD, SPAWNED_DEAD_MARK, TYPE_SIMULATE_DEATH, death_shown, play_death};
 use super::functions::null_effect;
 use crate::math::Vec3;
-use crate::scripting::commands::{
+use crate::scripting::commands::names::{
     APPLY_EFFECT_MODIFY_PROPERTY, APPLY_EFFECT_VISUAL_EFFECT, EFFECT as EFFECT_COMMAND, EFFECT_AREA_OF_EFFECT,
     EFFECT_DAMAGE, EFFECT_IMPACT, EFFECT_MODIFY_PROPERTY, EFFECT_MODIFY_PROPERTY_HOSTILE,
     ENGINE_APPLY_EFFECT_ON_OBJECT, ENGINE_APPLY_EFFECT_ON_PARTY, FIRE_HOMING_PROJECTILE, FIRE_PROJECTILE,
@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::game::commands::EXECUTE_EFFECT;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
@@ -621,7 +621,7 @@ fn remove_effects_by_creator_0x00674690_walks_the_area_list_in_x_order() {
     call(
         &mut w,
         c,
-        crate::scripting::commands::REMOVE_EFFECTS_BY_CREATOR,
+        crate::scripting::commands::names::REMOVE_EFFECTS_BY_CREATOR,
         &[O(c), I(0)],
     );
     assert_eq!(w.pictures.stops, [(left, SECOND_ID, false), (right, FIRST_ID, false)]);
@@ -1121,7 +1121,7 @@ fn left_after_death_removal(w: &mut World, c: u32, data: Option<&dyn crate::worl
         Op::Const(Value::Int(0)),
         Op::Const(Value::Object(c)),
         Op::Action {
-            command: crate::scripting::commands::REMOVE_ALL_EFFECTS,
+            command: crate::scripting::commands::names::REMOVE_ALL_EFFECTS,
             args: 3,
         },
         Op::Retn,
@@ -1255,7 +1255,7 @@ fn ignore_death_is_asked_only_for_a_deaths_removal() {
         Op::Const(Value::Int(0)),
         Op::Const(Value::Object(c)),
         Op::Action {
-            command: crate::scripting::commands::REMOVE_ALL_EFFECTS,
+            command: crate::scripting::commands::names::REMOVE_ALL_EFFECTS,
             args: 3,
         },
         Op::Retn,
@@ -1279,7 +1279,7 @@ fn left_after_remove_all(abilities: &[i32], ignore_injuries: bool) -> Vec<i32> {
         Op::Const(Value::Int(ignore_injuries.into())),
         Op::Const(Value::Object(c)),
         Op::Action {
-            command: crate::scripting::commands::REMOVE_ALL_EFFECTS,
+            command: crate::scripting::commands::names::REMOVE_ALL_EFFECTS,
             args: 3,
         },
         Op::Retn,
@@ -1329,7 +1329,7 @@ fn ability_is_injury_0x00651850_reads_the_ability_not_the_type() {
         Op::Const(Value::Int(1)),
         Op::Const(Value::Object(c)),
         Op::Action {
-            command: crate::scripting::commands::REMOVE_ALL_EFFECTS,
+            command: crate::scripting::commands::names::REMOVE_ALL_EFFECTS,
             args: 3,
         },
         Op::Retn,
@@ -1362,7 +1362,7 @@ fn remove_all_effects_0x00673ab0_both_flags_must_let_an_effect_go() {
         Op::Const(Value::Int(1)),
         Op::Const(Value::Object(c)),
         Op::Action {
-            command: crate::scripting::commands::REMOVE_ALL_EFFECTS,
+            command: crate::scripting::commands::names::REMOVE_ALL_EFFECTS,
             args: 3,
         },
         Op::Retn,
@@ -3382,7 +3382,7 @@ fn set_individual_impact_aoe_event_0x0065c580_pops_five_and_pushes_nothing() {
     let mut ops = vec![Op::Const(I(7))];
     ops.extend(args.iter().rev().cloned().map(Op::Const));
     ops.push(Op::Action {
-        command: crate::scripting::commands::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+        command: crate::scripting::commands::names::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
         args: 5,
     });
     ops.push(Op::Retn);
@@ -3413,7 +3413,7 @@ fn set_individual_impact_aoe_event_0x0065c580_is_delivered_to_object_self() {
     call(
         &mut world,
         me,
-        crate::scripting::commands::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+        crate::scripting::commands::names::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
         &[O(caster), O(them), I(12), l, I(0)],
     );
     world.now = 0.15;
@@ -3441,7 +3441,7 @@ fn set_individual_impact_aoe_event_0x0065c580_is_due_base_delay_plus_under_150_m
     call(
         &mut world,
         me,
-        crate::scripting::commands::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+        crate::scripting::commands::names::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
         &[O(me), O(me), I(12), l, I(1000)],
     );
     world.now = start + 0.999;
@@ -7432,7 +7432,7 @@ fn remove_item_vfx_0x006747f0_pops_the_item_then_the_id() {
     let left = call(
         &mut world,
         item,
-        crate::scripting::commands::REMOVE_ITEM_VISUAL_EFFECT,
+        crate::scripting::commands::names::REMOVE_ITEM_VISUAL_EFFECT,
         &[O(item), I(SECOND_ID)],
     );
     assert!(left.is_empty());
@@ -7448,7 +7448,7 @@ fn remove_item_vfx_0x006747f0_fails_without_its_id_and_removes_nothing() {
     let ops = vec![
         Op::Const(O(item)),
         Op::Action {
-            command: crate::scripting::commands::REMOVE_ITEM_VISUAL_EFFECT,
+            command: crate::scripting::commands::names::REMOVE_ITEM_VISUAL_EFFECT,
             args: 2,
         },
         Op::Retn,
@@ -7528,7 +7528,7 @@ fn remove_all_item_vfxs_0x006748e0_pops_only_the_item() {
         Op::Const(I(42)),
         Op::Const(O(item)),
         Op::Action {
-            command: crate::scripting::commands::REMOVE_ALL_ITEM_VISUAL_EFFECTS,
+            command: crate::scripting::commands::names::REMOVE_ALL_ITEM_VISUAL_EFFECTS,
             args: 1,
         },
         Op::Retn,
@@ -7546,7 +7546,7 @@ fn remove_all_item_vfxs_0x006748e0_fails_without_its_object_and_removes_nothing(
     let ops = vec![
         Op::Const(I(FIRST_ID)),
         Op::Action {
-            command: crate::scripting::commands::REMOVE_ALL_ITEM_VISUAL_EFFECTS,
+            command: crate::scripting::commands::names::REMOVE_ALL_ITEM_VISUAL_EFFECTS,
             args: 1,
         },
         Op::Retn,
@@ -8621,7 +8621,7 @@ fn s_effects_holder_create_visual_0x00697830_makes_the_object_the_owner() {
 /// own removal finds again (`EffectList::RemoveEffect` 0x00A64840), is still the ended one.
 #[test]
 fn end_effect_0x007a0a90_an_effect_a_script_removes_owns_the_animation_until_the_holders_next_update() {
-    use crate::scripting::commands::GET_EFFECTS_FLAGS;
+    use crate::scripting::commands::names::GET_EFFECTS_FLAGS;
     const LOW: i32 = 1;
     const TOP: i32 = 2;
     let mut world = World::default();

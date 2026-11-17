@@ -3,7 +3,7 @@
 use super::shapes::kind_of;
 use crate::game::commands::Location;
 use crate::gui::GameMode;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::pool::PARKING;
 use crate::world::state::object::ObjectType;

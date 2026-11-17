@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::machine::{Error, Machine, Script};
 use crate::world::World;
 
@@ -397,8 +397,8 @@ fn party_leaves_area(world: &mut World) -> bool {
     let mut cleared = false;
     for o in crate::game::party::membership::pool(world) {
         // `CCCreature::RemoveFromArea` (0x006B6E60) up to the items' effects: the barks, the path, the commands, the areas of effect.
-        cleared |= crate::game::commands::functions::remove_from_area(
-            &mut crate::scripting::functions::Functions::new(world),
+        cleared |= crate::game::commands::script_commands::remove_from_area(
+            &mut crate::scripting::commands::Functions::new(world),
             o,
         ); // slot 0xFC, from 0x006C8720
         // Then the equipped items' effects taken off, whether or not it was in an area (`SetEquippedItemsEffectsActive(false)`, the
@@ -862,7 +862,7 @@ mod tests {
     /// target or tells a listener: the script sees `GetEventTarget` as the event was made, OBJECT_INVALID here.
     #[test]
     fn an_area_and_the_module_run_their_own_script_alone_and_see_the_event_as_queued() {
-        use crate::scripting::commands::{GET_CURRENT_EVENT, GET_EVENT_TARGET, PRINT_OBJECT};
+        use crate::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_TARGET, PRINT_OBJECT};
         /// Fixture: an event type the scripts do not otherwise send.
         const KIND: i32 = 100;
         let mut world = World::default();
@@ -1021,7 +1021,7 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = a;
         let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
-        crate::scripting::functions::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
+        crate::scripting::commands::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
         assert_eq!(world.get(other).unwrap().area, b);
         assert!(!world.has_queued(EXIT));
     }
@@ -1062,11 +1062,11 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = a;
         let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
-        crate::scripting::functions::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
+        crate::scripting::commands::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
         assert!(!world.has_queued(EXIT));
-        crate::scripting::functions::Functions::new(&mut world).set_location(hero, a, Vec3::new(1.0, 1.0, 1.0), None);
+        crate::scripting::commands::Functions::new(&mut world).set_location(hero, a, Vec3::new(1.0, 1.0, 1.0), None);
         assert!(!world.has_queued(EXIT), "not leaving");
-        crate::scripting::functions::Functions::new(&mut world).set_location(hero, b, Vec3::ZERO, None);
+        crate::scripting::commands::Functions::new(&mut world).set_location(hero, b, Vec3::ZERO, None);
         assert!(world.has_queued(EXIT));
     }
 
@@ -1082,13 +1082,13 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = a;
         let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
-        crate::scripting::functions::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
+        crate::scripting::commands::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
         assert!(!world.has_queued(ENTER));
         world.get_mut(b).unwrap().disabled_events.insert(ENTER);
-        crate::scripting::functions::Functions::new(&mut world).set_location(hero, b, Vec3::ZERO, None);
+        crate::scripting::commands::Functions::new(&mut world).set_location(hero, b, Vec3::ZERO, None);
         assert!(!world.has_queued(ENTER), "ENTER disabled in the area");
         world.get_mut(a).unwrap().disabled_events.remove(&ENTER);
-        crate::scripting::functions::Functions::new(&mut world).set_location(hero, a, Vec3::ZERO, None);
+        crate::scripting::commands::Functions::new(&mut world).set_location(hero, a, Vec3::ZERO, None);
         let queued = world.take_due_for_test();
         let enter = queued.iter().find(|(_, e)| e.kind == ENTER).expect("ENTER queued");
         assert_eq!((enter.0, enter.1.creator, enter.1.target), (a, hero, a));
@@ -1184,12 +1184,12 @@ mod tests {
         let mut world = World::default();
         let (area, hero, other, fresh) = area_with_a_stale_level(&mut world);
         world.get_mut(hero).unwrap().area = crate::scripting::value::OBJECT_INVALID;
-        crate::game::commands::functions::set_location(
-            &mut crate::scripting::functions::Functions::new(&mut world),
+        crate::game::commands::script_commands::set_location(
+            &mut crate::scripting::commands::Functions::new(&mut world),
             hero,
             area,
             Vec3::ZERO,
-            crate::game::commands::functions::SET_LOCATION_MODE_READD,
+            crate::game::commands::script_commands::SET_LOCATION_MODE_READD,
         );
         assert!(!world.has_queued(ENTER));
         assert_eq!(
@@ -1211,7 +1211,7 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = a;
         let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
-        crate::scripting::functions::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
+        crate::scripting::commands::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
         assert_eq!(world.get(other).unwrap().area, b);
         assert!(crate::world::creature::area_by_x(&world, b).contains(&other));
         assert!(!crate::world::creature::area_by_x(&world, a).contains(&other));
@@ -2102,16 +2102,16 @@ mod events_tests {
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    use crate::scripting::commands::{
+    use crate::scripting::commands::names::{
         ADD_TACTIC_PRESET_ID, DELAY_EVENT, DEPRECATED_EXECUTE_SCRIPT, ENABLEV_EVENT, EVENT as EVENT_COMMAND,
         GET_CURRENT_EVENT, GET_EVENT_TARGET, IS_EVENT_VALID, SET_LOCAL_INT, SET_LOCAL_OBJECT, SET_TACTIC_PRESET_ID,
         SIGNAL_EVENT,
     };
 
+    use crate::scripting::commands::Functions;
     use crate::scripting::events::EventData;
     use crate::scripting::events::Scripts;
     use crate::scripting::events::dispatch;
-    use crate::scripting::functions::Functions;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
     use crate::scripting::machine::Script;

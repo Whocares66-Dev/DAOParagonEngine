@@ -22,7 +22,7 @@ pub mod steering;
 
 use crate::game::commands::{CommandData, FLAG_RUN, SUCCESSFUL};
 use crate::math::{Vec2, Vec3};
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::World;
 
 /// script.ldf's COMMAND_TYPE for the drive, commands.gda's row 33 (0x21).
@@ -286,7 +286,7 @@ pub fn turning_camera(act: bool, free_look: bool, mouse_x: i32, camera_left: boo
 /// (`SetVector(0)`, 0x006ADEFF). Where a turn is under way, the exe looks among its sub-actions for a 0x28 (0x006ADED4);
 /// a turn runs a 0x2A (`TurnStart` 0x00742200), so none is found and nothing is turned. Else [`queue_turn_command`]
 /// (0x006A22D0, CALL 0x006ADF5F).
-pub fn turn_to_angle(f: &mut crate::scripting::functions::Functions, o: u32, angle: f32) {
+pub fn turn_to_angle(f: &mut crate::scripting::commands::Functions, o: u32, angle: f32) {
     let way = Vec3::from_angle(angle);
     let Some(object) = f.world.get_mut(o) else {
         return;
@@ -315,7 +315,7 @@ pub fn turn_to_angle(f: &mut crate::scripting::functions::Functions, o: u32, ang
 /// (`QueueCommand` 0x0073CD10, 0x006A23C0), not static (+0xC zeroed at 0x006A23B9). Its one datum is vector 0, the engine
 /// angle's way: `Vector3::FromAngle(angle)` worked inline (the negated angle times the double at 0x00AF14C0 rounded to a
 /// float, `FSINCOS` at 0x006A2330, so (-sin a, cos a, 0)). Whether it queued one is its answer.
-pub fn queue_turn_command(f: &mut crate::scripting::functions::Functions, o: u32, angle: f32) -> bool {
+pub fn queue_turn_command(f: &mut crate::scripting::commands::Functions, o: u32, angle: f32) -> bool {
     if crate::game::commands::current_command_type(f.world, o) != 0 {
         return false;
     }
@@ -1032,7 +1032,7 @@ mod tests {
     #[test]
     fn turn_to_angle_queues_a_turn_where_there_is_no_command() {
         let (mut w, c) = turn_world();
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         turn_to_angle(&mut f, c, 30.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), 1);
@@ -1054,7 +1054,7 @@ mod tests {
             ..Default::default()
         });
         o.commands.push_back(crate::game::commands::command_turn(0.0));
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         turn_to_angle(&mut f, c, -45.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), 2);
@@ -1069,7 +1069,7 @@ mod tests {
         let (mut w, c) = turn_world();
         let first = crate::game::commands::command_turn(0.0);
         w.get_mut(c).unwrap().current = Some(first.clone());
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         turn_to_angle(&mut f, c, 90.0);
         let o = w.get(c).unwrap();
         assert!(o.commands.is_empty());
@@ -1080,7 +1080,7 @@ mod tests {
             kind: crate::game::commands::WAIT,
             ..Default::default()
         });
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         turn_to_angle(&mut f, c, 90.0);
         let o = w.get(c).unwrap();
         assert!(o.commands.is_empty());
@@ -1096,7 +1096,7 @@ mod tests {
             .unwrap()
             .commands
             .push_back(crate::game::commands::command_turn(0.0));
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         turn_to_angle(&mut f, c, 90.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), 1);
@@ -1119,7 +1119,7 @@ mod tests {
             let o = w.get_mut(c).unwrap();
             o.commands.push_back(wait());
             o.commands.push_back(crate::game::commands::command_turn(10.0));
-            turn_to_angle(&mut crate::scripting::functions::Functions::new(&mut w), c, angle);
+            turn_to_angle(&mut crate::scripting::commands::Functions::new(&mut w), c, angle);
             assert_eq!(
                 w.get(c).unwrap().commands[1].vectors[0],
                 Vec3::from_angle(angle),
@@ -1139,7 +1139,7 @@ mod tests {
         o.commands.push_back(wait());
         o.commands.push_back(crate::game::commands::command_turn(10.0));
         o.commands.push_back(later.clone());
-        turn_to_angle(&mut crate::scripting::functions::Functions::new(&mut w), c, 60.0);
+        turn_to_angle(&mut crate::scripting::commands::Functions::new(&mut w), c, 60.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), 3);
         assert_eq!(o.commands[0].kind, crate::game::commands::WAIT);
@@ -1155,7 +1155,7 @@ mod tests {
         let o = w.get_mut(c).unwrap();
         o.current = Some(wait());
         o.commands.push_back(crate::game::commands::command_turn(10.0));
-        turn_to_angle(&mut crate::scripting::functions::Functions::new(&mut w), c, -45.0);
+        turn_to_angle(&mut crate::scripting::commands::Functions::new(&mut w), c, -45.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.current, Some(wait()));
         assert_eq!(o.commands.len(), 1);
@@ -1172,7 +1172,7 @@ mod tests {
         let o = w.get_mut(c).unwrap();
         o.current = Some(running.clone());
         o.commands.push_back(queued.clone());
-        turn_to_angle(&mut crate::scripting::functions::Functions::new(&mut w), c, 90.0);
+        turn_to_angle(&mut crate::scripting::commands::Functions::new(&mut w), c, 90.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.current, Some(running));
         assert_eq!(o.commands.len(), 1);
@@ -1187,7 +1187,7 @@ mod tests {
         let o = w.get_mut(c).unwrap();
         o.current = Some(wait());
         o.commands.push_back(wait());
-        turn_to_angle(&mut crate::scripting::functions::Functions::new(&mut w), c, 30.0);
+        turn_to_angle(&mut crate::scripting::commands::Functions::new(&mut w), c, 30.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.current, Some(wait()));
         assert_eq!(o.commands.len(), 1);
@@ -1212,7 +1212,7 @@ mod tests {
             ..Default::default()
         };
         w.get_mut(c).unwrap().current = Some(wait.clone());
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         assert!(!queue_turn_command(&mut f, c, 30.0));
         let o = w.get(c).unwrap();
         assert!(o.commands.is_empty());
@@ -1229,7 +1229,7 @@ mod tests {
             ..Default::default()
         };
         w.get_mut(c).unwrap().commands.push_back(wait);
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         assert!(queue_turn_command(&mut f, c, 30.0));
         let kinds: Vec<i32> = w.get(c).unwrap().commands.iter().map(|q| q.kind).collect();
         assert_eq!(kinds, [crate::game::commands::WAIT, crate::game::commands::TURN]);
@@ -1239,7 +1239,7 @@ mod tests {
     #[test]
     fn queue_turn_command_queues_one_turn_for_an_idle_creature() {
         let (mut w, c) = turn_world();
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         assert!(queue_turn_command(&mut f, c, 30.0));
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), 1);
@@ -1254,7 +1254,7 @@ mod tests {
     fn queue_turn_command_aims_the_turn_at_the_angles_way() {
         for angle in [0.0f32, 30.0, 90.0, -135.0, 180.0] {
             let (mut w, c) = turn_world();
-            let mut f = crate::scripting::functions::Functions::new(&mut w);
+            let mut f = crate::scripting::commands::Functions::new(&mut w);
             assert!(queue_turn_command(&mut f, c, angle));
             let radians = (-f64::from(angle) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
             let (s, co) = f64::from(radians).sin_cos();
@@ -1266,7 +1266,7 @@ mod tests {
             assert!(turn.location.is_none());
         }
         let (mut w, c) = turn_world();
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         queue_turn_command(&mut f, c, 0.0);
         assert_eq!(w.get(c).unwrap().commands[0].vectors, [Vec3::Y]);
     }
@@ -1275,7 +1275,7 @@ mod tests {
     #[test]
     fn queue_turn_command_queues_a_plain_engine_turn() {
         let (mut w, c) = turn_world();
-        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        let mut f = crate::scripting::commands::Functions::new(&mut w);
         queue_turn_command(&mut f, c, -45.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), 1);
@@ -1289,9 +1289,9 @@ mod tests {
     #[test]
     fn turn_to_angle_queues_what_queue_turn_command_does() {
         let (mut a, c) = turn_world();
-        turn_to_angle(&mut crate::scripting::functions::Functions::new(&mut a), c, 30.0);
+        turn_to_angle(&mut crate::scripting::commands::Functions::new(&mut a), c, 30.0);
         let (mut b, d) = turn_world();
-        queue_turn_command(&mut crate::scripting::functions::Functions::new(&mut b), d, 30.0);
+        queue_turn_command(&mut crate::scripting::commands::Functions::new(&mut b), d, 30.0);
         assert_eq!(
             a.get(c).unwrap().commands[0].vectors,
             b.get(d).unwrap().commands[0].vectors

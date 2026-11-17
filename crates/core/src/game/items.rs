@@ -21,12 +21,12 @@
 
 pub mod can_use;
 pub(crate) mod equipment;
-pub(crate) mod functions;
-mod inventory;
+pub(crate) mod inventory;
 pub(crate) mod item_props;
 pub mod loot;
 pub mod runes;
 pub mod saved;
+pub(crate) mod script_commands;
 
 pub mod list_item_location;
 pub mod money;
@@ -36,7 +36,7 @@ mod tests;
 
 pub(crate) use inventory::NO_ITEM_LIMIT;
 
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -132,7 +132,7 @@ pub(crate) const ADD_ITEM_TO: u32 = 0x8;
 /// ([`ADD_ITEM_TO`], read by no rule ported), so an item that can stack merges onto what is there. No `can_add` test of its own: the
 /// caller's flags say (0x10 skips it); what does not fit is placed. The store's close (0x007EC8B0) adds each item it took out so, under
 /// the flags 0x10 (its calls at 0x007ECD6D and 0x007ECE33).
-pub(crate) fn add_item_to(f: &mut crate::scripting::functions::Functions<'_>, item: u32, to: u32) -> bool {
+pub(crate) fn add_item_to(f: &mut crate::scripting::commands::Functions<'_>, item: u32, to: u32) -> bool {
     f.with_flags(ADD_ITEM_TO, |f| f.add_item(item, to))
 }
 pub(crate) const NO_WRAPPER_CHECK: u32 = 0x100;
@@ -149,8 +149,8 @@ pub(crate) const NO_AMMO: u32 = 0x200;
 pub(crate) const EQUIP_EVENT_FLAG: u32 = 0x80;
 
 /// script.ldf's `GET_ITEMS_OPTION_*`.
-const OPTION_BACKPACK: i32 = 0;
-const OPTION_EQUIPPED: i32 = 2;
+pub(crate) const OPTION_BACKPACK: i32 = 0;
+pub(crate) const OPTION_EQUIPPED: i32 = 2;
 
 /// The on-hit property id of a template that has none: the default of the template load's read (`PUSH 0x30d40` at
 /// 0x00757626 in `CCItem::ReadFields` 0x007572D0) and the id it adds no property for (`CMP EBX, 0x30d40` at 0x00757657).
@@ -391,7 +391,7 @@ pub(crate) fn remove_before_destroy(world: &mut World, item: u32) {
         .get(item)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Item)
     {
-        crate::scripting::functions::Functions::new(world).take_item(item);
+        crate::scripting::commands::Functions::new(world).take_item(item);
     }
 }
 
@@ -760,7 +760,7 @@ mod items_tests {
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    use crate::scripting::commands::{
+    use crate::scripting::commands::names::{
         CREATE_ITEM_ON_OBJECT, EQUIP_ITEM, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT,
         GET_EVENT_TARGET, GET_EVENT_TYPE, GET_ITEMS_IN_INVENTORY, REMOVE_ITEM_PROPERTY, REMOVE_ITEMS_BY_TAG,
         SET_APPEARANCE_TYPE, SET_ITEM_ABILITY_ID, SET_ITEM_INDESTRUCTIBLE, SET_ITEM_IRREMOVABLE,
@@ -772,8 +772,8 @@ mod items_tests {
     use crate::game::items::ItemData;
     use crate::game::items::ItemTemplate;
     use crate::gui::quickbar::QuickSlot;
+    use crate::scripting::commands::Functions;
     use crate::scripting::events::Scripts;
-    use crate::scripting::functions::Functions;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
     use crate::scripting::machine::Script;
@@ -2586,7 +2586,7 @@ mod items_tests {
     /// nonzero value reads 1.
     #[test]
     fn set_item_indestructible_0x00752c30_stores_the_flag_is_item_indestructible_reads() {
-        use crate::scripting::commands::IS_ITEM_INDESTRUCTIBLE;
+        use crate::scripting::commands::names::IS_ITEM_INDESTRUCTIBLE;
         let mut r = Rig::new();
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let sword = r.item(SWORD);
@@ -2645,7 +2645,7 @@ mod items_tests {
     /// a negative value is nonzero to the SETNZ at 0x0066555D, so it sets the flag.
     #[test]
     fn set_item_indestructible_0x00665510_pops_both_pushes_nothing_and_takes_a_negative_as_set() {
-        use crate::scripting::commands::IS_ITEM_INDESTRUCTIBLE;
+        use crate::scripting::commands::names::IS_ITEM_INDESTRUCTIBLE;
         let mut r = Rig::new();
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let sword = r.item(SWORD);
@@ -2675,7 +2675,7 @@ mod items_tests {
     /// +0x640 attribute (0x0066BE21), so of two items only the one made indestructible reads 1.
     #[test]
     fn is_item_indestructible_0x0066bde0_pushes_one_int_the_items_own_flag() {
-        use crate::scripting::commands::IS_ITEM_INDESTRUCTIBLE;
+        use crate::scripting::commands::names::IS_ITEM_INDESTRUCTIBLE;
         let mut r = Rig::new();
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let [a, b] = [SWORD; 2].map(|base| r.item(base));
@@ -2687,7 +2687,7 @@ mod items_tests {
     /// 0x0066BE14: an object that is no item (GetItemById 0x005D5870 null) reads the 0 ESI starts at (0x0066BDED).
     #[test]
     fn is_item_indestructible_0x0066bde0_answers_0_for_an_object_that_is_no_item() {
-        use crate::scripting::commands::IS_ITEM_INDESTRUCTIBLE;
+        use crate::scripting::commands::names::IS_ITEM_INDESTRUCTIBLE;
         let mut r = Rig::new();
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         assert_eq!(r.call(c, IS_ITEM_INDESTRUCTIBLE, &[O(c)]), [I(0)]);
@@ -2870,7 +2870,7 @@ mod items_tests {
     /// negative one included.
     #[test]
     fn set_item_ability_id_0x00752d80_stores_the_value_as_given() {
-        use crate::scripting::commands::GET_ITEM_ABILITY_ID;
+        use crate::scripting::commands::names::GET_ITEM_ABILITY_ID;
         let mut r = Rig::new();
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let sword = r.item(SWORD);

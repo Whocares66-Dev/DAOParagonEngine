@@ -135,7 +135,7 @@ mod tests {
     /// 0x00600BAC), the answer 1; a tag nobody holds requests nothing, the answer 0.
     #[test]
     fn for_script_do_area_transition_0x00600a40_requests_the_listed_area_with_its_waypoint() {
-        use crate::scripting::commands::DO_AREA_TRANSITION;
+        use crate::scripting::commands::names::DO_AREA_TRANSITION;
         let s = |t: &str| crate::scripting::value::Value::String(std::sync::Arc::from(t));
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();

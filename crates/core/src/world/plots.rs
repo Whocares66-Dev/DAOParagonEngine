@@ -14,8 +14,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
-use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
@@ -824,7 +824,7 @@ impl Functions<'_> {
     /// nothing), as the engine's RunScript and GetRunScriptReturnValue do.
     pub(crate) fn run_for_answer(&mut self, name: &str, caller: u32, event: EventData) -> Result<i32, String> {
         let scripts = self.scripts.as_deref_mut().ok_or("no scripts to run")?;
-        let stem = crate::scripting::functions::script_stem(name);
+        let stem = crate::scripting::commands::script_stem(name);
         let script = scripts.load(stem).ok_or_else(|| format!("no script {stem}"))?;
         let mut inner = Functions {
             world: &mut *self.world,
@@ -958,7 +958,7 @@ pub fn plot_manager_load<'a>(
 mod tests {
     use super::*;
     use crate::math::Vec3;
-    use crate::scripting::commands::{
+    use crate::scripting::commands::names::{
         GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_STRING, GET_EVENT_TYPE, GET_PARTY_PLOT_FLAG,
         GET_PLOT_ENTRY_NAME, GET_PLOT_FLAG_NAME, GET_PLOT_FLAG_REWARD_ID, GET_PLOT_GUID, GET_PLOT_RES_REF,
         INT_TO_STRING, PRINT_OBJECT, PRINT_STRING, SET_PARTY_PLOT_FLAG,
@@ -2944,7 +2944,7 @@ mod tests {
 
 #[cfg(test)]
 mod journal_tests {
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
     use crate::world::World;
     use crate::world::plots::journal::Journal;
     use crate::world::plots::journal::JournalEntry;
@@ -3934,7 +3934,7 @@ mod journal_tests {
 #[cfg(test)]
 mod root_tests {
     use super::*;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::commands::Functions;
     use crate::world::World;
 
     struct Plots(Vec<PlotData>);
@@ -4260,7 +4260,7 @@ mod codex_flag_tests {
     mod run_plot_script {
         use super::*;
         use crate::math::Vec3;
-        use crate::scripting::commands::{
+        use crate::scripting::commands::names::{
             GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_STRING,
             GET_EVENT_TYPE, INT_TO_STRING, OBJECT_TO_STRING, PRINT_STRING,
         };

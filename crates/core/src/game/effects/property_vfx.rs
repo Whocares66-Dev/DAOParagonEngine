@@ -23,7 +23,7 @@
 
 use super::manager::{EffectFilter, Test};
 use super::{DURATION_EQUIPPED, NO_PROPERTY_VFX, TYPE_VISUAL_EFFECT};
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 
 /// itemprps: the type of a property (1 passive, 2 on hit) and its visual's row.
 const IP_ON_HIT: i32 = 2;

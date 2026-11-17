@@ -34,7 +34,7 @@
 
 use crate::ai::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
 use crate::game::commands::{CommandData, DEATHBLOW};
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::World;
 
 /// The command's flag that says the blow put its attacker on the camera's follow list (flag 1, 0x0074644D, read at 0x007473A8).

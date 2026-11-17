@@ -20,7 +20,7 @@
 use super::apply::apply_all_effects;
 use super::manager::{EffectFilter, Test};
 use super::{DURATION_EQUIPPED, TYPE_VISUAL_EFFECT};
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 
 /// The visual rows: `s_stealthCrustVfxId` (0x00C021BC) and `GHOST_VFX`.
 pub const STEALTH_VFX: i32 = 90284;

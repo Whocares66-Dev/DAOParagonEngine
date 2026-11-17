@@ -245,7 +245,7 @@ pub enum PerformAbility {
 /// attribute's null test (0x00711BDC) has no case, every creature having its stats; the answer (AL 1 on every path,
 /// 0x00711E3E, 0x00711E68) has no reader, the host calling the order with no message dispatcher.
 pub fn handle_message_perform_ability_message(
-    f: &mut crate::scripting::functions::Functions<'_>,
+    f: &mut crate::scripting::commands::Functions<'_>,
     ability: i32,
     caster: u32,
     item: u32,
@@ -298,7 +298,7 @@ pub fn handle_message_perform_ability_message(
 /// handler would answer: the fly and fixed cameras are the console's, and the dead mode's input group lets through only
 /// the Escape menu (`PopGUIScreenMessage`, input/tables.rs), no screen with an ability to use.
 pub fn handle_message_perform_ability_message_gui(
-    f: &mut crate::scripting::functions::Functions<'_>,
+    f: &mut crate::scripting::commands::Functions<'_>,
     in_targeting_mode: bool,
     selected_char: Option<u32>,
 ) -> bool {
@@ -452,7 +452,7 @@ pub fn end_targeting<A>(aim: &mut Option<A>) -> &'static str {
 /// finds the aim already gone and sets the same cursor again; the stats attribute's read (+0x7C4, 0x00711EE7), how the exe
 /// reaches the creature's stats; the saved register (ESI), the compiler's.
 pub fn check_targeting<A>(
-    f: &mut crate::scripting::functions::Functions<'_>,
+    f: &mut crate::scripting::commands::Functions<'_>,
     aim: &mut Option<A>,
     key: impl Fn(&A) -> (u32, i32),
 ) -> Option<&'static str> {
@@ -2271,7 +2271,7 @@ mod tests {
             auto_target: row.2,
             ability_type: TALENT,
         };
-        let mut f = crate::scripting::functions::Functions::new(w);
+        let mut f = crate::scripting::commands::Functions::new(w);
         f.data = Some(&data);
         handle_message_perform_ability_message(
             &mut f,
@@ -2509,7 +2509,7 @@ mod tests {
                 auto_target: 0,
                 ability_type: ITEM_ABILITY,
             };
-            let mut f = crate::scripting::functions::Functions::new(&mut w);
+            let mut f = crate::scripting::commands::Functions::new(&mut w);
             f.data = Some(&data);
             handle_message_perform_ability_message(&mut f, ORDER_ABILITY, caster, item, None, false, None)
         };
@@ -2535,7 +2535,7 @@ mod tests {
     /// `CheckTargeting` on `aim` in `w`: the cursor an end set, and the aim left.
     fn check(w: &mut World, aim: Option<Kept>) -> (Option<&'static str>, Option<Kept>) {
         let mut aim = aim;
-        let mut f = crate::scripting::functions::Functions::new(w);
+        let mut f = crate::scripting::commands::Functions::new(w);
         let ended = check_targeting(&mut f, &mut aim, |a: &Kept| *a);
         (ended, aim)
     }
@@ -2665,7 +2665,7 @@ mod tests {
 
     fn gui_order(w: &mut World, in_targeting_mode: bool, selected_char: Option<u32>) -> bool {
         handle_message_perform_ability_message_gui(
-            &mut crate::scripting::functions::Functions::new(w),
+            &mut crate::scripting::commands::Functions::new(w),
             in_targeting_mode,
             selected_char,
         )

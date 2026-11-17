@@ -382,7 +382,7 @@ impl World {
     /// **A training mode refuses every unpause** (0x005D6780..0x005D67AF, DAOLib dev/PLOTS.md, "Training mode"): while the
     /// tutorial control's mode (+0x88, `interface.training_mode`) is set, an unpause is not made and the answer is false (the
     /// popup is refreshed instead, 0x005D68F1: [`crate::gui::tutorials::refresh_popup`]). The one exception is the player's own
-    /// unpause for a step that waits for it, [`crate::scripting::functions::Functions::user_set_paused`]: every other caller (`ToggleGamePause`, the
+    /// unpause for a step that waits for it, [`crate::scripting::commands::Functions::user_set_paused`]: every other caller (`ToggleGamePause`, the
     /// dialogue, the GUI and loading) passes byPlayer 0, the case here. A call that changes nothing is dropped first
     /// (0x005D6757) and answers true. The answer is whether the game is now as asked, so a host whose clock went on first puts
     /// it back where the world stays paused.

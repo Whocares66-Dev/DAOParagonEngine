@@ -3,7 +3,7 @@
 
 use crate::game::commands::Location;
 use crate::math::Vec3;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::state::object::ObjectType;
 
@@ -201,7 +201,7 @@ impl Functions<'_> {
     /// (`IsOfTypeMask` 0x006710DE), with `exclude_dead` not dead (`ForScript_IsDead` 0x00695300, any object whose health
     /// is at or below 0: [`crate::world::World::is_dead`]), and in the shape ([`in_shape`], the object's personal space its
     /// slot 39, 0x9C).
-    pub(super) fn filter_or_get_objects_in_shape(
+    pub(crate) fn filter_or_get_objects_in_shape(
         &self,
         among: Option<Vec<u32>>,
         kind: i32,
@@ -249,7 +249,7 @@ impl Functions<'_> {
     /// in the slots whose index is no ally member's candidate index, over its enemies' count (0/0 where it has none),
     /// orientation 0, in the creator's area; the default (area none) where there is none, or when the best was seeded by
     /// the first candidate (`cmp [best],0; jle` 0x00672043).
-    pub(super) fn cluster_center(&mut self, creator: u32, ability: i32, size: i32, ally_fail: i32) -> Location {
+    pub(crate) fn cluster_center(&mut self, creator: u32, ability: i32, size: i32, ally_fail: i32) -> Location {
         let none = Location {
             area: OBJECT_INVALID,
             ..Location::default()

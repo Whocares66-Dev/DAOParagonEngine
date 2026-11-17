@@ -2,10 +2,10 @@
 //! crate's other tests run a script function with.
 
 use super::body_bag::BODY_BAG;
-use super::functions::WEAPON_DEFAULT;
+use super::script_commands::WEAPON_DEFAULT;
 use super::tactics::{TACTIC_USE_ITEM, Tactic, TacticsData, refresh_tactic_items, restore_tactics, tactics_of};
 use super::threat::{decay_threat, update_threat};
-use crate::scripting::commands::{
+use crate::scripting::commands::names::{
     ADD_ABILITY, ADD_TACTIC_PRESET_ID, CAN_USE_CONDITIONED_ABILITY, CHAR_GEN_CLEAR_ABILITY_LIST,
     CLEAR_CREATURE_PROPERTIES, CLEAR_ENEMY_THREAT, CLEAR_PERCEPTION_LIST, CLEAR_THREAT_TABLE,
     DEPRECATED_GET_CREATURE_STRENGTH_MODIFIER, DEPRECATED_GET_MAX_HEALTH, GET_ABILITIES_DUE_TO_AOES, GET_ABILITY_COUNT,
@@ -32,7 +32,7 @@ use std::sync::Arc;
 const HEALED: f32 = 25.0;
 
 use super::*;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -1399,7 +1399,7 @@ fn appearance_gender_race_gore_and_death_effect() {
     call(
         &mut w,
         c,
-        crate::scripting::commands::SET_CREATURE_PROPERTY,
+        crate::scripting::commands::names::SET_CREATURE_PROPERTY,
         &[
             O(c),
             I(crate::game::combat::HEALTH),
@@ -2861,7 +2861,7 @@ fn each_number_answered_once() {
     let modules: [fn(u16) -> Option<u8>; 4] = [
         crate::world::game::arity,
         crate::world::creature::arity,
-        crate::game::combat::functions::arity,
+        crate::game::combat::script_commands::arity,
         crate::game::party::script_commands::arity,
     ];
     for command in 0..=1000u16 {
@@ -6757,7 +6757,7 @@ fn set_combat_state_0x006ae0a0_queues_a_humanoids_draw_inside_the_call() {
 /// the AI again (#521: queued after the AI's attack instead, the silent draw ended the creature's combat rounds).
 #[test]
 fn set_combat_state_0x006ae0a0_the_scripts_hard_clear_after_it_frees_the_draw() {
-    use crate::scripting::commands::{CLEAR_ALL_COMMANDS, COMMAND_WAIT};
+    use crate::scripting::commands::names::{CLEAR_ALL_COMMANDS, COMMAND_WAIT};
     let mut w = World::default();
     let c = creature(&mut w);
     w.get_mut(c).unwrap().state.insert("humanoid", 1);
@@ -6768,7 +6768,7 @@ fn set_combat_state_0x006ae0a0_the_scripts_hard_clear_after_it_frees_the_draw() 
     call(
         &mut w,
         c,
-        crate::scripting::commands::ADD_COMMAND,
+        crate::scripting::commands::names::ADD_COMMAND,
         &[O(c), wait, I(0), I(0)],
     );
     let kinds: Vec<i32> = w.get(c).unwrap().commands.iter().map(|q| q.kind).collect();
@@ -6780,7 +6780,7 @@ fn set_combat_state_0x006ae0a0_the_scripts_hard_clear_after_it_frees_the_draw() 
 /// before the creature's next step finds none under way, so the draw is queued behind that command.
 #[test]
 fn set_combat_state_0x006ae0a0_queues_the_draw_behind_a_command_queued_and_not_begun() {
-    use crate::scripting::commands::{ADD_COMMAND, COMMAND_WAIT};
+    use crate::scripting::commands::names::{ADD_COMMAND, COMMAND_WAIT};
     let mut w = World::default();
     let c = creature(&mut w);
     w.get_mut(c).unwrap().state.insert("humanoid", 1);
@@ -6796,7 +6796,7 @@ fn set_combat_state_0x006ae0a0_queues_the_draw_behind_a_command_queued_and_not_b
 /// 0x006ABA8F) or with its weapons drawn (0x006ABA80).
 #[test]
 fn set_combat_state_0x006ae0a0_queues_no_draw_with_a_command_under_way_or_drawn_weapons() {
-    use crate::scripting::commands::{ADD_COMMAND, COMMAND_WAIT};
+    use crate::scripting::commands::names::{ADD_COMMAND, COMMAND_WAIT};
     let mut w = World::default();
     let c = creature(&mut w);
     w.get_mut(c).unwrap().state.insert("humanoid", 1);
@@ -6986,7 +6986,7 @@ fn a_reaction_override_replaces_the_matrix_either_way() {
         "1 beats a peaceful matrix"
     );
     assert!(crate::game::combat::hostile_to_group(&w, 3, c));
-    call(&mut w, c, crate::scripting::commands::RESET_REACTION, &[O(c)]);
+    call(&mut w, c, crate::scripting::commands::names::RESET_REACTION, &[O(c)]);
     assert!(!crate::game::combat::hostile_to_group(&w, 4, c), "the matrix again");
     assert!(crate::game::combat::hostile_to_group(&w, 3, c));
 }
@@ -7055,7 +7055,7 @@ fn is_creature_hostile_an_override_of_zero_beats_hostile_groups() {
     call(&mut w, a, SET_REACTION_OVERRIDE, &[O(a), I(0)]);
     assert!(!crate::game::combat::hostile_to(&w, a, b));
     assert!(!crate::game::combat::hostile_to(&w, b, a));
-    call(&mut w, a, crate::scripting::commands::RESET_REACTION, &[O(a)]);
+    call(&mut w, a, crate::scripting::commands::names::RESET_REACTION, &[O(a)]);
     assert!(crate::game::combat::hostile_to(&w, a, b));
 }
 
@@ -7369,7 +7369,7 @@ fn set_ability_result_0x0065e050_a_queued_command_is_not_under_way() {
 /// (0x00696B50's `force`); nothing is asked for a missing object.
 #[test]
 fn play_overlay_animation_0x00659300_asks_the_host_with_the_force_flag() {
-    use crate::scripting::commands::PLAY_ADDITIVE_ANIMATION;
+    use crate::scripting::commands::names::PLAY_ADDITIVE_ANIMATION;
     use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::test_support::{call, creature, world};
     let (mut w, area) = world();
@@ -7383,7 +7383,7 @@ fn play_overlay_animation_0x00659300_asks_the_host_with_the_force_flag() {
 /// `GetObjectById` (0x005D5BE0) finds any object, not a creature alone: a placeable is asked too.
 #[test]
 fn play_overlay_animation_0x00659300_asks_any_object_found() {
-    use crate::scripting::commands::PLAY_ADDITIVE_ANIMATION;
+    use crate::scripting::commands::names::PLAY_ADDITIVE_ANIMATION;
     use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::test_support::{call, world};
     let (mut w, area) = world();
@@ -7397,7 +7397,7 @@ fn play_overlay_animation_0x00659300_asks_any_object_found() {
 /// The force int is a flag (`CMP [ESP+8],0 / SETNZ`, 0x0065938C-0x0065939C): 0 unforced, any other value forced.
 #[test]
 fn play_overlay_animation_0x00659300_force_is_any_nonzero_int() {
-    use crate::scripting::commands::PLAY_ADDITIVE_ANIMATION;
+    use crate::scripting::commands::names::PLAY_ADDITIVE_ANIMATION;
     use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::test_support::{call, creature, world};
     let (mut w, area) = world();
@@ -7413,7 +7413,7 @@ fn play_overlay_animation_0x00659300_force_is_any_nonzero_int() {
 /// The object, the row, then the force int popped (0x00659315, 0x0065933C, 0x00659358); nothing pushed (0x006593AB).
 #[test]
 fn play_overlay_animation_0x00659300_pops_three_in_order_and_pushes_nothing() {
-    use crate::scripting::commands::PLAY_ADDITIVE_ANIMATION;
+    use crate::scripting::commands::names::PLAY_ADDITIVE_ANIMATION;
     use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::test_support::{call, creature, world};
     let (mut w, area) = world();
@@ -9695,7 +9695,7 @@ fn get_remaining_cooldown_0x0066a280_answers_0_for_a_non_creature() {
 mod for_script_is_object_hostile_tests {
     use crate::game::combat::hostile_to;
     use crate::math::Vec3;
-    use crate::scripting::commands::{RESET_REACTION, SET_REACTION_OVERRIDE};
+    use crate::scripting::commands::names::{RESET_REACTION, SET_REACTION_OVERRIDE};
     use crate::scripting::value::{OBJECT_INVALID, Value};
     use crate::test_support::{call, creature, world};
     use crate::world::World;
@@ -10444,7 +10444,7 @@ fn set_object_property_0x0066be50_bodybag_decay_delay_sets_the_bags_creatures_de
     call(
         &mut w,
         c,
-        crate::scripting::commands::SET_BODYBAG_DECAY_DELAY,
+        crate::scripting::commands::names::SET_BODYBAG_DECAY_DELAY,
         &[O(bag), I(500)],
     );
     assert!(w.get(c).unwrap().creature.decay.delay_set);
@@ -10459,7 +10459,7 @@ fn set_object_property_0x0066be50_bodybag_decay_delay_on_a_creature_does_nothing
     call(
         &mut w,
         c,
-        crate::scripting::commands::SET_BODYBAG_DECAY_DELAY,
+        crate::scripting::commands::names::SET_BODYBAG_DECAY_DELAY,
         &[O(c), I(500)],
     );
     assert!(!w.get(c).unwrap().creature.decay.delay_set);
@@ -10475,7 +10475,7 @@ fn set_object_property_0x0066be50_bodybag_decay_delay_needs_the_body_bag_flag() 
     call(
         &mut w,
         c,
-        crate::scripting::commands::SET_BODYBAG_DECAY_DELAY,
+        crate::scripting::commands::names::SET_BODYBAG_DECAY_DELAY,
         &[O(bag), I(500)],
     );
     assert!(!w.get(c).unwrap().creature.decay.delay_set);

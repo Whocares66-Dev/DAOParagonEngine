@@ -1,10 +1,8 @@
 //! The quickbars: a party member's slots, what a slot holds and whether it can be used, and the scripts' commands on
 //! them.
 
-use crate::scripting::commands::{GET_QUICKSLOT, SET_QUICKSLOT, SET_QUICKSLOT_BAR};
-use crate::scripting::functions::Functions;
-use crate::scripting::machine::Machine;
-use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::scripting::commands::Functions;
+use crate::scripting::value::OBJECT_INVALID;
 use crate::world::state::object::ObjectType;
 use std::collections::HashMap;
 
@@ -116,7 +114,7 @@ impl QuickSlot {
 /// slot, or a creature without bars, answers Err(None). A usable slot's record keeps a stray reason too, which nothing
 /// shows for a usable slot, so Ok carries none. `conjuring` is the ability the creature's use is conjuring (the host's).
 pub fn quickslot_usable(
-    f: &mut crate::scripting::functions::Functions<'_>,
+    f: &mut crate::scripting::commands::Functions<'_>,
     o: u32,
     slot: i32,
     conjuring: Option<i32>,
@@ -599,59 +597,11 @@ const TRAINING_QUICKSLOT: i32 = 0x428;
 impl Functions<'_> {
     /// An interface, sound or meta function by its number (one `arity` lists).
     /// A creature's quickbars, where it has them (`has_party_data`).
-    fn quickbar(&mut self, o: u32) -> Option<&mut Quickbar> {
+    pub(crate) fn quickbar(&mut self, o: u32) -> Option<&mut Quickbar> {
         if !has_party_data(self.world, o) {
             return None;
         }
         Some(self.world.interface.quickbars.entry(o).or_default())
-    }
-
-    /// SetQuickslot (748), GetQuickslot (330), SetQuickslotBar (328) and LockQuickslotBar (329), as DAOLib
-    /// dev/script_commands/inventory.md reads them; a creature that never joined the pool (no party data) is ignored.
-    pub(super) fn quickslot_command(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        match command {
-            SET_QUICKSLOT => {
-                // SetQuickslot (0x0066B690 to CCCreatureStats 0x0071F230): object, slot, ability, the item's tag.
-                let o = m.pop_object()?;
-                let slot = m.pop_int()?;
-                let ability = m.pop_int()?;
-                let tag = m.pop_string()?;
-                set_quickslot(self, o, slot, ability, &tag, "");
-            }
-            GET_QUICKSLOT => {
-                // GetQuickslot (0x0066B800, ForScript_GetQuickslot 0x0071C620): the current bar's ability, 0 if none.
-                let o = m.pop_object()?;
-                let slot = m.pop_int()?;
-                let ability = self
-                    .quickbar(o)
-                    .and_then(|b| b.slots.get(&(b.current, slot)).map(|v| v.ability))
-                    .unwrap_or(0);
-                m.push(Value::Int(ability));
-            }
-            SET_QUICKSLOT_BAR => {
-                // SetQuickslotBar (0x0066BE50 case 0x148, 0x00719AE0): the current bar, when it differs and is below 5
-                // (a signed test: a negative bar is stored).
-                let o = m.pop_object()?;
-                let n = m.pop_int()?;
-                if let Some(b) = self.quickbar(o)
-                    && n != b.current
-                    && n < QUICKBARS
-                {
-                    b.current = n;
-                    // 0x00719B07.
-                    b.dirty = true;
-                }
-            }
-            _ => {
-                // LockQuickslotBar (0x0066BE50 case 0x149, 0x00719AC0): locked when bLock > 0.
-                let o = m.pop_object()?;
-                let lock = m.pop_int()?;
-                if let Some(b) = self.quickbar(o) {
-                    b.locked = lock > 0;
-                }
-            }
-        }
-        Ok(())
     }
 }
 
@@ -789,9 +739,11 @@ mod tests {
     use crate::gui::quickbar::QuickSlot;
     use crate::gui::quickbar::Quickbar;
     use crate::math::Vec3;
-    use crate::scripting::commands::{GET_CURRENT_EVENT, GET_EVENT_TYPE, SET_LOCAL_INT};
+    use crate::scripting::commands::Functions;
+    use crate::scripting::commands::names::SET_QUICKSLOT;
+    use crate::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_TYPE, SET_LOCAL_INT};
     use crate::scripting::events::Scripts;
-    use crate::scripting::functions::Functions;
+    use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
     use crate::scripting::machine::Script;
     use crate::scripting::value::OBJECT_INVALID;
@@ -3131,7 +3083,7 @@ mod saved_tests {
             Op::Const(crate::scripting::value::Value::Int(slot)),
             Op::Const(O(o)),
             Op::Action {
-                command: crate::scripting::commands::GET_QUICKSLOT,
+                command: crate::scripting::commands::names::GET_QUICKSLOT,
                 args: 2,
             },
             Op::Retn,
@@ -3148,7 +3100,7 @@ mod saved_tests {
             Op::Const(crate::scripting::value::Value::Int(bar)),
             Op::Const(O(o)),
             Op::Action {
-                command: crate::scripting::commands::SET_QUICKSLOT_BAR,
+                command: crate::scripting::commands::names::SET_QUICKSLOT_BAR,
                 args: 2,
             },
             Op::Retn,

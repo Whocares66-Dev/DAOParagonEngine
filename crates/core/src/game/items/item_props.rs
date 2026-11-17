@@ -34,9 +34,9 @@
 
 use super::{ITEM_PROPERTIES, SLOT_CHEST};
 use crate::game::effects::{DURATION_EQUIPPED, EffectData};
-use crate::scripting::commands::{ADD_ITEM_PROPERTY, GET_ITEM_PROPERTY_POWER, REMOVE_ITEM_PROPERTY};
+use crate::scripting::commands::Functions;
+use crate::scripting::commands::names::{ADD_ITEM_PROPERTY, GET_ITEM_PROPERTY_POWER, REMOVE_ITEM_PROPERTY};
 use crate::scripting::events::EventData;
-use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::state::object::ObjectType;
@@ -1442,7 +1442,7 @@ mod tests {
     /// The script's `GetItemProperties(oItem, bIncludeSubItems)`: the command pops the object, then the flag (0x00674297,
     /// 0x006742C3), and pushes an int array of the ids.
     fn properties_of(f: &mut Functions<'_>, item: u32, sub_items: i32) -> Vec<i32> {
-        use crate::scripting::commands::GET_ITEM_PROPERTIES;
+        use crate::scripting::commands::names::GET_ITEM_PROPERTIES;
         let mut m = Machine::default();
         m.push(Value::Int(sub_items));
         m.push(Value::Object(item));

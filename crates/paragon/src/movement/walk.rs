@@ -514,7 +514,7 @@ pub(crate) fn click_route(
                 }
                 // A level shown with no install's scripts: the move alone, its events left to the dispatcher.
                 None => paragon_core::game::party::follow::move_click(
-                    &mut paragon_core::scripting::functions::Functions::new(&mut world.0),
+                    &mut paragon_core::scripting::commands::Functions::new(&mut world.0),
                     point,
                     Some(&ground),
                 ),
@@ -1268,7 +1268,7 @@ fn walk(
                     let stepped = step_position(here.core(), direction.core(), step, |position| {
                         move_target.map(|target| {
                             let from = position.extend(z);
-                            let f = paragon_core::scripting::functions::Functions::new(
+                            let f = paragon_core::scripting::commands::Functions::new(
                                 &mut script.bypass_change_detection().0,
                             );
                             paragon_core::ai::strafe::direction_to_target(
@@ -1294,7 +1294,7 @@ fn walk(
                     let from = at.translation.core();
                     let target_direction = walker.move_target.map(|target| {
                         let f =
-                            paragon_core::scripting::functions::Functions::new(&mut script.bypass_change_detection().0);
+                            paragon_core::scripting::commands::Functions::new(&mut script.bypass_change_detection().0);
                         paragon_core::ai::strafe::direction_to_target(
                             from,
                             paragon_core::ai::strafe::aim_point(&f, target, from),
@@ -1431,7 +1431,7 @@ fn walk(
         // stops, toward the facing asked while it turns. While a clip holds the creature, the turn is handed to its root
         // motion (used where the clip has no turn of its own).
         let aim = walker.move_target.filter(|_| strafe.is_some()).map(|target| {
-            let f = paragon_core::scripting::functions::Functions::new(&mut script.bypass_change_detection().0);
+            let f = paragon_core::scripting::commands::Functions::new(&mut script.bypass_change_detection().0);
             // The frame's position, which the step has written its target to before the turn is called with the frame
             // (`StepPosition` 0x00A63DD1 then 0x00A63DF4, `FollowPath` 0x00A64476 then 0x00A644C4); a frame with no step has
             // the creature's.
@@ -1823,7 +1823,7 @@ pub(crate) fn controller_move(
     walker: &mut Walker,
     dt: f32,
 ) -> Vec3 {
-    let mut f = paragon_core::scripting::functions::Functions::new(&mut script.0);
+    let mut f = paragon_core::scripting::commands::Functions::new(&mut script.0);
     f.data = data;
     let capsule = f.controller_of(object);
     let others = paragon_core::ai::movement::obstacles(&f, object, positions, next.core());

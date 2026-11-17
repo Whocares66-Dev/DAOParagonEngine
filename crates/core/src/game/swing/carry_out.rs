@@ -24,7 +24,7 @@ use crate::game::cast::PROJECTILE_HEIGHT;
 use crate::game::sync::Placement;
 use crate::math::Vec3;
 use crate::random::Randoms;
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::{
     game::{
         combat::attack::{Swing, TurnRun},

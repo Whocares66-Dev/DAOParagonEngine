@@ -338,9 +338,9 @@ mod tests {
 mod party_tests {
     use crate::game::party::tests_support::party_of;
     use crate::math::Vec3;
-    use crate::scripting::commands::ADD_NON_PARTY_FOLLOWER;
-    use crate::scripting::commands::REMOVE_FROM_PARTY;
-    use crate::scripting::commands::REMOVE_NON_PARTY_FOLLOWER;
+    use crate::scripting::commands::names::ADD_NON_PARTY_FOLLOWER;
+    use crate::scripting::commands::names::REMOVE_FROM_PARTY;
+    use crate::scripting::commands::names::REMOVE_NON_PARTY_FOLLOWER;
     use crate::scripting::value::Value::Object as O;
     use crate::test_support::call;
     use crate::test_support::creature;

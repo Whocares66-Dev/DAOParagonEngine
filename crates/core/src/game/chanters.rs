@@ -18,7 +18,7 @@
 //!   the board is not rebuilt. Accepting an accepted entry is not refused (the movie disables the button).
 //! - ClearChanterBoardMessage (0x006F3BC0, then 0x006F2580) frees the entries and the board.
 
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 
 /// `jobboards` and `jobboardplots` (m2da_base's ids).
@@ -178,7 +178,7 @@ impl Functions<'_> {
 mod tests {
     use super::*;
     use crate::math::Vec3;
-    use crate::scripting::commands::{
+    use crate::scripting::commands::names::{
         GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, INT_TO_STRING, OBJECT_TO_STRING, PRINT_STRING,
     };
     use crate::scripting::events::Scripts;
@@ -1072,7 +1072,7 @@ mod tests {
 
     /// ShowChantersGUI run by a script over `Tables` with these cells on the stack: the command's result and the stack after.
     fn show_chanters_gui(w: &mut World, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        use crate::scripting::commands::SHOW_CHANTERS_GUI;
+        use crate::scripting::commands::names::SHOW_CHANTERS_GUI;
         use crate::scripting::machine::Machine;
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {

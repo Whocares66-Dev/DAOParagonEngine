@@ -35,7 +35,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::scripting::functions::Functions;
+use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::Object;
@@ -1425,7 +1425,7 @@ mod tests {
     use crate::game::combat::MANA_STAMINA;
     use crate::gui::GameMode;
     use crate::math::Vec3;
-    use crate::scripting::commands::{
+    use crate::scripting::commands::names::{
         ADD_ABILITY, CLEAR_CREATURE_PROPERTIES, CREATE_ITEM_ON_OBJECT, ENGINE_SET_IMMORTAL, EQUIP_ITEM, IS_IMMORTAL,
         IS_PLOT, REMOVE_ABILITY, SET_CREATURE_PROPERTY, SET_PLOT, UPDATE_CREATURE_PROPERTY,
     };
@@ -5304,7 +5304,7 @@ mod tests {
         crate::test_support::call(
             w,
             c,
-            crate::scripting::commands::DEPRECATED_GET_MAX_HEALTH,
+            crate::scripting::commands::names::DEPRECATED_GET_MAX_HEALTH,
             &[Value::Object(c)],
         )
     }
@@ -7882,11 +7882,11 @@ mod tests {
 // The passive abilities' properties: `CCCreatureStats::ApplyPassive` (0x0071B600).
 mod passives_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::ADD_ABILITY;
+    use crate::scripting::commands::names::ADD_ABILITY;
     use crate::test_support::{creature, world};
     use crate::{
         scripting::{
-            functions::Functions,
+            commands::Functions,
             machine::{Machine, Op, Script},
             value::Value,
         },
