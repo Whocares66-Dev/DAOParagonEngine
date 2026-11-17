@@ -382,11 +382,12 @@ impl Stage {
                 body.here = o.position;
             }
             let update_ms = f.world.update_ms(id, ms);
+            let data = f.data;
             let outcome = {
                 let mut cx = StepCx {
                     f: &mut *f,
                     ctx: crate::ai::move_update::PathContext {
-                        data: None,
+                        data,
                         scene: None,
                         focus: None,
                         safe_spot: &nowhere,

@@ -611,10 +611,17 @@ pub(super) fn move_to_location<N>(
 
 #[cfg(test)]
 mod tests {
+    use super::INVALID_PATH;
+    use crate::ai::movement::Motion;
     use crate::ai::pathfinding::grid::WalkGrid;
     use crate::game::commands::contract_tests::{FRAME_MS, Stage};
-    use crate::game::commands::{CommandData, Location, MOVE_TO_LOCATION, SUCCESSFUL};
+    use crate::game::commands::{
+        COMMAND_COMPLETE, CommandData, FLAG_DEACTIVATE, Location, MOVE_TO_LOCATION, SUCCESSFUL,
+    };
+    use crate::math::Vec2;
     use crate::math::Vec3;
+    use crate::scripting::events::EventData;
+    use crate::world::state::object::ObjectType;
 
     /// Where the tests' walker starts and where it is sent, on [`open_ground`].
     const START: Vec3 = Vec3::new(5.0, 10.0, 0.0);
@@ -663,6 +670,24 @@ mod tests {
         );
     }
 
+    /// Frames until `c` has no command under way, at most [`MOST_FRAMES`]: how many passed.
+    fn until_over(s: &mut Stage, c: u32) -> usize {
+        for frame in 1..=MOST_FRAMES {
+            s.frame(FRAME_MS);
+            if s.current(c) == 0 {
+                return frame;
+            }
+        }
+        panic!("the command never ended: {:?}", s.w.get(c).unwrap().position);
+    }
+
+    /// The COMMAND_COMPLETE events queued to `c`, taken off the queue.
+    fn complete_events(s: &mut Stage, c: u32) -> Vec<EventData> {
+        let mut events = s.queued();
+        events.retain(|(to, e)| *to == c && e.kind == COMMAND_COMPLETE);
+        events.into_iter().map(|(_, e)| e).collect()
+    }
+
     /// How far `c` is from `from` over the ground, metres.
     fn away(s: &Stage, c: u32, from: Vec3) -> f32 {
         s.w.get(c).unwrap().position.xy().distance(from.xy())
@@ -702,5 +727,142 @@ mod tests {
         s.frames(20);
         assert_eq!(away(&s, c, START), 0.0);
         assert_eq!(s.current(c), MOVE_TO_LOCATION);
+    }
+
+    /// Commands' property 3 for a walk (`CCObject::StepCommands` 0x0073D320: a sub-action list run empty ends the
+    /// command at the owner's next step): in the step whose run finds the walker in its band the move is still the
+    /// command under way, the creature standing at its place; the step after ends it with success.
+    #[test]
+    fn a_walk_that_arrives_is_still_under_way_in_that_step_and_ends_with_success_at_the_next() {
+        let (mut s, c) = walker();
+        s.hide(c);
+        move_to(&mut s, c, GOAL);
+        for _ in 0..MOST_FRAMES {
+            s.frame(FRAME_MS);
+            if s.w.finished(c) {
+                break;
+            }
+        }
+        assert_eq!(s.current(c), MOVE_TO_LOCATION, "arrived, the command not yet ended");
+        assert!(away(&s, c, GOAL) < ARRIVED_WITHIN);
+        assert!(complete_events(&mut s, c).is_empty());
+        s.frame(FRAME_MS);
+        assert_eq!((s.current(c), s.previous(c)), (0, MOVE_TO_LOCATION));
+        assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
+    }
+
+    /// The move update's standing count (0x007A9130, 0x007A97DA to 0x007A9830): a walker above AI level 1 that
+    /// moves under 2 cm an update for more than two seconds of updates, out of combat, fails its move with
+    /// COMMAND_FAILED_INVALID_PATH, in the step that counted it; and a move that did not succeed has dropped its walk
+    /// (`MoveToLocationEnd` 0x00746D60: the path gone, the controller idle).
+    #[test]
+    fn a_walker_that_stands_for_two_seconds_fails_with_invalid_path_and_drops_its_walk() {
+        /// An AI level above 1, at which the count runs (0x007A97DA).
+        const COUNTED_LEVEL: i32 = 3;
+        /// The frames two seconds of standing take, and a few over for the walk's first runs.
+        const TWO_SECONDS: usize = (2000.0 / FRAME_MS) as usize;
+        let (mut s, c) = walker();
+        s.hide(c);
+        // A creature with no speed of its own: its controller steps it nowhere.
+        s.bodies.get_mut(&c).unwrap().controller.walk_speed = 0.0;
+        move_to(&mut s, c, GOAL);
+        let mut frames = 0;
+        while s.current(c) != 0 || frames == 0 {
+            s.w.get_mut(c).unwrap().state.insert("ai_level", COUNTED_LEVEL);
+            s.frame(FRAME_MS);
+            frames += 1;
+            assert!(frames < MOST_FRAMES, "the move never failed");
+        }
+        assert!(
+            frames > TWO_SECONDS,
+            "not before two seconds of standing: {frames} frames"
+        );
+        assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, INVALID_PATH)]);
+        assert_eq!(away(&s, c, START), 0.0);
+        let w = &s.bodies[&c].controller;
+        assert!(w.path.is_empty());
+        assert_eq!(w.motion, Motion::Idle);
+    }
+
+    /// Commands' property 9 for a move that succeeds (`MoveToLocationEnd` 0x00746D60 reads the deactivation-pending
+    /// byte and deactivates the owner after the shared end): a move queued with its deactivate flag leaves its
+    /// owner inactive once it has arrived and ended; the same move without the flag leaves it active.
+    #[test]
+    fn a_move_with_its_deactivate_flag_leaves_its_owner_inactive_once_it_has_arrived() {
+        for (deactivate, active_after) in [(true, false), (false, true)] {
+            let (mut s, c) = walker();
+            s.hide(c);
+            move_to(&mut s, c, GOAL);
+            s.w.get_mut(c).unwrap().commands[0].set_flag(FLAG_DEACTIVATE, deactivate);
+            until_over(&mut s, c);
+            assert!(away(&s, c, GOAL) < ARRIVED_WITHIN);
+            assert_eq!(s.w.get(c).unwrap().active, active_after, "deactivate {deactivate}");
+            assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
+        }
+    }
+
+    /// Data whose every placeable has a 20 m walk patch about it, so that the placeable on a door's cells covers the
+    /// place a path was barred at (`CCCreature::PathBlocker` 0x006A7E10's cover test).
+    struct Covering;
+
+    impl crate::world::game::Data for Covering {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn walk_patch(&self, _: i32, _: i32) -> Option<crate::ai::pathfinding::placeable_patch::WalkPatch> {
+            Some(crate::ai::pathfinding::placeable_patch::WalkPatch {
+                columns: 20,
+                rows: 20,
+                cell: 1.0,
+                base: Vec2::new(-9.5, -9.5),
+                padding: 0.0,
+                cells: vec![0; 400],
+            })
+        }
+    }
+
+    static COVERING: Covering = Covering;
+
+    /// Commands' property 5 for a barred path (the move update's answer 6, 0x007A92F8: the walker stopped, the
+    /// sub-action failed with -9; `SendCommandComplete` 0x00743DD0 puts the creature's PathBlocker in object 2 for
+    /// that status, 0x00743EE8): a walk whose way is walled off but for a shut door ends with
+    /// COMMAND_FAILED_PATH_ACTION_REQUIRED, and its COMMAND_COMPLETE names the door.
+    #[test]
+    fn a_walk_barred_by_a_shut_door_fails_with_minus_nine_and_its_complete_event_names_the_door() {
+        /// script.ldf's COMMAND_FAILED_PATH_ACTION_REQUIRED.
+        const PATH_ACTION_REQUIRED: i32 = -9;
+        /// The grid's cell kinds of a wall and of a shut door (`ai/pathfinding/grid.rs`).
+        const WALL: u8 = 8;
+        const SHUT_DOOR: u8 = 7;
+        /// The column of half-metre cells the wall stands on, between the walker and its place, and the rows of
+        /// its door, about the walker's line.
+        const WALL_COLUMN: i32 = 14;
+        const DOOR_ROWS: std::ops::RangeInclusive<i32> = 19..=21;
+        /// The middle of the door's cells.
+        const DOOR: Vec3 = Vec3::new(7.25, 10.25, 0.0);
+        let (mut s, c) = walker();
+        s.hide(c);
+        s.data = Some(&COVERING);
+        let ground = s.ground.as_mut().unwrap();
+        for row in 0..40 {
+            let kind = if DOOR_ROWS.contains(&row) { SHUT_DOOR } else { WALL };
+            ground.set_kind(row, WALL_COLUMN, kind);
+        }
+        let door = s.w.add(ObjectType::Placeable, "door", "door", s.area, DOOR);
+        move_to(&mut s, c, GOAL);
+        until_over(&mut s, c);
+        let ended = complete_events(&mut s, c);
+        let [e] = ended.as_slice() else {
+            panic!("{ended:?}");
+        };
+        assert_eq!(e.ints[..2], [MOVE_TO_LOCATION, PATH_ACTION_REQUIRED]);
+        assert_eq!(e.objects[2], door);
+        assert!(away(&s, c, GOAL) > 1.0, "short of the wall");
     }
 }
