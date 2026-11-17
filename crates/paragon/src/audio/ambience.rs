@@ -15,9 +15,8 @@
 //! (the pannable object's tick, 0x007C2EE0, core's `Pannable::ai_update`).
 //!
 //! Each object keeps the reverb preset of its place ([`reverb_preset_at`]), as the engine's does (0x007C2122, object
-//! +0x460). Nothing sounds it yet: the reverb itself is FMOD's, its channel groups and DSP, with the area's three presets
-//! at +0x414 on groups 1 to 3 (SetReverbPresets 0x005C37F0; DAOLib dev/AUDIO.md). A voice whose object is `Occludable` is
-//! tested against the geometry (occlusion.rs).
+//! +0x460), and is wet into the reverb that holds that preset among the area's three (reverb.rs). A voice whose object is
+//! `Occludable` is tested against the geometry (occlusion.rs).
 //!
 //! Not done: cones, the reverb's sound, priorities (the engine never gives them to FMOD).
 
@@ -30,6 +29,7 @@ use paragon_core::audio::event::Repeat;
 use paragon_core::audio::event::{MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
 use paragon_core::audio::event_properties::EventProperties;
 use paragon_core::audio::event_properties::SoundObjectFields;
+use paragon_core::audio::reverb_regions::{AreaReverb, ReverbRegion, ReverbRegionKind};
 use paragon_core::audio::sound_object::InWorldOrder;
 use paragon_core::audio::sound_object::SoundObjectState;
 use paragon_core::audio::sound_object_pannable::Pannable;
@@ -328,15 +328,12 @@ impl Ambience {
     }
 }
 
-/// The listener's reverb: the renderer's three reverb groups with their fade, and the regions the controlled creature
-/// stands in (core's `audio`). The mixer's reverb buses sound it (reverb.rs).
+/// The listener's reverb: the renderer's three reverb groups with their fade, and the area shown's reverb (core's
+/// [`AreaReverb`]: its regions at the listener's point, its three presets). The mixer's reverb buses sound it (reverb.rs).
 #[derive(Resource, Default)]
 pub struct ListenerReverbState {
     pub groups: paragon_core::audio::reverb_groups::ReverbGroups,
-    stack: paragon_core::audio::reverb_regions::ListenerReverb,
-    /// The area's own preset (area +0x424) and the reverb regions (trigger indices) the creature is in.
-    area_preset: String,
-    inside: std::collections::HashSet<usize>,
+    area: AreaReverb,
 }
 
 pub struct AmbiencePlugin;
@@ -345,7 +342,7 @@ impl Plugin for AmbiencePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Ambience>()
             .init_resource::<ListenerReverbState>()
-            .add_systems(Update, (area_sounds, listener_reverb, play_sounds).chain());
+            .add_systems(Update, (area_sounds, play_sounds).chain());
     }
 }
 
@@ -605,63 +602,44 @@ fn play_sounds(
     ambience.give_back(&mut world.0);
 }
 
-/// An area made current sets its reverb at once (0x006881C9, `CCArea` 0x0067A080 with time 0; the region stack is not
-/// consulted), and the regions the controlled creature crosses enter and leave its stack (`CCTriggerAudioReverb`'s
-/// slots 0x0079B3D0 and 0x0079AB70, cross-fading 0.33 s). The slots are raised by `CCTrigger::RaiseEnterOrExitEvent`
-/// (0x00799850) from `CCCreature::UpdateTriggerSet` (0x006AE100), whose set `RefreshTriggerMembership` (0x006B2F70, from
-/// `OnPositionChanged` at 0x006B610A) takes from the area's objects that hold the creature's position by `ContainsPoint`
-/// (vtable slot 0x180, `CCTrigger::ContainsPoint` 0x00799130): the outline alone, in the plane, with no height and no
-/// physics shape (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0 reports placeables only). The creature's crossing of the
-/// outline is therefore the exe's own test. The groups fade every frame (0x005C09A0).
-fn listener_reverb(
+/// The area's reverb each frame, after the listener is placed (`CClientExoApp::UpdateSound` 0x005D54B0 runs after
+/// `UpdateSoundListener`): an area made current gives the player its three presets and the listener its own preset at
+/// once (`CCArea::SetCurrent` 0x006880E0); then the regions at the listener's point are entered and left
+/// (`CCArea::UpdateTriggersAtListener` 0x00682020), and the groups fade (0x005C09A0).
+pub(crate) fn listener_reverb(
     shown: Res<crate::world::level::AreaToShow>,
     time: Res<Time>,
-    player: Query<&GlobalTransform, With<crate::movement::follow::Controlled>>,
-    mut state: ResMut<ListenerReverbState>,
+    listener: Res<Listener>,
+    state: Option<ResMut<ListenerReverbState>>,
 ) {
+    let Some(mut state) = state else { return };
     let state = &mut *state;
     if shown.is_changed() {
         let Some(area) = &shown.0 else { return };
-        state.stack = Default::default();
-        state.inside.clear();
-        state.area_preset = area.reverb_preset.clone();
-        state.groups.set_reverb(&area.reverb_preset, 0.0);
+        state.area = AreaReverb::new(
+            &area.reverb_preset,
+            area.triggers
+                .iter()
+                .enumerate()
+                .filter_map(|(i, t)| {
+                    Some(ReverbRegion {
+                        id: i as u32,
+                        kind: ReverbRegionKind::of_type(t.kind)?,
+                        preset: t.reverb.clone(),
+                        outline: t.outline.iter().map(|p| p.core()).collect(),
+                    })
+                })
+                .collect(),
+        );
+        info!("reverb: area {} gives the presets {:?}", area.tag, state.area.presets());
+        state.area.make_current(&mut state.groups);
     }
     state.groups.update_fade(time.delta_secs());
-    let (Some(area), Ok(p)) = (&shown.0, player.single()) else {
-        return;
-    };
-    let here = crate::audio::mixer::to_game(p.translation()).truncate();
-    let now: std::collections::HashSet<usize> = area
-        .triggers
-        .iter()
-        .enumerate()
-        .filter(|(_, t)| matches!(t.kind, 3 | 4) && t.outline.len() >= 3 && inside(here, &t.outline))
-        .map(|(i, _)| i)
-        .collect();
-    let before = state.inside.clone();
-    let mut order = None;
-    for &i in now.difference(&before) {
-        let t = &area.triggers[i];
-        order = state.stack.enter(i as u32, &t.reverb, true).or(order);
-    }
-    for &i in before.difference(&now) {
-        let presets: Vec<String> = area.triggers.iter().map(|t| t.reverb.clone()).collect();
-        let area_preset = state.area_preset.clone();
-        order = state
-            .stack
-            .leave(
-                i as u32,
-                true,
-                |id| presets.get(id as usize).cloned(),
-                Some(&area_preset),
-            )
-            .or(order);
-    }
-    state.inside = now;
-    if let Some(o) = order {
-        info!("reverb: the listener's preset {:?}", o.preset);
-        state.groups.set_reverb(&o.preset, o.time);
+    if shown.0.is_some() {
+        let at = listener.at.core();
+        state
+            .area
+            .update_at_listener(paragon_core::math::Vec2::new(at.x, at.y), &mut state.groups);
     }
 }
 

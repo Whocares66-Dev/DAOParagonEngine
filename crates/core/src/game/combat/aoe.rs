@@ -1413,22 +1413,6 @@ mod tests {
         assert_eq!(state(&w), before);
     }
 
-    /// The reverb trigger's slots (0x0079B3D0, 0x0079AB70) take IsControlled's answer (0x006A7D30, 0x00799891): a creature
-    /// not controlled changes no preset and leaves the list; the controlled one sets the region's and enters it.
-    #[test]
-    fn raise_enter_or_exit_event_0x00799850_moves_the_reverb_only_for_the_controlled_creature() {
-        let mut r = crate::audio::reverb_regions::ListenerReverb::default();
-        assert_eq!(r.enter(7, "cave", false), None);
-        assert!(r.regions().is_empty());
-        let order = r.enter(7, "cave", true).unwrap();
-        assert_eq!(order.preset, "cave");
-        assert_eq!(r.regions(), [7]);
-        assert_eq!(r.leave(7, false, |_| None, Some("area")), None);
-        assert_eq!(r.regions(), [7]);
-        assert_eq!(r.leave(7, true, |_| None, Some("area")).unwrap().preset, "area");
-        assert!(r.regions().is_empty());
-    }
-
     /// Slot +0x17C with 0 at 0x006AE1C2: a region left is sent EXIT, the creature its target, and the set is stored.
     #[test]
     fn update_trigger_set_0x006ae100_sends_exit_to_a_region_left() {

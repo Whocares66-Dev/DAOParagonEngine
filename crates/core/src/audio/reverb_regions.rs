@@ -1,5 +1,23 @@
-//! `CCTriggerAudioReverb` and `CCArea::GetReverbPresetAtPoint`: the reverb regions and the listener's list of them.
+//! An area's reverb (`CCArea`'s sound side with its reverb regions, `CCTriggerAudioReverb` Type 3 and the sounds regions
+//! `CCTriggerAudioVolume` Type 4): which reverb the listener hears, and which reverb a sound placed elsewhere is in.
+//!
+//! What happens, in order:
+//! - as the area's triggers are read (`CCArea::RebuildReverbPresetList` 0x006866A0), it lists up to three presets for the
+//!   player's three reverbs: its own first, then the regions' presets by how much of the area uses them;
+//! - as the area is made current (`CCArea::SetCurrent` 0x006880E0), the player is given those three
+//!   (`SoundManager::SetReverbPresets`) and the listener the area's own preset at once, whatever regions hold it;
+//! - each frame (`CCArea::UpdateTriggersAtListener` 0x00682020, from `CClientExoApp::UpdateSound` 0x005D54B0 with the
+//!   listener's place): the regions now holding the listener's point are compared with the frame before's; each newly
+//!   holding one is entered (its preset cross-faded in, its id pushed on the stack, 0x0079B3D0), then each no longer
+//!   holding one is left (its id taken off, and the preset of the newest region still on the stack, else the area's own,
+//!   cross-faded in, 0x0079AB70);
+//! - a sound not at the listener (a sound object, another creature, a cutscene's line) is in the preset of the smallest
+//!   region holding its own place ([`AreaReverb::preset_at`], 0x0067DCB0).
+//!
+//! A creature's crossing never reaches these regions: `CCTrigger::SetLocation` (0x0079B6B0) keeps reverb-capable
+//! triggers off the list a creature's crossing tests.
 
+use crate::audio::reverb_groups::ReverbGroups;
 use crate::math::Vec2;
 
 /// The reverb preset of a point (`CCArea::GetReverbPresetAtPoint` 0x0067DCB0): of the reverb-capable triggers
@@ -61,70 +79,192 @@ pub fn reverb_preset_at_point<'a, 'o>(
     )
 }
 
-// --- The listener's reverb (CCTriggerAudioReverb, Type 3, and the sounds region, Type 4) -----------------------------
-
-/// The seconds a trigger's change of preset cross-fades (the fade `time` of -1 becomes 0.33, 0x00AFF1C8).
+/// The seconds a region's change of preset cross-fades (the fade `time` of -1 becomes 0.33, 0x00AFF1C8).
 pub const REVERB_BLEND_S: f32 = 0.33;
 
-/// A preset to give the renderer's first reverb group, and the `time` argument (`< 0` takes [`REVERB_BLEND_S`]).
+/// The `time` a region's enter and leave give the listener's preset (the -1.0 at 0x00AE2E00): the renderer's cross-fade
+/// of [`REVERB_BLEND_S`].
+const CROSS_FADE: f32 = -1.0;
+
+/// The weight a plain reverb region's preset counts for in the area's list of three (`FLD1` at 0x006867D3), and a sounds
+/// region's (the float 0.15 at 0x00ADEEA8, 0x006867E7).
+const REVERB_REGION_WEIGHT: f32 = 1.0;
+const SOUNDS_REGION_WEIGHT: f32 = 0.15;
+
+/// The presets the area gives the player's three reverbs (+0x414 holds up to three).
+const AREA_PRESETS: usize = 3;
+
+/// The two kinds of reverb-capable region.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReverbRegionKind {
+    /// `CCTriggerAudioReverb` (trigger Type 3).
+    Reverb,
+    /// `CCTriggerAudioVolume` (Type 4), a reverb region that also holds sounds.
+    Sounds,
+}
+
+impl ReverbRegionKind {
+    /// The kind of a trigger's Type; none for a trigger of no reverb.
+    pub fn of_type(kind: i32) -> Option<Self> {
+        match kind {
+            TRIGGER_AUDIO_REVERB => Some(Self::Reverb),
+            TRIGGER_AUDIO_VOLUME => Some(Self::Sounds),
+            _ => None,
+        }
+    }
+}
+
+/// One reverb-capable region of an area: its id (the trigger's index among the area's), its kind, its `ReverbPreset`
+/// (+0x510) and its outline on the ground.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ReverbOrder {
+pub struct ReverbRegion {
+    pub id: u32,
+    pub kind: ReverbRegionKind,
     pub preset: String,
-    pub time: f32,
+    pub outline: Vec<Vec2>,
 }
 
-/// The area's list of reverb regions the listener stands in (area +0x12C, a `std::list<int>`, appended in the order
-/// entered): the most recently entered one still occupied wins, and `Priority` is never read.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ListenerReverb {
+impl ReverbRegion {
+    fn holds(&self, at: Vec2) -> bool {
+        self.outline.len() >= 3 && crate::world::interact::contains_point(at, &self.outline)
+    }
+}
+
+/// An area's reverb: its own preset, its reverb-capable regions in the area's order (+0x348), the three presets it gives
+/// the player (+0x414), the regions the listener has entered in the order entered (the stack, +0x12C) and those holding
+/// the listener at the last frame (+0x378).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AreaReverb {
+    own: String,
+    regions: Vec<ReverbRegion>,
+    presets: Vec<String>,
     stack: Vec<u32>,
+    holding: Vec<u32>,
 }
 
-impl ListenerReverb {
-    /// The regions stood in, oldest first.
-    pub fn regions(&self) -> &[u32] {
+impl AreaReverb {
+    /// An area's reverb as its triggers are read, its list of three presets made (`RebuildReverbPresetList` 0x006866A0).
+    pub fn new(own: &str, regions: Vec<ReverbRegion>) -> Self {
+        let presets = area_presets(own, &regions);
+        Self {
+            own: own.to_owned(),
+            regions,
+            presets,
+            stack: Vec::new(),
+            holding: Vec::new(),
+        }
+    }
+
+    /// The three presets the area gives the player's reverbs, its own first.
+    pub fn presets(&self) -> &[String] {
+        &self.presets
+    }
+
+    /// The regions the listener has entered and not left, oldest first.
+    pub fn stack(&self) -> &[u32] {
         &self.stack
     }
 
-    /// The enter slot (+0x1E4, 0x0079B3D0): for the controlled creature, the region's preset is set (cross-fading) and
-    /// the region's id appended.
-    pub fn enter(&mut self, region: u32, preset: &str, controlled: bool) -> Option<ReverbOrder> {
-        if !controlled {
-            return None;
-        }
-        self.stack.push(region);
-        Some(ReverbOrder {
-            preset: preset.to_owned(),
-            time: -1.0,
-        })
+    /// `CCArea::SetCurrent` (0x006880E0): the player's three reverbs take the area's presets (`SetReverbPresets`), then the
+    /// listener the area's own at once (`ApplyReverbPreset(0)` 0x0067A080), the regions not looked at.
+    pub fn make_current(&self, groups: &mut ReverbGroups) {
+        groups.set_reverb_presets(&self.presets);
+        groups.set_reverb(&self.own, 0.0);
     }
 
-    /// The leave slot (+0x1E8, 0x0079AB70): for the controlled creature, every node of the region's id is removed;
-    /// then the last one left gives its preset (`preset_of`), else the area's own (`area_preset`; `None` for a trigger
-    /// with no area gives the empty name). All cross-fade.
-    pub fn leave(
-        &mut self,
-        region: u32,
-        controlled: bool,
-        preset_of: impl Fn(u32) -> Option<String>,
-        area_preset: Option<&str>,
-    ) -> Option<ReverbOrder> {
-        if !controlled {
-            return None;
+    /// `CCArea::UpdateTriggersAtListener` (0x00682020) with the listener's place: the regions newly holding it are entered
+    /// in the area's order, then those no longer holding it are left in the order they held it.
+    pub fn update_at_listener(&mut self, at: Vec2, groups: &mut ReverbGroups) {
+        let before = std::mem::take(&mut self.holding);
+        self.holding = self.regions.iter().filter(|r| r.holds(at)).map(|r| r.id).collect();
+        for id in self.holding.clone() {
+            if !before.contains(&id) {
+                self.enter(id, groups);
+            }
         }
-        self.stack.retain(|&r| r != region);
+        for id in before {
+            if !self.holding.contains(&id) {
+                self.leave(id, groups);
+            }
+        }
+    }
+
+    /// The preset of a point (`GetReverbPresetAtPoint` 0x0067DCB0): the smallest region holding it, else the area's own.
+    pub fn preset_at(&self, at: Vec2) -> &str {
+        reverb_preset_at_point(
+            &self.own,
+            self.regions.iter().map(|r| {
+                let kind = match r.kind {
+                    ReverbRegionKind::Reverb => TRIGGER_AUDIO_REVERB,
+                    ReverbRegionKind::Sounds => TRIGGER_AUDIO_VOLUME,
+                };
+                (kind, r.outline.as_slice(), r.preset.as_str())
+            }),
+            at,
+        )
+    }
+
+    /// `CCTriggerAudioReverb::OnEnter` (0x0079B3D0): the region's preset is cross-faded in and its id pushed.
+    fn enter(&mut self, id: u32, groups: &mut ReverbGroups) {
+        let preset = self.preset_of(id);
+        groups.set_reverb(&preset, CROSS_FADE);
+        self.stack.push(id);
+    }
+
+    /// `CCTriggerAudioReverb::OnExit` (0x0079AB70): every copy of the id is taken off; the newest region left on the
+    /// stack gives its preset, else the area's own (`ApplyReverbPreset(-1)`), cross-faded in.
+    fn leave(&mut self, id: u32, groups: &mut ReverbGroups) {
+        self.stack.retain(|&r| r != id);
         let preset = match self.stack.last() {
-            Some(&last) => preset_of(last)?,
-            None => area_preset.unwrap_or("").to_owned(),
+            Some(&newest) => self.preset_of(newest),
+            None => self.own.clone(),
         };
-        Some(ReverbOrder { preset, time: -1.0 })
+        groups.set_reverb(&preset, CROSS_FADE);
     }
 
-    /// `~CCTriggerAudioReverb` (0x0079AF50): the id leaves the list and no preset is set, so a listener in a destroyed
-    /// region keeps its reverb until the next enter or leave.
-    pub fn destroy_reverb_region(&mut self, region: u32) {
-        self.stack.retain(|&r| r != region);
+    fn preset_of(&self, id: u32) -> String {
+        self.regions
+            .iter()
+            .find(|r| r.id == id)
+            .map(|r| r.preset.clone())
+            .unwrap_or_default()
     }
+}
+
+/// `CCArea::RebuildReverbPresetList` (0x006866A0): the area's own preset first where it has one; each region's preset
+/// that is neither empty nor the area's own is tallied by name, a reverb region counting 1 and a sounds region 0.15; then
+/// the names are taken by the highest tally (the first in name order of equals, the tally map being ordered by name)
+/// until the list holds three or none is left.
+fn area_presets(own: &str, regions: &[ReverbRegion]) -> Vec<String> {
+    let mut presets = Vec::new();
+    if !own.is_empty() {
+        presets.push(own.to_owned());
+    }
+    let mut tally: std::collections::BTreeMap<&str, f32> = std::collections::BTreeMap::new();
+    for region in regions {
+        if region.preset.is_empty() || region.preset == own {
+            continue;
+        }
+        let weight = match region.kind {
+            ReverbRegionKind::Reverb => REVERB_REGION_WEIGHT,
+            ReverbRegionKind::Sounds => SOUNDS_REGION_WEIGHT,
+        };
+        *tally.entry(region.preset.as_str()).or_insert(0.0) += weight;
+    }
+    while presets.len() < AREA_PRESETS {
+        let Some((&name, _)) = tally
+            .iter()
+            .fold(None, |best: Option<(&&str, f32)>, (name, &count)| match best {
+                Some((_, most)) if count <= most => best,
+                _ => Some((name, count)),
+            })
+        else {
+            break;
+        };
+        presets.push(name.to_owned());
+        tally.remove(name);
+    }
+    presets
 }
 
 #[cfg(test)]
@@ -338,7 +478,7 @@ mod tests {
     // 0x007C2122 then 0x007C212E: the instance takes the preset GetReverbPresetAtPoint (0x0067DCB0) gives for the object's
     // own place (+0x120): a reverb region's where one holds it, else the area's own.
     #[test]
-    fn play_sound_object_0x007c20f0_takes_the_preset_of_the_objects_place() {
+    fn a_sound_object_plays_in_the_reverb_of_its_own_place() {
         let cave = square_at(0.0, 0.0, 5.0);
         let triggers = || [(TRIGGER_AUDIO_REVERB, cave.as_slice(), "cave")];
         assert_eq!(reverb_preset_at_point("area", triggers(), Vec2::new(1.0, 1.0)), "cave");
@@ -356,190 +496,137 @@ mod tests {
         assert_eq!(reverb_preset_at("own", [("far", false, 1.0, 1.0)]), "own");
     }
 
-    // The listener's reverb is a stack by entry: the most recently entered region still occupied wins; the area's
-    // preset returns when none is left; a destroyed region sets nothing.
-    #[test]
-    fn the_listeners_reverb_is_the_last_entered_region_still_occupied() {
-        let preset = |id: u32| Some(format!("p{id}"));
-        let mut l = ListenerReverb::default();
-        assert_eq!(l.enter(1, "p1", false), None);
-        assert_eq!(l.enter(1, "p1", true).unwrap().preset, "p1");
-        assert_eq!(l.enter(2, "p2", true).unwrap().time, -1.0);
-        assert_eq!(l.leave(2, true, preset, Some("area")).unwrap().preset, "p1");
-        assert_eq!(l.leave(1, true, preset, Some("area")).unwrap().preset, "area");
-        assert_eq!(l.leave(1, true, preset, None).unwrap().preset, "");
-        l.enter(3, "p3", true);
-        l.destroy_reverb_region(3);
-        assert!(l.regions().is_empty());
-    }
-
-    fn reverb_in(regions: &[u32]) -> ListenerReverb {
-        let mut l = ListenerReverb::default();
-        for &r in regions {
-            l.enter(r, &format!("p{r}"), true);
+    fn region(id: u32, kind: ReverbRegionKind, preset: &str, x: f32, half: f32) -> ReverbRegion {
+        ReverbRegion {
+            id,
+            kind,
+            preset: preset.to_owned(),
+            outline: square_at(x, 0.0, half),
         }
-        l
     }
 
-    fn named(id: u32) -> Option<String> {
-        Some(format!("p{id}"))
+    /// A hall (id 1, x -10 to 10) holding a closet (id 2, x 2 to 6), in an area whose own preset is "outside".
+    fn hall_and_closet() -> AreaReverb {
+        AreaReverb::new(
+            "outside",
+            vec![
+                region(1, ReverbRegionKind::Reverb, "hall", 0.0, 10.0),
+                region(2, ReverbRegionKind::Reverb, "closet", 4.0, 2.0),
+            ],
+        )
     }
 
-    /// `CCTriggerAudioReverb::OnExit` (0x0079AB70): a creature not controlled returns at once (JZ at 0x0079ABA7): no
-    /// preset, and the list as it was.
+    fn walk(reverb: &mut AreaReverb, groups: &mut ReverbGroups, x: f32) -> String {
+        reverb.update_at_listener(Vec2::new(x, 0.0), groups);
+        groups.name(1).to_owned()
+    }
+
+    // 0x00682020 with 0x0079B3D0 and 0x0079AB70: the listener's reverb is the newest region entered still holding it,
+    // the area's own once none does; each change a cross-fade.
     #[test]
-    fn on_exit_0x0079ab70_ignores_a_creature_not_controlled() {
-        let mut l = reverb_in(&[1, 2]);
-        assert_eq!(l.leave(2, false, named, Some("area")), None);
-        assert_eq!(l.regions(), [1, 2]);
-    }
-
-    /// 0x0079ABDA: `ListRemoveValue` (0x00745230, `std::list::remove`) takes every copy of the id, wherever it stands.
-    #[test]
-    fn on_exit_0x0079ab70_removes_every_copy_of_the_region() {
-        let mut l = reverb_in(&[1, 2, 1, 3, 1]);
-        assert_eq!(l.leave(1, true, named, Some("area")).unwrap().preset, "p3");
-        assert_eq!(l.regions(), [2, 3]);
-    }
-
-    /// 0x0079ABEF: the top of the list (`ECStack::Top` 0x00469870, the head's previous node) is the newest region left,
-    /// and its preset is set with the time -1 (0x00AE2E00), not the one left nor the oldest.
-    #[test]
-    fn on_exit_0x0079ab70_sets_the_newest_remaining_regions_preset_cross_fading() {
-        let mut l = reverb_in(&[1, 2, 3]);
+    fn the_listeners_reverb_is_the_newest_region_it_stands_in() {
+        let (mut reverb, mut groups) = (hall_and_closet(), ReverbGroups::default());
+        reverb.make_current(&mut groups);
+        let cases = [
+            (20.0, "outside", "outside the hall"),
+            (0.0, "hall", "into the hall"),
+            (4.0, "closet", "into the closet within it"),
+            (0.0, "hall", "back out of the closet"),
+            (20.0, "outside", "out of the hall"),
+        ];
+        for (x, heard, case) in cases {
+            assert_eq!(walk(&mut reverb, &mut groups, x), heard, "{case}");
+        }
         assert_eq!(
-            l.leave(2, true, named, Some("area")),
-            Some(ReverbOrder {
-                preset: "p3".into(),
-                time: -1.0
-            })
-        );
-        assert_eq!(l.regions(), [1, 3]);
-        assert_eq!(l.leave(3, true, named, Some("area")).unwrap().preset, "p1");
-    }
-
-    /// 0x0079AC75: with the list empty the area's own preset (`CCArea::ApplyReverbPreset` 0x0067A080) is set, time -1.
-    #[test]
-    fn on_exit_0x0079ab70_returns_to_the_areas_preset_when_no_region_is_left() {
-        let mut l = reverb_in(&[4]);
-        assert_eq!(
-            l.leave(4, true, named, Some("area")),
-            Some(ReverbOrder {
-                preset: "area".into(),
-                time: -1.0
-            })
-        );
-        assert!(l.regions().is_empty());
-    }
-
-    /// 0x0079AC19: a top region whose trigger is no longer found sets nothing, and the removal stands.
-    #[test]
-    fn on_exit_0x0079ab70_sets_nothing_when_the_top_regions_trigger_is_gone() {
-        let mut l = reverb_in(&[1, 2]);
-        assert_eq!(l.leave(2, true, |_| None, Some("area")), None);
-        assert_eq!(l.regions(), [1]);
-    }
-
-    /// `CCTriggerAudioReverb::OnEnter` (0x0079B3D0): a creature not controlled returns at once (JZ at 0x0079B3D8): no
-    /// preset, and the list as it was.
-    #[test]
-    fn on_enter_0x0079b3d0_ignores_a_creature_not_controlled() {
-        let mut l = reverb_in(&[1]);
-        assert_eq!(l.enter(2, "p2", false), None);
-        assert_eq!(l.regions(), [1]);
-    }
-
-    /// 0x0079B3DA: the controlled creature sets the trigger's own preset with the time -1 (0x00AE2E00), a cross-fade.
-    #[test]
-    fn on_enter_0x0079b3d0_sets_the_regions_preset_cross_fading() {
-        let mut l = ListenerReverb::default();
-        assert_eq!(
-            l.enter(4, "cave", true),
-            Some(ReverbOrder {
-                preset: "cave".into(),
-                time: -1.0
-            })
+            groups.last_set(1).apply,
+            Some(crate::audio::reverb_groups::ReverbApply::Fade)
         );
     }
 
-    /// No priority and no look at the top: the region entered sets its preset over any already stood in.
+    // 0x00682020: the regions no longer holding the listener are left in the order they held it, each leave setting the
+    // newest still on the stack, so a step out of the closet and the hall at once ends in the area's own preset.
     #[test]
-    fn on_enter_0x0079b3d0_sets_its_preset_over_the_regions_already_in() {
-        let mut l = reverb_in(&[1, 2]);
-        assert_eq!(l.enter(3, "p3", true).unwrap().preset, "p3");
-        assert_eq!(l.regions(), [1, 2, 3]);
+    fn a_step_out_of_two_regions_at_once_returns_to_the_areas_own() {
+        let (mut reverb, mut groups) = (hall_and_closet(), ReverbGroups::default());
+        assert_eq!(walk(&mut reverb, &mut groups, 4.0), "closet");
+        assert_eq!(reverb.stack(), [1, 2]);
+        assert_eq!(walk(&mut reverb, &mut groups, 20.0), "outside");
+        assert!(reverb.stack().is_empty());
     }
 
-    /// 0x0079B429: the id goes to the back of the list, so a leave of another region falls back to it first.
+    // 0x006880E0: an area made current gives the player its three presets, then the listener its own preset at once,
+    // whatever regions hold the listener.
     #[test]
-    fn on_enter_0x0079b3d0_appends_the_region_at_the_back() {
-        let mut l = reverb_in(&[1, 2]);
-        l.enter(3, "p3", true);
-        assert_eq!(l.regions(), [1, 2, 3]);
-        assert_eq!(l.leave(2, true, named, Some("area")).unwrap().preset, "p3");
-    }
-
-    /// `push_back` (0x00698C30) searches nothing: an id already in the list is appended again, and the leave
-    /// (`ListRemoveValue` 0x00745230) then takes every copy.
-    #[test]
-    fn on_enter_0x0079b3d0_appends_an_id_already_in_the_list_again() {
-        let mut l = reverb_in(&[1, 2]);
-        l.enter(1, "p1", true);
-        assert_eq!(l.regions(), [1, 2, 1]);
-        assert_eq!(l.leave(1, true, named, Some("area")).unwrap().preset, "p2");
-        assert_eq!(l.regions(), [2]);
-    }
-
-    /// `~CCTriggerAudioReverb` (0x0079AF50): every copy of the destroyed region's id leaves the list (`ListRemoveValue`
-    /// 0x00745230 at 0x0079AFCE), the others untouched.
-    #[test]
-    fn destroy_0x0079af50_removes_every_copy_of_the_region_only() {
-        let mut l = reverb_in(&[3, 1, 3, 2, 3]);
-        l.destroy_reverb_region(3);
-        assert_eq!(l.regions(), [1, 2]);
-    }
-
-    /// 0x0079AF50 calls no `SetReverbPreset`: the destruction hands back no order, even of the top region, so the
-    /// listener's reverb stays as it was.
-    #[test]
-    fn destroy_0x0079af50_sets_no_preset() {
-        let destroy: fn(&mut ListenerReverb, u32) = ListenerReverb::destroy_reverb_region;
-        let mut l = reverb_in(&[1, 2]);
-        destroy(&mut l, 2);
-        assert_eq!(l.regions(), [1]);
-    }
-
-    /// After a destruction the rest keep their order: the next leave sets the newest one left, never the destroyed one.
-    #[test]
-    fn destroy_0x0079af50_keeps_the_others_order_for_the_next_leave() {
-        let mut l = reverb_in(&[1, 2, 3, 4]);
-        l.destroy_reverb_region(4);
-        assert_eq!(l.regions(), [1, 2, 3]);
-        assert_eq!(l.leave(2, true, named, Some("area")).unwrap().preset, "p3");
-        assert_eq!(l.leave(3, true, named, Some("area")).unwrap().preset, "p1");
-    }
-
-    /// An id not in the list changes nothing (`ListRemoveValue` finds none; an empty list returns at 0x00745234).
-    #[test]
-    fn destroy_0x0079af50_of_a_region_not_in_the_list_changes_nothing() {
-        let mut l = reverb_in(&[1, 2]);
-        l.destroy_reverb_region(9);
-        assert_eq!(l.regions(), [1, 2]);
-        let mut empty = ListenerReverb::default();
-        empty.destroy_reverb_region(9);
-        assert!(empty.regions().is_empty());
-    }
-
-    /// 0x0079ABBB: a trigger with no area sets the empty name (0x0079AC7C), time -1.
-    #[test]
-    fn on_exit_0x0079ab70_with_no_area_sets_the_empty_name() {
-        let mut l = ListenerReverb::default();
+    fn an_area_made_current_sets_its_own_preset_at_once() {
+        let (mut reverb, mut groups) = (hall_and_closet(), ReverbGroups::default());
+        walk(&mut reverb, &mut groups, 4.0);
+        reverb.make_current(&mut groups);
+        assert_eq!(groups.name(1), "outside");
         assert_eq!(
-            l.leave(5, true, named, None),
-            Some(ReverbOrder {
-                preset: String::new(),
-                time: -1.0
-            })
+            groups.last_set(1).apply,
+            Some(crate::audio::reverb_groups::ReverbApply::Now)
         );
+    }
+
+    // 0x006866A0: the area's own preset first; then by tally, a reverb region 1 and a sounds region 0.15, the area's own
+    // and empty presets not counted, equals in name order; three at most.
+    #[test]
+    fn an_area_lists_its_own_preset_then_the_most_used_regions_presets() {
+        use ReverbRegionKind::{Reverb, Sounds};
+        let presets = |own: &str, regions: &[(ReverbRegionKind, &str)]| {
+            let regions = regions
+                .iter()
+                .enumerate()
+                .map(|(i, &(kind, preset))| region(i as u32, kind, preset, 0.0, 1.0))
+                .collect();
+            AreaReverb::new(own, regions).presets().to_vec()
+        };
+        let cases: [(&str, &str, &[(ReverbRegionKind, &str)], &[&str]); 6] = [
+            ("no regions", "room", &[], &["room"]),
+            ("no own preset", "", &[(Reverb, "cave")], &["cave"]),
+            (
+                "the most used first",
+                "room",
+                &[(Reverb, "cave"), (Reverb, "hall"), (Reverb, "hall")],
+                &["room", "hall", "cave"],
+            ),
+            (
+                "a sounds region counts less",
+                "room",
+                &[(Sounds, "cave"), (Sounds, "cave"), (Reverb, "hall")],
+                &["room", "hall", "cave"],
+            ),
+            (
+                "the area's own and empty ones are not counted; three at most",
+                "room",
+                &[
+                    (Reverb, "room"),
+                    (Reverb, ""),
+                    (Reverb, "b"),
+                    (Reverb, "a"),
+                    (Reverb, "c"),
+                ],
+                &["room", "a", "b"],
+            ),
+            (
+                "equals in name order",
+                "",
+                &[(Reverb, "z"), (Reverb, "m"), (Reverb, "a"), (Reverb, "q")],
+                &["a", "m", "q"],
+            ),
+        ];
+        for (case, own, regions, expected) in cases {
+            assert_eq!(presets(own, regions), expected, "{case}");
+        }
+    }
+
+    // 0x0067DCB0 through the area: a sound placed in the closet is in the closet's reverb, wherever the listener is.
+    #[test]
+    fn a_sound_is_in_the_reverb_of_its_own_place_not_the_listeners() {
+        let (mut reverb, mut groups) = (hall_and_closet(), ReverbGroups::default());
+        walk(&mut reverb, &mut groups, 20.0);
+        assert_eq!(reverb.preset_at(Vec2::new(4.0, 0.0)), "closet");
+        assert_eq!(reverb.preset_at(Vec2::new(-5.0, 0.0)), "hall");
+        assert_eq!(reverb.preset_at(Vec2::new(30.0, 0.0)), "outside");
     }
 }

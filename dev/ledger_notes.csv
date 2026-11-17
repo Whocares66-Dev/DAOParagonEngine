@@ -5176,7 +5176,6 @@ gog,decision,note
 0x005b6ba0,replaced,"CRules::GetStringByRowId: Data::m2da_string (a missing table or a negative row answers none, as here)."
 0x005b6be0,replaced,"MusicController::MusicController: audio/music.rs is the music controller: themes by area, tracks by game mode, the intensity parameter, return to main at a track's end."
 0x005b6cb0,replaced,"MusicController::Initialize: audio/music.rs is the music controller: themes by area, tracks by game mode, the intensity parameter, return to main at a track's end."
-0x005b6cd0,replaced,"MusicController::SetIntensity: audio/music.rs is the music controller: themes by area, tracks by game mode, the intensity parameter, return to main at a track's end."
 0x005b6cf0,not-needed,"MusicThemeWrapper::~MusicThemeWrapper: Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
 0x005b6d10,replaced,"MusicThemeWrapper::Restart: audio/music.rs is the music controller: themes by area, tracks by game mode, the intensity parameter, return to main at a track's end."
 0x005b6d20,replaced,"MusicThemeWrapper::SetTheme: audio/music.rs is the music controller: themes by area, tracks by game mode, the intensity parameter, return to main at a track's end."
@@ -5217,7 +5216,6 @@ gog,decision,note
 0x005bbbd0,replaced,audio batch: Kira/the audio system replaces the FMOD event objects; the voice name rule is in dialogue.rs voice_of
 0x005bbf60,not-needed,"SoundManager::Shutdown: FMOD instance and project bookkeeping (memory statistics, shutdown, emitters, content objects); the mixer owns its voices."
 0x005bc940,replaced,"SoundManager::PlayOnEmitter: makes an FMOD event instance on an emitter with volume, pitch and parameters; Paragon's mixer plays an event through audio::creature_sound::play_event and the emitter list is the mixer's."
-0x005bcf60,replaced,"SoundManager::LoadCategoryDuckingEvents: audio/ducking.rs does the categories' ducking (the duck events' fades, ended with the instance)."
 0x005bd660,replaced,SoundManager::Initialize: SoundManager::Initialize (the sound middleware's start-up and its settings): Bevy audio with audio/audio_device.rs.
 0x005bdce0,not-needed,"EclipsePrivate::CContentRenderer::~CContentRenderer: Constructor, destructor or deleting thunk of an engine object; Rust's own types replace it."
 0x005bdd00,replaced,"EclipsePrivate::CContentRenderer::SetListenerPosition: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
@@ -5287,7 +5285,6 @@ gog,decision,note
 0x005bf970,replaced,"EclipsePrivate::CContentBank_FMOD::GetMemoryUsedKB: FMOD's file system, memory and event callbacks over the resource manager; soundbank.rs reads the banks through DAOLib."
 0x005bf9b0,not-needed,ReverbChannelGroup_Construct: sets a group to the 31-word default preset; core audio::ReverbGroups starts from its own defaults.
 0x005bfae0,not-needed,ReverbChannelGroup_Destruct: bypasses the DSP and frees the name; no FMOD DSP in Paragon.
-0x005bfdf0,replaced,"EclipsePrivate::CMusicThemeContent_FMOD::SetTrack: FMOD's music events driven for the theme; music.rs is the theme machine on Paragon's mixer (DAOLib dev/AUDIO.md, Music sections 1 to 5)."
 0x005bfe60,replaced,"IsMusicEventPlaying: FMOD's music events driven for the theme; music.rs is the theme machine on Paragon's mixer (DAOLib dev/AUDIO.md, Music sections 1 to 5)."
 0x005bfea0,replaced,"StopMusicEvent: FMOD's music events driven for the theme; music.rs is the theme machine on Paragon's mixer (DAOLib dev/AUDIO.md, Music sections 1 to 5)."
 0x005bfec0,replaced,"EclipsePrivate::CMusicThemeContent_FMOD::StopAllEvents: FMOD's music events driven for the theme; music.rs is the theme machine on Paragon's mixer (DAOLib dev/AUDIO.md, Music sections 1 to 5)."
@@ -5339,7 +5336,6 @@ gog,decision,note
 0x005c2050,not-needed,"EclipsePrivate::CContentBank_FMOD::Load: Reading of the .are's or template's fields; DAOLib's reader gives them (defaults to compare, see the report)."
 0x005c2160,replaced,"EclipsePrivate::CContentBank_FMOD::PrecacheGroup: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
 0x005c2290,replaced,"EclipsePrivate::CContentBank_FMOD::GetGroupProperty: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
-0x005c27a0,replaced,"EclipsePrivate::CMusicThemeContent_FMOD::LoadTheme: FMOD's music events driven for the theme; music.rs is the theme machine on Paragon's mixer (DAOLib dev/AUDIO.md, Music sections 1 to 5)."
 0x005c3130,replaced,"EclipsePrivate::CContentRenderer_FMOD::GetCategoryDebugText: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
 0x005c3390,replaced,"EclipsePrivate::CContent_FMOD::LoadEvent: read (take-audio): finds the event, raises a fade-out under 34 ms to 34 (property 0x25; mixer.rs MIN_FADE_OUT), reads the pitch and category; soundbank.rs finds the event."
 0x005c3530,replaced,"EclipsePrivate::CContent_FMOD::SetParameter: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
@@ -5359,7 +5355,6 @@ gog,decision,note
 0x005c47d0,replaced,"EclipsePrivate::CMusicThemeContent_FMOD::CollectSyncPoints: FMOD's music events driven for the theme; music.rs is the theme machine on Paragon's mixer (DAOLib dev/AUDIO.md, Music sections 1 to 5)."
 0x005c4910,replaced,"EclipsePrivate::CContentRenderer_FMOD::CreateMusicThemeContent: FMOD's music events driven for the theme; music.rs is the theme machine on Paragon's mixer (DAOLib dev/AUDIO.md, Music sections 1 to 5)."
 0x005c4980,replaced,"EclipsePrivate::CContentRenderer_FMOD::AddCategory: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
-0x005c4b10,replaced,"EclipsePrivate::CMusicThemeContent_FMOD::Update: FMOD's music events driven for the theme; music.rs is the theme machine on Paragon's mixer (DAOLib dev/AUDIO.md, Music sections 1 to 5)."
 0x005c5280,replaced,"EclipsePrivate::CContentRenderer_FMOD::LoadAudioCategories: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
 0x005c5310,replaced,"ReleaseAudioCategoryTable: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
 0x005c53e0,replaced,"EclipsePrivate::CContentRenderer_FMOD::Shutdown: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
@@ -7519,7 +7514,6 @@ gog,decision,note
 0x00680000,replaced,"StringMap<?>::FindOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006807b0,replaced,"Core::VectorReserveIfLarger<unsigned char>: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x00681f50,replaced,CCArea::ReadSavedAreaMap: the saved explored map is read by DAOLib's save reader and kept as interface/panels/fog.rs
-0x00682020,replaced,CCArea::UpdateTriggersAtListener: audio/music.rs and audio/ambience.rs enter and leave the regions as the listener crosses them
 0x006823f0,replaced,CCArea::AddToStaticObjectList: an area's objects are the world's objects of that area (in_index)
 0x006825e0,replaced,CCModule::GetLinkAreaMiniMaps: interface/functions.rs LinkAreaMiniMaps keeps the pairs in interface.minimap_links
 0x00683380,replaced,CCArea::ReadPlaceableList: DAOLib's reader gives the placeables (AreaObject) and world/area.rs places them
@@ -7529,7 +7523,6 @@ gog,decision,note
 0x00685e50,replaced,"CCArea::PlacePooledVfx: the area's pool of reusable visuals exists to avoid making them again; Bevy spawns and despawns the marker entity (render/vfx/start.rs, the slot's serial the key)."
 0x00686080,replaced,"Map<std::wstring,float>::Map: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x00686490,not-needed,CCArea::BuildSaveTemplate: declares the area's save template (DAOLib's save writer owns the schema)
-0x006866a0,not-needed,CCArea::RebuildReverbPresetList: builds the list of reverb presets the sound engine preloads; the mixer takes the preset at the listener
 0x006872a0,not-needed,"MessageFactoryRegistry::RegisterMessageFactory<OnMinimapScaleChangedMessage>: Resource-package (rim) slot tracking, script preloading or a message-factory table: the install's resources are read through DAOLib's resource manager on demand; nothing to register."
 0x00687ac0,replaced,CCArea::ReadTriggerList: DAOLib's reader gives the triggers (AreaTrigger) and world/area.rs add_trigger makes them
 0x00687f20,replaced,"NamedHashMap::ClearAndDeleteValues: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
@@ -11484,6 +11477,7 @@ gog,decision,note
 0x0079add0,not-needed,"CCTrigger::~CCTrigger: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0079af20,replaced,"CCTrigger::GetDataClass: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x0079af40,not-needed,"CCTrigger::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0079af50,replaced,"CCTriggerAudioReverb::~CCTriggerAudioReverb: its one sound effect takes the region off the area's reverb stack; in Paragon an area's triggers live as long as the area, and its reverb (core's AreaReverb, with the stack) is dropped with it."
 0x0079b010,not-needed,"CCTriggerAudioReverb::GetDataClass: Schema registration, data-class registry or toolset template save of an engine object; DAOLib reads the formats and Paragon saves its own."
 0x0079b020,not-needed,"CCTriggerAudioReverb::`scalar deleting destructor'`adjustor{112}': Constructor, destructor or deleting thunk of an engine object; Rust's own types replace it."
 0x0079b030,not-needed,"CCTriggerAudioReverb::`scalar deleting destructor'`adjustor{52}': Constructor, destructor or deleting thunk of an engine object; Rust's own types replace it."
