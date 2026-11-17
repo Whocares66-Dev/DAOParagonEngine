@@ -168,6 +168,8 @@ pub(super) fn walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, up
     if !points && host.parts().0.growing.is_some() && grow_path(cx, host) {
         return true;
     }
+    let was = standing_at(cx, host);
+    take_move_target(cx, host, was);
     step_undrawn(cx, host, update_ms);
     let here = standing_at(cx, host);
     let met_controlled = in_the_way(cx, host, here);
@@ -282,6 +284,31 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
     }
 }
 
+/// The walk part's move target, before the controller's frame is made (0x007A93F6 to 0x007A9488, ahead of the frame at
+/// 0x007A9494): the attack target where it is within the approach range of the move's goal (`IsWithinCombatApproachRange`
+/// with the goal, the facing not checked, then `SetMoveTarget` 0x007A3400 at 0x007A9430), else none (`ClearMoveTarget`
+/// 0x00742D30); a creature with the strafe clips only. A walk whose data has flag 2 set (a use's) is not asked and clears it
+/// (`JNZ 0x007a9482`). So the step a creature not drawn takes in this run already faces the target it took.
+fn take_move_target<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: Vec3) {
+    let object = cx.object;
+    let no_move_target =
+        cx.f.world
+            .get(object)
+            .and_then(|o| o.current.as_ref())
+            .is_some_and(crate::ai::strafe::walk_takes_no_move_target);
+    let strafes = host.strafes();
+    let w = host.parts().1;
+    if no_move_target {
+        w.clear_move_target();
+    } else if strafes {
+        let mut f = Functions::new(cx.f.world);
+        f.data = cx.ctx.data;
+        let goal = w.path.last().copied().unwrap_or(here);
+        let target = crate::ai::strafe::within_approach_range(&f, object, goal, false, w.move_target.is_some());
+        w.take_move_target(target);
+    }
+}
+
 /// Where the creature is for the move update: a creature drawn where its body is drawn; one not drawn where the world
 /// has it, its own step having put it there ([`step_undrawn`]).
 fn standing_at<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>) -> Vec3 {
@@ -302,9 +329,7 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
     };
     let current = cx.f.world.get(object).and_then(|o| o.current.as_ref());
     let follow = current.is_some_and(|c| c.flag(in_way::FLAG_FOLLOW));
-    let no_move_target = current.is_some_and(crate::ai::strafe::walk_takes_no_move_target);
     let in_combat = approach::is_in_combat(cx.f.world, object);
-    let strafes = host.strafes();
     let mut blocked = host.parts().0.blocked;
     let mut f = Functions::new(cx.f.world);
     f.data = cx.ctx.data;
@@ -326,17 +351,6 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
     if met {
         w.stop_movement(true);
         c.band = None;
-    }
-    // The move update's walk part takes the attack target as the move target where it is within the approach range of the
-    // move's goal (0x007A9430: `IsWithinCombatApproachRange` with the goal, the facing not checked), else clears it; a creature
-    // with the strafe clips only. A walk whose data has flag 2 set (a use's) is not asked and clears it (0x007A93F6, `JNZ
-    // 0x007a9482`).
-    if no_move_target {
-        w.clear_move_target();
-    } else if strafes {
-        let goal = w.path.last().copied().unwrap_or(here);
-        let target = crate::ai::strafe::within_approach_range(&f, object, goal, false, w.move_target.is_some());
-        w.take_move_target(target);
     }
     match verdict {
         Verdict::Done => host.say(format!("{now:.2} s: object {object} met the controlled creature")),
@@ -727,6 +741,55 @@ mod tests {
         s.frames(20);
         assert_eq!(away(&s, c, START), 0.0);
         assert_eq!(s.current(c), MOVE_TO_LOCATION);
+    }
+
+    /// The move update takes its move target before it makes the controller's frame (`SetMoveTarget` at 0x007A9430,
+    /// the frame at 0x007A9494): a creature not drawn, walking past a foe it is told to attack, turns toward the foe in
+    /// the very step of the run that takes it as its target, where it would otherwise face its way for that step and turn
+    /// a step late.
+    #[test]
+    fn a_walker_not_drawn_turns_toward_its_new_attack_target_in_the_run_that_takes_it() {
+        // How far from east a facing still counts as east, and how far toward the foe one step's turn takes it at
+        // least (the foe lies about 30 degrees off the way; the fast turn covers that in a few steps).
+        const EAST_WITHIN: f32 = 0.05;
+        const TURNED_BY: f32 = 0.1;
+        let (mut s, c) = walker();
+        s.hide(c);
+        s.bodies.get_mut(&c).unwrap().strafes = true;
+        // A living foe off the way (a gone or dead target is put back to none at the owner's turn, 0x007C3490).
+        let foe = s.creature(START + Vec3::new(1.5, 0.8, 0.0));
+        s.w.get_mut(c).unwrap().orientation = Vec3::X;
+        move_to(&mut s, c, START + Vec3::new(2.0, 0.0, 0.0));
+        // Fixture: under way along its straight path east, within reach of the foe.
+        for _ in 0..MOST_FRAMES {
+            if away(&s, c, START) > 0.6 {
+                break;
+            }
+            s.frame(FRAME_MS);
+        }
+        let before = s.w.get(c).unwrap().orientation;
+        assert!(before.y.abs() < EAST_WITHIN, "fixture: facing its way east: {before:?}");
+        let o = s.w.get_mut(c).unwrap();
+        o.creature.attack_target = Some(foe);
+        o.state.insert("combat_state", 1);
+        // Its move's next run: the next frame that moves it (a creature's runs come at its turn of the slice).
+        let was = s.w.get(c).unwrap().position;
+        for _ in 0..MOST_FRAMES {
+            s.frame(FRAME_MS);
+            if s.w.get(c).unwrap().position != was {
+                break;
+            }
+        }
+        let facing = s.w.get(c).unwrap().orientation;
+        assert_eq!(
+            s.bodies[&c].controller.move_target,
+            Some(foe),
+            "the foe is its move target"
+        );
+        assert!(
+            facing.y > TURNED_BY,
+            "it turned toward the foe in that step: {facing:?}"
+        );
     }
 
     /// Commands' property 3 for a walk (`CCObject::StepCommands` 0x0073D320: a sub-action list run empty ends the
