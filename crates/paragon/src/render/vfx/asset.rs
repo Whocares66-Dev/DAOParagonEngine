@@ -126,11 +126,11 @@ impl EffectLibrary {
         made.map(|a| (a, ratio))
     }
 
-    /// A creature's size, its appearance's PerSpace (`CCCreature`'s slot 39, 0x006A21A0: `paragon_core::game::combat::attack::per_space_of`).
+    /// A creature's size, its appearance's PerSpace (`CCCreature`'s slot 39, 0x006A21A0: `paragon_core::game::combat::attack::reach::per_space_of`).
     pub(crate) fn space_of(&mut self, install: &daolib_sys::Index, appearance: i32) -> f32 {
         *self.spaces.entry(appearance).or_insert_with(|| {
             let data = crate::scripting::install_data::InstallData::new(install, None);
-            paragon_core::game::combat::attack::per_space_of(Some(&data), appearance)
+            paragon_core::game::combat::attack::reach::per_space_of(Some(&data), appearance)
         })
     }
 

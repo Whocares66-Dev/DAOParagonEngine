@@ -555,7 +555,7 @@ pub(super) fn evade(
 /// its start handler 0x00745E10 (DAOLib dev/ANIMATION.md, "The deathblow", and the Deathblow entry above it; lib-agent-2,
 /// 2026-10-23; its disassembly re-read 2026-11-06), run by `paragon_core::game::combat::deathblow::deathblow_start` up to the cast this plays (the
 /// humanoid gate, the temporary trees, the kill, the lent sync tree and the pair's binding): the row, placement and victim by
-/// `paragon_core::game::combat::attack::deathblow_choice` (the
+/// `paragon_core::game::combat::attack::deathblow_start::deathblow_choice` (the
 /// exact match, `rand() % n` among several; the plain death for a target busy with a static command other than ExecuteEffect,
 /// no kill for one already under a death effect; with no target creature the row looked up all the same and the cast played).
 /// The kill lands here, at the start: a type-7 death effect on the target, the attacker its creator, its ints the row and 1
@@ -684,7 +684,7 @@ pub(super) fn deathblow(
                 (choice, cast, placed)
             }
         };
-        let paragon_core::game::combat::attack::DeathblowChoice {
+        let paragon_core::game::combat::attack::deathblow_start::DeathblowChoice {
             row,
             placement,
             victim,
@@ -1545,7 +1545,7 @@ impl Performer {
     }
 
     /// The row of a swing's clip (`CombatAnimTable::PickAnimation` 0x00A3B0D0, the picker 0x00A3AFE0, lib-agent-2 anim2-hits): of the
-    /// table's rows for the swing's merged result (`paragon_core::game::combat::attack::swing_key`: 1 a hit, 3 a miss, 9 a backstab, or the forced
+    /// table's rows for the swing's merged result (`paragon_core::game::combat::attack::swing::swing_key`: 1 a hit, 3 a miss, 9 a backstab, or the forced
     /// result) and the hands that landed (`mask`: 1 the main hand's, 2 the off hand's, 3 both, and for every creature that does
     /// not dual wield, which takes the rows of either hand: [`CombatAnimTable::animations_for`]), at random, never the one it
     /// last swung for the same key (with more than two, nor the one before it). The pool is the table's, whatever clips the

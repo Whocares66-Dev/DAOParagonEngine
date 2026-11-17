@@ -107,7 +107,7 @@ pub(crate) fn land_projectiles(
 /// Where a caster holds a projectile before its release (0x007E6DA0): the first of its crust
 /// hooks of abi_base's Crust_ID, or with 0 its node `Prop01` (the right hand's): its place and
 /// world rotation in the level's space, which the launch takes (0x007E80E0,
-/// `paragon_core::game::combat::attack::Flying::held_in`). None where the caster has neither.
+/// `paragon_core::game::combat::projectile::Flying::held_in`). None where the caster has neither.
 pub fn hold_point(
     caster: Entity,
     crust: i32,

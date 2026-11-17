@@ -216,8 +216,8 @@ pub fn use_moves(world: &World, data: Option<&dyn Data>, caster: u32, target: u3
     }
     let flags = crate::game::effects::effects_flags(world, data, caster);
     UseMoves {
-        approach: flags & crate::game::combat::attack::FLAG_MOVEMENT_DISABLED == 0,
-        turn: flags & crate::game::combat::attack::FLAG_TURN_DISABLED == 0,
+        approach: flags & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED == 0,
+        turn: flags & crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED == 0,
     }
 }
 
@@ -309,7 +309,7 @@ const FLIGHT_STEP: f32 = 1.0 / 60.0;
 /// Arcane Bolt (InitialSpeed 5, MinSpeed 15, Acceleration 10) flies 15 + 10 t, not max(15, 5 + 10 t). The swept
 /// collision and the over-1000 m removal are the host's. A `Simulation` row skips all that: its velocity gains `Mass` x
 /// (0, 0, -9.81) x dt (the three floats at 0x00C11840, read 2026-11-02), nothing re-aims it and no arrival test ends it;
-/// [`crate::game::combat::attack::Flying`] flies both.
+/// [`crate::game::combat::projectile::Flying`] flies both.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flight {
     pub initial: f32,
@@ -326,7 +326,7 @@ pub struct Flight {
     /// (0x007E8C10 part 2: the traps' and ballistas' bolts hit a creature in their way though no static shape stops them).
     pub dynamic_collisions: bool,
     /// The row's model's length (+0x46C, `LoadModel` 0x007E7390): a stopped projectile sits that far, in part, into what it
-    /// hit ([`crate::game::combat::attack::stuck_depth`]). 0 until the host has the model.
+    /// hit ([`crate::game::combat::projectile::stuck_depth`]). 0 until the host has the model.
     pub length: f32,
     /// The row's model's width (+0x470, `LoadModel` 0x007E7633): above 0.1 (the double at 0x00AE7D70) the dynamic sweep casts two more rays
     /// that far to either side (0x007E8D87). 0 when the host reads no models.
@@ -923,10 +923,10 @@ pub fn get_ability_gui_info(world: &World, data: Option<&dyn Data>, who: u32, ab
 /// point, -1)` (0x007A4DE1), [`point_sight_ray`]. Seen where the host has no collision; not where the caster is in no area or gone.
 pub fn queue_aim_fire_if_seen(f: &Functions<'_>, caster: u32, target: u32, point: Vec3) -> bool {
     let ray = if f.world.get(target).is_some() {
-        crate::game::combat::attack::attack_sight_ray(f, caster, target).map(|r| (r, target))
+        crate::game::combat::attack::line_of_sight::attack_sight_ray(f, caster, target).map(|r| (r, target))
     } else {
-        crate::game::combat::attack::point_sight_ray(f.world, caster, point)
-            .map(|r| (r, crate::game::combat::attack::NO_IGNORE))
+        crate::game::combat::attack::line_of_sight::point_sight_ray(f.world, caster, point)
+            .map(|r| (r, crate::game::combat::attack::line_of_sight::NO_IGNORE))
     };
     let Some((ray, ignore)) = ray else { return false };
     f.data
@@ -957,7 +957,7 @@ pub fn cast_start(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32,
     if row.range == 0
         && target != caster
         && f.world.get(target).is_some()
-        && !crate::game::combat::attack::in_striking_reach(f, caster, target)
+        && !crate::game::combat::attack::reach::in_striking_reach(f, caster, target)
     {
         return Err(FAILED);
     }
@@ -1090,7 +1090,7 @@ pub fn queue_ability_cast_impact(
     caster: u32,
     receiver: u32,
     record: &CastRecord,
-    flying: &crate::game::combat::attack::Flying,
+    flying: &crate::game::combat::projectile::Flying,
     hits: Option<&[u32]>,
 ) {
     let mut e = EventData::new(ABILITY_CAST_IMPACT);
@@ -2548,7 +2548,7 @@ mod tests {
             caster,
             caster,
             &taken,
-            &crate::game::combat::attack::Flying::new(Vec3::ZERO),
+            &crate::game::combat::projectile::Flying::new(Vec3::ZERO),
             None,
         );
         let q = world.next_due_to().unwrap().1;
@@ -2557,7 +2557,7 @@ mod tests {
     }
 
     /// A projectile at `at` launched toward `aim` by its first update: its heading set, its place unmoved.
-    fn launched_toward(at: Vec3, aim: Vec3) -> crate::game::combat::attack::Flying {
+    fn launched_toward(at: Vec3, aim: Vec3) -> crate::game::combat::projectile::Flying {
         let flight = Flight {
             initial: 10.0,
             acceleration: 0.0,
@@ -2570,7 +2570,7 @@ mod tests {
             length: 0.0,
             width: 0.0,
         };
-        let mut flying = crate::game::combat::attack::Flying::new(at);
+        let mut flying = crate::game::combat::projectile::Flying::new(at);
         flying.update(&flight, 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| panic!("swept"));
         flying
     }
@@ -3940,7 +3940,7 @@ mod abilities_tests {
         let foe = creature(&mut w, area);
         w.get_mut(foe).unwrap().position = Vec3::new(4.0, 0.0, 0.0);
         let point = Vec3::new(0.0, 9.0, 0.0);
-        let end = crate::game::combat::attack::attack_sight_ray(&Functions::new(&mut w), me, foe)
+        let end = crate::game::combat::attack::line_of_sight::attack_sight_ray(&Functions::new(&mut w), me, foe)
             .unwrap()
             .end;
         let clear = SightOf { ignore: foe, end };
@@ -3965,13 +3965,15 @@ mod abilities_tests {
         let (mut w, area) = world();
         let me = creature(&mut w, area);
         let point = Vec3::new(0.0, 9.0, 0.0);
-        let end = crate::game::combat::attack::point_sight_ray(&w, me, point).unwrap().end;
+        let end = crate::game::combat::attack::line_of_sight::point_sight_ray(&w, me, point)
+            .unwrap()
+            .end;
         let clear = SightOf {
-            ignore: crate::game::combat::attack::NO_IGNORE,
+            ignore: crate::game::combat::attack::line_of_sight::NO_IGNORE,
             end,
         };
         let blocked = SightOf {
-            ignore: crate::game::combat::attack::NO_IGNORE,
+            ignore: crate::game::combat::attack::line_of_sight::NO_IGNORE,
             end: Vec3::new(1.0, 1.0, 1.0),
         };
         let mut f = Functions::new(&mut w);

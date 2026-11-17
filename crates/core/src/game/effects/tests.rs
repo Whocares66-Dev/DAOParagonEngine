@@ -2904,7 +2904,7 @@ fn start_0x007e8700_puts_the_projectile_on_no_areas_object_list() {
 /// step nothing stops draws nothing.
 #[test]
 fn compute_stuck_position_draws_the_c_runtimes_rand_and_no_other_stream() {
-    use crate::game::combat::attack::Struck;
+    use crate::game::combat::projectile::Struck;
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);

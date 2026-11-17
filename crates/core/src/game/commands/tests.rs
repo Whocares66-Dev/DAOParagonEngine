@@ -188,7 +188,10 @@ fn a_commands_end_resets_the_cast_and_attack_records() {
         }
         let o = w.get(c).unwrap();
         assert_eq!(o.creature.cast, crate::game::combat::CastRecord::RESET);
-        assert_eq!(o.creature.attack.hands, [crate::game::combat::attack::Hand::RESET; 2]);
+        assert_eq!(
+            o.creature.attack.hands,
+            [crate::game::combat::attack::combat_data::Hand::RESET; 2]
+        );
         assert_eq!(o.creature.attack.aim_loop, None);
     }
 }
@@ -7304,10 +7307,17 @@ fn getfacingfromlocation_0x0065b630_reads_a_raw_vector_mirrored_in_y() {
 
 /// Sub-action 42 (`Turn` 0x007A6BA0) for a move to `l`: one run of `TurnToward` (0x007A51F0) for `object` facing `facing`
 /// toward the location's way, or `Done` where it has none.
-fn turn_answer(w: &mut World, object: u32, l: &Location, facing: f32) -> crate::game::combat::attack::TurnRun {
+fn turn_answer(
+    w: &mut World,
+    object: u32,
+    l: &Location,
+    facing: f32,
+) -> crate::game::combat::attack::turn_toward::TurnRun {
     match l.turn() {
-        Some(way) => crate::game::combat::attack::turn_toward_run(&mut Functions::new(w), object, way, facing),
-        None => crate::game::combat::attack::TurnRun::Done,
+        Some(way) => {
+            crate::game::combat::attack::turn_toward::turn_toward_run(&mut Functions::new(w), object, way, facing)
+        }
+        None => crate::game::combat::attack::turn_toward::TurnRun::Done,
     }
 }
 
@@ -7322,11 +7332,11 @@ fn turn_0x007a6ba0_turns_toward_the_locations_orientation_vector() {
     // (0.6, 0) on the ground is +x, the engine's -90.
     assert_eq!(
         turn_answer(&mut w, c, &tilted, -90.0),
-        crate::game::combat::attack::TurnRun::Done
+        crate::game::combat::attack::turn_toward::TurnRun::Done
     );
     assert_eq!(
         turn_answer(&mut w, c, &tilted, 0.0),
-        crate::game::combat::attack::TurnRun::Turning
+        crate::game::combat::attack::turn_toward::TurnRun::Turning
     );
     let faced = Location {
         facing: 30.0,
@@ -7336,11 +7346,11 @@ fn turn_0x007a6ba0_turns_toward_the_locations_orientation_vector() {
     assert_eq!(faced.turn(), Some(Vec3::from_angle(30.0)));
     assert_eq!(
         turn_answer(&mut w, c, &faced, 30.0),
-        crate::game::combat::attack::TurnRun::Done
+        crate::game::combat::attack::turn_toward::TurnRun::Done
     );
     assert_eq!(
         turn_answer(&mut w, c, &faced, 90.0),
-        crate::game::combat::attack::TurnRun::Turning
+        crate::game::combat::attack::turn_toward::TurnRun::Turning
     );
 }
 
@@ -7351,12 +7361,12 @@ fn turn_0x007a6ba0_a_vector_of_no_length_is_no_turn() {
     let mut w = World::default();
     let c = creature(&mut w);
     for v in [Vec3::ZERO, Vec3::new(1e-4, 0.0, 0.0), Vec3::new(0.0, 1e-4, 1e-4)] {
-        assert!(v.length_squared() < crate::game::combat::attack::TURN_NO_WAY_SQUARED);
+        assert!(v.length_squared() < crate::game::combat::attack::turn_toward::TURN_NO_WAY_SQUARED);
         assert_eq!(oriented(v).turn(), None, "{v:?}");
         // TurnToward itself answers done for it, whatever the facing.
         assert_eq!(
-            crate::game::combat::attack::turn_toward_run(&mut Functions::new(&mut w), c, v, 123.0),
-            crate::game::combat::attack::TurnRun::Done
+            crate::game::combat::attack::turn_toward::turn_toward_run(&mut Functions::new(&mut w), c, v, 123.0),
+            crate::game::combat::attack::turn_toward::TurnRun::Done
         );
     }
     assert_eq!(Location::empty().turn(), None);
@@ -7373,12 +7383,12 @@ fn turn_0x007a6ba0_a_vector_straight_up_turns_toward_minus_90() {
     assert_eq!(up.turn(), Some(Vec3::Z));
     assert_eq!(
         turn_answer(&mut w, c, &up, -90.0),
-        crate::game::combat::attack::TurnRun::Done
+        crate::game::combat::attack::turn_toward::TurnRun::Done
     );
     for facing in [0.0, 90.0, 180.0, -88.0] {
         assert_eq!(
             turn_answer(&mut w, c, &up, facing),
-            crate::game::combat::attack::TurnRun::Turning,
+            crate::game::combat::attack::turn_toward::TurnRun::Turning,
             "facing {facing}"
         );
     }
@@ -7397,20 +7407,20 @@ fn turn_0x007a6ba0_answers_done_within_a_degree_and_turning_over_it() {
     let c = creature(&mut w);
     let east = oriented(Vec3::X);
     for side in [-1.0, 1.0] {
-        let within = -90.0 + side * crate::game::combat::attack::TURN_TOWARD_DONE * 0.5;
-        let over = -90.0 + side * crate::game::combat::attack::TURN_TOWARD_DONE * 2.0;
+        let within = -90.0 + side * crate::game::combat::attack::turn_toward::TURN_TOWARD_DONE * 0.5;
+        let over = -90.0 + side * crate::game::combat::attack::turn_toward::TURN_TOWARD_DONE * 2.0;
         assert_eq!(
             turn_answer(&mut w, c, &east, within),
-            crate::game::combat::attack::TurnRun::Done
+            crate::game::combat::attack::turn_toward::TurnRun::Done
         );
         assert_eq!(
             turn_answer(&mut w, c, &east, over),
-            crate::game::combat::attack::TurnRun::Turning
+            crate::game::combat::attack::turn_toward::TurnRun::Turning
         );
     }
     assert_eq!(
         turn_answer(&mut w, c, &east, 90.0),
-        crate::game::combat::attack::TurnRun::Turning
+        crate::game::combat::attack::turn_toward::TurnRun::Turning
     );
 }
 
@@ -7421,21 +7431,21 @@ fn turn_0x007a6ba0_answers_minus_8_over_a_degree_with_movement_disabled() {
     let mut w = World::default();
     let c = creature(&mut w);
     let east = oriented(Vec3::X);
-    let within = -90.0 + crate::game::combat::attack::TURN_TOWARD_DONE * 0.5;
-    let over = -90.0 + crate::game::combat::attack::TURN_TOWARD_DONE * 2.0;
+    let within = -90.0 + crate::game::combat::attack::turn_toward::TURN_TOWARD_DONE * 0.5;
+    let over = -90.0 + crate::game::combat::attack::turn_toward::TURN_TOWARD_DONE * 2.0;
     w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
-        flags: crate::game::combat::attack::FLAG_TURN_DISABLED,
+        flags: crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED,
         ..Default::default()
     });
     assert_eq!(
         turn_answer(&mut w, c, &east, within),
-        crate::game::combat::attack::TurnRun::Done
+        crate::game::combat::attack::turn_toward::TurnRun::Done
     );
     assert_eq!(
         turn_answer(&mut w, c, &east, over),
-        crate::game::combat::attack::TurnRun::Disabled
+        crate::game::combat::attack::turn_toward::TurnRun::Disabled
     );
-    assert_eq!(crate::game::combat::attack::TURN_DISABLED, -8);
+    assert_eq!(crate::game::combat::attack::turn_toward::TURN_DISABLED, -8);
 }
 
 /// A creature alive in `here`, with `there` a second area: (creature, here, there).
@@ -7783,7 +7793,7 @@ fn command_attack_0x0066e710_keeps_the_target_as_object_0_and_the_forced_result(
     );
     let data = command(&w, &attack);
     w.get_mut(c).unwrap().current = Some(data);
-    assert_eq!(crate::game::combat::attack::forced_result(&w, c), RESULT_MISS);
+    assert_eq!(crate::game::combat::attack::swing::forced_result(&w, c), RESULT_MISS);
 }
 
 /// The exe's data layout, as a save keeps it: object 0 the target and int 2 the forced result (0x0066E7E5, 0x0066E7F3),
@@ -7800,7 +7810,7 @@ fn command_attack_0x0066e710_saves_the_forced_result_as_int_2() {
     assert_eq!(saved.data.objects.first(), Some(&t));
     let back = CommandData::from_saved(&saved, w.module(), 0.0);
     w.get_mut(c).unwrap().current = Some(back);
-    assert_eq!(crate::game::combat::attack::forced_result(&w, c), RESULT_MISS);
+    assert_eq!(crate::game::combat::attack::swing::forced_result(&w, c), RESULT_MISS);
 }
 
 /// No lookup between the pop (0x0066E749) and SetObject (0x0066E7E5): OBJECT_INVALID, or an id that is no object, is

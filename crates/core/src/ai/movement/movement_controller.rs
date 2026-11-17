@@ -262,7 +262,7 @@ impl<N> MovementController<N> {
     /// from both callers that set a target here (`Drive` pushes 1 at 0x007A8EF4, `MoveUpdate` at 0x007A9427), so
     /// [`crate::ai::strafe::aim_point`] aims at the strike point. Its third caller, `CSSubActionHandler::TurnToward` (0x007A5345,
     /// the one that passes -1 for a turn to a point and 0 for an owner with a ranged weapon), sets no move target in Paragon:
-    /// [`crate::game::carrier::turn_to_face`] gives the controller the way to that same point each run ([`crate::game::combat::attack::turn_goal`]
+    /// [`crate::game::carrier::turn_to_face`] gives the controller the way to that same point each run ([`crate::game::combat::attack::turn_toward::turn_goal`]
     /// chooses the strike point or the position by the same ranged test), and its call is that function's to port.
     pub fn set_move_target(&mut self, target: u32) {
         if target == crate::scripting::value::OBJECT_INVALID {

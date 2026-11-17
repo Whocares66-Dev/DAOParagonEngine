@@ -104,7 +104,7 @@ mod tests {
             Vec3::ZERO,
             paragon_core::math::Vec3::Y,
             Vec3::X,
-            paragon_core::game::combat::attack::LUNGE_MS,
+            paragon_core::game::combat::attack::swing::LUNGE_MS,
             1.0,
         );
         let creature = app
@@ -132,7 +132,7 @@ mod tests {
             Vec3::ZERO,
             paragon_core::math::Vec3::Y,
             Vec3::X,
-            paragon_core::game::combat::attack::LUNGE_MS,
+            paragon_core::game::combat::attack::swing::LUNGE_MS,
             1.0,
         );
         assert!(!lunge.is_root_motion_clip_held());

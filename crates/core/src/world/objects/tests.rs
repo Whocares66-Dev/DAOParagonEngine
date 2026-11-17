@@ -2787,13 +2787,13 @@ fn objects_in_shape_leaves_out_the_inactive() {
 }
 
 /// 0x006711AC to 0x004EB340: the object's personal space (slot 0x9C) widens its circle: a creature, of the default
-/// [`crate::game::combat::attack::APPEARANCE_RADIUS`], is in a sphere whose radius its centre is past; a placeable, of none,
+/// [`crate::game::combat::attack::reach::APPEARANCE_RADIUS`], is in a sphere whose radius its centre is past; a placeable, of none,
 /// at the same place is not.
 #[test]
 fn objects_in_shape_sphere_takes_the_objects_personal_space() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let past = 5.0 + crate::game::combat::attack::APPEARANCE_RADIUS / 2.0;
+    let past = 5.0 + crate::game::combat::attack::reach::APPEARANCE_RADIUS / 2.0;
     let creature = world.add(ObjectType::Creature, "a", "a", area, Vec3::new(0.0, past, 0.0));
     let placeable = world.add(ObjectType::Placeable, "b", "b", area, Vec3::new(0.0, past, 0.0));
     let among = [creature, placeable];
@@ -6806,14 +6806,14 @@ fn creature_get_height_0x006a1a30_one_or_no_appearance_answers_the_head() {
 /// 0x006A1A9D, 0x006A1AAE, 0x006A1AF6), 1.75 (0x00B0F44C), even with an appearance asked past.
 #[test]
 fn creature_get_height_0x006a1a30_no_head_is_one_seventy_five() {
-    assert_eq!(crate::game::combat::attack::DEFAULT_HEAD, 1.75);
+    assert_eq!(crate::game::combat::attack::line_of_sight::DEFAULT_HEAD, 1.75);
     assert_eq!(
         creature_get_height(Some(1.55), true, None),
-        crate::game::combat::attack::DEFAULT_HEAD
+        crate::game::combat::attack::line_of_sight::DEFAULT_HEAD
     );
     assert_eq!(
         creature_get_height(None, false, None),
-        crate::game::combat::attack::DEFAULT_HEAD
+        crate::game::combat::attack::line_of_sight::DEFAULT_HEAD
     );
 }
 

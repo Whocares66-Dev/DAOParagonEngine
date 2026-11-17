@@ -76,14 +76,19 @@ pub fn within_approach_range(
         }
         _ => None,
     };
-    let (place, radius) = ring.unwrap_or_else(|| (t.position, crate::game::combat::attack::space_of_target(f, target)));
-    if crate::game::combat::attack::has_ranged_weapon(f, me) {
+    let (place, radius) = ring.unwrap_or_else(|| {
+        (
+            t.position,
+            crate::game::combat::attack::reach::space_of_target(f, target),
+        )
+    });
+    if crate::game::combat::attack::reach::has_ranged_weapon(f, me) {
         return None;
     }
     let extra = APPROACH_EXTRA + if has_target { APPROACH_HYSTERESIS } else { 0.0 };
     // The three summed on the x87 stack and stored once as a float (0x006A8494..0x006A84AA), then squared to a float.
     let reach =
-        (f64::from(extra) + f64::from(radius) + f64::from(crate::game::combat::attack::per_space(f, me))) as f32;
+        (f64::from(extra) + f64::from(radius) + f64::from(crate::game::combat::attack::reach::per_space(f, me))) as f32;
     let limit = reach * reach;
     // `FCOMPP`, `TEST AH, 0x41` (0x006A84C4, 0x006A84E4): on only where the limit is greater, a NaN distance failing.
     let within = |p: Vec3| place.distance_squared(p) < limit;
@@ -568,7 +573,7 @@ mod tests {
     /// [`APPROACH_HYSTERESIS`] farther while the creature already has a move target (+0xB28, 0x006A8468).
     #[test]
     fn the_range_is_the_extra_and_both_radii_and_the_hysteresis_with_a_target() {
-        let r = crate::game::combat::attack::APPEARANCE_RADIUS;
+        let r = crate::game::combat::attack::reach::APPEARANCE_RADIUS;
         let (mut w, hero, _) = fight(Vec3::new(1.0, 0.0, 0.0));
         let chest = chest(
             &mut w,

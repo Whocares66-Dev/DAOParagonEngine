@@ -11,7 +11,7 @@ use crate::world::state::object::Object;
 /// dev/PLACEABLES.md, "The placeable's aim point"): its place; but with a model whose crust hook 1 has a node (`node`, the
 /// node's world translation and w, `ObjectNode::UpdateAndGetWorldTranslation` 0x0055DE20: its world matrix's translation
 /// column), that point over its w (`Vector4f::NormalizedW` 0x00452EF0, called at 0x0074D5F1) REPLACES the place, it is not added to it
-/// ([`crate::game::combat::attack::placeable_strike_point`] finds the node).
+/// ([`crate::game::combat::attack::line_of_sight::placeable_strike_point`] finds the node).
 pub fn aim_point(position: Vec3, node: Option<[f32; 4]>) -> Vec3 {
     match node {
         // `Vector4f::NormalizeW` 0x004D4650 ([`crate::rendering::light::normalize_w`]).
@@ -214,7 +214,7 @@ const USE_SPOT_EXTRA_RADIUS: f32 = 5.0;
 
 /// `CCPlaceable::GetBodyBagPersonalSpace` (0x0074CC30): the held creature's PerSpace, apr_base's cell (worksheet 2) at the cached
 /// appearance row (`FindTable(2)`, slot 0x24 with the hash 0xB04DB298). The out-float starts at 0.0 (`FLDZ`, 0x0074CC4D) and the
-/// lookup writes it only on a hit, so a missing row, cell or table gives 0.0, not the 0.6 [`crate::game::combat::attack::per_space_of`] falls back to
+/// lookup writes it only on a hit, so a missing row, cell or table gives 0.0, not the 0.6 [`crate::game::combat::attack::reach::per_space_of`] falls back to
 /// for a creature's own personal space.
 pub fn get_body_bag_personal_space(data: Option<&dyn crate::world::game::Data>, appearance: i32) -> f32 {
     data.and_then(|d| d.m2da_float(crate::TABLE_APPEARANCE, "PerSpace", appearance, ""))

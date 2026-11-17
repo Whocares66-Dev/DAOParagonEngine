@@ -363,7 +363,7 @@ impl Approach {
             }
         };
         let (arrived, float2, gave_up) =
-            crate::game::combat::attack::ranged_run(band.holds(here), sight, band.float2, spaces);
+            crate::game::combat::attack::reach::ranged_run(band.holds(here), sight, band.float2, spaces);
         band.float2 = float2;
         self.band = Some(band);
         arrived || gave_up

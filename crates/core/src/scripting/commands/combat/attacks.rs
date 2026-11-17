@@ -1,6 +1,7 @@
 //! The attack script commands' handlers (SetAttackResult, SetAttackDuration, SetAimLoopDuration, GetAttackImpactDamageEffect), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::combat::attack::{KEPT_EFFECTS, RESULT_MISS};
+use crate::game::combat::attack::RESULT_MISS;
+use crate::game::combat::attack::combat_data::KEPT_EFFECTS;
 use crate::game::effects::EFFECT;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::SET_ATTACK_DURATION;

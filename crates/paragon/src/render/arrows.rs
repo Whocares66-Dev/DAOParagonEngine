@@ -381,7 +381,7 @@ fn draw_fired(
 /// loads row +0x4A4's ModelName (the string at +0xC of its cache entry) and the launch (0x007E80E0) plays its anim 501 (the
 /// ModelEffect), under the level's root at its object's place (+0x4D0, the source, for a script's: `AttachToHoldNode`
 /// 0x007E6F70 sets the position there at 0x007E705D, as it has no owner +0x4BC to hold it). Each frame the drawn model
-/// follows its object, turned as the flight turns it ([`paragon_core::game::combat::attack::Flying::rotation`]). Its crust effect (+0x4AC, not 0)
+/// follows its object, turned as the flight turns it ([`paragon_core::game::combat::projectile::Flying::rotation`]). Its crust effect (+0x4AC, not 0)
 /// is placed on it, a visual effect row owned by the projectile at scale 1 (`VfxManager::Place` from 0x007E7062, `FLD1` at
 /// 0x007E706E): asked the frame after the model is made, once its nodes (and crust hooks) are drawn. Its object landed or
 /// gone (the impact destroys it, `land_projectiles`), it stays where it was last seen and `Landed` runs it, as for an arrow.

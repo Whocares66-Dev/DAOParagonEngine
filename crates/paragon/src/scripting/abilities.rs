@@ -500,18 +500,22 @@ impl<X> CarrierHost for Host<'_, '_, X> {
         self.grid.as_deref_mut().map(|g| &mut g.0)
     }
 
-    fn shot_sight(&self, ray: Option<paragon_core::game::combat::attack::SightRay>, target: u32) -> bool {
+    fn shot_sight(
+        &self,
+        ray: Option<paragon_core::game::combat::attack::line_of_sight::SightRay>,
+        target: u32,
+    ) -> bool {
         shot_sight(self.ground, ray, target)
     }
 
-    fn point_sight(&self, ray: paragon_core::game::combat::attack::SightRay) -> bool {
+    fn point_sight(&self, ray: paragon_core::game::combat::attack::line_of_sight::SightRay) -> bool {
         // `Combat::LineOfSightToPoint` (0x0067C700, raising 0x0067C610 at 0x0067C73A): the ray to the point, nothing ignored;
         // clear where the level has no collision.
         self.ground.is_none_or(|g| {
             g.attack_sight(
                 ray.from.to_array(),
                 ray.to.to_array(),
-                paragon_core::game::combat::attack::NO_IGNORE,
+                paragon_core::game::combat::attack::line_of_sight::NO_IGNORE,
                 ray.end.to_array(),
                 ray.mask,
             )
@@ -930,7 +934,7 @@ pub(super) fn abilities_frame(
         };
         let (flight, caster, target) = (p.flight, p.caster, p.target);
         // The caster's space as it is now, asked at each sweep (`IsInsideCasterSpace` 0x007E6A10).
-        let skip = abilities.with(|f| paragon_core::game::combat::attack::arrow_sweep_skip(f, caster));
+        let skip = abilities.with(|f| paragon_core::game::combat::projectile::arrow_sweep_skip(f, caster));
         let mut roll = || abilities.world.0.random.crt_rand();
         let (stop, arrived) = p
             .flying
@@ -1096,7 +1100,7 @@ pub(super) fn use_abilities(
                 crate::render::vfx::hold_point(entity, p.crust, &children, &hooks, &names, &globals, to_level)
             {
                 p.start = hold.core();
-                p.flying = paragon_core::game::combat::attack::Flying::new(hold.core()).held_in(turn.core());
+                p.flying = paragon_core::game::combat::projectile::Flying::new(hold.core()).held_in(turn.core());
             }
             projectile_sounds.write(crate::audio::creature_sound::ProjectileSound {
                 shooter: p.caster,

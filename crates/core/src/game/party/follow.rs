@@ -36,7 +36,7 @@
 //! a slot past 10 (GetSafeLocation within 4 m, `would_be_location`) is the leader's own place where the
 //! host has no walk grid (only GetFollowerWouldBeLocation asks it, as the update skips such a slot).
 
-use crate::game::combat::attack::per_space;
+use crate::game::combat::attack::reach::per_space;
 use crate::game::combat::perception::distance_2d;
 use crate::game::commands::{
     CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_REGOAL, FLAG_RUN, Location, MOVE_TO_LOCATION, PLAY_ANIMATION,
@@ -913,7 +913,8 @@ const SAME_DESTINATION: f32 = 0.1;
 const STAGGER_MS: i32 = 300;
 /// The effects flags that leave a selected creature out of a group move (`00638a3a PUSH 0x81` for `GetSelectionFiltered` at
 /// 0x00638A48): `EFFECT_FLAG_DISABLE_MOVEMENT` and `EFFECT_FLAG_DISABLE_INPUT`.
-const IMMOBILE: i32 = crate::game::combat::attack::FLAG_MOVEMENT_DISABLED | crate::game::effects::FLAG_DISABLE_INPUT;
+const IMMOBILE: i32 =
+    crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED | crate::game::effects::FLAG_DISABLE_INPUT;
 
 /// The move click (`HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0, read 2026-11-06), once the controlled creature is
 /// alive (`0070ca4a CALL EDX (slot 0x1D0) / JNZ 0x0070cab5`) and the ground under the cursor walkable (`0070ca50 CMP byte ptr
@@ -1648,7 +1649,7 @@ mod tests {
         let hero = w.hero();
         w.get_mut(hero).unwrap().position = Vec3::new(4.0, 4.0, 0.0);
         party_byte(&mut w, f[0]);
-        let spaces = 2.0 * crate::game::combat::attack::APPEARANCE_RADIUS;
+        let spaces = 2.0 * crate::game::combat::attack::reach::APPEARANCE_RADIUS;
         let found = Vec3::new(6.0, 4.0, 0.0);
         for (safe, want) in [
             (crate::world::placement::SafeSearch::Found(found), found),
@@ -2655,7 +2656,7 @@ mod tests {
         let (at, min, max) = grid.asked.get().unwrap();
         assert_eq!(at, Vec3::new(4.0, 4.0, 0.0));
         assert!(
-            (min - 2.0 * crate::game::combat::attack::APPEARANCE_RADIUS).abs() < 1e-6,
+            (min - 2.0 * crate::game::combat::attack::reach::APPEARANCE_RADIUS).abs() < 1e-6,
             "{min}"
         );
         assert_eq!(max, ARRIVAL_SAFE_REACH);

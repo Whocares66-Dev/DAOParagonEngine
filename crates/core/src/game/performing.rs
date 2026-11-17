@@ -777,14 +777,14 @@ pub fn play_miss_evade_reaction(
         a.target == attacker
             && a.swing.as_ref().is_some_and(|s| {
                 s.is_swing
-                    && !crate::game::combat::attack::has_ranged_weapon(f, target) // CALL 0x006A2AD0 at 0x006AAF07
+                    && !crate::game::combat::attack::reach::has_ranged_weapon(f, target) // CALL 0x006A2AD0 at 0x006AAF07
                     && s.swing.hands.iter().all(|h| EVADE_FREE_RESULTS.contains(&h.result))
             })
     });
     if !evade_allowed(current, waiting_commands(f.world, attacker), swinging) {
         return None;
     }
-    let reach = crate::game::combat::attack::in_striking_reach(f, attacker, target); // CALL 0x006A3DC0 at 0x006AAF5D
+    let reach = crate::game::combat::attack::reach::in_striking_reach(f, attacker, target); // CALL 0x006A3DC0 at 0x006AAF5D
     if !reach || !evade_faces(at, from, orientation) {
         return None;
     }
@@ -1659,14 +1659,14 @@ mod tests {
             0.0,
         )
         .expect("both creatures");
-        let hand = |result| crate::game::combat::attack::Hand {
+        let hand = |result| crate::game::combat::attack::combat_data::Hand {
             result,
-            ..crate::game::combat::attack::Hand::RESET
+            ..crate::game::combat::attack::combat_data::Hand::RESET
         };
         attack.swing = Some(crate::game::swing::SwingState {
-            swing: crate::game::combat::attack::Swing {
+            swing: crate::game::combat::attack::combat_data::Swing {
                 hands: [hand(results[0]), hand(results[1])],
-                ..crate::game::combat::attack::Swing::default()
+                ..crate::game::combat::attack::combat_data::Swing::default()
             },
             is_swing,
             melee: true,

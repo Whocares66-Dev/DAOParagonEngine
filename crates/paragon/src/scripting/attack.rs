@@ -38,8 +38,8 @@ pub fn swings(install: &daolib_sys::Index) -> &'static [i32] {
         // And the side turn attacks' (`AttackPendingTurn` 0x007A3440: 179 and 180), which are swings with their own events.
         let mut rows = combat_anims(install).swing_animations();
         rows.extend([
-            paragon_core::game::combat::attack::PENDING_TURN_RIGHT,
-            paragon_core::game::combat::attack::PENDING_TURN_LEFT,
+            paragon_core::game::combat::attack::turn_toward::PENDING_TURN_RIGHT,
+            paragon_core::game::combat::attack::turn_toward::PENDING_TURN_LEFT,
         ]);
         rows
     })
@@ -62,12 +62,12 @@ pub fn swing_events(install: &daolib_sys::Index, file: &str) -> SwingEvents {
 
 /// Whether a use sees its target (`Combat::LineOfSight`, 0x0067C750), shared by a ranged attack's approach (sub-action 15),
 /// a projectile ability's (the same sub-action, its flag 7), their shot and aim steps and a placeable's use: the ray
-/// `paragon_core::game::combat::attack::attack_sight_ray` gives (to a creature its eye to eye, mask 0x24; to a placeable its strike point, mask 4 or
+/// `paragon_core::game::combat::attack::line_of_sight::attack_sight_ray` gives (to a creature its eye to eye, mask 0x24; to a placeable its strike point, mask 4 or
 /// 0x24 for an area transition), cast over the level's collision with the target ignored. None (an object gone, or the user
 /// in no area) is not seen; clear where the level has no collision.
 pub(super) fn shot_sight(
     ground: Option<&crate::movement::ground::Ground>,
-    ray: Option<paragon_core::game::combat::attack::SightRay>,
+    ray: Option<paragon_core::game::combat::attack::line_of_sight::SightRay>,
     target: u32,
 ) -> bool {
     ground.is_none_or(|g| {
@@ -77,7 +77,7 @@ pub(super) fn shot_sight(
 
 /// A root motion an attack asks for, put on the creature once the frame's commands are done (commands.rs).
 pub(super) enum MotionAsk {
-    /// A swing's lunge to the attacker's ring place (`paragon_core::game::combat::attack::swing_lunge`), its root motion at the swing clip's rate.
+    /// A swing's lunge to the attacker's ring place (`paragon_core::game::combat::attack::swing::swing_lunge`), its root motion at the swing clip's rate.
     Lunge { object: u32, to: Vec3, rate: f32 },
     /// A clip played with an animation placement (`ApplyAnimationPlacement` 0x007A3370): the side turn attack's yaw.
     Placed {
@@ -163,7 +163,7 @@ impl Attacking<'_> {
     }
 
     /// The shooter's arrows away, each a frame of its flight (0x007E9170, DAOLib dev/COMBAT.md:152): it re-reads its aim, moves
-    /// toward it at the flight's speed and sweeps the step (0x007E8C10, `paragon_core::game::combat::attack::Flying::update`); a stop makes the
+    /// toward it at the flight's speed and sweeps the step (0x007E8C10, `paragon_core::game::combat::projectile::Flying::update`); a stop makes the
     /// swing's hits BLOCKED and the impact comes at once, at the hit point. At the planned impact an arrow not yet there
     /// finishes its path. A miss flies on to its far point until something stops it (its impact) or it passes 1000 m (none,
     /// 0x007E9630). The command that shot it has nothing to do with it any more.
@@ -208,7 +208,7 @@ impl paragon_core::game::swing::ArrowsHost for Arrows<'_> {
         from: paragon_core::math::Vec3,
         to: paragon_core::math::Vec3,
         mask: u32,
-    ) -> Option<(paragon_core::math::Vec3, paragon_core::game::combat::attack::Struck)> {
+    ) -> Option<(paragon_core::math::Vec3, paragon_core::game::combat::projectile::Struck)> {
         self.ground
             .and_then(|g| g.arrow_ray(from.to_array(), to.to_array(), mask))
             .map(|(at, struck)| (paragon_core::math::Vec3::from_array(at), struck))

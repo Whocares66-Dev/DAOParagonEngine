@@ -39,7 +39,7 @@ pub struct UseRing {
     pub personal_space: f32,
     pub interact: f32,
     pub door: bool,
-    /// The door is an area transition (`CCPlaceable::HasLosMask` 0x0074D250, `crate::game::combat::attack::has_los_mask`): its extra is 0.25.
+    /// The door is an area transition (`CCPlaceable::HasLosMask` 0x0074D250, `crate::game::combat::attack::line_of_sight::has_los_mask`): its extra is 0.25.
     pub area_transition: bool,
     /// The spot's 5th argument (0x0074F240's `param_5`), set by ApproachMelee's second ask, after a walk to the first
     /// spot was barred (answer 6) by the placeable itself (0x007AA560 asks `(.., 1, 1)` instead of `(.., 1, 0)`): the

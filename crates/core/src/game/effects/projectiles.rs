@@ -1,7 +1,8 @@
 //! Projectiles: fired by the scripts, flown and landed on their event's target.
 
 use crate::game::combat::ability::{Flight, PROJECTILES_TABLE};
-use crate::game::combat::attack::{Flying, Struck};
+use crate::game::combat::projectile::Flying;
+use crate::game::combat::projectile::Struck;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
@@ -554,7 +555,7 @@ const ATTACK_IMPACT: i32 = 29;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::combat::attack::LONGEST_FLIGHT;
+    use crate::game::combat::projectile::LONGEST_FLIGHT;
     use crate::math::Quat;
     use std::f32::consts::FRAC_PI_2;
 
@@ -1237,7 +1238,7 @@ mod tests {
             },
             &mut |_, _, _, _| panic!("a wall's step casts no object ray"),
         );
-        assert_eq!(masks, [crate::game::combat::attack::ARROW_MASK]);
+        assert_eq!(masks, [crate::game::combat::projectile::ARROW_MASK]);
         let (at, p) = flown_projectile(&world, id);
         assert!(p.landed);
         assert!(near(at, Vec3::new(0.5, 0.0, 0.0)), "{at:?}");

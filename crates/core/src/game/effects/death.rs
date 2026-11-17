@@ -153,7 +153,7 @@ pub fn get_death_animation(data: Option<&dyn crate::world::game::Data>, row: i32
     };
     // 102 `SyncDeathAnimations` (`ADD EAX, 0x66` at 0x005CA75F) plus the unsync byte (`SETNZ` at 0x005CA75C): 103
     // `UnsyncDeathAnimations`.
-    let table = crate::game::combat::attack::TABLE_SYNC_DEATH + i32::from(unsync);
+    let table = crate::game::combat::attack::deathblow_start::TABLE_SYNC_DEATH + i32::from(unsync);
     let column = if cast { CAST_COLUMN } else { REACT_COLUMN };
     match data.m2da_int(table, column, row, "").unwrap_or(0) {
         0 => DIE_ANIMATION,
@@ -578,7 +578,7 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::{DIE_ANIMATION, get_death_animation};
-    use crate::game::combat::attack::TABLE_SYNC_DEATH;
+    use crate::game::combat::attack::deathblow_start::TABLE_SYNC_DEATH;
     use crate::world::game::Data;
 
     /// Int cells by (table, column, row); any other reads none.

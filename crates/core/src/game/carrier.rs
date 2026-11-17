@@ -9,7 +9,9 @@
 
 use crate::ai::pathfinding::grid::WalkGrid;
 use crate::game::approach::Approach;
-use crate::game::combat::attack::{TURN_NO_WAY_SQUARED, TurnRun, turn_toward_run};
+use crate::game::combat::attack::turn_toward::TURN_NO_WAY_SQUARED;
+use crate::game::combat::attack::turn_toward::TurnRun;
+use crate::game::combat::attack::turn_toward::turn_toward_run;
 use crate::math::{Vec2, Vec3};
 use crate::scripting::commands::Functions;
 use crate::world::World;
@@ -78,9 +80,9 @@ pub trait CarrierHost {
     fn grid(&mut self) -> Option<&mut WalkGrid>;
     /// Whether the level's ray sees along `ray` with `target` ignored (`Combat::LineOfSight` 0x0067C750); clear where the
     /// level has no collision, not seen with no ray.
-    fn shot_sight(&self, ray: Option<crate::game::combat::attack::SightRay>, target: u32) -> bool;
+    fn shot_sight(&self, ray: Option<crate::game::combat::attack::line_of_sight::SightRay>, target: u32) -> bool;
     /// The same to a point, nothing ignored (`Combat::LineOfSightToPoint` 0x0067C700).
-    fn point_sight(&self, ray: crate::game::combat::attack::SightRay) -> bool;
+    fn point_sight(&self, ray: crate::game::combat::attack::line_of_sight::SightRay) -> bool;
     /// The ranged approach's goal about `place` made safe (0x007A6CA0), from `here`, between `least` and `most` of it.
     fn ranged_goal(
         &mut self,
@@ -244,10 +246,10 @@ pub(crate) mod recorded {
         fn grid(&mut self) -> Option<&mut WalkGrid> {
             self.grid.as_mut()
         }
-        fn shot_sight(&self, _ray: Option<crate::game::combat::attack::SightRay>, _target: u32) -> bool {
+        fn shot_sight(&self, _ray: Option<crate::game::combat::attack::line_of_sight::SightRay>, _target: u32) -> bool {
             !self.blind
         }
-        fn point_sight(&self, _ray: crate::game::combat::attack::SightRay) -> bool {
+        fn point_sight(&self, _ray: crate::game::combat::attack::line_of_sight::SightRay) -> bool {
             !self.blind
         }
         fn ranged_goal(
@@ -329,7 +331,7 @@ mod tests {
             .unwrap()
             .effects
             .push(crate::game::effects::EffectData {
-                flags: crate::game::combat::attack::FLAG_TURN_DISABLED,
+                flags: crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED,
                 ..crate::game::effects::EffectData::default()
             });
     }
@@ -358,7 +360,7 @@ mod tests {
         );
     }
 
-    /// 0x007A52C6..0x007A52DF: on the first run an angle of [`crate::game::combat::attack::TURN_TOWARD_DONE`] or less is done with
+    /// 0x007A52C6..0x007A52DF: on the first run an angle of [`crate::game::combat::attack::turn_toward::TURN_TOWARD_DONE`] or less is done with
     /// nothing asked; one over it sets flag 0 and turns.
     #[test]
     fn turn_toward_0x007a51f0_first_run_is_done_within_a_degree_and_turns_over_it() {
@@ -395,7 +397,7 @@ mod tests {
             );
         }
         assert!(host.asked.is_empty());
-        assert_eq!(crate::game::combat::attack::TURN_DISABLED, -8);
+        assert_eq!(crate::game::combat::attack::turn_toward::TURN_DISABLED, -8);
     }
 
     /// 0x007A5336..0x007A53E2: over a degree and free, each run gives the controller the way and steps it, and answers 0.

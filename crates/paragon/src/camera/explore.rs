@@ -146,7 +146,7 @@ pub(super) fn update_camera(
         .map(|install| InstallData::new(&install.0, None));
     let space_of = |id: u32| {
         let data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
-        paragon_core::game::combat::attack::per_space_of(data, world.get(id).map_or(0, |o| o.appearance))
+        paragon_core::game::combat::attack::reach::per_space_of(data, world.get(id).map_or(0, |o| o.appearance))
     };
     let target = followed.walkers.single().ok().map(|(walker, at, object, tree)| {
         // Its height (`UpdateTargetHeight` 0x007EEA70): `CCCreature::GetHeight` 0x006A1A30 asked whether it is on the

@@ -5770,17 +5770,18 @@ fn a_landed_blow_raises_the_on_hit_event_of_the_weapon_and_the_targets_chest() {
     // The sword has no on-hit property yet: AddItemProperty(sword, 4001, 3) gives it one (a worn item's passives
     // are not touched).
     call(&mut w, &data, c, ADD_ITEM_PROPERTY, &[O(sword), I(4001), I(3)]);
-    let hand = |result| crate::game::combat::attack::Hand {
+    let hand = |result| crate::game::combat::attack::combat_data::Hand {
         result,
         target: d,
         effect: 1,
     };
-    let swing = |hands: [crate::game::combat::attack::Hand; 2]| crate::game::combat::attack::Swing {
-        hands,
-        duration: None,
-        aim_loop: None,
-        left: false,
-    };
+    let swing =
+        |hands: [crate::game::combat::attack::combat_data::Hand; 2]| crate::game::combat::attack::combat_data::Swing {
+            hands,
+            duration: None,
+            aim_loop: None,
+            left: false,
+        };
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     // A miss raises nothing (the inventory events of the setup are drained first).
@@ -5849,15 +5850,15 @@ fn held_item(w: &mut World, data: &Tables, who: u32, resref: &str, slot: i32, po
 }
 
 /// One hand's blow of `result` at `target`, damage effect 7, the main hand's (or the off hand's swing where `left`).
-fn one_blow(result: i32, target: u32, left: bool) -> crate::game::combat::attack::Swing {
-    crate::game::combat::attack::Swing {
+fn one_blow(result: i32, target: u32, left: bool) -> crate::game::combat::attack::combat_data::Swing {
+    crate::game::combat::attack::combat_data::Swing {
         hands: [
-            crate::game::combat::attack::Hand {
+            crate::game::combat::attack::combat_data::Hand {
                 result,
                 target,
                 effect: 7,
             },
-            crate::game::combat::attack::Hand::default(),
+            crate::game::combat::attack::combat_data::Hand::default(),
         ],
         duration: None,
         aim_loop: None,
@@ -5872,7 +5873,7 @@ fn struck(
     data: &Tables,
     c: u32,
     d: u32,
-    blow: &crate::game::combat::attack::Swing,
+    blow: &crate::game::combat::attack::combat_data::Swing,
 ) -> Vec<(u32, crate::scripting::events::EventData)> {
     let mut f = Functions::new(w);
     f.data = Some(data);
@@ -6023,14 +6024,14 @@ fn a_landed_shot_raises_the_on_hit_events_of_the_ammunition_only() {
     w.get_mut(c).unwrap().equipped.insert(SLOT_RANGEDAMMO, ammo);
     let robe = made(&mut w, d, "wise_robe.uti");
     call(&mut w, &data, d, EQUIP_ITEM, &[O(d), O(robe), I(4), I(-1)]);
-    let shot = |result| crate::game::combat::attack::Swing {
+    let shot = |result| crate::game::combat::attack::combat_data::Swing {
         hands: [
-            crate::game::combat::attack::Hand {
+            crate::game::combat::attack::combat_data::Hand {
                 result,
                 target: d,
                 effect: 1,
             },
-            crate::game::combat::attack::Hand::default(),
+            crate::game::combat::attack::combat_data::Hand::default(),
         ],
         duration: None,
         aim_loop: None,

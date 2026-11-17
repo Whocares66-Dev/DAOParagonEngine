@@ -815,7 +815,7 @@ fn clip_sounds(
             (!matches!(ev.id, 14 | 17)).then(|| paragon_core::audio::emitters::emitter_start(ev.id, party_controlled));
         let cutscene_scale = emitter_start.is_none_or(|s| s.cutscene_scale);
         // `CCCreature::SwingIsMainHand` (0x0069E690), as `PlayAnimationEventSound` (0x006B6290) asks it of the event.
-        let left = !paragon_core::game::combat::attack::swing_is_main_hand(&ev.text);
+        let left = !paragon_core::game::combat::attack::swing::swing_is_main_hand(&ev.text);
         let surface = sound_tables::surface_of(surface_byte(grid.as_deref(), ground));
         let state = voices.0.entry(ev.entity).or_default();
         // The emitter the event's sound plays on, where `update_sound_emitters` last put it (an object that is no creature has

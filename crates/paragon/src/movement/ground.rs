@@ -575,13 +575,13 @@ impl Ground {
 
     /// `CCArea::LineOfSight` (0x0067C3F0) as the script commands CheckLineOfSightObject/Vector use it (DAOLib
     /// dev/script_commands/math.md): the closest hit of the ray under mask 0x24 decides, as
-    /// [`paragon_core::game::combat::attack::line_of_sight_passes`] says, with no object ignored (CHECKLINEOFSIGHTOBJECT 0x00668DB0 passes -1). None:
+    /// [`paragon_core::game::combat::attack::line_of_sight::line_of_sight_passes`] says, with no object ignored (CHECKLINEOFSIGHTOBJECT 0x00668DB0 passes -1). None:
     /// seen (0x0067C4AB). Creatures are outside the mask.
     pub fn line_of_sight(&self, from: [f32; 3], to: [f32; 3]) -> bool {
         let Some(hit) = self.first_cast(from, to, SIGHT_MASK) else {
             return true;
         };
-        paragon_core::game::combat::attack::line_of_sight_passes(
+        paragon_core::game::combat::attack::line_of_sight::line_of_sight_passes(
             hit.bits0 & 0x4 != 0,
             self.owner_of(&hit),
             paragon_core::scripting::value::OBJECT_INVALID,
@@ -628,7 +628,7 @@ impl Ground {
     }
 
     /// An arrow's static ray (0x007E8C10): the closest shape under `mask` between two points, what it struck as
-    /// [`paragon_core::game::combat::attack::struck_by_static_ray`] classifies it (0x00648B70); none where it meets nothing or a hit of neither
+    /// [`paragon_core::game::combat::projectile::struck_by_static_ray`] classifies it (0x00648B70); none where it meets nothing or a hit of neither
     /// kind. A wall's surface is the level actor record's sound (0x0081C4F0).
     /// A placeable's shape takes its owner object's +0x2F0 (0x005429C0), the model's sound material, which the scene's hit now carries (`Hit::sound`); that the first top node is the model's is `inferred`.
     pub fn arrow_ray(
@@ -636,10 +636,10 @@ impl Ground {
         from: [f32; 3],
         to: [f32; 3],
         mask: u32,
-    ) -> Option<([f32; 3], paragon_core::game::combat::attack::Struck)> {
+    ) -> Option<([f32; 3], paragon_core::game::combat::projectile::Struck)> {
         let hit = self.first_cast(from, to, mask)?;
         let owner = self.owner_of(&hit).map(|(owner, _)| owner);
-        paragon_core::game::combat::attack::struck_by_static_ray(hit.bits0, owner, hit.sound)
+        paragon_core::game::combat::projectile::struck_by_static_ray(hit.bits0, owner, hit.sound)
             .map(|struck| (hit.point, struck))
     }
 
@@ -963,18 +963,21 @@ impl Ground {
     }
 
     /// `Combat::LineOfSight`'s ray (0x0067C750 over `CCArea::LineOfSightRaised` 0x0067C610 and `CCArea::LineOfSight`
-    /// 0x0067C3F0, DAOLib dev/COMBAT.md; its ends and mask `paragon_core::game::combat::attack::SightRay`'s): the closest hit under `mask` (0x24 at
+    /// 0x0067C3F0, DAOLib dev/COMBAT.md; its ends and mask `paragon_core::game::combat::attack::line_of_sight::SightRay`'s): the closest hit under `mask` (0x24 at
     /// a creature or an area transition, 4 at another placeable) between the ends as given blocks, unless it is a placeable
     /// that is `ignore` (the target) or does not block sight (not a door or base type 8), or lies within 0.1 m of `end` (the
-    /// target's unraised point, [`paragon_core::game::combat::attack::line_of_sight_raised`]). Clear with no hit.
+    /// target's unraised point, [`paragon_core::game::combat::attack::line_of_sight::line_of_sight_raised`]). Clear with no hit.
     pub fn attack_sight(&self, from: [f32; 3], to: [f32; 3], ignore: u32, end: [f32; 3], mask: u32) -> bool {
         let Some(hit) = self.first_cast(from, to, mask) else {
             return true;
         };
-        let passes =
-            paragon_core::game::combat::attack::line_of_sight_passes(hit.bits0 & 0x4 != 0, self.owner_of(&hit), ignore);
+        let passes = paragon_core::game::combat::attack::line_of_sight::line_of_sight_passes(
+            hit.bits0 & 0x4 != 0,
+            self.owner_of(&hit),
+            ignore,
+        );
         let point = paragon_core::math::Vec3::from_array;
-        paragon_core::game::combat::attack::line_of_sight_raised(passes, point(hit.point), point(end))
+        paragon_core::game::combat::attack::line_of_sight::line_of_sight_raised(passes, point(hit.point), point(end))
     }
 
     /// Whether one creature sees another (0x0067C530): the ray between their eyes, each
@@ -1273,9 +1276,9 @@ pub(crate) fn base_type(install: &Index, appearance: i32) -> Option<i32> {
 }
 
 /// `CCPlaceable::BlocksSight` (0x0067A670) of a placeable of `appearance`: its `placeable_types.BaseType` (the byte +0x638)
-/// a door's or 8 ([`paragon_core::game::combat::attack::placeable_blocks_sight`]).
+/// a door's or 8 ([`paragon_core::game::combat::attack::line_of_sight::placeable_blocks_sight`]).
 pub fn blocks_sight(install: &Index, appearance: i32) -> bool {
-    paragon_core::game::combat::attack::placeable_blocks_sight(base_type(install, appearance))
+    paragon_core::game::combat::attack::line_of_sight::placeable_blocks_sight(base_type(install, appearance))
 }
 
 /// A door to the exe: +0x638 (BaseType) is 1, the test 0x0074E850 and 0x0074DBA0 make. A placeable with a door's

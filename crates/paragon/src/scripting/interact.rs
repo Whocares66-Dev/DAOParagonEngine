@@ -15,7 +15,7 @@
 //! non-initiator in phase 0 (0x007A6EA0); the controller being off is the physics interaction flag
 //! (`SetControllerInteractionCount` 0x0069EBB0 into `ApplyControllerInteraction` 0x0069EB60 excludes the creature from
 //! the others' sweeps: `INTERACTION_COUNT`, movement/walk.rs); the turn to the partner (sub-action 39) is `TurnToObject`'s
-//! (0x007A69E0: the partner's strike point, `paragon_core::game::combat::attack::turn_goal`); the placeable's direction is its facing (see
+//! (0x007A69E0: the partner's strike point, `paragon_core::game::combat::attack::turn_toward::turn_goal`); the placeable's direction is its facing (see
 //! `paragon_core::game::commands::interact`).
 
 use super::attack::Body;

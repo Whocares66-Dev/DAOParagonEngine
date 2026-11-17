@@ -897,7 +897,9 @@ impl Functions<'_> {
         // whose race creation has just changed is answered for the new look; the state is the host's where there is no data.
         if command == IS_HUMANOID && self.data.is_some() {
             let o = m.pop_object()?;
-            let v = i32::from(self.world.get(o).is_some() && crate::game::combat::attack::combat_humanoid(self, o));
+            let v = i32::from(
+                self.world.get(o).is_some() && crate::game::combat::attack::deathblow_start::combat_humanoid(self, o),
+            );
             m.push(Value::Int(v));
             return Ok(());
         }
@@ -9074,7 +9076,7 @@ mod hands {
         let (w, c) = made();
         let a = &w.get(c).unwrap().creature.attack;
         assert_eq!((a.duration, a.aim_loop), (None, None));
-        let t = crate::game::combat::attack::swing_timing(a.duration, Some(1.0), 1.5);
+        let t = crate::game::combat::attack::swing::swing_timing(a.duration, Some(1.0), 1.5);
         assert_eq!(t.speed, 1.0);
     }
 

@@ -112,7 +112,8 @@ fn respects_hold_position(data: Option<&dyn crate::world::game::Data>, kind: i32
 /// respects hold position (commands.gda). The drive (0x007A8C20) and the move update's answer ([`filter_move_result`])
 /// ask it.
 pub fn move_blocked_by_hold_position(world: &World, data: Option<&dyn crate::world::game::Data>, object: u32) -> bool {
-    if crate::game::effects::effects_flags(world, data, object) & crate::game::combat::attack::FLAG_MOVEMENT_DISABLED
+    if crate::game::effects::effects_flags(world, data, object)
+        & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED
         != 0
     {
         return true;
@@ -2433,7 +2434,7 @@ mod filter_move_result_tests {
 #[cfg(test)]
 mod move_blocked_by_hold_position_tests {
     use super::{TABLE_COMMANDS, move_blocked_by_hold_position};
-    use crate::game::combat::attack::FLAG_MOVEMENT_DISABLED;
+    use crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED;
     use crate::game::commands::WAIT;
     use crate::game::effects::EffectData;
     use crate::math::Vec3;
@@ -3202,7 +3203,7 @@ mod end_shared_tests {
     /// 0x00746A85: the combat data's attack and aim loop times zeroed.
     #[test]
     fn end_shared_0x00746900_resets_both_hands_attack_records_and_the_times() {
-        use crate::game::combat::attack::Hand;
+        use crate::game::combat::attack::combat_data::Hand;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let record = &mut w.get_mut(c).unwrap().creature.attack;
@@ -3784,12 +3785,12 @@ mod command_handler_initialize_tests {
                 None
             }
         }
-        assert_eq!(crate::game::combat::attack::TABLE_SYNC_DEATH, 102);
+        assert_eq!(crate::game::combat::attack::deathblow_start::TABLE_SYNC_DEATH, 102);
         static COLUMNS: [&str; 5] = ["PiercingType", "Position", "Appearance", "WeaponWield", "Partsbased"];
         let read = |d: &Deaths| {
             crate::game::swing::CombatAnimTable::read_table_row_columns(
                 d,
-                crate::game::combat::attack::TABLE_SYNC_DEATH,
+                crate::game::combat::attack::deathblow_start::TABLE_SYNC_DEATH,
                 1,
                 COLUMNS,
             )

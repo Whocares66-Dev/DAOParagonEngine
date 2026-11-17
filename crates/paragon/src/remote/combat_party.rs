@@ -187,7 +187,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         "deathblow" => {
             let t = target.ok_or_else(|| bad("deathblow wants a target (a tag)"))?;
             if let Some(o) = script.get_mut(object) {
-                o.creature.attack.hands[0] = paragon_core::game::combat::attack::Hand {
+                o.creature.attack.hands[0] = paragon_core::game::combat::attack::combat_data::Hand {
                     result: paragon_core::game::combat::attack::RESULT_DEATHBLOW,
                     target: t,
                     effect: 0,

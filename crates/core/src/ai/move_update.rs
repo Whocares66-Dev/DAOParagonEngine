@@ -42,13 +42,13 @@ fn is_ghost(o: &crate::world::state::object::Object) -> bool {
 }
 
 /// The pathfinder's mover for a creature: its size is the creature's personal space (apr_base's PerSpace by its
-/// appearance, [`crate::game::combat::attack::per_space_of`]: the exe's vslot 0x9C, DAOLib's dev/PATHFINDING.md section 2), whether it is wide
+/// appearance, [`crate::game::combat::attack::reach::per_space_of`]: the exe's vslot 0x9C, DAOLib's dev/PATHFINDING.md section 2), whether it is wide
 /// follows from it (`Mover::is_wide`, section 12), its class is the ghost flag (`creature+0xC90`: which of the creature
 /// stamps it minds), and its budget the search limit of its AI level ([`crate::game::approach::search_limit`]).
 pub fn mover_of(data: Option<&dyn Data>, world: &World, object: u32) -> Mover {
     let o = world.get(object);
     Mover {
-        size: crate::game::combat::attack::per_space_of(data, o.map_or(0, |o| o.appearance)),
+        size: crate::game::combat::attack::reach::per_space_of(data, o.map_or(0, |o| o.appearance)),
         class: u8::from(o.is_some_and(is_ghost)),
         budget: Some(crate::game::approach::search_limit(crate::ai::ai_level::ai_level(
             world, object,
@@ -1833,7 +1833,7 @@ mod search_tests {
         assert!(band.holds(Vec2::new(12.04, 0.0)), "within the 0.05");
         assert!(!band.holds(Vec2::new(12.1, 0.0)));
         let (arrived, float2, gave_up) =
-            crate::game::combat::attack::ranged_run(band.holds(Vec2::new(12.0, 0.0)), true, band.float2, 1.0);
+            crate::game::combat::attack::reach::ranged_run(band.holds(Vec2::new(12.0, 0.0)), true, band.float2, 1.0);
         assert!(arrived && !gave_up);
         assert_eq!(float2, band.float2);
     }
@@ -1843,16 +1843,16 @@ mod search_tests {
     #[test]
     fn move_update_no_sight_cuts_float_two_by_one() {
         assert_eq!(
-            crate::game::combat::attack::ranged_run(true, false, 5.0, 1.0),
+            crate::game::combat::attack::reach::ranged_run(true, false, 5.0, 1.0),
             (false, 4.0, false)
         );
         assert_eq!(
-            crate::game::combat::attack::ranged_run(true, false, 2.5, 1.0),
+            crate::game::combat::attack::reach::ranged_run(true, false, 2.5, 1.0),
             (false, 1.5, false)
         );
         // Outside the band the sight is not asked and float 2 stays.
         assert_eq!(
-            crate::game::combat::attack::ranged_run(false, false, 5.0, 1.0),
+            crate::game::combat::attack::reach::ranged_run(false, false, 5.0, 1.0),
             (false, 5.0, false)
         );
     }
@@ -1862,15 +1862,15 @@ mod search_tests {
     #[test]
     fn move_update_no_sight_at_the_personal_spaces_gives_up() {
         assert_eq!(
-            crate::game::combat::attack::ranged_run(true, false, 2.0, 1.0),
+            crate::game::combat::attack::reach::ranged_run(true, false, 2.0, 1.0),
             (false, 2.0, true),
             "the cut equal to the spaces"
         );
         assert_eq!(
-            crate::game::combat::attack::ranged_run(true, false, 1.5, 1.0),
+            crate::game::combat::attack::reach::ranged_run(true, false, 1.5, 1.0),
             (false, 1.5, true)
         );
-        let (arrived, _, gave_up) = crate::game::combat::attack::ranged_run(true, false, f32::NAN, 1.0);
+        let (arrived, _, gave_up) = crate::game::combat::attack::reach::ranged_run(true, false, f32::NAN, 1.0);
         assert!(!arrived && gave_up, "a NaN compare jumps to -6");
     }
 
@@ -1878,11 +1878,11 @@ mod search_tests {
     #[test]
     fn move_update_within_the_band_with_a_sight_arrives() {
         assert_eq!(
-            crate::game::combat::attack::ranged_run(true, true, 5.0, 1.0),
+            crate::game::combat::attack::reach::ranged_run(true, true, 5.0, 1.0),
             (true, 5.0, false)
         );
         assert_eq!(
-            crate::game::combat::attack::ranged_run(true, true, 1.0, 1.0),
+            crate::game::combat::attack::reach::ranged_run(true, true, 1.0, 1.0),
             (true, 1.0, false),
             "no cut where seen"
         );

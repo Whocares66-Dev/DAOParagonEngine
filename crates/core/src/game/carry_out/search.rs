@@ -4,10 +4,14 @@
 //! [`crate::ai::move_update`]'s.
 
 use super::carrying::Using;
-use super::step::{CommandHost, StepCx, begin_talk, stand, use_placeable};
+use super::step::CommandHost;
+use super::step::StepCx;
+use super::step::stand;
 use crate::ai::move_update::{PathCall, mover_of, plain_goal};
 use crate::ai::pathfinding::request_path::Answer;
 use crate::game::approach::{Approach, Band, TIMEOUT, fighting};
+use crate::game::carry_out::step::talk::begin_talk;
+use crate::game::carry_out::step::use_object::use_placeable;
 use crate::game::commands::SUCCESSFUL;
 use crate::game::performing::{run_flag, runs};
 use crate::math::{Vec2, Vec3};
@@ -463,8 +467,8 @@ fn failed<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: u6
         // again is the placeable's own: the base slot (`CCObject::MeleeRingSpot` 0x0069A0E0) is never asked here.
         // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
         let eye = cx.f.world.get(object).map_or(
-            crate::game::combat::attack::DEFAULT_HEAD,
-            crate::game::combat::attack::head_height,
+            crate::game::combat::attack::line_of_sight::DEFAULT_HEAD,
+            crate::game::combat::attack::line_of_sight::head_height,
         );
         // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0).
         let probe = cx.f.safe_probe(object, false);

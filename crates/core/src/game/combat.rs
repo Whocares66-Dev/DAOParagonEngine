@@ -19,6 +19,7 @@ pub(crate) mod script_commands;
 pub mod tactics;
 pub(crate) mod threat;
 
+pub mod projectile;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -166,7 +167,7 @@ pub struct CreatureData {
     /// "being attacked by a melee attack" condition reads it).
     pub attack_target: Option<u32>,
     /// Its root motion's no-clip byte (+0x6A, `IsRootMotionLunging` 0x006A3CB0): set by a swing's lunge
-    /// (`StartRootMotionLunge` 0x006A3C50, `crate::game::combat::attack::swing_lunge`) and by the controller turned off
+    /// (`StartRootMotionLunge` 0x006A3C50, `crate::game::combat::attack::swing::swing_lunge`) and by the controller turned off
     /// (`DisableControllerCollision` 0x006A0DF0 at 0x006A0DFB, `crate::ai::movement::disable_controller_collision`), cleared by every command's end (`EndShared`,
     /// the animation's +0xE8..+0xEA). The host eases the place (creature/root_motion.rs).
     pub lunging: bool,
@@ -202,7 +203,7 @@ pub struct CreatureData {
     pub model_turn: Option<Quat>,
     /// Where its model's node `Prop01` (the right hand) is and its world rotation (x, y, z, w), in the game's space, as the
     /// host last posed it: where a plain ranged attack's arrow is held, and the place and turn it leaves with (0x007E80E0,
-    /// DAOLib dev/COMBAT.md:149, [`crate::game::combat::attack::Flying::held_in`]); none where it has no such node.
+    /// DAOLib dev/COMBAT.md:149, [`crate::game::combat::projectile::Flying::held_in`]); none where it has no such node.
     pub prop01: Option<(Vec3, Quat)>,
     /// How far its model's node `head` is above the model's own z, as the host last posed it (slot 0x1B0, 0x006A1A30 with 1;
     /// the attack's sight test raises each end by it, 0x0067C750); none with no model or no such node (then 1.75 m).
@@ -280,7 +281,7 @@ pub struct CreatureData {
     /// answers for it.
     pub class_ranks: Vec<(i32, i32)>,
     /// Its attack's record: the swing's results, times and damage effects (attack.rs).
-    pub attack: crate::game::combat::attack::AttackRecord,
+    pub attack: crate::game::combat::attack::combat_data::AttackRecord,
     /// Its weapons' trails as `EnableWeaponTrail` last set them (0x006A01B0 keeps the flag at +0xB6D and switches the
     /// trails of its main and off hand weapons, 0x00A676F0); the host draws them (trails.rs).
     pub weapon_trail: bool,

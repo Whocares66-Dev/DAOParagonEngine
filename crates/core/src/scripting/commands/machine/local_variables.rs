@@ -2386,30 +2386,41 @@ mod tests {
     fn for_script_get_local_string_0x00702ef0_is_what_has_los_mask_reads() {
         let mut w = World::default();
         let door = w.add(ObjectType::Placeable, "d", "d", w.module(), Vec3::ZERO);
-        w.get_mut(door)
-            .unwrap()
-            .state
-            .insert("base_type", crate::game::combat::attack::SIGHT_BLOCKING_DOOR);
+        w.get_mut(door).unwrap().state.insert(
+            "base_type",
+            crate::game::combat::attack::line_of_sight::SIGHT_BLOCKING_DOOR,
+        );
         assert!(
-            !crate::game::combat::attack::has_los_mask(w.get(door).unwrap()),
+            !crate::game::combat::attack::line_of_sight::has_los_mask(w.get(door).unwrap()),
             "no local: the empty string"
         );
-        set_local_string(&mut w, door, crate::game::combat::attack::PLC_AT_DEST_AREA_TAG, "");
+        set_local_string(
+            &mut w,
+            door,
+            crate::game::combat::attack::line_of_sight::PLC_AT_DEST_AREA_TAG,
+            "",
+        );
         assert!(
-            !crate::game::combat::attack::has_los_mask(w.get(door).unwrap()),
+            !crate::game::combat::attack::line_of_sight::has_los_mask(w.get(door).unwrap()),
             "set empty"
         );
         set_local_string(
             &mut w,
             door,
-            crate::game::combat::attack::PLC_AT_DEST_AREA_TAG,
+            crate::game::combat::attack::line_of_sight::PLC_AT_DEST_AREA_TAG,
             "den01al",
         );
         assert_eq!(
-            get_local_string(&mut w, door, crate::game::combat::attack::PLC_AT_DEST_AREA_TAG),
+            get_local_string(
+                &mut w,
+                door,
+                crate::game::combat::attack::line_of_sight::PLC_AT_DEST_AREA_TAG
+            ),
             text_value("den01al")
         );
-        assert!(crate::game::combat::attack::has_los_mask(w.get(door).unwrap()));
+        assert!(crate::game::combat::attack::line_of_sight::has_los_mask(
+            w.get(door).unwrap()
+        ));
     }
 }
 

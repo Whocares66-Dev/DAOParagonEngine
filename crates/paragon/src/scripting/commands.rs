@@ -583,7 +583,7 @@ pub(crate) fn carry_out(
                         at.translation,
                         walker.orientation,
                         to,
-                        paragon_core::game::combat::attack::LUNGE_MS,
+                        paragon_core::game::combat::attack::swing::LUNGE_MS,
                         rate,
                     ));
             }
@@ -718,7 +718,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
         crate::movement::walk::safe_spot(grid, at.to_array(), reach, reachable, None, probe).map(CoreVec3::from_array)
     }
 
-    fn sees(&self, ray: Option<paragon_core::game::combat::attack::SightRay>, target: u32) -> bool {
+    fn sees(&self, ray: Option<paragon_core::game::combat::attack::line_of_sight::SightRay>, target: u32) -> bool {
         let ground = crate::movement::ground::current();
         super::attack::shot_sight(ground.as_ref(), ray, target)
     }

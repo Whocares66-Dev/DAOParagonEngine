@@ -641,7 +641,7 @@ pub struct AimedArea {
 /// it clears), for `UpdateGlow`. `good` is the aim's judgement of what is under the cursor (`AimObjectValid` 0x0070F090 or
 /// `AimRecordValid` 0x0070F030, [`aim_good`]); `query` the room mask of the room at the centre (`CCArea::RoomAt`
 /// 0x0067B3A0, its +0x278), `None` for no room; `data` the tables a creature's slot 0x9C reads
-/// (`CCCreature::PersonalSpace` 0x006A21A0, [`crate::game::combat::attack::per_space_of`]).
+/// (`CCCreature::PersonalSpace` 0x006A21A0, [`crate::game::combat::attack::reach::per_space_of`]).
 ///
 /// Nothing with no good aim, or a creature's shape (0x00710BEA: the shape 0 is no good aim). Else, first, every placeable
 /// of the controlled creature's area (the exe tests every object that is no creature, 0x00710C83; only a placeable can
@@ -709,7 +709,7 @@ pub fn mark_aimed_area(
         let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
         if id != controlled
             && interactive
-            && hit(o, crate::game::combat::attack::per_space_of(data, o.appearance))
+            && hit(o, crate::game::combat::attack::reach::per_space_of(data, o.appearance))
             && !inside.contains(&id)
         {
             inside.push(id);
@@ -1635,7 +1635,7 @@ mod tests {
 
     /// 0x00710EDD, 0x00710F0D: a creature counts by its personal space (slot 0x9C, `CCCreature::PersonalSpace` 0x006A21A0):
     /// one whose centre is outside the circle is marked when its space reaches it. The space is its appearance's
-    /// `PerSpace`, and where the row has none the record's preset ([`crate::game::combat::attack::APPEARANCE_RADIUS`]), not 0.
+    /// `PerSpace`, and where the row has none the record's preset ([`crate::game::combat::attack::reach::APPEARANCE_RADIUS`]), not 0.
     #[test]
     fn game_mode_explore_mark_aimed_area_0x00710b90_a_creature_counts_by_its_personal_space() {
         let (mut w, area, _) = aimed_world();
@@ -1646,7 +1646,7 @@ mod tests {
             "d",
             area,
             Vec3::new(
-                circle().size + crate::game::combat::attack::APPEARANCE_RADIUS + 0.1,
+                circle().size + crate::game::combat::attack::reach::APPEARANCE_RADIUS + 0.1,
                 0.0,
                 0.0,
             ),

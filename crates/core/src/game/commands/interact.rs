@@ -384,13 +384,15 @@ pub fn plan_start(choice: Reposition, partner: Vec3) -> (Stage, Option<Turn>, Op
 }
 
 /// The way the walk's end turns the creature to (`here` its place): none for no turn; for the partner, the unit way to its
-/// turn goal (`partner`, [`crate::game::combat::attack::turn_goal`]) as `TurnToObject` (0x007A69E0) hands it to `TurnToward`
-/// ([`crate::game::combat::attack::turn_to_object_way`]), or the outer none where the object is gone (sub-action 39: the object gone, -1).
+/// turn goal (`partner`, [`crate::game::combat::attack::turn_toward::turn_goal`]) as `TurnToObject` (0x007A69E0) hands it to `TurnToward`
+/// ([`crate::game::combat::attack::turn_toward::turn_to_object_way`]), or the outer none where the object is gone (sub-action 39: the object gone, -1).
 pub fn turn_way(turn: Option<Turn>, partner: Option<Vec3>, here: Vec3) -> Option<Option<Vec3>> {
     match turn {
         None => Some(None),
         Some(Turn::Facing(way)) => Some(Some(way)),
-        Some(Turn::Partner) => partner.map(|p| Some(crate::game::combat::attack::turn_to_object_way(p, here))),
+        Some(Turn::Partner) => {
+            partner.map(|p| Some(crate::game::combat::attack::turn_toward::turn_to_object_way(p, here)))
+        }
     }
 }
 
@@ -441,7 +443,7 @@ pub fn begin(
         .then(|| data.and_then(|d| sync_placement(d, id)))
         .flatten()
         .map(|r| (r, p.position, p.orientation));
-    let per_space = crate::game::combat::attack::per_space_of(data, me.appearance);
+    let per_space = crate::game::combat::attack::reach::per_space_of(data, me.appearance);
     let choice = reposition(command.flag(FLAG_SKIP), row, me.position, per_space);
     let (stage, turn, goal) = plan_start(choice, p.position);
     let st = Interacting {
@@ -493,7 +495,7 @@ impl Interacting {
 
     /// The walk is done (or none was needed), the creature at `here`: the turn, then the animation. The turn to the partner is
     /// `TurnToObject`'s (0x007A69E0): `partner_goal` its position for a ranged owner, else its strike point
-    /// ([`crate::game::combat::attack::turn_goal`]); none where the partner is gone or the owner dead (-1).
+    /// ([`crate::game::combat::attack::turn_toward::turn_goal`]); none where the partner is gone or the owner dead (-1).
     pub fn after_walk(&mut self, partner_goal: Option<Vec3>, here: Vec3) -> AfterWalk {
         match self.stage {
             Stage::Walking => {

@@ -7,7 +7,7 @@ use super::{
     TABLE_AREA_DATA, TS_MATERIAL, WEAPON_SLOTS, active_set, hands_of, in_slot, resolve_set, stat_of, stats_of,
 };
 use crate::animation::character::{MODEL_KIND_S, get_model_kind};
-use crate::game::combat::attack::RANGED_CAP;
+use crate::game::combat::attack::reach::RANGED_CAP;
 use crate::math::Vec3;
 use crate::scripting::commands::names::{GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE};
 
@@ -128,7 +128,7 @@ impl Functions<'_> {
     /// bitm_base `Type` 6, a bow or crossbow (0x006A2B26), or 5, a staff (0x006A2B37). The type is read into a zero, so an item
     /// with no such cell, or no tables at all (`g_rules` null, 0x006A2B04), is none.
     pub(crate) fn has_ranged_weapon(&self, creature: u32) -> bool {
-        if !crate::game::combat::attack::combat_humanoid(self, creature) {
+        if !crate::game::combat::attack::deathblow_start::combat_humanoid(self, creature) {
             return false;
         }
         let Some(main) = in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature)) else {

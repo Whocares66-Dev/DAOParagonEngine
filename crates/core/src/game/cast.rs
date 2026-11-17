@@ -977,7 +977,7 @@ mod tests {
             launched: true,
             impact: None,
             flight: None,
-            flying: crate::game::combat::attack::Flying::new(Vec3::ZERO),
+            flying: crate::game::combat::projectile::Flying::new(Vec3::ZERO),
             hits: Vec::new(),
             last: 0.0,
             landed: false,

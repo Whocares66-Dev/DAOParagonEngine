@@ -1969,7 +1969,9 @@ mod tests {
     /// at 0x006A615F): a queued event, which waits while a cutscene holds the world.
     #[test]
     fn add_event_delta_time_0x0064ace0_queues_an_attack_impact_that_waits_while_the_world_is_held() {
-        use crate::game::combat::attack::{Hand, Swing, attack_impact};
+        use crate::game::combat::attack::combat_data::Hand;
+        use crate::game::combat::attack::combat_data::Swing;
+        use crate::game::combat::attack::swing::attack_impact;
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let attacker = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);

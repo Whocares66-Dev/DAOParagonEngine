@@ -3607,7 +3607,7 @@ mod tests {
     /// 0x006CAD05 tests only -1), with its hook (+0x4A8) in the aim info; else the creature itself with the projectile's point.
     #[test]
     fn the_attack_slot_is_the_attack_target_or_the_loaded_shots() {
-        use crate::game::combat::attack::Flying;
+        use crate::game::combat::projectile::Flying;
         use crate::game::effects::projectiles::Projectile;
         use crate::world::World;
         use crate::world::state::object::ObjectType;
@@ -4106,7 +4106,7 @@ mod tests {
 #[cfg(test)]
 // The look-at's contracts, through core's public API. Each test is named for the exe function whose behaviour it holds.
 mod look_at_tests {
-    use crate::game::combat::attack::Flying;
+    use crate::game::combat::projectile::Flying;
     use crate::game::effects::projectiles::Projectile;
     use crate::game::party::selection::current_area;
     use crate::math::Quat;

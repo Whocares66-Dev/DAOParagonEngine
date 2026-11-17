@@ -231,9 +231,9 @@ pub struct Launched {
     /// The arrival as predicted at the launch (`Flight::seconds_to`, a 60 Hz prediction): for the launch sound's length
     /// and as the bound past which a flight that never moves is ended; the arrival itself is the per-frame flight's.
     pub arrives: f32,
-    /// The flight ([`crate::game::combat::attack::Flying`], the one every projectile flies: `CProjectile::UpdateFlying`, 0x007E9170, stepping by
+    /// The flight ([`crate::game::combat::projectile::Flying`], the one every projectile flies: `CProjectile::UpdateFlying`, 0x007E9170, stepping by
     /// each frame's own dt) and the game time of its last step.
-    pub flying: crate::game::combat::attack::Flying,
+    pub flying: crate::game::combat::projectile::Flying,
     pub last: f32,
     /// When it has struck: its target's health then, so the next frame (after the dispatcher has
     /// run the impact) can say what it did.
@@ -362,7 +362,7 @@ impl Casting {
         let checked = (|| {
             let (mut row, item) = crate::game::combat::ability::check_use_why(f, object, ability, &tag, given)?;
             // An archer's shot (Flags bit 0) flies the weapon's projectile, any other its own (0x006B71B8).
-            row.projectile = crate::game::combat::attack::ability_projectile(f, object, &row);
+            row.projectile = crate::game::combat::attack::reach::ability_projectile(f, object, &row);
             // The engine's target test (0x00742E00), for every use (0x00744191-0x007441D4): a neutral target is no hostile
             // ability's, and no target only a ground ability's; the command ends at once with no mana spent.
             if !crate::game::combat::ability::target_valid(f.world, object, target, row.target_type) {
@@ -371,7 +371,7 @@ impl Casting {
             let reach = if target == object {
                 None
             } else if row.range == 0 && f.world.get(target).is_some() {
-                Some(crate::game::combat::attack::reach(f, object, target))
+                Some(crate::game::combat::attack::reach::reach(f, object, target))
             } else if row.range == 0 && target == crate::scripting::value::OBJECT_INVALID && command.location.is_some()
             {
                 // A Range 0 use at a ground point: sub-action 14 with floats 0 and 1 left 0, so it walks to within 0.05 m of
@@ -577,7 +577,7 @@ impl Casting {
                 until,
             } => {
                 if now >= wait.0 && now < wait.1 {
-                    let ray = crate::game::combat::attack::attack_sight_ray(f, object, self.target);
+                    let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(f, object, self.target);
                     // One run of the aim's wait, sub-action 6 (`CSSubActionHandler::AimWait` 0x007A2410), its line of sight
                     // the level's ray (the call at 0x007A24CD; a point's, the call at 0x007A252D).
                     let failure = crate::game::swing::aim_wait_failure(
@@ -730,7 +730,7 @@ impl Casting {
             // no approach (its caster may not move, or the target is itself) is where it is.
             (true, there.xy())
         } else if self.melee {
-            let space = crate::game::combat::attack::per_space(f, object);
+            let space = crate::game::combat::attack::reach::per_space(f, object);
             let Some(place) = crate::game::combat::melee_ring::melee_place(f, host.grid(), object, target, space)
             else {
                 self.end(f, host, object, NO_SPACE);
@@ -744,12 +744,12 @@ impl Casting {
             // The same sub-action 15 as an attack's (0x007AA200, flag 7 for a projectile: DAOLib dev/ABILITIES.md; the band and its cut,
             // dev/TURN_BASED.md:194): within the band of the target's place stored at the first run, and with a line of sight too,
             // else float 2 is cut a metre a run; given up (-6, no line of sight) where a cut would reach both spaces.
-            let ray = crate::game::combat::attack::attack_sight_ray(f, object, self.target);
+            let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(f, object, self.target);
             // The sight is asked by the approach's flag 7, the row's own Projectile (0x00744387), not by what the use flies.
             let sees = !self.row.approach_sight
                 || self.target == crate::scripting::value::OBJECT_INVALID
                 || host.shot_sight(ray, self.target);
-            let spaces = crate::game::combat::attack::ranged_spaces(f, object, self.target);
+            let spaces = crate::game::combat::attack::reach::ranged_spaces(f, object, self.target);
             // The least distance of an ability's approach is 0, so float 2 starts as the range. An approach that gives up for
             // want of a sight is an arrival too (sub-action 15 with flags 7 into the move update; DAOLib dev/ABILITIES.md, "An
             // ability's approach that gives up for want of a sight is an arrival too"), as an attack's is.
@@ -812,7 +812,11 @@ impl Casting {
         } else if self.target == crate::scripting::value::OBJECT_INVALID {
             Some(Some(there))
         } else {
-            Some(crate::game::combat::attack::turn_goal(f, object, self.target))
+            Some(crate::game::combat::attack::turn_toward::turn_goal(
+                f,
+                object,
+                self.target,
+            ))
         };
         if let Some(None) = goal {
             self.end(f, host, object, crate::game::combat::attack::FAILED);
@@ -823,20 +827,20 @@ impl Casting {
         // over it with the effects' bit 2 (0x007A5301), else the controller given the way to the target where it now is
         // each run (0x007A5345). A use that queued no turn has none to run.
         if let Some(goal) = goal {
-            // TurnToObject makes its way unit (0x007A6AB5, [`crate::game::combat::attack::turn_to_object_way`]), TurnToPoint its own (0x007A6B64,
-            // [`crate::game::combat::attack::turn_to_point_way`]).
+            // TurnToObject makes its way unit (0x007A6AB5, [`crate::game::combat::attack::turn_toward::turn_to_object_way`]), TurnToPoint its own (0x007A6B64,
+            // [`crate::game::combat::attack::turn_toward::turn_to_point_way`]).
             let way = if self.target == crate::scripting::value::OBJECT_INVALID {
-                crate::game::combat::attack::turn_to_point_way(goal, host.here())
+                crate::game::combat::attack::turn_toward::turn_to_point_way(goal, host.here())
             } else {
-                crate::game::combat::attack::turn_to_object_way(goal, host.here())
+                crate::game::combat::attack::turn_toward::turn_to_object_way(goal, host.here())
             };
             match turn_to_face(f, host, object, way, &mut self.turning) {
-                crate::game::combat::attack::TurnRun::Disabled => {
-                    self.end(f, host, object, crate::game::combat::attack::TURN_DISABLED);
+                crate::game::combat::attack::turn_toward::TurnRun::Disabled => {
+                    self.end(f, host, object, crate::game::combat::attack::turn_toward::TURN_DISABLED);
                     return (None, None);
                 }
-                crate::game::combat::attack::TurnRun::Turning => return (Some(self), None),
-                crate::game::combat::attack::TurnRun::Done => {}
+                crate::game::combat::attack::turn_toward::TurnRun::Turning => return (Some(self), None),
+                crate::game::combat::attack::turn_toward::TurnRun::Done => {}
             }
         }
         // The builder queued no sub-action 50 for a row with an unreadable conjure column (`AbilityRow::conjure_unread`,
@@ -1174,7 +1178,7 @@ impl Casting {
                 flight,
                 launched: now,
                 arrives: now + seconds,
-                flying: crate::game::combat::attack::Flying::new(start),
+                flying: crate::game::combat::projectile::Flying::new(start),
                 last: now,
                 struck: None,
             });

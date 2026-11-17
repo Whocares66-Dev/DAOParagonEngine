@@ -781,7 +781,7 @@ mod tests {
         steer_drive(&mut w, c, 0.0, steer(0.0, true));
         started(&mut w, c);
         w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
-            flags: crate::game::combat::attack::FLAG_MOVEMENT_DISABLED,
+            flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
             ..Default::default()
         });
         w.party_state.follow.timer = -1.0;

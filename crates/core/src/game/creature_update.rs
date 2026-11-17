@@ -378,7 +378,7 @@ pub fn ambient(
 /// modes (`Pop` 0x0088F8B0 at 0x0069F24A and 0x0069F281), whatever the creature, then, by the creature's effects' flags
 /// (`GetEffectsFlags` 0x00A64740 at 0x0069F296, [`crate::game::effects::effects_flags`]), `Effect_DisableInput` is pushed for
 /// [`crate::game::effects::FLAG_DISABLE_INPUT`] (the low byte's sign bit, `TEST BL, BL; JNS` at 0x0069F29D; `Push` 0x00890D40 at
-/// 0x0069F2C3) and `Effect_DisableMovement` for [`crate::game::combat::attack::FLAG_MOVEMENT_DISABLED`] (`TEST BL, 0x1` at
+/// 0x0069F2C3) and `Effect_DisableMovement` for [`crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED`] (`TEST BL, 0x1` at
 /// 0x0069F2D5, the push at 0x0069F2FC). The host's modes are handed in.
 pub fn refresh_input_effect_groups(
     world: &World,
@@ -393,7 +393,7 @@ pub fn refresh_input_effect_groups(
     if flags & crate::game::effects::FLAG_DISABLE_INPUT != 0 {
         modes.push(Group::EffectDisableInput);
     }
-    if flags & crate::game::combat::attack::FLAG_MOVEMENT_DISABLED != 0 {
+    if flags & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED != 0 {
         modes.push(Group::EffectDisableMovement);
     }
 }
@@ -1298,7 +1298,7 @@ mod tests {
         ));
     }
 
-    use crate::game::combat::attack::FLAG_MOVEMENT_DISABLED;
+    use crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED;
     use crate::game::effects::{EffectData, FLAG_DISABLE_INPUT};
     use crate::input::modes::InputModes;
     use crate::input::tables::Group;

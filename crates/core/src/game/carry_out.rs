@@ -145,7 +145,7 @@ pub struct Entered {
 /// COMMAND_COMPLETE, ended without asking the AI again: hostiles that never acted (#521).
 pub fn enter_combat_commands(f: &mut crate::scripting::commands::Functions<'_>, object: u32) -> Entered {
     let humanoid = if f.data.is_some() {
-        crate::game::combat::attack::combat_humanoid(f, object)
+        crate::game::combat::attack::deathblow_start::combat_humanoid(f, object)
     } else {
         f.world
             .get(object)
@@ -1370,7 +1370,7 @@ mod tests {
         assert_eq!(
             talk_approach(
                 0.0,
-                crate::game::combat::attack::APPEARANCE_RADIUS,
+                crate::game::combat::attack::reach::APPEARANCE_RADIUS,
                 Vec3::ZERO,
                 Vec3::Y,
                 Vec3::new(9.0, 0.0, 0.0)
@@ -1567,7 +1567,7 @@ mod tests {
         assert!(near(spot(Vec3::ZERO), Vec3::new(1.5, 0.0, 0.0)));
 
         // Through the start: the speaker's PerSpace 0.6 and a radius of 1.0 put the spot 1.6 out.
-        let out = 1.0 + crate::game::combat::attack::APPEARANCE_RADIUS;
+        let out = 1.0 + crate::game::combat::attack::reach::APPEARANCE_RADIUS;
         for (orientation, expected) in [
             (Vec3::new(0.0, -3.0, 0.0), Vec2::new(0.0, 3.0 - out)),
             (Vec3::new(0.0, -3.0, 4.0), Vec2::new(0.0, 3.0 - 0.6 * out)),
@@ -1602,7 +1602,7 @@ mod tests {
         );
         let range = host.carrying.searching.as_ref().map(|s| s.range);
         assert!(
-            range.is_none_or(|r| r == (crate::game::combat::attack::APPEARANCE_RADIUS, 0.0)),
+            range.is_none_or(|r| r == (crate::game::combat::attack::reach::APPEARANCE_RADIUS, 0.0)),
             "{range:?}"
         );
     }
@@ -2786,7 +2786,7 @@ mod tests {
             *self.jump_asked.borrow_mut() = Some((at, reach, reachable, discs));
             self.landing
         }
-        fn sees(&self, _: Option<crate::game::combat::attack::SightRay>, _: u32) -> bool {
+        fn sees(&self, _: Option<crate::game::combat::attack::line_of_sight::SightRay>, _: u32) -> bool {
             true
         }
         fn views(&self, _: &World, _: u32, _: u32) -> bool {
@@ -3221,13 +3221,16 @@ mod tests {
 
         let (mut w, c) = turning_to(vec![Vec3::X]);
         w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
-            flags: crate::game::combat::attack::FLAG_TURN_DISABLED,
+            flags: crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED,
             ..crate::game::effects::EffectData::default()
         });
         step(&mut w, &mut Bare::default(), c, 0.0);
         assert_eq!(
             ends(&mut w, c),
-            [(crate::game::commands::TURN, crate::game::combat::attack::TURN_DISABLED)]
+            [(
+                crate::game::commands::TURN,
+                crate::game::combat::attack::turn_toward::TURN_DISABLED
+            )]
         );
     }
 
@@ -3845,7 +3848,7 @@ mod tests {
     fn approach_melee_0x007aa560_a_later_run_with_movement_disabled_fails_minus_8() {
         let (mut w, c, _, mut host, mut grid, now) = use_walking();
         w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
-            flags: crate::game::combat::attack::FLAG_MOVEMENT_DISABLED,
+            flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
             ..crate::game::effects::EffectData::default()
         });
         step_on(&mut w, &mut host, c, now, &mut grid);
@@ -3854,7 +3857,7 @@ mod tests {
             ended(&mut w, c),
             [(
                 crate::game::commands::USE_OBJECT,
-                crate::game::combat::attack::TURN_DISABLED
+                crate::game::combat::attack::turn_toward::TURN_DISABLED
             )]
         );
     }
@@ -4087,7 +4090,7 @@ mod tests {
     fn approach_melee_0x007aa560_the_first_run_does_not_test_movement_disabled() {
         let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
         w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
-            flags: crate::game::combat::attack::FLAG_MOVEMENT_DISABLED,
+            flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
             ..crate::game::effects::EffectData::default()
         });
         let mut host = Bare {
@@ -4306,7 +4309,7 @@ mod tests {
             ..Bare::default()
         };
         step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
-        let space = crate::game::combat::attack::per_space(&Functions::new(&mut w), c);
+        let space = crate::game::combat::attack::reach::per_space(&Functions::new(&mut w), c);
         assert_eq!(host.asked_radius.get(), Some(space));
     }
 

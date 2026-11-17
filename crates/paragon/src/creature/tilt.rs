@@ -83,7 +83,7 @@ impl Default for Body {
 }
 
 /// The appearance row's tilt limits and precision (the appearance cache's +0xA8, +0xAC, +0xB0, 0x006A7570), with its personal
-/// space (`CCCreature::PersonalSpace` 0x006A21A0, the calls at 0x006A76D4 and 0x006A771E: [`paragon_core::game::combat::attack::per_space_of`]). The
+/// space (`CCCreature::PersonalSpace` 0x006A21A0, the calls at 0x006A76D4 and 0x006A771E: [`paragon_core::game::combat::attack::reach::per_space_of`]). The
 /// height is the creature's own, by its gender's column, and is set where the target is found ([`height`]).
 fn params(install: &daolib_sys::Index, data: &InstallData, row: i32) -> Params {
     let cell = |column: &str| {
@@ -97,7 +97,7 @@ fn params(install: &daolib_sys::Index, data: &InstallData, row: i32) -> Params {
         pitch: cell("TerrainFollowPitch"),
         roll: cell("TerrainFollowRoll"),
         precision: cell("TerrainFollowPrecision") as i32,
-        space: paragon_core::game::combat::attack::per_space_of(Some(data), row),
+        space: paragon_core::game::combat::attack::reach::per_space_of(Some(data), row),
         height: 0.0,
     }
 }

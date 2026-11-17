@@ -416,7 +416,7 @@ mod tests {
         let data: Option<&dyn crate::world::game::Data> = Some(&Rows);
         let probes = |w: &World, id: u32| {
             let p = Params {
-                space: crate::game::combat::attack::per_space_of(data, w.get(id).unwrap().appearance),
+                space: crate::game::combat::attack::reach::per_space_of(data, w.get(id).unwrap().appearance),
                 height: crate::world::objects::get_height(w, data, id, true),
                 ..Params::default()
             };
@@ -443,7 +443,7 @@ mod tests {
         );
         let bare = w.add(ObjectType::Creature, "bare", "bare", area, Vec3::ZERO);
         w.get_mut(bare).unwrap().appearance = 99;
-        let r = crate::game::combat::attack::APPEARANCE_RADIUS;
+        let r = crate::game::combat::attack::reach::APPEARANCE_RADIUS;
         assert_eq!(
             probes(&w, bare),
             [Vec3::new(0.0, r, 2.0 + 1.8), Vec3::new(0.0, -r, 2.0 + 1.8)]

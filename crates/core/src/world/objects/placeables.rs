@@ -4325,8 +4325,11 @@ mod placeable_rule_tests {
         assert_eq!(super::DOOR_OPEN_MASK, 1);
         let open = super::set_collision_blocking(false, 0x8100_0004);
         assert_eq!(open & crate::ai::movement::controller::MOVE_MASK, 0);
-        assert_eq!(open & crate::game::combat::attack::CREATURE_SIGHT_MASK, 0);
-        assert_eq!(open & crate::game::combat::attack::ARROW_MASK, 0);
+        assert_eq!(
+            open & crate::game::combat::attack::line_of_sight::CREATURE_SIGHT_MASK,
+            0
+        );
+        assert_eq!(open & crate::game::combat::projectile::ARROW_MASK, 0);
     }
 
     /// Opening then closing gives the shapes their own mask back: the mask follows the state of the last call alone.

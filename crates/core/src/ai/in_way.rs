@@ -133,7 +133,7 @@ pub enum Verdict {
 
 /// A creature's stamp radius, what 0x0073F230 reads at `[[c+0xA40]+0x10]+4`: max(0.6 x PerSpace, 0.1) (0x00A62730).
 fn radius(f: &Functions<'_>, o: u32) -> f32 {
-    (0.6 * crate::game::combat::attack::per_space(f, o)).max(0.1)
+    (0.6 * crate::game::combat::attack::reach::per_space(f, o)).max(0.1)
 }
 
 /// The point of the line through `a` and `b` nearest `p`: `Geometry::ProjectOnLine` (0x004EE610), t not clamped.
@@ -286,7 +286,7 @@ pub fn near(f: &Functions<'_>, mover: u32, view: &dyn Fn(&World, u32, u32) -> bo
     if !view(f.world, mover, mover) {
         return Vec::new();
     }
-    let reach = crate::game::combat::attack::per_space(f, mover) + NEAR_PAD;
+    let reach = crate::game::combat::attack::reach::per_space(f, mover) + NEAR_PAD;
     // The query is made with the mask of the room at the mover's place (`RoomAt` of +0x120, its +0x278, 0x0073F156).
     let query = f
         .data
@@ -375,9 +375,10 @@ fn push(
     };
     let p = project_on_line(at, probe, there);
     let away = ((there - p).normalized() + (there - at).normalized()).normalized();
-    let spaces = crate::game::combat::attack::per_space(f, mover) + crate::game::combat::attack::per_space(f, b);
+    let spaces =
+        crate::game::combat::attack::reach::per_space(f, mover) + crate::game::combat::attack::reach::per_space(f, b);
     let spot = p + (away * spaces);
-    let reach = PUSH_REACH * crate::game::combat::attack::per_space(f, b);
+    let reach = PUSH_REACH * crate::game::combat::attack::reach::per_space(f, b);
     let probe_b = f.safe_probe(b, false);
     let Some(Some(found)) = f.data.and_then(|d| d.snap_location(spot, reach, None, &probe_b)) else {
         return false;
@@ -1390,7 +1391,7 @@ mod tests {
     #[test]
     fn objects_near_creature_0x0073f0e0_the_sphere_is_the_walkers_reach_inclusive() {
         let (mut world, a) = walker_world();
-        let reach = crate::game::combat::attack::per_space_of(None, 0) + NEAR_PAD;
+        let reach = crate::game::combat::attack::reach::per_space_of(None, 0) + NEAR_PAD;
         let edge = creature(&mut world, Vec3::new(0.0, reach, 0.0));
         let past = creature(&mut world, Vec3::new(0.0, -(reach + 0.01), 0.0));
         // 3-D: the height counts.

@@ -1354,17 +1354,15 @@ mod animation_tests {
     mod paired_animation {
         use crate::ai::movement::MANUAL_PLACEMENT;
         use crate::animation::sync_align::{ATTACKER_ATTACH_EVENT, HOOK_ID, SyncRequest, VICTIM_ATTACH_EVENT};
+        use crate::game::combat::attack::reach::ranged_spaces;
+        use crate::game::commands::CommandData;
+        use crate::game::commands::DEATHBLOW;
         use crate::math::Quat;
         use crate::math::Vec3;
+        use crate::scripting::commands::Functions;
         use crate::test_support::{creature, world};
-        use crate::{
-            game::{
-                combat::attack::ranged_spaces,
-                commands::{CommandData, DEATHBLOW},
-            },
-            scripting::commands::Functions,
-            world::{World, game::Data},
-        };
+        use crate::world::World;
+        use crate::world::game::Data;
 
         /// Fixture: how close two floats of a test must be to be the same.
         const TOLERANCE: f32 = 1e-5;

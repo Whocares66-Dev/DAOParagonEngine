@@ -2376,7 +2376,7 @@ mod clear_transition_tests {
             Vec3::ZERO,
             paragon_core::math::Vec3::Y,
             Vec3::X,
-            paragon_core::game::combat::attack::LUNGE_MS,
+            paragon_core::game::combat::attack::swing::LUNGE_MS,
             RATE,
         );
         match row {

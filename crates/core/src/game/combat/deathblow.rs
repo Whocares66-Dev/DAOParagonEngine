@@ -10,7 +10,7 @@
 //!   the command's flag 1 is set (`CDataArrays::SetFlag(1, 1)` at 0x0074644D) to say so. No cast added: none of it.
 //! - **The placement** (0x0074606F, 0x00746180): a script's type of 19 to 23 is placement type - 18 (whatever the target); an
 //!   automatic choice's is `max(FindDeathblowSyncPlacement, 1)` for a target whose ValidDeathBlows is 2, else 0
-//!   ([`crate::game::combat::attack::deathblow_choice`]).
+//!   ([`crate::game::combat::attack::deathblow_start::deathblow_choice`]).
 //! - **The controller**: the cast is added with its flag 5 set (`push 1` at 0x007463E7, AddPlayAnimationSubAction's fifth
 //!   argument), so `PlayAnimation` (0x007A4390) takes the creature's controller interaction count down by one at its first run
 //!   (`AdjustControllerInteractionCount(0)` 0x006A0E30, at 0x007A462F) and up by one once the clip has run out (its int 6, unset,
@@ -137,11 +137,11 @@ pub enum DeathblowStarted {
     NotHumanoid,
     /// The main hand's class refused the blow (0x00745F3D), after the movement controller's state 0 (the host's) and the
     /// temporary trees taken off.
-    Refused(crate::game::combat::attack::DeathblowChoice),
+    Refused(crate::game::combat::attack::deathblow_start::DeathblowChoice),
     /// The blow is under way: its choice, the cast's animation row (107 for no row, 0x00746300, else the row's CastAnim,
     /// `GetDeathAnimation(row, 0, 1)` 0x005CA740 at 0x0074630F) and the cast's placement for a victim.
     Begun {
-        choice: crate::game::combat::attack::DeathblowChoice,
+        choice: crate::game::combat::attack::deathblow_start::DeathblowChoice,
         cast: i32,
         placed: Option<crate::game::sync::Placement>,
     },
@@ -158,7 +158,7 @@ fn appearance_of(world: &World, id: u32, look: Option<i32>) -> Option<i32> {
 /// - an attacker that is no creature (its slot 0x10 null, `JZ` at 0x00745EA7) or no combat humanoid (0x00745EB6) starts
 ///   nothing;
 /// - its temporary trees are taken off (`RemoveTemporaryAnimationTrees` 0x006B5D00 at 0x00745EF9), then the row, the placement
-///   and the victim chosen ([`crate::game::combat::attack::deathblow_choice`]); a refused one ends there;
+///   and the victim chosen ([`crate::game::combat::attack::deathblow_start::deathblow_choice`]); a refused one ends there;
 /// - the record's dwarf offset back to 1.0 where it has one (0x0074618F), victim or not;
 /// - with a victim: its death ([`Functions::deathblow_death`], 0x007461A6-0x00746234), and where its apr_base row names a sync
 ///   tree (`GetSyncTreeName` 0x006A51C0 at 0x0074625D) the attacker is lent it: sub-action 5 at the front (0x007462C7) applying it
@@ -176,11 +176,11 @@ pub fn deathblow_start(
         .get(attacker)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     let attacker_apr = appearance_of(f.world, attacker, host.attacker_look);
-    if !creature || !crate::game::combat::attack::combat_humanoid_look(f, attacker_apr.unwrap_or(0)) {
+    if !creature || !crate::game::combat::attack::deathblow_start::combat_humanoid_look(f, attacker_apr.unwrap_or(0)) {
         return DeathblowStarted::NotHumanoid;
     }
     f.world.remove_temporary_animation_trees(attacker);
-    let choice = crate::game::combat::attack::deathblow_choice(
+    let choice = crate::game::combat::attack::deathblow_start::deathblow_choice(
         f,
         attacker,
         target,
@@ -191,7 +191,7 @@ pub fn deathblow_start(
         host.target_playing,
         host.rand,
     );
-    if choice.row == crate::game::combat::attack::DEATHBLOW_REFUSED {
+    if choice.row == crate::game::combat::attack::deathblow_start::DEATHBLOW_REFUSED {
         return DeathblowStarted::Refused(choice);
     }
     // The record's dwarf offset: 1.0 (0x0074618F, the store of the float 1.0 at the record's +0x14).
@@ -251,7 +251,7 @@ pub fn deathblow_bind(
     target_appearance: Option<i32>,
 ) -> Option<crate::game::sync::Placement> {
     f.world.sync_bind(attacker, target);
-    let spaces = crate::game::combat::attack::ranged_spaces(f, attacker, target);
+    let spaces = crate::game::combat::attack::reach::ranged_spaces(f, attacker, target);
     let request = crate::game::sync::deathblow_request(target, placement, target_appearance, spaces);
     let placed = f
         .data
@@ -300,7 +300,7 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::combat::attack::script_placement;
+    use crate::game::combat::attack::deathblow_start::script_placement;
     use crate::game::commands::{CLEARED, SUCCESSFUL};
     use crate::math::Vec2;
     use crate::math::Vec3;
@@ -428,7 +428,7 @@ mod tests {
                 _ => {}
             }
             let one = i32::from(matches!(column, "PiercingType" | "WeaponWield"));
-            (table == crate::game::combat::attack::TABLE_SYNC_DEATH && row == 1).then_some(one)
+            (table == crate::game::combat::attack::deathblow_start::TABLE_SYNC_DEATH && row == 1).then_some(one)
         }
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
             None
@@ -438,7 +438,7 @@ mod tests {
                 .then(|| "combat_humanoid".into())
         }
         fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-            (table == crate::game::combat::attack::TABLE_SYNC_DEATH).then_some(2)
+            (table == crate::game::combat::attack::deathblow_start::TABLE_SYNC_DEATH).then_some(2)
         }
     }
 
@@ -448,7 +448,7 @@ mod tests {
         kind: i32,
         playing: Option<i32>,
         no_target: bool,
-    ) -> crate::game::combat::attack::DeathblowChoice {
+    ) -> crate::game::combat::attack::deathblow_start::DeathblowChoice {
         let mut w = World::default();
         let a = attacker(&mut w);
         let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(1.0, 0.0, 0.0));
@@ -465,7 +465,17 @@ mod tests {
         };
         let mut f = Functions::new(&mut w);
         f.data = Some(&Rows);
-        crate::game::combat::attack::deathblow_choice(&f, a, target, kind, true, Some((1, 1)), None, playing, &mut || 0)
+        crate::game::combat::attack::deathblow_start::deathblow_choice(
+            &f,
+            a,
+            target,
+            kind,
+            true,
+            Some((1, 1)),
+            None,
+            playing,
+            &mut || 0,
+        )
     }
 
     /// The automatic choice's guard (0x00745F54-0x00745F68, the disassembly): a target busy with a static command other than
@@ -514,8 +524,17 @@ mod tests {
             }
             let mut f = Functions::new(&mut w);
             f.data = Some(&Rows);
-            let c =
-                crate::game::combat::attack::deathblow_choice(&f, a, t, 0, true, Some((1, 1)), None, None, &mut || 0);
+            let c = crate::game::combat::attack::deathblow_start::deathblow_choice(
+                &f,
+                a,
+                t,
+                0,
+                true,
+                Some((1, 1)),
+                None,
+                None,
+                &mut || 0,
+            );
             (c.row, c.victim.is_some())
         };
         assert_eq!(with(true, false), (0, true));
@@ -547,12 +566,22 @@ mod tests {
             w.get_mut(t).unwrap().appearance = 1;
             let mut f = Functions::new(&mut w);
             f.data = Some(&Rows);
-            crate::game::combat::attack::deathblow_choice(&f, a, t, 0, true, Some((1, 1)), None, None, &mut || 0)
+            crate::game::combat::attack::deathblow_start::deathblow_choice(
+                &f,
+                a,
+                t,
+                0,
+                true,
+                Some((1, 1)),
+                None,
+                None,
+                &mut || 0,
+            )
         };
         let refused = held(true);
         assert_eq!(
             (refused.row, refused.victim),
-            (crate::game::combat::attack::DEATHBLOW_REFUSED, None)
+            (crate::game::combat::attack::deathblow_start::DEATHBLOW_REFUSED, None)
         );
         assert_eq!(held(false).row, 1);
     }
@@ -840,7 +869,9 @@ mod tests {
 
     impl crate::world::game::Data for Kit {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == crate::game::combat::attack::TABLE_SYNC_DEATH && column == "CastAnim" && row == SPOT_ROW)
+            (table == crate::game::combat::attack::deathblow_start::TABLE_SYNC_DEATH
+                && column == "CastAnim"
+                && row == SPOT_ROW)
                 .then_some(SPOT_CAST)
         }
         fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
@@ -907,7 +938,7 @@ mod tests {
     fn begun(
         s: DeathblowStarted,
     ) -> (
-        crate::game::combat::attack::DeathblowChoice,
+        crate::game::combat::attack::deathblow_start::DeathblowChoice,
         i32,
         Option<crate::game::sync::Placement>,
     ) {
@@ -1026,7 +1057,7 @@ mod tests {
         let (a, t) = pair(&mut w, HUMAN, OGRE);
         let refused = start(&mut w, a, t, 0, NO_CLASS);
         assert!(
-            matches!(refused, DeathblowStarted::Refused(c) if c.row == crate::game::combat::attack::DEATHBLOW_REFUSED)
+            matches!(refused, DeathblowStarted::Refused(c) if c.row == crate::game::combat::attack::deathblow_start::DEATHBLOW_REFUSED)
         );
         assert!(deaths(&w, t).is_empty());
         assert!(w.get(a).unwrap().creature.tree_orders.is_empty());

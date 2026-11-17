@@ -63,7 +63,8 @@ use crate::math::{Quat, Vec2, Vec3};
 use crate::world::objects::shapes::touches_edge;
 use std::collections::HashMap;
 
-use crate::game::combat::attack::{MELEE_REACH, per_space};
+use crate::game::combat::attack::reach::MELEE_REACH;
+use crate::game::combat::attack::reach::per_space;
 use crate::game::combat::hostile_to;
 use crate::game::commands::{ATTACK, USE_ABILITY};
 use crate::scripting::commands::Functions;
@@ -559,7 +560,7 @@ pub(crate) fn ring_geoms(f: &Functions<'_>, target: u32) -> Vec<Geom> {
 /// position, overridden by the centre of the first ring in the order of `|from - centre| - radius` (`MeleeRings::NearestUsableRing` `0x007CC1A0`, the sort
 /// `0x007CBCA0`, as [`melee_ring_spot`]'s) whose disabled arc is under 360 (`MeleeRing::ArcLength` `0x007CAD50`, as `0x007CC2B0`'s); the position
 /// where none is usable. One source with the rings the approach claims. A placeable's slot 29 is its own
-/// (`CCPlaceable::GetStrikePoint` 0x0074D580, [`crate::game::combat::attack::placeable_strike_point`]); every other object
+/// (`CCPlaceable::GetStrikePoint` 0x0074D580, [`crate::game::combat::attack::line_of_sight::placeable_strike_point`]); every other object
 /// keeps the base `CCObject::GetStrikePoint` (0x0069A090): its position (+0x120..+0x128), whatever `from` is.
 pub fn striking_point(f: &Functions<'_>, target: u32, from: Vec3) -> Vec3 {
     let Some(t) = f.world.get(target) else {
@@ -569,7 +570,9 @@ pub fn striking_point(f: &Functions<'_>, target: u32, from: Vec3) -> Vec3 {
         crate::world::state::object::ObjectType::Creature => {
             nearest_usable_ring(f, target, from).map_or(t.position, |(centre, _)| centre)
         }
-        crate::world::state::object::ObjectType::Placeable => crate::game::combat::attack::placeable_strike_point(t),
+        crate::world::state::object::ObjectType::Placeable => {
+            crate::game::combat::attack::line_of_sight::placeable_strike_point(t)
+        }
         _ => t.position,
     }
 }
@@ -1312,7 +1315,8 @@ pub fn in_melee_reach(f: &Functions<'_>, attacker: u32, target: u32, place: Vec2
     };
     let (a, t) = (a.position, t.position);
     let centres = a.distance(t);
-    centres <= crate::game::combat::attack::reach(f, attacker, target) && within_band(a.xy(), place, MELEE_REACH, 0.0)
+    centres <= crate::game::combat::attack::reach::reach(f, attacker, target)
+        && within_band(a.xy(), place, MELEE_REACH, 0.0)
 }
 
 /// Lets go of the places whose holders are gone, dead, or no longer attacking (or using an ability
@@ -3280,7 +3284,7 @@ mod tests {
         let near = creature(&mut world, Vec3::new(1.85, 0.0, 0.0));
         let far = creature(&mut world, Vec3::new(1.95, 0.0, 0.0));
         let f = crate::world::game::human_spaces(&mut world);
-        let reach = 0.35 + 0.35 + crate::game::combat::attack::MELEE_REACH;
+        let reach = 0.35 + 0.35 + crate::game::combat::attack::reach::MELEE_REACH;
         assert!(1.85 < reach && reach < 1.95);
         assert!(in_melee_reach(&f, near, target, Vec2::new(1.85, 0.0)));
         assert!(!in_melee_reach(&f, far, target, Vec2::new(1.95, 0.0)));

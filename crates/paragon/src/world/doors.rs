@@ -485,7 +485,7 @@ pub fn use_spot(
         personal_space,
         interact,
         door,
-        area_transition: paragon_core::game::combat::attack::has_los_mask(target),
+        area_transition: paragon_core::game::combat::attack::line_of_sight::has_los_mask(target),
         retry,
         circle: paragon_core::world::doors::use_circle_radius(Some(&data), target, personal_space),
     };
@@ -497,12 +497,15 @@ pub fn use_spot(
         .unwrap_or(0);
     // Combat::LineOfSight (0x0067C750) from a spot to the placeable, the spot given as its start (0x0074F240 with the spot's
     // ground height, `GetGridHeightAt`; the walk grid's cell height): raised by the user's `GetHeight(1)` (`eye`, the head
-    // node's height, 1.75 with none: 0x006A1A30, 0x006A1AF6, `paragon_core::game::combat::attack::head_height`) to the placeable's slot 29 point
-    // (`CCPlaceable::GetStrikePoint` 0x0074D580), mask 4 or 0x24 for an area transition (`paragon_core::game::combat::attack::sight_ray_from`).
+    // node's height, 1.75 with none: 0x006A1A30, 0x006A1AF6, `paragon_core::game::combat::attack::line_of_sight::head_height`) to the placeable's slot 29 point
+    // (`CCPlaceable::GetStrikePoint` 0x0074D580), mask 4 or 0x24 for an area transition (`paragon_core::game::combat::attack::line_of_sight::sight_ray_from`).
     let sees = |p: paragon_core::math::Vec2| {
         let Some(ground) = ground else { return true };
         let (row, column) = grid.cell_of(p);
-        let ray = paragon_core::game::combat::attack::sight_ray_from(p.extend(grid.height(row, column) + eye), target);
+        let ray = paragon_core::game::combat::attack::line_of_sight::sight_ray_from(
+            p.extend(grid.height(row, column) + eye),
+            target,
+        );
         ground.attack_sight(
             ray.from.to_array(),
             ray.to.to_array(),
@@ -708,7 +711,7 @@ mod tests {
             None,
             from.extend(stairs.at.z),
             0.35,
-            paragon_core::game::combat::attack::DEFAULT_HEAD,
+            paragon_core::game::combat::attack::line_of_sight::DEFAULT_HEAD,
             false,
             &paragon_core::world::placement::SafeProbe::default(),
         )
@@ -773,7 +776,10 @@ mod tests {
                     1_000_000 + id as u32,
                     paragon_core::ai::pathfinding::CreatureStamp {
                         position: c.at.truncate().core(),
-                        personal_space: paragon_core::game::combat::attack::per_space_of(Some(&data), appearance),
+                        personal_space: paragon_core::game::combat::attack::reach::per_space_of(
+                            Some(&data),
+                            appearance,
+                        ),
                         ghost: false,
                         soft: false,
                     },
@@ -825,7 +831,7 @@ mod tests {
                 ground.as_ref(),
                 from.extend(0.0),
                 0.35,
-                paragon_core::game::combat::attack::DEFAULT_HEAD,
+                paragon_core::game::combat::attack::line_of_sight::DEFAULT_HEAD,
                 retry,
                 &paragon_core::world::placement::SafeProbe::default(),
             )
@@ -1309,7 +1315,7 @@ mod tests {
             ground.as_ref(),
             user,
             0.35,
-            paragon_core::game::combat::attack::DEFAULT_HEAD,
+            paragon_core::game::combat::attack::line_of_sight::DEFAULT_HEAD,
             false,
             &paragon_core::world::placement::SafeProbe::default(),
         )
