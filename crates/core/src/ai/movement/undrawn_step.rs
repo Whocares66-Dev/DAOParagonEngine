@@ -182,7 +182,7 @@ impl<N> MovementController<N> {
         if self.stop_over(DRAWN, CLIP_HELD) {
             self.end_stop(DRAWN, CLIP_HELD);
         } else {
-            self.end_turn_when_faced(DRAWN, CLIP_HELD);
+            self.end_turn_when_faced(DRAWN, CLIP_HELD, self.orientation);
         }
     }
 }

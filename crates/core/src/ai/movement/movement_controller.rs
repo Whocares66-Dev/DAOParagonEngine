@@ -746,16 +746,37 @@ impl<N> MovementController<N> {
         aim.or_else(|| (self.desired_facing != Vec3::ZERO).then_some(self.desired_facing))
     }
 
+    /// The facing the frame's turn leaves (`TurnTowardMovement` 0x00A63B20 on the frame's orientation, +0x10 of the
+    /// `MoveUpdateFrame`), where `MovementController::Update` (0x00A644E0) turns: in states 3 and 4 at once; in states 1 and 2
+    /// at the end of `StepPosition` (0x00A63D50) for a driven controller (+0xF4) or of `FollowPath` (0x00A64350, called only
+    /// for a path with points, `GetPathPointCount`); none in state 0. Toward [`Self::turn_target`] of `aim` by the fast turn
+    /// for the frame's `ms`.
+    ///
+    /// The turn goes to the frame, not to [`Self::orientation`]: the controller's own facing (+0xA0) is the copy the update
+    /// made at its head, which the anim input carries for the rest of the update (`PushAnimInput` 0x00A63520) and
+    /// `SetDesiredFacing` (0x00A638B0) compares with. The creature takes the frame's facing after the update
+    /// (`SetOrientation` 0x00694CE0 at 0x006BBA45, or the root motion's `AddRotation` at 0x006BBB2A while a clip is held).
+    pub fn frame_turn(&self, aim: Option<Vec3>, ms: i32) -> Option<Vec3> {
+        let turns = match self.motion {
+            Motion::Idle => false,
+            Motion::Stopping | Motion::Turning => true,
+            Motion::Moving => self.driven || !self.path.is_empty(),
+        };
+        let toward = self.turn_target(aim).filter(|_| turns)?;
+        Some(fast_turn(self.orientation, toward, ms))
+    }
+
     /// The standing turn's end (`MovementController::Update` 0x00A644E0, state 4, 0x00A645B3..0x00A645FD): with the desired
     /// facing zero (`IsZeroXYZ` 0x0062EA50) or faced within [`TURN_ANGLE`] (`Vector3::AngleBetween` 0x004D4C90 of the
-    /// orientation and +0x8C under the double at 0x00B596E0; a NaN angle goes on turning, the `JP` at 0x00A645DE), and the
-    /// controller free, `SetState(0)`; the ask is answered and dropped. Free is the same test `SetDesiredFacing` makes: the
-    /// byte +0x74 clear (`drawn`, 0x00A645E0), or no root-motion clip held (the anim controller's +0x10 null or its +0xC0 zero,
-    /// 0x00A645E6..0x00A645F7: `root_clip_held`). A creature not drawn ends its turn once faced, a clip held or not.
-    pub fn end_turn_when_faced(&mut self, drawn: bool, root_clip_held: bool) {
+    /// frame's orientation, `facing`, the one this frame's turn left ([`Self::frame_turn`]), and +0x8C under the double at
+    /// 0x00B596E0; a NaN angle goes on turning, the `JP` at 0x00A645DE), and the controller free, `SetState(0)`; the ask is
+    /// answered and dropped. Free is the same test `SetDesiredFacing` makes: the byte +0x74 clear (`drawn`, 0x00A645E0), or
+    /// no root-motion clip held (the anim controller's +0x10 null or its +0xC0 zero, 0x00A645E6..0x00A645F7:
+    /// `root_clip_held`). A creature not drawn ends its turn once faced, a clip held or not.
+    pub fn end_turn_when_faced(&mut self, drawn: bool, root_clip_held: bool, facing: Vec3) {
         if self.motion == Motion::Turning
             && (!drawn || !root_clip_held)
-            && (self.desired_facing == Vec3::ZERO || self.orientation.angle_between(self.desired_facing) < TURN_ANGLE)
+            && (self.desired_facing == Vec3::ZERO || facing.angle_between(self.desired_facing) < TURN_ANGLE)
         {
             self.set_state(Motion::Idle);
             self.turning = None;
@@ -2285,6 +2306,69 @@ mod steering_tests {
         }
     }
 
+    /// `MovementController::Update` (0x00A644E0): the frame's turn (`TurnTowardMovement` 0x00A63B20) goes to the frame's
+    /// orientation, before the anim controller's update; the anim input (`PushAnimInput` 0x00A63520) still carries the
+    /// facing the update copied at its head (+0xA0), and the standing turn's end (0x00A645B3) tests the turned one: a
+    /// creature two degrees short of the facing asked (more than the one-degree end) both turns and ends the turn in one
+    /// frame, its anim input facing where it stood.
+    #[test]
+    fn the_anim_input_carries_the_facing_the_update_began_with_and_a_turn_ends_by_the_frames() {
+        /// Fixture: a 30 Hz frame as the controller takes it, whole milliseconds.
+        const FRAME_MS: i32 = 33;
+        /// Fixture: the bearing the standing turn asks for, and the creature's, two degrees short of it.
+        const ASKED: f32 = 30.0;
+        const SHORT_OF_IT: f32 = 28.0;
+        const DRAWN: bool = true;
+        const NO_CLIP_HELD: bool = false;
+        let asked = Vec3::from_angle(ASKED);
+        let began = Vec3::from_angle(SHORT_OF_IT);
+        let mut walker = MovementController::<()> {
+            orientation: began,
+            desired_facing: asked,
+            motion: Motion::Turning,
+            ..Default::default()
+        };
+        let turned = walker.frame_turn(None, FRAME_MS).expect("state 4 turns");
+        assert!(turned.angle_between(asked) < TURN_ANGLE, "one frame's turn reaches it");
+        let input = walker.push_anim_input(true, 0.0, false).expect("an anim controller");
+        assert_eq!(input.facing, began, "the input's facing is the update's head's");
+        walker.end_turn_when_faced(DRAWN, NO_CLIP_HELD, turned);
+        assert_eq!(walker.motion, Motion::Idle, "ended by the frame's turned facing");
+    }
+
+    /// `Update` (0x00A644E0) calls `FollowPath` only for a path with points: a controller in state 1 whose path a retarget
+    /// dropped (`StopMovement(false)`, 0x006A9430), not driven, is not turned that frame; driven, `StepPosition` turns it;
+    /// stopping (3), it turns; idle, never.
+    #[test]
+    fn a_frame_turns_only_where_the_update_steps_or_stands_turning() {
+        /// Fixture: a 30 Hz frame as the controller takes it, whole milliseconds.
+        const FRAME_MS: i32 = 33;
+        let toward = Vec3::X;
+        let mut walker = MovementController::<()> {
+            desired_facing: toward,
+            motion: Motion::Moving,
+            ..Default::default()
+        };
+        assert_eq!(
+            walker.frame_turn(None, FRAME_MS),
+            None,
+            "moving with no path and no drive"
+        );
+        walker.driven = true;
+        assert!(
+            walker.frame_turn(None, FRAME_MS).is_some(),
+            "driven: StepPosition turns"
+        );
+        walker.driven = false;
+        walker.path = vec![Vec3::ZERO, Vec3::X];
+        assert!(walker.frame_turn(None, FRAME_MS).is_some(), "a path: FollowPath turns");
+        walker.path.clear();
+        walker.motion = Motion::Stopping;
+        assert!(walker.frame_turn(None, FRAME_MS).is_some(), "stopping turns");
+        walker.motion = Motion::Idle;
+        assert_eq!(walker.frame_turn(None, FRAME_MS), None);
+    }
+
     /// `SetDesiredDirection` (0x007A23C0) stores `Vector3::Normalized` (0x00451A30, called at 0x007A23D5) of what it is
     /// given at +0x7C: a longer direction is stored unit.
     #[test]
@@ -2503,15 +2587,15 @@ mod update_tests {
             ..Default::default()
         };
         let mut faced = turning(Vec3::from_angle(0.5));
-        faced.end_turn_when_faced(true, true);
+        faced.end_turn_when_faced(true, true, faced.orientation);
         assert_eq!(faced.motion, Motion::Turning, "a clip held");
-        faced.end_turn_when_faced(true, false);
+        faced.end_turn_when_faced(true, false, faced.orientation);
         assert_eq!((faced.motion, faced.turning), (Motion::Idle, None));
         let mut off = turning(Vec3::X);
-        off.end_turn_when_faced(true, false);
+        off.end_turn_when_faced(true, false, off.orientation);
         assert_eq!(off.motion, Motion::Turning);
         let mut none = turning(Vec3::ZERO);
-        none.end_turn_when_faced(true, false);
+        none.end_turn_when_faced(true, false, none.orientation);
         assert_eq!(none.motion, Motion::Idle);
     }
 
@@ -2596,12 +2680,12 @@ mod update_tests {
             ..Default::default()
         };
         let mut not_drawn = turning();
-        not_drawn.end_turn_when_faced(false, true);
+        not_drawn.end_turn_when_faced(false, true, not_drawn.orientation);
         assert_eq!((not_drawn.motion, not_drawn.turning), (Motion::Idle, None));
         let mut drawn = turning();
-        drawn.end_turn_when_faced(true, true);
+        drawn.end_turn_when_faced(true, true, drawn.orientation);
         assert_eq!(drawn.motion, Motion::Turning);
-        drawn.end_turn_when_faced(true, false);
+        drawn.end_turn_when_faced(true, false, drawn.orientation);
         assert_eq!(drawn.motion, Motion::Idle);
         // Off by more than TURN_ANGLE, no creature ends it.
         let mut off = MovementController::<()> {
@@ -2609,7 +2693,7 @@ mod update_tests {
             desired_facing: Vec3::X,
             ..Default::default()
         };
-        off.end_turn_when_faced(false, false);
+        off.end_turn_when_faced(false, false, off.orientation);
         assert_eq!(off.motion, Motion::Turning);
     }
 
@@ -2626,7 +2710,7 @@ mod update_tests {
             move_target: Some(7),
             ..Default::default()
         };
-        turned.end_turn_when_faced(false, false);
+        turned.end_turn_when_faced(false, false, turned.orientation);
         assert_eq!(turned.motion, Motion::Idle);
         assert_eq!(
             (turned.speed, turned.target_speed, turned.driven, turned.move_target),

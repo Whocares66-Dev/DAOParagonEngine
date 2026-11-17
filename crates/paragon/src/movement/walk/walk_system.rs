@@ -14,7 +14,7 @@ use crate::vector::ToGlam;
 use crate::world::level::{ClipTree, Install, Walker};
 use bevy::prelude::*;
 use paragon_core::ai::movement::transition::{
-    EndsIn, Held, Kind, NoMotion, TurnClip, end_transition, enter_turn_in_place, fast_turn, restarts_start, turn_row,
+    EndsIn, Held, Kind, NoMotion, TurnClip, end_transition, enter_turn_in_place, restarts_start, turn_row,
 };
 use paragon_core::ai::movement::{
     FollowPathInput, Motion, MoveFlags, MoveShare, compute_move_flags, controller_ms, follow_path, move_rate,
@@ -45,9 +45,10 @@ pub(super) fn reached_walker<'a>(
 /// - its speed eases toward its walking or running speed (apr_base's Game_WalkSpeed, Game_RunSpeed) at 8 m/s², jumps to
 ///   it when the way turns against the way it was going, and while a start clip plays (`UpdateSpeed` 0x00A635D0); it is
 ///   0 at once when it stops;
-/// - its facing turns by the fast turn (`TurnTowardMovement` 0x00A63B20, [`fast_turn`]) in every state but idle: toward
-///   its way, toward the way it was going while it stops, toward the facing asked while it stands turning; a model looks
-///   along its +y at a facing of 0;
+/// - its facing turns by the fast turn (`TurnTowardMovement` 0x00A63B20, core's `frame_turn`) in every state but idle and in
+///   a move only while it has a way: toward its way, toward the way it was going while it stops, toward the facing asked
+///   while it stands turning; the anim controller reads the facing the frame began with; a model looks along its +y at a
+///   facing of 0;
 /// - a run set off from a standstill out of combat plays its start clip (`EnterStart` 0x00A6AE30), begun again for the
 ///   run's when the target speed turns to a run's in the clip's first quarter second (`UpdateMotion` 0x00A6BD80); a run's
 ///   path ending plays the stop clip its clips last named (`FollowPath` 0x00A64350, `EnterStop` 0x00A6AD50), forgotten
@@ -478,6 +479,23 @@ pub(super) fn walk(
             }
         }
 
+        // The frame's turn, at the end of `FollowPath` (0x00A644C4) or `StepPosition` (0x00A63DF4), or for a stop or a standing
+        // turn at the update's head (core's `frame_turn`): toward the way, toward the way it was going while it stops, toward
+        // the facing asked while it turns. It goes to the frame, which the creature takes after the update; the anim
+        // controller's update below reads the facing the update began with.
+        let aim = walker.move_target.filter(|_| strafe.is_some()).map(|target| {
+            let f = paragon_core::scripting::commands::Functions::new(&mut script.bypass_change_detection().0);
+            // The frame's position, which the step has written its target to before the turn is called with the frame
+            // (`StepPosition` 0x00A63DD1 then 0x00A63DF4, `FollowPath` 0x00A64476 then 0x00A644C4); a frame with no step has
+            // the creature's.
+            let from = next.extend(at.translation.z).core();
+            paragon_core::ai::strafe::direction_to_target(from, paragon_core::ai::strafe::aim_point(&f, target, from))
+        });
+        // `TurnTowardMovement` (0x00A63B20) with a move target faces `DirectionToTarget` (0x00A63770: the target's strike point
+        // from the frame's position), whichever way it steps; else the desired facing (+0x8C), which `FollowPath` set from the
+        // blended heading, the drive from its facing and the standing ask from the facing asked.
+        let turned = walker.frame_turn(aim, ms);
+
         // The anim controller's `UpdateMotion` (0x00A6BD80), run by its `Update` (0x00A6BF00) after the step with a motion bit
         // in the flags: in state 1 or 2, the speed above 0 (`ComputeMoveFlags` 0x00A6A0B0). Each start reads the move
         // direction the step has just left (core's `start_clip`).
@@ -598,57 +616,11 @@ pub(super) fn walk(
             }
         }
 
-        // The facing, by the fast turn in every state but idle: toward the way, toward the way it was going while it
-        // stops, toward the facing asked while it turns. While a clip holds the creature, the turn is handed to its root
-        // motion (used where the clip has no turn of its own).
-        let aim = walker.move_target.filter(|_| strafe.is_some()).map(|target| {
-            let f = paragon_core::scripting::commands::Functions::new(&mut script.bypass_change_detection().0);
-            // The frame's position, which the step has written its target to before the turn is called with the frame
-            // (`StepPosition` 0x00A63DD1 then 0x00A63DF4, `FollowPath` 0x00A64476 then 0x00A644C4); a frame with no step has
-            // the creature's.
-            let from = next.extend(at.translation.z).core();
-            paragon_core::ai::strafe::direction_to_target(from, paragon_core::ai::strafe::aim_point(&f, target, from))
-        });
-        // `TurnTowardMovement` (0x00A63B20) with a move target faces `DirectionToTarget` (0x00A63770: the target's strike point
-        // from the frame's position), whichever way it steps; else the desired facing (+0x8C), which `FollowPath` set from the
-        // blended heading, the drive from its facing and the standing ask from the facing asked.
-        let toward = walker.turn_target(aim);
-        let held_now = root.is_some() || began;
-        if let Some(target) = toward {
-            let turned = fast_turn(walker.orientation, target, ms);
-            match root.as_deref_mut().filter(|r| r.is_root_motion_clip_held()) {
-                // `UpdateMovement` (0x006BB890): with a root-motion clip held (0x006BBA22) the controller's turn goes to the
-                // root motion where the clip has no turn of its own (`HasGobYaw` 0x006BBA83, `AddRotation` 0x006BBB2A), the turn
-                // as an angle, the shorter way.
-                Some(root) => root.turn_by(paragon_core::math::angle::wrap_degrees(
-                    turned.to_angle() - walker.facing(),
-                    -paragon_core::math::angle::HALF_TURN,
-                    paragon_core::math::angle::HALF_TURN,
-                )),
-                // None held (none, or a lunge's): the controller's frame is the creature's orientation (`SetOrientation`
-                // 0x00694CE0, called at 0x006BBA45).
-                None if !began => {
-                    walker.orientation = turned;
-                    at.rotation = crate::vector::yaw_rotation(walker.orientation);
-                }
-                None => {}
-            }
-        } else if !moving
-            && matches!(walker.motion, Motion::Idle | Motion::Moving)
-            && !held_now
-            && object.is_some_and(|o| !script.0.is_frozen(o.0))
-        {
-            // A facing set at once while it stands, or while its walk is done and the state not yet (an attacker's turn to its
-            // target, attack.rs), is drawn too.
-            let facing = crate::vector::yaw_rotation(walker.orientation);
-            if at.rotation.angle_between(facing) > 1e-3 {
-                at.rotation = facing;
-            }
-        }
-        // A standing turn ends once faced, its clip done or the creature not drawn (`MovementController::Update`,
-        // 0x00A645B3..0x00A645FD). A clip begun this frame holds its root motion from the next.
+        // A standing turn ends once the frame's turn has faced it, its clip done or the creature not drawn
+        // (`MovementController::Update`, 0x00A645B3..0x00A645FD). A clip begun this frame holds its root motion from the next.
         let root_clip_held = began || root.as_deref().is_some_and(RootMotion::is_root_motion_clip_held);
-        walker.end_turn_when_faced(drawn, root_clip_held);
+        let frame_facing = turned.unwrap_or(walker.orientation);
+        walker.end_turn_when_faced(drawn, root_clip_held, frame_facing);
         // A stop ends once the anim controller has left its stop (mode 8, state 3 to 0), at once for a creature not drawn
         // (`MovementController::Update` 0x00A64575..0x00A645A1). Its `SetDesiredFacing` (0x00A645A1) makes its own test of the
         // root-motion clip held (0x00A6397A..0x00A63987): another clip's (a swing's) holds the turn off.
@@ -927,6 +899,39 @@ pub(super) fn walk(
             }
             if let Some(clips) = transitions.as_deref_mut() {
                 clips.set_shares(&shares);
+            }
+        }
+
+        // The creature takes the frame's facing after the update (`CCCreature::UpdateMovement` 0x006BB890). While a clip holds
+        // it, the turn is handed to its root motion (used where the clip has no turn of its own).
+        let held_now = root.is_some() || began;
+        if let Some(turned) = turned {
+            match root.as_deref_mut().filter(|r| r.is_root_motion_clip_held()) {
+                // With a root-motion clip held (0x006BBA22) the controller's turn goes to the root motion where the clip has
+                // no turn of its own (`HasGobYaw` 0x006BBA83, `AddRotation` 0x006BBB2A), the turn as an angle, the shorter way.
+                Some(root) => root.turn_by(paragon_core::math::angle::wrap_degrees(
+                    turned.to_angle() - walker.facing(),
+                    -paragon_core::math::angle::HALF_TURN,
+                    paragon_core::math::angle::HALF_TURN,
+                )),
+                // None held (none, or a lunge's): the frame's facing is the creature's orientation (`SetOrientation`
+                // 0x00694CE0, called at 0x006BBA45).
+                None if !began => {
+                    walker.orientation = turned;
+                    at.rotation = crate::vector::yaw_rotation(walker.orientation);
+                }
+                None => {}
+            }
+        } else if !moving
+            && matches!(walker.motion, Motion::Idle | Motion::Moving)
+            && !held_now
+            && object.is_some_and(|o| !script.0.is_frozen(o.0))
+        {
+            // A facing set at once while it stands, or while its walk is done and the state not yet (an attacker's turn to its
+            // target, attack.rs), is drawn too.
+            let facing = crate::vector::yaw_rotation(walker.orientation);
+            if at.rotation.angle_between(facing) > 1e-3 {
+                at.rotation = facing;
             }
         }
 
