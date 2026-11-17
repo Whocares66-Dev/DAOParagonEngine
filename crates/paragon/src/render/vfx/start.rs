@@ -487,11 +487,21 @@ pub(crate) fn start_effects(
     // makes the pictures of the effects it holds (0x00697830); nothing walks the held effects each frame, so neither does this.
     // The area shown: the one whose scene draws, its located effects with it.
     let area = seen.shown.0.unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
-    let applied: Vec<(u32, i32, i32)> = std::mem::take(&mut world.0.applied_visuals);
-    let stops: Vec<(u32, i32, bool)> = std::mem::take(&mut world.0.pictures.stops);
+    // What core has told of the effects' visuals since the last frame (`paragon_core::game::effects::visuals::Orders`),
+    // by kind: the visuals to make and keep, the ones to stop, and the instant effects' to play once.
+    let mut applied: Vec<(u32, i32, i32)> = Vec::new();
+    let mut stops: Vec<(u32, i32, bool)> = Vec::new();
+    let mut asked: Vec<(u32, paragon_core::game::effects::EffectData)> = Vec::new();
+    for order in world.0.visuals.take() {
+        use paragon_core::game::effects::visuals::Order;
+        match order {
+            Order::Show { holder, id, row } => applied.push((holder, id, row)),
+            Order::Stop { holder, id, immediate } => stops.push((holder, id, immediate)),
+            Order::PlayOnce { holder, effect } => asked.push((holder, *effect)),
+        }
+    }
     let actives: Vec<(u32, bool)> = std::mem::take(&mut world.0.pictures.activity);
     let removals: Vec<(u32, bool)> = std::mem::take(&mut world.0.vfx_removals);
-    let asked: Vec<_> = std::mem::take(&mut world.0.instant_visuals);
     let engine_placed: Vec<(u32, i32)> = std::mem::take(&mut world.0.vfx_places);
     let placed: Vec<u32> = seen.placed.iter().map(|o| o.0).collect();
     let rewielded: Vec<Entity> = seen
@@ -746,7 +756,7 @@ pub(crate) fn start_effects(
         // (0x0079E8A0) finds no owner (GetObjectById casts an area to null, CCArea's slot 6 0x004137B0), so never asks
         // its slot 0x10C for a target; the model load (0x007EA550) fails a CrustEffect row with no target
         // (0x007EA853) and the effect is removed at once (0x0079D9F0). The cones' visible crust is their
-        // EffectConeCasting's on the caster ([`visual_of`]).
+        // EffectConeCasting's on the caster (`EffectData::shown_row`).
         // At a location the owner is the area, which has no model to target (None); any other owner drawn here has one.
         let crust_target = (!at_location).then_some(object);
         if paragon_core::rendering::visual_effect::load_from_row_lacks_crust_target(asset.row.crust, crust_target) {
@@ -854,21 +864,14 @@ pub(crate) fn start_effects(
             );
         }
         effect.anchor = anchor;
-        // FitDurationToVisual (0x0079FA70), from the effect's first age: an instant one is the host's alone, and a held
-        // visual effect's duration the script world's, written back once.
-        if id.is_none() {
+        // FitDurationToVisual (0x0079FA70): an instant effect's visual is the host's alone, played for the length the fit
+        // gives it; of a kept effect's picture core is told that it is made and how long its clips last, and makes the
+        // fit itself (`visuals::picture_made`).
+        if let Some(id) = id {
+            let clips = crate::render::vfx::playing::seconds_of(&effect.asset);
+            paragon_core::game::effects::visuals::picture_made(&mut world.0, object, id, clips);
+        } else {
             effect.stop_after = fitted_duration(&effect.asset, 1, 0.0).map(|(_, seconds)| seconds);
-        } else if let Some(e) = world
-            .0
-            .get_mut(object)
-            .and_then(|o| id.and_then(|id| o.effects.valid_of_mut(id)))
-            .filter(|e| !e.is_held_or_non_visual_effect() && !e.visual_fitted)
-        {
-            e.visual_fitted = true;
-            if let Some((kind, seconds)) = fitted_duration(&effect.asset, e.duration_type, e.duration) {
-                e.duration_type = kind;
-                e.duration = seconds;
-            }
         }
         debug!("vfx {row} started on {object} (at a location: {at_location})");
         spawn_visual(&mut commands, Name::new(format!("vfx {row} on {object}")), effect);
@@ -1367,9 +1370,10 @@ mod tests {
         };
         shown.ints = vec![ROW];
         shown.engine.ints = vec![0, 0, ROW];
+        shown.visual = paragon_core::game::effects::Visual::Playing;
         let mut stopped = shown.clone();
         stopped.id = STOPPED_ID;
-        stopped.visual_stopped = true;
+        stopped.visual = paragon_core::game::effects::Visual::None;
         world.get_mut(c).unwrap().effects = vec![shown, stopped].into();
         assert_eq!(
             paragon_core::game::effects::held_pictures(&world, c),

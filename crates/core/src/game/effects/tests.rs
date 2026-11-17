@@ -49,14 +49,15 @@ fn effect(world: &World, v: &Value) -> EffectData {
     }
 }
 
-/// The row an effect shows (0x0079FC10): engine int 2, valid and above 0, of a visual effect, a scripted type, or
-/// type 5 or 8; none of another native type's.
+/// The row an effect shows (0x0079FC10): its engine int 2 while its visual is made, valid and above 0. Which types'
+/// applies make a visual is asked through the apply (visuals.rs).
 #[test]
 fn an_effects_visual_is_its_engine_int_2() {
     const TYPE_DOT: i32 = 1017;
     const TYPE_CONECASTING: i32 = 1030;
     let with = |kind: i32, row: i32| EffectData {
         kind,
+        visual: crate::game::effects::Visual::Asked,
         engine: EngineArguments {
             ints: vec![0, 0, row],
             ..Default::default()
@@ -64,17 +65,17 @@ fn an_effects_visual_is_its_engine_int_2() {
         ..Default::default()
     };
     // _EffectDOT's fire crust, EffectConeCasting's cone, a visual effect's row.
-    assert_eq!(with(TYPE_DOT, 10).visual_row(), Some(10));
-    assert_eq!(with(TYPE_CONECASTING, 90139).visual_row(), Some(90139));
-    assert_eq!(with(TYPE_VISUAL_EFFECT, 3006).visual_row(), Some(3006));
+    assert_eq!(with(TYPE_DOT, 10).shown_row(), Some(10));
+    assert_eq!(with(TYPE_CONECASTING, 90139).shown_row(), Some(90139));
+    assert_eq!(with(TYPE_VISUAL_EFFECT, 3006).shown_row(), Some(3006));
     // Below the detail level's cut (no SetEffectEngineInteger), invalid, or a native type's: none.
-    assert_eq!(with(TYPE_DOT, 0).visual_row(), None);
+    assert_eq!(with(TYPE_DOT, 0).shown_row(), None);
     assert_eq!(
         EffectData {
             kind: TYPE_DOT,
             ..Default::default()
         }
-        .visual_row(),
+        .shown_row(),
         None
     );
     assert_eq!(
@@ -82,17 +83,23 @@ fn an_effects_visual_is_its_engine_int_2() {
             invalid: true,
             ..with(TYPE_DOT, 10)
         }
-        .visual_row(),
+        .shown_row(),
         None
     );
-    assert_eq!(with(2, 10).visual_row(), None);
-    // A death's (type 7: its handler raises APPLY_EFFECT, 0x007A1371) with an engine int 2 shows it.
-    assert_eq!(with(TYPE_DEATH, 10).visual_row(), Some(10));
-    // A movement rate's (type 9: spell_cone's SLOW_VFX) never reaches 0x0079FC10.
-    assert_eq!(with(9, 90163).visual_row(), None);
-    // Paralysis' handler (type 8) and type 5's draw theirs too.
-    assert_eq!(with(8, 90162).visual_row(), Some(90162));
-    assert_eq!(with(5, 10).visual_row(), Some(10));
+    // An effect whose visual is not made shows none, whatever row it names (a movement rate's SLOW_VFX: its apply
+    // never reaches 0x0079FC10).
+    assert_eq!(
+        EffectData {
+            visual: crate::game::effects::Visual::None,
+            ..with(9, 90163)
+        }
+        .shown_row(),
+        None
+    );
+    // A death's (type 7: its handler raises APPLY_EFFECT, 0x007A1371), a paralysis's (type 8) and type 5's show theirs.
+    assert_eq!(with(TYPE_DEATH, 10).shown_row(), Some(10));
+    assert_eq!(with(8, 90162).shown_row(), Some(90162));
+    assert_eq!(with(5, 10).shown_row(), Some(10));
 }
 
 /// GetGraphicsDetailLevel (851) answers the host's option, 3 until it sets one; _EffectDOT gives its crust above 0.
@@ -166,16 +173,16 @@ fn visual_effects_kept_handed_over_and_taken_at_death() {
         .map(|e| (e.kind, e.ints.clone()))
         .collect();
     assert_eq!(kept, [(TYPE_VISUAL_EFFECT, vec![3006])]);
-    assert_eq!(world.instant_visuals.len(), 1);
-    assert_eq!(world.instant_visuals[0].1.ints, [1514]);
-    assert_eq!(world.instant_visuals[0].1.ability, 200_254);
+    assert_eq!(world.visuals.played_once().len(), 1);
+    assert_eq!(world.visuals.played_once()[0].1.ints, [1514]);
+    assert_eq!(world.visuals.played_once()[0].1.ability, 200_254);
 
     // Death stops the crust (kept, valid), and a script's innate apply on the corpse is listed all the same: the command
     // (0x0065D300) has no death test, and AddEffect (0x007A1A20) lists what it is given.
     Functions::new(&mut world).apply_death_natively(c, c);
     expire(&mut world);
     assert_eq!(world.get(c).unwrap().effects.len(), 1);
-    assert!(world.get(c).unwrap().effects[0].visual_stopped);
+    assert!(!world.get(c).unwrap().effects[0].visual.is_made());
     let mut again = call(3006, DURATION_INNATE, 0);
     again.push(Op::Retn);
     run(&mut world, c, again);
@@ -617,6 +624,7 @@ fn remove_effects_by_creator_0x00674690_walks_the_area_list_in_x_order() {
     for (holder, id) in [(right, FIRST_ID), (left, SECOND_ID)] {
         let mut e = held(SCRIPTED_TYPE, DURATION_PERMANENT, 0, c, id);
         e.engine.ints = vec![0, 0, START_ROW];
+        e.visual = crate::game::effects::Visual::Asked;
         w.get_mut(holder).unwrap().effects.push(e);
     }
     call(
@@ -625,7 +633,7 @@ fn remove_effects_by_creator_0x00674690_walks_the_area_list_in_x_order() {
         crate::scripting::commands::names::REMOVE_EFFECTS_BY_CREATOR,
         &[O(c), I(0)],
     );
-    assert_eq!(w.pictures.stops, [(left, SECOND_ID, false), (right, FIRST_ID, false)]);
+    assert_eq!(w.visuals.stops(), [(left, SECOND_ID, false), (right, FIRST_ID, false)]);
     assert!(effect_on(&w, left).is_empty() && effect_on(&w, right).is_empty());
 }
 
@@ -3132,7 +3140,7 @@ fn raise_apply_effect_0x0079fe90_clears_the_visual_row_of_an_effect_the_script_r
     let e = &world.get(c).unwrap().effects[0];
     assert!(e.invalid);
     assert_eq!(e.engine.ints.get(2), Some(&0));
-    assert!(world.applied_visuals.is_empty());
+    assert!(world.visuals.shown().is_empty());
 }
 
 /// With the events byte off (JZ at 0x0079FED9, as `ApplyAllEffects` 0x007A17D0 sets it) no APPLY_EFFECT is raised, but the
@@ -3145,7 +3153,7 @@ fn raise_apply_effect_0x0079fe90_with_the_events_off_raises_nothing_and_still_st
     hold_scripted(&mut world, c, 10);
     hold_scripted(&mut world, d, 0);
     world.get_mut(d).unwrap().effects[0].engine.ints[2] = -5;
-    world.applied_visuals.clear();
+    world.visuals.forget_shown();
     let mut scripts = table();
     let mut f = Functions::new(&mut world);
     f.scripts = Some(&mut scripts);
@@ -3153,7 +3161,7 @@ fn raise_apply_effect_0x0079fe90_with_the_events_off_raises_nothing_and_still_st
     super::apply_all_effects(&mut f, d, false);
     assert!(f.log.is_empty(), "no event: {:?}", f.log);
     let id = world.get(c).unwrap().effects[0].id;
-    assert_eq!(world.applied_visuals, [(c, id, 10)]);
+    assert_eq!(world.visuals.shown(), [(c, id, 10)]);
     assert_eq!(world.get(d).unwrap().effects[0].engine.ints.get(2), Some(&0));
 }
 
@@ -3181,8 +3189,8 @@ fn raise_remove_effect_0x007a0840_leaves_an_effect_with_no_visual_made() {
     world.get_mut(c).unwrap().effects.push(e);
     let log = raise_remove(&mut world, c, FIRST_ID, true);
     assert_eq!(log.first(), Some(&EVENT_REMOVE.to_string()));
-    assert!(world.pictures.stops.is_empty());
-    assert!(!world.get(c).unwrap().effects[0].visual_stopped);
+    assert!(world.visuals.stops().is_empty());
+    assert!(!world.get(c).unwrap().effects[0].visual.is_made());
 }
 
 /// `RemoveAllEffects` (0x007A1710: events off, keep byte on) runs `RemoveEffect` (0x007A08E0) on a scripted type, which reaches
@@ -3197,10 +3205,10 @@ fn raise_remove_effect_0x007a0840_remove_all_effects_stops_a_scripted_visual_at_
     f.scripts = Some(&mut scripts);
     f.remove_all_effects_keep(c);
     assert!(f.log.is_empty(), "no event: {:?}", f.log);
-    assert_eq!(world.pictures.stops, [(c, FIRST_ID, true)]);
+    assert_eq!(world.visuals.stops(), [(c, FIRST_ID, true)]);
     let effects = &world.get(c).unwrap().effects;
     assert_eq!(effects.len(), 1);
-    assert!(effects[0].visual_stopped && !effects[0].invalid);
+    assert!(!effects[0].visual.is_made() && !effects[0].invalid);
 }
 
 /// `RemoveAllEffects` (0x007A1710) sets the events byte back to 1 (0x007A172C) and the keep byte to 0 (0x007A1730) after its
@@ -3211,11 +3219,11 @@ fn remove_all_effects_0x007a1710_puts_the_events_on_and_the_keep_off_after_its_w
     let c = creature(&mut world, "keeper");
     hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
     Functions::new(&mut world).remove_all_effects_keep(c);
-    world.pictures.stops.clear();
+    world.visuals.forget_stops();
     hold_started_visual(&mut world, c, SCRIPTED_TYPE, SECOND_ID);
     let log = remove_logged(&mut world, c, SECOND_ID);
     assert_eq!(log.first(), Some(&EVENT_REMOVE.to_string()), "events on: {log:?}");
-    assert_eq!(world.pictures.stops, [(c, SECOND_ID, false)]);
+    assert_eq!(world.visuals.stops(), [(c, SECOND_ID, false)]);
 }
 
 /// An effect ended (`EndEffect` 0x007A0A90 -> `RemoveEffect` 0x007A08E0 -> `RaiseRemoveEffect`): the raise stops its visual and puts
@@ -3230,7 +3238,7 @@ fn raise_remove_effect_0x007a0840_an_ended_effects_visual_is_stopped_once() {
     f.scripts = Some(&mut scripts);
     f.remove_effect(c, FIRST_ID);
     assert_eq!(f.log.first(), Some(&EVENT_REMOVE.to_string()));
-    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
+    assert_eq!(world.visuals.stops(), [(c, FIRST_ID, false)]);
     assert!(effect_on(&world, c).is_empty());
 }
 
@@ -3244,10 +3252,13 @@ fn the_death_stops_an_innate_visual_effect_and_keeps_it_listed() {
     let c = creature(&mut world, "");
     let mut stale = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 2);
     stale.invalid = true;
-    let temporary = held(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0, c, 3);
+    stale.visual = crate::game::effects::Visual::Asked;
+    let mut temporary = held(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0, c, 3);
+    temporary.visual = crate::game::effects::Visual::Asked;
     // Its visual made (the row in engine int 2, `ApplyVisualEffect` 0x007A00A0): `RemoveVisualEffect` stops only a made one (0x007A0162).
     let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1);
     crust.engine.ints = vec![0, 0, 77];
+    crust.visual = crate::game::effects::Visual::Asked;
     world.get_mut(c).unwrap().effects = vec![crust, stale, temporary].into();
     Functions::new(&mut world).apply_death_natively(c, killer);
     let stopped: Vec<_> = world
@@ -3255,7 +3266,7 @@ fn the_death_stops_an_innate_visual_effect_and_keeps_it_listed() {
         .unwrap()
         .effects
         .iter()
-        .map(|e| (e.id, e.invalid, e.visual_stopped))
+        .map(|e| (e.id, e.invalid, !e.visual.is_made()))
         .collect();
     assert_eq!(stopped, [(1, false, true), (2, true, false), (3, false, false)]);
 }
@@ -3291,6 +3302,7 @@ fn listed_death(world: &World, c: u32) -> &EffectData {
 fn made_visual(kind: i32, duration_type: i32, c: u32, id: i32) -> EffectData {
     let mut e = held(kind, duration_type, 0, c, id);
     e.engine.ints = vec![0, 0, 77];
+    e.visual = crate::game::effects::Visual::Asked;
     e
 }
 
@@ -3307,7 +3319,7 @@ fn remove_effect_keep_stops_a_visual_effects_visual_and_keeps_it_listed() {
         .unwrap()
         .effects
         .iter()
-        .map(|e| (e.id, e.invalid, e.visual_stopped))
+        .map(|e| (e.id, e.invalid, !e.visual.is_made()))
         .collect();
     assert_eq!(kept, [(1, false, true)]);
 }
@@ -3329,7 +3341,7 @@ fn the_deaths_stop_of_an_innate_visual_marks_the_creatures_effects_dirty() {
     assert_eq!(
         o.effects
             .iter()
-            .map(|e| (e.id, e.invalid, e.visual_stopped))
+            .map(|e| (e.id, e.invalid, !e.visual.is_made()))
             .collect::<Vec<_>>(),
         [(1, false, true)]
     );
@@ -3407,7 +3419,7 @@ fn a_valid_death_stops_only_innate_valid_visual_effects() {
     apply_death(&mut world, c, vec![3, 1]);
     let left: Vec<_> = world.get(c).unwrap().effects[..3]
         .iter()
-        .map(|e| (e.id, e.invalid, e.visual_stopped))
+        .map(|e| (e.id, e.invalid, !e.visual.is_made()))
         .collect();
     assert_eq!(left, [(101, false, false), (102, false, false), (103, true, false)]);
 }
@@ -3436,15 +3448,15 @@ fn the_deaths_removal_restarts_the_valid_innate_visual_effects() {
     let c = creature(&mut world, "");
     let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1);
     vfx.ints = vec![77];
-    vfx.visual_stopped = true;
+    vfx.visual = crate::game::effects::Visual::None;
     let mut stale = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 2);
-    stale.visual_stopped = true;
+    stale.visual = crate::game::effects::Visual::None;
     stale.invalid = true;
     let mut other = held(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0, c, 3);
-    other.visual_stopped = true;
+    other.visual = crate::game::effects::Visual::None;
     let mut shimmer = held(2, DURATION_INNATE, 0, c, 5);
     shimmer.ints = vec![78];
-    shimmer.visual_stopped = true;
+    shimmer.visual = crate::game::effects::Visual::None;
     let death = held(TYPE_DEATH, DURATION_DEATH, 0, c, 4);
     world.get_mut(c).unwrap().effects = vec![vfx, stale, other, shimmer, death].into();
     Functions::new(&mut world).remove_effect(c, 4);
@@ -3452,10 +3464,10 @@ fn the_deaths_removal_restarts_the_valid_innate_visual_effects() {
     // The others, the ended death (listed invalid until the creature's update) left out.
     const DEATH_ID: i32 = 4;
     let others = o.effects.iter().filter(|e| e.id != DEATH_ID);
-    let state: Vec<_> = others.map(|e| (e.id, e.visual_stopped)).collect();
+    let state: Vec<_> = others.map(|e| (e.id, !e.visual.is_made())).collect();
     assert_eq!(state, [(1, false), (2, true), (3, true), (5, true)]);
     assert_eq!(o.effects[0].engine.ints.get(2), Some(&77));
-    assert_eq!(world.applied_visuals, [(c, 1, 77)]);
+    assert_eq!(world.visuals.shown(), [(c, 1, 77)]);
 }
 
 /// A quiet removal (`RemoveAllEffectsAndDropQuiet` 0x007A16F0, the holder's events byte off) runs the death's handler with no
@@ -3481,14 +3493,14 @@ fn a_quiet_removal_restarts_the_crust_with_the_events_off() {
     let c = creature(&mut world, "keeper");
     let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1);
     crust.ints = vec![77];
-    crust.visual_stopped = true;
+    crust.visual = crate::game::effects::Visual::None;
     world.get_mut(c).unwrap().effects = vec![held(TYPE_DEATH, DURATION_DEATH, 0, c, 4), crust].into();
     let mut scripts = table();
     let mut f = Functions::new(&mut world);
     f.scripts = Some(&mut scripts);
     f.remove_all_effects_and_drop_quiet(c);
     assert!(f.log.is_empty(), "no event: {:?}", f.log);
-    assert_eq!(world.applied_visuals, [(c, 1, 77)]);
+    assert_eq!(world.visuals.shown(), [(c, 1, 77)]);
 }
 
 /// The death's handler run for a death that stays (`RemoveAllEffectsKeep` 0x007A15E0, callback 0x007A0C50): the death still
@@ -3500,7 +3512,7 @@ fn a_kept_deaths_handler_makes_no_crust_under_the_death() {
     let c = creature(&mut world, "keeper");
     let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1);
     crust.ints = vec![77];
-    crust.visual_stopped = true;
+    crust.visual = crate::game::effects::Visual::None;
     world.get_mut(c).unwrap().effects = vec![crust, held(TYPE_DEATH, DURATION_DEATH, 0, c, 4)].into();
     let mut scripts = table();
     let mut f = Functions::new(&mut world);
@@ -3509,8 +3521,8 @@ fn a_kept_deaths_handler_makes_no_crust_under_the_death() {
     assert!(f.log.is_empty());
     let o = world.get(c).unwrap();
     assert_eq!(o.effects.len(), 2);
-    assert!(o.effects[0].visual_stopped && !o.effects[1].invalid);
-    assert!(world.applied_visuals.is_empty());
+    assert!(!o.effects[0].visual.is_made() && !o.effects[1].invalid);
+    assert!(world.visuals.shown().is_empty());
 }
 
 /// A death-duration effect (type 6, `DURATION_DEATH`), its validity and its flag 3 as given.
@@ -3883,6 +3895,7 @@ fn remove_logged(world: &mut World, holder: u32, id: i32) -> Vec<String> {
 fn listed_with_visual(kind: i32, creator: u32, id: i32) -> EffectData {
     let mut e = held(kind, DURATION_PERMANENT, 0, creator, id);
     e.engine.ints = vec![0, 0, 7];
+    e.visual = crate::game::effects::Visual::Asked;
     e
 }
 
@@ -3892,15 +3905,15 @@ fn listed_with_visual(kind: i32, creator: u32, id: i32) -> EffectData {
 fn init_handler_tables_0x007a1820_type_1_is_held_and_removed_with_nothing_done() {
     let mut world = World::default();
     let c = creature(&mut world, "keeper");
-    world.applied_visuals.clear();
+    world.visuals.forget_shown();
     hold_logged(&mut world, c, held(1, DURATION_PERMANENT, 0, c, 1), None);
     let o = world.get(c).unwrap();
     assert!(!o.effects[0].invalid);
     assert!(o.current.is_none() && o.commands.is_empty());
-    assert!(world.applied_visuals.is_empty());
+    assert!(world.visuals.shown().is_empty());
     remove_logged(&mut world, c, 1);
     assert!(effect_on(&world, c).is_empty());
-    assert!(world.pictures.stops.is_empty());
+    assert!(world.visuals.stops().is_empty());
 }
 
 /// The remove handlers of types 2 (0x007A0200, a jump to 0x007A0150, stored at 0x007A187A) and 4 (0x007A0150, at 0x007A188D)
@@ -3913,9 +3926,9 @@ fn init_handler_tables_0x007a1820_types_2_and_4_stop_their_visual_when_kept() {
         let c = creature(&mut world, "");
         world.get_mut(c).unwrap().effects.push(listed_with_visual(kind, c, 1));
         Functions::new(&mut world).remove_all_effects_keep(c);
-        assert_eq!(world.pictures.stops, [(c, 1, true)], "type {kind}");
+        assert_eq!(world.visuals.stops(), [(c, 1, true)], "type {kind}");
         let e = &world.get(c).unwrap().effects[0];
-        assert!(e.visual_stopped && !e.invalid, "type {kind}");
+        assert!(!e.visual.is_made() && !e.invalid, "type {kind}");
     }
 }
 
@@ -3928,9 +3941,9 @@ fn init_handler_tables_0x007a1820_area_of_effect_and_paralysis_stop_their_visual
         let c = creature(&mut world, "");
         world.get_mut(c).unwrap().effects.push(listed_with_visual(kind, c, 1));
         Functions::new(&mut world).remove_all_effects_keep(c);
-        assert_eq!(world.pictures.stops, [(c, 1, true)], "type {kind}");
+        assert_eq!(world.visuals.stops(), [(c, 1, true)], "type {kind}");
         let e = &world.get(c).unwrap().effects[0];
-        assert!(e.visual_stopped && !e.invalid, "type {kind}");
+        assert!(!e.visual.is_made() && !e.invalid, "type {kind}");
     }
 }
 
@@ -3943,8 +3956,8 @@ fn init_handler_tables_0x007a1820_shake_movement_and_alpha_stop_no_visual() {
         let c = creature(&mut world, "");
         world.get_mut(c).unwrap().effects.push(listed_with_visual(kind, c, 1));
         Functions::new(&mut world).remove_all_effects_keep(c);
-        assert!(world.pictures.stops.is_empty(), "type {kind}");
-        assert!(!world.get(c).unwrap().effects[0].visual_stopped, "type {kind}");
+        assert!(world.visuals.stops().is_empty(), "type {kind}");
+        assert!(world.get(c).unwrap().effects[0].visual.is_made(), "type {kind}");
     }
 }
 
@@ -4757,12 +4770,12 @@ fn apply_all_effects_0x007a17d0_applies_every_effect_of_the_holder_with_the_even
     hold_scripted(&mut world, c, 10);
     hold_scripted(&mut world, c, 20);
     hold_scripted(&mut world, other, 30);
-    world.applied_visuals.clear();
+    world.visuals.forget_shown();
     let log = apply_all_logged(&mut world, c, false);
     assert!(log.is_empty(), "{log:?}");
     let ids: Vec<i32> = world.get(c).unwrap().effects.iter().map(|e| e.id).collect();
     assert_eq!(
-        world.applied_visuals,
+        world.visuals.shown(),
         [(c, ids[0], 10), (c, ids[1], 20)],
         "the holder's own, in order"
     );
@@ -4876,22 +4889,22 @@ fn a_visual_stopped_by_remove_all_effects_starts_again_at_the_next_apply_all_and
     let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 1);
     vfx.ints = vec![77];
     Functions::new(&mut world).hold_effect(c, vfx);
-    assert_eq!(world.applied_visuals, [(c, 1, 77)]);
-    world.applied_visuals.clear();
+    assert_eq!(world.visuals.shown(), [(c, 1, 77)]);
+    world.visuals.forget_shown();
     // Made already: nothing.
     super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
-    assert!(world.applied_visuals.is_empty());
+    assert!(world.visuals.shown().is_empty());
     // Stopped, the effect stays listed and valid.
     Functions::new(&mut world).remove_all_effects_keep(c);
     let e = world.get(c).unwrap().effects[0].clone();
-    assert!(e.visual_stopped && !e.invalid);
-    assert_eq!(e.visual_row(), None, "the host draws nothing of it");
+    assert!(!e.visual.is_made() && !e.invalid);
+    assert_eq!(e.shown_row(), None, "the host draws nothing of it");
     super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
-    assert_eq!(world.applied_visuals, [(c, 1, 77)]);
-    assert!(!world.get(c).unwrap().effects[0].visual_stopped);
-    world.applied_visuals.clear();
+    assert_eq!(world.visuals.shown(), [(c, 1, 77)]);
+    assert!(world.get(c).unwrap().effects[0].visual.is_made());
+    world.visuals.forget_shown();
     super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
-    assert!(world.applied_visuals.is_empty());
+    assert!(world.visuals.shown().is_empty());
 }
 
 /// Fixture: the row of the visual effects table the visual tests' effects show.
@@ -4907,135 +4920,126 @@ const SECOND_ID: i32 = 2;
 /// and makes the visual otherwise.
 #[test]
 fn apply_visual_effect_answers_by_its_branches() {
-    use super::apply::{VisualApplied, apply_visual_effect};
+    use super::visuals::{VisualApplied, make as apply_visual_effect};
     let mut world = World::default();
     let c = creature(&mut world, "");
     world.model_levels.insert(c, FAR_LEVEL);
     let mut instant = held(TYPE_VISUAL_EFFECT, DURATION_INSTANT, 0, c, FIRST_ID);
     instant.ints = vec![VISUAL_ROW];
-    assert_eq!(apply_visual_effect(&world, c, &mut instant), VisualApplied::Refused);
-    assert_eq!(instant.visual_row(), None);
+    assert_eq!(apply_visual_effect(&mut world, c, &mut instant), VisualApplied::Refused);
+    assert_eq!(instant.shown_row(), None);
     let mut permanent = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, SECOND_ID);
     permanent.ints = vec![VISUAL_ROW];
-    assert_eq!(
-        apply_visual_effect(&world, c, &mut permanent),
-        VisualApplied::Answered(true)
-    );
-    assert_eq!(permanent.visual_row(), Some(VISUAL_ROW));
-    assert_eq!(apply_visual_effect(&world, c, &mut permanent), VisualApplied::Kept);
+    assert_eq!(apply_visual_effect(&mut world, c, &mut permanent), VisualApplied::Made);
+    assert_eq!(permanent.shown_row(), Some(VISUAL_ROW));
+    assert_eq!(apply_visual_effect(&mut world, c, &mut permanent), VisualApplied::Kept);
 }
 
 /// `ApplyVisualEffect` (0x007A00A0): the death refusal (an innate effect while the holder's top effect is a death, 0x007A00D6) is for
 /// type 4 only (`+0x24 == 4` at 0x007A00C9): an innate type 2, the loot shimmer, goes on to make its visual.
 #[test]
 fn apply_visual_effect_0x007a00a0_refuses_under_a_death_only_a_type_4() {
-    use super::apply::{VISUAL_HANDLER_TYPES, VisualApplied, apply_visual_effect};
+    use super::visuals::{VisualApplied, make as apply_visual_effect};
     // The manager's type 2 (the loot shimmer), the first of the types whose handler makes a visual.
-    let [type_2, _] = VISUAL_HANDLER_TYPES;
+    let type_2 = super::shimmer::TYPE_INTERACTIVE_MARKER;
     let mut world = World::default();
     let c = creature(&mut world, "");
     world.get_mut(c).unwrap().effects = vec![held(TYPE_DEATH, DURATION_DEATH, 0, c, FIRST_ID)].into();
     let mut four = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, SECOND_ID);
     four.ints = vec![VISUAL_ROW];
     assert_eq!(
-        apply_visual_effect(&world, c, &mut four),
-        VisualApplied::Answered(false)
+        apply_visual_effect(&mut world, c, &mut four),
+        VisualApplied::LeftUnderDeath
     );
     let mut two = held(type_2, DURATION_INNATE, 0, c, SECOND_ID);
     two.ints = vec![VISUAL_ROW];
-    assert_eq!(apply_visual_effect(&world, c, &mut two), VisualApplied::Answered(true));
+    assert_eq!(apply_visual_effect(&mut world, c, &mut two), VisualApplied::Made);
 }
 
 /// `ApplyVisualEffect` (0x007A00A0) making a visual: the effect's int 0 into engine int 2 (0x007A00F5), the holder's id into
 /// object 0 (0x007A0119), the fitted byte +0x50 cleared (0x007A0104); the answer 0.
 #[test]
 fn apply_visual_effect_0x007a00a0_writes_the_row_the_holder_and_clears_the_fit() {
-    use super::apply::{VisualApplied, apply_visual_effect};
+    use super::visuals::{VisualApplied, make as apply_visual_effect};
     let mut world = World::default();
     let c = creature(&mut world, "");
     let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, FIRST_ID);
     e.ints = vec![VISUAL_ROW];
-    e.visual_fitted = true;
-    assert_eq!(apply_visual_effect(&world, c, &mut e), VisualApplied::Answered(true));
+    e.started = true;
+    assert_eq!(apply_visual_effect(&mut world, c, &mut e), VisualApplied::Made);
     assert_eq!(e.engine.ints.get(2), Some(&VISUAL_ROW));
     assert_eq!(e.objects.first(), Some(&c));
-    assert!(!e.visual_fitted && !e.visual_stopped);
+    assert!(!e.started && e.visual.is_made());
 }
 
 /// A visual made already (+0x74 not -1, 0x007A00B4) answers 3 and is left as it is: no row, object or fit written.
 #[test]
 fn apply_visual_effect_0x007a00a0_leaves_a_made_visual_alone() {
-    use super::apply::{VisualApplied, apply_visual_effect};
+    use super::visuals::{VisualApplied, make as apply_visual_effect};
     let mut world = World::default();
     let c = creature(&mut world, "");
     let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, FIRST_ID);
     e.ints = vec![VISUAL_ROW];
-    apply_visual_effect(&world, c, &mut e);
-    e.visual_fitted = true;
+    apply_visual_effect(&mut world, c, &mut e);
+    e.started = true;
     e.ints = vec![VISUAL_ROW + 1];
-    assert_eq!(apply_visual_effect(&world, c, &mut e), VisualApplied::Kept);
+    assert_eq!(apply_visual_effect(&mut world, c, &mut e), VisualApplied::Kept);
     assert_eq!(e.engine.ints.get(2), Some(&VISUAL_ROW));
-    assert!(e.visual_fitted, "+0x50 not cleared");
+    assert!(e.started, "+0x50 not cleared");
 }
 
 /// The death refusal is for an innate (duration type 5) type 4 alone (0x007A00BA): a permanent visual effect under a death
 /// is made; and it asks for a valid death on top (`HasTopDeathEffect(0)` 0x0079F4A0): an invalid top death refuses nothing.
 #[test]
 fn apply_visual_effect_0x007a00a0_refuses_under_a_valid_top_death_only_an_innate_one() {
-    use super::apply::{VisualApplied, apply_visual_effect};
+    use super::visuals::{VisualApplied, make as apply_visual_effect};
     let mut world = World::default();
     let c = creature(&mut world, "");
     world.get_mut(c).unwrap().effects = vec![held(TYPE_DEATH, DURATION_DEATH, 0, c, FIRST_ID)].into();
     let mut permanent = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, SECOND_ID);
     permanent.ints = vec![VISUAL_ROW];
-    assert_eq!(
-        apply_visual_effect(&world, c, &mut permanent),
-        VisualApplied::Answered(true)
-    );
+    assert_eq!(apply_visual_effect(&mut world, c, &mut permanent), VisualApplied::Made);
     let mut innate = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, SECOND_ID);
     innate.ints = vec![VISUAL_ROW];
     assert_eq!(
-        apply_visual_effect(&world, c, &mut innate),
-        VisualApplied::Answered(false)
+        apply_visual_effect(&mut world, c, &mut innate),
+        VisualApplied::LeftUnderDeath
     );
     assert_eq!(innate.engine.ints.get(2).copied().unwrap_or(0), 0, "nothing made");
     world.get_mut(c).unwrap().effects[0].invalid = true;
-    assert_eq!(
-        apply_visual_effect(&world, c, &mut innate),
-        VisualApplied::Answered(true)
-    );
+    assert_eq!(apply_visual_effect(&mut world, c, &mut innate), VisualApplied::Made);
 }
 
 /// `ShouldStartEffectVisual` (0x007C4A60) refusing (an INSTANT effect on a holder of a model level above
 /// `INSTANT_VISUAL_LAST_LEVEL`) answers 1 (0x007A0133) and writes nothing; at that level or below the visual is made.
 #[test]
 fn apply_visual_effect_0x007a00a0_refused_by_should_start_writes_nothing() {
-    use super::apply::{VisualApplied, apply_visual_effect};
+    use super::visuals::{VisualApplied, make as apply_visual_effect};
     let mut world = World::default();
     let c = creature(&mut world, "");
     world.model_levels.insert(c, INSTANT_VISUAL_LAST_LEVEL + 1);
     let mut e = held(TYPE_VISUAL_EFFECT, DURATION_INSTANT, 0, c, FIRST_ID);
     e.ints = vec![VISUAL_ROW];
-    assert_eq!(apply_visual_effect(&world, c, &mut e), VisualApplied::Refused);
+    assert_eq!(apply_visual_effect(&mut world, c, &mut e), VisualApplied::Refused);
     assert_eq!(e.engine.ints.get(2).copied().unwrap_or(0), 0);
     assert!(e.objects.is_empty());
     world.model_levels.insert(c, INSTANT_VISUAL_LAST_LEVEL);
-    assert_eq!(apply_visual_effect(&world, c, &mut e), VisualApplied::Answered(true));
+    assert_eq!(apply_visual_effect(&mut world, c, &mut e), VisualApplied::Made);
 }
 
 /// A visual stopped (its handle back to -1, `RemoveVisualEffect` 0x007A0150) is made again by the next apply: not `Kept`.
 #[test]
 fn apply_visual_effect_0x007a00a0_makes_a_stopped_visual_again() {
-    use super::apply::{VisualApplied, apply_visual_effect};
+    use super::visuals::{VisualApplied, make as apply_visual_effect};
     let mut world = World::default();
     let c = creature(&mut world, "");
     let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, FIRST_ID);
     e.ints = vec![VISUAL_ROW];
-    apply_visual_effect(&world, c, &mut e);
-    e.visual_stopped = true;
-    assert_eq!(apply_visual_effect(&world, c, &mut e), VisualApplied::Answered(true));
-    assert!(!e.visual_stopped);
-    assert_eq!(e.visual_row(), Some(VISUAL_ROW));
+    apply_visual_effect(&mut world, c, &mut e);
+    e.visual = crate::game::effects::Visual::None;
+    assert_eq!(apply_visual_effect(&mut world, c, &mut e), VisualApplied::Made);
+    assert!(e.visual.is_made());
+    assert_eq!(e.shown_row(), Some(VISUAL_ROW));
 }
 
 /// `CCObject::SetActive` (0x00698CD0): a change to inactive runs slot 0x8C (`StopAllEffectVisuals` 0x007A0750, 0x00698E35), so a
@@ -5049,18 +5053,18 @@ fn set_active_stops_the_visuals_of_a_deactivated_holder_and_resumes_them() {
     vfx.ints = vec![VISUAL_ROW];
     Functions::new(&mut world).hold_effect(c, vfx);
     let started = [(c, FIRST_ID, VISUAL_ROW)];
-    assert_eq!(world.applied_visuals, started);
-    world.applied_visuals.clear();
+    assert_eq!(world.visuals.shown(), started);
+    world.visuals.forget_shown();
     world.set_active(c, false);
     let e = world.get(c).unwrap().effects[0].clone();
-    assert!(e.visual_stopped && !e.invalid);
+    assert!(!e.visual.is_made() && !e.invalid);
     assert_eq!(
         crate::rendering::lod_band::band(&world, c),
         Some(crate::world::objects::scene::DEACTIVATED_BAND)
     );
     world.set_active(c, true);
     super::apply_requested_effects(&mut Functions::new(&mut world));
-    assert_eq!(world.applied_visuals, started);
+    assert_eq!(world.visuals.shown(), started);
 }
 
 /// `EffectsManager::IsVisualUnstarted` (0x0079F330): a visual made (its row in engine int 2) whose handle the manager no
@@ -5149,7 +5153,7 @@ fn hold_visual(world: &mut World, holder: u32, id: i32) {
 
 /// Whether the visual of a holder's first effect is stopped.
 fn stopped(world: &World, holder: u32) -> bool {
-    world.get(holder).unwrap().effects[0].visual_stopped
+    !world.get(holder).unwrap().effects[0].visual.is_made()
 }
 
 fn drain(world: &mut World) {
@@ -5177,12 +5181,12 @@ fn set_effects_active_0x006a0f10_takes_off_and_applies_the_creatures_and_its_ite
         "the hide stops the visuals"
     );
     assert!(!stopped(&world, beyond), "slot 0x14 is past the loop's bound");
-    world.applied_visuals.clear();
+    world.visuals.forget_shown();
     super::set_effects_active(&mut world, c, true);
     drain(&mut world);
     assert!(!stopped(&world, c) && !stopped(&world, worn));
     assert_eq!(
-        world.applied_visuals,
+        world.visuals.shown(),
         [(c, 1, 77), (worn, 2, 77)],
         "the creature's, then its items'"
     );
@@ -5222,7 +5226,7 @@ fn set_effects_active_0x006a0f10_true_applies_the_creature_first_then_its_items(
     hold_visual(&mut world, c, 4);
     super::set_effects_active(&mut world, c, false);
     drain(&mut world);
-    world.applied_visuals.clear();
+    world.visuals.forget_shown();
     super::set_effects_active(&mut world, c, true);
     assert_eq!(
         world.effects_requests,
@@ -5234,7 +5238,7 @@ fn set_effects_active_0x006a0f10_true_applies_the_creature_first_then_its_items(
     );
     drain(&mut world);
     assert!(!stopped(&world, c) && !stopped(&world, a) && !stopped(&world, b));
-    assert_eq!(world.applied_visuals, [(c, 4, 77), (a, 1, 77), (b, 2, 77)]);
+    assert_eq!(world.visuals.shown(), [(c, 4, 77), (a, 1, 77), (b, 2, 77)]);
 }
 
 /// An empty slot is skipped (`ItemIn` null, JZ at 0x006A0F42 and 0x006A0F82); a creature with nothing equipped asks only of itself.
@@ -5286,7 +5290,7 @@ fn wearing_two(world: &mut World) -> (u32, u32, u32) {
     world.get_mut(c).unwrap().equipped.extend([(4, b), (1, a)]);
     hold_visual(world, a, 1);
     hold_visual(world, b, 2);
-    world.applied_visuals.clear();
+    world.visuals.forget_shown();
     (c, a, b)
 }
 
@@ -5297,11 +5301,11 @@ fn set_equipped_items_effects_active_true_applies_each_equipped_items_effects() 
     let mut world = World::default();
     let (c, a, b) = wearing_two(&mut world);
     super::set_equipped_items_effects_active(&mut Functions::new(&mut world), c, false);
-    world.applied_visuals.clear();
+    world.visuals.forget_shown();
     super::set_equipped_items_effects_active(&mut Functions::new(&mut world), c, true);
     assert!(!stopped(&world, a) && !stopped(&world, b));
     assert_eq!(
-        world.applied_visuals,
+        world.visuals.shown(),
         [(a, 1, 77), (b, 2, 77)],
         "slot 1's item, then slot 4's"
     );
@@ -5354,13 +5358,13 @@ fn set_equipped_items_effects_active_with_nothing_equipped_does_nothing() {
     let mut world = World::default();
     let c = creature(&mut world, "");
     hold_visual(&mut world, c, 1);
-    world.applied_visuals.clear();
+    world.visuals.forget_shown();
     for active in [false, true] {
         super::set_equipped_items_effects_active(&mut Functions::new(&mut world), c, active);
         super::request_equipped_items_effects_active(&mut world, c, active);
     }
     assert!(world.effects_requests.is_empty());
-    assert!(world.applied_visuals.is_empty());
+    assert!(world.visuals.shown().is_empty());
     assert!(!stopped(&world, c));
 }
 
@@ -5509,11 +5513,11 @@ fn with_start_row(row: i32, invalid: bool) -> EffectData {
 fn start_effect_visual_makes_the_row_and_keeps_engine_int_2() {
     let mut e = with_start_row(START_ROW, false);
     assert_eq!(e.start_effect_visual(false), Some(START_ROW));
-    assert_eq!(e.engine.ints[START_VISUAL_INT], START_ROW);
+    assert_eq!(e.engine.ints[super::visuals::VISUAL_ROW], START_ROW);
     // A row of 1 is above 0 (`JLE` at 0x0079FC4B).
     let mut one = with_start_row(1, false);
     assert_eq!(one.start_effect_visual(false), Some(1));
-    assert_eq!(one.engine.ints[START_VISUAL_INT], 1);
+    assert_eq!(one.engine.ints[super::visuals::VISUAL_ROW], 1);
 }
 
 /// 0x0079FC4B: a row of 0 or less (an unset engine int 2 reads 0) makes nothing and writes engine int 2 as 0 (0x0079FCDB).
@@ -5522,11 +5526,11 @@ fn start_effect_visual_clears_a_row_of_0_or_less() {
     for row in [0, -1] {
         let mut e = with_start_row(row, false);
         assert_eq!(e.start_effect_visual(false), None);
-        assert_eq!(e.engine.ints[START_VISUAL_INT], 0);
+        assert_eq!(e.engine.ints[super::visuals::VISUAL_ROW], 0);
     }
     let mut unset = EffectData::default();
     assert_eq!(unset.start_effect_visual(false), None);
-    assert_eq!(unset.engine.ints.get(START_VISUAL_INT), Some(&0));
+    assert_eq!(unset.engine.ints.get(super::visuals::VISUAL_ROW), Some(&0));
 }
 
 /// 0x0079FC55: an invalid effect (+0x48 set) makes nothing even with a row above 0, and its engine int 2 is written 0.
@@ -5534,7 +5538,7 @@ fn start_effect_visual_clears_a_row_of_0_or_less() {
 fn start_effect_visual_clears_an_invalid_effects_row() {
     let mut e = with_start_row(START_ROW, true);
     assert_eq!(e.start_effect_visual(false), None);
-    assert_eq!(e.engine.ints[START_VISUAL_INT], 0);
+    assert_eq!(e.engine.ints[super::visuals::VISUAL_ROW], 0);
 }
 
 /// 0x0079FC67: `ShouldStartEffectVisual`'s refusal (an INSTANT effect above model level 2) makes nothing and writes engine int 2 as
@@ -5544,7 +5548,7 @@ fn start_effect_visual_clears_the_row_should_start_effect_visual_refuses() {
     let refused = !should_start_effect_visual(DURATION_INSTANT, INSTANT_VISUAL_LAST_LEVEL + 1);
     let mut e = with_start_row(START_ROW, false);
     assert_eq!(e.start_effect_visual(refused), None);
-    assert_eq!(e.engine.ints[START_VISUAL_INT], 0);
+    assert_eq!(e.engine.ints[super::visuals::VISUAL_ROW], 0);
     for (duration_type, level) in [
         (DURATION_INSTANT, INSTANT_VISUAL_LAST_LEVEL),
         (DURATION_INSTANT, -1),
@@ -5553,7 +5557,7 @@ fn start_effect_visual_clears_the_row_should_start_effect_visual_refuses() {
         let refused = !should_start_effect_visual(duration_type, level);
         let mut e = with_start_row(START_ROW, false);
         assert_eq!(e.start_effect_visual(refused), Some(START_ROW));
-        assert_eq!(e.engine.ints[START_VISUAL_INT], START_ROW);
+        assert_eq!(e.engine.ints[super::visuals::VISUAL_ROW], START_ROW);
     }
 }
 
@@ -5575,7 +5579,7 @@ fn a_scripted_instant_above_level_2_has_its_engine_int_2_cleared() {
         };
         Functions::new(&mut world).hold_effect(c, e);
         let o = world.get(c).unwrap();
-        o.effects[0].engine.ints[START_VISUAL_INT]
+        o.effects[0].engine.ints[super::visuals::VISUAL_ROW]
     };
     assert_eq!(listed_row(FAR_LEVEL, DURATION_INSTANT), 0);
     assert_eq!(listed_row(INSTANT_VISUAL_LAST_LEVEL, DURATION_INSTANT), START_ROW);
@@ -5599,8 +5603,8 @@ fn a_paralysis_above_level_2_has_its_engine_int_2_cleared_only_when_instant() {
             ..with_start_row(START_ROW, false)
         };
         Functions::new(&mut world).hold_effect(c, e);
-        let row = world.get(c).unwrap().effects[0].engine.ints[START_VISUAL_INT];
-        (row, world.applied_visuals.iter().map(|v| v.2).collect::<Vec<_>>())
+        let row = world.get(c).unwrap().effects[0].engine.ints[super::visuals::VISUAL_ROW];
+        (row, world.visuals.shown().iter().map(|v| v.2).collect::<Vec<_>>())
     };
     assert_eq!(listed(DURATION_INSTANT), (0, vec![]));
     assert_eq!(listed(DURATION_TEMPORARY), (START_ROW, vec![START_ROW]));
@@ -5698,8 +5702,8 @@ fn a_scripted_effect_invalid_after_its_event_has_its_engine_int_2_cleared() {
     };
     f.hold_effect(c, e);
     let o = world.get(c).unwrap();
-    assert_eq!(o.effects[0].engine.ints[START_VISUAL_INT], 0);
-    assert!(world.applied_visuals.is_empty());
+    assert_eq!(o.effects[0].engine.ints[super::visuals::VISUAL_ROW], 0);
+    assert!(world.visuals.shown().is_empty());
 }
 
 /// The visual made for a held scripted effect is its row, with the scale and tint `GetVisualParams` (0x0079F540) reads from it,
@@ -5724,8 +5728,8 @@ fn a_scripted_effects_visual_is_made_of_its_row_scale_and_tint() {
     Functions::new(&mut world).hold_effect(c, e);
     let o = world.get(c).unwrap();
     let id = o.effects[0].id;
-    assert_eq!(world.applied_visuals, [(c, id, START_ROW)]);
-    assert_eq!(o.effects[0].visual_row(), Some(START_ROW));
+    assert_eq!(world.visuals.shown(), [(c, id, START_ROW)]);
+    assert_eq!(o.effects[0].shown_row(), Some(START_ROW));
     assert_eq!(o.effects[0].visual_scale(), 2.0);
     assert_eq!(o.effects[0].visual_tint(), Some([0.5, 0.25, 1.0, 1.0]));
 }
@@ -5845,11 +5849,11 @@ fn remove_visual_effect_0x007a0150_stops_a_made_visual_and_keeps_the_effect() {
     let mut world = World::default();
     let c = creature(&mut world, "");
     hold_visual(&mut world, c, FIRST_ID);
-    super::apply::remove_visual_effect(&mut world, c, FIRST_ID);
-    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
+    super::visuals::stop(&mut world, c, FIRST_ID);
+    assert_eq!(world.visuals.stops(), [(c, FIRST_ID, false)]);
     let o = world.get(c).unwrap();
     assert_eq!(o.effects.len(), 1);
-    assert!(o.effects[0].visual_stopped && !o.effects[0].invalid);
+    assert!(!o.effects[0].visual.is_made() && !o.effects[0].invalid);
 }
 
 /// No visual made (+0x74 -1, JZ at 0x007A0162): nothing removed, nothing handed to the host; a second call on a stopped one is
@@ -5861,13 +5865,13 @@ fn remove_visual_effect_0x007a0150_leaves_an_effect_with_no_visual_made() {
     let mut unmade = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, FIRST_ID);
     unmade.ints = vec![VISUAL_ROW];
     world.get_mut(c).unwrap().effects.push(unmade);
-    super::apply::remove_visual_effect(&mut world, c, FIRST_ID);
-    assert!(world.pictures.stops.is_empty());
-    assert!(!world.get(c).unwrap().effects[0].visual_stopped);
+    super::visuals::stop(&mut world, c, FIRST_ID);
+    assert!(world.visuals.stops().is_empty());
+    assert!(!world.get(c).unwrap().effects[0].visual.is_made());
     hold_visual(&mut world, c, SECOND_ID);
-    super::apply::remove_visual_effect(&mut world, c, SECOND_ID);
-    super::apply::remove_visual_effect(&mut world, c, SECOND_ID);
-    assert_eq!(world.pictures.stops, [(c, SECOND_ID, false)]);
+    super::visuals::stop(&mut world, c, SECOND_ID);
+    super::visuals::stop(&mut world, c, SECOND_ID);
+    assert_eq!(world.visuals.stops(), [(c, SECOND_ID, false)]);
     // Neither path takes an effect off the list or writes its invalid word (+0x48).
     let effects = &world.get(c).unwrap().effects;
     assert_eq!(effects.len(), 2);
@@ -5882,11 +5886,11 @@ fn remove_visual_effect_0x007a0150_is_immediate_under_remove_all_effects_and_not
     let c = creature(&mut world, "");
     hold_visual(&mut world, c, FIRST_ID);
     Functions::new(&mut world).remove_all_effects_keep(c);
-    assert_eq!(world.pictures.stops, [(c, FIRST_ID, true)]);
-    world.pictures.stops.clear();
+    assert_eq!(world.visuals.stops(), [(c, FIRST_ID, true)]);
+    world.visuals.forget_stops();
     super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
-    super::apply::stop_all_effect_visuals(&mut world, c);
-    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
+    super::visuals::stop_all_effect_visuals(&mut world, c);
+    assert_eq!(world.visuals.stops(), [(c, FIRST_ID, false)]);
 }
 
 /// A cutscene actor's hide (`SetEffectsActive(false)` 0x006A0F10, slot 0x18 = `RemoveAllEffects`) destroys its and its items'
@@ -5898,7 +5902,7 @@ fn remove_visual_effect_0x007a0150_a_cutscene_hide_destroys_the_pictures_at_once
     hold_visual(&mut world, c, 4);
     super::set_effects_active(&mut world, c, false);
     drain(&mut world);
-    assert_eq!(world.pictures.stops, [(c, 4, true), (a, 1, true), (b, 2, true)]);
+    assert_eq!(world.visuals.stops(), [(c, 4, true), (a, 1, true), (b, 2, true)]);
 }
 
 /// RemoveItemVisualEffect and RemoveAllItemVisualEffects (0x006747F0, 0x006748E0) set the item's keep byte (+0x75) round their
@@ -5917,13 +5921,13 @@ fn remove_visual_effect_0x007a0150_is_immediate_for_the_item_visual_removals() {
         hold_visual(&mut world, item, id);
     }
     Functions::new(&mut world).remove_item_visual_effects(item, Some(FIRST_ID));
-    assert_eq!(world.pictures.stops, [(item, FIRST_ID, true)]);
-    world.pictures.stops.clear();
+    assert_eq!(world.visuals.stops(), [(item, FIRST_ID, true)]);
+    world.visuals.forget_stops();
     Functions::new(&mut world).remove_effect(item, SECOND_ID);
-    assert_eq!(world.pictures.stops, [(item, SECOND_ID, false)]);
-    world.pictures.stops.clear();
+    assert_eq!(world.visuals.stops(), [(item, SECOND_ID, false)]);
+    world.visuals.forget_stops();
     Functions::new(&mut world).remove_item_visual_effects(item, None);
-    assert_eq!(world.pictures.stops, [(item, 3, true)]);
+    assert_eq!(world.visuals.stops(), [(item, 3, true)]);
 }
 
 /// An item in the creature's area holding visual effects (type 4, permanent) of the ids given.
@@ -5979,7 +5983,7 @@ fn remove_item_vfx_0x006747f0_fails_without_its_id_and_removes_nothing() {
     machine.caller = item;
     assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
     assert_eq!(ids_on(&world, item), [FIRST_ID]);
-    assert!(world.pictures.stops.is_empty());
+    assert!(world.visuals.stops().is_empty());
 }
 
 /// REMOVEITEMVFX (0x006747F0): `GetItemById` (0x005D5870) answers null for what is no item (the `JZ` at 0x00674868): a
@@ -5992,7 +5996,7 @@ fn remove_item_vfx_0x006747f0_removes_nothing_from_what_is_no_item() {
     Functions::new(&mut world).remove_item_visual_effects(c, Some(FIRST_ID));
     Functions::new(&mut world).remove_item_visual_effects(0xDEAD, Some(FIRST_ID));
     assert_eq!(ids_on(&world, c), [FIRST_ID]);
-    assert!(world.pictures.stops.is_empty());
+    assert!(world.visuals.stops().is_empty());
 }
 
 /// REMOVEITEMVFX (0x006747F0): the filter is `TypeIs(4)` (0x0067486C) and `IdIs(id)` (0x00674891): another type of that id
@@ -6020,7 +6024,7 @@ fn remove_item_vfx_0x006747f0_ends_the_effect_and_stops_its_visual() {
     let item = item_holding_visuals(&mut world, &[FIRST_ID]);
     Functions::new(&mut world).remove_item_visual_effects(item, Some(FIRST_ID));
     assert!(ids_on(&world, item).is_empty());
-    assert_eq!(world.pictures.stops, [(item, FIRST_ID, true)]);
+    assert_eq!(world.visuals.stops(), [(item, FIRST_ID, true)]);
 }
 
 /// REMOVEITEMVFX (0x006747F0) passes includeProtected 0 (`PUSH 0x0` at 0x006748A7): `RemoveMatchingEffects` (0x007A0C90)
@@ -6077,7 +6081,7 @@ fn remove_all_item_vfxs_0x006748e0_fails_without_its_object_and_removes_nothing(
     machine.caller = item;
     assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
     assert_eq!(ids_on(&world, item), [FIRST_ID]);
-    assert!(world.pictures.stops.is_empty());
+    assert!(world.visuals.stops().is_empty());
 }
 
 /// REMOVEALLITEMVFXS (0x006748E0): `GetItemById` (0x005D5870) answers null for what is no item (the `JZ` at 0x00674944): a
@@ -6091,7 +6095,7 @@ fn remove_all_item_vfxs_0x006748e0_removes_nothing_from_what_is_no_item() {
     Functions::new(&mut world).remove_item_visual_effects(c, None);
     Functions::new(&mut world).remove_item_visual_effects(0xDEAD, None);
     assert_eq!(ids_on(&world, c), [FIRST_ID, SECOND_ID]);
-    assert!(world.pictures.stops.is_empty());
+    assert!(world.visuals.stops().is_empty());
 }
 
 /// REMOVEALLITEMVFXS (0x006748E0): the filter is `TypeIs(4)` alone (`MakeEffectFilter` at 0x00674957): every visual effect
@@ -6114,7 +6118,7 @@ fn remove_all_item_vfxs_0x006748e0_ends_each_effect_and_stops_its_visual() {
     let item = item_holding_visuals(&mut world, &[FIRST_ID, SECOND_ID]);
     Functions::new(&mut world).remove_item_visual_effects(item, None);
     assert!(ids_on(&world, item).is_empty());
-    let mut stops = world.pictures.stops.clone();
+    let mut stops = world.visuals.stops().clone();
     stops.sort();
     assert_eq!(stops, [(item, FIRST_ID, true), (item, SECOND_ID, true)]);
 }
@@ -6145,7 +6149,7 @@ fn remove_visual_effect_0x007a0150_the_deaths_stop_of_the_crust_plays_its_cessat
     crust.ints = vec![VISUAL_ROW];
     Functions::new(&mut world).hold_effect(c, crust);
     Functions::new(&mut world).apply_death_natively(c, killer);
-    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
+    assert_eq!(world.visuals.stops(), [(c, FIRST_ID, false)]);
 }
 
 /// The effect stays listed and valid (the handle alone reset, 0x007A017E): the next apply makes its visual again (0x007A00A0).
@@ -6154,11 +6158,11 @@ fn remove_visual_effect_0x007a0150_a_stopped_visual_is_made_again_by_the_next_ap
     let mut world = World::default();
     let c = creature(&mut world, "");
     hold_visual(&mut world, c, FIRST_ID);
-    super::apply::remove_visual_effect(&mut world, c, FIRST_ID);
-    world.applied_visuals.clear();
+    super::visuals::stop(&mut world, c, FIRST_ID);
+    world.visuals.forget_shown();
     super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
-    assert_eq!(world.applied_visuals, [(c, FIRST_ID, 77)]);
-    assert!(!world.get(c).unwrap().effects[0].visual_stopped);
+    assert_eq!(world.visuals.shown(), [(c, FIRST_ID, 77)]);
+    assert!(world.get(c).unwrap().effects[0].visual.is_made());
 }
 
 /// `SEffectsHolder::StopAllEffectVisuals` (0x007A0750): a picture stopped while its effect stays listed is handed to the host
@@ -6170,10 +6174,10 @@ fn stop_all_effect_visuals_0x007a0750_hands_each_stop_once() {
     let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 1);
     vfx.ints = vec![VISUAL_ROW];
     Functions::new(&mut world).hold_effect(c, vfx);
-    super::apply::stop_all_effect_visuals(&mut world, c);
-    assert_eq!(world.pictures.stops, [(c, 1, false)]);
-    super::apply::stop_all_effect_visuals(&mut world, c);
-    assert_eq!(world.pictures.stops, [(c, 1, false)]);
+    super::visuals::stop_all_effect_visuals(&mut world, c);
+    assert_eq!(world.visuals.stops(), [(c, 1, false)]);
+    super::visuals::stop_all_effect_visuals(&mut world, c);
+    assert_eq!(world.visuals.stops(), [(c, 1, false)]);
 }
 
 /// Fixture: a scripted effect type (above the native ones), whose apply reaches `StartEffectVisual` (0x0079FC10).
@@ -6183,6 +6187,7 @@ const SCRIPTED_TYPE: i32 = 1017;
 fn hold_started_visual(world: &mut World, holder: u32, kind: i32, id: i32) {
     let mut e = held(kind, DURATION_PERMANENT, 0, holder, id);
     e.engine.ints = vec![0, 0, START_ROW];
+    e.visual = crate::game::effects::Visual::Asked;
     world.get_mut(holder).unwrap().effects.push(e);
 }
 
@@ -6195,11 +6200,11 @@ fn stop_all_effect_visuals_0x007a0750_stops_each_valid_visual_and_keeps_every_ef
     let c = creature(&mut world, "");
     hold_visual(&mut world, c, FIRST_ID);
     hold_visual(&mut world, c, SECOND_ID);
-    super::apply::stop_all_effect_visuals(&mut world, c);
-    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false), (c, SECOND_ID, false)]);
+    super::visuals::stop_all_effect_visuals(&mut world, c);
+    assert_eq!(world.visuals.stops(), [(c, FIRST_ID, false), (c, SECOND_ID, false)]);
     let effects = &world.get(c).unwrap().effects;
     assert_eq!(effects.len(), 2);
-    assert!(effects.iter().all(|e| e.visual_stopped && !e.invalid));
+    assert!(effects.iter().all(|e| !e.visual.is_made() && !e.invalid));
 }
 
 /// `RemoveVisualEffect` (0x007A0150) tests only the handle (+0x74, 0x007A0162), not the type: a scripted type's visual made by
@@ -6209,10 +6214,10 @@ fn stop_all_effect_visuals_0x007a0750_stops_a_scripted_types_visual_too() {
     let mut world = World::default();
     let c = creature(&mut world, "");
     hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
-    super::apply::stop_all_effect_visuals(&mut world, c);
-    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
+    super::visuals::stop_all_effect_visuals(&mut world, c);
+    assert_eq!(world.visuals.stops(), [(c, FIRST_ID, false)]);
     let e = &world.get(c).unwrap().effects[0];
-    assert!(e.visual_stopped && !e.invalid);
+    assert!(!e.visual.is_made() && !e.invalid);
 }
 
 /// The one matcher is `InvalidWordIs` with 0 (0x007A079E..0x007A07B3): an effect marked invalid is not given to the callback, so
@@ -6224,10 +6229,10 @@ fn stop_all_effect_visuals_0x007a0750_passes_over_an_invalid_effect() {
     hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
     hold_started_visual(&mut world, c, SCRIPTED_TYPE, SECOND_ID);
     world.get_mut(c).unwrap().effects[0].invalid = true;
-    super::apply::stop_all_effect_visuals(&mut world, c);
-    assert_eq!(world.pictures.stops, [(c, SECOND_ID, false)]);
+    super::visuals::stop_all_effect_visuals(&mut world, c);
+    assert_eq!(world.visuals.stops(), [(c, SECOND_ID, false)]);
     let effects = &world.get(c).unwrap().effects;
-    assert!(!effects[0].visual_stopped && effects[1].visual_stopped);
+    assert!(effects[0].visual.is_made() && !effects[1].visual.is_made());
 }
 
 /// No visual made (+0x74 -1, JZ at 0x007A0162) is left alone: a movement rate (type 9, whose apply never makes a handle) carrying
@@ -6236,13 +6241,15 @@ fn stop_all_effect_visuals_0x007a0750_passes_over_an_invalid_effect() {
 fn stop_all_effect_visuals_0x007a0750_leaves_an_effect_with_no_visual_made() {
     let mut world = World::default();
     let c = creature(&mut world, "");
-    hold_started_visual(&mut world, c, super::totals::TYPE_MOVEMENT_RATE, FIRST_ID);
+    let mut slow = held(super::totals::TYPE_MOVEMENT_RATE, DURATION_PERMANENT, 0, c, FIRST_ID);
+    slow.engine.ints = vec![0, 0, START_ROW];
+    world.get_mut(c).unwrap().effects.push(slow);
     let mut unmade = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, SECOND_ID);
     unmade.ints = vec![VISUAL_ROW];
     world.get_mut(c).unwrap().effects.push(unmade);
-    super::apply::stop_all_effect_visuals(&mut world, c);
-    assert!(world.pictures.stops.is_empty());
-    assert!(world.get(c).unwrap().effects.iter().all(|e| !e.visual_stopped));
+    super::visuals::stop_all_effect_visuals(&mut world, c);
+    assert!(world.visuals.stops().is_empty());
+    assert!(world.get(c).unwrap().effects.iter().all(|e| !e.visual.is_made()));
 }
 
 /// The stop is immediate as the holder's keep byte (+5) is set (`RemoveVisualEffect` 0x007A0169, handed to slot 0x44).
@@ -6252,8 +6259,8 @@ fn stop_all_effect_visuals_0x007a0750_is_immediate_under_the_keep_byte() {
     let c = creature(&mut world, "");
     hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
     let mut f = Functions::new(&mut world);
-    super::apply::keeping(&mut f, c, |f| super::apply::stop_all_effect_visuals(f.world, c));
-    assert_eq!(world.pictures.stops, [(c, FIRST_ID, true)]);
+    super::apply::keeping(&mut f, c, |f| super::visuals::stop_all_effect_visuals(f.world, c));
+    assert_eq!(world.visuals.stops(), [(c, FIRST_ID, true)]);
 }
 
 /// A scripted type's visual stopped here is made again by `ResumeEffects` (0x006978F0): its apply reaches `StartEffectVisual`
@@ -6264,13 +6271,13 @@ fn stop_all_effect_visuals_0x007a0750_a_scripted_visual_is_made_again_by_resume_
     let mut world = World::default();
     let c = creature(&mut world, "");
     hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
-    super::apply::stop_all_effect_visuals(&mut world, c);
-    world.applied_visuals.clear();
+    super::visuals::stop_all_effect_visuals(&mut world, c);
+    world.visuals.forget_shown();
     super::request_resume_effects(&mut world, c);
     drain(&mut world);
-    assert_eq!(world.applied_visuals, [(c, FIRST_ID, START_ROW)]);
+    assert_eq!(world.visuals.shown(), [(c, FIRST_ID, START_ROW)]);
     let e = &world.get(c).unwrap().effects[0];
-    assert!(!e.visual_stopped && !e.invalid);
+    assert!(e.visual.is_made() && !e.invalid);
 }
 
 /// `CCObject::RemoveVisualEffects` (0x006978C0, the deactivation's slot 0x8C): `StopAllEffectVisuals` (0x007A0750, CALL at
@@ -6287,11 +6294,11 @@ fn remove_visual_effects_0x006978c0_stops_each_valid_visual_once_and_keeps_the_e
     }
     world.get_mut(c).unwrap().effects[1].invalid = true;
     world.set_active(c, false);
-    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
+    assert_eq!(world.visuals.stops(), [(c, FIRST_ID, false)]);
     let effects = &world.get(c).unwrap().effects;
     assert_eq!(effects.len(), 2);
-    assert!(effects[0].visual_stopped && !effects[0].invalid);
-    assert!(!effects[1].visual_stopped);
+    assert!(!effects[0].visual.is_made() && !effects[0].invalid);
+    assert!(effects[1].visual.is_made());
 }
 
 /// `CCObject::RemoveVisualEffects` (0x006978C0): `RemoveEffectsOfObject(id, 0)` (0x0079EC20, PUSH 0x0 at 0x006978D3) ends the
@@ -6319,10 +6326,10 @@ fn remove_visual_effects_0x006978c0_runs_once_per_deactivation() {
     vfx.ints = vec![VISUAL_ROW];
     Functions::new(&mut world).hold_effect(c, vfx);
     world.set_active(c, false);
-    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
+    assert_eq!(world.visuals.stops(), [(c, FIRST_ID, false)]);
     assert_eq!(world.pictures.activity, [(c, false)]);
     world.set_active(c, false);
-    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
+    assert_eq!(world.visuals.stops(), [(c, FIRST_ID, false)]);
     assert_eq!(world.pictures.activity, [(c, false)]);
 }
 
@@ -6391,7 +6398,7 @@ fn on_anim_event_decapitate_vfx_places_the_blood_on_an_appearance_with_no_row() 
 #[test]
 fn on_anim_event_decapitate_vfx_makes_no_effect() {
     let (world, c) = decapitate_vfx(2);
-    assert!(world.instant_visuals.is_empty());
+    assert!(world.visuals.played_once().is_empty());
     assert!(effect_on(&world, c).is_empty());
 }
 
@@ -6411,7 +6418,12 @@ fn deathblow_damage(appearance: i32, text: &str) -> (World, u32, u32) {
 
 /// The rows of the instant visuals handed to the host, by target.
 fn instant_rows(world: &World) -> Vec<(u32, i32)> {
-    world.instant_visuals.iter().map(|(o, e)| (*o, e.ints[0])).collect()
+    world
+        .visuals
+        .played_once()
+        .iter()
+        .map(|(o, e)| (*o, e.ints[0]))
+        .collect()
 }
 
 /// `OnAnimEventDeathblowDamage` 0x006A62F0: the row starts at 0x3F7 (0x006A6336) and a text that parses to 0 keeps it
@@ -6438,7 +6450,7 @@ fn on_anim_event_deathblow_damage_takes_a_non_zero_row_from_the_text() {
 #[test]
 fn on_anim_event_deathblow_damage_makes_an_instant_visual_effect() {
     let (world, c, _) = deathblow_damage(2, "12");
-    let (target, e) = &world.instant_visuals[0];
+    let (target, e) = &world.visuals.played_once()[0];
     assert_eq!(*target, c);
     assert_eq!(e.kind, TYPE_VISUAL_EFFECT);
     assert_eq!(e.duration_type, DURATION_INSTANT);
@@ -6451,7 +6463,7 @@ fn on_anim_event_deathblow_damage_makes_an_instant_visual_effect() {
 #[test]
 fn on_anim_event_deathblow_damage_is_the_creatures_own_on_itself() {
     let (world, c, other) = deathblow_damage(2, "");
-    assert_eq!(world.instant_visuals[0].1.creator, c);
+    assert_eq!(world.visuals.played_once()[0].1.creator, c);
     let held = effect_on(&world, c);
     assert_eq!(held.len(), 1);
     assert_eq!((held[0].kind, held[0].creator), (TYPE_VISUAL_EFFECT, c));
@@ -6463,7 +6475,7 @@ fn on_anim_event_deathblow_damage_is_the_creatures_own_on_itself() {
 fn on_anim_event_deathblow_damage_gives_nothing_to_a_creature_that_cannot_bleed() {
     for text in ["", "12"] {
         let (world, c, _) = deathblow_damage(1, text);
-        assert!(world.instant_visuals.is_empty());
+        assert!(world.visuals.played_once().is_empty());
         assert!(effect_on(&world, c).is_empty());
     }
 }
@@ -6489,6 +6501,7 @@ fn priorities(rows: &[(i32, i32)]) -> crate::test_support::TableRows {
 fn top_candidate(id: i32, row: i32) -> EffectData {
     let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, OBJECT_INVALID, id);
     e.engine.ints = vec![0, 0, row];
+    e.visual = crate::game::effects::Visual::Asked;
     e
 }
 
@@ -6637,7 +6650,7 @@ fn select_top_effect_visual_0x0079f7a0_a_top_without_its_visual_lays_nothing() {
     let mut world = World::default();
     let data = priorities(&[(9, 900), (5, 500)]);
     let mut stopped = top_candidate(FIRST_ID, 9);
-    stopped.visual_stopped = true;
+    stopped.visual = crate::game::effects::Visual::None;
     let c = listing(&mut world, vec![stopped, top_candidate(SECOND_ID, 5)]);
     assert_eq!(select_top_effect_visual(&data, &world, c, None, false), None);
 }
@@ -6666,7 +6679,7 @@ fn select_top_effect_visual_0x0079f7a0_after_remove_visual_effect_chooses_the_ne
     hold_visual(&mut world, c, FIRST_ID);
     world.get_mut(c).unwrap().effects.push(top_candidate(SECOND_ID, 5));
     assert_eq!(select_top_effect_visual(&data, &world, c, None, false), Some(FIRST_ID));
-    super::apply::remove_visual_effect(&mut world, c, FIRST_ID);
+    super::visuals::stop(&mut world, c, FIRST_ID);
     let removed = listed_effect(&world, c, FIRST_ID);
     assert_eq!(
         select_top_effect_visual(&data, &world, c, Some(&removed), false),
@@ -6758,9 +6771,10 @@ fn create_effect_0x0079e8a0_only_held_mode_one_makes_the_effect_unstarted() {
     for (mode, row) in [(0, Some(START_ROW)), (1, None), (2, Some(START_ROW))] {
         let mut e = with_start_row(START_ROW, false);
         e.kind = TYPE_VISUAL_EFFECT;
+        e.visual = crate::game::effects::Visual::Asked;
         put(&mut e.engine.ints, HELD, 0, mode);
         assert_eq!(e.held(), mode == 1, "mode {mode}");
-        assert_eq!(e.visual_row(), row, "mode {mode}");
+        assert_eq!(e.shown_row(), row, "mode {mode}");
     }
 }
 
@@ -6964,6 +6978,8 @@ fn holder_of_a_visual() -> (World, u32) {
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let mut e = held(crate::game::effects::TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 1);
     e.ints = vec![7];
+    e.engine.ints = vec![0, 0, 7];
+    e.visual = crate::game::effects::Visual::Asked;
     world.get_mut(c).unwrap().effects.push(e);
     (world, c)
 }

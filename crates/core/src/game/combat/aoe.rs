@@ -1838,7 +1838,7 @@ mod tests {
                 ints: vec![0, 0, 5],
                 ..Default::default()
             },
-            visual_stopped: true,
+            visual: crate::game::effects::Visual::None,
             ..Default::default()
         }
     }
@@ -1913,7 +1913,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         let mut e = aoe_effect(1);
         apply_handler(&mut w, c, &mut e);
-        assert!(e.visual_stopped);
+        assert!(!e.visual.is_made());
         assert_eq!(e.engine.ints, [0, 0, 5]);
     }
 
@@ -1924,8 +1924,8 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let mut e = aoe_effect(1);
         assert_eq!(apply_handler(&mut w, area, &mut e), 0);
-        assert!(!e.visual_stopped);
-        assert_eq!(e.visual_row(), Some(5));
+        assert!(e.visual.is_made());
+        assert_eq!(e.shown_row(), Some(5));
     }
 
     /// `SetCreatorId` (0x007E4720) with the effect's creator: kept for a creature and for an id no object has; reset to -1
@@ -2494,9 +2494,9 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let mut e = aoe_effect(1);
         assert_eq!(apply_handler(&mut w, area, &mut e), 0);
-        e.visual_stopped = true;
+        e.visual = crate::game::effects::Visual::None;
         assert_eq!(apply_handler(&mut w, area, &mut e), 3);
-        assert!(!e.visual_stopped);
+        assert!(e.visual.is_made());
     }
 
     /// One made already, the holder now in no area (`JZ 0x007A0375` at 0x007A033B): no `StartEffectVisual`, the answer 3.
@@ -2509,9 +2509,9 @@ mod tests {
         let mut e = aoe_effect(1);
         assert_eq!(apply_handler(&mut w, c, &mut e), 0);
         w.get_mut(c).unwrap().area = module;
-        e.visual_stopped = true;
+        e.visual = crate::game::effects::Visual::None;
         assert_eq!(apply_handler(&mut w, c, &mut e), 3);
-        assert!(e.visual_stopped);
+        assert!(!e.visual.is_made());
         assert_eq!(areas_of_effect(&w), 1);
     }
 

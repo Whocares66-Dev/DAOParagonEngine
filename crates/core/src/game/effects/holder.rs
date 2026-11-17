@@ -412,19 +412,19 @@ mod effects_save_game7_tests {
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         let mut vfx = effect(1, TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, false);
         vfx.ints = vec![77];
-        vfx.visual_stopped = true;
+        vfx.visual = crate::game::effects::Visual::None;
         w.get_mut(c).unwrap().effects.push(vfx);
         set_visible(&mut w, c, false, 0.0, 0.0);
         set_visible(&mut w, c, true, 0.0, 0.0);
         assert_eq!(w.effects_requests, [(c, HolderEffects::Apply)]);
         crate::game::effects::apply_requested_effects(&mut Functions::new(&mut w));
         assert!(w.effects_requests.is_empty());
-        assert!(!w.get(c).unwrap().effects[0].visual_stopped);
-        assert_eq!(w.applied_visuals, [(c, 1, 77)]);
+        assert!(w.get(c).unwrap().effects[0].visual.is_made());
+        assert_eq!(w.visuals.shown(), [(c, 1, 77)]);
         // Shown as it is: no second apply, no second visual.
-        w.applied_visuals.clear();
+        w.visuals.forget_shown();
         set_visible(&mut w, c, true, 0.0, 0.0);
         crate::game::effects::apply_requested_effects(&mut Functions::new(&mut w));
-        assert!(w.applied_visuals.is_empty());
+        assert!(w.visuals.shown().is_empty());
     }
 }

@@ -162,7 +162,7 @@ impl Functions<'_> {
     /// `GetModelLodLevel` 0x00695DE0, [`World::get_model_lod_level`], at most [`VFX_INSTANT_LAST_MODEL_LEVEL`]; no model's
     /// -1 passes), does nothing. Else an instant type-4 effect (duration type 1, int 0 the row, duration 0) with the object
     /// as its creator is added to the object's effects holder (`SEffectsHolder::AddEffect` 0x007A1A20, the holder's
-    /// 0x007A1920): an instant visual is never kept, so it goes to the host to play once (`World::instant_visuals`). The
+    /// 0x007A1920): an instant visual is never kept, so it goes to the host to play once (`visuals::Order::PlayOnce`). The
     /// host calls this where its clip raises the event.
     pub fn anim_event_vfx_instant(&mut self, object: u32, text: &str) {
         let row = crate::scripting::strings::wcstol(text);
@@ -662,8 +662,8 @@ mod tests {
             ..AoeData::default()
         });
         Functions::new(&mut w).anim_event_vfx_instant(aoe, "7");
-        assert_eq!(w.instant_visuals.len(), 1);
-        assert_eq!(w.instant_visuals[0].1.creator, owner);
+        assert_eq!(w.visuals.played_once().len(), 1);
+        assert_eq!(w.visuals.played_once()[0].1.creator, owner);
     }
 
     /// 0x004C0950 (`wcstol` base 0) and the JZ at 0x00696E39: the row is the string's number as wcstol reads it (hex
@@ -675,10 +675,10 @@ mod tests {
         for text in ["0", "", "none"] {
             Functions::new(&mut w).anim_event_vfx_instant(c, text);
         }
-        assert!(w.instant_visuals.is_empty());
+        assert!(w.visuals.played_once().is_empty());
         Functions::new(&mut w).anim_event_vfx_instant(c, "0x10");
         Functions::new(&mut w).anim_event_vfx_instant(c, "12abc");
-        let rows: Vec<&[i32]> = w.instant_visuals.iter().map(|(_, e)| e.ints.as_slice()).collect();
+        let rows: Vec<&[i32]> = w.visuals.played_once().iter().map(|(_, e)| e.ints.as_slice()).collect();
         assert_eq!(rows, [&[16][..], &[12][..]]);
     }
 
@@ -692,11 +692,11 @@ mod tests {
             crate::world::objects::script_commands::VFX_INSTANT_LAST_MODEL_LEVEL + 1,
         );
         Functions::new(&mut w).anim_event_vfx_instant(c, "5");
-        assert!(w.instant_visuals.is_empty());
+        assert!(w.visuals.played_once().is_empty());
         w.model_levels
             .insert(c, crate::world::objects::script_commands::VFX_INSTANT_LAST_MODEL_LEVEL);
         Functions::new(&mut w).anim_event_vfx_instant(c, "5");
-        assert_eq!(w.instant_visuals.len(), 1);
+        assert_eq!(w.visuals.played_once().len(), 1);
     }
 
     /// `SETLE` at 0x007C49A2 is signed: an object with no model (`GetModelLodLevel`'s -1) passes and gets its effect.
@@ -710,7 +710,7 @@ mod tests {
             crate::rendering::model_lod_level::NO_MODEL_LEVEL
         );
         Functions::new(&mut w).anim_event_vfx_instant(c, "5");
-        assert_eq!(w.instant_visuals.len(), 1);
+        assert_eq!(w.visuals.played_once().len(), 1);
     }
 
     /// 0x00696E67, 0x00696E80, 0x00696E87, 0x00696E8F: a type-4 effect, duration type 1 (instant), duration 0, int 0 the row.
@@ -719,7 +719,7 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         Functions::new(&mut w).anim_event_vfx_instant(c, "1514");
-        let (target, e) = &w.instant_visuals[0];
+        let (target, e) = &w.visuals.played_once()[0];
         assert_eq!(*target, c);
         assert_eq!(e.kind, crate::game::effects::TYPE_VISUAL_EFFECT);
         assert_eq!(e.duration_type, crate::game::effects::DURATION_INSTANT);
@@ -733,7 +733,7 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         Functions::new(&mut w).anim_event_vfx_instant(c, "3");
-        assert_eq!(w.instant_visuals[0].1.creator, c);
+        assert_eq!(w.visuals.played_once()[0].1.creator, c);
     }
 
     /// `AddEffect` 0x007A1A20 on the object's own holder: the visual is played once on it and, instant, not kept after the
@@ -744,8 +744,8 @@ mod tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let other = creature(&mut w, area, 0, Vec3::ZERO);
         Functions::new(&mut w).anim_event_vfx_instant(c, "3");
-        assert_eq!(w.instant_visuals.len(), 1);
-        assert_eq!(w.instant_visuals[0].0, c);
+        assert_eq!(w.visuals.played_once().len(), 1);
+        assert_eq!(w.visuals.played_once()[0].0, c);
         crate::game::effects::age::expire_effects(&mut Functions::new(&mut w));
         assert!(w.get(c).unwrap().effects.is_empty());
         assert!(w.get(other).unwrap().effects.is_empty());
@@ -2115,6 +2115,11 @@ mod clear_type2_effect_visuals_in_area_tests {
                 ints: if made { vec![0, 0, 77] } else { Vec::new() },
                 ..Default::default()
             },
+            visual: if made {
+                crate::game::effects::Visual::Asked
+            } else {
+                crate::game::effects::Visual::None
+            },
             ..EffectData::default()
         }
     }
@@ -2150,7 +2155,7 @@ mod clear_type2_effect_visuals_in_area_tests {
     }
 
     fn stopped(w: &World, o: u32) -> Vec<bool> {
-        w.get(o).unwrap().effects.iter().map(|e| e.visual_stopped).collect()
+        w.get(o).unwrap().effects.iter().map(|e| !e.visual.is_made()).collect()
     }
 
     /// 0x007F309D answering true, then `StopEffectVisualsMatching` (CALL at 0x007F30E3) with `RemoveVisualEffectKeep`
@@ -2163,8 +2168,8 @@ mod clear_type2_effect_visuals_in_area_tests {
         w.switch_mode_at_once(GameMode::Dialog, true);
         let effects = &w.get(c).unwrap().effects;
         assert_eq!(effects.len(), 1);
-        assert!(effects[0].visual_stopped && !effects[0].invalid);
-        assert_eq!(w.pictures.stops, [(c, 1, false)]);
+        assert!(!effects[0].visual.is_made() && !effects[0].invalid);
+        assert_eq!(w.visuals.stops(), [(c, 1, false)]);
     }
 
     /// `JZ` at 0x007F30A1: a creature whose slot 0x94 answers false (a live one, 0x006BA85B) keeps its visual.
@@ -2178,7 +2183,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         w.switch_mode_at_once(GameMode::Dialog, true);
         drain(&mut w);
         assert_eq!(stopped(&w, live), [false]);
-        assert!(w.pictures.stops.is_empty());
+        assert!(w.visuals.stops().is_empty());
     }
 
     /// A placeable's slot 0x94 (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) answering true, for a primary action
@@ -2196,8 +2201,8 @@ mod clear_type2_effect_visuals_in_area_tests {
             );
             drain(&mut w);
             let e = &w.get(p).unwrap().effects[0];
-            assert!(e.visual_stopped && !e.invalid, "action {action}");
-            assert_eq!(w.pictures.stops, [(p, 1, false)], "action {action}");
+            assert!(!e.visual.is_made() && !e.invalid, "action {action}");
+            assert_eq!(w.visuals.stops(), [(p, 1, false)], "action {action}");
         }
     }
 
@@ -2218,7 +2223,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         for p in [empty, inert, door] {
             assert_eq!(stopped(&w, p), [false]);
         }
-        assert!(w.pictures.stops.is_empty());
+        assert!(w.visuals.stops().is_empty());
     }
 
     /// Any other class's slot 0x94 is `CCObject`'s `ReturnFalse` (0x005C5E80): an item keeps its type 2 visual and has
@@ -2232,7 +2237,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         assert!(!w.effects_requests.iter().any(|&(o, _)| o == item));
         drain(&mut w);
         assert_eq!(stopped(&w, item), [false]);
-        assert!(w.pictures.stops.is_empty());
+        assert!(w.visuals.stops().is_empty());
     }
 
     /// The matcher is `TypeIs` 2 (0x651810 with 2, pushed at 0x007F30CE): a visual effect, type 4, on a holder whose type 2
@@ -2267,7 +2272,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         drain(&mut w);
         assert_eq!(stopped(&w, c), [false, true]);
         assert_eq!(stopped(&w, p), [false, true]);
-        assert_eq!(w.pictures.stops.len(), 2);
+        assert_eq!(w.visuals.stops().len(), 2);
     }
 
     /// `RemoveVisualEffect` (0x007A0150) leaves an effect with no visual made alone (the handle's test at 0x007A0162): nothing
@@ -2282,9 +2287,10 @@ mod clear_type2_effect_visuals_in_area_tests {
         }
         w.switch_mode_at_once(GameMode::Dialog, true);
         drain(&mut w);
-        assert_eq!(stopped(&w, c), [false]);
-        assert_eq!(stopped(&w, p), [false]);
-        assert!(w.pictures.stops.is_empty());
+        // Neither has a visual, before or after.
+        assert_eq!(stopped(&w, c), [true]);
+        assert_eq!(stopped(&w, p), [true]);
+        assert!(w.visuals.stops().is_empty());
     }
 
     /// The list walked is the current area's (+0x690 of `CurrentArea` 0x005FE470, 0x007F3040 to 0x007F3045): an object of

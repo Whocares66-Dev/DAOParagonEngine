@@ -19,9 +19,9 @@ pub mod animation;
 pub(crate) mod apply;
 pub(crate) use apply::{
     apply_all_effects, has_top_death_effect, request_equipped_items_effects_active, request_resume_effects,
-    set_equipped_items_effects_active, stop_all_effect_visuals,
+    set_equipped_items_effects_active,
 };
-pub use apply::{apply_requested_effects, select_top_effect_visual, set_effects_active};
+pub use apply::{apply_requested_effects, set_effects_active};
 pub mod death;
 mod hand_items;
 pub(crate) mod script_commands;
@@ -35,6 +35,12 @@ pub mod paperdoll;
 mod property_vfx;
 pub(crate) mod shimmer;
 pub(crate) mod totals;
+pub mod visuals;
+pub(crate) use visuals::stop_all_effect_visuals;
+pub use visuals::{
+    HELD, INSTANT_VISUAL_LAST_LEVEL, Visual, held_pictures, s_effects_holder_create_visual, select_top_effect_visual,
+    should_start_effect_visual, start_held_visual_effect,
+};
 
 pub mod holder;
 pub(crate) mod life;
@@ -312,143 +318,17 @@ pub struct EffectData {
     /// top (`JNZ` at 0x00A6492B): [`animation::top_animation_effect`] passes over it until the top is found again
     /// ([`animation::remove_effect`], `EffectList::RemoveEffect` 0x00A64840 of the top).
     pub top_skipped: bool,
-    /// A visual effect's visual stopped while the effect stays listed and valid: +0x74's handle killed by the type-4
-    /// remove handler (0x007A0150), which the death effect's apply runs on the innate ones through the walker's callback
-    /// 0x007A0C50 (it returns 3: kept). The host draws nothing of a stopped effect ([`Self::visual_row`] is `None`); the
-    /// death effect's removal (0x007A1410) starts it again. The holder's `StopAllEffectVisuals` (0x007A0750) stops the visual of
-    /// any type so, and `StartEffectVisual` (0x0079FC10, [`Self::start_effect_visual`]) makes it again.
-    pub visual_stopped: bool,
-    /// Whether its visual's length has been fitted to it (+0x50: cleared where the visual is made, 0x007A00A0, set by its
-    /// first age, 0x007A0B71). The host does the fit, having the clips (vfx.rs, FitDurationToVisual 0x0079FA70).
-    pub visual_fitted: bool,
+    /// The visual it shows now ([`visuals::Visual`]): none, asked of the host, or playing.
+    pub visual: Visual,
     /// Whether its holder's update has started it (+0x50): clear on a new effect and after a load (the byte is not
     /// saved), cleared again where its visual is made (0x007A00A0), set by the holder's first update of it unless its
-    /// visual is made and has not begun ([`age`]). An effect not started counts no time and, instant, is not dropped.
+    /// visual is made and has not begun ([`visuals::start`]). An effect not started counts no time and, instant, is
+    /// not dropped.
     pub started: bool,
     /// The milliseconds of its duration that have elapsed (+0x30): 0 when it is made, added to by its holder's updates
     /// while it is temporary ([`age`]), written to a save and read back as it is, kept by a copy.
     pub elapsed_ms: i32,
 }
-
-impl EffectData {
-    /// The visual effects table's row this effect shows while it is held, if any: its engine int 2
-    /// (`EFFECT_INTEGER_VFX`), made a visual by 0x0079FC10 when above 0 on a valid effect (+0x48 clear): the row, scale
-    /// and tint read by 0x0079F540, the visual made through the holder's slot 0x40, its handle kept at +0x74; otherwise
-    /// engine int 2 is set to 0 (DAOLib dev/COMBAT.md, "Which effects reach it", 8cc56dc). It is reached by every type
-    /// without an apply handler, the scripted types 1000 and up (0x007A0E30 → `EffectsHolder::RaiseApplyEffect`
-    /// 0x0079FE90 → 0x0079FC10): a damage over time's crust (fire's 10, `_EffectDOT`), a cone's (`EffectConeCasting`,
-    /// type 1030); and by the handlers of types 5 (0x007A0348) and 8, paralysis (0x007A05D7; spell_cone's
-    /// CONE_OF_COLD_FROZEN_VFX); type 4's start writes its row there itself (0x007A00A0); and by type 7's, the death
-    /// (0x007A12E0 calls RaiseApplyEffect 0x0079FE90 at 0x007A1371 for any non-null effect, and 0x0079FE90 always ends in
-    /// 0x0079FC10 at 0x007A0078; its only callers are 0x007A110F, no handler, and 0x007A1371; lib-agent-2), though a death
-    /// draws nothing unless its engine int 2 was set: the engine's own death, `ApplyDeathEffect` (0x007A1A40), writes only int 0
-    /// (`CDataArrays::SetInteger(0, 1)`, 0x007A1A89), and the engine ints a script's effect carries are the script's. Types 2, 6, 9, 10 and 11 never reach it (so a movement rate's, type 9, spell_cone's SLOW_VFX, shows nothing); type 1's handler is not
-    /// read and shows none here. 0x007C4A60's refusal (an INSTANT effect on a
-    /// target whose slot 0x64 answers above 2) is [`should_start_effect_visual`], applied where the host makes an instant's picture.
-    pub fn visual_row(&self) -> Option<i32> {
-        let shows = self.reaches_start_effect_visual();
-        self.engine
-            .ints
-            .get(START_VISUAL_INT)
-            .copied()
-            .filter(|&row| shows && row > 0 && !self.invalid && !self.visual_stopped && !self.held())
-    }
-
-    /// The scale its visual is made at (`CGameEffect::GetVisualParams` 0x0079F540: engine float 3, CALL 0x00A5A250 at 0x0079F582,
-    /// stored at params+8): 1.0 where it is below 1e-6 (0x00B21160, the `FCOMP`/`JP` at 0x0079F592-0x0079F59D; an unset float
-    /// reads 0).
-    pub fn visual_scale(&self) -> f32 {
-        let scale = self.engine.floats.get(VISUAL_SCALE_FLOAT).copied().unwrap_or(0.0);
-        if scale < VISUAL_SCALE_MINIMUM { 1.0 } else { scale }
-    }
-
-    /// The tint its visual is made with (`GetVisualParams`, the branch at 0x0079F55B): engine vector 3 with w = 1.0
-    /// (`SetFromVector3W`, CALL 0x004D4E90 at 0x0079F571) when engine int 4 is not 0, else none.
-    pub fn visual_tint(&self) -> Option<[f32; 4]> {
-        if self.engine.ints.get(VISUAL_TINT_INT).copied().unwrap_or(0) == 0 {
-            return None;
-        }
-        let Vec3 { x: r, y: g, z: b } = self
-            .engine
-            .vectors
-            .get(VISUAL_TINT_VECTOR)
-            .copied()
-            .unwrap_or(Vec3::ZERO);
-        Some([r, g, b, 1.0])
-    }
-
-    /// Whether the apply of its type reaches `StartEffectVisual` (0x0079FC10): a visual effect, types 5, 8 and the death, and
-    /// the scripted types above the native ones (see [`Self::visual_row`]).
-    pub fn reaches_start_effect_visual(&self) -> bool {
-        matches!(
-            self.kind,
-            TYPE_VISUAL_EFFECT | TYPE_AOE | animation::TYPE_PARALYZE | TYPE_DEATH
-        ) || self.kind > LAST_NATIVE
-    }
-
-    /// `EffectsManager::StartEffectVisual` (0x0079FC10), the refusal half: the row an effect's visual is made of, else engine int 2
-    /// written 0 (`CDataArrays::SetInteger(2, 0)` at 0x0079FCD5, reached by the jumps at 0x0079FC4B for a row of 0 or less, at 0x0079FC55
-    /// for an invalid effect and at 0x0079FC67 for `ShouldStartEffectVisual`'s refusal, `refused`), so a later read of the effect's
-    /// engine int 2 answers 0. The host makes the picture from the row ([`Self::visual_row`]). A visual made writes its new handle
-    /// at +0x74 (the holder's slot 0x40's answer), whatever handle was there (no test of +0x74 first), so a visual stopped
-    /// (`RemoveVisualEffect` 0x007A0150, as `StopAllEffectVisuals` 0x007A0750 runs it) is made again: [`Self::visual_stopped`] cleared.
-    pub fn start_effect_visual(&mut self, refused: bool) -> Option<i32> {
-        let row = self.engine.ints.get(START_VISUAL_INT).copied().unwrap_or(0);
-        if row > 0 && !self.invalid && !refused {
-            self.visual_stopped = false;
-            return Some(row);
-        }
-        put(&mut self.engine.ints, START_VISUAL_INT, 0, 0);
-        None
-    }
-
-    /// Whether its visual is held (its engine int 5 is 1, [`HELD`]): made, not yet started. The visual's maker
-    /// (`EffectsManager::StartEffectVisual` 0x0079FC10) passes engine int 5 to the visual's creation as its held argument
-    /// (`CGameEffect::GetVisualParams` 0x0079F540), so an effect with it set shows nothing until started. A use's conjure
-    /// effect is held from the use's start until its conjure begins ([`add_conjure_effect`], [`start_held_visual_effect`]).
-    pub fn held(&self) -> bool {
-        self.engine.ints.get(HELD).copied() == Some(1)
-    }
-
-    /// `EffectsManager::IsHeldOrNonVisualEffect` (0x0079F380): false only for a visual effect (type, +0x24, of
-    /// [`TYPE_VISUAL_EFFECT`]: `CMP ESI,4` at 0x0079F398) whose engine flag [`HELD`] (`GetFlag(5)` of +0x54, CALL at
-    /// 0x0079F38D) is not 1 (`CMP EAX,1; SETZ` at 0x0079F392); a flag never set reads 0. `AgeEffect` (0x007A0B10) fits
-    /// the duration to the visual (`FitDurationToVisual` 0x0079FA70) only where this is false.
-    pub fn is_held_or_non_visual_effect(&self) -> bool {
-        self.kind != TYPE_VISUAL_EFFECT || self.marks.get(HELD).copied() == Some(1)
-    }
-}
-
-/// The engine float holding a visual's scale: `PUSH 0x3` at 0x0079F57E before `GetFloat` (0x0079F582).
-const VISUAL_SCALE_FLOAT: usize = 3;
-
-/// The scale below which `GetVisualParams` uses 1.0: the float at 0x00B21160 (1e-6), compared at 0x0079F592.
-const VISUAL_SCALE_MINIMUM: f32 = 1e-6;
-
-/// The engine integer that says a visual has a tint: `GetInteger(4)` tested at 0x0079F55B.
-const VISUAL_TINT_INT: usize = 4;
-
-/// The engine vector holding a visual's tint: `PUSH 0x3` at 0x0079F563 before `GetVector` (0x0079F567).
-const VISUAL_TINT_VECTOR: usize = 3;
-
-/// The engine integer holding an effect's visual row: `PUSH 0x2` at 0x0079FCD7, the `SetInteger` of `StartEffectVisual`'s refusal.
-const START_VISUAL_INT: usize = 2;
-
-/// The model level of detail above which an instant effect's visual is refused (`EffectsHolder::ShouldStartEffectVisual` 0x007C4A60:
-/// `CMP EAX, 0x2` at 0x007C4A75, `JLE` at 0x007C4A78 keeps the visual for a level of 2 or less).
-pub const INSTANT_VISUAL_LAST_LEVEL: i32 = 2;
-
-/// `EffectsHolder::ShouldStartEffectVisual` (0x007C4A60): false only for an INSTANT effect (duration type, +0x28, 1: 0x007C4A64)
-/// on a holder whose slot 0x64 (`GetModelLodLevel` 0x00695DE0: -1 for no model) answers above 2 (0x007C4A75); true for any
-/// other. Called by `StartEffectVisual` (CALL 0x0079FC5D) and `ApplyVisualEffect` (CALL 0x007A00DA).
-pub fn should_start_effect_visual(duration_type: i32, model_level: i32) -> bool {
-    !(duration_type == DURATION_INSTANT && model_level > INSTANT_VISUAL_LAST_LEVEL)
-}
-
-/// The index of the engine arguments' flag and integer that hold an effect's visual (+0x54's flag 5 and int 5, both set
-/// to 1 by `Commands::UseAbilityStart` 0x00743F50 at 0x00744775 and 0x00744780; the int cleared by the start,
-/// `StartHeldVisualCallback` 0x0079F3B0).
-pub const HELD: usize = 5;
 
 /// The effect events being run at once, kept on the world because each runs in its own nested
 /// `Functions` (and through `HandleEvent`, which hands a copy of the event on to rules_core), so
@@ -553,7 +433,7 @@ const DEATHBLOW_BLOOD_EFFECT: i32 = 0x3F7;
 /// duration type 1 and duration 0 (0x006A63B5, 0x006A63BC), its int 0 the row (`SetInteger(0, row)`) and the creature its
 /// creator, added to its effects holder (`SEffectsHolder::AddEffect`). The row is [`DEATHBLOW_BLOOD_EFFECT`] unless the
 /// event's string (an event given, 0x006A633B) parses (`ForScript_StringToInt`, `wcstol` base 0) to a non-zero one
-/// (0x006A635D). The effect is instant, so it goes to the host to play once (`World::instant_visuals`).
+/// (0x006A635D). The effect is instant, so it goes to the host to play once ([`visuals::Order::PlayOnce`]).
 pub fn on_anim_event_deathblow_damage(f: &mut Functions<'_>, object: u32, text: &str) {
     let Some(appearance) = f
         .world
@@ -605,32 +485,6 @@ pub fn on_anim_event_decapitate_vfx(f: &mut Functions<'_>, object: u32) {
     f.world.vfx_places.push((object, DECAPITATE_BLOOD_VFX));
 }
 
-/// `SEffectsHolder::StartHeldVisualEffect(id)` (0x0079FD00), as the conjure's first run calls it with the use's int 3
-/// (`CSSubActionHandler::Conjure` 0x007A66A0, 0x007A671B: not for 0): the holder's effect of that id whose engine int 2
-/// (its visual's row) is set and whose int [`HELD`] is 1 has its visual started and the int cleared
-/// (`StartHeldVisualCallback` 0x0079F3B0); nothing else changes and nothing is removed. The start is where the host is
-/// handed the visual (`VfxManager::StartHeldEffect` 0x0079D810 on the effect's handle, which does nothing for an
-/// effect with no visual made): until then it was made and not begun, and nothing of it drew.
-pub fn start_held_visual_effect(world: &mut World, holder: u32, id: i32) {
-    let Some(o) = world.get_mut(holder) else { return };
-    let mut begun = Vec::new();
-    for e in o.effects.list.iter_mut().filter(|e| e.id == id) {
-        if e.engine.ints.get(2).copied().unwrap_or(0) != 0 && e.held() {
-            e.engine.ints[HELD] = 0;
-            if apply::visual_made(e) {
-                begun.push(e.clone());
-            }
-        }
-    }
-    for e in begun {
-        if e.duration_type == DURATION_INSTANT {
-            world.instant_visuals.push((holder, e));
-        } else {
-            world.applied_visuals.push((holder, e.id, e.engine.ints[2]));
-        }
-    }
-}
-
 /// The engine integer `EffectMatcher::VfxIs` (0x00742D10) reads: `PUSH 0x2` before `CDataArrays::GetInteger` (0x00742D14).
 const VFX_IS_INT: usize = 2;
 
@@ -654,97 +508,4 @@ pub(crate) fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) 
         list.resize(index + 1, zero);
     }
     list[index] = value;
-}
-
-/// The pictures an object's held effects make when its graphics are placed, it is made active (`ResumeEffects` 0x006978F0) or
-/// a weapon of it is wielded: each held effect with a row ([`visual_of`]), by its id.
-pub fn held_pictures(world: &crate::world::World, object: u32) -> Vec<(i32, i64)> {
-    world
-        .get(object)
-        .map(|o| {
-            o.effects
-                .list
-                .iter()
-                .filter_map(|e| visual_of(e).map(|row| (e.id, row)))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// `CCObject::SEffectsHolder_CreateVisual` (0x00697830): whether an object's held effect makes its picture on the object.
-/// It needs an area the object is in (slot 0xA0, tested at 0x0069786C) and the object's graphics placed
-/// (`HasAnimationModel` 0x00694FC0 on +0x154, or its slot +0x14; tested at 0x00697879). Then the row is placed on the
-/// object itself, its own id as the owner (0x0069788B) and with no location (VfxManager::Get with 0 places, 0x00697887).
-///
-/// Slot 0xA0 is `CCObject::GetArea` (0x00695CD0, [`crate::world::World::area`]: the area the object's own area id names) for
-/// every kind but an item, whose `CCItem::GetArea` (0x00753030) never reads the item's own area id: it asks the slot
-/// 0xA0 of the object holding it (the holder link +0x4E8, found by `GetObjectById` at 0x00753047), and answers none
-/// for an item nobody holds (0x0075303B) or whose holder is no game object (the party's pool, 0x0075304E). So a
-/// wielded weapon's effect is drawn where its wielder is in an area, whatever area the item itself was made in.
-///
-/// Not ported: the area's +0x234 refusal (0x0069786E), which holds only while a save is read (0x0068B36D), when
-/// Paragon asks for no pictures; and the answer (0x006978A3 the place's, 0x006978AC the id passed in), which no
-/// caller in Paragon reads.
-pub fn s_effects_holder_create_visual(world: &crate::world::World, object: u32, graphics_placed: bool) -> bool {
-    let Some(o) = world.get(object) else { return false };
-    let area = match (o.kind, &o.item) {
-        (crate::world::state::object::ObjectType::Item, Some(item)) => {
-            world.object(item.owner).and_then(|_| world.area(item.owner))
-        }
-        (crate::world::state::object::ObjectType::Item, None) => None,
-        _ => world.area(object),
-    };
-    area.is_some() && graphics_placed
-}
-
-/// The scripts' EFFECT_TYPE_AOE: an area of effect.
-pub const EFFECT_TYPE_AOE: i32 = 5;
-
-/// The visual effects' row an effect draws: a visual effect's own (its int 0), a type 2's (the interactive shimmer's: the
-/// row its made visual has in engine int 2, which its apply and each age of its holder make, `AgeEffect` 0x007A0B10 at
-/// 0x007A0BE6; the exe's age asks again while the handle +0x74 is -1, so a holder whose graphics were not placed or that
-/// was inactive when it was asked gets it at a later age, which here is the held pictures' doing), or an area of effect's (its int 2, where
-/// EffectAreaOfEffect is given one): the area of effect's apply (0x007A0230) has 0x0079FC10 make that row's effect
-/// through its holder's slot 0x40 at the area's place (the location's vector 0, or its object's position), keeping
-/// its handle on the effect (+0x74). That it is stopped with the area of effect's removal (0x007A0520, not read) is
-/// inferred.
-///
-/// Any other held effect that carries a visual is drawn from its engine int 2 (`EFFECT_INTEGER_VFX`;
-/// `EffectData::visual_row`): the effects manager's apply (0x007A1920 -> 0x007A0E30) sends a type with no native
-/// handler to EffectsHolder::RaiseApplyEffect (0x0079FE90), which raises its APPLY_EFFECT and then calls 0x0079FC10, which
-/// reads that int (effect +0x54, `GetInteger(2)` at 0x0079FC44) and, above 0 on an effect still valid, makes that row on
-/// the holder (its slot +0x40), keeping the handle at +0x74. So the cones' EffectConeCasting (1030, its vfx the ability's
-/// VFX_Impact0) is drawn on the caster, its crust row at the caster's hooks (#225), and a DOT's fire on its target.
-pub fn visual_of(e: &crate::game::effects::EffectData) -> Option<i64> {
-    // An effect listed invalid (refused by its apply, `EffectsManager::AddEffect` 0x007A1920 lists it all the same) started no
-    // visual (0x007A0E30 answers 3 before any handler), and an instant one's visual is played once from
-    // `World::instant_visuals`: neither is held, though each stays listed until its holder's next age.
-    if e.invalid || e.duration_type == crate::game::effects::DURATION_INSTANT {
-        return None;
-    }
-    // A held visual is made and not begun (`GetVisualParams` 0x0079F540 hands engine int 5 to the visual's creation):
-    // nothing of it draws until its start.
-    if e.held() {
-        return None;
-    }
-    // An innate visual stopped by its holder's death draws nothing: its stop (`Pictures::stops`) plays its cessation, and its
-    // restart at revival starts it fresh (death's apply 0x007A12E0 / 0x007A0C50, its removal 0x007A1410; DAOLib
-    // EFFECTS.md 06c6d5b).
-    if e.visual_stopped {
-        return None;
-    }
-    match e.kind {
-        crate::game::effects::TYPE_VISUAL_EFFECT => e.ints.first().map(|&r| i64::from(r)),
-        EFFECT_TYPE_AOE => e.ints.get(2).filter(|&&r| r > 0).map(|&r| i64::from(r)),
-        // The shimmer's, where its visual is made (engine int 2 the row `ApplyVisualEffect` 0x007A00A0 copied there): with the
-        // LootShimmer option off none is, though its int 0 holds the row all the same (`ApplyEffectType2` 0x007A01A0).
-        shimmer::TYPE_INTERACTIVE_MARKER => e
-            .engine
-            .ints
-            .get(START_VISUAL_INT)
-            .filter(|&&r| r > 0)
-            .map(|&r| i64::from(r)),
-        _ => None,
-    }
-    .or_else(|| e.visual_row().map(i64::from))
 }

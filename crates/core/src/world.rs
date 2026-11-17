@@ -371,7 +371,7 @@ pub struct World {
     pub combat_changes: Vec<(u32, i32, Option<crate::game::carry_out::Entered>)>,
     /// What each release made (`Functions::release_look_at`, run inside the call that lets the creature go) asks the creature's
     /// model to play, with its current row before the release where the caller knows it: for the host to play on the
-    /// creature's entity, as `instant_visuals` and `death_notices` hand theirs over.
+    /// creature's entity, as `death_notices` hands its own over.
     pub release_shown: Vec<(u32, crate::conversation::ReleaseShown, Option<i32>)>,
     /// The creatures' updates called out of the pass's order (`CCCreature::Update` 0x006BE4B0 through the creature's slot
     /// 0x15C, as `Conversation::SendAmbientContinue` 0x007F26F0 calls it at 0x007F27B3), each with the time its `ObjectTimer`
@@ -499,10 +499,6 @@ pub struct World {
     /// Every delivery at once as it was raised (the object, the event with its own script), for a test to read.
     #[cfg(test)]
     pub(crate) raised_now: Vec<(u32, Queued)>,
-    /// Visual effects applied instant (`ApplyEffectVisualEffect` with EFFECT_DURATION_TYPE_INSTANT,
-    /// an impact): never kept on their target, so handed here for the host to play once: the
-    /// target and the effect. The host takes them.
-    pub instant_visuals: Vec<(u32, crate::game::effects::EffectData)>,
     /// Visual effects the engine places on an object itself, with no effect behind them (`VfxManager::Get` 0x0079E820 then
     /// `VfxManager::Place` 0x0079EDC0 on the object): the object and the visual effects row, played once. The host takes them.
     pub vfx_places: Vec<(u32, i32)>,
@@ -522,11 +518,9 @@ pub struct World {
     /// Creatures activated with an appear animation (`SetObjectActive` with nAnimation): the creature and the animation row,
     /// for the host to play at once (it also holds the creature with a Wait, queued by the command). The host takes them.
     pub appear_clips: Vec<(u32, i32)>,
-    /// Visual effects kept on their target as they are applied (the target and the effect's id and row), for the host to
-    /// start even one taken off before it is drawn: the engine makes the effect's object at the apply, and its removal
-    /// sends it to its cessation (a conjure's effect of 0 s, an Instant ability's, plays its impact and cessation as the
-    /// cast begins; issue #137). The host takes them.
-    pub applied_visuals: Vec<(u32, i32, i32)>,
+    /// What the host is told to do with the visuals of effects, in the order told
+    /// ([`crate::game::effects::visuals::Orders`]). The host takes them.
+    pub visuals: crate::game::effects::visuals::Orders,
     /// What the host's effect pictures follow as it happens ([`Pictures`]).
     pub pictures: Pictures,
     /// The point in the controlled creature's area layout (`[area +0x658] + 0x550`) that the band pass measures from
@@ -687,13 +681,12 @@ impl Default for World {
             delivered_now: crate::scripting::events::Dispatched::default(),
             #[cfg(test)]
             raised_now: Vec::new(),
-            instant_visuals: Vec::new(),
             vfx_places: Vec::new(),
             sound_set_loads: Vec::new(),
             sound_set_unloads: Vec::new(),
             camera_shakes: Vec::new(),
             appear_clips: Vec::new(),
-            applied_visuals: Vec::new(),
+            visuals: crate::game::effects::visuals::Orders::default(),
             pictures: Pictures::default(),
             layout_origin: None,
             model_levels: HashMap::new(),

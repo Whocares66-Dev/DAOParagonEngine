@@ -5605,12 +5605,12 @@ fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
         let mut f = Functions::new(&mut world);
         f.anim_event_vfx_instant(c, "0");
         f.anim_event_vfx_instant(c, "1514");
-        assert!(f.world.instant_visuals.is_empty());
+        assert!(f.world.visuals.played_once().is_empty());
         f.world.model_levels.insert(c, 0);
         f.anim_event_vfx_instant(c, "1514");
     }
-    assert_eq!(world.instant_visuals.len(), 1);
-    let (target, e) = &world.instant_visuals[0];
+    assert_eq!(world.visuals.played_once().len(), 1);
+    let (target, e) = &world.visuals.played_once()[0];
     assert_eq!((*target, e.ints.as_slice(), e.creator), (c, &[1514][..], c));
     // Listed as every effect is (0x007A1920), it is gone at the holder's next age (0x007A0B10).
     crate::game::effects::age::expire_effects(&mut Functions::new(&mut world));

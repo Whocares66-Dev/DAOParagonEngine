@@ -274,12 +274,12 @@ mod tests {
         let (mut w, creature, item) = setup();
         let mut f = Functions::new(&mut w);
         f.apply_ghost_vfx_to_item(item);
-        f.world.applied_visuals.clear();
+        f.world.visuals.forget_shown();
         f.apply_ghost_vfx_to_item(item);
         let effects = &f.world.get(item).unwrap().effects;
         assert_eq!(effects.len(), 2);
         assert!(effects.iter().all(|e| e.ability == GHOST_ABILITY));
-        assert_eq!(f.world.applied_visuals, [(item, effects[1].id, GHOST_VFX)]);
+        assert_eq!(f.world.visuals.shown(), [(item, effects[1].id, GHOST_VFX)]);
         assert!(f.world.get(creature).unwrap().effects.is_empty());
     }
 
@@ -323,7 +323,7 @@ mod tests {
         reapply_hand_item_effects(&mut f, creature);
         for item in items {
             assert_eq!(marks(f.world, item), vec![GHOST_ABILITY], "kept");
-            assert!(visual(f.world, item).visual_stopped);
+            assert!(!visual(f.world, item).visual.is_made());
         }
     }
 
@@ -333,14 +333,14 @@ mod tests {
     fn reapply_gore_threshold_0x006b19b0_applies_an_active_creatures_hand_items_again() {
         let (mut w, creature, items) = three_hand_items();
         let mut f = Functions::new(&mut w);
-        f.world.applied_visuals.clear();
+        f.world.visuals.forget_shown();
         reapply_hand_item_effects(&mut f, creature);
         let made: Vec<_> = items
             .iter()
             .map(|&item| (item, visual(f.world, item).id, GHOST_VFX))
             .collect();
-        assert_eq!(f.world.applied_visuals, made);
-        assert!(items.iter().all(|&item| !visual(f.world, item).visual_stopped));
+        assert_eq!(f.world.visuals.shown(), made);
+        assert!(items.iter().all(|&item| visual(f.world, item).visual.is_made()));
     }
 
     /// The JZ at 0x006B1B99: an inactive creature's hand items keep their effects stopped and none is made again.
@@ -349,10 +349,10 @@ mod tests {
         let (mut w, creature, items) = three_hand_items();
         w.get_mut(creature).unwrap().active = false;
         let mut f = Functions::new(&mut w);
-        f.world.applied_visuals.clear();
+        f.world.visuals.forget_shown();
         reapply_hand_item_effects(&mut f, creature);
-        assert!(f.world.applied_visuals.is_empty());
-        assert!(items.iter().all(|&item| visual(f.world, item).visual_stopped));
+        assert!(f.world.visuals.shown().is_empty());
+        assert!(items.iter().all(|&item| !visual(f.world, item).visual.is_made()));
     }
 
     /// `ForEachHandSlotItem` (0x006A0ED0) walks the hand slots only: an item worn elsewhere and the creature's own effects are
@@ -367,16 +367,17 @@ mod tests {
         f.apply_ghost_vfx_to_item(worn);
         f.apply_ghost_vfx_to_item(creature);
         f.world.get_mut(creature).unwrap().active = false;
-        f.world.applied_visuals.clear();
+        f.world.visuals.forget_shown();
         reapply_hand_item_effects(&mut f, creature);
-        assert!(!visual(f.world, worn).visual_stopped);
+        assert!(visual(f.world, worn).visual.is_made());
         let own = f.world.get(creature).unwrap().effects.iter();
-        assert!(own.filter(|e| e.ability == GHOST_ABILITY).all(|e| !e.visual_stopped));
+        assert!(own.filter(|e| e.ability == GHOST_ABILITY).all(|e| e.visual.is_made()));
         f.world.get_mut(creature).unwrap().active = true;
         reapply_hand_item_effects(&mut f, creature);
         assert!(
             f.world
-                .applied_visuals
+                .visuals
+                .shown()
                 .iter()
                 .all(|&(o, _, _)| o != worn && o != creature)
         );
@@ -393,15 +394,15 @@ mod tests {
             duration_type: super::super::DURATION_PERMANENT,
             creator: creature,
             ints: vec![77],
-            visual_stopped: true,
+            visual: crate::game::effects::Visual::None,
             ..Default::default()
         };
         vfx.ints = vec![77];
         w.get_mut(creature).unwrap().effects.push(vfx);
         crate::game::items::equipment::build_model(&mut Functions::new(&mut w), creature, false);
-        assert!(w.get(creature).unwrap().effects[0].visual_stopped);
+        assert!(!w.get(creature).unwrap().effects[0].visual.is_made());
         crate::game::items::equipment::build_model(&mut Functions::new(&mut w), creature, true);
-        assert!(!w.get(creature).unwrap().effects[0].visual_stopped);
+        assert!(w.get(creature).unwrap().effects[0].visual.is_made());
     }
 
     /// apr_base rows by column (table 2), as `CRules::GetString` reads them.
@@ -420,9 +421,9 @@ mod tests {
         let mut f = Functions::new(&mut w);
         f.data = Some(rows);
         f.apply_ghost_vfx_to_item(item);
-        f.world.applied_visuals.clear();
+        f.world.visuals.forget_shown();
         crate::game::items::equipment::build_model(&mut f, creature, false);
-        !f.world.applied_visuals.is_empty()
+        !f.world.visuals.shown().is_empty()
     }
 
     /// 0x006BDD55, 0x006BDD61: `ReapplyGoreThreshold` runs for a combat humanoid whose model kind is not 1, whether or not
@@ -462,15 +463,15 @@ mod tests {
         let mut f = Functions::new(&mut w);
         f.apply_ghost_vfx_to_item(item);
         f.remove_all_effects_keep(item);
-        f.world.applied_visuals.clear();
+        f.world.visuals.forget_shown();
         f.world
             .game_mode_controller
             .set_mode_for_test(crate::gui::GameMode::Loading);
         build_model_effects(&mut f, creature);
-        assert!(visual(f.world, item).visual_stopped);
+        assert!(!visual(f.world, item).visual.is_made());
         f.world.enter_mode(crate::gui::GameMode::Explore);
         build_model_effects(&mut f, creature);
-        assert!(!visual(f.world, item).visual_stopped);
-        assert_eq!(f.world.applied_visuals.len(), 1);
+        assert!(visual(f.world, item).visual.is_made());
+        assert_eq!(f.world.visuals.shown().len(), 1);
     }
 }

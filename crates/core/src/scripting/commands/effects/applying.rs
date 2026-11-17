@@ -234,7 +234,7 @@ impl Functions<'_> {
         // (0x007A1A20 at 0x0065D45F, [`Self::hold_effect`]), its type not tested; for any other id it is freed
         // (0x0065D481), made all the same: the constructor took the game's next effect id (0x00A65334) before
         // the target was looked up, so the effect made after has the id past it. The visual's own start, an
-        // innate one under a death made no picture, is the type-4 handler's (`apply_visual_effect`,
+        // innate one under a death made no picture, is the type-4 handler's (`visuals::make`,
         // 0x007A00A0). The host draws it from the list.
         // Not ported: the VM's error code for a failed pop (0x0065D338), which is `?` here; `operator new`
         // answering null (0x0065D3CC), which Rust's allocation never does; the free (0x0065D481), which

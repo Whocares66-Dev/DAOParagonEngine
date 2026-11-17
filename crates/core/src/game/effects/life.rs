@@ -42,13 +42,12 @@
 //! apply and [`Walked`] for an end.
 
 use super::animation::{DEATH_PRIORITY, PARALYZE_FLAGS, PARALYZE_PRIORITY};
-use super::apply::{
-    VisualApplied, apply_visual_effect, has_top_death_effect, remove_visual_effect, start_unmade_visual,
-};
+use super::apply::has_top_death_effect;
 use super::death::{TYPE_SIMULATE_DEATH, get_death_animation};
 use super::manager::{Callback, EffectFilter, Test, Walked, place_of};
 use super::shimmer::{self, MarkerApplied};
 use super::totals::{self, Change};
+use super::visuals::{self, VisualApplied};
 use super::{
     DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EffectData,
     TABLE_EFFECTS, TYPE_UPKEEP, put,
@@ -182,11 +181,8 @@ impl Functions<'_> {
             Some(engine_type) => self.apply_engine_type(engine_type, holder, e, events, again),
             None => self.apply_scripted_type(holder, e, events),
         };
-        match applied {
-            Applied::Refused => e.invalid = true,
-            // A visual effect's step hands its own visual to the host.
-            _ if engine_type != Some(EngineType::Visual) => self.show_started_visual(holder, e),
-            _ => {}
+        if applied == Applied::Refused {
+            e.invalid = true;
         }
         applied
     }
@@ -244,27 +240,20 @@ impl Functions<'_> {
         }
     }
 
-    /// A visual effect's step (`EffectsManager::ApplyVisualEffect` 0x007A00A0): its visual made, unless it has one
-    /// already, is innate under its holder's death, or is refused for the holder's level of detail; a visual made is
-    /// handed to the host, to play once for an instant effect and to hold for any other; a held visual (a conjure's)
-    /// is made unbegun, and is handed to the host when it is started ([`super::start_held_visual_effect`]).
+    /// A visual effect's step: its visual made ([`visuals::make`], `EffectsManager::ApplyVisualEffect` 0x007A00A0). An
+    /// effect whose visual is refused for the holder's level of detail is refused with it, when it is handed over;
+    /// applied again with the holder's other effects it stands whatever the answer.
     fn apply_visual(&mut self, holder: u32, e: &mut EffectData, again: bool) -> Applied {
-        if again {
-            start_unmade_visual(self, holder, e);
-            return Applied::Stands;
+        match visuals::make(self.world, holder, e) {
+            VisualApplied::Refused if !again => Applied::Refused,
+            // An effect handed over with its visual made already (a copy of one that is on a holder) is shown on this
+            // holder too; the exe leaves it with the first holder's visual.
+            VisualApplied::Kept if !again => {
+                visuals::show_kept(self.world, holder, e);
+                Applied::Stands
+            }
+            _ => Applied::Stands,
         }
-        let made = match apply_visual_effect(self.world, holder, e) {
-            VisualApplied::Refused => return Applied::Refused,
-            VisualApplied::Answered(made) => made,
-            VisualApplied::Kept => true,
-        };
-        let made = made && !e.held();
-        if made && e.duration_type == DURATION_INSTANT {
-            self.world.instant_visuals.push((holder, e.clone()));
-        } else if made && let Some(&row) = e.ints.first() {
-            self.world.applied_visuals.push((holder, e.id, row));
-        }
-        Applied::Stands
     }
 
     /// The death's step (`EffectsManager::ApplyDeathEffectHandler` 0x007A12E0): the effect is made a death (its duration
@@ -373,16 +362,6 @@ impl Functions<'_> {
         true
     }
 
-    /// Hands the host the visual that the apply of a lasting effect started (the row `StartEffectVisual` 0x0079FC10
-    /// left in the effect, [`EffectData::visual_row`]); an instant effect's is not held.
-    fn show_started_visual(&mut self, holder: u32, e: &EffectData) {
-        if e.duration_type != DURATION_INSTANT
-            && let Some(row) = e.visual_row()
-        {
-            self.world.applied_visuals.push((holder, e.id, row));
-        }
-    }
-
     /// Ends a holder's valid effect of an id, as a script's RemoveEffect does. One not there, or already ended, is left
     /// alone.
     pub(crate) fn remove_effect(&mut self, holder: u32, id: i32) {
@@ -474,12 +453,12 @@ impl Functions<'_> {
             EngineType::Nothing | EngineType::CameraShake => {}
             // `RemoveVisualEffect` 0x007A0150, for a paralysis through `RemoveParalyze` 0x007A05F0.
             EngineType::Marker | EngineType::Visual | EngineType::Paralysis => {
-                remove_visual_effect(self.world, holder, id);
+                visuals::stop(self.world, holder, id);
             }
             // `RemoveAreaOfEffect` 0x007A0520: the visual stopped, the object the apply made asked to end, and the
             // effect's link to it cleared (0x007A0588).
             EngineType::AreaOfEffect => {
-                remove_visual_effect(self.world, holder, id);
+                visuals::stop(self.world, holder, id);
                 let mut unlinked = e.clone();
                 self.remove_area_of_effect(&mut unlinked);
                 if let Some(listed) = listed_mut(self.world, holder, id, at) {
@@ -522,7 +501,7 @@ impl Functions<'_> {
             self.raise_effect_event(EVENT_REMOVE, holder, e);
             self.world.effect_events.removing.retain(|&r| r != (holder, e.id));
         }
-        remove_visual_effect(self.world, holder, e.id);
+        visuals::stop(self.world, holder, e.id);
     }
 
     /// Takes an ended effect off its holder's list (`EffectList::RemoveEffect` 0x00A64840, then the holder's slot

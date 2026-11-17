@@ -264,16 +264,10 @@ fn keep_figure(
     };
     info!("character creation: the paperdoll made (appearance {appearance}, gender {gender})");
     // The hero's visual effects the table marks for the paperdoll, worn by the figure (CopyEquipmentToPaperCreature 0x007B8950).
-    let held: Vec<i64> = world
-        .0
-        .get(world.0.hero())
-        .map(|h| {
-            h.effects
-                .valid()
-                .filter_map(paragon_core::game::effects::visual_of)
-                .collect()
-        })
-        .unwrap_or_default();
+    let held: Vec<i64> = paragon_core::game::effects::held_pictures(&world.0, world.0.hero())
+        .into_iter()
+        .map(|(_, row)| row)
+        .collect();
     let rows = paragon_core::game::effects::paperdoll::paperdoll_effect_rows(
         &held,
         |row| install.0.effect_row(row).is_ok_and(|r| r.show_in_paper_doll),

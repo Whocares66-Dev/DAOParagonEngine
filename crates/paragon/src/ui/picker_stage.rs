@@ -303,10 +303,9 @@ fn clones(
         // and its visual effects where it has a model (0x007664B7).
         let (file, mut look) = crate::ui::portrait::sitter_look(&install.0, &world.0, id, None);
         let held: Option<Vec<i64>> = sources.iter().any(|o| o.0 == id).then(|| {
-            object
-                .effects
-                .valid()
-                .filter_map(paragon_core::game::effects::visual_of)
+            paragon_core::game::effects::held_pictures(&world.0, id)
+                .into_iter()
+                .map(|(_, row)| row)
                 .collect()
         });
         let worn = look

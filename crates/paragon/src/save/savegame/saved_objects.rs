@@ -102,9 +102,9 @@ pub(super) fn effect_of(e: &SavedEffect) -> EffectData {
         },
         invalid: false,
         top_skipped: false,
-        visual_stopped: false,
-        // A saved duration is already fitted (+0x2C as the game kept it).
-        visual_fitted: true,
+        // The visual's handle (+0x74) is not saved: the visuals of a loaded object's effects are made once its list is
+        // filled (`visuals::make_loaded`).
+        visual: paragon_core::game::effects::Visual::None,
         // The started byte (+0x50) is not saved: the holder's first update after the load starts the effect.
         started: false,
         // 0x40EA into +0x30 as it is, for an effect of any duration type (`CGameEffect::ReadFromSave` 0x00A656F0); the
@@ -371,6 +371,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             o.script = c.event_script.clone();
         }
         o.effects = c.effects.iter().map(effect_of).collect();
+        paragon_core::game::effects::visuals::make_loaded(o);
     }
     // SavegameFollowerSubState (0x3F98) through `ForScript_SetFollowerSubState`: kept only where the creature's restored state
     // gave it a follower-map entry.
@@ -569,6 +570,7 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
             o.script = p.event_script.clone();
         }
         o.effects = p.effects.iter().map(effect_of).collect();
+        paragon_core::game::effects::visuals::make_loaded(o);
     }
     // The body-bag flag (0x40D9) goes through `SetIsBodyBag` (CALL 0x0074BD70 at 0x0074FF15) whatever it is: a bag is
     // hidden and anything else shown, at once, and the flag (+0x600) kept as saved.
@@ -1789,7 +1791,11 @@ mod tests {
         let e = effect_of(&saved_effect());
         assert_eq!(e.duration_type, paragon_core::game::effects::DURATION_TEMPORARY);
         assert_eq!(e.duration, 12.0);
-        assert!(e.visual_fitted, "the saved duration is kept as it is");
+        assert_eq!(
+            e.visual,
+            paragon_core::game::effects::Visual::None,
+            "no visual, so no fit, until its list is filled"
+        );
     }
 
     /// The saved time (0x40EA into +0x30, 0x00A657AA) is the effect's elapsed time, read as it is whatever the duration
@@ -1857,7 +1863,7 @@ mod tests {
     #[test]
     fn read_from_save_the_effect_is_only_filled() {
         let e = effect_of(&saved_effect());
-        assert!(!e.invalid && !e.top_skipped && !e.visual_stopped);
+        assert!(!e.invalid && !e.top_skipped && !e.visual.is_made());
         assert_eq!(e.marks, saved_effect().engine.bools);
     }
 

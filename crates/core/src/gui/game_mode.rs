@@ -505,6 +505,7 @@ mod game_modes_tests {
                 ints: vec![0, 0, 77],
                 ..Default::default()
             },
+            visual: crate::game::effects::Visual::Asked,
             ..EffectData::default()
         };
         let live = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
@@ -517,10 +518,16 @@ mod game_modes_tests {
         w.switch_mode_at_once(GameMode::Explore, true);
         w.switch_mode_at_once(GameMode::Dialog, true);
         assert!(
-            !w.get(live).unwrap().effects[0].visual_stopped,
+            w.get(live).unwrap().effects[0].visual.is_made(),
             "a live creature keeps its visual"
         );
-        let stopped: Vec<bool> = w.get(prop).unwrap().effects.iter().map(|e| e.visual_stopped).collect();
+        let stopped: Vec<bool> = w
+            .get(prop)
+            .unwrap()
+            .effects
+            .iter()
+            .map(|e| !e.visual.is_made())
+            .collect();
         assert_eq!(stopped, [true, false], "only the valid effect's visual stops");
     }
 
@@ -539,12 +546,13 @@ mod game_modes_tests {
                 ints: vec![0, 0, 77],
                 ..Default::default()
             },
+            visual: crate::game::effects::Visual::Asked,
             ..EffectData::default()
         });
         w.switch_mode_at_once(GameMode::Explore, true);
-        assert!(!w.get(prop).unwrap().effects[0].visual_stopped);
+        assert!(w.get(prop).unwrap().effects[0].visual.is_made());
         w.switch_mode_at_once(GameMode::Cutscene, true);
-        assert!(w.get(prop).unwrap().effects[0].visual_stopped);
+        assert!(!w.get(prop).unwrap().effects[0].visual.is_made());
     }
 
     /// `MovementController::DirectionToTarget` 0x00A63770, at 0x00A637E2 (`Vector3::Normalized`): a creature on its aim point,

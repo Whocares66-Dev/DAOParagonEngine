@@ -1883,14 +1883,14 @@ fn set_location_0x00696f90_applies_the_creatures_and_its_items_effects_again_in_
             ..Default::default()
         };
         // Stopped, as a hide leaves it: only an apply makes it again.
-        vfx.visual_stopped = true;
+        vfx.visual = crate::game::effects::Visual::None;
         w.get_mut(holder).unwrap().effects.push(vfx);
     }
     Functions::new(&mut w).set_location(c, here, Vec3::new(1.0, 1.0, 0.0), None);
-    assert!(w.applied_visuals.is_empty(), "the same area");
+    assert!(w.visuals.shown().is_empty(), "the same area");
     Functions::new(&mut w).set_location(c, there, Vec3::new(1.0, 1.0, 0.0), None);
-    assert_eq!(w.applied_visuals, [(c, 1, 77), (item, 2, 77)]);
-    assert!(!w.get(item).unwrap().effects[0].visual_stopped);
+    assert_eq!(w.visuals.shown(), [(c, 1, 77), (item, 2, 77)]);
+    assert!(w.get(item).unwrap().effects[0].visual.is_made());
 }
 
 /// `CCObject::SetLocation` (0x00696F90) puts the object back at the end of its team's list (`CCArea::AddObjectToTeam`, CALL
@@ -1978,7 +1978,7 @@ fn class_set_location_0x00696f90_applies_effects_whenever_an_area_is_given() {
             ints: vec![ROW],
             ..Default::default()
         };
-        vfx.visual_stopped = true;
+        vfx.visual = crate::game::effects::Visual::None;
         w.get_mut(holder).unwrap().effects.push(vfx);
     }
     crate::game::commands::script_commands::set_location(
@@ -1988,7 +1988,7 @@ fn class_set_location_0x00696f90_applies_effects_whenever_an_area_is_given() {
         HERE,
         SET_LOCATION_MODE_MOVE,
     );
-    assert_eq!(w.applied_visuals, [(c, IDS[0], ROW), (item, IDS[1], ROW)]);
+    assert_eq!(w.visuals.shown(), [(c, IDS[0], ROW), (item, IDS[1], ROW)]);
     assert_eq!(w.located, [c]);
     assert!(!w.has_queued(EXIT), "not taken out");
     crate::game::commands::script_commands::set_location(
@@ -2375,6 +2375,7 @@ fn remove_from_area_0x006b6e60_switches_off_the_equipped_items_effects() {
                 ints: vec![0, 0, 77],
                 ..Default::default()
             },
+            visual: crate::game::effects::Visual::Asked,
             ..Default::default()
         });
         crate::game::commands::script_commands::set_location(
@@ -2386,13 +2387,13 @@ fn remove_from_area_0x006b6e60_switches_off_the_equipped_items_effects() {
         );
         // `RemoveAllEffects` (0x007A1710) sets the keep byte, so the stop is immediate (`RemoveVisualEffect` 0x007A0169).
         assert_eq!(
-            w.pictures.stops,
+            w.visuals.stops(),
             [(item, 1, true)],
             "switched off, in an area: {in_area}"
         );
         let effects = &w.get(item).unwrap().effects;
         assert_eq!(effects.len(), 1, "kept, in an area: {in_area}");
-        assert!(!effects[0].visual_stopped, "switched on again, in an area: {in_area}");
+        assert!(effects[0].visual.is_made(), "switched on again, in an area: {in_area}");
     }
 }
 

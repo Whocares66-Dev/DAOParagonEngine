@@ -195,6 +195,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     o.script = t.script;
     o.locals = locals;
     o.effects = saved.effects.clone().into();
+    crate::game::effects::visuals::make_loaded(o);
     // The save's MaterialType goes through SetItemMaterialType (0x00758340), which sizes the slots, then its runes.
     f.fit_runes(id);
     f.restore_runes(id, &saved.subitems);

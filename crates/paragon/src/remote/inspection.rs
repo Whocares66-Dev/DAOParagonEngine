@@ -180,7 +180,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
                 "duration": e.duration,
                 "remaining": e.remaining_ms().map(|ms| f64::from(ms) / 1000.0),
                 // The visual effects row it shows while held (its EFFECT_INTEGER_VFX, 0x0079FC10), if any.
-                "vfx": e.visual_row(),
+                "vfx": e.shown_row(),
             }))
             .collect::<Vec<_>>(),
         // Items (paragon-core's items.rs): equipped by slot, the backpack, each by id and

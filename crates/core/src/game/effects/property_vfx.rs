@@ -620,9 +620,9 @@ mod tests {
         let (on_hit, passive) = (f.property_vfx_id(item, 0), f.property_vfx_id(item, 1));
         for e in f.world.get_mut(item).unwrap().effects.iter_mut() {
             e.engine.ints = vec![0, 0, 5000];
-            e.visual_stopped = false;
+            e.visual = crate::game::effects::Visual::Asked;
         }
-        f.world.pictures.stops.clear();
+        f.world.visuals.forget_stops();
         (on_hit, passive)
     }
 
@@ -638,7 +638,7 @@ mod tests {
         let (on_hit, _) = shown_both(&mut f, item);
         f.remove_property_effects(item, hero, 0);
         assert!(!ids(f.world, item).contains(&on_hit));
-        assert_eq!(f.world.pictures.stops, [(item, on_hit, true)]);
+        assert_eq!(f.world.visuals.stops(), [(item, on_hit, true)]);
     }
 
     /// The visual kept at the index (+0x6CC) comes off the item's own holder by its id, the protected ones too (PUSH 1 at
@@ -667,9 +667,9 @@ mod tests {
         f.data = Some(&data);
         let (_, passive) = shown_both(&mut f, item);
         f.remove_property_effects(item, hero, 0);
-        f.world.pictures.stops.clear();
+        f.world.visuals.forget_stops();
         f.remove_effect(item, passive);
-        assert_eq!(f.world.pictures.stops, [(item, passive, false)]);
+        assert_eq!(f.world.visuals.stops(), [(item, passive, false)]);
     }
 
     /// The item's other visual, another property's, stays on it.

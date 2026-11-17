@@ -4677,10 +4677,10 @@ mod abilities_tests {
             (crate::game::effects::TYPE_VISUAL_EFFECT, SPELL, 1.5)
         );
         assert!(e.held());
-        assert_eq!(e.visual_row(), None, "held: not drawn");
+        assert_eq!(e.shown_row(), None, "held: not drawn");
         start_held_visual_effect(&mut w, c, id);
         let e = w.get(c).unwrap().effects.iter().find(|e| e.id == id).unwrap();
-        assert_eq!(e.visual_row(), Some(12));
+        assert_eq!(e.shown_row(), Some(12));
     }
 
     /// A target id that no longer resolves is a ground use at the command's vector 0 (`GetObjectById` null at 0x007441B0, as

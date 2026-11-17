@@ -166,10 +166,10 @@ impl Functions<'_> {
                 // An effect dropped with a picture still made has it stopped; a started instant one its age drops has none
                 // held (its picture is the host's to play once).
                 let aged_instant = callback == Callback::Age && !o.effects.list[p].invalid;
-                let pictured = super::apply::had_picture(&o.effects.list[p]) && !aged_instant;
+                let pictured = o.effects.list[p].visual.is_made() && !aged_instant;
                 super::animation::remove_effect(o, p); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
                 if pictured {
-                    super::apply::stop_picture(self.world, holder, id); // the walk's removal stops its picture (RemoveEffect, CALL 0x007A0C5F)
+                    super::visuals::stop_picture(self.world, holder, id); // the walk's removal stops its picture (RemoveEffect, CALL 0x007A0C5F)
                 }
             }
         }
@@ -564,14 +564,14 @@ mod tests {
             duration_type: DURATION_INNATE,
             creator: c,
             ints: vec![77],
-            visual_stopped: true,
+            visual: crate::game::effects::Visual::None,
             ..Default::default()
         };
         w.get_mut(c).unwrap().effects = vec![death, crust].into();
-        let stopped = |e: &EffectData| e.kind == TYPE_DEATH || e.visual_stopped;
+        let stopped = |e: &EffectData| e.kind == TYPE_DEATH || !e.visual.is_made();
         let filter = EffectFilter::default().require(Test::When(&stopped));
         Functions::new(&mut w).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, false);
-        assert_eq!(w.applied_visuals, [(c, 1, 77)]);
+        assert_eq!(w.visuals.shown(), [(c, 1, 77)]);
         assert_eq!(listed(&w, c), [(1, true)]);
     }
 

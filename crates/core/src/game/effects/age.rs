@@ -144,32 +144,16 @@ pub(super) fn age_one(functions: &mut Functions<'_>, holder: u32, id: i32, at: u
     }
 }
 
-/// Starts the holder's effect `id` at the first update that finds it not started, and says whether it is started now
-/// (`AgeEffect` 0x007A0B10 from 0x007A0B2E: the started byte +0x50 tested, set at 0x007A0B71). An effect that has a
-/// visual's row (engine int 2 not 0, 0x007A0B46) and whose visual is made and has not begun is left as it is, to be
-/// asked again at the next update (`IsVisualUnstarted` 0x0079F330, the jump at 0x007A0B55).
-///
-/// Not here: the fit of the effect's duration to its visual's clips, which the exe makes at this start
-/// (`FitDurationToVisual` 0x0079FA70, the call at 0x007A0B6C); the host, which has the clips, makes it as it draws the
-/// visual (`EffectData::visual_fitted`).
+/// Starts the holder's effect `id`, which the walk found at `at`, if this is the first update to find it not started,
+/// and says whether it is started now ([`super::visuals::start`]: an effect whose visual has not begun waits).
 fn start(world: &mut World, holder: u32, id: i32, at: usize) -> bool {
     let Some(place) = place_of(world, holder, id, at) else {
         return false;
     };
-    let Some(o) = world.get_mut(holder) else {
-        return false;
-    };
-    let effect = &mut o.effects.with_invalid_mut()[place];
-    let has_row = effect.engine.ints.get(VISUAL_ROW_ENGINE_INT).copied().unwrap_or(0) != 0;
-    if has_row && super::apply::visual_unstarted(effect) {
-        return false;
-    }
-    effect.started = true;
-    true
+    world
+        .get_mut(holder)
+        .is_some_and(|o| super::visuals::start(&mut o.effects.with_invalid_mut()[place]))
 }
-
-/// The engine integer that holds the row of an effect's visual (`GetInteger(2)` at 0x007A0B41).
-const VISUAL_ROW_ENGINE_INT: usize = 2;
 
 /// Whether a temporary effect has time left after a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -441,11 +425,11 @@ mod tests {
     fn a_held_visual_is_handed_to_the_host_at_its_start() {
         let (mut w, c) = updated_creature();
         let id = crate::game::effects::add_conjure_effect(&mut Functions::new(&mut w), c, 12, 7, 2000);
-        assert!(w.applied_visuals.is_empty(), "made unbegun: nothing to draw yet");
+        assert!(w.visuals.shown().is_empty(), "made unbegun: nothing to draw yet");
         crate::game::effects::start_held_visual_effect(&mut w, c, id);
-        assert_eq!(w.applied_visuals, [(c, id, 12)]);
+        assert_eq!(w.visuals.shown(), [(c, id, 12)]);
         crate::game::effects::start_held_visual_effect(&mut w, c, id);
-        assert_eq!(w.applied_visuals.len(), 1, "a visual begun is not begun again");
+        assert_eq!(w.visuals.shown().len(), 1, "a visual begun is not begun again");
     }
 
     /// An instant effect leaves at its holder's next update only once it is started (the answer 1 at 0x007A0C0B asks the
@@ -475,9 +459,9 @@ mod tests {
             Some((false, 0)),
             "its visual has not begun"
         );
-        assert!(w.instant_visuals.is_empty());
+        assert!(w.visuals.played_once().is_empty());
         crate::game::effects::start_held_visual_effect(&mut w, c, 1);
-        assert_eq!(w.instant_visuals.len(), 1, "played once from its start");
+        assert_eq!(w.visuals.played_once().len(), 1, "played once from its start");
         age_effects(&mut Functions::new(&mut w), c);
         assert_eq!(started_and_elapsed(&w, c, 1), None, "started, so over at this update");
     }

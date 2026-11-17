@@ -397,6 +397,7 @@ pub fn restore_aoe(
 pub fn apply_area_state(a: &mut paragon_core::world::state::object::Object, vars: &[Var], effects: &[SavedEffect]) {
     set_vars(&mut a.locals, vars);
     a.effects = effects.iter().map(effect_of).collect();
+    paragon_core::game::effects::visuals::make_loaded(a);
 }
 
 #[cfg(test)]

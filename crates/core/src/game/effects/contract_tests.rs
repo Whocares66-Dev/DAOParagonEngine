@@ -336,7 +336,7 @@ fn p2_an_effect_its_script_marks_invalid_shows_nothing_is_passed_over_and_goes_s
         (w, c)
     };
     let (mut w, c) = shown("keeper");
-    assert_eq!(w.applied_visuals.len(), 1, "a standing effect's visual is made");
+    assert_eq!(w.visuals.shown().len(), 1, "a standing effect's visual is made");
     assert!(animation_queued(&w, c) && top(&w, c).is_some());
     assert_eq!(get_effects(&mut w, c).len(), 1);
     assert!(has_effects(&mut w, c));
@@ -344,7 +344,7 @@ fn p2_an_effect_its_script_marks_invalid_shows_nothing_is_passed_over_and_goes_s
 
     let (mut w, c) = shown("rejecter");
     assert!(
-        w.applied_visuals.is_empty() && held_pictures(&w, c).is_empty(),
+        w.visuals.shown().is_empty() && held_pictures(&w, c).is_empty(),
         "no visual"
     );
     assert!(!animation_queued(&w, c) && top(&w, c).is_none(), "no animation");
@@ -628,13 +628,13 @@ fn p6_a_second_death_duration_effect_is_listed_invalid_without_apply_or_event() 
 fn p6_innate_visuals_show_nothing_under_a_death_and_again_after_it() {
     const SECOND_VISUAL: i32 = 78;
     let innate = |w: &mut World, c: u32, row: i32| apply_visual(w, c, row, DURATION_INNATE);
-    let rows = |w: &World| w.applied_visuals.iter().map(|v| v.2).collect::<Vec<_>>();
+    let rows = |w: &World| w.visuals.shown().iter().map(|v| v.2).collect::<Vec<_>>();
     let (mut w, c) = holder("");
     write_health(&mut w, c, 20.0);
     innate(&mut w, c, VISUAL);
     assert_eq!(rows(&w), [VISUAL]);
     assert_eq!(held_pictures(&w, c).len(), 1);
-    w.applied_visuals.clear();
+    w.visuals.forget_shown();
     write_health(&mut w, c, 0.0);
     assert_eq!(deaths(&w, c), 1);
     assert!(held_pictures(&w, c).is_empty(), "the death stops the innate visual");
@@ -655,7 +655,6 @@ fn p6_innate_visuals_show_nothing_under_a_death_and_again_after_it() {
 /// the death stands has no visual (`ApplyVisualEffect` 0x007A00A0 answers before it makes one), so the holder has no
 /// picture to make for it until the death's removal applies it again (`RemoveDeathEffectHandler` 0x007A1410).
 #[test]
-#[ignore = "an innate visual effect applied under a death is listed with a picture to make (held_pictures names it): it must be held as stopped, as the ones the death stopped are, until the death's removal"]
 fn p6_an_innate_visual_applied_under_a_death_has_no_picture_until_the_deaths_removal() {
     let (mut w, c) = holder("");
     write_health(&mut w, c, 20.0);
@@ -822,7 +821,7 @@ fn p9_a_loaded_effect_raises_no_event_when_its_holders_placement_applies_it() {
     w.get_mut(c).unwrap().effects.push(loaded);
     super::request_resume_effects(&mut w, c);
     assert!(requested(&mut w, None).is_empty(), "no APPLY_EFFECT");
-    assert_eq!(w.applied_visuals, [(c, 7, VISUAL)], "applied all the same");
+    assert_eq!(w.visuals.shown(), [(c, 7, VISUAL)], "applied all the same");
     assert_eq!(listed(&w, c), [(SCRIPTED, false)]);
 }
 
@@ -854,13 +853,13 @@ fn p10_a_holder_suspended_and_resumed_runs_no_script() {
     let e = set(&mut w, c, SET_EFFECT_ENGINE_INTEGER, e, 2, Value::Int(VISUAL));
     let log = apply(&mut w, Some(&SHOWN), c, c, e, DURATION_PERMANENT, 0.0);
     assert_eq!(log[0], APPLY_EFFECT);
-    w.applied_visuals.clear();
+    w.visuals.forget_shown();
     w.set_active(c, false);
     assert!(requested(&mut w, Some(&SHOWN)).is_empty(), "no REMOVE_EFFECT");
     assert!(held_pictures(&w, c).is_empty(), "suspended: its visual is stopped");
     w.set_active(c, true);
     assert!(requested(&mut w, Some(&SHOWN)).is_empty(), "no APPLY_EFFECT");
-    assert_eq!(w.applied_visuals.len(), 1, "resumed: its visual is made again");
+    assert_eq!(w.visuals.shown().len(), 1, "resumed: its visual is made again");
     assert_eq!(listed(&w, c), [(SCRIPTED, false)]);
 }
 
@@ -1132,13 +1131,13 @@ fn p10_a_resume_starts_no_effects_time_again_and_shows_no_innate_visual_under_a_
     write_health(&mut w, c, 20.0);
     apply_visual(&mut w, c, VISUAL, DURATION_INNATE);
     write_health(&mut w, c, 0.0);
-    w.applied_visuals.clear();
+    w.visuals.forget_shown();
     super::request_resume_effects(&mut w, c);
     requested(&mut w, None);
     assert!(
-        w.applied_visuals.iter().all(|v| v.2 != VISUAL),
+        w.visuals.shown().iter().all(|v| v.2 != VISUAL),
         "{:?}",
-        w.applied_visuals
+        w.visuals.shown()
     );
     assert!(held_pictures(&w, c).is_empty());
 }

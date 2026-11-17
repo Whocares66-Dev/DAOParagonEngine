@@ -236,7 +236,7 @@ fn phases_of(asset: &EffectAsset) -> [bool; DONE] {
 }
 
 /// Each phase's clip's length as its file gives it, 0 for a phase the tree lacks.
-fn seconds_of(asset: &EffectAsset) -> [f32; DONE] {
+pub(crate) fn seconds_of(asset: &EffectAsset) -> [f32; DONE] {
     std::array::from_fn(|phase| asset.phases[phase].as_ref().map_or(0.0, |c| c.seconds))
 }
 

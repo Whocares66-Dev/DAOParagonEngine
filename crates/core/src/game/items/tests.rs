@@ -728,7 +728,7 @@ fn an_item_visual_effect_waits_on_an_item_of_the_other_weapon_set() {
     f.data = Some(&data);
     assert!(f.equip(c, stored, SLOT_MAIN, 1));
     assert!(f.equip(c, worn, SLOT_MAIN, -1));
-    f.world.applied_visuals.clear();
+    f.world.visuals.forget_shown();
     f.add_item_visual_effect(stored, 77);
     f.add_item_visual_effect(worn, 78);
     // Both in their item's record; only the worn one's started (its holder in object 0, for the host).
@@ -737,7 +737,7 @@ fn an_item_visual_effect_waits_on_an_item_of_the_other_weapon_set() {
     assert!(record(f.world, stored)[0].objects.is_empty());
     assert_eq!(record(f.world, worn)[0].objects, [worn]);
     let worn_id = record(f.world, worn)[0].id;
-    assert_eq!(f.world.applied_visuals, [(worn, worn_id, 78)]);
+    assert_eq!(f.world.visuals.shown(), [(worn, worn_id, 78)]);
 }
 
 /// ADDITEMVFX (0x0065D4A0) pops the object first (StackPopObject at 0x0065D4D0), the integer second (StackPopInteger at
@@ -777,7 +777,7 @@ fn add_item_visual_effect_0x0065d4a0_fails_without_its_integer_and_makes_nothing
     f.data = Some(&data);
     assert!(machine.run(&script, &mut f).is_err());
     assert!(w.get(boots).unwrap().effects.is_empty());
-    assert!(w.applied_visuals.is_empty());
+    assert!(w.visuals.shown().is_empty());
 }
 
 /// ADDITEMVFX (0x0065D4A0): `CGameEffect(4)` (0x0065D524), duration type 3 written to +0x28 (0x0065D53B).
@@ -854,11 +854,11 @@ fn add_item_visual_effect_0x0065d4a0_does_nothing_for_what_is_no_item() {
     let (mut w, c) = rigged(&data);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    f.world.applied_visuals.clear();
+    f.world.visuals.forget_shown();
     f.add_item_visual_effect(c, 77);
     f.add_item_visual_effect(0xDEAD, 77);
     assert!(f.world.get(c).unwrap().effects.is_empty());
-    assert!(f.world.applied_visuals.is_empty());
+    assert!(f.world.visuals.shown().is_empty());
 }
 
 /// ADDITEMVFX (0x0065D4A0): an item worn in the active set (+0x4A8 not -1, the `JZ` at 0x0065D589 not taken) gives its
@@ -872,7 +872,7 @@ fn add_item_visual_effect_0x0065d4a0_applies_on_an_item_worn() {
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     assert!(f.equip(c, worn, SLOT_MAIN, -1));
-    f.world.applied_visuals.clear();
+    f.world.visuals.forget_shown();
     let before = f.world.get(worn).unwrap().effects.len();
     f.add_item_visual_effect(worn, 78);
     let effects = &f.world.get(worn).unwrap().effects;
@@ -880,7 +880,7 @@ fn add_item_visual_effect_0x0065d4a0_applies_on_an_item_worn() {
     let e = effects.last().unwrap();
     assert_eq!(e.objects, [worn]);
     assert!(!e.invalid);
-    assert_eq!(f.world.applied_visuals, [(worn, e.id, 78)]);
+    assert_eq!(f.world.visuals.shown(), [(worn, e.id, 78)]);
 }
 
 /// ADDITEMVFX (0x0065D4A0): an item not equipped (+0x4A8 -1, the `JZ` at 0x0065D589 to 0x0065D595) has its effect only
@@ -891,12 +891,12 @@ fn add_item_visual_effect_0x0065d4a0_only_stores_on_an_item_not_equipped() {
     let mut w = World::default();
     let c = creature(&mut w);
     let boots = created(&mut w, &data, c, "boots.uti");
-    w.applied_visuals.clear();
+    w.visuals.forget_shown();
     call(&mut w, &data, c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(77)]);
     let effects = &w.get(boots).unwrap().effects;
     assert_eq!(effects.len(), 1);
     assert!(effects[0].objects.is_empty());
-    assert!(w.applied_visuals.is_empty());
+    assert!(w.visuals.shown().is_empty());
 }
 
 /// #39: item +0x158 is the item's ordinary effect record (effect_access.md, read 2026-10-29): AddItemVisualEffect on an
@@ -923,7 +923,7 @@ fn item_visual_effects_stored_replayed_on_equip_and_removed_by_id() {
         (e.kind, e.duration_type, e.creator, e.ints.clone()),
         (4, 3, boots, vec![77])
     );
-    assert!(e.objects.is_empty() && w.applied_visuals.is_empty());
+    assert!(e.objects.is_empty() && w.visuals.shown().is_empty());
     // GetItemVisualEffectsIDs: the record's type-4 ids (0x00673BE0); a creature's, none.
     assert_eq!(
         call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]),
@@ -937,13 +937,13 @@ fn item_visual_effects_stored_replayed_on_equip_and_removed_by_id() {
     call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(255), I(-1)]);
     assert_eq!(w.get(boots).unwrap().effects.len(), 1);
     assert_eq!(w.get(boots).unwrap().effects[0].objects, [boots]);
-    assert_eq!(w.applied_visuals, [(boots, e.id, 77)]);
+    assert_eq!(w.visuals.shown(), [(boots, e.id, 77)]);
     // Unequipped: kept; equipped again: played again.
-    w.applied_visuals.clear();
+    w.visuals.forget_shown();
     call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(boots)]);
     assert_eq!(w.get(boots).unwrap().effects.len(), 1);
     call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(255), I(-1)]);
-    assert_eq!(w.applied_visuals, [(boots, e.id, 77)]);
+    assert_eq!(w.visuals.shown(), [(boots, e.id, 77)]);
     // Equipped: a new one on it at once, permanent, the item its creator and holder; listed with the first.
     call(&mut w, &data, c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(78)]);
     let e2 = w.get(boots).unwrap().effects[1].clone();
@@ -7202,7 +7202,8 @@ fn on_item_equipped_0x006c16e0_adds_the_hand_items_effect_after_the_models_rebui
     assert_eq!(ghost.len(), 1);
     let started = f
         .world
-        .applied_visuals
+        .visuals
+        .shown()
         .iter()
         .filter(|(holder, id, _)| *holder == sword && *id == ghost[0])
         .count();
@@ -7371,9 +7372,9 @@ fn on_item_unequipped_0x006c19f0_keeps_the_items_own_effects_on_its_record() {
     assert!(f.unequip(c, boots));
     assert_eq!(f.world.get(boots).unwrap().effects.len(), 1);
     assert_eq!(f.world.get(boots).unwrap().effects[0].id, id);
-    f.world.applied_visuals.clear();
+    f.world.visuals.forget_shown();
     assert!(f.equip(c, boots, 6, -1));
-    assert_eq!(f.world.applied_visuals, [(boots, id, 77)]);
+    assert_eq!(f.world.visuals.shown(), [(boots, id, 77)]);
 }
 
 /// 0x006C1AC7 (`RefreshWieldedWeapons` 0x006A6640 for the slot, inside the block `HasLootableBodyBag` skips at 0x006C1A76): a
@@ -11639,14 +11640,14 @@ fn build_model_0x006bdc70_changed_applies_the_effects_except_while_loading() {
     let mut f = Functions::new(&mut w);
     f.apply_ghost_vfx_to_item(sword);
     f.remove_all_effects_keep(sword);
-    w.applied_visuals.clear();
+    w.visuals.forget_shown();
     w.game_mode_controller.set_mode_for_test(GameMode::Loading);
     rebuild(&mut w, &data, c, true);
-    assert!(w.applied_visuals.is_empty());
+    assert!(w.visuals.shown().is_empty());
     w.enter_mode(GameMode::Explore);
     rebuild(&mut w, &data, c, true);
-    assert_eq!(w.applied_visuals.len(), 1);
-    assert_eq!(w.applied_visuals[0].0, sword);
+    assert_eq!(w.visuals.shown().len(), 1);
+    assert_eq!(w.visuals.shown()[0].0, sword);
 }
 
 /// 0x006BE1ED, 0x006BE1F8: a changed humanoid's rebuild chooses its weapon set record and style again from its hands; one that
@@ -11697,12 +11698,12 @@ fn build_model_0x006bdc70_a_heraldry_change_reapplies_the_hand_items_and_chooses
     let (c, sword) = built(&mut w, &data);
     w.get_mut(c).unwrap().appearance = 1;
     Functions::new(&mut w).apply_ghost_vfx_to_item(sword);
-    w.applied_visuals.clear();
+    w.visuals.forget_shown();
     stale(&mut w, c);
     call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(sword), I(2)]);
     assert_eq!(record_and_style(&w, c), (Some(-1), Some(0)));
-    assert_eq!(w.applied_visuals.len(), 1);
-    assert_eq!(w.applied_visuals[0].0, sword);
+    assert_eq!(w.visuals.shown().len(), 1);
+    assert_eq!(w.visuals.shown()[0].0, sword);
 }
 
 /// `SetAppearance` (0x006C1400) takes a new gender (+0x50) as a changed appearance, so `BuildModel`'s sound set part runs
@@ -11736,6 +11737,7 @@ fn shown_visual(w: &mut World, c: u32, row: i32) {
             ints: vec![0, 0, row],
             ..Default::default()
         },
+        visual: crate::game::effects::Visual::Asked,
         ..Default::default()
     });
 }
@@ -11788,12 +11790,12 @@ fn set_appearance_0x006c1400_unchanged_lets_nothing_go_and_keeps_the_sound_set()
     let mut w = World::default();
     let (c, sword) = built(&mut w, &data);
     shown_visual(&mut w, c, 77);
-    w.pictures.stops.clear();
+    w.visuals.forget_stops();
     crate::world::creature::set_sound_set::set_sound_set(&mut w, c, "ss_scripted", false);
     call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(2)]);
     assert!(!w.unstuck.contains(&c));
-    assert!(w.pictures.stops.is_empty());
-    assert!(!w.get(c).unwrap().effects[0].visual_stopped);
+    assert!(w.visuals.stops().is_empty());
+    assert!(w.get(c).unwrap().effects[0].visual.is_made());
     assert_eq!(crate::world::creature::set_sound_set::sound_set(&w, c), "ss_scripted");
 }
 
@@ -11806,13 +11808,13 @@ fn set_appearance_0x006c1400_a_change_stops_the_visuals_and_the_rebuild_makes_th
     let mut w = World::default();
     let (c, _) = built(&mut w, &data);
     shown_visual(&mut w, c, 77);
-    w.applied_visuals.clear();
-    w.pictures.stops.clear();
+    w.visuals.forget_shown();
+    w.visuals.forget_stops();
     call(&mut w, &data, c, SET_APPEARANCE_TYPE, &[O(c), I(6), I(0)]);
-    assert_eq!(w.pictures.stops, [(c, 1, false)]);
+    assert_eq!(w.visuals.stops(), [(c, 1, false)]);
     let e = &w.get(c).unwrap().effects[0];
-    assert!(!e.invalid && !e.visual_stopped);
-    assert!(w.applied_visuals.contains(&(c, 1, 77)), "{:?}", w.applied_visuals);
+    assert!(!e.invalid && e.visual.is_made());
+    assert!(w.visuals.shown().contains(&(c, 1, 77)), "{:?}", w.visuals.shown());
 }
 
 /// While loading (game mode 9) the rebuild applies no effects (0x006BE09F), so a changed appearance leaves the visual stopped.
@@ -11822,12 +11824,12 @@ fn set_appearance_0x006c1400_while_loading_a_change_leaves_the_visuals_stopped()
     let mut w = World::default();
     let (c, _) = built(&mut w, &data);
     shown_visual(&mut w, c, 77);
-    w.pictures.stops.clear();
+    w.visuals.forget_stops();
     w.game_mode_controller.set_mode_for_test(GameMode::Loading);
     call(&mut w, &data, c, SET_APPEARANCE_TYPE, &[O(c), I(6), I(0)]);
-    assert_eq!(w.pictures.stops, [(c, 1, false)]);
+    assert_eq!(w.visuals.stops(), [(c, 1, false)]);
     let e = &w.get(c).unwrap().effects[0];
-    assert!(!e.invalid && e.visual_stopped);
+    assert!(!e.invalid && !e.visual.is_made());
 }
 
 /// The rebuild comes last and is given the change (CALL 0x006BDC70 at 0x006C16B8): a changed appearance (a new gender at the
@@ -11851,12 +11853,12 @@ fn set_appearance_0x006c1400_a_heraldry_change_goes_straight_to_the_rebuild() {
     let mut w = World::default();
     let (c, sword) = built(&mut w, &data);
     shown_visual(&mut w, c, 77);
-    w.pictures.stops.clear();
+    w.visuals.forget_stops();
     w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(sword), I(2)]);
     assert_eq!(lod_class(&w, c), crate::rendering::model_lod_level::LOD_CLASS_PARTY);
     assert!(!w.unstuck.contains(&c));
-    assert!(!w.pictures.stops.iter().any(|s| s.0 == c));
+    assert!(!w.visuals.stops().iter().any(|s| s.0 == c));
 }
 
 /// The equip handlers give `SetAppearance` its third argument 1 for slots 0, 1 and 2 alone (`OnItemEquipped` 0x006C1817 to
@@ -11877,7 +11879,7 @@ fn set_appearance_0x006c1400_an_equip_outside_the_weapon_slots_files_lod_class_1
     );
     let [O(boots)] = made[..] else { panic!("{made:?}") };
     shown_visual(&mut w, c, 77);
-    w.pictures.stops.clear();
+    w.visuals.forget_stops();
     let party = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     let each = |w: &mut World, command: u16, args: &[Value]| {
         w.get_mut(c).unwrap().lod_class = party;
@@ -11892,7 +11894,7 @@ fn set_appearance_0x006c1400_an_equip_outside_the_weapon_slots_files_lod_class_1
     assert_eq!(each(&mut w, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]), left);
     assert_eq!(each(&mut w, UNEQUIP_ITEM, &[O(c), O(boots)]), left);
     assert!(!w.unstuck.contains(&c));
-    assert!(!w.pictures.stops.iter().any(|s| s.0 == c));
+    assert!(!w.visuals.stops().iter().any(|s| s.0 == c));
 }
 
 /// A creature holding a test-table longsword (`sword`: base 2, BaseDamage 7, CombatRating 2.0) in its pack, for the hands of
@@ -12976,12 +12978,12 @@ fn set_item_heraldry_0x0065d7d0_a_mask_with_no_drawn_slot_writes_nothing_and_sti
         let looks = w.get(c).unwrap().creature.slot_looks;
         let item = made(&mut w, HERALDRY_BASE);
         held_by(&mut w, item, c);
-        w.applied_visuals.clear();
+        w.visuals.forget_shown();
         call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(6)]);
         assert_eq!(w.get(c).unwrap().creature.slot_looks, looks, "mask {mask:#x}");
         assert_eq!(heraldry_of(&w, item), 6);
-        assert_eq!(w.applied_visuals.len(), 1, "mask {mask:#x}");
-        assert_eq!(w.applied_visuals[0].0, sword);
+        assert_eq!(w.visuals.shown().len(), 1, "mask {mask:#x}");
+        assert_eq!(w.visuals.shown()[0].0, sword);
     }
 }
 
@@ -12996,20 +12998,20 @@ fn set_item_heraldry_0x0065d7d0_an_unworn_items_rebuild_is_unchanged() {
     let item = made(&mut w, HERALDRY_BASE);
     let holder = placeable(&mut w);
     held_by(&mut w, item, holder);
-    w.applied_visuals.clear();
+    w.visuals.forget_shown();
     call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(2)]);
-    assert!(w.applied_visuals.is_empty(), "no creature holds it");
+    assert!(w.visuals.shown().is_empty(), "no creature holds it");
     held_by(&mut w, item, c);
     stale(&mut w, c);
-    w.pictures.stops.clear();
+    w.visuals.forget_stops();
     w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(2)]);
-    assert_eq!(w.applied_visuals.len(), 1);
-    assert_eq!(w.applied_visuals[0].0, sword);
+    assert_eq!(w.visuals.shown().len(), 1);
+    assert_eq!(w.visuals.shown()[0].0, sword);
     assert_eq!(record_and_style(&w, c), (Some(-1), Some(0)));
     assert_eq!(lod_class(&w, c), crate::rendering::model_lod_level::LOD_CLASS_PARTY);
     assert_eq!(crate::world::creature::set_sound_set::sound_set(&w, c), "ss_scripted");
-    assert!(!w.pictures.stops.iter().any(|s| s.0 == c));
+    assert!(!w.visuals.stops().iter().any(|s| s.0 == c));
     assert!(!w.unstuck.contains(&c));
 }
 

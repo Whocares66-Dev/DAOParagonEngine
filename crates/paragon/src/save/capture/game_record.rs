@@ -1650,7 +1650,7 @@ mod tests {
             ),
             (900, vec![77])
         );
-        assert!(again.applied_visuals.is_empty());
+        assert!(again.visuals.shown().is_empty());
 
         // Worn in the boots' slot: the on-equip replays it.
         let hero = again.hero();
@@ -1666,7 +1666,7 @@ mod tests {
             paragon_core::game::items::saved::Holding::Slot { slot: 6, set: 0 },
         )
         .expect("worn");
-        assert_eq!(again.applied_visuals, [(w, 900, 77)]);
+        assert_eq!(again.visuals.shown(), [(w, 900, 77)]);
     }
 
     /// The party's settings a vanilla save keeps (`CCParty::Load` 0x00637D50 reads what `WriteToSave` 0x006343A0 writes) go

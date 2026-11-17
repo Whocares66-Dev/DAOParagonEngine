@@ -1,13 +1,13 @@
-//! What sits beside an effect's life and has not yet a module of its own: the visual an effect shows (made, stopped,
-//! chosen for the holder's remote material), a holder's effects applied again or removed as a whole (a holder made
-//! active, shown, placed or suspended), the making of a new effect, an item's visual effects and a modify-property
-//! effect's changes. An effect's apply, end and removal are [`super::life`].
+//! What sits beside an effect's life and has not yet a module of its own: a holder's effects applied again or removed
+//! as a whole (a holder made active, shown, placed or suspended), the making of a new effect, an item's visual effects
+//! and a modify-property effect's changes. An effect's apply, end and removal are [`super::life`]; the visual it shows
+//! is [`super::visuals`].
 
 use super::manager::{EffectFilter, Test};
-use super::shimmer::{self, TYPE_INTERACTIVE_MARKER};
+use super::shimmer;
 use super::{
     DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, EffectData, LAST_NATIVE, TABLE_EFFECTS, TYPE_VISUAL_EFFECT,
-    VALUE_MODIFIER, put,
+    VALUE_MODIFIER,
 };
 use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
@@ -17,109 +17,6 @@ use crate::world::state::effects_holder::HolderEffects;
 /// effect_modify_property_h's `EFFECT_MODIFY_PROPERTY_ATTRIBUTE_ALL`: the six attributes, 1 to 6.
 pub(crate) const ALL_ATTRIBUTES: i32 = -1000;
 
-/// The native visual effect's start (0x007A00A0, effect_access.md): its row (int 0) also in engine int 2, its holder (an
-/// area for one at a location) in object 0.
-fn start_visual(e: &mut EffectData, holder: u32) {
-    let row = e.ints.first().copied().unwrap_or(0);
-    put(&mut e.engine.ints, 2, 0, row);
-    put(&mut e.objects, 0, OBJECT_INVALID, holder);
-}
-
-/// Whether an effect's visual is made, the exe's visual handle (+0x74) not -1: the visual's start writes the row into the effect's
-/// engine int 2 (`ApplyVisualEffect` 0x007A00A0, `CDataArrays::SetInteger(2, row)`), and its stop (`RemoveVisualEffect` 0x007A0150)
-/// puts the handle back to -1, which [`EffectData::visual_stopped`] is here. The handle itself is the host's. Only the two makers
-/// of the handle write it: `ApplyVisualEffect` (types 2 and 4, [`VISUAL_HANDLER_TYPES`]) and `StartEffectVisual` (0x0079FC10, the
-/// types whose apply reaches it, [`EffectData::reaches_start_effect_visual`]); any other type's engine int 2 (a script's, as a
-/// movement rate's SLOW_VFX) leaves +0x74 at -1.
-fn visual_started(e: &EffectData) -> bool {
-    !e.visual_stopped
-        && (VISUAL_HANDLER_TYPES.contains(&e.kind) || e.reaches_start_effect_visual())
-        && e.engine.ints.get(ENGINE_INT_VFX).copied().unwrap_or(0) > 0
-}
-
-/// Whether an effect has a visual made, for the readers outside this file ([`visual_started`]).
-pub(super) fn visual_made(e: &EffectData) -> bool {
-    visual_started(e)
-}
-
-/// `EffectsManager::IsVisualUnstarted` (0x0079F330): whether an effect's visual is made and has not begun (the visual's
-/// phase word +0x444 is 0, 0x0079F350). A visual is made unbegun only when it is held (engine int 5, which
-/// `GetVisualParams` 0x0079F540 hands to its creation: a conjure's), and begins at its start
-/// ([`super::start_held_visual_effect`]). An effect with no visual made answers false (the handle -1, 0x0079F338).
-///
-/// Not ported: the remake of a visual whose handle the manager no longer finds (0x0079F369); the host keeps the
-/// picture of every visual it was handed.
-pub(super) fn visual_unstarted(e: &EffectData) -> bool {
-    visual_started(e) && e.held()
-}
-
-/// `EffectsManager::RemoveVisualEffect` (0x007A0150): an effect whose visual is made (+0x74 not -1, 0x007A0162; [`visual_started`])
-/// has it removed through the holder's slot 0x44 (`CCObject::RemoveVfx` 0x00695360, CALL at 0x007A0176) with the holder's keep byte
-/// (+5, 0x007A0169) as `immediate`, and its handle put back to -1 (0x007A017E: [`EffectData::visual_stopped`]); one with no visual
-/// made is left alone. The effect stays listed and valid. The answer is 1 either way, which the callers that keep the effect
-/// (`RemoveVisualEffectKeep` 0x007A0210) replace by 3. `SelectTopEffectVisual` (0x0079F7A0, CALL at 0x007A0185) is
-/// [`select_top_effect_visual`], which the host runs as it sees the visual taken off (render/vfx/remote.rs).
-pub(crate) fn remove_visual_effect(world: &mut World, holder: u32, id: i32) {
-    // The holder's effect of the id whose visual is made: an ended twin of the id still listed has none.
-    let Some(e) = world
-        .get_mut(holder)
-        .and_then(|o| o.effects.list.iter_mut().find(|e| e.id == id && visual_started(e)))
-    else {
-        return;
-    };
-    e.visual_stopped = true;
-    stop_picture(world, holder, id);
-}
-
-/// `EffectsManager::SelectTopEffectVisual` (0x0079F7A0): the effect of the holder's list whose visual's remote material is laid
-/// on it (`VfxManager::ApplyRemoteMaterial` 0x0079ECA0 on its handle +0x74, the host's: render/vfx/remote.rs), or none.
-///
-/// Of the holder's valid effects with a visual row (`EffectMatcher::VfxIs` row 0 excluded, 0x0079F7E8; `InvalidWordIs` 0
-/// required, 0x0079F80B), the one whose row's Priority (`CCVisualEffect::GetRowPriority` 0x007E9CA0 of engine int 2,
-/// 0x0079F8A8) is highest and strictly above the baseline, the first of equals in list order (`JLE` at 0x0079F8BD). `applying`
-/// is the call's flag: set (the visual's start, `StartEffectVisual` 0x0079FC10 and `ApplyVisualEffect` 0x007A00A0), the
-/// baseline is `effect`'s own Priority (0x0079F86C), so it and its equals cannot win; clear (its visual's removal,
-/// `RemoveVisualEffect` 0x007A0150 and `FitDurationToVisual` 0x0079FA70), the baseline is 0 and `effect` is passed over by its id
-/// (`IdIs`, expected byte 1, 0x0079F82F). A top whose visual is not made (+0x74 -1, [`visual_started`]) is answered as none:
-/// the manager finds no visual of that handle (0x0079ECB4) and nothing is laid. A holder with no list (slot +8, 0x0079F7D8)
-/// answers none.
-pub fn select_top_effect_visual(
-    data: &dyn crate::world::game::Data,
-    world: &World,
-    holder: u32,
-    effect: Option<&EffectData>,
-    applying: bool,
-) -> Option<i32> {
-    let effects = &world.get(holder)?.effects.list;
-    let row = |e: &EffectData| e.engine.ints.get(ENGINE_INT_VFX).copied().unwrap_or(0);
-    let rowless = |e: &EffectData| row(e) == 0;
-    let mut filter = EffectFilter::default()
-        .exclude(Test::When(&rowless))
-        .require(Test::Invalid(false));
-    if let Some(e) = effect.filter(|_| !applying) {
-        filter = filter.exclude(Test::Id(e.id));
-    }
-    let priority = |e: &EffectData| crate::rendering::emitter::get_row_priority(data, row(e) as u32);
-    let mut best = effect.filter(|_| applying).map_or(0, priority);
-    let mut top = None;
-    for e in effects.iter().filter(|e| filter.matches_all(e)) {
-        let p = priority(e);
-        if p > best {
-            best = p;
-            top = Some(e);
-        }
-    }
-    top.filter(|e| visual_started(e)).map(|e| e.id)
-}
-
-/// The holder's slot 0x44 that [`remove_visual_effect`] calls, for an effect already taken off the list (its removal's
-/// `RemoveVisualEffect` 0x007A0150, run before the list's removal in the exe): the picture stopped, immediate where the holder's
-/// keep byte (+5) is set.
-pub(crate) fn stop_picture(world: &mut World, holder: u32, id: i32) {
-    let immediate = world.effect_events.keeping.contains(&holder);
-    world.pictures.stop(holder, id, immediate);
-}
-
 /// Runs `walk` with the holder's keep byte (+5) set to 1, then 0 (not what it was): `SEffectsHolder::RemoveAllEffects` (0x007A171F,
 /// 0x007A1730) and the item visual removals (0x006748B1 and 0x006748BE, 0x00674953 and 0x00674978).
 pub(super) fn keeping(f: &mut Functions<'_>, holder: u32, walk: impl FnOnce(&mut Functions<'_>)) {
@@ -127,43 +24,6 @@ pub(super) fn keeping(f: &mut Functions<'_>, holder: u32, walk: impl FnOnce(&mut
     walk(f);
     f.world.effect_events.keeping.retain(|&h| h != holder);
 }
-
-/// `SEffectsHolder::StopAllEffectVisuals` (0x007A0750, the part of `CCObject::RemoveVisualEffects` 0x006978C0 that is the holder's, CALL
-/// at 0x006978C6): with the effects manager there (`EffectsManager::Get` 0x0079F480, JZ at 0x007A0780), `ForEachMatchingEffect`
-/// (0x0079F5D0, CALL at 0x007A07CD) over the holder's effects not marked invalid (the one matcher `InvalidWordIs` 0x006953E0 with
-/// 0, pushed at 0x007A079E..0x007A07B3) with `RemoveVisualEffectKeep` (PUSH 0x7A0210 at 0x007A07B8: `RemoveVisualEffect` 0x007A0150,
-/// then the answer 3, so the effect stays listed and valid), which kills the visual made of an effect of any type (+0x74 not -1,
-/// [`visual_started`]). `ResumeEffects` (0x006978F0) makes them again with the object's activation: `ApplyVisualEffect` for types
-/// 2 and 4, `StartEffectVisual` (0x0079FC10) for the rest.
-pub(crate) fn stop_all_effect_visuals(world: &mut World, holder: u32) {
-    let Some(o) = world.get(holder) else { return };
-    let filter = EffectFilter::default().require(Test::Invalid(false));
-    let ids: Vec<i32> = o
-        .effects
-        .list
-        .iter()
-        .filter(|e| filter.matches_all(e))
-        .map(|e| e.id)
-        .collect();
-    for id in ids {
-        remove_visual_effect(world, holder, id); // RemoveVisualEffect 0x007A0150, CALL 0x007A021A
-    }
-}
-
-/// Whether an effect taken off its holder had a picture made (its visual handle +0x74 not -1, [`visual_started`], for a valid
-/// or invalid one): `EffectsManager::RemoveEffect` (0x007A08E0) then stops it (0x007A0150 from the remove handler of types 2, 4, 5
-/// and 8, and from `RaiseRemoveEffect` 0x007A0840 for the death and the types with no handler).
-pub(crate) fn had_picture(e: &EffectData) -> bool {
-    visual_started(e)
-}
-
-/// The types whose remove handler is `RemoveVisualEffect` (0x007A0150), in the manager's table (`InitHandlerTables` 0x007A1820): 2
-/// and the visual effect, 4.
-pub(super) const VISUAL_HANDLER_TYPES: [i32; 2] = [TYPE_INTERACTIVE_MARKER, TYPE_VISUAL_EFFECT];
-
-/// The engine int that holds the row of an effect's visual (`CDataArrays::SetInteger(2, row)`, `ApplyVisualEffect` 0x007A00A0;
-/// `EffectData::visual_row`).
-const ENGINE_INT_VFX: usize = 2;
 
 /// Part of `CCObject::ResumeEffects` (0x006978F0): the ask, which the host runs ([`World::effects_requests`], [`apply_requested_effects`]
 /// to [`request_resume_effects`]). Its callers: `CCObject::SetActive`'s activation (0x00698E22, `World::set_active`) and
@@ -308,7 +168,7 @@ pub fn apply_requested_effects(f: &mut Functions<'_>) {
 /// answer is never a drop (1 is a null effect's).
 ///
 /// What the apply does once, for the effect added to the list, and so not here:
-/// the visual already made ([`start_unmade_visual`]), and the death handler's dying (sub-action 51's DEATH queue), while the
+/// the visual already made ([`super::visuals::make`]), and the death handler's dying (sub-action 51's DEATH queue), while the
 /// stop of the crust, a death effect's slot 0x1C and a timed effect's added clip are done at each apply as the exe's apply does
 /// them. An area of effect made already is only attached ([`Functions::apply_area_of_effect`]).
 pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, at: usize, events: bool) {
@@ -326,65 +186,6 @@ pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, a
     {
         o.effects.list[p] = e;
     }
-}
-
-/// What `EffectsManager::ApplyVisualEffect` (0x007A00A0, the table's entry 4) answers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum VisualApplied {
-    /// 0, the visual made (`start_visual`), or an innate visual effect left alone under a death (0x007A00D6: nothing made).
-    Answered(bool),
-    /// 1: [`super::should_start_effect_visual`] refused (0x007A00E4); the manager marks such an effect invalid.
-    Refused,
-    /// 3: a visual made already (+0x74 not -1, 0x007A00B4).
-    Kept,
-}
-
-/// `EffectsManager::ApplyVisualEffect` (0x007A00A0): with the visual's handle not -1 ([`visual_started`]) it does nothing (the answer
-/// 3, 0x007A00B4); without, it makes none for an innate visual effect (duration type 5, type 4) while the holder's top effect is a
-/// death (`HasTopDeathEffect` 0x0079F4A0, called at 0x007A00CF; the answer 0), nor where `ShouldStartEffectVisual` refuses (CALL at
-/// 0x007A00DA; the answer 1), else it makes one (the row into engine int 2 and the holder into object 0, [`start_visual`], the
-/// length unfitted (`visual_fitted` false, +0x50 cleared); the host starts the picture from the entry in `applied_visuals` the caller makes). `Answered(true)` is
-/// the visual made.
-pub(super) fn apply_visual_effect(world: &World, target: u32, e: &mut EffectData) -> VisualApplied {
-    if visual_started(e) {
-        // 0x007A00B4: the handle is not -1, the answer 3.
-        return VisualApplied::Kept;
-    }
-    if e.kind == TYPE_VISUAL_EFFECT // 0x007A00C9: the death test is for type 4 only (+0x24), so a type 2 goes on
-        && e.duration_type == DURATION_INNATE
-        && world.get(target).is_some_and(|o| has_top_death_effect(o, false))
-    {
-        // 0x007A00BC: duration type 5 and type 4; 0x007A00D6: HasTopDeathEffect (CALL at 0x007A00CF) answered true, the answer 0 and
-        // nothing made.
-        return VisualApplied::Answered(false);
-    }
-    // The target's model level, as its slot 0x64 answers it (`GetModelLodLevel` 0x00695DE0, CALL EAX at 0x007C4A73).
-    let level = world.get_model_lod_level(target);
-    if !super::should_start_effect_visual(e.duration_type, level) {
-        // 0x007A00E4: ShouldStartEffectVisual answered 0, the answer 1 and nothing made.
-        return VisualApplied::Refused;
-    }
-    e.visual_stopped = false;
-    e.visual_fitted = false;
-    e.started = false; // 0x007A0104: the effect is to be started again with its new visual
-    start_visual(e, target);
-    VisualApplied::Answered(true)
-}
-
-/// The manager's handler for type 4, the table's entry 4 (`InitHandlerTables` 0x007A1820 stores 0x007A00A0 there), which `ApplyEffect`
-/// calls through the table (CALL EDX at 0x007A0F18) and so has no direct CALL of its own.
-const VISUAL_EFFECT_HANDLER: fn(&World, u32, &mut EffectData) -> VisualApplied = apply_visual_effect;
-
-/// [`apply_visual_effect`] for an effect applied again (listed), with the host's start of the picture: whether one was made.
-pub(super) fn start_unmade_visual(f: &mut Functions<'_>, target: u32, e: &mut EffectData) -> bool {
-    let made = VISUAL_EFFECT_HANDLER(f.world, target, e) == VisualApplied::Answered(true);
-    // A held visual is made unbegun: the host is handed it at its start.
-    if made && !e.held() {
-        f.world
-            .applied_visuals
-            .push((target, e.id, e.ints.first().copied().unwrap_or(0)));
-    }
-    made
 }
 
 impl Functions<'_> {
@@ -425,15 +226,6 @@ impl Functions<'_> {
             priority,
             ..EffectData::default()
         }
-    }
-
-    /// `EffectsManager::StartEffectVisual` (0x0079FC10) on `holder`'s effect: `ShouldStartEffectVisual` (CALL 0x0079FC5D) is asked
-    /// of the holder's model level (`GetModelLodLevel` 0x00695DE0, the holder's slot 0x64), and its refusal (an INSTANT effect
-    /// above level 2) writes engine int 2 as 0 like a row of 0 or less or an invalid effect ([`EffectData::start_effect_visual`]).
-    /// The row answered is the one the host makes the picture of.
-    pub(crate) fn start_effect_visual(&mut self, holder: u32, e: &mut EffectData) -> Option<i32> {
-        let level = self.world.get_model_lod_level(holder);
-        e.start_effect_visual(!super::should_start_effect_visual(e.duration_type, level))
     }
 
     /// The death effect's removal putting a creature's crust back (`EffectsManager::RemoveDeathEffectHandler` 0x007A1410, after

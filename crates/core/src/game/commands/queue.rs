@@ -1909,7 +1909,11 @@ mod commands_tests {
                 .unwrap()
                 .clone();
             assert_eq!(e.ints.first(), Some(&SHIMMER_ROW));
-            let handed = std::mem::take(&mut w.applied_visuals);
+            let handed = {
+                let shown = w.visuals.shown();
+                w.visuals.forget_shown();
+                shown
+            };
             (
                 e.engine.ints.get(2).copied().unwrap_or(0),
                 handed == [(c, e.id, SHIMMER_ROW)],

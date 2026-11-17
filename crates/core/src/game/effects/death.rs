@@ -405,7 +405,7 @@ pub(super) const SPAWNED_DEAD_MARK: usize = 4;
 /// 0x007A12E0): the effects that pass three ANDed matchers (0x007A137D-0x007A13D2, evaluator 0x00A64770), duration type 5, type 4
 /// and not invalid (invalid word 0); an already invalid one stays. The matchers' callback 0x007A0C50 runs the type's remove handler
 /// (type 4: 0x007A0150 kills the visual handle at +0x74) and returns 3, so the effect stays listed and valid (EFFECTS.md,
-/// 06c6d5b): here it is marked stopped (`EffectData::visual_stopped`), the host plays its cessation, and the death effect's
+/// 06c6d5b): here its visual is stopped ([`super::visuals::stop`]), the host plays its cessation, and the death effect's
 /// removal starts it again.
 pub(super) fn stop_innate_visuals(world: &mut World, holder: u32) {
     let Some(o) = world.get(holder) else { return };
@@ -418,7 +418,7 @@ pub(super) fn stop_innate_visuals(world: &mut World, holder: u32) {
         .collect();
     for id in ids {
         // The callback 0x007A0C50's type-4 handler, RemoveVisualEffect 0x007A0150 (CALL 0x007A0C5F).
-        super::apply::remove_visual_effect(world, holder, id);
+        super::visuals::stop(world, holder, id);
         // Its answer 1 (0x007A018C) has the callback run the holder's slot 0x34 (CALL EDX at 0x007A0C70).
         crate::game::creature_update::mark_effects_dirty(world, holder);
     }

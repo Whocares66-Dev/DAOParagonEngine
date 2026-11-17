@@ -25,7 +25,7 @@
 //! of `EffectsManager::AgeEffect` 0x007A0B10 (from 0x007A0BB1); and `SEffectsHolder::StopEffectVisualsMatching` 0x007A07F0
 //! as `GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0 calls it.
 
-use super::apply::{VisualApplied, apply_visual_effect, remove_visual_effect};
+use super::visuals::{self, VisualApplied};
 use super::{DURATION_INNATE, EffectData, put};
 use crate::scripting::commands::Functions;
 use crate::world::World;
@@ -120,7 +120,7 @@ pub(super) enum MarkerApplied {
 /// LootShimmer option on (the option's byte tested at 0x007A01CD).
 pub(super) fn apply_marker(world: &mut World, holder: u32, marker: &mut EffectData) -> MarkerApplied {
     put(&mut marker.ints, VISUAL_ROW_INT, 0, SHIMMER_ROW);
-    if world.interface.loot_shimmer && make_visual(world, holder, marker) == VisualApplied::Refused {
+    if world.interface.loot_shimmer && visuals::make(world, holder, marker) == VisualApplied::Refused {
         return MarkerApplied::Refused;
     }
     MarkerApplied::Stands
@@ -130,25 +130,18 @@ pub(super) fn apply_marker(world: &mut World, holder: u32, marker: &mut EffectDa
 /// hidden while nothing may glitter ([`glitter_is_off`]), made again otherwise. Only for a valid marker of that id: an
 /// ended one is left as it is.
 pub(super) fn show_or_hide(world: &mut World, holder: u32, id: i32) {
-    let is_the_marker = |e: &EffectData| e.id == id && e.kind == TYPE_INTERACTIVE_MARKER && !e.invalid;
-    let Some(mut marker) = world
-        .get(holder)
-        .and_then(|o| o.effects.with_invalid().iter().find(|e| is_the_marker(e)))
-        .cloned()
-    else {
-        return;
-    };
-    if glitter_is_off(world) {
-        remove_visual_effect(world, holder, id);
+    let holds_the_marker = world.get(holder).is_some_and(|o| {
+        o.effects
+            .valid()
+            .any(|e| e.id == id && e.kind == TYPE_INTERACTIVE_MARKER)
+    });
+    if !holds_the_marker {
         return;
     }
-    // The visual's maker reads the world and writes the effect, so it works on a copy that is then put back.
-    make_visual(world, holder, &mut marker);
-    if let Some(listed) = world
-        .get_mut(holder)
-        .and_then(|o| o.effects.with_invalid_mut().iter_mut().find(|e| is_the_marker(e)))
-    {
-        *listed = marker;
+    if glitter_is_off(world) {
+        visuals::stop(world, holder, id);
+    } else {
+        visuals::make_listed(world, holder, id, TYPE_INTERACTIVE_MARKER);
     }
 }
 
@@ -160,17 +153,6 @@ fn glitter_is_off(world: &World) -> bool {
             world.game_mode_controller.mode(),
             crate::gui::GameMode::Cutscene | crate::gui::GameMode::Dialog
         )
-}
-
-/// Makes a marker's visual where it has none, and hands it to the host to draw (`ApplyVisualEffect` 0x007A00A0 on the
-/// marker, called from its apply at 0x007A01D7 and from the update at 0x007A0BE6). A visual already made is left.
-fn make_visual(world: &mut World, holder: u32, marker: &mut EffectData) -> VisualApplied {
-    let applied = apply_visual_effect(world, holder, marker);
-    if applied == VisualApplied::Answered(true) {
-        let row = marker.ints.get(VISUAL_ROW_INT).copied().unwrap_or(0);
-        world.applied_visuals.push((holder, marker.id, row));
-    }
-    applied
 }
 
 /// Whether an object holds a valid marker effect, innate or not: what a conversation's start looks for before it asks
@@ -185,7 +167,7 @@ pub(crate) fn has_marker(world: &World, holder: u32) -> bool {
 /// them again ([`show_or_hide`]).
 pub(crate) fn hide(world: &mut World, holder: u32) {
     for id in valid_markers(world, holder) {
-        remove_visual_effect(world, holder, id);
+        visuals::stop(world, holder, id);
     }
 }
 
@@ -279,7 +261,7 @@ mod tests {
             assert_eq!(listed.ints.first(), Some(&SHIMMER_ROW), "{name}: the shimmer's row");
             assert_eq!(!listed.invalid, stands, "{name}");
             let handed: &[(u32, i32, i32)] = if visual_made { &[(c, 1, SHIMMER_ROW)] } else { &[] };
-            assert_eq!(w.applied_visuals, handed, "{name}");
+            assert_eq!(w.visuals.shown(), handed, "{name}");
             // The visual's row is kept on the effect only where the visual was made.
             let made_row = listed.engine.ints.get(2).copied().unwrap_or(0);
             assert_eq!(made_row, if visual_made { SHIMMER_ROW } else { 0 }, "{name}");
@@ -290,7 +272,7 @@ mod tests {
     }
 
     /// Each case: a lootable corpse holding some effects whose visuals are made or not, and a conversation starting in
-    /// its area; then which effects had their visual stopped, and the stops the host was handed (none of them at once).
+    /// its area; then which effects are without a visual, and the stops the host was handed (none of them at once).
     #[test]
     fn a_conversations_start_hides_the_markers_of_its_area() {
         /// An effect whose visual is made (its row kept in engine int 2) or not.
@@ -304,6 +286,7 @@ mod tests {
             };
             if made {
                 e.engine.ints = vec![0, 0, 77];
+                e.visual = crate::game::effects::Visual::Asked;
             }
             e
         }
@@ -315,7 +298,7 @@ mod tests {
                     effect(2, TYPE_VISUAL_EFFECT, DURATION_INNATE, true, true),
                     effect(3, TYPE_INTERACTIVE_MARKER, DURATION_TEMPORARY, false, true),
                 ],
-                vec![true, false, false],
+                vec![true, false, true],
                 vec![1],
             ),
             (
@@ -339,11 +322,11 @@ mod tests {
                 .effects
                 .with_invalid()
                 .iter()
-                .map(|e| e.visual_stopped)
+                .map(|e| !e.visual.is_made())
                 .collect();
             assert_eq!(now_stopped, stopped, "{name}");
             let handed: Vec<(u32, i32, bool)> = stops.into_iter().map(|id| (corpse, id, false)).collect();
-            assert_eq!(w.pictures.stops, handed, "{name}");
+            assert_eq!(w.visuals.stops(), handed, "{name}");
         }
     }
 }
