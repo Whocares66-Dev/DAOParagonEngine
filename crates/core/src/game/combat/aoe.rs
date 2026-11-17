@@ -4,7 +4,7 @@
 //! layout and the first reading; the addresses below are GOG's). Each rule cites its address; the eight #322
 //! left were read on 2026-10-30 (DAOParagonEngine #169).
 
-use crate::ai::movement::walkgrid::WalkGrid;
+use crate::ai::pathfinding::grid::WalkGrid;
 use crate::game::effects::EffectData;
 use crate::gui::GameMode;
 use crate::math::Vec2;
@@ -4129,7 +4129,7 @@ mod tests {
     /// The middle of cell (10, 10) of [`open_grid`].
     const CELL_10: Vec3 = Vec3::new(5.25, 5.25, 0.0);
 
-    /// 0x007E62D7-0x007E63B5: the cells within radius + [`crate::ai::movement::walkgrid::AOE_MARK_PAD`], truncated, and one
+    /// 0x007E62D7-0x007E63B5: the cells within radius + [`crate::ai::pathfinding::area_effect_marks::AOE_MARK_PAD`], truncated, and one
     /// more of the centre's cell, each whose position the area of effect holds, get one on their counter. With cells of
     /// 0.1 m the reach, not the radius, bounds them: radius 1 reaches 3 cells, and all 7 by 7 lie within 1 m.
     #[test]
@@ -4139,7 +4139,7 @@ mod tests {
         g.cell = 0.1;
         let aoe = at_location(&mut w, area, Vec3::new(1.25, 1.25, 0.0), 1.0);
         sync_walk_grid(&w, &mut g, area);
-        let reach = (1.0 + crate::ai::movement::walkgrid::AOE_MARK_PAD) as i32 + 1;
+        let reach = (1.0 + crate::ai::pathfinding::area_effect_marks::AOE_MARK_PAD) as i32 + 1;
         let mut want = Vec::new();
         for c in 10 - reach..=10 + reach {
             for r in 10 - reach..=10 + reach {

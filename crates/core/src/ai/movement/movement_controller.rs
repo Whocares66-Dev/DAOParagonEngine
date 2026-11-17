@@ -12,11 +12,11 @@
 use super::controller::Slide;
 use super::motion::Lean;
 use super::transition::{Held, fast_turn, turns_left};
-use super::walkgrid::PathSearch;
 use super::{
     DesiredFacing, LeafPhase, Motion, MoveShare, MoveTweens, MoveWeights, TURN_ANGLE, advance_waypoint,
     set_desired_facing,
 };
+use crate::ai::pathfinding::request_path::PathSearch;
 use crate::math::{Vec2, Vec3};
 
 /// `runf`'s weight where the controller has set none: all of it, the tree's rest (the lean group's straight leaf).
@@ -150,7 +150,7 @@ pub struct MovementController<N = ()> {
     /// A stamp placement asked by [`Self::stop_movement`] (`CCCreature::StopMovement` 0x006A9430 calls
     /// `CCCreature::PlaceObstacle` 0x006A3BC0 at its end) and not yet carried out. Paragon's own: the exe places at once, the
     /// app's stamp system (movement/creature_stamps.rs) once a frame, in the state the stop left
-    /// ([`crate::ai::movement::walkgrid::CreatureStamp::placed_again`]).
+    /// ([`crate::ai::pathfinding::CreatureStamp::placed_again`]).
     pub obstacle_due: bool,
     /// The anim controller's active byte (`MovementAnimController` +0x70): set by its `SetState` (0x00A69C90, at 0x00A69CAA)
     /// for any state but 0, which the controller's `SetState` calls on each change (0x00A63820); cleared once its movement

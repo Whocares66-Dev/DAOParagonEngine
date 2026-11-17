@@ -9,7 +9,8 @@
 
 use std::collections::HashSet;
 
-use crate::ai::movement::walkgrid::{WalkGrid, WalkPatch};
+use crate::ai::pathfinding::grid::WalkGrid;
+use crate::ai::pathfinding::placeable_patch::WalkPatch;
 use crate::game::commands::Location;
 use crate::math::Vec3;
 use crate::scripting::events::{EventData, Queued, gated};

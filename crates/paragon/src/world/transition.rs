@@ -281,11 +281,11 @@ fn change_area(world: &mut World) {
             let found = grid.get_safe_location(
                 spot.truncate().core(),
                 0.0,
-                paragon_core::ai::movement::walkgrid::ARRIVAL_REACH,
+                paragon_core::ai::pathfinding::placement::ARRIVAL_REACH,
                 // The member's own size and ghost flag, as the walks the scripts give it have.
                 install
                     .as_ref()
-                    .map_or_else(paragon_core::ai::movement::walkgrid::Mover::default, |install| {
+                    .map_or_else(paragon_core::ai::pathfinding::Mover::default, |install| {
                         crate::scripting::route::mover_of(install, script, member)
                     }),
                 Some(&reach),

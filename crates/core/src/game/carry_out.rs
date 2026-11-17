@@ -2327,14 +2327,13 @@ mod tests {
     fn can_walk_straight_0x00a46710_a_flight_with_no_grid_fails() {
         let (w, c) = flyer(Vec3::new(1.0, 2.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
         let to = place(Vec3::new(1.0, 12.0, 0.0), 0.0);
-        let mover = crate::ai::movement::walkgrid::Mover {
+        let mover = crate::ai::pathfinding::Mover {
             size: 0.5,
             class: 0,
             budget: None,
         };
-        let walks = |a: Vec3, b: Vec3| {
-            crate::ai::movement::walkgrid::WalkGrid::can_walk_straight(None, a, b, mover, true, true)
-        };
+        let walks =
+            |a: Vec3, b: Vec3| crate::ai::pathfinding::grid::WalkGrid::can_walk_straight(None, a, b, mover, true, true);
         assert_eq!(
             fly_at(&w, c, &to, false, 1.0, &walks, &|_| true, &|_| None),
             Fly::Failed(-4)
@@ -2349,7 +2348,8 @@ mod tests {
     /// clear line and fails with -4 over a wall.
     #[test]
     fn can_walk_straight_0x00a46710_a_flight_is_tested_on_its_creatures_areas_grid() {
-        use crate::ai::movement::walkgrid::{Mover, WalkGrid};
+        use crate::ai::pathfinding::Mover;
+        use crate::ai::pathfinding::grid::WalkGrid;
         let mut grid = WalkGrid::test_grid(vec![0u8; 100], 10);
         let (from, goal) = (grid.centre(4, 1), grid.centre(4, 8));
         let (mut w, c) = flyer(from, Vec3::new(0.0, 1.0, 0.0));
@@ -2698,7 +2698,8 @@ mod tests {
     // `World::advance_step`), then the next command begun or the one under way run ([`step_commands`]), a failure ended at once.
 
     use crate::ai::movement::movement_controller::MovementController;
-    use crate::ai::movement::walkgrid::{Mover, WalkGrid};
+    use crate::ai::pathfinding::Mover;
+    use crate::ai::pathfinding::grid::WalkGrid;
     use crate::test_support::{creature, events, set_health, world};
     use crate::{
         game::{
@@ -3631,7 +3632,7 @@ mod tests {
 
     /// An open walk grid of half-metre cells about the origin, its floor at height 0: 10 m by 10 m.
     fn open_ground() -> WalkGrid {
-        WalkGrid::new(crate::ai::movement::walkgrid::Grid {
+        WalkGrid::new(crate::ai::pathfinding::grid::Grid {
             columns: 20,
             rows: 20,
             cell_size: 0.5,
@@ -3894,8 +3895,8 @@ mod tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn walk_patch(&self, _: i32, _: i32) -> Option<crate::ai::movement::walkgrid::WalkPatch> {
-            Some(crate::ai::movement::walkgrid::WalkPatch {
+        fn walk_patch(&self, _: i32, _: i32) -> Option<crate::ai::pathfinding::placeable_patch::WalkPatch> {
+            Some(crate::ai::pathfinding::placeable_patch::WalkPatch {
                 columns: 20,
                 rows: 20,
                 cell: 1.0,
@@ -5477,10 +5478,10 @@ mod tests {
         (h.area, h.position) = (area, on);
         let f = creature(&mut w, area, 0, Vec3::ZERO);
         set_health(&mut w, f, 10.0);
-        crate::game::party::restore_follower_state(&mut w, f, crate::game::party::ACTIVE);
+        crate::game::party::membership::restore_follower_state(&mut w, f, crate::game::party::membership::ACTIVE);
         w.get_mut(hero).unwrap().creature.perceived.push(f);
         w.get_mut(f).unwrap().creature.timers.party_byte = true;
-        assert_eq!(crate::game::party::controlled(&w), hero);
+        assert_eq!(crate::game::party::selection::controlled(&w), hero);
         w.add_command(
             f,
             CommandData {

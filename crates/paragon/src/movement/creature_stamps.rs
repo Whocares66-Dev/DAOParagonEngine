@@ -28,7 +28,7 @@ use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::vector::ToCore;
 use crate::world::level::hero::Walker;
 use bevy::prelude::*;
-use paragon_core::ai::movement::walkgrid::CreatureStamp;
+use paragon_core::ai::pathfinding::CreatureStamp;
 use paragon_core::world::game::Data;
 use std::collections::{HashMap, HashSet};
 

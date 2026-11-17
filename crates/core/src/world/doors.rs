@@ -141,10 +141,10 @@ pub fn patch_lost_dead(o: &Object, removed_when_dead: impl FnOnce() -> bool) -> 
 pub fn walk_patch_stamp(
     o: &Object,
     removed_when_dead: impl FnOnce() -> bool,
-) -> Option<crate::ai::movement::walkgrid::PlaceableStamp> {
+) -> Option<crate::ai::pathfinding::placeable_patch::PlaceableStamp> {
     let in_area = o.area != crate::scripting::value::OBJECT_INVALID;
     (in_area && o.active && !patch_lost_dead(o, removed_when_dead)).then(|| {
-        crate::ai::movement::walkgrid::PlaceableStamp {
+        crate::ai::pathfinding::placeable_patch::PlaceableStamp {
             appearance: o.appearance,
             state: o
                 .state
@@ -228,7 +228,7 @@ pub fn body_bag_radius(bag_space: f32, personal_space: f32) -> f32 {
 }
 
 /// The radius of the circle `MeleeRingSpot` (0x0074F240) makes about a placeable its patch gives no spot for
-/// (0x0074F2F9..0x0074F324, [`crate::ai::movement::walkgrid::UseRing::circle`]): a body bag holding its creature (+0x664 not -1)
+/// (0x0074F2F9..0x0074F324, [`crate::ai::pathfinding::UseRing::circle`]): a body bag holding its creature (+0x664 not -1)
 /// has [`body_bag_radius`] of the creature's PerSpace by the appearance it cached (`GetBodyBagPersonalSpace` 0x0074CC30 at
 /// 0x0074F305), any other placeable [`no_patch_radius`].
 pub fn use_circle_radius(
@@ -778,7 +778,8 @@ mod tests {
     /// first left them.
     #[test]
     fn add_to_scene_0x0074f7a0_stamps_once_only() {
-        use crate::ai::movement::walkgrid::{WalkGrid, WalkPatch};
+        use crate::ai::pathfinding::grid::WalkGrid;
+        use crate::ai::pathfinding::placeable_patch::WalkPatch;
         let mut world = crate::world::World::default();
         let id = placeable(&mut world, true);
         let patch = WalkPatch {
@@ -857,8 +858,8 @@ mod tests {
         assert_eq!(world.get(id).unwrap().fade_scale, OPEN_DOOR_ALPHA);
         set_door_fade_scale(world.get_mut(id).unwrap(), false);
         assert_eq!(
-            crate::game::party::draw_alpha(&world, id),
-            crate::game::party::scene_alpha(&world, id)
+            crate::world::objects::scene::draw_alpha(&world, id),
+            crate::world::objects::scene::scene_alpha(&world, id)
         );
         assert_eq!(world.get(id).unwrap().fade_scale, 1.0);
     }

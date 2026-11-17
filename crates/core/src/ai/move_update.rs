@@ -7,7 +7,12 @@
 use crate::ai::in_way::Blocked;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::movement::search_block;
-use crate::ai::movement::walkgrid::{Answer, CreatureStamp, Mover, PathSearch, Scene, WalkGrid};
+use crate::ai::pathfinding::CreatureStamp;
+use crate::ai::pathfinding::Mover;
+use crate::ai::pathfinding::grid::WalkGrid;
+use crate::ai::pathfinding::placement::Scene;
+use crate::ai::pathfinding::request_path::Answer;
+use crate::ai::pathfinding::request_path::PathSearch;
 use crate::game::approach::{Approach, TIMEOUT, decides_run_or_walk, fighting, is_in_combat, quick_stall};
 use crate::game::performing::runs;
 use crate::math::{Vec2, Vec3};
@@ -45,7 +50,7 @@ pub fn mover_of(data: Option<&dyn Data>, world: &World, object: u32) -> Mover {
     Mover {
         size: crate::game::combat::attack::per_space_of(data, o.map_or(0, |o| o.appearance)),
         class: u8::from(o.is_some_and(is_ghost)),
-        budget: Some(crate::game::approach::search_limit(crate::game::party::ai_level(
+        budget: Some(crate::game::approach::search_limit(crate::ai::ai_level::ai_level(
             world, object,
         ))),
     }
@@ -418,7 +423,7 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
                     // is not moving (0x007A935F).
                     let moving = cx.walker.is_moving(
                         cx.world.movement_enabled(cx.object),
-                        crate::game::party::controller_drawn(cx.world, cx.object),
+                        crate::world::objects::scene::controller_drawn(cx.world, cx.object),
                     );
                     if decides_run_or_walk(false, moving) {
                         let (start, goal) = (path[0], goal.extend(0.0));
@@ -441,7 +446,7 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
                 // `RequestPath` 0x0073EA80), not the path's ends: a path still growing ends short of its goal.
                 let moving = cx.walker.is_moving(
                     cx.world.movement_enabled(cx.object),
-                    crate::game::party::controller_drawn(cx.world, cx.object),
+                    crate::world::objects::scene::controller_drawn(cx.world, cx.object),
                 );
                 if decides_run_or_walk(true, moving) {
                     let (start, requested) = (path[0], goal.extend(0.0));
@@ -504,7 +509,7 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
         cx.here,
         cx.ms,
         quick_stall(cx.world, cx.object),
-        crate::game::party::ai_level(cx.world, cx.object),
+        crate::ai::ai_level::ai_level(cx.world, cx.object),
     ) {
         return Walk::Ended(-4);
     }
@@ -514,7 +519,7 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
 #[cfg(test)]
 mod search_tests {
     use super::*;
-    use crate::ai::movement::walkgrid::tests::row_of_blocks;
+    use crate::ai::pathfinding::tests_support::row_of_blocks;
 
     /// One RequestPath call over `grid` as the host makes it ([`request_path`]): the mover's stamp lifted in place about the
     /// search and put back, a walker that has not moved along its path.
@@ -811,7 +816,11 @@ mod search_tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn walk_patch(&self, appearance: i32, state: i32) -> Option<crate::ai::movement::walkgrid::WalkPatch> {
+        fn walk_patch(
+            &self,
+            appearance: i32,
+            state: i32,
+        ) -> Option<crate::ai::pathfinding::placeable_patch::WalkPatch> {
             if state != 0 {
                 return None;
             }
@@ -822,7 +831,7 @@ mod search_tests {
                 _ => return None,
             };
             let half = (side - 1) as f32 * 0.5;
-            Some(crate::ai::movement::walkgrid::WalkPatch {
+            Some(crate::ai::pathfinding::placeable_patch::WalkPatch {
                 columns: side,
                 rows: side,
                 cell: 1.0,
@@ -1520,8 +1529,9 @@ mod search_tests {
         let (mover, target) = (Vec2::new(5.0, 0.0), Vec2::ZERO);
         let ahead = Vec2::new(4.0, 0.0);
         let direct = |p: Vec2| p.distance(ahead) > 0.01;
-        let goal = crate::game::party::flee::flee_goal(mover, target, 4.0, 0.5, &mut |n| n / 2, &|_, _| true, &direct)
-            .expect("a candidate the straight walk reaches");
+        let goal =
+            crate::game::approach::away_goal::flee_goal(mover, target, 4.0, 0.5, &mut |n| n / 2, &|_, _| true, &direct)
+                .expect("a candidate the straight walk reaches");
         assert!(direct(goal));
         assert!(
             goal.distance(ahead) > 0.01,
@@ -1530,7 +1540,9 @@ mod search_tests {
         assert!((goal.distance(target) - 4.0).abs() < 1e-4);
         // The same fan with every straight walk passing takes the first candidate, straight away from the target.
         let first =
-            crate::game::party::flee::flee_goal(mover, target, 4.0, 0.5, &mut |n| n / 2, &|_, _| true, &|_| true);
+            crate::game::approach::away_goal::flee_goal(mover, target, 4.0, 0.5, &mut |n| n / 2, &|_, _| true, &|_| {
+                true
+            });
         assert!(first.is_some_and(|p| p.distance(ahead) < 1e-4), "{first:?}");
     }
 

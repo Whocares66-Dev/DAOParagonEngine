@@ -6,10 +6,10 @@
 //! death, a revive, activation, the ghost flag) come to the same two calls here, [`WalkGrid::place_creature`] and
 //! [`WalkGrid::lift_creature`].
 
-use super::WalkGrid;
 pub(crate) use crate::ai::movement::path_search::MIN_RADIUS;
 pub use crate::ai::movement::path_search::RADIUS_FACTOR;
 use crate::ai::movement::path_search::{RECORD_MARGIN, get_stamp_record_size};
+use crate::ai::pathfinding::grid::WalkGrid;
 use crate::math::Vec2;
 use std::collections::HashMap;
 
@@ -268,7 +268,7 @@ impl WalkGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::movement::walkgrid::Mover;
+    use crate::ai::pathfinding::Mover;
 
     fn open(side: i32) -> WalkGrid {
         WalkGrid::test_grid(vec![1u8; (side * side) as usize], side)

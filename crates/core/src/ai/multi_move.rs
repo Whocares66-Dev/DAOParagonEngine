@@ -31,7 +31,8 @@
 use crate::ai::in_way::Blocked;
 use crate::ai::move_update::{PathCall, PathContext, mover_of, plain_goal, request_path};
 use crate::ai::movement::movement_controller::MovementController;
-use crate::ai::movement::walkgrid::{Answer, WalkGrid};
+use crate::ai::pathfinding::grid::WalkGrid;
+use crate::ai::pathfinding::request_path::Answer;
 use crate::game::approach::{decides_run_or_walk, fighting};
 use crate::game::combat::melee_ring::within_band;
 use crate::game::performing::runs;
@@ -403,8 +404,8 @@ const WALK_PART: u32 = 2;
 pub struct SlotPath {
     pub path: Vec<Vec3>,
     pub next: usize,
-    /// The slot's search ([`crate::ai::movement::walkgrid::PathSearch`]), cleared with its path (`MovementPath::Clear`).
-    pub search: Option<crate::ai::movement::walkgrid::PathSearch>,
+    /// The slot's search ([`crate::ai::pathfinding::request_path::PathSearch`]), cleared with its path (`MovementPath::Clear`).
+    pub search: Option<crate::ai::pathfinding::request_path::PathSearch>,
     pub blocked: Blocked,
 }
 
@@ -531,7 +532,7 @@ impl<N> MultiMoveWalker<'_, N> {
                         // The index is kept, so only a controller that is not moving decides run or walk again (0x007A935F).
                         let moving = self.walker.is_moving(
                             self.world.movement_enabled(self.object),
-                            crate::game::party::controller_drawn(self.world, self.object),
+                            crate::world::objects::scene::controller_drawn(self.world, self.object),
                         );
                         if decides_run_or_walk(false, moving) {
                             self.walker.running =
@@ -551,7 +552,7 @@ impl<N> MultiMoveWalker<'_, N> {
                     // `RequestPath` 0x0073EA80), the goal the search's.
                     let moving = self.walker.is_moving(
                         self.world.movement_enabled(self.object),
-                        crate::game::party::controller_drawn(self.world, self.object),
+                        crate::world::objects::scene::controller_drawn(self.world, self.object),
                     );
                     if decides_run_or_walk(true, moving) {
                         self.walker.running = runs(flag, fighting(self.world, self.object), points[0], goal, &points);
@@ -580,7 +581,7 @@ impl<N> MultiMoveWalker<'_, N> {
         }
         // The standing count (0x007A9785-0x007A9851): stood too long, stopped, -4.
         let quick = crate::game::approach::quick_stall(self.world, self.object);
-        let level = crate::game::party::ai_level(self.world, self.object);
+        let level = crate::ai::ai_level::ai_level(self.world, self.object);
         if self.stall.stood(here.xy(), self.ms, quick, level) {
             self.stop_current();
             return -4;
@@ -1786,8 +1787,8 @@ mod tests {
     }
 
     /// An open 20 x 20 walk grid of half-metre cells.
-    fn open_grid() -> crate::ai::movement::walkgrid::WalkGrid {
-        crate::ai::movement::walkgrid::WalkGrid::new(crate::ai::movement::walkgrid::Grid {
+    fn open_grid() -> crate::ai::pathfinding::grid::WalkGrid {
+        crate::ai::pathfinding::grid::WalkGrid::new(crate::ai::pathfinding::grid::Grid {
             columns: 20,
             rows: 20,
             cell_size: 0.5,
@@ -1800,16 +1801,16 @@ mod tests {
 
     /// One RequestPath call on `grid` from `from` to `to`, with the search kept in `search`.
     fn request(
-        grid: &crate::ai::movement::walkgrid::WalkGrid,
-        search: &mut Option<crate::ai::movement::walkgrid::PathSearch>,
+        grid: &crate::ai::pathfinding::grid::WalkGrid,
+        search: &mut Option<crate::ai::pathfinding::request_path::PathSearch>,
         from: Vec2,
         to: Vec2,
-    ) -> crate::ai::movement::walkgrid::Answer {
+    ) -> crate::ai::pathfinding::request_path::Answer {
         grid.request(
             search,
             from,
             to,
-            crate::ai::movement::walkgrid::Mover::default(),
+            crate::ai::pathfinding::Mover::default(),
             Some(0),
             &|_| false,
             None,
@@ -1820,12 +1821,15 @@ mod tests {
     }
 
     /// A walker halfway along a three-point path whose search has answered 1 (found, +0x9D).
-    fn walker_with_found_search(grid: &crate::ai::movement::walkgrid::WalkGrid) -> MovementController<()> {
+    fn walker_with_found_search(grid: &crate::ai::pathfinding::grid::WalkGrid) -> MovementController<()> {
         let mut search = None;
         let (a, b) = (grid.centre(10, 2).xy(), grid.centre(10, 17).xy());
         let answer = request(grid, &mut search, a, b);
         assert!(
-            matches!(answer, crate::ai::movement::walkgrid::Answer::Path { done: true, .. }),
+            matches!(
+                answer,
+                crate::ai::pathfinding::request_path::Answer::Path { done: true, .. }
+            ),
             "{answer:?}"
         );
         MovementController::<()> {
@@ -1865,14 +1869,14 @@ mod tests {
             walker
                 .search
                 .as_ref()
-                .is_some_and(crate::ai::movement::walkgrid::PathSearch::found)
+                .is_some_and(crate::ai::pathfinding::request_path::PathSearch::found)
         );
         walker.stop_movement(false);
         assert!(walker.search.is_none());
         let (a, b) = (grid.centre(4, 4).xy(), grid.centre(15, 15).xy());
         assert_ne!(
             request(&grid, &mut walker.search, a, b),
-            crate::ai::movement::walkgrid::Answer::Found
+            crate::ai::pathfinding::request_path::Answer::Found
         );
     }
 
@@ -2041,7 +2045,7 @@ mod walker_tests {
         _: f32,
         _: Option<Vec2>,
         _: &crate::world::placement::SafeProbe,
-        _: crate::ai::movement::walkgrid::Mover,
+        _: crate::ai::pathfinding::Mover,
     ) -> Option<Vec3> {
         None
     }
@@ -2086,7 +2090,7 @@ mod walker_tests {
     #[test]
     fn the_first_goals_take_the_floats_before_they_are_clamped() {
         let mut world = World::default();
-        let grid = WalkGrid::new(crate::ai::movement::walkgrid::Grid {
+        let grid = WalkGrid::new(crate::ai::pathfinding::grid::Grid {
             columns: 20,
             rows: 20,
             cell_size: 0.5,

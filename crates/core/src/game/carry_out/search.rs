@@ -6,7 +6,7 @@
 use super::carrying::Using;
 use super::step::{CommandHost, StepCx, begin_talk, stand, use_placeable};
 use crate::ai::move_update::{PathCall, mover_of, plain_goal};
-use crate::ai::movement::walkgrid::Answer;
+use crate::ai::pathfinding::request_path::Answer;
 use crate::game::approach::{Approach, Band, TIMEOUT, fighting};
 use crate::game::commands::SUCCESSFUL;
 use crate::game::performing::{run_flag, runs};

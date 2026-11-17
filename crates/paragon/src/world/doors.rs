@@ -231,7 +231,7 @@ fn placeable_looks(
 pub(crate) fn patches_of(
     install: &daolib_sys::Index,
     appearance: i32,
-) -> Option<Arc<Vec<paragon_core::ai::movement::walkgrid::WalkPatch>>> {
+) -> Option<Arc<Vec<paragon_core::ai::pathfinding::placeable_patch::WalkPatch>>> {
     let model = install
         .table_cell("placeable_types.gda", appearance, "ModelName")
         .ok()?
@@ -280,7 +280,7 @@ fn stamps(install: &daolib_sys::Index, appearance: i32) -> bool {
 fn grid_patches_of(
     install: &daolib_sys::Index,
     appearance: i32,
-) -> Option<Arc<Vec<paragon_core::ai::movement::walkgrid::WalkPatch>>> {
+) -> Option<Arc<Vec<paragon_core::ai::pathfinding::placeable_patch::WalkPatch>>> {
     patches_of(install, appearance).filter(|_| stamps(install, appearance))
 }
 
@@ -309,7 +309,7 @@ fn trap_counts(
     world: Res<ScriptWorld>,
     grid: Option<ResMut<crate::movement::walk::Grid>>,
     placeables: Query<(Entity, &ScriptObject, Has<RestoreState>), With<crate::world::interact::Usable>>,
-    mut files: Local<HashMap<i32, Option<Arc<Vec<paragon_core::ai::movement::walkgrid::WalkPatch>>>>>,
+    mut files: Local<HashMap<i32, Option<Arc<Vec<paragon_core::ai::pathfinding::placeable_patch::WalkPatch>>>>>,
 ) {
     let Some(mut grid) = grid else { return };
     // The areas' restore goes down the area's list of objects (0x0067C0D6), here the order they were made in, and is done
@@ -380,7 +380,7 @@ fn placeable_patches(
     world: Res<ScriptWorld>,
     grid: Option<ResMut<crate::movement::walk::Grid>>,
     placeables: Query<&ScriptObject, With<crate::world::interact::Usable>>,
-    mut files: Local<HashMap<i32, Option<Arc<Vec<paragon_core::ai::movement::walkgrid::WalkPatch>>>>>,
+    mut files: Local<HashMap<i32, Option<Arc<Vec<paragon_core::ai::pathfinding::placeable_patch::WalkPatch>>>>>,
 ) {
     let Some(mut grid) = grid else { return };
     let mut patch_of = |appearance: i32, state: i32| {
@@ -464,7 +464,7 @@ fn placeable_patches(
 /// (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5).
 pub fn use_spot(
     install: &daolib_sys::Index,
-    grid: &paragon_core::ai::movement::walkgrid::WalkGrid,
+    grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
     target: &paragon_core::world::Object,
     ground: Option<&crate::movement::ground::Ground>,
     user: Vec3,
@@ -481,7 +481,7 @@ pub fn use_spot(
         .table_number("placeable_types.gda", target.appearance, "BaseType")
         .is_ok_and(|b| b as i32 == 1);
     let data = crate::scripting::install_data::InstallData::new(install, None);
-    let ring = paragon_core::ai::movement::walkgrid::UseRing {
+    let ring = paragon_core::ai::pathfinding::UseRing {
         personal_space,
         interact,
         door,
@@ -575,7 +575,7 @@ pub(crate) fn fade_placeables(
         // The scene's fade times the object's one fade scale, which the door's open alpha and the alpha effects both write.
         // The model's alpha, `UpdateFade` 0x00695A90 times the fade scale `SetFadeScale` (0x00699F60) keeps, which `UpdateDoorCollision`
         // (0x0074E850) writes through slot 0x5C.
-        let alpha = paragon_core::game::party::draw_alpha(&scene.world.0, object.0); // slot 0x5C CALL at 0x0074E8A9
+        let alpha = paragon_core::world::objects::scene::draw_alpha(&scene.world.0, object.0); // slot 0x5C CALL at 0x0074E8A9
         if given.get(&entity).copied().unwrap_or(1.0) == alpha {
             continue;
         }
@@ -591,7 +591,8 @@ pub(crate) fn fade_placeables(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::ai::movement::walkgrid::{Mover, WalkGrid};
+    use paragon_core::ai::pathfinding::Mover;
+    use paragon_core::ai::pathfinding::grid::WalkGrid;
 
     /// On the real grid: the Circle tower basement's shut door (#213), killed, leaves the grid where its type is removed when
     /// dead; detected as a trap, its cells are counted, and undetected they are not.
@@ -770,7 +771,7 @@ mod tests {
                     .map_or(0, |a| a as i32);
                 grid.place_creature(
                     1_000_000 + id as u32,
-                    paragon_core::ai::movement::walkgrid::CreatureStamp {
+                    paragon_core::ai::pathfinding::CreatureStamp {
                         position: c.at.truncate().core(),
                         personal_space: paragon_core::game::combat::attack::per_space_of(Some(&data), appearance),
                         ghost: false,
@@ -1520,7 +1521,7 @@ mod haven_doorway_tests {
 #[cfg(test)]
 mod open_doorway_tests {
     use super::*;
-    use paragon_core::ai::movement::walkgrid::Mover;
+    use paragon_core::ai::pathfinding::Mover;
 
     /// Issue #284: Haven chantry's bricked doorway opened (state 1). Its Open idle (plc_bdoor01_0.mvd.ani) holds the
     /// wall's node, PLC_BDoor01_M, 2.85 m along the placeable's x, as its Open walk patch is the closed one moved so. The
@@ -1637,7 +1638,7 @@ mod open_doorway_tests {
 mod haven_walk_tests {
     use super::tests::area_on_grid;
     use super::*;
-    use paragon_core::ai::movement::walkgrid::Mover;
+    use paragon_core::ai::pathfinding::Mover;
 
     /// Issue #291: Haven's village (urn100ar_cultists_village): from the arrival at (334, 135), the routes to (300, 180) and to the
     /// chantry door (urn100ip_to_chantry) walked by the hero's controller through the level's shapes and the placeables',

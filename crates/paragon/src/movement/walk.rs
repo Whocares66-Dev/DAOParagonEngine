@@ -19,11 +19,11 @@ use paragon_core::ai::movement::transition::{
     EndsIn, Held, Kind, NoMotion, TurnClip, end_transition, enter_turn_in_place, fast_turn, restarts_start, start_row,
     start_translation_scale, stop_translation_scale, turn_row, turns_left,
 };
-use paragon_core::ai::movement::walkgrid::WalkGrid;
 use paragon_core::ai::movement::{
     FollowPathInput, Motion, MoveFlags, MoveShare, aim_along_path, compute_move_flags, controller_ms, follow_path,
     move_rate, ms_seconds, step_length, step_position,
 };
+use paragon_core::ai::pathfinding::grid::WalkGrid;
 use paragon_core::world::placement::SafeSearch;
 use std::sync::{Arc, RwLock};
 
@@ -139,7 +139,7 @@ pub fn safe_spot(
         reachable,
         toward,
         probe,
-        paragon_core::ai::movement::walkgrid::Mover::default(),
+        paragon_core::ai::pathfinding::Mover::default(),
     )
 }
 
@@ -152,7 +152,7 @@ pub fn safe_spot_of(
     reachable: bool,
     toward: Option<Vec2>,
     probe: &paragon_core::world::placement::SafeProbe,
-    mover: paragon_core::ai::movement::walkgrid::Mover,
+    mover: paragon_core::ai::pathfinding::Mover,
 ) -> Option<[f32; 3]> {
     // The snap's search for a moving creature is NearestFree (0x006B18A9), which has no reachable flag (it ends in
     // GetSafeLocation with 0).
@@ -966,7 +966,7 @@ fn walk(
         // `ftol(dt x 1000)`): its speed, its turn and its lean take this and no other.
         let ms = controller_ms(gated_dt);
         // The byte +0x74 (`CCCreature::SetVisible`) `SetDesiredFacing` 0x00A638B0 reads with the root-motion clip held.
-        let drawn = object.is_some_and(|o| paragon_core::game::party::controller_drawn(&script.0, o.0));
+        let drawn = object.is_some_and(|o| paragon_core::world::objects::scene::controller_drawn(&script.0, o.0));
         // A driven controller steps along its desired direction (`MovementController::Update` 0x00A644E0: `StepPosition` where
         // +0xF4 is set, `FollowPath` where not); the drive has no path.
         let drive = walker.driving().glam();

@@ -496,7 +496,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
         self.body.walker.turning = None;
     }
 
-    fn grid(&mut self) -> Option<&mut paragon_core::ai::movement::walkgrid::WalkGrid> {
+    fn grid(&mut self) -> Option<&mut paragon_core::ai::pathfinding::grid::WalkGrid> {
         self.grid.as_deref_mut().map(|g| &mut g.0)
     }
 

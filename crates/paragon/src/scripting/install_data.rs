@@ -328,7 +328,11 @@ impl paragon_core::world::game::Data for InstallData<'_> {
 
     /// A placeable's patch for a state, from its appearance's `.pwk` (no stamps test: `CCPlaceable::Covers` 0x0074DC40 reads
     /// +0x690 whatever +0x6D8 holds).
-    fn walk_patch(&self, appearance: i32, state: i32) -> Option<paragon_core::ai::movement::walkgrid::WalkPatch> {
+    fn walk_patch(
+        &self,
+        appearance: i32,
+        state: i32,
+    ) -> Option<paragon_core::ai::pathfinding::placeable_patch::WalkPatch> {
         let patches = crate::world::doors::patches_of(self.install, appearance)?;
         patches.get(paragon_core::world::doors::patch_index(state)?).cloned()
     }
@@ -441,12 +445,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         crate::movement::walk::current().and_then(|grid| crate::movement::follow::free_toward(&grid, spot, toward)) // CALL 0x0073E7F0 at 0x00760703
     }
 
-    fn walk_straight(
-        &self,
-        from: CoreVec3,
-        to: CoreVec3,
-        mover: paragon_core::ai::movement::walkgrid::Mover,
-    ) -> Option<bool> {
+    fn walk_straight(&self, from: CoreVec3, to: CoreVec3, mover: paragon_core::ai::pathfinding::Mover) -> Option<bool> {
         // `MovementPath::Direct(1, 1)` (0x00A626F0 over `CanWalkStraight` 0x00A46710): both flags set.
         crate::movement::walk::current().map(|grid| grid.direct_flagged(from, to, mover, true, true))
     }
@@ -466,7 +465,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
                 at.to_array(),
                 min_radius,
                 max_radius,
-                paragon_core::ai::movement::walkgrid::Mover::default().stamp_radius(),
+                paragon_core::ai::pathfinding::Mover::default().stamp_radius(),
                 true,
                 false,
                 probe,

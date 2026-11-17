@@ -270,7 +270,7 @@ pub const CELLS_PER_BYTE: f32 = 8.0;
 /// the square of side ceil(2r / cell) on the area's walk grid. `grid` is the one `AreaGridMap::Find` (0x00A486A0, CALL at
 /// 0x00A468F7) gives for the area: none, or one of no columns (+0x20) or no rows (+0x24), answers -1 (0x00A468FE to
 /// 0x00A46910, 0x00A46979). The side's square is the integer `IMUL` (0x00A46945), wrapping.
-pub fn get_stamp_record_size(grid: Option<&crate::ai::movement::walkgrid::WalkGrid>, radius: f32) -> i32 {
+pub fn get_stamp_record_size(grid: Option<&crate::ai::pathfinding::grid::WalkGrid>, radius: f32) -> i32 {
     let Some(grid) = grid.filter(|g| g.columns > 0 && g.rows > 0) else {
         return -1;
     };
@@ -285,7 +285,7 @@ pub const DEFAULT_CELL_SIZE: f32 = 0.5;
 /// `Pathfinding::World::GetCellSize` (0x00A46980): the cell size (+0x30) of the area's walk grid. `grid` is the one
 /// `AreaGridMap::Find` (0x00A486A0, CALL at 0x00A46987) gives for the area: none, or one of no columns (+0x20) or no rows
 /// (+0x24), answers [`DEFAULT_CELL_SIZE`] (0x00A4698E to 0x00A469A0, 0x00A469A8).
-pub fn get_cell_size(grid: Option<&crate::ai::movement::walkgrid::WalkGrid>) -> f32 {
+pub fn get_cell_size(grid: Option<&crate::ai::pathfinding::grid::WalkGrid>) -> f32 {
     grid.filter(|g| g.columns > 0 && g.rows > 0)
         .map_or(DEFAULT_CELL_SIZE, |g| g.cell)
 }
@@ -760,8 +760,8 @@ mod tests {
     }
 
     /// A walk grid of the given columns, rows and cell size, nothing else in it.
-    fn grid_of(columns: i32, rows: i32, cell: f32) -> crate::ai::movement::walkgrid::WalkGrid {
-        crate::ai::movement::walkgrid::WalkGrid::new(crate::ai::movement::walkgrid::Grid {
+    fn grid_of(columns: i32, rows: i32, cell: f32) -> crate::ai::pathfinding::grid::WalkGrid {
+        crate::ai::pathfinding::grid::WalkGrid::new(crate::ai::pathfinding::grid::Grid {
             columns,
             rows,
             cell_size: cell,

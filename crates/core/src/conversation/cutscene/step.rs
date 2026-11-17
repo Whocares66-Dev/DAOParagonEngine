@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use super::{
     AFTER_LAST, ActionKind, AppliedGad, BEFORE_FIRST, CrossingActor, Extended, OFFSET_FADE, Placed, Realign, Vertex,
 };
-use crate::ai::movement::walkgrid::WalkGrid;
+use crate::ai::pathfinding::grid::WalkGrid;
 use crate::math::angle::degrees_to_radians;
 use crate::math::{Quat, Vec3};
 use crate::rendering::light_group::{CutActorSubset, NO_CELL_SUBSET};
@@ -2980,7 +2980,7 @@ mod tests {
 
     /// Fixture: a walk grid of two 1 m cells along x from the origin, the first of subset 4, the second of none (0xFF).
     fn two_cell_grid() -> WalkGrid {
-        WalkGrid::new(crate::ai::movement::walkgrid::Grid {
+        WalkGrid::new(crate::ai::pathfinding::grid::Grid {
             columns: 2,
             rows: 1,
             cell_size: 1.0,

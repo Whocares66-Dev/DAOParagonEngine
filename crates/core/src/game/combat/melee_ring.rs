@@ -1197,7 +1197,7 @@ pub(crate) fn clear_body(world: &mut World, owner: u32, who: u32) {
 /// Whether a place of a ring fits on the walk grid, and the height there: its circle of `space` free (the circle test
 /// 0x00A46FC0 from `MeleeRing::StandPoint` 0x007CBA90), the height the cell's. None where the area has no walk grid: the
 /// circle test answers 0 for an area with none (0x00A46FE0).
-pub fn ring_fits(grid: Option<&crate::ai::movement::walkgrid::WalkGrid>, at: Vec2, space: f32) -> Option<f32> {
+pub fn ring_fits(grid: Option<&crate::ai::pathfinding::grid::WalkGrid>, at: Vec2, space: f32) -> Option<f32> {
     let g = grid?;
     g.is_free_with(at, space, true, false).then(|| g.cell_height(at))
 }
@@ -1207,9 +1207,9 @@ pub fn ring_fits(grid: Option<&crate::ai::movement::walkgrid::WalkGrid>, at: Vec
 /// after it (0x006A8F7D, `PlaceObstacle` 0x006A3BC0), so the attacker's own body does not make the places about it unfit;
 /// as it is where the level has no grid.
 pub fn with_own_stamp_lifted<T>(
-    grid: Option<&mut crate::ai::movement::walkgrid::WalkGrid>,
+    grid: Option<&mut crate::ai::pathfinding::grid::WalkGrid>,
     attacker: u32,
-    claim: impl FnOnce(Option<&crate::ai::movement::walkgrid::WalkGrid>) -> T,
+    claim: impl FnOnce(Option<&crate::ai::pathfinding::grid::WalkGrid>) -> T,
 ) -> T {
     match grid {
         Some(g) => g.with_lifted(attacker, |lifted| claim(Some(lifted))),
@@ -1222,7 +1222,7 @@ pub fn with_own_stamp_lifted<T>(
 /// the spot query): the attacker's personal space as the command's start set it. None where the ring has no room.
 pub fn melee_place(
     f: &mut Functions<'_>,
-    grid: Option<&mut crate::ai::movement::walkgrid::WalkGrid>,
+    grid: Option<&mut crate::ai::pathfinding::grid::WalkGrid>,
     attacker: u32,
     target: u32,
     space: f32,
@@ -2502,7 +2502,8 @@ mod tests {
     /// (its path's +0x40 clear) has none placed.
     #[test]
     fn melee_ring_spot_0x006a8ee0_lifts_the_attackers_own_stamp_for_the_claim_and_places_it_again() {
-        use crate::ai::movement::walkgrid::{CreatureStamp, WalkGrid};
+        use crate::ai::pathfinding::CreatureStamp;
+        use crate::ai::pathfinding::grid::WalkGrid;
         let mut world = World::default();
         let centre = Vec2::new(10.0, 10.0);
         let target = of_row(&mut world, PLAIN_ROW, centre.extend(0.0));
@@ -4932,7 +4933,8 @@ mod tests {
     /// and 0 (0x007CB154, 0x007CB152), so a creature's stamp (kind 6) blocks, and one 1.5 m off blocks a wide circle only.
     #[test]
     fn point_fits_the_circle_is_the_radius_given_with_stamps_blocking() {
-        use crate::ai::movement::walkgrid::{CreatureStamp, WalkGrid};
+        use crate::ai::pathfinding::CreatureStamp;
+        use crate::ai::pathfinding::grid::WalkGrid;
         let at = Vec2::new(10.0, 10.0);
         let stamped = |position: Vec2| {
             let mut grid = WalkGrid::test_grid(vec![OPEN_CELL; (LIFT_SIDE * LIFT_SIDE) as usize], LIFT_SIDE);
@@ -5660,7 +5662,7 @@ mod tests {
         refresh_open(&mut world, target);
         let centre = |w: &mut World| nearest_usable_ring(&Functions::new(w), target, Vec3::ZERO).unwrap().0;
         assert!(near(centre(&mut world), Vec3::ZERO), "shown: the centre stays");
-        world.get_mut(target).unwrap().scene = crate::game::party::Scene::gone();
+        world.get_mut(target).unwrap().scene = crate::world::objects::scene::Scene::gone();
         refresh_open(&mut world, target);
         assert!(
             near(centre(&mut world), Vec3::new(10.0, 0.0, 0.0)),

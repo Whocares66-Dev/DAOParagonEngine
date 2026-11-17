@@ -10,7 +10,7 @@ pub(crate) fn mover_of(
     install: &daolib_sys::Index,
     world: &paragon_core::world::World,
     object: u32,
-) -> paragon_core::ai::movement::walkgrid::Mover {
+) -> paragon_core::ai::pathfinding::Mover {
     let data = InstallData::new(install, None);
     paragon_core::ai::move_update::mover_of(Some(&data), world, object)
 }
@@ -53,12 +53,12 @@ impl<'a> Area<'a> {
 /// The safe-spot search a plain approach's goal asks (GetSafeLocation 0x0073E370 with reachable 0, or NearestFree 0x0073E7F0
 /// toward a direction): the level's ([`crate::movement::walk::safe_spot_of`]).
 fn safe_spot(
-    grid: &paragon_core::ai::movement::walkgrid::WalkGrid,
+    grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
     at: paragon_core::math::Vec3,
     radius: f32,
     toward: Option<paragon_core::math::Vec2>,
     probe: &paragon_core::world::placement::SafeProbe,
-    mover: paragon_core::ai::movement::walkgrid::Mover,
+    mover: paragon_core::ai::pathfinding::Mover,
 ) -> Option<paragon_core::math::Vec3> {
     crate::movement::walk::safe_spot_of(grid, at.to_array(), radius, false, toward.glam(), probe, mover)
         .map(paragon_core::math::Vec3::from_array)
