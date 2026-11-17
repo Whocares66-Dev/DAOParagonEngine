@@ -2739,4 +2739,937 @@ mod tests {
         assert_eq!(rig.fov, 25.0);
         assert_eq!(fov_record(&rig), None);
     }
+
+    /// The orbit, the pull-in and its release, the look-at and the rig's whole update: rules of one exe function each,
+    /// asked at the function that holds them.
+    mod orbit_and_pull_in {
+        use super::super::*;
+        use crate::camera::fixture::{Asked, Stage};
+        use crate::camera::{CLOSE_RADIUS, FAR_RADIUS};
+
+        /// Fixture: the orbit's centre, the place its behaviours leave the camera at (10 m from it along +y), the orbit's
+        /// one radius (close and far alike, so the zoom does not move the place) and a frame's seconds.
+        const CENTRE: Vec3 = Vec3::ZERO;
+        const RAW: Vec3 = Vec3::new(0.0, 10.0, 0.0);
+        const RADIUS: f32 = 10.0;
+        const DT: f32 = 0.1;
+        /// Fixture: a substep's seconds under the rig's 0.015, so one update is one substep.
+        const SHORT: f32 = 0.01;
+        /// Fixture: the close pitch handed to the orbit, which only the pitch blend reads.
+        const CLOSE_PITCH: f32 = 1.0;
+
+        fn close_to(a: f32, b: f32) -> bool {
+            (a - b).abs() < 1e-5
+        }
+
+        fn near_point(a: Vec3, b: Vec3) -> bool {
+            (a - b).length() < 1e-5
+        }
+
+        fn same_turn(a: Quat, b: Quat) -> bool {
+            a.dot(b).abs() > 0.999_999
+        }
+
+        fn z_turn(degrees: f32) -> Quat {
+            Quat::from_yaw_pitch_roll(degrees, 0.0, 0.0)
+        }
+
+        /// A rig as made, with an orbit record about [`CENTRE`]: an update leaves it at [`RADIUS`] along +x.
+        fn orbit_rig() -> CameraRig {
+            let mut rig = CameraRig::default();
+            rig.start_orbit(NO_OBJECT, Vec3::ZERO, RADIUS, RADIUS, CLOSE_PITCH, Some(CENTRE));
+            rig
+        }
+
+        /// A rig whose orbit is about [`CENTRE`], the behaviours' place and the final place at [`RAW`], looking at the
+        /// centre, with a pull and a release speed.
+        fn pulled(pull: f32, release: f32) -> CameraRig {
+            let mut rig = orbit_rig();
+            rig.blended = lanes(RAW);
+            rig.place = lanes(RAW);
+            rig.orientation = looking_along(CENTRE - RAW);
+            rig.pull_in = pull;
+            rig.release_speed = release;
+            rig
+        }
+
+        /// One substep of the orbit record alone.
+        fn orbit_step(rig: &mut CameraRig, h: f32) {
+            let mut orbit = *rig.orbit().expect("an orbit");
+            rig.update_orbit(h, &mut orbit, &Around::nothing());
+            *rig.orbit_mut().expect("an orbit") = orbit;
+        }
+
+        /// `SetCollisionMode` (0x006C2890) writes the mode; with the clear asked, `ClearPullIn` (0x006C2350) zeroes the
+        /// pull and its release speed, and nothing else of the rig changes either way.
+        #[test]
+        fn set_collision_mode_0x006c2890_clears_the_pull_and_its_release_only_when_asked() {
+            let mut rig = pulled(2.0, 5.0);
+            rig.set_yaw(1.25);
+            let mut kept = rig.clone();
+            kept.collision_mode = CollisionMode::Band;
+            rig.set_collision_mode(CollisionMode::Band, false);
+            assert_eq!(rig, kept);
+            let mut cleared = kept.clone();
+            cleared.collision_mode = CollisionMode::Close;
+            cleared.pull_in = 0.0;
+            cleared.release_speed = 0.0;
+            rig.set_collision_mode(CollisionMode::Close, true);
+            assert_eq!(rig, cleared);
+        }
+
+        /// `UpdateOrbit` (0x006C2C20, its end at 0x006C2FAB): the place the behaviours write is the centre plus
+        /// `Vector3::FromSpherical` of the radius, the yaw last placed with plus the substep's turn, and the record's
+        /// pitch plus its speed's step; the lag's speed after one substep from rest is 60 x the rate x h.
+        #[test]
+        fn update_orbit_0x006c2c20_places_the_camera_about_the_centre_at_the_lagged_yaw_and_pitch() {
+            let centre = Vec3::new(5.0, -2.0, 1.8);
+            let mut rig = CameraRig::default();
+            rig.set_yaw(0.4);
+            rig.set_pitch(1.1);
+            rig.start_orbit(NO_OBJECT, Vec3::ZERO, 7.0, 7.0, CLOSE_PITCH, Some(centre));
+            rig.update_blends(SHORT);
+            assert!(
+                near_point(point(rig.blended), centre + from_spherical(7.0, 0.4, 1.1)),
+                "{:?}",
+                rig.blended
+            );
+            rig.set_input(false, 1.0, 0.5);
+            rig.update_blends(SHORT);
+            let (turn, tilt) = (SHORT * (60.0 * 1.0 * SHORT), SHORT * (60.0 * 0.5 * SHORT));
+            assert!(close_to(rig.yaw(), 0.4 + turn), "{}", rig.yaw());
+            let pitch = rig.orbit().unwrap().pitch;
+            assert!(close_to(pitch, 1.1 + tilt), "{pitch}");
+            assert!(
+                near_point(point(rig.blended), centre + from_spherical(7.0, rig.yaw(), pitch)),
+                "{:?}",
+                rig.blended
+            );
+        }
+
+        /// `UpdateOrbit`'s trail (0x006C2F2E..0x006C2FAB): while the trail is on, the yaw is not the one last placed with
+        /// but the azimuth of the camera's last place about the centre, plus the substep's turn. A countdown that runs
+        /// out in a frame's first substep gives it from that substep; one that runs out in the second measures the place
+        /// the first substep wrote, which is at the yaw last placed with.
+        #[test]
+        fn update_orbit_0x006c2c20_the_trails_yaw_is_the_azimuth_of_the_last_place_about_the_centre() {
+            /// Fixture: the yaw the camera was last placed with, the camera's last place and the creature's new centre.
+            const PLACED_YAW: f32 = 0.7;
+            const LAST_PLACE: Vec3 = Vec3::new(-3.0, 0.0, 5.0);
+            const NEW_CENTRE: Vec3 = Vec3::new(1.0, 2.0, 1.8);
+            let run = |trail: Trail, yaw_rate: f32, dt: f32| {
+                let mut rig = CameraRig::default();
+                rig.set_yaw(PLACED_YAW);
+                rig.start_orbit(NO_OBJECT, Vec3::ZERO, 3.0, 3.0, CLOSE_PITCH, Some(NEW_CENTRE));
+                rig.place = lanes(LAST_PLACE);
+                rig.trail = trail;
+                rig.set_input(false, yaw_rate, 0.0);
+                rig.update_blends(dt);
+                rig.yaw()
+            };
+            let azimuth = (LAST_PLACE.y - NEW_CENTRE.y).atan2(LAST_PLACE.x - NEW_CENTRE.x);
+            let on = Trail {
+                following: true,
+                wait: -1.0,
+            };
+            let counting = |wait: f32| Trail { following: false, wait };
+            // A frame of 0.02 s is two substeps, 0.015 s and the rest.
+            for (name, trail, yaw) in [
+                ("on", on, azimuth),
+                ("on in the first substep", counting(0.01), azimuth),
+                ("on only in the second substep", counting(0.016), PLACED_YAW),
+                ("off", Trail::default(), PLACED_YAW),
+            ] {
+                let got = run(trail, 0.0, 0.02);
+                assert!(close_to(got, yaw), "{name}: {got} against {yaw}");
+            }
+            // The substep's turn is added: one substep from rest turns by 60 x the rate x h x h.
+            let turned = run(on, 1.0, SHORT);
+            assert!(close_to(turned, azimuth + 60.0 * SHORT * SHORT), "{turned}");
+        }
+
+        /// `UpdateOrbit`'s countdown (0x006C2F46..0x006C2F76): a countdown not negative falls by each substep's seconds,
+        /// and the substep it passes below 0 in turns the trail on; a negative one does not run.
+        #[test]
+        fn update_orbit_0x006c2c20_the_trail_counts_down_in_the_substeps() {
+            let after = |wait: f32| {
+                let mut rig = orbit_rig();
+                rig.trail.wait = wait;
+                rig.update_blends(0.02);
+                rig.trail
+            };
+            let out = after(0.016);
+            assert!(out.following && out.wait < 0.0, "{out:?}");
+            let short = after(0.03);
+            assert!(!short.following && close_to(short.wait, 0.01), "{short:?}");
+            assert_eq!(after(-1.0), Trail::default());
+            let zero = after(0.0);
+            assert!(zero.following && zero.wait < 0.0, "{zero:?}");
+        }
+
+        /// `UpdateOrbit` (0x006C2CE8..0x006C2D2A) holds the pitch to the rig's limits in each substep, the lag's speed
+        /// running on: a pitch at the top with a speed upward stays there for the first substep and comes down by the
+        /// later ones alone.
+        #[test]
+        fn update_orbit_0x006c2c20_clamps_the_pitch_in_each_substep() {
+            /// Fixture: the rig's pitch limits, radians.
+            const LOW: f32 = 0.5;
+            const TOP: f32 = 2.6;
+            let mut rig = CameraRig::default();
+            rig.set_pitch_limits(LOW, TOP);
+            rig.set_pitch(TOP);
+            rig.start_orbit(NO_OBJECT, Vec3::ZERO, RADIUS, RADIUS, CLOSE_PITCH, Some(CENTRE));
+            rig.orbit_mut().unwrap().pitch_speed = 2.0;
+            rig.set_input(false, 0.0, -1.0);
+            rig.update_blends(0.04);
+            let (mut speed, mut pitch) = (2.0_f32, TOP);
+            for h in substeps(0.04) {
+                speed += (-60.0 - 20.0 * speed) * h;
+                pitch = (pitch + speed * h).min(TOP);
+            }
+            let orbit = rig.orbit().unwrap();
+            assert!((orbit.pitch - pitch).abs() < 1e-6, "{} {pitch}", orbit.pitch);
+            assert!(close_to(orbit.pitch_speed, speed));
+            // The first substep's 0.0075 upward is held at the top; the two after come down.
+            assert!(pitch < TOP - 0.005, "{pitch}");
+        }
+
+        /// `UpdateOrbit`'s zoom ease (0x006C2DA0..0x006C2E2B), on the rig's 0 to 1: within 1e-6 of the record's target
+        /// the zoom is the target and the speed 0; else the speed is min(speed + 20 x gap x h, 2) and the zoom moves by
+        /// min(speed x h, gap) toward the target, so never past it.
+        #[test]
+        fn update_orbit_0x006c2c20_eases_the_zoom_to_its_target() {
+            /// Fixture: a target under 1e-6 from a zoom of 0.5.
+            const WITHIN: f32 = 0.5 + 5e-7;
+            let eased = |zoom: f32, speed: f32, target: f32| {
+                let mut rig = orbit_rig();
+                rig.zoom = zoom;
+                let orbit = rig.orbit_mut().unwrap();
+                orbit.zoom_target = target;
+                orbit.zoom_speed = speed;
+                orbit_step(&mut rig, SHORT);
+                (rig.zoom, rig.orbit().unwrap().zoom_speed)
+            };
+            assert_eq!(eased(0.5, 1.5, WITHIN), (WITHIN, 0.0), "within the least gap");
+            let (zoom, speed) = eased(1.0, 0.0, 0.0);
+            assert!(
+                (speed - 20.0 * SHORT).abs() < 1e-6 && (zoom - (1.0 - 20.0 * SHORT * SHORT)).abs() < 1e-6,
+                "from rest: {zoom} {speed}"
+            );
+            let (zoom, speed) = eased(1.0, 1.95, 0.0);
+            assert_eq!(speed, ZOOM_EASE_MAX, "the top speed");
+            assert!((zoom - (1.0 - ZOOM_EASE_MAX * SHORT)).abs() < 1e-6, "{zoom}");
+            let (zoom, _) = eased(0.0, ZOOM_EASE_MAX, 0.005);
+            assert!((zoom - 0.005).abs() < 1e-7, "never past the target: {zoom}");
+            assert_eq!((ZOOM_EASE_GAIN, ZOOM_EASE_MAX), (20.0, 2.0));
+        }
+
+        /// `CameraRig::Update` (0x006C4C60) runs the orbit in each substep, so the zoom ease's speed is carried from one
+        /// substep to the next within a frame.
+        #[test]
+        fn camera_rig_update_0x006c4c60_the_zoom_ease_runs_in_the_substeps() {
+            let mut rig = orbit_rig();
+            rig.set_zoom(1.0);
+            rig.update_blends(0.02);
+            let (mut zoom, mut speed) = (0.0_f32, 0.0_f32);
+            for h in substeps(0.02) {
+                let gap = 1.0 - zoom;
+                speed = (speed + h * 20.0 * gap).min(2.0);
+                zoom += (speed * h).min(gap);
+            }
+            let got = (rig.zoom(), rig.orbit().unwrap().zoom_speed);
+            assert!(
+                (got.0 - zoom).abs() < 1e-6 && (got.1 - speed).abs() < 1e-6,
+                "{got:?} against {zoom} {speed}"
+            );
+        }
+
+        /// `CameraRig::Update` (0x006C4C60, the store at 0x006C4C9E) starts the place the behaviours write from the final
+        /// one, the pull included: the trail's yaw is measured from where the camera was, not from where the orbit had
+        /// put it before the pull.
+        #[test]
+        fn camera_rig_update_0x006c4c60_the_trail_swings_about_the_cameras_last_place() {
+            /// Fixture: the pull, and the centre the creature has walked to.
+            const PULL: f32 = 4.0;
+            const WALKED_TO: Vec3 = Vec3::new(3.0, 3.0, 0.0);
+            let mut rig = orbit_rig();
+            rig.pull_in = PULL;
+            rig.set_release_allowed(false);
+            rig.update_blends(SHORT);
+            let (last, unpulled) = (point(rig.place), point(rig.blended));
+            assert!(near_point(last, Vec3::new(RADIUS - PULL, 0.0, 0.0)), "{last:?}");
+            rig.trail = Trail {
+                following: true,
+                wait: -1.0,
+            };
+            rig.set_orbit(Vec3::ZERO, RADIUS, RADIUS, CLOSE_PITCH, WALKED_TO);
+            rig.update_blends(SHORT);
+            let about = |from: Vec3| (from.y - WALKED_TO.y).atan2(from.x - WALKED_TO.x);
+            assert!(close_to(rig.yaw(), about(last)), "{}", rig.yaw());
+            assert!(!close_to(rig.yaw(), about(unpulled)));
+        }
+
+        /// `CameraRig::Update` (0x006C4C82) caps the frame's seconds at the manager's step (0.15 s, 0x00C038F4) before
+        /// anything else: a 5 s frame lets the pull out, and grows the release's speed, by 0.15 s only.
+        #[test]
+        fn camera_rig_update_0x006c4c60_caps_the_step_at_the_managers() {
+            let run = |dt: f32| {
+                let mut rig = orbit_rig();
+                rig.pull_in = 5.0;
+                rig.release_speed = 4.0;
+                rig.update_blends(dt);
+                (rig.pull_in, rig.release_speed)
+            };
+            let (pull, release) = run(5.0);
+            assert!(close_to(pull, 5.0 - 4.0 * MANAGER_STEP), "{pull}");
+            assert!(close_to(release, 4.0 + RELEASE_GAIN * MANAGER_STEP), "{release}");
+            assert_eq!(run(5.0), run(MANAGER_STEP));
+            assert_eq!(MANAGER_STEP, 0.15);
+        }
+
+        /// `CameraRig::Update` (0x006C4E2F..0x006C4E6A): the final place is the place the behaviours wrote plus the pull
+        /// along `GetOrbitDirection` (0x006C31F0), the unit way from that place to the orbit's centre, +x where the way
+        /// has no length (`Vector3::Normalized` 0x00451A30); it is set before the release lets the pull out. With no pull
+        /// it is the behaviours' place itself.
+        #[test]
+        fn camera_rig_update_0x006c4c60_places_the_camera_by_the_pull_toward_the_centre() {
+            let mut rig = orbit_rig();
+            rig.pull_in = 2.0;
+            rig.release_speed = 5.0;
+            rig.update_blends(DT);
+            let raw = point(rig.blended);
+            let way = (CENTRE - raw).normalized();
+            assert!(near_point(point(rig.place), raw + way * 2.0), "{:?}", rig.place);
+            assert!(near_point(point(rig.place), Vec3::new(RADIUS - 2.0, 0.0, 0.0)));
+            assert!(
+                close_to(rig.pull_in, 2.0 - 5.0 * DT),
+                "the release ran after the place was set"
+            );
+            // An orbit of no radius leaves the camera on its centre: the pull then runs along +x.
+            let on_centre = Vec3::new(5.0, 6.0, 7.0);
+            let mut rig = CameraRig::default();
+            rig.start_orbit(NO_OBJECT, Vec3::ZERO, 0.0, 0.0, CLOSE_PITCH, Some(on_centre));
+            rig.pull_in = 1.0;
+            rig.set_release_allowed(false);
+            rig.update_blends(DT);
+            assert!(
+                near_point(point(rig.place), on_centre + Vec3::new(1.0, 0.0, 0.0)),
+                "{:?}",
+                rig.place
+            );
+            // No orbit and no pull.
+            let mut rig = CameraRig::default();
+            rig.set_position([1.0, 2.0, 3.0, 0.0], 1.0, 0);
+            rig.update_blends(0.05);
+            assert_eq!(rig.place, rig.blended);
+        }
+
+        /// `CameraRig::Update`'s order in the close view (0x006C4DF5 `UpdatePullIn`, then the final place, then
+        /// 0x006C4E86 `ReleasePullIn`): the pull-in sweeps from the centre to the behaviours' place first, and the
+        /// release sweeps after it from the camera's new final place.
+        #[test]
+        fn camera_rig_update_0x006c4c60_the_release_sweeps_from_the_new_place() {
+            let stage = Stage::with_scene();
+            let mut rig = orbit_rig();
+            rig.set_collision_mode(CollisionMode::Close, false);
+            rig.pull_in = 2.0;
+            rig.release_speed = 5.0;
+            rig.update_around(DT, &stage.around());
+            let asked = stage.asked();
+            assert_eq!(asked.len(), 2, "{asked:?}");
+            let Asked::Sweep { from, to, .. } = asked[0] else {
+                panic!("{asked:?}");
+            };
+            assert_eq!((from, to), (CENTRE, point(rig.blended)), "the pull-in first");
+            let Asked::Sweep { from, .. } = asked[1] else {
+                panic!("{asked:?}");
+            };
+            assert_eq!(from, point(rig.place), "then the release, from the final place");
+        }
+
+        /// `CameraRig::Update` (0x006C4E8B..0x006C4E97) zeroes the frame's yaw and pitch rates at its end: a rate is
+        /// spent in the frame it was handed in, and the next frame's lag only dies away.
+        #[test]
+        fn camera_rig_update_0x006c4c60_zeroes_the_input_rates() {
+            let mut rig = orbit_rig();
+            rig.set_input(false, 1.0, 0.5);
+            rig.update_blends(SHORT);
+            assert_eq!((rig.yaw_rate, rig.pitch_rate), (0.0, 0.0));
+            let speed = rig.orbit().unwrap().yaw_speed;
+            assert!(close_to(speed, 60.0 * SHORT), "{speed}");
+            rig.update_blends(SHORT);
+            let after = rig.orbit().unwrap().yaw_speed;
+            assert!(close_to(after, speed - 20.0 * speed * SHORT), "{after}");
+        }
+
+        /// `CameraRig::Update`'s switch on the collision mode (0x006C4DE9..0x006C4E06): mode 1 sweeps the pull-in's
+        /// capsule, mode 3 asks the tactical view's sphere, modes 0 and 2 ask the scene nothing.
+        #[test]
+        fn camera_rig_update_0x006c4c60_runs_the_collision_of_its_mode() {
+            for (mode, sweeps, spheres) in [
+                (CollisionMode::Close, 1, 0),
+                (CollisionMode::Tactical, 0, 1),
+                (CollisionMode::Band, 0, 0),
+                (CollisionMode::Off, 0, 0),
+            ] {
+                let stage = Stage::with_scene();
+                let mut rig = orbit_rig();
+                rig.set_collision_mode(mode, false);
+                rig.update_around(DT, &stage.around());
+                let asked = stage.asked();
+                let swept = asked.iter().filter(|a| matches!(a, Asked::Sweep { .. })).count();
+                let sphered = asked.iter().filter(|a| matches!(a, Asked::Sphere { .. })).count();
+                assert_eq!(
+                    (swept, sphered, asked.len()),
+                    (sweeps, spheres, sweeps + spheres),
+                    "{mode:?}"
+                );
+            }
+            assert_eq!(
+                [
+                    CollisionMode::Off as i32,
+                    CollisionMode::Close as i32,
+                    CollisionMode::Band as i32,
+                    CollisionMode::Tactical as i32
+                ],
+                [0, 1, 2, 3]
+            );
+        }
+
+        /// `UpdateTacticalCollision` (0x006C3180), mode 3's: a 0.25 m sphere under 0x1024 at the place the behaviours
+        /// wrote; where it meets the level the update answers that the controller is to be flagged
+        /// (`FlagControllerBlocked` 0x006C2930), and a clear place, a world with no scene or another mode answer no.
+        #[test]
+        fn update_tactical_collision_0x006c3180_flags_a_place_in_the_level() {
+            let frame = |mode: CollisionMode, stage: &Stage| {
+                let mut rig = orbit_rig();
+                rig.set_collision_mode(mode, false);
+                let blocked = rig.update_around(DT, &stage.around());
+                (blocked, point(rig.blended))
+            };
+            let mut solid = Stage::with_scene();
+            solid.scene_mut().sphere_blocked_from = Some(0.0);
+            let (blocked, raw) = frame(CollisionMode::Tactical, &solid);
+            assert!(blocked);
+            assert_eq!(
+                solid.asked(),
+                vec![Asked::Sphere {
+                    at: raw,
+                    radius: PULL_RADIUS,
+                    mask: PULL_MASK
+                }]
+            );
+            assert!(!frame(CollisionMode::Tactical, &Stage::with_scene()).0, "a clear place");
+            assert!(!frame(CollisionMode::Tactical, &Stage::default()).0, "no scene");
+            let mut rooms = Stage::with_scene();
+            rooms.scene_mut().sphere_blocked_from = Some(0.0);
+            assert!(!frame(CollisionMode::Off, &rooms).0, "mode 0 asks nothing");
+            assert!(rooms.asked().is_empty());
+        }
+
+        /// `CameraRig::Update`'s dispatch (0x006C4CE0..0x006C4DD0): in one update each record steps by its own kind, and
+        /// a kind with no updater stays in the list and does nothing.
+        #[test]
+        fn camera_rig_update_0x006c4c60_dispatches_each_record_by_its_kind() {
+            /// Fixture: a kind past the six the rig has, and a key of its own.
+            const NO_SUCH_KIND: u32 = 6;
+            const ITS_KEY: i32 = 9;
+            let mut rig = CameraRig::default();
+            rig.update_blends(0.0);
+            assert!(rig.behaviours().is_empty());
+            rig.add_behaviour(NO_SUCH_KIND, ITS_KEY);
+            let before = rig.clone();
+            rig.update_blends(DT);
+            assert_eq!(rig.behaviours(), before.behaviours());
+            assert_eq!(
+                (rig.place, rig.orientation, rig.fov),
+                (before.place, before.orientation, before.fov)
+            );
+            rig.release_all_behaviours();
+            let focus = [-10.0, 0.0, 0.0, 0.0];
+            rig.set_position([1.0, 0.0, 0.0, 0.0], 1.0, 0);
+            rig.set_orientation(z_turn(90.0), 1.0, true);
+            rig.set_fov(30.0, 1.0, 0);
+            rig.start_look_at(5, [0.0; 4], Some(focus));
+            assert_eq!(rig.behaviours().len(), 4);
+            rig.update_blends(DT);
+            // A tenth of each blend's second has gone.
+            assert!(close_to(rig.place[0], 0.1), "{}", rig.place[0]);
+            assert!((rig.fov - 57.0).abs() < 1e-4, "{}", rig.fov);
+            let turned = rig.behaviours().iter().find_map(|b| match b.data {
+                Data::Rotation { progress, .. } => Some(progress),
+                _ => None,
+            });
+            assert!(turned.is_some_and(|progress| close_to(progress, 0.1)), "{turned:?}");
+            // The look-at, later in the list, has the last word on the orientation.
+            let aim = Vec3::new(focus[0] - rig.blended[0], 0.0, 0.0);
+            assert!(same_turn(rig.orientation, looking_along(aim)), "{:?}", rig.orientation);
+            assert_eq!(rig.behaviours().len(), 4);
+        }
+
+        /// `CameraRig::Update` (0x006C4D9B..0x006C4DC6) takes a record that ends out of the list and goes on with the
+        /// ones after it, which still run every substep: the seven substeps of 0.1 s sum to a tenth of a second's blend.
+        #[test]
+        fn camera_rig_update_0x006c4c60_removes_a_finished_record_and_goes_on() {
+            let mut rig = CameraRig::default();
+            rig.set_position([1.0, 0.0, 0.0, 0.0], 0.001, 0);
+            rig.set_fov(30.0, 1.0, 0);
+            rig.update_blends(DT);
+            assert!(!rig.is_position_blending());
+            assert_eq!(rig.place[0], 1.0);
+            assert!((rig.fov - 57.0).abs() < 1e-4, "{}", rig.fov);
+        }
+
+        /// `ReleasePullIn` (0x006C35A0): a pull above 1e-6 lets out by min(speed, 15) x dt, never under 0, and the speed
+        /// grows by 10 a second, 30 times that in mode 2 alone; a let-out that changes nothing still grows the speed.
+        #[test]
+        fn release_pull_in_0x006c35a0_lets_the_pull_out_and_grows_the_speed_by_its_mode() {
+            use CollisionMode::{Band, Close, Off, Tactical};
+            for (name, pull, speed, mode, out, grown) in [
+                ("by the speed", 2.0, 5.0, Close, 2.0 - 5.0 * DT, 5.0 + RELEASE_GAIN * DT),
+                (
+                    "by the top speed at most",
+                    2.0,
+                    100.0,
+                    Close,
+                    2.0 - RELEASE_MAX * DT,
+                    100.0 + RELEASE_GAIN * DT,
+                ),
+                ("never under 0", 1.0, 50.0, Close, 0.0, 50.0 + RELEASE_GAIN * DT),
+                ("mode 3", 2.0, 5.0, Tactical, 2.0 - 5.0 * DT, 5.0 + RELEASE_GAIN * DT),
+                ("mode 0", 2.0, 5.0, Off, 2.0 - 5.0 * DT, 5.0 + RELEASE_GAIN * DT),
+                (
+                    "mode 2",
+                    2.0,
+                    5.0,
+                    Band,
+                    2.0 - 5.0 * DT,
+                    5.0 + RELEASE_BAND * RELEASE_GAIN * DT,
+                ),
+                ("from rest", 2.0, 0.0, Close, 2.0, RELEASE_GAIN * DT),
+            ] {
+                let mut rig = pulled(pull, speed);
+                rig.set_collision_mode(mode, false);
+                rig.release_pull_in(DT, &Around::nothing());
+                assert!(
+                    close_to(rig.pull_in, out) && close_to(rig.release_speed, grown),
+                    "{name}: {} {}",
+                    rig.pull_in,
+                    rig.release_speed
+                );
+            }
+            assert_eq!((RELEASE_MAX, RELEASE_GAIN, RELEASE_BAND), (15.0, 10.0, 30.0));
+        }
+
+        /// `ReleasePullIn`'s sweep (0x006C3618..0x006C3660), mode 1's alone and only where the let-out changes the pull:
+        /// a 0.25 m capsule under 0x1024 from the final place to the behaviours' place plus the way times the let-out
+        /// pull; a hit zeroes the speed and keeps the pull.
+        #[test]
+        fn release_pull_in_0x006c35a0_sweeps_the_way_out_in_the_close_view() {
+            let way = (CENTRE - RAW).normalized();
+            let released = |mode: CollisionMode, speed: f32, solid: bool| {
+                let mut stage = Stage::with_scene();
+                stage.scene_mut().sweep = solid.then_some(RAW);
+                let mut rig = pulled(2.0, speed);
+                rig.place = lanes(RAW + way * 2.0);
+                rig.set_collision_mode(mode, false);
+                rig.release_pull_in(DT, &stage.around());
+                (rig.pull_in, rig.release_speed, stage.asked())
+            };
+            let (pull, _, asked) = released(CollisionMode::Close, 5.0, false);
+            assert!(close_to(pull, 2.0 - 5.0 * DT));
+            assert_eq!(asked.len(), 1);
+            let Asked::Sweep { from, to, radius, mask } = asked[0] else {
+                panic!("{asked:?}");
+            };
+            assert_eq!((from, radius, mask), (RAW + way * 2.0, PULL_RADIUS, PULL_MASK));
+            assert!(near_point(to, RAW + way * (2.0 - 5.0 * DT)), "{to:?}");
+            let (pull, speed, _) = released(CollisionMode::Close, 5.0, true);
+            assert_eq!((pull, speed), (2.0, 0.0), "a hit holds the pull");
+            for mode in [CollisionMode::Band, CollisionMode::Tactical, CollisionMode::Off] {
+                let (pull, _, asked) = released(mode, 5.0, true);
+                assert!(asked.is_empty() && close_to(pull, 2.0 - 5.0 * DT), "{mode:?}");
+            }
+            let (pull, speed, asked) = released(CollisionMode::Close, 0.0, true);
+            assert!(asked.is_empty(), "a let-out of nothing sweeps nothing");
+            assert!(pull == 2.0 && close_to(speed, RELEASE_GAIN * DT));
+        }
+
+        /// `ReleasePullIn` (0x006C35A0): nothing moves while the release is not allowed (+0x3C, 0x006C35AC); a pull at or
+        /// under 1e-6 is cleared with its speed (`ClearPullIn` 0x006C2350).
+        #[test]
+        fn release_pull_in_0x006c35a0_is_held_by_the_controller_and_clears_a_pull_of_nothing() {
+            let mut rig = pulled(2.0, 5.0);
+            rig.set_collision_mode(CollisionMode::Close, false);
+            rig.set_release_allowed(false);
+            let stage = Stage::with_scene();
+            rig.release_pull_in(DT, &stage.around());
+            assert_eq!((rig.pull_in, rig.release_speed), (2.0, 5.0));
+            assert!(stage.asked().is_empty());
+            for pull in [PULL_EPSILON, 1e-7, 0.0] {
+                let mut rig = pulled(pull, 5.0);
+                rig.release_pull_in(DT, &Around::nothing());
+                assert_eq!((rig.pull_in, rig.release_speed), (0.0, 0.0), "pull {pull}");
+            }
+        }
+
+        /// The scene's side of a hit handed to `ApplyPullInHit` with [`CENTRE`] as the orbit's centre.
+        fn apply_hit(rig: &mut CameraRig, stage: &Stage, hit: Vec3, dt: f32) {
+            rig.apply_pull_in_hit(hit, CENTRE, dt, stage.scene.as_ref().expect("a stage with a scene"));
+        }
+
+        /// `ApplyPullInHit` (0x006C32C0): the pull wanted is the distance from the behaviours' place to the hit, at most
+        /// the distance to the centre less 0.25, never under 0; a want at, under or within 1e-6 of the pull is taken at
+        /// once.
+        #[test]
+        fn apply_pull_in_hit_0x006c32c0_wants_the_hits_distance_capped_short_of_the_centre() {
+            let stage = Stage::with_scene();
+            for (name, raw, hit, pull, want) in [
+                ("the hit's distance", RAW, Vec3::new(0.0, 7.0, 0.0), 9.9, 3.0),
+                (
+                    "short of the centre",
+                    RAW,
+                    Vec3::new(0.0, -5.0, 0.0),
+                    12.0,
+                    10.0 - PULL_RADIUS,
+                ),
+                (
+                    "never under 0",
+                    Vec3::new(0.0, 0.1, 0.0),
+                    Vec3::new(0.0, 0.05, 0.0),
+                    0.5,
+                    0.0,
+                ),
+                ("a pull further in", RAW, Vec3::new(0.0, 7.0, 0.0), 5.0, 3.0),
+                ("a pull on the want", RAW, Vec3::new(0.0, 7.0, 0.0), 3.0, 3.0),
+                (
+                    "a pull within the least gap",
+                    RAW,
+                    Vec3::new(0.0, 7.0, 0.0),
+                    2.999_999_5,
+                    3.0,
+                ),
+            ] {
+                let mut rig = pulled(pull, 0.0);
+                rig.blended = lanes(raw);
+                rig.place = lanes(raw);
+                apply_hit(&mut rig, &stage, hit, SHORT);
+                assert_eq!(rig.pull_in, want, "{name}");
+            }
+            assert!(stage.asked().is_empty(), "no ray where the want is taken at once");
+        }
+
+        /// `ApplyPullInHit`'s back-move test (0x006C33F5..0x006C3478): where taking the want would move the camera from
+        /// its final place against the way it looks, nothing changes; a move along the look, or one of under 1e-6
+        /// squared, goes on (here to the 15 m/s approach, the release's speed zeroed).
+        #[test]
+        fn apply_pull_in_hit_0x006c32c0_a_move_back_against_the_look_changes_nothing() {
+            let stage = Stage::with_scene();
+            let hit = Vec3::new(0.0, 7.0, 0.0);
+            for (name, place, pull, release) in [
+                ("behind the camera", Vec3::new(0.0, 5.0, 0.0), 1.0, 7.0),
+                ("ahead of it", Vec3::new(0.0, 8.0, 0.0), 1.0 + PULL_IN * DT, 0.0),
+                (
+                    "no move to speak of",
+                    Vec3::new(0.0, 6.9995, 0.0),
+                    1.0 + PULL_IN * DT,
+                    0.0,
+                ),
+            ] {
+                let mut rig = pulled(1.0, 7.0);
+                rig.place = lanes(place);
+                apply_hit(&mut rig, &stage, hit, DT);
+                assert_eq!((rig.pull_in, rig.release_speed), (pull, release), "{name}");
+            }
+        }
+
+        /// `ApplyPullInHit`'s ray (0x006C3574, `World::IsRayClear` 0x00648DA0): asked once, under 0x1024, from the
+        /// behaviours' place moved toward the centre by the pull as just eased to the centre; and every path that sets
+        /// the pull zeroes the release's speed.
+        #[test]
+        fn apply_pull_in_hit_0x006c32c0_asks_the_ray_from_the_eased_place_and_zeroes_the_release() {
+            let stage = Stage::with_scene();
+            let hit = Vec3::new(0.0, 7.0, 0.0);
+            let mut rig = pulled(0.0, 7.0);
+            apply_hit(&mut rig, &stage, hit, DT);
+            assert_eq!((rig.pull_in, rig.release_speed), (PULL_IN * DT, 0.0));
+            let asked = stage.asked();
+            assert_eq!(asked.len(), 1, "{asked:?}");
+            let Asked::Ray { from, to, mask } = asked[0] else {
+                panic!("{asked:?}");
+            };
+            assert!(near_point(from, Vec3::new(0.0, RAW.y - PULL_IN * DT, 0.0)), "{from:?}");
+            assert_eq!((to, mask), (CENTRE, PULL_MASK));
+            assert_eq!(PULL_IN, 15.0);
+            for (pull, blocked) in [(0.0, true), (5.0, false)] {
+                let mut stage = Stage::with_scene();
+                stage.scene_mut().ray_blocked = blocked;
+                let mut rig = pulled(pull, 7.0);
+                apply_hit(&mut rig, &stage, hit, DT);
+                assert_eq!(
+                    (rig.pull_in, rig.release_speed),
+                    (3.0, 0.0),
+                    "from {pull}, blocked {blocked}"
+                );
+            }
+        }
+
+        /// `UpdatePullIn` (0x006C3710): one capsule of 0.25 m under 0x1024 swept from the orbit's centre
+        /// (`GetBehaviourCentre` 0x006C2950) to the place the behaviours wrote (`World::SweepCapsuleNearest` 0x006490B0);
+        /// a sweep that touches nothing, or a world with no scene, leaves the pull and its speed.
+        #[test]
+        fn update_pull_in_0x006c3710_sweeps_from_the_centre_to_the_place() {
+            let stage = Stage::with_scene();
+            let mut rig = pulled(2.0, 7.0);
+            rig.update_pull_in(DT, &stage.around());
+            assert_eq!(
+                stage.asked(),
+                vec![Asked::Sweep {
+                    from: CENTRE,
+                    to: RAW,
+                    radius: PULL_RADIUS,
+                    mask: PULL_MASK
+                }]
+            );
+            assert_eq!((rig.pull_in, rig.release_speed), (2.0, 7.0));
+            rig.update_pull_in(DT, &Around::nothing());
+            assert_eq!((rig.pull_in, rig.release_speed), (2.0, 7.0));
+            assert_eq!((PULL_RADIUS, PULL_MASK), (0.25, 0x1024));
+        }
+
+        /// `IsSphereClear` (0x006C28B0): one sphere at the place given under 0x1024, of 0.25 m or, wide, ten times that
+        /// (10.0 at 0x00C038F0); clear where it meets nothing (`World::OverlapSphereNearest` 0x006493E0), and in a world
+        /// with no scene.
+        #[test]
+        fn is_sphere_clear_0x006c28b0_asks_a_quarter_metre_sphere_or_ten_times_it_under_0x1024() {
+            let at = Vec3::new(1.0, 2.0, 20.0);
+            for (wide, radius) in [(false, 0.25), (true, 2.5)] {
+                let stage = Stage::with_scene();
+                assert!(CameraRig::is_sphere_clear(&stage.around(), at, wide));
+                assert_eq!(
+                    stage.asked(),
+                    vec![Asked::Sphere {
+                        at,
+                        radius,
+                        mask: 0x1024
+                    }]
+                );
+                let mut solid = Stage::with_scene();
+                solid.scene_mut().sphere_blocked_from = Some(0.0);
+                assert!(!CameraRig::is_sphere_clear(&solid.around(), at, wide));
+                assert!(CameraRig::is_sphere_clear(&Around::nothing(), at, wide));
+            }
+        }
+
+        /// `GetBehaviourCentre` (0x006C2950) and `GetOrbitCentre` (0x006C31A0): the orbited object's place where its id
+        /// finds one, else the record's focus; plus the pivot's offset. With no orbit record, the zero vector.
+        #[test]
+        fn get_behaviour_centre_0x006c2950_is_the_object_or_the_focus_plus_the_offset() {
+            /// Fixture: an object's id and its place.
+            const OBJECT: u32 = 7;
+            const OBJECT_AT: [f32; 4] = [10.0, 0.0, 0.0, 0.0];
+            let (focus, offset) = (Vec3::new(3.0, -4.0, 2.0), Vec3::new(0.0, 0.0, 1.5));
+            let mut rig = CameraRig::default();
+            assert_eq!(rig.orbit_centre(&Around::nothing()), Vec3::ZERO);
+            rig.start_orbit(OBJECT, offset, CLOSE_RADIUS, FAR_RADIUS, CLOSE_PITCH, Some(focus));
+            assert_eq!(rig.orbit_centre(&Around::nothing()), focus + offset);
+            let found = Around {
+                scene: None,
+                find: &|id| (id == OBJECT).then_some(OBJECT_AT),
+                cutscene_view: None,
+            };
+            assert_eq!(rig.orbit_centre(&found), point(OBJECT_AT) + offset);
+        }
+
+        /// `GetOrbitPlace` (0x006C3270): the centre plus `OrbitFarOffset` (0x006C29D0), the far radius at the measured
+        /// yaw and the pitch kept: the same place whatever the zoom, and not moved by the player's tilt, which changes
+        /// the orbit record's live pitch alone.
+        #[test]
+        fn get_orbit_place_0x006c3270_is_at_the_far_radius_and_the_pitch_kept() {
+            let centre = Vec3::new(1.0, 2.0, 3.0);
+            let rig_at = |zoom: f32| {
+                let mut rig = CameraRig::default();
+                rig.set_yaw(0.3);
+                rig.set_pitch(1.0);
+                rig.start_orbit(
+                    NO_OBJECT,
+                    Vec3::ZERO,
+                    CLOSE_RADIUS,
+                    FAR_RADIUS,
+                    CLOSE_PITCH,
+                    Some(centre),
+                );
+                rig.zoom = zoom;
+                rig
+            };
+            let far = centre + from_spherical(FAR_RADIUS, 0.3, 1.0);
+            for zoom in [1.0, 0.5, 0.0] {
+                let place = rig_at(zoom).orbit_place(&Around::nothing());
+                assert!(near_point(place, far), "zoom {zoom}: {place:?}");
+            }
+            let mut rig = rig_at(1.0);
+            for _ in 0..10 {
+                rig.set_input(false, 0.0, 0.5);
+                rig.update_blends(SHORT);
+            }
+            assert!(rig.orbit().unwrap().pitch > 1.01, "the tilt moved the live pitch");
+            let place = rig.orbit_place(&Around::nothing());
+            assert!((place - far).length() < 1e-4, "{place:?}");
+            assert_eq!(FAR_RADIUS, 20.0);
+        }
+
+        /// `SetPitch` (0x006C2BC0) writes the orbit record's live pitch, the rig's measured pitch and the pitch kept
+        /// (+0x50), which is the far pitch `GetOrbitPlace` (0x006C3270) reads; with no orbit record, the rig's two alone.
+        #[test]
+        fn set_pitch_0x006c2bc0_sets_the_live_the_measured_and_the_kept_pitch() {
+            let centre = Vec3::new(5.0, 6.0, 0.0);
+            let mut rig = CameraRig::default();
+            rig.set_pitch(0.4);
+            assert_eq!((rig.measured_pitch(), rig.pitch_kept), (0.4, 0.4));
+            rig.set_yaw(1.2);
+            rig.start_orbit(
+                NO_OBJECT,
+                Vec3::ZERO,
+                CLOSE_RADIUS,
+                FAR_RADIUS,
+                CLOSE_PITCH,
+                Some(centre),
+            );
+            rig.set_pitch(0.9);
+            assert_eq!(
+                (rig.orbit().unwrap().pitch, rig.measured_pitch(), rig.pitch_kept),
+                (0.9, 0.9, 0.9)
+            );
+            let place = rig.orbit_place(&Around::nothing());
+            assert!(
+                near_point(place, centre + from_spherical(FAR_RADIUS, 1.2, 0.9)),
+                "{place:?}"
+            );
+        }
+
+        /// Fixture: a camera shake effect of a second with its own floats.
+        fn shake_effect(seconds: f32, floats: &[f32]) -> crate::game::effects::EffectData {
+            crate::game::effects::EffectData {
+                duration: seconds,
+                floats: floats.to_vec(),
+                ..Default::default()
+            }
+        }
+
+        /// `CCObject::ApplyCameraShake` (0x00695FE0): a float the effect has not is 0.0 (`CDataArrays::GetFloat`
+        /// 0x00A5A250, the `FLDZ` at 0x00A5A279), so a shake of fewer than four floats has zero for the rest.
+        #[test]
+        fn apply_camera_shake_0x00695fe0_a_missing_float_is_0() {
+            let (mut one, mut expected) = (CameraShake::default(), CameraShake::default());
+            assert!(one.apply_camera_shake(&shake_effect(1.0, &[2.0])));
+            assert!(expected.start([2.0, 0.0], [0.0, 0.0], 1.0));
+            assert_eq!(one, expected);
+            let (mut none, mut zeros) = (CameraShake::default(), CameraShake::default());
+            assert!(none.apply_camera_shake(&shake_effect(1.0, &[])));
+            assert!(zeros.start([0.0, 0.0], [0.0, 0.0], 1.0));
+            assert_eq!(none, zeros);
+        }
+
+        /// `CCObject::ApplyCameraShake` (0x00695FE0) answers `CameraRig::StartShake` (0x006C2390): refused, and nothing
+        /// changed, while a shake runs; taken once it is over.
+        #[test]
+        fn apply_camera_shake_0x00695fe0_is_refused_while_a_shake_runs() {
+            let mut shake = CameraShake::default();
+            assert!(shake.apply_camera_shake(&shake_effect(0.5, &[1.0, 1.0, 1.0, 1.0])));
+            shake.update(DT);
+            let before = shake;
+            assert!(!shake.apply_camera_shake(&shake_effect(2.0, &[7.0, 7.0, 7.0, 7.0])));
+            assert_eq!(shake, before);
+            for _ in 0..5 {
+                shake.update(DT);
+            }
+            assert!(!shake.running());
+            assert!(shake.apply_camera_shake(&shake_effect(2.0, &[7.0, 7.0, 7.0, 7.0])));
+            assert!(shake.running());
+        }
+
+        /// `CameraRig::StartShake` (0x006C2390) writes the frequencies, the amplitudes, the length and the time, not the
+        /// offset (+0x20): a shake taken after another starts with that one's last offset until its first update.
+        #[test]
+        fn a_start_leaves_the_offset_as_it_was() {
+            let mut shake = CameraShake::default();
+            assert!(shake.start([0.0, 0.0], [0.0, 1.0], 0.2));
+            shake.update(DT);
+            shake.update(DT);
+            let last = shake.offset();
+            assert!(!shake.running());
+            assert!((last.y - 0.5).abs() < 1e-6, "{last:?}");
+            assert!(shake.start([3.0, 3.0], [5.0, 5.0], 1.0));
+            assert_eq!(shake.offset(), last);
+        }
+
+        /// `UpdateLookAt` (0x006C3010, the turn at 0x006C309E): the rig is turned to look from the place the behaviours
+        /// wrote to the object's place plus the record's offset (yaw the bearing, pitch the elevation, no roll), and the
+        /// record stays. An object at -x is a quarter turn about z; one straight above is pitched a quarter turn.
+        #[test]
+        fn camera_rig_update_look_at_0x006c3010_turns_the_rig_to_the_object() {
+            /// Fixture: the object looked at.
+            const OBJECT: u32 = 5;
+            let mut rig = CameraRig::default();
+            rig.start_look_at(OBJECT, [0.0; 4], None);
+            rig.update(SHORT, &|id| (id == OBJECT).then_some([-10.0, 0.0, 0.0, 0.0]));
+            assert!(same_turn(rig.orientation, z_turn(90.0)), "{:?}", rig.orientation);
+            rig.update(SHORT, &|id| (id == OBJECT).then_some([0.0, 0.0, 10.0, 0.0]));
+            assert!(
+                same_turn(rig.orientation, Quat::from_yaw_pitch_roll(0.0, 90.0, 0.0)),
+                "{:?}",
+                rig.orientation
+            );
+            assert!(rig.has_look_at());
+            // The offset is added to the object's place.
+            rig.start_look_at(OBJECT, [-10.0, 0.0, -10.0, 0.0], None);
+            rig.update(SHORT, &|id| (id == OBJECT).then_some([0.0, 0.0, 10.0, 0.0]));
+            assert!(same_turn(rig.orientation, z_turn(90.0)), "{:?}", rig.orientation);
+        }
+
+        /// `UpdateLookAt` (0x006C3027): an id that finds no object looks at the record's focus; a way of no length looks
+        /// along +x (`Vector3::Normalized` 0x00451A30), a quarter turn back from the +y an unturned rig looks along.
+        #[test]
+        fn camera_rig_update_look_at_0x006c3010_without_an_object_uses_the_focus() {
+            let mut rig = CameraRig::default();
+            rig.start_look_at(5, [0.0; 4], Some([0.0, -10.0, 0.0, 0.0]));
+            rig.update_blends(SHORT);
+            assert!(same_turn(rig.orientation, z_turn(180.0)), "{:?}", rig.orientation);
+            rig.start_look_at(5, [0.0; 4], Some([0.0; 4]));
+            rig.update_blends(SHORT);
+            assert!(same_turn(rig.orientation, z_turn(-90.0)), "{:?}", rig.orientation);
+        }
+
+        /// `UpdateLookAt` (0x006C3010) aims from the place the behaviours wrote in this substep (the position's record,
+        /// key 0, steps before the look-at, key 1), not from the final place of the frame before.
+        #[test]
+        fn camera_rig_update_look_at_0x006c3010_aims_from_the_blended_place() {
+            let mut rig = CameraRig::default();
+            rig.set_position([20.0, 0.0, 0.0, 0.0], SHORT, 0);
+            rig.start_look_at(NO_OBJECT, [0.0; 4], Some([10.0, 0.0, 0.0, 0.0]));
+            rig.update_blends(SHORT);
+            // From (20, 0, 0) the focus is at -x; from the origin it would be at +x.
+            assert_eq!(rig.blended, [20.0, 0.0, 0.0, 0.0]);
+            assert!(same_turn(rig.orientation, z_turn(90.0)), "{:?}", rig.orientation);
+        }
+
+        /// `CameraRig::FindObject` (0x006C2850) through the world (`CClientExoApp::GetGameObjectById` 0x005D5840 and its
+        /// virtual +0x18): a look-at finds an object by its id, and an area is not an object, so the record's focus is
+        /// looked at.
+        #[test]
+        fn camera_rig_update_look_at_0x006c3010_aims_at_an_object_of_the_world() {
+            use crate::world::World;
+            use crate::world::state::object::ObjectType;
+            let mut world = World::default();
+            let area = world.add(ObjectType::Area, "area", "", 0, Vec3::ZERO);
+            let object = world.add(ObjectType::Placeable, "plc", "plc_x", area, Vec3::new(-10.0, 0.0, 0.0));
+            let mut rig = CameraRig::default();
+            rig.start_look_at(object, [0.0; 4], Some([0.0, 10.0, 0.0, 0.0]));
+            rig.update_in_world(SHORT, &world);
+            assert!(same_turn(rig.orientation, z_turn(90.0)), "{:?}", rig.orientation);
+            rig.start_look_at(area, [0.0; 4], Some([0.0, 10.0, 0.0, 0.0]));
+            rig.update_in_world(SHORT, &world);
+            assert!(same_turn(rig.orientation, z_turn(0.0)), "{:?}", rig.orientation);
+        }
+    }
 }

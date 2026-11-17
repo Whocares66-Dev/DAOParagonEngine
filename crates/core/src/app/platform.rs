@@ -515,6 +515,51 @@ mod tests {
         assert!(held && p.clipped);
     }
 
+    /// WM_ACTIVATE to inactive (`OnWindowMessage` 0x00414970): ReleaseCursor (+0x38, 0x00414A1D) ends the hold, then
+    /// UnclipCursor (+0x30, 0x00414A26), the hold gone, lets go of the platform's clip: the cursor free and both marks
+    /// cleared, the full-screen option untouched. Clipped and not held, the clip alone is let go.
+    #[test]
+    fn deactivation_ends_the_hold_then_lets_go_of_the_clip() {
+        for (full_screen, clipped) in [(true, true), (false, true), (true, false), (false, false)] {
+            let mut p = platform(full_screen, clipped);
+            let mut held = true;
+            assert_eq!(
+                p.on_window_message(WindowMessage::Activate(false), &mut held),
+                Some(CursorClip::None),
+                "full screen {full_screen}, clipped {clipped}"
+            );
+            assert!(!held && !p.clipped, "full screen {full_screen}, clipped {clipped}");
+            assert_eq!(p.full_screen, full_screen, "the option is not touched");
+        }
+        let mut p = platform(true, true);
+        let mut held = false;
+        assert_eq!(
+            p.on_window_message(WindowMessage::Activate(false), &mut held),
+            Some(CursorClip::None)
+        );
+        assert!(!p.clipped);
+    }
+
+    /// WM_KILLFOCUS (`OnWindowMessage` 0x00414970): UnclipCursor (+0x30) alone (0x00414B8A): the clip mark cleared, the
+    /// clip let go unless the cursor is held, the hold kept; with no clip, nothing.
+    #[test]
+    fn kill_focus_lets_go_of_the_clip_but_not_the_hold() {
+        let mut p = platform(true, true);
+        let mut held = false;
+        assert_eq!(
+            p.on_window_message(WindowMessage::KillFocus, &mut held),
+            Some(CursorClip::None)
+        );
+        assert!(!p.clipped);
+        let mut p = platform(true, true);
+        let mut held = true;
+        assert_eq!(p.on_window_message(WindowMessage::KillFocus, &mut held), None);
+        assert!(held && !p.clipped);
+        let mut p = platform(true, false);
+        let mut held = false;
+        assert_eq!(p.on_window_message(WindowMessage::KillFocus, &mut held), None);
+    }
+
     /// WM_ACTIVATE to inactive with nothing held and nothing clipped: ReleaseCursor's +0x5E test (0x00414703) and
     /// UnclipCursor's +0x5D test both do nothing, so the grab is left as it is.
     #[test]

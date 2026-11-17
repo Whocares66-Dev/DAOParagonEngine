@@ -418,8 +418,187 @@ pub fn get_roof_cutoff_height(rooms: bool, cutoff_height: u32) -> f32 {
         .unwrap_or(ROOF_CUTOFF_DEFAULT)
 }
 
+/// What the camera's rule tests share: a frame's inputs held by value ([`fixture::Stage`]) and a scene that answers as
+/// told and keeps what it was asked ([`fixture::Scene`]).
+#[cfg(test)]
+pub(crate) mod fixture {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// Fixture: the client's size, pixels; the creature's height and personal space; the options' sensitivities (the
+    /// game's defaults, `MouseSensitivity` 1 and `MouseZoomSensitivity` 2).
+    pub const CLIENT: [f32; 2] = [1280.0, 720.0];
+    pub const TALL: f32 = 1.7;
+    pub const SPACE: f32 = 0.35;
+    pub const SENSITIVITY: f32 = 1.0;
+    pub const ZOOM_SENSITIVITY: f32 = 2.0;
+    /// Fixture: metres of ground a pixel of [`ground`].
+    pub const GROUND_SCALE: f32 = 0.01;
+
+    /// One question the camera asked the scene, with its arguments.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub enum Asked {
+        Sweep {
+            from: Vec3,
+            to: Vec3,
+            radius: f32,
+            mask: u32,
+        },
+        Ray {
+            from: Vec3,
+            to: Vec3,
+            mask: u32,
+        },
+        Sphere {
+            at: Vec3,
+            radius: f32,
+            mask: u32,
+        },
+    }
+
+    /// A scene that answers as told: every sweep touches at `sweep`, every ray is blocked or clear, and a sphere of at
+    /// least `sphere_blocked_from` metres meets the level (0 for every sphere, none for no sphere).
+    #[derive(Default)]
+    pub struct Scene {
+        pub sweep: Option<Vec3>,
+        pub ray_blocked: bool,
+        pub sphere_blocked_from: Option<f32>,
+        pub asked: RefCell<Vec<Asked>>,
+    }
+
+    impl Sweeps for Scene {
+        fn camera_sweep(&self, from: Vec3, to: Vec3, radius: f32, mask: u32) -> Option<Vec3> {
+            self.asked.borrow_mut().push(Asked::Sweep { from, to, radius, mask });
+            self.sweep
+        }
+
+        fn ray_clear(&self, from: Vec3, to: Vec3, mask: u32) -> bool {
+            self.asked.borrow_mut().push(Asked::Ray { from, to, mask });
+            !self.ray_blocked
+        }
+
+        fn sphere_clear(&self, at: Vec3, radius: f32, mask: u32) -> bool {
+            self.asked.borrow_mut().push(Asked::Sphere { at, radius, mask });
+            self.sphere_blocked_from.is_none_or(|least| radius < least)
+        }
+    }
+
+    /// No object under any id.
+    pub fn nowhere(_: u32) -> Option<[f32; 4]> {
+        None
+    }
+
+    /// The ground under a pixel: x to the right and y up the screen, [`GROUND_SCALE`] metres a pixel, at any height.
+    pub fn ground(pixel: [i32; 2], _height: f32) -> Option<Vec2> {
+        Some(Vec2::new(
+            pixel[0] as f32 * GROUND_SCALE,
+            -(pixel[1] as f32) * GROUND_SCALE,
+        ))
+    }
+
+    /// The options at the game's defaults.
+    pub fn options() -> Options {
+        Options {
+            sensitivity: SENSITIVITY,
+            zoom_sensitivity: ZOOM_SENSITIVITY,
+            invert_x: false,
+            invert_y: false,
+            edge_panning: false,
+        }
+    }
+
+    /// A creature at `place`, facing +y.
+    pub fn target_at(place: Vec3) -> Target {
+        Target {
+            place,
+            forward: Vec3::new(0.0, 1.0, 0.0),
+            height: TALL,
+            space: SPACE,
+        }
+    }
+
+    /// A party member at `place`.
+    pub fn member_at(place: Vec3, selected: bool) -> Member {
+        Member {
+            place,
+            selected,
+            space: SPACE,
+        }
+    }
+
+    /// What a frame is given, held by value: no input, the default options, a creature at the origin, no party, no
+    /// scene (every test of the level passes), the area camera's near plane and [`CLIENT`].
+    pub struct Stage {
+        pub input: Input,
+        pub options: Options,
+        pub target: Option<Target>,
+        pub party: Party,
+        pub scene: Option<Scene>,
+        pub near: f32,
+        pub client: [f32; 2],
+    }
+
+    impl Default for Stage {
+        fn default() -> Self {
+            Self {
+                input: Input::default(),
+                options: options(),
+                target: Some(target_at(Vec3::ZERO)),
+                party: Party::default(),
+                scene: None,
+                near: AREA_NEAR,
+                client: CLIENT,
+            }
+        }
+    }
+
+    impl Stage {
+        /// With a scene that answers nothing blocked until told.
+        pub fn with_scene() -> Self {
+            Self {
+                scene: Some(Scene::default()),
+                ..Self::default()
+            }
+        }
+
+        pub fn around(&self) -> Around<'_> {
+            Around {
+                scene: self.scene.as_ref().map(|scene| scene as &dyn Sweeps),
+                find: &nowhere,
+                cutscene_view: None,
+            }
+        }
+
+        pub fn frame(&self) -> Frame<'_> {
+            Frame {
+                input: self.input,
+                options: self.options,
+                target: self.target,
+                party: &self.party,
+                near: self.near,
+                client: self.client,
+                around: self.around(),
+                ground_under: &ground,
+            }
+        }
+
+        /// What the scene was asked so far, in order.
+        pub fn asked(&self) -> Vec<Asked> {
+            self.scene
+                .as_ref()
+                .map_or_else(Vec::new, |scene| scene.asked.borrow().clone())
+        }
+
+        /// The scene, which the stage has ([`Stage::with_scene`]).
+        pub fn scene_mut(&mut self) -> &mut Scene {
+            self.scene.as_mut().expect("a stage with a scene")
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::fixture::*;
     use super::*;
 
     fn near(a: Vec3, b: Vec3) -> bool {
@@ -978,5 +1157,169 @@ mod tests {
         assert!(crate::game::combat::hostile_to(&world, leader, foe));
         assert!(!crate::game::combat::hostile_to(&world, leader, friend));
         assert!(!crate::game::combat::hostile_to(&world, leader, crate_));
+    }
+
+    /// `CameraRig::Update` (0x006C4CB2, 0x006C4DE0): 1 + trunc(dt / 0.015) substeps, each 0.015 s or what is left: two for
+    /// 0.02 s, and eleven for the manager's 0.15 s, the last of no length.
+    #[test]
+    fn camera_rig_update_0x006c4c60_substeps_are_fifteen_milliseconds_then_the_remainder() {
+        let steps: Vec<f32> = substeps(0.02).collect();
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0], SUBSTEP);
+        assert!((steps[1] - 0.005).abs() < 1e-6, "{steps:?}");
+        let whole: Vec<f32> = substeps(MANAGER_STEP).collect();
+        assert_eq!(whole.len(), 11);
+        assert!(whole[10].abs() < 1e-6, "{whole:?}");
+    }
+
+    /// `CameraControllerExplore::GetViewBlend(true)` (0x0076EAB0): 0 at and above the close view's edge and for a NaN
+    /// zoom, 1 at the tactical end, and 1 less the way from that end over the band of 1.5 between.
+    #[test]
+    fn get_view_blend_0x0076eab0_is_one_less_the_way_from_the_end_over_the_band() {
+        for z in [CLOSE_VIEW_ZOOM, 0.8, 1.0, f32::NAN] {
+            assert_eq!(get_view_blend(z), 0.0, "z {z}");
+        }
+        assert_eq!(get_view_blend(-1.0), 1.0);
+        for (z, want) in [(-0.25, 0.5), (0.2, 0.2), (0.0, 1.0 / 3.0)] {
+            assert!((get_view_blend(z) - want).abs() < 1e-6, "z {z}: {}", get_view_blend(z));
+        }
+    }
+
+    /// `EaseTacticalHeight` (0x00770030): the highest member is the highest of the whole list, wherever it stands in
+    /// it, less the margin; where that is under the members' mean, the mean.
+    #[test]
+    fn ease_tactical_height_0x00770030_takes_the_highest_member_and_the_mean() {
+        let at_height = |z: f32| fixture::member_at(Vec3::new(0.0, 0.0, z), false);
+        let high_in_the_middle = [at_height(1.0), at_height(9.0), at_height(4.0)];
+        assert_eq!(party_height(&high_in_the_middle), Some(9.0 - PARTY_MARGIN));
+        // The highest less the margin is under the mean, (0 + 0 + 3) / 3.
+        let low = [at_height(0.0), at_height(0.0), at_height(3.0)];
+        assert_eq!(party_height(&low), Some(1.0));
+    }
+
+    /// Fixture: the client of the screen tests, pixels.
+    const ONSCREEN_CLIENT: [f32; 2] = [800.0, 400.0];
+
+    /// The point a metre ahead that a rig as made (at the origin, looking along +y, 60 degrees) puts at the pixel
+    /// (`px`, `py`) of [`ONSCREEN_CLIENT`]: [`on_screen`]'s projection the other way.
+    fn onscreen_point(px: f32, py: f32) -> Vec3 {
+        let half = (degrees_to_radians(FOV_CLOSE) / 2.0).tan();
+        let aspect = ONSCREEN_CLIENT[0] / ONSCREEN_CLIENT[1];
+        Vec3::new(
+            (px / ONSCREEN_CLIENT[0] * 2.0 - 1.0) * half * aspect,
+            1.0,
+            (1.0 - py / ONSCREEN_CLIENT[1] * 2.0) * half,
+        )
+    }
+
+    /// `World::IsObjectOnScreen` (0x007C4D20) over `ICameraInternal::ProjectToScreen` (0x00465BB0) and
+    /// `ProjectToScreenInt` (0x00465700): ndc x -1 is pixel 0 and 1 the width, ndc y 1 the top and -1 the height, each
+    /// axis from its own; the pixel is truncated before `Rect::ContainsPointWithMargin` (0x0070A9B0) tests it, so a
+    /// pixel on a margin is in and one on the size less the margin is out, on y as on x; with no margin (as
+    /// `ObjectScreenPosition` 0x0076EBE0 asks) the whole client counts.
+    #[test]
+    fn on_screen_0x007c4d20_tests_the_truncated_pixel_against_the_margins_on_each_axis() {
+        let rig = CameraRig::default();
+        let stage = Stage {
+            client: ONSCREEN_CLIENT,
+            ..Stage::default()
+        };
+        let none = [0.0; 2];
+        let (wide, edge) = ([200.0, 100.0], [1.0, 1.0]);
+        let uneven = [250.0, 100.0];
+        for (name, px, py, margin, want) in [
+            ("x on the margin", 200.0, 200.0, wide, true),
+            ("x on the width less the margin", 600.0, 200.0, wide, false),
+            ("y on the margin", 400.0, 100.0, wide, true),
+            ("y on the height less the margin", 400.0, 300.0, wide, false),
+            ("the first pixel of x", 0.25, 200.0, none, true),
+            ("the last pixel of x", 799.75, 200.0, none, true),
+            ("the first pixel of y", 400.0, 0.25, none, true),
+            ("the last pixel of y", 400.0, 399.75, none, true),
+            ("past the width", 800.25, 200.0, none, false),
+            ("past the height", 400.0, 400.25, none, false),
+            ("the first pixel of x under a margin of one", 0.25, 200.0, edge, false),
+            ("the last pixel of x under a margin of one", 799.75, 200.0, edge, false),
+            ("the first pixel of y under a margin of one", 400.0, 0.25, edge, false),
+            ("the last pixel of y under a margin of one", 400.0, 399.75, edge, false),
+            ("a quarter pixel inside the left margin", 250.25, 200.0, uneven, true),
+            ("a quarter pixel outside the left margin", 249.75, 200.0, uneven, false),
+            ("a quarter pixel inside the right margin", 549.75, 200.0, uneven, true),
+            ("a quarter pixel outside the right margin", 550.25, 200.0, uneven, false),
+            ("a quarter pixel inside the top margin", 400.0, 100.25, uneven, true),
+            ("a quarter pixel outside the top margin", 400.0, 99.75, uneven, false),
+            ("a quarter pixel inside the bottom margin", 400.0, 299.75, uneven, true),
+            (
+                "a quarter pixel outside the bottom margin",
+                400.0,
+                300.25,
+                uneven,
+                false,
+            ),
+            ("near the right edge and the top", 799.5, 10.0, none, true),
+            ("near the left edge and the bottom", 10.0, 399.5, none, true),
+            ("x inside, y near the bottom", 600.0, 399.5, none, true),
+            ("x inside, y past the height", 10.0, 600.0, none, false),
+            ("ndc x -1 is pixel 0", 0.0, 200.0, none, true),
+            ("ndc x 0 is the middle", 400.0, 200.0, none, true),
+            ("ndc x 1 is the width", 800.0, 200.0, none, false),
+            ("ndc x -1 under a margin of one", 0.0, 200.0, [1.0, 0.0], false),
+            ("ndc y 1 is pixel 0", 400.0, 0.0, none, true),
+            ("ndc y -1 is the height", 400.0, 400.0, none, false),
+            ("ndc y 1 under a margin of one", 400.0, 0.0, [0.0, 1.0], false),
+        ] {
+            assert_eq!(
+                on_screen(&rig, &stage.frame(), onscreen_point(px, py), margin),
+                want,
+                "{name}"
+            );
+        }
+    }
+
+    /// `ICameraInternal::ProjectToScreen` (0x00465BB0, its clip z at 0x00465C5A) as `World::IsObjectOnScreen`
+    /// (0x007C4D20) reads it: a point exactly on the near plane is on the screen, the near plane is the one the frame
+    /// gives, and there is no far clip.
+    #[test]
+    fn on_screen_0x00465bb0_clips_at_the_frames_near_plane_and_not_at_a_far_one() {
+        /// Fixture: a near plane other than the area camera's, and a distance past any far plane, metres.
+        const OTHER_NEAR: f32 = 1.0;
+        const VERY_FAR: f32 = 1.0e6;
+        let rig = CameraRig::default();
+        for (name, near_plane, ahead, want) in [
+            ("on the near plane", AREA_NEAR, AREA_NEAR, true),
+            ("past any far plane", AREA_NEAR, VERY_FAR, true),
+            ("inside the frame's own near plane", OTHER_NEAR, 0.5, false),
+            ("on the frame's own near plane", OTHER_NEAR, OTHER_NEAR, true),
+        ] {
+            let stage = Stage {
+                client: ONSCREEN_CLIENT,
+                near: near_plane,
+                ..Stage::default()
+            };
+            assert_eq!(
+                on_screen(&rig, &stage.frame(), Vec3::new(0.0, ahead, 0.0), [0.0; 2]),
+                want,
+                "{name}"
+            );
+        }
+    }
+
+    /// `AddWheelZoomIn` (0x007EDB60) and `AddWheelZoomOut` (0x007EDB90), from the explore mode's handlers of
+    /// `CameraZoomInMessage` (0x0070BD70) and `CameraZoomOutMessage` (0x0070BD90): a notch either way counts only
+    /// while input 0x17, the zoom-in key, is up, so a frame's mixed notches with the key down sum to nothing.
+    #[test]
+    fn handle_message_camera_zoom_out_message_0x0070bd90_gives_way_to_the_zoom_in_key() {
+        assert_eq!(crate::input::tables::NumberedInput::ControlCameraZoomIn as u8, 0x17);
+        for (name, notch, held, want) in [
+            ("in, the key up", 1, false, 1),
+            ("in, the key down", 1, true, 0),
+            ("out, the key up", -1, false, -1),
+            ("out, the key down", -1, true, 0),
+        ] {
+            assert_eq!(wheel_notch(notch, held), want, "{name}");
+        }
+        let mixed = |held| wheel_notch(1, held) + wheel_notch(-1, held) + wheel_notch(-1, held);
+        assert_eq!(mixed(false), -1);
+        assert_eq!(mixed(true), 0);
     }
 }
