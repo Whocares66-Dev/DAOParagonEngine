@@ -97,7 +97,7 @@ fn stores_keep_their_values() {
     assert_eq!(call(&mut w, store, 452, &[O(store)]), [I(90)]);
     assert_eq!(call(&mut w, store, 313, &[O(store)]), [I(90)]);
     let d = w.get(store).unwrap().store.as_ref().unwrap();
-    assert_eq!((d.markup, d.markdown), (150, 25));
+    assert_eq!((d.markup(), d.markdown()), (150, 25));
     // SetStoreMoney is the getter: the money pushed, nMoney left on the stack, nothing set.
     assert_eq!(call(&mut w, store, 449, &[O(store), I(500)]), [I(500), I(-1)]);
     assert_eq!(call(&mut w, store, 448, &[O(store)]), [I(-1)]);
@@ -10754,7 +10754,12 @@ fn read_entry_fields_0x00753710_serves_a_stores_stock() {
     };
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    crate::game::store::stock(&mut f, store, &template);
+    crate::game::store::load::load(
+        &mut f,
+        store,
+        Some(&template),
+        crate::game::store::load::Source::Area(&Default::default()),
+    );
     let held = w.get(store).unwrap().inventory.clone();
     assert_eq!(held.len(), 1);
     let i = w.get(held[0]).unwrap().item.as_ref().unwrap();
@@ -11135,7 +11140,7 @@ fn init_defaults_0x00752e90_a_new_item_has_no_owner() {
 fn init_defaults_0x00752e90_a_new_item_starts_with_its_flags_clear() {
     let i = ItemData::of(&ItemTemplate::default());
     assert!(!i.newly_acquired && !i.made && !i.damaged && !i.props.infinite);
-    assert_eq!(i.trade, 0);
+    assert_eq!(i.store_mark, crate::game::store::StoreMark::Unmarked);
 }
 
 /// `CCItem::InitDefaults` (0x00752E90): Cost (+0x5A8), BaseCost (+0x5B8), InvSubgroup (+0x5BC) and RecipeID (+0x670) start

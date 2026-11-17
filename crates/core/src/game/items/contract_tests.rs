@@ -331,7 +331,7 @@ fn a_removal_from_a_stack_splits_off_a_new_item_or_takes_the_whole() {
     let chest = g.chest();
     let arrows = g.create("arrows", chest, 5);
     let rune = g.loose("sword");
-    g.data(arrows).trade = 1;
+    g.data(arrows).store_mark = crate::game::store::StoreMark::Bought;
     g.data(arrows).props.properties = vec![1002];
     g.data(arrows).props.powers = vec![2];
     g.data(arrows).runes = vec![rune];
@@ -342,7 +342,11 @@ fn a_removal_from_a_stack_splits_off_a_new_item_or_takes_the_whole() {
     assert_eq!((count, g.stack(part), g.stack(arrows)), (2, 2, 3));
     let copy = g.w.get(part).unwrap();
     let data = copy.item.as_ref().unwrap();
-    assert_eq!(data.trade, 1, "the store mark is kept");
+    assert_eq!(
+        data.store_mark,
+        crate::game::store::StoreMark::Bought,
+        "the store mark is kept"
+    );
     assert_eq!(data.props.properties, [1002]);
     assert!(copy.locals.ints.is_empty(), "no script variables");
     assert!(data.runes.iter().all(|&r| r == OBJECT_INVALID), "no runes");
@@ -650,7 +654,10 @@ fn a_loaded_item_is_put_back_silently_with_its_saved_cost() {
     let item = g.with(|f| restore_item(f, hero, &saved, Holding::Pack)).unwrap();
     let data = g.data(item).clone();
     assert!(!data.newly_acquired);
-    assert_eq!((data.trade, data.value), (0, 77));
+    assert_eq!(
+        (data.store_mark, data.value),
+        (crate::game::store::StoreMark::Unmarked, 77)
+    );
     assert!(g.queued_added().is_empty());
     assert!(g.w.backpack(hero).contains(&item));
 }

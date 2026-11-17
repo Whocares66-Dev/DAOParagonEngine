@@ -1159,7 +1159,7 @@ mod tests {
     }
 
     /// A store goes into a save of Paragon's own and comes back as the engine's load gives it (#154): its money, marks
-    /// and max price as left, the buy lists added to the template's (each row once), its stock in place of the
+    /// and max price as left, the buy lists appended to the template's, its stock in place of the
     /// template's under the items' ids, an infinite item still so; save, JSON, load, save.
     #[test]
     fn a_store_round_trips() {
@@ -1179,14 +1179,16 @@ mod tests {
             area,
             Vec3::new(4.0, 5.0, 0.0).core(),
         );
-        world.get_mut(store).unwrap().store = Some(paragon_core::game::store::StoreData {
-            markup: 150,
-            markdown: 50,
-            gold: 400,
-            max_buy_price: 900,
-            will_not_buy: vec![5, 7],
-            will_only_buy: Vec::new(),
-        });
+        world.get_mut(store).unwrap().store = Some(paragon_core::game::store::Store::from_fields(
+            &paragon_core::game::store::StoreFields {
+                markup: Some(150),
+                markdown: Some(50),
+                money: Some(400),
+                max_buy_price: Some(900),
+                will_not_buy: vec![5, 7],
+                will_only_buy: Vec::new(),
+            },
+        ));
         let mut f = paragon_core::scripting::commands::Functions::new(&mut world);
         for (resref, stack, infinite) in [("gen_im_wep_sword", 1, false), ("gen_im_potion", 3, true)] {
             let item = paragon_core::game::items::saved::SavedItem {
@@ -1243,29 +1245,42 @@ mod tests {
             area2,
             paragon_core::math::Vec3::from_array(saved.position),
         );
-        again.get_mut(store2).unwrap().store = Some(paragon_core::game::store::StoreData {
-            will_not_buy: vec![5],
-            ..Default::default()
-        });
+        let template = paragon_core::game::store::StoreTemplate {
+            fields: paragon_core::game::store::StoreFields {
+                will_not_buy: vec![5],
+                ..Default::default()
+            },
+            items: Vec::new(),
+        };
         savegame::saved_objects::apply_store(
             &mut paragon_core::scripting::commands::Functions::new(&mut again),
             store2,
+            Some(&template),
             &saved,
         );
-        let d = again.get(store2).unwrap().store.clone().unwrap();
-        assert_eq!((d.markup, d.markdown, d.gold, d.max_buy_price), (150, 50, 400, 900));
-        assert_eq!(d.will_not_buy, [5, 7], "the template's row once, the save's added");
+        let d = again.get(store2).unwrap().store.clone().unwrap().fields();
+        assert_eq!(
+            (d.markup, d.markdown, d.money, d.max_buy_price),
+            (Some(150), Some(50), Some(400), Some(900))
+        );
+        assert_eq!(
+            d.will_not_buy,
+            [5, 5, 7],
+            "the template's row, then the save's appended (0x007EC0B0)"
+        );
         let second = capture(&again, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         let s2 = &second.areas.iter().find(|a| a.tag == "tst100ar").unwrap().stores[0];
         assert_eq!(s2.items, s.items, "the stock under the same ids");
+        assert_eq!((s2.markup, s2.markdown, s2.gold), (s.markup, s.markdown, s.gold));
         assert_eq!(
-            (s2.markup, s2.markdown, s2.gold, &s2.will_not_buy),
-            (s.markup, s.markdown, s.gold, &s.will_not_buy)
+            s2.will_not_buy,
+            [5, 5, 7],
+            "each load lists the template's rows once more"
         );
     }
 
     /// A store of `data` in an area, captured: its record, with `slots` set as a script's `SetMaxInventorySize` would.
-    fn captured_store(data: paragon_core::game::store::StoreData, slots: Option<i32>) -> SavedStore {
+    fn captured_store(data: paragon_core::game::store::StoreFields, slots: Option<i32>) -> SavedStore {
         let mut world = World::default();
         let area = world.add(
             ObjectType::Area,
@@ -1282,7 +1297,7 @@ mod tests {
             area,
             paragon_core::math::Vec3::ZERO,
         );
-        world.get_mut(store).unwrap().store = Some(data);
+        world.get_mut(store).unwrap().store = Some(paragon_core::game::store::Store::from_fields(&data));
         if let Some(slots) = slots {
             world.set_max_slots(store, slots);
         }
@@ -1296,9 +1311,9 @@ mod tests {
     #[test]
     fn store_save_to_struct_0x007eb510_writes_markdown_and_markup_apart() {
         let s = captured_store(
-            paragon_core::game::store::StoreData {
-                markup: 130,
-                markdown: 40,
+            paragon_core::game::store::StoreFields {
+                markup: Some(130),
+                markdown: Some(40),
                 ..Default::default()
             },
             None,
@@ -1310,18 +1325,18 @@ mod tests {
     #[test]
     fn store_save_to_struct_0x007eb510_writes_gold_and_max_buy_price_as_they_stand() {
         let s = captured_store(
-            paragon_core::game::store::StoreData {
-                gold: 250,
-                max_buy_price: -1,
+            paragon_core::game::store::StoreFields {
+                money: Some(250),
+                max_buy_price: Some(-1),
                 ..Default::default()
             },
             None,
         );
         assert_eq!((s.gold, s.max_buy_price), (Some(250), Some(-1)));
         let s = captured_store(
-            paragon_core::game::store::StoreData {
-                gold: -1,
-                max_buy_price: 75,
+            paragon_core::game::store::StoreFields {
+                money: Some(-1),
+                max_buy_price: Some(75),
                 ..Default::default()
             },
             None,
@@ -1334,7 +1349,7 @@ mod tests {
     #[test]
     fn store_save_to_struct_0x007eb510_writes_will_not_buy_whole_in_order() {
         let s = captured_store(
-            paragon_core::game::store::StoreData {
+            paragon_core::game::store::StoreFields {
                 will_not_buy: vec![9, 2, 5],
                 ..Default::default()
             },
@@ -1342,7 +1357,7 @@ mod tests {
         );
         assert_eq!(s.will_not_buy, [9, 2, 5]);
         assert!(s.will_only_buy.is_empty());
-        let s = captured_store(paragon_core::game::store::StoreData::default(), None);
+        let s = captured_store(paragon_core::game::store::StoreFields::default(), None);
         assert!(s.will_not_buy.is_empty());
     }
 
@@ -1350,7 +1365,7 @@ mod tests {
     #[test]
     fn store_save_to_struct_0x007eb510_writes_will_only_buy_apart() {
         let s = captured_store(
-            paragon_core::game::store::StoreData {
+            paragon_core::game::store::StoreFields {
                 will_not_buy: vec![1],
                 will_only_buy: vec![8, 3],
                 ..Default::default()
@@ -1365,9 +1380,9 @@ mod tests {
     /// 0x007CA840) after the stock: -1 for a store's (`Store::ReadFields` 0x007EBDD0), a script's limit where it set one.
     #[test]
     fn store_save_to_struct_0x007eb510_writes_the_repositorys_max_items() {
-        let s = captured_store(paragon_core::game::store::StoreData::default(), None);
+        let s = captured_store(paragon_core::game::store::StoreFields::default(), None);
         assert_eq!(s.max_items, Some(-1));
-        let s = captured_store(paragon_core::game::store::StoreData::default(), Some(20));
+        let s = captured_store(paragon_core::game::store::StoreFields::default(), Some(20));
         assert_eq!(s.max_items, Some(20));
     }
 
@@ -1513,7 +1528,7 @@ mod tests {
             area,
             Vec3::new(4.0, 5.0, 0.0).core(),
         );
-        world.get_mut(store).unwrap().store = Some(paragon_core::game::store::StoreData::default());
+        world.get_mut(store).unwrap().store = Some(paragon_core::game::store::Store::default());
         let mut f = paragon_core::scripting::commands::Functions::new(&mut world);
         let boots = paragon_core::game::items::saved::SavedItem {
             resref: "gen_im_arm_boo".into(),
@@ -1570,10 +1585,10 @@ mod tests {
             area2,
             paragon_core::math::Vec3::from_array(saved.position),
         );
-        again.get_mut(store2).unwrap().store = Some(paragon_core::game::store::StoreData::default());
         savegame::saved_objects::apply_store(
             &mut paragon_core::scripting::commands::Functions::new(&mut again),
             store2,
+            Some(&paragon_core::game::store::StoreTemplate::default()),
             &saved,
         );
         let item = again.get(saved.items[0].id).expect("the item under its id");

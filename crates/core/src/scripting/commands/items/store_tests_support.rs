@@ -2,7 +2,8 @@
 
 pub(crate) mod tests {
     use crate::game::items::ItemTemplate;
-    use crate::game::store::{StoreData, StoreStock, StoreTemplate, data, stack, stock};
+    use crate::game::store::load::{Source, load};
+    use crate::game::store::{StoreFields, StoreStock, StoreTemplate, get};
     use crate::math::Vec3;
     use crate::scripting::commands::Functions;
     use crate::world::World;
@@ -53,7 +54,7 @@ pub(crate) mod tests {
         let store = world.add(ObjectType::Store, "store", "store", area, Vec3::ZERO);
         world.get_mut(hero).unwrap().state.insert("money", 1000);
         let mut s = Scene { world, hero, store };
-        s.with(|f| stock(f, store, &template));
+        s.with(|f| load(f, store, Some(&template), Source::Area(&StoreFields::default())));
         s
     }
 
@@ -72,7 +73,10 @@ pub(crate) mod tests {
             self.world
                 .backpack(who)
                 .iter()
-                .map(|i| (self.world.get(*i).unwrap().resref.clone(), stack(&self.world, *i)))
+                .map(|i| {
+                    let o = self.world.get(*i).unwrap();
+                    (o.resref.clone(), o.item.as_ref().map_or(1, |d| d.stack.max(1)))
+                })
                 .collect()
         }
 
@@ -81,19 +85,20 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn gold(&self) -> i32 {
-            data(&self.world, self.store).unwrap().gold
+            get(&self.world, self.store).unwrap().money()
         }
     }
 
-    pub(crate) fn stock_of(items: &[(&str, i32, bool)], tweak: impl FnOnce(&mut StoreData)) -> StoreTemplate {
-        let mut data = StoreData {
-            markup: 150,
-            markdown: 25,
+    /// A template of the given stock (template, stack, endless) selling at 150 percent and buying at 25, `tweak` over it.
+    pub(crate) fn stock_of(items: &[(&str, i32, bool)], tweak: impl FnOnce(&mut StoreFields)) -> StoreTemplate {
+        let mut fields = StoreFields {
+            markup: Some(150),
+            markdown: Some(25),
             ..Default::default()
         };
-        tweak(&mut data);
+        tweak(&mut fields);
         StoreTemplate {
-            data,
+            fields,
             items: items
                 .iter()
                 .map(|(r, s, i)| StoreStock {
