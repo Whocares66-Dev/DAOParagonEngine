@@ -1798,6 +1798,22 @@ mod tests {
         assert!((late - KEYS[1]).abs() < 1e-6, "{late}");
     }
 
+    /// `ActionDrawWeapon::Reset` (0x007D1260): slot 3 is attached by the sheathed column 0x7083F7D4 (PUSH at 0x007D1261), so
+    /// the main hand comes back undrawn.
+    #[test]
+    fn action_draw_weapon_reset_0x007d1260_sheathes_the_main_hand() {
+        let (main, _) = action_draw_weapon_reset();
+        assert!(!main);
+    }
+
+    /// `ActionDrawWeapon::Reset` (0x007D1260): slot 4 is attached by the sheathed column 0xA4C2C80B (PUSH at 0x007D126F), by
+    /// its own call, so the off hand comes back undrawn too.
+    #[test]
+    fn action_draw_weapon_reset_0x007d1260_sheathes_the_off_hand() {
+        let (_, off) = action_draw_weapon_reset();
+        assert!(!off);
+    }
+
     /// The teardown's `Actor::Reset` (0x007D8920, slot +0x8 at 0x007D8A91) runs `ActionDrawWeapon::Reset` (0x007D1260): a
     /// creature the conversation keeps bound between two line cuts holds its weapons sheathed, whatever the last cut drew,
     /// while the cut playing keeps its own asks.
