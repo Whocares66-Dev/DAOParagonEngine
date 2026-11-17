@@ -509,7 +509,7 @@ mod tests {
             crate::movement::walk::WalkPlugin,
             crate::creature::tilt::TiltPlugin,
             crate::creature::root_motion::RootMotionPlugin,
-            crate::creature::node_events::NodeEventsPlugin,
+            crate::creature::clip_events::ClipEventsPlugin,
             crate::camera::GameCameraPlugin,
             // The aim and effect systems run in the full schedule, which must have no ordering cycle.
             crate::input::aim::AimPlugin,

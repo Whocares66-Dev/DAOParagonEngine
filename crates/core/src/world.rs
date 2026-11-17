@@ -139,6 +139,8 @@ pub struct World {
     dialog_deactivated: Vec<u32>,
     /// `ClientAIMaster`'s id list (app+0xC4): the objects set visible and not yet faded out, in the order each was put on it.
     visible_order: Vec<u32>,
+    /// The clip events raised and not yet handed out (`Animation::AnimationManager`'s list; animation/clip_events.rs).
+    pub clip_events: crate::animation::clip_events::ClipEvents,
     /// The objects a script placed or turned (SetPosition, SetLocation, SetFacing,
     /// SetOrientation, SetFacingPosition, SetFacingObject) since the host last took them, so it
     /// moves what shows them to the script's place and facing instead of reading its own back.
@@ -573,6 +575,7 @@ impl Default for World {
             conversation_globals: Default::default(),
             dialog_deactivated: Vec::new(),
             visible_order: Vec::new(),
+            clip_events: Default::default(),
             placed: Vec::new(),
             shown_on: Vec::new(),
             visible_changed: Vec::new(),

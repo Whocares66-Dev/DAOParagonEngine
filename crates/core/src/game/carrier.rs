@@ -169,9 +169,11 @@ pub(crate) mod recorded {
         pub handed_back: Option<(bool, Option<(f32, i32)>)>,
         /// What `AnimationStepLength` answers for the creature's rows, milliseconds.
         pub step_ms: i32,
-        /// The swing clips' events, by row.
-        pub swing_events: HashMap<i32, crate::game::swing::SwingEvents>,
-        pub evaded: Vec<u32>,
+        /// The marks of its clips, by row: seconds into the clip, the event's number in the clip's file, its text.
+        pub marks: HashMap<i32, Vec<(f32, u32, &'static str)>>,
+        /// The row it last played with [`crate::game::swing::carry_out::AttackHost::play_at`], when it began and at what
+        /// speed: the playhead whose marks a stage raises.
+        pub playing: Option<(i32, f32, f32)>,
         pub lunges: Vec<Vec3>,
         pub placed: Vec<(i32, f32, crate::game::sync::Placement)>,
         pub held: Vec<u32>,
@@ -207,6 +209,7 @@ pub(crate) mod recorded {
         fn play(&mut self, row: i32, _repeat: bool, _blend: Blend) {
             self.asked.push("play");
             self.played.push(row);
+            self.playing = Some((row, self.now, 1.0));
         }
         fn overlay_stance(&mut self, _world: &mut World, _object: u32, _drawn: bool) {
             self.asked.push("overlay_stance");

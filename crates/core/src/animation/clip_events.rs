@@ -1,0 +1,348 @@
+//! A playing clip's events reach the game.
+//!
+//! An animation clip carries marks along its length: the frame a sword lands, the frame a head comes off, the frame a
+//! hood is hidden, the frame the game slows for a kill. The game does not work out beforehand when these fall. It
+//! waits for the picture: when a creature's playhead crosses a mark, the creature hears of it in its next update, and
+//! that is when the blow is struck, the blood is spilt, the node is hidden. A clip that is cut short, slowed, or not
+//! played at all strikes late, or never.
+//!
+//! What this holds: [`ClipEvents`], on the world: the events raised and not yet handed out, in the order they were
+//! raised, each with its owner.
+//!
+//! What happens, in order:
+//! 1. After a frame's update the body moves its playheads and raises one [`ClipEvent`] for each mark crossed
+//!    ([`ClipEvents::raise`]). An event is therefore a frame old when it is heard.
+//! 2. In the next frame's client pass ([`hand_out_clip_events`]), before any creature moves or steps its commands:
+//!    nothing happens while the world's clocks are stopped, and the events wait. Else each object on the shown list,
+//!    in the list's order, is handed its own events in the order raised ([`hand_out_to`]).
+//! 3. A creature's event goes through the creature's readers in a fixed order (`creature_hears`): first the reader
+//!    of its kind (`creature_reader`: the blow, the evade, the blood, the tie to a partner, the controller, a node
+//!    hidden or shown); then the movement's animation, which takes its own kinds from any clip; last, where no
+//!    creature's reader took it, the reader every object has (`object_reader`: the game's speed, a visual effect
+//!    played once). Any other object's event goes to that last reader alone.
+//! 4. What nobody took by the end of the pass is dropped: the owner was not shown, so it never hears it.
+//!
+//! In the exe: the list is `Animation::AnimationManager`'s (`AddEvent` 0x0080EFF0 from the animation task's sweep of
+//! each playing clip, `ModelAnimation::SweepEvents` 0x00815990; `TakeEventsFor` 0x0080F380; `ClearEvents` 0x0080E3A0).
+//! The pass is `ClientAIMaster::Update` 0x0064A2D0, which calls each listed object's client update
+//! (`CCCreature::AIUpdate` 0x006BD4D0) and that `CCObject::DispatchAnimationEvents` 0x0069A600; the creature's
+//! readers are the switch of `CCCreature::OnAnimationEvent` 0x006C0BF0, the object's `CCObject::OnAnimationEvent`
+//! 0x00694EE0.
+//!
+//! Two departures in shape. The exe hands an object's events out at the head of that object's own client update,
+//! between the movement of the object before it on the list and its own; here every listed object's events are
+//! handed out before any object moves, as the host's frame runs its passes one after another. And the event's sound
+//! (`CCCreature::PlayAnimationEventSound` 0x006B6290, called for every event after the reader of its kind) is not
+//! handed through here: it changes nothing the game reads, so the body plays it from the mark itself.
+//!
+//! Kinds whose readers stand elsewhere, each with its reason, are named on [`ClipEventKind`].
+
+use crate::game::combat::attack::swing::on_anim_event_attack_impact;
+use crate::game::combat::attack::swing::on_attack_impact_reaction_event;
+use crate::scripting::commands::Functions;
+use crate::world::state::object::ObjectType;
+use std::sync::Arc;
+
+/// What a mark on a clip is for: its row of events.gda, the number a clip's `.evt` file holds for it. The number is
+/// turned into a kind as the event is raised ([`ClipEventKind::of`]) and back only for the body's own readers
+/// ([`ClipEventKind::id`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipEventKind {
+    /// 1: a swing's blow lands.
+    AttackImpact,
+    /// 2: the moment a swing's target may evade a miss.
+    AttackImpactReaction,
+    /// 3 to 6: a weapon moves between its hand and its back as it is drawn or sheathed (`OnEquipAnimationEvent`
+    /// 0x006AAC00). Not handed out here: the body's pass over a draw or a sheathing under way raises them at the
+    /// marks' times to `world/creature/drawn_weapons.rs` `equip_animation_event`; they join the hand-out with the
+    /// weapons' own half of the reshape.
+    WeaponMoves(u32),
+    /// 7: an ability's impact (`RaiseAbilityImpact` 0x006AF430). Not handed out here: the use of an ability raises its
+    /// impact itself, at the mark's time read from the clip's file (`game/cast/use_ability.rs`), because it also
+    /// strikes from a cast row the creature has no clip loaded for.
+    AbilityImpact,
+    /// 8: a number kept on the creature (its +0xCF4, 0x006C0C6B). Not handed out here: no code of ours reads the
+    /// number.
+    StoredNumber,
+    /// 9 and 10: a projectile is made in the hand, and leaves it (`OnAnimEventProjectileLoad` 0x006B6F60,
+    /// `RaiseProjectileLaunched` 0x006AFA40). Not handed out here: a shot and a use plan both from the marks' times
+    /// (`game/swing.rs` `plan_shot`), with the projectile's flight.
+    ProjectileLoad,
+    ProjectileLaunch,
+    /// 11 and 13: a one-shot clip begins to blend out, and is done. The animation task makes these, no clip's file
+    /// holds them; the body's player reports them to `game/performing.rs` (`on_anim_event_blend_start`,
+    /// `on_anim_event_animation_done`) as its clips end, and raises none here.
+    BlendStart,
+    AnimationDone,
+    /// 16: an emitter is detonated (`OnAnimEventDetonateEmitter` 0x006958A0). Not handed out here: it only draws.
+    DetonateEmitter,
+    /// 21: a blocked weapon's spark (`OnAnimEventWeaponBlocked` 0x006A5B70). Not handed out here: the reader has no
+    /// port yet.
+    WeaponBlocked,
+    /// 23 and 24: a start clip locks and unlocks the movement's animation; 25: a clip names the stop clip to play next;
+    /// 26: a clip sets the phase the walk and run loops restart at. The movement's animation takes these
+    /// (`MovementAnimController::OnAnimEvent` 0x00A6BFA0).
+    MovementLock,
+    MovementUnlock,
+    MovementSetTransition,
+    MovementSetOffset,
+    /// 28: the creature loses its head.
+    Decapitate,
+    /// 29: the blood of a decapitation.
+    DecapitateBlood,
+    /// 30: the blood of a deathblow.
+    DeathblowDamage,
+    /// 31 and 32: a deathblow's attack row and the victim's death row played (`OnDeathblowAttackEvent` 0x006AABB0,
+    /// `OnAnimEventDeathblowDieMerge` 0x006BFC80). Not handed out here: the readers have no port yet.
+    DeathblowAttack,
+    DeathblowDieMerge,
+    /// 33: the game's speed, a deathblow's slow motion.
+    GameSpeed,
+    /// 34 and 37: a creature tied to a partner is drawn to the partner's attach point, the victim's end and the
+    /// attacker's.
+    VictimAttach,
+    AttackerAttach,
+    /// 35: the creature's controller stops meeting others (`DisableControllerCollision` 0x006A0DF0). Not handed out
+    /// here: a death's play and a flight time it from the clip's file (the flight as the exe's own sub-action does,
+    /// `CSSubActionHandler::Fly` 0x007A2B60) and call `ai/movement.rs` `disable_controller_collision`.
+    ControllerOff,
+    /// 36: the creature's controller meets others again.
+    ControllerOn,
+    /// 38: a visual effect played once.
+    VfxInstant,
+    /// 39 and 40: a node of the model is hidden, and shown.
+    HideNode,
+    ShowNode,
+    /// Any other row: a footstep, a voice, a sound alone.
+    Other(u32),
+}
+
+impl ClipEventKind {
+    /// The kind of a clip file's event number.
+    pub fn of(id: u32) -> Self {
+        match id {
+            1 => Self::AttackImpact,
+            2 => Self::AttackImpactReaction,
+            3..=6 => Self::WeaponMoves(id),
+            7 => Self::AbilityImpact,
+            8 => Self::StoredNumber,
+            9 => Self::ProjectileLoad,
+            10 => Self::ProjectileLaunch,
+            11 => Self::BlendStart,
+            13 => Self::AnimationDone,
+            16 => Self::DetonateEmitter,
+            21 => Self::WeaponBlocked,
+            23 => Self::MovementLock,
+            24 => Self::MovementUnlock,
+            25 => Self::MovementSetTransition,
+            26 => Self::MovementSetOffset,
+            28 => Self::Decapitate,
+            29 => Self::DecapitateBlood,
+            30 => Self::DeathblowDamage,
+            31 => Self::DeathblowAttack,
+            32 => Self::DeathblowDieMerge,
+            33 => Self::GameSpeed,
+            34 => Self::VictimAttach,
+            35 => Self::ControllerOff,
+            36 => Self::ControllerOn,
+            37 => Self::AttackerAttach,
+            38 => Self::VfxInstant,
+            39 => Self::HideNode,
+            40 => Self::ShowNode,
+            other => Self::Other(other),
+        }
+    }
+
+    /// The clip file's number for the kind.
+    pub fn id(self) -> u32 {
+        match self {
+            Self::AttackImpact => 1,
+            Self::AttackImpactReaction => 2,
+            Self::WeaponMoves(id) | Self::Other(id) => id,
+            Self::AbilityImpact => 7,
+            Self::StoredNumber => 8,
+            Self::ProjectileLoad => 9,
+            Self::ProjectileLaunch => 10,
+            Self::BlendStart => 11,
+            Self::AnimationDone => 13,
+            Self::DetonateEmitter => 16,
+            Self::WeaponBlocked => 21,
+            Self::MovementLock => 23,
+            Self::MovementUnlock => 24,
+            Self::MovementSetTransition => 25,
+            Self::MovementSetOffset => 26,
+            Self::Decapitate => 28,
+            Self::DecapitateBlood => 29,
+            Self::DeathblowDamage => 30,
+            Self::DeathblowAttack => 31,
+            Self::DeathblowDieMerge => 32,
+            Self::GameSpeed => 33,
+            Self::VictimAttach => 34,
+            Self::ControllerOff => 35,
+            Self::ControllerOn => 36,
+            Self::AttackerAttach => 37,
+            Self::VfxInstant => 38,
+            Self::HideNode => 39,
+            Self::ShowNode => 40,
+        }
+    }
+}
+
+/// One mark crossed by a playhead (the exe's `AnimationEvent` record: its id at +0, its owner at +0x14, the clip's
+/// name at +0x18, its string at +0x1C).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClipEvent {
+    /// The object whose clip it is.
+    pub owner: u32,
+    pub kind: ClipEventKind,
+    /// The file of the clip that raised it: the movement's animation tells its own clips by it.
+    pub clip: Arc<str>,
+    /// The mark's text: a hand, a rate, a node's name, a row, by its kind.
+    pub text: String,
+}
+
+/// The events raised and not yet handed out, in the order raised (`AnimationManager`'s list).
+#[derive(Debug, Default)]
+pub struct ClipEvents {
+    raised: Vec<ClipEvent>,
+}
+
+impl ClipEvents {
+    /// A playhead crossed a mark (`AddEvent` 0x0080EFF0): the event joins the end of the list.
+    pub fn raise(&mut self, event: ClipEvent) {
+        self.raised.push(event);
+    }
+
+    /// How many events wait to be handed out.
+    pub fn waiting(&self) -> usize {
+        self.raised.len()
+    }
+
+    /// One owner's events taken off the list, in the order raised (`TakeEventsFor` 0x0080F380).
+    fn take_for(&mut self, owner: u32) -> Vec<ClipEvent> {
+        let (taken, left) = std::mem::take(&mut self.raised)
+            .into_iter()
+            .partition(|e| e.owner == owner);
+        self.raised = left;
+        taken
+    }
+
+    /// What nobody took is dropped (`ClearEvents` 0x0080E3A0, the pass's call at 0x0064A4A1).
+    fn drop_untaken(&mut self) {
+        self.raised.clear();
+    }
+}
+
+/// What the hand-out asks of the creature's body: the readers that only draw, and the two that end in the body's own
+/// state (a target's evade, the movement's animation).
+pub trait ClipEventBody {
+    /// A node of the object's model, by its name in any letter case, is hidden or shown
+    /// (`CCCreature::OnHideShowNodeEvent` 0x006A05C0); a name the model lacks does nothing.
+    fn show_node(&mut self, object: u32, node: &str, shown: bool);
+    /// A head part's node is hidden or shown as a decapitation leaves it (the node lookup of
+    /// `CAppearance::UpdateHeadPartVisibility` 0x006A6B90); whether the model has the node.
+    fn set_head_node(&mut self, object: u32, node: &str, hidden: bool) -> bool;
+    /// `attacker`'s swing reached its reaction mark with a miss at `target`, who may evade
+    /// (`CCCreature::PlayMissEvadeReaction` 0x006AAE20, `game/performing.rs` `play_miss_evade_reaction`, which asks
+    /// the target's own clips and attack).
+    fn evade(&mut self, attacker: u32, target: u32);
+    /// An event for the creature's movement animation, which picks its own kinds out of every event
+    /// (`MovementAnimController::OnAnimEvent` 0x00A6BFA0); only a creature drawn is told.
+    fn movement_animation_hears(&mut self, event: &ClipEvent);
+    /// A line for the script trace.
+    fn say(&mut self, line: String);
+}
+
+/// The client pass's hand-out of the frame (`ClientAIMaster::Update` 0x0064A2D0): while the world's clocks are
+/// stopped nothing is handed out and nothing dropped (the paused branch returns first, 0x0064A30B); else each object
+/// on the shown list hears its events, and what is left is dropped (0x0064A4A1).
+pub fn hand_out_clip_events(f: &mut Functions<'_>, body: &mut dyn ClipEventBody) {
+    if f.world.client_update_held() {
+        return;
+    }
+    for object in f.world.visible_order().to_vec() {
+        hand_out_to(f, body, object);
+    }
+    f.world.clip_events.drop_untaken();
+}
+
+/// One object's events handed to it in the order raised, each once (`CCObject::DispatchAnimationEvents` 0x0069A600).
+/// A creature has its own readers; any other object the one every object has. A placeable's own
+/// (`CCPlaceable::OnAnimationEvent` 0x0074C360: a door's moving byte at its clip's end) is not ported here: the body
+/// raises no event of a placeable's clip, and a door's end is told to `world/objects/placeables.rs` by its opener.
+pub fn hand_out_to(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, object: u32) {
+    let is_creature = f.world.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
+    for event in f.world.clip_events.take_for(object) {
+        if is_creature {
+            creature_hears(f, body, &event);
+        } else {
+            object_reader(f, &event);
+        }
+    }
+}
+
+/// One event through a creature's readers, in the exe's order (`CCCreature::OnAnimationEvent` 0x006C0BF0): the
+/// reader of its kind, then the movement's animation (`ForwardAnimationEventToMovementController` 0x006A05B0, which
+/// tells only a creature drawn: `MovementController::OnAnimEvent` 0x00A631F0), then the object's reader where no
+/// creature's reader took it (0x006C0D2E).
+fn creature_hears(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &ClipEvent) {
+    let taken = creature_reader(f, body, event);
+    if crate::ai::movement::on_anim_event(f.world, event.owner) {
+        body.movement_animation_hears(event);
+    }
+    if !taken {
+        object_reader(f, event);
+    }
+}
+
+/// The creature's reader for an event's kind (the switch at 0x006C0C3E); whether one took it. A reader's own answer
+/// is not kept apart from "taken": the object's reader has no case for a kind a creature's reader has.
+fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &ClipEvent) -> bool {
+    let (creature, text) = (event.owner, event.text.as_str());
+    match event.kind {
+        ClipEventKind::AttackImpact => {
+            if let Some((target, result)) = on_anim_event_attack_impact(f, creature, text) {
+                let now = f.world.now;
+                body.say(format!("{now:.2} s: object {creature} strikes {target}: {result}"));
+            }
+        }
+        ClipEventKind::AttackImpactReaction => {
+            if let Some(target) = on_attack_impact_reaction_event(f.world, creature, text) {
+                body.evade(creature, target);
+            }
+        }
+        ClipEventKind::Decapitate => {
+            // `CCCreature::OnDecapitateEvent` 0x006AAC20.
+            crate::animation::character::on_decapitate_event(f.world, creature, |node, hidden| {
+                body.set_head_node(creature, node, hidden)
+            });
+        }
+        // The effects' readers (`OnAnimEventDecapitateVFX` 0x006A5C10, `OnAnimEventDeathblowDamage` 0x006A62F0).
+        ClipEventKind::DecapitateBlood => crate::game::effects::on_anim_event_decapitate_vfx(f, creature),
+        ClipEventKind::DeathblowDamage => crate::game::effects::on_anim_event_deathblow_damage(f, creature, text),
+        ClipEventKind::VictimAttach | ClipEventKind::AttackerAttach => {
+            // `CCCreature::OnAttachPointEvent` 0x0069E5B0.
+            let kind = event.kind.id() as i32;
+            crate::animation::sync_align::on_attach_point_event(f.world, creature, kind, text);
+        }
+        // `EnableControllerCollision` 0x006A0E10.
+        ClipEventKind::ControllerOn => crate::ai::movement::enable_controller_collision(f.world, creature),
+        ClipEventKind::HideNode => body.show_node(creature, text.trim(), false),
+        ClipEventKind::ShowNode => body.show_node(creature, text.trim(), true),
+        _ => return false,
+    }
+    true
+}
+
+/// The reader every object has (`CCObject::OnAnimationEvent` 0x00694EE0); whether it took the event.
+fn object_reader(f: &mut Functions<'_>, event: &ClipEvent) -> bool {
+    let (object, text) = (event.owner, event.text.as_str());
+    match event.kind {
+        // `CCObject::OnAnimEventGameSpeed` 0x00696D20.
+        ClipEventKind::GameSpeed => f.world.interface.time_scale.animation_event(text, object),
+        // `CCObject::OnAnimEventVFXInstant` 0x00696DE0.
+        ClipEventKind::VfxInstant => f.anim_event_vfx_instant(object, text),
+        _ => return false,
+    }
+    true
+}

@@ -5,6 +5,7 @@ use crate::game::combat::attack::COMMAND_PENDING;
 use crate::game::combat::attack::FAILED;
 use crate::game::combat::attack::RESULT_DEATHBLOW;
 use crate::game::combat::attack::TARGET_DESTROYED;
+use crate::game::combat::attack::combat_data::Hand;
 use crate::game::combat::attack::combat_data::Swing;
 use crate::game::combat::attack::line_of_sight::attack_sight_ray;
 use crate::game::combat::attack::reach::in_striking_reach;
@@ -32,6 +33,41 @@ pub fn swing_is_main_hand(event_text: &str) -> bool {
 /// Eluvian, 13 of 25 swings with an impact).
 pub fn impact_hand(event_text: &str) -> usize {
     usize::from(event_text.contains("Left"))
+}
+
+/// The reader of a clip's AttackImpact event (`CCCreature::OnAnimEventAttackImpact` 0x006A6230, then
+/// `CCCreature::RaiseAttackImpact` 0x006A6080): the blow of the hand the event is for ([`impact_hand`]) is struck with
+/// that hand's record as it stands now. A record with no result raises nothing (0x006A60AC): no swing is under way,
+/// the swing's result was forced, or the command has ended and reset it. Else ATTACK_IMPACT goes to the attacker's
+/// script with the record's result, target and damage effect ([`attack_impact`]), and a blow that is not a miss raises
+/// the on-hit events of the attacker's weapon, the off hand's where the event's text has "|Left"
+/// ([`swing_is_main_hand`]), and of the struck creature's chest (`item_props::landed_blow`). The record's target and
+/// result where a blow was raised.
+pub fn on_anim_event_attack_impact(f: &mut Functions<'_>, attacker: u32, event_text: &str) -> Option<(u32, i32)> {
+    let hand = impact_hand(event_text);
+    let record = f.world.get(attacker).map(|o| o.creature.attack.hands[hand])?;
+    if record.result == 0 {
+        return None;
+    }
+    let mut blow = Swing {
+        hands: [Hand::default(); 2],
+        duration: None,
+        aim_loop: None,
+        left: !swing_is_main_hand(event_text),
+    };
+    blow.hands[hand] = record;
+    attack_impact(f.world, attacker, record.target, &blow);
+    crate::game::items::item_props::landed_blow(f, attacker, record.target, &blow, false);
+    Some((record.target, record.result))
+}
+
+/// The reader of a clip's AttackImpactReaction event (`CCCreature::OnAttackImpactReactionEvent` 0x006AB040): the
+/// record of the hand the event is for, as it stands now, is handed to the target's evade
+/// (`CCCreature::PlayMissEvadeReaction` 0x006AAE20, `game/performing.rs`), which is for a miss alone. The target that
+/// may evade.
+pub fn on_attack_impact_reaction_event(world: &World, attacker: u32, event_text: &str) -> Option<u32> {
+    let record = world.get(attacker)?.creature.attack.hands[impact_hand(event_text)];
+    (record.result == crate::game::combat::attack::RESULT_MISS).then_some(record.target)
 }
 
 /// `Commands::AttackEnd` (0x00746B30): the pause is played (row 1 through the creature's slot 44) only where the command's status
@@ -1473,13 +1509,15 @@ mod tests {
 /// the melee ring's claim (`CCCreature::MeleeRingSpot` 0x006A8EE0).
 #[cfg(test)]
 mod combat_tests {
+    use crate::game::combat::attack::ATTACK_IMPACT;
     use crate::game::combat::attack::FAILED;
+    use crate::game::combat::attack::RESULT_MISS;
     use crate::game::combat::attack::combat_data::Hand;
-    use crate::game::combat::attack::combat_data::Swing;
     use crate::game::combat::attack::swing::LEFT_SWING;
     use crate::game::combat::attack::swing::attack_end;
-    use crate::game::combat::attack::swing::attack_impact;
     use crate::game::combat::attack::swing::impact_hand;
+    use crate::game::combat::attack::swing::on_anim_event_attack_impact;
+    use crate::game::combat::attack::swing::on_attack_impact_reaction_event;
     use crate::game::combat::attack::swing::swing_is_main_hand;
     use crate::game::combat::attack::swing::swing_run_failure;
     use crate::game::combat::attack::tests_support::Tables;
@@ -1554,101 +1592,128 @@ mod combat_tests {
         assert!(crate::game::combat::attack::swing::swing_is_main_hand("|LEFT"));
     }
 
-    /// `RaiseAttackImpact` (0x006A6080) takes the on-hit weapon by `SwingIsMainHand` of the impact event (0x006A61A1, slot 1 for
-    /// false), not by the hand `OnAnimEventAttackImpact` (0x006A6230) picks with "Left": an event "Left" with no bar raises the
-    /// off hand's record yet strikes with the main hand's item; "|Left" with the off hand's; a plain one with the main hand's.
-    #[test]
-    fn swing_is_main_hand_0x0069e690_picks_the_on_hit_weapon_apart_from_the_hand() {
-        use crate::game::swing::{SwingEvents, swing_impacts};
-        let events = SwingEvents::of([(1, 0.2, "Left"), (1, 0.4, "|Left"), (1, 0.6, "")]);
-        let impacts = swing_impacts(Some(&events), 0.0, 1.0, 1.0);
-        let got: Vec<(Option<usize>, bool)> = impacts.iter().map(|i| (i.hand, i.main_hand)).collect();
-        assert_eq!(got, [(Some(1), true), (Some(1), false), (Some(0), true)]);
-        // A clip whose events cannot be read strikes once, the main hand's.
-        let unread = swing_impacts(None, 0.0, 1.0, 1.0);
-        assert!(unread[0].main_hand);
-    }
+    /// The main hand's and the off hand's results and damage effects in [`both_hands`].
+    const MAIN: (i32, i32) = (1, 3);
+    const OFF: (i32, i32) = (2, 4);
 
-    /// A swing whose two hands both attack, main hand result 1 and off hand result 2, at target 7.
-    fn both_hands() -> Swing {
-        Swing {
-            hands: [
-                Hand {
-                    result: 1,
-                    target: 7,
-                    effect: 3,
-                },
-                Hand {
-                    result: 2,
-                    target: 7,
-                    effect: 4,
-                },
-            ],
-            ..Swing::default()
-        }
-    }
-
-    /// `CCCreature::OnAnimEventAttackImpact` 0x006A6230: "Left" anywhere in the event's string (`ECString::Find` from 0 not
-    /// -1, 0x006A6292) raises the off hand's record (0x006A0170) alone.
-    #[test]
-    fn on_anim_event_attack_impact_0x006a6230_left_raises_the_off_hands_record() {
-        for text in ["Left", "|Left", "dw Left swing", "xLeftx"] {
-            assert_eq!(impact_hand(text), 1, "{text:?}");
-            let blow = both_hands().of_hand(impact_hand(text));
-            assert_eq!((blow.hands[0].result, blow.hands[1].result), (0, 2), "{text:?}");
-        }
-    }
-
-    /// An event without "Left" raises the main hand's record (0x006A0160) alone.
-    #[test]
-    fn on_anim_event_attack_impact_0x006a6230_without_left_raises_the_main_hands_record() {
-        for text in ["", "Right", "|Lef", "impact"] {
-            assert_eq!(impact_hand(text), 0, "{text:?}");
-            let blow = both_hands().of_hand(impact_hand(text));
-            assert_eq!((blow.hands[0].result, blow.hands[1].result), (1, 0), "{text:?}");
-        }
-    }
-
-    /// The find is case-sensitive: "left" and "LEFT" are not "Left", the main hand's.
-    #[test]
-    fn on_anim_event_attack_impact_0x006a6230_the_find_is_case_sensitive() {
-        assert_eq!(impact_hand("left"), 0);
-        assert_eq!(impact_hand("|left"), 0);
-        assert_eq!(impact_hand("LEFT"), 0);
-    }
-
-    /// The hand ("Left", 0x006A6230) and the on-hit weapon ([`LEFT_SWING`], `SwingIsMainHand` 0x0069E690 from
-    /// `RaiseAttackImpact`) are two tests: "Left" without the bar raises the off hand's record with the main hand's weapon;
-    /// "|Left" the off hand's record with the off hand's weapon.
-    #[test]
-    fn on_anim_event_attack_impact_0x006a6230_picks_the_hand_apart_from_the_weapon() {
-        assert_eq!((impact_hand("Left"), swing_is_main_hand("Left")), (1, true));
-        assert_eq!((impact_hand(LEFT_SWING), swing_is_main_hand(LEFT_SWING)), (1, false));
-        assert_eq!((impact_hand(""), swing_is_main_hand("")), (0, true));
-        let events = crate::game::swing::SwingEvents::of([(1, 0.2, "Left"), (1, 0.4, LEFT_SWING)]);
-        let impacts = crate::game::swing::swing_impacts(Some(&events), 0.0, 1.0, 1.0);
-        let got: Vec<_> = impacts.iter().map(|i| (i.hand, i.main_hand)).collect();
-        assert_eq!(got, [(Some(1), true), (Some(1), false)]);
-    }
-
-    /// The picked hand's own record strikes: a creature with nothing in its off hand (result 0 there) raises nothing at a
-    /// "|Left" impact, though its main hand attacks; the main hand's empty record likewise at a plain one.
-    #[test]
-    fn on_anim_event_attack_impact_0x006a6230_an_empty_picked_record_raises_nothing() {
-        let mut main_only = both_hands();
-        main_only.hands[1] = Hand::default();
-        let blow = main_only.of_hand(impact_hand(LEFT_SWING));
-        assert!(blow.hands.iter().all(|h| h.result == 0), "{blow:?}");
+    /// A world with an attacker whose two hands both attack a target, the main hand's record [`MAIN`] and the off
+    /// hand's [`OFF`]: the attacker, then the target.
+    fn both_hands() -> (World, u32, u32) {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let attacker = world.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
+        let target = world.add(ObjectType::Creature, "t", "", area, Vec3::X);
+        let hand = |(result, effect): (i32, i32)| Hand { result, target, effect };
+        world.get_mut(attacker).unwrap().creature.attack.hands = [hand(MAIN), hand(OFF)];
         world.take_due_events_for_test();
-        attack_impact(&mut world, attacker, 7, &blow);
-        assert_eq!(world.waiting(), 0);
-        let mut off_only = both_hands();
-        off_only.hands[0] = Hand::default();
-        let blow = off_only.of_hand(impact_hand(""));
-        attack_impact(&mut world, attacker, 7, &blow);
-        assert_eq!(world.waiting(), 0);
+        (world, attacker, target)
+    }
+
+    /// The attacker's clip reaches an AttackImpact event with `text`: the ATTACK_IMPACT events raised, each as its
+    /// target, result and damage effect.
+    fn impact_event(world: &mut World, attacker: u32, text: &str) -> Vec<(u32, i32, i32)> {
+        let mut f = Functions::new(world);
+        on_anim_event_attack_impact(&mut f, attacker, text);
+        std::iter::from_fn(|| world.next_given_to())
+            .map(|(_, q)| q.event)
+            .filter(|e| e.kind == ATTACK_IMPACT)
+            .map(|e| (e.target, e.ints[0], e.ints[1]))
+            .collect()
+    }
+
+    /// `CCCreature::OnAnimEventAttackImpact` 0x006A6230: "Left" anywhere in the event's string (`ECString::Find` from 0
+    /// not -1, 0x006A6292) raises the off hand's record (0x006A0170) alone.
+    #[test]
+    fn an_impact_event_naming_left_strikes_with_the_off_hands_record() {
+        for text in ["Left", "|Left", "dw Left swing", "xLeftx"] {
+            let (mut world, attacker, target) = both_hands();
+            assert_eq!(
+                impact_event(&mut world, attacker, text),
+                [(target, OFF.0, OFF.1)],
+                "{text:?}"
+            );
+        }
+    }
+
+    /// An event without "Left" raises the main hand's record (0x006A0160) alone; the find is case-sensitive, so "left"
+    /// and "LEFT" are the main hand's too.
+    #[test]
+    fn an_impact_event_without_left_strikes_with_the_main_hands_record() {
+        for text in ["", "Right", "|Lef", "impact", "left", "|left", "LEFT"] {
+            let (mut world, attacker, target) = both_hands();
+            assert_eq!(
+                impact_event(&mut world, attacker, text),
+                [(target, MAIN.0, MAIN.1)],
+                "{text:?}"
+            );
+        }
+    }
+
+    /// The hand ("Left", 0x006A6230) and the on-hit weapon ([`LEFT_SWING`], `SwingIsMainHand` 0x0069E690 from
+    /// `RaiseAttackImpact` 0x006A6080 at 0x006A61A1) are two tests: "Left" without the bar raises the off hand's record
+    /// with the main hand's weapon; "|Left" the off hand's record with the off hand's weapon; a plain event the main
+    /// hand's with the main hand's.
+    #[test]
+    fn the_hand_an_impact_raises_and_the_weapon_of_its_on_hit_events_are_two_tests() {
+        assert_eq!((impact_hand("Left"), swing_is_main_hand("Left")), (1, true));
+        assert_eq!((impact_hand(LEFT_SWING), swing_is_main_hand(LEFT_SWING)), (1, false));
+        assert_eq!((impact_hand(""), swing_is_main_hand("")), (0, true));
+    }
+
+    /// `RaiseAttackImpact` 0x006A6080 returns at once for a record whose result is 0 (0x006A60AC): a creature with
+    /// nothing in its off hand raises nothing at a "|Left" impact, though its main hand attacks (the rage demon's
+    /// left-handed clips never strike); the main hand's empty record likewise at a plain one.
+    #[test]
+    fn an_impact_event_for_a_hand_with_no_record_raises_nothing() {
+        let (mut world, attacker, _) = both_hands();
+        world.get_mut(attacker).unwrap().creature.attack.hands[1] = Hand::RESET;
+        assert!(impact_event(&mut world, attacker, LEFT_SWING).is_empty());
+        let (mut world, attacker, _) = both_hands();
+        world.get_mut(attacker).unwrap().creature.attack.hands[0] = Hand::RESET;
+        assert!(impact_event(&mut world, attacker, "").is_empty());
+    }
+
+    /// The record is read as the event falls (0x006A6230 takes the creature's record then, 0x006A6080 its result,
+    /// target and effect): a second event after the record changed raises the new result at the record's new target,
+    /// and one after a command's end reset the record raises nothing.
+    #[test]
+    fn each_impact_event_strikes_with_the_record_as_it_stands_then() {
+        let (mut world, attacker, target) = both_hands();
+        assert_eq!(impact_event(&mut world, attacker, ""), [(target, MAIN.0, MAIN.1)]);
+        let (other, miss) = (target + 100, RESULT_MISS);
+        world.get_mut(attacker).unwrap().creature.attack.hands[0] = Hand {
+            result: miss,
+            target: other,
+            effect: 0,
+        };
+        assert_eq!(impact_event(&mut world, attacker, ""), [(other, miss, 0)]);
+        world.get_mut(attacker).unwrap().creature.attack.end_command();
+        assert!(impact_event(&mut world, attacker, "").is_empty());
+    }
+
+    /// `CCCreature::OnAttackImpactReactionEvent` 0x006AB040: the record of the hand the event's text names goes to the
+    /// target's evade, which is for a miss alone (`PlayMissEvadeReaction` 0x006AAE20): a miss names the record's
+    /// target, a hit nobody.
+    #[test]
+    fn a_reaction_event_asks_the_evade_of_the_target_its_hands_record_missed() {
+        let (mut world, attacker, target) = both_hands();
+        assert_eq!(
+            on_attack_impact_reaction_event(&world, attacker, ""),
+            None,
+            "the main hand hit"
+        );
+        world.get_mut(attacker).unwrap().creature.attack.hands[1].result = RESULT_MISS;
+        assert_eq!(
+            on_attack_impact_reaction_event(&world, attacker, ""),
+            None,
+            "the main hand's event"
+        );
+        assert_eq!(on_attack_impact_reaction_event(&world, attacker, "Left"), Some(target));
+        world.get_mut(attacker).unwrap().creature.attack.end_command();
+        assert_eq!(
+            on_attack_impact_reaction_event(&world, attacker, "Left"),
+            None,
+            "the record is reset"
+        );
     }
 }

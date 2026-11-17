@@ -393,7 +393,7 @@ fn main() -> AppExit {
     ))
     .add_plugins((
         creature::model_lod::ModelLodPlugin,
-        creature::node_events::NodeEventsPlugin,
+        creature::clip_events::ClipEventsPlugin,
         creature::root_motion::RootMotionPlugin,
         creature::gore::GorePlugin,
         render::vignette::VignettePlugin,

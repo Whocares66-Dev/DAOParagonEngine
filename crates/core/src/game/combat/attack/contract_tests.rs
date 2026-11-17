@@ -14,7 +14,7 @@ use crate::game::combat::attack::tests_support::{KIT, armed, command_result, imp
 use crate::game::combat::attack::{ATTACK_IMPACT, COMMAND_PENDING, FAILED, RESULT_DEATHBLOW, RESULT_MISS};
 use crate::game::commands::contract_tests::{FRAME_MS, Stage, on, open_body};
 use crate::game::commands::{ATTACK, CLEARED, COMMAND_COMPLETE, DEATHBLOW, SUCCESSFUL};
-use crate::game::swing::{ATTACK_SWING, NO_SPACE, SwingEvents};
+use crate::game::swing::{ATTACK_SWING, NO_SPACE};
 use crate::math::Vec3;
 use crate::scripting::commands::names::{
     CLEAR_ALL_COMMANDS, COMMAND_ATTACK, COMMAND_DEATH_BLOW, SET_ATTACK_DURATION, SET_ATTACK_RESULT,
@@ -51,28 +51,29 @@ const MOST_FRAMES: usize = 100;
 /// The effect type of a death (`CGameEffect::CGameEffect(effect, 7)` in `Commands::DeathblowStart` 0x00745E10).
 const EFFECT_DEATH: i32 = 7;
 
-/// A body at `here` facing +x on open ground 20 m a side, with the swing clip and its events.
+/// A body at `here` facing +x on open ground 20 m a side, with the swing clip and its marks.
 fn body(here: Vec3) -> Recorded {
     let mut body = open_body(here);
     body.clips.insert(ATTACK_SWING, CLIP);
-    body.swing_events.insert(
+    body.marks.insert(
         ATTACK_SWING,
-        SwingEvents::of([
-            (EVENT_ATTACK_IMPACT, f64::from(IMPACT), ""),
-            (EVENT_ATTACK_IMPACT, f64::from(LEFT_IMPACT), "Left"),
-        ]),
+        vec![
+            (IMPACT, EVENT_ATTACK_IMPACT, ""),
+            (LEFT_IMPACT, EVENT_ATTACK_IMPACT, "Left"),
+        ],
     );
     body
 }
 
 /// A stage with an attacker at [`HERE`] facing its target, `away` metres along +x, every creature's personal space a
-/// human's.
+/// human's. The attacker is shown, so it hears its swing clip's events.
 fn fight(away: f32) -> (Stage, u32, u32) {
     let mut s = Stage::new();
     s.data = Some(&crate::world::game::HUMAN_SPACES);
     let attacker = s.creature(HERE);
     let target = s.creature(HERE + Vec3::X * away);
     s.fighters.insert(attacker, body(HERE));
+    s.show(attacker);
     (s, attacker, target)
 }
 

@@ -1664,7 +1664,6 @@ mod tests {
             },
             is_swing,
             melee: true,
-            reacts: Vec::new(),
             impacts: Vec::new(),
             until: 1.0,
             steps: Vec::new(),

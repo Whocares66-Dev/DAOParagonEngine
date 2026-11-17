@@ -62,7 +62,7 @@ unknown,crates/paragon/src/conversation/dialogue.rs,"the repeated settings, whic
 0x00B2B56C,crates/paragon/src/creature/face.rs,"a skipped line's StopVO resets the face at once (its resetFace, the skip's +0x2C9) where Paragon",seed
 0x006B19B0,crates/paragon/src/creature/gore.rs,the map's sampler (the shader's `smpGore` is named by no pass state read yet; D3D9's unnamed sampler is wrap and,seed
 0x005696E0,crates/paragon/src/creature/model_lod.rs,"a creature in the world is taken to have none, inferred).",seed
-0x006A05C0,crates/paragon/src/creature/node_events.rs,"not read: the node tree's lookup (vtable slot 0x70) is taken to be case-insensitive, as the clips' own node",seed
+0x006A05C0,crates/paragon/src/creature/clip_events.rs,"not read: the node tree's lookup (vtable slot 0x70) is taken to be case-insensitive, as the clips' own node",seed
 0x00546850,crates/paragon/src/creature/pose_gate.rs,and the new-or-swapped flag is the two frames' grace.,seed
 0x00546850,crates/paragon/src/creature/pose_gate.rs,"the flag is set by the draw, after the update). Umbra's",seed
 0x006B6880,crates/paragon/src/creature/root_motion.rs,that a corpse killed in a fight is a plain placement,seed

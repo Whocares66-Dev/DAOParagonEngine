@@ -6,7 +6,6 @@ use crate::creature::clipset::ClipSet;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use effects::Pose;
-use paragon_core::game::swing::SwingEvents;
 use std::time::Duration;
 
 pub(crate) mod clips;
@@ -75,13 +74,8 @@ pub struct Performer {
     /// The clip of its draw or sheathing under way: when it began, its row, and how many of the row's
     /// events have fired (`move_weapons`).
     pub(super) drawing: Option<(f32, i32, usize)>,
-    /// Its swing clips' events by the clip (`swing_events`): the events are the played clip's own file's, so a row that is
-    /// another clip in another arrangement of the list (a dual wielder's off-hand swings drawn, whose impacts say "|Left") has
-    /// that clip's (`OnAnimEventAttackImpact` 0x006A6230 reads the string of the event the playing clip raised). Then whether
-    /// it fights with two weapons (a DW style: each hand's swing has its own rows), and the last swing it picked (its key and
-    /// index).
-    pub swing_events: HashMap<AnimationNodeIndex, SwingEvents>,
-    /// Its cast clips' events by row (`cast_events`: 7, 9, 10).
+    /// Its cast clips' events by row (`cast_events`: 7, 9, 10). Then whether it fights with two weapons (a DW style: each
+    /// hand's swing has its own rows).
     pub cast_events: HashMap<i32, [Option<f32>; 3]>,
     pub dual_wield: bool,
     /// The override layer playing over what it does (a hit's flinch, anim_base 103): its node, when it
@@ -121,6 +115,12 @@ pub struct Stance {
 }
 
 impl Performer {
+    /// Its swing reached its reaction event with a miss at `target` (the clip events' hand-out,
+    /// creature/clip_events.rs): the `evade` system asks the target's evade this frame.
+    pub(crate) fn ask_evade_of(&mut self, target: u32) {
+        self.evade_for = Some(target);
+    }
+
     pub fn new(pause: AnimationNodeIndex, clips: HashMap<i32, (AnimationNodeIndex, f32)>) -> Self {
         Self {
             pause,
@@ -139,7 +139,6 @@ impl Performer {
             twitch_ms: None,
             rng: 0x9E37_79B9,
             events: HashMap::default(),
-            swing_events: HashMap::default(),
             cast_events: HashMap::default(),
             dual_wield: false,
             flinch: None,
@@ -183,7 +182,6 @@ impl Performer {
         self.exploring = figure.exploring;
         self.fighting = figure.fighting;
         self.events = figure.events;
-        self.swing_events = figure.swing_events;
         self.cast_events = figure.cast_events;
         self.dual_wield = figure.dual_wield;
         self.wield = figure.wield;

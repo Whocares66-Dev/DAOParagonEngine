@@ -171,13 +171,12 @@ impl ClipSounds {
     }
 }
 
-/// A clip's sound events (`<stem>.evt`) put into the Bevy clip, and the movement controller's (event 25).
+/// A clip's events (`<stem>.evt`) put into the Bevy clip: every mark for the game's hand-out (creature/clip_events.rs),
+/// and the sound events for their sounds.
 pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
     let clip_name = clip_name(file);
     let events = clip_events(install, file);
-    // The movement controller's own among them (25, MvmtSetTransition: movement/transition.rs).
-    crate::movement::transition::add_events(install, file, &events, clip);
-    crate::creature::node_events::add_events(&events, clip);
+    crate::creature::clip_events::add_events(file, &events, clip);
     for e in events.into_iter().filter(|e| SOUND_IDS.contains(&e.id)) {
         let (id, text) = (e.id, e.text);
         let clip_name = clip_name.clone();

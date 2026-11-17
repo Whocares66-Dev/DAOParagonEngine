@@ -356,7 +356,6 @@ pub fn spawn_character(
     };
     let stamps: Vec<u64> = built.arrangements.iter().map(|s| s.stamp()).collect();
     let (base, fighting) = (&built.arrangements[0], &built.arrangements[1]);
-    let mut swing_events = HashMap::default();
     let mut cast_events = HashMap::default();
     if built.appearance.is_some() {
         for id in crate::scripting::attack::swings(&install.0)
@@ -387,10 +386,6 @@ pub fn spawn_character(
                         handle,
                         Sampling::of(clip.additive, clip.is_override),
                     );
-                    // The other clip's own events (a dual wielder's drawn off-hand swings: "|Left").
-                    if crate::scripting::attack::swings(&install.0).contains(&id) {
-                        swing_events.insert(node, crate::scripting::attack::swing_events(&install.0, off));
-                    }
                     other_clips.push((id, set.stamp(), (node, clip.length)));
                 }
             }
@@ -414,11 +409,6 @@ pub fn spawn_character(
                     clips.assets.add(bevy_clip),
                     Sampling::of(clip.additive, clip.is_override),
                 );
-                if crate::scripting::attack::swings(&install.0).contains(&id)
-                    && let Some(file) = &file
-                {
-                    swing_events.insert(node, crate::scripting::attack::swing_events(&install.0, file));
-                }
                 own_clips.insert(id, (node, clip.length));
             }
         }
@@ -636,7 +626,6 @@ pub fn spawn_character(
             performer.clips.insert_for(stamp, row, clip);
         }
         performer.events = draw_events;
-        performer.swing_events = swing_events;
         performer.cast_events = cast_events;
         performer.dual_wield = built.record == 3;
         performer.wield = match built.record {

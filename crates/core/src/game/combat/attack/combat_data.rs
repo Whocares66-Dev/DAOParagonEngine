@@ -82,19 +82,6 @@ impl Swing {
             .filter(|h| h.result != 0)
             .all(|h| h.result == RESULT_MISS)
     }
-
-    /// The swing as one animation event of its clip strikes it: only the hand that event is for keeps its record (an
-    /// impact event raises the blow of its own hand, `0x006A6230`; a hand with no record, result 0, raises none). Which
-    /// hand's weapon the blow's on-hit events take is the event's own test, [`swing_is_main_hand`], not this hand.
-    pub fn of_hand(&self, hand: usize) -> Swing {
-        let mut one = self.clone();
-        for (i, h) in one.hands.iter_mut().enumerate() {
-            if i != hand {
-                *h = Hand::default();
-            }
-        }
-        one
-    }
 }
 
 #[cfg(test)]
@@ -525,40 +512,5 @@ mod combat_tests {
         };
         let gone = 0x7ffe_0001;
         assert_eq!(apply(&mut w, gone), gone, "no such object: the id stays");
-    }
-
-    /// A dual wielder's off-hand swing (its swing record's off hand alone attacking) lands at its clip's "|Left" impact with the
-    /// off hand's result: `CCCreature::OnAnimEventAttackImpact` (0x006A6230) raises the off-hand record for an event whose
-    /// string has "Left", the main hand's otherwise. The impacts are the events of the clip played (mh_c.dw_atk_v3.evt's event 1
-    /// at 0.7 s says "|Left"), not those of another arrangement's clip for the same row, whose plain impact would raise the
-    /// main hand's empty record and strike nothing (#429: Daveth's drawn off-hand swings).
-    #[test]
-    fn an_off_hand_swing_strikes_with_its_off_hand_at_its_clips_left_impact() {
-        use crate::game::swing::{SwingEvents, swing_impacts};
-        /// Fixture: the result of the off hand's roll, a hit (COMBAT_RESULT_HIT).
-        const HIT: i32 = 1;
-        /// Fixture: the swing's target.
-        const TARGET: u32 = 7;
-        /// Fixture: the impact event of mh_c.dw_atk_v3.evt (id 1, 0.7 s, "|Left").
-        const DW_LEFT_IMPACT: (u32, f64, &str) = (1, 0.7, "|Left");
-        let swing = crate::game::combat::attack::combat_data::Swing {
-            hands: [
-                crate::game::combat::attack::combat_data::Hand::default(),
-                crate::game::combat::attack::combat_data::Hand {
-                    result: HIT,
-                    target: TARGET,
-                    effect: 0,
-                },
-            ],
-            duration: None,
-            aim_loop: None,
-            left: true,
-        };
-        let events = SwingEvents::of([DW_LEFT_IMPACT]);
-        let impacts = swing_impacts(Some(&events), 0.0, 1.0, 1.0);
-        assert_eq!(impacts.len(), 1);
-        let blow = swing.of_hand(impacts[0].hand.expect("an impact of its clip names its hand"));
-        assert_eq!(blow.hands[1].result, HIT, "the off hand's record strikes");
-        assert_eq!(blow.hands[0].result, 0);
     }
 }

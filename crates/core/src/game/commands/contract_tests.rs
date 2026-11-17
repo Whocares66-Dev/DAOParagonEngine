@@ -6,6 +6,7 @@
 //! The owner's body is the bare one of the command step's own tests ([`Bare`]: no clips, no level), and an attack's
 //! carrier is run as the app's performer runs it ([`Stage::frame`]): those two calls are the steps the app holds.
 
+use crate::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, hand_out_clip_events};
 use crate::game::carrier::recorded::Recorded;
 use crate::game::carry_out::tests::{Bare, nowhere};
 use crate::game::carry_out::{Outcome, StepCx, live_subactions, step_commands};
@@ -208,6 +209,37 @@ pub(crate) fn recorder(tail: Vec<Op>) -> Arc<Script> {
 
 /// A world with its area, the bodies of its creatures, the game's data and scripts as a test gives them, and the
 /// creatures' clock: what the world's update of an object and the app's two calls into core need.
+/// What the clip events' hand-out asked of the creatures' bodies, in the order asked.
+#[derive(Default)]
+pub(crate) struct Heard {
+    /// The nodes hidden (false) and shown (true), by object.
+    pub(crate) nodes: Vec<(u32, String, bool)>,
+    /// The evades asked: the attacker, then the target.
+    pub(crate) evades: Vec<(u32, u32)>,
+    /// The events the movement's animation was told.
+    pub(crate) movement: Vec<ClipEvent>,
+    pub(crate) lines: Vec<String>,
+}
+
+impl ClipEventBody for Heard {
+    fn show_node(&mut self, object: u32, node: &str, shown: bool) {
+        self.nodes.push((object, node.to_owned(), shown));
+    }
+    fn set_head_node(&mut self, object: u32, node: &str, hidden: bool) -> bool {
+        self.nodes.push((object, node.to_owned(), !hidden));
+        true
+    }
+    fn evade(&mut self, attacker: u32, target: u32) {
+        self.evades.push((attacker, target));
+    }
+    fn movement_animation_hears(&mut self, event: &ClipEvent) {
+        self.movement.push(event.clone());
+    }
+    fn say(&mut self, line: String) {
+        self.lines.push(line);
+    }
+}
+
 pub(crate) struct Stage {
     pub(crate) w: World,
     pub(crate) area: u32,
@@ -217,6 +249,8 @@ pub(crate) struct Stage {
     pub(crate) bodies: HashMap<u32, Bare>,
     /// Each attacker's body for its attack's carrier.
     pub(crate) fighters: HashMap<u32, Recorded>,
+    /// What the clip events' hand-out asked of the bodies.
+    pub(crate) heard: Heard,
     /// None: no object has a script, and an event the engine delivers now runs none; a test reads it from the
     /// deliveries made ([`Stage::queued`]).
     pub(crate) scripts: Option<Book>,
@@ -233,6 +267,7 @@ impl Stage {
             now: 0.0,
             bodies: HashMap::new(),
             fighters: HashMap::new(),
+            heard: Heard::default(),
             scripts: None,
             data: None,
         }
@@ -244,6 +279,13 @@ impl Stage {
         set_health(&mut self.w, c, 10.0);
         self.bodies.insert(c, Bare::default());
         c
+    }
+
+    /// `o` is shown: on the client pass's list, so it hears its clips' events, and its controller drawn.
+    pub(crate) fn show(&mut self, o: u32) {
+        crate::world::objects::scene::set_visibility_immediate(&mut self.w, o, true);
+        crate::world::objects::scene::set_visible(&mut self.w, o, true, 0.0, 0.0);
+        assert!(self.w.visible_order().contains(&o), "fixture: listed");
     }
 
     /// `o`'s events go to a [`recorder`] with `tail`.
@@ -289,10 +331,12 @@ impl Stage {
         machine.stack().to_vec()
     }
 
-    /// One frame of the world's update, `ms` long: each object's update in the pass's order, a creature's ending with
-    /// its command step (`CCObject::StepCommands` 0x0073D320) on its body; an attack under way is then carried out as
-    /// the app's performer carries it out (the attack's state taken from the body, `AttackState::carry_out`, the state
-    /// put back).
+    /// One frame of the world's update, `ms` long. First the client pass's hand-out of the clip events raised in the
+    /// frame before (`ClientAIMaster::Update` 0x0064A2D0). Then each object's update in the pass's order, a creature's
+    /// ending with its command step (`CCObject::StepCommands` 0x0073D320) on its body; an attack under way is then
+    /// carried out as the app's performer carries it out (the attack's state taken from the body,
+    /// `AttackState::carry_out`, the state put back). Last the fighters' playheads move by the frame, as the animation
+    /// task's do after the game's update, and raise the marks they cross.
     pub(crate) fn frame(&mut self, ms: f32) {
         self.now += ms / 1000.0;
         let now = self.now;
@@ -303,6 +347,7 @@ impl Stage {
         let mut f = Functions::new(&mut self.w);
         f.scripts = self.scripts.as_mut().map(|s| s as &mut dyn Scripts);
         f.data = self.data.map(|d| d as &dyn Data);
+        hand_out_clip_events(&mut f, &mut self.heard);
         crate::frame::update_creatures(&mut f, ms, false, &crate::frame::OpenHost, &mut |f, id| {
             let Some(body) = bodies.get_mut(&id) else { return };
             let update_ms = f.world.update_ms(id, ms);
@@ -331,6 +376,35 @@ impl Stage {
                 body.carrying.attack = state.carry_out(f, fighter, id);
             }
         });
+        self.move_playheads(ms / 1000.0);
+    }
+
+    /// Each fighter's playhead moved on to the frame's end: every mark of the clip it plays that lies after where the
+    /// playhead was and not after where it is now is raised, in the clip's order.
+    fn move_playheads(&mut self, frame_secs: f32) {
+        let now = self.now;
+        for (&id, fighter) in &self.fighters {
+            let Some((row, began, speed)) = fighter.playing else {
+                continue;
+            };
+            let (from, to) = ((now - frame_secs - began) * speed, (now - began) * speed);
+            let mut crossed: Vec<_> = fighter
+                .marks
+                .get(&row)
+                .into_iter()
+                .flatten()
+                .filter(|(at, ..)| from < *at && *at <= to)
+                .collect();
+            crossed.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for &(_, kind, text) in crossed {
+                self.w.clip_events.raise(ClipEvent {
+                    owner: id,
+                    kind: ClipEventKind::of(kind),
+                    clip: Arc::from(""),
+                    text: text.to_owned(),
+                });
+            }
+        }
     }
 
     /// `n` frames of [`FRAME_MS`].

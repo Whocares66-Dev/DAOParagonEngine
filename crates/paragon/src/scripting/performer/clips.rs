@@ -216,11 +216,6 @@ pub(crate) fn load_row(
         Tree::Own => {
             performer.clips.insert_file(&file, (node, clip.length));
             performer.clips.insert_loaded(row, (node, clip.length));
-            if crate::scripting::attack::swings(install).contains(&row) {
-                performer
-                    .swing_events
-                    .insert(node, crate::scripting::attack::swing_events(install, &file));
-            }
             performer
                 .cast_events
                 .entry(row)

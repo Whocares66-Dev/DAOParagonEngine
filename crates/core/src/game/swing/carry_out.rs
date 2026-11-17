@@ -15,8 +15,7 @@
 
 use super::{
     AIM, AIM_LOOP, ARROW_LAUNCH_HEIGHT, ATTACK_SWING, ArrowAway, AttackState, FIRE, Impact, NO_SPACE, SWING_SECONDS,
-    Shot, ShotClips, ShotEvents, ShotPlan, SwingEvents, SwingState, WITHDRAW, aim_wait_failure, arrow_aim_of,
-    plan_shot, reactions, strike, swing_impacts,
+    Shot, ShotClips, ShotEvents, ShotPlan, SwingState, WITHDRAW, aim_wait_failure, arrow_aim_of, plan_shot, strike,
 };
 use crate::game::approach::Ranged;
 use crate::game::carrier::{Blend, CarrierHost, turn_to_face};
@@ -50,8 +49,6 @@ pub trait AttackHost: CarrierHost {
     fn play_at(&mut self, row: i32, speed: f32, fade: Option<f32>);
     /// The pause played, looping, at the usual blend: what a creature with no clip for a step's row shows.
     fn play_pause(&mut self);
-    /// The events of the row's clip as a swing uses them, where they could be read.
-    fn swing_events(&self, row: i32) -> Option<SwingEvents>;
     /// Whether the creature's figure was built with a weapon in each hand: the style of a bare model, with nothing
     /// equipped in the world.
     fn built_dual_wield(&self) -> bool;
@@ -62,8 +59,6 @@ pub trait AttackHost: CarrierHost {
     fn lunge(&mut self, object: u32, to: Vec3, rate: f32);
     /// The row's clip, of `seconds`, given an animation placement (`ApplyAnimationPlacement` 0x007A3370).
     fn placed(&mut self, object: u32, row: i32, seconds: f32, placement: Placement);
-    /// A hand's miss reached its AttackImpactReaction: `target` may evade (`PlayMissEvadeReaction` 0x006AAE20).
-    fn evade(&mut self, target: u32);
     /// The shot's arrow, made, shows held at the shooter's hand this frame: a child of its Prop01 at `at` in that node's
     /// frame, its crust effect `crust` (0 for none) placed on it (`CProjectile::AttachToHoldNode` 0x007E6F70).
     fn arrow_held(&mut self, shooter: u32, key: u32, row: i32, at: Vec3, crust: i32);
@@ -173,38 +168,21 @@ impl AttackState {
         self.advance(f, host, object)
     }
 
-    /// The swing or the shot under way: its clips' steps, its reactions, its arrow's load and launch and its blows at the
-    /// clip's events, then its end.
+    /// The swing or the shot under way: a shot's clips' steps, its arrow's load and launch and its planned blow, then the
+    /// end at the swing's time. A melee swing's blows and its target's evade are not struck here: they are its clip's
+    /// impact and reaction events, handed out in the client pass (`animation/clip_events.rs`).
     fn swinging(mut self, f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32) -> Option<Self> {
         let now = host.now();
         let target = self.target;
         let s = self.swing.as_mut()?;
-        // The clip's events are the animation's: it does not advance while the creature is out of the scene (the band
-        // pass's show distance), so they wait for its return, while the command's own time goes on.
+        // A shot's planned times are the animation's: it does not advance while the creature is out of the scene (the
+        // band pass's show distance), so they wait for its return, while the command's own time goes on.
         s.wait_for_scene(crate::world::objects::scene::away(f.world, object));
         while let Some(&(at, row, repeat, blend)) = s.steps.first()
             && now >= at
         {
             s.steps.remove(0);
             host.play(row, repeat, blend);
-        }
-        // Each AttackImpactReaction (event 2) reaches `PlayMissEvadeReaction` (0x006AAE20) with its own hand's record
-        // (`OnAttackImpactReactionEvent` 0x006AB040: "Left" in the text, the off hand's): that record a miss, its target
-        // may evade (the target's side of the gate is the evade's own).
-        for r in s.reacts.iter_mut().filter(|r| !r.done && now >= r.at) {
-            r.done = true;
-            // The record as it stands now, not as the swing began with it (`GetMainHandAttackRecord`,
-            // `GetOffHandAttackRecord` at the event, 0x006AB040).
-            let Some(hand) = f
-                .world
-                .get(object)
-                .map(|o| o.creature.attack.hands[r.hand.unwrap_or(0)])
-            else {
-                continue;
-            };
-            if hand.result == crate::game::combat::attack::RESULT_MISS {
-                host.evade(hand.target);
-            }
         }
         // Made at the shot's ProjectileLoad and held at the hand until it leaves (0x007E6F70; HideLaunch, the alpha 0
         // while held, is off for arrows and bolts).
@@ -292,31 +270,14 @@ impl AttackState {
                 shot,
             });
         }
-        // A melee swing's blows (a shot's is its arrow's).
+        // The blow of a shot whose weapon has no projectile, at its planned time (an arrow's is the arrow's own).
         for i in 0..s.impacts.len() {
             if s.shot.is_some() || s.impacts[i].done || now < s.impacts[i].at {
                 continue;
             }
             s.impacts[i].done = true;
-            // An impact raises the blow of its own hand; a hand with no record raises none (the demon's "|Left" clips).
-            // The hand's record is read from the creature as the event falls (`OnAnimEventAttackImpact` 0x006A6230 takes
-            // `GetMainHandAttackRecord` or `GetOffHandAttackRecord` then, and `RaiseAttackImpact` 0x006A6080 reads its
-            // result, target and effect): what a script has set since the swing began is what is raised, at the
-            // record's own target. A shot with no projectile keeps the records it was loosed with.
-            let (mut blow, struck) = match s.impacts[i].hand {
-                Some(h) => {
-                    let live = f.world.get(object).map(|o| o.creature.attack.hands);
-                    let mut blow = s.swing.clone();
-                    blow.hands = live.unwrap_or_default();
-                    (blow.of_hand(h), blow.hands[h].target)
-                }
-                None => (s.swing.clone(), target),
-            };
-            // The weapon of its on-hit events: the off hand's where the event's string has "|Left" (`SwingIsMainHand`
-            // 0x0069E690, called at 0x006A61A1).
-            blow.left = !s.impacts[i].main_hand;
-            // ATTACK_IMPACT per hand (`RaiseAttackImpact` 0x006A6080) and the weapons' on-hit events.
-            let results = strike(f, object, struck, &blow, false);
+            // ATTACK_IMPACT for every hand of the records it was loosed with, and the weapons' on-hit events.
+            let results = strike(f, object, target, &s.swing, false);
             host.say(format!("{now:.2} s: object {object} strikes {target}: {results:?}"));
         }
         if now >= s.until {
@@ -553,9 +514,6 @@ impl AttackState {
                 percentage: crate::game::combat::attack::turn_toward::PENDING_TURN_BLEND,
             },
         );
-        let events = host.swing_events(turn.clip);
-        let impacts = swing_impacts(events.as_ref(), now, 1.0, seconds);
-        let reacts = reactions(events.as_ref(), now, 1.0);
         let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();
         host.say(format!(
             "{now:.2} s: object {object} turn-attacks {target}: {results:?}, row {}, to {:.0} degrees",
@@ -566,8 +524,7 @@ impl AttackState {
             swing,
             is_swing: false,
             melee: true,
-            reacts,
-            impacts,
+            impacts: Vec::new(),
             until: now + seconds,
             steps: Vec::new(),
             aim_wait: None,
@@ -642,11 +599,8 @@ impl AttackState {
             }
             Ok(None) => {}
         }
-        // The blow lands at the clip's AttackImpact event, over the speed (the two-handed swings' too: event 1 at 1.07 to
-        // 1.27 s); a clip whose events cannot be read at a fraction of the swing.
-        let events = clip.and_then(|_| host.swing_events(row));
-        let impacts = swing_impacts(events.as_ref(), now, speed, seconds);
-        let reacts = reactions(events.as_ref(), now, speed);
+        // The blow lands when the clip's AttackImpact event is handed out (`animation/clip_events.rs`): a creature that
+        // plays no clip for the row strikes nothing.
         let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();
         host.say(format!(
             "{now:.2} s: object {object} swings at {target}: {results:?} as {result} (forced {forced}) for {seconds:.2} s, row {row}"
@@ -655,8 +609,7 @@ impl AttackState {
             swing,
             is_swing: true,
             melee: true,
-            reacts,
-            impacts,
+            impacts: Vec::new(),
             until: now + seconds,
             steps: Vec::new(),
             aim_wait: None,
@@ -725,7 +678,6 @@ impl AttackState {
             swing,
             is_swing: false,
             melee: false,
-            reacts: Vec::new(),
             impacts: vec![Impact {
                 at: impact_at,
                 hand: None,
@@ -777,15 +729,13 @@ mod tests {
         fn pause_at_end(&mut self) {
             self.asked.push("pause_at_end");
         }
-        fn play_at(&mut self, row: i32, _speed: f32, _fade: Option<f32>) {
+        fn play_at(&mut self, row: i32, speed: f32, _fade: Option<f32>) {
             self.asked.push("play_at");
             self.played.push(row);
+            self.playing = Some((row, self.now, speed));
         }
         fn play_pause(&mut self) {
             self.asked.push("play_pause");
-        }
-        fn swing_events(&self, row: i32) -> Option<SwingEvents> {
-            self.swing_events.get(&row).cloned()
         }
         fn built_dual_wield(&self) -> bool {
             false
@@ -798,9 +748,6 @@ mod tests {
         }
         fn placed(&mut self, _object: u32, row: i32, seconds: f32, placement: Placement) {
             self.placed.push((row, seconds, placement));
-        }
-        fn evade(&mut self, target: u32) {
-            self.evaded.push(target);
         }
         fn arrow_held(&mut self, _shooter: u32, key: u32, _row: i32, at: Vec3, crust: i32) {
             self.held.push(key);
@@ -851,7 +798,7 @@ mod tests {
         (attacker, target, state)
     }
 
-    /// A swing under way with one reaction and one blow of the main hand, whose record is `result` at `target`.
+    /// A melee swing under way for two seconds, the main hand's record `result` at `target`.
     fn swinging(target: u32, result: i32) -> SwingState {
         let mut swing = Swing::default();
         swing.hands[0].result = result;
@@ -860,18 +807,7 @@ mod tests {
             swing,
             is_swing: true,
             melee: true,
-            reacts: vec![Impact {
-                at: 0.5,
-                hand: Some(0),
-                main_hand: true,
-                done: false,
-            }],
-            impacts: vec![Impact {
-                at: 1.0,
-                hand: Some(0),
-                main_hand: true,
-                done: false,
-            }],
+            impacts: Vec::new(),
             until: 2.0,
             steps: Vec::new(),
             aim_wait: None,
@@ -1007,10 +943,7 @@ mod tests {
         let (attacker, target, mut state) = attacking(&mut world, 0);
         give_bow(&mut world, attacker);
         // A swing with nothing left but its end.
-        let mut swing = swinging(target, crate::game::combat::attack::RESULT_MISS);
-        swing.reacts.clear();
-        swing.impacts.clear();
-        state.swing = Some(swing);
+        state.swing = Some(swinging(target, crate::game::combat::attack::RESULT_MISS));
         let mut host = Recorded { now: 2.0, ..host() };
         let mut f = Functions::new(&mut world);
         f.data = Some(&BOW_TABLES);
@@ -1427,26 +1360,20 @@ mod tests {
         assert!((swing.until - (1.0 + 0.8)).abs() < 1e-6, "{}", swing.until);
     }
 
-    /// A swing under way: a hand's miss asks its target's evade at the clip's reaction event (0x006AB040), its blow is
-    /// struck at the impact event, and the command ends in success when the swing's time is out, not before.
+    /// A swing under way (`CSSubActionHandler::Swing` 0x007A87C0, its later runs): the command strikes nothing itself,
+    /// whatever its attacker's record says, and ends in success when the swing's time is out, not before.
     #[test]
-    fn a_swing_asks_the_evade_of_a_miss_strikes_at_its_impact_and_ends_at_its_time() {
+    fn a_swing_under_way_strikes_nothing_itself_and_ends_with_success_when_its_time_is_out() {
         let mut world = World::default();
         let (attacker, target, mut state) = attacking(&mut world, 0);
         let swing = swinging(target, crate::game::combat::attack::RESULT_MISS);
-        // The creature's own record: what the reaction and the impact read as they fall (0x006AB040, 0x006A6230).
         world.get_mut(attacker).unwrap().creature.attack.hands = swing.swing.hands;
         state.swing = Some(swing);
-        let mut host = Recorded { now: 0.6, ..host() };
+        let mut host = Recorded { now: 1.1, ..host() };
         let mut f = Functions::new(&mut world);
         let state = state.carry_out(&mut f, &mut host, attacker).expect("the swing goes on");
-        assert_eq!(host.evaded, [target]);
-        assert!(host.lines.is_empty(), "no blow yet");
-        host.now = 1.1;
-        let state = state.carry_out(&mut f, &mut host, attacker).expect("the swing goes on");
-        assert_eq!(host.evaded, [target], "a reaction is raised once");
-        assert_eq!(host.lines.len(), 1, "the blow is struck");
-        assert!(state.swing.as_ref().unwrap().impacts[0].done);
+        assert!(host.lines.is_empty(), "no blow is struck by the command's step");
+        assert_eq!(f.world.clip_events.waiting(), 0);
         assert_eq!(current_kind(f.world, attacker), Some(ATTACK));
         host.now = 2.0;
         assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
@@ -1518,18 +1445,6 @@ mod tests {
         assert!(host.lines.last().unwrap().ends_with(&format!(": {SUCCESSFUL}")));
     }
 
-    /// A hit asks no evade (`PlayMissEvadeReaction` 0x006AAE20 is reached for a miss's record alone).
-    #[test]
-    fn a_swing_that_hits_asks_no_evade() {
-        let mut world = World::default();
-        let (attacker, target, mut state) = attacking(&mut world, 0);
-        state.swing = Some(swinging(target, 1));
-        let mut host = Recorded { now: 0.6, ..host() };
-        let mut f = Functions::new(&mut world);
-        assert!(state.carry_out(&mut f, &mut host, attacker).is_some());
-        assert!(host.evaded.is_empty());
-    }
-
     /// A shot's arrow is made at its load event and shown held each frame until it leaves (0x006B6F60, 0x007E6F70); at
     /// its launch it becomes its own object, the planned blow going with it, and the command ends at its own time with
     /// the arrow still away (0x007A4DD0's steps; DAOLib dev/COMBAT.md, "An arrow's flight").
@@ -1540,13 +1455,12 @@ mod tests {
         let mut shot = swinging(target, 1);
         shot.is_swing = false;
         shot.melee = false;
-        shot.reacts.clear();
-        shot.impacts[0] = Impact {
+        shot.impacts = vec![Impact {
             at: 3.0,
             hand: None,
             main_hand: true,
             done: false,
-        };
+        }];
         shot.until = 2.5;
         shot.shot = Some(Shot {
             row: 7,
@@ -1671,13 +1585,12 @@ mod tests {
         let mut shot = swinging(target, result);
         shot.is_swing = false;
         shot.melee = false;
-        shot.reacts.clear();
-        shot.impacts[0] = Impact {
+        shot.impacts = vec![Impact {
             at: 3.0,
             hand: None,
             main_hand: true,
             done: false,
-        };
+        }];
         shot.until = 2.5;
         shot.shot = Some(Shot {
             row: 7,

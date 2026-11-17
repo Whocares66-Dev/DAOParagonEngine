@@ -65,7 +65,9 @@ impl Plugin for WalkPlugin {
                     // The movement controller's clip events (`OnAnimEvent` 0x00A6BFA0 cases 0x19 and 0x1A), delivered at V3b
                     // (`DispatchAnimationEvents` 0x0069A600) before the controller (V3c) and before the AI of the frame: in
                     // front of the whole world pass, where they once ran after the commands.
-                    (set_transitions, set_offsets, set_locks).in_set(crate::frame::ClipEventSet),
+                    (set_transitions, set_offsets, set_locks)
+                        .after(crate::creature::clip_events::hand_out)
+                        .in_set(crate::frame::ClipEventSet),
                     crate::movement::ground::placeable_shapes,
                     keep_current,
                 ),

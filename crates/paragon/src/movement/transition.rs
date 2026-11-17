@@ -116,52 +116,6 @@ pub struct MvmtLock {
     pub clip: Arc<str>,
 }
 
-/// The event ids of `MvmtLock` and `MvmtUnlock`: `OnAnimEvent` 0x00A6BFA0 tests them as the cases 0x17 and 0x18 of its switch.
-const LOCK: u32 = 0x17;
-const UNLOCK: u32 = 0x18;
-/// The event id of `MvmtSetTransition` (events.gda).
-const SET_TRANSITION: u32 = 25;
-/// The event id of `MvmtSetOffset`.
-const SET_OFFSET: u32 = 26;
-
-/// A clip's event 25s put into the Bevy clip (the clip's `.evt`), each raising [`SetTransition`] with the clip's file, which
-/// `OnAnimEvent` (0x00A6BFA0, case 0x19) tests by its row ([`paragon_core::ai::movement::transition::takes_set_transition`]).
-pub fn add_events(install: &Index, file: &str, events: &[daolib_sys::ClipEvent], clip: &mut AnimationClip) {
-    for e in events.iter().filter(|e| e.id == SET_OFFSET) {
-        let text = e.text.clone();
-        clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
-            commands.write_message(SetOffset {
-                entity,
-                text: text.clone(),
-            });
-        });
-    }
-    let raising: Arc<str> = Arc::from(file);
-    // The start clips' lock, with the clip raising it: it locks only as the anim controller's own held clip.
-    for e in events.iter().filter(|e| e.id == LOCK || e.id == UNLOCK) {
-        let locked = e.id == LOCK;
-        let clip_file = raising.clone();
-        clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
-            commands.write_message(MvmtLock {
-                entity,
-                locked,
-                clip: clip_file.clone(),
-            });
-        });
-    }
-    for e in events.iter().filter(|e| e.id == SET_TRANSITION) {
-        let row = row_named(install, e.text.trim());
-        let clip_file = raising.clone();
-        clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
-            commands.write_message(SetTransition {
-                entity,
-                row,
-                clip: clip_file.clone(),
-            });
-        });
-    }
-}
-
 /// The row of the clip raising an event 25 for a creature of its tree (`GetAnimId` 0x005CB780 of the event's clip name, +0x18),
 /// as far as `OnAnimEvent` (0x00A6BFA0) asks it: the first of the run loops' rows, then the walk loops'
 /// ([`paragon_core::ai::movement::transition::RUN_LOOP_ROWS`], [`WALK_LOOP_ROWS`](paragon_core::ai::movement::transition::WALK_LOOP_ROWS))

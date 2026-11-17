@@ -263,7 +263,6 @@ impl Drawing<'_, '_, '_, '_> {
         // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
         // S5: the conjures and casts of its abilities (scripting/abilities.rs).
         // sf-creatures: and its death (scripting/death.rs, `die`).
-        let mut swing_events: HashMap<i32, paragon_core::game::swing::SwingEvents> = HashMap::default();
         let mut other_files: Vec<(i32, u64, String)> = Vec::new();
         let mut cast_events = HashMap::default();
         for id in crate::scripting::attack::swings(install)
@@ -287,11 +286,6 @@ impl Drawing<'_, '_, '_, '_> {
                 {
                     other_files.push((id, set.stamp(), other));
                 }
-            }
-            if crate::scripting::attack::swings(install).contains(&id)
-                && let Some(file) = &file
-            {
-                swing_events.insert(id, crate::scripting::attack::swing_events(install, file));
             }
             if paragon_core::game::performing::CASTS.contains(&id)
                 && let Some(file) = &file
@@ -381,18 +375,10 @@ impl Drawing<'_, '_, '_, '_> {
         };
         // The rows the list's arrangement changes, after every row the figure keeps by its place.
         let mut other_rows: Vec<(i32, u64, usize)> = Vec::new();
-        // A swing row's other clip has its own file's events (a dual wielder's drawn off-hand swings: "|Left").
-        let mut other_swing_events: Vec<(usize, paragon_core::game::swing::SwingEvents)> = Vec::new();
         for (id, stamp, file) in other_files {
-            let events = crate::scripting::attack::swings(install)
-                .contains(&id)
-                .then(|| crate::scripting::attack::swing_events(install, &file));
             if let Some(made) = make(file) {
                 chosen.push(made);
                 other_rows.push((id, stamp, chosen.len() - 1));
-                if let Some(events) = events {
-                    other_swing_events.push((chosen.len() - 1, events));
-                }
             }
         }
         let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
@@ -469,12 +455,6 @@ impl Drawing<'_, '_, '_, '_> {
         performer.layers = Some(layers);
         performer.kinds = kinds;
         performer.events = draw_events;
-        // Each swing clip's events by its node: the base arrangement's rows', then the other arrangements' clips'.
-        performer.swing_events = clips_by_id
-            .iter()
-            .filter_map(|(row, &(node, _))| swing_events.remove(row).map(|events| (node, events)))
-            .chain(other_swing_events.into_iter().map(|(at, events)| (nodes[at], events)))
-            .collect();
         performer.cast_events = cast_events;
         performer.dual_wield = built.record == 3;
         performer.wield = match built.record {

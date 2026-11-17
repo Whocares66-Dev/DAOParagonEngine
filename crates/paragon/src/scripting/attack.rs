@@ -21,7 +21,6 @@ use std::time::Duration;
 
 // The rules and the state are paragon-core's (`approach`, `swing`); these names stay for the app's other files.
 use paragon_core::game::swing::CombatAnimTable;
-use paragon_core::game::swing::SwingEvents;
 
 /// The combat animation table (table 104) as the install has it, read once (`CombatAnimTable::Load` 0x00A3B240 runs once, in
 /// the sub-action handler's constructor).
@@ -43,21 +42,6 @@ pub fn swings(install: &daolib_sys::Index) -> &'static [i32] {
         ]);
         rows
     })
-}
-
-/// A swing clip's events: when the blow lands (1 AttackImpact) and when its target reacts (2
-/// AttackImpactReaction), seconds into the clip. Every `mh_c.*_atk_v*` clip has event 1, the two-handers' too
-/// (tw_atk_v1 to v3 at 1.27, 1.20, 1.07 s, sw_atk_v1 and v2 at 0.97 and 1.20: lib-agent-2, cbt-ev Q4, which corrects
-/// ANIMATION.md); the half-swing stand-in is only for a clip whose file cannot be read.
-pub fn swing_events(install: &daolib_sys::Index, file: &str) -> SwingEvents {
-    let _phase = daolib_sys::profile::phase("swing_events");
-    let stem = file.strip_suffix(".ani").unwrap_or(file);
-    let events = install
-        .read(&format!("{stem}.evt"))
-        .ok()
-        .and_then(|b| daolib_sys::clip_events(&b).ok())
-        .unwrap_or_default();
-    SwingEvents::of(events.iter().map(|e| (e.id, e.time, e.text.as_str())))
 }
 
 /// Whether a use sees its target (`Combat::LineOfSight`, 0x0067C750), shared by a ranged attack's approach (sub-action 15),
@@ -350,12 +334,6 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
         transitions.play(player, PAUSE_ROW, performer.pause, BLEND).repeat();
     }
 
-    fn swing_events(&self, row: i32) -> Option<SwingEvents> {
-        let performer = self.performer();
-        let (node, _) = performer.clips.get(&row).copied()?;
-        performer.swing_events.get(&node).cloned()
-    }
-
     fn built_dual_wield(&self) -> bool {
         self.performer().dual_wield
     }
@@ -379,11 +357,6 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
             seconds,
             placement,
         });
-    }
-
-    fn evade(&mut self, target: u32) {
-        let Body { performer, .. } = self.attacker();
-        performer.evade_for = Some(target);
     }
 
     fn arrow_held(&mut self, shooter: u32, key: u32, row: i32, at: paragon_core::math::Vec3, crust: i32) {
