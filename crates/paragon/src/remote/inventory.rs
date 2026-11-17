@@ -2,7 +2,7 @@
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::remote::{bad, object_of, param};
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
 use serde_json::{Value, json};
@@ -199,13 +199,11 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         Some(t) => object_of(world, t)?,
         None => paragon_core::game::party::selection::controlled(&world.resource::<ScriptWorld>().0),
     };
-    let conjuring = {
-        let mut casts = world.query::<(&ScriptObject, &crate::scripting::abilities::Casting)>();
-        casts
-            .iter(world)
-            .find(|(s, _)| s.0 == o)
-            .and_then(|(_, c)| c.conjuring())
-    };
+    let conjuring = world
+        .resource::<ScriptWorld>()
+        .0
+        .get(o)
+        .and_then(|c| c.sub_actions.conjuring());
     let install = world.resource::<crate::world::level::Install>().0.clone();
     world.resource_scope(|world, talks: Mut<Talks>| {
         let mut cache = std::mem::take(&mut *world.resource_mut::<crate::scripting::ScriptCache>());

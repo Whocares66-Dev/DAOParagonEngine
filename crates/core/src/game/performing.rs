@@ -746,8 +746,8 @@ const EVADE_BLOCK_KIND: i32 = crate::animation::trees::APPLY_FIRST;
 /// (`HasAnimation(0xB5)` 0x006AAEA5: `has_evade`), and then either be idle with the attacker's queue empty
 /// ([`waiting_commands`], 0x006AAEC6), or be in its own attack's Swing sub-action (`IsConjuring` 1, 0x006AAEE4: the swing
 /// itself, not the side turn attack's clip, sub-action 37, nor a shot's steps) at this attacker (its combat data +4,
-/// 0x006AAEFD), with no ranged weapon now (`HasRangedWeapon` 0x006AAF07) and both its hands' records 0 or 3 (`target_attack`,
-/// its attack under way). The attacker must have it in striking reach (`InStrikingReach` 0x006A3DC0) and it must face the
+/// 0x006AAEFD), with no ranged weapon now (`HasRangedWeapon` 0x006AAF07) and both its hands' records 0 or 3 (its swing,
+/// the front step of its list). The attacker must have it in striking reach (`InStrikingReach` 0x006A3DC0) and it must face the
 /// attacker ([`evade_faces`]). Only then is rand() drawn (`random`), the row picked ([`evade_row`]) and queued as a
 /// PlayAnimation in front of a cleared queue (`QueuePlayAnimation` 0x0073D150 with front 1, static 0 and behaviour 2): of the
 /// row alone, no loops and no play next (the data's int 2 and flag 4 are not set), fading in at 3.0 (its int 7 of 1), its
@@ -760,7 +760,6 @@ pub fn play_miss_evade_reaction(
     f: &mut crate::scripting::commands::Functions<'_>,
     attacker: u32,
     target: u32,
-    target_attack: Option<&crate::game::swing::AttackState>,
     has_evade: bool,
     random: impl FnOnce() -> u32,
 ) -> Option<i32> {
@@ -773,13 +772,10 @@ pub fn play_miss_evade_reaction(
         .get(target)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)?;
     let (at, orientation, current) = (o.position, o.orientation, o.current.as_ref().map(|c| c.kind));
-    let swinging = target_attack.is_some_and(|a| {
-        a.target == attacker
-            && a.swing.as_ref().is_some_and(|s| {
-                s.is_swing
-                    && !crate::game::combat::attack::reach::has_ranged_weapon(f, target) // CALL 0x006A2AD0 at 0x006AAF07
-                    && s.swing.hands.iter().all(|h| EVADE_FREE_RESULTS.contains(&h.result))
-            })
+    let swinging = o.sub_actions.swinging().is_some_and(|(at, swing)| {
+        at == attacker
+            && !crate::game::combat::attack::reach::has_ranged_weapon(f, target) // CALL 0x006A2AD0 at 0x006AAF07
+            && swing.hands.iter().all(|h| EVADE_FREE_RESULTS.contains(&h.result))
     });
     if !evade_allowed(current, waiting_commands(f.world, attacker), swinging) {
         return None;
@@ -1570,16 +1566,10 @@ mod tests {
     const SWORD: i32 = 13;
 
     /// `PlayMissEvadeReaction` (0x006AAE20) over [`EVADE_TABLES`], the target having Evade v1's clip.
-    fn evades(
-        w: &mut World,
-        attacker: u32,
-        target: u32,
-        attack: Option<&crate::game::swing::AttackState>,
-        random: impl FnOnce() -> u32,
-    ) -> Option<i32> {
+    fn evades(w: &mut World, attacker: u32, target: u32, random: impl FnOnce() -> u32) -> Option<i32> {
         let mut f = crate::scripting::commands::Functions::new(w);
         f.data = Some(&EVADE_TABLES);
-        play_miss_evade_reaction(&mut f, attacker, target, attack, true, random)
+        play_miss_evade_reaction(&mut f, attacker, target, true, random)
     }
 
     /// Puts an item of `base_item` in the creature's main hand.
@@ -1631,33 +1621,14 @@ mod tests {
     /// An odd rand() draw, so Evade v1.
     const ODD: u32 = 7;
 
-    /// The target's attack at `at` with a clip playing, its two hands' results as given: the swing itself (sub-action 1) or,
-    /// with `is_swing` false, the side turn attack's clip (sub-action 37).
-    fn swinging_at(
-        w: &mut World,
-        target: u32,
-        at: u32,
-        is_swing: bool,
-        results: [i32; 2],
-    ) -> crate::game::swing::AttackState {
-        let command = CommandData {
-            kind: ATTACK,
-            ..CommandData::default()
-        };
-        w.get_mut(target).unwrap().current = Some(command.clone());
-        let mut attack = crate::game::swing::attack_start(
-            &crate::scripting::commands::Functions::new(w),
-            target,
-            at,
-            &command,
-            0.0,
-        )
-        .expect("both creatures");
+    /// The target's attack at `at` with its blow set up as the front step of its list, its two hands' results as given:
+    /// the swing itself (sub-action 1) or, with `is_swing` false, the side turn attack (sub-action 13).
+    fn swinging_at(w: &mut World, target: u32, at: u32, is_swing: bool, results: [i32; 2]) {
         let hand = |result| crate::game::combat::attack::combat_data::Hand {
             result,
             ..crate::game::combat::attack::combat_data::Hand::RESET
         };
-        attack.swing = Some(crate::game::swing::SwingState {
+        let swing = crate::game::swing::SwingState {
             swing: crate::game::combat::attack::combat_data::Swing {
                 hands: [hand(results[0]), hand(results[1])],
                 ..crate::game::combat::attack::combat_data::Swing::default()
@@ -1670,8 +1641,36 @@ mod tests {
             aim_wait: None,
             shot: None,
             away: 0.0,
+        };
+        blow_at(w, target, at, is_swing, Some(swing));
+    }
+
+    /// The target's attack at `at` with its blow (a swing, else a side turn attack) the front step of its list, set up
+    /// as given.
+    fn blow_at(w: &mut World, target: u32, at: u32, is_swing: bool, swing: Option<crate::game::swing::SwingState>) {
+        use crate::game::swing::carry_out::{Strike, StrikeKind};
+        let o = w.get_mut(target).unwrap();
+        o.current = Some(CommandData {
+            kind: ATTACK,
+            ..CommandData::default()
         });
-        attack
+        let kind = if is_swing {
+            StrikeKind::Swing
+        } else {
+            StrikeKind::TurnAttack
+        };
+        o.sub_actions = crate::game::carry_out::SubActionList::of(vec![crate::game::carry_out::Entry::new(
+            crate::game::carry_out::SubAction::Strike(Box::new(Strike {
+                kind,
+                order: crate::game::swing::AttackOrder {
+                    target: at,
+                    ranged: None,
+                    spaces: 0.0,
+                },
+                swing,
+            })),
+            true,
+        )]);
     }
 
     /// 0x006AAEAC: without Evade v1's clip (`HasAnimation(0xB5)`) the target does not evade.
@@ -1680,12 +1679,9 @@ mod tests {
         let (mut w, attacker, target) = evade_pair();
         let mut f = crate::scripting::commands::Functions::new(&mut w);
         f.data = Some(&EVADE_TABLES);
-        assert_eq!(
-            play_miss_evade_reaction(&mut f, attacker, target, None, false, || ODD),
-            None
-        );
+        assert_eq!(play_miss_evade_reaction(&mut f, attacker, target, false, || ODD), None);
         assert!(w.get(target).unwrap().commands.is_empty());
-        assert_eq!(evades(&mut w, attacker, target, None, || ODD), Some(EVADE_V1));
+        assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
     }
 
     /// 0x006AAEC6: an idle target evades only while the attacker has nothing waiting behind its command under way.
@@ -1699,10 +1695,10 @@ mod tests {
                 ..CommandData::default()
             },
         );
-        assert_eq!(evades(&mut w, attacker, target, None, || ODD), None);
+        assert_eq!(evades(&mut w, attacker, target, || ODD), None);
         // The command under way is not in the count.
         w.start_next(attacker, None);
-        assert_eq!(evades(&mut w, attacker, target, None, || ODD), Some(EVADE_V1));
+        assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
     }
 
     /// 0x006AAEDB to 0x006AAEFD: a busy target evades only in its own attack's Swing sub-action (1) at this attacker, whatever
@@ -1718,31 +1714,30 @@ mod tests {
                 ..CommandData::default()
             },
         );
-        let attack = swinging_at(&mut w, target, attacker, true, [0, 0]);
-        assert_eq!(evades(&mut w, attacker, target, Some(&attack), || ODD), Some(EVADE_V1));
+        swinging_at(&mut w, target, attacker, true, [0, 0]);
+        assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
 
         let (mut w, attacker, target) = evade_pair();
         let area = w.get(target).unwrap().area;
         let other = crate::test_support::creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
-        let attack = swinging_at(&mut w, target, other, true, [0, 0]);
-        assert_eq!(evades(&mut w, attacker, target, Some(&attack), || ODD), None);
+        swinging_at(&mut w, target, other, true, [0, 0]);
+        assert_eq!(evades(&mut w, attacker, target, || ODD), None);
 
         let (mut w, attacker, target) = evade_pair();
-        let mut attack = swinging_at(&mut w, target, attacker, true, [0, 0]);
-        attack.swing = None;
-        assert_eq!(evades(&mut w, attacker, target, Some(&attack), || ODD), None);
+        blow_at(&mut w, target, attacker, true, None);
+        assert_eq!(evades(&mut w, attacker, target, || ODD), None);
 
         let (mut w, attacker, target) = evade_pair();
-        let attack = swinging_at(&mut w, target, attacker, false, [0, 0]);
-        assert_eq!(evades(&mut w, attacker, target, Some(&attack), || ODD), None);
+        swinging_at(&mut w, target, attacker, false, [0, 0]);
+        assert_eq!(evades(&mut w, attacker, target, || ODD), None);
 
         let (mut w, attacker, target) = evade_pair();
-        let attack = swinging_at(&mut w, target, attacker, true, [0, 0]);
+        swinging_at(&mut w, target, attacker, true, [0, 0]);
         w.get_mut(target).unwrap().current = Some(CommandData {
             kind: MOVE_TO_LOCATION,
             ..CommandData::default()
         });
-        assert_eq!(evades(&mut w, attacker, target, Some(&attack), || ODD), None);
+        assert_eq!(evades(&mut w, attacker, target, || ODD), None);
     }
 
     /// 0x006AAF07 to 0x006AAF0E: a swinging target that has a ranged weapon now (`HasRangedWeapon` 0x006A2AD0) does not evade;
@@ -1751,18 +1746,18 @@ mod tests {
     fn play_miss_evade_reaction_not_with_a_ranged_weapon() {
         let (mut w, attacker, target) = evade_pair();
         arm(&mut w, target, BOW);
-        let attack = swinging_at(&mut w, target, attacker, true, [0, 0]);
-        assert_eq!(evades(&mut w, attacker, target, Some(&attack), || ODD), None);
+        swinging_at(&mut w, target, attacker, true, [0, 0]);
+        assert_eq!(evades(&mut w, attacker, target, || ODD), None);
 
         let (mut w, attacker, target) = evade_pair();
         arm(&mut w, target, SWORD);
-        let attack = swinging_at(&mut w, target, attacker, true, [0, 0]);
-        assert_eq!(evades(&mut w, attacker, target, Some(&attack), || ODD), Some(EVADE_V1));
+        swinging_at(&mut w, target, attacker, true, [0, 0]);
+        assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
 
         // The weapon is asked of a swinging target alone: an idle one holding a bow evades.
         let (mut w, attacker, target) = evade_pair();
         arm(&mut w, target, BOW);
-        assert_eq!(evades(&mut w, attacker, target, None, || ODD), Some(EVADE_V1));
+        assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
     }
 
     /// 0x006AAF24 to 0x006AAF4E: both the swinging target's hands must be 0 (no result) or 3 (a miss); a hit on either stops it.
@@ -1784,12 +1779,8 @@ mod tests {
             ([crate::game::combat::attack::RESULT_MISS, 2], false),
         ] {
             let (mut w, attacker, target) = evade_pair();
-            let attack = swinging_at(&mut w, target, attacker, true, results);
-            assert_eq!(
-                evades(&mut w, attacker, target, Some(&attack), || ODD).is_some(),
-                evade,
-                "{results:?}"
-            );
+            swinging_at(&mut w, target, attacker, true, results);
+            assert_eq!(evades(&mut w, attacker, target, || ODD).is_some(), evade, "{results:?}");
         }
     }
 
@@ -1798,7 +1789,7 @@ mod tests {
     fn play_miss_evade_reaction_needs_striking_reach() {
         let (mut w, attacker, target) = evade_pair();
         w.get_mut(attacker).unwrap().position = Vec3::new(0.0, 20.0, 0.0);
-        assert_eq!(evades(&mut w, attacker, target, None, || ODD), None);
+        assert_eq!(evades(&mut w, attacker, target, || ODD), None);
         assert!(w.get(target).unwrap().commands.is_empty());
     }
 
@@ -1807,17 +1798,17 @@ mod tests {
     fn play_miss_evade_reaction_needs_the_target_facing() {
         let (mut w, attacker, target) = evade_pair();
         w.get_mut(attacker).unwrap().position = Vec3::new(0.7, 0.7, 0.0);
-        assert_eq!(evades(&mut w, attacker, target, None, || ODD), None);
+        assert_eq!(evades(&mut w, attacker, target, || ODD), None);
         // 20 degrees off, and well above: faced.
         let (x, y) = (20f32.to_radians().sin(), 20f32.to_radians().cos());
         w.get_mut(attacker).unwrap().position = Vec3::new(x, y, 1.0);
-        assert_eq!(evades(&mut w, attacker, target, None, || ODD), Some(EVADE_V1));
+        assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
 
         let (mut w, attacker, target) = evade_pair();
         w.get_mut(attacker).unwrap().position = Vec3::ZERO;
-        assert_eq!(evades(&mut w, attacker, target, None, || ODD), None);
+        assert_eq!(evades(&mut w, attacker, target, || ODD), None);
         w.get_mut(target).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
-        assert_eq!(evades(&mut w, attacker, target, None, || ODD), Some(EVADE_V1));
+        assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
     }
 
     /// 0x006AAFBF: rand() is drawn only once every gate has passed, and its parity picks the row: even 176, odd 181.
@@ -1830,15 +1821,15 @@ mod tests {
         };
         let (mut w, attacker, target) = evade_pair();
         w.get_mut(attacker).unwrap().position = Vec3::new(0.0, 20.0, 0.0);
-        assert_eq!(evades(&mut w, attacker, target, None, || draw(ODD)), None);
+        assert_eq!(evades(&mut w, attacker, target, || draw(ODD)), None);
         w.get_mut(attacker).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
-        assert_eq!(evades(&mut w, attacker, target, None, || draw(ODD)), None);
+        assert_eq!(evades(&mut w, attacker, target, || draw(ODD)), None);
         assert_eq!(draws.get(), 0);
 
         let (mut w, attacker, target) = evade_pair();
-        assert_eq!(evades(&mut w, attacker, target, None, || draw(4)), Some(EVADE_V2));
+        assert_eq!(evades(&mut w, attacker, target, || draw(4)), Some(EVADE_V2));
         let (mut w, attacker, target) = evade_pair();
-        assert_eq!(evades(&mut w, attacker, target, None, || draw(ODD)), Some(EVADE_V1));
+        assert_eq!(evades(&mut w, attacker, target, || draw(ODD)), Some(EVADE_V1));
         assert_eq!(draws.get(), 2);
     }
 
@@ -1857,7 +1848,7 @@ mod tests {
             );
         }
         // An idle target: its commands wait, none under way.
-        assert_eq!(evades(&mut w, attacker, target, None, || ODD), Some(EVADE_V1));
+        assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
         let o = w.get(target).unwrap();
         let queued: Vec<(i32, bool, i32)> = o.commands.iter().map(|c| (c.kind, c.is_static, c.ints[0])).collect();
         assert_eq!(queued, [(crate::game::commands::PLAY_ANIMATION, false, EVADE_V1)]);
@@ -1868,7 +1859,7 @@ mod tests {
     #[test]
     fn play_miss_evade_reaction_queues_the_row_alone() {
         let (mut w, attacker, target) = evade_pair();
-        assert_eq!(evades(&mut w, attacker, target, None, || 4), Some(EVADE_V2));
+        assert_eq!(evades(&mut w, attacker, target, || 4), Some(EVADE_V2));
         let command = w.get(target).unwrap().commands.iter().next().unwrap().clone();
         // [animation, nLoops, play next, blend in, next, lead], then the tree kind.
         assert_eq!(command.ints[..7], [EVADE_V2, 0, 0, 1, 0, 0, 1]);
@@ -1899,7 +1890,7 @@ mod tests {
     #[test]
     fn play_miss_evade_reaction_fades_the_evade_in_at_3() {
         let (mut w, attacker, target) = evade_pair();
-        assert_eq!(evades(&mut w, attacker, target, None, || ODD), Some(EVADE_V1));
+        assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
         let command = w.get(target).unwrap().commands.iter().next().unwrap().clone();
         let first_blend =
             |c: &CommandData| match evade_step(&mut crate::game::commands::animation::PlayingAnimation::new(c), 0.5) {
@@ -1937,9 +1928,9 @@ mod tests {
             draws.set(draws.get() + 1);
             ODD
         };
-        assert_eq!(evades(&mut w, attacker, place, None, draw), None);
+        assert_eq!(evades(&mut w, attacker, place, draw), None);
         assert!(w.get(place).unwrap().commands.is_empty());
-        assert_eq!(evades(&mut w, attacker, 0x7F00_0001, None, draw), None);
+        assert_eq!(evades(&mut w, attacker, 0x7F00_0001, draw), None);
         assert_eq!(draws.get(), 0);
     }
 

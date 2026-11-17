@@ -12,7 +12,7 @@
 //! `.Total` (gui.rs's member view; the total is worked out on every read, CreatureProperties::GetTotal 0x006435C0,
 //! properties.rs), so a health or mana maximum that grows with a level or an item shows at once.
 
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use paragon_core::gui::system::bar_value;
 
@@ -285,7 +285,6 @@ fn quickbar_keys(
     mut messages: MessageReader<crate::input::KeyMessage>,
     install: Res<crate::world::level::Install>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    casts: Query<(&ScriptObject, &crate::scripting::abilities::Casting)>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
     inputs: Res<crate::input::Inputs>,
@@ -302,7 +301,7 @@ fn quickbar_keys(
     let Some(talks) = talks else { return };
     // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
     let caster = paragon_core::game::party::selection::controlled(&world.0);
-    let conjuring = crate::scripting::abilities::conjuring_of(&casts, caster);
+    let conjuring = world.0.get(caster).and_then(|o| o.sub_actions.conjuring());
     let Some(s) = quickbar(&install.0, &talks, &world)
         .into_iter()
         .find(|s| s.slot == slot as i32)

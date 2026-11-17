@@ -11,7 +11,6 @@
 //!
 //! A decaying corpse's fade (`fade_corpses`) is here too.
 
-use super::abilities::Casting;
 use super::install_data::InstallData;
 use super::performer::{BLEND, Performer, TRANSITION_BLEND, clips::load_row};
 use super::{ScriptObject, ScriptWorld, creature_clock};
@@ -234,8 +233,6 @@ pub(super) fn die(
                 }
             }
             (_, true) => {
-                commands.entity(entity).remove::<Casting>();
-                performer.carrying.attack = None;
                 // A death in a start clip must not become a stop clip over the corpse: the creature's death notice hard-stops
                 // its movement controller (`SEffectsHolder_OnDeath` 0x006B3620 calls `MovementController::HardStop` 0x00A63AF0,
                 // state 0 at once).

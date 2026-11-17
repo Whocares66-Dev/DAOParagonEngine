@@ -24,7 +24,7 @@ const PROJECTILES: i32 = 1006;
 /// in the hand goes at its command's end instead ([`remove_projectiles`]).
 const CUT_OFF: f32 = 0.5;
 
-/// One frame of an arrow, from the shot that flies it (scripting/attack.rs's `Attacking::carry_out`). `key` tells the shooter's
+/// One frame of an arrow, from the shot that flies it (core's `game::swing::carry_out`, its host scripting/attack.rs). `key` tells the shooter's
 /// arrows apart (the shot's launch time).
 #[derive(Message, Clone, Debug)]
 pub struct ArrowSeen {

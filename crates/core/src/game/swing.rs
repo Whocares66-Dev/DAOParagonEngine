@@ -216,48 +216,26 @@ impl CombatAnimTable {
     }
 }
 
-/// A creature's attack command under way.
-pub struct AttackState {
-    /// The command's id, to see it has not been cleared under the attack.
-    pub command: u64,
+/// What every step of an attack reads of its command, as `Commands::AttackStart` (0x00742FD0) set it on each sub-action's
+/// data: the target (object 0 of each), the approach chosen once (0x00743057: the ranged one's range, sub-action 15's float
+/// 0, none for the melee one, sub-action 4; `AttackPrepare` 0x007A6150 reads the same choice from sub-action 50's int 1, so
+/// a weapon changed while the command runs changes neither) and the approach's spaces, taken with it (the ranged one's
+/// float 1, both personal spaces: `CCObject::PersonalSpaces` 0x00695320 at 0x007430B7; the melee one's float 3, the
+/// attacker's own: `PersonalSpace`, slot 0x9C, at 0x007431AB), which the ring's spot is asked at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AttackOrder {
     pub target: u32,
-    /// The walk into reach (approach.rs; the AIMaster time slice, DAOLib dev/TURN_BASED.md:209).
-    pub approach: crate::game::approach::Approach,
-    /// The approach is over and the turn to face (sub-action 39) has begun: the arrival is not asked again, as the exe's
-    /// sub-actions are separate (0x007A6150 queues them in a row).
-    pub turning: bool,
-    /// `AttackPrepare` (`CommandStep`'s attack, 0x007A6150) has run: when the draw it put in front ends (sub-action 48, the
-    /// standing draw, `SetWeaponState(1, overlay 0)` 0x007A4F90), the turn and the swing waiting for it; `now` where nothing
-    /// was drawn.
-    pub prepared: Option<f32>,
-    /// What `AttackPrepare` (0x007A6150) queued after the draw, chosen as it ran: the side turn attack (sub-action 13 alone,
-    /// 0x007A644C) where set, else the turn to face and the swing or the shot (39, then 1 or 2). The facing and the target's
-    /// place are those of that run, not of the draw's end.
-    pub side_attack: bool,
-    pub swing: Option<SwingState>,
-    /// The approach `Commands::AttackStart` (0x00742FD0) chose, once (0x00743057): the ranged one's range (sub-action 15's
-    /// float 0), none for the melee one (sub-action 4). `AttackPrepare` (0x007A6150) reads the same choice again from
-    /// sub-action 0x32's int 1 (`GetInteger(1)`: the shot, 2, or the turn attack and the swing, 13 or 1), so a weapon changed
-    /// while the command runs changes neither.
     pub ranged: Option<f32>,
-    /// The approach's spaces, taken at the start as its range is: the ranged one's float 1, both personal spaces
-    /// (`CCObject::PersonalSpaces` 0x00695320 at 0x007430B7, set at 0x00743110), or the melee one's float 3, the attacker's
-    /// own (`PersonalSpace`, slot 0x9C, at 0x007431AB, set at 0x007431B5), which the ring's spot is asked at.
     pub spaces: f32,
 }
 
 /// `Commands::AttackStart` (0x00742FD0) of `attacker`'s attack at `target`: none for an attacker that is no creature
 /// (0x00743006) or a target id naming no object (0x0074302C), where it adds no sub-action and the command ends with success
-/// at its next step; else the attack, its approach decided now ([`AttackState::ranged`]: `HasRangedWeapon` 0x006A2AD0 at
-/// 0x0074304B, the range at 0x0074305D), its spaces with it ([`AttackState::spaces`]) and its timeout the command's float 5. The sub-actions' data is a fresh
-/// `CDataArrays` each (0x007430D6, 0x00743162) or the command's copied (0x00743209), allocations that fail only out of memory.
-pub fn attack_start(
-    f: &crate::scripting::commands::Functions<'_>,
-    attacker: u32,
-    target: u32,
-    command: &crate::game::commands::CommandData,
-    now: f32,
-) -> Option<AttackState> {
+/// at its next step; else the attack's order, its approach decided now ([`AttackOrder::ranged`]: `HasRangedWeapon`
+/// 0x006A2AD0 at 0x0074304B, the range at 0x0074305D) and its spaces with it ([`AttackOrder::spaces`]). The sub-actions'
+/// data is a fresh `CDataArrays` each (0x007430D6, 0x00743162) or the command's copied (0x00743209), allocations that
+/// fail only out of memory.
+pub fn attack_start(f: &crate::scripting::commands::Functions<'_>, attacker: u32, target: u32) -> Option<AttackOrder> {
     if f.world.get(attacker)?.kind != crate::world::state::object::ObjectType::Creature {
         return None;
     }
@@ -267,17 +245,7 @@ pub fn attack_start(
         Some(_) => crate::game::combat::attack::reach::ranged_spaces(f, attacker, target),
         None => crate::game::combat::attack::reach::per_space(f, attacker),
     };
-    Some(AttackState {
-        command: command.id,
-        target,
-        approach: crate::game::approach::Approach::new(now, crate::game::approach::approach_timeout(command)),
-        turning: false,
-        prepared: None,
-        side_attack: false,
-        swing: None,
-        ranged,
-        spaces,
-    })
+    Some(AttackOrder { target, ranged, spaces })
 }
 
 /// A shot's arrow once it has left the bow: its own object (`CProjectile`, whose arrival 0x007E87C0 raises the impact), not
@@ -293,6 +261,7 @@ pub struct ArrowAway {
 }
 
 /// The swing played: the scripts' results, when it lands and when it ends.
+#[derive(Clone, Debug)]
 pub struct SwingState {
     pub swing: crate::game::combat::attack::combat_data::Swing,
     /// The melee swing, sub-action 1 (`CSSubActionHandler::Swing` 0x007A87C0), whose every run tests its attacker first
@@ -345,6 +314,7 @@ impl SwingState {
 }
 
 /// A shot's blow: when it falls, the hand whose record it raises (none: every hand's), and whether it has.
+#[derive(Clone, Debug)]
 pub struct Impact {
     pub at: f32,
     pub hand: Option<usize>,
@@ -356,6 +326,7 @@ pub struct Impact {
 
 /// A ranged attack's projectile, heard (creature_sound's `ProjectileSound`): its prj_base row, when it leaves (Fire's
 /// ProjectileFire event), how long it flies, and whether it has left.
+#[derive(Clone, Debug)]
 pub struct Shot {
     pub row: i32,
     pub launch_at: f32,

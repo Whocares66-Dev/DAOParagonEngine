@@ -116,7 +116,6 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
         face(cx, host, victim);
     }
     host.fetch_clips(cast);
-    host.parts().0.attack = None;
     // `AddPlayAnimationSubAction(cast, 0, 0, 1, -1, placement)` at 0x007463EF: the play at the list's back with byte 0
     // (`AddSubAction(0x25, .., 0, 0, 0)` at 0x007A5FC0), which the runner runs in this step.
     let play = PlayingAnimation::added_by_start(cast, placed, true);

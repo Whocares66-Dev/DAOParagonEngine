@@ -26,7 +26,7 @@ pub(crate) mod world_pass;
 #[cfg_attr(not(feature = "remote"), allow(dead_code))]
 pub mod spending;
 
-use abilities::{abilities_frame, use_abilities};
+use abilities::abilities_frame;
 use ambient::hero_at_camera;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -707,10 +707,9 @@ impl Plugin for ScriptPlugin {
                 (
                     stance,
                     place_early,
-                    use_abilities,
-                    conjuring_to_world,
                     fetch_clips,
                     carry_out,
+                    conjuring_to_world,
                     performer::effects::begin_effect_command,
                 )
                     .chain(),
@@ -959,18 +958,14 @@ pub(crate) fn exit_area(
 }
 
 /// Files on each creature the ability its cast is conjuring, for IsConjuring (0x00659CC0) and the quickbar's
-/// `CanUseAbility` (0x0071D15D): the cast is the host's (`Casting`), the script world answers the command.
+/// `CanUseAbility` (0x0071D15D): the conjure is a step of the creature's use (`SubActionList::conjuring`).
 fn conjuring_to_world(
     pass: Res<world_pass::PassCreature>,
-    casts: Query<&abilities::Casting>,
     mut world: ResMut<ScriptWorld>,
     mut filed: Local<HashMap<u32, i32>>,
 ) {
-    // The creature's own cast changes only in its own step (`use_abilities`, just before): its ability is filed then.
-    let now = pass
-        .entities
-        .iter()
-        .find_map(|e| casts.get(*e).ok().and_then(|c| c.conjuring()));
+    // The creature's own conjure changes only in its own step (`carry_out`, just after): its ability is filed then.
+    let now = world.0.get(pass.id).and_then(|o| o.sub_actions.conjuring());
     if now != filed.get(&pass.id).copied() {
         paragon_core::game::combat::set_conjuring(&mut world.0, pass.id, now);
         match now {

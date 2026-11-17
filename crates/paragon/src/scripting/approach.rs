@@ -51,7 +51,7 @@ pub(super) fn stop_left(
 pub(super) fn ranged_goal_in(
     f: &mut paragon_core::scripting::commands::Functions<'_>,
     install: &daolib_sys::Index,
-    grid: Option<&crate::movement::walk::Grid>,
+    grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
     object: u32,
     here: Vec2,
     place: Vec3,
@@ -67,14 +67,7 @@ pub(super) fn ranged_goal_in(
     let scene = area.scene();
     let ctx = area.context(&scene);
     let mover = paragon_core::ai::move_update::mover_of(ctx.data, f.world, object);
-    let goal = paragon_core::ai::move_update::plain_goal(
-        &ctx,
-        &grid.0,
-        &probe,
-        mover,
-        place.core(),
-        here.core(),
-        (most, least),
-    );
+    let goal =
+        paragon_core::ai::move_update::plain_goal(&ctx, grid, &probe, mover, place.core(), here.core(), (most, least));
     Vec2::new(goal.x, goal.y)
 }

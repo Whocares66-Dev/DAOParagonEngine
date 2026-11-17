@@ -68,7 +68,7 @@ impl Plugin for AimPlugin {
 /// The player's order to use an ability (`PerformAbilityMessage`, 0x00711B50): core's
 /// `handle_message_perform_ability_message` chooses, and this uses the ability, begins the aim, or tells the refusal.
 /// `item` is the slot's item (`OBJECT_INVALID` for none); `conjuring` the ability the caster's use is
-/// conjuring (scripting/abilities.rs `conjuring_of`), for CanUseAbility; `force_self` whether input 0x2F `ForceSelfTarget` is
+/// conjuring (its list's `SubActionList::conjuring`), for CanUseAbility; `force_self` whether input 0x2F `ForceSelfTarget` is
 /// held now (`Input::IsDown`, 0x00711B50); `selected` the target the cycling messages selected (`g_selectedTarget`,
 /// target_cycle.rs `SelectedTarget`).
 pub fn perform_ability(

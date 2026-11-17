@@ -130,7 +130,9 @@ impl World {
     /// object its type, and runs the type's start handler, which puts the command's steps on the object's list
     /// ([`crate::game::carry_out::sub_actions::started`], `data` the game's tables a talk's and an interaction's start
     /// read). A command whose start adds no step for the object is current with an empty list, so it ends with
-    /// COMMAND_SUCCESSFUL at the next step, and None is answered.
+    /// COMMAND_SUCCESSFUL at the next step, and None is answered; an attack or a use of an ability by a creature is
+    /// answered, its steps added by its start in the creature's step ([`crate::game::carry_out::step_commands`]), which
+    /// reads the scripts' functions and the body.
     pub fn start_next(&mut self, object: u32, data: Option<&dyn crate::world::game::Data>) -> Option<&CommandData> {
         if self.finished(object) {
             return None;
@@ -147,7 +149,9 @@ impl World {
                 crate::animation::sync_align::on_command_started(self, object, next.kind);
             }
             let steps = crate::game::carry_out::sub_actions::started(self, data, object, &next);
-            if steps.is_empty() {
+            let started_in_step = matches!(next.kind, ATTACK | crate::game::commands::USE_ABILITY)
+                && !crate::game::carry_out::sub_actions::adds_nothing(self, object, &next);
+            if steps.is_empty() && !started_in_step {
                 let o = self.get_mut(object)?;
                 o.sub_actions = crate::game::carry_out::SubActionList::default();
                 o.current = Some(next);
@@ -577,6 +581,8 @@ impl World {
             turn_end: done.kind == TURN,
             // A move that did not succeed drops its walk in its own end, before this (`MoveToLocationEnd` 0x00746D60).
             drop_walk: move_end_drops_walk(done.kind, status),
+            kind: done.kind,
+            status,
         });
     }
 

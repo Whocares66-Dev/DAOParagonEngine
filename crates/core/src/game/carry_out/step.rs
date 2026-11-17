@@ -19,12 +19,14 @@
 //! ([`approach_ranged`]), the walk to a use spot and the use ([`use_object`]), the walk through places
 //! ([`move_to_points`]), the turns ([`turn`]), the talk ([`talk`]), an interaction's sync animation ([`interact`]),
 //! a clip played and a tree changed ([`play_animation`]), the flight ([`fly`]), the jumps ([`jump`]) and the weapon
-//! switch ([`switch_weapon_sets`]); a deathblow's start, which reads the body, adds its cast's play ([`deathblow`]).
-//! An attack and the use of an ability are one step each, carried out by their carriers ([`carried`]): the attack's is
-//! the host's ([`Outcome`]).
+//! switch ([`switch_weapon_sets`]), an attack's steps ([`attack`]) and a use of an ability's ([`use_ability`]); the
+//! starts that read the body or the scripts' functions run as the command starts ([`start_next`]): a deathblow's adds its
+//! cast's play ([`deathblow`]), an attack's and a use's their first steps. The ends an attack and a use leave on the body
+//! (`Commands::AttackEnd` 0x00746B30, `UseAbilityEnd` 0x00746BA0) run there too, before the shared end's.
 //!
 //! What the command asks of the creature's body (its clips, its root motion, its drawn place) and of the level (the use
-//! spot's and the jump's searches, the rays) it asks of its [`CommandHost`]; the app answers with Bevy's players and the
+//! spot's and the jump's searches, the rays) it asks of its [`CommandHost`], an attack's and a use's own questions of
+//! their hosts within it ([`CommandHost::attacking`], [`CommandHost::using`]); the app answers with Bevy's players and the
 //! install.
 
 use crate::ai::move_update::PathContext;
@@ -35,6 +37,7 @@ use crate::game::carry_out::FlyClip;
 use crate::game::carry_out::carrying::Carrying;
 use crate::game::carry_out::step::deathblow::begin_deathblow;
 use crate::game::carry_out::sub_actions::{Answer, Entry, Runs, SubAction, run_current_command};
+use crate::game::cast::use_ability::{Launched, UseHost};
 use crate::game::combat::attack::line_of_sight::SightRay;
 use crate::game::commands::ATTACK;
 use crate::game::commands::CommandData;
@@ -42,6 +45,7 @@ use crate::game::commands::DEATHBLOW;
 use crate::game::commands::SUCCESSFUL;
 use crate::game::commands::USE_ABILITY;
 use crate::game::commands::animation::Blend;
+use crate::game::swing::carry_out::AttackHost;
 use crate::game::sync::Placement;
 use crate::math::Vec2;
 use crate::math::Vec3;
@@ -51,6 +55,7 @@ use crate::world::placement::SafeProbe;
 use crate::world::state::object::Object;
 
 pub(super) mod approach_ranged;
+pub(super) mod attack;
 pub(super) mod deathblow;
 pub(super) mod fly;
 pub(super) mod interact;
@@ -62,6 +67,7 @@ pub(super) mod sheathing;
 pub(super) mod switch_weapon_sets;
 pub(super) mod talk;
 pub(super) mod turn;
+pub(super) mod use_ability;
 pub(super) mod use_object;
 pub(super) mod wait;
 
@@ -77,14 +83,6 @@ pub struct StepCx<'a, 'f> {
     pub frame_ms: f32,
     /// The milliseconds since the creature's last update (ObjectTimer +8, 0x006FA1D0: [`World::update_ms`]).
     pub update_ms: f32,
-}
-
-/// How the step ended: done, or the command's own carrier is to run now (the host's).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
-    Done,
-    /// An attack under way or begun this step ([`Carrying::attack`]): its carrier runs (`crate::game::swing::AttackState::carry_out`).
-    Attack,
 }
 
 /// What a command's step asks of the creature's body and the level about it: the app's answer with Bevy's players, the
@@ -181,6 +179,17 @@ pub trait CommandHost<N> {
     fn controller_off_at(&mut self, at: f32);
     /// The ended commands' shared end (`Commands::EndShared` 0x00746900) on the body.
     fn end_commands(&mut self, world: &mut World, object: u32);
+    /// `AttackEnd`'s pause (0x00746B50): stopped where it is, row 1 played through the creature's slot 44 at speed 1.0
+    /// with the blend code -2.0 (0x00AFF63C), a fade over a fifth of the clip.
+    fn pause_at_end(&mut self);
+    /// An attack's questions of the body and the scene ([`AttackHost`]) answered within `run`, with the area's walk
+    /// grid, the creatures' clock and the creature's milliseconds.
+    fn attacking(&mut self, grid: Option<&mut WalkGrid>, now: f32, ms: f32, run: &mut dyn FnMut(&mut dyn AttackHost));
+    /// A use of an ability's questions of the body and the scene ([`UseHost`]) answered within `run`, as
+    /// [`Self::attacking`].
+    fn using(&mut self, grid: Option<&mut WalkGrid>, now: f32, ms: f32, run: &mut dyn FnMut(&mut dyn UseHost));
+    /// A projectile a use launched (the creature's slot 61, 0x006B6F60): the host makes it and flies it.
+    fn launched(&mut self, projectile: Launched);
     /// The creature drawn at `position` (SetPosition), turned to `facing` where it is given.
     fn place(&mut self, position: Vec3, facing: Option<Vec3>);
 
@@ -200,11 +209,6 @@ fn announce<N>(host: &mut dyn CommandHost<N>, line: String) {
     host.say(line);
 }
 
-/// The id of the creature's command under way.
-fn current_id(world: &World, object: u32) -> Option<u64> {
-    world.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id)
-}
-
 /// The exe's stop (`Commands::EndShared` 0x00746A0C: `RequestStop` 0x00A63AC0 unless the keys drive it, [`crate::game::end_shared`]),
 /// its pause playing where it was already standing; a walker that was moving goes to state 3 and its stop clip hands back to
 /// the pause.
@@ -219,18 +223,18 @@ pub(super) fn stand<N>(host: &mut dyn CommandHost<N>) {
 
 /// The creature's command step (`CCObject::StepCommands` 0x0073D320) at its turn in the world pass, in the order the
 /// file's head gives: the queue's head started when nothing is under way, the list run for the step's time, a failure
-/// ended in the step. What it answers is whether the attack's carrier is to run now.
-pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Outcome {
+/// ended in the step.
+pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     let object = cx.object;
     // The step runs only for an active object (its byte +0x2C5, `CMP byte ptr [ESI + 0x2c5], 0x0 / JZ 0x0073d44f`): one made
     // inactive earlier in its own update (its heartbeat's SetObjectActive) neither runs its sub-action nor begins the next
     // command, as the head's end of a finished one (`World::take_finished`) does not.
     if !cx.f.world.get(object).is_some_and(|o| o.active) {
-        return Outcome::Done;
+        return;
     }
     // In an effect's pose: nothing else is done until it ends.
     if host.posed() {
-        return Outcome::Done;
+        return;
     }
     let step_ms = whole_ms(cx.update_ms);
     if cx.f.world.get(object).is_some_and(|o| o.current.is_none()) {
@@ -239,20 +243,11 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
     let mut runs = CreatureRuns {
         cx: &mut *cx,
         host: &mut *host,
-        outcome: Outcome::Done,
     };
-    let ran = run_current_command(&mut runs, object, step_ms);
-    let mut outcome = runs.outcome;
-    if let Answer::Failed(result) = ran {
+    if let Answer::Failed(result) = run_current_command(&mut runs, object, step_ms) {
         // `ClearCurrentCommand(answer, 1, 1, 0)` at 0x0073D436: the end is immediate.
         cx.f.world.complete(object, result);
     }
-    // An attack the body still carries whose command a clear ended is let go by its carrier, which this step hands it
-    // to after starting what comes next.
-    if host.parts().0.attack.is_some() {
-        outcome = Outcome::Attack;
-    }
-    outcome
 }
 
 /// The step of the commands of an object that is no creature, at the end of its update (`CCPlaceable::Update` 0x0074DA40,
@@ -281,7 +276,6 @@ pub fn step_object_commands(world: &mut World, object: u32, update_ms: f32) {
 struct CreatureRuns<'c, 'a, 'f, N> {
     cx: &'c mut StepCx<'a, 'f>,
     host: &'c mut dyn CommandHost<N>,
-    outcome: Outcome,
 }
 
 impl<N> Runs for CreatureRuns<'_, '_, '_, N> {
@@ -290,7 +284,7 @@ impl<N> Runs for CreatureRuns<'_, '_, '_, N> {
     }
 
     fn run(&mut self, entry: &mut Entry) -> Answer {
-        run_sub_action(self.cx, self.host, entry, &mut self.outcome)
+        run_sub_action(self.cx, self.host, entry)
     }
 }
 
@@ -319,47 +313,68 @@ fn whole_ms(update_ms: f32) -> i32 {
 }
 
 /// With nothing under way, the queue's head started (`StartNextCommand` 0x0073C7D0: the command made current and its
-/// steps put on the list, [`crate::world::World::start_next`]); the commands ended before are ended on the body first
-/// (`EndShared` 0x00746900, then the start). A deathblow's start, which reads the body, runs here ([`begin_deathblow`]).
+/// steps put on the list, [`crate::world::World::start_next`]); the commands ended before are ended on the body first,
+/// an attack's and a use's own end before the shared one (`AttackEnd` 0x00746B30, `UseAbilityEnd` 0x00746BA0, then
+/// `EndShared` 0x00746900, then the start). The starts that read the body or the scripts' functions run here: a
+/// deathblow's ([`begin_deathblow`]), an attack's ([`attack::attack_start`]) and a use's ([`use_ability::use_start`]).
 fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     let (object, now) = (cx.object, cx.now);
     cx.f.world.start_next(object, cx.ctx.data);
+    end_on_body(cx, host);
     host.end_commands(cx.f.world, object);
     let Some(command) = cx.f.world.get(object).and_then(|o| o.current.clone()) else {
         return;
     };
-    // Commands carried by their carriers are announced as they begin there ([`begin_carried`]).
-    if cx
-        .f
-        .world
-        .get(object)
-        .and_then(|o| o.sub_actions.entries().first())
-        .is_some_and(|e| matches!(e.action, SubAction::Carried { .. }))
-    {
+    // #34, #277: run or walked is decided as each walk's path comes (`runs`); until then it walks.
+    host.parts().1.running = false;
+    // A use announces itself as its checks run ([`crate::game::cast::use_ability::Casting::begin`]).
+    if command.kind != USE_ABILITY {
+        announce(
+            host,
+            format!(
+                "{now:.2} s: object {object} begins command {} {:?} {:?}",
+                command.kind, command.ints, command.floats
+            ),
+        );
+    }
+    match command.kind {
+        DEATHBLOW => begin_deathblow(cx, host, &command),
+        ATTACK => attack::attack_start(cx, &command),
+        USE_ABILITY => use_ability::use_start(cx, host, &command),
+        _ => {}
+    }
+}
+
+/// The ends of the creature's commands ended since its last step that an attack and a use leave on its body
+/// ([`attack::attack_end`], [`use_ability::use_end`]), told what has taken their place (the command just started, if
+/// any).
+fn end_on_body<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
+    let object = cx.object;
+    let ended: Vec<(i32, i32)> =
+        cx.f.world
+            .command_ends
+            .iter()
+            .filter(|e| e.object == object && matches!(e.kind, ATTACK | USE_ABILITY))
+            .map(|e| (e.kind, e.status))
+            .collect();
+    if ended.is_empty() {
         return;
     }
-    host.parts().1.running = false;
-    announce(
-        host,
-        format!(
-            "{now:.2} s: object {object} begins command {} {:?} {:?}",
-            command.kind, command.ints, command.floats
-        ),
-    );
-    if command.kind == DEATHBLOW {
-        begin_deathblow(cx, host, &command);
+    let after = cx.f.world.get(object).and_then(|o| o.current.as_ref()).map(|c| c.kind);
+    for (kind, status) in ended {
+        match kind {
+            ATTACK => attack::attack_end(cx, host, status, after),
+            _ if status != SUCCESSFUL => use_ability::use_end(cx, host, after),
+            _ => {}
+        }
     }
 }
 
 /// One step's handler by its kind (`CSSubActionHandler::Execute` 0x007A7300 calling the handler of the record's type), for
-/// the runner ([`run_current_command`]). The steps after the draw do nothing for a dead creature, as its body's carriers
-/// did nothing for it before the list.
-fn run_sub_action<N>(
-    cx: &mut StepCx<'_, '_>,
-    host: &mut dyn CommandHost<N>,
-    entry: &mut Entry,
-    outcome: &mut Outcome,
-) -> Answer {
+/// the runner ([`run_current_command`]). An attack's blow runs for a dead owner too, whose own test fails it (a swing's -1,
+/// 0x007A8820); the other steps after the draw do nothing for a dead creature, as its body's carriers did nothing for
+/// it before the list.
+fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, entry: &mut Entry) -> Answer {
     if let SubAction::Wait { ms } = entry.action {
         return wait::wait(cx, host, entry, ms);
     }
@@ -369,7 +384,13 @@ fn run_sub_action<N>(
         SubAction::DrawOrSheathe { begun, on } => {
             sheathing::draw_or_sheathe(cx, host, begun, *on, spent_ms, &mut entry.length_ms)
         }
+        SubAction::Strike(_) => attack::run(cx, host, entry),
         _ if dead => Answer::GoingOn,
+        SubAction::AttackApproach(_) | SubAction::AttackPrepare(_) | SubAction::AttackTurn { .. } => {
+            attack::run(cx, host, entry)
+        }
+        SubAction::Use(step) => use_ability::run(cx, host, step, &mut entry.length_ms),
+        SubAction::BeginAgain { .. } => use_ability::begin_again(cx, host),
         SubAction::MoveToLocation(step) => move_to_location::run(cx, host, step),
         SubAction::ApproachRanged(step) => approach_ranged::run(cx, host, step),
         SubAction::ApproachMelee(step) => use_object::approach(cx, host, step),
@@ -386,10 +407,6 @@ fn run_sub_action<N>(
         // The effects' poses carry sub-action 51 out and end it; the steering, the keys' drive.
         SubAction::ExecuteEffect { .. } | SubAction::Drive => Answer::GoingOn,
         SubAction::CountedDown { .. } => counted_down(cx, host, entry.length_ms - spent_ms),
-        SubAction::Carried { .. } => {
-            *outcome = carried(cx, host);
-            Answer::GoingOn
-        }
         SubAction::Wait { .. } => unreachable!("the wait is run above"),
     }
 }
@@ -404,69 +421,4 @@ fn counted_down<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, left_ms: 
     announce(host, format!("{now:.2} s: object {object} completes its command"));
     host.play_pause();
     Answer::Done
-}
-
-/// The run of an attack's or an ability's steps, which their carriers carry out ([`SubAction::Carried`]): an attack
-/// under way goes on (its carrier, the host's), and with nothing under way the command is begun ([`begin_carried`]). Its
-/// answer is the carrier's: a success lets the list go and a failure ends the command, each through
-/// [`crate::world::World::complete`]; the runner reads them.
-fn carried<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Outcome {
-    let current = current_id(cx.f.world, cx.object);
-    if host
-        .parts()
-        .0
-        .attack
-        .as_ref()
-        .is_some_and(|a| Some(a.command) == current)
-    {
-        return Outcome::Attack;
-    }
-    begin_carried(cx, host)
-}
-
-/// A carried command begun by its kind: an attack by its start ([`begin_attack`]), a use of an ability left to the use's
-/// carrier, from the next frame. A kind with no start here ends with -1 (a departure: the exe's default start,
-/// `DefaultStart` 0x007425A0, adds nothing and the command ends with success; no script can make these kinds).
-fn begin_carried<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Outcome {
-    let (object, now) = (cx.object, cx.now);
-    let Some(command) = cx.f.world.under_way(object).cloned() else {
-        return Outcome::Done;
-    };
-    // #34, #277: run or walked is decided as each walk's path comes (`runs`); until then it walks.
-    host.parts().1.running = false;
-    // S5: a use-ability command is carried out by the use's carrier, from the next frame.
-    if command.kind == USE_ABILITY {
-        return Outcome::Done;
-    }
-    announce(
-        host,
-        format!(
-            "{now:.2} s: object {object} begins command {} {:?} {:?}",
-            command.kind, command.ints, command.floats
-        ),
-    );
-    if command.kind == ATTACK {
-        return begin_attack(cx, host, &command);
-    }
-    cx.f.world.complete(object, crate::game::combat::attack::FAILED);
-    Outcome::Done
-}
-
-/// S5: an attack (`Commands::AttackStart` 0x00742FD0, [`crate::game::swing::attack_start`]): a target id naming no object adds no
-/// sub-action, and the command, with none to run, ends with success at its next step; a dead one fails in its approach (-7).
-/// The approach's kind and range are chosen here, once. The draw is the attack's own: the approach's overlay on the move,
-/// else AttackPrepare's standing draw before the turn (0x007A4F90).
-fn begin_attack<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) -> Outcome {
-    let object = cx.object;
-    let target = command
-        .objects
-        .first()
-        .copied()
-        .unwrap_or(crate::scripting::value::OBJECT_INVALID);
-    let Some(start) = crate::game::swing::attack_start(cx.f, object, target, command, cx.now) else {
-        cx.f.world.complete(object, SUCCESSFUL);
-        return Outcome::Done;
-    };
-    host.parts().0.attack = Some(start);
-    Outcome::Attack
 }

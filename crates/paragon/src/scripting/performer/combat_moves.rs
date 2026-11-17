@@ -182,14 +182,13 @@ pub(in crate::scripting) fn evade(
             }
             // The clip must be the tree's own: a creature without an evade node (wolf, ogre) resolves row 181 to its pause.
             let has_clip = performer.clips.get(&EVADE_V1).is_some_and(|c| c.0 != performer.pause);
-            let Performer { carrying, rng, .. } = &mut *performer;
+            let Performer { rng, .. } = &mut *performer;
             let mut functions = paragon_core::scripting::commands::Functions::new(&mut world.0);
             functions.data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
             if let Some(row) = paragon_core::game::performing::play_miss_evade_reaction(
                 &mut functions,
                 attacker,
                 target,
-                carrying.attack.as_ref(),
                 has_clip,
                 || paragon_core::game::performing::xorshift(rng),
             ) {

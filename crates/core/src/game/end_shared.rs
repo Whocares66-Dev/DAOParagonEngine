@@ -195,6 +195,11 @@ pub struct CommandEnd {
     /// 0x006A2A20) before `EndShared`, whose stop then finds the state 0
     /// ([`crate::ai::movement::movement_controller::MovementController::drop_walk`]).
     pub drop_walk: bool,
+    /// The command's kind and its result, which an attack's end (`Commands::AttackEnd` 0x00746B30: the pause for a ranged
+    /// weapon's attacker whose status is not 1) and a use's (`Commands::UseAbilityEnd` 0x00746BA0) read on the body
+    /// (`crate::game::carry_out::step`).
+    pub kind: i32,
+    pub status: i32,
 }
 
 #[cfg(test)]
@@ -306,6 +311,8 @@ mod tests {
                     clear_root_motion_flags: true,
                     turn_end: false,
                     drop_walk: false,
+                    kind: crate::game::commands::ATTACK,
+                    status,
                 }],
                 "status {status}"
             );
@@ -323,6 +330,8 @@ mod tests {
                 clear_root_motion_flags: false,
                 turn_end: false,
                 drop_walk: false,
+                kind: crate::game::commands::USE_ABILITY,
+                status: crate::game::commands::SUCCESSFUL,
             }]
         );
     }
@@ -352,6 +361,8 @@ mod tests {
                     clear_root_motion_flags: false,
                     turn_end: true,
                     drop_walk: false,
+                    kind: crate::game::commands::TURN,
+                    status,
                 }],
                 "status {status}"
             );
@@ -460,6 +471,8 @@ mod tests {
                 clear_root_motion_flags: false,
                 turn_end: false,
                 drop_walk: false,
+                kind: 0,
+                status: crate::game::commands::SUCCESSFUL,
             }]
         );
         // `ReleaseLookAtAndProjectiles` (0x00745D70) hands the popped id to `RemoveProjectile` (0x00745DB0).

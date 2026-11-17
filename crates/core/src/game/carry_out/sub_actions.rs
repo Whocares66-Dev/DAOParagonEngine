@@ -15,9 +15,8 @@
 //! ([`SubAction`]), a handler's answer ([`Answer`]), the runner ([`run_current_command`] over its owner's side,
 //! [`Runs`]), the start table ([`started`]) and a load's list ([`loaded`]).
 //!
-//! Departure, for this part of the reshape: an attack and the use of an ability are one [`SubAction::Carried`] entry
-//! each, carried out by their carriers (`crate::game::swing::AttackState`, the app's use of an ability) as before the
-//! list; every other command's steps are steps of their own here.
+//! Every command is its steps here, an attack's ([`crate::game::swing::carry_out`]) and a use of an ability's
+//! ([`crate::game::cast::use_ability`]) too, run by the one runner.
 
 use crate::game::carry_out::step::approach_ranged::{ApproachRanged, move_to_object_start};
 use crate::game::carry_out::step::interact::{Interacting, interact_start};
@@ -27,12 +26,14 @@ use crate::game::carry_out::step::play_animation::{PlayAddedBy, PlayAnimationSte
 use crate::game::carry_out::step::talk::start_conversation_start;
 use crate::game::carry_out::step::turn::{Turning, turn_start};
 use crate::game::carry_out::step::use_object::{ApproachMelee, use_object_start};
+use crate::game::cast::use_ability::{Casting, UseAbility, UseStep};
 use crate::game::commands::animation::PlayingAnimation;
 use crate::game::commands::{
     CommandData, SHEATHING, SUBACTION_ANIMATION, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT,
-    SUBACTION_APPROACH_POINT, SUBACTION_CONJURE, SUBACTION_EXECUTE_EFFECT, SUBACTION_SWING, SUBACTION_WAIT, Subaction,
-    WAIT,
+    SUBACTION_APPROACH_POINT, SUBACTION_CONJURE, SUBACTION_EXECUTE_EFFECT, SUBACTION_WAIT, Subaction, WAIT,
 };
+use crate::game::swing::AttackOrder;
+use crate::game::swing::carry_out::{AttackApproach, Strike, StrikeKind};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::TreeOrder;
@@ -85,14 +86,25 @@ pub enum SubAction {
     /// Sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: the keys' drive, which the steering carries out each frame
     /// and ends (`crate::ai::drive`).
     Drive,
-    /// A swing (1) or a conjure (7) that a load put back with its set-up done (flag 0 set): its handler then only counts
-    /// what is left of its length down (`CSSubActionHandler::Swing` 0x007A87C0, the conjure's alike), its clip not played
-    /// again and its impact lost, as the exe's (DAOLib dev/SAVES.md :98). `kind` is its type.
+    /// A swing (1), a shot (2), a side turn attack (13) or a conjure (7) that a load put back with its set-up done (flag
+    /// 0 set): its handler then only counts what is left of its length down (`CSSubActionHandler::Swing` 0x007A87C0, the
+    /// conjure's alike), its clip not played again and its impact lost, as the exe's (DAOLib dev/SAVES.md :98). `kind` is
+    /// its type.
     CountedDown { kind: u32 },
-    /// Every step of an attack or a use of an ability: their carriers carry them out, as before the list, and end the
-    /// entry ([`World::complete`]). `first` is the exe's type of the first sub-action the command's start adds (the sheet
-    /// of `CSCommandHandler::Initialize` 0x00747480), which a save writes.
-    Carried { first: u32 },
+    /// Sub-action 4 or 15 of an attack, its approach (`ApproachMelee` 0x007AA560, `ApproachRanged` 0x007AA200).
+    AttackApproach(Box<AttackApproach>),
+    /// Sub-action 50 of an attack, `CSSubActionHandler::AttackPrepare` 0x007A6150.
+    AttackPrepare(AttackOrder),
+    /// Sub-action 39 of an attack, its turn to the target (`TurnToObject` 0x007A69E0); `turning` its flag 0.
+    AttackTurn { order: AttackOrder, turning: bool },
+    /// Sub-action 1, 2 or 13 of an attack, its blow.
+    Strike(Box<Strike>),
+    /// A step of a use of an ability (4, 15 or 14; 39 or 40; 50; 7; 8).
+    Use(Box<UseAbility>),
+    /// A use of an ability a load put back with no conjure set up: its start runs again at its first run
+    /// ([`crate::game::carry_out::step`]), as the use's state (its row, its conjure's timing and effect) is not in the
+    /// save's records. `first` is the saved list's first type, which a save writes again.
+    BeginAgain { first: u32 },
 }
 
 /// The data a draw or sheathe runs on: its command's own (a Sheathing's, `Commands::SheathingStart` 0x007429F0), or fresh
@@ -103,6 +115,9 @@ pub enum DrawOn {
     Draw,
 }
 
+/// Sub-action 50's int 1 for a ranged weapon's attack, the shot (`AttackPrepare` 0x007A6150 compares it with 1 at
+/// 0x007A61FE: 1 the turn and the shot, any other the melee blow).
+const ATTACK_SHOT_CHOICE: i32 = 1;
 /// Sub-action 48's type, the draw or sheathe (`PUSH 0x30` at 0x00742A9E).
 pub const SUBACTION_DRAW_OR_SHEATHE: u32 = 48;
 /// Sub-action 21's type, the use itself (`PUSH 0x15` at 0x00745A6C).
@@ -145,7 +160,12 @@ impl SubAction {
             Self::SwitchWeaponSet { .. } => SUBACTION_SWITCH_WEAPON_SET,
             Self::ExecuteEffect { .. } => SUBACTION_EXECUTE_EFFECT,
             Self::Drive => SUBACTION_DRIVE,
-            Self::CountedDown { kind } | Self::Carried { first: kind } => *kind,
+            Self::AttackApproach(step) => step.number(),
+            Self::AttackPrepare(_) => crate::game::commands::SUBACTION_PENDING,
+            Self::AttackTurn { .. } => crate::game::commands::SUBACTION_TURN_OBJECT,
+            Self::Strike(strike) => strike.kind.number(),
+            Self::Use(step) => step.number(),
+            Self::CountedDown { kind } | Self::BeginAgain { first: kind } => *kind,
         }
     }
 
@@ -180,19 +200,120 @@ impl SubAction {
             Self::SwitchWeaponSet { set } => record.ints = vec![*set],
             Self::ExecuteEffect { kept: Some(kept) } => *record = (**kept).clone(),
             Self::CountedDown { .. } => record.flags = vec![true],
+            // `AttackStart` (0x00742FD0): object 0 the target on each; the ranged approach's float 0 the range and float 1
+            // both spaces (0x00743110), the melee one's float 3 the attacker's space (0x007431B5); 50's int 1 the choice,
+            // 2 the shot (read by `AttackPrepare` 0x007A6150 at 0x007A61FE).
+            Self::AttackApproach(step) => {
+                record.objects = vec![step.order.target];
+                record.floats = match step.order.ranged {
+                    Some(range) => vec![range, step.order.spaces],
+                    None => vec![0.0, 0.0, 0.0, step.order.spaces],
+                };
+            }
+            Self::AttackPrepare(order) => {
+                record.objects = vec![order.target];
+                record.ints = vec![0, i32::from(order.ranged.is_some()) * ATTACK_SHOT_CHOICE];
+                record.floats = order.ranged.map(|range| vec![range]).unwrap_or_default();
+            }
+            Self::AttackTurn { order, turning } => {
+                record.objects = vec![order.target];
+                record.flags = vec![*turning];
+            }
+            Self::Strike(strike) => {
+                record.objects = vec![strike.order.target];
+                record.flags = vec![strike.swing.is_some()];
+            }
+            // A use's step: object 0 its target, int 0 its ability, flag 0 set once the conjure or the use is set up.
+            Self::Use(step) => {
+                record.objects = vec![step.casting.target];
+                record.ints = vec![step.casting.ability];
+                record.flags = vec![match step.step {
+                    crate::game::cast::use_ability::UseStep::Conjure => {
+                        matches!(
+                            step.casting.phase,
+                            crate::game::cast::use_ability::CastPhase::Conjure { .. }
+                        )
+                    }
+                    crate::game::cast::use_ability::UseStep::Cast => !matches!(
+                        step.casting.phase,
+                        crate::game::cast::use_ability::CastPhase::Approach
+                            | crate::game::cast::use_ability::CastPhase::Conjure { .. }
+                    ),
+                    _ => false,
+                }];
+            }
             Self::ApplyTree(TreeOrder::WeaponTrees { .. })
             | Self::Fly
             | Self::JumpToObject
             | Self::JumpToLocation
             | Self::ExecuteEffect { kept: None }
             | Self::Drive
-            | Self::Carried { .. } => {}
+            | Self::BeginAgain { .. } => {}
         }
+    }
+
+    /// An attack's step read back from a save's record (`CurrentActionQueue::Read` 0x00747100), its order from the
+    /// record's own data as [`Self::write`] wrote it; a blow set up (flag 0) comes back counting down what is left of it.
+    /// The approach's countdown is armed again from the command's float 5, as its first run arms it (flag 0 written
+    /// cleared, 0x00743C9F).
+    fn read_attack(command: &CommandData, record: &Subaction) -> Option<Self> {
+        use crate::game::commands::{SUBACTION_PENDING, SUBACTION_TURN_OBJECT};
+        let target = record
+            .objects
+            .first()
+            .copied()
+            .unwrap_or(crate::scripting::value::OBJECT_INVALID);
+        let float = |i: usize| record.floats.get(i).copied().unwrap_or(0.0);
+        let flag = record.flags.first().copied().unwrap_or(false);
+        let order = |ranged: Option<f32>, spaces: f32| AttackOrder { target, ranged, spaces };
+        Some(match record.kind {
+            SUBACTION_APPROACH_MELEE | SUBACTION_APPROACH_OBJECT => {
+                let order = if record.kind == SUBACTION_APPROACH_OBJECT {
+                    order(Some(float(0)), float(1))
+                } else {
+                    order(None, float(3))
+                };
+                Self::AttackApproach(Box::new(AttackApproach {
+                    order,
+                    approach: crate::game::approach::Approach::new(
+                        0.0,
+                        crate::game::approach::approach_timeout(command),
+                    ),
+                }))
+            }
+            SUBACTION_PENDING => {
+                let ranged = record.ints.get(1).copied() == Some(ATTACK_SHOT_CHOICE);
+                Self::AttackPrepare(order(ranged.then(|| float(0)), 0.0))
+            }
+            SUBACTION_TURN_OBJECT => Self::AttackTurn {
+                order: order(None, 0.0),
+                turning: flag,
+            },
+            SUBACTION_DRAW_OR_SHEATHE => Self::DrawOrSheathe {
+                begun: flag,
+                on: DrawOn::Draw,
+            },
+            kind => {
+                let kind = StrikeKind::of(kind)?;
+                if flag {
+                    return Some(Self::CountedDown { kind: kind.number() });
+                }
+                let ranged = (kind == StrikeKind::Shot).then_some(0.0);
+                Self::Strike(Box::new(Strike {
+                    kind,
+                    order: order(ranged, 0.0),
+                    swing: None,
+                }))
+            }
+        })
     }
 
     /// A step read back from a save's record of `kind` for `command` (`CurrentActionQueue::Read` 0x00747100 appends it
     /// as saved, no start run); none for a type this list has no handler of.
     fn read(command: &CommandData, record: &Subaction) -> Option<Self> {
+        if command.kind == crate::game::commands::ATTACK {
+            return Self::read_attack(command, record);
+        }
         let object = record
             .objects
             .first()
@@ -462,14 +583,11 @@ impl SubActionList {
         std::mem::take(&mut self.released_under_run)
     }
 
-    /// A list of one step the carriers carry, of that byte: a command under way, for a test that makes the command
-    /// current itself.
+    /// A list of one step of that byte which goes on until something else ends it (a drive's): a command under way, for
+    /// a test that makes the command current itself.
     #[cfg(test)]
     pub(crate) fn under_way(uninterruptible: bool) -> Self {
-        Self::of(vec![Entry::new(
-            SubAction::Carried { first: SUBACTION_WAIT },
-            uninterruptible,
-        )])
+        Self::of(vec![Entry::new(SubAction::Drive, uninterruptible)])
     }
 
     /// The steps waiting, to be changed by a test that sets a step's state itself.
@@ -478,11 +596,46 @@ impl SubActionList {
         &mut self.entries
     }
 
-    /// The front step's byte as a carrier names it while its own steps change under one entry (the attack's carrier,
-    /// `crate::game::swing::AttackState::carry_out`).
-    pub fn set_front_uninterruptible(&mut self, uninterruptible: bool) {
-        if let Some(front) = self.entries.first_mut() {
-            front.uninterruptible = uninterruptible;
+    /// The approach countdown of an attack's or a use's approach on the list ticked by the creature's update
+    /// (`CCCreature::TickApproachTimer` 0x006A2D10, the creature's +0xCEC that the approach under way armed).
+    pub fn tick_approach(&mut self, update_ms: f32) {
+        for entry in &mut self.entries {
+            match &mut entry.action {
+                SubAction::AttackApproach(step) => step.approach.tick_in_update(update_ms),
+                SubAction::Use(step) if step.step == UseStep::Approach => {
+                    step.casting.approach.tick_in_update(update_ms);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The ability a use on the list is conjuring now (its conjure the front step, set up): what `CanUseAbility`'s last
+    /// test asks (395779, "Ability is being cast"; DAOLib dev/ABILITIES.md, "Why an ability is greyed").
+    pub fn conjuring(&self) -> Option<i32> {
+        match &self.entries.first()?.action {
+            SubAction::Use(step) if step.step == UseStep::Conjure => step.casting.conjuring(),
+            _ => None,
+        }
+    }
+
+    /// The target and the hands' records of the melee swing the front step plays (sub-action 1 set up, `IsConjuring` 1
+    /// as `PlayMissEvadeReaction` 0x006AAE20 asks it at 0x006AAEE4), none in any other step.
+    pub fn swinging(&self) -> Option<(u32, &crate::game::combat::attack::combat_data::Swing)> {
+        match &self.entries.first()?.action {
+            SubAction::Strike(strike) if strike.kind == StrikeKind::Swing => {
+                strike.swing.as_ref().map(|s| (strike.order.target, &s.swing))
+            }
+            _ => None,
+        }
+    }
+
+    /// A use's state handed on to its steps waiting behind the one that ran, which go on from where it left it.
+    pub fn hand_on_use(&mut self, casting: Casting) {
+        for entry in &mut self.entries {
+            if let SubAction::Use(step) = &mut entry.action {
+                step.casting = casting;
+            }
         }
     }
 
@@ -539,14 +692,15 @@ impl SubActionList {
 /// - a weapon switch, the switch and the draw that follows it ([`switch_weapon_sets_start`]);
 /// - an ExecuteEffect, its pose (`Commands::ExecuteEffectStart` 0x00742B70: 51 with byte 0);
 /// - a drive, the keys' drive (`Commands::DriveStart` 0x00745870: 16 with byte 0);
-/// - a deathblow nothing here: its start reads the attacker's body (its figures, its generator) and adds its cast's play
-///   itself (`crate::game::carry_out::step::deathblow`);
-/// - an attack or a use of an ability, its [`SubAction::Carried`] entry ([`carried_uninterruptible`]), and any kind with
-///   no start here the same, which its carrier fails.
+/// - a deathblow, an attack and a use of an ability nothing here: their starts read the owner's body or the scripts'
+///   functions (a deathblow's figures and generator; an attack's weapon and spaces, `Commands::AttackStart` 0x00742FD0; a
+///   use's checks and clip lengths, `Commands::UseAbilityStart` 0x00743F50) and add their steps themselves
+///   (`crate::game::carry_out::step`);
+/// - any other kind nothing (`Commands::DefaultStart` 0x007425A0 adds none, and the command ends with success).
 pub fn started(world: &World, data: Option<&dyn Data>, object: u32, command: &CommandData) -> Vec<Entry> {
     use crate::game::commands::{
-        DEATHBLOW, DRIVE, EXECUTE_EFFECT, FLY, INTERACT, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_TO_LOCATION,
-        MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, START_CONVERSATION, SWITCH_WEAPON_SETS, TURN, USE_OBJECT,
+        DRIVE, EXECUTE_EFFECT, FLY, INTERACT, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
+        MOVE_TO_POINTS, PLAY_ANIMATION, START_CONVERSATION, SWITCH_WEAPON_SETS, TURN, USE_OBJECT,
     };
     if adds_nothing(world, object, command) {
         return Vec::new();
@@ -570,13 +724,7 @@ pub fn started(world: &World, data: Option<&dyn Data>, object: u32, command: &Co
         SWITCH_WEAPON_SETS => switch_weapon_sets_start(world, object, command),
         EXECUTE_EFFECT => vec![Entry::giving_way(SubAction::ExecuteEffect { kept: None })],
         DRIVE => vec![Entry::giving_way(SubAction::Drive)],
-        DEATHBLOW => Vec::new(),
-        kind => vec![Entry::new(
-            SubAction::Carried {
-                first: first_sub_action(kind),
-            },
-            carried_uninterruptible(command),
-        )],
+        _ => Vec::new(),
     }
 }
 
@@ -627,24 +775,23 @@ fn switch_weapon_sets_start(world: &World, object: u32, command: &CommandData) -
 
 /// The list of a command under way put back by a load, from the sub-actions its save holds (`CurrentActionQueue::Read`
 /// 0x00747100 appends each as saved and runs no start):
-/// - an attack or a use of an ability whose swing or conjure was set up before the save (flag 0 set) comes back as that
-///   step counting down what is left of it ([`SubAction::CountedDown`]); any other comes back as its carried entry,
-///   which its carrier begins again;
-/// - any other command comes back with its steps as saved, each with its byte, time and data (the walks' flag 0 a save
-///   writes cleared, so each walk is set up again from where its creature stands: `SubAction::Write` 0x00743C70 at
-///   0x00743C9F); a list with none of its steps left begins the command's steps again where that needs no world (a
-///   wait, a sheathing), else is empty.
+/// - a use of an ability whose conjure was set up before the save (flag 0 set) comes back as that step counting down
+///   what is left of it ([`SubAction::CountedDown`]); any other comes back as a step that begins the use again
+///   ([`SubAction::BeginAgain`]: the use's state is not in the records);
+/// - any other command, an attack too, comes back with its steps as saved, each with its byte, time and data (the walks'
+///   flag 0 a save writes cleared, so each walk is set up again from where its creature stands: `SubAction::Write`
+///   0x00743C70 at 0x00743C9F; an attack's blow set up counting down what is left of it); a list with none of its steps
+///   left begins the command's steps again where that needs no world (a wait, a sheathing), else is empty.
 ///
 /// An empty saved list is an empty list: the command is done and ends at its owner's first step.
 pub fn loaded(command: &CommandData, saved: Vec<Subaction>) -> Vec<Entry> {
-    use crate::game::commands::{ATTACK, USE_ABILITY};
     let Some(front) = saved.first() else {
         return Vec::new();
     };
-    if matches!(command.kind, ATTACK | USE_ABILITY) {
-        let set_up = saved.iter().find(|s| {
-            matches!(s.kind, SUBACTION_SWING | SUBACTION_CONJURE) && s.flags.first().copied().unwrap_or(false)
-        });
+    if command.kind == crate::game::commands::USE_ABILITY {
+        let set_up = saved
+            .iter()
+            .find(|s| s.kind == SUBACTION_CONJURE && s.flags.first().copied().unwrap_or(false));
         return vec![match set_up {
             Some(s) => Entry {
                 action: SubAction::CountedDown { kind: s.kind },
@@ -652,10 +799,7 @@ pub fn loaded(command: &CommandData, saved: Vec<Subaction>) -> Vec<Entry> {
                 spent_ms: s.elapsed_ms,
                 length_ms: s.length_ms,
             },
-            None => Entry::new(
-                SubAction::Carried { first: front.kind },
-                carried_uninterruptible(command),
-            ),
+            None => Entry::new(SubAction::BeginAgain { first: front.kind }, front.flag),
         }];
     }
     let steps: Vec<Entry> = saved.iter().filter_map(|record| Entry::read(command, record)).collect();
@@ -696,40 +840,20 @@ fn sheathing_steps(command: &CommandData) -> Vec<Entry> {
 /// only through the owner's creature cast (its slot +0x10), for an owner that is no creature: a move to a location
 /// (0x00745630), through places (0x007457C0, `JZ` at 0x007457F7), to an object (0x00746F00), a conversation (0x007452A0,
 /// `JZ 0x00745606` at 0x00745309), a fly (0x00742C30), a sheathing (0x007429F0), a weapon switch (0x00743570), an
-/// ExecuteEffect (0x00742B70) and a drive (0x00745870).
+/// ExecuteEffect (0x00742B70), a drive (0x00745870), an attack (0x00742FD0, at 0x00743006) and a use of an ability
+/// (0x00743F50, its creature cast tested with its caster's death before anything is added).
 pub fn adds_nothing(world: &World, object: u32, command: &CommandData) -> bool {
     use crate::game::commands::{
-        DRIVE, EQUIP_ITEM, EXECUTE_EFFECT, FLY, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, START_CONVERSATION,
-        SWITCH_WEAPON_SETS, UNEQUIP_ITEM,
+        ATTACK, DRIVE, EQUIP_ITEM, EXECUTE_EFFECT, FLY, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS,
+        START_CONVERSATION, SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY,
     };
     let creature = world.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
     match command.kind {
         EQUIP_ITEM | UNEQUIP_ITEM => true,
         MOVE_TO_OBJECT => !creature || command.objects.first().is_none_or(|&t| world.get(t).is_none()),
         MOVE_TO_LOCATION | START_CONVERSATION | MOVE_TO_POINTS | FLY | SHEATHING | SWITCH_WEAPON_SETS
-        | EXECUTE_EFFECT | DRIVE => !creature,
+        | EXECUTE_EFFECT | DRIVE | ATTACK | USE_ABILITY => !creature,
         _ => false,
-    }
-}
-
-/// The byte of a carried command's entry, which a soft clear reads at the list's front (`ClearCurrentCommand` 0x0073C730
-/// at 0x0073C77F): an attack's approach is added with byte 0 (0x00742FD0) and its carrier names the byte of the step it
-/// is in as it goes (`crate::game::swing::AttackState::carry_out`); a use of an ability is kept as before the list, as a
-/// departure: its conjure and cast (7 and 8 with byte 1 at 0x007A83F0) are phases of the use's carrier, which does not
-/// name its front's byte, so it is kept from a soft clear throughout.
-pub fn carried_uninterruptible(command: &CommandData) -> bool {
-    command.kind == crate::game::commands::USE_ABILITY
-}
-
-/// The exe's type of the first step a carried command's start adds (the sheet's table of starts,
-/// `CSCommandHandler::Initialize` 0x00747480): what a save of a carried command writes as its list's front. A kind with
-/// no start here answers the wait's type, which a load reads as nothing to resume.
-fn first_sub_action(kind: i32) -> u32 {
-    use crate::game::commands::{ATTACK, USE_ABILITY};
-    match kind {
-        // The approach to the ring (4) or to range (15); 4 is the melee one, which a load begins again either way.
-        ATTACK | USE_ABILITY => SUBACTION_APPROACH_MELEE,
-        _ => SUBACTION_WAIT,
     }
 }
 
@@ -985,7 +1109,7 @@ mod tests {
     /// The starts' steps (`CSSubActionHandler::Initialize` 0x00747480's starts), named cases: a Wait's one wait, a
     /// Sheathing's wait then its draw (byte 1), a move to a location's delay, walk and turn (0x00745630), a turn's turn
     /// (0x00742200), a creature's use's walk and use (0x00745920), a move to a creature's walk to it (0x00746F00), a talk
-    /// to a listener not there its talk alone (0x007452A0), an attack's first step giving way, a weapon switch's not, an
+    /// to a listener not there its talk alone (0x007452A0), an attack adding nothing here, a weapon switch's first step not giving way, an
     /// equip adding nothing, a script's play keeping its byte (0x00744870), a flight's, a jump's and an effect's pose's
     /// first step giving way (0x00742C30, 0x007426D0, 0x00742770, 0x00742B70), a deathblow adding nothing here. Every walk
     /// and turn gives way to a soft clear.
@@ -1034,7 +1158,11 @@ mod tests {
                 toward(START_CONVERSATION, crate::scripting::value::OBJECT_INVALID),
                 vec![(12, false)],
             ),
-            ("an attack", of(ATTACK, vec![]), vec![(4, false)]),
+            (
+                "an attack, whose start with the functions adds its steps",
+                of(ATTACK, vec![]),
+                vec![],
+            ),
             (
                 "a weapon switch with nothing drawn",
                 of(SWITCH_WEAPON_SETS, vec![]),
@@ -1139,5 +1267,119 @@ mod tests {
                 begun: false,
             }) if v == way
         ));
+    }
+
+    /// An attack saved mid-way (`SubAction::Write` 0x00743C70, `CurrentActionQueue::Read` 0x00747100) comes back as its
+    /// steps: its approach with its order read from its floats (a ranged one's range and both spaces, a melee one's own
+    /// space at float 3), its preparation with its choice (int 1), its turn, and a blow set up counting down what is left
+    /// of it, a blow not yet set up to be set up.
+    #[test]
+    fn an_attack_saved_mid_way_comes_back_as_its_steps() {
+        use crate::game::commands::ATTACK;
+        let command = CommandData {
+            kind: ATTACK,
+            ..CommandData::default()
+        };
+        let ranged = AttackOrder {
+            target: 7,
+            ranged: Some(20.0),
+            spaces: 0.8,
+        };
+        let melee = AttackOrder {
+            ranged: None,
+            spaces: 0.35,
+            ..ranged
+        };
+        let steps = vec![
+            Entry::giving_way(SubAction::AttackApproach(Box::new(AttackApproach {
+                order: ranged,
+                approach: crate::game::approach::Approach::default(),
+            }))),
+            Entry::giving_way(SubAction::AttackApproach(Box::new(AttackApproach {
+                order: melee,
+                approach: crate::game::approach::Approach::default(),
+            }))),
+            Entry::giving_way(SubAction::AttackPrepare(ranged)),
+            Entry::giving_way(SubAction::AttackTurn {
+                order: melee,
+                turning: true,
+            }),
+            Entry::new(
+                SubAction::Strike(Box::new(Strike {
+                    kind: StrikeKind::Swing,
+                    order: melee,
+                    swing: None,
+                })),
+                true,
+            ),
+        ];
+        let back = loaded(&command, SubActionList::of(steps).saved(&command));
+        let numbers: Vec<u32> = back.iter().map(|e| e.action.number()).collect();
+        assert_eq!(numbers, [15, 4, 50, 39, 1]);
+        let SubAction::AttackApproach(far) = &back[0].action else {
+            panic!()
+        };
+        assert_eq!(far.order, ranged);
+        let SubAction::AttackApproach(near) = &back[1].action else {
+            panic!()
+        };
+        assert_eq!(near.order, melee);
+        assert!(matches!(&back[2].action, SubAction::AttackPrepare(o) if o.ranged == Some(20.0) && o.target == 7));
+        assert!(matches!(back[3].action, SubAction::AttackTurn { turning: true, .. }));
+        assert!(back[4].uninterruptible);
+    }
+
+    /// `UseAbilityStart` (0x00743F50) adds the approach, the turn and the pending step with byte 0; `UseAbilityPending`
+    /// (0x007A83F0) the conjure (7) and the use (8) with byte 1 (`AddSubAction(7, .., 0, 1, 0)`, `AddSubAction(8, .., 0, 1,
+    /// 0)`): a soft clear ends a use walking, turning or waiting for COMMAND_PENDING, not one conjuring or casting. A row
+    /// with an unreadable conjure column adds no pending step.
+    #[test]
+    fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
+        let casting = Casting {
+            command: 1,
+            ability: 3,
+            target: 7,
+            point: crate::math::Vec3::ZERO,
+            seen: crate::math::Vec3::ZERO,
+            vector: crate::math::Vec3::ZERO,
+            item: crate::scripting::value::OBJECT_INVALID,
+            row: crate::game::combat::ability::AbilityRow::default(),
+            reach: Some(1.0),
+            melee: false,
+            loop_anim: None,
+            flight: None,
+            stance: None,
+            moves: crate::game::combat::ability::UseMoves {
+                approach: true,
+                turn: true,
+            },
+            conjure: 0.0,
+            conjure_effect: 0,
+            conjure_speed: 1.0,
+            walked_off: false,
+            turning: false,
+            approach_begun: false,
+            turn_begun: false,
+            aim_fire: false,
+            approach: crate::game::approach::Approach::default(),
+            phase: crate::game::cast::use_ability::CastPhase::Approach,
+            load: None,
+            loaded: None,
+            away: 0.0,
+        };
+        let bytes = |steps: &[Entry]| -> Vec<(u32, bool)> {
+            steps.iter().map(|e| (e.action.number(), e.uninterruptible)).collect()
+        };
+        assert_eq!(
+            bytes(&UseAbility::started(casting)),
+            [(4, false), (39, false), (50, false)]
+        );
+        assert_eq!(bytes(&UseAbility::queued_by_pending(casting)), [(7, true), (8, true)]);
+        let mut unread = casting;
+        unread.row.conjure_unread = true;
+        assert_eq!(bytes(&UseAbility::started(unread)), [(4, false), (39, false)]);
+        let gives_way = |steps: Vec<Entry>| SubActionList::of(steps).front_gives_way();
+        assert!(gives_way(UseAbility::started(casting)));
+        assert!(!gives_way(UseAbility::queued_by_pending(casting).to_vec()));
     }
 }

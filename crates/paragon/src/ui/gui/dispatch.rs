@@ -182,10 +182,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
 pub(super) fn actions(
     messages: Res<Messages>,
     install: Res<Install>,
-    (casts, selected): (
-        Query<(&crate::scripting::ScriptObject, &crate::scripting::abilities::Casting)>,
-        Res<crate::input::target_cycle::SelectedTarget>,
-    ),
+    selected: Res<crate::input::target_cycle::SelectedTarget>,
     mut world: ResMut<ScriptWorld>,
     mut input: ResMut<crate::conversation::dialogue::DialogueInput>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
@@ -236,7 +233,7 @@ pub(super) fn actions(
                 .map(|i| i as u32)
                 .filter(|i| world.0.get(*i).is_some_and(|o| o.item.is_some()))
                 .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
-            let conjuring = crate::scripting::abilities::conjuring_of(&casts, caster);
+            let conjuring = world.0.get(caster).and_then(|o| o.sub_actions.conjuring());
             crate::input::aim::perform_ability(
                 &mut world,
                 &install.0,

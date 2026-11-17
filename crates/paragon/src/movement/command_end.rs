@@ -101,6 +101,8 @@ mod tests {
                 clear_root_motion_flags: true,
                 turn_end: false,
                 drop_walk: false,
+                kind: paragon_core::game::commands::ATTACK,
+                status: paragon_core::game::commands::SUCCESSFUL,
             });
         }
         app.insert_resource(script);

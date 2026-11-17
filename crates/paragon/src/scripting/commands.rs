@@ -3,7 +3,7 @@
 //! command a load put back resumed, a deathblow begun); and the creature's combat or exploring stance and its being drawn
 //! as active.
 
-use super::attack::{Attacking, Body};
+use super::attack::{ArrowsFrame, Body};
 use super::install_data::InstallData;
 use super::performer::{BLEND, MOVE_BLEND, Performer, combat_moves::play_overlay_animation, weapons::sheathing};
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_world_functions};
@@ -13,7 +13,7 @@ use bevy::animation::graph::AnimationNodeIndex;
 use bevy::prelude::*;
 use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
-use paragon_core::game::carry_out::{self, Carrying, CommandHost, Outcome, StepCx, step_commands};
+use paragon_core::game::carry_out::{self, Carrying, CommandHost, StepCx, step_commands};
 use paragon_core::game::commands::CommandData;
 use paragon_core::math::Vec3 as CoreVec3;
 
@@ -309,10 +309,8 @@ pub(crate) fn show_active(
 /// `GameModeController::Update` (0x00641F90) runs before `World_Update`.
 pub(crate) fn carry_out_frame(
     time: Res<Time>,
-    mut grid: Option<ResMut<crate::movement::walk::Grid>>,
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
-    mut cache: ResMut<ScriptCache>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut creatures: Query<(
         &ScriptObject,
@@ -328,9 +326,6 @@ pub(crate) fn carry_out_frame(
     mut arrows_seen: MessageWriter<crate::render::arrows::ArrowSeen>,
 ) {
     let now = creature_clock(&world);
-    // RequestPath lifts and puts back a mover's stamp in place (`paragon_core::ai::move_update::request_path`): not a change the
-    // grid's other readers are told of, as the stamps' own sync's are not (`creature_stamps::sync`).
-    let mut grid = grid.as_mut().map(|g| g.bypass_change_detection());
     let trace = super::script_trace();
     let mut shots = Vec::new();
     let mut arrows = Vec::new();
@@ -344,21 +339,16 @@ pub(crate) fn carry_out_frame(
         // A shot's arrows away fly on as their own objects (`CProjectile`, 0x007E9170), the shooter's state whatever it is:
         // dead, held or between commands.
         if !performer.arrows_away.is_empty() && !world.0.world_held() {
-            Attacking {
+            ArrowsFrame {
                 ground: ground.as_deref(),
                 now,
-                ms: 0.0,
-                grid: grid.as_deref_mut(),
                 world: &mut world,
                 install: &install.0,
-                cache: &mut cache,
                 talks: talks.as_deref(),
                 trace: &mut trace_lines,
                 log: trace,
                 shots: &mut shots,
                 arrows: &mut arrows,
-                // An arrow's flight and strike ask no root motion (only a swing and a turn attack do).
-                motions: &mut Vec::new(),
             }
             .fly_arrows(object.0, &mut performer);
         }
@@ -394,9 +384,9 @@ pub(crate) fn carry_out_frame(
 /// The current command of the creature whose turn it is in the world pass ([`super::world_pass::PassCreature`]) carried
 /// out: its update's command step (`CCObject::StepCommands` 0x0073D320, `paragon_core::game::carry_out::step_commands`, the last call
 /// of `CCCreature::Update`), after the step's head has ended a finished success (`paragon_core::scripting::events::end_finished_command`, in the
-/// turn). The step's rule is core's; this gives it the creature's components ([`CommandBody`]) and runs the carrier it hands
-/// back, an attack's (`Attacking::carry_out`). Then the root motions the attacks asked for are put on their creatures, and
-/// the clips the interactions asked for on their partners.
+/// turn). The step's rule is core's; this gives it the creature's components ([`CommandBody`]), an attack's and a use's
+/// questions of the body answered within it. Then the projectiles the uses launched are made, the root motions the attacks
+/// asked for are put on their creatures, and the clips the interactions asked for on their partners.
 pub(crate) fn carry_out(
     mut commands: Commands,
     time: Res<Time>,
@@ -426,6 +416,7 @@ pub(crate) fn carry_out(
     pass: Res<super::world_pass::PassCreature>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: crate::audio::creature_sound::NamedClips,
+    mut making: super::abilities::ProjectileMaking,
 ) {
     let now = creature_clock(&world);
     // RequestPath lifts and puts back a mover's stamp in place (`paragon_core::ai::move_update::request_path`): not a change the
@@ -438,6 +429,7 @@ pub(crate) fn carry_out(
     let mut shots = Vec::new();
     let mut arrows = Vec::new();
     let mut motions = Vec::new();
+    let mut launched = Vec::new();
     // A deathblow about to start reads its target's figure (`Commands::DeathblowStart` 0x00745E10: the target's appearance and
     // its playing animation, `GetPlayingAnimation` 0x006956B0), another creature's components: read here, before the turn's
     // own are borrowed. The command at the queue's head is the one the step starts: no script runs between here and the start.
@@ -478,68 +470,46 @@ pub(crate) fn carry_out(
         let object = object.0;
         // Its milliseconds are those since its last update (ObjectTimer +8, 0x006FA1D0).
         let update_ms = world.0.update_ms(object, frame_ms);
-        let outcome = {
-            let mut host = CommandBody {
-                performer: &mut performer,
-                player: &mut player,
-                transitions: &mut transitions,
-                at: at.reborrow(),
-                walker: &mut walker,
-                motion: motion.as_deref_mut(),
-                commands: &mut commands,
-                entity,
-                clip_tree,
-                install: &install.0,
-                talks: talks.as_deref(),
-                ground: ground.as_deref(),
-                trace: &mut trace_lines,
-                log,
-                graphs: &mut graphs,
-                clip_assets: &mut clip_assets,
-                figure: graph.zip(rest),
-                blow_target,
-                motions: &mut motions,
-            };
-            with_world_functions(&mut world.0, &install.0, &mut cache, talks.as_deref(), |f| {
-                let mut cx = StepCx {
-                    f,
-                    ctx: area.context(&scene),
-                    grid: grid.as_deref_mut().map(|g| &mut g.0),
-                    object,
-                    now,
-                    frame_ms,
-                    update_ms,
-                };
-                step_commands(&mut cx, &mut host)
-            })
-        };
-        let mut body = Body {
+        let mut host = CommandBody {
             performer: &mut performer,
             player: &mut player,
             transitions: &mut transitions,
-            at: &at,
+            at: at.reborrow(),
             walker: &mut walker,
+            motion: motion.as_deref_mut(),
+            commands: &mut commands,
+            entity,
+            clip_tree,
+            install: &install.0,
+            talks: talks.as_deref(),
+            ground: ground.as_deref(),
+            trace: &mut trace_lines,
+            log,
+            graphs: &mut graphs,
+            clip_assets: &mut clip_assets,
+            figure: graph.zip(rest),
+            blow_target,
+            motions: &mut motions,
+            shots: &mut shots,
+            arrows: &mut arrows,
+            launched: &mut launched,
         };
-        match outcome {
-            Outcome::Done => {}
-            // S5: an attack begun or under way goes on.
-            Outcome::Attack => Attacking {
-                ground: ground.as_deref(),
+        with_world_functions(&mut world.0, &install.0, &mut cache, talks.as_deref(), |f| {
+            let mut cx = StepCx {
+                f,
+                ctx: area.context(&scene),
+                grid: grid.as_deref_mut().map(|g| &mut g.0),
+                object,
                 now,
-                ms: update_ms,
-                grid: grid.as_deref_mut(),
-                world: &mut world,
-                install: &install.0,
-                cache: &mut cache,
-                talks: talks.as_deref(),
-                trace: &mut trace_lines,
-                log,
-                shots: &mut shots,
-                arrows: &mut arrows,
-                motions: &mut motions,
-            }
-            .carry_out(object, &mut body),
-        }
+                frame_ms,
+                update_ms,
+            };
+            step_commands(&mut cx, &mut host);
+        });
+    }
+    // The projectiles the uses launched, made and set flying.
+    for (caster, projectile) in launched {
+        making.make(&mut commands, &install.0, &mut shots, caster, projectile);
     }
     // The root motions the attacks asked for: a swing's lunge, a side turn attack's placement.
     for ask in motions {
@@ -653,6 +623,40 @@ struct CommandBody<'a, 'w, 's, 'c> {
     /// What the step asks of another creature's body, done once the turn's own components are let go: an interaction's
     /// clip on its partner.
     motions: &'a mut Vec<super::attack::MotionAsk>,
+    /// The projectiles' sounds and the arrows of the frame (an attack's shot), written once the creatures are done.
+    shots: &'a mut Vec<crate::audio::creature_sound::ProjectileSound>,
+    arrows: &'a mut Vec<crate::render::arrows::ArrowSeen>,
+    /// The projectiles the uses launched, made once the turn's components are let go.
+    launched: &'a mut Vec<(Entity, paragon_core::game::cast::use_ability::Launched)>,
+}
+
+/// The carriers' shared host (abilities.rs's `Host`) over a creature's components as the command step's host holds them,
+/// `own` what one carrier's own questions need beside, handed to `run`.
+macro_rules! carrier_host {
+    ($body:ident, $grid:expr, $now:expr, $ms:expr, $own:expr, $run:expr) => {{
+        let own = $own;
+        let mut caster = super::abilities::Caster {
+            at: &$body.at,
+            tree: $body.clip_tree.copied(),
+            walker: &mut *$body.walker,
+            performer: Some(&mut *$body.performer),
+            player: Some(&mut *$body.player),
+            transitions: Some(&mut *$body.transitions),
+        };
+        let mut host = super::abilities::Host {
+            ground: $body.ground,
+            now: $now,
+            ms: $ms,
+            grid: $grid,
+            install: $body.install,
+            talks: $body.talks,
+            trace: &mut *$body.trace,
+            log: $body.log,
+            body: &mut caster,
+            own,
+        };
+        ($run)(&mut host);
+    }};
 }
 
 /// A deathblow's target as its figure shows it when the attacker's turn begins: its apr_base row and the animation it plays.
@@ -917,6 +921,53 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
 
     fn end_commands(&mut self, world: &mut paragon_core::world::World, object: u32) {
         crate::movement::command_end::apply_ends_of(world, object, self.walker, self.motion.as_deref_mut());
+    }
+
+    fn pause_at_end(&mut self) {
+        Body {
+            performer: &mut *self.performer,
+            player: &mut *self.player,
+            transitions: &mut *self.transitions,
+            walker: &mut *self.walker,
+        }
+        .stand_blended(super::attack::PAUSE_ROW);
+    }
+
+    fn attacking(
+        &mut self,
+        grid: Option<&mut WalkGrid>,
+        now: f32,
+        ms: f32,
+        run: &mut dyn FnMut(&mut dyn paragon_core::game::swing::carry_out::AttackHost),
+    ) {
+        let own = super::attack::Shown {
+            shots: &mut *self.shots,
+            arrows: &mut *self.arrows,
+            motions: &mut *self.motions,
+        };
+        carrier_host!(self, grid, now, ms, own, |host: &mut super::abilities::Host<
+            '_,
+            '_,
+            super::attack::Shown<'_>,
+        >| run(host));
+    }
+
+    fn using(
+        &mut self,
+        grid: Option<&mut WalkGrid>,
+        now: f32,
+        ms: f32,
+        run: &mut dyn FnMut(&mut dyn paragon_core::game::cast::use_ability::UseHost),
+    ) {
+        carrier_host!(self, grid, now, ms, (), |host: &mut super::abilities::Host<
+            '_,
+            '_,
+            (),
+        >| run(host));
+    }
+
+    fn launched(&mut self, projectile: paragon_core::game::cast::use_ability::Launched) {
+        self.launched.push((self.entity, projectile));
     }
 
     fn place(&mut self, position: CoreVec3, facing: Option<CoreVec3>) {

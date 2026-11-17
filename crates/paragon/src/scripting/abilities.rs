@@ -1,22 +1,11 @@
-//! Abilities (DAOLib dev/ABILITIES.md, read in the exe by lib-agent-2; dev/TURN_BASED.md, "A
-//! command's timed phases"). One CommandUseAbility is one use, carried out by `use_abilities` for
-//! the hero and the placed creatures alike (every creature with a model and an appearance has a
-//! Performer, a pause clip or not; the figure a level draws for the hero before the scripts make it,
-//! with no appearance (#129), has no clips and its use is timed without them). Its phases: the checks (`paragon_core::can_use`, the
-//! queuing step 0x00743F50); the approach, into melee reach for a Range 0 ability, else to
-//! ranges.gda's PrimaryRange (line of sight taken as clear: the level's ray test isn't wired); the
-//! turn (stand-in: at once); COMMAND_PENDING on the caster's script (`ability_pending`); the
-//! conjure, ConjureAnim and loops of its loop clip (`conjure_seconds`); ABILITY_CAST_START on
-//! ability_core (`cast_start`: the scripts take the cost); the cast, CastAnim, whose impact comes
-//! at a fixed fraction of it (stand-in: the engine's is the clip's animation event, which Paragon's
-//! clips do not carry); at the impact, for an ability with a projectile, PROJECTILE_LAUNCHED
-//! (`projectile_launched`: the scripts set the cooldown) and a projectile flying to the target's
-//! place as it was at the launch (a small glowing ball, its model not drawn; prj_base's speeds
-//! integrated simply, `Flight`), whose arrival queues ABILITY_CAST_IMPACT (`cast_impact`); without
-//! one, CAST_IMPACT at once. The command completes at the step after the cast ends (`CastPhase::Done`), the projectile flying on
-//! (read: the engine's projectile is an object of its own, made by the creature's slot 61 `0x006B6F60`; DAOLib
-//! dev/ANIMATION.md:1132, dev/COMBAT.md:161 and dev/ABILITIES.md:91). An aimed ability (abi_base Flags
-//! & 1, a bow talent) is shot as a ranged attack is: Aim, its loop, Fire and Withdraw (`CastPhase::Aimed`).
+//! Abilities (DAOLib dev/ABILITIES.md; dev/TURN_BASED.md, "A command's timed phases"): the host of a use of an ability.
+//! One CommandUseAbility is one use, its rule core's (`paragon_core::game::cast::use_ability`: the checks, the approach,
+//! the turn, COMMAND_PENDING, the conjure and the cast, each a step of the command run by the creature's command step);
+//! what it asks of the caster's body and of the scene is answered here (`Host`, built by the command step's host,
+//! commands.rs's `CommandHost::using`), the projectile it launches made here (`ProjectileMaking`) and flown with the
+//! scripts' own each frame before the creatures' updates (`abilities_frame`: the engine's projectile is an object of its
+//! own, made by the creature's slot 61 `0x006B6F60`; DAOLib dev/ANIMATION.md:1132, dev/COMBAT.md:161 and
+//! dev/ABILITIES.md:91). An aimed ability (abi_base Flags & 1, a bow talent) is shot as a ranged attack is.
 
 use super::approach::ranged_goal_in;
 use super::attack::shot_sight;
@@ -34,12 +23,9 @@ use paragon_core::ai::move_update::{MoveCx, Walk, walk};
 use paragon_core::game::approach::Approach;
 use paragon_core::game::carrier::{Blend, CarrierHost};
 use paragon_core::game::cast::cast_command_seconds;
-use paragon_core::game::cast::use_ability::{Casting as UseAbility, OwnCast, UseHost, current_of};
+use paragon_core::game::cast::use_ability::{OwnCast, UseHost, current_of};
 use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
-use paragon_core::{
-    game::commands::{CommandData, USE_ABILITY},
-    world::World,
-};
+use paragon_core::world::World;
 use std::time::Duration;
 
 /// A cast clip's events (anim2-cast): when the projectile is made (9 Projectile Load), launched (10
@@ -67,35 +53,25 @@ const PROJECTILES: i32 = 1006;
 /// its statue block ([`super::world_pass::CreatureStatue`]): its one caller is the statue block of `CCCreature::Update` (0x006BE7F5, after
 /// the threat table), so it ticks by the update's own milliseconds every turn the block is reached, whatever the command is doing, and
 /// an approach armed in the turn's command step first ticks in the next turn's. The countdown is the creature's (+0xCEC); here it is
-/// kept in the state of the command that armed it, an attack's, an ability's or a move to an object's.
+/// kept by the step that armed it: a walk's on the performer, an attack's or a use's approach with its step on the list.
 pub(super) fn tick_approach(
     time: Res<Time>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     pass: Res<super::world_pass::PassCreature>,
-    mut creatures: Query<(&ScriptObject, Option<&mut Performer>, Option<&mut Casting>)>,
+    mut creatures: Query<(&ScriptObject, Option<&mut Performer>)>,
 ) {
     let mut turn = creatures.iter_many_mut(&pass.entities);
-    while let Some(Ok((object, performer, casting))) = turn.fetch_next() {
+    while let Some(Ok((object, performer))) = turn.fetch_next() {
         let update_ms = world
             .0
             .update_ms(object.0, time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND);
-        if let Some(mut casting) = casting {
-            casting.approach.tick_in_update(update_ms);
+        if let Some(o) = world.bypass_change_detection().0.get_mut(object.0) {
+            o.sub_actions.tick_approach(update_ms);
         }
         if let Some(mut performer) = performer {
             performer.carrying.tick_approach(update_ms);
         }
     }
-}
-
-/// A creature's use-ability command under way: core's ([`paragon_core::game::cast::use_ability::Casting`], whose rule it is), as
-/// the creature's component.
-#[derive(Component, Clone, Copy, Deref, DerefMut)]
-pub struct Casting(pub paragon_core::game::cast::use_ability::Casting);
-
-/// The ability a creature's use is conjuring now (`Casting::conjuring`).
-pub fn conjuring_of(casts: &Query<(&ScriptObject, &Casting)>, o: u32) -> Option<i32> {
-    casts.iter().find(|(s, _)| s.0 == o).and_then(|(_, c)| c.conjuring())
 }
 
 /// The clip of a cast row in a creature's animation set's trees, in the order the list has them; none where core's lookup falls
@@ -123,10 +99,6 @@ pub struct Projectile(pub paragon_core::game::cast::use_ability::Launched);
 /// What an ability's frame needs besides the caster's own components.
 struct Abilities<'a> {
     ground: Option<&'a crate::movement::ground::Ground>,
-    now: f32,
-    /// The frame's milliseconds, the creature's own (`Time`).
-    ms: f32,
-    grid: Option<&'a mut crate::movement::walk::Grid>,
     world: &'a mut ScriptWorld,
     install: &'a daolib_sys::Index,
     cache: &'a mut ScriptCache,
@@ -277,44 +249,6 @@ impl Abilities<'_> {
         with_functions(self.world, self.install, self.cache, self.talks, call)
     }
 
-    /// The use's rule (core's `Casting`) run over the script functions with this frame and `body` as its host.
-    fn hosted<T>(
-        &mut self,
-        body: &mut Caster<'_>,
-        rule: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>, &mut Host<'_, '_, ()>) -> T,
-    ) -> T {
-        let mut host = Host {
-            ground: self.ground,
-            now: self.now,
-            ms: self.ms,
-            grid: self.grid.as_deref_mut(),
-            install: self.install,
-            talks: self.talks,
-            trace: &mut *self.trace,
-            log: self.log,
-            body,
-            own: (),
-        };
-        with_functions(self.world, self.install, self.cache, self.talks, |f| rule(f, &mut host))
-    }
-
-    /// The use begun: the checks, then its state; or the command ended at once (`Casting::begin`).
-    fn begin(&mut self, object: u32, command: &CommandData, body: &mut Caster<'_>) -> Option<Casting> {
-        self.hosted(body, |f, host| UseAbility::begin(f, host, object, command))
-            .map(Casting)
-    }
-
-    /// One frame of a use: the state while it goes on, and the projectile it launched this frame (`Casting::carry_out`).
-    fn carry_out(
-        &mut self,
-        object: u32,
-        state: Casting,
-        body: &mut Caster<'_>,
-    ) -> (Option<Casting>, Option<Projectile>) {
-        let (left, launched) = self.hosted(body, |f, host| state.0.carry_out(f, host, object));
-        (left.map(Casting), launched.map(Projectile))
-    }
-
     /// The conjure effects of the uses that ended other than in success, taken off (`paragon_core::game::cast::use_ability::take_failed_uses`).
     fn take_failed_uses(&mut self) {
         self.with(paragon_core::game::cast::use_ability::take_failed_uses);
@@ -328,7 +262,7 @@ pub(super) struct Host<'a, 'b, X> {
     pub(super) ground: Option<&'a crate::movement::ground::Ground>,
     pub(super) now: f32,
     pub(super) ms: f32,
-    pub(super) grid: Option<&'a mut crate::movement::walk::Grid>,
+    pub(super) grid: Option<&'a mut paragon_core::ai::pathfinding::grid::WalkGrid>,
     pub(super) install: &'a daolib_sys::Index,
     pub(super) talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
     pub(super) trace: &'a mut ScriptTrace,
@@ -429,7 +363,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
             z: here.z,
             world,
             ctx: area.context(&scene),
-            grid: self.grid.as_deref_mut().map(|g| &mut g.0),
+            grid: self.grid.as_deref_mut(),
             walker: &mut body.walker.controller,
             strafes,
             blocked: body
@@ -502,7 +436,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
     }
 
     fn grid(&mut self) -> Option<&mut paragon_core::ai::pathfinding::grid::WalkGrid> {
-        self.grid.as_deref_mut().map(|g| &mut g.0)
+        self.grid.as_deref_mut()
     }
 
     fn shot_sight(
@@ -831,13 +765,12 @@ fn animation_seconds_of(
     paragon_core::ai::movement::ms_seconds(ms)
 }
 
-/// The parts of `use_abilities` that are not a creature's update, each frame before the creatures' updates: the melee
+/// The parts of a use of an ability that are not a creature's update, each frame before the creatures' updates: the melee
 /// rings' sweep (Paragon's catch of the releases its own command ends miss) and the projectiles' flight, their own objects'
 /// update (0x007E9170).
 pub(super) fn abilities_frame(
     time: Res<Time>,
     ground: Option<Res<crate::movement::ground::Ground>>,
-    mut grid: Option<ResMut<crate::movement::walk::Grid>>,
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<ScriptCache>,
@@ -859,10 +792,6 @@ pub(super) fn abilities_frame(
     let now = creature_clock(&world);
     let mut abilities = Abilities {
         ground: ground.as_deref(),
-        now,
-        ms: time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND,
-        // An approach's RequestPath lifts and puts back its mover's stamp in place, unannounced (`route::request_path`).
-        grid: grid.as_mut().map(|g| g.bypass_change_detection()),
         world: &mut world,
         install: &install.0,
         cache: &mut cache,
@@ -992,177 +921,97 @@ pub(super) fn abilities_frame(
     }
 }
 
-/// Each creature's use-ability command carried out (S5: abilities), and each projectile flown.
-pub(super) fn use_abilities(
-    time: Res<Time>,
-    ground: Option<Res<crate::movement::ground::Ground>>,
-    mut grid: Option<ResMut<crate::movement::walk::Grid>>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<crate::world::level::Install>,
-    mut cache: ResMut<ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut trace_lines: ResMut<ScriptTrace>,
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut casters: Query<(
-        Entity,
-        &ScriptObject,
-        &Transform,
-        &mut crate::world::level::Walker,
-        Option<&mut Performer>,
-        Option<&mut AnimationPlayer>,
-        Option<&mut ClipSet>,
-        Option<&Casting>,
-        Option<&ChildOf>,
-        Option<&crate::world::level::ClipTree>,
-    )>,
-    (children, hooks, names, globals, roots): (
-        Query<&Children>,
-        Query<&crate::creature::model_parts::CrustHook>,
-        Query<&Name>,
-        Query<&GlobalTransform>,
-        Query<&GlobalTransform, With<crate::world::level::LevelRoot>>,
-    ),
-    mut projectile_sounds: MessageWriter<crate::audio::creature_sound::ProjectileSound>,
-    pass: Res<super::world_pass::PassCreature>,
-) {
-    let to_level = roots
-        .single()
-        .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
-    let now = creature_clock(&world);
-    let mut abilities = Abilities {
-        ground: ground.as_deref(),
-        now,
-        ms: time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND,
-        // An approach's RequestPath lifts and puts back its mover's stamp in place, unannounced (`route::request_path`).
-        grid: grid.as_mut().map(|g| g.bypass_change_detection()),
-        world: &mut world,
-        install: &install.0,
-        cache: &mut cache,
-        talks: talks.as_deref(),
-        trace: &mut trace_lines,
-        log: super::script_trace(),
-    };
-    let mut turn = casters.iter_many_mut(&pass.entities);
-    while let Some(item) = turn.fetch_next() {
-        // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
-        let Ok((entity, object, at, mut walker, performer, player, transitions, casting, parent, tree)) = item else {
-            continue;
-        };
-        let object = object.0;
-        // An ability's use is a command of the creature's step, run at its turn in the time slice (World_Update 0x0064B010).
-        let mut body = Caster {
-            at,
-            tree: tree.copied(),
-            walker: &mut walker,
-            performer: performer.map(Mut::into_inner),
-            player: player.map(Mut::into_inner),
-            transitions: transitions.map(Mut::into_inner),
-        };
-        let state = match casting {
-            Some(c) => *c,
-            None => {
-                // The hero takes a use from its queue itself (carry_out does not run its
-                // commands); a placed creature's carry_out has taken it as current already.
-                let front = abilities
-                    .world
-                    .0
-                    .get(object)
-                    .filter(|o| o.current.is_none())
-                    .and_then(|o| o.commands.front())
-                    .map(|c| c.kind);
-                if front == Some(USE_ABILITY) {
-                    abilities.world.0.start_next(object, None);
-                }
-                // A use whose sub-actions are done waits for its step's end and is not begun again (`under_way`).
-                let Some(command) = abilities
-                    .world
-                    .0
-                    .under_way(object)
-                    .cloned()
-                    .filter(|c| c.kind == USE_ABILITY)
-                else {
-                    continue;
-                };
-                let Some(state) = abilities.begin(object, &command, &mut body) else {
-                    continue;
-                };
-                state
-            }
-        };
-        let (left, launched) = abilities.carry_out(object, state, &mut body);
-        // A shape taken this frame (level.rs "changes shape") despawns the creature under the cast: the command is dropped
-        // by the app's error handler (figure.rs), not each caller's `try_` form (#250: Howe's blood mage).
-        match left {
-            Some(s) => _ = commands.entity(entity).insert(s),
-            None => _ = commands.entity(entity).remove::<Casting>(),
+/// What a projectile a use launched (core's `Launched`, the creature's slot 61 0x006B6F60) is made with: its look's meshes
+/// and materials, the caster's hold nodes, the level's root, and where its launch is heard.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct ProjectileMaking<'w, 's> {
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+    parents: Query<'w, 's, &'static ChildOf>,
+    children: Query<'w, 's, &'static Children>,
+    hooks: Query<'w, 's, &'static crate::creature::model_parts::CrustHook>,
+    names: Query<'w, 's, &'static Name>,
+    globals: Query<'w, 's, &'static GlobalTransform>,
+    roots: Query<'w, 's, &'static GlobalTransform, With<crate::world::level::LevelRoot>>,
+}
+
+impl ProjectileMaking<'_, '_> {
+    /// A projectile `caster` launched made and set flying (`CProjectile`, its own object from here: `abilities_frame`
+    /// flies it): released from where the caster held it with the held model's turn (0x007E80E0 reads the model's world
+    /// place and turn, the hold node's: `Flying::held_in`), its launch heard, its look prj_base's ModelName, an effect's
+    /// model played on it as it flies and facing its way (vfx.rs), a sphere where it names none.
+    pub(super) fn make(
+        &mut self,
+        commands: &mut Commands,
+        install: &daolib_sys::Index,
+        sounds: &mut Vec<crate::audio::creature_sound::ProjectileSound>,
+        caster: Entity,
+        mut p: paragon_core::game::cast::use_ability::Launched,
+    ) {
+        let to_level = self
+            .roots
+            .single()
+            .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
+        if let Some((hold, turn)) = crate::render::vfx::hold_point(
+            caster,
+            p.crust,
+            &self.children,
+            &self.hooks,
+            &self.names,
+            &self.globals,
+            to_level,
+        ) {
+            p.start = hold.core();
+            p.flying = paragon_core::game::combat::projectile::Flying::new(hold.core()).held_in(turn.core());
         }
-        if let Some(mut p) = launched {
-            // Released from where the caster held it, with the held model's turn (0x007E80E0 reads the model's world place and
-            // turn, the hold node's: `Flying::held_in`).
-            if let Some((hold, turn)) =
-                crate::render::vfx::hold_point(entity, p.crust, &children, &hooks, &names, &globals, to_level)
-            {
-                p.start = hold.core();
-                p.flying = paragon_core::game::combat::projectile::Flying::new(hold.core()).held_in(turn.core());
-            }
-            projectile_sounds.write(crate::audio::creature_sound::ProjectileSound {
-                shooter: p.caster,
-                target: p.target,
-                row: p.row,
-                phase: crate::audio::creature_sound::ProjectilePhase::Launched {
-                    from: p.start.glam(),
-                    to: p.to.glam(),
-                    seconds: p.arrives - p.launched,
-                },
-            });
-            // Its look: prj_base's ModelName, an effect's model, played on it as it flies and
-            // facing its way (vfx.rs); a sphere where it names none.
-            let model = (p.row > 0)
-                .then(|| install.0.worksheet_cell(PROJECTILES, p.row, "ModelName").ok())
-                .flatten()
-                .and_then(|c| c.text().map(str::to_owned))
-                .filter(|m| !m.trim().is_empty());
-            if let Some(model) = model {
-                let way = (p.to - p.from).glam().truncate();
-                let turn = Quat::from_rotation_z(-way.x.atan2(way.y));
-                let start = Transform::from_translation(p.start.glam()).with_rotation(turn);
-                let mut spawned = commands.spawn((
-                    Name::new(format!("projectile {model}")),
-                    p,
-                    start,
-                    Visibility::default(),
-                    crate::render::vfx::ModelEffect(model),
-                ));
-                if let Some(parent) = parent {
-                    spawned.insert(ChildOf(parent.parent()));
-                }
-                continue;
-            }
-            let mesh = meshes.add(Sphere::new(PROJECTILE_RADIUS));
-            let material = materials.add(StandardMaterial {
+        sounds.push(crate::audio::creature_sound::ProjectileSound {
+            shooter: p.caster,
+            target: p.target,
+            row: p.row,
+            phase: crate::audio::creature_sound::ProjectilePhase::Launched {
+                from: p.start.glam(),
+                to: p.to.glam(),
+                seconds: p.arrives - p.launched,
+            },
+        });
+        let parent = self.parents.get(caster).ok().map(ChildOf::parent);
+        let model = (p.row > 0)
+            .then(|| install.worksheet_cell(PROJECTILES, p.row, "ModelName").ok())
+            .flatten()
+            .and_then(|c| c.text().map(str::to_owned))
+            .filter(|m| !m.trim().is_empty());
+        let mut spawned = if let Some(model) = model {
+            let way = (p.to - p.from).glam().truncate();
+            let turn = Quat::from_rotation_z(-way.x.atan2(way.y));
+            let start = Transform::from_translation(p.start.glam()).with_rotation(turn);
+            commands.spawn((
+                Name::new(format!("projectile {model}")),
+                Projectile(p),
+                start,
+                Visibility::default(),
+                crate::render::vfx::ModelEffect(model),
+            ))
+        } else {
+            let mesh = self.meshes.add(Sphere::new(PROJECTILE_RADIUS));
+            let material = self.materials.add(StandardMaterial {
                 // Unlit: its colour as given, in the gamma frame's values (#113); an unlit material takes no emissive.
                 base_color: crate::render::frame_space::as_stored(Color::srgb(0.6, 0.7, 1.0)),
                 unlit: true,
                 ..default()
             });
             let start = Transform::from_translation(p.start.glam());
-            let mut spawned = commands.spawn((
+            commands.spawn((
                 Name::new("projectile"),
-                p,
+                Projectile(p),
                 start,
                 Mesh3d(mesh),
                 MeshMaterial3d(material),
-            ));
-            if let Some(parent) = parent {
-                spawned.insert(ChildOf(parent.parent()));
-            }
+            ))
+        };
+        if let Some(parent) = parent {
+            spawned.insert(ChildOf(parent));
         }
     }
-    // The pass's uses that ended other than in success lose their conjure visuals now, in the frame they ended (the type's end
-    // handler run by `CSCommandHandler::End`, CALL EAX at 0x007421C1).
-    abilities.take_failed_uses(); // 0x007421C1
 }
 
 #[cfg(test)]
@@ -1191,12 +1040,15 @@ mod step_length_tests {
 #[cfg(test)]
 mod cast_end_tests {
     use super::*;
+    use paragon_core::game::carry_out::Answer;
     use paragon_core::game::cast::Impacts;
-    use paragon_core::game::cast::use_ability::CastPhase;
+    use paragon_core::game::cast::use_ability::{CastPhase, Casting};
     use paragon_core::game::commands::CLEARED;
     use paragon_core::game::commands::COMMAND_COMPLETE;
+    use paragon_core::game::commands::CommandData;
     use paragon_core::game::commands::EXECUTE_EFFECT;
     use paragon_core::game::commands::SUCCESSFUL;
+    use paragon_core::game::commands::USE_ABILITY;
     use paragon_core::world::state::object::ObjectType;
 
     fn install() -> Option<std::sync::Arc<daolib_sys::Index>> {
@@ -1231,7 +1083,7 @@ mod cast_end_tests {
         );
         world.start_next(caster, None);
         let command = world.get(caster).unwrap().current.as_ref().unwrap().id;
-        let state = Casting(UseAbility {
+        let state = Casting {
             command,
             ability: 90129,
             target,
@@ -1267,25 +1119,18 @@ mod cast_end_tests {
                 until: 0.0,
                 then: None,
             },
-        });
+        };
         (caster, target, state)
     }
 
-    /// One frame of the use, as `use_abilities` runs it.
-    fn frame(world: &mut ScriptWorld, install: &daolib_sys::Index, object: u32, state: Casting) -> Option<Casting> {
+    /// `run` over the script functions with a host whose body has no clips, as the command step's host builds it
+    /// (commands.rs, `CommandHost::using`).
+    fn hosted<T>(
+        world: &mut ScriptWorld,
+        install: &daolib_sys::Index,
+        run: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>, &mut Host<'_, '_, ()>) -> T,
+    ) -> T {
         let (mut cache, mut trace) = (ScriptCache::default(), ScriptTrace::default());
-        let mut abilities = Abilities {
-            ground: None,
-            now: world.0.now as f32,
-            ms: 16.0,
-            grid: None,
-            world,
-            install,
-            cache: &mut cache,
-            talks: None,
-            trace: &mut trace,
-            log: false,
-        };
         let at = Transform::default();
         let mut walker = crate::world::level::Walker::default();
         let mut body = Caster {
@@ -1296,7 +1141,35 @@ mod cast_end_tests {
             player: None,
             transitions: None,
         };
-        abilities.carry_out(object, state, &mut body).0
+        let mut host = Host {
+            ground: None,
+            now: world.0.now as f32,
+            ms: 16.0,
+            grid: None,
+            install,
+            talks: None,
+            trace: &mut trace,
+            log: false,
+            body: &mut body,
+            own: (),
+        };
+        with_functions(world, install, &mut cache, None, |f| run(f, &mut host))
+    }
+
+    /// One run of the use's cast step (sub-action 8) where the use is still its owner's command: the state while it is on
+    /// the list (its last step done too: finished, waiting for the next step's head), none once a failure ended it or the
+    /// command is no longer the use's (its list let go: nothing runs).
+    fn frame(world: &mut ScriptWorld, install: &daolib_sys::Index, object: u32, mut state: Casting) -> Option<Casting> {
+        let current = world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
+        if current != Some(state.command) || world.0.finished(object) && matches!(state.phase, CastPhase::Done { .. }) {
+            return (current == Some(state.command)).then_some(state);
+        }
+        let (answer, _) = hosted(world, install, |f, host| state.cast_run(f, host, object));
+        if let Answer::Failed(status) = answer {
+            world.0.complete(object, status);
+            return None;
+        }
+        Some(state)
     }
 
     /// A script machine with one script under every name: it keeps the handled event's ints 0 and 1 in its object's
@@ -1431,31 +1304,11 @@ mod cast_end_tests {
         let (caster, target, state) = casting(&mut world.0);
         keep_event_ints(&mut world.0, caster);
         world.0.get_mut(target).unwrap().position = Vec3::new(10.0, 0.0, 0.0).core();
-        let (mut cache, mut trace) = (ScriptCache::default(), ScriptTrace::default());
-        let mut abilities = Abilities {
-            ground: None,
-            now: 0.0,
-            ms: 16.0,
-            grid: None,
-            world: &mut world,
-            install: &install,
-            cache: &mut cache,
-            talks: None,
-            trace: &mut trace,
-            log: false,
-        };
-        let at = Transform::default();
-        let mut walker = crate::world::level::Walker::default();
-        let mut body = Caster {
-            at: &at,
-            tree: None,
-            walker: &mut walker,
-            performer: None,
-            player: None,
-            transitions: None,
-        };
-        let cast = abilities.hosted(&mut body, |f, host| state.0.cast(f, host, caster));
-        assert!(cast.0.is_none());
+        let mut state = state;
+        let (answer, _) = hosted(&mut world, &install, |f, host| state.cast(f, host, caster));
+        assert_eq!(answer, Answer::Failed(-1));
+        // The runner ends the command with the step's answer (`StepCommands` 0x0073D436).
+        world.0.complete(caster, -1);
         let events = due(&mut world.0);
         assert!(
             events
@@ -1482,9 +1335,6 @@ mod cast_end_tests {
         let (mut cache, mut trace) = (ScriptCache::default(), ScriptTrace::default());
         let abilities = Abilities {
             ground: None,
-            now: 0.0,
-            ms: 16.0,
-            grid: None,
             world: &mut world,
             install: &install,
             cache: &mut cache,

@@ -1,5 +1,5 @@
 //! A creature's current command carried out: the command step itself ([`step_commands`], `CCObject::StepCommands` 0x0073D320)
-//! over the list of its sub-actions ([`SubActionList`]), the body's state of the commands carried there ([`Carrying`]) and
+//! over the list of its sub-actions ([`SubActionList`]), the body's fields its commands share ([`Carrying`]) and
 //! the walks' state and path search ([`Walk`]), and the rules it applies: the
 //! stance a combat state asks for, the starts of the commands that walk (a conversation, a use, a move to an object, a jump, a
 //! turn, a move through points), the events a conversation and a use send, a wait's end, and the sub-actions a save keeps of a
@@ -21,7 +21,7 @@ pub use step::move_to_points::PointsWalk;
 pub use step::play_animation::{PlayAddedBy, PlayAnimationStep};
 pub use step::turn::{Toward, Turning};
 pub use step::use_object::ApproachMelee;
-pub use step::{CommandHost, Outcome, StepCx, step_commands, step_object_commands};
+pub use step::{CommandHost, StepCx, step_commands, step_object_commands};
 pub use sub_actions::{Answer, DrawOn, Entry, SubAction, SubActionList};
 pub use walk::{Growing, Search, Searching, Walk};
 
@@ -1444,8 +1444,7 @@ pub(crate) mod tests {
             (Vec3::new(0.0, 1.0, 0.0), 1.0, Vec3::new(0.0, -1.0, 0.0)),
         ] {
             let (mut w, c, _) = talker(at, radius, orientation);
-            let outcome = step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
-            assert_eq!(outcome, Outcome::Done, "{at:?}");
+            step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
             assert!(ends(&mut w, c).is_empty(), "{at:?}: not ended by its start");
         }
     }
@@ -1728,9 +1727,9 @@ pub(crate) mod tests {
 
     /// A swing (1) or a conjure (7) saved with its set-up done (flag 0) comes back as that step counting down what is
     /// left of its length (`SubAction::RemainingMs` 0x007A1AE0: length less time spent, nothing for a length not above
-    /// 0, the signed `JLE` at 0x007A1AED; a time spent past the length leaves nothing); one saved before its set-up, or a
-    /// list with no swing or conjure, comes back as the carried command its carrier begins again (DAOLib dev/SAVES.md
-    /// :98). Named cases: the saved list, the command, what is left (none: begun again).
+    /// 0, the signed `JLE` at 0x007A1AED; a time spent past the length leaves nothing; DAOLib dev/SAVES.md :98); a swing
+    /// saved before its set-up comes back as the blow to set up, a use with no conjure set up as the use begun again.
+    /// Named cases: the saved list, the command, what is left of the list's last step (none: not counting down).
     #[test]
     fn a_swing_or_conjure_set_up_before_a_save_comes_back_counting_down_what_is_left() {
         let cases: [(&str, i32, Vec<Subaction>, Option<i32>); 9] = [
@@ -1791,15 +1790,15 @@ pub(crate) mod tests {
         ];
         for (name, kind, saved, left) in cases {
             let back = sub_actions::loaded(&of(kind), saved);
-            let [front] = &back[..] else {
-                panic!("{name}: one step: {back:?}")
+            let Some(front) = back.last() else {
+                panic!("{name}: a step: {back:?}")
             };
             match left {
                 Some(left) => {
                     assert!(matches!(front.action, SubAction::CountedDown { .. }), "{name}");
                     assert_eq!(front.remaining_ms().max(0), left, "{name}");
                 }
-                None => assert!(matches!(front.action, SubAction::Carried { .. }), "{name}"),
+                None => assert!(!matches!(front.action, SubAction::CountedDown { .. }), "{name}"),
             }
         }
     }
@@ -2390,6 +2389,22 @@ pub(crate) mod tests {
             bool,
             Option<crate::game::sync::Placement>,
         )>,
+        /// What an attack's and a use's steps asked of the body (their hosts' questions, recorded), told the step's clock
+        /// and standing where the body is drawn.
+        pub(crate) carrier: crate::game::carrier::recorded::Recorded,
+        /// The projectiles its uses launched.
+        pub(crate) launched: Vec<crate::game::cast::use_ability::Launched>,
+        /// How often `AttackEnd`'s pause was played.
+        pub(crate) paused_at_end: usize,
+    }
+
+    impl Bare {
+        /// The recorded carrier body at this step's clock, where the body stands.
+        fn carrier_at(&mut self, now: f32) -> &mut crate::game::carrier::recorded::Recorded {
+            self.carrier.now = now;
+            self.carrier.here = self.here;
+            &mut self.carrier
+        }
     }
 
     impl CommandHost<()> for Bare {
@@ -2512,6 +2527,30 @@ pub(crate) mod tests {
         }
         fn controller_off_at(&mut self, _: f32) {}
         fn end_commands(&mut self, _: &mut World, _: u32) {}
+        fn pause_at_end(&mut self) {
+            self.paused_at_end += 1;
+        }
+        fn attacking(
+            &mut self,
+            _: Option<&mut WalkGrid>,
+            now: f32,
+            _: f32,
+            run: &mut dyn FnMut(&mut dyn crate::game::swing::carry_out::AttackHost),
+        ) {
+            run(self.carrier_at(now));
+        }
+        fn using(
+            &mut self,
+            _: Option<&mut WalkGrid>,
+            now: f32,
+            _: f32,
+            run: &mut dyn FnMut(&mut dyn crate::game::cast::use_ability::UseHost),
+        ) {
+            run(self.carrier_at(now));
+        }
+        fn launched(&mut self, projectile: crate::game::cast::use_ability::Launched) {
+            self.launched.push(projectile);
+        }
         fn place(&mut self, _: Vec3, _: Option<Vec3>) {}
         fn say(&mut self, _: String) {}
         fn log(&mut self, _: &str) {}
@@ -2534,18 +2573,18 @@ pub(crate) mod tests {
     }
 
     /// The object's command step at `now` (seconds), its body `host`.
-    fn step(w: &mut World, host: &mut Bare, c: u32, now: f32) -> Outcome {
+    fn step(w: &mut World, host: &mut Bare, c: u32, now: f32) {
         step_with_tables(w, host, c, now, None)
     }
 
     /// [`step`] with the game's tables as `data` gives them.
-    fn step_with_tables(
+    pub(crate) fn step_with_tables(
         w: &mut World,
         host: &mut Bare,
         c: u32,
         now: f32,
         data: Option<&dyn crate::world::game::Data>,
-    ) -> Outcome {
+    ) {
         let mut f = Functions::new(w);
         f.data = data;
         // The owner's timer step: the time since its last step here, a frame's for its first.
@@ -2759,7 +2798,7 @@ pub(crate) mod tests {
     fn step_commands_0x0073d320_does_nothing_for_an_inactive_object() {
         let (mut w, c) = waiting(&[(1.0, false)]);
         w.get_mut(c).unwrap().active = false;
-        assert_eq!(step(&mut w, &mut Bare::default(), c, 0.0), Outcome::Done);
+        step(&mut w, &mut Bare::default(), c, 0.0);
         assert_eq!(current(&w, c), None);
         assert_eq!(w.get(c).unwrap().commands.len(), 1);
         let (mut w, c) = waiting(&[(1.0, false)]);
@@ -2775,7 +2814,7 @@ pub(crate) mod tests {
         let mut host = Bare::default();
         step(&mut w, &mut host, c, 0.0);
         w.get_mut(c).unwrap().active = false;
-        assert_eq!(step(&mut w, &mut host, c, 2.0), Outcome::Done);
+        step(&mut w, &mut host, c, 2.0);
         assert_eq!(current(&w, c), Some(1.0));
         assert!(!w.finished(c));
         w.get_mut(c).unwrap().active = true;
@@ -2820,7 +2859,7 @@ pub(crate) mod tests {
     #[test]
     fn step_commands_0x0073d320_begins_nothing_with_an_empty_queue() {
         let (mut w, c) = waiting(&[]);
-        assert_eq!(step(&mut w, &mut Bare::default(), c, 0.0), Outcome::Done);
+        step(&mut w, &mut Bare::default(), c, 0.0);
         assert!(w.idle(c));
         assert_eq!(current(&w, c), None);
         assert!(events(&mut w).is_empty());
@@ -2859,7 +2898,7 @@ pub(crate) mod tests {
         let (mut w, c) = waiting(&[(1.0, false)]);
         let mut host = Bare::default();
         step(&mut w, &mut host, c, 0.0);
-        assert_eq!(step(&mut w, &mut host, c, 0.5), Outcome::Done);
+        step(&mut w, &mut host, c, 0.5);
         assert_eq!(current(&w, c), Some(1.0));
         assert!(!w.finished(c));
         assert!(ends(&mut w, c).is_empty());
@@ -2910,7 +2949,7 @@ pub(crate) mod tests {
     fn turn_start_0x00742200_adds_the_turn_toward_sub_action() {
         let (mut w, c) = turning_to(vec![Vec3::X]);
         let mut host = Bare::default();
-        assert_eq!(step(&mut w, &mut host, c, 0.0), Outcome::Done);
+        step(&mut w, &mut host, c, 0.0);
         assert_eq!(host.controller.turning, Some(Vec3::X));
         assert_eq!(
             w.get(c).unwrap().current.as_ref().map(|q| q.kind),
@@ -3472,7 +3511,7 @@ pub(crate) mod tests {
     }
 
     /// The object's command step at `now` (seconds) over `grid`, its body `host`.
-    fn step_on(w: &mut World, host: &mut Bare, c: u32, now: f32, grid: &mut WalkGrid) -> Outcome {
+    fn step_on(w: &mut World, host: &mut Bare, c: u32, now: f32, grid: &mut WalkGrid) {
         let mut f = Functions::new(w);
         let mut cx = StepCx {
             f: &mut f,
@@ -4352,11 +4391,7 @@ pub(crate) mod tests {
                 spot: Some(Vec2::new(2.0, 0.0)),
                 ..Bare::default()
             };
-            assert_eq!(
-                step_on(&mut w, &mut host, u, 0.0, &mut open_ground()),
-                Outcome::Done,
-                "{kind:?}"
-            );
+            step_on(&mut w, &mut host, u, 0.0, &mut open_ground());
             assert!(ends(&mut w, u).is_empty(), "{kind:?}: not ended by its start");
         }
     }
@@ -4462,7 +4497,7 @@ pub(crate) mod tests {
     }
 
     /// [`step`] with the flight's clips named.
-    fn fly_step(w: &mut World, host: &mut Bare, c: u32, now: f32) -> Outcome {
+    fn fly_step(w: &mut World, host: &mut Bare, c: u32, now: f32) {
         step_with_tables(w, host, c, now, Some(&FLY_ROWS))
     }
 
@@ -4655,7 +4690,7 @@ pub(crate) mod tests {
         now: f32,
         grid: Option<&'a mut WalkGrid>,
         data: &'a dyn crate::world::game::Data,
-    ) -> Outcome {
+    ) {
         let mut f = Functions::new(w);
         f.data = Some(data);
         let mut cx = StepCx {
