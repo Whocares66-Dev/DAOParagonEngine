@@ -6,6 +6,26 @@ use crate::scripting::events::Queued;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 
+/// What the controller's update (`GameModeController::Update` 0x00641F90) calls on the modes and the two masters, for the
+/// parts the host holds: the open conversation, and the passes its schedule runs. Every method does nothing by default.
+pub trait FrameHost {
+    /// The dialogue mode's leave deletes its conversation (`GameModeDialog::Leave` 0x006910D0: `~Conversation` 0x007F0F50
+    /// on +0x200, then the delete): called once inside the leave, the mode still 4 and its leaving byte set, after the
+    /// hostiles' reactivation and before the walkers' release, the next mode's enter and event 60.
+    fn delete_conversation(&mut self, _world: &mut World) {}
+    /// The client pass (`ClientAIMaster::Update` 0x0064A2D0), in a mode that runs the world.
+    fn client_pass(&mut self, _world: &mut World) {}
+    /// The world's update (`AIMaster::UpdateObjects` 0x0064B010), after the client pass, in a mode that runs the world.
+    fn update_objects(&mut self, _world: &mut World) {}
+    /// The current mode's update (its slot 8), `dt` the frame's seconds.
+    fn mode_update(&mut self, _world: &mut World, _dt: f32) {}
+}
+
+/// A host with nothing of its own: no conversation to delete, no pass to run.
+pub struct NoHost;
+
+impl FrameHost for NoHost {}
+
 pub const GAMEMODE_CHANGE: i32 = 60;
 
 /// What the second take of a switch gave (`TakeRequest` 0x00640C60 called again at 0x00641DE9).
@@ -215,6 +235,50 @@ impl World {
         self.leave_dialogue_with(|_| {});
     }
 
+    /// `GameModeDialog::MarkFinished` (0x0068D810): the dialogue mode's finished byte (+0x2BC) set, which the controller's
+    /// take reads at its next update ([`Self::update_game_mode`]); the mode and the conversation stand until then. The
+    /// function's other act, the camera partner's fade set to 1 (`CCObject::SetFade`), is the host's picture. Answers
+    /// whether the mode is the dialogue's: in any other mode there is no such mode object and nothing is set.
+    pub fn mark_dialogue_finished(&mut self) -> bool {
+        let dialog = self.interface.game_mode == GameMode::Dialog;
+        self.dialog_finished |= dialog;
+        dialog
+    }
+
+    /// Whether the dialogue mode is finished and its leave not yet made (`GameModeDialog` +0x2BC).
+    pub fn dialogue_finished(&self) -> bool {
+        self.dialog_finished
+    }
+
+    /// The controller's one switch of an update (`GameModeController::Update` 0x00641F90: the CALL to `SwitchMode`
+    /// 0x00641D30 at 0x00641F9A, before the world's gate is asked). A finished dialogue mode is left for the request
+    /// the take answers, its leave deleting the conversation through `host` ([`FrameHost::delete_conversation`]);
+    /// otherwise a waiting request is taken where the current mode gives way to one.
+    pub fn update_game_mode(&mut self, host: &mut dyn FrameHost) {
+        if self.dialog_finished && self.interface.game_mode == GameMode::Dialog {
+            self.leave_dialogue_with(|w| host.delete_conversation(w));
+        } else if self.interface.mode_request_waiting() && self.interface.takes_request_now() {
+            self.take_mode_request();
+        }
+    }
+
+    /// `GameModeController::Update` (0x00641F90), one frame of the mode machine in the exe's order: the switch
+    /// ([`Self::update_game_mode`]); then, where the mode entered runs the world (its slot +0x48, 0x00641FA8,
+    /// [`GameMode::runs_world`]), the client pass and after it the world's update; then the mode's own update. With no
+    /// mode (-1) there is no mode object: no pass and no update. The passes and the modes' updates are the host's
+    /// ([`FrameHost`]). The roof fade the exe advances last (+0xB0, 0x00641FF5) is advanced by the host with its picture.
+    pub fn game_mode_controller_update(&mut self, host: &mut dyn FrameHost, dt: f32) {
+        self.update_game_mode(host);
+        if self.interface.game_mode == GameMode::Invalid {
+            return;
+        }
+        if self.interface.game_mode.runs_world() {
+            host.client_pass(self);
+            host.update_objects(self);
+        }
+        host.mode_update(self, dt);
+    }
+
     /// [`Self::leave_dialogue`], with what the dialogue mode's leave (`GameModeDialog::Leave` 0x006910D0) does to the
     /// conversation: `during_leave` runs where the leave deletes it (`~Conversation` 0x007F0F50, its end action), after the
     /// hostiles' reactivation and while the mode is still 4, before the next mode's enter and its event 60. Where the take
@@ -408,6 +472,7 @@ impl World {
         // deletes the conversation (`leave`), the mode still 4.
         if old == GameMode::Dialog && !std::mem::take(&mut self.dialog_left) {
             self.dialog_leaving = true; // 0x006910FE
+            self.dialog_finished = false;
             self.reactivate_hostiles();
             leave(self);
             // The leave then zeroes the box and has each walker it kept let go (0x006910D0, after the conversation's deletion).

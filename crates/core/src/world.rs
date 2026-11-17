@@ -290,6 +290,10 @@ pub struct World {
     /// ends, 0x006913BA), so over the hostiles' reactivation, the conversation's deletion and the walkers' release:
     /// `GameModeDialog::IsParticipant` (0x0068CC30, [`World::is_participant`]) answers false for every object meanwhile.
     pub(crate) dialog_leaving: bool,
+    /// The dialogue mode finished (`GameModeDialog` +0x2BC, set by `GameModeDialog::MarkFinished` 0x0068D810): the
+    /// controller's next update takes the next request and the mode's leave deletes the conversation
+    /// ([`World::mark_dialogue_finished`], [`World::update_game_mode`]). Cleared as the leave is made.
+    pub(crate) dialog_finished: bool,
     /// The LodManager's pass runs at the next update, not at the end of its third of a second: the exe sets its timer
     /// (`_g_lodManager_bandPassTimer`, 0x00C33B44) to -1 in `CCObject::SetActive(1)` (0x00698DD5), `CCParty::Add`
     /// (0x00637786), `AddNonPartyFollower` (0x00634378) and `GameMode::Enter` (0x00694B99). The host's pass clears it.
@@ -618,6 +622,7 @@ impl Default for World {
             released_walkers: Vec::new(),
             dialog_left: false,
             dialog_leaving: false,
+            dialog_finished: false,
             band_pass_due: false,
             area_entries_released: false,
             stage_area: None,

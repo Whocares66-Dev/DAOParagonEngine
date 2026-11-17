@@ -294,9 +294,7 @@ impl World {
         self.step += 1;
         // The controller's update takes a waiting request first (`GameModeController::Update` 0x00641F90, the CALL to `SwitchMode`
         // 0x00641D30 at 0x00641F9A), before the world's pass.
-        if self.interface.mode_request_waiting() && self.interface.takes_request_now() {
-            self.take_mode_request();
-        }
+        self.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
         if self.held {
             let behind = elapsed - self.now;
             self.play_zero -= behind - self.held_for;

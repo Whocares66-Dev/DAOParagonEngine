@@ -6,6 +6,7 @@
 
 use super::participants::{Participants, Released, admit, erase, release_effects};
 use super::{Check, Line, Scripts};
+use crate::game_modes::game_mode_controller::FrameHost;
 use crate::game_modes::staging::{CancelFade, LineTimer, Lockout};
 use crate::math::Vec3;
 use crate::world::World;
@@ -26,6 +27,36 @@ pub struct Run<'a> {
     pub owner: u32,
     /// The conversation's count of lines passed over in a row (+0x90): IsLineAvailable fails from 1000.
     pub passed: u32,
+}
+
+/// A conversation at its deletion (`Conversation::~Conversation` 0x007F0F50), which the dialogue mode's leave makes for
+/// the mode's own (`GameModeDialog::Leave` 0x006910D0, [`FrameHost::delete_conversation`]): the ending byte set (+0x94),
+/// the end action run (its answer dropped, 0x007F0FE8), every participant released ([`let_go`]), and dialogue mode
+/// left (`LeaveDialogueMode(false)`, CALL at 0x007F10A7), which for a conversation that began it aborts it in the mode
+/// (`AbortConversation` 0x0068F470) unless it went ambient.
+struct Ending<'a, C: Check> {
+    owner: u32,
+    ambient: bool,
+    begun: bool,
+    participants: &'a mut Participants,
+    scripts: &'a mut dyn Scripts,
+    end: &'a C,
+    deleted: bool,
+}
+
+impl<C: Check> FrameHost for Ending<'_, C> {
+    fn delete_conversation(&mut self, w: &mut World) {
+        if std::mem::replace(&mut self.deleted, true) {
+            return;
+        }
+        w.conversation_ending = true;
+        super::run_action(w, &mut *self.scripts, self.owner, self.end, self.ambient);
+        let_go(w, &mut *self.scripts, self.participants);
+        if super::leave_dialogue_mode(&mut self.begun, false) == super::LeaveMode::Abort {
+            super::abort_conversation(w, (!self.ambient).then_some(self.owner));
+        }
+        w.conversation_ending = false;
+    }
 }
 
 /// What `CAmbientDialogManager::Clear(speaker, 0, 0)` (0x006FF8E0) does for a line a dialogue speaks (`PlayLine` 0x007F20DD):
@@ -402,29 +433,34 @@ impl Playing {
         }
     }
 
-    /// A dialogue gone: the mode's leave (`GameModeDialog::Leave` 0x006910D0), on the controller's take after its +0x2BC
-    /// (0x0068D810), deletes the conversation (`~Conversation` 0x007F0F50) after the party's catch-up and the hostiles'
-    /// reactivation (`World::leave_dialogue_with`), and before the next mode's enter and its event 60. The destructor sets
+    /// A dialogue gone. The mode is marked finished (`GameModeDialog::MarkFinished` 0x0068D810, its +0x2BC) and the
+    /// controller's switch is made, whose leave of the dialogue mode (`GameModeDialog::Leave` 0x006910D0) deletes the
+    /// conversation ([`Ending`], `~Conversation` 0x007F0F50) after the party's catch-up and the hostiles' reactivation,
+    /// and before the next mode's enter and its event 60. The exe makes that switch at the head of the controller's next
+    /// update (0x00641F9A); here it is made in this call, because the host drops the conversation on the next line: the
+    /// same order inside the leave, a frame earlier. A conversation that is not the mode's (the mode is no longer 4: an
+    /// ambient one, or a screen took the mode) is deleted here, as its own manager deletes it. The destructor sets
     /// +0x94 first, so its participants are no longer the scene's own (`World::object_in_dialog_or_cutscene`), runs the end
     /// action `end` (its answer dropped, 0x007F0FE8), then releases every participant ([`let_go`]), and leaves dialogue mode
     /// (`LeaveDialogueMode(false)`, CALL at 0x007F10A7): for a conversation that began it (+0x34, `begun`) the mode's
     /// `AbortConversation` (0x0068F470, [`super::abort_conversation`]) resumes the owner's effects; the owner is still the
     /// mode's (+0x170) unless the conversation went ambient, whose `EndConversation` reset it.
     pub fn close(&mut self, run: &mut Run<'_>, end: &impl Check) {
-        let (owner, ambient) = (run.owner, self.ambient);
-        let mut entered = self.begun;
-        let abort_owner = (!ambient).then_some(owner);
-        let participants = &mut self.participants;
-        let scripts: &mut dyn Scripts = &mut *run.scripts;
-        run.world.leave_dialogue_with(|w| {
-            w.conversation_ending = true;
-            super::run_action(w, scripts, owner, end, ambient);
-            let_go(w, scripts, participants);
-            if super::leave_dialogue_mode(&mut entered, false) == super::LeaveMode::Abort {
-                super::abort_conversation(w, abort_owner);
-            }
-            w.conversation_ending = false;
-        });
+        let mut ending = Ending {
+            owner: run.owner,
+            ambient: self.ambient,
+            begun: self.begun,
+            participants: &mut self.participants,
+            scripts: &mut *run.scripts,
+            end,
+            deleted: false,
+        };
+        if run.world.mark_dialogue_finished() {
+            run.world.update_game_mode(&mut ending);
+        }
+        if !ending.deleted {
+            ending.delete_conversation(run.world);
+        }
     }
 
     /// A conversation stopped without its end (an area transition, a load): its participants let go inside the controller's

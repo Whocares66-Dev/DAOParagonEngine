@@ -10,7 +10,7 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use std::sync::Arc;
 
-use super::game_mode_controller::GAMEMODE_CHANGE;
+use super::game_mode_controller::{FrameHost, GAMEMODE_CHANGE};
 
 /// The events due, each as its kind and ints, taken off the queue.
 fn due_events(w: &mut World) -> Vec<(i32, Vec<i32>)> {
@@ -326,4 +326,157 @@ fn entering_a_mode_sets_clears_or_leaves_the_saving_flag() {
     w.tick(2.0);
     assert_eq!(w.interface.game_mode, GameMode::Explore);
     assert!(w.interface.saving_flag);
+}
+
+/// What a host saw of the controller's update: each call in order, and the world's state inside the conversation's deletion.
+#[derive(Default)]
+struct Seen {
+    calls: Vec<&'static str>,
+    /// Inside the deletion: the mode, whether a frozen participant still counts as one, the mode changes already filed.
+    at_deletion: Option<(GameMode, bool, usize)>,
+    participant: u32,
+    /// A mode the conversation's end action asks for.
+    asks: Option<GameMode>,
+}
+
+impl FrameHost for Seen {
+    fn delete_conversation(&mut self, w: &mut World) {
+        self.calls.push("delete conversation");
+        let filed = w
+            .pending_events()
+            .iter()
+            .filter(|(_, q)| q.event.kind == GAMEMODE_CHANGE)
+            .count();
+        self.at_deletion = Some((w.interface.game_mode, w.is_participant(self.participant), filed));
+        if let Some(mode) = self.asks {
+            w.interface.set_game_mode(mode, false);
+        }
+    }
+    fn client_pass(&mut self, _: &mut World) {
+        self.calls.push("client pass");
+    }
+    fn update_objects(&mut self, _: &mut World) {
+        self.calls.push("update objects");
+    }
+    fn mode_update(&mut self, w: &mut World, _: f32) {
+        self.calls.push(if w.interface.game_mode == GameMode::Dialog {
+            "dialogue update"
+        } else {
+            "mode update"
+        });
+    }
+}
+
+/// The dialogue mode's leave (`GameModeDialog::MarkFinished` 0x0068D810, `GameModeController::Update` 0x00641F90,
+/// `GameModeDialog::Leave` 0x006910D0, `Conversation::~Conversation` 0x007F0F50): a conversation that ends only marks the
+/// mode finished; the controller's next update leaves the mode, and the leave deletes the conversation, so its end action
+/// runs with the mode still 4, its participants no longer counted as the scene's, and no mode change yet told; event 60
+/// (the mode entered, 4) follows the deletion.
+#[test]
+fn a_finished_conversation_is_deleted_by_the_dialogue_modes_leave_at_the_next_update() {
+    let mut w = World::default();
+    let speaker = w.add(
+        crate::world::state::object::ObjectType::Creature,
+        "speaker",
+        "",
+        w.module(),
+        crate::math::Vec3::ZERO,
+    );
+    w.switch_mode(GameMode::Dialog, true);
+    w.frozen.insert(speaker);
+    due_events(&mut w);
+    let mut host = Seen {
+        participant: speaker,
+        ..Seen::default()
+    };
+    assert!(w.is_participant(speaker));
+    assert!(w.mark_dialogue_finished());
+    assert_eq!(w.interface.game_mode, GameMode::Dialog, "marked, not left");
+    assert!(host.calls.is_empty() && due_events(&mut w).is_empty());
+
+    w.update_game_mode(&mut host);
+    assert_eq!(host.calls, ["delete conversation"]);
+    assert_eq!(host.at_deletion, Some((GameMode::Dialog, false, 0)));
+    assert_eq!(w.interface.game_mode, GameMode::Explore);
+    assert!(!w.dialogue_finished());
+    assert_eq!(
+        mode_changes(&due_events(&mut w)),
+        [(GameMode::Explore as i32, GameMode::Dialog as i32)]
+    );
+    // The leave is made once: a later update deletes nothing.
+    w.update_game_mode(&mut host);
+    assert_eq!(host.calls, ["delete conversation"]);
+}
+
+/// A mode the conversation's end action asks for is on the stack when the leave's take is made (`SwitchMode` 0x00641D30,
+/// its second take at 0x00641DE9), so it follows the conversation directly: one event 60, (the mode asked, 4).
+#[test]
+fn a_mode_the_end_action_asks_for_follows_the_conversation_directly() {
+    let mut w = World::default();
+    w.switch_mode(GameMode::Dialog, true);
+    due_events(&mut w);
+    let mut host = Seen {
+        asks: Some(GameMode::Movie),
+        ..Seen::default()
+    };
+    w.mark_dialogue_finished();
+    w.update_game_mode(&mut host);
+    assert_eq!(w.interface.game_mode, GameMode::Movie);
+    assert_eq!(
+        mode_changes(&due_events(&mut w)),
+        [(GameMode::Movie as i32, GameMode::Dialog as i32)]
+    );
+}
+
+/// The finished byte is the dialogue mode's (`GameModeDialog` +0x2BC): in another mode there is none to set, and the
+/// update takes requests as it does without it.
+#[test]
+fn only_the_dialogue_mode_is_marked_finished() {
+    let mut w = World::default();
+    assert!(!w.mark_dialogue_finished());
+    assert!(!w.dialogue_finished());
+    let mut host = Seen::default();
+    w.update_game_mode(&mut host);
+    assert!(host.calls.is_empty());
+    assert_eq!(w.interface.game_mode, GameMode::Explore);
+}
+
+/// The frame's order (`GameModeController::Update` 0x00641F90): the switch first (0x00641F9A); then, asked of the mode
+/// just entered (its slot +0x48, 0x00641FA8), the client pass (`ClientAIMaster::Update` 0x0064A2D0) and after it the
+/// world's update (`AIMaster::UpdateObjects` 0x0064B010); then that mode's update. A mode that does not run the world
+/// gets its update alone; with no mode nothing runs.
+#[test]
+fn a_frame_switches_then_runs_the_client_pass_the_worlds_update_and_the_modes_update() {
+    // A dialogue finished: left at the head of the frame, so the passes run this same frame under the mode entered.
+    let mut w = World::default();
+    w.switch_mode(GameMode::Dialog, true);
+    w.mark_dialogue_finished();
+    let mut host = Seen::default();
+    w.game_mode_controller_update(&mut host, 0.016);
+    assert_eq!(
+        host.calls,
+        ["delete conversation", "client pass", "update objects", "mode update"]
+    );
+
+    // A dialogue not finished runs the world too, then its own update.
+    let mut w = World::default();
+    w.switch_mode(GameMode::Dialog, true);
+    let mut host = Seen::default();
+    w.game_mode_controller_update(&mut host, 0.016);
+    assert_eq!(host.calls, ["client pass", "update objects", "dialogue update"]);
+
+    // The party picker, entered at this frame's head, does not run the world: its update alone.
+    let mut w = World::default();
+    w.interface.set_game_mode(GameMode::PartyPicker, false);
+    let mut host = Seen::default();
+    w.game_mode_controller_update(&mut host, 0.016);
+    assert_eq!(w.interface.game_mode, GameMode::PartyPicker);
+    assert_eq!(host.calls, ["mode update"]);
+
+    // No mode: no mode object, so no pass and no update.
+    let mut w = World::default();
+    w.interface.game_mode = GameMode::Invalid;
+    let mut host = Seen::default();
+    w.game_mode_controller_update(&mut host, 0.016);
+    assert!(host.calls.is_empty());
 }
