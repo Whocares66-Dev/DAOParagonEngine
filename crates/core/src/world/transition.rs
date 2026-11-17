@@ -1404,7 +1404,7 @@ mod area_list_step_tests {
     fn due_effect(w: &mut World, area: u32) {
         w.get_mut(area).unwrap().effects.push(EffectData {
             id: 7,
-            ends: Some(0.0),
+            duration_type: crate::game::effects::DURATION_TEMPORARY,
             ..Default::default()
         });
     }

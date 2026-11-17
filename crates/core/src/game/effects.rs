@@ -320,9 +320,9 @@ pub struct EffectData {
     /// Whether its visual's length has been fitted to it (+0x50: cleared where the visual is made, 0x007A00A0, set by its
     /// first age, 0x007A0B71). The host does the fit, having the clips (vfx.rs, FitDurationToVisual 0x0079FA70).
     pub visual_fitted: bool,
-    /// When a temporary effect ends, on the world's clock (`World::now`, seconds): set when it is
-    /// applied, its duration on.
-    pub ends: Option<f64>,
+    /// The milliseconds of its duration that have elapsed (+0x30): 0 when it is made, added to by its holder's updates
+    /// while it is temporary ([`age`]), written to a save and read back as it is, kept by a copy.
+    pub elapsed_ms: i32,
 }
 
 impl EffectData {

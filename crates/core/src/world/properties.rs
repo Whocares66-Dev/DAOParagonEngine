@@ -4106,7 +4106,8 @@ mod tests {
             set(&rows, o, 7, CURRENT, 10.0);
             set(&rows, o, 14, BASE, 4.0);
             o.effects.push(crate::game::effects::EffectData {
-                ends: Some(5.0),
+                duration_type: crate::game::effects::DURATION_TEMPORARY,
+                duration: 5.0,
                 ..Default::default()
             });
             o.creature.cooldowns.insert(
@@ -4130,9 +4131,8 @@ mod tests {
         let o = w.get(c).unwrap();
         assert_eq!(get(&rows, o, 7, CURRENT), 10.0, "no regeneration while it talks");
         assert_eq!(
-            o.effects[0].ends,
-            Some(5.0),
-            "its effects' ends do not move: they age at its next update"
+            o.effects[0].elapsed_ms, 0,
+            "its effects count no time: they age at its next update"
         );
         assert_eq!(
             o.creature.cooldowns[&(1, String::new())].end,
@@ -4163,7 +4163,8 @@ mod tests {
             set(&rows, o, 7, CURRENT, 10.0);
             set(&rows, o, 14, BASE, 4.0);
             o.effects.push(crate::game::effects::EffectData {
-                ends: Some(5.0),
+                duration_type: crate::game::effects::DURATION_TEMPORARY,
+                duration: 5.0,
                 ..Default::default()
             });
         }
@@ -4171,7 +4172,7 @@ mod tests {
         super::regenerate(&mut Functions::new(&mut w), 6.0);
         let o = w.get(c).unwrap();
         assert_eq!(get(&rows, o, 7, CURRENT), 10.0);
-        assert_eq!(o.effects[0].ends, Some(5.0));
+        assert_eq!(o.effects[0].elapsed_ms, 0);
         w.switch_mode_at_once(GameMode::Explore, true);
         // Strictly past the period (0x0071B0E0: `period < accumulated`).
         super::regenerate(&mut Functions::new(&mut w), 3.1);

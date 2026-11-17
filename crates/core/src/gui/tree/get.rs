@@ -1510,10 +1510,10 @@ mod tests {
             ..Default::default()
         };
         let mut t = tree();
-        t.members[0].effects = crate::gui::views::effect_icons(&[effect(704), effect(705)], 0.0, |_| false);
+        t.members[0].effects = crate::gui::views::effect_icons(&[effect(704), effect(705)], |_| false);
         let both = t.get("GUI.SelectedChar.EffectList");
         assert_eq!(t.count("GUI.SelectedChar.EffectList"), 2);
-        t.members[0].effects = crate::gui::views::effect_icons(&[effect(705)], 0.0, |_| false);
+        t.members[0].effects = crate::gui::views::effect_icons(&[effect(705)], |_| false);
         assert_ne!(t.get("GUI.SelectedChar.EffectList"), both);
         assert_eq!(t.count("GUI.SelectedChar.EffectList"), 1);
         assert_eq!(t.get("GUI.SelectedChar.EffectList.0.AbilityID").as_deref(), Some("705"));

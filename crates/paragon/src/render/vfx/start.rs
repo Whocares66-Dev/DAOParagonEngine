@@ -541,7 +541,6 @@ pub(crate) fn start_effects(
             }
         }
     }
-    let now = world.0.now;
     // Stops first: an object destroyed has its effects stopped, their cessation played (`RemoveEffectsOfObject(id, true)`
     // 0x0079EC20, called by `~CCObject` 0x0069A440), a creature's taken off at once (`~CCCreature` 0x006BB37C passes false:
     // `World::vfx_removals`); an effect's picture stopped plays its cessation (0x007A0150); an object made
@@ -869,7 +868,6 @@ pub(crate) fn start_effects(
             if let Some((kind, seconds)) = fitted_duration(&effect.asset, e.duration_type, e.duration) {
                 e.duration_type = kind;
                 e.duration = seconds;
-                e.ends = Some(now + f64::from(seconds));
             }
         }
         debug!("vfx {row} started on {object} (at a location: {at_location})");

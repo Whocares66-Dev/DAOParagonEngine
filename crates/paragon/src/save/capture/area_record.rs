@@ -27,7 +27,7 @@ pub(crate) fn area_of(
         tag: a.tag.clone(),
         id: area,
         vars: script_variable_table_write_to_save(&a.locals),
-        effects: effects_of(&a.effects, world.now),
+        effects: effects_of(&a.effects),
         // What the party has explored (SavegameAreaMap), as the fog keeps it.
         explored: world
             .interface

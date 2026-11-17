@@ -5,6 +5,7 @@ use crate::save::savegame::world_restore::{APPEARANCE_RACE_INDEX, RACES_TABLE};
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use daolib_sys::save::{SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedStore, Var, VarValue};
+use paragon_core::ai::ai_slice::MS_PER_SECOND;
 use paragon_core::game::effects::EffectData;
 use paragon_core::game::items::saved::Holding;
 use paragon_core::scripting::commands::Functions;
@@ -67,7 +68,7 @@ fn kept_arrays(e: &SavedEffect) -> Option<Box<paragon_core::game::effects::KeptA
 /// 0 (0x007A049A), and `RemoveAreaOfEffect` (0x007A0520) puts both back to -1 (0x007A0588, 0x007A058F). Paragon keeps
 /// no second copy of it: `apply_area_of_effect` (core combat/aoe.rs) reads object 0 where the exe reads +0x78, and
 /// object 0 comes back here with the script data.
-pub(super) fn effect_of(e: &SavedEffect, now: f64) -> EffectData {
+pub(super) fn effect_of(e: &SavedEffect) -> EffectData {
     let vectors = |v: &[[f32; 3]]| {
         v.iter()
             .copied()
@@ -104,11 +105,13 @@ pub(super) fn effect_of(e: &SavedEffect, now: f64) -> EffectData {
         visual_stopped: false,
         // A saved duration is already fitted (+0x2C as the game kept it).
         visual_fitted: true,
-        ends: EffectData::loaded_ends(e.duration_type, e.duration, e.time_index, now),
+        // 0x40EA into +0x30 as it is, for an effect of any duration type (`CGameEffect::ReadFromSave` 0x00A656F0); the
+        // save's record has seconds.
+        elapsed_ms: (e.time_index * MS_PER_SECOND).round() as i32,
     }
 }
 
-pub(super) fn item_of(i: &SavedItem, now: f64) -> paragon_core::game::items::saved::SavedItem {
+pub(super) fn item_of(i: &SavedItem) -> paragon_core::game::items::saved::SavedItem {
     paragon_core::game::items::saved::SavedItem {
         id: i.id,
         resref: i.template.clone(),
@@ -137,7 +140,7 @@ pub(super) fn item_of(i: &SavedItem, now: f64) -> paragon_core::game::items::sav
         },
         // The item loader's base (0x00758340 -> 0x00698ED0) reads SavegameEffectList back (0x0079F220 -> 0x00A64B10):
         // the effects made with their saved ids and put in the record (0x00A64900), not applied (#318).
-        effects: i.effects.iter().map(|e| effect_of(e, now)).collect(),
+        effects: i.effects.iter().map(effect_of).collect(),
         property_vfx: i.property_vfx.clone(),
         current_vfx: i.current_vfx,
         current_vfx_power: i.current_vfx_power,
@@ -255,7 +258,6 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         module_overrides: _,
     } = c;
     let queued = f.world.queue_len();
-    let now = f.world.now;
     // An area's pooled creature rejoins its area's pool, in the order the area's creatures are restored (the exe's
     // SetLocation 0x006B6E0B adds it as it enters). The party's own pool is another thing.
     // LoadFromStruct 0x006BF5E0..: the name (0x405E) ensures the reference, and the byte (0x405F), where the save has one,
@@ -366,7 +368,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         if !c.event_script.is_empty() {
             o.script = c.event_script.clone();
         }
-        o.effects = c.effects.iter().map(|e| effect_of(e, now)).collect();
+        o.effects = c.effects.iter().map(effect_of).collect();
     }
     // SavegameFollowerSubState (0x3F98) through `ForScript_SetFollowerSubState`: kept only where the creature's restored state
     // gave it a follower-map entry.
@@ -441,7 +443,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             Vec2::new(item.position[0], item.position[1]).core(),
         ); // 0x00797420
         let holding = Holding::Slot { slot, set };
-        let saved = item_of(item, f.world.now);
+        let saved = item_of(item);
         paragon_core::game::items::saved::restore_item(f, id, &saved, holding);
     }
     // Made ammunition is never saved: the equipment's adds make it again.
@@ -454,7 +456,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     }
     if !paragon_core::game::party::membership::pool(f.world).contains(&id) && id != f.world.hero() {
         for item in c.backpack.iter().chain(&c.plot_items) {
-            let saved = item_of(item, f.world.now);
+            let saved = item_of(item);
             paragon_core::game::items::saved::restore_item(f, id, &saved, Holding::Pack);
         }
     }
@@ -521,7 +523,6 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     if let Some(slots) = *max_items {
         f.world.set_max_slots(id, slots); // CALL 0x007CA9C6
     }
-    let now = f.world.now;
     if let Some(o) = f.world.get_mut(id) {
         o.set_loaded_active(p.active);
         o.position = paragon_core::math::Vec3::from_array(p.position);
@@ -565,14 +566,14 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         if !p.event_script.is_empty() {
             o.script = p.event_script.clone();
         }
-        o.effects = p.effects.iter().map(|e| effect_of(e, now)).collect();
+        o.effects = p.effects.iter().map(effect_of).collect();
     }
     // The body-bag flag (0x40D9) goes through `SetIsBodyBag` (CALL 0x0074BD70 at 0x0074FF15) whatever it is: a bag is
     // hidden and anything else shown, at once, and the flag (+0x600) kept as saved.
     paragon_core::world::objects::placeables::set_is_body_bag(f.world, id, p.body_bag.into());
     paragon_core::world::creature::immortal::restore_immortal(f.world, id, p.immortal.into());
     for item in &p.items {
-        let saved = item_of(item, f.world.now);
+        let saved = item_of(item);
         paragon_core::game::items::saved::restore_item(f, id, &saved, Holding::Pack);
     }
     crate::save::savecommand::restore_commands(
@@ -606,7 +607,7 @@ pub fn apply_store(f: &mut Functions<'_>, id: u32, s: &SavedStore) {
         max_items,
     } = s;
     let queued = f.world.queue_len();
-    let items: Vec<_> = items.iter().map(|i| item_of(i, f.world.now)).collect();
+    let items: Vec<_> = items.iter().map(item_of).collect();
     let saved = paragon_core::game::store::SavedStoreState {
         event_script,
         markdown: *markdown,
@@ -1773,9 +1774,9 @@ mod tests {
     /// anew, and the type the save's (0x40E6 into +0x24, 0x00A6575C).
     #[test]
     fn read_from_save_the_id_and_type_are_the_saves() {
-        let e = effect_of(&saved_effect(), 100.0);
+        let e = effect_of(&saved_effect());
         assert_eq!((e.id, e.kind), (41, 1014));
-        let again = effect_of(&saved_effect(), 100.0);
+        let again = effect_of(&saved_effect());
         assert_eq!(again.id, 41, "a second read draws no new id");
     }
 
@@ -1783,29 +1784,29 @@ mod tests {
     /// +0x2C is stored as read, so the duration is not fitted to a visual again.
     #[test]
     fn read_from_save_the_duration_type_and_duration_are_the_saves() {
-        let e = effect_of(&saved_effect(), 100.0);
+        let e = effect_of(&saved_effect());
         assert_eq!(e.duration_type, paragon_core::game::effects::DURATION_TEMPORARY);
         assert_eq!(e.duration, 12.0);
         assert!(e.visual_fitted, "the saved duration is kept as it is");
     }
 
-    /// The time index (0x40EA into +0x30, 0x00A657AA) is how far into its duration the effect is: 5 into 12 leaves 7
-    /// from the load; one that is not temporary has no end.
+    /// The saved time (0x40EA into +0x30, 0x00A657AA) is the effect's elapsed time, read as it is whatever the duration
+    /// type: 5 seconds into 12 is 5,000 ms elapsed, and the load starts no effect's time again.
     #[test]
-    fn read_from_save_the_time_index_is_how_far_into_the_duration_the_effect_is() {
-        assert_eq!(effect_of(&saved_effect(), 100.0).ends, Some(107.0));
+    fn read_from_save_the_saved_time_is_the_effects_elapsed_time() {
+        assert_eq!(effect_of(&saved_effect()).elapsed_ms, 5000);
         let lasting = SavedEffect {
             duration_type: paragon_core::game::effects::DURATION_INNATE,
             ..saved_effect()
         };
-        assert_eq!(effect_of(&lasting, 100.0).ends, None);
+        assert_eq!(effect_of(&lasting).elapsed_ms, 5000);
     }
 
     /// The animation (0x40EB into +0x34, 0x00A657C9) and the priority (0x40EC into +0x38, 0x00A657E9) are the save's,
     /// each in its own field.
     #[test]
     fn read_from_save_the_animation_and_priority_are_the_saves() {
-        let e = effect_of(&saved_effect(), 100.0);
+        let e = effect_of(&saved_effect());
         assert_eq!((e.animation, e.priority), (148, 981));
     }
 
@@ -1813,14 +1814,14 @@ mod tests {
     /// 0x00A65828) are the save's.
     #[test]
     fn read_from_save_the_creator_and_ability_are_the_saves() {
-        let e = effect_of(&saved_effect(), 100.0);
+        let e = effect_of(&saved_effect());
         assert_eq!((e.creator, e.ability), (77, 10_001));
     }
 
     /// The flags word is the save's (0x40F3 into +0x3C, 0x00A6587B).
     #[test]
     fn read_from_save_the_flags_are_the_saves() {
-        assert_eq!(effect_of(&saved_effect(), 100.0).flags, 0x30);
+        assert_eq!(effect_of(&saved_effect()).flags, 0x30);
     }
 
     /// The script data comes from struct 0x4100 into the effect's own arrays (0x00A659A4) and the engine data from struct
@@ -1828,7 +1829,7 @@ mod tests {
     #[test]
     fn read_from_save_the_script_data_and_the_engine_data_are_kept_apart() {
         use paragon_core::math::Vec3;
-        let e = effect_of(&saved_effect(), 100.0);
+        let e = effect_of(&saved_effect());
         assert_eq!(e.ints, [7, 8]);
         assert_eq!(e.floats, [1.5, 2.5]);
         assert_eq!(e.objects, [21, 22]);
@@ -1853,7 +1854,7 @@ mod tests {
     /// alone): it comes back valid, its engine flags the save's and no other set, and nothing stopped or skipped.
     #[test]
     fn read_from_save_the_effect_is_only_filled() {
-        let e = effect_of(&saved_effect(), 100.0);
+        let e = effect_of(&saved_effect());
         assert!(!e.invalid && !e.top_skipped && !e.visual_stopped);
         assert_eq!(e.marks, saved_effect().engine.bools);
     }
@@ -1874,12 +1875,12 @@ mod tests {
             },
             ..saved_effect()
         };
-        assert!(effect_of(&saved, 100.0).is_held_or_non_visual_effect());
+        assert!(effect_of(&saved).is_held_or_non_visual_effect());
         let unheld = SavedEffect {
             kind: TYPE_VISUAL_EFFECT,
             ..saved_effect()
         };
-        assert!(!effect_of(&unheld, 100.0).is_held_or_non_visual_effect());
+        assert!(!effect_of(&unheld).is_held_or_non_visual_effect());
     }
 
     /// The same list is the one a save writes (`CDataArrays::WriteToSave` 0x00A5AA60 writes +0xC as the set's bools, and
@@ -1887,10 +1888,10 @@ mod tests {
     #[test]
     fn write_to_save_a_flag_set_after_a_load_is_in_the_next_save() {
         const FLAG: usize = 3;
-        let mut e = effect_of(&saved_effect(), 100.0);
+        let mut e = effect_of(&saved_effect());
         e.marks.resize(FLAG + 1, 0);
         e.marks[FLAG] = 1;
-        let written = crate::save::capture::object_records::effects_of(&vec![e].into(), 100.0);
+        let written = crate::save::capture::object_records::effects_of(&vec![e].into());
         assert_eq!(written[0].engine.bools, [1, 0, 0, 1]);
     }
 }

@@ -275,7 +275,6 @@ struct MadeObjects {
 /// tree's struct holds, else the one its entry of the list holds, else a new one: core's `area_id_asked`): its file's whole
 /// VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...), then what the save tree kept of it over those.
 fn make_area_object(world: &mut paragon_core::world::World, area: &crate::world::area::Area) -> u32 {
-    let now = world.now;
     let asked = paragon_core::world::transition::area_id_asked(world, &area.tag, area.saved_id); // 0x006FAC4F, 0x006FACD1
     let id = paragon_core::world::area::add_area_object(
         world,
@@ -294,7 +293,7 @@ fn make_area_object(world: &mut paragon_core::world::World, area: &crate::world:
     if let Some((vars, effects)) = &area.saved_state
         && let Some(a) = world.get_mut(id)
     {
-        crate::save::savegame::area_overlay::apply_area_state(a, vars, effects, now);
+        crate::save::savegame::area_overlay::apply_area_state(a, vars, effects);
     }
     id
 }

@@ -108,14 +108,13 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
         2,
         paragon_core::math::Vec3::ZERO,
     );
-    let now = world.now;
     // The area's own variables from its `.are`, the file's over them, as the host's spawn_area does.
     let declared = crate::world::area::Area::read(install, &saved.tag)
         .map(|a| a.declared_locals())
         .unwrap_or_default();
     if let Some(a) = world.get_mut(area) {
         a.locals = declared.clone();
-        savegame::area_overlay::apply_area_state(a, &saved.vars, &saved.effects, now);
+        savegame::area_overlay::apply_area_state(a, &saved.vars, &saved.effects);
     }
     world.declared_vars.insert(area, declared);
     world

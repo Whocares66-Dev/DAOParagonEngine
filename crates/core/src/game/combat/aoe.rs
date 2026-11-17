@@ -3112,6 +3112,8 @@ mod tests {
         // effect gone.
         walk(&mut w, c, Vec3::new(9.5, 9.5, 0.0));
         assert_eq!(frame(&mut w, 16), printed(ENTER, plate, c, 0, aoe, true));
+        // The plate's update before the time passes: its timer's step counts from here.
+        assert!(expire(&mut w).is_empty());
         w.now = 31.0;
         assert!(expire(&mut w).is_empty());
         assert!(w.get(plate).unwrap().effects.is_empty() && w.get(aoe).is_some());
@@ -3246,6 +3248,8 @@ mod tests {
         frame(&mut w, 16);
         assert_eq!(call(&mut w, c, IS_IN_AOE, &[O(c), O(aoe)]), [I(1)]);
         w.get_mut(aoe).unwrap().area = 0x7fff_0001;
+        // The plate's update before the time passes: its timer's step counts from here.
+        assert!(expire(&mut w).is_empty());
         w.now = 31.0;
         assert!(expire(&mut w).is_empty());
         assert!(frame(&mut w, 16).is_empty());

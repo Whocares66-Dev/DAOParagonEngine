@@ -6,6 +6,7 @@ use daolib_sys::save::{
     DataArrays, Quickslot, Save, SavedAppearance, SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedQuest,
     SavedStore, Stat, Var, VarValue,
 };
+use paragon_core::ai::ai_slice::MS_PER_SECOND;
 use paragon_core::world::World;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::script_variables::Locals;
@@ -35,7 +36,7 @@ pub(super) fn script_variable_table_write_to_save(l: &Locals) -> Vec<Var> {
         .collect()
 }
 
-pub(in crate::save) fn effects_of(effects: &paragon_core::game::effects::EffectList, now: f64) -> Vec<SavedEffect> {
+pub(in crate::save) fn effects_of(effects: &paragon_core::game::effects::EffectList) -> Vec<SavedEffect> {
     // The holder's writer 0x00A64E20 (`SEffectsHolder::WriteToSave` 0x0079F200) writes each effect whose invalid word is not
     // 1 (0x00A64F33), in order: the valid ones.
     effects
@@ -45,7 +46,8 @@ pub(in crate::save) fn effects_of(effects: &paragon_core::game::effects::EffectL
             kind: e.kind,
             duration_type: e.duration_type,
             duration: e.duration,
-            time_index: e.saved_time_index(now),
+            // The elapsed time as it is (0x40EA, `CGameEffect::WriteToSave` 0x00A65490); the save's record has seconds.
+            time_index: e.elapsed_ms as f32 / MS_PER_SECOND,
             animation: e.animation,
             // `CGameEffect::GetAnimationPriority` (0x00A65380), written at 0x00A6555D to 0x40EC.
             priority: paragon_core::game::effects::animation::animation_priority(e), // the call at 0x00A6555D
@@ -129,7 +131,7 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
         vars: script_variable_table_write_to_save(&o.locals), // CALL 0x006980E8
         // The item's effect record (+0x158): the base writer 0x00697EE0 writes SavegameEffectList (16623) from the
         // holder's slot 2 as a creature's (DAOLib dev/SAVE_WRITER.md; #318).
-        effects: effects_of(&o.effects, world.now),
+        effects: effects_of(&o.effects),
         // ItemPropertyVFXID (1018), one per property, and the property shown (16233, 16234): the writer 0x00754020 writes
         // them for every item.
         property_vfx: paragon_core::game::items::saved::saved_property_vfx(
@@ -342,7 +344,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         // A plot item of a creature (a key it carries) is in its plot list, as the party's are.
         plot_items: if pooled { Vec::new() } else { items_of(world, &plot) },
         money: 0,
-        effects: effects_of(&o.effects, world.now),
+        effects: effects_of(&o.effects),
         vars: script_variable_table_write_to_save(&o.locals), // CALL 0x006980E8
         morph: if hero {
             crate::creature::character::hero_morph_bytes()
@@ -406,7 +408,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
         // The object's +0x3CC, written wherever the struct has the field (`HasField` tested at 0x0074D7B3, SetFloat 0x3F86 at
         // 0x0074D7C3).
         interaction_radius: Some(o.interaction_radius),
-        effects: effects_of(&o.effects, world.now),
+        effects: effects_of(&o.effects),
         vars: script_variable_table_write_to_save(&o.locals), // CALL 0x006980E8
         commands,
         current_command,

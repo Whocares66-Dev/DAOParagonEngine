@@ -254,14 +254,24 @@ pub fn subtract_times(now: (i32, i32), then: (i32, i32)) -> Option<(i32, i32)> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ObjectTimer {
     stamp: Option<(i32, i32)>,
+    /// The milliseconds the last update gave (+8), which the object's effects read as their step of time
+    /// (`EffectsManager::AgeEffect` 0x007A0B10 through the holder's slot 0x2C).
+    step_ms: u32,
 }
 
 impl ObjectTimer {
     /// `ObjectTimer::Update` (0x006FA1D0) at the world time `now` (`WorldTimer::WorldTime` 0x00A35AF0): the milliseconds since
     /// the last update.
     pub fn update(&mut self, now: (i32, i32)) -> u32 {
+        // The first update only stamps (0x006FA211): +8 keeps the 0 the timer was made with.
         let Some(then) = self.stamp.replace(now) else { return 0 };
-        subtract_times(now, then).map_or(0, |(_, ms)| ms as u32)
+        self.step_ms = subtract_times(now, then).map_or(0, |(_, ms)| ms as u32);
+        self.step_ms
+    }
+
+    /// The milliseconds the last update gave (+8): 0 for a timer updated once or never.
+    pub fn step_ms(&self) -> u32 {
+        self.step_ms
     }
 }
 
@@ -340,6 +350,19 @@ impl World {
             }
         } else if let Some((day, ms)) = self.timer_frozen.take() {
             self.set_timer(day, ms);
+        }
+    }
+
+    /// `ObjectTimer::Update` (0x006FA1D0) on an object's own timer (`CCObject` +0x2B8, an area's its own), at the world
+    /// timer's reading now: the timer's step is the world time since its last update. Called where the exe calls it: by
+    /// the object's update before its effects' ([`crate::game::effects::age::age_effects`]), at each change of its active
+    /// byte (`CCObject::SetActive` 0x00698CD0, at 0x00698E17) and at its release from a conversation
+    /// (`Conversation::ReleaseObjectFromScene` 0x007F2800, at 0x007F2B0B and 0x007F2B50); the last two so that the time
+    /// an object spent inactive or held is not in the step of its next update.
+    pub(crate) fn update_object_timer(&mut self, object: u32) {
+        let now = self.world_timer();
+        if let Some(o) = self.get_mut(object) {
+            o.timer.update(now);
         }
     }
 

@@ -213,6 +213,9 @@ pub struct Object {
     pub current_event: Option<crate::scripting::events::EventData>,
     /// The effects on it (their ids the game's, effects.rs).
     pub effects: crate::game::effects::EffectList,
+    /// Its update timer (`CCObject` +0x2B8; an area's own): the world time of its last update and the step that update
+    /// took, which is the time its effects count ([`crate::world::World::update_object_timer`]).
+    pub timer: crate::world::state::timer::ObjectTimer,
     /// Its properties (properties.gda's rows) by (property, value type: total, base, current,
     /// modifier), as `SetCreatureProperty` sets them; 0 where never set, a total or a current
     /// never set derived from the others (combat.rs's `property`).

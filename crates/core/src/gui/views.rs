@@ -93,7 +93,6 @@ pub struct EffectIcon {
 /// (`CGameEffect::ConsidersHostile` 0x00A653B0, table 0x88).
 pub fn effect_icons<'a>(
     effects: impl IntoIterator<Item = &'a EffectData>,
-    now: f64,
     hostile_type: impl Fn(i32) -> bool,
 ) -> Vec<EffectIcon> {
     let mut icons: Vec<EffectIcon> = Vec::new();
@@ -104,22 +103,17 @@ pub fn effect_icons<'a>(
             && !e.invalid
             && icons.iter().all(|i| i.ability != e.ability);
         if shown {
-            // A temporary effect's time left on the world's clock (its elapsed time is the duration less this).
-            let left = e.ends.map_or(0.0, |end| (end - now).max(0.0));
-            let duration = f64::from(e.duration);
+            // A temporary effect's time left: its duration less its elapsed time.
+            let left = e.remaining_ms();
+            let duration = e.duration_ms();
             icons.push(EffectIcon {
                 ability: e.ability,
                 hostile: hostile_type(e.kind),
-                remaining_percent: if e.ends.is_none() || duration <= 0.0 {
-                    0.0
-                } else {
-                    (left / duration) as f32
+                remaining_percent: match left {
+                    Some(left) if duration > 0 => left as f32 / duration as f32,
+                    _ => 0.0,
                 },
-                remaining_ms: if e.ends.is_none() {
-                    0
-                } else {
-                    (left * 1000.0).round() as i32
-                },
+                remaining_ms: left.unwrap_or(0),
             });
         }
     }
@@ -3590,7 +3584,7 @@ mod tests {
             invalid,
             effect(12, 2, 1058),
         ];
-        let icons = effect_icons(&list, 0.0, |kind| kind == 1058);
+        let icons = effect_icons(&list, |kind| kind == 1058);
         assert_eq!(
             icons,
             vec![
@@ -3612,11 +3606,11 @@ mod tests {
     /// effects are gone keeps no icon.
     #[test]
     fn refresh_effect_list_0x006b9470_rebuilds_the_list_from_the_effects_now_on() {
-        let before = effect_icons(&[permanent_effect(5), permanent_effect(6)], 0.0, |_| false);
+        let before = effect_icons(&[permanent_effect(5), permanent_effect(6)], |_| false);
         assert_eq!(before.iter().map(|i| i.ability).collect::<Vec<_>>(), vec![5, 6]);
-        let after = effect_icons(&[permanent_effect(6)], 0.0, |_| false);
+        let after = effect_icons(&[permanent_effect(6)], |_| false);
         assert_eq!(after.iter().map(|i| i.ability).collect::<Vec<_>>(), vec![6]);
-        assert!(effect_icons(&[], 0.0, |_| false).is_empty());
+        assert!(effect_icons(&[], |_| false).is_empty());
     }
 
     /// RefreshEffectList 0x006B9470 skips an effect whose ability is already seen (VectorContains at 0x006B9542): one icon
@@ -3624,8 +3618,7 @@ mod tests {
     #[test]
     fn refresh_effect_list_0x006b9470_gives_one_icon_per_ability() {
         let icons = effect_icons(
-            &[permanent_effect(5), permanent_effect(5), timed_effect(5, 10.0, 10.0)],
-            0.0,
+            &[permanent_effect(5), permanent_effect(5), timed_effect(5, 10.0, 0.0)],
             |_| false,
         );
         assert_eq!(icons.len(), 1);
@@ -3643,7 +3636,6 @@ mod tests {
                 permanent_effect(9),
                 permanent_effect(7),
             ],
-            0.0,
             |_| false,
         );
         assert_eq!(icons.iter().map(|i| i.ability).collect::<Vec<_>>(), vec![9, 3, 7]);
@@ -3653,11 +3645,11 @@ mod tests {
     /// effect at index i), not from a later one of the same ability: its time left and its hostility are the first's.
     #[test]
     fn refresh_effect_list_0x006b9470_fills_the_icon_from_the_abilitys_first_effect() {
-        let mut first = timed_effect(5, 20.0, 110.0);
+        let mut first = timed_effect(5, 20.0, 5.0);
         first.kind = 1058;
         let mut later = permanent_effect(5);
         later.kind = 1012;
-        let icons = effect_icons(&[first, later], 105.0, |kind| kind == 1058);
+        let icons = effect_icons(&[first, later], |kind| kind == 1058);
         assert_eq!(icons.len(), 1);
         assert!(icons[0].hostile);
         assert_eq!(icons[0].remaining_percent, 0.25);
@@ -3672,23 +3664,21 @@ mod tests {
         instant.duration_type = crate::game::effects::DURATION_INSTANT;
         let mut invalid = permanent_effect(6);
         invalid.invalid = true;
-        let mut lasting = timed_effect(5, 20.0, 110.0);
+        let mut lasting = timed_effect(5, 20.0, 5.0);
         lasting.kind = 1058;
-        let icons = effect_icons(&[instant, invalid, lasting, permanent_effect(6)], 105.0, |kind| {
-            kind == 1058
-        });
+        let icons = effect_icons(&[instant, invalid, lasting, permanent_effect(6)], |kind| kind == 1058);
         assert_eq!(icons.iter().map(|i| i.ability).collect::<Vec<_>>(), vec![5, 6]);
         assert!(icons[0].hostile);
         assert_eq!(icons[0].remaining_ms, 5000);
     }
 
-    /// A timed effect of `duration` seconds that ends at `ends` on the world's clock.
-    fn timed_effect(ability: i32, duration: f32, ends: f64) -> EffectData {
+    /// A timed effect of `duration` seconds with `left` seconds of them to go.
+    fn timed_effect(ability: i32, duration: f32, left: f32) -> EffectData {
         EffectData {
             ability,
             duration_type: crate::game::effects::DURATION_TEMPORARY,
             duration,
-            ends: Some(ends),
+            elapsed_ms: ((duration - left) * 1000.0).round() as i32,
             ..Default::default()
         }
     }
@@ -3705,9 +3695,7 @@ mod tests {
     /// SyncFromEffect 0x006A4360 sets the entry's AbilityID to the effect's ability (effect+0x44, 0x006A4377).
     #[test]
     fn sync_from_effect_0x006a4360_gives_the_icon_the_effects_ability() {
-        let icons = effect_icons(&[timed_effect(100, 20.0, 110.0), permanent_effect(704)], 105.0, |_| {
-            false
-        });
+        let icons = effect_icons(&[timed_effect(100, 20.0, 5.0), permanent_effect(704)], |_| false);
         assert_eq!(icons[0].ability, 100);
         assert_eq!(icons[1].ability, 704);
     }
@@ -3716,9 +3704,7 @@ mod tests {
     /// for a timed one of no length alike, never a division by 0.
     #[test]
     fn sync_from_effect_0x006a4360_reads_no_fraction_for_a_duration_of_0() {
-        let icons = effect_icons(&[permanent_effect(704), timed_effect(100, 0.0, 105.0)], 105.0, |_| {
-            false
-        });
+        let icons = effect_icons(&[permanent_effect(704), timed_effect(100, 0.0, 0.0)], |_| false);
         assert_eq!(icons[0].remaining_percent, 0.0);
         assert_eq!(icons[1].remaining_percent, 0.0);
     }
@@ -3727,10 +3713,10 @@ mod tests {
     #[test]
     fn sync_from_effect_0x006a4360_reads_the_fraction_of_the_duration_left() {
         // 20 seconds long, 15 of them gone: a quarter left.
-        let icons = effect_icons(&[timed_effect(100, 20.0, 110.0)], 105.0, |_| false);
+        let icons = effect_icons(&[timed_effect(100, 20.0, 5.0)], |_| false);
         assert_eq!(icons[0].remaining_percent, 0.25);
         // Just applied: all of it left.
-        let icons = effect_icons(&[timed_effect(100, 20.0, 110.0)], 90.0, |_| false);
+        let icons = effect_icons(&[timed_effect(100, 20.0, 20.0)], |_| false);
         assert_eq!(icons[0].remaining_percent, 1.0);
     }
 
@@ -3738,9 +3724,7 @@ mod tests {
     /// effect's elapsed time never grows (AgeEffect 0x007A0B10 adds it to duration type 2 alone), so its icon reads 0.
     #[test]
     fn sync_from_effect_0x006a4360_reads_the_milliseconds_left() {
-        let icons = effect_icons(&[timed_effect(100, 20.0, 110.0), permanent_effect(704)], 105.0, |_| {
-            false
-        });
+        let icons = effect_icons(&[timed_effect(100, 20.0, 5.0), permanent_effect(704)], |_| false);
         assert_eq!(icons[0].remaining_ms, 5000);
         assert_eq!(icons[1].remaining_ms, 0);
     }
@@ -3749,9 +3733,9 @@ mod tests {
     /// duration - elapsed <= 0, so SyncFromEffect 0x006A4360 never reads less than 0.
     #[test]
     fn sync_from_effect_0x006a4360_reads_nothing_left_past_the_end() {
-        let icons = effect_icons(&[timed_effect(100, 20.0, 110.0)], 130.0, |_| false);
+        let icons = effect_icons(&[timed_effect(100, 20.0, 0.0)], |_| false);
         assert_eq!((icons[0].remaining_percent, icons[0].remaining_ms), (0.0, 0));
-        let icons = effect_icons(&[timed_effect(100, 20.0, 110.0)], 110.0, |_| false);
+        let icons = effect_icons(&[timed_effect(100, 20.0, 0.0)], |_| false);
         assert_eq!((icons[0].remaining_percent, icons[0].remaining_ms), (0.0, 0));
     }
 
@@ -3759,11 +3743,11 @@ mod tests {
     /// BConsiderHostile at the effect's type: the icon asks it of the effect's own type.
     #[test]
     fn sync_from_effect_0x006a4360_asks_hostility_of_the_effects_type() {
-        let mut hostile = timed_effect(100, 20.0, 110.0);
+        let mut hostile = timed_effect(100, 20.0, 5.0);
         hostile.kind = 1058;
-        let mut friendly = timed_effect(101, 20.0, 110.0);
+        let mut friendly = timed_effect(101, 20.0, 5.0);
         friendly.kind = 1012;
-        let icons = effect_icons(&[hostile, friendly], 105.0, |kind| kind == 1058);
+        let icons = effect_icons(&[hostile, friendly], |kind| kind == 1058);
         assert!(icons[0].hostile);
         assert!(!icons[1].hostile);
     }

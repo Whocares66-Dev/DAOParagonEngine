@@ -178,7 +178,7 @@ fn activating_with_an_animation_queues_a_static_wait() {
     assert_eq!(vfx.len(), 1);
     assert_eq!(vfx[0].ints, [1533]);
     // The float 3.3 is 3.2999999523 s: 3299.99995 ms exactly (GetLengthMs 0x00A38F0B), truncated to 3299.
-    assert!(vfx[0].ends.is_some_and(|t| (t - 3.299).abs() < 1e-4));
+    assert_eq!((vfx[0].duration_ms(), vfx[0].elapsed_ms), (3299, 0));
     // Already active: nothing more.
     set(&mut world, wisp, 1, 1533);
     assert_eq!(world.appear_clips.len(), 2);
@@ -407,7 +407,7 @@ fn set_active_0x006618b0_the_vfx_runs_for_the_clip_on_deactivation_too() {
     );
     assert_eq!(e[0].ints, [1533]);
     // The float 3.3 s truncates to 3299 ms (GetLengthMs 0x00A38F0B: the exact product 3299.99995).
-    assert!(e[0].ends.is_some_and(|t| (t - 3.299).abs() < 1e-4));
+    assert_eq!((e[0].duration_ms(), e[0].elapsed_ms), (3299, 0));
 }
 
 /// nVFX with no animation adds no effect (the animation's test at 0x00661B52), on either path.

@@ -394,14 +394,9 @@ pub fn restore_aoe(
 
 /// What the save tree kept of the area object, put on the object made for it: its variables over the
 /// file's, and its effects.
-pub fn apply_area_state(
-    a: &mut paragon_core::world::state::object::Object,
-    vars: &[Var],
-    effects: &[SavedEffect],
-    now: f64,
-) {
+pub fn apply_area_state(a: &mut paragon_core::world::state::object::Object, vars: &[Var], effects: &[SavedEffect]) {
     set_vars(&mut a.locals, vars);
-    a.effects = effects.iter().map(|e| effect_of(e, now)).collect();
+    a.effects = effects.iter().map(effect_of).collect();
 }
 
 #[cfg(test)]
@@ -1333,7 +1328,7 @@ mod tests {
         let mut world = World::default();
         let module = world.module();
         let area = world.add(ObjectType::Area, "area", "area", module, paragon_core::math::Vec3::ZERO);
-        apply_area_state(world.get_mut(area).unwrap(), &[], &saved, 100.0);
+        apply_area_state(world.get_mut(area).unwrap(), &[], &saved);
         (world, area)
     }
 

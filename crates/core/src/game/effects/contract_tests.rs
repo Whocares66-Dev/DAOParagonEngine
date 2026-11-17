@@ -33,6 +33,7 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::test_support::{ANY, Clips, Fixture, TableRows, Tables, creature, world};
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::state::object::ObjectType;
 
 /// The death effect's type (`EFFECT_TYPE_DEATH`), the camera shake's, the two movement rates' and the alpha's.
 const TYPE_DEATH: i32 = 7;
@@ -385,6 +386,7 @@ fn p2_an_effect_the_apply_refuses_is_passed_over_and_goes_silently() {
 fn p3_a_temporary_effect_ends_with_remove_effect_at_the_update_that_reaches_its_duration() {
     let (mut w, c) = holder("keeper");
     w.now = 10.0;
+    update(&mut w, None, c);
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
     let id = w.get(c).unwrap().effects[0].id.to_string();
     w.now = 14.9;
@@ -405,11 +407,11 @@ fn p3_a_temporary_effect_ends_with_remove_effect_at_the_update_that_reaches_its_
 #[test]
 fn p3_the_time_a_temporary_effect_counts_is_its_holders_not_the_worlds() {
     let (mut w, c) = holder("keeper");
+    update(&mut w, None, c);
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
     w.set_active(c, false);
     assert!(requested(&mut w, None).is_empty());
-    // Ten seconds of frames, as the host runs them for a world whose clock goes on.
-    super::age::stop_time_for_inactive_creatures(&mut w, 10.0);
+    // Ten seconds of the world's clock, the holder inactive.
     w.now = 10.0;
     w.set_active(c, true);
     assert!(requested(&mut w, None).is_empty());
@@ -423,6 +425,39 @@ fn p3_the_time_a_temporary_effect_counts_is_its_holders_not_the_worlds() {
     w.now = 15.0;
     assert_eq!(update(&mut w, None, c)[0], REMOVE_EFFECT_EVENT);
     assert!(w.get(c).unwrap().effects.is_empty());
+}
+
+/// Property 3, the clock, for a holder that is no creature: a placeable's effects count by the placeable's own timer
+/// (`CCPlaceable::Update` 0x0074DA40 updates it before its effects), which `CCObject::SetActive` 0x00698CD0 sets again at
+/// each change of the active byte (0x00698E17). Ten seconds spent inactive add nothing to its effect; active again, the
+/// effect ends after its own five.
+#[test]
+fn p3_an_inactive_placeables_effect_counts_none_of_the_worlds_time() {
+    let (mut w, area) = world();
+    let p = w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().active = true;
+    w.get_mut(p).unwrap().script = "keeper".into();
+    update(&mut w, None, p);
+    apply_kind(&mut w, None, p, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
+    w.set_active(p, false);
+    assert!(requested(&mut w, None).is_empty());
+    w.now = 10.0;
+    assert!(
+        update(&mut w, None, p).is_empty(),
+        "an inactive placeable has no update"
+    );
+    w.set_active(p, true);
+    assert!(requested(&mut w, None).is_empty());
+    assert!(
+        update(&mut w, None, p).is_empty(),
+        "the world's ten seconds are not the placeable's"
+    );
+    w.now = 14.9;
+    assert!(update(&mut w, None, p).is_empty());
+    assert_eq!(listed(&w, p), [(TYPE_DAMAGE, false)]);
+    w.now = 15.0;
+    assert_eq!(update(&mut w, None, p)[0], REMOVE_EFFECT_EVENT);
+    assert!(w.get(p).unwrap().effects.is_empty());
 }
 
 /// Property 4, its first half: an instant effect is listed and valid until the holder's next update and dropped there
@@ -453,6 +488,7 @@ fn p4_an_instant_effect_with_an_animation_is_temporary_for_its_clip_and_refuses_
         .clips(Clips::default().length(ANY, 148, CLIP));
     let (mut w, c) = holder("keeper");
     w.now = 10.0;
+    update(&mut w, None, c);
     apply_kind(&mut w, Some(&data), c, KNOCKDOWN, DURATION_INSTANT, 0.0);
     assert_eq!(listed(&w, c), [(KNOCKDOWN, false)]);
     // A second of the type while the first stands: refused, listed invalid, no script given it.
@@ -949,6 +985,7 @@ fn p4_a_temporary_effect_with_an_animation_lasts_its_duration_and_the_clip() {
         .clips(Clips::default().length(ANY, 148, 1.5));
     let (mut w, c) = holder("keeper");
     w.now = 10.0;
+    update(&mut w, None, c);
     apply_kind(&mut w, Some(&data), c, KNOCKDOWN, DURATION_TEMPORARY, 0.5);
     // 0.5 s of the script and 1.5 s of the clip.
     w.now = 11.9;
@@ -1077,6 +1114,7 @@ fn p9_the_effect_id_counter_goes_on_from_the_saved_one() {
 fn p10_a_resume_starts_no_effects_time_again_and_shows_no_innate_visual_under_a_death() {
     let (mut w, c) = holder("keeper");
     w.now = 10.0;
+    update(&mut w, None, c);
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
     w.now = 12.0;
     super::request_resume_effects(&mut w, c);
@@ -1170,6 +1208,7 @@ fn p4_a_looping_clip_adds_nothing_to_a_temporary_effects_duration() {
         };
         let (mut w, c) = holder("keeper");
         w.now = 10.0;
+        update(&mut w, None, c);
         apply_kind(&mut w, Some(&data), c, KNOCKDOWN, DURATION_TEMPORARY, 0.5);
         // The updates at which the two lengths are reached: the duration alone, then the duration and the clip.
         [10.5, 12.0].into_iter().find(|&at| {

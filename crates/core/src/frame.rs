@@ -684,7 +684,6 @@ mod tests {
             kind: SCRIPTED_EFFECT,
             duration_type: crate::game::effects::DURATION_TEMPORARY,
             duration: 10.0,
-            ends: Some(ends),
             ..Default::default()
         });
         frame(&mut w, 16.0);
@@ -728,12 +727,10 @@ mod tests {
         w.slice.set_clock(|| 0);
         let p = placeable(&mut w);
         w.get_mut(p).unwrap().script = "chest_events".into();
-        let due = w.now;
         w.get_mut(p).unwrap().effects.push(crate::game::effects::EffectData {
             id: 1,
             kind: SCRIPTED_EFFECT,
             duration_type: crate::game::effects::DURATION_TEMPORARY,
-            ends: Some(due),
             ..Default::default()
         });
         w.add_command(
@@ -828,7 +825,6 @@ mod tests {
                 kind: SCRIPTED_EFFECT,
                 duration_type: crate::game::effects::DURATION_TEMPORARY,
                 duration: 10.0,
-                ends: Some(ends),
                 ..Default::default()
             });
         }
@@ -876,7 +872,6 @@ mod tests {
         let mut w = World::default();
         w.slice.set_clock(|| 0);
         let plain = finished_item(&mut w, None);
-        let due = w.now;
         w.get_mut(plain)
             .unwrap()
             .effects
@@ -884,7 +879,6 @@ mod tests {
                 id: 1,
                 kind: SCRIPTED_EFFECT,
                 duration_type: crate::game::effects::DURATION_TEMPORARY,
-                ends: Some(due),
                 ..Default::default()
             });
         for ms in [16.0, 40.0, 16.0] {
@@ -940,12 +934,10 @@ mod tests {
         w.slice.set_clock(|| 0);
         let i = finished_item(&mut w, Some(0));
         w.get_mut(i).unwrap().script = "gem_events".into();
-        let due = w.now;
         w.get_mut(i).unwrap().effects.push(crate::game::effects::EffectData {
             id: 1,
             kind: SCRIPTED_EFFECT,
             duration_type: crate::game::effects::DURATION_TEMPORARY,
-            ends: Some(due),
             ..Default::default()
         });
         let mut f = Functions::new(&mut w);

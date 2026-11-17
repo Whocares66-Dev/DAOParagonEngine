@@ -178,7 +178,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
                 "creator": e.creator,
                 "durationType": e.duration_type,
                 "duration": e.duration,
-                "remaining": e.ends.map(|t| (t - script.now).max(0.0)),
+                "remaining": e.remaining_ms().map(|ms| f64::from(ms) / 1000.0),
                 // The visual effects row it shows while held (its EFFECT_INTEGER_VFX, 0x0079FC10), if any.
                 "vfx": e.visual_row(),
             }))
@@ -289,7 +289,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                 json!({
                     "type": daolib_sys::effect_type_name(e.kind).map_or_else(|| json!(e.kind), |n| json!(n)),
                     "ability": (e.ability > 0).then_some(e.ability),
-                    "remaining": e.ends.map(|t| (t - script.now).max(0.0)),
+                    "remaining": e.remaining_ms().map(|ms| f64::from(ms) / 1000.0),
                 })
             })
             .collect();

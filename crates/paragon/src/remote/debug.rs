@@ -186,7 +186,6 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         (column("Flags"), column("Animation"))
     };
     let script = &mut world.resource_mut::<ScriptWorld>().0;
-    let now = script.now;
     let row = param(&params, "row").and_then(Value::as_i64).map(|r| r as i32);
     let seconds = param(&params, "seconds").and_then(Value::as_f64).map(|s| s as f32);
     if let Some(o) = script.get_mut(object) {
@@ -208,7 +207,6 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
                     0
                 },
                 duration: seconds.unwrap_or(0.0),
-                ends: seconds.map(|s| now + f64::from(s)),
                 ..paragon_core::game::effects::EffectData::default()
             });
     }

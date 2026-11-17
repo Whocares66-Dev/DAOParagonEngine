@@ -961,6 +961,7 @@ impl crate::scripting::commands::Functions<'_> {
         self.world.restore_lod_state(creature);
         if self.world.get(creature)?.kind == crate::world::state::object::ObjectType::Placeable {
             self.world.slice.object_timer_update(creature); // 0x007F2B50
+            self.world.update_object_timer(creature); // the same call, for the timer its effects count by
             self.snap_to_current_state(creature); // 0x007F2B57
             return None;
         }
@@ -1011,6 +1012,7 @@ impl crate::scripting::commands::Functions<'_> {
         // `ObjectTimer::Update` on the creature's timer (+0x2B8, 0x007F2B0B), just before `ApplySpawnDead`: its next update
         // counts from the release, not from before it was held.
         self.world.slice.object_timer_update(creature);
+        self.world.update_object_timer(creature); // the same call, for the timer its effects count by
         let play_pause = self.spawn_dead(creature);
         let shown = ReleaseShown {
             pause: !ambient,

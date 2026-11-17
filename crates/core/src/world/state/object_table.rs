@@ -87,6 +87,7 @@ impl World {
                 interaction_radius: 0.0,
                 abilities: Default::default(),
                 effects: Default::default(),
+                timer: Default::default(),
                 disabled_events: Default::default(),
                 current_event: None,
                 properties: HashMap::new(),

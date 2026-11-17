@@ -357,7 +357,7 @@ pub fn apply_requested_effects(f: &mut Functions<'_>) {
 /// upkeep sum, the clip's length, the holder's slot 0x1C), what the apply has made of it written back where it is listed. The
 /// answer is never a drop (1 is a null effect's).
 ///
-/// What the apply does once, for the effect added to the list, and so not here: the end time of a timed effect (duration type 2),
+/// What the apply does once, for the effect added to the list, and so not here:
 /// the visual already made ([`start_unmade_visual`]), and the death handler's dying (sub-action 51's DEATH queue), while the
 /// stop of the crust, a death effect's slot 0x1C and a timed effect's added clip are done at each apply as the exe's apply does
 /// them. An area of effect made already is only attached ([`Functions::apply_area_of_effect`]).
@@ -538,11 +538,9 @@ impl Functions<'_> {
     /// 0x007A0ED7) and the effect's flag 3 set (`CDataArrays::SetFlag(3, 1)`, 0x007A0EE3).
     ///
     /// `events` is the holder's events byte (+4): off, the APPLY_EFFECT is not raised (`RaiseApplyEffect` 0x0079FE90 tests it at
-    /// 0x0079FEB2). `listed` is an effect already on the holder's list, applied again ([`apply_listed_effect`]): the manager
-    /// does not set its end time again (the apply never does: the age counts its time), its visual starts only if it has none
+    /// 0x0079FEB2). `listed` is an effect already on the holder's list, applied again ([`apply_listed_effect`]): its visual starts only if it has none
     /// ([`start_unmade_visual`]), and its death's natives are the crust stopped alone (the dying is the first apply's).
     fn apply_effect(&mut self, target: u32, e: &mut EffectData, events: bool, listed: bool) -> bool {
-        let now = self.world.now;
         // 0x007A0E6B: the invalid word first, then the type (0x007A0E74), which marks it (0x007A0E80); both answer 3.
         if e.invalid || e.kind == 0 {
             e.invalid = true;
@@ -562,11 +560,6 @@ impl Functions<'_> {
         // the holder is active; where it does not, nothing more is done and the apply answers 0: the effect is listed, valid,
         // and its handler runs when the holder's effects are applied again (`ApplyAllEffects` 0x007A17D0).
         if has_handler(e.kind) && !self.holder_is_active(target) {
-            // Its time runs all the same: the age counts a temporary effect's time whatever its apply did (`AgeEffect`
-            // 0x007A0B10), which here is the end time set as it is first listed.
-            if e.duration_type == DURATION_TEMPORARY && !listed {
-                e.ends = Some(now + f64::from(e.duration));
-            }
             return false;
         }
         if e.kind == TYPE_PARALYZE {
@@ -607,12 +600,6 @@ impl Functions<'_> {
                 VisualApplied::Kept => {}
             }
         }
-        // A temporary effect's age is the manager's update step added to its elapsed time (`EffectsManager::Update` 0x007A1500 runs
-        // `AgeEffect` 0x007A0B10 over every effect, which here is the end time on the world's clock, so no pass is made; `CGameEffect::AddElapsed`
-        // 0x0079F2A0 clamping it to the duration), and it ends when the two are equal: the same as an end time on the world's clock.
-        if e.duration_type == DURATION_TEMPORARY && !listed {
-            e.ends = Some(now + f64::from(e.duration));
-        }
         let scripted = !has_handler(e.kind) || e.kind == TYPE_DEATH;
         // A refused sync effect is marked invalid (0x007A0F21..0x007A10FA) and raises no APPLY_EFFECT (the raise is gated on
         // +0x48 at 0x007A1104); a script that marks it invalid in its APPLY_EFFECT leaves it so. Either way the apply goes on
@@ -648,7 +635,7 @@ impl Functions<'_> {
         let handled = has_handler(e.kind);
         if e.invalid {
             if !handled {
-                self.animate_effect(target, e, listed);
+                self.animate_effect(target, e);
             }
             return false;
         }
@@ -679,7 +666,7 @@ impl Functions<'_> {
             totals::recompute(self.world, target, e, Change::Applied);
         }
         // An instant effect with an animation whose type the holder already holds is marked invalid (0x007A11F0..0x007A1203).
-        if !handled && !self.animate_effect(target, e, listed) {
+        if !handled && !self.animate_effect(target, e) {
             e.invalid = true;
             return false;
         }

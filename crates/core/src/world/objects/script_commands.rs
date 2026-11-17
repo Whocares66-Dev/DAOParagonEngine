@@ -299,8 +299,9 @@ impl World {
     /// - `Journal::RebuildPlotDestinations` and `RebuildPlotGivers` on a change of a plot destination's (+0x259) or a plot
     ///   giver's (+0x25A) byte (0x00698D1A-0x00698D4B) rebuild lists Paragon does not keep: the pins are made from the
     ///   objects' activity when they are read (gui/panels/map.rs).
-    /// - `ObjectTimer::Update` on a change (0x00698E17): the timer of an inactive object is held at the frame's clock
-    ///   ([`crate::ai::ai_slice::begin_frame`]), which reads the same after the reactivation.
+    /// - `ObjectTimer::Update` on a change (0x00698E17), for the time the creature pass hands out: the timer of an
+    ///   inactive object is held at the frame's clock ([`crate::ai::ai_slice::begin_frame`]), which reads the same after
+    ///   the reactivation. The object's own timer, by which its effects count, is updated here as the exe's is.
     /// - The scene-controlled list's `VectorIndexOf`, `push_back` and `VectorRemoveValue` (0x00698DB6, 0x00698DCA,
     ///   0x00698E01): the list is derived from the objects' activity ([`crate::world::objects::scene::scene_controlled_list`]).
     ///
@@ -327,6 +328,11 @@ impl World {
             // or a placeable's `UpdateAILevel`, which reads the byte just written (a placeable's level is -1 while inactive),
             // any other class's `Stub::NoOp` (0x005BDCF0).
             crate::ai::ai_level::request_ai_level_update(self, o);
+        }
+        if changed {
+            // `ObjectTimer::Update` on a change of the byte (0x00698E17), before the effects are resumed or stopped: the
+            // time the object spends inactive is in no step its effects are given.
+            self.update_object_timer(o);
         }
         // A change to inactive ends in `ForScript_ClearAllCommands(1, 1)` (`CCObject::SetActive` 0x00698CD0, after the
         // active byte is written): what waits not static is freed, a static queued command kept, and the command under

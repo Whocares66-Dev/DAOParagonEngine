@@ -1525,7 +1525,7 @@ fn an_effect_with_an_animation_priority_queues_execute_effect_and_clears_the_use
         o.previous.as_ref().map(|c| c.kind),
         Some(crate::game::commands::USE_ABILITY)
     );
-    assert!(o.effects[0].ends.is_some_and(|t| (t - world.now - 5.567).abs() < 1e-5));
+    assert!((o.effects[0].duration - 5.567).abs() < 1e-5);
     let (_, q) = world.next_due_to().unwrap();
     assert_eq!(q.event.kind, crate::game::commands::COMMAND_COMPLETE);
     assert_eq!(
@@ -1595,7 +1595,7 @@ fn a_cones_casting_effect_queues_execute_effect_and_clears_the_use() {
     assert_eq!(o.commands.len(), 1);
     assert_eq!(o.commands[0].kind, EXECUTE_EFFECT);
     assert!(o.commands[0].is_static);
-    assert!(o.effects[0].ends.is_some_and(|t| (t - world.now - 1.5).abs() < 1e-5));
+    assert!((o.effects[0].duration - 1.5).abs() < 1e-5);
     let (_, q) = world.next_due_to().unwrap();
     assert_eq!(
         q.event.ints,
@@ -1748,7 +1748,7 @@ fn an_instant_effect_with_an_animation_becomes_temporary_for_the_clip() {
     let held = &world.get(keeper).unwrap().effects;
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].duration_type, DURATION_TEMPORARY);
-    assert!(held[0].ends.is_some_and(|t| (t - world.now - 7.0 / 6.0).abs() < 1e-6));
+    assert!((held[0].duration - 7.0 / 6.0).abs() < 1e-6);
     // One already held: the new instant one is made invalid (0x007A11F0), listed until the holder's next age, and does not
     // hold.
     apply_with_data(&mut world, keeper, keeper, 1014, DURATION_INSTANT, 0.0, Some(&rows));
@@ -1759,7 +1759,7 @@ fn an_instant_effect_with_an_animation_becomes_temporary_for_the_clip() {
     let human = creature(&mut world, "keeper");
     apply_with_data(&mut world, keeper, human, 1014, DURATION_TEMPORARY, 0.5, Some(&rows));
     let held = &world.get(human).unwrap().effects;
-    assert!(held[0].ends.is_some_and(|t| (t - world.now - 1.867).abs() < 1e-4));
+    assert!((held[0].duration - 1.867).abs() < 1e-4);
     // A looping clip adds nothing: a 2 s stun stays 2 s.
     apply_with_data(&mut world, keeper, human, 1027, DURATION_TEMPORARY, 2.0, Some(&rows));
     let stun = world
@@ -1769,8 +1769,8 @@ fn an_instant_effect_with_an_animation_becomes_temporary_for_the_clip() {
         .iter()
         .find(|x| x.kind == 1027)
         .unwrap()
-        .ends;
-    assert!(stun.is_some_and(|t| (t - world.now - 2.0).abs() < 1e-4));
+        .duration;
+    assert!((stun - 2.0).abs() < 1e-4);
     // An effect with no animation or priority stays instant: listed, and gone with the invalid one at the holder's next age.
     apply_with_data(
         &mut world,
@@ -4684,17 +4684,21 @@ fn an_effect_shown_in_its_own_state_starts_at_its_loop() {
     );
 }
 
-/// A creature's effects age only in its own update (`CCCreature::Update` 0x006BE4B0, `AgeEffect` 0x007A0B10): a conversation's
-/// participant keeps an effect past its end and loses it at its first update after; an inactive creature's effects do not
-/// age at all (`SetActive` sets its timer again on reactivation), so the time it spent inactive is added to their ends.
+/// A creature's effects count time only by its own timer's steps (`CCCreature::Update` 0x006BE4B0, `AgeEffect` 0x007A0B10):
+/// a conversation's participant, whose update returns before its timer is read, keeps an effect past its duration and
+/// loses it at its first update after; the time a creature spends inactive is in no step (`CCObject::SetActive`
+/// 0x00698CD0 updates the timer at each change of the byte, 0x00698E17).
 #[test]
 fn effects_age_in_their_creatures_own_update() {
     let mut world = World::default();
     let c = creature(&mut world, "");
     world.set_dead_for_test(c, false);
+    // The creature's first update, which only sets its timer.
+    expire(&mut world);
     world.get_mut(c).unwrap().effects.push(EffectData {
         id: 1,
-        ends: Some(1.0),
+        duration_type: DURATION_TEMPORARY,
+        duration: 1.0,
         ..EffectData::default()
     });
     world.now = 2.0;
@@ -4709,20 +4713,17 @@ fn effects_age_in_their_creatures_own_update() {
     );
     world.get_mut(c).unwrap().effects.push(EffectData {
         id: 2,
-        ends: Some(3.0),
+        duration_type: DURATION_TEMPORARY,
+        duration: 3.0,
         ..EffectData::default()
     });
-    world.get_mut(c).unwrap().active = false;
-    age::stop_time_for_inactive_creatures(&mut world, 5.0);
+    world.set_active(c, false);
     world.now = 7.0;
-    world.get_mut(c).unwrap().active = true;
+    world.set_active(c, true);
     expire(&mut world);
-    assert_eq!(
-        world.get(c).unwrap().effects[0].ends,
-        Some(8.0),
-        "five inactive seconds added"
-    );
-    assert_eq!(world.get(c).unwrap().effects.len(), 1);
+    let effects = &world.get(c).unwrap().effects;
+    assert_eq!(effects.len(), 1);
+    assert_eq!(effects[0].elapsed_ms, 0, "the five inactive seconds are in no step");
 }
 /// `GetEffects` (712) of every effect on an object, as a script asks it (`ScriptCommand::GetEffectsOrHasEffects` 0x00673D70).
 fn get_effects(world: &mut World, o: u32) -> usize {
@@ -5253,19 +5254,18 @@ fn is_visual_unstarted_0x0079f330_a_visual_not_found_does_not_hold_the_effect_ba
     assert!(effect_on(&world, c).is_empty());
 }
 
-/// A creature holding a temporary effect of 4 s (ability 7) applied at time 0: its end on the world clock, as the apply sets
-/// it (`now + duration`, apply.rs).
+/// A creature that has had its first update, holding a temporary effect of 4 s (ability 7) none of which has elapsed.
 fn timed_holder(world: &mut World) -> u32 {
     let c = creature(world, "");
+    expire(world);
     let mut timed = held(1014, DURATION_TEMPORARY, 7, c, 1);
     timed.duration = 4.0;
-    timed.ends = Some(4.0);
     world.get_mut(c).unwrap().effects = vec![timed].into();
     c
 }
 
-/// `CGameEffect::AddElapsed` (0x0079F2A0, ADD at 0x0079F2A7): each age adds the time passed to the elapsed time, so 1 s
-/// into 4 the effect is held with 3 s left.
+/// `CGameEffect::AddElapsed` (0x0079F2A0, ADD at 0x0079F2A7): each update adds its holder's step to the elapsed time, so
+/// after a step of 1 s the effect of 4 s is held with 3 s left.
 #[test]
 fn add_elapsed_0x0079f2a0_the_time_passed_is_taken_from_the_time_left() {
     let mut world = World::default();
@@ -5274,25 +5274,13 @@ fn add_elapsed_0x0079f2a0_the_time_passed_is_taken_from_the_time_left() {
     expire(&mut world);
     let effects = &world.get(c).unwrap().effects;
     assert_eq!(effects.len(), 1);
-    let icons = crate::gui::views::effect_icons(effects, world.now, |_| false);
+    let icons = crate::gui::views::effect_icons(effects, |_| false);
     assert_eq!(icons[0].remaining_ms, 3000);
     assert!((icons[0].remaining_percent - 0.75).abs() < 1e-6);
 }
 
-/// `CGameEffect::AddElapsed` (0x0079F2A0, JGE at 0x0079F2AE, the duration stored at 0x0079F2B0): a step past the duration
-/// leaves the elapsed time at the duration, so the time left reads 0, never below.
-#[test]
-fn add_elapsed_0x0079f2a0_caps_the_elapsed_time_at_the_duration() {
-    let mut world = World::default();
-    let c = timed_holder(&mut world);
-    world.now = 10.0;
-    let icons = crate::gui::views::effect_icons(&world.get(c).unwrap().effects, world.now, |_| false);
-    assert_eq!(icons[0].remaining_ms, 0);
-    assert_eq!(icons[0].remaining_percent, 0.0);
-}
-
 /// A timed effect (duration type 2) with an animation is lengthened by its clip at each apply (0x007A0E30, +0x2C added to at 0x007A1203): its
-/// end moves by the clip and is not set again from now.
+/// end moves by the clip, and the time elapsed is left as it is.
 #[test]
 fn a_temporary_effect_with_a_clip_ends_later_by_the_clip_at_each_apply_again() {
     let clips = crate::test_support::Clips::default().length(crate::test_support::ANY, crate::test_support::ANY, 2.0);
@@ -5302,14 +5290,14 @@ fn a_temporary_effect_with_a_clip_ends_later_by_the_clip_at_each_apply_again() {
     knock.animation = 148;
     knock.priority = 981;
     knock.duration = 0.5;
-    knock.ends = Some(10.5);
+    knock.elapsed_ms = 300;
     world.get_mut(c).unwrap().effects = vec![knock].into();
     world.now = 4.0;
     let mut f = Functions::new(&mut world);
     f.data = Some(&clips);
     super::apply::apply_all_effects(&mut f, c, false);
     let e = &f.world.get(c).unwrap().effects[0];
-    assert_eq!((e.duration, e.ends), (2.5, Some(12.5)));
+    assert_eq!((e.duration, e.elapsed_ms), (2.5, 300));
 }
 
 /// `CCObject::ResumeEffects` (0x006978F0, from `SetActive` 0x00698E22): an object activated has its effects asked to be applied
@@ -5867,7 +5855,7 @@ fn apply_paralyze_0x007a05b0_answers_0_and_the_paralysis_stands() {
     assert!(!log.contains(&EVENT_APPLY.to_string()), "{log:?}");
     let listed = &world.get(c).unwrap().effects[0];
     assert!(!listed.invalid);
-    assert_eq!(listed.ends, Some(7.0));
+    assert_eq!((listed.duration, listed.elapsed_ms), (5.0, 0));
 }
 
 /// A scripted effect left invalid by its APPLY_EFFECT still reaches `StartEffectVisual` (0x007A0078 follows the event whatever
@@ -6666,60 +6654,6 @@ fn on_anim_event_deathblow_damage_bleeds_on_an_appearance_with_no_row() {
     assert_eq!(instant_rows(&world), [(c, DEATHBLOW_BLOOD_EFFECT)]);
 }
 
-/// `CGameEffect::ReadFromSave` (0x00A656F0) takes the time index as saved (0x40EA into +0x30, 0x00A657AA): how far into
-/// its duration the effect is, so a temporary one has the duration less that left from the load.
-#[test]
-fn read_from_save_a_temporary_effect_has_its_duration_less_its_time_index_left() {
-    assert_eq!(
-        EffectData::loaded_ends(DURATION_TEMPORARY, 10.0, 4.0, 100.0),
-        Some(106.0)
-    );
-    assert_eq!(
-        EffectData::loaded_ends(DURATION_TEMPORARY, 10.0, 0.0, 100.0),
-        Some(110.0)
-    );
-}
-
-/// A time index at or past the duration (+0x30 against +0x2C) leaves nothing: the effect is due at the load, never
-/// before it.
-#[test]
-fn read_from_save_a_temporary_effect_past_its_duration_is_due_at_the_load() {
-    assert_eq!(
-        EffectData::loaded_ends(DURATION_TEMPORARY, 10.0, 10.0, 100.0),
-        Some(100.0)
-    );
-    assert_eq!(
-        EffectData::loaded_ends(DURATION_TEMPORARY, 10.0, 25.0, 100.0),
-        Some(100.0)
-    );
-}
-
-/// Only a temporary effect runs out: any other duration type read back (0x40E7 into +0x28) has no end, whatever its
-/// duration and time index.
-#[test]
-fn read_from_save_an_effect_not_temporary_has_no_end() {
-    for kind in [DURATION_INSTANT, DURATION_PERMANENT, DURATION_INNATE, DURATION_DEATH] {
-        assert_eq!(
-            EffectData::loaded_ends(kind, 10.0, 4.0, 100.0),
-            None,
-            "duration type {kind}"
-        );
-    }
-}
-
-/// The time index read back is the one the save was written with: an effect loaded and saved again at the same
-/// moment gives the same time index (`CGameEffect::WriteToSave` 0x00A65490 writes +0x30 as 0x40EA).
-#[test]
-fn read_from_save_the_time_index_read_is_the_one_written_back() {
-    let e = EffectData {
-        duration_type: DURATION_TEMPORARY,
-        duration: 10.0,
-        ends: EffectData::loaded_ends(DURATION_TEMPORARY, 10.0, 4.0, 100.0),
-        ..Default::default()
-    };
-    assert_eq!(e.saved_time_index(100.0), 4.0);
-}
-
 /// Fixture: vfx_base's Priority by row ID, read by its column hash (`CCVisualEffect::GetRowPriority` 0x007E9CA0).
 fn priorities(rows: &[(i32, i32)]) -> crate::test_support::TableRows {
     use crate::rendering::emitter::{PRIORITY_HASH, VISUAL_EFFECTS};
@@ -7290,8 +7224,7 @@ fn an_ending_effects_remove_script_sees_the_instant_effects_after_it_and_none_be
     let has_effects_in_remove_effect = |instant_before: bool, instant_after: bool| {
         let mut world = World::default();
         let keeper = creature(&mut world, "keeper");
-        let mut due = held(TYPE_DAMAGE, DURATION_TEMPORARY, 0, keeper, ENDING);
-        due.ends = Some(world.now);
+        let due = held(TYPE_DAMAGE, DURATION_TEMPORARY, 0, keeper, ENDING);
         let mut effects = Vec::new();
         if instant_before {
             effects.push(held(TYPE_DAMAGE, DURATION_INSTANT, 0, keeper, 2));
