@@ -18,7 +18,8 @@ use crate::game::carry_out::step::jump::jump;
 use crate::game::carry_out::step::move_to_points::end_points;
 use crate::game::carry_out::step::move_to_points::walk_points;
 use crate::game::carry_out::step::talk::begin_talk;
-use crate::game::carry_out::step::turn::turn_run;
+use crate::game::carry_out::step::turn::Turn;
+use crate::game::carry_out::step::turn::turn_toward;
 use crate::game::carry_out::step::use_object::use_placeable;
 use crate::game::combat::attack::turn_toward::TurnRun;
 use crate::game::commands::CommandData;
@@ -215,7 +216,7 @@ pub(super) fn walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, up
     if !in_band && !met_controlled && !stands(cx, host, update_ms) {
         return true;
     }
-    arrive(cx, host, update_ms)
+    arrive(cx, host)
 }
 
 /// The walk part's look at who is in its way (0x007A95DF: out of combat 0x007A3810, then 0x007A3A20 on 1; in combat
@@ -301,22 +302,13 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
         fail_walk(cx, host, INVALID_PATH, "stood too long");
         return false;
     }
-    // A turn in flight (sub-actions 40 and 42, `TurnToward` 0x007A51F0) is run again each run: within a degree it is done
-    // (0x007A53F8: the controller's turn stopped), over it a creature whose effects' bit 2 is set fails -8 (0x007A5301), else
-    // it steps again.
-    if let Some(target) = w.turning
-        && w.next >= w.path.len()
-        && c.band.is_none()
-    {
-        match turn_run(cx.f, object, w.orientation, target) {
-            // A turn already under way (flag 0 set) found within a degree: the controller is given the way and stepped
-            // once more (0x007A5336 to 0x007A53E2) before its goal is let go (0x007A53FC, 0x007A5403).
-            TurnRun::Done => {
-                let drawn = crate::world::objects::scene::controller_drawn(cx.f.world, object);
-                w.turn_toward_update(drawn, target, update_ms as i32);
-                w.turning = None;
-            }
-            TurnRun::Disabled => {
+    // A turn under way (sub-actions 39, 40 and 42) is run again each step once the walk before it is over; a creature
+    // forbidden to turn meanwhile fails its command (-8).
+    let walked = w.next >= w.path.len() && c.band.is_none();
+    match w.turning {
+        Some(way) if walked => {
+            if turn_toward(cx, host, way, Turn::UnderWay) == TurnRun::Disabled {
+                let (c, w) = host.parts();
                 c.moving = false;
                 c.talking = None;
                 w.drop_walk();
@@ -325,14 +317,15 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
                 host.say(format!("{now:.2} s: object {object}'s turn is disabled"));
                 return false;
             }
-            TurnRun::Turning => {}
         }
+        // A way asked of a creature still walking: a controller not drawn is stepped toward it in the step all the same.
+        Some(way) => {
+            let drawn = crate::world::objects::scene::controller_drawn(cx.f.world, object);
+            w.turn_toward_update(drawn, way, update_ms as i32);
+        }
+        None => {}
     }
-    let drawn = crate::world::objects::scene::controller_drawn(cx.f.world, object);
     let (c, w) = host.parts();
-    if let Some(target) = w.turning {
-        w.turn_toward_update(drawn, target, update_ms as i32);
-    }
     if c.band.is_some() || w.next < w.path.len() || w.speed > STOPPED_SPEED || w.turning.is_some() {
         hold_fails(cx, host);
         return false;
@@ -343,7 +336,7 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
 /// A walk ended in its band or at its path's end: a use's sub-action 21, a talk's turn and speech, a move to a location's
 /// turn to its orientation, then the command done (an interaction's walk going on to its next step). Whether the step ends
 /// here.
-pub(super) fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: f32) -> bool {
+pub(super) fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> bool {
     let (object, now) = (cx.object, cx.now);
     let c = host.parts().0;
     c.approach_timer = None;
@@ -363,30 +356,26 @@ pub(super) fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, 
         // ends here; a use's sub-action 21 follows.
         use_placeable(cx, host, using.target);
     }
-    let drawn = crate::world::objects::scene::controller_drawn(cx.f.world, object);
     let c = host.parts().0;
     if let Some(target) = c.talking.take() {
         match c.talk_face.take() {
             // Sub-action 40 after the walk to the spot (0x007452A0): TurnToPoint (0x007A6AF0) turns toward the target's place,
             // `TurnToward` (0x007A51F0) on the normalised way to it ([`crate::game::combat::attack::turn_toward::turn_to_point_way`]), and the talk follows the turn.
             Some(point) => {
-                let facing = crate::game::combat::attack::turn_toward::turn_to_point_way(point, host.here());
-                let (c, w) = host.parts();
-                // Its first run (`TurnToward` 0x007A51F0, `turn_run`): done within a degree, -8 over it disabled.
-                match turn_run(cx.f, object, w.orientation, facing) {
+                let way = crate::game::combat::attack::turn_toward::turn_to_point_way(point, host.here());
+                match turn_toward(cx, host, way, Turn::Starting) {
                     TurnRun::Disabled => {
                         cx.f.world
                             .complete(object, crate::game::combat::attack::turn_toward::TURN_DISABLED);
                         return true;
                     }
                     // Faced already: the talk follows at once, as with no turn.
-                    TurnRun::Done => begin_talk(cx.f.world, c, target, object),
+                    TurnRun::Done => begin_talk(cx.f.world, host.parts().0, target, object),
                     TurnRun::Turning => {
+                        let (c, w) = host.parts();
                         c.talking = Some(target);
                         c.moving = true;
                         w.running = false;
-                        w.turning = Some(facing);
-                        w.turn_toward_update(drawn, facing, update_ms as i32);
                         return true;
                     }
                 }
@@ -397,7 +386,7 @@ pub(super) fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, 
     // MoveToLocation is 36, 14, then 42 (0x00745630): the move done, the creature turns to the location's orientation
     // (TurnToward 0x007A51F0, done within 1 degree) and the command ends after the turn, not with the move. A walk with no
     // band (the turn itself) ends as before; a zero orientation, a click's or a follow's, turns not at all.
-    let (c, w) = host.parts();
+    let c = host.parts().0;
     let interacting = c.interact.is_some();
     if !c.turned
         && !interacting
@@ -410,8 +399,8 @@ pub(super) fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, 
                 .and_then(|l| l.turn())
     {
         c.turned = true;
-        // Sub-action 42's first run (`TurnToward` 0x007A51F0, `turn_run`): -8 over a degree disabled.
-        match turn_run(cx.f, object, w.orientation, location) {
+        // Sub-action 42's first run: -8 over a degree for a creature forbidden to turn.
+        match turn_toward(cx, host, location, Turn::Starting) {
             TurnRun::Disabled => {
                 cx.f.world
                     .complete(object, crate::game::combat::attack::turn_toward::TURN_DISABLED);
@@ -421,8 +410,7 @@ pub(super) fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, 
             // goes on to the next sub-action with the time the walk left, 0x0073CB60): the command ends with the walk, below.
             TurnRun::Done => {}
             TurnRun::Turning => {
-                w.turning = Some(location);
-                w.turn_toward_update(drawn, location, update_ms as i32);
+                let (c, w) = host.parts();
                 c.moving = true;
                 w.running = false;
                 return true;
@@ -497,8 +485,7 @@ pub(super) fn set_off<N>(
         command.floats.get(1).copied().unwrap_or(0.0),
     );
     let Some((goal, range)) = move_to_location(cx, host, place, floats, mode) else {
-        let update_ms = cx.update_ms;
-        arrive(cx, host, update_ms);
+        arrive(cx, host);
         return;
     };
     host.parts().0.searching = Some(Searching {

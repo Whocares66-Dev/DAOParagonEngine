@@ -284,8 +284,7 @@ pub(super) fn use_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>
         c.growing = None;
         c.using = Some(using);
         w.stop_movement(true);
-        let update_ms = cx.update_ms;
-        return arrive(cx, host, update_ms).then_some(Outcome::Done);
+        return arrive(cx, host).then_some(Outcome::Done);
     }
     let there = cx.f.world.get(target).map_or(Vec2::ZERO, |t| t.position.xy());
     let stop_left = host.stop_left(cx.f.world, object);

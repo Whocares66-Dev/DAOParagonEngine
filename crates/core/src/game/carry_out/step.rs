@@ -367,13 +367,13 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
             }
         }
     }
-    begin_next(cx, host, update_ms)
+    begin_next(cx, host)
 }
 
 /// With no sub-action under way, the next command (`StartNextCommand`): the one that ended is ended first (`EndShared`
 /// 0x00746900, then the start), a command a load put back as under way resumed from its saved sub-actions (the engine's
 /// restore calls no start handler, 0x00747100; DAOLib dev/SAVES.md :92), else begun by its kind's start.
-fn begin_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: f32) -> Outcome {
+fn begin_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Outcome {
     let (object, now) = (cx.object, cx.now);
     let resumed =
         cx.f.world
@@ -455,7 +455,7 @@ fn begin_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_
             Outcome::Done
         }
         TURN => {
-            begin_turn(cx, host, &command, update_ms);
+            begin_turn(cx, host, &command);
             Outcome::Done
         }
         SHEATHING => {

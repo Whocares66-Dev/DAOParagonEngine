@@ -72,8 +72,7 @@ pub(super) fn begin_conversation<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Comm
                 // (sub-action 40) and the talk follow as after the walk.
                 let Some((spot, range)) = move_to_location(cx, host, spot, (range, 0.0), 0) else {
                     host.parts().0.talking = Some(target);
-                    let update_ms = cx.update_ms;
-                    arrive(cx, host, update_ms);
+                    arrive(cx, host);
                     return;
                 };
                 (spot, range, false)
