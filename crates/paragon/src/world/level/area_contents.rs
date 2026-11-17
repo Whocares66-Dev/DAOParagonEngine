@@ -228,37 +228,25 @@ pub fn spawn_area(
     if world.0.begin_area_load_steps() {
         camera.write(crate::camera::CameraTarget::Entered);
     }
-    // CCArea::AddObject (0x0068BF90) queues the area's ENTER only where the area has it enabled (`IsEventTypeEnabled`
-    // 0x006800F0, tested at 0x0068C06F, the jump to SetCurrent past the queueing).
-    if !world
-        .0
-        .get(area_object)
-        .is_some_and(|a| a.disabled_events.contains(&EVENT_ENTER))
-    {
-        let mut e = paragon_core::scripting::events::EventData::new(EVENT_ENTER);
-        e.target = area_object;
-        // ENTER's creator is the controlled creature, as CCArea::AddObject 0x0068BF90 queues it for that one alone
-        // (CCPlayer::GetControlledCreature 0x0069D2E0, the field GetControlledCreatureId 0x005D5CA0 does; paragon-agent-2's
-        // reading with #292); at a first load it is the hero.
-        e.creator = paragon_core::game::party::selection::controlled(&world.0);
-        let at = world.0.now;
-        // AddEventDeltaTime(0, 0, creature, area, 10, event), the CALL at 0x0068C0C5: a queued event, to its target the area.
-        world.0.queue_delayed(paragon_core::scripting::events::Queued {
-            at,
-            event: e,
-            script: None,
-        });
-    }
+    // The controlled creature placed in the area: its ENTER queued (`CCArea::AddObject` 0x0068BF90), after the SPAWNs.
+    paragon_core::world::area::arrive(&mut world.0, area_object);
     // The area's load steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, the CALL at 0x006C9705): the world map's pins
     // and POSTTRANSITION, then the area's SPECIAL, PRELOADEXIT and POSTLOADEXIT (40, 38 and 39; 41, 42 and 43 after a saved
     // game's load). Paragon has its rooms in at once.
-    paragon_core::world::area::area_load_steps(&mut world.0, area_object, module_loaded.from_save);
+    // Step 3's AREALOAD_SPECIAL runs at once on the area's script, before the drain that delivers ENTER and PRELOADEXIT.
+    paragon_core::world::area::area_load_steps(
+        &mut world.0,
+        area_object,
+        module_loaded.from_save,
+        &mut |w, area, special| {
+            crate::scripting::with_world_functions(w, &install.0, &mut script_cache, None, |f| {
+                f.run_event_script(area, special); // CALL 0x0067F180 at 0x0067F275
+            });
+        },
+    );
     // The load is over for the areas that follow (a transition sends 38 and 39).
     module_loaded.from_save = false;
 }
-
-/// script.ldf's `EVENT_TYPE_ENTER`: stored by `CCArea::AddObject` at 0x0068C0A4.
-const EVENT_ENTER: i32 = 0x8;
 
 /// What an area's load made of its objects ([`make_area_contents`]).
 struct MadeObjects {

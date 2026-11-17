@@ -463,47 +463,45 @@ pub fn add_area_object(
     id
 }
 
-/// The hero is in the area, which becomes the current list the scripts' GetObjectByTag searches (`World::by_tag`).
+/// The hero joins the area made for the load, whose list becomes the current one the scripts' GetObjectByTag searches
+/// (`World::by_tag`). The hero joins the area's lists here, as the area is made, so that what the load does next finds it
+/// there; the arrival's ENTER is the party's placement's ([`arrive`]), after the area's objects are in.
 pub fn enter_area(world: &mut World, area_object: u32) {
     let hero = world.hero();
-    if let Some(h) = world.get_mut(hero) {
-        h.area = area_object;
-    }
+    crate::world::area_objects::add_to_object_lists(world, hero, area_object);
     world.enter(area_object);
+}
+
+/// The controlled creature placed in the area arrived in (`GameModeLoading::PlaceParty` 0x006C73C0, each member's
+/// `SetLocation` reaching `CCArea::AddObject` 0x0068BF90): the area hears ENTER from it, queued with no delay unless the
+/// area has ENTER switched off, and becomes the current area. It comes after the objects waiting for their models have
+/// entered (their SPAWNs queued first, 0x0067F420) and before the area's load steps ([`area_load_steps`]), which deliver it.
+pub fn arrive(world: &mut World, area: u32) -> bool {
+    let controlled = crate::game::party::selection::controlled(world);
+    world.add_object(controlled, area, crate::world::area_objects::Entry::Arrival)
 }
 
 /// script.ldf's `EVENT_TYPE_AREALOAD_SPECIAL`: `CCArea::RaiseAreaLoadSpecialEvent`'s `ADD ECX, 0x28` (0x0067F24D), one more after a
 /// saved game's load (AREALOADSAVE_SPECIAL).
 pub const AREALOAD_SPECIAL: i32 = 0x28;
 
-/// `CCArea::RaiseAreaLoadSpecialEvent` (0x0067F1C0), the area load's step 3: the area's AREALOAD_SPECIAL, 40, or
-/// AREALOADSAVE_SPECIAL, 41, after a saved game's load (`SETNZ` on the saved flag and `ADD ECX, 0x28` at 0x0067F246), handed to
-/// the area's handler (`CCArea::EventHandler` 0x0067F180, CALL at 0x0067F275), which runs the area's script with no switched-off
-/// test (the area's part of `events::deliver`). Its creator is the player's controlled creature (`GetControlledCreature`
-/// 0x0069D2E0, its id stored at +0x24 by 0x0067F25F), left OBJECT_INVALID (the event's constructor's -1) where no object answers
-/// the controlled id (the `JZ` at 0x0067F255): not the hero where another member is controlled. Only the type (+0x20) and
-/// the creator are written: the event's target field (+0x28) stays the constructor's -1 (0x0069BB06), the area being the
-/// object the event is handed to, not a field of it.
-///
-/// Left: the exe hands the event to the area's script at once; here it is a queued event due now, after what the load queued
-/// before it (the area's ENTER, step 2's POSTTRANSITION), which the queue delivers first. When it runs against those is
-/// the load steps' sequencing (`GameModeLoading::AreaLoadSteps` 0x006C8EF0), not this function's. Its null-player test
-/// (0x0067F1EC) is never taken: that one caller passes the client's player, which the load always has.
-pub fn raise_area_load_special_event(world: &mut World, area: u32, saved: bool) {
+/// `CCArea::RaiseAreaLoadSpecialEvent` (0x0067F1C0), the area load's step 3: the event the area's script runs at once,
+/// AREALOAD_SPECIAL (40), or AREALOADSAVE_SPECIAL (41) after a saved game's load (`SETNZ` on the saved flag and
+/// `ADD ECX, 0x28` at 0x0067F246). Its creator is the player's controlled creature (`GetControlledCreature` 0x0069D2E0, its
+/// id stored at +0x24 by 0x0067F25F), left OBJECT_INVALID (the event's constructor's -1) where no object answers the
+/// controlled id (the `JZ` at 0x0067F255): not the hero where another member is controlled. Only the type (+0x20) and the
+/// creator are written: the event's target field (+0x28) stays the constructor's -1 (0x0069BB06), the area being the
+/// object the event is handed to, not a field of it. The exe hands it to the area's handler (`CCArea::EventHandler`
+/// 0x0067F180, CALL at 0x0067F275), which runs the area's script asking no switched-off set: [`area_load_steps`] gives it
+/// to the host to run so, inside the step. Its null-player test (0x0067F1EC) is never taken: that one caller passes the
+/// client's player, which the load always has.
+pub fn area_load_special_event(world: &World, saved: bool) -> EventData {
     let mut e = EventData::new(AREALOAD_SPECIAL + i32::from(saved)); // MOV [ESI+0x20], ECX at 0x0067F252
     let controlled = crate::game::party::selection::controlled(world);
     if world.get(controlled).is_some() {
         e.creator = controlled; // MOV [ESI+0x24], EAX at 0x0067F25F
     }
-    let at = world.now;
-    world.queue_to(
-        area,
-        Queued {
-            at,
-            event: e,
-            script: None,
-        },
-    ); // CALL 0x0067F180 at 0x0067F275
+    e
 }
 
 /// script.ldf's `EVENT_TYPE_AREALOAD_PRELOADEXIT`: the area load's step 4, `LEA ECX, [ECX*0x4 + 0x26]` (0x006C90CA).
@@ -518,14 +516,16 @@ pub const SAVED_LOAD_STEP: i32 = 4;
 /// 0x006C9680, the CALL at 0x006C9705): the steps an area's load ends with, one a frame by the state's +0x74 (step 6 falls
 /// into 7 and 7 into 8). `area` is the area loaded, which the controlled creature is in by then (the exe asks the creature
 /// for it, slot +0xA0, at each step); `saved` is the loading state's byte +0x68, 1 after a saved game's load. The host calls
-/// it once, when the load's routine is over ([`World::begin_area_load_steps`]): the steps' events are queued due now in the
-/// steps' order, and the queue's drain stands for the frames between them.
+/// it once, when the load's routine is over ([`World::begin_area_load_steps`]): step 3's event is run at once through
+/// `run_now` (the host runs it on the area's script, as the area's handler does), steps 4 and 8 queue theirs due now, and
+/// the queue's drain stands for the frames between them. Nothing is drained before step 4, so an area's script hears its
+/// SPECIAL first, then, from one drain, the arrival's ENTER (queued by [`arrive`] before this) and PRELOADEXIT.
 /// - **Step 1** (0x006C8F5C): the world map's player pins are found again for the area entered (`WorldMap::RefreshPlayerPins`
 ///   0x00700A90, CALL 0x006C8F74).
 /// - **Step 2** (0x006C8FBA): with the world map the load's screen (`GameModeLoading` +0x14C == 0x10,
 ///   [`World::loading_screen_is_world_map`]) and a travel in progress (`WorldMap::IsTravelInProgress` 0x006FFB20),
 ///   `WorldMap::RaisePostTransitionEvent` (0x007008D0, [`World::world_map_post_transition`]): its script runs in the call.
-/// - **Step 3** (0x006C8FF4): the area's AREALOAD_SPECIAL ([`raise_area_load_special_event`], CALL 0x006C9030).
+/// - **Step 3** (0x006C8FF4): the area's AREALOAD_SPECIAL ([`area_load_special_event`], CALL 0x006C9030), run at once.
 /// - **Step 4** (0x006C9043): AREALOAD_PRELOADEXIT, 0x26, or 0x2A after a saved game's load (0x006C90B8..0x006C90D1), its
 ///   creator the controlled creature (its id stored at the event's +0x24, 0x006C90DC), queued to the creature's area
 ///   (`AIMaster::AddEventDeltaTime(0, 0, .., area, 10, event)` 0x0064ACE0 at 0x006C9110) and delivered in the step
@@ -558,10 +558,11 @@ pub const SAVED_LOAD_STEP: i32 = 4;
 ///   +0x128, 0x006C93D6, with the shutdown where it fails), the rooms the party stands in marked seen (`CCArea::RoomsSeen`
 ///   0x006886F0 at 0x006C947D), the online telemetry of the area's name (0x006C959D, 0x006C95CE) and the two tick counts
 ///   (+0x144, +0x150).
-pub fn area_load_steps(world: &mut World, area: u32, saved: bool) {
+pub fn area_load_steps(world: &mut World, area: u32, saved: bool, run_now: &mut dyn FnMut(&mut World, u32, EventData)) {
     world.refresh_player_pins(); // step 1, CALL 0x00700A90 at 0x006C8F74
     world.world_map_post_transition(); // step 2, CALL 0x007008D0 at 0x006C8FE1
-    raise_area_load_special_event(world, area, saved); // step 3, CALL 0x0067F1C0 at 0x006C9030
+    let special = area_load_special_event(world, saved);
+    run_now(world, area, special); // step 3, CALL 0x0067F1C0 at 0x006C9030
     let saved_step = SAVED_LOAD_STEP * i32::from(saved);
     for kind in [AREALOAD_PRELOADEXIT + saved_step, AREALOAD_POSTLOADEXIT + saved_step] {
         let mut e = EventData::new(kind); // MOV [EDI+0x20], ECX at 0x006C90D1 and 0x006C92E0
@@ -774,6 +775,24 @@ pub fn add_store(
     vars(&mut o.locals);
     Some(id)
 }
+
+/// A test's stand for the host's run of step 3's event at once ([`area_load_steps`]'s `run_now`): the event queued to the
+/// area due now, for the tests that read what the steps made rather than the order a script hears them in.
+#[cfg(test)]
+pub(crate) fn queue_handed_on(world: &mut World, area: u32, event: EventData) {
+    let at = world.now;
+    world.queue_to(
+        area,
+        Queued {
+            at,
+            event,
+            script: None,
+        },
+    );
+}
+
+#[cfg(test)]
+mod contract_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1724,6 +1743,13 @@ mod tests {
         (w, hero, a, area)
     }
 
+    /// Step 3's event handed to the area as the queue hands it on, for the tests that read what the steps made rather than
+    /// when a script hears it.
+    fn raise_area_load_special_event(w: &mut World, area: u32, saved: bool) {
+        let event = area_load_special_event(w, saved);
+        crate::world::area::queue_handed_on(w, area, event);
+    }
+
     /// Every event the queue hands on: (delivered to, kind, creator).
     fn drained(w: &mut World) -> Vec<(u32, i32, u32)> {
         std::iter::from_fn(|| w.next_due_to())
@@ -1847,7 +1873,7 @@ mod tests {
     fn area_load_steps_0x006c8ef0_raises_the_areas_special_with_the_saved_flag() {
         for (saved, kind) in [(false, 40), (true, 41)] {
             let (mut w, hero, _, area) = at_the_load_steps(7);
-            area_load_steps(&mut w, area, saved);
+            area_load_steps(&mut w, area, saved, &mut queue_handed_on);
             let special: Vec<_> = drained(&mut w)
                 .into_iter()
                 .filter(|e| e.1 == AREALOAD_SPECIAL + i32::from(saved))
@@ -1863,7 +1889,7 @@ mod tests {
         assert_eq!((AREALOAD_PRELOADEXIT, SAVED_LOAD_STEP), (0x26, 4));
         for (saved, kind) in [(false, 38), (true, 42)] {
             let (mut w, hero, _, area) = at_the_load_steps(7);
-            area_load_steps(&mut w, area, saved);
+            area_load_steps(&mut w, area, saved, &mut queue_handed_on);
             let got: Vec<_> = drained(&mut w).into_iter().filter(|e| matches!(e.1, 38 | 42)).collect();
             assert_eq!(got, [(area, kind, hero)]);
         }
@@ -1876,7 +1902,7 @@ mod tests {
         assert_eq!(AREALOAD_POSTLOADEXIT, 0x27);
         for (saved, kind) in [(false, 39), (true, 43)] {
             let (mut w, hero, _, area) = at_the_load_steps(7);
-            area_load_steps(&mut w, area, saved);
+            area_load_steps(&mut w, area, saved, &mut queue_handed_on);
             let got: Vec<_> = drained(&mut w).into_iter().filter(|e| matches!(e.1, 39 | 43)).collect();
             assert_eq!(got, [(area, kind, hero)]);
         }
@@ -1892,7 +1918,7 @@ mod tests {
             &[a, hero],
             true
         ));
-        area_load_steps(&mut w, area, false);
+        area_load_steps(&mut w, area, false, &mut queue_handed_on);
         let got: Vec<_> = drained(&mut w).into_iter().filter(|e| matches!(e.1, 38 | 39)).collect();
         assert_eq!(got, [(area, 38, a), (area, 39, a)]);
     }
@@ -1902,7 +1928,7 @@ mod tests {
     #[test]
     fn area_load_steps_0x006c8ef0_the_load_exits_have_no_target_field_and_no_arguments() {
         let (mut w, _, _, area) = at_the_load_steps(7);
-        area_load_steps(&mut w, area, false);
+        area_load_steps(&mut w, area, false, &mut queue_handed_on);
         let mut seen = 0;
         while let Some((to, q)) = w.next_due_to() {
             if matches!(q.event.kind, 38 | 39) {
@@ -1926,7 +1952,7 @@ mod tests {
         w.world_map_start_travelling("no_such_area", "start", None);
         w.world_map_pre_transition();
         w.take_raised_now();
-        area_load_steps(&mut w, area, false);
+        area_load_steps(&mut w, area, false, &mut queue_handed_on);
         let module = w.module();
         // POSTTRANSITION is delivered in its step, the area's own events queued after it.
         let mut given: Vec<_> = w
@@ -1978,7 +2004,7 @@ mod tests {
         w.get_mut(area).unwrap().script = "area_script".into();
         crate::game::party::membership::join_new_game(&mut w);
         enter_area(&mut w, area);
-        area_load_steps(&mut w, area, false);
+        area_load_steps(&mut w, area, false, &mut queue_handed_on);
         let mut scripts = Scripted(std::sync::Arc::new(crate::scripting::machine::Script::assemble(
             "rec",
             vec![crate::scripting::machine::Op::Retn],
