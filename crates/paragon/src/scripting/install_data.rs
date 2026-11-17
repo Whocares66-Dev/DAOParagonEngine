@@ -103,6 +103,10 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.animation_length(appearance, gender, row)
     }
 
+    fn visual_clip_seconds(&self, row: i32) -> Option<paragon_core::game::effects::visuals::Clips> {
+        self.files.visual_clip_seconds(row)
+    }
+
     fn clip_loops(&self, appearance: i32, gender: i32, row: i32) -> paragon_core::animation::ClipNodeLoops {
         self.files.clip_loops(appearance, gender, row)
     }

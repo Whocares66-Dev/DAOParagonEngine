@@ -127,6 +127,16 @@ pub trait Data {
     fn clip_loops(&self, _appearance: i32, _gender: i32, _row: i32) -> crate::animation::ClipNodeLoops {
         None
     }
+    /// The lengths in seconds of the clips the visual of a row of the visual effects table plays, one for each phase
+    /// (cast, impact, duration, cessation: [`crate::rendering::visual_effect::CAST`] and on), 0 for a phase the row's
+    /// tree has no clip for: what `CCObject::AnimationLength` (0x00694E50, `AnimBase::GetNodeLengthById` 0x00A5F7A0)
+    /// answers of the visual's own object for each phase's row; `FitDurationToVisual` (0x0079FA70) and
+    /// `CCVisualEffect::GetStopMode` (0x007E9AD0) ask the rows 0x1F5 to 0x1F7. They are the lengths of the files the row's
+    /// tree names, so they are answered without the visual being drawn. None where the host has no files, or no such
+    /// row.
+    fn visual_clip_seconds(&self, _row: i32) -> Option<crate::game::effects::visuals::Clips> {
+        None
+    }
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String>;
     /// The ground under a point of the area shown (the engine's GroundHeight, 0x00685430: a ray down
     /// from z + 3.0 m, the input z where nothing is met); none where the host has no collision.

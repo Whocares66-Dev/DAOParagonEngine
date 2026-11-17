@@ -319,7 +319,7 @@ pub struct EffectData {
     /// top (`JNZ` at 0x00A6492B): [`animation::top_animation_effect`] passes over it until the top is found again
     /// ([`animation::remove_effect`], `EffectList::RemoveEffect` 0x00A64840 of the top).
     pub top_skipped: bool,
-    /// The visual it shows now ([`visuals::Visual`]): none, asked of the host, or playing.
+    /// The visual it shows now ([`visuals::Visual`]): made, or none.
     pub visual: Visual,
     /// Whether its holder's update has started it (+0x50): clear on a new effect and after a load (the byte is not
     /// saved), cleared again where its visual is made (0x007A00A0), set by the holder's first update of it unless its

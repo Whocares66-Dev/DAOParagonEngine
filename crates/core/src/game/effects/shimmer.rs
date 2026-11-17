@@ -286,7 +286,7 @@ mod tests {
             };
             if made {
                 e.engine.ints = vec![0, 0, 77];
-                e.visual = crate::game::effects::Visual::Asked;
+                e.visual = crate::game::effects::Visual::Made;
             }
             e
         }

@@ -131,8 +131,11 @@ pub(super) fn age_one(functions: &mut Functions<'_>, holder: u32, id: i32, at: u
     if effect.invalid {
         return Walked::Drop;
     }
-    let started = effect.started || start(functions.world, holder, id, at);
-    if effect.is_temporary && started && add_holders_step(functions.world, holder, id, at) == Time::UsedUp {
+    let started = effect.started || start(functions.data, functions.world, holder, id, at);
+    // The start may have made the effect temporary (the fit to its visual): its duration type is read after it, as the
+    // exe reads it (0x007A0B75).
+    let is_temporary = Aged::read(functions.world, holder, id, at).is_some_and(|now| now.is_temporary);
+    if is_temporary && started && add_holders_step(functions.world, holder, id, at) == Time::UsedUp {
         functions.end_effect(holder, id, true);
     }
     if effect.is_marker {
@@ -145,14 +148,15 @@ pub(super) fn age_one(functions: &mut Functions<'_>, holder: u32, id: i32, at: u
 }
 
 /// Starts the holder's effect `id`, which the walk found at `at`, if this is the first update to find it not started,
-/// and says whether it is started now ([`super::visuals::start`]: an effect whose visual has not begun waits).
-fn start(world: &mut World, holder: u32, id: i32, at: usize) -> bool {
+/// and says whether it is started now ([`super::visuals::start`]: an effect whose visual has not begun waits, and a
+/// visual effect's duration is fitted to its visual).
+fn start(data: Option<&dyn crate::world::game::Data>, world: &mut World, holder: u32, id: i32, at: usize) -> bool {
     let Some(place) = place_of(world, holder, id, at) else {
         return false;
     };
     world
         .get_mut(holder)
-        .is_some_and(|o| super::visuals::start(&mut o.effects.with_invalid_mut()[place]))
+        .is_some_and(|o| super::visuals::start(data, &mut o.effects.with_invalid_mut()[place]))
 }
 
 /// Whether a temporary effect has time left after a step.
@@ -464,5 +468,63 @@ mod tests {
         assert_eq!(w.visuals.played_once().len(), 1, "played once from its start");
         age_effects(&mut Functions::new(&mut w), c);
         assert_eq!(started_and_elapsed(&w, c, 1), None, "started, so over at this update");
+    }
+    /// The game's files, answering every visual's clips: an impact of 1 s and a duration clip of 4 s.
+    struct Files;
+
+    impl crate::world::game::Data for Files {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn visual_clip_seconds(&self, _: i32) -> Option<crate::game::effects::visuals::Clips> {
+            Some([0.0, 1.0, 4.0, 0.0])
+        }
+    }
+
+    /// An instant visual effect whose visual lasts is not over at its holder's next update. That update fits it to its
+    /// visual (`FitDurationToVisual` 0x0079FA70, called by `AgeEffect` at 0x007A0B6C): it is temporary from then on, for
+    /// the visual's impact and duration clips, and `AgeEffect` reads its duration type after the fit (0x007A0B75 for
+    /// the time, 0x007A0BFC for the answer). So it stays on its holder, where a script finds it, for those 5 s, counted
+    /// from that update, and ends as any temporary effect does.
+    #[test]
+    fn an_instant_visual_effect_whose_visual_lasts_stays_for_the_visuals_clips() {
+        let (mut w, c) = updated_creature();
+        let effect = EffectData {
+            id: 1,
+            kind: crate::game::effects::TYPE_VISUAL_EFFECT,
+            duration_type: DURATION_INSTANT,
+            ints: vec![12],
+            creator: c,
+            ..EffectData::default()
+        };
+        Functions::new(&mut w).hold_effect(c, effect);
+        let update = |w: &mut World, seconds: f64| {
+            w.now += seconds;
+            let mut f = Functions::new(w);
+            f.data = Some(&Files);
+            age_effects(&mut f, c);
+        };
+        update(&mut w, 0.5);
+        assert_eq!(
+            started_and_elapsed(&w, c, 1),
+            Some((true, 500)),
+            "fitted and started at its first update, and given that update's step"
+        );
+        let listed = &w.get(c).unwrap().effects.with_invalid()[0];
+        assert_eq!((listed.duration_type, listed.duration), (DURATION_TEMPORARY, 5.0));
+        update(&mut w, 4.0);
+        assert_eq!(started_and_elapsed(&w, c, 1), Some((true, 4500)), "still held at 4.5 s");
+        update(&mut w, 1.0);
+        assert_eq!(
+            started_and_elapsed(&w, c, 1),
+            None,
+            "ended once its visual's clips are over"
+        );
     }
 }

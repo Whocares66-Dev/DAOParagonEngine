@@ -2116,7 +2116,7 @@ mod clear_type2_effect_visuals_in_area_tests {
                 ..Default::default()
             },
             visual: if made {
-                crate::game::effects::Visual::Asked
+                crate::game::effects::Visual::Made
             } else {
                 crate::game::effects::Visual::None
             },

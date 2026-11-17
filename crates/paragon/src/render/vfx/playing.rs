@@ -13,8 +13,8 @@ use paragon_core::rendering::visual_effect::{PhaseClip, channel_value};
 use std::sync::Arc;
 
 /// The phases in the machine's order, each with its animation's row in the animation tables
-/// (the table at 0x00B23D94: vfxcast 500, vfximpact 502, vfxduration 501, vfxcessation 503).
-pub(crate) const PHASES: [i32; 4] = [500, 502, 501, 503];
+/// (the table at 0x00B23D94: vfxcast 500, vfximpact 502, vfxduration 501, vfxcessation 503): core's.
+pub(crate) const PHASES: [i32; 4] = paragon_core::rendering::visual_effect::PHASE_ROWS;
 
 use paragon_core::rendering::visual_effect::{CESSATION, DONE, DURATION};
 

@@ -620,7 +620,7 @@ mod tests {
         let (on_hit, passive) = (f.property_vfx_id(item, 0), f.property_vfx_id(item, 1));
         for e in f.world.get_mut(item).unwrap().effects.iter_mut() {
             e.engine.ints = vec![0, 0, 5000];
-            e.visual = crate::game::effects::Visual::Asked;
+            e.visual = crate::game::effects::Visual::Made;
         }
         f.world.visuals.forget_stops();
         (on_hit, passive)

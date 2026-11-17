@@ -11737,7 +11737,7 @@ fn shown_visual(w: &mut World, c: u32, row: i32) {
             ints: vec![0, 0, row],
             ..Default::default()
         },
-        visual: crate::game::effects::Visual::Asked,
+        visual: crate::game::effects::Visual::Made,
         ..Default::default()
     });
 }

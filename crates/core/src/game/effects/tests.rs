@@ -57,7 +57,7 @@ fn an_effects_visual_is_its_engine_int_2() {
     const TYPE_CONECASTING: i32 = 1030;
     let with = |kind: i32, row: i32| EffectData {
         kind,
-        visual: crate::game::effects::Visual::Asked,
+        visual: crate::game::effects::Visual::Made,
         engine: EngineArguments {
             ints: vec![0, 0, row],
             ..Default::default()
@@ -624,7 +624,7 @@ fn remove_effects_by_creator_0x00674690_walks_the_area_list_in_x_order() {
     for (holder, id) in [(right, FIRST_ID), (left, SECOND_ID)] {
         let mut e = held(SCRIPTED_TYPE, DURATION_PERMANENT, 0, c, id);
         e.engine.ints = vec![0, 0, START_ROW];
-        e.visual = crate::game::effects::Visual::Asked;
+        e.visual = crate::game::effects::Visual::Made;
         w.get_mut(holder).unwrap().effects.push(e);
     }
     call(
@@ -3252,13 +3252,13 @@ fn the_death_stops_an_innate_visual_effect_and_keeps_it_listed() {
     let c = creature(&mut world, "");
     let mut stale = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 2);
     stale.invalid = true;
-    stale.visual = crate::game::effects::Visual::Asked;
+    stale.visual = crate::game::effects::Visual::Made;
     let mut temporary = held(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0, c, 3);
-    temporary.visual = crate::game::effects::Visual::Asked;
+    temporary.visual = crate::game::effects::Visual::Made;
     // Its visual made (the row in engine int 2, `ApplyVisualEffect` 0x007A00A0): `RemoveVisualEffect` stops only a made one (0x007A0162).
     let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1);
     crust.engine.ints = vec![0, 0, 77];
-    crust.visual = crate::game::effects::Visual::Asked;
+    crust.visual = crate::game::effects::Visual::Made;
     world.get_mut(c).unwrap().effects = vec![crust, stale, temporary].into();
     Functions::new(&mut world).apply_death_natively(c, killer);
     let stopped: Vec<_> = world
@@ -3302,7 +3302,7 @@ fn listed_death(world: &World, c: u32) -> &EffectData {
 fn made_visual(kind: i32, duration_type: i32, c: u32, id: i32) -> EffectData {
     let mut e = held(kind, duration_type, 0, c, id);
     e.engine.ints = vec![0, 0, 77];
-    e.visual = crate::game::effects::Visual::Asked;
+    e.visual = crate::game::effects::Visual::Made;
     e
 }
 
@@ -3895,7 +3895,7 @@ fn remove_logged(world: &mut World, holder: u32, id: i32) -> Vec<String> {
 fn listed_with_visual(kind: i32, creator: u32, id: i32) -> EffectData {
     let mut e = held(kind, DURATION_PERMANENT, 0, creator, id);
     e.engine.ints = vec![0, 0, 7];
-    e.visual = crate::game::effects::Visual::Asked;
+    e.visual = crate::game::effects::Visual::Made;
     e
 }
 
@@ -5965,7 +5965,7 @@ const SCRIPTED_TYPE: i32 = 1017;
 fn hold_started_visual(world: &mut World, holder: u32, kind: i32, id: i32) {
     let mut e = held(kind, DURATION_PERMANENT, 0, holder, id);
     e.engine.ints = vec![0, 0, START_ROW];
-    e.visual = crate::game::effects::Visual::Asked;
+    e.visual = crate::game::effects::Visual::Made;
     world.get_mut(holder).unwrap().effects.push(e);
 }
 
@@ -6279,7 +6279,7 @@ fn priorities(rows: &[(i32, i32)]) -> crate::test_support::TableRows {
 fn top_candidate(id: i32, row: i32) -> EffectData {
     let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, OBJECT_INVALID, id);
     e.engine.ints = vec![0, 0, row];
-    e.visual = crate::game::effects::Visual::Asked;
+    e.visual = crate::game::effects::Visual::Made;
     e
 }
 
@@ -6543,7 +6543,7 @@ fn create_effect_0x0079e8a0_only_held_mode_one_makes_the_effect_unstarted() {
     for (mode, row) in [(0, Some(START_ROW)), (1, None), (2, Some(START_ROW))] {
         let mut e = with_start_row(START_ROW, false);
         e.kind = TYPE_VISUAL_EFFECT;
-        e.visual = crate::game::effects::Visual::Asked;
+        e.visual = crate::game::effects::Visual::Made;
         put(&mut e.engine.ints, HELD, 0, mode);
         assert_eq!(e.held(), mode == 1, "mode {mode}");
         assert_eq!(e.shown_row(), row, "mode {mode}");
@@ -6751,7 +6751,7 @@ fn holder_of_a_visual() -> (World, u32) {
     let mut e = held(crate::game::effects::TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 1);
     e.ints = vec![7];
     e.engine.ints = vec![0, 0, 7];
-    e.visual = crate::game::effects::Visual::Asked;
+    e.visual = crate::game::effects::Visual::Made;
     world.get_mut(c).unwrap().effects.push(e);
     (world, c)
 }

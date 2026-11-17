@@ -3,10 +3,10 @@
 //! Much of what is on a creature can be seen: the frost over a frozen one, the flames on a burning one, the ring under
 //! a sustained spell, the glitter on a chest. Each is the visual of an effect the creature holds: a row of the visual
 //! effects table, which the effect names. This module says when an effect has its visual and when it has none, and
-//! tells the host, which draws it. The host decides nothing: it makes the picture it is told to make, stops the one it
-//! is told to stop, and says when a picture is made and how long its clips last.
+//! tells the host, which draws it. The host decides nothing: it makes the picture it is told to make and stops the
+//! one it is told to stop.
 //!
-//! What this holds: one value on the effect, its [`Visual`] (none, asked of the host, playing), beside the effect's
+//! What this holds: one value on the effect, its [`Visual`] (made, or none), beside the effect's
 //! started mark ([`EffectData::started`]), which waits for the visual; and one list on the world, the [`Orders`] to
 //! the host (`World::visuals`), each put there in the order it was given.
 //!
@@ -21,9 +21,10 @@
 //!    ordered and begins when the caster starts to conjure ([`start_held_visual_effect`]). Nothing of a held visual
 //!    is drawn, and the host is told of it only at its start.
 //! 3. **The effect started with it** ([`start`], at its holder's first update of it): an effect whose visual has not
-//!    begun waits, counting no time. And when the host says the picture is made ([`picture_made`]), a visual effect's
-//!    duration is fitted to the picture's clips: it ends early by the length of the clip that fades the visual out,
-//!    so that the fade is over when the effect is.
+//!    begun waits, counting no time. At that start a visual effect's duration is fitted to its visual's clips, whose
+//!    lengths the game's files give: a temporary one ends early by the length of the clip that fades the visual out,
+//!    so that the fade is over when the effect is; an instant one whose visual lasts becomes temporary, for as long
+//!    as the visual's impact and duration clips play.
 //! 4. **Stopped** ([`stop`]): when the effect is removed; under its holder's death, for the innate ones; while a
 //!    conversation runs, for the markers; with every other when the holder is made inactive
 //!    ([`stop_all_effect_visuals`]). The effect stays as it is, and applying it again makes its visual again (1).
@@ -41,9 +42,10 @@
 //! `AgeEffect` 0x007A0B10 with `IsVisualUnstarted` 0x0079F330, `IsHeldOrNonVisualEffect` 0x0079F380 and
 //! `FitDurationToVisual` 0x0079FA70 (3); `RemoveVisualEffect` 0x007A0150 and `SEffectsHolder::StopAllEffectVisuals`
 //! 0x007A0750 (4); `SelectTopEffectVisual` 0x0079F7A0 (5); `CCObject::SEffectsHolder_CreateVisual` 0x00697830 (the
-//! host's question). The exe makes the visual inside the apply and has its clips in hand at the effect's first update;
-//! the host here draws at its own turn in the frame, so between [`Visual::Asked`] and [`Visual::Playing`] stands the
-//! host's word, and the fit is made when that word comes.
+//! host's question). The exe makes the visual inside the apply; the host here draws it at its own turn in the frame,
+//! from the orders. What the fit needs of a visual is not its picture but the lengths of its clips, which the game's
+//! files give ([`crate::world::game::Data::visual_clip_seconds`]): so the fit is made where the exe makes it, and
+//! the host reports nothing back.
 
 use super::apply::has_top_death_effect;
 use super::life::EngineType;
@@ -63,11 +65,8 @@ pub enum Visual {
     /// The effect shows nothing: it names no visual, its visual was refused, or it was stopped (the handle -1).
     #[default]
     None,
-    /// Its visual is made, and the host has not yet said that it plays: the order is on its way, the holder is not
-    /// drawn, or the visual is held for its start.
-    Asked,
-    /// The host plays it, and the effect's duration has been fitted to its clips.
-    Playing,
+    /// Its visual is made (the handle names it): the host is told to show it, or it is held for its start.
+    Made,
 }
 
 impl Visual {
@@ -286,7 +285,7 @@ impl EffectData {
         }
         let row = self.ints.first().copied().unwrap_or(0);
         put(&mut self.engine.ints, VISUAL_ROW, 0, row);
-        self.visual = Visual::Asked;
+        self.visual = Visual::Made;
         self.started = false;
         put(&mut self.objects, 0, OBJECT_INVALID, holder);
         VisualApplied::Made
@@ -348,7 +347,7 @@ pub(crate) fn make_named(world: &mut World, holder: u32, e: &mut EffectData) -> 
         return None;
     }
     if !e.visual.is_made() {
-        e.visual = Visual::Asked;
+        e.visual = Visual::Made;
     }
     if e.duration_type != DURATION_INSTANT {
         world.visuals.show(holder, e);
@@ -378,15 +377,16 @@ pub fn start_held_visual_effect(world: &mut World, holder: u32, id: i32) {
 /// Starts an effect at its holder's first update of it, and says whether it is started now: step 3 of the module's
 /// head (`AgeEffect` 0x007A0B10 from 0x007A0B2E: the started byte +0x50 tested, set at 0x007A0B71). An effect that
 /// names a visual (the test at 0x007A0B46) whose visual is made and has not begun is left as it is, to be asked
-/// again at the next update (`IsVisualUnstarted`, the jump at 0x007A0B55). An effect that is not started counts no
-/// time and, instant, is not dropped.
-///
-/// Not here: the fit of the effect's duration to its visual, which the exe makes at this start (the call at
-/// 0x007A0B6C); it is made when the host says the picture is made ([`picture_made`]).
-pub(super) fn start(e: &mut EffectData) -> bool {
+/// again at the next update (`IsVisualUnstarted`, the jump at 0x007A0B55); any other that names one has its duration
+/// fitted to the visual ([`fit_duration`], the call at 0x007A0B6C) and is started. An effect that is not started
+/// counts no time and, instant, is not dropped.
+pub(super) fn start(data: Option<&dyn crate::world::game::Data>, e: &mut EffectData) -> bool {
     if !e.started {
-        if e.visual_row_named() != 0 && e.visual_unstarted() {
-            return false;
+        if e.visual_row_named() != 0 {
+            if e.visual_unstarted() {
+                return false;
+            }
+            fit_duration(data, e);
         }
         e.started = true;
     }
@@ -396,22 +396,25 @@ pub(super) fn start(e: &mut EffectData) -> bool {
 /// The lengths in seconds of a visual's clips by phase, as its files give them, 0 for a phase its tree lacks.
 pub type Clips = [f32; DONE];
 
-/// The host's word that it has made the picture of a holder's effect, with the lengths of the picture's clips: the
-/// visual plays, and a visual effect's duration is fitted to it, once for each making of the visual
-/// (`EffectsManager::FitDurationToVisual` 0x0079FA70, [`fitted_duration`]: asked for an effect
-/// [`EffectData::keeps_its_duration`] answers false of). A word for an effect that is gone, ended, or whose
-/// visual was stopped meanwhile changes nothing.
-pub fn picture_made(world: &mut World, holder: u32, id: i32, clips: Clips) {
-    let Some(e) = world.get_mut(holder).and_then(|o| o.effects.valid_of_mut(id)) else {
-        return;
-    };
-    if e.visual != Visual::Asked {
+/// Fits a visual effect's duration to the clips of its visual, as it is started
+/// (`EffectsManager::FitDurationToVisual` 0x0079FA70, [`fitted_duration`]): for an effect whose visual is made (the
+/// visual's object found by the handle, 0x0079FA88) and whose duration is one to fit (a visual effect that is not
+/// marked held, [`EffectData::keeps_its_duration`]). An instant one whose visual has more than an impact becomes
+/// temporary for the impact and duration clips; a lasting one whose visual is an impact alone becomes temporary for
+/// it; a temporary one ends the cessation's length early. The lengths are the files' of the row the effect's engine
+/// arguments name; without them (no files, no such row) nothing is fitted.
+///
+/// Not ported: the other branch, for an effect that keeps its duration (from 0x0079FBDC): the exe takes the visual of an
+/// instant one away again unless the visual is an impact alone. Here an instant effect of such a type is told to the
+/// host with no visual at all ([`make_named`]), and a held visual effect is the conjure's, which is not instant.
+fn fit_duration(data: Option<&dyn crate::world::game::Data>, e: &mut EffectData) {
+    if !e.visual.is_made() || e.keeps_its_duration() {
         return;
     }
-    e.visual = Visual::Playing;
-    if !e.keeps_its_duration()
-        && let Some((duration_type, seconds)) = fitted_duration(clips, e.duration_type, e.duration)
-    {
+    let Some(clips) = data.and_then(|data| data.visual_clip_seconds(e.visual_row_named())) else {
+        return;
+    };
+    if let Some((duration_type, seconds)) = fitted_duration(clips, e.duration_type, e.duration) {
         e.duration_type = duration_type;
         e.duration = seconds;
     }
@@ -537,8 +540,8 @@ pub fn draws_its_visuals(world: &World, object: u32, graphics_placed: bool) -> b
 ///
 /// Left to others: a marker's visual, which its holder's first update makes; an instant effect's, which was played
 /// before the save; the visual of an effect that was never applied (one stored on an item that is not worn), which
-/// its apply makes. Not ported: the fit of a loaded effect's duration to its visual, which the exe makes again at the
-/// first update after a load (the started byte is not saved); the duration a save holds is kept as it is.
+/// its apply makes. A loaded effect is not started (the started byte is not saved), so its holder's first update
+/// after the load fits its duration to its visual again, as the exe's does ([`start`]).
 pub fn make_loaded(holder: &mut Object) {
     let dead = has_top_death_effect(holder, false);
     for e in holder
@@ -549,7 +552,7 @@ pub fn make_loaded(holder: &mut Object) {
         let is_marker = EngineType::of(e.kind) == Some(EngineType::Marker);
         let left_under_death = e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE && dead;
         if e.visual_row_named() > 0 && !is_marker && !left_under_death {
-            e.visual = Visual::Playing;
+            e.visual = Visual::Made;
         }
     }
 }
@@ -704,7 +707,7 @@ mod tests {
     fn what_making_the_visual_of_a_visual_effect_answers() {
         let visual = |duration_type| names_its_row(TYPE_VISUAL_EFFECT, duration_type);
         let already = || EffectData {
-            visual: Visual::Playing,
+            visual: Visual::Made,
             ..visual(DURATION_PERMANENT)
         };
         let stopped = || {
@@ -806,7 +809,7 @@ mod tests {
             assert_eq!(make(&mut w, c, &mut e), answer, "{name}");
             assert_eq!(told(&w), host, "{name}");
             if answer == VisualApplied::Made {
-                assert_eq!(e.visual, Visual::Asked, "{name}");
+                assert_eq!(e.visual, Visual::Made, "{name}");
                 assert_eq!(
                     e.engine.ints[VISUAL_ROW], ROW,
                     "{name}: the row named in the engine arguments"
@@ -833,7 +836,7 @@ mod tests {
             ..named(ROW, DURATION_PERMANENT)
         };
         let playing = || EffectData {
-            visual: Visual::Playing,
+            visual: Visual::Made,
             ..named(ROW, DURATION_PERMANENT)
         };
         let cases = [
@@ -842,7 +845,7 @@ mod tests {
                 Holder::Near,
                 named(ROW, DURATION_PERMANENT),
                 Some(ROW),
-                Visual::Asked,
+                Visual::Made,
                 Told::Keep,
             ),
             (
@@ -858,7 +861,7 @@ mod tests {
                 Holder::Far,
                 named(ROW, DURATION_TEMPORARY),
                 Some(ROW),
-                Visual::Asked,
+                Visual::Made,
                 Told::Keep,
             ),
             (
@@ -866,7 +869,7 @@ mod tests {
                 Holder::Near,
                 named(1, DURATION_PERMANENT),
                 Some(1),
-                Visual::Asked,
+                Visual::Made,
                 Told::Keep,
             ),
             (
@@ -886,7 +889,7 @@ mod tests {
                 Holder::AtTheLastLevel,
                 named(ROW, DURATION_INSTANT),
                 Some(ROW),
-                Visual::Asked,
+                Visual::Made,
                 Told::Nothing,
             ),
             (
@@ -918,7 +921,7 @@ mod tests {
                 Holder::Near,
                 named(ROW, DURATION_INSTANT),
                 Some(ROW),
-                Visual::Asked,
+                Visual::Made,
                 Told::Nothing,
             ),
             (
@@ -926,7 +929,7 @@ mod tests {
                 Holder::Near,
                 held(named(ROW, DURATION_TEMPORARY)),
                 Some(ROW),
-                Visual::Asked,
+                Visual::Made,
                 Told::Nothing,
             ),
             (
@@ -934,7 +937,7 @@ mod tests {
                 Holder::Near,
                 playing(),
                 Some(ROW),
-                Visual::Playing,
+                Visual::Made,
                 Told::Keep,
             ),
             (
@@ -942,7 +945,7 @@ mod tests {
                 Holder::Dead,
                 named(ROW, DURATION_INNATE),
                 Some(ROW),
-                Visual::Asked,
+                Visual::Made,
                 Told::Keep,
             ),
         ];
@@ -982,19 +985,13 @@ mod tests {
         };
         let ended = || EffectData {
             invalid: true,
-            ..with(Visual::Playing)
+            ..with(Visual::Made)
         };
         // (the case, the effect, whether its holder is being emptied, what the host is told to stop)
         let cases = [
             (
                 "a visual that plays is stopped, to fade out",
-                with(Visual::Playing),
-                false,
-                Some(false),
-            ),
-            (
-                "one the host has not yet made is stopped too",
-                with(Visual::Asked),
+                with(Visual::Made),
                 false,
                 Some(false),
             ),
@@ -1006,7 +1003,7 @@ mod tests {
             ),
             (
                 "on a holder being emptied the visual goes at once",
-                with(Visual::Playing),
+                with(Visual::Made),
                 true,
                 Some(true),
             ),
@@ -1072,7 +1069,7 @@ mod tests {
         }
     }
 
-    /// The lengths of a picture's clips: an impact of 1 s, a duration clip of 4 s, a fade of 2 s.
+    /// The lengths of a visual's clips: an impact of 1 s, a duration clip of 4 s, a fade of 2 s.
     fn clips() -> Clips {
         let mut clips = [0.0; DONE];
         clips[IMPACT] = 1.0;
@@ -1081,69 +1078,177 @@ mod tests {
         clips
     }
 
-    /// Each case: the host says it has made the picture of a listed temporary effect of 10 s; then the effect's visual
-    /// and its duration (`FitDurationToVisual` 0x0079FA70, made for a visual effect that is not held: a temporary one
-    /// ends the fade's length early).
+    /// A visual that is an impact alone, of 1 s.
+    fn impact_alone() -> Clips {
+        let mut clips = [0.0; DONE];
+        clips[IMPACT] = 1.0;
+        clips
+    }
+
+    /// The game's files, answering the clips of the visual of [`ROW`] and of no other row.
+    struct Files(Clips);
+
+    impl crate::world::game::Data for Files {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn visual_clip_seconds(&self, row: i32) -> Option<Clips> {
+            (row == ROW).then_some(self.0)
+        }
+    }
+
+    /// Each case: an effect of 10 s whose visual is made meets its holder's first update; then whether it is started,
+    /// its duration type and its duration in seconds. `AgeEffect` 0x007A0B10 from 0x007A0B2E, with
+    /// `FitDurationToVisual` 0x0079FA70 called at 0x007A0B6C for an effect that names a visual and whose visual has
+    /// begun; the fit itself for a visual effect that is not marked held (`IsHeldOrNonVisualEffect` 0x0079F380).
     #[test]
-    fn what_the_hosts_word_that_a_picture_is_made_changes() {
-        let visual = |state| EffectData {
-            visual: state,
-            ..names_its_row(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY)
+    fn what_an_effects_first_update_makes_of_its_duration() {
+        let visual = |duration_type| EffectData {
+            visual: Visual::Made,
+            engine: EngineArguments {
+                ints: vec![0, 0, ROW],
+                ..Default::default()
+            },
+            ..names_its_row(TYPE_VISUAL_EFFECT, duration_type)
         };
-        let held_for_the_fit = || {
-            let mut e = visual(Visual::Asked);
+        let marked_held = || {
+            let mut e = visual(DURATION_TEMPORARY);
             put(&mut e.marks, HELD, 0, 1);
             e
         };
         let scripted = || EffectData {
-            visual: Visual::Asked,
+            visual: Visual::Made,
             ..names_in_engine_arguments(ROW, DURATION_TEMPORARY)
         };
-        let ended = || EffectData {
-            invalid: true,
-            ..visual(Visual::Asked)
-        };
-        // (the case, the effect, its visual after, its duration in seconds after)
+        // (the case, the effect, the visual's clips in the files, it is started, its duration type, its duration)
         let cases = [
             (
-                "a visual effect's visual plays, and it ends the fade's length early",
-                visual(Visual::Asked),
-                Visual::Playing,
+                "a temporary visual effect ends the fade's length early",
+                visual(DURATION_TEMPORARY),
+                Some(clips()),
+                true,
+                DURATION_TEMPORARY,
                 8.0,
             ),
             (
-                "a second word fits nothing again",
-                visual(Visual::Playing),
-                Visual::Playing,
+                "an instant visual effect whose visual lasts becomes temporary for its impact and duration clips",
+                visual(DURATION_INSTANT),
+                Some(clips()),
+                true,
+                DURATION_TEMPORARY,
+                5.0,
+            ),
+            (
+                "an instant visual effect whose visual is an impact alone stays instant",
+                visual(DURATION_INSTANT),
+                Some(impact_alone()),
+                true,
+                DURATION_INSTANT,
                 10.0,
             ),
             (
-                "a visual stopped meanwhile stays stopped",
-                visual(Visual::None),
-                Visual::None,
+                "a lasting visual effect whose visual is an impact alone becomes temporary for it",
+                visual(DURATION_PERMANENT),
+                Some(impact_alone()),
+                true,
+                DURATION_TEMPORARY,
+                1.0,
+            ),
+            (
+                "a lasting visual effect whose visual lasts keeps its duration",
+                visual(DURATION_PERMANENT),
+                Some(clips()),
+                true,
+                DURATION_PERMANENT,
                 10.0,
             ),
             (
-                "a conjure's visual effect, marked held, plays and keeps its duration",
-                held_for_the_fit(),
-                Visual::Playing,
+                "an effect started already is not fitted again",
+                EffectData {
+                    started: true,
+                    ..visual(DURATION_TEMPORARY)
+                },
+                Some(clips()),
+                true,
+                DURATION_TEMPORARY,
                 10.0,
             ),
             (
-                "an effect of another type plays and keeps its duration",
+                "an effect whose visual was stopped is started and keeps its duration",
+                EffectData {
+                    visual: Visual::None,
+                    ..visual(DURATION_TEMPORARY)
+                },
+                Some(clips()),
+                true,
+                DURATION_TEMPORARY,
+                10.0,
+            ),
+            (
+                "a conjure's visual effect, marked held, keeps its duration",
+                marked_held(),
+                Some(clips()),
+                true,
+                DURATION_TEMPORARY,
+                10.0,
+            ),
+            (
+                "an effect of another type keeps its duration",
                 scripted(),
-                Visual::Playing,
+                Some(clips()),
+                true,
+                DURATION_TEMPORARY,
                 10.0,
             ),
-            ("an ended effect is left as it is", ended(), Visual::Asked, 10.0),
+            (
+                "an effect whose visual is held has not begun: it waits, not started and not fitted",
+                held(visual(DURATION_TEMPORARY)),
+                Some(clips()),
+                false,
+                DURATION_TEMPORARY,
+                10.0,
+            ),
+            (
+                "without the game's files nothing is fitted",
+                visual(DURATION_TEMPORARY),
+                None,
+                true,
+                DURATION_TEMPORARY,
+                10.0,
+            ),
         ];
-        for (name, e, visual_after, duration_after) in cases {
-            let (mut w, c, id) = holding(e);
-            picture_made(&mut w, c, id, clips());
-            assert_eq!(listed(&w, c).visual, visual_after, "{name}");
-            assert_eq!(listed(&w, c).duration, duration_after, "{name}");
-            assert_eq!(listed(&w, c).duration_type, DURATION_TEMPORARY, "{name}");
+        for (name, mut e, files, started, duration_type, duration) in cases {
+            let files = files.map(Files);
+            let data = files.as_ref().map(|files| files as &dyn crate::world::game::Data);
+            assert_eq!(start(data, &mut e), started, "{name}");
+            assert_eq!(e.started, started, "{name}: the started mark");
+            assert_eq!((e.duration_type, e.duration), (duration_type, duration), "{name}");
+            // The next update finds it started, or waiting still, and fits nothing more.
+            assert_eq!(start(data, &mut e), started, "{name}: at the next update");
+            assert_eq!((e.duration_type, e.duration), (duration_type, duration), "{name}: once");
         }
+    }
+
+    /// A visual effect whose visual is made again is fitted again: the making clears its started mark
+    /// (`ApplyVisualEffect` 0x007A00A0 at 0x007A0104), and its next first update fits it (0x007A0B6C).
+    #[test]
+    fn a_visual_made_again_has_its_effect_fitted_again() {
+        let (mut w, c) = holder(Holder::Near);
+        let files = Files(clips());
+        let mut e = names_its_row(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY);
+        assert_eq!(make(&mut w, c, &mut e), VisualApplied::Made);
+        assert!(start(Some(&files), &mut e));
+        assert_eq!(e.duration, 8.0);
+        e.visual = Visual::None;
+        assert_eq!(make(&mut w, c, &mut e), VisualApplied::Made);
+        assert!(start(Some(&files), &mut e));
+        assert_eq!(e.duration, 6.0);
     }
 
     /// Each case: a load has filled an object's list with one effect, as a save holds it: valid, with no visual, the
@@ -1223,19 +1328,20 @@ mod tests {
         }
     }
 
-    /// A loaded visual effect's duration is the save's: the host's word that its picture is made fits nothing, the
-    /// save having kept the fitted duration (the exe fits it again, its started byte not being saved: left as it was,
-    /// to be checked against the running game).
+    /// A loaded visual effect is fitted again at its holder's first update after the load: a save keeps neither the
+    /// started byte nor the visual (`CGameEffect::WriteToSave` 0x00A65490), so the effect comes back not started,
+    /// its visual is made again, and `AgeEffect` (0x007A0B10 at 0x007A0B6C) fits the duration the save kept.
     #[test]
-    fn a_loaded_effects_duration_is_not_fitted_again() {
+    fn a_loaded_effects_duration_is_fitted_again_at_its_first_update() {
         let (mut w, c) = holder(Holder::Near);
         let mut e = names_its_row(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY);
         e.engine.ints = vec![0, 0, ROW];
         let o = w.get_mut(c).unwrap();
         o.effects.with_invalid_mut().push(e);
         make_loaded(o);
-        picture_made(&mut w, c, 1, clips());
-        assert_eq!(listed(&w, c).duration, 10.0);
+        let loaded = &mut o.effects.with_invalid_mut()[0];
+        assert!(start(Some(&Files(clips())), loaded));
+        assert_eq!(loaded.duration, 8.0);
     }
 
     /// The pictures a holder's graphics make when they are placed are those of its valid, lasting effects whose
@@ -1250,18 +1356,18 @@ mod tests {
         };
         let (mut w, c) = holder(Holder::Near);
         w.get_mut(c).unwrap().effects = vec![
-            with(1, Visual::Playing),
-            with(2, Visual::Asked),
+            with(1, Visual::Made),
+            with(2, Visual::Made),
             with(3, Visual::None),
             EffectData {
                 invalid: true,
-                ..with(4, Visual::Playing)
+                ..with(4, Visual::Made)
             },
             EffectData {
                 duration_type: DURATION_INSTANT,
-                ..with(5, Visual::Asked)
+                ..with(5, Visual::Made)
             },
-            held(with(6, Visual::Asked)),
+            held(with(6, Visual::Made)),
         ]
         .into();
         assert_eq!(held_pictures(&w, c), [(1, i64::from(ROW)), (2, i64::from(ROW))]);

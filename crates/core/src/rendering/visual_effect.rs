@@ -61,10 +61,18 @@ pub fn set_position(started: bool, kept: &mut Vec3, object: &mut Vec3, position:
     }
 }
 
+/// The cast's animation row, vfxcast.
+const VFXCAST_ROW: i32 = 0x1F4;
 /// The duration's animation row, vfxduration, whose length `GetStopMode` asks first (the push at 0x007E9AD1).
 const VFXDURATION_ROW: i32 = 0x1F5;
 /// The impact's animation row, vfximpact, asked once the duration has no length (the push at 0x007E9AE1).
 const VFXIMPACT_ROW: i32 = 0x1F6;
+/// The cessation's animation row, vfxcessation, whose length the fit takes off a temporary effect (the push at
+/// 0x0079FB3D in `FitDurationToVisual`).
+const VFXCESSATION_ROW: i32 = 0x1F7;
+/// Each phase's animation row, in the machine's order (the animation table at 0x00B23D94: vfxcast, vfximpact,
+/// vfxduration, vfxcessation): the row whose clip a visual's tree is asked for the phase.
+pub const PHASE_ROWS: [i32; DONE] = [VFXCAST_ROW, VFXIMPACT_ROW, VFXDURATION_ROW, VFXCESSATION_ROW];
 
 /// `GetStopMode` (0x007E9AD0) answering 1 (else 2): a tree with an impact and no duration. Each is the clip's length in
 /// whole milliseconds (`CCCreature::AnimationLength` 0x00694E50 through `AnimBase::GetNodeLengthById` 0x00A5F7A0), so a

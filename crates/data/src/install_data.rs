@@ -3,8 +3,8 @@
 //!
 //! In the file's order: `InstallData` and how it finds a table (by its m2da_base number, or for -1 by the table file a
 //! script names); the trait's answers, each a read of the install made core's plain value (the data tables as `GetM2DA*`
-//! reads them, the add-ins' list scripts, a clip's length and looping, a placeable's state controller and patches, the
-//! talk tables' strings, a creature's, placeable's, store's and item's template and the items a template carries);
+//! reads them, the add-ins' list scripts, a clip's length and looping, a visual's clips' lengths, a placeable's state
+//! controller and patches, the talk tables' strings, a creature's, placeable's, store's and item's template and the items a template carries);
 //! [`InstallTable`], the same tables owned, for what keeps them; then the readers that need no `InstallData`: an
 //! appearance's body states, whether a placeable's state blocks sight, a table found by its name, and the
 //! ModuleOverrides table's rows.
@@ -117,6 +117,12 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         crate::animation_clips::read_clip(self.install, &file)
             .ok()
             .map(|clip| clip.length)
+    }
+
+    /// The lengths of the clips a visual effects row's visual plays, by phase, from the row's tree and its clips'
+    /// files ([`crate::visual_clips::seconds`]).
+    fn visual_clip_seconds(&self, row: i32) -> Option<paragon_core::game::effects::visuals::Clips> {
+        crate::visual_clips::seconds(self.install, row)
     }
 
     /// What the creature's trees say of the row's own clip (core's `animation::is_animation_looping` decides): none with no

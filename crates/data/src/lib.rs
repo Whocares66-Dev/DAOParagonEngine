@@ -21,6 +21,7 @@ pub mod install_data;
 pub mod placeable_types;
 pub mod talk_tables;
 pub mod templates;
+pub mod visual_clips;
 
 #[cfg(test)]
 mod test_support;

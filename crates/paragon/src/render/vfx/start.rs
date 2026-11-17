@@ -863,13 +863,10 @@ pub(crate) fn start_effects(
             );
         }
         effect.anchor = anchor;
-        // FitDurationToVisual (0x0079FA70): an instant effect's visual is the host's alone, played for the length the fit
-        // gives it; of a kept effect's picture core is told that it is made and how long its clips last, and makes the
-        // fit itself (`visuals::picture_made`).
-        if let Some(id) = id {
-            let clips = crate::render::vfx::playing::seconds_of(&effect.asset);
-            paragon_core::game::effects::visuals::picture_made(&mut world.0, object, id, clips);
-        } else {
+        // FitDurationToVisual (0x0079FA70): a visual played once is the host's alone, played for the length the fit
+        // gives an instant effect; a kept effect's duration is fitted in core, at the effect's first update, from the
+        // same clips' lengths (`Data::visual_clip_seconds`).
+        if id.is_none() {
             effect.stop_after = fitted_duration(&effect.asset, 1, 0.0).map(|(_, seconds)| seconds);
         }
         debug!("vfx {row} started on {object} (at a location: {at_location})");
@@ -1369,7 +1366,7 @@ mod tests {
         };
         shown.ints = vec![ROW];
         shown.engine.ints = vec![0, 0, ROW];
-        shown.visual = paragon_core::game::effects::Visual::Playing;
+        shown.visual = paragon_core::game::effects::Visual::Made;
         let mut stopped = shown.clone();
         stopped.id = STOPPED_ID;
         stopped.visual = paragon_core::game::effects::Visual::None;

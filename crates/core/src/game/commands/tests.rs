@@ -2375,7 +2375,7 @@ fn remove_from_area_0x006b6e60_switches_off_the_equipped_items_effects() {
                 ints: vec![0, 0, 77],
                 ..Default::default()
             },
-            visual: crate::game::effects::Visual::Asked,
+            visual: crate::game::effects::Visual::Made,
             ..Default::default()
         });
         crate::game::commands::script_commands::set_location(

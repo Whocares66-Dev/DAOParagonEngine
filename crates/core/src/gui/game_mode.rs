@@ -505,7 +505,7 @@ mod game_modes_tests {
                 ints: vec![0, 0, 77],
                 ..Default::default()
             },
-            visual: crate::game::effects::Visual::Asked,
+            visual: crate::game::effects::Visual::Made,
             ..EffectData::default()
         };
         let live = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
@@ -546,7 +546,7 @@ mod game_modes_tests {
                 ints: vec![0, 0, 77],
                 ..Default::default()
             },
-            visual: crate::game::effects::Visual::Asked,
+            visual: crate::game::effects::Visual::Made,
             ..EffectData::default()
         });
         w.switch_mode_at_once(GameMode::Explore, true);
