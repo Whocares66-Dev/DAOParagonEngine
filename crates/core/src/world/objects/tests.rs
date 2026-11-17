@@ -4252,9 +4252,9 @@ fn a_placeable_states_change_refreshes_its_action_labels_and_the_same_state_does
     assert_eq!(labels(&world), ("Unlock".to_owned(), String::new()));
     set(&mut world, 0);
     assert_eq!(labels(&world), ("?Open".to_owned(), String::new()));
-    let before = world.get(door).unwrap().state[super::PLACEABLE_STATE_BEFORE];
+    let before = world.get(door).unwrap().placeable.as_ref().unwrap().look();
     set(&mut world, 0);
-    assert_eq!(world.get(door).unwrap().state[super::PLACEABLE_STATE_BEFORE], before);
+    assert_eq!(world.get(door).unwrap().placeable.as_ref().unwrap().look(), before);
 }
 
 /// Appearance 404 ("Gate, Large, Closed, Destructible") is removed when dead, 1 is not.
@@ -4296,8 +4296,8 @@ fn a_dead_placeable_of_a_type_removed_when_dead_goes() {
     set(&mut world, kept, 1);
     assert!(!world.get(gate).unwrap().destroy_pending, "not from the state's set");
     world.now = ANIMATION_END;
-    crate::world::objects::placeables::placeable_animation_done(&mut world, Some(&GATE), gate);
-    crate::world::objects::placeables::placeable_animation_done(&mut world, Some(&GATE), kept);
+    crate::world::objects::placeable::placeable_animation_done(&mut world, Some(&GATE), gate);
+    crate::world::objects::placeable::placeable_animation_done(&mut world, Some(&GATE), kept);
     assert_eq!(
         crate::world::destroy::due_at(&world, gate),
         Some(ANIMATION_END + REMOVAL_DELAY_MS / f64::from(crate::ai::ai_slice::MS_PER_SECOND))
@@ -4305,7 +4305,7 @@ fn a_dead_placeable_of_a_type_removed_when_dead_goes() {
     assert!(!world.get(kept).unwrap().destroy_pending, "a type kept when dead");
     world.get_mut(gate).unwrap().destroy_pending = false;
     world.get_mut(gate).unwrap().state.insert("health", 150);
-    crate::world::objects::placeables::placeable_animation_done(&mut world, Some(&GATE), gate);
+    crate::world::objects::placeable::placeable_animation_done(&mut world, Some(&GATE), gate);
     assert!(!world.get(gate).unwrap().destroy_pending, "alive");
 }
 
@@ -4344,7 +4344,7 @@ fn a_door_opens_and_closes_by_its_state_controller() {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let door = world.add(ObjectType::Placeable, "door", "genip_door", area, Vec3::ZERO);
     world.get_mut(door).unwrap().appearance = 1;
-    world.get_mut(door).unwrap().state.insert(PLACEABLE_STATE, 0);
+    world.get_mut(door).unwrap().placeable.as_mut().unwrap().load(0);
     let result = |world: &mut World, action: i32, success: i32, variation: i32| {
         let script = Arc::new(Script::assemble(
             "test",
@@ -4365,13 +4365,30 @@ fn a_door_opens_and_closes_by_its_state_controller() {
         f.data = Some(&data);
         Machine::default().run(&script, &mut f).unwrap();
     };
-    let state = |world: &World| world.get(door).unwrap().state[PLACEABLE_STATE];
+    let state = |world: &World| world.get(door).unwrap().placeable.as_ref().unwrap().state();
     // OPEN, the variation: the other way (4); the action under way cleared.
-    world.get_mut(door).unwrap().state.insert(PLACEABLE_ACTION, 1);
+    world.get_mut(door).unwrap().placeable.as_mut().unwrap().begin_use(1);
     result(&mut world, 1, 1, 1);
     assert_eq!(state(&world), 4);
-    assert_eq!(world.get(door).unwrap().state[PLACEABLE_STATE_BEFORE], 0);
-    assert!(!world.get(door).unwrap().state.contains_key(PLACEABLE_ACTION));
+    assert_eq!(
+        world
+            .get(door)
+            .unwrap()
+            .placeable
+            .as_ref()
+            .unwrap()
+            .look()
+            .map(|(_, look)| look),
+        Some(crate::world::objects::placeable::Look::Transition { from: 0, to: 4 })
+    );
+    assert!(
+        world
+            .get(door)
+            .unwrap()
+            .placeable
+            .as_ref()
+            .is_none_or(|p| p.action_in_use() == 0)
+    );
     // CLOSE from Open_2 back to 0; a failed OPEN changes nothing; an action the state does not
     // offer neither.
     result(&mut world, 2, 1, 0);
@@ -4973,8 +4990,15 @@ fn a_visual_effects_location_and_the_traps() {
     };
     assert_eq!(get(&mut world, trap), [Value::Int(12)]);
     assert_eq!(get(&mut world, trigger), [Value::Int(0)]);
-    assert_eq!(world.get(trap).unwrap().state["trap_detected"], 3);
-    assert!(!world.get(trigger).unwrap().state.contains_key("trap_detected"));
+    assert_eq!(world.get(trap).unwrap().placeable.as_ref().unwrap().trap_detected(), 3);
+    assert!(
+        world
+            .get(trigger)
+            .unwrap()
+            .placeable
+            .as_ref()
+            .is_none_or(|p| p.trap_detected() == 0)
+    );
 }
 
 /// placeable_types' BaseType 220 for appearance 7.
@@ -6276,7 +6300,7 @@ fn get_placeable_state_0x0065f590_a_placeable_answers_its_state() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    world.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 3);
+    world.get_mut(p).unwrap().placeable.as_mut().unwrap().load(3);
     assert_eq!(get_placeable_state(&mut world, 9, p), [Value::Int(9), Value::Int(3)]);
 }
 
@@ -6296,7 +6320,6 @@ fn get_placeable_state_0x0065f590_anything_not_a_placeable_answers_minus_1() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    world.get_mut(c).unwrap().state.insert(PLACEABLE_STATE, 2);
     let module = world.module();
     for o in [c, area, module, OBJECT_INVALID] {
         assert_eq!(
@@ -6314,7 +6337,7 @@ fn get_placeable_state_0x0065f590_pops_one_object_and_pushes_one_int() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    world.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 1);
+    world.get_mut(p).unwrap().placeable.as_mut().unwrap().load(1);
     let got = run(
         &mut world,
         0,
@@ -6740,8 +6763,18 @@ fn set_trap_detected_0x0065a740_pops_the_object_then_the_value() {
     let trap = world.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
     let other = world.add(ObjectType::Placeable, "u", "u", area, Vec3::ZERO);
     set_trap_detected(&mut world, me, trap, 1);
-    assert_eq!(world.get(trap).unwrap().state.get("trap_detected"), Some(&1));
-    assert!(!world.get(other).unwrap().state.contains_key("trap_detected"));
+    assert_eq!(
+        world.get(trap).unwrap().placeable.as_ref().map(|p| p.trap_detected()),
+        Some(1)
+    );
+    assert!(
+        world
+            .get(other)
+            .unwrap()
+            .placeable
+            .as_ref()
+            .is_none_or(|p| p.trap_detected() == 0)
+    );
 }
 
 /// SETTRAPDETECTED (0x0065A740) hands the integer whole to `ForScript_SetTrapDetected` (0x0074FBD0 stores EDI at +0x5EC):
@@ -6753,7 +6786,10 @@ fn set_trap_detected_0x0065a740_keeps_the_whole_int() {
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     let trap = world.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
     set_trap_detected(&mut world, me, trap, 3);
-    assert_eq!(world.get(trap).unwrap().state.get("trap_detected"), Some(&3));
+    assert_eq!(
+        world.get(trap).unwrap().placeable.as_ref().map(|p| p.trap_detected()),
+        Some(3)
+    );
 }
 
 /// SETTRAPDETECTED (0x0065A740) with 0 clears a detected trap's flag (0x0074FBE7 stores the 0).
@@ -6769,10 +6805,9 @@ fn set_trap_detected_0x0065a740_with_0_clears_the_flag() {
         world
             .get(trap)
             .unwrap()
-            .state
-            .get("trap_detected")
-            .copied()
-            .unwrap_or(0),
+            .placeable
+            .as_ref()
+            .map_or(0, |p| p.trap_detected()),
         0
     );
 }
@@ -6789,7 +6824,14 @@ fn set_trap_detected_0x0065a740_leaves_anything_but_a_placeable_and_succeeds() {
     let trigger = world.add(ObjectType::Trigger, "g", "g", area, Vec3::ZERO);
     for o in [creature, trigger] {
         assert_eq!(set_trap_detected(&mut world, me, o, 1), [Value::Int(7)]);
-        assert!(!world.get(o).unwrap().state.contains_key("trap_detected"));
+        assert!(
+            world
+                .get(o)
+                .unwrap()
+                .placeable
+                .as_ref()
+                .is_none_or(|p| p.trap_detected() == 0)
+        );
     }
     let gone = trigger + 1000;
     assert!(world.get(gone).is_none());
@@ -6809,7 +6851,7 @@ fn set_trap_detected_0x0065a740_acts_on_a_change_alone() {
     let area = area_with(&mut world);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     let trap = world.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
-    let flag = |w: &World| w.get(trap).unwrap().state.get("trap_detected").copied().unwrap_or(0);
+    let flag = |w: &World| w.get(trap).unwrap().placeable.as_ref().map_or(0, |p| p.trap_detected());
     set_trap_detected(&mut world, me, trap, 1);
     assert_eq!(trap_step(flag(&world), 0, 5), TrapStep::Count);
     // The grid has applied 1: the same value again does nothing.
@@ -6837,8 +6879,10 @@ fn action_result_placeable(world: &mut World, kind: ObjectType, appearance: i32,
     let p = world.add(kind, "p", "p", area, Vec3::ZERO);
     let o = world.get_mut(p).unwrap();
     o.appearance = appearance;
-    o.state.insert(PLACEABLE_STATE, state);
-    o.state.insert(PLACEABLE_ACTION, 1);
+    if let Some(placeable) = o.placeable.as_mut() {
+        placeable.load(state);
+        placeable.begin_use(1);
+    }
     p
 }
 
@@ -6867,11 +6911,16 @@ fn set_placeable_action_result(world: &mut World, o: u32, action: i32, success: 
 }
 
 fn placeable_state_of(world: &World, o: u32) -> i32 {
-    world.get(o).unwrap().state[PLACEABLE_STATE]
+    world.get(o).unwrap().placeable.as_ref().map_or(0, |p| p.state())
 }
 
 fn action_under_way(world: &World, o: u32) -> i32 {
-    world.get(o).unwrap().state.get(PLACEABLE_ACTION).copied().unwrap_or(0)
+    world
+        .get(o)
+        .unwrap()
+        .placeable
+        .as_ref()
+        .map_or(0, |p| p.action_in_use())
 }
 
 /// SetPlaceableActionResult (0x0065EEC0) pops the object, the action, bSuccess, then bVariation, and pushes nothing
@@ -6884,18 +6933,24 @@ fn set_placeable_action_result_0x0065eec0_pops_object_action_success_variation_a
     assert_eq!(placeable_state_of(&world, p), 2);
 }
 
-/// GetPlaceableById (0x005D5B40, the `JZ` at 0x0065EF2E): an object that is no placeable keeps its action under way and
-/// its state; an area and no object are left alone too.
+/// GetPlaceableById (0x005D5B40, the `JZ` at 0x0065EF2E): an object that is no placeable is left alone (it holds no
+/// placeable's words: `Object::placeable`); an area and no object are left alone too.
 #[test]
 fn set_placeable_action_result_0x0065eec0_leaves_anything_not_a_placeable_alone() {
     let mut world = World::default();
     let c = action_result_placeable(&mut world, ObjectType::Creature, 1, 0);
     assert_eq!(set_placeable_action_result(&mut world, c, 1, 1, 0), []);
     assert_eq!(placeable_state_of(&world, c), 0);
-    assert_eq!(action_under_way(&world, c), 1);
     let area = world.get(c).unwrap().area;
     assert_eq!(set_placeable_action_result(&mut world, area, 1, 1, 0), []);
-    assert!(!world.get(area).unwrap().state.contains_key(PLACEABLE_STATE));
+    assert!(
+        world
+            .get(area)
+            .unwrap()
+            .placeable
+            .as_ref()
+            .is_none_or(|p| p.state() == 0)
+    );
     assert_eq!(set_placeable_action_result(&mut world, OBJECT_INVALID, 1, 1, 0), []);
 }
 
@@ -6906,7 +6961,7 @@ fn set_placeable_action_result_0x0074fc10_clears_the_action_under_way_either_way
     let p = action_result_placeable(&mut world, ObjectType::Placeable, 1, 0);
     set_placeable_action_result(&mut world, p, 1, 0, 0);
     assert_eq!(action_under_way(&world, p), 0);
-    world.get_mut(p).unwrap().state.insert(PLACEABLE_ACTION, 1);
+    world.get_mut(p).unwrap().placeable.as_mut().unwrap().begin_use(1);
     set_placeable_action_result(&mut world, p, 8, 1, 0);
     assert_eq!(action_under_way(&world, p), 0);
 }
@@ -6930,7 +6985,17 @@ fn set_placeable_action_result_0x00a3bb10_action0_gives_success0_or_success0a() 
     let p = action_result_placeable(&mut world, ObjectType::Placeable, 1, 0);
     set_placeable_action_result(&mut world, p, 1, 1, 0);
     assert_eq!(placeable_state_of(&world, p), 2);
-    assert_eq!(world.get(p).unwrap().state[PLACEABLE_STATE_BEFORE], 0);
+    assert_eq!(
+        world
+            .get(p)
+            .unwrap()
+            .placeable
+            .as_ref()
+            .unwrap()
+            .look()
+            .map(|(_, look)| look),
+        Some(crate::world::objects::placeable::Look::Transition { from: 0, to: 2 })
+    );
     let q = action_result_placeable(&mut world, ObjectType::Placeable, 1, 0);
     set_placeable_action_result(&mut world, q, 1, 7, 2);
     assert_eq!(placeable_state_of(&world, q), 4);
@@ -6974,7 +7039,7 @@ fn set_placeable_action_result_0x0074fc10_a_result_of_minus_one_changes_nothing(
     assert_eq!(placeable_state_of(&world, p), 1);
     set_placeable_action_result(&mut world, p, 1, 1, 1);
     assert_eq!(placeable_state_of(&world, p), 1);
-    assert!(!world.get(p).unwrap().state.contains_key(PLACEABLE_STATE_BEFORE));
+    assert_eq!(world.get(p).unwrap().placeable.as_ref().unwrap().look(), None);
 }
 
 /// 0x0074FC2F: GetActionResult is asked of the placeable's current state (+0x658): action 5, which state 0 offers (Success1
@@ -7021,7 +7086,7 @@ fn get_placeable_action(world: &mut World, o: u32) -> Vec<Value> {
 fn get_placeable_action_0x0065ef60_pops_an_object_and_pushes_the_action() {
     let mut world = World::default();
     let p = action_result_placeable(&mut world, ObjectType::Placeable, 1, 0);
-    world.get_mut(p).unwrap().state.insert(PLACEABLE_ACTION, 5);
+    world.get_mut(p).unwrap().placeable.as_mut().unwrap().begin_use(5);
     assert_eq!(get_placeable_action(&mut world, p), [Value::Int(5)]);
 }
 
@@ -7050,16 +7115,14 @@ fn get_placeable_action_0x0065ef60_none_set_or_cleared_answers_0() {
     assert_eq!(get_placeable_action(&mut world, p), [Value::Int(0)]);
 }
 
-/// GetPlaceableById (0x005D5B40, the `JZ` at 0x0065EF94): anything not a placeable answers 0, a creature carrying the
-/// state too, as do an area, the module and no object.
+/// GetPlaceableById (0x005D5B40, the `JZ` at 0x0065EF94): anything not a placeable answers 0, as do an area, the module
+/// and no object (only a placeable holds the word: `Object::placeable`).
 #[test]
 fn get_placeable_action_0x0065ef60_anything_not_a_placeable_answers_0() {
     let mut world = World::default();
     let c = action_result_placeable(&mut world, ObjectType::Creature, 1, 0);
-    world.get_mut(c).unwrap().state.insert(PLACEABLE_ACTION, 5);
     assert_eq!(get_placeable_action(&mut world, c), [Value::Int(0)]);
     let area = world.get(c).unwrap().area;
-    world.get_mut(area).unwrap().state.insert(PLACEABLE_ACTION, 5);
     assert_eq!(get_placeable_action(&mut world, area), [Value::Int(0)]);
     let module = world.module();
     assert_eq!(get_placeable_action(&mut world, module), [Value::Int(0)]);
