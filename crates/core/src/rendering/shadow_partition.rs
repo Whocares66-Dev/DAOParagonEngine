@@ -249,6 +249,23 @@ pub fn mark_object_in_partition(
     true
 }
 
+/// How far, squared, the camera may move in a frame before the maps' smoothing starts again (`s_cameraMoveThresholdSq`,
+/// 25.0 at 0x00BF20D8: 5 m).
+pub const CAMERA_JUMP_SQUARED: f32 = 25.0;
+/// The least cosine of the camera's turn in a frame that keeps the smoothing (`s_cameraTurnThresholdCos`, 0.95 at
+/// 0x00BF20DC).
+pub const CAMERA_TURN_COSINE: f32 = 0.95;
+
+/// `Renderer::ShadowMaps::SetCamera` (0x00452960): whether the view's camera, at `now` (its place and forward) after
+/// `last`, jumped: moved more than 5 m or turned past the cosine 0.95. Then both partitions are invalidated
+/// (`Partition::Invalidate` 0x004517F0), and the next fit takes the frame's bounds whole ([`fit_projection`] with no last
+/// bounds) instead of easing in from the old view's.
+pub fn camera_jumped(last: (Vec3, Vec3), now: (Vec3, Vec3)) -> bool {
+    let (was_at, was_facing) = last;
+    let (at, facing) = now;
+    at.distance_squared(was_at) > CAMERA_JUMP_SQUARED || facing.dot(was_facing) < CAMERA_TURN_COSINE
+}
+
 /// A map's bounds in the sun's frame as last kept (the partition's +0x640 and +0x650), and whether any figure was in
 /// them (+0x678).
 #[derive(Clone, Copy, Debug, PartialEq)]

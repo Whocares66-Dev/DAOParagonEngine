@@ -57,7 +57,7 @@
 //! 0x00452E90) and is here every caster whose sphere meets the camera's box (own design, standing in for Umbra, whose query is
 //! closed: the box is the one `SetUpLightCamera` 0x00452F90 builds, the spheres are those of the objects the exe marks with `MarkObjectInPartition`
 //! 0x00454BD0, one a creature and one a mesh for any other model); a figure's
-//! sphere is the sphere about its meshes' bounds (figure_light.rs takes them; the engine asks the
+//! sphere is the sphere about its meshes' bounds (render/lights.rs takes them; the engine asks the
 //! object, vfunction 0x88, not read); an invisible caster (flag 0x10000, drawn into the map and not the main
 //! pass: ADNodeInvisibleShadowCasterAffinity::Matches 0x0046E750) is only a node the main camera does not see
 //! (MarkNodeInPartition 0x00454E75 sets it when the camera's visibility bit 0x20 is clear), which Bevy's shadow pass already draws
@@ -81,8 +81,8 @@ use bevy::prelude::*;
 use bevy::shader::{ShaderDefVal, ShaderSettings};
 use paragon_core::rendering::shadow_maps::{ShadowMaps, ShadowReach};
 use paragon_core::rendering::shadow_partition::{
-    CasterBounds, EMPTY, PartitionNode, SIDE, ViewCamera, build_frustum, build_light_space_hull, fit_projection,
-    focus_place, mark_object_in_partition, set_light_direction,
+    CasterBounds, EMPTY, PartitionNode, SIDE, ViewCamera, build_frustum, build_light_space_hull, camera_jumped,
+    fit_projection, mark_object_in_partition, set_light_direction,
 };
 
 /// The vanilla path's near and far maps reach, in metres (kShadowMaps_SetPartitions, 0x004555E6),
@@ -107,10 +107,11 @@ impl Plugin for SunShadowPlugin {
                 fit.after(SimulationLightSystems::UpdateDirectionalLightCascades)
                     .before(SimulationLightSystems::UpdateLightFrusta),
             )
-            .init_resource::<LightManager>()
             .add_systems(
                 PostUpdate,
-                steer_sun.before(SimulationLightSystems::UpdateDirectionalLightCascades),
+                steer_sun
+                    .after(crate::render::lights::prepare_lights)
+                    .before(SimulationLightSystems::UpdateDirectionalLightCascades),
             );
     }
 }
@@ -177,60 +178,30 @@ struct Sorted;
 #[derive(Component)]
 struct Dome;
 
-/// The scene's light manager's shadow direction (`LightManagerDefault` +0xC0, light.rs in the core), steered each frame
-/// by [`steer_sun`] as `PrepareFrame` (0x00462360) does.
-#[derive(Resource, Default)]
-pub struct LightManager(paragon_core::rendering::light::ShadowDirection);
-
 /// Each room's dynamic shadow (EnvRoomDynShadowEnabled, DynamicShadowVectorGame), read from its `.rml`: the focus room's
 /// is what a room level's shadows follow.
-pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::light::DynShadow> {
+pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::lights::sun::DynShadow> {
     let gff = daolib_sys::Gff4::parse(rml).ok()?;
     let enabled = gff.int(&[], 3055)? != 0;
     let v = gff.floats(&[], 3107);
-    Some(paragon_core::rendering::light::DynShadow {
+    Some(paragon_core::rendering::lights::sun::DynShadow {
         enabled,
         vector: [*v.first()?, *v.get(1)?, *v.get(2)?, v.get(3).copied().unwrap_or(0.0)],
     })
 }
 
-/// `LightManagerDefault::PrepareFrame` (0x00462360) for the vanilla sun: the scene's focus is the room of the controlled
-/// creature (`CCArea::SetFocusObject`, from `CCCreature::SetLocation`), its position the scene's player position
-/// (`CCCreature::OnPositionChanged` -> `SetPlayerPosition` 0x005387B0); a room level's way comes from that room's dynamic
-/// shadow, a terrain level's is its sun's (set at the spawn). The sun's light, and the cascades' frame (`fit`), take it.
+/// The vanilla sun's way: the scene's light manager's shadow way (`GetShadowDirection` 0x00462290, prepared this frame
+/// by render/lights.rs `prepare_lights`), in a room level, where it follows the focus room's dynamic shadow; a terrain
+/// level's sun keeps the way it was spawned with, its sun's. The cascades' frame (`fit`) takes it.
 fn steer_sun(
     lights: Option<Res<crate::world::level::lights::LevelLights>>,
-    script: Option<Res<crate::scripting::ScriptWorld>>,
-    cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
-    creatures: Query<(&Transform, &crate::scripting::ScriptObject)>,
-    mut manager: ResMut<LightManager>,
-    mut suns: Query<(&mut VanillaSun, &mut Transform), Without<crate::scripting::ScriptObject>>,
+    mut suns: Query<(&mut VanillaSun, &mut Transform)>,
 ) {
-    let (Some(lights), Some(script), Some(ground)) = (lights, script, crate::movement::ground::current()) else {
-        return;
-    };
-    if ground.chunked() {
+    let Some(lights) = lights else { return };
+    if crate::movement::ground::current().is_none_or(|g| g.chunked()) {
         return;
     }
-    let controlled = paragon_core::game::party::selection::controlled(&script.0);
-    let Some((at, _)) = creatures.iter().find(|(_, o)| o.0 == controlled) else {
-        return;
-    };
-    let at = at.translation;
-    manager.0.set_player_position([at.x, at.y, at.z, 1.0]);
-    let camera = cutscenes
-        .as_ref()
-        .and_then(|c| c.playing.as_ref())
-        .and_then(|p| p.camera)
-        .map(|(eye, _, _)| eye);
-    let focus = ground
-        .room_at(focus_place(at.core(), camera.map(|eye| eye.core())).to_array())
-        .and_then(|room| lights.shadow_rooms.get(&room).copied());
-    manager
-        .0
-        .prepare_frame(paragon_core::rendering::light::SceneLayout::Rooms { focus });
-    let [x, y, z, _] = manager.0.get_shadow_direction();
-    let going = Vec3::new(x, y, z);
+    let going = lights.scene.manager.shadow_direction().glam();
     for (mut sun, mut transform) in &mut suns {
         if sun.going != going {
             sun.going = going;
@@ -396,6 +367,7 @@ fn fit(
     objects: Query<(), Or<(With<DrawnAs>, With<Player>)>>,
     mut suns: Query<(&VanillaSun, &DirectionalLight, &CascadeShadowConfig, &mut Cascades)>,
     mut last: Local<HashMap<(Entity, usize), CasterBounds>>,
+    mut cameras: Local<HashMap<Entity, (paragon_core::math::Vec3, paragon_core::math::Vec3)>>,
 ) {
     let Ok(root) = roots.single() else {
         return;
@@ -460,6 +432,12 @@ fn fit(
             let Projection::Perspective(perspective) = projection else {
                 continue;
             };
+            // `SetCamera` (0x00452960): a camera that jumped restarts both maps' smoothing (`Partition::Invalidate`
+            // 0x004517F0), so their fit takes this frame's bounds whole.
+            let now = (eye.translation().core(), Vec3::from(eye.forward()).core());
+            if cameras.insert(view, now).is_some_and(|was| camera_jumped(was, now)) {
+                last.retain(|(v, _), _| *v != view);
+            }
             // `UpdateSplits` (0x00453740): the two slices (core's `update_splits_slices`).
             let slices = paragon_core::rendering::shadow_maps::update_splits_slices(
                 perspective.near,
