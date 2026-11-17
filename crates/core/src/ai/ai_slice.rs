@@ -521,7 +521,7 @@ pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool
     state.running = None;
     state.report = None;
     state.due = Some(Default::default());
-    if world.world_held() || !world.game_mode_controller.runs_world() || world.paused() {
+    if !world.world_runs() {
         world.slice = state;
         return false;
     }

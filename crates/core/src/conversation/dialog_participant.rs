@@ -34,7 +34,9 @@ impl World {
     /// itself (`SendAmbientContinue` 0x007F26F0 at 0x007F27B3) asks this, flags included
     /// ([`crate::world_update::update_out_of_turn`]).
     pub fn is_participant(&self, o: u32) -> bool {
-        !self.dialog_leaving && !self.conversation_ending && (self.frozen.contains(&o) || self.scene_bound.contains(&o))
+        !self.modes.dialog.leaving
+            && !self.conversation_ending
+            && (self.frozen.contains(&o) || self.scene_bound.contains(&o))
     }
 }
 

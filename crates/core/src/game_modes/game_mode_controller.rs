@@ -1,16 +1,36 @@
-//! `GameModeController`: the mode switch, the request stack and its takes.
+//! `GameModeController`: the one switch of a frame, the request queue and its takes.
+//!
+//! Every change of mode is asked for and made later: a request is filed ([`World::set_game_mode`], a conversation's
+//! [`World::ask_conversation`], a cut's [`World::load_cutscene`], a load's [`World::ask_loading`]) or a mode reports
+//! itself finished ([`World::mark_dialogue_finished`], [`World::mark_cutscene_finished`], [`World::finish_gui_mode`],
+//! ...), and the controller's update at the head of the next frame ([`World::update_game_mode`],
+//! `GameModeController::Update` 0x00641F90) makes at most one switch: the take chooses the request, the data mode accepts
+//! its data, the old mode is left and the new one entered ([`crate::game_modes::enter_leave`]), and the module is told.
+//! What the modes hold outside the world (the conversation, the cut's player, the script machine) is the host's
+//! [`FrameHost`], which the update is given.
 
-use crate::gui::GameMode;
+use crate::gui::{ConversationRequest, GameMode};
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 
-/// What the controller's update (`GameModeController::Update` 0x00641F90) calls on the modes and the two masters, for the
-/// parts the host holds: the open conversation, and the passes its schedule runs. Every method does nothing by default.
+/// What the controller's update (`GameModeController::Update` 0x00641F90) asks of the host for the parts of the modes it
+/// holds: the conversation (its acceptance, its start line, its deletion), the cut's player and its end script, and the
+/// passes its schedule runs. A host with none of those parts ([`NoHost`]) accepts every conversation and does nothing else.
 pub trait FrameHost {
+    /// `GameModeDialog::AcceptData` (0x0068FDA0), asked by the take before the old mode is left: the conversation's file
+    /// opened and its start probed. Refused (no start line, or an ambient one, and not forced), its start line is played
+    /// as a bark and the request is dropped; accepted, it is held for the mode's enter.
+    fn accept_conversation(&mut self, _world: &mut World, _request: ConversationRequest) -> bool {
+        true
+    }
+    /// `GameModeDialog::Enter` (0x0068FE40), the host's part: the accepted conversation made the active one and its start
+    /// line played (`PlayStartLine` at 0x0068FE81), the mode already 4; a start line that does not play finishes the mode
+    /// (0x0068FEB2).
+    fn enter_dialogue(&mut self, _world: &mut World) {}
     /// The dialogue mode's leave deletes its conversation (`GameModeDialog::Leave` 0x006910D0: `~Conversation` 0x007F0F50
-    /// on +0x200, then the delete): called once inside the leave, the mode still 4 and its leaving byte set, after the
-    /// hostiles' reactivation and before the walkers' release, the next mode's enter and event 60.
+    /// on the mode's conversation, then the delete): called once inside the leave, the mode still 4 and its leaving byte
+    /// set, after the hostiles' reactivation and before the walkers' release, the next mode's enter and event 60.
     fn delete_conversation(&mut self, _world: &mut World) {}
     /// The cutscene mode's leave tears its player down and runs its end script (`GameModeCutscene::Leave` 0x00692450):
     /// called once inside the leave, the mode still 5 and the world held, after the subtitle is cleared and before the
@@ -33,10 +53,8 @@ pub const GAMEMODE_CHANGE: i32 = 60;
 
 /// What the second take of a switch gave (`TakeRequest` 0x00640C60 called again at 0x00641DE9).
 enum SecondTake {
-    /// A request from the stack that replaces the first: its mode.
+    /// A request from the stack that replaces the first, its data accepted: its mode.
     Request(GameMode),
-    /// A conversation the host is to accept and enter.
-    Conversation,
     /// The take ended with nothing taken at a data mode's request with no data: the first request stands.
     Ended,
 }
@@ -281,49 +299,45 @@ impl World {
             .current
             .take_request(self.mode_finished(), self.mode_interruptible(), stack_waiting)
     }
+
+    /// Whether the world's update runs this frame: the current mode runs the world (its slot +0x48, asked once a frame by
+    /// `GameModeController::Update` at 0x00641FA8 for both `ClientAIMaster::Update` 0x0064A2D0 and
+    /// `AIMaster::UpdateObjects` 0x0064B010), the game is not paused (`CClientExoApp::SetPaused` 0x005D6740 stops the world
+    /// clocks) and no cutscene holds them (`SetWorldClocksStopped` 0x005D5540 from the cutscene mode's enter). The one
+    /// gate every part of the world's update asks.
+    pub fn world_runs(&self) -> bool {
+        self.game_mode_controller.runs_world() && !self.world_held() && !self.paused()
+    }
 }
 
 impl World {
-    /// A conversation asked for (`GameModeController::SetGameMode(4, force, data)`, 0x006414A0): where the mode takes no
-    /// request (a script's cutscene, another conversation: `Self::mode_request_waits`) it goes on the one stack with the
-    /// cuts' requests, first in first out, and the take hands it to the host as it comes to it; otherwise it is the host's
-    /// now. The host answers with `Self::enter_conversation` or, where `Conversation::Start` refuses it
-    /// (`GameModeDialog::AcceptData` 0x0068FDA0), `Self::refuse_conversation`.
-    pub fn ask_conversation(&mut self, request: crate::gui::ConversationRequest) {
-        if matches!(self.game_mode_controller.current, GameMode::Cutscene | GameMode::Dialog)
-            || (self.game_mode_controller.current == GameMode::Loading && self.mode_request_waits(GameMode::Loading))
-        {
-            self.game_mode_controller.requests.push_back(crate::gui::ModeRequest {
-                mode: GameMode::Dialog,
-                force: true,
-                data: Some(crate::gui::ModeData::Conversation(request)),
+    /// A conversation asked for (`GameModeController::SetGameMode(4, 1, data)`, 0x006414A0): the request joins the queue
+    /// with its conversation, and the controller's take hands it to the dialogue mode's `AcceptData` (0x0068FDA0,
+    /// [`FrameHost::accept_conversation`]) once the current mode gives way to it.
+    pub fn ask_conversation(&mut self, request: ConversationRequest) {
+        self.game_mode_controller.insert_request(crate::gui::ModeRequest {
+            mode: GameMode::Dialog,
+            force: true,
+            data: Some(crate::gui::ModeData::Conversation(request)),
+        });
+    }
+
+    /// A slideshow a script asked for (`ScriptCommand::BEGINSLIDESHOW` 0x0065DC30: `Create(-1, -1, name, 1)`, then its
+    /// request filed): its conversation asked for, forced and owned by no one.
+    pub fn ask_slideshow(&mut self) {
+        if let Some(file) = self.interface.slideshow.take() {
+            self.ask_conversation(ConversationRequest {
+                owner: OBJECT_INVALID,
+                other: OBJECT_INVALID,
+                tag: String::new(),
+                file,
+                forced: true,
             });
-        } else {
-            self.conversation = Some(request);
-            self.conversation_taken = false;
         }
     }
 
-    /// The host accepted the conversation it took from `conversation`: the mode switches to 4, forced (the take's switch, or
-    /// BeginConversation's 0x006976B0 where it was not asked behind another mode).
-    pub fn enter_conversation(&mut self) {
-        if std::mem::take(&mut self.conversation_taken) || self.game_mode_controller.current != GameMode::Dialog {
-            self.switch_game_mode(GameMode::Dialog, true);
-        }
-    }
-
-    /// The host refused the conversation it took (no opening line holds, it plays as a bark): when it came off the stack the
-    /// take goes on to the next request, else to the base slot; the mode is not switched, as `AcceptData` returns false.
-    pub fn refuse_conversation(&mut self) {
-        if std::mem::take(&mut self.conversation_taken) {
-            self.take_mode_request();
-        }
-    }
-
-    /// The conversations asked and not yet started let go (a load, the start menu), with the stack's.
+    /// The conversations asked and not yet started let go (a load, the start menu): their requests taken off the queue.
     pub fn drop_conversations(&mut self) {
-        self.conversation = None;
-        self.conversation_taken = false;
         self.game_mode_controller
             .requests
             .retain(|r| !matches!(r.data, Some(crate::gui::ModeData::Conversation(_))));
@@ -336,14 +350,11 @@ impl World {
         self.cutscenes_asked.push((name, replacements));
     }
 
-    /// A cutscene loaded (LoadCutscene, 0x0066D3BF: the player built, `SetGameMode(5, 1, data)`): where the current
-    /// mode takes no request (a conversation, `Self::mode_request_waits`) the request and its cut wait on the stack, and the
-    /// take hands the cut over (`cutscene`, which the host plays) as it enters the mode; otherwise the mode is 5 at once
-    /// and the cut is the host's now.
+    /// A cutscene loaded (LoadCutscene, 0x0066D3BF: the player built, `SetGameMode(5, 1, data)`, the CALL at 0x0066D467):
+    /// the request joins the queue with its cut, whatever the mode, and the controller's update takes it once the mode
+    /// gives way to it, handing the cut to the cutscene mode as it is entered.
     pub fn load_cutscene(&mut self, name: String, replacements: Vec<(String, u32)>) {
-        // Filed with its cut, whatever the mode (`SetGameMode(5, 1, data)`, the CALL at 0x0066D467): the controller's update takes it
-        // (`Self::tick`) once the mode takes requests, and hands the cut over as the mode is entered.
-        self.game_mode_controller.requests.push_back(crate::gui::ModeRequest {
+        self.game_mode_controller.insert_request(crate::gui::ModeRequest {
             mode: GameMode::Cutscene,
             force: true,
             data: Some(crate::gui::ModeData::Cutscene { name, replacements }),
@@ -365,13 +376,13 @@ impl World {
 
     /// `GameModeDialog::MarkFinished` (0x0068D810): the dialogue mode's finished byte (+0x2BC) set, which the mode's
     /// `IsFinished` (slot +0x2C, 0x00561A60) answers and the controller's take reads at its next update
-    /// ([`Self::update_game_mode`]); the mode and the conversation stand until then. The function's other act, the camera
+    /// ([`Self::update_game_mode`]); the mode and its conversation stand until then. The function's other act, the camera
     /// partner's fade set to 1 (`CCObject::SetFade`), is the host's picture. Answers whether the mode is the dialogue's:
     /// in any other mode there is no such mode object and nothing is set.
     pub fn mark_dialogue_finished(&mut self) -> bool {
         let dialog = self.game_mode_controller.current == GameMode::Dialog;
         if dialog {
-            self.dialog_finished = true;
+            self.modes.dialog.finished = true;
             self.game_mode_controller.base_pending = true;
         }
         dialog
@@ -380,8 +391,8 @@ impl World {
     /// `GameModeCutscene::MarkFinished` (0x00691F40): the cutscene mode's finished byte (+0xCC) set, which the mode's
     /// `IsFinished` (slot +0x2C, 0x006922D0) answers, so the controller's next update takes the queue first, else the
     /// base request (`TakeRequest` 0x00640C60); the mode stands until then, and its leave (0x00692450) runs the cut's end
-    /// script. The camera pose the function stores into the rig is the host's. Answers whether the mode is the
-    /// cutscene's: in any other mode nothing is set.
+    /// script ([`FrameHost::end_cutscene`]). The camera pose the function stores into the rig is the host's. Answers
+    /// whether the mode is the cutscene's: in any other mode nothing is set.
     pub fn mark_cutscene_finished(&mut self) -> bool {
         let cutscene = self.game_mode_controller.current == GameMode::Cutscene;
         if cutscene {
@@ -393,35 +404,33 @@ impl World {
 
     /// A full-screen screen is opened: `SetFullScreenGUIMessage` (0x0060B260) asks `SetGameMode(3, 0, 0)`, a queued
     /// request the controller's update takes where the current mode gives way to one; `GetGameMode` answers 3 and
-    /// event 60 goes to the module once `GameModeGUI::Enter` (0x007187D0) has run. A second screen while the mode is 3
-    /// asks nothing here (the exe's unforced request for the current mode is dropped by the take, 0x00640D45). `paused`
-    /// is whether the game is paused now, which the mode keeps (+0x94) for its leave; the exe reads it in the enter
-    /// (0x00718870), the host hands it with the request. A base mode current now is written into the base request,
-    /// where the bridge's switches have left that behind the current mode, so the leave returns to it.
-    pub fn ask_gui_mode(&mut self, paused: bool) {
+    /// event 60 goes to the module once `GameModeGUI::Enter` (0x007187D0) has run, which keeps the pause it finds and
+    /// pauses the game. A second screen while the mode is 3 asks nothing here (the exe's unforced request for the
+    /// current mode is dropped by the take, 0x00640D45). A base mode current now is written into the base request, where
+    /// the loads' switches have left that behind the current mode, so the leave returns to it.
+    pub fn ask_gui_mode(&mut self) {
         if self.game_mode_controller.current == GameMode::Gui {
             return;
         }
         if self.game_mode_controller.current.is_base() {
             self.game_mode_controller.base_mode = self.game_mode_controller.current;
         }
-        self.interface.gui_was_paused = paused;
         self.set_game_mode(GameMode::Gui, false);
     }
 
     /// `GameModeGUI::SetFinished` (0x00717BA0), which `HideFullScreenGUIMessage`'s clean-up calls once the last
     /// full-screen screen is closed: the mode's finished attribute set, which `IsFinished` (0x00718730) answers and
     /// `IsInterruptible` (0x00718740) answers the reverse of, so the controller's next update takes the queue first,
-    /// else the base request, and `GameModeGUI::Leave` (0x007188C0) runs. Nothing in any other mode (a conversation, a
-    /// cutscene or a load took the mode from the screen: that leave has been made). Answers whether the leave is to
-    /// unpause the game: the mode was 3 and the game was not paused when it was entered (0x007189A4).
+    /// else the base request, and `GameModeGUI::Leave` (0x007188C0) runs, unpausing the game unless it was paused when
+    /// the mode was entered. Nothing in any other mode (a conversation, a cutscene or a load took the mode from the
+    /// screen: that leave has been made). Answers whether the mode was the GUI's.
     pub fn finish_gui_mode(&mut self) -> bool {
         if self.game_mode_controller.current != GameMode::Gui {
             return false;
         }
-        self.gui_finished = true;
+        self.modes.gui.finished = true;
         self.game_mode_controller.base_pending = true;
-        !self.interface.gui_was_paused
+        true
     }
 
     /// `GameMode::IsFinished` (slot +0x2C) of the current mode, each mode's own byte: the full-screen GUI's finished
@@ -432,8 +441,8 @@ impl World {
     pub fn mode_finished(&self) -> bool {
         let ui = &self.interface;
         match self.game_mode_controller.current {
-            GameMode::Gui => self.gui_finished,
-            GameMode::Dialog => self.dialog_finished,
+            GameMode::Gui => self.modes.gui.finished,
+            GameMode::Dialog => self.modes.dialog.finished,
             GameMode::Cutscene => self.cutscene_mode.is_finished(),
             GameMode::Movie => !ui.movie.active,
             GameMode::CharGen => ui.chargen.finished,
@@ -449,7 +458,7 @@ impl World {
     pub fn mode_interruptible(&self) -> bool {
         let ui = &self.interface;
         match self.game_mode_controller.current {
-            GameMode::Gui => !self.gui_finished,
+            GameMode::Gui => !self.modes.gui.finished,
             GameMode::Pregame => true,
             GameMode::CharGen => ui.chargen.is_interruptible(),
             GameMode::Loading => ui.loading.is_interruptible(),
@@ -460,53 +469,40 @@ impl World {
     /// Whether the dialogue mode is finished and its leave not yet made (`GameModeDialog` +0x2BC, asked of the mode
     /// while it is current).
     pub fn dialogue_finished(&self) -> bool {
-        self.dialog_finished && self.game_mode_controller.current == GameMode::Dialog
+        self.modes.dialog.finished && self.game_mode_controller.current == GameMode::Dialog
     }
 
     /// The controller's one switch of an update (`GameModeController::Update` 0x00641F90: the CALL to `SwitchMode`
-    /// 0x00641D30 at 0x00641F9A, before the world's gate is asked): [`Self::switch_mode`] behind the take's gate.
+    /// 0x00641D30 at 0x00641F9A, before the world's gate is asked): [`Self::switch_mode`] behind the take's gate, `host`
+    /// holding the modes' parts the leave and the enter call on.
     pub fn update_game_mode(&mut self, host: &mut dyn FrameHost) {
         self.switch_mode(host, true);
     }
 
-    /// `GameModeController::SwitchMode` (0x00641D30), the one place a mode is left and the next entered. A finished
-    /// dialogue mode is left for the request the take answers, its leave deleting the conversation through `host`
-    /// ([`FrameHost::delete_conversation`]); otherwise, with a request waiting, the take (`TakeRequest` 0x00640C60) is
-    /// made and what it yields entered. `gated` is the take's gate for a queued request (no mode, a base mode, a
-    /// finished mode, or an interruptible one: the three slot calls at the take's loop head), which the update asks and
-    /// the bridge does not ([`Self::switch_mode_now`]); the base request is taken only where the mode gives way to it,
-    /// by either caller.
+    /// `GameModeController::SwitchMode` (0x00641D30), the one place a mode is left and the next entered: with a request
+    /// waiting (a queued one, or a base request filed or a mode finished since the last take), the take
+    /// (`TakeRequest` 0x00640C60) is made and what it yields entered. `gated` is the take's gate for a queued request (no
+    /// mode, a base mode, a finished mode, or an interruptible one: the three slot calls at the take's loop head), which
+    /// the update asks and the loads' bridge does not ([`Self::switch_mode_now`]); the base request is taken only where
+    /// the mode gives way to it, by either caller.
     fn switch_mode(&mut self, host: &mut dyn FrameHost, gated: bool) {
-        if self.dialog_finished && self.game_mode_controller.current == GameMode::Dialog {
-            self.leave_dialogue_with(|w| host.delete_conversation(w));
-        } else if self.game_mode_controller.request_waiting() && (!gated || self.takes_request_now()) {
-            self.take_mode_request_with(&mut |w: &mut World| {
-                if w.game_mode_controller.current == GameMode::Cutscene {
-                    host.end_cutscene(w);
-                }
-            });
+        if self.game_mode_controller.request_waiting() && (!gated || self.takes_request_now()) {
+            self.take_and_switch(host);
         }
     }
 
-    /// The app's bridge, and the only call outside the controller's update that switches a mode: the switch
-    /// ([`Self::switch_mode`]) made now, in the caller's stack, for the request the host has just filed
-    /// ([`Self::set_game_mode`], [`Self::ask_gui_mode`], [`Self::ask_loading`]) or the fact it has just reported
-    /// ([`Self::mark_cutscene_finished`], [`Self::mark_dialogue_finished`], [`Self::finish_gui_mode`],
-    /// [`Self::finish_movie`], [`Self::mark_loading_finished`]). The exe makes every switch at the head of the
-    /// controller's update (0x00641F9A) and has no such call; the app's systems that read the mode on the line after
-    /// their request (a save's picture, a load's first step, the unpause after a screen, a transition's routine) keep
-    /// it until each of those lines is the mode's own enter or leave. A queued request is taken whatever the current
-    /// mode answers for the gate, as those systems' calls always were; the base request still waits for a mode that
+    /// The loads' bridge, the one call outside the controller's update that switches a mode: the switch
+    /// ([`Self::switch_mode`]) made now, in the caller's stack, for the load the host has just asked for
+    /// ([`Self::ask_loading`]: a save's, a saved game's, an area's) or a conversation it stops for one
+    /// ([`Self::leave_dialogue_with`]). The exe makes every switch at the head of the controller's update (0x00641F9A)
+    /// and runs each load's routine as the loading mode's update (`GameModeLoading::Update` 0x006C9680); Paragon's
+    /// host runs those routines in the frame it asks for the load, under mode 9, so it enters the mode here. A queued
+    /// request is taken whatever the current mode answers for the gate; the base request still waits for a mode that
     /// does not give way to it.
     pub fn switch_mode_now(&mut self) {
         self.switch_mode(&mut NoHost, false);
     }
 
-    /// [`Self::switch_mode_now`] with the host whose conversation the dialogue mode's leave deletes: the bridge as a
-    /// conversation's close makes it ([`crate::conversation::dialogue_mode::DialogueMode::close`]).
-    pub(crate) fn switch_mode_now_with(&mut self, host: &mut dyn FrameHost) {
-        self.switch_mode(host, false);
-    }
     /// `GameModeController::Update` (0x00641F90), one frame of the mode machine in the exe's order: the switch
     /// ([`Self::update_game_mode`]); then, where the mode entered runs the world (its slot +0x48, 0x00641FA8,
     /// [`GameMode::runs_world`]), the client pass and after it the world's update; then the mode's own update. With no
@@ -524,39 +520,17 @@ impl World {
         host.mode_update(self, dt);
     }
 
-    /// The dialogue mode marked finished ([`Self::mark_dialogue_finished`]) and its switch made in the call, with what
-    /// the mode's leave (`GameModeDialog::Leave` 0x006910D0) does to the conversation: `during_leave` runs where the
-    /// leave deletes it (`~Conversation` 0x007F0F50, its end action), after the hostiles' reactivation and while the
-    /// mode is still 4, before the next mode's enter and its event 60. Where the take switches no mode (it takes
-    /// another conversation, or the mode is no longer 4), it runs all the same, once. The bridge's piece for a
-    /// conversation stopped without its end ([`crate::conversation::dialogue_mode::DialogueMode::stop`]).
+    /// A conversation stopped for a load (an area transition, a saved game's load), its mode marked finished and left now
+    /// through the loads' bridge ([`Self::switch_mode_now`]): `during_leave` runs where the dialogue mode's leave
+    /// (`GameModeDialog::Leave` 0x006910D0) deletes the conversation, after the hostiles' reactivation and while the mode is
+    /// still 4, before the next mode's enter and its event 60. Where the mode is no longer 4 it runs all the same, once.
+    /// [`crate::conversation::dialogue_mode::DialogueMode::stop`]'s.
     pub(crate) fn leave_dialogue_with(&mut self, during_leave: impl FnOnce(&mut World)) {
-        let mut during_leave = Some(during_leave);
-        let mut once = |w: &mut World| {
-            if let Some(f) = during_leave.take() {
-                f(w);
-            }
-        };
+        let mut leave = DuringLeave(Some(during_leave));
         if self.mark_dialogue_finished() {
-            self.take_mode_request_with(&mut once);
+            self.switch_mode(&mut leave, false);
         }
-        once(self);
-    }
-    /// The controller's take once the mode is finished (0x00640C60): the oldest request on the stack (0x00640AB0, the back
-    /// popped at 0x00640D0F), else the base slot (+0x8C), which is not cleared. A request for the current mode, not forced,
-    /// is dropped: from the stack the take goes on to the next (0x00640C80), from the base slot it ends with no switch
-    /// (0x00640D86). A cutscene's request hands its cut over as the mode is entered. The requests behind the one taken stay
-    /// on the stack for the next take; Paragon makes one only at a cut's or a conversation's end (the other modes' takes,
-    /// a screen's or the start menu's while interruptible, are not modelled: their gate is [`GameMode::take_request`]
-    /// (0x00640CAE), which waits on [`crate::interface::Interface::set_game_mode`] filing the request instead of switching at once), and a host's load
-    /// clears them.
-    ///
-    /// The gate is asked again before every request (the loop back to 0x00640C80 after a drop, and after a refused
-    /// `AcceptData` from 0x00640DEC), so where only the stack opened it (an interruptible mode, not finished:
-    /// [`Self::base_request_open`]) a take whose requests were all dropped ends with nothing taken (0x00640CC1 to 0x00640D86,
-    /// false at 0x00640E2B) and the base slot waits.
-    pub(crate) fn take_mode_request(&mut self) {
-        self.take_mode_request_with(&mut |_| {});
+        leave.delete_conversation(self);
     }
 
     /// Whether the take's gate is open with the queue empty (`TakeRequest` 0x00640C60, 0x00640C80..0x00640CC1 with no
@@ -564,286 +538,168 @@ impl World {
     fn base_request_open(&self) -> bool {
         self.takes_base_request_now()
     }
-    /// [`Self::take_mode_request`], `leave` run inside the old mode's leave where the take switches the mode: the controller's
-    /// update makes the switch (`GameModeController::Update` 0x00641F90, the CALL to `SwitchMode` at 0x00641F9A) once the mode is
-    /// finished.
-    fn take_mode_request_with(&mut self, leave: &mut dyn FnMut(&mut World)) {
+
+    /// `GameModeController::TakeRequest` (0x00640C60) and the switch to what it took: the oldest request on the queue
+    /// (the back popped at 0x00640D0F), else the base request (+0x8C), which is not cleared. A request for the current
+    /// mode, not forced, is dropped: from the queue the take goes on to the next (0x00640C80), from the base request it
+    /// ends with no switch (0x00640D86). A data mode's request with no data ends the take with no switch (0x00640DB4). A
+    /// data mode is asked to accept the data before anything is left (`AcceptData`, slot +0x14, the CALL at 0x00640DC6):
+    /// a refusal drops the request and the next is tried.
+    ///
+    /// The gate is asked again before the base request: where only the queue opened it (an interruptible mode, not
+    /// finished) a take whose requests were all dropped ends with nothing taken (0x00640CC1 to 0x00640D86, false at
+    /// 0x00640E2B) and the base request waits.
+    fn take_and_switch(&mut self, host: &mut dyn FrameHost) {
         loop {
             let Some(request) = self.game_mode_controller.requests.pop_front() else {
-                // Only the stack opened the gate, and it is empty now: nothing is taken (0x00640CC1, 0x00640D86).
                 if !self.base_request_open() {
                     return;
                 }
                 let base = self.game_mode_controller.base_mode;
                 // A forced request for the current mode is taken all the same (0x00640D3E); an unforced one is dropped
-                // (0x00640D45). The slot keeps its mode; its force word is zeroed by the switch (0x00641EB7, `Self::switch_taken`),
-                // and a dropped request's is zero already.
+                // (0x00640D45). The request keeps its mode; its force word is zeroed by the switch (0x00641EB7).
                 let taken = base != self.game_mode_controller.current || self.game_mode_controller.base_force;
                 self.game_mode_controller.base_pending = false;
                 if taken {
-                    self.switch_taken(base, true, leave, true);
+                    self.switch_taken(base, true, host, true);
                 }
                 return;
             };
             if !request.force && request.mode == self.game_mode_controller.current {
                 continue;
             }
-            // A mode that takes data (slot 0x24, the CALL at 0x00640DA4) and a request with none: the take answers 0 (0x00640DB4),
-            // the request already popped, and no switch is made by this take.
             if request.mode.takes_request_data() && request.data.is_none() {
                 return;
             }
-            match request.data {
-                // A conversation's data is accepted by the host before the mode is entered (`AcceptData` runs ahead of the
-                // switch, the CALL at 0x00640DC6).
-                Some(crate::gui::ModeData::Conversation(conversation)) => {
-                    self.conversation = Some(conversation);
-                    self.conversation_taken = true;
-                    return;
-                }
-                // A cutscene's data is its player (`GameModeCutsceneData::Create` 0x00692150 builds it, and a cut that fails
-                // to load asks for no mode: `Self::ask_cutscene`).
-                Some(crate::gui::ModeData::Cutscene { name, replacements }) => {
-                    self.cutscene_mode
-                        .accept(crate::conversation::cutscene::cutscene_mode::CutsceneRequest {
-                            name,
-                            pairs: replacements,
-                        });
-                }
-                None => {}
+            if !self.accept_data(request.data, host) {
+                continue;
             }
-            self.switch_taken(request.mode, request.force, leave, false);
+            self.switch_taken(request.mode, request.force, host, false);
             return;
         }
     }
 
-    /// The second `TakeRequest` of a switch whose first request came from the base slot (0x00641DB7, 0x00641DC6, the CALL to
-    /// `TakeRequest` 0x00640C60 at 0x00641DE9):
-    /// after the old mode's leave, a request that the leave put on the stack (a conversation's end action loading a cut)
-    /// replaces the base request. The take is the same one (0x00640C60): the oldest on the stack, a request for the mode
-    /// being left unforced dropped, a data mode's request with no data ending the take, a conversation accepted by the host before the enter. It
-    /// answers what the stack gave ([`SecondTake`]): the request that replaces the first, the conversation the host is to enter where one
-    /// was accepted, the take's end, or `None` where every request was dropped: the take's fall to the base slot is
+    /// The mode's `AcceptData` (slot +0x14) for a request's data, before the old mode is left: a conversation's is the
+    /// dialogue mode's (0x0068FDA0, the host's [`FrameHost::accept_conversation`]); a cutscene's is its player, which the
+    /// cutscene mode keeps for its enter (`GameModeCutsceneData::Create` 0x00692150 built it, so a cut that failed to load
+    /// asks for no mode: [`Self::ask_cutscene`]). Answers whether the data was accepted.
+    fn accept_data(&mut self, data: Option<crate::gui::ModeData>, host: &mut dyn FrameHost) -> bool {
+        match data {
+            Some(crate::gui::ModeData::Conversation(conversation)) => host.accept_conversation(self, conversation),
+            Some(crate::gui::ModeData::Cutscene { name, replacements }) => {
+                self.cutscene_mode
+                    .accept(crate::conversation::cutscene::cutscene_mode::CutsceneRequest {
+                        name,
+                        pairs: replacements,
+                    });
+                true
+            }
+            None => true,
+        }
+    }
+
+    /// The second `TakeRequest` of a switch whose first request came from the base request (0x00641DB7, 0x00641DC6, the
+    /// CALL to `TakeRequest` 0x00640C60 at 0x00641DE9): after the old mode's leave, a request the leave queued (a
+    /// conversation's end action loading a cut, a cut's end script asking for a conversation) replaces the base
+    /// request. The take is the same one: the oldest on the queue, a request for the mode being left unforced dropped, a
+    /// data mode's request with no data ending the take, its data accepted before the enter. Answers what the queue gave
+    /// ([`SecondTake`]), or `None` where every request was dropped: the take's fall to the base request is
     /// [`Self::switch_taken`]'s.
-    fn second_take(&mut self, old: GameMode) -> Option<SecondTake> {
+    fn second_take(&mut self, old: GameMode, host: &mut dyn FrameHost) -> Option<SecondTake> {
         while let Some(request) = self.game_mode_controller.requests.pop_front() {
             if !request.force && request.mode == old {
                 continue;
             }
             // The same take (0x00640C60): a data mode's request with no data ends it with 0, so the first request stands
-            // (0x00641DF0) and, the second take having read the stack, the base slot's force word is left (0x00641EB0).
+            // (0x00641DF0) and, the second take having read the queue, the base request's force word is left (0x00641EB0).
             if request.mode.takes_request_data() && request.data.is_none() {
                 return Some(SecondTake::Ended);
             }
-            match request.data {
-                Some(crate::gui::ModeData::Conversation(conversation)) => {
-                    self.conversation = Some(conversation);
-                    self.conversation_taken = true;
-                    return Some(SecondTake::Conversation);
-                }
-                Some(crate::gui::ModeData::Cutscene { name, replacements }) => {
-                    self.cutscene_mode
-                        .accept(crate::conversation::cutscene::cutscene_mode::CutsceneRequest {
-                            name,
-                            pairs: replacements,
-                        });
-                }
-                None => {}
+            if !self.accept_data(request.data, host) {
+                continue;
             }
             return Some(SecondTake::Request(request.mode));
         }
         None
     }
 
-    /// Whether a request for `mode` would wait rather than be taken now: the current mode takes none of that kind (a script's
-    /// cutscene takes no request until it ends, a conversation none until it is over, `Self::switch_mode`). A host whose
-    /// request does more than switch the mode (a conversation's start, Conversation::Start chosen when the controller takes
-    /// dialogue's request: 0x0068FDA0, 0x007F2210, DAOLib dev/TURN_BASED.md "A second conversation waits for the first"; a
-    /// save's loading mode; a movie) holds it back while this answers true.
+    /// Whether a request for `mode` would wait rather than be taken now: the current mode takes none of that kind (a
+    /// script's cutscene takes no request until it ends, a conversation none until it is over). The save's host, whose
+    /// request does more than switch the mode, holds it back while this answers true.
     pub fn mode_request_waits(&self, mode: GameMode) -> bool {
         match self.game_mode_controller.current {
-            // A cut takes no request at all while it plays, a second cut's included: LoadCutscene's `SetGameMode(5, 1, data)`
-            // goes on the stack (0x006414A0) and the take (0x00640C60) waits for +0xCC (`IsFinished` 0x006922D0), so the
-            // second cut plays after the first has ended by itself, its end script run in its time. A movie's mode is the same
-            // (`IsFinished` 0x006DC3A0).
+            // A cut takes no request at all while it plays: the take (0x00640C60) waits for +0xCC (`IsFinished`
+            // 0x006922D0). A movie's mode is the same (`IsFinished` 0x006DC3A0).
             GameMode::Cutscene | GameMode::Movie => true,
-            // The party picker (`GameModePartyPicker`: slot 10 and slot 12 the false stub, slot 11 `IsFinished` 0x0076AAB0 reads the
-            // byte +0x98) takes no request until the closing step has set it: a conversation or a cut a script asks for meanwhile
-            // waits on the stack ([`crate::interface::Interface::finish_party_picker`]).
+            // The party picker (slot 10 and slot 12 the false stub, slot 11 `IsFinished` 0x0076AAB0 reads the byte +0x98)
+            // takes no request until the closing step has set it.
             GameMode::PartyPicker => !self.interface.picker_finished,
-            // The loading mode (vftable: slot 10, base mode, the inherited false stub; slot 11, `IsFinished` 0x006C51E0, the state's
-            // active byte clear; slot 12, `IsInterruptible` 0x006C58C0, +0xC4) takes a request only once the load is finished, or
-            // while interruptible with a request on the stack (`GameModeController::TakeRequest` 0x00640C60: the three slot calls
-            // at its loop head); the request asked for goes on that stack, so an interruptible load takes it.
+            // The loading mode takes a request only once the load is finished, or while interruptible with a request on
+            // the queue (`TakeRequest` 0x00640C60: the three slot calls at its loop head); the request asked for goes on
+            // that queue, so an interruptible load takes it.
             GameMode::Loading => {
                 let flags = self.interface.loading;
-                // The request asked for is on the stack when the take looks (`stack_waiting`).
                 !GameMode::Loading.take_request(flags.is_finished(), flags.is_interruptible(), true)
             }
-            // A conversation the cut's end took for the host is started under mode 4 (dialogue.rs): not held.
             GameMode::Dialog => mode != GameMode::Dialog,
             _ => false,
         }
     }
 
-    pub(super) fn switch_game_mode(&mut self, mode: GameMode, force: bool) {
-        self.switch_game_mode_with(mode, force, &mut |_| {});
-    }
-
-    /// The controller's switch (0x00641220's take): the old mode's leave, `leave` inside it, then the new mode's enter.
-    fn switch_game_mode_with(&mut self, mode: GameMode, force: bool, leave: &mut dyn FnMut(&mut World)) {
-        self.switch_taken(mode, force, leave, false);
-    }
-
-    /// [`Self::switch_game_mode_with`] for a request the take made, `from_base` where it came from the base slot rather than
-    /// the stack (`GameModeController::SwitchMode` 0x00641D30; its second take is the CALL at 0x00641DE9).
-    fn switch_taken(&mut self, mode: GameMode, force: bool, leave: &mut dyn FnMut(&mut World), from_base: bool) {
+    /// The switch's body (`GameModeController::SwitchMode` 0x00641D30 from 0x00641DA4 on), for a request the take made,
+    /// `from_base` where it came from the base request rather than the queue:
+    /// 1. the mode left recorded (+0x88, 0x00641DA4) and the old mode's leave ([`Self::leave_game_mode`], 0x00641DB0);
+    /// 2. for a base request, a request the leave queued replaces it ([`Self::second_take`], 0x00641DE9), else the base
+    ///    request as the leave left it, and the base force word zeroed (0x00641EB7);
+    /// 3. the mode stored (+0x78, 0x00641E2C), the rig's behaviours cleared (`ClearBehaviours` 0x006C4410 at 0x00641E7E)
+    ///    and the new mode's enter ([`Self::enter_game_mode`], 0x00641E8B); no mode (-1) has no enter;
+    /// 4. the queue cleared for the front end and a load not a save (`ClearRequests` 0x00641EAB);
+    /// 5. the interface told (`OnGameModeChanged` 0x0060BC60 at 0x00641ED4);
+    /// 6. the module's script run at once with event 60 (`AIMaster::DeliverNow` 0x0064AD80 at 0x00641F72).
+    fn switch_taken(&mut self, mode: GameMode, force: bool, host: &mut dyn FrameHost, from_base: bool) {
         let old = self.game_mode_controller.current;
         if old == mode && !force {
             return;
         }
+        self.game_mode_controller.previous = old;
+        self.leave_game_mode(old, host);
         let mut mode = mode;
-        // Dialogue mode's leave (0x006910D0) lets the hostiles its enter deactivated go (ReactivateHostiles 0x0068F7A0), then
-        // deletes the conversation (`leave`), the mode still 4.
-        if old == GameMode::Dialog && !std::mem::take(&mut self.dialog_left) {
-            self.dialog_leaving = true; // 0x006910FE
-            self.reactivate_hostiles();
-            leave(self);
-            // The leave then zeroes the box and has each walker it kept let go (0x006910D0, after the conversation's deletion).
-            self.released_walkers = self.keep_out.leave();
-            self.dialog_leaving = false; // 0x006913BA
-        }
-        // `GameModeCutscene::Leave` (0x00692450): the subtitle cleared, then the player torn down and its end script run
-        // (`leave`: the host's `FrameHost::end_cutscene`), the mode still 5 and the world held; the clocks are let go below.
-        if old == GameMode::Cutscene {
-            self.cutscene_mode.subtitle_mut().clear(None);
-            leave(self);
-        }
-        // A request from the base slot with the stack not empty once the old mode has left is replaced by a second take
-        // (0x00641DB7, 0x00641DC6, 0x00641DF0). The base slot's force word (+0x94) is zeroed only where the request that
-        // stands came from the base slot: the second take rewrites the from-the-stack byte the switch tests (0x00641EB0), so
-        // a request from the stack that replaces the first leaves the word as it was.
-        let stack_waiting = from_base && !self.game_mode_controller.requests.is_empty(); // 0x00641DC6
-        let second = if stack_waiting { self.second_take(old) } else { None };
-        if from_base && second.is_none() {
-            // A second take whose stack requests were all dropped ends at the base slot as the leave left it (`TakeRequest`
-            // 0x00640C60: 0x00640D17, taken where forced or not the mode being left, 0x00640D3E, 0x00640D45), and that request
-            // replaces the first (0x00641DF2); one dropped there leaves the first standing (0x00641DF0).
-            if stack_waiting && self.base_request_open() {
-                let base = self.game_mode_controller.base_mode;
-                if base != old || self.game_mode_controller.base_force {
-                    mode = base;
-                }
-            }
-            self.game_mode_controller.base_force = false; // 0x00641EB7
-        }
+        // A request from the base request with the queue not empty once the old mode has left is replaced by a second take
+        // (0x00641DB7, 0x00641DC6, 0x00641DF0). The base force word (+0x94) is zeroed only where the request that stands
+        // came from the base request: the second take rewrites the from-the-queue byte the switch tests (0x00641EB0), so a
+        // request from the queue that replaces the first leaves the word as it was.
+        let queue_waiting = from_base && !self.game_mode_controller.requests.is_empty(); // 0x00641DC6
+        let second = if queue_waiting {
+            self.second_take(old, host)
+        } else {
+            None
+        };
         match second {
             Some(SecondTake::Request(second_mode)) => mode = second_mode,
-            // The host accepts the conversation and enters the mode (`Self::enter_conversation`), the old mode already left.
-            Some(SecondTake::Conversation) => {
-                self.dialog_left = old == GameMode::Dialog;
-                return;
+            Some(SecondTake::Ended) => {}
+            None if from_base => {
+                // A second take whose queued requests were all dropped ends at the base request as the leave left it
+                // (`TakeRequest` 0x00640C60: 0x00640D17, taken where forced or not the mode being left, 0x00640D3E,
+                // 0x00640D45), and that request replaces the first (0x00641DF2); one dropped there leaves the first.
+                if queue_waiting && self.base_request_open() {
+                    let base = self.game_mode_controller.base_mode;
+                    if base != old || self.game_mode_controller.base_force {
+                        mode = base;
+                    }
+                }
+                self.game_mode_controller.base_force = false; // 0x00641EB7
             }
-            Some(SecondTake::Ended) | None => {}
+            None => {}
         }
         self.game_mode_controller.current = mode;
-        // A switch into a mode clears the camera rig's records (`ClearBehaviours` 0x006C4410 at 0x00641E7E), the explore
-        // orbit's with them; a switch to no mode (-1) jumps past it (0x00641E50).
         if mode != GameMode::Invalid {
             self.interface.rig_cleared = true;
         }
-        // The switch (0x00641D30) clears the waiting requests (`ClearRequests`, 0x00641EAB) at the pregame mode's enter (0x00641EA7) and at the loading
-        // mode's unless its kind is 3 (0x00641EA0).
+        self.enter_game_mode(mode, old, host);
         if mode == GameMode::Pregame || (mode == GameMode::Loading && self.interface.loading_kind != 3) {
             self.game_mode_controller.requests.clear();
         }
-        // `GameModePregame::Enter` (0x0064CB50) shows the box its data holds (+0x88 not null, `ShowPopup` 0x00606BD0 at
-        // 0x0064CCC4): a failed load's (`Self::fail_load`).
-        if mode == GameMode::Pregame
-            && let Some(popup) = self.interface.pregame_popup.take()
-        {
-            self.interface.popups.push(popup);
-        }
-        // The party picker's constructor clears its finished byte (+0x98).
-        if mode == GameMode::PartyPicker {
-            self.interface.picker_finished = false;
-        }
-        // `GameModeCutscene::Enter` (0x00692980) clears the mode's finished byte (+0xCC), and `GameModeGUI::Enter`
-        // (0x007187D0) its finished attribute, first thing.
-        if mode == GameMode::Cutscene {
-            self.cutscene_mode.enter();
-        }
-        if mode == GameMode::Gui {
-            self.gui_finished = false;
-        }
-        // `GameModeLoading::Enter` clears the mode's LOD gate (0x006C5953) and its interruptible byte (+0x148, which `IsInterruptible`
-        // 0x006C58C0 reads; the store at 0x006C5966). `GameModeLoadingState::Begin` (0x006C50B0) does not touch that byte (it
-        // writes +0, +4, +8, +0xC, +0x10, +0x48, +0x64, +0x68, +0x6C, +0x70, +0x74 and keeps every field of a load under way,
-        // 0x006C50B9), so the enter alone clears it. `SwitchMode` (0x00641D30) has no test of the new mode against the old: it
-        // leaves and enters whatever `TakeRequest` took, and that drops only an unforced request for the current mode (0x00640C60),
-        // so a forced one, as the host's begin files, enters the loading mode again and clears the byte again.
-        if mode == GameMode::Loading {
-            self.interface.loading_lod = false;
-            self.interface.loading.interruptible = false;
-        }
-        // `GameModeCharGen::Enter` (0x00719540) clears the finished byte first (0x0071956A), which `IsFinished` (0x00719250) and
-        // `IsInterruptible` (0x00719260) read, so the controller's next take waits on the new mode. The rest of the enter (the
-        // pause it remembers and sets, the screen, the animation manager) is the host's, made after the old mode's leave has let
-        // its own pause go (`mode_effects::game_mode_char_gen_enter`, from gui.rs `chargen_mode`).
-        if mode == GameMode::CharGen {
-            self.interface.chargen.finished = false;
-        }
-        // `GameMode::Enter` (0x00694AE0) asks the band pass at once (0x00694B99). A switch to no mode (-1, the base slot's
-        // GM_INVALID) enters none (0x00641E50: the mode pointer only zeroed), so asks none.
-        if mode != GameMode::Invalid {
-            self.band_pass_due = true;
-            // It seeds the mode's idle cursor too (0x00694BD6 to 0x00694C08): `Interface::mode_entries`.
-            self.interface.mode_entries = self.interface.mode_entries.wrapping_add(1);
-        }
-        // After the enter, `SwitchMode` tells the GUI system (its call through `[ClientExoApp+0x158]`, 0x00641EC8), whose
-        // `OnGameModeChanged` (0x0060BC60) shows, hides or closes the HUD for the new mode before any of its events run.
         self.interface.on_game_mode_changed(mode);
-        // The controller keeps the mode it left (+0x88), which GetGameMode answers in FlyCam's
-        // place (DAOLib dev/script_commands/game_modes.md).
-        self.game_mode_controller.previous = old;
-        // The mode's enter sets the save proxy's saving flag, or leaves it (GameMode::Enter 0x00694AE0).
-        if let Some(on) = crate::game_modes::screens::mode_saving(mode) {
-            self.interface.saving_flag = on;
-        }
-        // Dialogue mode's enter deactivates the hostiles (BeginConversation 0x006913E0, reached from the enter's first line
-        // shown, so in the same take: Enter 0x0068FE40 -> PlayStartLine -> PlayLine -> BeginOnce).
-        // The enter sets the mode's finished byte (+0x2BC, 0x0068FEB2) and `BeginConversation` clears it (0x0069173C):
-        // clear from the first line on. The leave (0x006910D0) does not write it, so the second take of the switch that
-        // leaves the mode still reads it set.
-        if mode == GameMode::Dialog {
-            self.deactivate_hostiles();
-            self.dialog_finished = false;
-        }
-        // Dialogue's enter and the cutscene's let the party's members' area slots go (`RemoveMembersAreaEntries` 0x006300B0:
-        // the CALLs at 0x0068FECB and 0x00692BFA), each time the mode is entered.
-        if matches!(mode, GameMode::Dialog | GameMode::Cutscene) {
-            self.area_entries_released = true;
-        }
-        // Then both have the area's type 2 effects' visuals stopped (`ClearType2EffectVisualsInArea` 0x007F2FF0: the CALLs at
-        // 0x0068FED0 and 0x00692BFF).
-        if matches!(mode, GameMode::Dialog | GameMode::Cutscene)
-            && let Some(area) = crate::game::party::selection::current_area(self)
-        {
-            self.clear_type2_effect_visuals_in_area(area);
-        }
-        // The cutscene mode's enter holds the world (0x005D5540(1), 0x00692B17) and its leave lets it go
-        // (0x005D5540(0), 0x006925F5), whatever it was before: `held`. No other mode touches it.
-        self.set_held(mode == GameMode::Cutscene);
-        // Leaving explore or combat (whose leave 0x0076E630 runs explore's) for loading, `GameModeExplore::Leave` (0x00711480,
-        // 0x007114D1) asks the loading mode's load kind: kind 3 leaves the tutorials as they are, any other turns them off.
-        self.interface
-            .tutorials
-            .mode_changed_by(old, mode, self.interface.loading_kind);
-        // The old mode's Leave and the new one's Enter on the input's gate and the explore mode's statics (input/explore.rs).
-        self.switch_input_mode(old, mode);
-        if mode.is_explore_or_combat() {
-            self.game_mode_explore_enter(mode);
-        }
         if self.module == OBJECT_INVALID {
             return;
         }
@@ -857,35 +713,32 @@ impl World {
     }
 }
 
+/// The dialogue mode's leave with what a stopped conversation does inside it: the closure run once, where the leave
+/// deletes the conversation ([`World::leave_dialogue_with`]).
+struct DuringLeave<F>(Option<F>);
+
+impl<F: FnOnce(&mut World)> FrameHost for DuringLeave<F> {
+    fn delete_conversation(&mut self, world: &mut World) {
+        if let Some(during_leave) = self.0.take() {
+            during_leave(world);
+        }
+    }
+}
+
 /// The host's calls of before the controller's update owned every switch, for the tests written against them: each is
-/// the request filed or the fact reported, then the app's bridge ([`World::switch_mode_now`]).
+/// the request filed or the fact reported, then the loads' bridge ([`World::switch_mode_now`]).
 #[cfg(test)]
 impl World {
     /// The host's general call as the tests written against it make it: under a mode that holds its requests, a forced
     /// base request is the host's word that the mode is over; otherwise the mode is entered at once, with no data.
     pub(crate) fn switch_mode_at_once(&mut self, mode: GameMode, force: bool) {
-        // -1 (GM_INVALID) asks for no mode: it goes straight to the base slot's store (0x0064165A), replacing a waiting base
-        // request, and switches nothing (DAOLib dev/script_commands/game_modes.md, 5a934ff).
         if mode == GameMode::Invalid {
             self.game_mode_controller.base_mode = mode;
             return;
         }
-        // A base mode whose +0x68 byte is set (combat, dead; the others are no base mode or leave saving on) turns saving off when it is asked for, even if it only waits in the
-        // base slot (0x006416B6: SaveLoadProxy+0x58 := 0, then PublishSavingEnabled 0x006CB6F0 at 0x006416C4), so a full-screen
-        // screen's flag goes off at once; the other modes' flag is set on their enter (`Self::switch_game_mode_with`).
         if matches!(mode, GameMode::Combat | GameMode::Dead) {
             self.interface.saving_flag = false;
         }
-        // A script's cutscene takes no request while it plays (GameModeCutscene, vftable 0x00B0E76C: slot 10, base mode, and
-        // slot 12, interruptible, are the false stub 0x005C5E80; slot 11, finished, 0x006922D0 reads +0xCC, set only when the
-        // player's update ends, 0x00691F40; DAOLib dev/CUTSCENES.md "Who takes it"). A stack mode's request (a conversation,
-        // a screen, a movie) waits on the controller's stack, first in first out; a base mode's is filed in the base slot and
-        // waits there. The cut's end is the host's: its forced base request (cutscene.rs) stands for the controller's take once
-        // +0xCC is set, which takes the stack first and the standing base slot only when the stack is empty, not the mode the
-        // host names (`Self::mark_cutscene_finished`).
-        // A second cut's request waits as any other does (C5): it is taken at the first cut's end, not switched to now.
-        // GameModeMovie (vftable 0x00B11604: slot 10 and slot 12 the false stub 0x005C5E80, slot 11 `IsFinished` 0x006DC3A0,
-        // +0x84 clear) takes none either while its queue plays; its end is the host's (`Self::finish_movie`).
         if matches!(self.game_mode_controller.current, GameMode::Cutscene | GameMode::Movie) {
             if !mode.is_base() {
                 self.request(mode, force);
@@ -900,34 +753,19 @@ impl World {
             }
             return;
         }
-        // The loading mode takes none until its load is finished (`Self::mode_request_waits`): a stack mode's request waits on the
-        // controller's stack, a base mode's in the base slot, and the host's forced base request is the load's end, the take
-        // (the take, `Self::take_mode_request`) with it.
-        let waits = self.game_mode_controller.current == GameMode::Loading && self.mode_request_waits(mode); // slot 11, 12 calls 0x00640C9C, 0x00640CAA
+        let waits = self.game_mode_controller.current == GameMode::Loading && self.mode_request_waits(mode);
         if waits {
             if !mode.is_base() {
-                self.request(mode, force); // `InsertRequest`, CALL 0x006415B6
+                self.request(mode, force);
             } else {
                 self.game_mode_controller.base_mode = mode;
                 if force {
-                    // The load over (the state's active byte cleared, so `IsFinished` 0x006C51E0 answers true): the controller's take,
-                    // the stack first, so a conversation or a cut asked during the load follows it directly, else the base slot.
                     self.interface.loading.active = false;
-                    self.take_mode_request(); // `TakeRequest`, CALL 0x00641D89 of `SwitchMode`
+                    self.take_and_switch(&mut NoHost);
                 }
             }
             return;
         }
-        // A conversation takes no request either until it is over (GameModeDialog, vftable 0x00B0E3DC: slot 10, base mode,
-        // and slot 12, interruptible, are the false stub 0x005C5E80; slot 11, finished, 0x00561A60 reads +0x2BC, set by the
-        // mode's slots 5 and 6 and by 0x0068D810 and 0x0068F640 as the conversation ends, cleared in 0x006913E0; checked
-        // by lib-agent-2, DAOLib dev/TURN_BASED.md). `GameModeController::SetGameMode` (0x006414A0) never switches: a stack
-        // mode's request goes on the stack (0x00641220, at the front), a base mode's into the base slot, and the controller's
-        // take (0x00640C60) waits for the finished flag. So ShowStartMenu's unforced request for GM_PREGAME (8, a stack
-        // mode: GameModePregame vftable 0x00B06CE4, slot 10 false, slot 12 true) made in the epilogue's last reply is taken
-        // at the conversation's end, before the base slot (#251). Every mode waits so, a cutscene (LoadCutscene's forced 5:
-        // the force only escapes the take's same-mode drop) and a conversation (4) among them. The end is the host's: its
-        // forced base request stands for the take once +0x2BC is set (`Self::mark_dialogue_finished`).
         if self.game_mode_controller.current == GameMode::Dialog {
             if !mode.is_base() {
                 self.request(mode, force);
@@ -938,10 +776,6 @@ impl World {
             }
             return;
         }
-        // A base mode is filed in the controller's base slot (+0x8C), where it stays as the standing base. Under
-        // GameModeGUI (a stack mode, not finished, which a base request does not interrupt: slot 11 and 12, 0x00718730,
-        // 0x00718740) it waits there until the screen is closed (`Self::finish_gui_mode`); a stack mode (dialogue, a
-        // cutscene, loading) takes the mode at once and the GUI mode's leave is the first step of that switch.
         if mode.is_base() {
             self.game_mode_controller.base_mode = mode;
             self.game_mode_controller.base_pending = false;
@@ -949,10 +783,10 @@ impl World {
                 return;
             }
         }
-        self.switch_game_mode(mode, force);
+        self.switch_taken(mode, force, &mut NoHost, false);
     }
 
-    /// A stack mode's request filed on the controller's stack (0x00641220): it waits for the current mode's take.
+    /// A stack mode's request filed on the controller's queue (0x00641220): it waits for the current mode's take.
     fn request(&mut self, mode: GameMode, force: bool) {
         self.game_mode_controller.requests.push_back(crate::gui::ModeRequest {
             mode,
@@ -979,15 +813,21 @@ impl World {
         }
     }
 
+    /// The GUI mode asked for over a game paused as `paused` says, and entered now.
     pub(crate) fn enter_gui_mode(&mut self, paused: bool) {
-        self.ask_gui_mode(paused);
+        if self.game_mode_controller.current != GameMode::Gui {
+            self.set_paused(paused);
+        }
+        self.ask_gui_mode();
         self.switch_mode_now();
     }
 
+    /// The GUI mode finished and left now: answers whether its leave unpaused the game.
     pub(crate) fn leave_gui_mode(&mut self) -> bool {
-        let unpause = self.finish_gui_mode();
+        let paused = self.paused();
+        self.finish_gui_mode();
         self.switch_mode_now();
-        unpause
+        paused && !self.paused()
     }
 
     pub(crate) fn begin_loading(&mut self, kind: i32) {
@@ -1575,17 +1415,21 @@ mod tests {
         w.switch_mode_at_once(GameMode::Cutscene, true);
         w.ask_conversation(request());
         w.set_game_mode(GameMode::Movie, false);
-        w.leave_cutscene();
-        assert!(w.conversation.is_some(), "the conversation is the host's to start");
-        assert_eq!(w.game_mode_controller.mode(), GameMode::Cutscene);
-        w.refuse_conversation();
+        let refusing = || crate::world::state::tests_support::Conversations {
+            refuse: vec!["talk"],
+            ..Default::default()
+        };
+        assert!(w.mark_cutscene_finished());
+        let mut host = refusing();
+        w.update_game_mode(&mut host);
+        assert_eq!(host.offered, ["talk"]);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Movie);
 
         let mut w = World::default();
         w.switch_mode_at_once(GameMode::Cutscene, true);
         w.ask_conversation(request());
-        w.leave_cutscene();
-        w.refuse_conversation();
+        assert!(w.mark_cutscene_finished());
+        w.update_game_mode(&mut refusing());
         assert_eq!(w.game_mode_controller.mode(), GameMode::Explore, "the base slot");
     }
 
@@ -1608,9 +1452,12 @@ mod tests {
                 forced: false,
             })),
         });
-        w.tick(1.0);
-        assert!(w.conversation.is_some(), "the conversation is the host's to start");
-        w.refuse_conversation();
+        let mut host = crate::world::state::tests_support::Conversations {
+            refuse: vec!["talk"],
+            ..Default::default()
+        };
+        w.update_game_mode(&mut host);
+        assert_eq!(host.offered, ["talk"]);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Gui, "the screen stays");
         assert_eq!(w.game_mode_controller.base_request_mode(), GameMode::Explore);
     }
@@ -1796,7 +1643,6 @@ mod tests {
         w.switch_mode_at_once(GameMode::Combat, false);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Cutscene);
         w.leave_cutscene();
-        w.enter_conversation(); // the host accepts the conversation the take handed it
         assert_eq!(w.game_mode_controller.mode(), GameMode::Dialog);
         assert!(w.game_mode_controller.requests().is_empty());
         assert_eq!(

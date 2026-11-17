@@ -289,7 +289,7 @@ fn placeable_ai_updates(
     // `GameModeController::Update` (0x00641F90) runs the client pass only in a mode that runs the world, unpaused, and not
     // while a cut holds it (as the creatures' pass, creature/update_gate.rs).
     let w = &script.0;
-    if !w.game_mode_controller.runs_world() || w.paused() || w.world_held() {
+    if !w.world_runs() {
         return;
     }
     for (entity, object) in &objects {

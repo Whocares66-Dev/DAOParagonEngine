@@ -975,33 +975,27 @@ fn conjuring_to_world(
     }
 }
 
-/// The world's clock to the game's (held in a cutscene: `World::tick`), every event due delivered within the drain's budget,
-/// and the client pass's parts that are not an object's own update: the cooldowns and the shown corpses. The objects' updates
-/// follow, each whole in turn
-/// ([`world_pass::update_creatures`]).
+/// The head of the world's frame (`CClientExoApp::FrameUpdate` 0x005D7560 into `GameModeController::Update` 0x00641F90):
+/// the world's clock advanced (held in a cutscene: `World::advance_clock`), the controller's one switch with the modes'
+/// parts the app holds ([`crate::conversation::mode_host::ModeParts`]), every event due delivered within the drain's
+/// budget, and the client pass's parts that are not an object's own update: the cooldowns and the shown corpses. The
+/// objects' updates follow, each whole in turn ([`world_pass::update_creatures`]). The game's pause is agreed with the
+/// clock around each step that can change it ([`agree_on_pause`]).
 pub(crate) fn run_scripts(
     time: Res<Time>,
     mut clock: ResMut<Time<Virtual>>,
-    mut dialog_pause: Local<paragon_core::game_modes::screens::DialogPause>,
+    mut agreed_pause: Local<bool>,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
     mut trace: ResMut<ScriptTrace>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
+    mut modes: crate::conversation::mode_host::ModeParts,
 ) {
-    world.0.tick(time.elapsed_secs_f64());
-    // Dialogue mode unpauses the game and pauses it again as it ends if it was paused (GameModeDialog::Enter 0x0068FE40,
-    // Leave 0x006910D0).
-    match dialog_pause.step(world.0.game_mode_controller.mode(), clock.is_paused()) {
-        Some(true) => clock.pause(),
-        Some(false) => clock.unpause(),
-        None => {}
-    }
-    // Whoever paused or unpaused the clock, not the player's own toggle (input.rs's `user_pause` asks the world first, with
-    // byPlayer set): a training mode refuses the unpause (`CClientExoApp::SetPaused` 0x005D6740), so the clock goes back.
-    if !world.0.set_paused(clock.is_paused()) {
-        clock.pause();
-    }
+    world.0.advance_clock(time.elapsed_secs_f64());
+    agree_on_pause(&mut world.0, &mut clock, &mut agreed_pause);
+    modes.update_game_mode(&mut world.0, &install.0, &mut cache, talks.as_deref());
+    agree_on_pause(&mut world.0, &mut clock, &mut agreed_pause);
     // The explore mode's update lets a colour fade go (`GameModeExplore::Update` 0x00712F90, 0x0071318F).
     if world.0.game_mode_controller.mode().is_explore_or_combat() {
         world.0.frame_effects.explore_colour_fade(time.delta_secs());
@@ -1019,18 +1013,10 @@ pub(crate) fn run_scripts(
     let data = InstallData::new(&install.0, talks.as_deref());
     // AIMaster::Update's drain (0x0064AE30): within its time budget, the rest left for the next frame; none in a frame
     // whose world update the exe does not run (a pause, a cutscene's hold, a mode that does not run the world).
-    let was_paused = world.0.paused();
     let done = paragon_core::scripting::events::dispatch_budgeted(&mut world.0, &mut scripts, Some(&data));
     // A pause an event's script set or lifted (`CClientExoApp::SetPaused` 0x005D6740 from ToggleGamePause 0x0066A7A0 or
-    // ShowStartMenu's unpause) is the clock's: the exe keeps one flag and stops or restarts the world clocks with it
-    // (0x005D67D7), so the next frame's reading of the clock above must not put the old pause back.
-    if world.0.paused() != was_paused {
-        if world.0.paused() {
-            clock.pause();
-        } else {
-            clock.unpause();
-        }
-    }
+    // ShowStartMenu's unpause) is the clock's at once.
+    agree_on_pause(&mut world.0, &mut clock, &mut agreed_pause);
     for line in &done.log {
         info!("script: {line}");
     }
@@ -1046,6 +1032,23 @@ pub(crate) fn run_scripts(
         info!("script: {line}");
     }
     trace_ran(&mut trace, world.0.now, done.ran);
+}
+
+/// The game's pause and the host's clock kept in step, `agreed` the pause both stood at when last agreed. The game's flag
+/// is the world's (`CClientExoApp::SetPaused` 0x005D6740, which the modes' enters and leaves, the scripts and the player's
+/// own toggle call): a change of it since is the clock's to follow. Otherwise a change of the clock (a host's own pause)
+/// is asked of the world, whose training mode refuses an unpause, and the clock goes back.
+pub(crate) fn agree_on_pause(world: &mut paragon_core::world::World, clock: &mut Time<Virtual>, agreed: &mut bool) {
+    if world.paused() != *agreed {
+        if world.paused() {
+            clock.pause();
+        } else {
+            clock.unpause();
+        }
+    } else if clock.is_paused() != *agreed && !world.set_paused(clock.is_paused()) {
+        clock.pause();
+    }
+    *agreed = world.paused();
 }
 
 /// The scripts a dispatch ran, traced (PARAGON_SCRIPT_TRACE's lines) and their failures logged.

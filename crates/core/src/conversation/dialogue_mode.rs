@@ -6,11 +6,11 @@
 //! conversation, which the conversation's walk ([`crate::conversation::walk`]) calls back into as it shows a line.
 //!
 //! What happens, in order:
-//! 1. **The request taken** ([`DialogueMode::take_request`], `GameModeDialog::AcceptData` 0x0068FDA0 inside the controller's
-//!    take): the file opened, the start probed. Refused (no start line, or an ambient one), the start line is played there,
-//!    so an ambient one becomes a bark, and the mode is not entered; the conversation is not deleted, so its end action does
-//!    not run (0x0068FE22, 0x00640DDC). Accepted, the mode is entered and its enter plays the start line
-//!    (`GameModeDialog::Enter` 0x0068FE40).
+//! 1. **The request taken** ([`DialogueMode::accept`], `GameModeDialog::AcceptData` 0x0068FDA0 inside the controller's
+//!    take, through [`DialogueHost`]): the file opened, the start probed. Refused (no start line, or an ambient one), the
+//!    start line is played there, so an ambient one becomes a bark, and the mode is not entered; the conversation is not
+//!    deleted, so its end action does not run (0x0068FE22, 0x00640DDC). Accepted, the switch enters the mode and its enter
+//!    plays the start line ([`DialogueMode::enter`], `GameModeDialog::Enter` 0x0068FE40).
 //! 2. **Each line shown** ([`show_line`], `ShowLine` 0x0068E250): the journal's line, and for a line with no cut the speaker
 //!    and the camera partner made participants and the module told event 86; the host plays the voice and reports its
 //!    length, from which the line's timer runs.
@@ -18,8 +18,9 @@
 //!    down; a lone continue queued once the voice has finished; the timer run down, the replies offered at 0.
 //! 4. **A reply** ([`DialogueMode::select`] and [`DialogueMode::skip`], the two messages): queued for the next update, which
 //!    takes it (`TakeReply` 0x0068D8F0): journalled, then the walk's `Advance` and the next line played.
-//! 5. **The end** ([`DialogueMode::close`]): the mode marked finished and left, its leave deleting the conversation (its end
-//!    action, its participants given back). A dialogue that reaches an ambient line is handed to the bark manager instead,
+//! 5. **The end** ([`DialogueMode::close`]): the mode marked finished, the conversation held until the controller's next
+//!    update leaves the mode, whose leave deletes it ([`DialogueMode::leave`]: its end action, its participants given
+//!    back). A dialogue that reaches an ambient line is handed to the bark manager instead,
 //!    the mode finished without the end action ([`DialogueMode::hand_to_barks`]).
 
 use super::ambient::AmbientDialogs;
@@ -214,6 +215,12 @@ pub enum SkipDialog {
 pub struct DialogueMode {
     /// The active conversation (+0x1C8).
     conversation: Option<Conversation>,
+    /// The conversation `AcceptData` (0x0068FDA0) took and the enter has not yet made the active one (the mode's
+    /// `pendingConversation`, moved by `Enter` 0x0068FE40), with its force byte.
+    accepted: Option<(Conversation, bool)>,
+    /// The conversation that ended and that the mode holds until its leave deletes it (`GameModeDialog::Leave`
+    /// 0x006910D0): off the screen, its participants still frozen, its end action not yet run.
+    ended: Option<Conversation>,
     screen: Screen,
 }
 
@@ -221,6 +228,11 @@ impl DialogueMode {
     /// Whether a conversation is on screen.
     pub fn is_playing(&self) -> bool {
         self.conversation.is_some()
+    }
+
+    /// Whether the mode holds a conversation: on screen, or ended and waiting for the mode's leave.
+    pub fn holds_conversation(&self) -> bool {
+        self.conversation.is_some() || self.ended.is_some()
     }
 
     pub fn conversation(&self) -> Option<&Conversation> {
@@ -419,25 +431,24 @@ impl DialogueMode {
         self.offering(held) && !self.screen.lockout.locked()
     }
 
-    /// `AcceptData` (0x0068FDA0), then the controller's switch and `Enter` (0x0068FE40), for the request the controller's take
-    /// hands over: the file opened (`GameModeDialogData::Create` 0x0068CEE0, `Open` 0x007EF310), the start probed
-    /// (`Conversation::Start` 0x007F2210, or the line `open_at` names, the remote control's), and then:
+    /// `AcceptData` (0x0068FDA0), asked by the controller's take before the old mode is left: the file opened
+    /// (`GameModeDialogData::Create` 0x0068CEE0, `Open` 0x007EF310), the start probed (`Conversation::Start` 0x007F2210, or
+    /// the line `open_at` names, the remote control's), and then:
     /// - refused and not forced: the start line played where there is one, so an ambient start line becomes a bark
-    ///   (`PlayStartLine` 0x007F2370 from 0x0068FDF1); the mode is not entered; the conversation is not deleted, so its end
-    ///   action does not run (0x0068FE22, the parcel alone freed at 0x00640DDC);
-    /// - accepted, or forced (a slideshow's, 0x0068FDE3): the mode entered (the take's switch), its participants from now
-    ///   frozen, and the start line played under mode 4 (`PlayStartLine` at 0x0068FE81); a start line that does not play
-    ///   finishes the mode at once (0x0068FEB2) and its leave deletes the conversation.
-    pub fn take_request(
+    ///   (`PlayStartLine` 0x007F2370 from 0x0068FDF1); the conversation is not deleted, so its end action does not run
+    ///   (0x0068FE22, the parcel alone freed at 0x00640DDC); the take drops the request;
+    /// - accepted, or forced (a slideshow's, 0x0068FDE3): held for the mode's enter ([`Self::enter`]).
+    ///
+    /// Answers whether the request was accepted.
+    pub fn accept(
         &mut self,
         talk: &mut Talk<'_>,
         barks: &mut AmbientDialogs,
         request: ConversationRequest,
         open_at: Option<u32>,
-    ) -> Taken {
+    ) -> bool {
         let Some(file) = talk.files.open(&request.file) else {
-            talk.world.refuse_conversation();
-            return Taken::DoesNotOpen;
+            return false;
         };
         let mut conversation = Conversation::open(file, request.owner, request.other);
         let accepted = match open_at {
@@ -445,16 +456,23 @@ impl DialogueMode {
             None => conversation.start(talk),
         };
         if !accepted && !request.forced {
-            talk.world.refuse_conversation();
-            let played = conversation.play_start_line(talk, None, barks);
-            if let Played::BecameBark { line } = played {
+            if let Played::BecameBark { line } = conversation.play_start_line(talk, None, barks) {
                 barks.start_ambient(talk, conversation, line);
-                return Taken::Bark;
             }
-            return Taken::Refused;
+            return false;
         }
-        talk.world.enter_conversation();
-        self.screen.forced = request.forced;
+        self.accepted = Some((conversation, request.forced));
+        true
+    }
+
+    /// `Enter` (0x0068FE40), the conversation's part, the mode already 4: the accepted conversation made the active one,
+    /// its participants from now frozen, and its start line played (`PlayStartLine` at 0x0068FE81); a start line that
+    /// does not play finishes the mode (0x0068FEB2), and the leave at the next update deletes the conversation.
+    pub fn enter(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs) {
+        let Some((mut conversation, forced)) = self.accepted.take() else {
+            return;
+        };
+        self.screen.forced = forced;
         self.screen.reset();
         self.screen.cancel_fade.enter();
         conversation.freeze_participants(talk.world);
@@ -462,36 +480,10 @@ impl DialogueMode {
         self.play_and_settle(talk, barks, |conversation, talk, screen, barks| {
             conversation.play_start_line(talk, Some(screen), barks)
         });
-        if self.conversation.is_some() {
-            Taken::Entered
-        } else {
-            Taken::Ended
-        }
     }
 
-    /// Every request the controller's take has handed over, taken in turn while no conversation is on screen; first a
-    /// slideshow a script asked for (`ScriptCommand::BEGINSLIDESHOW` 0x0065DC30: `Create(-1, -1, name, 1)`, filed forced and
-    /// owned by no one).
-    pub fn take_requests(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs, open_at: &mut Option<u32>) {
-        if let Some(file) = talk.world.interface.slideshow.take() {
-            talk.world.ask_conversation(ConversationRequest {
-                owner: OBJECT_INVALID,
-                other: OBJECT_INVALID,
-                tag: String::new(),
-                file,
-                forced: true,
-            });
-        }
-        while self.conversation.is_none() {
-            let Some(request) = talk.world.conversation.take() else {
-                break;
-            };
-            self.take_request(talk, barks, request, open_at.take());
-        }
-    }
-
-    /// A walk step played on the active conversation, then what it came to: going on, ended (the mode finished and left,
-    /// the conversation deleted), or turned into a bark (handed to the bark manager).
+    /// A walk step played on the active conversation, then what it came to: going on, ended (the mode finished, the
+    /// conversation held for its leave), or turned into a bark (handed to the bark manager).
     fn play_and_settle(
         &mut self,
         talk: &mut Talk<'_>,
@@ -510,54 +502,65 @@ impl DialogueMode {
 
     /// The dialogue reached an ambient line: `GameModeDialog::EndConversation` (0x0068F640, from
     /// `LeaveDialogueMode(true)` 0x007EED70) lets the conversation go without deleting it (finished, the state reset), and the
-    /// bark manager takes it (`StartAmbient` 0x006FF9E0), playing the rest of the line. The mode is left with no conversation
-    /// to delete, so no end action runs.
+    /// bark manager takes it (`StartAmbient` 0x006FF9E0), playing the rest of the line. The mode is left at the next update
+    /// with no conversation to delete, so no end action runs.
     pub fn hand_to_barks(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs, line: u32) {
         let Some(conversation) = self.conversation.take() else {
             return;
         };
         self.screen.reset();
         talk.world.mark_dialogue_finished();
-        talk.world.switch_mode_now();
         barks.start_ambient(talk, conversation, line);
     }
 
-    /// The dialogue gone: `GameModeDialog::MarkFinished` (0x0068D810) and the controller's switch, whose leave
-    /// (`GameModeDialog::Leave` 0x006910D0) deletes the conversation (`~Conversation` 0x007F0F50: its end action, its
-    /// participants given back) after the hostiles' reactivation and before the next mode's enter and its event 60. The exe
-    /// makes the switch at the head of the controller's next update (0x00641F9A); it is made here in the call, the same order
-    /// inside the leave, because the host reads the open conversation through the frame. A conversation the mode no longer
-    /// holds as mode 4 (a screen took the mode) is deleted here all the same.
+    /// The dialogue gone: `GameModeDialog::MarkFinished` (0x0068D810). The conversation leaves the screen and the mode holds
+    /// it until the controller's next update (0x00641F9A) leaves the mode, whose leave (`GameModeDialog::Leave` 0x006910D0)
+    /// deletes it ([`Self::leave`]: `~Conversation` 0x007F0F50, its end action, its participants given back) after the
+    /// hostiles' reactivation and before the next mode's enter and its event 60. A conversation the mode no longer holds
+    /// as mode 4 (a screen took the mode) is deleted now.
     pub fn close(&mut self, talk: &mut Talk<'_>) {
         let Some(conversation) = self.conversation.take() else {
             return;
         };
         self.screen.reset();
-        let mut leave = Deletion {
-            conversation: Some(conversation),
-            scripts: &mut *talk.scripts,
-            files: talk.files,
-        };
         if talk.world.mark_dialogue_finished() {
-            talk.world.switch_mode_now_with(&mut leave);
+            self.ended = Some(conversation);
+        } else {
+            conversation.end(talk);
         }
-        leave.delete_conversation(talk.world);
     }
 
-    /// A dialogue stopped without its end (an area transition, a load): the mode marked finished and left, its participants
-    /// given back inside the leave, no end action run.
+    /// The dialogue mode's leave deleting its conversation (`GameModeDialog::Leave` 0x006910D0, `~Conversation`
+    /// 0x007F0F50), as the controller's switch calls it ([`FrameHost::delete_conversation`]): the conversation that ended,
+    /// its end action run; nothing where the mode holds none (a conversation handed to the barks).
+    pub fn leave(&mut self, talk: &mut Talk<'_>) {
+        if let Some(conversation) = self.ended.take() {
+            conversation.end(talk);
+        }
+    }
+
+    /// A dialogue stopped for a load (an area transition, a saved game's load): the mode marked finished and left now,
+    /// its participants given back inside the leave and no end action run; a conversation that had ended and waits for
+    /// the leave is deleted there with its end action.
     pub fn stop(&mut self, world: &mut World, scripts: &mut dyn Scripts, files: &dyn Files) {
-        let Some(mut conversation) = self.conversation.take() else {
-            return;
-        };
-        self.screen.reset();
-        world.leave_dialogue_with(|w| {
-            conversation.let_go(&mut Talk {
-                world: w,
-                scripts,
-                files,
-            })
-        });
+        if let Some(mut conversation) = self.conversation.take() {
+            self.screen.reset();
+            world.leave_dialogue_with(|w| {
+                conversation.let_go(&mut Talk {
+                    world: w,
+                    scripts,
+                    files,
+                })
+            });
+        } else if let Some(conversation) = self.ended.take() {
+            world.leave_dialogue_with(|w| {
+                conversation.end(&mut Talk {
+                    world: w,
+                    scripts,
+                    files,
+                })
+            });
+        }
     }
 
     /// `HandleMessage_SelectResponseMessage` (0x0068D050, which the interface's model forwards to,
@@ -741,38 +744,43 @@ impl DialogueMode {
     }
 }
 
-/// What taking a request came to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Taken {
-    /// The file does not open: no name, no resource, or no conversation header.
-    DoesNotOpen,
-    /// `AcceptData` refused it: no start line; the mode not entered, no end action.
-    Refused,
-    /// Refused because its start line is ambient: it plays as a bark.
-    Bark,
-    /// The mode entered and the start line shown.
-    Entered,
-    /// The mode entered and left at once: the start line did not play, or the walk ended or turned into a bark on the way.
-    Ended,
+/// The dialogue mode's parts the controller's switch calls on ([`FrameHost`]): the conversation's acceptance inside the
+/// take (`AcceptData` 0x0068FDA0), its start line in the enter (0x0068FE40) and its deletion in the leave (0x006910D0),
+/// each with the script machine and the files the conversation runs with.
+pub struct DialogueHost<'a> {
+    pub mode: &'a mut DialogueMode,
+    pub barks: &'a mut AmbientDialogs,
+    pub scripts: &'a mut dyn Scripts,
+    pub files: &'a dyn Files,
+    /// The line the remote control asks the next conversation accepted to open at, used once.
+    pub open_at: Option<u32>,
 }
 
-/// The dialogue mode's leave deleting its conversation (`GameModeDialog::Leave` 0x006910D0, `~Conversation` 0x007F0F50), as
-/// the controller's switch calls it ([`FrameHost::delete_conversation`]); deleted once.
-struct Deletion<'a> {
-    conversation: Option<Conversation>,
-    scripts: &'a mut dyn Scripts,
-    files: &'a dyn Files,
-}
+impl FrameHost for DialogueHost<'_> {
+    fn accept_conversation(&mut self, world: &mut World, request: ConversationRequest) -> bool {
+        let mut talk = Talk {
+            world,
+            scripts: &mut *self.scripts,
+            files: self.files,
+        };
+        self.mode.accept(&mut talk, self.barks, request, self.open_at.take())
+    }
 
-impl FrameHost for Deletion<'_> {
+    fn enter_dialogue(&mut self, world: &mut World) {
+        let mut talk = Talk {
+            world,
+            scripts: &mut *self.scripts,
+            files: self.files,
+        };
+        self.mode.enter(&mut talk, self.barks);
+    }
+
     fn delete_conversation(&mut self, world: &mut World) {
-        if let Some(conversation) = self.conversation.take() {
-            conversation.end(&mut Talk {
-                world,
-                scripts: &mut *self.scripts,
-                files: self.files,
-            });
-        }
+        self.mode.leave(&mut Talk {
+            world,
+            scripts: &mut *self.scripts,
+            files: self.files,
+        });
     }
 }
 

@@ -269,11 +269,17 @@ impl CharGenMode {
     /// The enter (0x00719540): the finished byte cleared before anything else (0x0071956A), the input group activated, whether
     /// the game was paused remembered (0x00719602) before its own `SetPaused(1)` (0x00719610), the selected character the
     /// controlled one (0x00719641), the one full-screen screen shown (`ShowOnlyFullScreen` 0x00611740, 0x00719652 or 0x0071965B),
-    /// for creation the animation manager unpaused (0x0071966D), the camera's collision off (0x00719675). The host makes the
-    /// effects ([`CharGenEnter`]) with `paused` the game's pause as the enter finds it.
+    /// for creation the animation manager unpaused (0x0071966D), the camera's collision off (0x00719675). The world's part is
+    /// the mode's enter in the switch ([`crate::game_modes::enter_leave`]), with `paused` the game's pause as the enter
+    /// finds it; the host's is [`game_mode_char_gen_entered`].
     pub fn enter(&mut self, paused: bool) -> CharGenEnter {
         self.was_paused = paused;
         self.finished = false;
+        self.entered()
+    }
+
+    /// What the enter asks of the host, by the level-up byte (+0x84): the screen, the input group, the animations' unpause.
+    pub fn entered(&self) -> CharGenEnter {
         CharGenEnter {
             screen: if self.level_up { 0x2E } else { 1 },
             input_group: if self.level_up {
@@ -304,32 +310,21 @@ impl CharGenMode {
     }
 }
 
-/// `GameModeCharGen::Enter` (0x00719540) as the world and the GUI tree take it, after the controller's switch has cleared
-/// the finished byte: the mode's [`CharGenMode::enter`] with `paused` the game's pause as the enter finds it, then its own
-/// `SetPaused(1, 0)` (0x00719610), which stops the world clocks and with them the animation manager (`SetWorldClocksStopped`
-/// 0x005D5540); the screens' creature the controlled one (`SetSelectedChar` 0x0060C830 at 0x00719641); for creation the
-/// animation manager unpaused (slot 0x14, 0x0071966D). The game's pause itself, the screen's show, the input group and the
-/// camera are the host's, from the answer.
+/// `GameModeCharGen::Enter` (0x00719540), the GUI tree's part, once the controller's switch has entered the mode (the
+/// pause and the animations are the switch's, [`crate::game_modes::enter_leave`]): the screens' creature the controlled
+/// one (`SetSelectedChar` 0x0060C830 at 0x00719641). The screen's show, the input group and the camera are the host's,
+/// from the answer.
 ///
 /// Not made: the JZ at 0x00719623 past the creature and the screen where the GUI system (the app's +0x158) is null, which
 /// lives as long as the app and which `StartCharGen` (0x0066B0E0), the mode's one way in, has itself just asked for scene
 /// 0x2E (0x0066B32B); the -1 at 0x00719634 for a null app, which 0x0071961B has just read through; and `GetParty`
 /// (0x00719625), whose answer `GetControlledCreatureId` writes over at 0x00719639 before anything reads it.
-pub fn game_mode_char_gen_enter(
-    world: &mut crate::world::World,
-    tree: &mut super::tree::Tree,
-    paused: bool,
-) -> CharGenEnter {
-    let enter = world.interface.chargen.enter(paused);
-    world.set_world_clocks_stopped(true);
-    if enter.unpause_animations {
-        world.interface.animation_pause.set_paused(false);
-    }
+pub fn game_mode_char_gen_entered(world: &crate::world::World, tree: &mut super::tree::Tree) -> CharGenEnter {
     tree.set_selected_char(Some(crate::game::party::selection::controlled(world)));
-    enter
+    world.interface.chargen.entered()
 }
 
-/// The party picker's opening and closing (`GameModePartyPicker::Update` 0x0076C720), per frame.
+// The party picker's opening and closing (`GameModePartyPicker::Update` 0x0076C720), per frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PartyPickerPhase {
     /// The mode is opening (+0xA0): the entries are not yet built.
@@ -1063,13 +1058,21 @@ mod tests {
         }
     }
 
+    /// Character creation entered as the game enters it: the mode asked for and the controller's update.
+    fn enter_char_gen(w: &mut crate::world::World) {
+        w.set_game_mode(GameMode::CharGen, false);
+        w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::CharGen);
+    }
+
     /// `SetPaused(1, 0)` at 0x00719610 for both kinds: the world clocks stop, and with them the animation manager
     /// (`SetWorldClocksStopped` 0x005D5540), which the level-up leaves paused.
     #[test]
     fn game_mode_char_gen_enter_0x00719540_pauses_the_game() {
-        let (mut w, mut tree, _) = char_gen_world(true);
+        let (mut w, _, _) = char_gen_world(true);
         assert!(!w.interface.animation_pause.paused());
-        game_mode_char_gen_enter(&mut w, &mut tree, false);
+        enter_char_gen(&mut w);
+        assert!(w.paused());
         assert!(w.interface.animation_pause.paused());
         // The clocks are stopped: stopping them again hands nothing on.
         w.interface.animation_pause.set_paused(false);
@@ -1082,7 +1085,8 @@ mod tests {
     fn game_mode_char_gen_enter_0x00719540_selects_the_controlled_creature() {
         for level_up in [false, true] {
             let (mut w, mut tree, hero) = char_gen_world(level_up);
-            game_mode_char_gen_enter(&mut w, &mut tree, false);
+            enter_char_gen(&mut w);
+            game_mode_char_gen_entered(&w, &mut tree);
             assert_eq!(tree.selected_char, Some(hero));
         }
     }
@@ -1091,7 +1095,8 @@ mod tests {
     #[test]
     fn game_mode_char_gen_enter_0x00719540_the_level_up_shows_its_screen_and_keeps_animations_paused() {
         let (mut w, mut tree, _) = char_gen_world(true);
-        let enter = game_mode_char_gen_enter(&mut w, &mut tree, false);
+        enter_char_gen(&mut w);
+        let enter = game_mode_char_gen_entered(&w, &mut tree);
         assert_eq!(enter.screen, 0x2E);
         assert!(!enter.unpause_animations);
         assert!(w.interface.animation_pause.paused());
@@ -1102,10 +1107,12 @@ mod tests {
     #[test]
     fn game_mode_char_gen_enter_0x00719540_creation_shows_its_screen_and_unpauses_animations() {
         let (mut w, mut tree, _) = char_gen_world(false);
-        let enter = game_mode_char_gen_enter(&mut w, &mut tree, false);
+        enter_char_gen(&mut w);
+        let enter = game_mode_char_gen_entered(&w, &mut tree);
         assert_eq!(enter.screen, 1);
         assert!(enter.unpause_animations);
         assert!(!w.interface.animation_pause.paused());
+        assert!(w.paused(), "the game stays paused");
     }
 
     /// Entered over a game already paused, `SetPaused(1, 0)` returns at its head (0x005D677A) with the clocks stopped and
@@ -1114,10 +1121,10 @@ mod tests {
     #[test]
     fn game_mode_char_gen_enter_0x00719540_creation_unpauses_animations_over_a_pause_it_found() {
         for level_up in [false, true] {
-            let (mut w, mut tree, _) = char_gen_world(level_up);
-            w.set_world_clocks_stopped(true);
+            let (mut w, _, _) = char_gen_world(level_up);
+            assert!(w.set_paused(true));
             assert!(w.interface.animation_pause.paused());
-            game_mode_char_gen_enter(&mut w, &mut tree, true);
+            enter_char_gen(&mut w);
             assert_eq!(w.interface.animation_pause.paused(), level_up);
             assert!(w.interface.chargen.was_paused);
         }

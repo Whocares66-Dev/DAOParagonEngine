@@ -39,15 +39,10 @@ use paragon_core::gui::panels::party::PickerView;
 /// The picker's enter, run where the controller's update has taken the request ShowPartyPickerMessage filed (0x007183A0: only
 /// `SetGameMode(12, 0, 0)`, CALL 0x007183B1; `World::tick`, CALL 0x00641F9A): the mode is 12 and was not last frame. From
 /// GameModeGUI the switch was that mode's leave first (0x007188C0): every full-screen screen popped
-/// ([`crate::ui::gui::pop_full_screens`]) and the game unpaused unless it was paused when the screens came
-/// (+0x94); then the picker's enter (0x0076CF40), which pauses nothing: game mode 12 with the cover scene up. The module's
-/// PARTYPICKER_INIT is run and the screen put up over the party as it stands by [`open_step`].
-pub(crate) fn open(
-    tree: Res<SharedTree>,
-    world: Res<ScriptWorld>,
-    mut time: ResMut<Time<Virtual>>,
-    mut last: Local<GameMode>,
-) {
+/// ([`crate::ui::gui::pop_full_screens`]), the game's unpause being the leave's own in core; then the picker's enter
+/// (0x0076CF40), which pauses nothing: game mode 12 with the cover scene up. The module's PARTYPICKER_INIT is run and the
+/// screen put up over the party as it stands by [`open_step`].
+pub(crate) fn open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Local<GameMode>) {
     let mode = world.0.game_mode_controller.mode();
     let entered = mode == GameMode::PartyPicker && *last != mode;
     *last = mode;
@@ -56,9 +51,6 @@ pub(crate) fn open(
     }
     if world.0.game_mode_controller.previous_mode() == GameMode::Gui {
         tree.0.lock().unwrap().pop_full_screens();
-        if !world.0.interface.gui_was_paused {
-            time.unpause();
-        }
     }
     // `GameModePartyPicker::Enter` (0x0076CF40): the cover scene 0x22 shown (`ShowScene`, slot 0x34, CALL at 0x0076D156) and the
     // mode opening (+0xA0 set); the entries are built when the update's wait for the cover ends ([`open_step`]).

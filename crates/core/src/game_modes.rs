@@ -3,6 +3,7 @@
 pub mod chargen;
 #[cfg(test)]
 mod contract_tests;
+pub mod enter_leave;
 pub mod game_mode_controller;
 pub mod game_mode_explore;
 pub mod game_mode_loading;

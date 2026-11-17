@@ -14,8 +14,6 @@ impl World {
         // case begins the loading state.
         self.set_load_kind(kind);
         self.game_mode_controller.clear_requests();
-        self.conversation = None;
-        self.conversation_taken = false;
         self.cutscenes_asked.clear();
         self.set_game_mode(GameMode::Loading, true);
     }

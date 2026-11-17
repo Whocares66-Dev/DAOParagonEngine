@@ -244,13 +244,15 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
 }
 
 /// A load or a transition that has run its area events (AREALOAD_SPECIAL, PRELOADEXIT and POSTLOADEXIT, 40 to 43)
-/// leaves the loading mode (the engine's loading state ends when the area's POSTLOADEXIT has been handled). The game is
-/// in that mode from the load's start until then, and `SetPosition` keeps a position as given in it (0x006B5EF0 skips
-/// the snap).
+/// finishes the loading mode (the engine's loading state ends when the area's POSTLOADEXIT has been handled), with the
+/// base request Explore, forced (`AreaLoadSteps` 0x006C8EF0: `SetGameMode(0, 1, 0)` at 0x006C8F91); the controller's next
+/// update leaves it for what was queued meanwhile, else Explore. The game is in that mode from the load's start until
+/// then, and `SetPosition` keeps a position as given in it (0x006B5EF0 skips the snap).
 pub fn end_loading(mut world: ResMut<crate::scripting::ScriptWorld>) {
     let w = &mut world.0;
     // (A save's loading mode, kind 3, is left by the save itself: saving.rs.)
     if w.game_mode_controller.mode() == GameMode::Loading
+        && !w.mode_finished()
         && w.interface.loading_kind != 3
         && !(38..=43).any(|kind| w.has_queued(kind))
     {
@@ -258,8 +260,7 @@ pub fn end_loading(mut world: ResMut<crate::scripting::ScriptWorld>) {
         w.set_loading_lod();
         w.set_game_mode(GameMode::Explore, true);
         w.mark_loading_finished();
-        w.switch_mode_now();
-        info!("load: the area's load events have run, game mode 9 left");
+        info!("load: the area's load events have run, game mode 9 finished");
     }
 }
 

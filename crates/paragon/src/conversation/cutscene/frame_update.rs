@@ -161,6 +161,7 @@ pub(super) fn update(
             finish(
                 &mut commands,
                 done,
+                &mut cutscenes.finished,
                 &mut world,
                 &install.0,
                 &mut cache,
@@ -493,6 +494,7 @@ pub(super) fn update(
         finish(
             &mut commands,
             done,
+            &mut cutscenes.finished,
             &mut world,
             &install.0,
             &mut cache,

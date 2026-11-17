@@ -28,7 +28,7 @@ impl World {
     /// `ClientAIMaster::Update` runs only where `GameModeController::Update` (0x00641F90) runs the world (the mode's slot +0x48),
     /// and while paused only its paused branch (`UpdateObjectsPaused` 0x0064A100, no slot 0x160).
     pub fn client_secs(&self, id: u32, frame_secs: f32) -> Option<f32> {
-        if !self.game_mode_controller.runs_world() || self.held || self.paused {
+        if !self.world_runs() {
             return None;
         }
         let listed = self.objects.get(&id).is_some_and(|o| o.scene.listed());
@@ -40,7 +40,7 @@ impl World {
     /// conversation's `frozen` participant is NOT held here: the AIMaster's `CCCreature::Update` skips it, the client update
     /// (`ClientAIMaster::Update` 0x0064A2D0's loop over the listed objects) does not.
     pub fn client_update_held(&self) -> bool {
-        !self.game_mode_controller.runs_world() || self.held || self.paused
+        !self.world_runs()
     }
 
     /// The seconds `ClientAIMaster::Update` (0x0064A2D0) updates the projectile manager with this frame (app +0x104, slot

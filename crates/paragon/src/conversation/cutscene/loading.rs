@@ -34,7 +34,7 @@ pub(super) fn read_cut(install: &daolib_sys::Index, stem: &str) -> daolib_sys::R
 /// (`GameModeCutsceneData::Create` 0x00692150), so a cut that fails to load, or needs an area when none is current, asks for
 /// none and nothing happens (no event 60, #367 review 3.4); one that loads asks for mode 5 (`World::load_cutscene`), taken by
 /// the controller's next update, or on the stack behind the mode playing.
-fn take_asked(world: &mut paragon_core::world::World, install: &daolib_sys::Index, area_shown: bool) {
+pub(crate) fn take_asked(world: &mut paragon_core::world::World, install: &daolib_sys::Index, area_shown: bool) {
     for (name, pairs) in std::mem::take(&mut world.cutscenes_asked) {
         let stem = name.strip_suffix(".cut").unwrap_or(&name);
         let bytes = install.read(&format!("{stem}.cut")).ok();
@@ -89,9 +89,7 @@ pub(crate) fn load(
         Ok(c) => c,
         Err(e) => {
             warn!("cutscene {stem}: {e}");
-            world
-                .0
-                .finish_cutscene(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+            world.0.mark_cutscene_finished();
             return;
         }
     };
@@ -143,40 +141,47 @@ pub(crate) fn load(
     cutscenes.playing = Some(playing);
 }
 
-/// A script's cut at its end (`GameModeCutscene::Update` 0x00692C60 answering false): the mode marked finished and left in
-/// the controller's switch (core's `World::finish_cutscene`), whose leave runs [`CutsceneEnd`].
+/// A script's cut at its end (`GameModeCutscene::Update` 0x00692C60 answering false): the mode marked finished
+/// (`MarkFinished` 0x00691F40) and the player held in `finished` until the controller's next update leaves the mode, whose
+/// leave runs [`CutsceneEnd`] ([`crate::conversation::mode_host::ModeHost`]). Where the mode is no longer 5 there is no
+/// leave to come, and the cut is ended now.
 pub(super) fn finish(
     commands: &mut Commands,
     playing: Playing,
+    finished: &mut Option<Playing>,
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     area_shown: bool,
 ) {
-    let mut end = CutsceneEnd {
+    if world.0.mark_cutscene_finished() {
+        *finished = Some(playing);
+        return;
+    }
+    CutsceneEnd {
         commands,
         playing: Some(playing),
         install,
         cache,
         talks,
         area_shown,
-    };
-    world.0.finish_cutscene(&mut end);
+    }
+    .end_cutscene(&mut world.0);
 }
 
 /// `GameModeCutscene::Leave` (0x00692450) from the player's teardown to its end script, as the controller's switch calls it
 /// ([`FrameHost::end_cutscene`]): the mode still 5 and the world held, each bound creature placed and released in turn
 /// (`ReleaseObjectFromScene` 0x007F2800, core's `release_look_at`, its clip for `settle`), then the end script run on no
 /// object (`CVirtualMachine::RunScript(script, -1, 0, -1)` at 0x006925E9). A LoadCutscene the script makes is read now,
-/// so its request is on the stack for the switch's second take, with no explore between (one event 60).
-struct CutsceneEnd<'a, 'w, 's> {
-    commands: &'a mut Commands<'w, 's>,
-    playing: Option<Playing>,
-    install: &'a daolib_sys::Index,
-    cache: &'a mut ScriptCache,
-    talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
-    area_shown: bool,
+/// so its request is on the queue for the switch's second take, with no explore between (one event 60).
+pub(crate) struct CutsceneEnd<'a, 'w, 's> {
+    pub commands: &'a mut Commands<'w, 's>,
+    pub playing: Option<Playing>,
+    pub install: &'a daolib_sys::Index,
+    pub cache: &'a mut ScriptCache,
+    pub talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
+    pub area_shown: bool,
 }
 
 impl FrameHost for CutsceneEnd<'_, '_, '_> {

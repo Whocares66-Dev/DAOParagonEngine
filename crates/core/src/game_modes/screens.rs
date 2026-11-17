@@ -368,35 +368,6 @@ pub fn mode_saving(mode: GameMode) -> Option<bool> {
     }
 }
 
-/// What dialogue mode does with the game's pause (`GameModeDialog::Enter` 0x0068FE40, `Leave` 0x006910D0): the enter keeps the
-/// pause byte (the mode's +0x235, the app's +0xD8) and unpauses (`CClientExoApp::SetPaused(0)`), the leave pauses again if the
-/// byte was set. The host's clock is the pause, so a host system asks [`DialogPause::step`] each frame with the mode and
-/// whether the clock is paused, and sets the clock to the answer.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DialogPause {
-    in_dialog: bool,
-    was_paused: bool,
-}
-
-impl DialogPause {
-    /// The clock's new state, if the mode's enter or leave changes it.
-    pub fn step(&mut self, mode: GameMode, paused: bool) -> Option<bool> {
-        let dialog = mode == GameMode::Dialog;
-        match (self.in_dialog, dialog) {
-            (false, true) => {
-                self.in_dialog = true;
-                self.was_paused = paused;
-                paused.then_some(false)
-            }
-            (true, false) => {
-                self.in_dialog = false;
-                (self.was_paused && !paused).then_some(true)
-            }
-            _ => None,
-        }
-    }
-}
-
 /// Captured's OK (`GameModeDead::HandleMessage_DeathResurrectPartyMessage`, 0x0076E400): DEATH_RES_PARTY (0x3D at
 /// 0x0076E48D) queued with no delay (`AddEventDeltaTime(0, 0, …)` 0x0064ACE0 at 0x0076E4A3), creator and target the module
 /// (0x0076E48B, 0x0076E48C), object 0 the controlled creature (`GetControlledCreature` 0x00694990 → 0x005D5CC0: the
@@ -1153,20 +1124,6 @@ mod tests {
             (e.objects, e.ints, e.strings),
             (vec![owner], vec![1, 2], vec!["Barkspawn".to_owned()])
         );
-    }
-
-    /// A conversation plays unpaused and a game that was paused when it began is paused again when it ends
-    /// (`GameModeDialog::Enter` 0x0068FE40 keeps the pause and unpauses, `Leave` 0x006910D0 pauses again): a game that was
-    /// running is left running.
-    #[test]
-    fn a_conversation_unpauses_the_game_and_gives_the_pause_back() {
-        let mut p = DialogPause::default();
-        assert_eq!(p.step(GameMode::Explore, true), None);
-        assert_eq!(p.step(GameMode::Dialog, true), Some(false));
-        assert_eq!(p.step(GameMode::Dialog, false), None);
-        assert_eq!(p.step(GameMode::Explore, false), Some(true));
-        assert_eq!(p.step(GameMode::Dialog, false), None);
-        assert_eq!(p.step(GameMode::Explore, false), None);
     }
 
     /// A dead scene: the death mode, the hero controlled.

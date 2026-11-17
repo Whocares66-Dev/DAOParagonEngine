@@ -86,14 +86,13 @@ impl SaveWorker {
 
     /// Step 11, once the host has written the save: no save is being written any more, the loading mode is finished and the
     /// controller goes back to its base mode, the mode the save was asked from (`SetLoadKind(0)`, `SetGameMode` with the
-    /// controller's base request, 0x005D5E90). The game's unpause (`SetPaused(0, 0)`, whatever the pause was before) is
-    /// the host's clock.
+    /// controller's base request, 0x005D5E90), which the controller's next update enters. The game's unpause
+    /// (`SetPaused(0, 0)`, whatever the pause was before) is the host's clock.
     pub fn finish(self, world: &mut World) {
         world.save_marks.save_written();
         let base = world.game_mode_controller.base_request_mode();
         world.set_game_mode(base, true);
         world.mark_loading_finished();
-        world.switch_mode_now();
     }
 }
 

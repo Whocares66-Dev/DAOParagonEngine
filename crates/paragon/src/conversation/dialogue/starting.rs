@@ -1,8 +1,7 @@
 //! A conversation started: the entry's acts, the speakers arriving, the key that talks.
 
 use crate::conversation::dialogue::StartConversation;
-use crate::conversation::dialogue::barks::Barks;
-use crate::conversation::dialogue::open_conversation::{Dialogue, OpenAt, take_requests};
+use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::conversation::dialogue::rules_host::TalkWorld;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
@@ -61,15 +60,14 @@ pub(super) fn entry_acts(
 }
 
 /// The dialogue mode's entry: the conversations asked for this frame filed with the game mode controller (`SetGameMode(4,
-/// 1, data)`, `World::ask_conversation`), then each request the controller's take hands over taken (core's
-/// `DialogueMode::take_requests`: `AcceptData` 0x0068FDA0 and `Enter` 0x0068FE40, the start line played under mode 4), and
-/// the steps of `BeginConversation` (0x006913E0) that move creatures passed on.
+/// 1, data)`, `World::ask_conversation`), a script's slideshow with them (`World::ask_slideshow`), for the controller's
+/// next update to take (`AcceptData` 0x0068FDA0 and `Enter` 0x0068FE40, the start line played under mode 4:
+/// [`crate::conversation::mode_host::ModeHost`]); and the steps of `BeginConversation` (0x006913E0) that move creatures,
+/// which the last enter made, passed on.
 pub(super) fn start(
     mut starts: MessageReader<StartConversation>,
     mut talk: TalkWorld,
     mut dialogue: ResMut<Dialogue>,
-    mut barks: ResMut<Barks>,
-    mut open_at: ResMut<OpenAt>,
     mut entry: MessageWriter<EntryAct>,
 ) {
     for s in starts.read() {
@@ -81,7 +79,7 @@ pub(super) fn start(
             forced: s.forced,
         });
     }
-    take_requests(&mut talk, &mut dialogue, &mut barks, &mut open_at.0);
+    talk.world.0.ask_slideshow();
     for (object, step) in dialogue.mode.take_entry_acts() {
         entry.write(EntryAct { object, step });
     }

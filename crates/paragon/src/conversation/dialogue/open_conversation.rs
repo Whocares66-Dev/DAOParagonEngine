@@ -2,7 +2,7 @@
 //! install's own reading of its file, whose lines' cuts and pictures the cutscene and the movie read.
 
 use crate::conversation::dialogue::StartConversation;
-use crate::conversation::dialogue::rules_host::{InstallFiles, Installed, TalkWorld};
+use crate::conversation::dialogue::rules_host::{InstallFiles, Installed};
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::vector::ToCore;
@@ -16,7 +16,7 @@ use paragon_core::conversation::participants::{Participants, Released};
 /// The dialogue mode: core's, and the install's reading of the active conversation's file.
 #[derive(Resource, Default)]
 pub struct Dialogue {
-    pub(super) mode: DialogueMode,
+    pub(crate) mode: DialogueMode,
     /// The active conversation's file as the install parsed it, by name: its lines' cuts, stages and pictures.
     source: Option<(String, Conversation)>,
     /// The owner's tag, as the remote control's view names the speaker of an owner's line.
@@ -39,6 +39,15 @@ impl Dialogue {
             .map(|c| (name, c));
     }
 
+    /// The conversation the dialogue mode's enter has just made the active one followed: the install's reading of its
+    /// file and its owner's tag.
+    pub(crate) fn follow_conversation(&mut self, world: &paragon_core::world::World, install: &daolib_sys::Index) {
+        self.follow_source(install);
+        if let Some(owner) = self.owner() {
+            self.owner_tag = world.get(owner).map(|o| o.tag.clone()).unwrap_or_default();
+        }
+    }
+
     fn source_line(&self, line: u32) -> Option<&ConversationLine> {
         self.source
             .as_ref()
@@ -49,7 +58,7 @@ impl Dialogue {
     /// Ends the conversation playing without its end (an area transition takes the party away, a load or the start menu
     /// replaces the world): its participants given back, the mode left, no end action run (core's `DialogueMode::stop`).
     pub fn stop(&mut self, world: &mut World) {
-        if !self.mode.is_playing() {
+        if !self.mode.holds_conversation() {
             return;
         }
         let install = world.resource::<crate::world::level::Install>().0.clone();
@@ -318,7 +327,7 @@ pub(crate) struct ReplyWorld<'w> {
     talk: Option<TalkWorldParts<'w>>,
 }
 
-/// [`TalkWorld`]'s resources, each optional: an app with no install plays no conversation.
+/// [`crate::conversation::dialogue::rules_host::TalkWorld`]'s resources, each optional: an app with no install plays no conversation.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct TalkWorldParts<'w> {
     install: Option<Res<'w, crate::world::level::Install>>,
@@ -353,21 +362,5 @@ impl ReplyWorld<'_> {
             scripts: &mut scripts,
             files: &files,
         }))
-    }
-}
-
-/// The dialogue's take of the requests the controller handed over (`AcceptData` and `Enter`, core's
-/// `DialogueMode::take_requests`): run by the mode's entry.
-pub(super) fn take_requests(
-    talk: &mut TalkWorld<'_>,
-    dialogue: &mut Dialogue,
-    barks: &mut crate::conversation::dialogue::barks::Barks,
-    open_at: &mut Option<u32>,
-) {
-    let (mode, ambient) = (&mut dialogue.mode, &mut barks.0);
-    talk.talk(|talk| mode.take_requests(talk, ambient, open_at));
-    dialogue.follow_source(&talk.install.0);
-    if let Some(owner) = dialogue.owner() {
-        dialogue.owner_tag = talk.world.0.get(owner).map(|o| o.tag.clone()).unwrap_or_default();
     }
 }

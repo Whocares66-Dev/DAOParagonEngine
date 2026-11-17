@@ -11,8 +11,9 @@
 //!    ([`CutsceneMode::take_request`]), stops the controlled creature, binds the actors and starts the player.
 //! 3. Each frame the player is updated with the frame clock's seconds (`Update` 0x00692C60); a skip goes to the next skip
 //!    marker or ends the cut ([`CutsceneMode::skip`]); a spoken line sets the subtitle and its voice's end clears it.
-//! 4. When the player's update answers false the mode is finished (`MarkFinished` 0x00691F40) and the controller's switch
-//!    leaves it ([`crate::world::World::finish_cutscene`]): the subtitle cleared, then inside the leave the player torn down
+//! 4. When the player's update answers false the mode is finished (`MarkFinished` 0x00691F40,
+//!    [`crate::world::World::mark_cutscene_finished`]) and the controller's next update leaves it
+//!    ([`crate::game_modes::enter_leave`]): the subtitle cleared, then inside the leave the player torn down
 //!    and the end script run with the mode still 5 and the world held (the host's [`FrameHost::end_cutscene`]), then the
 //!    clocks let go and the next mode entered.
 //!
@@ -20,8 +21,6 @@
 //! player's step's.
 
 use crate::conversation::cutscene::cutscene_player::CutscenePlayer;
-use crate::game_modes::game_mode_controller::FrameHost;
-use crate::world::World;
 
 /// A cut a script asked for, as the request's data carries it (`GameModeCutsceneData`, +4 the player): the resource's
 /// name and LoadCutscene's pairs of an actor's tag and the object that plays it, bound as the cut loads
@@ -133,22 +132,6 @@ impl CutsceneMode {
             player.skip_to_end();
             CutsceneSkip::ToEnd
         }
-    }
-}
-
-impl World {
-    /// The cutscene mode finished (`MarkFinished` 0x00691F40) and its switch made in the call: the leave (0x00692450) runs
-    /// the host's [`FrameHost::end_cutscene`] (the player torn down, the end script) with the mode still 5 and the world
-    /// held, then lets the clocks go, and the take enters the next mode, a request the end script filed included. The exe
-    /// makes the switch at the head of the controller's next update (0x00641F9A); it is made here in the call, in the same
-    /// order inside the leave, as a conversation's close makes the dialogue mode's
-    /// ([`crate::conversation::dialogue_mode::DialogueMode::close`]). Where the mode is no longer 5 the host's end runs
-    /// all the same, once (a host's end takes its player).
-    pub fn finish_cutscene(&mut self, host: &mut dyn FrameHost) {
-        if self.mark_cutscene_finished() {
-            self.switch_mode_now_with(host);
-        }
-        host.end_cutscene(self);
     }
 }
 

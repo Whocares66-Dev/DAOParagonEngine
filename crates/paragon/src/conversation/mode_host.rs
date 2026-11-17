@@ -1,0 +1,132 @@
+//! The modes' parts the app holds, handed to the controller's update at the head of the world's frame
+//! (`GameModeController::Update` 0x00641F90, [`crate::scripting::run_scripts`]): the dialogue mode's conversation (its
+//! acceptance, its start line, its deletion, core's `DialogueHost`) and the cutscene mode's player (its teardown and
+//! end script, [`CutsceneEnd`]). A cut a conversation's end action or a cut's end script loads is read inside the leave,
+//! so its request is on the queue for the switch's second take.
+
+use crate::conversation::cutscene::Cutscenes;
+use crate::conversation::cutscene::loading::{CutsceneEnd, take_asked};
+use crate::conversation::dialogue::open_conversation::Dialogue;
+use crate::conversation::dialogue::rules_host::{InstallFiles, Installed};
+use crate::conversation::dialogue::talks::Talks;
+use crate::scripting::ScriptCache;
+use bevy::prelude::*;
+use paragon_core::conversation::ambient::AmbientDialogs;
+use paragon_core::conversation::dialogue_mode::DialogueHost;
+use paragon_core::game_modes::game_mode_controller::FrameHost;
+use paragon_core::gui::ConversationRequest;
+use paragon_core::world::World;
+
+/// The resources the mode host is made of, as the frame's head ([`crate::scripting::run_scripts`]) takes them. An app
+/// without the conversations' plugins (a test of the scripts alone) has none, and its update runs with no host parts.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct ModeParts<'w, 's> {
+    commands: Commands<'w, 's>,
+    dialogue: Option<ResMut<'w, Dialogue>>,
+    barks: Option<ResMut<'w, crate::conversation::dialogue::barks::Barks>>,
+    open_at: Option<ResMut<'w, crate::conversation::dialogue::open_conversation::OpenAt>>,
+    cutscenes: Option<ResMut<'w, Cutscenes>>,
+    shown: Option<Res<'w, crate::world::level::AreaToShow>>,
+}
+
+impl ModeParts<'_, '_> {
+    /// The controller's one switch of the frame (`GameModeController::Update` 0x00641F90, the CALL to `SwitchMode` at
+    /// 0x00641F9A), the app's mode parts its host.
+    pub(crate) fn update_game_mode(
+        &mut self,
+        world: &mut World,
+        install: &daolib_sys::Index,
+        cache: &mut ScriptCache,
+        talks: Option<&Talks>,
+    ) {
+        let (Some(dialogue), Some(barks), Some(open_at), Some(cutscenes)) = (
+            self.dialogue.as_deref_mut(),
+            self.barks.as_deref_mut(),
+            self.open_at.as_deref_mut(),
+            self.cutscenes.as_deref_mut(),
+        ) else {
+            world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+            return;
+        };
+        let no_talks = Talks::default();
+        let mut host = ModeHost {
+            commands: &mut self.commands,
+            install,
+            cache,
+            talks: talks.unwrap_or(&no_talks),
+            dialogue,
+            barks: &mut barks.0,
+            open_at: &mut open_at.0,
+            cutscenes,
+            area_shown: self.shown.as_ref().is_some_and(|s| s.0.is_some()),
+        };
+        world.update_game_mode(&mut host);
+    }
+}
+
+/// What the controller's switch calls on in the app ([`FrameHost`]).
+pub(crate) struct ModeHost<'a, 'w, 's> {
+    pub commands: &'a mut Commands<'w, 's>,
+    pub install: &'a daolib_sys::Index,
+    pub cache: &'a mut ScriptCache,
+    pub talks: &'a Talks,
+    pub dialogue: &'a mut Dialogue,
+    pub barks: &'a mut AmbientDialogs,
+    /// The line the remote control asks the next conversation accepted to open at.
+    pub open_at: &'a mut Option<u32>,
+    pub cutscenes: &'a mut Cutscenes,
+    pub area_shown: bool,
+}
+
+impl ModeHost<'_, '_, '_> {
+    /// `rule` run on the dialogue mode's host part over the install's scripts and files.
+    fn dialogue<R>(&mut self, rule: impl FnOnce(&mut DialogueHost<'_>) -> R) -> R {
+        let mut scripts = Installed {
+            install: self.install,
+            cache: &mut *self.cache,
+            talks: Some(self.talks),
+        };
+        let files = InstallFiles {
+            install: self.install,
+            talks: self.talks,
+        };
+        let mut host = DialogueHost {
+            mode: &mut self.dialogue.mode,
+            barks: &mut *self.barks,
+            scripts: &mut scripts,
+            files: &files,
+            open_at: self.open_at.take(),
+        };
+        let answer = rule(&mut host);
+        *self.open_at = host.open_at;
+        answer
+    }
+}
+
+impl FrameHost for ModeHost<'_, '_, '_> {
+    fn accept_conversation(&mut self, world: &mut World, request: ConversationRequest) -> bool {
+        self.dialogue(|host| host.accept_conversation(world, request))
+    }
+
+    fn enter_dialogue(&mut self, world: &mut World) {
+        self.dialogue(|host| host.enter_dialogue(world));
+        self.dialogue.follow_conversation(world, self.install);
+    }
+
+    fn delete_conversation(&mut self, world: &mut World) {
+        self.dialogue(|host| host.delete_conversation(world));
+        take_asked(world, self.install, self.area_shown);
+    }
+
+    fn end_cutscene(&mut self, world: &mut World) {
+        CutsceneEnd {
+            commands: &mut *self.commands,
+            playing: self.cutscenes.finished.take(),
+            install: self.install,
+            cache: &mut *self.cache,
+            talks: Some(self.talks),
+            area_shown: self.area_shown,
+        }
+        .end_cutscene(world);
+    }
+}

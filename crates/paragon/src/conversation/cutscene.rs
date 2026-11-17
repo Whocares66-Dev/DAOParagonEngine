@@ -241,6 +241,9 @@ pub enum CutsceneSound {
 #[derive(Resource, Default)]
 pub struct Cutscenes {
     pub playing: Option<Playing>,
+    /// A script's cut at its end, held until the controller's next update leaves the cutscene mode, whose leave tears it
+    /// down and runs its end script (`GameModeCutscene::Leave` 0x00692450: [`crate::conversation::mode_host::ModeHost`]).
+    pub(crate) finished: Option<Playing>,
     pub skip: bool,
 }
 

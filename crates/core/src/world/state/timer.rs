@@ -300,11 +300,12 @@ impl World {
     /// as the world timer's +0x58 hold freezes its time (0x00A35DE0, read through 0x00A35AF0); the frame goes on, and
     /// with it the play time, which GetPlayTime reads off the frame's clock (`g_eclipseGame`+0xB4, DAOLib
     /// dev/script_commands/item_prop.md, GetPlayTime), not the world timer. Let go, `now` goes on from where it stood.
-    pub fn tick(&mut self, elapsed: f64) {
+    ///
+    /// The exe advances the clock at the head of `CClientExoApp::FrameUpdate` (0x005D7560, `EC::WorldTimer::Advance`
+    /// 0x00A35A10) and then runs the controller's update (0x00641F90), whose switch comes first: the app's frame makes the
+    /// two calls itself, this one then [`Self::update_game_mode`] with the host that holds the modes' parts.
+    pub fn advance_clock(&mut self, elapsed: f64) {
         self.step += 1;
-        // The controller's update takes a waiting request first (`GameModeController::Update` 0x00641F90, the CALL to `SwitchMode`
-        // 0x00641D30 at 0x00641F9A), before the world's pass.
-        self.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
         if self.held {
             let behind = elapsed - self.now;
             self.play_zero -= behind - self.held_for;
@@ -312,6 +313,14 @@ impl World {
         } else {
             self.now = elapsed - self.held_for;
         }
+    }
+
+    /// A frame of a world whose modes hold nothing outside it (no conversation, no cut's player: tests and tools): the
+    /// clock advanced ([`Self::advance_clock`]), then the controller's switch with no host
+    /// (`GameModeController::Update` 0x00641F90, the CALL to `SwitchMode` 0x00641D30 at 0x00641F9A).
+    pub fn tick(&mut self, elapsed: f64) {
+        self.advance_clock(elapsed);
+        self.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
     }
 
     /// The world held or let go by a script's cutscene: its enter (0x00692980) stops the world clocks
@@ -1984,7 +1993,6 @@ mod tests {
         crate::world::state::tests_support::ask_conversation(&mut w);
         assert!(w.world_held());
         w.leave_cutscene();
-        w.enter_conversation(); // the host accepts the conversation the take handed it
         assert_eq!(w.game_mode_controller.mode(), GameMode::Dialog);
         assert!(!w.world_held());
     }
