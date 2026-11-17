@@ -86,7 +86,6 @@ fn stopped_clocks_update_no_object_and_deliver_no_queued_event() {
 /// once inside `SwitchMode` (0x00641F72), has been delivered, and an event a script queued with no delay
 /// (`AddEventDeltaTime(0, 0, ...)` 0x0064ACE0) still waits.
 #[test]
-#[ignore = "closed by the reshape: run-this-event-now gets one owner, so a delivery at once never sits on the queue and a paused frame makes it without draining what the exe queued"]
 fn a_paused_frame_makes_the_delivery_at_once_and_keeps_what_was_queued() {
     let mut w = World::default();
     let hero = w.hero();
