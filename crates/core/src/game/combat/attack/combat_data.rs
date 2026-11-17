@@ -8,9 +8,9 @@ use crate::scripting::value::OBJECT_INVALID;
 /// (0x007C3840, read 2026-11-06) drops the oldest once a push leaves more than 5.
 pub(crate) const KEPT_EFFECTS: usize = 5;
 
-/// One hand's record of an attack, as `SetAttackResult` leaves it: the result (`COMBAT_RESULT_*`,
-/// 0 for no attack with the hand), the target (the attack command's object 0), and the id of its
-/// damage effect (0 for a miss, which keeps none).
+/// One hand's record of an attack, as `SetAttackResult` leaves it: the result (`COMBAT_RESULT_*`, 0 for no attack with
+/// the hand), the target (the attack command's object 0), and the id of its damage effect (-1 for none: a miss keeps the
+/// effect id the record held).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hand {
     pub result: i32,
@@ -20,9 +20,9 @@ pub struct Hand {
 }
 
 impl Hand {
-    /// A hand's record as every command's end leaves it (`Commands::EndShared` 0x00746900, 0x00746A97-0x00746AB5): result 0,
-    /// target and effect -1, so a later impact frame raises nothing (DAOLib dev/TURN_BASED.md, "A soft ClearAllCommands
-    /// mid-swing").
+    /// A hand's record holding no attack: result 0, target and effect -1. `AttackRecordList::Get` (0x00697220) makes a
+    /// record so on its first use (0x0069725B-0x00697261), and every command's end leaves both hands so
+    /// (`Commands::EndShared` 0x00746900, 0x00746A97-0x00746AB5), so an impact that comes after raises nothing.
     pub const RESET: Hand = Hand {
         result: 0,
         target: OBJECT_INVALID,
@@ -31,12 +31,9 @@ impl Hand {
 }
 
 impl Default for Hand {
+    /// The record as it is made on first use, the same as a command's end leaves it ([`Hand::RESET`]).
     fn default() -> Self {
-        Self {
-            result: 0,
-            target: OBJECT_INVALID,
-            effect: 0,
-        }
+        Self::RESET
     }
 }
 
@@ -128,12 +125,20 @@ mod tests {
         );
     }
 
-    /// `AttackRecordList::Get` (0x00697220) makes a hand's record on first read with result 0 and target -1
-    /// (0x0069725B-0x00697261): an unwritten off hand holds no attack.
+    /// `AttackRecordList::Get` (0x00697220) makes a hand's record on first read with result 0, target and effect -1
+    /// (0x0069725B-0x00697261): an unwritten hand holds no attack and no effect, as a command's end leaves it.
     #[test]
-    fn unwritten_off_hand_record_holds_no_attack() {
+    fn an_unwritten_hand_holds_no_attack_and_no_effect() {
         let record = AttackRecord::default();
-        assert_eq!((record.hands[1].result, record.hands[1].target), (0, OBJECT_INVALID));
+        assert_eq!(
+            record.hands,
+            [Hand {
+                result: 0,
+                target: OBJECT_INVALID,
+                effect: -1
+            }; 2]
+        );
+        assert_eq!(record.hands, [Hand::RESET; 2]);
     }
 
     /// `CCCombatData::FindImpactEffect` (0x007C36E0): the kept effect whose own id (+0x20) is the one asked for is found

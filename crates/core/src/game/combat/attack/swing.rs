@@ -508,8 +508,8 @@ mod tests {
     fn pending_reads_back_the_results() {
         let (mut world, mut scripts, attacker, target) = fight(1, RESULT_MISS);
         let swing = pending(&mut world, &mut scripts, attacker, target).unwrap();
-        // The hit keeps its effect under the effect's own id (0x0065DE40: +0x20), the miss none; both aimed at the command's
-        // target.
+        // The hit keeps its effect under the effect's own id (0x0065DE40: +0x20); the miss writes none and keeps the -1 its
+        // record was made with (0x00697220); both aimed at the command's target.
         let kept_id = swing.hands[0].effect;
         assert!(kept_id > 0);
         assert_eq!((swing.hands[0].result, swing.hands[0].target), (1, target));
@@ -518,7 +518,7 @@ mod tests {
             Hand {
                 result: RESULT_MISS,
                 target,
-                effect: 0
+                effect: -1
             }
         );
         assert_eq!(swing.duration, Some(1.25));
