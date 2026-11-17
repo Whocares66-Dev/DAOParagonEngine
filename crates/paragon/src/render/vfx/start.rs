@@ -634,8 +634,7 @@ pub(crate) fn start_effects(
             let located = object == area;
             let graphics_placed = drawn.contains_key(&object);
             if !located
-                && (!o.active
-                    || !paragon_core::game::effects::s_effects_holder_create_visual(&world.0, object, graphics_placed))
+                && (!o.active || !paragon_core::game::effects::draws_its_visuals(&world.0, object, graphics_placed))
             {
                 return;
             }
@@ -692,7 +691,7 @@ pub(crate) fn start_effects(
             let level = paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(
                 &world.0, target,
             )) as i32; // 0x007A00DA
-            let refused = !paragon_core::game::effects::should_start_effect_visual(e.duration_type, level); // CALL 0x007A00DA
+            let refused = !paragon_core::game::effects::near_enough_to_show(e.duration_type, level); // CALL 0x007A00DA
             if refused {
                 return None;
             }

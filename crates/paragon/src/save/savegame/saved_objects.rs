@@ -1883,12 +1883,12 @@ mod tests {
             },
             ..saved_effect()
         };
-        assert!(effect_of(&saved).is_held_or_non_visual_effect());
+        assert!(effect_of(&saved).keeps_its_duration());
         let unheld = SavedEffect {
             kind: TYPE_VISUAL_EFFECT,
             ..saved_effect()
         };
-        assert!(!effect_of(&unheld).is_held_or_non_visual_effect());
+        assert!(!effect_of(&unheld).keeps_its_duration());
     }
 
     /// The same list is the one a save writes (`CDataArrays::WriteToSave` 0x00A5AA60 writes +0xC as the set's bools, and

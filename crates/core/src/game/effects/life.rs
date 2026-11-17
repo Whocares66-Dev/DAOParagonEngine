@@ -291,7 +291,7 @@ impl Functions<'_> {
     fn apply_paralysis(&mut self, holder: u32, e: &mut EffectData) -> Applied {
         e.flags = PARALYZE_FLAGS;
         e.priority = PARALYZE_PRIORITY;
-        self.start_effect_visual(holder, e);
+        visuals::make_named(self.world, holder, e);
         self.execute_effect(holder, e);
         Applied::Stands
     }
@@ -332,7 +332,7 @@ impl Functions<'_> {
         if events && !self.raise_effect_event(EVENT_APPLY, holder, e) {
             e.invalid = true;
         }
-        self.start_effect_visual(holder, e);
+        visuals::make_named(self.world, holder, e);
     }
 
     /// Ends a holder's valid effect of an id, as a script's RemoveEffect does. One not there, or already ended, is left

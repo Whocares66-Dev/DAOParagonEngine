@@ -80,7 +80,7 @@ pub fn impact_only(seconds: [f32; DONE]) -> bool {
 const INSTANT: i32 = 1;
 
 /// What FitDurationToVisual (0x0079FA70, once the effect has started; AgeEffect 0x007A0B10) makes of an effect's duration
-/// for its visual, for an effect `EffectData::is_held_or_non_visual_effect` (0x0079F380) answers false of: instant with a duration clip, or
+/// for its visual, for an effect `EffectData::keeps_its_duration` (0x0079F380) answers false of: instant with a duration clip, or
 /// lasting with an impact only, it becomes temporary, for the impact and duration clips; temporary, it ends the
 /// cessation's length early, an impact-only one no later than its clips. None: unchanged.
 pub fn fitted_duration(seconds: [f32; DONE], duration_type: i32, duration: f32) -> Option<(i32, f32)> {
@@ -1264,16 +1264,16 @@ mod tests {
             kind: crate::game::effects::TYPE_VISUAL_EFFECT,
             ..crate::game::effects::EffectData::default()
         };
-        assert!(!visual.is_held_or_non_visual_effect());
+        assert!(!visual.keeps_its_duration());
         let mut held = visual.clone();
         held.marks = vec![0; crate::game::effects::HELD + 1];
         held.marks[crate::game::effects::HELD] = 1;
-        assert!(held.is_held_or_non_visual_effect());
+        assert!(held.keeps_its_duration());
         let other = crate::game::effects::EffectData {
             kind: crate::game::effects::TYPE_VISUAL_EFFECT + 1,
             ..crate::game::effects::EffectData::default()
         };
-        assert!(other.is_held_or_non_visual_effect());
+        assert!(other.keeps_its_duration());
     }
 
     /// How near two blended floats must be: the exe's mean is x87 arithmetic, the port's f32.

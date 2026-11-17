@@ -39,8 +39,8 @@ pub(crate) mod totals;
 pub mod visuals;
 pub(crate) use visuals::stop_all_effect_visuals;
 pub use visuals::{
-    HELD, INSTANT_VISUAL_LAST_LEVEL, Visual, held_pictures, s_effects_holder_create_visual, select_top_effect_visual,
-    should_start_effect_visual, start_held_visual_effect,
+    HELD, INSTANT_VISUAL_LAST_LEVEL, Visual, covering_visual, draws_its_visuals, held_pictures, near_enough_to_show,
+    start_held_visual_effect,
 };
 
 pub mod holder;

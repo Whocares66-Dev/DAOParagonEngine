@@ -50,15 +50,14 @@ pub(crate) fn remote_materials(
         .collect();
     list.sort_by_key(|c| c.key.map_or(i32::MAX, |k| k.1));
     let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-    // The holder's choice (core's `select_top_effect_visual`, 0x0079F7A0) for the effect of this key, its flag `applying`;
+    // The holder's choice (core's `covering_visual`, 0x0079F7A0) for the effect of this key, its flag `applying`;
     // an effect its holder no longer lists is not applied.
     let choose = |(holder, id): (u32, i32), applying: bool| {
         let effect = world.0.get(holder).and_then(|o| o.effects.valid_of(id));
         if applying && effect.is_none() {
             return None;
         }
-        paragon_core::game::effects::select_top_effect_visual(&data, &world.0, holder, effect, applying)
-            .map(|top| (holder, top))
+        paragon_core::game::effects::covering_visual(&data, &world.0, holder, effect, applying).map(|top| (holder, top))
     };
     // Whether any material of the owner takes a remote material's decal (`mml_tRMPDecal`, 0x004FF330): every character
     // material does, as `set` below lays it on each.

@@ -630,14 +630,14 @@ impl Functions<'_> {
             && self.world.get(made).is_some_and(|o| o.aoe.is_some())
         {
             if area.is_some() {
-                self.start_effect_visual(holder, e); // CALL 0x0079FC10 at 0x007A0348
+                crate::game::effects::visuals::make_named(self.world, holder, e); // CALL 0x0079FC10 at 0x007A0348
             }
             return 3;
         }
         let Some(area) = area else {
             return if events { 1 } else { 3 };
         };
-        self.start_effect_visual(holder, e); // CALL 0x0079FC10 at 0x007A0396
+        crate::game::effects::visuals::make_named(self.world, holder, e); // CALL 0x0079FC10 at 0x007A0396
         let row = e.ints.first().copied().unwrap_or(0);
         let (mut a, tag) = AoeData::shaped(self.data, row);
         // The effect's creator stays when no object has that id (a destroyed caster); only one found that is not a CCObject

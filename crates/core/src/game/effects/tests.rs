@@ -5352,18 +5352,12 @@ fn resume_effects_0x006978f0_applies_before_it_queues() {
 /// `EffectsHolder::ShouldStartEffectVisual` (0x007C4A60): only an INSTANT effect on a holder above model level 2 is refused.
 #[test]
 fn should_start_effect_visual_refuses_an_instant_above_level_2() {
-    assert!(should_start_effect_visual(DURATION_INSTANT, INSTANT_VISUAL_LAST_LEVEL));
-    assert!(!should_start_effect_visual(
-        DURATION_INSTANT,
-        INSTANT_VISUAL_LAST_LEVEL + 1
-    ));
+    assert!(near_enough_to_show(DURATION_INSTANT, INSTANT_VISUAL_LAST_LEVEL));
+    assert!(!near_enough_to_show(DURATION_INSTANT, INSTANT_VISUAL_LAST_LEVEL + 1));
     // A model-less holder answers -1 (0x00695DE0).
-    assert!(should_start_effect_visual(DURATION_INSTANT, -1));
+    assert!(near_enough_to_show(DURATION_INSTANT, -1));
     // Any other duration type is never refused.
-    assert!(should_start_effect_visual(
-        DURATION_TEMPORARY,
-        INSTANT_VISUAL_LAST_LEVEL + 1
-    ));
+    assert!(near_enough_to_show(DURATION_TEMPORARY, INSTANT_VISUAL_LAST_LEVEL + 1));
 }
 
 /// Fixture: a visual row `StartEffectVisual`'s tests carry in engine int 2.
@@ -6313,7 +6307,7 @@ fn listed_effect(world: &World, holder: u32, id: i32) -> EffectData {
 fn select_top_effect_visual_0x0079f7a0_a_holder_with_no_list_chooses_nothing() {
     let world = World::default();
     let data = priorities(&[(5, 10)]);
-    assert_eq!(select_top_effect_visual(&data, &world, 9_999, None, false), None);
+    assert_eq!(covering_visual(&data, &world, 9_999, None, false), None);
 }
 
 /// 0x0079F7E8: `VfxIs` 0 with expected byte 1: an effect whose engine int 2 is 0 is no candidate, whatever row 0's Priority.
@@ -6325,7 +6319,7 @@ fn select_top_effect_visual_0x0079f7a0_passes_over_an_effect_without_a_visual_ro
         &mut world,
         vec![top_candidate(FIRST_ID, 0), top_candidate(SECOND_ID, 5)],
     );
-    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), Some(SECOND_ID));
+    assert_eq!(covering_visual(&data, &world, c, None, false), Some(SECOND_ID));
 }
 
 /// 0x0079F80B: `InvalidWordIs` 0 required: an invalid effect still listed is no candidate.
@@ -6336,7 +6330,7 @@ fn select_top_effect_visual_0x0079f7a0_passes_over_an_invalid_effect() {
     let mut invalid = top_candidate(FIRST_ID, 9);
     invalid.invalid = true;
     let c = listing(&mut world, vec![invalid, top_candidate(SECOND_ID, 5)]);
-    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), Some(SECOND_ID));
+    assert_eq!(covering_visual(&data, &world, c, None, false), Some(SECOND_ID));
 }
 
 /// 0x0079F82D..0x0079F84E: flag clear, the effect given is passed over by its id (`IdIs`, expected byte 1), the highest
@@ -6350,11 +6344,8 @@ fn select_top_effect_visual_0x0079f7a0_flag_clear_passes_over_the_effect_given()
         vec![top_candidate(FIRST_ID, 9), top_candidate(SECOND_ID, 5)],
     );
     let given = listed_effect(&world, c, FIRST_ID);
-    assert_eq!(
-        select_top_effect_visual(&data, &world, c, Some(&given), false),
-        Some(SECOND_ID)
-    );
-    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), Some(FIRST_ID));
+    assert_eq!(covering_visual(&data, &world, c, Some(&given), false), Some(SECOND_ID));
+    assert_eq!(covering_visual(&data, &world, c, None, false), Some(FIRST_ID));
 }
 
 /// 0x0079F86C..0x0079F883: flag set, the baseline is the given effect's own Priority: it and its equals and lowers are not
@@ -6372,11 +6363,11 @@ fn select_top_effect_visual_0x0079f7a0_flag_set_takes_the_effects_priority_as_ba
         ],
     );
     let given = listed_effect(&world, c, FIRST_ID);
-    assert_eq!(select_top_effect_visual(&data, &world, c, Some(&given), true), None);
+    assert_eq!(covering_visual(&data, &world, c, Some(&given), true), None);
     world.get_mut(c).unwrap().effects.push(top_candidate(4, 6));
-    assert_eq!(select_top_effect_visual(&data, &world, c, Some(&given), true), Some(4));
+    assert_eq!(covering_visual(&data, &world, c, Some(&given), true), Some(4));
     // Without the flag the same effects choose from 0, the given one passed over.
-    assert_eq!(select_top_effect_visual(&data, &world, c, Some(&given), false), Some(4));
+    assert_eq!(covering_visual(&data, &world, c, Some(&given), false), Some(4));
 }
 
 /// 0x0079F7D4: flag clear or no effect, the baseline is 0: a Priority of 0 or below is never chosen.
@@ -6388,10 +6379,10 @@ fn select_top_effect_visual_0x0079f7a0_a_priority_of_0_or_below_is_never_chosen(
         &mut world,
         vec![top_candidate(FIRST_ID, 5), top_candidate(SECOND_ID, 6)],
     );
-    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), None);
-    assert_eq!(select_top_effect_visual(&data, &world, c, None, true), None);
+    assert_eq!(covering_visual(&data, &world, c, None, false), None);
+    assert_eq!(covering_visual(&data, &world, c, None, true), None);
     let given = listed_effect(&world, c, FIRST_ID);
-    assert_eq!(select_top_effect_visual(&data, &world, c, Some(&given), false), None);
+    assert_eq!(covering_visual(&data, &world, c, Some(&given), false), None);
 }
 
 /// 0x0079F8A8..0x0079F8B3: the Priority is vfx_base's of the row in engine int 2, not the script's int 0; a row the table
@@ -6406,9 +6397,9 @@ fn select_top_effect_visual_0x0079f7a0_ranks_by_the_priority_of_engine_int_2() {
         &mut world,
         vec![script_row_high, top_candidate(SECOND_ID, 6), top_candidate(3, 77)],
     );
-    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), Some(SECOND_ID));
+    assert_eq!(covering_visual(&data, &world, c, None, false), Some(SECOND_ID));
     let lacking = listing(&mut world, vec![top_candidate(FIRST_ID, 77)]);
-    assert_eq!(select_top_effect_visual(&data, &world, lacking, None, false), None);
+    assert_eq!(covering_visual(&data, &world, lacking, None, false), None);
 }
 
 /// `JLE` at 0x0079F8BD: the highest is chosen, the first of equals in list order.
@@ -6424,7 +6415,7 @@ fn select_top_effect_visual_0x0079f7a0_chooses_the_first_of_the_highest() {
             top_candidate(FIRST_ID, 5),
         ],
     );
-    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), Some(SECOND_ID));
+    assert_eq!(covering_visual(&data, &world, c, None, false), Some(SECOND_ID));
 }
 
 /// 0x0079F8D2 with 0x0079ECB4: the top whose visual is not made (+0x74 -1) lays nothing, and still keeps a lower one from
@@ -6436,7 +6427,7 @@ fn select_top_effect_visual_0x0079f7a0_a_top_without_its_visual_lays_nothing() {
     let mut stopped = top_candidate(FIRST_ID, 9);
     stopped.visual = crate::game::effects::Visual::None;
     let c = listing(&mut world, vec![stopped, top_candidate(SECOND_ID, 5)]);
-    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), None);
+    assert_eq!(covering_visual(&data, &world, c, None, false), None);
 }
 
 /// JZ at 0x0079F8D0: with no candidate above the baseline nothing is chosen, so nothing is laid.
@@ -6445,11 +6436,11 @@ fn select_top_effect_visual_0x0079f7a0_no_candidate_chooses_nothing() {
     let mut world = World::default();
     let data = priorities(&[(5, 500)]);
     let empty = listing(&mut world, Vec::new());
-    assert_eq!(select_top_effect_visual(&data, &world, empty, None, false), None);
+    assert_eq!(covering_visual(&data, &world, empty, None, false), None);
     let c = listing(&mut world, vec![top_candidate(FIRST_ID, 5)]);
     let given = listed_effect(&world, c, FIRST_ID);
-    assert_eq!(select_top_effect_visual(&data, &world, c, Some(&given), false), None);
-    assert_eq!(select_top_effect_visual(&data, &world, c, Some(&given), true), None);
+    assert_eq!(covering_visual(&data, &world, c, Some(&given), false), None);
+    assert_eq!(covering_visual(&data, &world, c, Some(&given), true), None);
 }
 
 /// `RemoveVisualEffect` (0x007A0150) puts the handle to -1 (0x007A017E), then chooses with the flag clear (0x007A0185): the
@@ -6462,14 +6453,14 @@ fn select_top_effect_visual_0x0079f7a0_after_remove_visual_effect_chooses_the_ne
     let c = creature(&mut world, "");
     hold_visual(&mut world, c, FIRST_ID);
     world.get_mut(c).unwrap().effects.push(top_candidate(SECOND_ID, 5));
-    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), Some(FIRST_ID));
+    assert_eq!(covering_visual(&data, &world, c, None, false), Some(FIRST_ID));
     super::visuals::stop(&mut world, c, FIRST_ID);
     let removed = listed_effect(&world, c, FIRST_ID);
     assert_eq!(
-        select_top_effect_visual(&data, &world, c, Some(&removed), false),
+        covering_visual(&data, &world, c, Some(&removed), false),
         Some(SECOND_ID)
     );
-    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), None);
+    assert_eq!(covering_visual(&data, &world, c, None, false), None);
 }
 
 /// Fixture: a visual effect whose engine flag [`HELD`] is `value`.
@@ -6482,17 +6473,14 @@ fn visual_flagged(value: i32) -> EffectData {
 /// `IsHeldOrNonVisualEffect` (0x0079F380): a visual effect whose engine flag 5 is 1 is held (0x0079F3A0 to 0x0079F3A7).
 #[test]
 fn is_held_or_non_visual_effect_0x0079f380_a_visual_effect_with_flag_5_set_is_held() {
-    assert!(visual_flagged(1).is_held_or_non_visual_effect());
+    assert!(visual_flagged(1).keeps_its_duration());
 }
 
 /// 0x0079F392 `CMP EAX,1; SETZ`: flag 5 of any value but 1 is not held, so the visual effect answers false (0x0079F3A2).
 #[test]
 fn is_held_or_non_visual_effect_0x0079f380_flag_5_other_than_one_is_not_held() {
     for value in [0, 2, 5, -1] {
-        assert!(
-            !visual_flagged(value).is_held_or_non_visual_effect(),
-            "flag 5 of {value}"
-        );
+        assert!(!visual_flagged(value).keeps_its_duration(), "flag 5 of {value}");
     }
 }
 
@@ -6501,9 +6489,9 @@ fn is_held_or_non_visual_effect_0x0079f380_flag_5_other_than_one_is_not_held() {
 #[test]
 fn is_held_or_non_visual_effect_0x0079f380_a_flag_never_set_reads_zero() {
     let mut e = held(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0, 5, 1);
-    assert!(!e.is_held_or_non_visual_effect(), "no flags at all");
+    assert!(!e.keeps_its_duration(), "no flags at all");
     e.marks = vec![1; HELD];
-    assert!(!e.is_held_or_non_visual_effect(), "flags 0 to 4 set, 5 past the end");
+    assert!(!e.keeps_its_duration(), "flags 0 to 4 set, 5 past the end");
 }
 
 /// 0x0079F39C: an effect of any type but 4 answers true, whatever its flag 5 holds.
@@ -6513,10 +6501,10 @@ fn is_held_or_non_visual_effect_0x0079f380_any_other_type_answers_true() {
         for value in [0, 1] {
             let mut e = visual_flagged(value);
             e.kind = kind;
-            assert!(e.is_held_or_non_visual_effect(), "type {kind}, flag 5 of {value}");
+            assert!(e.keeps_its_duration(), "type {kind}, flag 5 of {value}");
         }
         let bare = held(kind, DURATION_TEMPORARY, 0, 5, 1);
-        assert!(bare.is_held_or_non_visual_effect(), "type {kind} with no flags");
+        assert!(bare.keeps_its_duration(), "type {kind} with no flags");
     }
 }
 
@@ -6528,7 +6516,7 @@ fn is_held_or_non_visual_effect_0x0079f380_reads_the_engine_flag_not_the_engine_
     put(&mut e.engine.ints, HELD, 0, 1);
     e.ints = vec![0, 0, 0, 0, 0, 1];
     assert!(e.held());
-    assert!(!e.is_held_or_non_visual_effect());
+    assert!(!e.keeps_its_duration());
 }
 
 /// `UseAbilityStart` (0x00743F50) sets the conjure effect's engine flag 5 to 1 (0x00744775), so `AgeEffect` (0x007A0B10) does
@@ -6541,10 +6529,10 @@ fn is_held_or_non_visual_effect_0x0079f380_a_conjure_effect_is_held_for_the_fit(
     let id = add_conjure_effect(&mut Functions::new(&mut world), c, 12, 0, 1500);
     let o = world.get_mut(c).unwrap();
     let e = o.effects.iter_mut().find(|e| e.id == id).expect("the conjure effect");
-    assert!(e.is_held_or_non_visual_effect());
+    assert!(e.keeps_its_duration());
     put(&mut e.engine.ints, HELD, 0, 0);
     assert!(!e.held());
-    assert!(e.is_held_or_non_visual_effect());
+    assert!(e.keeps_its_duration());
 }
 
 /// `VfxManager::CreateEffect` (0x0079E8A0), `CMP ESI,0x1; SETNZ AL; ADD EAX,0x1` at 0x0079E9C9-0x0079E9CF: held mode 1 (the
@@ -6773,13 +6761,13 @@ fn holder_of_a_visual() -> (World, u32) {
 #[test]
 fn s_effects_holder_create_visual_0x00697830_an_object_with_no_area_makes_none() {
     let (mut world, c) = holder_of_a_visual();
-    assert!(s_effects_holder_create_visual(&world, c, true));
+    assert!(draws_its_visuals(&world, c, true));
     world.get_mut(c).unwrap().area = OBJECT_INVALID;
-    assert!(!s_effects_holder_create_visual(&world, c, true));
+    assert!(!draws_its_visuals(&world, c, true));
     // `CCObject::GetArea` (0x00695CD0) asks the object its area id names for its slot 8, which only an area answers.
     let other = world.add(ObjectType::Creature, "d", "d", OBJECT_INVALID, Vec3::ZERO);
     world.get_mut(c).unwrap().area = other;
-    assert!(!s_effects_holder_create_visual(&world, c, true));
+    assert!(!draws_its_visuals(&world, c, true));
 }
 
 /// 0x00697830 for an item: its slot 0xA0 is `CCItem::GetArea` (0x00753030), which asks its holder's slot 0xA0 and never
@@ -6798,18 +6786,18 @@ fn s_effects_holder_create_visual_0x00697830_an_items_area_is_its_holders() {
     });
     data.owner = c;
     world.get_mut(item).unwrap().item = Some(data);
-    assert!(s_effects_holder_create_visual(&world, item, true));
-    assert!(!s_effects_holder_create_visual(&world, item, false));
+    assert!(draws_its_visuals(&world, item, true));
+    assert!(!draws_its_visuals(&world, item, false));
     // The holder in no area: none, though the item's own area id names one.
     world.get_mut(item).unwrap().area = area;
     world.get_mut(c).unwrap().area = OBJECT_INVALID;
-    assert!(!s_effects_holder_create_visual(&world, item, true));
+    assert!(!draws_its_visuals(&world, item, true));
     world.get_mut(c).unwrap().area = area;
     let party = world.party();
     world.get_mut(item).unwrap().item.as_mut().unwrap().owner = party;
-    assert!(!s_effects_holder_create_visual(&world, item, true));
+    assert!(!draws_its_visuals(&world, item, true));
     world.get_mut(item).unwrap().item.as_mut().unwrap().owner = OBJECT_INVALID;
-    assert!(!s_effects_holder_create_visual(&world, item, true));
+    assert!(!draws_its_visuals(&world, item, true));
 }
 
 /// 0x00697830: an object whose graphics are not placed (`HasAnimationModel` 0x00694FC0 false, slot +0x14 zero; 0x00697879)
@@ -6817,8 +6805,8 @@ fn s_effects_holder_create_visual_0x00697830_an_items_area_is_its_holders() {
 #[test]
 fn s_effects_holder_create_visual_0x00697830_waits_for_the_graphics() {
     let (world, c) = holder_of_a_visual();
-    assert!(!s_effects_holder_create_visual(&world, c, false));
-    assert!(s_effects_holder_create_visual(&world, c, true));
+    assert!(!draws_its_visuals(&world, c, false));
+    assert!(draws_its_visuals(&world, c, true));
     assert_eq!(held_pictures(&world, c), [(1, 7)]);
 }
 
@@ -6829,7 +6817,7 @@ fn s_effects_holder_create_visual_0x00697830_makes_the_object_the_owner() {
     use crate::rendering::visual_effect::{EffectObjects, ModelOf, model_object_id};
     let (world, c) = holder_of_a_visual();
     let area = world.get(c).unwrap().area;
-    assert!(s_effects_holder_create_visual(&world, c, true));
+    assert!(draws_its_visuals(&world, c, true));
     let e = EffectObjects::create(c, false, model_object_id(c, ModelOf::Own));
     assert_eq!(e.owner, Some(c));
     assert!(e.is_of(c));

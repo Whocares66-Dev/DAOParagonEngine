@@ -14,7 +14,7 @@
 //! 1. **Made**, at the effect's apply. A visual effect and the interactive marker name their row themselves and have
 //!    it made by [`make`]: not twice, not for an innate one while its holder is dead, not for an instant one on a
 //!    holder drawn too far off to matter. Any other effect that names a row in its engine arguments (a scripted
-//!    type's, a paralysis's, an area of effect's, the death's) has it made by [`start_effect_visual`] once its
+//!    type's, a paralysis's, an area of effect's, the death's) has it made by [`make_named`] once its
 //!    holder's script has heard of the effect, unless the script refused it. The host keeps a lasting effect's visual
 //!    while the effect shows it ([`Order::Show`]) and plays an instant visual effect's once ([`Order::PlayOnce`]).
 //! 2. **Begun**. A visual begins as it is made, but for a held one: a spell's conjure visual is made when the cast is
@@ -28,7 +28,7 @@
 //!    conversation runs, for the markers; with every other when the holder is made inactive
 //!    ([`stop_all_effect_visuals`]). The effect stays as it is, and applying it again makes its visual again (1).
 //! 5. **Chosen**: among a holder's visuals the one of highest priority lays its material over the holder
-//!    ([`select_top_effect_visual`], which the host asks as visuals come and go).
+//!    ([`covering_visual`], which the host asks as visuals come and go).
 //!
 //! The host also asks, as it places a holder's graphics, which visuals the holder's effects show
 //! ([`held_pictures`]), and a load, which only fills a holder's list, has the visuals of what it filled made
@@ -51,7 +51,6 @@ use super::manager::{EffectFilter, Test};
 use super::{DURATION_INNATE, DURATION_INSTANT, EffectData, TYPE_VISUAL_EFFECT, put};
 use crate::math::Vec3;
 use crate::rendering::visual_effect::{DONE, fitted_duration};
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::{Object, ObjectType};
@@ -111,39 +110,6 @@ impl Orders {
     /// Forgets the orders that wait.
     pub fn clear(&mut self) {
         self.0.clear();
-    }
-
-    /// The visuals the host is told to make and keep: the holder, the effect's id, the row.
-    pub fn shown(&self) -> Vec<(u32, i32, i32)> {
-        self.0
-            .iter()
-            .filter_map(|order| match *order {
-                Order::Show { holder, id, row } => Some((holder, id, row)),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// The visuals the host is told to play once: the holder and the instant effect.
-    pub fn played_once(&self) -> Vec<(u32, &EffectData)> {
-        self.0
-            .iter()
-            .filter_map(|order| match order {
-                Order::PlayOnce { holder, effect } => Some((*holder, &**effect)),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// The visuals the host is told to stop: the holder, the effect's id, whether at once.
-    pub fn stops(&self) -> Vec<(u32, i32, bool)> {
-        self.0
-            .iter()
-            .filter_map(|order| match *order {
-                Order::Stop { holder, id, immediate } => Some((holder, id, immediate)),
-                _ => None,
-            })
-            .collect()
     }
 
     /// Tells the host of an effect's visual that has begun: played once for an instant visual effect, kept for any
@@ -207,7 +173,7 @@ pub const INSTANT_VISUAL_LAST_LEVEL: i32 = 2;
 /// Whether a visual may be made for an effect of a duration type on a holder whose model is drawn at a level of detail
 /// (`EffectsHolder::ShouldStartEffectVisual` 0x007C4A60): not for an instant effect on a holder drawn above level 2
 /// (the holder's slot 0x64, `GetModelLodLevel` 0x00695DE0: -1 for no model); for any other, yes.
-pub fn should_start_effect_visual(duration_type: i32, model_level: i32) -> bool {
+pub fn near_enough_to_show(duration_type: i32, model_level: i32) -> bool {
     !(duration_type == DURATION_INSTANT && model_level > INSTANT_VISUAL_LAST_LEVEL)
 }
 
@@ -227,16 +193,16 @@ pub(super) enum VisualApplied {
 
 /// What the making of a visual reads of the holder.
 #[derive(Clone, Copy)]
-struct Onto {
+struct HolderNow {
     /// A valid death effect owns the holder's animation (`HasTopDeathEffect` 0x0079F4A0, called at 0x007A00CF).
     dead: bool,
     /// The level of detail its model is drawn at (the holder's slot 0x64).
     model_level: i32,
 }
 
-impl Onto {
-    fn holder(world: &World, holder: u32) -> Onto {
-        Onto {
+impl HolderNow {
+    fn of(world: &World, holder: u32) -> HolderNow {
+        HolderNow {
             dead: world.get(holder).is_some_and(|o| has_top_death_effect(o, false)),
             model_level: world.get_model_lod_level(holder),
         }
@@ -299,7 +265,7 @@ impl EffectData {
     /// Whether its duration is not one to fit to its visual (`EffectsManager::IsHeldOrNonVisualEffect` 0x0079F380):
     /// false only for a visual effect (the type test at 0x0079F398) whose engine flag [`HELD`] is not 1 (`GetFlag(5)`,
     /// CALL at 0x0079F38D; a flag never set reads 0).
-    pub fn is_held_or_non_visual_effect(&self) -> bool {
+    pub fn keeps_its_duration(&self) -> bool {
         self.kind != TYPE_VISUAL_EFFECT || self.marks.get(HELD).copied() == Some(1)
     }
 
@@ -307,15 +273,15 @@ impl EffectData {
     /// refused for the holder's level of detail. A visual made takes its row from the script integer 0 (0x007A00EA),
     /// has the effect started again with it (the started byte cleared, 0x007A0104) and names the holder in the
     /// script object 0 (0x007A0119).
-    fn make_visual(&mut self, holder: u32, onto: Onto) -> VisualApplied {
+    fn make_visual(&mut self, holder: u32, now: HolderNow) -> VisualApplied {
         if self.visual.is_made() {
             return VisualApplied::Kept;
         }
         // The death test is for a visual effect only (the type test at 0x007A00C9), so a marker goes on.
-        if self.kind == TYPE_VISUAL_EFFECT && self.duration_type == DURATION_INNATE && onto.dead {
+        if self.kind == TYPE_VISUAL_EFFECT && self.duration_type == DURATION_INNATE && now.dead {
             return VisualApplied::LeftUnderDeath;
         }
-        if !should_start_effect_visual(self.duration_type, onto.model_level) {
+        if !near_enough_to_show(self.duration_type, now.model_level) {
             return VisualApplied::Refused;
         }
         let row = self.ints.first().copied().unwrap_or(0);
@@ -325,30 +291,13 @@ impl EffectData {
         put(&mut self.objects, 0, OBJECT_INVALID, holder);
         VisualApplied::Made
     }
-
-    /// The effect's share of [`start_effect_visual`]: the row its visual is made of, where it names one above 0, is
-    /// valid and is not `refused` for the holder's level of detail; else its engine arguments are made to name none
-    /// (`SetInteger(2, 0)` at 0x0079FCD5, reached from 0x0079FC4B, 0x0079FC55 and 0x0079FC67), so that it never has
-    /// one. An effect that has its visual already keeps it (`VfxManager::Place` 0x0079EDC0 answers the handle it is
-    /// given while that visual lives).
-    pub fn start_effect_visual(&mut self, refused: bool) -> Option<i32> {
-        let row = self.visual_row_named();
-        if row > 0 && !self.invalid && !refused {
-            if !self.visual.is_made() {
-                self.visual = Visual::Asked;
-            }
-            return Some(row);
-        }
-        put(&mut self.engine.ints, VISUAL_ROW, 0, 0);
-        None
-    }
 }
 
 /// Makes the visual of a visual effect or a marker and tells the host of it (`EffectsManager::ApplyVisualEffect`
 /// 0x007A00A0): step 1 of the module's head, for the two types that name their row in the script integer 0. The
 /// effect is the one being applied, on its holder's list or not yet.
 pub(super) fn make(world: &mut World, holder: u32, e: &mut EffectData) -> VisualApplied {
-    let applied = e.make_visual(holder, Onto::holder(world, holder));
+    let applied = e.make_visual(holder, HolderNow::of(world, holder));
     if applied == VisualApplied::Made {
         world.visuals.show(holder, e);
     }
@@ -363,7 +312,7 @@ pub(super) fn show_kept(world: &mut World, holder: u32, e: &EffectData) {
 /// [`make`] for the valid effect of an id and a type that the holder lists: the marker's turn in its holder's update,
 /// which makes its visual again after a conversation (`ApplyVisualEffect` called from `AgeEffect` at 0x007A0BE6).
 pub(super) fn make_listed(world: &mut World, holder: u32, id: i32, effect_type: i32) {
-    let onto = Onto::holder(world, holder);
+    let onto = HolderNow::of(world, holder);
     let listed = world
         .get_mut(holder)
         .and_then(|o| o.effects.valid_mut().find(|e| e.id == id && e.kind == effect_type));
@@ -381,25 +330,30 @@ pub(super) fn make_listed(world: &mut World, holder: u32, id: i32, effect_type: 
 /// Makes the visual an effect names in its engine arguments and tells the host of it
 /// (`EffectsManager::StartEffectVisual` 0x0079FC10): step 1 of the module's head, for every type but the two of
 /// [`make`]. Called at each apply of the effect, the first and the later ones: a visual the host plays already is
-/// left, and one it has lost is made again. The answer is the row, none where the effect shows nothing.
+/// left (`VfxManager::Place` 0x0079EDC0 answers the handle it is given while that visual lives), and one it has
+/// lost is made again. The answer is the row, none where the effect shows nothing.
+///
+/// An effect that names no row above 0, is invalid, or is instant on a holder drawn too far off has its engine
+/// arguments made to name none (`SetInteger(2, 0)` at 0x0079FCD5, reached from 0x0079FC4B, 0x0079FC55 and
+/// 0x0079FC67), so that it never has a visual.
 ///
 /// Not ported: the visual of an instant effect of these types. The exe makes it and, unless its tree has only an
 /// impact, takes it away again at the effect's first update (`FitDurationToVisual` 0x0079FA70, the branch for a held
 /// or non-visual effect); the host is told of none.
-pub(super) fn start_effect_visual(world: &mut World, holder: u32, e: &mut EffectData) -> Option<i32> {
-    let level = world.get_model_lod_level(holder);
-    let row = e.start_effect_visual(!should_start_effect_visual(e.duration_type, level))?;
+pub(crate) fn make_named(world: &mut World, holder: u32, e: &mut EffectData) -> Option<i32> {
+    let near_enough = near_enough_to_show(e.duration_type, world.get_model_lod_level(holder));
+    let row = e.visual_row_named();
+    if row <= 0 || e.invalid || !near_enough {
+        put(&mut e.engine.ints, VISUAL_ROW, 0, 0);
+        return None;
+    }
+    if !e.visual.is_made() {
+        e.visual = Visual::Asked;
+    }
     if e.duration_type != DURATION_INSTANT {
         world.visuals.show(holder, e);
     }
     Some(row)
-}
-
-impl Functions<'_> {
-    /// [`start_effect_visual`], for the steps of an apply that hold the functions.
-    pub(crate) fn start_effect_visual(&mut self, holder: u32, e: &mut EffectData) -> Option<i32> {
-        start_effect_visual(self.world, holder, e)
-    }
 }
 
 /// Begins the held visual of a holder's effect: step 2 of the module's head (`SEffectsHolder::StartHeldVisualEffect`
@@ -445,7 +399,7 @@ pub type Clips = [f32; DONE];
 /// The host's word that it has made the picture of a holder's effect, with the lengths of the picture's clips: the
 /// visual plays, and a visual effect's duration is fitted to it, once for each making of the visual
 /// (`EffectsManager::FitDurationToVisual` 0x0079FA70, [`fitted_duration`]: asked for an effect
-/// [`EffectData::is_held_or_non_visual_effect`] answers false of). A word for an effect that is gone, ended, or whose
+/// [`EffectData::keeps_its_duration`] answers false of). A word for an effect that is gone, ended, or whose
 /// visual was stopped meanwhile changes nothing.
 pub fn picture_made(world: &mut World, holder: u32, id: i32, clips: Clips) {
     let Some(e) = world.get_mut(holder).and_then(|o| o.effects.valid_of_mut(id)) else {
@@ -455,7 +409,7 @@ pub fn picture_made(world: &mut World, holder: u32, id: i32, clips: Clips) {
         return;
     }
     e.visual = Visual::Playing;
-    if !e.is_held_or_non_visual_effect()
+    if !e.keeps_its_duration()
         && let Some((duration_type, seconds)) = fitted_duration(clips, e.duration_type, e.duration)
     {
         e.duration_type = duration_type;
@@ -467,7 +421,7 @@ pub fn picture_made(world: &mut World, holder: u32, id: i32, clips: Clips) {
 /// (`EffectsManager::RemoveVisualEffect` 0x007A0150). Only an effect whose visual is made has anything stopped (the
 /// test at 0x007A0162); the host is told (the holder's slot 0x44, `CCObject::RemoveVfx` 0x00695360, called at
 /// 0x007A0176) and the effect has no visual from then on (0x007A017E). The choice of the holder's top visual that
-/// follows in the exe (0x007A0185) is made by the host as it takes the picture off ([`select_top_effect_visual`]).
+/// follows in the exe (0x007A0185) is made by the host as it takes the picture off ([`covering_visual`]).
 pub(crate) fn stop(world: &mut World, holder: u32, id: i32) {
     // The holder's effect of the id whose visual is made: an ended twin of the id still listed has none.
     let Some(e) = world
@@ -510,7 +464,7 @@ pub(crate) fn stop_all_effect_visuals(world: &mut World, holder: u32) {
 /// visual has just been made: the bar is then its own Priority (0x0079F86C), so it and its equals cannot win.
 /// Otherwise its visual is going: the bar is 0 and `effect` is passed over by its id (0x0079F82F). A top whose visual
 /// is not made is answered as none: the manager finds no visual of its handle (0x0079ECB4) and nothing is laid.
-pub fn select_top_effect_visual(
+pub fn covering_visual(
     data: &dyn crate::world::game::Data,
     world: &World,
     holder: u32,
@@ -563,7 +517,7 @@ pub fn held_pictures(world: &World, object: u32) -> Vec<(i32, i64)> {
 ///
 /// Not ported: the area's +0x234 refusal (0x0069786E), which holds only while a save is read (0x0068B36D), when the
 /// host asks for no pictures; and the answer (the visual's handle), which no caller here reads.
-pub fn s_effects_holder_create_visual(world: &World, object: u32, graphics_placed: bool) -> bool {
+pub fn draws_its_visuals(world: &World, object: u32, graphics_placed: bool) -> bool {
     let Some(o) = world.get(object) else { return false };
     let area = match (o.kind, &o.item) {
         (ObjectType::Item, Some(item)) => world.object(item.owner).and_then(|_| world.area(item.owner)),
@@ -608,7 +562,44 @@ mod tests {
         DURATION_DEATH, DURATION_PERMANENT, DURATION_TEMPORARY, EngineArguments, TYPE_DAMAGE, TYPE_DEATH,
     };
     use crate::rendering::visual_effect::{CESSATION, DURATION, IMPACT};
+    use crate::scripting::commands::Functions;
     use crate::test_support::{creature, world};
+
+    /// What the orders that wait tell the host, kind by kind, for the tests of the crate.
+    impl Orders {
+        /// The visuals the host is told to make and keep: the holder, the effect's id, the row.
+        pub(crate) fn shown(&self) -> Vec<(u32, i32, i32)> {
+            self.0
+                .iter()
+                .filter_map(|order| match *order {
+                    Order::Show { holder, id, row } => Some((holder, id, row)),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// The visuals the host is told to play once: the holder and the instant effect.
+        pub(crate) fn played_once(&self) -> Vec<(u32, &EffectData)> {
+            self.0
+                .iter()
+                .filter_map(|order| match order {
+                    Order::PlayOnce { holder, effect } => Some((*holder, &**effect)),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// The visuals the host is told to stop: the holder, the effect's id, whether at once.
+        pub(crate) fn stops(&self) -> Vec<(u32, i32, bool)> {
+            self.0
+                .iter()
+                .filter_map(|order| match *order {
+                    Order::Stop { holder, id, immediate } => Some((holder, id, immediate)),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
 
     /// The row the effects of these tests name.
     const ROW: i32 = 77;
@@ -957,7 +948,7 @@ mod tests {
         ];
         for (name, how, mut e, row, visual, host) in cases {
             let (mut w, c) = holder(how);
-            assert_eq!(start_effect_visual(&mut w, c, &mut e), row, "{name}");
+            assert_eq!(make_named(&mut w, c, &mut e), row, "{name}");
             assert_eq!(e.visual, visual, "{name}");
             assert_eq!(
                 e.engine.ints[VISUAL_ROW],
