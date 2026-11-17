@@ -37,6 +37,22 @@ fn visual_started(e: &EffectData) -> bool {
         && e.engine.ints.get(ENGINE_INT_VFX).copied().unwrap_or(0) > 0
 }
 
+/// Whether an effect has a visual made, for the readers outside this file ([`visual_started`]).
+pub(super) fn visual_made(e: &EffectData) -> bool {
+    visual_started(e)
+}
+
+/// `EffectsManager::IsVisualUnstarted` (0x0079F330): whether an effect's visual is made and has not begun (the visual's
+/// phase word +0x444 is 0, 0x0079F350). A visual is made unbegun only when it is held (engine int 5, which
+/// `GetVisualParams` 0x0079F540 hands to its creation: a conjure's), and begins at its start
+/// ([`super::start_held_visual_effect`]). An effect with no visual made answers false (the handle -1, 0x0079F338).
+///
+/// Not ported: the remake of a visual whose handle the manager no longer finds (0x0079F369); the host keeps the
+/// picture of every visual it was handed.
+pub(super) fn visual_unstarted(e: &EffectData) -> bool {
+    visual_started(e) && e.held()
+}
+
 /// `EffectsManager::RemoveVisualEffect` (0x007A0150): an effect whose visual is made (+0x74 not -1, 0x007A0162; [`visual_started`])
 /// has it removed through the holder's slot 0x44 (`CCObject::RemoveVfx` 0x00695360, CALL at 0x007A0176) with the holder's keep byte
 /// (+5, 0x007A0169) as `immediate`, and its handle put back to -1 (0x007A017E: [`EffectData::visual_stopped`]); one with no visual
@@ -350,6 +366,7 @@ pub(super) fn apply_visual_effect(world: &World, target: u32, e: &mut EffectData
     }
     e.visual_stopped = false;
     e.visual_fitted = false;
+    e.started = false; // 0x007A0104: the effect is to be started again with its new visual
     start_visual(e, target);
     VisualApplied::Answered(true)
 }
@@ -361,7 +378,8 @@ const VISUAL_EFFECT_HANDLER: fn(&World, u32, &mut EffectData) -> VisualApplied =
 /// [`apply_visual_effect`] for an effect applied again (listed), with the host's start of the picture: whether one was made.
 pub(super) fn start_unmade_visual(f: &mut Functions<'_>, target: u32, e: &mut EffectData) -> bool {
     let made = VISUAL_EFFECT_HANDLER(f.world, target, e) == VisualApplied::Answered(true);
-    if made {
+    // A held visual is made unbegun: the host is handed it at its start.
+    if made && !e.held() {
         f.world
             .applied_visuals
             .push((target, e.id, e.ints.first().copied().unwrap_or(0)));

@@ -17,12 +17,15 @@
 //! effect on its list is taken at its turn, in the order the effects were added, and treated whole before the next
 //! ([`age_one`]):
 //! 1. an invalid effect is dropped from the list, silently: no script hears of it;
-//! 2. a temporary effect has the timer's step added to its elapsed time, never past its duration, and is ended when
-//!    the two are equal, with all that an end does (its REMOVE_EFFECT event runs now, and sees the list as the update
-//!    has left it so far);
-//! 3. an interactive marker's shimmer is shown or hidden ([`super::shimmer::show_or_hide`]);
-//! 4. an effect that is invalid by now (the one step 2 has just ended) is dropped in this same update, and so is an
-//!    instant effect, which lives only from its apply to its holder's next update.
+//! 2. an effect not yet started is started ([`EffectData::started`]), unless its visual is made and has not begun: a
+//!    spell's conjure visual is made when the cast is ordered and begins only when the caster starts conjuring, and
+//!    until then the effect waits, counting no time;
+//! 3. a started temporary effect has the timer's step added to its elapsed time, never past its duration, and is ended
+//!    when the two are equal, with all that an end does (its REMOVE_EFFECT event runs now, and sees the list as the
+//!    update has left it so far);
+//! 4. an interactive marker's shimmer is shown or hidden ([`super::shimmer::show_or_hide`]);
+//! 5. an effect that is invalid by now (the one step 3 has just ended) is dropped in this same update, and so is a
+//!    started instant effect, which lives only from its apply to its holder's next update.
 //!
 //! Then, for a creature, its death is taken a step on ([`super::death::advance_death`]).
 //!
@@ -55,10 +58,6 @@ use crate::world::state::object::ObjectType;
 /// `CCCreature::Update` 0x006BE4B0 (the timer at 0x006BE58D), `CCPlaceable::Update` 0x0074DA40, `CCItem::Update`
 /// 0x00752B40 and `CCAreaOfEffectObject::Update` 0x007E4AF0 call them, the timer first, and `EffectsManager::Update`
 /// 0x007A1500 under it.
-///
-/// Not ported: an effect's start (its started byte +0x50, set by its first update at 0x007A0B71 unless its visual has not
-/// begun, `IsVisualUnstarted` 0x0079F330). The host starts a visual on the frame it is asked, so here every effect is
-/// started by its first update, and an instant effect never waits for its visual before it is dropped.
 pub fn age_effects(functions: &mut Functions<'_>, holder: u32) {
     if !crate::game::creature_update::object_updates(functions.world, holder) {
         return;
@@ -92,6 +91,7 @@ fn age_listed(functions: &mut Functions<'_>, holder: u32) {
 #[derive(Clone, Copy)]
 struct Aged {
     invalid: bool,
+    started: bool,
     is_marker: bool,
     is_instant: bool,
     is_temporary: bool,
@@ -104,6 +104,7 @@ impl Aged {
         let e = &world.get(holder)?.effects.with_invalid()[place];
         Some(Aged {
             invalid: e.invalid,
+            started: e.started,
             is_marker: e.kind == TYPE_INTERACTIVE_MARKER,
             is_instant: e.duration_type == DURATION_INSTANT,
             is_temporary: e.duration_type == DURATION_TEMPORARY,
@@ -111,11 +112,11 @@ impl Aged {
     }
 }
 
-/// One effect's turn in its holder's update: the four steps of the module's head, in that order. The answer tells the
+/// One effect's turn in its holder's update: the five steps of the module's head, in that order. The answer tells the
 /// walk whether the effect leaves the list now.
 ///
-/// Stands for `EffectsManager::AgeEffect` 0x007A0B10: an invalid effect answered 1 at 0x007A0B28; a temporary one given
-/// the step of the holder's timer (the holder's slot 0x2C at 0x007A0B87, the timer's +8 to `AddElapsed` at 0x007A0B9A)
+/// Stands for `EffectsManager::AgeEffect` 0x007A0B10: an invalid effect answered 1 at 0x007A0B28; the start from
+/// 0x007A0B2E ([`start`]); a started temporary one given the step of the holder's timer (the holder's slot 0x2C at 0x007A0B87, the timer's +8 to `AddElapsed` at 0x007A0B9A)
 /// and, its time used up, ended by `EndEffect` 0x007A0A90 (the test at 0x007A0BA5, the call at 0x007A0BAC); the marker's
 /// step from 0x007A0BB1; the answer 1 for an effect invalid by now (0x007A0BF6) and for a started instant one
 /// (0x007A0C02), else 3.
@@ -130,17 +131,45 @@ pub(super) fn age_one(functions: &mut Functions<'_>, holder: u32, id: i32, at: u
     if effect.invalid {
         return Walked::Drop;
     }
-    if effect.is_temporary && add_holders_step(functions.world, holder, id, at) == Time::UsedUp {
+    let started = effect.started || start(functions.world, holder, id, at);
+    if effect.is_temporary && started && add_holders_step(functions.world, holder, id, at) == Time::UsedUp {
         functions.end_effect(holder, id, true);
     }
     if effect.is_marker {
         shimmer::show_or_hide(functions.world, holder, id);
     }
     match Aged::read(functions.world, holder, id, at) {
-        Some(now) if now.invalid || now.is_instant => Walked::Drop,
+        Some(now) if now.invalid || (now.is_instant && now.started) => Walked::Drop,
         _ => Walked::Keep,
     }
 }
+
+/// Starts the holder's effect `id` at the first update that finds it not started, and says whether it is started now
+/// (`AgeEffect` 0x007A0B10 from 0x007A0B2E: the started byte +0x50 tested, set at 0x007A0B71). An effect that has a
+/// visual's row (engine int 2 not 0, 0x007A0B46) and whose visual is made and has not begun is left as it is, to be
+/// asked again at the next update (`IsVisualUnstarted` 0x0079F330, the jump at 0x007A0B55).
+///
+/// Not here: the fit of the effect's duration to its visual's clips, which the exe makes at this start
+/// (`FitDurationToVisual` 0x0079FA70, the call at 0x007A0B6C); the host, which has the clips, makes it as it draws the
+/// visual (`EffectData::visual_fitted`).
+fn start(world: &mut World, holder: u32, id: i32, at: usize) -> bool {
+    let Some(place) = place_of(world, holder, id, at) else {
+        return false;
+    };
+    let Some(o) = world.get_mut(holder) else {
+        return false;
+    };
+    let effect = &mut o.effects.with_invalid_mut()[place];
+    let has_row = effect.engine.ints.get(VISUAL_ROW_ENGINE_INT).copied().unwrap_or(0) != 0;
+    if has_row && super::apply::visual_unstarted(effect) {
+        return false;
+    }
+    effect.started = true;
+    true
+}
+
+/// The engine integer that holds the row of an effect's visual (`GetInteger(2)` at 0x007A0B41).
+const VISUAL_ROW_ENGINE_INT: usize = 2;
 
 /// Whether a temporary effect has time left after a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -357,5 +386,99 @@ mod tests {
         w.now = 60.0;
         age_effects(&mut Functions::new(&mut w), c);
         assert_eq!(w.get(c).unwrap().effects.with_invalid()[0].elapsed_ms, 0);
+    }
+
+    /// A creature that has had its first update.
+    fn updated_creature() -> (World, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        age_effects(&mut Functions::new(&mut w), c);
+        (w, c)
+    }
+
+    /// Whether the holder's effect `id` is started and the time it has elapsed; none once it is off the list.
+    fn started_and_elapsed(w: &World, holder: u32, id: i32) -> Option<(bool, i32)> {
+        let listed = w.get(holder).unwrap().effects.with_invalid();
+        listed.iter().find(|e| e.id == id).map(|e| (e.started, e.elapsed_ms))
+    }
+
+    /// A spell's conjure visual is made when the cast is ordered and held until the caster begins to conjure. Until then
+    /// its effect is not started (`AgeEffect` 0x007A0B10: the start is put off at 0x007A0B55 while `IsVisualUnstarted`
+    /// 0x0079F330 answers true, and the time is added only to a started effect, 0x007A0B7A), so however long the
+    /// caster walks to its target the effect counts none of its time; from the conjure's start it counts as any other.
+    #[test]
+    fn an_effect_whose_visual_has_not_begun_counts_no_time() {
+        let (mut w, c) = updated_creature();
+        let id = crate::game::effects::add_conjure_effect(&mut Functions::new(&mut w), c, 12, 7, 2000);
+        w.now += 5.0;
+        age_effects(&mut Functions::new(&mut w), c);
+        assert_eq!(
+            started_and_elapsed(&w, c, id),
+            Some((false, 0)),
+            "held: not started, whatever time passes"
+        );
+        crate::game::effects::start_held_visual_effect(&mut w, c, id);
+        w.now += 0.5;
+        age_effects(&mut Functions::new(&mut w), c);
+        assert_eq!(
+            started_and_elapsed(&w, c, id),
+            Some((true, 500)),
+            "started by the first update after its visual began, and given that update's step"
+        );
+        w.now += 1.5;
+        age_effects(&mut Functions::new(&mut w), c);
+        assert_eq!(
+            started_and_elapsed(&w, c, id),
+            None,
+            "ended at its duration, counted from its start"
+        );
+    }
+
+    /// The host is handed a held visual when it is started, not when its effect is applied: the visual is made unbegun
+    /// (`GetVisualParams` 0x0079F540 hands engine int 5 to its creation) and `StartHeldVisualCallback` 0x0079F3B0 begins
+    /// it. So a conjure's visual shows from the conjure's start, not through the caster's walk to its target.
+    #[test]
+    fn a_held_visual_is_handed_to_the_host_at_its_start() {
+        let (mut w, c) = updated_creature();
+        let id = crate::game::effects::add_conjure_effect(&mut Functions::new(&mut w), c, 12, 7, 2000);
+        assert!(w.applied_visuals.is_empty(), "made unbegun: nothing to draw yet");
+        crate::game::effects::start_held_visual_effect(&mut w, c, id);
+        assert_eq!(w.applied_visuals, [(c, id, 12)]);
+        crate::game::effects::start_held_visual_effect(&mut w, c, id);
+        assert_eq!(w.applied_visuals.len(), 1, "a visual begun is not begun again");
+    }
+
+    /// An instant effect leaves at its holder's next update only once it is started (the answer 1 at 0x007A0C0B asks the
+    /// started byte): one whose visual is made and has not begun stays listed, valid, until the update after its
+    /// visual's start.
+    #[test]
+    fn an_instant_effect_whose_visual_has_not_begun_is_not_dropped() {
+        let (mut w, c) = updated_creature();
+        let mut held = vec![0; crate::game::effects::HELD + 1];
+        held[crate::game::effects::HELD] = 1;
+        let effect = EffectData {
+            id: 1,
+            kind: crate::game::effects::TYPE_VISUAL_EFFECT,
+            duration_type: DURATION_INSTANT,
+            ints: vec![12],
+            creator: c,
+            engine: crate::game::effects::EngineArguments {
+                ints: held,
+                ..Default::default()
+            },
+            ..EffectData::default()
+        };
+        Functions::new(&mut w).hold_effect(c, effect);
+        age_effects(&mut Functions::new(&mut w), c);
+        assert_eq!(
+            started_and_elapsed(&w, c, 1),
+            Some((false, 0)),
+            "its visual has not begun"
+        );
+        assert!(w.instant_visuals.is_empty());
+        crate::game::effects::start_held_visual_effect(&mut w, c, 1);
+        assert_eq!(w.instant_visuals.len(), 1, "played once from its start");
+        age_effects(&mut Functions::new(&mut w), c);
+        assert_eq!(started_and_elapsed(&w, c, 1), None, "started, so over at this update");
     }
 }

@@ -246,7 +246,8 @@ impl Functions<'_> {
 
     /// A visual effect's step (`EffectsManager::ApplyVisualEffect` 0x007A00A0): its visual made, unless it has one
     /// already, is innate under its holder's death, or is refused for the holder's level of detail; a visual made is
-    /// handed to the host, to play once for an instant effect and to hold for any other.
+    /// handed to the host, to play once for an instant effect and to hold for any other; a held visual (a conjure's)
+    /// is made unbegun, and is handed to the host when it is started ([`super::start_held_visual_effect`]).
     fn apply_visual(&mut self, holder: u32, e: &mut EffectData, again: bool) -> Applied {
         if again {
             start_unmade_visual(self, holder, e);
@@ -257,6 +258,7 @@ impl Functions<'_> {
             VisualApplied::Answered(made) => made,
             VisualApplied::Kept => true,
         };
+        let made = made && !e.held();
         if made && e.duration_type == DURATION_INSTANT {
             self.world.instant_visuals.push((holder, e.clone()));
         } else if made && let Some(&row) = e.ints.first() {

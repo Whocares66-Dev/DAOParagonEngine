@@ -321,6 +321,10 @@ pub struct EffectData {
     /// Whether its visual's length has been fitted to it (+0x50: cleared where the visual is made, 0x007A00A0, set by its
     /// first age, 0x007A0B71). The host does the fit, having the clips (vfx.rs, FitDurationToVisual 0x0079FA70).
     pub visual_fitted: bool,
+    /// Whether its holder's update has started it (+0x50): clear on a new effect and after a load (the byte is not
+    /// saved), cleared again where its visual is made (0x007A00A0), set by the holder's first update of it unless its
+    /// visual is made and has not begun ([`age`]). An effect not started counts no time and, instant, is not dropped.
+    pub started: bool,
     /// The milliseconds of its duration that have elapsed (+0x30): 0 when it is made, added to by its holder's updates
     /// while it is temporary ([`age`]), written to a save and read back as it is, kept by a copy.
     pub elapsed_ms: i32,
@@ -604,12 +608,25 @@ pub fn on_anim_event_decapitate_vfx(f: &mut Functions<'_>, object: u32) {
 /// `SEffectsHolder::StartHeldVisualEffect(id)` (0x0079FD00), as the conjure's first run calls it with the use's int 3
 /// (`CSSubActionHandler::Conjure` 0x007A66A0, 0x007A671B: not for 0): the holder's effect of that id whose engine int 2
 /// (its visual's row) is set and whose int [`HELD`] is 1 has its visual started and the int cleared
-/// (`StartHeldVisualCallback` 0x0079F3B0); nothing else changes and nothing is removed.
+/// (`StartHeldVisualCallback` 0x0079F3B0); nothing else changes and nothing is removed. The start is where the host is
+/// handed the visual (`VfxManager::StartHeldEffect` 0x0079D810 on the effect's handle, which does nothing for an
+/// effect with no visual made): until then it was made and not begun, and nothing of it drew.
 pub fn start_held_visual_effect(world: &mut World, holder: u32, id: i32) {
     let Some(o) = world.get_mut(holder) else { return };
+    let mut begun = Vec::new();
     for e in o.effects.list.iter_mut().filter(|e| e.id == id) {
         if e.engine.ints.get(2).copied().unwrap_or(0) != 0 && e.held() {
             e.engine.ints[HELD] = 0;
+            if apply::visual_made(e) {
+                begun.push(e.clone());
+            }
+        }
+    }
+    for e in begun {
+        if e.duration_type == DURATION_INSTANT {
+            world.instant_visuals.push((holder, e));
+        } else {
+            world.applied_visuals.push((holder, e.id, e.engine.ints[2]));
         }
     }
 }
@@ -703,6 +720,11 @@ pub fn visual_of(e: &crate::game::effects::EffectData) -> Option<i64> {
     // visual (0x007A0E30 answers 3 before any handler), and an instant one's visual is played once from
     // `World::instant_visuals`: neither is held, though each stays listed until its holder's next age.
     if e.invalid || e.duration_type == crate::game::effects::DURATION_INSTANT {
+        return None;
+    }
+    // A held visual is made and not begun (`GetVisualParams` 0x0079F540 hands engine int 5 to the visual's creation):
+    // nothing of it draws until its start.
+    if e.held() {
         return None;
     }
     // An innate visual stopped by its holder's death draws nothing: its stop (`Pictures::stops`) plays its cessation, and its

@@ -105,6 +105,8 @@ pub(super) fn effect_of(e: &SavedEffect) -> EffectData {
         visual_stopped: false,
         // A saved duration is already fitted (+0x2C as the game kept it).
         visual_fitted: true,
+        // The started byte (+0x50) is not saved: the holder's first update after the load starts the effect.
+        started: false,
         // 0x40EA into +0x30 as it is, for an effect of any duration type (`CGameEffect::ReadFromSave` 0x00A656F0); the
         // save's record has seconds.
         elapsed_ms: (e.time_index * MS_PER_SECOND).round() as i32,
