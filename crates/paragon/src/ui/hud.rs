@@ -1,6 +1,6 @@
 //! The interface's first pieces (issue #19), in Bevy UI on the interface's camera: the hero's
 //! health and mana or stamina bars, the controlled creature's quickbar (its current bar's slots, by
-//! NameStrRef), the creature selected (a left click on it) with its health. No ring of its own is drawn under the creature
+//! NameStrRef), the hostile creature selected (a left click on it, input/clicks.rs) with its health. No ring of its own is drawn under the creature
 //! selected: the engine's rings are its own effects (render/vfx/rings.rs `selection_rings`, 0x006AAC50); #347 (a red line circle off a
 //! clicked follower's feet was this file's stand-in).
 //!
@@ -31,11 +31,6 @@ fn drop_stale_selection(world: Res<ScriptWorld>, mut selected: ResMut<Selected>)
         selected.0 = None;
     }
 }
-
-/// Whether this frame's left click was taken by the interface (a creature selected), so it is not a
-/// walk too.
-#[derive(Resource, Default)]
-pub struct ClickTaken(pub bool);
 
 /// Whether the game's own interface (gui.rs, the `gui` feature) took this frame's click, so it is not the world's too; and,
 /// by button (left 0, right 1, middle 2), whether it took that button's last press: the click's release, frames later, is
@@ -110,16 +105,13 @@ pub struct HudPlugin;
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Selected>()
-            .init_resource::<ClickTaken>()
             .init_resource::<GuiTaken>()
             .init_resource::<PointerOverGui>()
             .add_systems(Startup, setup)
             .add_systems(
                 Update,
                 (
-                    drop_stale_selection.before(pick).before(quickbar_keys),
-                    pick,
-                    double_click.after(pick).after(crate::movement::follow::mark_controlled),
+                    drop_stale_selection.before(quickbar_keys),
                     center_on_party,
                     quickbar_keys,
                     update,
@@ -253,137 +245,6 @@ pub fn quickbar(
     slots
 }
 
-/// A left click on a creature selects it (the creature the ray meets, as the right button's action finds its target; the ray is
-/// `CastCursorRay`'s, 0x0070B590).
-pub fn pick(
-    gui: Res<GuiTaken>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    pointer: crate::input::controls::Pointer,
-    cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
-    creatures: crate::input::controls::Creatures,
-    install: Res<crate::world::level::Install>,
-    scene: crate::input::controls::PickScene,
-    mut world: ResMut<ScriptWorld>,
-    mut selected: ResMut<Selected>,
-    mut taken: ResMut<ClickTaken>,
-    buttons: Res<crate::input::controls::MouseButtons>,
-    drag: Res<crate::input::controls::DragBox>,
-    inputs: Res<crate::input::Inputs>,
-    (aiming, mut cache, talks, last): (
-        Res<crate::input::aim::AbilityTargeting>,
-        ResMut<crate::scripting::ScriptCache>,
-        Option<Res<crate::conversation::dialogue::talks::Talks>>,
-        Res<crate::input::controls::LastPick>,
-    ),
-) {
-    taken.0 = gui.0;
-    // The select button's release (controls.rs; SelectPartyMemberUnderCursorMessage and SelectHostileUnderCursor).
-    // A drag's release is the box's (controls.rs `drag_box`), not a click. While an ability is aimed the input context is
-    // a targeting one (0x00710120), whose release is the aim's (aim.rs `click`).
-    if aiming.is_in_targeting_mode() {
-        taken.0 |= mouse.just_released(buttons.select);
-        return;
-    }
-    if gui.0 || !mouse.just_released(buttons.select) || drag.ended || gui.took_press(buttons.select) {
-        return;
-    }
-    let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
-        return;
-    };
-    let Some(cast) = pointer
-        .position()
-        .and_then(|c| crate::camera::projection::cursor_segment(camera, eye, c, scene.aspect.0, *scene.clip))
-    else {
-        return;
-    };
-    let hero = paragon_core::game::party::selection::controlled(&world.0);
-    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, last.0, &scene, &creatures); // 0x0070F27B
-    if let Some(object) = hit {
-        // A party member is selected (Party::Select, Shift adding); any other creature is marked.
-        let add = inputs.is_down(paragon_core::input::tables::NumberedInput::SelectionModifier);
-        // Only a party member: `Party::Select` (0x00639E50, reached from 0x0070C0B0 with the cursor's object) tests no
-        // more than +0x7F9 and life, and +0x7F9 is 1 from the constructor (0x006BA402) for every creature, so a hostile
-        // clicked would become the controlled creature (seen: a genlock controlled, then destroyed, and the party
-        // deaf to orders). What keeps the engine's select to the party is the input context the cursor's
-        // object gives (`GameModeExplore::UpdateInputContext` 0x00710120, from the hover 0x0070F270 keeps): only the controlled
-        // creature, or a living one `CCParty::IsInParty`, is CursorOverPartyMember (or CursorOverPortrait), the contexts
-        // that bind `SelectPartyMemberUnderCursorMessage`; a hostile is CursorOverHostileNPC, which binds
-        // `SelectHostileUnderCursorMessage` alone (DAOLib dev/input_modes.csv). The message is handled whatever the select
-        // answers (0x0070C0D2), so a member it refuses is not marked.
-        if paragon_core::input::contexts::is_cursor_party_member(&world.0, object) {
-            let mut f = paragon_core::scripting::commands::Functions::new(&mut world.0);
-            taken.0 = paragon_core::game::party::selection::handle_message_select_party_member_under_cursor_message(
-                &mut f, object, add,
-            );
-            return;
-        }
-        // A hostile one (`SelectHostileUnderCursorMessage` 0x00712DE0, bound under the cursor over a hostile, 0x00710120):
-        // each selected member's attack target (its combat data's +4) becomes it, which an AutoTarget ability then uses
-        // (aim.rs), and the primary action is performed again for each where the controlled creature is already going for
-        // a hostile one (0x00710B60, core `select_hostile_under_cursor`).
-        if paragon_core::game::combat::hostile_to(&world.0, hero, object) {
-            let host = crate::input::controls::ClickHost::new(&install.0, Vec::new());
-            crate::input::controls::order_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                paragon_core::gui::explore_actions::select_hostile_under_cursor(f, &host, object)
-            });
-        }
-        selected.0 = Some(object);
-        taken.0 = true;
-        info!("selected {}", world.0.get(object).map_or("?", |o| o.tag.as_str()));
-    }
-}
-
-/// The select button's double-click on a party member (two presses within 200 ms, 0x0088028F, the second a "double-click"
-/// event): `CenterOnObjectUnderCursorMessage` (`GameModeExplore::HandleMessage` 0x0070C100, bound under the cursor over a
-/// party member or a portrait) selects the creature the cursor is over (`CCParty::Select(id, 0)`, the hover +0xCC that
-/// `UpdateCursor` 0x0070F270 takes from the pick) and snaps the camera to it
-/// (`CameraControllerExplore::SnapToTarget` 0x0076FCE0: the focus on the target, the pan zeroed by 0x0076EC00, no ease).
-fn double_click(
-    gui: Res<GuiTaken>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    buttons: Res<crate::input::controls::MouseButtons>,
-    time: Res<Time<Real>>,
-    pointer: crate::input::controls::Pointer,
-    cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
-    creatures: crate::input::controls::Creatures,
-    install: Res<crate::world::level::Install>,
-    scene: crate::input::controls::PickScene,
-    mut world: ResMut<ScriptWorld>,
-    mut targets: MessageWriter<crate::camera::CameraTarget>,
-    mut last: Local<f64>,
-    aiming: Res<crate::input::aim::AbilityTargeting>,
-    last_pick: Res<crate::input::controls::LastPick>,
-) {
-    if gui.0 || !mouse.just_pressed(buttons.select) || aiming.is_in_targeting_mode() {
-        return;
-    }
-    let now = time.elapsed_secs_f64();
-    let before = std::mem::replace(&mut *last, now);
-    if now - before >= DOUBLE_CLICK {
-        return;
-    }
-    *last = f64::NEG_INFINITY;
-    let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
-        return;
-    };
-    let Some(cast) = pointer
-        .position()
-        .and_then(|c| crate::camera::projection::cursor_segment(camera, eye, c, scene.aspect.0, *scene.clip))
-    else {
-        return;
-    };
-    // 0x0070F27B
-    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, last_pick.0, &scene, &creatures);
-    // Only where the hover is a party member: the contexts that bind the message (`UpdateInputContext` 0x00710120).
-    // The snap follows the select whatever the select answers (0x0070C116 to 0x0070C12E: no test between them), so a
-    // member the select refuses (dead, or not controllable) still has the camera snapped to the controlled creature.
-    if let Some(object) = hit
-        && paragon_core::game::party::membership::members_in_order(&world.0).contains(&object)
-    {
-        center_on_object(&mut world.0, object, &mut targets);
-    }
-}
-
 /// `CenterOnMainPartyMemberMessage` (`GameModeExplore` 0x0070C0E0): the explore camera controller's slot 0x20, which
 /// `CenterOnObjectUnderCursorMessage` (0x0070C100) and `CenterOnObjectMessage` (0x0070C140, [`center_on_object`]) call as
 /// well after their `CCParty::Select(id, 0)`: `SnapToTarget` (0x0076FCE0), the focus on the controlled creature at once.
@@ -400,8 +261,8 @@ fn center_on_party(
 }
 
 /// `CenterOnObjectMessage` (0x0070C140): the object selected alone (`CCParty::Select(id, 0)`), then the camera snapped to the
-/// controlled creature (slot 0x20). `CenterOnObjectUnderCursorMessage` (0x0070C100, [`double_click`]) is the same with the
-/// hovered object's id.
+/// controlled creature (slot 0x20). `CenterOnObjectUnderCursorMessage` (0x0070C100, the select button's double click,
+/// input/clicks.rs) is the same with the hovered object's id.
 pub fn center_on_object(
     world: &mut paragon_core::world::World,
     id: u32,
@@ -415,9 +276,6 @@ pub fn center_on_object(
     targets.write(crate::camera::CameraTarget::Snap);
 }
 
-/// Two presses of a button within this are a double-click (0x0088028F: 200 ms).
-const DOUBLE_CLICK: f64 = 0.2;
-
 /// `ActivateQuickslot1..10` (1 to 0 by default): the quickbar's abilities used. The key sends `InvokeCallbackMessage
 /// Quickbar Quickbar.ActivateQuickslot <n>` (`Input::RegisterActions` 0x006E30D0), whose movie function presses the
 /// slot (Quickbar.as `ActivateQuickslot`: the slot's `UseAbility`), which sends `PerformAbilityMessage` as a click on
@@ -430,7 +288,6 @@ fn quickbar_keys(
     casts: Query<(&ScriptObject, &crate::scripting::abilities::Casting)>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
-    mut targeting: ResMut<crate::input::aim::AbilityTargeting>,
     inputs: Res<crate::input::Inputs>,
     selected: Res<crate::input::target_cycle::SelectedTarget>,
 ) {
@@ -457,7 +314,6 @@ fn quickbar_keys(
         &install.0,
         &mut cache,
         Some(&talks),
-        &mut targeting,
         s.ability,
         caster,
         s.item,

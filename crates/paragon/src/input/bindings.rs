@@ -1,9 +1,8 @@
 //! The keys' devices, files and messages for core's rules ([`paragon_core::input::bindings`]: the actions' keys, a key's
 //! messages, a numbered input's bindings and the state query): the install's keymap and the player's `KeyBindings.ini`
-//! read for [`ActionKeys`], Bevy's keys and buttons as the devices' state ([`Held`]), the messages sent and the frame's
-//! numbered inputs kept ([`Inputs`]).
+//! read for [`ActionKeys`], Bevy's keys and buttons as the frame's events and the devices' state ([`Held`]), the
+//! messages core's dispatch lets through sent as [`KeyMessage`]s and the frame's numbered inputs kept ([`Inputs`]).
 
-use super::modes::InputModes;
 use super::word::{held, mouse_code, scancode};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::platform::collections::{HashMap, HashSet};
@@ -12,6 +11,7 @@ use paragon_core::input::bindings::{
     Bindings, Devices, Event, Mapper, Pressed, emit_key_releases, held_cursor_point, modifier_change_events,
     swapped_mouse_code,
 };
+use paragon_core::input::clicks::ClickTimes;
 use paragon_core::input::tables::{NumberedInput, Trigger};
 use paragon_core::input::word::{InputWord, Modifiers, mouse};
 
@@ -139,6 +139,19 @@ pub enum KeyMessage {
     CycleScreen(bool),
     PerformPrimaryActionUnderCursor,
     PerformSecondaryActionUnderCursor,
+    /// `PreMoveCharacterToLocationMessage`: the act button's press over bare ground.
+    PreMoveCharacterToLocation,
+    /// `MoveCharacterToLocationMessage`: its release.
+    MoveCharacterToLocation,
+    /// `SelectPartyMemberUnderCursorMessage <0|1>`, 1 adding to the selection.
+    SelectPartyMemberUnderCursor {
+        inclusive: bool,
+    },
+    SelectHostileUnderCursor,
+    /// `CenterOnObjectUnderCursorMessage`: the select button's double click on a party member.
+    CenterOnObjectUnderCursor,
+    /// `PerformAbilityOnTargetUnderCursorMessage`: the select button's release while an ability is aimed.
+    PerformAbilityOnTargetUnderCursor,
     /// `SaveGameMessage -1 2`.
     QuickSave,
     /// `LoadGameMessage -1 2`.
@@ -195,6 +208,17 @@ impl KeyMessage {
             ("CycleFullScreenGUILeftMessage", []) => Self::CycleScreen(false),
             ("PerformPrimaryActionOnTargetUnderCursorMessage", []) => Self::PerformPrimaryActionUnderCursor,
             ("PerformSecondaryActionOnTargetUnderCursorMessage", []) => Self::PerformSecondaryActionUnderCursor,
+            ("PreMoveCharacterToLocationMessage", []) => Self::PreMoveCharacterToLocation,
+            ("MoveCharacterToLocationMessage", []) => Self::MoveCharacterToLocation,
+            ("SelectPartyMemberUnderCursorMessage", [_]) => match n(0) {
+                Some(inclusive) => Self::SelectPartyMemberUnderCursor {
+                    inclusive: inclusive != 0,
+                },
+                None => Self::Other(text),
+            },
+            ("SelectHostileUnderCursorMessage", []) => Self::SelectHostileUnderCursor,
+            ("CenterOnObjectUnderCursorMessage", []) => Self::CenterOnObjectUnderCursor,
+            ("PerformAbilityOnTargetUnderCursorMessage", []) => Self::PerformAbilityOnTargetUnderCursor,
             ("SaveGameMessage", ["-1", "2"]) => Self::QuickSave,
             ("LoadGameMessage", ["-1", "2"]) => Self::QuickLoad,
             ("EnableObjectGlowMessage", []) => Self::ObjectGlow(true),
@@ -253,6 +277,8 @@ pub struct Registered {
     /// The modifiers held last frame: a change releases the held keys under the old and presses them under the new
     /// (0x0087F210, 0x0087F2A0).
     modifiers: Modifiers,
+    /// Each mouse button's last press, which makes a quick second press a double click (0x0087FF40).
+    clicks: ClickTimes,
 }
 
 /// Rebuilds the mapper and the bindings from the actions' keys.
@@ -263,14 +289,17 @@ pub fn register(keys: Res<ActionKeys>, mut registered: ResMut<Registered>) {
     }
 }
 
-/// The frame's input: each event's messages through the gate, sent, or while a key is waited for on the Controls tab each
-/// event as a raw input to the remap; each numbered input's state through the gate.
+/// The frame's input: the devices' events, each event's messages through the gate, sent, or while a key is waited for on
+/// the Controls tab each event as a raw input to the remap (core's `Mapper::dispatch`); each numbered input's state
+/// through the gate. A mouse button's press is a double click where core's [`ClickTimes`] says so, timed by the real
+/// clock's milliseconds as DirectInput stamps its records.
 pub fn read(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
     motion: Res<AccumulatedMouseMotion>,
-    modes: Res<InputModes>,
+    time: Res<Time<Real>>,
+    world: Res<crate::scripting::ScriptWorld>,
     mut registered: ResMut<Registered>,
     mut inputs: ResMut<Inputs>,
     mut messages: MessageWriter<KeyMessage>,
@@ -333,6 +362,11 @@ pub fn read(
         };
         for b in changed {
             if let Some(code) = engine_mouse_code(b, swapped) {
+                let trigger = if pressed {
+                    registered.clicks.press(code, time.elapsed().as_millis() as u32)
+                } else {
+                    trigger
+                };
                 events.push(Event {
                     word: InputWord::mouse(code).with(modifiers),
                     trigger,
@@ -365,24 +399,19 @@ pub fn read(
             });
         }
     }
-    // While a key is waited for (the mapper's byte +0x5C, read once as `InputMapper::Dispatch` begins, 0x0087D6F4), each
-    // event goes out as a raw input (`RawInputMessage`, ungated, 0x0087D9A5) to `HandleRawInput` in place of its messages.
-    if remap.is_on() {
-        for event in &events {
-            if remap
-                .bypass_change_detection()
-                .raw_input(action_keys.bypass_change_detection(), event.word)
-            {
-                action_keys.set_changed();
-                remap.set_changed();
-            }
-        }
-    } else {
-        for event in events {
-            for text in registered.mapper.collect_messages(event, &modes) {
-                messages.write(KeyMessage::from_text(text));
-            }
-        }
+    let modes = &world.0.input.modes;
+    let dispatched = registered.mapper.dispatch(
+        &events,
+        modes,
+        remap.bypass_change_detection(),
+        action_keys.bypass_change_detection(),
+    );
+    if dispatched.remapped {
+        action_keys.set_changed();
+        remap.set_changed();
+    }
+    for text in dispatched.messages {
+        messages.write(KeyMessage::from_text(text));
     }
 
     let pressed = Held {

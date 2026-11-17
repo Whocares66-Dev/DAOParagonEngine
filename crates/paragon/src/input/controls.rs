@@ -1,39 +1,22 @@
-//! The mouse in the world, as the game's (DAOLib dev/CAMERA.md, "The mouse buttons, and a click in the world", and
-//! dev/GUI.md, "What the click does by target"; 76318e5, read statically by lib-agent-2):
+//! The mouse in the world: the cursor's pick (the engine's, `UpdateCursor` 0x0070F270 over the ray through the physics
+//! scene), the camera's hold on the act button, and the select button's drag box. What a click then does is its messages'
+//! (input/clicks.rs), which the mapper sends and the cursor's group lets through.
 //!
 //! - **The buttons:** the right button acts and the left selects, swapped where the options' `SwapMouseButtons` is set
 //!   (ClientOptions +0x350 through 0x00838210, which swaps DirectInput's 0x0C and 0x0D both for events, 0x00880230, and
-//!   for the polled query, 0x0087E13B).
-//! - **The action** fires on the act button's release (`MoveCharacterToLocationMessage` 0x0070C9A0, armed by the press's
-//!   `PreMoveCharacterToLocationMessage` 0x0070AAF0, whose whole work is the byte `s_movePressed`, and
-//!   `PerformPrimaryActionOnTargetUnderCursor` 0x007132B0 → 0x00712830): the
-//!   kind the object offers is carried out by the selected members (core `gui/explore_actions.rs`, from 0x0070CAD0 and
-//!   0x00712830: a hostile creature is attacked by every selected member, one with a conversation talked to outside combat,
-//!   a member of the party swapped to outside a fight, an interactive placeable or a corpse's bag used by the first
-//!   selected); with Shift the secondary action's (0x0070CC50: a placeable's Action1; target_cycle.rs `perform_actions`);
-//!   the ground is walked to by the party's group move
-//!   (walk.rs `click_route`). An item is not picked up by a click. Nothing over the interface (`MouseOverInterface`
-//!   0x00511420 gates the pick at 0x0070EAAC).
-//! - **The orbit** is the act button held: the camera's (`CameraControllerBase::ReadInput` 0x007EDC60) latches once the
-//!   mouse's x and y motion, summed with their signs (input 11 plus input 12, as whole mickeys into its +0x18, 0x007EDEB7 and 0x007EDEDE), is more
-//!   than 30 mickeys either way (`DelayCameraLookOffset`, ClientOptions +0x634 rounded by 0x008E34F0), the motion
-//!   before it dropped. While it is latched the cursor is hidden and clipped to the pixel it is on (camera.rs).
-//! - **The select button's** release selects the party member under the cursor (`SelectPartyMemberUnderCursorMessage`,
-//!   Shift adding, 0x006E63C3) and marks a hostile one (`SelectHostileUnderCursor` 0x00712DE0; hud.rs `pick`); on bare
-//!   ground it does nothing.
-//!
-//! Inferred (#169): a release after the orbit latched does not act (the move is disarmed: 0x00710120 clears the
-//! pre-move byte 0x00C35E77 at 0x0071016C while the camera's state is 1, the input context `CursorLookMode`, read by
-//! paragon-agent-2's helper; that the context blocks the primary action is not read); a creature met by a capsule in
-//! place of its own shapes and selection volume (`object_verdict` and `pick` list the pick's other inferences). The
-//! cursor's shapes are cursor.rs's (#338), the glow glow.rs's (#339). The double-click's centring is hud.rs's
-//! `double_click`.
-//!
+//!   for the polled query, 0x0087E13B): [`MouseButtons`].
+//! - **The look** is the act button held: the camera's (`CameraControllerBase::ReadInput` 0x007EDC60) latches once the
+//!   mouse's x and y motion, summed with their signs (input 11 plus input 12, as whole mickeys into its +0x18, 0x007EDEB7
+//!   and 0x007EDEDE), is more than 30 mickeys either way (`DelayCameraLookOffset`, ClientOptions +0x634 rounded by
+//!   0x008E34F0), the motion before it dropped ([`Orbit`]). While it is latched the cursor's group is `CursorLookMode`
+//!   (0x00710120), which lets no click through.
 //! - **The target under the cursor** (#256) is the engine's: the cursor's ray through the physics scene and the pick's
 //!   walk over its hits (`cursor_pick`; DAOLib dev/GUI.md, "The cursor's pick"). UpdateCursor (0x0070F270) lets the
 //!   attribute GUITargetedPlayer (0x00C35FF0), when neither 0 nor -1, stand for the pick's answer; it is set with the
-//!   cursor over a portrait (gui.rs), where the act button's press is the interface's. The pick runs each frame
-//!   (`update_cursor`, [`UnderCursor`]), as the mode's update calls it.
+//!   cursor over a portrait (gui.rs). The pick runs as the mode's update calls it ([`update_cursor`], [`UnderCursor`]).
+//!
+//! Inferred (#169): a creature met by a capsule in place of its own shapes and selection volume (`object_verdict` and
+//! `pick` list the pick's other inferences). The cursor's shapes are cursor.rs's (#338), the glow glow.rs's (#339).
 
 use crate::camera::projection::Segment;
 use crate::scripting::{ScriptObject, ScriptWorld};
@@ -97,37 +80,14 @@ impl Default for MouseOptions {
 /// act button (input 14, `CameraControlMode`) or the middle button (input 16, `CameraPanMode`) held. The middle button,
 /// or both buttons together (input 6, `LookAndRunForward`), latch at once (0x007EDE74); the act button alone once its
 /// travel passes `DelayCameraLookOffset` (0x007EDF31); with neither held the latch goes (0x007EE00E; the travel
-/// of a press that never latched stays, 0x007EE008). Latched, the act
-/// button turns the camera and the middle one alone pans the tactical view (camera.rs).
+/// of a press that never latched stays, 0x007EE008). Latched, the act button turns the camera and the middle one alone
+/// pans the tactical view (camera.rs).
 #[derive(Resource, Default, Deref, DerefMut)]
 pub struct Orbit {
-    held: bool,
-    /// The pre-move byte `s_movePressed` (0x00C35E77): set by `PreMoveCharacterToLocationMessage` (0x0070AAF0), which the act button's
-    /// press sends where the input context lets it through; cleared by `MoveCharacterToLocationMessage` (0x0070C9CF) and by
-    /// `UpdateInputContext` ([`Orbit::disarm`]).
-    pre_move: paragon_core::game::party::follow::MovePressed,
     /// The latch and its travel (`ReadInput`'s +0x10 and +0x18, core's rule): the camera takes the mouse only while
     /// `latched` is set (camera.rs).
     #[deref]
     pub look: paragon_core::camera::look_latch::LookLatch,
-    /// The cursor's context the last update chose delivers the act button's move messages (`PreMoveCharacterToLocationMessage` and
-    /// `MoveCharacterToLocationMessage` are allowed by the cursor-over-nothing and cursor-over-ground groups alone: input/tables.rs).
-    pub move_context: bool,
-}
-
-impl Orbit {
-    /// The pre-move byte (0x00C35E77): armed by the act button's press (`PreMoveCharacterToLocationMessage`), cleared
-    /// once the orbit latches (0x0071016C).
-    pub fn armed(&self) -> bool {
-        self.pre_move.armed()
-    }
-
-    /// `s_movePressed = 0` (0x00C35E77), as `GameModeExplore::UpdateInputContext` (0x00710120) writes it: while the camera looks
-    /// (0x0071016C), a box is dragged (0x00710191), an ability is aimed (0x007101B6), and, at its end, when the pick's ground record
-    /// (+0xD0) is not there or not walkable (+0xD4: 0x007108D9).
-    pub fn disarm(&mut self) {
-        self.pre_move.disarm();
-    }
 }
 
 /// The ground under a click that acted on no object, for the party's group move (walk.rs `click_route`).
@@ -181,10 +141,12 @@ impl Plugin for ControlsPlugin {
             .add_systems(
                 PreUpdate,
                 (
-                    update_cursor.before(act_button),
-                    act_button,
+                    read_look,
+                    // The messages of the frame's clicks are handled as they are dispatched, before the mode's update
+                    // (`EclipseGame::Update` 0x00412EB0: the dispatch, then `FrameUpdate`).
+                    update_cursor.after(crate::input::clicks::ClickMessages),
                     // The mode's update reads the inputs `InputSet::Read` filled (GameModeExplore::Update 0x00712F90).
-                    drag_box,
+                    drag_box.after(update_cursor),
                 )
                     .after(crate::input::InputSet::Read),
             );
@@ -199,7 +161,6 @@ impl Plugin for ControlsPlugin {
 /// `UpdateCursorShape` is called every frame).
 pub fn update_cursor(
     time: crate::frame::ModeClock,
-    targeting: Res<crate::input::aim::AbilityTargeting>,
     mut countdown: Local<paragon_core::input::cursor::PickCountdown>,
     pointer: Pointer,
     inputs: Res<crate::input::Inputs>,
@@ -215,7 +176,8 @@ pub fn update_cursor(
 ) {
     // `AxisPair(CursorPosition)` (input 0x2B, 0x0071308F): -1 on both with the cursor held or out of the client area.
     let point = inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
-    if !countdown.explore_update(time.delta_secs(), targeting.is_in_targeting_mode(), point) {
+    let aiming = world.0.input.aim.is_in_targeting_mode();
+    if !countdown.explore_update(time.delta_secs(), aiming, point) {
         return;
     }
     // CanMoveTo's mover: the controlled creature's safe-location probe (its movement parameters' +4 and the other creatures'
@@ -246,7 +208,7 @@ pub fn update_cursor(
             break 'pick Picked::Nothing;
         };
         // With no scene in reach the pick has no records: no object and no ground (0x0070EB21 -> 0x0070EDF2), so nothing
-        // is under the cursor and a click finds nowhere to walk (below, `act_button`). No walk grid, mesh or terrain stands in.
+        // is under the cursor and a click finds nowhere to walk (clicks.rs). No walk grid, mesh or terrain is asked in its place.
         let Some(collision) = scene.scene() else {
             last.set_if_neq(LastPick(None)); // MOV dword ptr [EBX + 0x6e8], ESI at 0x0070EDF2
             break 'pick Picked::Nothing;
@@ -302,108 +264,24 @@ fn can_move_to(
         && grid.is_none_or(|g| crate::movement::walk::safe_location::is_location_safe(g, at, probe))
 }
 
-/// The act button: its press arms, its travel latches the orbit, its release acts on what is under the cursor
-/// ([`UnderCursor`], this frame's pick).
-pub(crate) fn act_button(
+/// The camera's read of the mouse buttons (`CameraControllerBase::ReadInput` 0x007EDC60): the latch moved by the act
+/// button, the middle button and both together, with the frame's motion. The camera's buttons (`CameraControlMode` 14,
+/// `CameraPanMode` 16, `LookAndRunForward` 6) are allowed by the explore and combat modes' groups alone (input/tables.rs):
+/// in a conversation or over a screen they latch nothing.
+pub(crate) fn read_look(
     buttons: Res<MouseButtons>,
     mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
     motion: Res<AccumulatedMouseMotion>,
-    gui: Res<crate::ui::hud::GuiTaken>,
     mut orbit: ResMut<Orbit>,
-    mut ground: ResMut<GroundClick>,
-    under: Res<UnderCursor>,
-    install: Res<crate::world::level::Install>,
-    mut world: ResMut<ScriptWorld>,
-    (mut aiming, sounds, camera, mut cache, talks): (
-        ResMut<crate::input::aim::AbilityTargeting>,
-        Res<crate::audio::gamesound::InterfaceSounds>,
-        Option<Res<crate::camera::GameCamera>>,
-        ResMut<crate::scripting::ScriptCache>,
-        Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    ),
+    world: Res<ScriptWorld>,
+    camera: Option<Res<crate::camera::GameCamera>>,
 ) {
-    ground.0 = None;
-    if mouse.just_pressed(buttons.act) {
-        orbit.held = true;
-        // `PreMoveCharacterToLocationMessage` (0x0070AAF0: `s_movePressed = 1`) is sent on the press (and on a double-click) where the
-        // context gate lets it through (the cursor over nothing or bare ground).
-        if orbit.move_context {
-            orbit.pre_move.press();
-        }
-    }
-    // The camera's buttons (CameraControlMode 14, CameraPanMode 16, LookAndRunForward 6) are allowed by the explore and
-    // combat modes' groups alone (input/tables.rs): in a conversation or over a screen they latch nothing.
     let camera_mode = world.0.game_mode_controller.mode().is_explore_or_combat();
     let look = camera_mode && mouse.pressed(buttons.act);
     let pan = camera_mode && mouse.pressed(MouseButton::Middle);
     let both = camera_mode && mouse.pressed(MouseButton::Left) && mouse.pressed(MouseButton::Right);
-    let was_latched = orbit.latched;
     let tactical = camera.as_ref().is_some_and(|c| c.is_tactical_view());
     orbit.look.read_input(look, pan, both, tactical, motion.delta.into());
-    if !mouse.just_released(buttons.act) {
-        if !mouse.pressed(buttons.act) {
-            orbit.held = false;
-        }
-        return;
-    }
-    // The context the last frame's `UpdateInputContext` chose delivers the release's messages: `MoveCharacterToLocationMessage` is
-    // bound to the act button's release in the cursor-over-nothing and over-ground contexts alone (input/tables.rs).
-    let move_message = orbit.move_context;
-    let acts = orbit.held && !was_latched && !orbit.latched && !gui.0 && !gui.took_press(buttons.act);
-    orbit.held = false;
-    // While an ability is aimed, the targeting contexts bind the act button's release to the cancel (0x006E68BD), over
-    // the interface too; the camera's look (`CursorLookMode`) is a context of its own, chosen first (0x00710120), so a
-    // release that ends a look does not cancel.
-    if aiming.is_in_targeting_mode() {
-        if !was_latched {
-            crate::input::aim::cancel(&mut aiming, &sounds);
-        }
-        return;
-    }
-    // `MoveCharacterToLocationMessage` (0x0070C9A0): with `s_movePressed` clear the handler plays the interface's "Click" and stops;
-    // else it clears the byte and goes on to the move (core's `MovePressed::release`).
-    if move_message && !orbit.pre_move.release() {
-        sounds.push(
-            paragon_core::game::party::follow::CLICK_SOUND_INDEX,
-            paragon_core::game::party::follow::CLICK_SOUND,
-        );
-        return;
-    }
-    if !acts {
-        return;
-    }
-    let w = &world.0;
-    let controlled = paragon_core::game::party::selection::controlled(w);
-    if w.get(controlled).is_none() || w.creature_dead(controlled) {
-        return;
-    }
-    match *under {
-        // The primary action is bound to the act button with no modifier held (`PerformPrimaryAction`'s key, 0x2000000D); with
-        // Shift the same release is the secondary action's (target_cycle.rs `perform_actions`).
-        UnderCursor::Object(target) => {
-            let modified = keys.any_pressed([
-                KeyCode::ShiftLeft,
-                KeyCode::ShiftRight,
-                KeyCode::ControlLeft,
-                KeyCode::ControlRight,
-                KeyCode::AltLeft,
-                KeyCode::AltRight,
-            ]);
-            if !modified {
-                let talkers = paragon_core::conversation::with_conversation(&world.0);
-                act_on(&mut world, &install.0, &mut cache, talks.as_deref(), target, talkers);
-            }
-        }
-        // UpdateCursor (0x0070F270) has `GameModeExplore::CanMoveTo` (0x0070C840) judge the ground; a click on
-        // unwalkable ground leaves the destination where it was (core's `move_destination`, 0x0070CA50).
-        UnderCursor::Ground { walkable, at } => match paragon_core::game::party::follow::move_destination(at, walkable)
-        {
-            Some(at) => ground.0 = Some(Clicked::At(at)),
-            None => info!("the ground under the cursor is not walkable"),
-        },
-        UnderCursor::Nothing => {}
-    }
 }
 
 /// Where a remote pick's ray comes from.
@@ -481,7 +359,6 @@ pub struct PickScene<'w, 's> {
     cutoff: Option<Res<'w, crate::camera::cutoff::Cutoff>>,
     camera: Option<Res<'w, crate::camera::GameCamera>>,
     near_fade: Option<Res<'w, crate::camera::near_fade::NearFade>>,
-    aim: Option<Res<'w, crate::input::aim::AbilityTargeting>>,
     pub(crate) aspect: Res<'w, crate::camera::projection::PixelAspect>,
     pub(crate) clip: Res<'w, crate::camera::projection::SceneClip>,
     figures: Query<'w, 's, &'static crate::creature::figure::HasFigure>,
@@ -655,36 +532,7 @@ impl PickScene<'_, '_> {
     /// controller's `IsTacticalCamera` (slot 0x3C, 0x0076EF50) and the targeting attribute (`g_abilityTargeting` 0x00C35F60).
     fn skips(&self, w: &paragon_core::world::World) -> u32 {
         let tactical = self.camera.as_ref().is_some_and(|c| c.is_tactical_view());
-        let aiming = self.aim.as_ref().is_some_and(|a| a.is_in_targeting_mode());
-        paragon_core::gui::system::pick_skips(w, tactical, aiming)
-    }
-
-    /// `GameModeExplore::GetAimTargetType` (0x0070ABE0, aim.rs `AbilityTargeting::aim_target_type`); 0 with no aim resource.
-    fn aim_target_type(&self) -> i32 {
-        self.aim.as_ref().map_or(0, |a| a.aim_target_type())
-    }
-}
-
-/// The creature the cursor's ray picks: the engine's pick (`cursor_pick`) when it answers a creature, with `last` the id
-/// the cursor's pick keeps ([`LastPick`], read and not written). Shared by the right button's action and the left
-/// button's selection (hud.rs `pick`; the engine has one pick for both: UpdateCursor 0x0070F270,
-/// SelectPartyMemberUnderCursorMessage 0x0070C0B0 selecting explore+0xCC). With no scene in reach the pick has no
-/// records and answers nobody.
-pub fn creature_under_ray(
-    w: &paragon_core::world::World,
-    install: &daolib_sys::Index,
-    cast: Segment,
-    mut last: Option<u32>,
-    scene: &PickScene,
-    creatures: &Creatures,
-) -> Option<u32> {
-    let is_creature = |id: u32| {
-        w.get(id)
-            .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
-    };
-    match cursor_pick(w, install, cast, &mut last, scene.scene()?, scene, creatures) {
-        Picked::Object(id) if is_creature(id) => Some(id),
-        _ => None,
+        paragon_core::gui::system::pick_skips(w, tactical, w.input.aim.is_in_targeting_mode())
     }
 }
 
@@ -861,7 +709,7 @@ fn cursor_pick_traced(
     let hidden_room = |at: [f32; 3]| {
         collision.room_at(at).and_then(|r| scene.rooms.state_of(r)) == Some(paragon_core::world::rooms::NEVER_SEEN)
     };
-    let (skips, aim_target_type) = (scene.skips(w), scene.aim_target_type());
+    let (skips, aim_target_type) = (scene.skips(w), w.input.aim.aim_target_type());
     pick(
         &hits,
         scene.flag_b(),
@@ -948,7 +796,7 @@ impl paragon_core::gui::explore_actions::ActionHost for ClickHost<'_> {
 /// The act button's release on an object (`PerformPrimaryActionOnTargetUnderCursor` 0x007132B0 → 0x00712830), the core's
 /// rules (core `gui/explore_actions.rs`): the kind the object offers, carried out by the selected members, the orders'
 /// events run at once on the scripts ([`order_functions`]).
-fn act_on(
+pub(crate) fn act_on(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
@@ -1011,8 +859,6 @@ pub struct DragBox {
     /// The interface took the press this hold began with, so the game's input never saw it: the hold is not a drag's until
     /// the button is up (the exe's GUI input context keeps the press from the explore mode's `IsDown`, #253).
     interface_hold: bool,
-    /// A drag ended this frame: the select button's release is the box's, not a click.
-    pub ended: bool,
 }
 
 impl DragBox {
@@ -1060,9 +906,7 @@ pub(crate) fn drag_box(
     creatures: Query<(&ScriptObject, &GlobalTransform)>,
     mut outline: Query<(&mut Node, &mut Visibility), With<DragOutline>>,
     mut world: ResMut<ScriptWorld>,
-    aiming: Res<crate::input::aim::AbilityTargeting>,
 ) {
-    drag.ended = false;
     // The drag is the explore mode's update (0x00712450, from 0x00712F90), and its leave hides the box (0x0071160B: the box's
     // visible byte +0x78 cleared): in another mode no press begins one.
     if !world.0.game_mode_controller.mode().is_explore_or_combat() {
@@ -1094,7 +938,7 @@ pub(crate) fn drag_box(
     // The start is taken on the first frame the input is down with no start, with no press-edge test. The targeting
     // contexts bind no drag while an ability is aimed (0x00710120), and the interface's own press is not the game's input:
     // neither begins a hold.
-    let aimed = aiming.is_in_targeting_mode();
+    let aimed = world.0.input.aim.is_in_targeting_mode();
     held &= drag.select.has_start() || (!gui.0 && !aimed);
     // `InclusiveDragSelect` (input 49, `IsDown` at 0x0071220F), the numbered input and not the Shift key itself.
     let inclusive = inputs.is_down(paragon_core::input::tables::NumberedInput::InclusiveDragSelect);
@@ -1107,12 +951,9 @@ pub(crate) fn drag_box(
         let p = camera.world_to_viewport(eye, place.translation()).ok()?;
         Some(pointer.pixel(p).as_ivec2().to_array())
     };
-    let was_dragging = drag.select.dragging();
     let shown = drag
         .select
         .update_drag_select(&mut world.0, held, cursor, inclusive, project);
-    // A drag's release is the box's, not a click (hud.rs).
-    drag.ended = was_dragging && !drag.select.dragging();
     let Ok((mut node, mut visibility)) = outline.single_mut() else {
         return;
     };

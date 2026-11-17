@@ -28,7 +28,9 @@ use super::tables::{
     Action, DEFAULT_KEYS, INI_SECTION, NumberedInput, REGISTRATIONS, Registration, Trigger, UNASSIGNED, ini_text,
     ini_value, parse, write_ini_value,
 };
-use super::word::{Device, InputWord, Modifiers, mouse};
+use super::word::{
+    AXIS_DEVICE, DEVICE_MASK, Device, GAMEPAD_DEVICE, InputWord, KEYBOARD_DEVICE, MOUSE_DEVICE, Modifiers, mouse,
+};
 use std::collections::HashMap;
 
 /// The action name whose keymap rows the exe passes over (`ResetKeys` 0x006EA9F0, the literal at 0x00B13AA0 compared
@@ -246,12 +248,6 @@ impl Report {
     }
 }
 
-/// The device nibble of a word (`InputWord::SetKeyboard` 0x00880740 ORs 0x10000000, `SetMouse` 0x00880760 0x20000000).
-const DEVICE_MASK: u32 = 0xF000_0000;
-const KEYBOARD_DEVICE: u32 = 0x1000_0000;
-const MOUSE_DEVICE: u32 = 0x2000_0000;
-const AXIS_DEVICE: u32 = 0x3000_0000;
-const GAMEPAD_DEVICE: u32 = 0x4000_0000;
 /// A word's state bits (`InputWord::GetState` 0x00880780: `& 0xF0000`), tables.rs's [`Trigger`]s.
 const STATE_MASK: u32 = 0x000F_0000;
 const RELEASE_STATE: u32 = 0x0001_0000;
@@ -612,6 +608,41 @@ impl Mapper {
     ) -> impl Iterator<Item = &'static str> + 'a {
         self.texts(event).filter(|text| modes.allows_text(text))
     }
+
+    /// `InputMapper::Dispatch` (0x0087D690), the frame's events taken whole. While a key is waited for (the mapper's
+    /// remapping byte +0x5C, read once as the dispatch begins, 0x0087D6F4) each event goes out raw and ungated
+    /// (`RawInputMessage`, 0x0087D9A5) to the remap ([`Remapping::raw_input`]) and none sends a message. Else each event's
+    /// texts are gated ([`Self::collect_messages`]) against the groups as they stand when the dispatch begins: every
+    /// event is mapped before any message is handled, so a message that changes the mode or the groups does not change
+    /// what the same frame's other keys send.
+    pub fn dispatch(
+        &self,
+        events: &[Event],
+        modes: &InputModes,
+        remapping: &mut Remapping,
+        keys: &mut ActionKeys,
+    ) -> Dispatched {
+        let mut dispatched = Dispatched::default();
+        if remapping.is_on() {
+            for event in events {
+                dispatched.remapped |= remapping.raw_input(keys, event.word);
+            }
+        } else {
+            for event in events {
+                dispatched.messages.extend(self.collect_messages(*event, modes));
+            }
+        }
+        dispatched
+    }
+}
+
+/// What a frame's key events came to ([`Mapper::dispatch`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Dispatched {
+    /// The message texts the gate let through, in the events' order, each event's in its lists' order.
+    pub messages: Vec<&'static str>,
+    /// The remap set a key on an action: the actions' keys changed, and the mapper and bindings are to be built again.
+    pub remapped: bool,
 }
 
 /// One binding of a numbered input: one key, or two held together.
@@ -852,7 +883,7 @@ impl<P: Pressed> Devices<'_, P> {
                 1 => Some(Answer::Int(self.cursor.1)),
                 _ => None,
             },
-            Device::Numbered => None,
+            Device::Gamepad => None,
         }
     }
 

@@ -13967,7 +13967,7 @@ gog,decision,note
 0x0087d320,replaced,"InputMapper::Get: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x0087d480,replaced,"InputMapper::AddEntry: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x0087d5a0,replaced,"InputMapper::SetMappingValue: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
-0x0087d690,replaced,"InputMapper::Dispatch: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
+0x0087d690,replaced,"InputMapper::Dispatch: the frame's events mapped and gated whole, or sent raw to the remap, in core's input/bindings.rs Mapper::dispatch; the devices' events are Bevy's (input/bindings.rs read)."
 0x0087d9e0,replaced,"Input::DeviceStates::Poll: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087da50,replaced,"Input::DeviceStates::GetInputState: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087dc50,replaced,"Input::DeviceStates::AddRawInputDevice: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
@@ -13991,7 +13991,7 @@ gog,decision,note
 0x0087f890,replaced,"ECInput::RawInputWin32::RawInputWin32: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087fc00,not-needed,ECInput::RawInputWin32::~RawInputWin32: Destructor: Rust drops it.
 0x0087fcf0,replaced,"ECInput::RawInputWin32::PollKeyboard: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
-0x0087ff40,replaced,"ECInput::RawInputWin32::ReadMouse: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
+0x0087ff40,replaced,"ECInput::RawInputWin32::ReadMouse: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; the double click (a press within 200 ms of the button's last press, 0x0088028F) is core's input/clicks.rs; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x008804d0,replaced,"ECInput::RawInputWin32::`scalar deleting destructor': DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x008804f0,replaced,"ECInput::RawInputWin32::Poll: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x00880520,replaced,"ECInput::Event::Event: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
