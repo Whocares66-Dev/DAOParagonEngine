@@ -48,6 +48,14 @@ impl std::ops::BitOrAssign for Modifiers {
     }
 }
 
+/// A word's device nibble, and each device's (`InputWord::SetKeyboard` 0x00880740 ORs 0x10000000, `SetMouse` 0x00880760
+/// 0x20000000; the gamepad's 0x40000000, whose buttons `InputCode::IsGamepadButton` 0x00880670 knows).
+pub(crate) const DEVICE_MASK: u32 = 0xF000_0000;
+pub(crate) const KEYBOARD_DEVICE: u32 = 0x1000_0000;
+pub(crate) const MOUSE_DEVICE: u32 = 0x2000_0000;
+pub(crate) const AXIS_DEVICE: u32 = 0x3000_0000;
+pub(crate) const GAMEPAD_DEVICE: u32 = 0x4000_0000;
+
 /// An input word's device (its top nibble).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Device {
@@ -57,8 +65,8 @@ pub enum Device {
     Mouse,
     /// 0x30000000: the axes (0 and 1, the held cursor's point).
     Axis,
-    /// 0x40000000: a numbered input's trigger.
-    Numbered,
+    /// 0x40000000: the gamepad's buttons (`InputCode::IsGamepadButton` 0x00880670), which no device Paragon reads gives.
+    Gamepad,
 }
 
 /// The mouse's codes (0x0087F330, 0x0087E0E0): the buttons from 0x0C, then the movement and the wheel.
@@ -81,19 +89,19 @@ impl InputWord {
     pub const NONE: Self = Self(0);
 
     pub const fn key(scancode: u16) -> Self {
-        Self(0x1000_0000 | scancode as u32)
+        Self(KEYBOARD_DEVICE | scancode as u32)
     }
 
     pub const fn mouse(code: u16) -> Self {
-        Self(0x2000_0000 | code as u32)
+        Self(MOUSE_DEVICE | code as u32)
     }
 
     pub const fn device(self) -> Option<Device> {
-        match self.0 & 0xF000_0000 {
-            0x1000_0000 => Some(Device::Keyboard),
-            0x2000_0000 => Some(Device::Mouse),
-            0x3000_0000 => Some(Device::Axis),
-            0x4000_0000 => Some(Device::Numbered),
+        match self.0 & DEVICE_MASK {
+            KEYBOARD_DEVICE => Some(Device::Keyboard),
+            MOUSE_DEVICE => Some(Device::Mouse),
+            AXIS_DEVICE => Some(Device::Axis),
+            GAMEPAD_DEVICE => Some(Device::Gamepad),
             _ => None,
         }
     }

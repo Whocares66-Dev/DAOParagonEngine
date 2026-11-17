@@ -102,10 +102,7 @@ pub(crate) fn controlled_look(
     camera: Option<Res<crate::camera::GameCamera>>,
     under: Option<Res<crate::input::controls::UnderCursor>>,
     selected: Option<Res<crate::input::target_cycle::SelectedTarget>>,
-    pointer: (
-        Option<Res<crate::ui::hud::PointerOverGui>>,
-        Option<Res<crate::input::aim::AbilityTargeting>>,
-    ),
+    over: Option<Res<crate::ui::hud::PointerOverGui>>,
     controlled: Query<(Entity, &ScriptObject, &Transform), With<crate::movement::follow::Controlled>>,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut LookAt)>,
     mut hover: Local<CursorHover>,
@@ -142,7 +139,6 @@ pub(crate) fn controlled_look(
             _ => None,
         };
         // Whether the cursor's choice (0x0070F600) reaches the hover this frame, read as `input::cursor::choose` reads it.
-        let (over, targeting) = &pointer;
         let panning = inputs
             .as_deref()
             .is_some_and(|i| crate::input::cursor::panning(i, Some(camera)).is_some());
@@ -150,7 +146,7 @@ pub(crate) fn controlled_look(
             .as_deref()
             .is_some_and(|i| i.is_down(paragon_core::input::tables::NumberedInput::PreSelection));
         let over_interface = over.as_deref().is_some_and(|o| o.over);
-        let aiming = targeting.as_deref().is_some_and(|t| t.is_in_targeting_mode());
+        let aiming = world.0.input.aim.is_in_targeting_mode();
         let object = match under.as_deref() {
             Some(crate::input::controls::UnderCursor::Object(_)) => Some(spot.is_some()),
             _ => None,

@@ -1,31 +1,21 @@
-//! Which of the gate's groups are on (modes.rs), kept as the engine keeps them (read for #352):
+//! The gate's groups as the frame hands them to core (paragon_core::input::explore and ::contexts hold the rules; the
+//! mode switch moves the game mode's group, the post-cutscene filter and the aim inside the world):
 //!
-//! - **The game mode's** ([`Slot::GameMode`]): each mode's Enter puts its group and its Leave takes it if it is still
-//!   there. The conversation's goes on at its first line (`Conversation::PlayLine` → 0x00691716), not on entering
-//!   the mode. Loading has none. CharGen's Leave takes only `GameModeCharGen`, so the level-up's stays until the
-//!   next mode's Enter replaces it; Paragon's level-up does not enter that mode yet, so its group is never put. The combat mode runs the explore mode's Enter and Leave.
-//! - **`PostCutsceneInputFilter`**: the explore (or combat) mode's Enter after a conversation or a cutscene sets a timer
-//!   of 2 s (0x00C35E78, 0x0070E9B4) and pushes the group; the mode's update pops it when the timer runs out
-//!   (0x0071300F), and its Leave (0x00711640).
-//! - **The cursor's** ([`Slot::Cursor`]), each frame: in the explore and combat modes `UpdateInputContext`
-//!   (0x00710120) puts the first that holds of mouse-look, a box being dragged, the interface, the aim, nothing under
-//!   the cursor, and what is under it; in the other modes 0x00694730 only puts `CursorOverGUI` over the interface and
-//!   takes it off it, so what the explore mode left stays.
-//! - **The interface's** ([`Slot::Interface`] and the set): what the movies ask by fscommand ([`ContextCommand`]),
-//!   applied at the next frame's start.
+//! - **The interface's** ([`interface`]): the movies' fscommands on the groups ([`ContextCommand`]), sent from their
+//!   hosts as they run and applied at the next frame's start.
+//! - **The tutorial's** ([`training`]): `TrainingTutorialMode` pushed as a training session begins in explore or combat
+//!   and popped as it ends (`SetTrainingMode` 0x00692E90).
+//! - **The effects'** ([`effect_groups`]): a disabled controlled creature's two groups (0x0069F200), on the party's ask.
+//! - **The cursor's** ([`cursor`]), each frame after the mode's update: what the pick found handed to core's
+//!   `update_cursor_input_context` (0x00710120 in explore and combat, 0x00694730 in the others).
+//! - **What follows a mode change outside the gate** ([`mode_changed`]): the scene camera's clip planes and its resets.
 
-use super::modes::InputModes;
 use crate::input::controls::{DragBox, Orbit, UnderCursor};
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use paragon_core::gui::GameMode;
 use paragon_core::gui::mode_effects::{enter_clears_pull_in, loading_enter_retargets_camera};
-use paragon_core::input::contexts::ContextCommand;
-use paragon_core::input::contexts::{
-    ExploreCursor, POST_CUTSCENE_FILTER_SECONDS, apply, explore_enter_clears_cursor, explore_update_input_context,
-    mode_group, training_group, update_input_context,
-};
-use paragon_core::input::modes::Slot;
+use paragon_core::input::contexts::{ContextCommand, ExploreCursor, apply, training_group};
 use paragon_core::input::tables::Group;
 use std::sync::{Arc, Mutex};
 
@@ -40,167 +30,104 @@ impl ContextCommands {
     }
 }
 
-/// The movies' commands applied, in the order they came ([`apply`]).
-pub fn interface(commands: Res<ContextCommands>, mut modes: ResMut<InputModes>) {
+/// The movies' commands applied to the world's gate, in the order they came ([`apply`]).
+pub fn interface(commands: Res<ContextCommands>, mut world: ResMut<ScriptWorld>) {
     let commands = std::mem::take(&mut *commands.0.lock().unwrap());
     for command in commands {
         debug!("input context: {command:?}");
-        apply(&mut modes, command);
+        apply(&mut world.0.input.modes, command);
     }
 }
 
-/// The mode the slot last followed, and the post-cutscene filter's time left.
+/// The mode the camera's switches last followed, and the training session the tutorial's group last followed.
 #[derive(Resource, Debug, Default)]
 pub struct ModeContext {
     mode: Option<GameMode>,
-    filter_left: f32,
-    /// The tutorial's mode as the last frame saw it (`SetTrainingMode`'s session).
     training: i32,
 }
 
-/// The game mode's group, on the mode's change (`GameModeController::SwitchMode` 0x00641D30 calls the old mode's Leave at 0x00641DB0 and
-/// the new one's Enter at 0x00641E8B); the conversation's on its first line; the post-cutscene filter.
-pub fn game_mode(
+/// What a mode change does outside the gate (the gate's own share is the switch's, in core): the fly camera's Enter
+/// (0x0076D4A0) and Leave (0x0076D560) set the scene camera's clip planes; leaving a movie or a cutscene resets the
+/// explore camera (`RequestCameraReset` 0x006DBE46); the loading mode's, character creation's and the dialogue mode's
+/// enters clear the camera's pull-in (`SetCollisionMode(0, true)` 0x006C2890); a load of kind 3 entered from a
+/// dialogue or a cutscene re-targets the camera (0x006C59BB).
+pub fn mode_changed(
     world: Res<ScriptWorld>,
-    lines: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
-    time: crate::frame::ModeClock,
     mut context: ResMut<ModeContext>,
-    mut modes: ResMut<InputModes>,
     mut camera: MessageWriter<crate::camera::CameraTarget>,
     mut clip: ResMut<crate::camera::projection::SceneClip>,
-    mut orbit: ResMut<Orbit>,
 ) {
     let w = &world.0;
     let mode = w.game_mode_controller.mode();
-    if context.mode != Some(mode) {
-        let previous = context.mode;
-        // The fly camera's Enter (0x0076D4A0) and Leave (0x0076D560) set the scene camera's clip planes.
-        if let Some((near, far)) = paragon_core::gui::mode_effects::fly_cam_clip_change(previous, mode) {
-            *clip = crate::camera::projection::SceneClip { near, far };
-        }
-        // `GameModeMovie::Leave` 0x006DBE20 calls `GameModeController::RequestCameraReset` (0x006DBE46) before the mode's own
-        // leave, and the cutscene's leave does too: the explore camera is reset behind its creature as an entered one is.
-        if previous.is_some_and(paragon_core::gui::mode_effects::leave_resets_camera) {
+    if context.mode == Some(mode) {
+        return;
+    }
+    let previous = context.mode.replace(mode);
+    if let Some((near, far)) = paragon_core::gui::mode_effects::fly_cam_clip_change(previous, mode) {
+        *clip = crate::camera::projection::SceneClip { near, far };
+    }
+    if previous.is_some_and(paragon_core::gui::mode_effects::leave_resets_camera) {
+        camera.write(crate::camera::CameraTarget::Entered);
+    }
+    if enter_clears_pull_in(mode) {
+        camera.write(crate::camera::CameraTarget::ClearPullIn);
+    }
+    if mode == GameMode::Loading {
+        let (left, kind) = (previous.unwrap_or(GameMode::Explore), w.interface.loading_kind);
+        if loading_enter_retargets_camera(left, kind) {
             camera.write(crate::camera::CameraTarget::Entered);
-        }
-        // The loading mode's, character creation's and the dialogue mode's enters turn the camera's collision off
-        // (`CameraRig::SetCollisionMode(0, true)` 0x006C2890, at 0x006C596D, 0x00719675 and 0x0068FEDB), which clears the pull-in.
-        if enter_clears_pull_in(mode) {
-            camera.write(crate::camera::CameraTarget::ClearPullIn);
-        }
-        // `GameModeLoading::Enter` (0x006C5950): a load of kind 3 entered from a dialogue or a cutscene re-targets the camera at
-        // the controlled creature (0x006C59BB).
-        if mode == GameMode::Loading {
-            let (left, kind) = (previous.unwrap_or(GameMode::Explore), w.interface.loading_kind);
-            let retarget = loading_enter_retargets_camera(left, kind); // CALL SetTarget 0x007EE840 at 0x006C59C3, CameraRig::Update 0x006C4C60 at 0x006C59F5
-            if retarget {
-                camera.write(crate::camera::CameraTarget::Entered);
-            }
-        }
-        // The old mode's Leave: its group taken if still there (CharGen's takes only `GameModeCharGen`, the name at 0x00B12FF0
-        // pushed at 0x007196B7 for the `Deactivate` at 0x007196E6, so a level-up's group stays until the next enter replaces it).
-        if let Some(group) = previous.and_then(|m| mode_group(m, false)) {
-            modes.deactivate(Slot::GameMode, group);
-        }
-        if previous.is_some_and(GameMode::is_explore_or_combat) {
-            // `GameModeExplore::Leave` (0x00711480) pops the group and leaves `s_postCutsceneInputFilterTimer` as it is.
-            modes.pop(Group::PostCutsceneInputFilter);
-        }
-        // The new mode's Enter: its group, but the conversation's, which waits for its first line; character creation's is the
-        // level-up's where its level-up byte is set (+0x84, the test at 0x00719575).
-        if mode != GameMode::Dialog
-            && let Some(group) = mode_group(mode, w.interface.chargen.level_up)
-        {
-            modes.activate(Slot::GameMode, group);
-        }
-        // Explore's Enter (0x0070E820): a previous mode of 4 or 5 (0x0070E96B, 0x0070E970) sets the timer, and the group is pushed
-        // whenever the timer is above 0, so a timer left from an earlier entry pushes it again.
-        if mode.is_explore_or_combat() {
-            if previous.is_some_and(GameMode::is_dialog_or_cutscene) {
-                context.filter_left = POST_CUTSCENE_FILTER_SECONDS;
-            }
-            if context.filter_left > 0.0 {
-                modes.push(Group::PostCutsceneInputFilter); // CALL Push 0x00890D40 at 0x0070E9B4
-            }
-            // Entered from any other mode, the pre-move byte is cleared (0x0070E943). The look target it forgets there
-            // (0x0070E93E) is already gone: leaving explore or combat cleared it (creature/lookat.rs, `controlled_look`).
-            if explore_enter_clears_cursor(previous.unwrap_or(GameMode::Invalid)) {
-                orbit.disarm();
-            }
-        }
-        // Explore's Enter pushes it while the mode is set (`Push` 0x00890D40 at 0x00692FBE).
-        let set = w.interface.training_mode;
-        let enter = training_group(true, mode, set, context.training); // 0x00692E90 at 0x00692F7B
-        if enter == Some(true) {
-            modes.push(Group::TrainingTutorialMode); // 0x00890D40 at 0x00692FBE
-        }
-        context.mode = Some(mode);
-    }
-    let training = w.interface.training_mode;
-    let edge = training_group(false, mode, training, context.training); // 0x00692E90 at 0x00692F7B
-    match edge {
-        Some(true) => modes.push(Group::TrainingTutorialMode), // Push 0x00890D40, called at 0x00692FBE
-        Some(false) => modes.pop(Group::TrainingTutorialMode), // Pop 0x0088F8B0, called at 0x006930A2
-        None => {}
-    }
-    context.training = training;
-    // Paragon's conversation shows its first line as it starts playing.
-    if mode == GameMode::Dialog && lines.is_playing() {
-        modes.activate(Slot::GameMode, Group::GameModeDialog);
-    }
-    // The timer runs in `GameModeExplore::Update` (0x00712F90, which `GameModeCombat::Update` 0x0076E6C0 calls at 0x0076E6C8) only,
-    // by the mode's seconds, which the game's pause does not stop ([`crate::frame::ModeClock`]).
-    if mode.is_explore_or_combat() && context.filter_left != 0.0 {
-        context.filter_left -= time.delta_secs();
-        if context.filter_left <= 0.0 {
-            modes.pop(Group::PostCutsceneInputFilter);
-            context.filter_left = 0.0; // stored back to 0 after the pop, as `Update` does
         }
     }
 }
 
-/// Runs `CCCreature::RefreshInputEffectGroups` (0x0069F200, [`paragon_core::game::creature_update::refresh_input_effect_groups`]) on the input
-/// modes for each creature core asks it of ([`paragon_core::game::party::selection::take_input_group_refreshes`]). Between the asks the groups stay.
-pub fn effect_groups(
-    mut world: ResMut<ScriptWorld>,
-    install: Option<Res<crate::world::level::Install>>,
-    mut modes: ResMut<InputModes>,
-) {
-    let refreshes = paragon_core::game::party::selection::take_input_group_refreshes(&mut world.0);
-    let w = &world.0;
+/// `SetTrainingMode` (0x00692E90): a session begun in explore or combat pushes `TrainingTutorialMode` (0x00692FBE), its end
+/// pops it (0x006930A2), as the world's training session changes ([`training_group`]).
+pub fn training(mut world: ResMut<ScriptWorld>, mut context: ResMut<ModeContext>) {
+    let w = &mut world.0;
+    let session = w.interface.training_mode;
+    if session == context.training {
+        return;
+    }
+    match training_group(false, w.game_mode_controller.mode(), session, context.training) {
+        Some(true) => w.input.modes.push(Group::TrainingTutorialMode),
+        Some(false) => w.input.modes.pop(Group::TrainingTutorialMode),
+        None => {}
+    }
+    context.training = session;
+}
+
+/// `CCCreature::RefreshInputEffectGroups` (0x0069F200) on the gate for each creature the party asked it of (core's
+/// `World::refresh_input_effect_groups`), with the install's tables.
+pub fn effect_groups(mut world: ResMut<ScriptWorld>, install: Option<Res<crate::world::level::Install>>) {
     let data = install
         .as_ref()
         .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-    for id in refreshes {
-        let data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
-        paragon_core::game::creature_update::refresh_input_effect_groups(w, data, id, &mut modes.0);
-    }
+    world
+        .0
+        .refresh_input_effect_groups(data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data));
 }
 
 /// The cursor's group each frame (`UpdateInputContext` 0x00710120 in the explore and combat modes, 0x00694730 in the
-/// others).
-///
-/// The explore and combat modes' rule, and its writes to the pre-move byte `s_movePressed`, are core's
-/// [`explore_update_input_context`]: the pick's ground record as [`UnderCursor::Ground`] says it is, the interface's slot
-/// 0x11C as the pointer being over it.
+/// others), from what this frame's pick found: the camera's look latch, the drag box, the pointer over the interface, the
+/// cursor's object (a portrait's creature among them) and ground, and the aim's judgement of the pick's record.
 pub fn cursor(
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     under: Res<UnderCursor>,
     over: Res<crate::ui::hud::PointerOverGui>,
-    mut orbit: ResMut<Orbit>,
+    orbit: Res<Orbit>,
     drag: Res<DragBox>,
-    targeting: Res<crate::input::aim::AbilityTargeting>,
-    pick: crate::input::aim::PickPoint,
-    mut modes: ResMut<InputModes>,
 ) {
     let w = &world.0;
-    if !w.game_mode_controller.mode().is_explore_or_combat() {
-        orbit.move_context = false;
-        update_input_context(&mut modes.0, over.over);
-        return;
-    }
-    // The rule is core's (`explore_update_input_context`); here its inputs are read and its answers applied.
     let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
+    let aim = w.input.aim.aim().map(|aim| {
+        let record = paragon_core::gui::explore_targeting::aim_record_valid(
+            w,
+            aim.target_type,
+            crate::input::aim::pointed(&under),
+            portrait,
+        );
+        (record, aim.target_type)
+    });
     let scene = ExploreCursor {
         look: orbit.latched,
         dragging: drag.dragging(),
@@ -210,18 +137,9 @@ pub fn cursor(
             _ => None,
         },
         walkable_ground: matches!(*under, UnderCursor::Ground { walkable: true, .. }),
-        // `AimRecordValid` (0x0070F030) is the aim's own (aim.rs `record_valid`).
-        aim: targeting
-            .aim
-            .as_ref()
-            .map(|aim| (pick.record_valid(w, aim, portrait), aim.target_type)),
+        aim,
     };
-    let context = explore_update_input_context(w, &scene);
-    if context.disarm {
-        orbit.disarm();
-    }
-    orbit.move_context = matches!(context.group, Group::CursorOverNull | Group::CursorOverStaticGeometry);
-    modes.activate(Slot::Cursor, context.group);
+    world.0.update_cursor_input_context(&scene);
 }
 
 #[cfg(test)]
@@ -231,103 +149,29 @@ mod tests {
     /// Fixture: a training session's number.
     const SESSION: i32 = 3;
 
-    /// The mode's group system alone, the frame's delta 0, the world in `mode`.
-    fn app(mode: GameMode) -> App {
+    /// `SetTrainingMode` (0x00692E90): a session begun in explore pushes `TrainingTutorialMode` (0x00692FBE) and its end
+    /// pops it (0x006930A2).
+    #[test]
+    fn a_training_session_pushes_the_tutorials_group_while_it_lasts() {
         let mut app = App::new();
-        let mut world = paragon_core::world::World::default();
-        world.game_mode_controller.set_mode_for_test(mode);
-        app.insert_resource(ScriptWorld(world))
-            .init_resource::<crate::conversation::dialogue::open_conversation::Dialogue>()
-            .init_resource::<Time<Real>>() // the mode's clock (frame.rs `ModeClock`)
+        app.insert_resource(ScriptWorld(paragon_core::world::World::default()))
             .init_resource::<ModeContext>()
-            .init_resource::<InputModes>()
-            .init_resource::<crate::camera::projection::SceneClip>()
-            .init_resource::<Orbit>()
-            .add_message::<crate::camera::CameraTarget>()
-            .add_systems(Update, game_mode);
-        // A real clock's first update has no delta: taken here, so a test's later step is its whole duration.
-        app.world_mut()
-            .resource_mut::<Time<Real>>()
-            .update_with_duration(std::time::Duration::ZERO);
+            .add_systems(Update, training);
+        let pushed = |app: &App| {
+            app.world()
+                .resource::<ScriptWorld>()
+                .0
+                .input
+                .modes
+                .is_pushed(Group::TrainingTutorialMode)
+        };
         app.update();
-        app
-    }
-
-    fn enter(app: &mut App, mode: GameMode) {
-        app.world_mut()
-            .resource_mut::<ScriptWorld>()
-            .0
-            .game_mode_controller
-            .set_mode_for_test(mode);
-        app.update();
-    }
-
-    fn filtered(app: &App) -> bool {
-        app.world()
-            .resource::<InputModes>()
-            .is_pushed(Group::PostCutsceneInputFilter)
-    }
-
-    /// `GameModeExplore::Enter` after a conversation (4, 0x0070E96B) sets the timer and pushes the filter (0x0070E9B4).
-    #[test]
-    fn game_mode_explore_enter_0x0070e820_pushes_the_filter_after_a_dialogue() {
-        let mut app = app(GameMode::Dialog);
-        enter(&mut app, GameMode::Explore);
-        assert!(filtered(&app));
-    }
-
-    /// From a mode not 4 or 5 the filter is pushed only with the timer still above 0 (0x0070E983-0x0070E990): none left,
-    /// none pushed; left from an earlier entry (the timer runs only in explore's update), pushed again.
-    #[test]
-    fn game_mode_explore_enter_0x0070e820_pushes_the_filter_again_while_its_timer_is_left() {
-        let mut app = app(GameMode::Gui);
-        enter(&mut app, GameMode::Explore);
-        assert!(!filtered(&app), "no timer left");
-        enter(&mut app, GameMode::Cutscene);
-        enter(&mut app, GameMode::Explore);
-        enter(&mut app, GameMode::Gui);
-        assert!(!filtered(&app), "the leave pops it (0x00711640)");
-        enter(&mut app, GameMode::Explore);
-        assert!(filtered(&app), "the 2 s are still left");
-    }
-
-    /// `GameModeExplore::Update` (0x00712F90, 0x00712FD4 to 0x00713023): the filter's timer loses each frame's dt; while it is
-    /// above 0 the filter stays, and the frame that leaves it at 0 pops the group.
-    #[test]
-    fn game_mode_explore_update_0x00712f90_pops_the_filter_when_its_timer_runs_out() {
-        let mut app = app(GameMode::Cutscene);
-        enter(&mut app, GameMode::Explore);
-        assert!(filtered(&app));
-        let half = std::time::Duration::from_secs_f32(POST_CUTSCENE_FILTER_SECONDS / 2.0);
-        app.world_mut().resource_mut::<Time<Real>>().update_with_duration(half);
-        app.update();
-        assert!(filtered(&app), "half the time left");
-        app.world_mut().resource_mut::<Time<Real>>().update_with_duration(half);
-        app.update();
-        assert!(!filtered(&app), "at 0 the group is popped");
-        // Stored back at 0: a later frame, and a later entry from a mode not 4 or 5, push nothing.
-        app.update();
-        enter(&mut app, GameMode::Gui);
-        enter(&mut app, GameMode::Explore);
-        assert!(!filtered(&app));
-    }
-
-    /// The enter pushes `TrainingTutorialMode` while a training is under way (0x0070EA6D), the session begun in another mode.
-    #[test]
-    fn game_mode_explore_enter_0x0070e820_pushes_the_training_group() {
-        let mut app = app(GameMode::Gui);
+        assert!(!pushed(&app));
         app.world_mut().resource_mut::<ScriptWorld>().0.interface.training_mode = SESSION;
         app.update();
-        assert!(
-            !app.world()
-                .resource::<InputModes>()
-                .is_pushed(Group::TrainingTutorialMode)
-        );
-        enter(&mut app, GameMode::Explore);
-        assert!(
-            app.world()
-                .resource::<InputModes>()
-                .is_pushed(Group::TrainingTutorialMode)
-        );
+        assert!(pushed(&app));
+        app.world_mut().resource_mut::<ScriptWorld>().0.interface.training_mode = 0;
+        app.update();
+        assert!(!pushed(&app));
     }
 }

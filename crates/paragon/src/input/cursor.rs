@@ -52,9 +52,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage, PrimaryWindow};
-use paragon_core::input::cursor::{
-    Early, Idle, ModeCursor, Picked, early, explore_pick, read_cur, update_cursor_shape,
-};
+use paragon_core::input::cursor::{Early, Idle, ModeCursor, Picked, early, explore_pick, update_cursor_shape};
 use paragon_core::input::cursor::{STANDARD, set_cursor};
 use std::collections::HashMap;
 
@@ -198,7 +196,10 @@ fn load_cursors(
     let folder = game.0.join("packages").join("core").join("data").join("cursors");
     for name in NAMES {
         let path = folder.join(format!("{name}.cur"));
-        let Some((rgba, size, hotspot)) = std::fs::read(&path).ok().and_then(|b| read_cur(&b)) else {
+        let Some((rgba, size, hotspot)) = std::fs::read(&path)
+            .ok()
+            .and_then(|b| paragon_data::cursor_file::read_cur(&b))
+        else {
             warn!("cursor {} not read", path.display());
             continue;
         };
@@ -244,19 +245,17 @@ fn choose(
     buttons: Res<crate::input::controls::MouseButtons>,
     mouse: Res<ButtonInput<MouseButton>>,
     inputs: Res<crate::input::Inputs>,
-    orbit: Res<crate::input::controls::Orbit>,
     camera: Option<Res<crate::camera::GameCamera>>,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
-    mut targeting: ResMut<crate::input::aim::AbilityTargeting>,
     mut resets: MessageReader<ResetCursor>,
 ) {
-    // An aim ended since the last frame (`EndTargeting` 0x007113F0) set "standard" then, before this frame's ask.
-    let ended = targeting.take_ended_cursor();
-    let targeting = &*targeting;
     // `CanPerformPlaceableAction` (0x006A8860) rewrites the hovered placeable's label texts as the pointer asks, which nothing
     // else watches: it is not a change of the world.
     let w = &mut world.bypass_change_detection().0;
+    // An aim ended since the last frame (`EndTargeting` 0x007113F0) set "standard" then, before this frame's ask.
+    let ended = w.input.aim.take_ended_cursor();
+    let aim = w.input.aim.aim().cloned();
     // What the mode gives `GUISystem::SetCursor` (None: nothing this frame).
     let shape = update_cursor_shape(w.game_mode_controller.mode());
     let request: Option<Request> = if shape == ModeCursor::Pick {
@@ -267,11 +266,11 @@ fn choose(
         let object = matches!(*under, UnderCursor::Object(_));
         // 0x0070F7CA: the select button's test comes before the aim's.
         let selecting = inputs.is_down(NumberedInput::PreSelection);
-        match early(panning, over.over, object, targeting.is_in_targeting_mode()) {
+        match early(panning, over.over, object, aim.is_some()) {
             Early::Name(name) => Some(Request::Name(name.to_owned())),
             Early::Interface => Some(Request::Interface),
             Early::Pick => {
-                if let Some(aim) = targeting.aim.as_ref().filter(|_| !selecting) {
+                if let Some(aim) = aim.as_ref().filter(|_| !selecting) {
                     let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
                     // 0x4A `Pre_PerformAbility`, which the groups let through over a valid target alone.
                     let pressed = inputs.is_down(NumberedInput::PrePerformAbility);
@@ -283,7 +282,7 @@ fn choose(
                         _ => None,
                     };
                     let walkable = matches!(*under, UnderCursor::Ground { walkable: true, .. });
-                    match explore_pick(selecting, object, walkable, orbit.armed()) {
+                    match explore_pick(selecting, object, walkable, w.input.explore.move_armed()) {
                         Picked::Name(name) => Some(Request::Name(name.to_owned())),
                         Picked::Object(id) => {
                             let secondary = inputs.is_down(NumberedInput::ShowSecondaryInteraction);

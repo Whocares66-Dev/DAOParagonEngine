@@ -1,5 +1,7 @@
-//! The movies' commands on the gate's groups ([`ContextCommand`], DAOLib dev/GUI.md's fscommand table), the game modes'
-//! groups and the tutorial's; the app's input/contexts.rs keeps which are on when (read for #352), and calls these.
+//! The rules that choose which of the gate's groups are on: the movies' commands ([`ContextCommand`], DAOLib dev/GUI.md's
+//! fscommand table), each game mode's group ([`mode_group`]), the tutorial's ([`training_group`]) and the cursor's
+//! ([`explore_update_input_context`] in the explore and combat modes, [`update_input_context`] in the others). The mode
+//! switch and the frame apply them (explore.rs); the app hands in the movies' commands and what the pick found.
 
 use super::modes::{InputModes, Slot};
 use super::tables::Group;
@@ -133,17 +135,6 @@ pub fn mode_group(mode: GameMode, level_up: bool) -> Option<Group> {
         GameMode::PartyPicker => Group::GameModePartyPicker,
         GameMode::Loading | GameMode::Invalid => return None,
     })
-}
-
-/// The seconds the post-cutscene filter lasts: the float at 0x00B16154, stored to `s_postCutsceneInputFilterTimer` by
-/// `GameModeExplore::Enter` (FLD 0x0070E975, FSTP 0x0070E97B).
-pub const POST_CUTSCENE_FILTER_SECONDS: f32 = 2.0;
-
-/// Whether `GameModeExplore::Enter` (0x0070E820, the combat mode's enter too) forgets the cursor's look target
-/// (`ClearCursorLookTarget` 0x0070BF00, CALL at 0x0070E93E) and clears the pre-move byte `s_movePressed` (0x00C35E77, the store
-/// at 0x0070E943): the mode left (the controller's +0x88, 0x0070E927) neither explore (0) nor combat (1), 0x0070E92D to 0x0070E93A.
-pub fn explore_enter_clears_cursor(left: GameMode) -> bool {
-    !left.is_explore_or_combat()
 }
 
 /// What the tutorial's input group does this frame (`Some(true)` push, `Some(false)` pop): `SetTrainingMode` (0x00692E90) pushes
@@ -744,29 +735,6 @@ mod tests {
         assert_eq!(modes.slot(Slot::Interface), Some(Group::GameModeFlyCam.into()));
     }
 
-    /// `GameModeExplore::Enter` (0x0070E92D-0x0070E943): from any mode but explore (0) and combat (1) the look target and
-    /// the pre-move byte are cleared.
-    #[test]
-    fn game_mode_explore_enter_0x0070e820_clears_the_cursor_entered_from_another_mode() {
-        for left in [
-            GameMode::Gui,
-            GameMode::Dialog,
-            GameMode::Cutscene,
-            GameMode::Loading,
-            GameMode::Dead,
-            GameMode::Invalid,
-        ] {
-            assert!(explore_enter_clears_cursor(left), "{left:?}");
-        }
-    }
-
-    /// 0x0070E935 and 0x0070E93A jump past the clears where the mode left is explore or combat.
-    #[test]
-    fn game_mode_explore_enter_0x0070e820_keeps_the_cursor_entered_from_explore_or_combat() {
-        assert!(!explore_enter_clears_cursor(GameMode::Explore));
-        assert!(!explore_enter_clears_cursor(GameMode::Combat));
-    }
-
     /// The enter's push of `TrainingTutorialMode` (0x0070EA6D) where a training is under way, in explore and in combat, even
     /// with the session not new; none without one.
     #[test]
@@ -780,16 +748,6 @@ mod tests {
     #[test]
     fn game_mode_explore_enter_0x0070e820_activates_the_explore_group() {
         assert_eq!(mode_group(GameMode::Explore, false), Some(Group::GameModeExplore));
-    }
-
-    /// From the dialogue (4) or a cutscene (5) (0x0070E96B, 0x0070E970) the filter's timer is set to the float at 0x00B16154.
-    #[test]
-    fn game_mode_explore_enter_0x0070e820_sets_the_filter_timer_after_a_dialogue_or_a_cutscene() {
-        assert_eq!(POST_CUTSCENE_FILTER_SECONDS, 2.0);
-        assert!(GameMode::Dialog.is_dialog_or_cutscene());
-        assert!(GameMode::Cutscene.is_dialog_or_cutscene());
-        assert!(!GameMode::Gui.is_dialog_or_cutscene());
-        assert!(!GameMode::Loading.is_dialog_or_cutscene());
     }
 
     /// 0x0051C3E9 sets the named group's byte +0: once it is on, the texts it allows still pass and every other text is

@@ -10,8 +10,8 @@ impl World {
     /// under way (the tutorial control's +0x88, 0x0070EA35), the game is paused (`SetPaused(1, 0)`, 0x0070EA46).
     ///
     /// The rest of the enter is elsewhere: `GameMode::Enter` (0x0070E849) and `SetEnabled(1)` (0x0070E89C) are the switch's
-    /// (`Self::switch_taken`, `Tutorials::mode_changed_by`); the host's are the input groups (0x0070E8C8, 0x0070E9B4,
-    /// 0x0070EA6D) and the pre-move byte (0x0070E943, `crate::input::contexts`), the pending target (+0xBC, 0x0070E92F), the
+    /// (`Self::switch_taken`, `Tutorials::mode_changed_by`); the input groups (0x0070E8C8, 0x0070E9B4, 0x0070EA6D) and the
+    /// pre-move byte (0x0070E943) are the input's (`crate::input::explore`); the host's are the pending target (+0xBC, 0x0070E92F), the
     /// default character (0x0070E959, `Tree::select_default_character`), the glow of a key held (0x0070EA03) and the
     /// camera's retarget (0x0070E863).
     ///
@@ -26,7 +26,7 @@ impl World {
             let members = crate::gui::explore_targeting::auto_level_up_party(self);
             self.interface.auto_level_requests.extend(members);
         }
-        // The `TrainingTutorialMode` group pushed with the pause (0x0070EA6D) is the host's (`training_group`).
+        // The `TrainingTutorialMode` group pushed with the pause (0x0070EA6D) is the input's (`crate::input::explore`).
         if self.interface.training_mode != 0 {
             self.set_paused(true);
         }

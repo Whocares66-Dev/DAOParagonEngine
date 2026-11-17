@@ -182,9 +182,8 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
 pub(super) fn actions(
     messages: Res<Messages>,
     install: Res<Install>,
-    (casts, mut targeting, selected): (
+    (casts, selected): (
         Query<(&crate::scripting::ScriptObject, &crate::scripting::abilities::Casting)>,
-        ResMut<crate::input::aim::AbilityTargeting>,
         Res<crate::input::target_cycle::SelectedTarget>,
     ),
     mut world: ResMut<ScriptWorld>,
@@ -243,7 +242,6 @@ pub(super) fn actions(
                 &install.0,
                 &mut cache,
                 Some(&talks),
-                &mut targeting,
                 ability,
                 caster,
                 item,
@@ -256,9 +254,10 @@ pub(super) fn actions(
             // 0x00B163D8 → 0x0070B4E0) and, where it aims, selects the screens' character and has the screens hidden.
             if world.0.game_mode_controller.mode() == paragon_core::gui::GameMode::Gui {
                 let selected_char = tree.0.lock().unwrap().selected_char;
+                let aiming = world.0.input.aim.is_in_targeting_mode();
                 let hide = paragon_core::gui::explore_targeting::handle_message_perform_ability_message_gui(
                     &mut paragon_core::scripting::commands::Functions::new(&mut world.0),
-                    targeting.is_in_targeting_mode(),
+                    aiming,
                     selected_char,
                 );
                 if hide {
@@ -283,14 +282,7 @@ pub(super) fn actions(
             .and_then(|a| a.parse::<i64>().ok())
         {
             // `PerformAbilityOnPlayerMessage` (0x00711940): the aim picks the party member (a portrait's click).
-            crate::input::aim::perform_on_object(
-                &mut world,
-                &install.0,
-                &mut cache,
-                Some(&talks),
-                &mut targeting,
-                id as u32,
-            );
+            crate::input::aim::perform_on_object(&mut world, &install.0, &mut cache, Some(&talks), id as u32);
         } else if let Some(id) = message
             .strip_prefix("GameModeController.CenterOnObject ")
             .and_then(|a| a.split_whitespace().next())

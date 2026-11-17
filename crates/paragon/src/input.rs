@@ -1,26 +1,28 @@
 //! The player's hands: the keyboard and mouse as the engine reads them (#352, DAOLib dev/INPUT.md), the mouse in
-//! the world, the cursor and aiming an ability.
+//! the world, the cursor and aiming an ability. The rules are core's (`paragon_core::input`); the world keeps the gate,
+//! the explore mode's input state and the aim, and the mode switch moves them.
 //!
 //! The engine's input is read whole and built here as one plugin ([`InputPlugin`]), each frame in `PreUpdate` after
-//! Bevy's own input:
+//! Bevy's own input, in the order of `EclipseGame::Update` (0x00412EB0: the dispatch, then the mode's update):
 //!
-//! 1. [`InputSet::Read`]: each key event's messages through the gate, sent as [`KeyMessage`]s, and each numbered
-//!    input's state through the gate, kept in [`Inputs`] (bindings.rs, from tables.rs, the exe's registrations). The
-//!    gate is the groups as the last frame's end left them.
-//! 2. The mode's update reads them: the cursor's pick and the drag box (`GameModeExplore::Update` 0x00712F90 calls
-//!    `UpdateCursor` and `UpdateDragSelect`, which read `AxisPair(CursorPosition)` and `IsDown`).
-//! 3. [`InputSet::Contexts`]: which of the gate's groups are on (contexts.rs, modes.rs): the game mode's, the cursor's,
-//!    the overlays', from what the pick and the drag found; the next frame's gate (`GameMode::Update`'s
-//!    `UpdateInputContext`, slot 0x74, comes after the explore update's own work).
+//! 1. [`InputSet::Read`]: the devices' events, each event's messages through the gate, sent as [`KeyMessage`]s, and each
+//!    numbered input's state through the gate, kept in [`Inputs`] (bindings.rs, from tables.rs, the exe's
+//!    registrations). The gate is the groups as the last frame's end left them.
+//! 2. [`clicks::ClickMessages`]: the clicks' messages handled by the explore mode (clicks.rs), on the last update's pick.
+//! 3. The mode's update reads them: the camera's look, the cursor's pick and the drag box (`GameModeExplore::Update`
+//!    0x00712F90 calls `UpdateCursor` and `UpdateDragSelect`, which read `AxisPair(CursorPosition)` and `IsDown`).
+//! 4. [`InputSet::Contexts`]: the movies' commands, the tutorial's and the effects' groups, then the cursor's group from
+//!    what the pick and the drag found (contexts.rs): the next frame's gate (`GameMode::Update`'s `UpdateInputContext`,
+//!    slot 0x74, comes after the explore update's own work).
 //!
 //! Systems read [`Inputs`] and [`KeyMessage`] in place of the keyboard and mouse.
 
 pub(crate) mod aim;
 pub(crate) mod bindings;
+pub(crate) mod clicks;
 pub(crate) mod contexts;
 pub(crate) mod controls;
 pub(crate) mod cursor;
-pub(crate) mod modes;
 pub(crate) mod target_cycle;
 pub(crate) mod word;
 
@@ -42,8 +44,7 @@ pub struct InputPlugin;
 
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<modes::InputModes>()
-            .init_resource::<contexts::ModeContext>()
+        app.init_resource::<contexts::ModeContext>()
             .init_resource::<contexts::ContextCommands>()
             .init_resource::<bindings::Registered>()
             .init_resource::<bindings::KeyRemap>()
@@ -64,21 +65,22 @@ impl Plugin for InputPlugin {
             // The order above: Read, then the mode's update (controls.rs runs it after Read), then Contexts. Read itself
             // can't come after the mode's update, which reads it: that cycle stopped the app at start (bf81490e).
             .configure_sets(PreUpdate, InputSet::Read.after(bevy::input::InputSystems))
+            .configure_sets(PreUpdate, clicks::ClickMessages.after(InputSet::Read))
             .configure_sets(
                 PreUpdate,
                 InputSet::Contexts
-                    .after(InputSet::Read)
+                    .after(clicks::ClickMessages)
+                    .after(controls::read_look)
                     .after(controls::update_cursor)
-                    // `UpdateInputContext` runs in the mode's update, after the frame's input has been dealt with: the release's
-                    // messages saw the byte `s_movePressed` as the last update left it.
-                    .after(controls::act_button)
                     .after(controls::drag_box),
             )
+            .add_systems(PreUpdate, clicks::handle.in_set(clicks::ClickMessages))
             .add_systems(
                 PreUpdate,
                 (
                     contexts::interface,
-                    contexts::game_mode,
+                    contexts::mode_changed,
+                    contexts::training,
                     contexts::effect_groups,
                     contexts::cursor,
                 )
@@ -102,18 +104,30 @@ impl Plugin for InputPlugin {
 mod game_mode_explore {
     use super::*;
 
-    /// `GameModeExplore::Update` (0x00712F90, which combat's update runs too): after the interaction markers and before the
-    /// drag select and the steering, `CClientExoApp::SetPaused(1, 0)` (the call at 0x00713135, byPlayer 0) every frame one
-    /// of the pausing inputs is down (`paragon_core::input::target_mode_down`). It only pauses (a held key does not toggle)
-    /// and the world's training-mode refusal is of an unpause.
+    /// `GameModeExplore::Update` (0x00712F90, which combat's update runs too): first the aim's check and the post-cutscene
+    /// filter's time (core's `update_explore_input`, by the mode's seconds, which the game's pause does not stop); after the
+    /// interaction markers and before the drag select and the steering, `CClientExoApp::SetPaused(1, 0)` (the call at
+    /// 0x00713135, byPlayer 0) every frame one of the pausing inputs is down (`paragon_core::input::target_mode_down`). It
+    /// only pauses (a held key does not toggle) and the world's training-mode refusal is of an unpause.
     pub(super) fn update(
+        clock: crate::frame::ModeClock,
         inputs: Res<Inputs>,
         mut time: ResMut<Time<Virtual>>,
         mut world: ResMut<crate::scripting::ScriptWorld>,
         install: Option<Res<crate::world::level::Install>>,
+        mut cache: ResMut<crate::scripting::ScriptCache>,
+        talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     ) {
+        if !world.0.game_mode_controller.mode().is_explore_or_combat() {
+            return;
+        }
+        if let Some(install) = install.as_ref() {
+            crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                paragon_core::input::explore::update_explore_input(f, clock.delta_secs())
+            });
+        }
         // `UpdateSelectedTargetMarker` (0x00712700, called at 0x007130B5): the party's common attack target marked.
-        if world.0.game_mode_controller.mode().is_explore_or_combat() {
+        {
             let data = install
                 .as_ref()
                 .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
@@ -122,10 +136,7 @@ mod game_mode_explore {
                 data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
             );
         }
-        if world.0.game_mode_controller.mode().is_explore_or_combat()
-            && paragon_core::input::target_mode_down(|input| inputs.is_down(input))
-            && world.0.set_paused(true)
-        {
+        if paragon_core::input::target_mode_down(|input| inputs.is_down(input)) && world.0.set_paused(true) {
             time.pause();
         }
     }

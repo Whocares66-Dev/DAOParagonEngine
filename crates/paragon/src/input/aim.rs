@@ -1,150 +1,34 @@
-//! Aiming an ability (#340): a quickbar ability that finds no target asks the player for one, the cursor and the ground
-//! showing the ability's shape, until a click uses it or a cancel drops it. Read in the GOG exe (Ghidra, read-only):
+//! Aiming an ability (#340), the app's side: the aim itself, its beginning, its end and its checks are core's
+//! (`paragon_core::input::aim::CursorTarget`, kept in the world); here the player's order is given with the install's
+//! tables and scripts, the pick under the cursor is handed to the aim's click, and the aim's mark is placed for the
+//! renderer. Read in the GOG exe:
 //!
 //! - **The order** (`GameModeExplore::HandleMessage_PerformAbilityMessage` 0x00711B50, which a quickbar slot's click and
-//!   its key both send: Quickbar.as `ActivateQuickslot` presses the slot): nothing for an ability whose abi_base
-//!   `TargetType` is 0; nothing when `CCCreatureStats::CanUseAbility` (with the slot's item's tag) refuses. Then the
-//!   ability is used (`GameModeExplore::UseAbility` 0x00711680, `Orders::UseAbility` 0x007F6690 and the targeting ended)
-//!   - on the caster when `TargetType` is 1, or input 0x2F `ForceSelfTarget` is held and the self bit is set, or it is a
-//!     mode (`UseType` 2) the caster has switched on (0x0071A1A0);
-//!   - else on the selected target (`g_selectedTarget` 0x00C06794, which only the target-cycling messages set,
-//!     0x0070D030) when there is one, if [`valid_target`](paragon_core::gui::explore_targeting::valid_target) takes it; there is one and it is not taken: the aim begins;
-//!   - else, where `AutoTarget` is set, on the caster's attack target (`GameModeExplore::AttackTarget` 0x0070B980: the
-//!     combat data's +4, none for a dead caster; by a creature's id, `AttackTargetById` 0x0070C970, which the mode's update
-//!     asks for the cursor's marker, 0x007130C8) if [`valid_target`](paragon_core::gui::explore_targeting::valid_target) takes it;
-//!   - else the aim begins (`GameModeExplore::BeginTargeting` 0x0070BA30). The aim (`g_abilityTargeting` 0x00C35F60)
-//!     keeps the ability (+0x40), its `AbilityType` (+0x44), the item (+0x48), its `TargetType` (+0x4C) and the caster
-//!     (+0x50), and the mode's cursor is chosen again at once (slot 0x70 with 0, 0x0070F600). The shape
-//!     (`g_abilityTargetShape` 0x00C35F74) is set after, from the row: a circle where `AOE_Idx` (0x00C35F70) is above 0,
-//!     else `AOE_Type` (0 a creature, 1 a circle, 2 a cone).
-//! - **Each frame** (the mode's update 0x00712F90): the aim ends (0x00711E80) when the controlled creature is not the
-//!   caster, or the caster cannot use the ability any more (`CanUseAbility(ability, 0, 0)`); it ends too when the mode is
-//!   left for one not explore or combat (`GameModeExplore` slot 8, 0x00711480). `UpdateAim` (0x00710F80) then places the
-//!   area's mark and 0x00710B90 marks what is inside it, below.
-//! - **What is under the cursor** is judged two ways, as the cursor, the input context (`GameModeExplore` slot 30,
-//!   0x00710120: `TargetingModeOverValidTarget`, `...OverInvalidTarget`, `...OverGUI`) and the mark all judge it: the
-//!   pick's record (+0xD0, 0x0070F030) is good when it is ground the cursor may walk to and `TargetType` has the ground
-//!   bit 0x20, or an object [`valid_target`](paragon_core::gui::explore_targeting::valid_target) takes; the cursor object (+0xCC, 0x0070F090) when [`valid_target`](paragon_core::gui::explore_targeting::valid_target) takes it.
-//! - **The click** (`PerformAbilityOnTargetUnderCursorMessage` 0x007116C0, the select button's release, 0x006E67B9, bound
-//!   in the valid-target context alone): a portrait's creature (`GUITargetedPlayer` 0x00C35FF0) is used on if
-//!   [`valid_target`](paragon_core::gui::explore_targeting::valid_target) takes it, else nothing; otherwise the cursor object if taken; otherwise, wherever the pick met
-//!   something, at its point with no target, the target not judged (the command's own test, `target_valid`, refuses a
-//!   point to an ability without the ground bit), a cone's point brought within its range (ranges.gda `PrimaryRange`)
-//!   of the caster. Nothing under the cursor at all: the aim stays.
-//! - **The cancel** (`CancelAbilityTargetingMessage` 0x00711AC0: the interface's "Click" sound, row 3 of `sound_gui`,
-//!   and the aim ended): Escape's press (0x006E683D, key 1) and the act button's release (0x006E68BD), in all three
-//!   targeting contexts. The camera's look (`CursorLookMode`, the act button's drag, controls.rs) is a context of its own,
-//!   chosen first (0x00710120), so a drag's release does not cancel.
+//!   its key both send: Quickbar.as `ActivateQuickslot` presses the slot): core's `handle_message_perform_ability_message`
+//!   chooses the caster, the keyboard's target, the caster's attack target or the aim ([`perform_ability`]).
+//! - **The click** (`PerformAbilityOnTargetUnderCursorMessage` 0x007116C0, the select button's release, bound in the
+//!   valid-target context alone; input/clicks.rs): a portrait's creature (`GUITargetedPlayer` 0x00C35FF0) is used on if
+//!   `valid_target` takes it, else nothing; otherwise the cursor object if taken; otherwise, wherever the pick met
+//!   something, at its point with no target, a cone's point brought within its range of the caster. Nothing under the
+//!   cursor at all: the aim stays ([`perform_on_target_under_cursor`]).
 //! - **Paused**: the mode's update runs paused as unpaused, so the aim, its mark and its click all work paused; the
 //!   command waits in the queue.
 //!
-//! The area (`UpdateAim` 0x00710F80; the shape's numbers 0x00C35F78 and 0x00C35F7C): a circle's radius is
-//! `vfx_persistent`'s `Radius` at `AOE_Idx` where that is above 0, else `AOE_Param1`; a cone's angle `AOE_Param1` (in
-//! degrees, the whole cone) and length `AOE_Param2`; a radius or length of 0 is taken as 10. The mark (`g_aimRing`
-//! 0x00C0679C) is a visual effect (`AimRingEffect` 0x0070AB20: 30017 "AOE Selection", 30019 "AOE No Selection" for a
-//! circle out of the controlled creature's reach, 30018 "Cone Selection") placed by `VfxManager::Place` at a model
-//! scale of the radius or length over 10 (render/vfx/rings.rs `aim_ring`); a circle at the cursor object, else the pick's point, out of
-//! reach when it is further (on the ground) than the ability's `PrimaryRange`, never more than 60 (0x0069F330), from
-//! the controlled creature; a cone at the controlled creature, its direction the level one from the point to the
-//! creature. None for a creature's shape, or when neither the record nor the cursor object is good.
+//! The area (`UpdateAim` 0x00710F80): the mark (`g_aimRing` 0x00C0679C, `AimRingEffect` 0x0070AB20) is placed by core's
+//! `update_aim` from the aim's shape and the pick, and what is inside it (0x00710B90, core's `mark_aimed_area`; the
+//! objects' +0x42E, which `UpdateGlow` lights, glow.rs) is marked ([`update_aim`]).
 //!
-//! What is inside (0x00710B90, core's `mark_aimed_area`; the objects' +0x42E, which `UpdateGlow` lights, glow.rs): with a circle or a cone and a
-//! good record or cursor object, an object of the area that is not a creature, by its position alone; a creature near
-//! the centre (the room's query, within the radius and 5 m) that is interactive (+0x42C) and not the controlled
-//! creature, by its position and its size (apr_base `PerSpace`, its slot 39). A circle takes what its disc meets on the
-//! ground (0x004EB340); a cone what is within its length and between its two edges, or meets either edge (0x004EB3B0).
-//!
-//! Input 0x2F `ForceSelfTarget` is `Input::IsDown` (0x00892340) at the order (0x00711B50): bound to Alt alone (tables.rs's
-//! registration of 0x10400000, read in the exe's table), so Alt held with a self bit in `TargetType` uses the ability on the
-//! caster (`perform_ability`'s `force_self`).
-//!
-//! Open on #169: `g_selectedTarget` taken as none (Paragon has no target-cycling keys); BeginTargeting's option test (ClientOptions +0x614, which shows
-//! "Target Required" instead) taken as off; +0x4E8 is the cached IsHostile byte (`valid_target` reads it as stored) and slot 0x1D0 dead; the
-//! pick's point on an object taken as the object's position; the cone's
-//! point brought within range along the 3-D line to the caster (0x00451A30 is `Vector3::Normalized`, read: the line's direction
-//! is that of the two points); the room's creature query taken as
-//! every creature of the area within the radius and 5 m; the explore context's `Pre_Selection` (0x4B) taken as not held
-//! while aiming, so the aim's own `_pressed` shapes show (cursor.rs).
+//! Open on #169: BeginTargeting's option test (ClientOptions +0x614, which shows "Target Required" instead) taken as
+//! off; the pick's point on an object taken as the object's position; the room's creature query taken as every
+//! creature of the area within the radius and 5 m.
 
 use crate::input::controls::UnderCursor;
 use crate::scripting::ScriptWorld;
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::gui::explore_targeting::{CursorPick, Order, PerformAbility, handle_message_perform_ability_message};
+use paragon_core::input::aim::Aim;
 use paragon_core::scripting::value::OBJECT_INVALID;
-
-/// abi_* (Abilities), ranges.gda and vfx_persistent: their worksheets (m2da_base).
-const ABILITIES: i32 = 1;
-const PERSISTENT: i32 = 96;
-const RANGES: i32 = 134;
-
-/// TargetType's ground bit (0x0070F030 tests it at 0x0070F051); the rule reading it is core's.
-#[cfg(test)]
-const TARGET_GROUND: i32 = 0x20;
-
-use paragon_core::gui::explore_targeting::AimShape;
-
-/// An ability waiting for its target (`g_abilityTargeting` 0x00C35F60 while its +0x40 is not 0).
-#[derive(Clone, Debug)]
-pub struct Aim {
-    pub ability: i32,
-    /// The item it is used from (+0x48), `OBJECT_INVALID` for none.
-    pub item: u32,
-    /// Its `TargetType` (+0x4C).
-    pub target_type: i32,
-    /// Who uses it (+0x50).
-    pub caster: u32,
-    pub shape: AimShape,
-    /// A circle's radius or a cone's angle in degrees (0x00C35F78), and a cone's length (0x00C35F7C).
-    pub size: f32,
-    pub length: f32,
-    /// The mark's model scale (`UpdateAim`'s local_58: the radius or length over 10).
-    pub scale: f32,
-    /// The ability's reach (its `Range`'s `PrimaryRange`).
-    pub reach: f32,
-    /// Counts the aims begun, so a new one makes its mark anew (0x00C35E74, set by each PerformAbility).
-    pub generation: u32,
-    /// A script's request for a target (`RequestTarget`, 0x0070BB70) instead of an ability's: `ability` is 0, the pick is
-    /// delivered to the script as an event (core `ScriptTarget`) and the aim ended.
-    pub script: Option<paragon_core::gui::explore_targeting::ScriptTarget>,
-}
-
-/// The aim, if one is up.
-#[derive(Resource, Default)]
-pub struct AbilityTargeting {
-    pub aim: Option<Aim>,
-    generation: u32,
-    /// Whether the explore or combat mode was current last frame, for its leave.
-    was_running: bool,
-    /// The cursor an end set (`EndTargeting` 0x00711455), not yet given to the GUI system: cursor.rs takes it before the
-    /// mode's own ask, as it does the look target's clear.
-    ended_cursor: Option<&'static str>,
-}
-
-impl AbilityTargeting {
-    /// `GameModeExplore::IsInTargetingMode` (0x0070B4E0): the targeting attribute, set while an ability or a script's request
-    /// waits for its target.
-    pub fn is_in_targeting_mode(&self) -> bool {
-        self.aim.is_some()
-    }
-
-    /// `GameModeExplore::GetAimTargetType` (0x0070ABE0): the aimed ability's TargetType (+0x4C) or the script request's
-    /// mask (+0x54), which the aim keeps as one; 0 with no aim (`ResetAbilityTargeting` 0x0070AB60 clears both).
-    pub fn aim_target_type(&self) -> i32 {
-        self.aim.as_ref().map_or(0, |aim| aim.target_type)
-    }
-
-    /// `GameModeExplore::EndTargeting` (0x007113F0), core's `end_targeting`: the aim ended and the cursor it sets kept for
-    /// the GUI system, whether or not an aim was up.
-    pub fn end(&mut self) {
-        self.ended_cursor = Some(paragon_core::gui::explore_targeting::end_targeting(&mut self.aim));
-    }
-
-    /// The cursor an end set since the last call (0x00711455), taken.
-    pub fn take_ended_cursor(&mut self) -> Option<&'static str> {
-        self.ended_cursor.take()
-    }
-}
 
 /// The aim's mark this frame (`UpdateAim`), for vfx.rs to draw: its row, where (the game's axes), the level direction
 /// a cone points along, the model's scale, and which aim it belongs to.
@@ -172,30 +56,13 @@ pub struct AimPlugin;
 
 impl Plugin for AimPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<AbilityTargeting>()
-            .init_resource::<AimArea>()
-            .add_systems(PreUpdate, escape.after(bevy::input::InputSystems))
-            .add_systems(
-                Update,
-                (
-                    take_script_request,
-                    end_checks,
-                    perform_on_selected,
-                    click.after(crate::ui::hud::pick),
-                    update_aim,
-                )
-                    .chain()
-                    .in_set(AimSystems),
-            );
+        app.init_resource::<AimArea>().add_systems(
+            Update,
+            (take_script_request, perform_on_selected, update_aim)
+                .chain()
+                .in_set(AimSystems),
+        );
     }
-}
-
-fn number(install: &daolib_sys::Index, worksheet: i32, row: i32, column: &str) -> Option<f32> {
-    install
-        .worksheet_cell(worksheet, row, column)
-        .ok()
-        .and_then(|c| c.number())
-        .map(|n| n as f32)
 }
 
 /// The player's order to use an ability (`PerformAbilityMessage`, 0x00711B50): core's
@@ -209,7 +76,6 @@ pub fn perform_ability(
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
-    targeting: &mut AbilityTargeting,
     ability: i32,
     caster: u32,
     item: u32,
@@ -233,129 +99,28 @@ pub fn perform_ability(
         PerformAbility::Allowed { order, target_type } => (order, target_type),
     };
     match choice {
-        Order::Use(target) => use_ability(
-            world, install, cache, talks, targeting, ability, caster, item, target, None,
-        ),
-        Order::Begin => begin_targeting(
-            &mut world.0.interface,
-            install,
-            targeting,
-            ability,
-            caster,
-            item,
-            target_type,
-        ),
+        Order::Use(target) => use_ability(world, install, cache, talks, ability, caster, item, target, None),
+        Order::Begin => {
+            let cell = |worksheet: i32, row: i32, column: &str| {
+                install
+                    .worksheet_cell(worksheet, row, column)
+                    .ok()
+                    .and_then(|c| c.number())
+                    .map(|n| n as f32)
+            };
+            let w = &mut world.0;
+            w.input
+                .aim
+                .begin_targeting(&mut w.interface, &cell, ability, caster, item, target_type);
+            info!("aiming ability {ability}");
+        }
         Order::Nothing => {}
     }
 }
 
-/// `BeginTargeting` (0x0070BA30) and the shape and area the order then sets (0x00711E0D, `UpdateAim`'s numbers). With the
-/// option at `ClientOptions` +0x614 set it shows "Target Required" and begins nothing (0x0070BA69,
-/// `Interface::refuses_targeting`).
-fn begin_targeting(
-    interface: &mut paragon_core::gui::Interface,
-    install: &daolib_sys::Index,
-    targeting: &mut AbilityTargeting,
-    ability: i32,
-    caster: u32,
-    item: u32,
-    target_type: i32,
-) {
-    let cell = |worksheet: i32, row: i32, column: &str| number(install, worksheet, row, column);
-    begin_targeting_from(interface, &cell, targeting, ability, caster, item, target_type);
-}
-
-/// [`begin_targeting`] over the tables' cells as `cell(worksheet, row, column)` gives them.
-fn begin_targeting_from(
-    interface: &mut paragon_core::gui::Interface,
-    cell: &dyn Fn(i32, i32, &str) -> Option<f32>,
-    targeting: &mut AbilityTargeting,
-    ability: i32,
-    caster: u32,
-    item: u32,
-    target_type: i32,
-) {
-    if interface.refuses_targeting() {
-        return;
-    }
-    let int = |column: &str| cell(ABILITIES, ability, column).map_or(0, |n| n as i32);
-    let float = |column: &str| cell(ABILITIES, ability, column).unwrap_or(0.0);
-    let idx = int("AOE_Idx");
-    let shape = paragon_core::gui::explore_targeting::ability_target_shape(idx, int("AOE_Type"));
-    let (mut size, mut length) = match shape {
-        AimShape::Circle if idx > 0 => (cell(PERSISTENT, idx, "Radius").unwrap_or(0.0), 0.0),
-        AimShape::Circle => (float("AOE_Param1"), 0.0),
-        AimShape::Cone => (float("AOE_Param1"), float("AOE_Param2")),
-        AimShape::Creature => (10.0, 10.0),
-    };
-    let mut scale = match shape {
-        AimShape::Cone => length / 10.0,
-        AimShape::Circle => size / 10.0,
-        AimShape::Creature => 1.0,
-    };
-    if scale == 0.0 {
-        (size, length, scale) = (10.0, 10.0, 1.0);
-    }
-    let reach = cell(RANGES, int("Range"), "PrimaryRange").unwrap_or(0.0);
-    targeting.generation = targeting.generation.wrapping_add(1);
-    targeting.aim = Some(Aim {
-        ability,
-        item,
-        target_type,
-        caster,
-        shape,
-        size,
-        length,
-        scale,
-        reach,
-        generation: targeting.generation,
-        script: None,
-    });
-    info!("aiming ability {ability} ({shape:?})");
-}
-
-/// `GameModeExplore::BeginScriptTargeting` (0x0070BB70): the aim of a script's `RequestTarget`, judged by the script's own
-/// target-type mask (`GetAimTargetType`, +0x54, with no ability). Its shape, size and length are core's
-/// (`ScriptTarget::begin_script_targeting`): the script's radius, the length 0, a circle unless the radius is 0. A radius
-/// or length of 0 is taken as 10 as an ability's is (`UpdateAim`). The aim replaces any that was up (`ResetAbilityTargeting`
-/// at 0x0070BBA0, then the targeting attribute set, slot +0x54 with 1 at 0x0070BBB4). No caster: the reset leaves +0x50 at
-/// -1 and nothing here sets it (the mark and its reach are measured from the controlled creature, `UpdateAim`); no reach:
-/// with no ability the reach is not computed and a script's request is never out of reach (0x0071105B, 0x007110E9).
-/// Left: the cursor chosen again at once in the explore or combat mode (slot +0x70 at 0x0070BC37, behind the mode's test
-/// at 0x0070BC21, which the one caller REQUESTTARGET 0x00664840 has already made): cursor.rs chooses it every frame from
-/// the aim. The item (+0x48), which neither the reset nor this writes, so the exe's keeps an earlier ability's: only
-/// `UseAbility` reads it, and a script's pick goes to `DeliverTargetEvent` instead; here it is none.
-fn begin_script_targeting(
-    targeting: &mut AbilityTargeting,
-    request: paragon_core::gui::explore_targeting::ScriptTarget,
-) {
-    let (shape, mut size, mut length) = request.begin_script_targeting();
-    let mut scale = size / 10.0;
-    if scale == 0.0 {
-        (size, length, scale) = (10.0, 10.0, 1.0);
-    }
-    targeting.generation = targeting.generation.wrapping_add(1);
-    targeting.aim = Some(Aim {
-        ability: 0,
-        item: OBJECT_INVALID,
-        target_type: request.target_type,
-        caster: OBJECT_INVALID,
-        shape,
-        size,
-        length,
-        scale,
-        reach: 0.0,
-        generation: targeting.generation,
-        script: Some(request),
-    });
-    info!("aiming for a script ({shape:?})");
-}
-
-/// A script's `RequestTarget` (core `Interface::request_target`) begun as the aim, in the frame it was asked.
-fn take_script_request(mut world: ResMut<ScriptWorld>, mut targeting: ResMut<AbilityTargeting>) {
-    if let Some(request) = world.0.interface.target_request.take() {
-        begin_script_targeting(&mut targeting, request);
-    }
+/// A script's `RequestTarget` begun as the aim, in the frame it was asked (core's `begin_requested_targeting`).
+fn take_script_request(mut world: ResMut<ScriptWorld>) {
+    world.0.begin_requested_targeting();
 }
 
 /// `DeliverTargetEvent` (0x0070D8D0) and `EndTargeting` (0x007113F0): the script's event for a pick of `target` (none for the
@@ -365,7 +130,6 @@ fn deliver_target_event(
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
-    targeting: &mut AbilityTargeting,
     request: &paragon_core::gui::explore_targeting::ScriptTarget,
     target: u32,
     point: Vec3,
@@ -377,7 +141,7 @@ fn deliver_target_event(
     {
         info!("target event {}: {e}", request.event);
     }
-    targeting.end();
+    world.0.input.aim.end();
 }
 
 /// A pick of `target` at `point` for the aim: its ability used (`UseAbility` 0x00711680), or its script's event delivered.
@@ -386,7 +150,6 @@ fn pick_for_aim(
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
-    targeting: &mut AbilityTargeting,
     aim: &Aim,
     target: u32,
     point: Option<Vec3>,
@@ -395,23 +158,13 @@ fn pick_for_aim(
         Some(request) => {
             // An object's pick carries the object's position (+0x120); the ground's has none of an object.
             let at = point.or_else(|| world.0.get(target).map(|o| o.position.glam()));
-            deliver_target_event(
-                world,
-                install,
-                cache,
-                talks,
-                targeting,
-                request,
-                target,
-                at.unwrap_or_default(),
-            );
+            deliver_target_event(world, install, cache, talks, request, target, at.unwrap_or_default());
         }
         None => use_ability(
             world,
             install,
             cache,
             talks,
-            targeting,
             aim.ability,
             aim.caster,
             aim.item,
@@ -430,14 +183,13 @@ pub fn perform_on_object(
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
-    targeting: &mut AbilityTargeting,
     object: u32,
 ) {
-    let aim = targeting.aim.clone();
+    let aim = world.0.input.aim.aim().cloned();
     let target_type = aim.as_ref().map(|a| a.target_type);
     let picked = paragon_core::gui::explore_targeting::perform_ability_on_player_message(&world.0, target_type, object);
     if let (Some(aim), Some(picked)) = (aim, picked) {
-        pick_for_aim(world, install, cache, talks, targeting, &aim, picked, None);
+        pick_for_aim(world, install, cache, talks, &aim, picked, None);
     }
 }
 
@@ -449,7 +201,6 @@ fn perform_on_selected(
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
-    mut targeting: ResMut<AbilityTargeting>,
 ) {
     let asked = keys.read().any(|m| {
         matches!(
@@ -458,157 +209,62 @@ fn perform_on_selected(
         )
     });
     if let (true, Some(id)) = (asked, selected.0) {
-        perform_on_object(&mut world, &install.0, &mut cache, talks.as_deref(), &mut targeting, id);
+        perform_on_object(&mut world, &install.0, &mut cache, talks.as_deref(), id);
     }
 }
 
-/// `GameModeExplore::UseAbility` (0x00711680), core's `game_mode_explore_use_ability` with the install's scripts and data:
-/// the order given (`Orders::UseAbility` 0x007F6690, the item with it), on `target` or at `point`, and the aim ended, the
-/// cursor the end sets kept for the GUI system.
+/// `GameModeExplore::UseAbility` (0x00711680), core's `input::aim::use_ability` with the install's scripts and data: the
+/// order given (`Orders::UseAbility` 0x007F6690, the item with it), on `target` or at `point`, and the aim ended.
 fn use_ability(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
-    targeting: &mut AbilityTargeting,
     ability: i32,
     caster: u32,
     item: u32,
     target: u32,
     point: Option<Vec3>,
 ) {
-    let aim = &mut targeting.aim;
-    let (order, cursor) = crate::scripting::with_functions(world, install, cache, talks, |f| {
-        paragon_core::gui::explore_actions::game_mode_explore_use_ability(
-            f,
-            aim,
-            ability,
-            caster,
-            item,
-            target,
-            point.core(),
-        )
+    let order = crate::scripting::with_functions(world, install, cache, talks, |f| {
+        paragon_core::input::aim::use_ability(f, ability, caster, item, target, point.core())
     });
-    targeting.ended_cursor = Some(cursor);
     info!("use ability {ability} of {caster} at {target} {point:?}: {order:?}");
 }
 
-/// 0x00711E80, and the mode's leave (0x00711480): the aim ends when the explore or combat mode is left for another mode
-/// (`GameModeExplore::Leave` ends it for any but explore and combat, the GUI mode among them), and, while the mode runs
-/// (its update), when its caster is not the controlled creature or cannot use the ability any more. An aim begun in the GUI
-/// mode (`GameModeGUI::PerformAbility` 0x00718110, gui.rs) lives on while that mode does: the explore mode's update, which
-/// holds the checks, does not run then, and its leave has been made.
-fn end_checks(
-    mut world: ResMut<ScriptWorld>,
-    install: Res<crate::world::level::Install>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut targeting: ResMut<AbilityTargeting>,
+/// Where the pick met something (the record +0xD0's point, game axes): the ground met, or an object's position
+/// (INFERRED: the record's point on an object).
+fn pick_point(under: &UnderCursor, w: &paragon_core::world::World) -> Option<Vec3> {
+    match *under {
+        UnderCursor::Ground { at, .. } => Some(at),
+        UnderCursor::Object(id) => w.get(id).map(|o| o.position.glam()),
+        UnderCursor::Nothing => None,
+    }
+}
+
+/// The cursor object (+0xCC), a portrait's creature among them.
+fn cursor_object(under: &UnderCursor) -> Option<u32> {
+    match *under {
+        UnderCursor::Object(id) => Some(id),
+        _ => None,
+    }
+}
+
+/// `PerformAbilityOnTargetUnderCursorMessage` (0x007116C0): the aim's pick of what is under the cursor, a portrait's
+/// creature (`portrait`, `GUITargetedPlayer`) first (core's `perform_ability_on_target_under_cursor_message`).
+pub fn perform_on_target_under_cursor(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
+    under: &UnderCursor,
+    portrait: Option<u32>,
 ) {
-    let mode = world.0.game_mode_controller.mode();
-    let running = mode.is_explore_or_combat();
-    let left = std::mem::replace(&mut targeting.was_running, running) && !running;
-    let Some(ability) = targeting.aim.as_ref().map(|aim| aim.ability) else {
+    let w = &world.0;
+    let Some(aim) = w.input.aim.aim().cloned() else {
         return;
     };
-    if left || !(running || mode == paragon_core::gui::GameMode::Gui) {
-        debug!("aim of {ability} ended");
-        targeting.end();
-        return;
-    }
-    if !running {
-        return;
-    }
-    let targeting = &mut *targeting;
-    let aim = &mut targeting.aim;
-    let ended = crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-        paragon_core::gui::explore_targeting::check_targeting(f, aim, |aim: &Aim| (aim.caster, aim.ability))
-    });
-    if let Some(cursor) = ended {
-        debug!("aim of {ability} ended");
-        targeting.ended_cursor = Some(cursor);
-    }
-}
-
-/// `CancelAbilityTargetingMessage` (0x00711AC0), core's `handle_message_cancel_ability_targeting_message`: its sound
-/// played and the aim ended, the cursor the end sets kept for the GUI system. The callers deliver it only where an aim
-/// is up, as the targeting input contexts alone bind it (0x00710120).
-pub fn cancel(targeting: &mut AbilityTargeting, sounds: &crate::audio::gamesound::InterfaceSounds) {
-    let cancelled =
-        paragon_core::gui::explore_targeting::handle_message_cancel_ability_targeting_message(&mut targeting.aim);
-    let (row, column) = cancelled.sound;
-    sounds.push(row, column);
-    targeting.ended_cursor = Some(cancelled.cursor);
-}
-
-/// `CancelAbilityTargetingMessage` cancels: Escape's press (0x006E683D) or the right button's release, whatever is
-/// held. The targeting groups bar `ToggleFullScreenGUIMessage MainMenu` (Escape's too, the `ToggleMainMenu` action's),
-/// so while aiming Escape cancels and opens no menu (input.rs's gate).
-fn escape(
-    mut keys: MessageReader<crate::input::KeyMessage>,
-    sounds: Res<crate::audio::gamesound::InterfaceSounds>,
-    mut targeting: ResMut<AbilityTargeting>,
-) {
-    let asked = keys
-        .read()
-        .any(|m| *m == crate::input::KeyMessage::CancelAbilityTargeting);
-    if asked && targeting.is_in_targeting_mode() {
-        cancel(&mut targeting, &sounds);
-    }
-}
-
-/// Where the pick met something this frame (the record +0xD0's point, game axes): the ground met, or an object's position
-/// (INFERRED: the record's point on an object).
-#[derive(bevy::ecs::system::SystemParam)]
-pub struct PickPoint<'w> {
-    under: Res<'w, UnderCursor>,
-}
-
-impl PickPoint<'_> {
-    fn point(&self, w: &paragon_core::world::World) -> Option<Vec3> {
-        match *self.under {
-            UnderCursor::Ground { at, .. } => Some(at),
-            UnderCursor::Object(id) => w.get(id).map(|o| o.position.glam()),
-            UnderCursor::Nothing => None,
-        }
-    }
-
-    /// The pick's record good for the aim (core's `aim_record_valid`, 0x0070F030).
-    pub(crate) fn record_valid(&self, w: &paragon_core::world::World, aim: &Aim, portrait: Option<u32>) -> bool {
-        paragon_core::gui::explore_targeting::aim_record_valid(w, aim.target_type, pointed(&self.under), portrait)
-    }
-
-    /// The cursor object (+0xCC), a portrait's creature among them.
-    fn object(&self) -> Option<u32> {
-        match *self.under {
-            UnderCursor::Object(id) => Some(id),
-            _ => None,
-        }
-    }
-}
-
-/// The select button's release while aiming (`PerformAbilityOnTargetUnderCursorMessage` 0x007116C0).
-fn click(
-    mouse: Res<ButtonInput<MouseButton>>,
-    buttons: Res<crate::input::controls::MouseButtons>,
-    over: Res<crate::ui::hud::PointerOverGui>,
-    pick: PickPoint,
-    install: Res<crate::world::level::Install>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut world: ResMut<ScriptWorld>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    mut targeting: ResMut<AbilityTargeting>,
-) {
-    if !mouse.just_released(buttons.select) {
-        return;
-    }
-    let Some(aim) = targeting.aim.clone() else { return };
-    let w = &world.0;
-    let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
-    // Over the interface with no creature of a portrait: `TargetingModeOverGUI`, which binds no click.
-    if over.over && portrait.is_none() {
-        return;
-    }
+    let portrait = portrait.filter(|id| w.get(*id).is_some());
     let picked = paragon_core::gui::explore_targeting::perform_ability_on_target_under_cursor_message(
         w,
         aim.target_type,
@@ -616,24 +272,15 @@ fn click(
         aim.caster,
         aim.reach,
         portrait,
-        pick.object(),
-        pick.point(w).map(|p| p.core()),
+        cursor_object(under),
+        pick_point(under, w).map(|p| p.core()),
     );
     let (target, point) = match picked {
         Some(CursorPick::Object(id)) => (id, None),
         Some(CursorPick::Point(p)) => (OBJECT_INVALID, Some(p.glam())),
         None => return,
     };
-    pick_for_aim(
-        &mut world,
-        &install.0,
-        &mut cache,
-        talks.as_deref(),
-        &mut targeting,
-        &aim,
-        target,
-        point,
-    );
+    pick_for_aim(world, install, cache, talks, &aim, target, point);
 }
 
 /// `UpdateAim` (0x00710F80) and 0x00710B90: the mark, and what is inside the area.
@@ -641,32 +288,27 @@ fn update_aim(
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     over: Res<crate::ui::hud::PointerOverGui>,
-    pick: PickPoint,
-    targeting: Res<AbilityTargeting>,
+    under: Res<UnderCursor>,
     mut area: ResMut<AimArea>,
     ground: Option<Res<crate::movement::ground::Ground>>,
 ) {
     let w = &world.0;
     // The tables a creature's personal space is read from (core's `per_space_of`, slot 0x9C).
     let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-    let (mark, inside) = targeting
+    let (mark, inside) = w
+        .input
         .aim
-        .as_ref()
+        .aim()
         .and_then(|aim| {
             let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
-            let good = paragon_core::gui::explore_targeting::aim_good(
-                w,
-                aim.target_type,
-                pick.object(),
-                pointed(&pick.under),
-                portrait,
-            );
+            let object = cursor_object(&under);
+            let good =
+                paragon_core::gui::explore_targeting::aim_good(w, aim.target_type, object, pointed(&under), portrait);
             let me = w.get(paragon_core::game::party::selection::controlled(w))?;
-            let at = pick
-                .object()
+            let at = object
                 .and_then(|id| w.get(id))
                 .map(|o| o.position.glam())
-                .or_else(|| pick.point(w))
+                .or_else(|| pick_point(&under, w))
                 .unwrap_or_default();
             let reach = (aim.ability != 0).then_some(aim.reach);
             let placed =
@@ -722,476 +364,11 @@ pub fn cursor_name(
 }
 
 /// What the pick answered, as core's aim rules read it.
-fn pointed(under: &UnderCursor) -> paragon_core::gui::explore_targeting::Pointed {
+pub(crate) fn pointed(under: &UnderCursor) -> paragon_core::gui::explore_targeting::Pointed {
     use paragon_core::gui::explore_targeting::Pointed;
     match *under {
         UnderCursor::Nothing => Pointed::Nothing,
         UnderCursor::Object(id) => Pointed::Object(id),
         UnderCursor::Ground { walkable, .. } => Pointed::Ground { walkable },
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A cone 35 degrees wide and 10 long along +x: ahead inside, beside and behind not, a large disc at its edge met.
-    #[test]
-    fn a_cone_takes_what_is_between_its_edges_or_meets_them() {
-        let (apex, along) = ([0.0; 3], [1.0, 0.0, 0.0]);
-        let in_cone = |q: [f32; 3], r: f32| {
-            paragon_core::world::objects::shapes::in_cone_2d(
-                paragon_core::math::Vec3::from_array(q),
-                r,
-                paragon_core::math::Vec3::from_array(apex),
-                paragon_core::math::Vec3::from_array(along),
-                35.0,
-                10.0,
-            )
-        };
-        assert!(in_cone([5.0, 0.5, 0.0], 0.0));
-        assert!(!in_cone([5.0, 3.0, 0.0], 0.0));
-        assert!(!in_cone([-5.0, 0.0, 0.0], 0.0));
-        assert!(!in_cone([11.0, 0.0, 0.0], 0.0));
-        assert!(in_cone([5.0, 3.0, 0.0], 1.5));
-    }
-
-    /// Fixture: an ability row.
-    const ABILITY: i32 = 7;
-    /// Fixture: an aim's size.
-    const SIZE: f32 = 10.0;
-
-    /// Fixture: the caster, the item and the ability's TargetType given to BeginTargeting.
-    const CASTER: u32 = 11;
-    const ITEM: u32 = 12;
-    const TARGET_TYPE: i32 = 4;
-
-    /// Tables with no cell at all.
-    fn no_cells(_: i32, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-
-    /// A script's RequestTarget up as the aim, as `begin_script_targeting` makes it.
-    fn script_aim(targeting: &mut AbilityTargeting) {
-        let request = paragon_core::gui::explore_targeting::ScriptTarget {
-            target_type: TARGET_GROUND,
-            event: 1,
-            caller: OBJECT_INVALID,
-            receiver: OBJECT_INVALID,
-            text: String::new(),
-            size: SIZE,
-        };
-        begin_script_targeting(targeting, request);
-    }
-
-    /// `ResetAbilityTargeting` 0x0070AB60 (from `EndTargeting` 0x007113F0): slot +0x54 called with 0 (0x0070AB75) sets the
-    /// targeting attribute to 0, so `IsInTargetingMode` (0x0070B4E0) is false after it.
-    #[test]
-    fn reset_ability_targeting_0x0070ab60_ends_targeting_mode() {
-        let mut interface = paragon_core::gui::Interface::default();
-        let mut targeting = AbilityTargeting::default();
-        begin_targeting_from(
-            &mut interface,
-            &no_cells,
-            &mut targeting,
-            ABILITY,
-            CASTER,
-            ITEM,
-            TARGET_TYPE,
-        );
-        assert!(targeting.is_in_targeting_mode());
-        targeting.end();
-        assert!(!targeting.is_in_targeting_mode());
-        assert!(targeting.aim.is_none());
-    }
-
-    /// 0x0070AB60 clears the ability (+0x40), its type (+0x44) and target type (+0x4C), and sets the caster (+0x50) to -1:
-    /// an aim begun after it (a script's, 0x0070BB70) has no ability or caster of the earlier one, only its own type.
-    #[test]
-    fn reset_ability_targeting_0x0070ab60_leaves_no_abilitys_aim() {
-        let mut interface = paragon_core::gui::Interface::default();
-        let mut targeting = AbilityTargeting::default();
-        begin_targeting_from(
-            &mut interface,
-            &no_cells,
-            &mut targeting,
-            ABILITY,
-            CASTER,
-            ITEM,
-            TARGET_TYPE,
-        );
-        targeting.end();
-        begin_script_targeting(&mut targeting, request_of(0.0));
-        let aim = targeting.aim.as_ref().unwrap();
-        assert_eq!(aim.ability, 0);
-        assert_eq!(aim.caster, OBJECT_INVALID);
-        assert_eq!(aim.target_type, TARGET_GROUND);
-    }
-
-    /// Fixture: a script's request object ids.
-    const CALLER: u32 = 21;
-    const RECEIVER: u32 = 22;
-    /// Fixture: the request's event number.
-    const EVENT: i32 = 1001;
-
-    /// A script's RequestTarget of radius `size`, with its own ids, event and string.
-    fn request_of(size: f32) -> paragon_core::gui::explore_targeting::ScriptTarget {
-        paragon_core::gui::explore_targeting::ScriptTarget {
-            target_type: TARGET_GROUND,
-            event: EVENT,
-            caller: CALLER,
-            receiver: RECEIVER,
-            text: "tag".to_string(),
-            size,
-        }
-    }
-
-    /// `BeginScriptTargeting` 0x0070BB70 calls `ResetAbilityTargeting` first (0x0070BBA0): an ability's aim up before is gone,
-    /// its ability with it, and the script's aim is a new one (a new mark).
-    #[test]
-    fn begin_script_targeting_0x0070bb70_replaces_an_abilitys_aim_wholly() {
-        let mut interface = paragon_core::gui::Interface::default();
-        let mut targeting = AbilityTargeting::default();
-        begin_targeting_from(
-            &mut interface,
-            &no_cells,
-            &mut targeting,
-            ABILITY,
-            CASTER,
-            ITEM,
-            TARGET_TYPE,
-        );
-        let before = targeting.aim.as_ref().unwrap().generation;
-        begin_script_targeting(&mut targeting, request_of(SIZE));
-        let aim = targeting.aim.as_ref().unwrap();
-        assert_eq!(aim.ability, 0);
-        assert_eq!(aim.target_type, TARGET_GROUND);
-        assert!(aim.script.is_some());
-        assert_ne!(aim.generation, before);
-    }
-
-    /// 0x0070BB70 keeps the request whole: the mask (+0x54), the event (+0x5C), the caller (+0x60), the receiver (+0x64) and the
-    /// string (+0x68); the mask is the aim's target type, which picks are judged by.
-    #[test]
-    fn begin_script_targeting_0x0070bb70_keeps_the_request_whole() {
-        let mut targeting = AbilityTargeting::default();
-        begin_script_targeting(&mut targeting, request_of(SIZE));
-        let aim = targeting.aim.as_ref().unwrap();
-        assert_eq!(aim.script.as_ref(), Some(&request_of(SIZE)));
-        assert_eq!(aim.target_type, TARGET_GROUND);
-    }
-
-    /// 0x0070BB70 writes neither the ability (+0x40) nor the caster (+0x50): the ability 0 and the caster -1 as
-    /// `ResetAbilityTargeting` left them, whoever made the request.
-    #[test]
-    fn begin_script_targeting_0x0070bb70_has_no_ability_or_caster() {
-        let mut targeting = AbilityTargeting::default();
-        begin_script_targeting(&mut targeting, request_of(SIZE));
-        let aim = targeting.aim.as_ref().unwrap();
-        assert_eq!(aim.ability, 0);
-        assert_eq!(aim.caster, OBJECT_INVALID);
-        assert_ne!(aim.caster, CALLER);
-    }
-
-    /// 0x0070BB70: the size is the request's radius (0x00C35F78, 0x0070BBEF) and the length 0 (0x00C35F7C, 0x0070BBF7).
-    #[test]
-    fn begin_script_targeting_0x0070bb70_sizes_the_aim_by_the_radius() {
-        let radius = 6.0;
-        let mut targeting = AbilityTargeting::default();
-        begin_script_targeting(&mut targeting, request_of(radius));
-        let aim = targeting.aim.as_ref().unwrap();
-        assert_eq!(aim.size, radius);
-        assert_eq!(aim.length, 0.0);
-    }
-
-    /// 0x0070BB70: a circle (0x00C35F74 = 1, 0x0070BC06) where the radius does not compare equal to 0, a NaN among them
-    /// (the JNP at 0x0070BC04 skips the store only on equal); a radius of 0 keeps the creature's shape the reset set.
-    #[test]
-    fn begin_script_targeting_0x0070bb70_is_a_circle_unless_the_radius_is_0() {
-        let shape_of = |size: f32| {
-            let mut targeting = AbilityTargeting::default();
-            begin_script_targeting(&mut targeting, request_of(size));
-            targeting.aim.unwrap().shape
-        };
-        assert_eq!(shape_of(6.0), AimShape::Circle);
-        assert_eq!(shape_of(f32::NAN), AimShape::Circle);
-        assert_eq!(shape_of(0.0), AimShape::Creature);
-    }
-
-    /// 0x0070AB60 zeroes the script's slots (+0x54, +0x5C) and empties its string (+0x68, 0x0070ABD2): a script's request
-    /// ended is gone, and an ability's aim begun after carries no script.
-    #[test]
-    fn reset_ability_targeting_0x0070ab60_drops_a_scripts_request() {
-        let mut interface = paragon_core::gui::Interface::default();
-        let mut targeting = AbilityTargeting::default();
-        script_aim(&mut targeting);
-        assert!(targeting.aim.as_ref().unwrap().script.is_some());
-        targeting.end();
-        assert!(targeting.aim.is_none());
-        begin_targeting_from(
-            &mut interface,
-            &no_cells,
-            &mut targeting,
-            ABILITY,
-            CASTER,
-            ITEM,
-            TARGET_TYPE,
-        );
-        let aim = targeting.aim.as_ref().unwrap();
-        assert!(aim.script.is_none());
-        assert_eq!(aim.ability, ABILITY);
-        assert_eq!(aim.target_type, TARGET_TYPE);
-    }
-
-    /// `IsInTargetingMode` 0x0070B4E0 reads the targeting attribute of `g_abilityTargeting` (0x00C35F60), 0 until an aim is
-    /// begun: no aim up is not targeting mode.
-    #[test]
-    fn is_in_targeting_mode_0x0070b4e0_is_false_with_no_aim() {
-        let targeting = AbilityTargeting::default();
-        assert!(!targeting.is_in_targeting_mode());
-    }
-
-    /// 0x0070B4E0: `BeginScriptTargeting` (0x0070BB70) sets the same attribute, so a script's request up is targeting mode too,
-    /// and its end (0x0070AB60) takes it away.
-    #[test]
-    fn is_in_targeting_mode_0x0070b4e0_is_true_for_a_scripts_request() {
-        let mut targeting = AbilityTargeting::default();
-        script_aim(&mut targeting);
-        assert!(targeting.is_in_targeting_mode());
-        targeting.end();
-        assert!(!targeting.is_in_targeting_mode());
-    }
-
-    /// `EndTargeting` 0x007113F0 calls `ResetAbilityTargeting` (0x0071141B) on `g_abilityTargeting`, so no aim is up afterwards,
-    /// whether it was an ability's aim or a script's request.
-    #[test]
-    fn end_targeting_0x007113f0_resets_any_aim() {
-        let mut interface = paragon_core::gui::Interface::default();
-        let mut targeting = AbilityTargeting::default();
-        begin_targeting_from(
-            &mut interface,
-            &no_cells,
-            &mut targeting,
-            ABILITY,
-            CASTER,
-            ITEM,
-            TARGET_TYPE,
-        );
-        targeting.end();
-        assert!(targeting.aim.is_none());
-        assert!(!targeting.is_in_targeting_mode());
-        script_aim(&mut targeting);
-        targeting.end();
-        assert!(targeting.aim.is_none());
-        assert!(!targeting.is_in_targeting_mode());
-    }
-
-    /// 0x00711427-0x00711455: each end sets the GUI system's cursor to "standard" (slot 0x110), even with no aim up, and the
-    /// request is handed over once.
-    #[test]
-    fn end_targeting_0x007113f0_sets_the_standard_cursor() {
-        let mut targeting = AbilityTargeting::default();
-        let standard = Some(paragon_core::input::cursor::STANDARD);
-        assert_eq!(targeting.take_ended_cursor(), None);
-        script_aim(&mut targeting);
-        targeting.end();
-        assert_eq!(targeting.take_ended_cursor(), standard);
-        assert_eq!(targeting.take_ended_cursor(), None);
-        // No aim up: the cursor is still set.
-        targeting.end();
-        assert_eq!(targeting.take_ended_cursor(), standard);
-    }
-
-    /// The "standard" cursor comes from `EndTargeting` alone (0x00711455), not from `ResetAbilityTargeting` (0x0070AB60).
-    /// Beginning an aim, which resets the one before it, asks for no cursor.
-    #[test]
-    fn end_targeting_0x007113f0_cursor_is_not_the_resets() {
-        let mut interface = paragon_core::gui::Interface::default();
-        let mut targeting = AbilityTargeting::default();
-        script_aim(&mut targeting);
-        begin_targeting_from(
-            &mut interface,
-            &no_cells,
-            &mut targeting,
-            ABILITY,
-            CASTER,
-            ITEM,
-            TARGET_TYPE,
-        );
-        begin_script_targeting(&mut targeting, request_of(SIZE));
-        assert_eq!(targeting.take_ended_cursor(), None);
-    }
-
-    /// 0x0070B4E0 reads the global 0x00C35F60 (MOV ECX, 0xc35f60), not a field of the mode: the explore and combat modes
-    /// answer alike, so an aim begun in explore is still targeting mode once the mode is combat.
-    #[test]
-    fn is_in_targeting_mode_0x0070b4e0_is_one_answer_for_explore_and_combat() {
-        let mut interface = paragon_core::gui::Interface::default();
-        let mut targeting = AbilityTargeting::default();
-        begin_targeting_from(
-            &mut interface,
-            &no_cells,
-            &mut targeting,
-            ABILITY,
-            CASTER,
-            ITEM,
-            TARGET_TYPE,
-        );
-        assert!(targeting.is_in_targeting_mode());
-        assert!(targeting.is_in_targeting_mode());
-    }
-
-    /// `GameModeExplore::BeginTargeting` 0x0070BA30, the JZ at 0x0070BA69 not taken: with ClientOptions +0x614 set it shows
-    /// "Target Required" and returns before `ResetAbilityTargeting` (0x0070BAC6), so the aim already up stays as it was.
-    #[test]
-    fn begin_targeting_0x0070ba30_with_the_option_set_keeps_the_aim_up() {
-        let mut interface = paragon_core::gui::Interface {
-            target_required: true,
-            ..Default::default()
-        };
-        let mut targeting = AbilityTargeting::default();
-        script_aim(&mut targeting);
-        begin_targeting_from(
-            &mut interface,
-            &no_cells,
-            &mut targeting,
-            ABILITY,
-            CASTER,
-            ITEM,
-            TARGET_TYPE,
-        );
-        let aim = targeting.aim.as_ref().expect("the earlier aim stays");
-        assert_eq!(aim.ability, 0);
-        assert!(aim.script.is_some());
-        assert_eq!(interface.floaties.len(), 1, "\"Target Required\" shown");
-    }
-
-    /// 0x0070BAE2, 0x0070BB04, 0x0070BB16, 0x0070BB1C: with the option clear nothing is shown and the aim keeps the ability,
-    /// its TargetType, the caster and the item as given.
-    #[test]
-    fn begin_targeting_0x0070ba30_keeps_the_ability_caster_item_and_target_type() {
-        let mut interface = paragon_core::gui::Interface::default();
-        let mut targeting = AbilityTargeting::default();
-        begin_targeting_from(
-            &mut interface,
-            &no_cells,
-            &mut targeting,
-            ABILITY,
-            CASTER,
-            ITEM,
-            TARGET_TYPE,
-        );
-        let aim = targeting.aim.as_ref().expect("the aim begun");
-        assert_eq!(
-            (aim.ability, aim.caster, aim.item, aim.target_type),
-            (ABILITY, CASTER, ITEM, TARGET_TYPE)
-        );
-        assert!(interface.floaties.is_empty());
-    }
-
-    /// `ResetAbilityTargeting` (0x0070AB60, called at 0x0070BAC6) clears the whole aim first: a script's request up before is
-    /// gone, its target type and receiver with it, and the new aim is a new one (a new mark).
-    #[test]
-    fn begin_targeting_0x0070ba30_replaces_a_scripts_request_wholly() {
-        let mut interface = paragon_core::gui::Interface::default();
-        let mut targeting = AbilityTargeting::default();
-        script_aim(&mut targeting);
-        let before = targeting.aim.as_ref().unwrap().generation;
-        begin_targeting_from(
-            &mut interface,
-            &no_cells,
-            &mut targeting,
-            ABILITY,
-            CASTER,
-            ITEM,
-            TARGET_TYPE,
-        );
-        let aim = targeting.aim.as_ref().unwrap();
-        assert!(aim.script.is_none());
-        assert_eq!(aim.ability, ABILITY);
-        assert_eq!(aim.target_type, TARGET_TYPE);
-        assert_ne!(aim.generation, before);
-    }
-
-    /// The targeting attribute set to 1 (slot 0x54 at 0x0070BB2C): the mode is in targeting mode (0x0070B4E0) once the aim
-    /// begins, and not when the option refused it.
-    #[test]
-    fn begin_targeting_0x0070ba30_puts_the_mode_in_targeting_mode() {
-        let mut targeting = AbilityTargeting::default();
-        let mut refusing = paragon_core::gui::Interface {
-            target_required: true,
-            ..Default::default()
-        };
-        begin_targeting_from(
-            &mut refusing,
-            &no_cells,
-            &mut targeting,
-            ABILITY,
-            CASTER,
-            ITEM,
-            TARGET_TYPE,
-        );
-        assert!(!targeting.is_in_targeting_mode());
-        let mut interface = paragon_core::gui::Interface::default();
-        begin_targeting_from(
-            &mut interface,
-            &no_cells,
-            &mut targeting,
-            ABILITY,
-            CASTER,
-            ITEM,
-            TARGET_TYPE,
-        );
-        assert!(targeting.is_in_targeting_mode());
-    }
-
-    /// An ability's aim begun with `TARGET_TYPE`.
-    fn ability_aim(targeting: &mut AbilityTargeting) {
-        let mut interface = paragon_core::gui::Interface::default();
-        begin_targeting_from(&mut interface, &no_cells, targeting, ABILITY, CASTER, ITEM, TARGET_TYPE);
-    }
-
-    /// `GetAimTargetType` 0x0070ABE0: with an ability aimed (+0x40 not 0) it answers the ability's TargetType (+0x4C,
-    /// 0x0070ABE6).
-    #[test]
-    fn get_aim_target_type_0x0070abe0_answers_the_abilitys_target_type() {
-        let mut targeting = AbilityTargeting::default();
-        ability_aim(&mut targeting);
-        assert_eq!(targeting.aim_target_type(), TARGET_TYPE);
-    }
-
-    /// 0x0070ABE0: with a script's request (no ability, +0x40 is 0) it answers the script's mask (+0x54, 0x0070ABEA).
-    #[test]
-    fn get_aim_target_type_0x0070abe0_answers_a_scripts_mask() {
-        let mut targeting = AbilityTargeting::default();
-        begin_script_targeting(&mut targeting, request_of(SIZE));
-        assert_eq!(targeting.aim_target_type(), TARGET_GROUND);
-    }
-
-    /// 0x0070ABE0: with no aim up it answers 0 (`ResetAbilityTargeting` 0x0070AB60 clears +0x40 and +0x54), before any aim
-    /// and after an ability's or a script's ends.
-    #[test]
-    fn get_aim_target_type_0x0070abe0_is_0_with_no_aim() {
-        let mut targeting = AbilityTargeting::default();
-        assert_eq!(targeting.aim_target_type(), 0);
-        ability_aim(&mut targeting);
-        targeting.end();
-        assert_eq!(targeting.aim_target_type(), 0);
-        begin_script_targeting(&mut targeting, request_of(SIZE));
-        targeting.end();
-        assert_eq!(targeting.aim_target_type(), 0);
-    }
-
-    /// 0x0070ABE0 after `BeginScriptTargeting` 0x0070BB70 replaced an ability's aim: the reset there zeroed +0x40, so the
-    /// script's mask is answered, not the earlier ability's TargetType; and an ability's aim after a script's answers the
-    /// ability's.
-    #[test]
-    fn get_aim_target_type_0x0070abe0_follows_the_aim_that_replaced_another() {
-        let mut targeting = AbilityTargeting::default();
-        ability_aim(&mut targeting);
-        begin_script_targeting(&mut targeting, request_of(SIZE));
-        assert_eq!(targeting.aim_target_type(), TARGET_GROUND);
-        ability_aim(&mut targeting);
-        assert_eq!(targeting.aim_target_type(), TARGET_TYPE);
     }
 }

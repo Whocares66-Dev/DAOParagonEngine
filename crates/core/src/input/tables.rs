@@ -3777,7 +3777,7 @@ const fn first_key_row(device: super::word::Device) -> i32 {
         super::word::Device::Keyboard => 1,
         super::word::Device::Mouse => 1000,
         super::word::Device::Axis => 2000,
-        super::word::Device::Numbered => 3000,
+        super::word::Device::Gamepad => 3000,
     }
 }
 
@@ -4071,7 +4071,7 @@ mod tests {
         use super::super::word::Device;
         let records = KeyRecords::build(|row| u32::try_from(row).ok());
         assert_eq!(records.string_id(Device::Axis, 0), Some(2000));
-        assert_eq!(records.string_id(Device::Numbered, 0), Some(3000));
+        assert_eq!(records.string_id(Device::Gamepad, 0), Some(3000));
         assert_eq!(records.string_id(Device::Keyboard, 0), None, "BUTTON_NONE");
         let keyboard_0c = KEY_NAMES
             .iter()
@@ -4119,7 +4119,7 @@ mod tests {
                 Some("Keyboard") => Device::Keyboard,
                 Some("Mouse") => Device::Mouse,
                 Some("Cursor") => Device::Axis,
-                Some("Gamepad") => Device::Numbered,
+                Some("Gamepad") => Device::Gamepad,
                 other => panic!("{other:?}"),
             };
             assert_eq!(word.device(), Some(device), "{name}");
@@ -4311,7 +4311,7 @@ ToggleMap_0=
         assert_eq!(records.string_id(Device::Keyboard, 0x3B), Some(0x26));
         assert_eq!(records.string_id(Device::Mouse, 0x0C), Some(1000));
         assert_eq!(records.string_id(Device::Axis, 0), Some(2000));
-        assert_eq!(records.string_id(Device::Numbered, 0x23), Some(0xBDB));
+        assert_eq!(records.string_id(Device::Gamepad, 0x23), Some(0xBDB));
         assert_eq!(
             records.string_id(Device::Keyboard, 0),
             None,

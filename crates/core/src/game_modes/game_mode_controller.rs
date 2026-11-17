@@ -819,6 +819,8 @@ impl World {
         self.interface
             .tutorials
             .mode_changed_by(old, mode, self.interface.loading_kind);
+        // The old mode's Leave and the new one's Enter on the input's gate and the explore mode's statics (input/explore.rs).
+        self.switch_input_mode(old, mode);
         if mode.is_explore_or_combat() {
             self.game_mode_explore_enter(mode);
         }

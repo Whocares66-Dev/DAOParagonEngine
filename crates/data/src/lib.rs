@@ -18,6 +18,7 @@
 //! coverage, an event's run); `tests/` check core against the real install and are skipped where there is none.
 
 pub mod animation_clips;
+pub mod cursor_file;
 pub mod install_data;
 pub mod placeable_types;
 pub mod talk_tables;

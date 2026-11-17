@@ -1,15 +1,53 @@
-//! The engine's input as rules (#392): its input word, its registrations as data, the modes' gate and the movies'
-//! commands on it; the app's input/ reads the devices and runs the systems.
+//! The engine's input as rules (#392), in two parts (DAOLib dev/INPUT.md; the area's page):
+//!
+//! - **The stack**, device to action, which knows nothing of the game: the input word ([`word`]), the key events a
+//!   frame's devices make ([`clicks`] for the mouse's double click), the registrations as data ([`tables`]), the keys'
+//!   messages and the numbered inputs' bindings ([`bindings`]), and the gate that says what may pass now ([`modes`],
+//!   with the movies' commands on it in [`contexts`]).
+//! - **The explore mode's pointer**, one game mode's use of the stack: what is under the cursor ([`pick`]), the cursor's
+//!   group and name ([`contexts`], [`cursor`]), the mode's input state across switches and frames ([`explore`]) and the
+//!   aim of an ability waiting for its target ([`aim`]).
+//!
+//! The world keeps the gate, the explore mode's state and the aim ([`InputState`]); the app's input/ reads the devices,
+//! casts the cursor's ray and runs the systems.
 
+pub mod aim;
 pub mod bindings;
+pub mod clicks;
 pub mod contexts;
+#[cfg(test)]
+mod contract_tests;
 pub mod cursor;
+pub mod explore;
 pub mod modes;
 pub mod pick;
 pub mod tables;
 pub mod word;
 
 use tables::NumberedInput;
+
+/// What the world keeps of the input: the gate's groups and which are on (`InputModes`), the explore mode's state
+/// ([`explore::ExploreInput`]) and the aim ([`aim::CursorTarget`]). The game mode switch moves them ([`explore`]).
+#[derive(Debug)]
+pub struct InputState {
+    pub modes: modes::InputModes,
+    pub explore: explore::ExploreInput,
+    pub aim: aim::CursorTarget,
+}
+
+impl Default for InputState {
+    /// The input as a new game has it: the controller starts in the explore mode with no switch made, so the explore
+    /// mode's group is in the game mode's slot (`GameModeExplore::Enter`'s `Activate`, 0x0070E8C8).
+    fn default() -> Self {
+        let mut modes = modes::InputModes::default();
+        modes.activate(modes::Slot::GameMode, tables::Group::GameModeExplore);
+        Self {
+            modes,
+            explore: Default::default(),
+            aim: Default::default(),
+        }
+    }
+}
 
 /// The inputs whose being down pauses the game in an explore or combat frame: input 0x3D (`RadialTargetMode`) or 0x46
 /// (`LinearAnalogTargetMode`), the pad's targeting modes (`Input::IsDown` 0x00892340 at 0x00713105 and 0x00713122 of

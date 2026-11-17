@@ -184,6 +184,8 @@ pub struct World {
     /// The game mode controller (`CClientExoApp`'s, made at 0x005DC030): the current mode, the base request and the
     /// queue of requests (game_modes/game_mode_controller.rs).
     pub game_mode_controller: crate::game_modes::game_mode_controller::GameModeController,
+    /// The input's gate, the explore mode's input state and the aim (input.rs), which the mode switch moves.
+    pub input: crate::input::InputState,
     /// The creatures' melee rings and who holds their places (melee_ring.rs).
     pub melee: crate::game::combat::melee_ring::Rings,
     /// The swings' animation table and each attacker's last pick from it (combat/attack/swing_row.rs).
@@ -596,6 +598,7 @@ impl Default for World {
             interface: Default::default(),
             world_map: Default::default(),
             game_mode_controller: Default::default(),
+            input: Default::default(),
             melee: Default::default(),
             swing_rows: Default::default(),
             triggers: Vec::new(),

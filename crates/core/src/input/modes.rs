@@ -8,9 +8,10 @@
 //! - **Which are on**: three slots and a set. A group goes into one or the other, never both
 //!   (`Activate` 0x00890CA0 refuses a group in the set, `Push` 0x00890D40 one in a slot); a refused one is dropped, as is
 //!   a name no group has.
-//!   - [`Slot::GameMode`] (+0xB0): the game mode's group, put by the mode's Enter and taken by its Leave. The
-//!     conversation's goes on at its first line (0x00691716), not on entering the mode. CharGen's Leave takes only
-//!     `GameModeCharGen`, so `GameModeCharGen_LevelUp` stays until the next mode's Enter replaces it.
+//!   - [`Slot::GameMode`] (+0xB0): the game mode's group, put by the mode's Enter and taken by its Leave (the switch's,
+//!     explore.rs). The conversation's goes on at its first line (0x00691716), which its Enter shows in the same switch.
+//!     CharGen's Leave takes only `GameModeCharGen`, so `GameModeCharGen_LevelUp` stays until the next mode's Enter
+//!     replaces it.
 //!   - [`Slot::Interface`] (+0xB4): the top of the interface's context stack (`PushContext` 0x005205A0, `PopContext`
 //!     0x0051FA40, which takes the name off the stack and puts back the one under it).
 //!   - [`Slot::Cursor`] (+0xB8): what the cursor is over, chosen every frame by the explore and combat modes'
