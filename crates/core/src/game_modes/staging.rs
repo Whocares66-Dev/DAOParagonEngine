@@ -905,7 +905,7 @@ mod tests {
             Some(Vec3::new(15.0, -9.0, 2.5)),
         );
         let offset = (look + from) - at;
-        let mut rig = crate::camera::camera_rig::Rig::default();
+        let mut rig = crate::camera::camera_rig::CameraRig::default();
         rig.set_position([from.x, from.y, from.z, 0.0], 0.0, 0);
         rig.start_look_at(7, [offset.x, offset.y, offset.z, 0.0], None);
         rig.update(0.016, &|id| (id == 7).then_some([at.x, at.y, at.z, 0.0]));

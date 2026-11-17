@@ -840,31 +840,6 @@ mod tests {
         assert_eq!(w.interface.story_events.len(), 2);
     }
 
-    /// `SwitchMode` (0x00641D30) then `ApplyOrbit` (0x0076EFA0): the first explore update after a switch starts the orbit
-    /// (`StartOrbit` 0x006C4790: the far pitch +0x50 is the pitch +0x20, 0x006C49E5); the next update, the orbit held (the
-    /// `JNZ` at 0x0076EFC4), leaves the far pitch as the tilt moved on from it.
-    #[test]
-    fn apply_orbit_0x0076efa0_starts_the_orbit_once_after_a_switch() {
-        let mut w = World::default();
-        let mut camera = crate::camera::Camera {
-            pitch: 0.75,
-            far_pitch: 0.25,
-            ..Default::default()
-        };
-        camera.apply_orbit(&mut w.interface.rig_orbit);
-        w.interface.set_game_mode(GameMode::Movie, false);
-        w.tick(1.0);
-        w.interface.set_game_mode(GameMode::Explore, false);
-        w.tick(1.0);
-        camera.pitch = 0.5;
-        camera.apply_orbit(&mut w.interface.rig_orbit);
-        assert_eq!(camera.far_pitch, 0.5);
-        camera.pitch = 1.0;
-        camera.apply_orbit(&mut w.interface.rig_orbit);
-        assert_eq!(camera.far_pitch, 0.5);
-        assert!(w.interface.rig_orbit);
-    }
-
     /// `GameModeLoading::Enter` (0x006C5950) runs `GameMode::Enter` (0x00694AE0, the CALL at 0x006C595A): entering the loading
     /// mode asks the band pass and seeds the mode's idle cursor, and a forced re-entry does both again and clears the
     /// interruptible byte (+0x148, 0x006C5966) and the LOD gate (+0x14B, 0x006C5953) again.

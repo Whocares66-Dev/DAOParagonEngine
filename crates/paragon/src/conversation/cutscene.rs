@@ -3611,33 +3611,27 @@ fn show_subtitle(
         .unwrap_or_default();
 }
 
-/// The cut's camera on the scene's: the game's frame turned to Bevy's (a camera looking along its
-/// +y with +z up, Bevy's along -z with +y up), unsmoothed; its field of view the cut's over the
-/// camera's aspect (render/pillarbox.rs), as the vertical one. The camera and field of view it found are given back at
-/// once after (0x00692450, DAOLib dev/CAMERA.md; the camera rig keeps what it found, camera/rig.rs). It writes the
-/// camera's pose when the cut's rig holds the camera.
+/// The cut's camera on the rig: its place, its orientation (a camera looking along its +y with +z up, as the rig's) and its
+/// field of view, the cut's over the camera's aspect (render/pillarbox.rs) as the vertical one, unsmoothed, as
+/// `CameraRig::UpdateCutsceneCamera` (0x006C27B0) writes the player's view. The camera and field of view it found are
+/// given back at once after (0x00692450, DAOLib dev/CAMERA.md; camera/rig.rs). It writes the rig when the cut drives the
+/// camera.
 fn drive_camera(
     cutscenes: Res<Cutscenes>,
     pillarbox: Res<crate::render::pillarbox::Pillarbox>,
-    rig: Res<crate::camera::CameraRig>,
-    mut pose: ResMut<crate::camera::CameraPose>,
+    driver: Res<crate::camera::CameraDriver>,
+    mut game: ResMut<crate::camera::GameCamera>,
 ) {
     let Some((eye, turn, fov)) = cutscenes.playing.as_ref().and_then(|p| p.camera) else {
         return;
     };
-    if *rig != crate::camera::CameraRig::Cut {
+    if *driver != crate::camera::CameraDriver::Cut {
         return;
     }
     // No window with a size yet: nothing is drawn, and the camera has no aspect to divide by.
     let Some(aspect) = pillarbox.aspect() else { return };
     let (eye, turn, fov) = rules::player::get_camera_view((eye.core(), turn.core(), fov), aspect);
-    let (eye, turn) = (eye.glam(), turn.glam());
-    let forward = crate::coords::to_bevy(turn * Vec3::Y);
-    let up = crate::coords::to_bevy(turn * Vec3::Z);
-    pose.set(
-        Transform::from_translation(crate::coords::to_bevy(eye)).looking_to(forward, up),
-        fov.to_radians(),
-    );
+    game.show(eye, turn, fov);
 }
 
 /// What a cut's load and teardown put in the renderer's globals. `CutscenePlayer::Load` (0x007E1910) keeps the shadow range override

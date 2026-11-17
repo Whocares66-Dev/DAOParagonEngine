@@ -111,10 +111,10 @@ impl Cutoff {
     }
 }
 
-/// The game-mode controller's roof fade, `paragon_core::camera::RoofFade`, as a resource. Its `shown` is the scene's
+/// The game-mode controller's roof fade, `paragon_core::game_modes::roof_fade::RoofFade`, as a resource. Its `shown` is the scene's
 /// cutoff (EclipseUmbraScene +0x48, 0x004670C0): what the cut-away meshes and the cut-away objects' emitters are given.
 #[derive(Resource, Default, Deref, DerefMut)]
-pub(crate) struct RoofFade(paragon_core::camera::RoofFade);
+pub(crate) struct RoofFade(paragon_core::game_modes::roof_fade::RoofFade);
 
 /// The cutoff: the explore controller's test and the game-mode controller's fade, given to the cut-away meshes. The fade
 /// runs on the real clock: `FrameUpdate` 0x005D75BA gives the game-mode controller's `Update` its timer (EclipseGame +0xB4),
@@ -141,7 +141,7 @@ pub(super) fn fade_roofs(
             fade.update(scene.on(), above, reset, time.delta_secs());
         }
         // Another camera: the fade let go, the meshes shown again below.
-        None => *fade = RoofFade(paragon_core::camera::RoofFade::released(fade.shown)),
+        None => *fade = RoofFade(paragon_core::game_modes::roof_fade::RoofFade::released(fade.shown)),
     }
     let given = fade.value;
     if scene_cutoff.0 != given {
@@ -172,10 +172,10 @@ pub(super) fn fade_roofs(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::material::{DaoCharacter, DaoStatic, DaoStaticParams};
+    use crate::render::material::character::DaoCharacter;
+    use crate::render::material::static_mesh::{DaoStatic, DaoStaticParams};
     use crate::render::render_path::Vanilla;
     use crate::render::state::Draw;
-    use crate::vector::ToCore;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::render::render_resource::{CompareFunction, Face};
 
@@ -202,8 +202,7 @@ mod tests {
         });
         let mut camera = crate::camera::GameCamera::default();
         camera.set_on(true);
-        camera.placed = Some(Vec3::new(0.0, 0.0, OVER).core());
-        camera.focus = Some(Vec3::ZERO.core());
+        camera.put(Vec3::new(0.0, 0.0, OVER), Vec3::ZERO);
         world.insert_resource(camera);
         world.write_message(crate::camera::CameraReset);
         world
@@ -287,7 +286,9 @@ mod tests {
     /// The camera put `over` its focus, the view reset behind the leader or not: a reset takes the cutoff to 0 (above the
     /// cutoff's height) or 1 at once.
     fn view(world: &mut World, over: f32, reset: bool) {
-        world.resource_mut::<crate::camera::GameCamera>().placed = Some(Vec3::new(0.0, 0.0, over).core());
+        world
+            .resource_mut::<crate::camera::GameCamera>()
+            .put_eye(Vec3::new(0.0, 0.0, over));
         world.resource_mut::<Messages<crate::camera::CameraReset>>().clear();
         if reset {
             world.write_message(crate::camera::CameraReset);
@@ -296,7 +297,7 @@ mod tests {
 
     /// The cutoff halfway down: a fade toward 0 over 1 s, stepped half of it, the camera kept above and not reset.
     fn halfway(world: &mut World) {
-        let mut half = paragon_core::camera::RoofFade::default();
+        let mut half = paragon_core::game_modes::roof_fade::RoofFade::default();
         half.start(true, 1.0);
         half.step(0.5);
         half.above = true;
@@ -327,8 +328,7 @@ mod tests {
         let cutoff = Cutoff::default();
         let mut camera = crate::camera::GameCamera::default();
         camera.set_on(true);
-        camera.placed = Some(eye.core());
-        camera.focus = Some(focus.core());
+        camera.put(eye, focus);
         cutoff.camera_above(&camera)
     }
 
@@ -379,8 +379,7 @@ mod tests {
     fn with_no_explore_camera_the_camera_is_taken_as_above() {
         let mut camera = crate::camera::GameCamera::default();
         camera.set_on(false);
-        camera.placed = Some(Vec3::ZERO.core());
-        camera.focus = Some(Vec3::ZERO.core());
+        camera.put(Vec3::ZERO, Vec3::ZERO);
         assert!(Cutoff::default().camera_above(&camera));
     }
 

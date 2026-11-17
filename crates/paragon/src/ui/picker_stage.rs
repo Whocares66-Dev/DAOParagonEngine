@@ -985,10 +985,10 @@ fn camera(
     mut stage: ResMut<PickerStage>,
     tree: Res<SharedTree>,
     window: Query<&Window, With<PrimaryWindow>>,
-    rig: Res<crate::camera::CameraRig>,
-    mut pose: ResMut<crate::camera::CameraPose>,
+    driver: Res<crate::camera::CameraDriver>,
+    mut game: ResMut<crate::camera::GameCamera>,
 ) {
-    if *rig != crate::camera::CameraRig::Picker {
+    if *driver != crate::camera::CameraDriver::Picker {
         return;
     }
     let Some((p, f)) = stage.hero.filter(|_| stage.made) else {
@@ -1013,12 +1013,6 @@ fn camera(
     if runs {
         rig.update_blends(time.delta_secs());
     }
-    let eye = Vec3::new(rig.place[0], rig.place[1], rig.place[2]);
-    let target = eye + rig.orientation.y_axis().glam();
-    let eye = eye + OFFSET;
-    let target = target + OFFSET;
-    pose.set(
-        Transform::from_translation(crate::coords::to_bevy(eye)).looking_at(crate::coords::to_bevy(target), Vec3::Y),
-        rig.fov.to_radians(),
-    );
+    let eye = Vec3::new(rig.place[0], rig.place[1], rig.place[2]) + OFFSET;
+    game.show(eye.core(), rig.orientation, rig.fov);
 }

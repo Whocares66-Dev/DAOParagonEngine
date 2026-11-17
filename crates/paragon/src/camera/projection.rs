@@ -25,7 +25,7 @@ use bevy::prelude::*;
 /// and `ICameraInternal::SetNearFar` 0x00465670, read back by `GetNear` 0x00465750, `GetFar` 0x00465760 and `SceneCamera::GetFar`
 /// 0x005377C0). The near plane is core's, which the explore camera's on-screen test reads too.
 use paragon_core::camera::AREA_NEAR;
-use paragon_core::camera::plane;
+use paragon_core::rendering::scene_camera::plane;
 pub const AREA_FAR: f32 = 4000.0;
 
 /// The scene camera's near and far planes now: the area's ([`AREA_NEAR`], [`AREA_FAR`]) until the fly camera mode is entered, its own
@@ -70,7 +70,7 @@ pub struct SplitBlend(pub f32);
 
 /// The part of `CClientExoApp::FrameUpdate` (0x005D7560) at 0x005D7729 to 0x005D776A, after the camera has its pose: the
 /// scene camera's float is 0 in a cutscene or a conversation, 1 less the rig's eased zoom while the rig holds an orbit, and
-/// left as it is otherwise (`paragon_core::camera::frame_update_split_blend`). The rig holds an orbit while the explore
+/// left as it is otherwise (`paragon_core::rendering::scene_camera::frame_update_split_blend`). The rig holds an orbit while the explore
 /// controller runs: `ApplyOrbit` (0x0076EFA0) starts it in the controller's update, which only explore and combat call
 /// (`GameModeExplore::UpdateCamera` 0x0070B6C0), and every switch of mode clears the rig's behaviours
 /// (`GameModeController::SwitchMode` 0x00641D30, its call of `ClearBehaviours` at 0x00641E7E).
@@ -80,8 +80,8 @@ pub fn frame_update_split_blend(
     mut blend: ResMut<SplitBlend>,
 ) {
     let mode = world.0.interface.game_mode;
-    let orbit_zoom = (game.is_on() && mode.is_explore_or_combat()).then(|| game.scene());
-    if let Some(value) = paragon_core::camera::frame_update_split_blend(mode, orbit_zoom)
+    let orbit_zoom = (game.is_on() && mode.is_explore_or_combat()).then(|| game.rig.zoom());
+    if let Some(value) = paragon_core::rendering::scene_camera::frame_update_split_blend(mode, orbit_zoom)
         && blend.0 != value
     {
         blend.0 = value;
@@ -447,7 +447,8 @@ mod tests {
             .game_mode = mode;
         let mut game = app.world_mut().resource_mut::<crate::camera::GameCamera>();
         game.set_on(on);
-        game.zoom = zoom;
+        game.rig.clear_behaviours();
+        game.rig.set_zoom((zoom + 1.0) / 2.0);
     }
 
     fn blend(app: &mut App) -> f32 {
@@ -643,9 +644,9 @@ mod tests {
     #[test]
     fn get_aspect_correction_on_the_area_camera_is_the_drivers_factor() {
         assert_eq!(PixelAspect::default().0, 1.0);
-        let windowed = paragon_core::camera::pixel_aspect((1920, 1080), (1024, 768), false, false);
+        let windowed = paragon_core::rendering::scene_camera::pixel_aspect((1920, 1080), (1024, 768), false, false);
         assert_eq!(windowed, PixelAspect::default().0);
-        let stretched = PixelAspect(paragon_core::camera::pixel_aspect(
+        let stretched = PixelAspect(paragon_core::rendering::scene_camera::pixel_aspect(
             (1000, 1000),
             (1000, 1250),
             true,

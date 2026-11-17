@@ -8132,24 +8132,18 @@ gog,decision,note
 0x006c13e0,not-needed,CCCreature::RegisterClass: class registration
 0x006c1e00,not-needed,"CCCreature::LoadAppearance: SetAppearance(a, b, c, d) wrapper; objects appearance_changed"
 0x006c2320,replaced,CameraRig::GetCutsceneCameraView: The cutscene's camera view copied into the rig: conversation/cutscene.rs places the camera from the cutscene player each frame.
-0x006c2360,replaced,"CameraRig::GetOrbitRadius: The explore camera's orbit (radius, centre, direction, offsets, collision mode) is camera.rs's data and rules, not a rig record."
+0x006c2360,replaced,"CameraRig::GetOrbitRadius: folded into CameraRig::update_orbit (crates/core/src/camera/camera_rig.rs), where the radius blend is one expression."
 0x006c2520,replaced,CameraRig::SetObjectFade: The near fade of objects touching the camera: camera/near_fade.rs sets and reads the fade per creature.
 0x006c2550,replaced,CameraRig::GetObjectFade: The near fade of objects touching the camera: camera/near_fade.rs sets and reads the fade per creature.
-0x006c27b0,replaced,CameraRig::UpdateCutsceneCamera: The cutscene's camera view copied into the rig: conversation/cutscene.rs places the camera from the cutscene player each frame.
-0x006c2850,replaced,"CameraRig::FindObject: The explore camera's orbit (radius, centre, direction, offsets, collision mode) is camera.rs's data and rules, not a rig record."
-0x006c2890,replaced,"CameraRig::SetCollisionMode: The explore camera's orbit (radius, centre, direction, offsets, collision mode) is camera.rs's data and rules, not a rig record."
-0x006c29b0,replaced,"CameraRig::OrbitCloseOffset: The explore camera's orbit (radius, centre, direction, offsets, collision mode) is camera.rs's data and rules, not a rig record."
-0x006c29d0,replaced,"CameraRig::OrbitFarOffset: The explore camera's orbit (radius, centre, direction, offsets, collision mode) is camera.rs's data and rules, not a rig record."
-0x006c2b60,replaced,"the position blend's target (kind-0 record, absent in explore so it answers 0): Paragon places the camera from the orbit directly, camera/explore.rs place and core camera.rs View"
+0x006c27b0,replaced,"CameraRig::UpdateCutsceneCamera: the record's step is in CameraRig::step_behaviour (crates/core/src/camera/camera_rig.rs), fed by Around::cutscene_view; the app's conversation/cutscene.rs drive_camera writes the rig's pose from the cutscene player each frame instead."
+0x006c2850,replaced,CameraRig::FindObject: the host's lookup handed to the rig's update (Around::find in crates/core/src/camera/camera_rig.rs; the app gives World::object).
+0x006c29b0,replaced,CameraRig::OrbitCloseOffset: folded into CameraRig::update_orbit (crates/core/src/camera/camera_rig.rs): the close end of the radius and pitch blends.
+0x006c29d0,replaced,CameraRig::OrbitFarOffset: folded into CameraRig::update_orbit and CameraRig::orbit_place (crates/core/src/camera/camera_rig.rs): the far end of the blends.
 0x006c2b90,replaced,"SetYaw writes the orbit record's and the rig's yaw: one field, Camera::yaw in crates/core/src/camera.rs"
 0x006c2bc0,replaced,"SetPitch writes the orbit record's and the rig's pitch: one field, Camera::pitch in crates/core/src/camera.rs"
 0x006c2bf0,replaced,"SetZoom writes the orbit's eased zoom: one field, Camera::zoom in crates/core/src/camera.rs"
-0x006c30d0,replaced,"SetOrbit fills the orbit record from the controller each frame: the controller and the rig are one Camera (radius, pivot height, focus computed in camera/explore.rs place)"
-0x006c3130,replaced,"SetLookAt fills the look-at record, which always aims at the orbit's pivot: Frame::looking_at in crates/core/src/camera.rs"
-0x006c31a0,replaced,"CameraRig::GetOrbitCentre: The explore camera's orbit (radius, centre, direction, offsets, collision mode) is camera.rs's data and rules, not a rig record."
-0x006c31f0,replaced,"CameraRig::GetOrbitDirection: The explore camera's orbit (radius, centre, direction, offsets, collision mode) is camera.rs's data and rules, not a rig record."
+0x006c31f0,replaced,CameraRig::GetOrbitDirection: folded into CameraRig::update_around and release_pull_in (crates/core/src/camera/camera_rig.rs): the unit way from the place to the orbit's centre.
 0x006c3250,replaced,"HasLookAt asks whether the look-at record exists (for the explore set-up to rebuild it): Paragon has no records, the camera always looks at its pivot"
-0x006c3260,replaced,"CameraRig::HasOrbit: The explore camera's orbit (radius, centre, direction, offsets, collision mode) is camera.rs's data and rules, not a rig record."
 0x006c37a0,replaced,CameraRig::IsFadedObject: Whether the camera rig has faded an object: the near-camera fade is camera/near_fade.rs.
 0x006c37f0,not-needed,"ChunkPool<160>::Release: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x006c3910,not-needed,"ChunkPool<160>::ReleaseAll: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
@@ -8161,8 +8155,7 @@ gog,decision,note
 0x006c3e80,replaced,"CameraRig::SceneCamera: Camera rig's constructor (zeroing its behaviour slots): the camera rig is camera/rig.rs, a Bevy resource."
 0x006c4070,not-needed,"CameraRig::~CameraRig: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x006c4410,replaced,CameraRig::ClearBehaviours: Clears the camera rig's behaviours: camera/rig.rs resets its behaviour state.
-0x006c4790,replaced,"StartOrbit makes the orbit record from the kept yaw and pitch (after a conversation, on the explore set-up): the fields persist, so there is nothing to make again"
-0x006c4af0,replaced,CameraRig::SetCutscenePlayer: Gives the rig the cutscene player and adds its behaviour: the cutscene camera is camera/rig.rs driven by conversation/cutscene.rs.
+0x006c4af0,replaced,"CameraRig::SetCutscenePlayer: the record is CameraRig::set_cutscene_camera (crates/core/src/camera/camera_rig.rs), not yet started by the app: conversation/cutscene.rs drive_camera writes the rig's pose from the cutscene player each frame."
 0x006c50b0,not-needed,GameModeLoadingState::Begin: Clears the load's state record and marks it active; mode_effects::LoadingFlags.
 0x006c5100,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x006c5110,not-needed,GameModeLoadingData::InitDefaults: Zeroes the request's fields; Rust types default.
@@ -8962,7 +8955,7 @@ gog,decision,note
 0x0070b9e0,not-needed,"GameModeExplore::HandleMessage_SelectNextCharacterMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0070bc90,not-needed,SelectPartyMemberIndexMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0070bd00,not-needed,SelectPartyMemberIndexMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
-0x0070bdf0,replaced,"GameModeExplore::RetargetCamera: SetTarget(controlled) is movement/follow.rs mark_controlled's CameraTarget::Switched/Entered each frame (so the mode enters of explore and combat find the camera already on the controlled creature), SyncZoomToScene is camera/explore.rs place each frame; FlagSteeringReset's effect is deliberately not ported (open play check, camera/explore.rs)."
+0x0070bdf0,replaced,"GameModeExplore::RetargetCamera: SetTarget(controlled) is movement/follow.rs mark_controlled's CameraTarget messages, taken by camera/explore.rs update_camera; SyncZoomToScene is CameraController::sync_zoom_to_scene, called there on the frame the mode's switch cleared the rig; FlagSteeringReset's effect is deliberately not ported (open play check, camera/explore.rs)."
 0x0070c020,replaced,GameModeExplore::UpdatePartyFollowers: only CCParty::RefreshMembers (the party's GUI side); the app's interface tree is rebuilt from the world each frame (core's interface/tree.rs).
 0x0070c180,not-needed,PerformPrimaryActionOnTargetUnderCursorMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0070c1f0,not-needed,PerformPrimaryActionOnTargetUnderCursorMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
@@ -10526,7 +10519,6 @@ gog,decision,note
 0x0076e920,not-needed,constructor: the mode is a plain struct or Bevy state
 0x0076ea10,not-needed,empty stub (a vtable slot's no-op)
 0x0076ec50,not-needed,"online telemetry send (GCMD, GCTP) of the camera usage counters"
-0x0076ee00,replaced,"VectorEase::Start begins a focus ease: Camera::easing (from, done, length) begun in Camera::target_switched"
 0x0076ef00,not-needed,destructor
 0x0076ef20,not-needed,the mode's name string for debug display
 0x0076f720,not-needed,the area's chunk manager for streaming; Paragon loads an area whole
@@ -12291,10 +12283,10 @@ gog,decision,note
 0x007ed7e0,not-needed,"Store::RegisterMessageHandlers: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
 0x007ed810,not-needed,"Store::RegisterClass: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
 0x007ed830,not-needed,"Store::Store: Constructor: MarkUp 100, MarkDown 100, StoreGold -1, MaxBuyPrice -1, the others empty; StoreData::default (store.rs) has the same, checked."
-0x007edbc0,replaced,"ClearWheelAccumulator: the message reader drains the notches each frame, camera/explore.rs controls"
-0x007edc10,replaced,"GetOrbitOffset (the camera's offset from the pivot) is orbit_direction times the radius, camera/explore.rs place"
+0x007edbc0,replaced,"ClearWheelAccumulator: the message reader drains the notches each frame into Input::wheel, crates/paragon/src/camera/explore.rs update_camera"
+0x007edc10,replaced,"GetOrbitOffset: folded into CameraController::base_update (crates/core/src/camera/controller.rs), the far orbit offset of the position blend's target."
 0x007ee810,not-needed,looks a creature up by object id; Paragon holds the followed creature as an entity
-0x007ee8f0,replaced,"GetCameraPlace feeds the position blend's target, absent in explore: the camera is placed from the orbit, camera/explore.rs place"
+0x007ee8f0,replaced,"GetCameraPlace: folded into CameraController::base_update (crates/core/src/camera/controller.rs), the position blend's target while the rig runs one."
 0x007eea40,not-needed,destructor
 0x007eea50,not-needed,scalar deleting destructor
 0x007eef00,replaced,container helper: Vec and slices replace it
@@ -15623,3 +15615,17 @@ gog,decision,note
 0x00a571f0,not-needed,"CSpeedTreeWind::SetNumWindMatricesAndLeafAngles: the exe's own simulation of the world's wind (CSpeedTreeWind and its WindInstance): the world's winds are never advanced (SpeedTreeWorld::Update 0x0052E5A0) and the trees' wind is the SpeedTree DLL's, baked by tools/spt_bake, so nothing in Paragon samples it. Core's port had no caller outside its tests and went in the deletion pass (#350)."
 0x00a57270,not-needed,"CSpeedTreeWind::Advance: the exe's own simulation of the world's wind (CSpeedTreeWind and its WindInstance): the world's winds are never advanced (SpeedTreeWorld::Update 0x0052E5A0) and the trees' wind is the SpeedTree DLL's, baked by tools/spt_bake, so nothing in Paragon samples it. Core's port had no caller outside its tests and went in the deletion pass (#350)."
 0x00a572e0,not-needed,"WindInstance::WindInstance: the exe's own simulation of the world's wind (CSpeedTreeWind and its WindInstance): the world's winds are never advanced (SpeedTreeWorld::Update 0x0052E5A0) and the trees' wind is the SpeedTree DLL's, baked by tools/spt_bake, so nothing in Paragon samples it. Core's port had no caller outside its tests and went in the deletion pass (#350)."
+0x007ee750,replaced,CameraControllerBase::GetZoomRange: folded into CameraController::normalized_zoom (crates/core/src/camera/controller.rs): the range is the constants -1 and 1.
+0x007ee770,replaced,CameraControllerBase::NormalizeZoom: folded into CameraController::normalized_zoom (crates/core/src/camera/controller.rs).
+0x0076f120,replaced,"CameraControllerExplore::UpdateFieldOfView: folded into CameraController::update_view_switch (crates/core/src/camera/controller.rs), its one caller."
+0x0076ea90,replaced,CameraControllerExplore::SetPitchLockForView: folded into CameraController::update_view_switch (crates/core/src/camera/controller.rs): the lock is the view flag.
+0x0076fbc0,replaced,"CameraControllerExplore::ReleaseBlockedTactical: folded into CameraController::update (crates/core/src/camera/controller.rs), its one caller."
+0x0076faa0,replaced,"CameraControllerExplore::OnZoomChanged: folded into CameraController::apply_zoom_delta (crates/core/src/camera/controller.rs), its one caller."
+0x007ee680,replaced,CameraControllerBase::OnZoomChanged: folded into CameraController::apply_zoom_delta (crates/core/src/camera/controller.rs); the tutorial's event is the update's Told::zoom_in.
+0x0076f470,replaced,"CameraControllerExplore::EaseFocusBackToTarget: folded into CameraController::tactical_step (crates/core/src/camera/controller.rs), its one caller."
+0x0076f550,replaced,"CameraControllerExplore::SetPitchFromZoom: folded into CameraController::reset_behind (crates/core/src/camera/controller.rs), its one caller."
+0x006c3180,replaced,CameraRig::UpdateTacticalCollision: folded into CameraRig::update_around (crates/core/src/camera/camera_rig.rs): the sphere test's answer is the update's.
+0x006c2930,replaced,CameraRig::FlagControllerBlocked: the rig's update answers the flag and paragon_core::camera::update gives it to CameraController::flag_blocked (crates/core/src/camera.rs).
+0x0076fb60,replaced,"CameraControllerExplore::StepFocusEase: folded into CameraController::update_focus (crates/core/src/camera/controller.rs), its one caller."
+0x0076f420,replaced,"CameraControllerExplore::PanClearsLevel: folded into CameraController::player_pan (crates/core/src/camera/controller.rs), its one caller."
+0x00770a10,replaced,CameraControllerExplore::IsHostileTargetInCentre: folded into CameraController::keep_in_view (crates/core/src/camera/controller.rs); the hostile targets are the host's list (Party::hostile_targets).

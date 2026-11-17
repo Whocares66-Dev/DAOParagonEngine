@@ -358,7 +358,7 @@ fn update(
         // The controller's focus and pivot offset, slots 0x30 and 0x34, called at 0x006961F0 and 0x006961E0.
         pivot: game_camera
             .eye_and_focus()
-            .map(|(_, focus)| focus + Vec3::Z * game_camera.get_pivot_offset()), // 0x006961E0
+            .map(|(_, focus)| focus + Vec3::Z * game_camera.controller.pivot_height(&game_camera.rig)), // 0x006961E0
     };
     let names = &mut *names;
     let w = &world.0;

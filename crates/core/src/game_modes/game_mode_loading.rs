@@ -37,7 +37,7 @@ impl World {
     /// the routines' phases.
     ///
     /// Answers whether the case ran `GameModeLoading::BeginFade` (0x006C60F0, the CALL at 0x006C64C4, [`crate::gui::mode_effects::LoadKind::begins_fade`]),
-    /// whose camera work is [`crate::camera::Camera::begin_fade`], which the host calls: the explore controller
+    /// whose camera work is [`crate::camera::settle`], which the host calls: the explore controller
     /// (`CClientExoApp`+0x114, its +0x60) given the controlled creature (`CameraControllerBase::SetTarget` 0x007EE840 with
     /// `GetControlledCreatureId` 0x005D5CA0; nothing where it has that one already), its reset byte +0x25 set and its slot
     /// +0x14 called (`SyncZoomToScene` 0x0076FD70), then its slot +0x1C (`CameraControllerExplore::Update` 0x007714B0) and

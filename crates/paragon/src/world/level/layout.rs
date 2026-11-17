@@ -387,7 +387,11 @@ pub fn spawn_level(
                 ENV_MODEL_CUT_AWAY_ALL => Some(true),
                 _ => None,
             } {
-                paragon_core::camera::set_env_model_cut_away_override(over, &mut cut_aways, &mut emitters_cut_away);
+                paragon_core::rendering::scene_camera::set_env_model_cut_away_override(
+                    over,
+                    &mut cut_aways,
+                    &mut emitters_cut_away,
+                );
             }
             // The engine's .rml loop has no filter on the model's kind (0x005CEA80): any placed model whose
             // hierarchy has emitters plays them (vfx.rs skips the rest). Not ported: the loop's second list, the

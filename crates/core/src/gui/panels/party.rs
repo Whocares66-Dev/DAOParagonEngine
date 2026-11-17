@@ -1,7 +1,7 @@
 //! The party picker's screen (#147): what it shows (`PartyPicker.*`) and when the mode controller takes its request. Moved from the
 //! app's ui/party.rs (#392); the open and close rules are [`crate::game_modes::screens`].
 
-use crate::camera::camera_rig::Rig;
+use crate::camera::camera_rig::CameraRig;
 use crate::gui::tree::{Screen, Tree};
 use crate::math::{Quat, Vec3};
 use crate::{gui::GameMode, world::World};
@@ -21,7 +21,7 @@ pub struct PickerView {
     pub entries: Vec<PickerStageEntry>,
     /// The stage's camera (the mode's rig, +0x58): placed by the stage (picker_stage.rs) and panned by the movie's
     /// PanCameraLeft and PanCameraRight ([`handle_message_pan_camera_left_message`]).
-    pub rig: Rig,
+    pub rig: CameraRig,
 }
 
 /// The seconds a pan of the stage's camera takes: the `FLD1` at 0x007659B0 handed to `CameraRig::SetPosition`.
@@ -40,7 +40,7 @@ pub const PICKER_PAN_EASE: u32 = 3;
 /// Left: the target's fourth lane. The exe's `SUBPS` (0x007659C7) takes the fourth float of `GetXAxis`'s buffer from it, a
 /// stack slot that function never writes (it stores three floats); the place's own fourth lane is kept here. Nothing reads
 /// it: `SetPosition`'s distance and the camera use x, y and z.
-pub fn handle_message_pan_camera_left_message(rig: &mut Rig) -> bool {
+pub fn handle_message_pan_camera_left_message(rig: &mut CameraRig) -> bool {
     let right = rig.orientation.x_axis();
     let [x, y, z, w] = rig.place;
     rig.set_position(
@@ -53,7 +53,7 @@ pub fn handle_message_pan_camera_left_message(rig: &mut Rig) -> bool {
 
 /// `GameModePartyPicker::HandleMessage_PanCameraRightMessage` (0x007659E0): the twin of
 /// [`handle_message_pan_camera_left_message`], the x axis added (`ADDPS` at 0x00765A17) instead of taken away.
-pub fn handle_message_pan_camera_right_message(rig: &mut Rig) -> bool {
+pub fn handle_message_pan_camera_right_message(rig: &mut CameraRig) -> bool {
     let right = rig.orientation.x_axis();
     let [x, y, z, w] = rig.place;
     rig.set_position(
@@ -92,12 +92,12 @@ pub const STAGE_LOOK_HEIGHT: f32 = 0.75;
 /// roll 0).
 ///
 /// Left: `SetCollisionMode(0, true)` (0x006C2890 at 0x007672DD) and the fields `ClearBehaviours` zeroes besides the list
-/// (+0x24, +0x28, +0x44, +0x48). They are the scene camera's pull-in, which the picker's own [`Rig`] does not have: the stage's
+/// (+0x24, +0x28, +0x44, +0x48). They are the scene camera's pull-in, which the picker's own [`CameraRig`] does not have: the stage's
 /// view is the rig's place and orientation as they stand. The rig's fourth lanes are left at 0. Left too: the stage with no
 /// hero entry (the origin, facing (1, 0, 0), 0x007672FE to 0x0076731A). The one caller (`Update` 0x0076C720) builds the
 /// entries first (`BuildEntries` 0x0076C170), one for each creature of the party's pool, the leader's marked the hero's, so
 /// the camera is never set without one.
-pub fn set_stage_camera(rig: &mut Rig, hero: (Vec3, Vec3), aspect: Option<f32>) {
+pub fn set_stage_camera(rig: &mut CameraRig, hero: (Vec3, Vec3), aspect: Option<f32>) {
     rig.release_all_behaviours();
     rig.set_fov(STAGE_FIELD_OF_VIEW, 0.0, 0);
     let (place, facing) = hero;
@@ -1297,21 +1297,21 @@ mod tests {
     use crate::math::Quat;
 
     /// A rig standing at `place`, turned `orientation`, with a field of view of 30, nothing blending.
-    fn rig_at(place: [f32; 4], orientation: Quat) -> Rig {
-        let mut rig = Rig::default();
+    fn rig_at(place: [f32; 4], orientation: Quat) -> CameraRig {
+        let mut rig = CameraRig::default();
         rig.set_position(place, 0.0, 0);
         rig.set_orientation(orientation, 0.0, true);
         rig.set_fov(30.0, 0.0, 0);
         rig
     }
 
-    fn run_out(rig: &mut Rig) {
+    fn run_out(rig: &mut CameraRig) {
         for _ in 0..30 {
             rig.update_blends(0.1);
         }
     }
 
-    fn pan_target(rig: &Rig) -> [f32; 4] {
+    fn pan_target(rig: &CameraRig) -> [f32; 4] {
         match rig.find_behaviour(POSITION_BLEND, POSITION_KEY).map(|b| b.data) {
             Some(Data::Position { target, .. }) => target,
             other => panic!("no position blend: {other:?}"),
@@ -1403,7 +1403,7 @@ mod tests {
     /// `MOV AL, 0x1` (0x007659D5): handled, whatever the rig; the movie's message reaches the picker's own rig.
     #[test]
     fn pan_left_0x00765990_is_always_handled_on_the_pickers_rig() {
-        assert!(handle_message_pan_camera_left_message(&mut Rig::default()));
+        assert!(handle_message_pan_camera_left_message(&mut CameraRig::default()));
         let mut world = World::default();
         let mut t = Tree {
             picker: Some(PickerView {
@@ -1511,7 +1511,7 @@ mod tests {
     /// `MOV AL, 0x1` (0x00765A25): handled, whatever the rig; the movie's message reaches the picker's own rig.
     #[test]
     fn pan_right_0x007659e0_is_always_handled_on_the_pickers_rig() {
-        assert!(handle_message_pan_camera_right_message(&mut Rig::default()));
+        assert!(handle_message_pan_camera_right_message(&mut CameraRig::default()));
         let mut world = World::default();
         let mut t = Tree {
             picker: Some(PickerView {
@@ -1535,7 +1535,7 @@ mod tests {
     }
 
     /// The forward axis the stage's view reads (the rig's orientation's y axis) for a rig set by 0x007672C0.
-    fn forward(rig: &Rig) -> Vec3 {
+    fn forward(rig: &CameraRig) -> Vec3 {
         rig.orientation.y_axis()
     }
 
@@ -1555,7 +1555,7 @@ mod tests {
     /// `SetFOV(s_fieldOfView, 0, 0)` at 0x007672F9: 30 degrees at once, no field of view blend.
     #[test]
     fn set_stage_camera_0x007672c0_sets_the_field_of_view_at_once() {
-        let mut rig = Rig::default();
+        let mut rig = CameraRig::default();
         rig.set_fov(60.0, 0.0, 0);
         rig.set_fov(45.0, 2.0, 1);
         set_stage_camera(&mut rig, (Vec3::ZERO, Vec3::Y), None);
@@ -1588,7 +1588,7 @@ mod tests {
     /// tilted to (0, 0.8, 0.6) stands the camera at (-0.4, 6.2, 7.15).
     #[test]
     fn set_stage_camera_0x007672c0_takes_the_heros_orientation_vector_as_it_stands() {
-        let mut rig = Rig::default();
+        let mut rig = CameraRig::default();
         set_stage_camera(&mut rig, (Vec3::ZERO, Vec3::new(0.0, 0.8, 0.6)), None);
         let [x, y, z, _] = rig.place;
         assert!(close(Vec3::new(x, y, z), Vec3::new(-0.4, 6.2, 7.15)), "{:?}", rig.place);
@@ -1599,7 +1599,7 @@ mod tests {
     #[test]
     fn set_stage_camera_0x007672c0_takes_the_wide_distance_from_an_aspect_of_1_6() {
         let at = |aspect| {
-            let mut rig = Rig::default();
+            let mut rig = CameraRig::default();
             set_stage_camera(&mut rig, (Vec3::ZERO, Vec3::Y), aspect);
             rig.place[1]
         };
@@ -1644,7 +1644,7 @@ mod tests {
     #[test]
     fn set_stage_camera_0x007672c0_again_after_a_pan_gives_the_same_camera() {
         let hero = (Vec3::new(2.0, 3.0, 0.5), Vec3::new(0.0, -1.0, 0.0));
-        let mut rig = Rig::default();
+        let mut rig = CameraRig::default();
         set_stage_camera(&mut rig, hero, Some(1.6));
         let first = rig.clone();
         handle_message_pan_camera_right_message(&mut rig);

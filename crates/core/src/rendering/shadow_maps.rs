@@ -259,7 +259,7 @@ pub const SPLIT_BLEND_REACH: f32 = 20.0;
 
 /// The part of `Renderer::ShadowMaps::UpdateSplits` (0x00453740) at 0x00453778 to 0x004537B1: the camera's float +0x138
 /// (its slot 0x98, `ICameraInternal::GetFloat138` 0x004656A0), which `CClientExoApp::FrameUpdate` (0x005D7560) sets from
-/// the explore camera's zoom (`camera::frame_update_split_blend`), moves both reaches out by the same length once it is
+/// the explore camera's zoom (`rendering::scene_camera::frame_update_split_blend`), moves both reaches out by the same length once it is
 /// above [`SPLIT_BLEND_FROM`]: d = blend x ([`SPLIT_BLEND_REACH`] - near), near + d and far + d. At or under it the reaches
 /// stand (the float is widened to the double for the compare, as the x87 does). Both reaches take the same d, so holding the far to the near ([`ShadowReach::update`]) before or after it gives
 /// the same pair.

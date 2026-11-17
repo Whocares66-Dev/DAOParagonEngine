@@ -841,16 +841,12 @@ mod tests {
             &[hero, b],
             true
         ));
-        let mut cam = crate::camera::Camera {
-            pan: crate::math::Vec2::new(3.0, -4.0),
-            ..Default::default()
-        };
+        let mut cam = crate::camera::CameraController::default();
         assert!(select(&mut Functions::new(&mut w), a, false));
         cam.snap_to_target(w.get(controlled(&w)).unwrap().position);
         assert_eq!(selection(&w), [a]);
         assert_eq!(controlled(&w), a);
-        assert_eq!(cam.focus, w.get(a).map(|o| o.position));
-        assert_eq!(cam.pan, crate::math::Vec2::ZERO);
+        assert_eq!(Some(cam.focus()), w.get(a).map(|o| o.position));
     }
 
     /// 0x0070C116-0x0070C12E: nothing tests the select's answer before the snap, so a member the select refuses (dead,
@@ -860,17 +856,13 @@ mod tests {
         let (mut w, hero, a, _) = hero_a_b();
         w.set_dead_for_test(a, true);
         w.truncate_queue(0);
-        let mut cam = crate::camera::Camera {
-            pan: crate::math::Vec2::new(1.0, 2.0),
-            ..Default::default()
-        };
+        let mut cam = crate::camera::CameraController::default();
         assert!(!select(&mut Functions::new(&mut w), a, false));
         cam.snap_to_target(w.get(controlled(&w)).unwrap().position);
         assert_eq!(selection(&w), [hero]);
         assert_eq!(controlled(&w), hero);
         assert!(on_selects(&w).is_empty());
-        assert_eq!(cam.focus, w.get(hero).map(|o| o.position));
-        assert_eq!(cam.pan, crate::math::Vec2::ZERO);
+        assert_eq!(Some(cam.focus()), w.get(hero).map(|o| o.position));
     }
 
     /// 0x0070C130 (`MOV AL, 0x1`): the message is handled every time, even when the hovered creature is already the whole
@@ -879,15 +871,11 @@ mod tests {
     fn center_on_object_under_cursor_0x0070c100_the_selection_already_made_is_handled_and_snaps() {
         let (mut w, hero, _, _) = hero_a_b();
         w.truncate_queue(0);
-        let mut cam = crate::camera::Camera {
-            pan: crate::math::Vec2::new(-2.0, 5.0),
-            ..Default::default()
-        };
+        let mut cam = crate::camera::CameraController::default();
         assert!(select(&mut Functions::new(&mut w), hero, false));
         cam.snap_to_target(w.get(controlled(&w)).unwrap().position);
         assert_eq!(selection(&w), [hero]);
         assert!(on_selects(&w).is_empty());
-        assert_eq!(cam.pan, crate::math::Vec2::ZERO);
     }
 
     /// `GameModeExplore::HandleMessage_CenterOnObjectMessage` 0x0070C140 is `Select(message +4, 0)` (0x0070C147 `PUSH 0x0`)
@@ -901,15 +889,11 @@ mod tests {
             &[hero, a],
             true
         ));
-        let mut cam = crate::camera::Camera {
-            pan: crate::math::Vec2::new(3.0, 1.0),
-            ..Default::default()
-        };
+        let mut cam = crate::camera::CameraController::default();
         assert!(select(&mut Functions::new(&mut w), b, false));
         cam.snap_to_target(w.get(controlled(&w)).unwrap().position);
         assert_eq!(selection(&w), [b]);
         assert_eq!(controlled(&w), b);
-        assert_eq!(cam.pan, crate::math::Vec2::ZERO);
     }
 
     /// 0x0070C15C-0x0070C170: the select's answer is not tested before the snap, so an object it refuses (an
@@ -923,15 +907,11 @@ mod tests {
         const GONE: u32 = 0x7FFF_0000;
         w.truncate_queue(0);
         for o in [a, GONE] {
-            let mut cam = crate::camera::Camera {
-                pan: crate::math::Vec2::new(1.0, 2.0),
-                ..Default::default()
-            };
+            let mut cam = crate::camera::CameraController::default();
             assert!(!select(&mut Functions::new(&mut w), o, false));
             cam.snap_to_target(w.get(controlled(&w)).unwrap().position);
             assert_eq!(selection(&w), [hero], "{o}");
             assert_eq!(controlled(&w), hero, "{o}");
-            assert_eq!(cam.pan, crate::math::Vec2::ZERO, "{o}");
         }
         assert!(on_selects(&w).is_empty());
     }
@@ -942,15 +922,11 @@ mod tests {
     fn center_on_object_0x0070c140_the_selection_already_made_is_handled_and_snaps() {
         let (mut w, hero, _, _) = hero_a_b();
         w.truncate_queue(0);
-        let mut cam = crate::camera::Camera {
-            pan: crate::math::Vec2::new(0.0, -6.0),
-            ..Default::default()
-        };
+        let mut cam = crate::camera::CameraController::default();
         assert!(select(&mut Functions::new(&mut w), hero, false));
         cam.snap_to_target(w.get(controlled(&w)).unwrap().position);
         assert_eq!((selection(&w), controlled(&w)), (vec![hero], hero));
         assert!(on_selects(&w).is_empty());
-        assert_eq!(cam.pan, crate::math::Vec2::ZERO);
     }
 
     /// `CCParty::HandleMessage_SelectCharacterMessage` 0x00639F90 is `Select(id, 0)` (0x00639F97 `PUSH 0x0`): the message's

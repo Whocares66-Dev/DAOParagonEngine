@@ -12,7 +12,7 @@
 //!   its place and orientation with 0 seconds, and `Update` (0x007B4BB0) moves the current place to the target each frame
 //!   by `Vector3::Lerp` and `Quaternion::Slerp` at the fraction elapsed / (`cameraBlendExtraSeconds` + 4.0), the extra being
 //!   0 (0x00C38AEC, read twice, never written), into 0x170/0x1A0, which it hands to `CameraRig::SetPosition` and
-//!   `SetOrientation` (0 seconds each, `paragon_core::camera::camera_rig::Rig`). The lerp is from the current place, not the start,
+//!   `SetOrientation` (0 seconds each, `paragon_core::camera::CameraRig`). The lerp is from the current place, not the start,
 //!   so the camera speeds up (its own curve, kept), and past 4 s it snaps to the target. In the head preset the drag's second
 //!   number pitches the camera about the head (0x007B2430).
 //! - The figure is a creature of its own (tag "paperdoll"), made as the hero's looks stand (race, gender, class and
@@ -430,8 +430,8 @@ fn camera(
     figures: Query<Entity, With<Paperdoll>>,
     children: Query<&Children>,
     named: Query<(&Name, &GlobalTransform)>,
-    rig: Res<crate::camera::CameraRig>,
-    mut pose: ResMut<crate::camera::CameraPose>,
+    driver: Res<crate::camera::CameraDriver>,
+    mut game: ResMut<crate::camera::GameCamera>,
     weapons: Query<(
         &crate::world::level::creature_spawn::Weapons,
         &crate::creature::figure::FigureOf,
@@ -470,12 +470,8 @@ fn camera(
         }
     }
     stage.camera.update(time.delta_secs());
-    if *rig == crate::camera::CameraRig::Creation {
+    if *driver == crate::camera::CameraDriver::Creation {
         let (place, forward) = stage.camera.view();
-        pose.set(
-            Transform::from_translation(crate::coords::to_bevy(place.glam()))
-                .looking_to(crate::coords::to_bevy(forward.glam()), Vec3::Y),
-            stage.camera.rig.fov.to_radians(),
-        );
+        game.show_looking(place, forward, stage.camera.rig.fov);
     }
 }

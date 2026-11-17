@@ -37,7 +37,7 @@ use bevy::render::render_resource::TextureUsages;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use daolib_sys::{Index, Materials};
-use paragon_core::camera::{CursorClip, WindowMessage};
+use paragon_core::app::platform::{CursorClip, WindowMessage};
 use std::path::PathBuf;
 use std::sync::Arc;
 use world::level::{Install, LevelBounds, LevelName, MaterialDefinitions};
@@ -629,14 +629,14 @@ pub fn create_main_window(size: UVec2, vsync: bool) -> Window {
     }
 }
 
-/// The platform's cursor clip state ([`paragon_core::camera::Platform`]) as the app's resource.
+/// The platform's cursor clip state ([`paragon_core::app::platform::Platform`]) as the app's resource.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Platform(pub paragon_core::camera::Platform);
+pub struct Platform(pub paragon_core::app::platform::Platform);
 
 impl Platform {
     /// The platform as `CreateMainWindow` (0x00416760) leaves it: the full-screen option read, nothing clipped yet.
     pub fn from_options(options: &paragon_core::gui::panels::options::Options) -> Self {
-        Self(paragon_core::camera::Platform {
+        Self(paragon_core::app::platform::Platform {
             full_screen: options.number("VideoOptions.FullScreen") != 0.0,
             clipped: false,
         })
@@ -651,7 +651,7 @@ fn grab_mode(clip: CursorClip) -> CursorGrabMode {
     }
 }
 
-/// `Eclipse::PlatformWin32::OnWindowMessage` (0x00414970), the cursor's part ([`paragon_core::camera::Platform::on_window_message`]) for the
+/// `Eclipse::PlatformWin32::OnWindowMessage` (0x00414970), the cursor's part ([`paragon_core::app::platform::Platform::on_window_message`]) for the
 /// primary window's messages as Bevy reports them: a move or a resize, and a focus change, which winit has from WM_ACTIVATE
 /// then WM_SETFOCUS or WM_KILLFOCUS. A hold let go is the orbit's ([`camera::release_cursor`]).
 fn on_window_message(
@@ -701,7 +701,7 @@ fn on_window_message(
     }
 }
 
-/// `Eclipse::PlatformWin32::PumpMessages` (0x004147B0), the frame's first act: the cursor's clip ([`paragon_core::camera::Platform::pump_cursor`])
+/// `Eclipse::PlatformWin32::PumpMessages` (0x004147B0), the frame's first act: the cursor's clip ([`paragon_core::app::platform::Platform::pump_cursor`])
 /// given to the primary window. The rest is Bevy's and winit's, which run before the frame's schedule: the typed
 /// characters cleared (`RawInputWin32::ClearTypedInput` 0x0087EE60: Bevy's keyboard messages are the frame's), the
 /// thread's messages peeked, translated and dispatched until none is left (false returned), and WM_QUIT (0x12) asking the
@@ -819,7 +819,7 @@ mod tests {
     use super::*;
 
     fn platform(full_screen: bool, clipped: bool) -> Platform {
-        Platform(paragon_core::camera::Platform { full_screen, clipped })
+        Platform(paragon_core::app::platform::Platform { full_screen, clipped })
     }
 
     /// +0x5F is `VideoOptions.FullScreen` (client options +0x410, copied by `CreateMainWindow` at 0x00416854); the option's

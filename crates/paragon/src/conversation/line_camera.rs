@@ -2,7 +2,6 @@
 //! `paragon_core::game_modes::staging::dialogue_shot`, and the speaker's eyes), snapped every frame, the other party hidden meanwhile. It writes the camera's
 //! pose (camera/rig.rs) when the line's rig holds the camera.
 
-use crate::coords::to_bevy;
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 
@@ -40,8 +39,8 @@ pub(crate) fn dialogue_view(
         Without<crate::render::render_path::PathCamera>,
     >,
     binds: Query<&crate::world::level::EyeBind>,
-    rig: Res<crate::camera::CameraRig>,
-    mut pose: ResMut<crate::camera::CameraPose>,
+    driver: Res<crate::camera::CameraDriver>,
+    mut game: ResMut<crate::camera::GameCamera>,
     mut origin: ResMut<LodOrigin>,
     pillarbox: Res<crate::render::pillarbox::Pillarbox>,
     mut hidden: Local<Option<Entity>>,
@@ -107,11 +106,8 @@ pub(crate) fn dialogue_view(
     origin.0 = dialogue.current_line().map(|(file, line, ..)| (file, line, from));
     // No window with a size yet: nothing is drawn, and the camera has no aspect to divide by.
     let Some(aspect) = pillarbox.aspect() else { return };
-    let fov = paragon_core::game_modes::staging::dialogue_fov(aspect).to_radians();
-    if *rig == crate::camera::CameraRig::Line {
-        pose.set(
-            Transform::from_translation(to_bevy(from)).looking_to(to_bevy(look), Vec3::Y),
-            fov,
-        );
+    let fov = paragon_core::game_modes::staging::dialogue_fov(aspect);
+    if *driver == crate::camera::CameraDriver::Line {
+        game.show_looking(from.core(), look.core(), fov);
     }
 }

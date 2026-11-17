@@ -2,11 +2,10 @@
 //! explore camera run on the player's input and the scene's answers, and the pose that comes out. Each test says whether
 //! its property is exact (an integer, a tie, a threshold or an order) or held to a tolerance (a continuous value).
 //!
-//! [`Bench`] is that boundary: a creature on open ground, the camera's state, and one explore frame.
+//! [`Bench`] is that boundary: a creature on open ground, the controller and the rig, and one explore frame ([`update`]).
 
 use super::look_latch::LookLatch;
 use super::*;
-use crate::math::{Vec2, Vec3};
 
 /// Fixture: the bench's options, the game's defaults (`MouseSensitivity` 1, `MouseZoomSensitivity` 2).
 const SENSITIVITY: f32 = 1.0;
@@ -39,6 +38,11 @@ struct In {
     /// The pan keys: x -1 left, 1 right; y 1 up, -1 down.
     arrows: [i32; 2],
     cursor: Option<[i32; 2]>,
+    /// The turn keys, -1 left and 1 right, and the pitch keys, 1 up and -1 down.
+    turn: i32,
+    tilt: i32,
+    /// The cursor against the client rectangle, for the screen's edge.
+    edge: Option<[f32; 2]>,
 }
 
 /// The scene's answers: a wall as a sphere about `centre` that a sweep leaving it stops at, the rays blocked or not, and
@@ -71,13 +75,19 @@ impl Sweeps for FakeScene {
 
 /// The explore camera over one creature on open ground.
 struct Bench {
-    camera: Camera,
-    rig_orbit: bool,
+    controller: CameraController,
+    rig: CameraRig,
     scene: FakeScene,
     /// The controlled creature: its place and its forward.
     at: Vec3,
     forward: Vec3,
     tall: f32,
+    /// The places of the hostile targets the tactical view keeps in its centre.
+    hostile: Vec<Vec3>,
+    /// The options' axis inversions and edge panning.
+    invert: [bool; 2],
+    edge_panning: bool,
+    /// The rig's place and the orbit's centre after the last frame.
     eye: Vec3,
     pivot: Vec3,
 }
@@ -86,12 +96,15 @@ impl Bench {
     /// The creature at the origin facing +y, the camera reset behind it as a load leaves it, one frame run.
     fn new() -> Self {
         let mut bench = Self {
-            camera: Camera::default(),
-            rig_orbit: false,
+            controller: CameraController::default(),
+            rig: CameraRig::default(),
             scene: FakeScene::default(),
             at: Vec3::ZERO,
             forward: Vec3::new(0.0, 1.0, 0.0),
             tall: TALL,
+            hostile: Vec::new(),
+            invert: [false; 2],
+            edge_panning: false,
             eye: Vec3::ZERO,
             pivot: Vec3::ZERO,
         };
@@ -101,102 +114,93 @@ impl Bench {
         bench
     }
 
-    fn members(&self) -> Vec<(Vec3, bool)> {
-        vec![(self.at, true)]
+    fn target(&self) -> Target {
+        Target {
+            place: self.at,
+            forward: self.forward,
+            height: self.tall,
+            space: SPACE,
+        }
     }
 
-    /// The load-time reset behind the creature (`GameModeLoading::BeginFade` 0x006C60F0).
+    /// Runs `run` on the controller and the rig with the frame the host would hand for the input.
+    fn with_frame<R>(&mut self, i: In, run: impl FnOnce(&mut CameraController, &mut CameraRig, &Frame) -> R) -> R {
+        let party = Party {
+            members: vec![Member {
+                place: self.at,
+                selected: true,
+                space: SPACE,
+            }],
+            hostile_targets: self.hostile.clone(),
+        };
+        let frame = Frame {
+            input: Input {
+                look: i.look,
+                pan: i.pan,
+                latched: i.latched,
+                mouse: i.mouse,
+                wheel: wheel_notch(i.wheel, i.zoom_in),
+                zoom_in: i.zoom_in,
+                zoom_out: i.zoom_out,
+                pan_left: i.arrows[0] < 0,
+                pan_right: i.arrows[0] > 0,
+                pan_up: i.arrows[1] > 0,
+                pan_down: i.arrows[1] < 0,
+                cursor: i.cursor,
+                turn_left: i.turn < 0,
+                turn_right: i.turn > 0,
+                pitch_up: i.tilt > 0,
+                pitch_down: i.tilt < 0,
+                edge: i.edge.map(|at| (at, CLIENT)),
+            },
+            options: Options {
+                sensitivity: SENSITIVITY,
+                zoom_sensitivity: ZOOM_SENSITIVITY,
+                invert_x: self.invert[0],
+                invert_y: self.invert[1],
+                edge_panning: self.edge_panning,
+            },
+            target: Some(self.target()),
+            party: &party,
+            near: NEAR,
+            client: CLIENT,
+            around: Around {
+                scene: Some(&self.scene),
+                find: &|_| None,
+                cutscene_view: None,
+            },
+            ground_under: &|p, _| Some(Vec2::new(p[0] as f32 * GROUND_SCALE, -(p[1] as f32) * GROUND_SCALE)),
+        };
+        run(&mut self.controller, &mut self.rig, &frame)
+    }
+
+    /// The load-time reset behind the creature (`GameModeLoading::BeginFade` 0x006C60F0), in the loading mode, the switch
+    /// into which cleared the rig's behaviours.
     fn reset(&mut self) {
-        let facing = (-self.forward.x).atan2(self.forward.y);
-        let members = self.members();
-        self.rig_orbit = false;
-        self.camera.begin_fade(facing, self.tall, &members, self.at);
+        self.rig.clear_behaviours();
+        self.with_frame(In::default(), |controller, rig, frame| {
+            settle(controller, rig, frame, false)
+        });
     }
 
     /// Control goes to a creature at `to` (`CameraControllerBase::SetTarget` 0x007EE840).
     fn switch_to(&mut self, to: Vec3) {
-        self.camera.target_switched(self.at, to);
+        let old = self.at;
         self.at = to;
+        self.controller.target_changed(&self.target(), Some(old));
     }
 
     /// A script's `SetZoomLevel`, as the command leaves it on the setting's scale.
     fn script_zoom(&mut self, target: f32) {
-        self.camera.zoom_pending = Some(target);
+        self.controller.set_script_zoom(target);
     }
 
     /// One explore frame; whether the tutorial's zoom-in event was sent.
     fn frame(&mut self, i: In, dt: f32) -> bool {
-        let scene: &dyn Sweeps = &self.scene;
-        let g = &mut self.camera;
-        g.read_input_trail(i.latched);
-        let held = i.latched && i.look;
-        let pitch_mickeys = g.read_input_pitch_mickeys(held, i.mouse[1] as f32);
-        let wheel = wheel_notch(i.wheel as f32, i.zoom_in);
-        let notches = read_input_zoom(wheel, i.zoom_in, i.zoom_out, pitch_mickeys, ZOOM_SENSITIVITY, dt);
-        g.apply_orbit(&mut self.rig_orbit);
-        g.zoom_frame(
-            ZoomInput {
-                notches,
-                sensitivity: ZOOM_SENSITIVITY,
-                dialogue: false,
-            },
-            Some(scene),
-            dt,
-        );
-        let event = g.take_zoom_event();
-        let rate = |d: f32| read_input_rate(d, SENSITIVITY, dt);
-        let rate_x = if held { rate(i.mouse[0] as f32) } else { 0.0 };
-        let rate_y = rate(pitch_mickeys);
-        g.key_turn(0.0, i.latched, false, rate_x, dt);
-        let [rate_x, rate_y] = read_input_tilt([rate_x, rate_y], [false; 2], false, false);
-        g.orbit_frame(rate_x, rate_y, dt);
-        g.pan_wanted = None;
-        if g.setting > -1.0 {
-            g.grab = None;
-        } else {
-            let arrows = read_input_pan(i.arrows[0] < 0, i.arrows[0] > 0, i.arrows[1] > 0, i.arrows[1] < 0);
-            let cursor = i.cursor.unwrap_or(NO_CURSOR_POINT.into());
-            g.pan_cursor = cursor;
-            if i.look {
-                g.grab = None;
-            } else if arrows != [0.0; 2] {
-                g.player_pan_arrows(arrows, dt);
-            } else if i.pan {
-                let moved = if i.latched { i.mouse } else { [0, 0] };
-                g.player_pan_drag(cursor, moved, |p| {
-                    Some(Vec2::new(p[0] as f32 * GROUND_SCALE, -(p[1] as f32) * GROUND_SCALE))
-                });
-            }
-        }
-        g.update_target_height(self.tall, dt);
-        g.step_height_ramp(dt);
-        let t = g.toward_tactical();
-        let height = g.get_pivot_offset();
-        let watched = Watched {
-            members: vec![(self.at, true)],
-            spaces: vec![SPACE],
-            hostile_targets: Vec::new(),
-        };
-        g.step_party_height(&watched.members, dt);
-        let view = View {
-            at: self.at,
-            height,
-            radius: g.get_orbit_radius(),
-            pitch: g.pitch,
-            yaw: g.yaw,
-            fov: g.fov.to_radians(),
-            near: NEAR,
-            size: CLIENT,
-            focus_z: g.party_z.map_or(self.at.z, |z| self.at.z + (z - self.at.z) * t),
-            space: SPACE,
-        };
-        tactical_step(g, &view, &watched, Some(scene), dt);
-        let focus = g.update_focus(self.at, dt);
-        g.release_blocked_tactical(Some(scene));
-        self.pivot = focus + Vec3::new(0.0, 0.0, height);
-        let raw = g.update_orbit(self.pivot, view.radius, dt);
-        self.eye = g.pull_in(Some(scene), raw, self.pivot, dt);
-        event
+        let told = self.with_frame(i, |controller, rig, frame| update(controller, rig, frame, dt));
+        self.eye = Vec3::new(self.rig.place[0], self.rig.place[1], self.rig.place[2]);
+        self.pivot = self.rig.orbit_centre(&Around::nothing());
+        told.zoom_in
     }
 
     fn frames(&mut self, i: In, dt: f32, count: u32) {
@@ -207,24 +211,24 @@ impl Bench {
 
     /// The zoom setting (-1 tactical to 1 close) and the rig's eased zoom on the same scale.
     fn setting(&self) -> f32 {
-        self.camera.setting
+        self.controller.setting()
     }
 
     fn zoom(&self) -> f32 {
-        self.camera.zoom
+        self.controller.zoom(&self.rig)
     }
 
     fn focus(&self) -> Vec3 {
-        self.camera.focus.unwrap()
+        self.controller.focus()
     }
 
     /// The rig's field of view, degrees, and the orbit's yaw, radians.
     fn fov(&self) -> f32 {
-        self.camera.fov
+        self.rig.fov
     }
 
     fn yaw(&self) -> f32 {
-        self.camera.yaw
+        self.rig.yaw()
     }
 
     /// The camera's distance from its pivot and its pitch from straight above, as placed.
@@ -359,7 +363,10 @@ fn a_wheel_notch_and_a_held_key_move_the_setting_and_the_zoom_follows_0x007edb60
     let top = steps.iter().copied().fold(0.0, f32::max);
     assert!(close(top, 2.0 * FRAME, 1e-4), "{top}");
     let arrival = steps.iter().rposition(|&s| s > 0.0).unwrap();
-    assert!(close(steps[arrival - 1], 2.0 * FRAME, 1e-4), "it slowed before arriving");
+    assert!(
+        close(steps[arrival - 1], 2.0 * FRAME, 1e-4),
+        "it slowed before arriving"
+    );
     assert!(close(b.zoom(), -1.0, 1e-6));
 }
 
@@ -424,7 +431,14 @@ fn the_look_drag_turns_once_latched_at_a_clamped_rate_through_the_lag_0x007edc60
     assert!(close(high, 150f32.to_radians(), 1e-3), "{high}");
     // The tactical view takes no pitch.
     let mut b = Bench::tactical();
-    b.frames(In { mouse: [0, 500], ..drag }, FRAME, 30);
+    b.frames(
+        In {
+            mouse: [0, 500],
+            ..drag
+        },
+        FRAME,
+        30,
+    );
     assert!(close(b.pitch(), 45f32.to_radians(), 1e-3), "{}", b.pitch());
 }
 
@@ -462,11 +476,19 @@ fn after_a_load_the_camera_is_behind_the_controlled_creature_0x00770ff0() {
     assert!(close(flat.x, -1.0, 1e-3) && close(flat.y, 0.0, 1e-2), "{flat:?}");
     // The pitch from the normalised setting n: (1 - n) x 45 + n x the close pitch.
     let n = (setting + 1.0) / 2.0;
-    assert!(close(b.pitch(), ((1.0 - n) * 45.0 + n * 85.0f32).to_radians(), 2e-3), "{}", b.pitch());
+    assert!(
+        close(b.pitch(), ((1.0 - n) * 45.0 + n * 85.0f32).to_radians(), 2e-3),
+        "{}",
+        b.pitch()
+    );
     // No pan and no pull-in: the focus on the creature, the camera at the orbit's radius.
     assert!(close(b.focus().x, b.at.x, 1e-5) && close(b.focus().y, b.at.y, 1e-5));
     let s = (b.zoom() + 1.0) / 2.0;
-    assert!(close(b.distance(), s * 3.0 + (1.0 - s) * 20.0, 1e-3), "{}", b.distance());
+    assert!(
+        close(b.distance(), s * 3.0 + (1.0 - s) * 20.0, 1e-3),
+        "{}",
+        b.distance()
+    );
 }
 
 /// Property 5, the pull-in (`UpdatePullIn` 0x006C3710, `ApplyPullInHit` 0x006C32C0, `ReleasePullIn` 0x006C35A0). To a
@@ -488,13 +510,23 @@ fn the_pull_in_goes_in_at_fifteen_a_second_and_lets_out_from_rest_0x006c3710() {
     let let_out: f32 = (0..6)
         .map(|frame| (10.0 * FRAME + 10.0 * SHORT * frame as f32) * SHORT)
         .sum();
-    assert!(close(b.distance(), 2.0 + let_out, 5e-4), "{} against {}", b.distance(), 2.0 + let_out);
+    assert!(
+        close(b.distance(), 2.0 + let_out, 5e-4),
+        "{} against {}",
+        b.distance(),
+        2.0 + let_out
+    );
     // Where the ray from the new place to the pivot is blocked the want is taken at once.
     let mut b = Bench::new();
     b.scene.wall = Some(2.0);
     b.scene.ray_blocked = true;
     b.frame(In::default(), FRAME);
     assert!(close(b.distance(), 2.0, 1e-3), "{}", b.distance());
+    // A hit that would move the camera back against its look changes nothing: the wall gone further out, the pull is
+    // let out by the release, not put on the new want.
+    b.scene.wall = Some(2.5);
+    b.frame(In::default(), FRAME);
+    assert!(b.distance() < 2.1, "{}", b.distance());
 }
 
 /// Property 6, the tactical pan (`TacticalStep` 0x00771060, `PlayerPan` 0x007703F0, `PartyInView` 0x00770230,
@@ -513,7 +545,11 @@ fn the_tactical_pan_moves_the_focus_and_is_refused_out_of_sight_0x00771060() {
     // At it: 20 m/s along the camera's flat right, which behind a creature facing +y is +x.
     let mut b = Bench::tactical();
     b.frames(right, FRAME, 15);
-    assert!(close(b.focus().x, 5.0, 2e-2) && close(b.focus().y, 0.0, 1e-3), "{:?}", b.focus());
+    assert!(
+        close(b.focus().x, 5.0, 2e-2) && close(b.focus().y, 0.0, 1e-3),
+        "{:?}",
+        b.focus()
+    );
     b.frames(In::default(), FRAME, 10);
     assert!(close(b.focus().x, 5.0, 2e-2), "{:?}", b.focus());
     // Zooming in eases the focus back to the creature over max(0.3, 0.6 x (1 - d / 60)) s.
@@ -553,7 +589,11 @@ fn the_tactical_pan_moves_the_focus_and_is_refused_out_of_sight_0x00771060() {
         },
         FRAME,
     );
-    assert!(close(b.focus().x - first.x, 10.0 * GROUND_SCALE, 1e-4), "{}", b.focus().x - first.x);
+    assert!(
+        close(b.focus().x - first.x, 10.0 * GROUND_SCALE, 1e-4),
+        "{}",
+        b.focus().x - first.x
+    );
 }
 
 /// Property 7, a change of controlled creature (`SetTarget` 0x007EE840, `OnTargetChanged` 0x007709B0, `BeginFocusEase`
@@ -580,7 +620,11 @@ fn a_change_of_controlled_creature_eases_cuts_or_holds_the_view_0x007709b0() {
     let focus = b.focus();
     b.switch_to(Vec3::new(6.0, 0.0, 0.0));
     b.frames(In::default(), SHORT, 5);
-    assert!(close(b.focus().x, focus.x, 1e-4) && close(b.focus().y, focus.y, 1e-4), "{:?}", b.focus());
+    assert!(
+        close(b.focus().x, focus.x, 1e-4) && close(b.focus().y, focus.y, 1e-4),
+        "{:?}",
+        b.focus()
+    );
 }
 
 /// Property 9, a script's zoom and the tutorial's event (`ScriptCommand::SETCAMERAZOOM` 0x00666790, the base update
@@ -640,7 +684,6 @@ fn a_shake_turns_the_view_fades_out_and_is_not_replaced_0x006c2390() {
 /// 0x006C4C60), so the pivot's height a frame places the camera about is blended by the zoom as the frame found it, not as
 /// the frame's ease left it. To a tolerance.
 #[test]
-#[ignore = "closed by the reshape: the zoom's ease runs after the controller"]
 fn the_rig_eases_the_zoom_after_the_controller_0x0070b6c0() {
     let mut b = Bench::tactical();
     b.frame(wheel(1), FRAME);
@@ -651,5 +694,286 @@ fn the_rig_eases_the_zoom_after_the_controller_0x0070b6c0() {
     // `GetPivotOffset` (0x0076F640): under 0.5 the height goes to 1.8 by t = 1 - |z + 1| / 1.5.
     let t = 1.0 - (found + 1.0) / 1.5;
     let height = (1.0 - t) * TALL + t * 1.8;
-    assert!(close(b.pivot.z - b.focus().z, height, 1e-5), "{} against {height}", b.pivot.z - b.focus().z);
+    assert!(
+        close(b.pivot.z - b.focus().z, height, 1e-5),
+        "{} against {height}",
+        b.pivot.z - b.focus().z
+    );
+}
+
+// Rules of the area that the page's properties do not reach, pinned at the same boundary.
+
+/// `PullToParty` (0x0076FDD0): with a pan kept and no party member in view, the pull's speed grows by 30 m/s a second and
+/// the pan moves by it toward the member nearest the focus; back in view the speed falls by 900 a second to nothing. To a
+/// tolerance.
+#[test]
+fn a_party_out_of_view_pulls_the_pan_back_0x0076fdd0() {
+    let mut b = Bench::tactical();
+    b.frames(
+        In {
+            arrows: [1, 0],
+            ..In::default()
+        },
+        FRAME,
+        15,
+    );
+    let pan = b.focus().x - b.at.x;
+    // The creature gone 40 m off in one frame: out of the camera's view as it was drawn.
+    b.at.x -= 40.0;
+    b.frame(In::default(), SHORT);
+    let pulled = 30.0 * SHORT * SHORT;
+    assert!(
+        close(b.focus().x - b.at.x, pan - pulled, 1e-4),
+        "{} against {}",
+        b.focus().x - b.at.x,
+        pan - pulled
+    );
+    // The camera over the new focus shows it again: the speed is gone within the frame, and the pan stays.
+    let pan = b.focus().x - b.at.x;
+    b.frames(In::default(), SHORT, 3);
+    assert!(close(b.focus().x - b.at.x, pan, 1e-4));
+}
+
+/// `KeepInView` (0x00770BB0) and `IsHostileTargetInCentre` (0x00770A10): the tactical view follows the creature, unless
+/// a hostile target is in the screen's centre and the selected members are inside the margins, where it holds still. To
+/// a tolerance.
+#[test]
+fn the_tactical_view_holds_still_about_a_hostile_target_in_its_centre_0x00770bb0() {
+    let mut b = Bench::tactical();
+    b.at.x += 1.0;
+    b.frame(In::default(), SHORT);
+    assert!(close(b.focus().x, 1.0, 1e-4), "the view follows: {:?}", b.focus());
+    let mut b = Bench::tactical();
+    b.hostile = vec![b.focus()];
+    b.at.x += 1.0;
+    b.frame(In::default(), SHORT);
+    assert!(close(b.focus().x, 0.0, 1e-4), "the view holds: {:?}", b.focus());
+}
+
+/// `EaseTacticalHeight` (0x00770030): the height the tactical view looks at is the highest member's less the margin
+/// (0.25 x 20 m x cos 45), and never under the members' mean. To a tolerance.
+#[test]
+fn the_partys_height_is_under_its_highest_member_and_not_under_its_mean_0x00770030() {
+    let member = |z: f32| Member {
+        place: Vec3::new(0.0, 0.0, z),
+        selected: false,
+        space: SPACE,
+    };
+    assert_eq!(party_height(&[]), None);
+    let margin = 0.25 * 20.0 * 45f32.to_radians().cos();
+    assert!(close(
+        party_height(&[member(0.0), member(10.0)]).unwrap(),
+        10.0 - margin,
+        1e-4
+    ));
+    assert!(close(party_height(&[member(0.0), member(2.0)]).unwrap(), 1.0, 1e-6));
+}
+
+/// `SnapToTarget` (0x0076FCE0): the focus at the creature at once, the pan gone. Exact.
+#[test]
+fn a_snap_puts_the_focus_on_the_creature_and_drops_the_pan_0x0076fce0() {
+    let mut b = Bench::tactical();
+    b.frames(
+        In {
+            arrows: [1, 0],
+            ..In::default()
+        },
+        FRAME,
+        15,
+    );
+    assert!(b.focus().x > 4.0);
+    b.controller.snap_to_target(b.at);
+    assert_eq!(b.focus().x, b.at.x);
+    b.frame(In::default(), FRAME);
+    assert_eq!(b.focus().x, b.at.x);
+}
+
+/// The constructors (`CameraRig` 0x006C3E80, `CameraControllerExplore` 0x0076F890): a process starts with the setting at
+/// the close end and the view close, the rig's field of view 60 degrees, no behaviours, no collision and no pull. Exact.
+#[test]
+fn a_process_starts_in_the_close_view_with_an_empty_rig_0x0076f890() {
+    let (controller, rig) = (CameraController::default(), CameraRig::default());
+    assert_eq!(controller.setting(), 1.0);
+    assert!(!controller.is_tactical_view() && !controller.is_pan_dragging());
+    assert_eq!(rig.fov, 60.0);
+    assert!(rig.behaviours().is_empty());
+    assert_eq!(
+        (rig.collision_mode(), rig.pull_in(), rig.zoom()),
+        (CollisionMode::Off, 0.0, 0.0)
+    );
+}
+
+/// After a switch of mode the zoom is on the setting at once (`ClearBehaviours` 0x006C4410 zeroes the rig's zoom with its
+/// records; `SetZoom` 0x006C2BF0, finding no orbit, writes it straight, from `SyncZoomToScene` 0x0076FD70 on the entry to
+/// explore and from the update's base step before `ApplyOrbit` 0x0076EFA0 starts the orbit anew). To a tolerance.
+#[test]
+fn after_a_switch_of_mode_the_zoom_is_on_the_setting_at_once_0x006c2bf0() {
+    let mut b = Bench::new();
+    b.frame(wheel(-3), FRAME);
+    assert!(b.zoom() > b.setting() + 0.1, "the ease has only begun");
+    b.rig.clear_behaviours();
+    assert!(!b.rig.has_orbit() && b.rig.zoom() == 0.0);
+    b.controller.sync_zoom_to_scene(&mut b.rig, false, Some(b.at));
+    b.frame(In::default(), FRAME);
+    assert!(b.rig.has_orbit() && b.rig.has_look_at());
+    assert!(
+        close(b.zoom(), b.setting(), 1e-6),
+        "{} against {}",
+        b.zoom(),
+        b.setting()
+    );
+}
+
+/// `World::IsObjectOnScreen` (0x007C4D20) for the rig's camera: a point nearer than the near plane is off the screen; a
+/// pixel within one left of the client still counts (the pixel is truncated toward zero); the margins are taken from both
+/// ends. Exact.
+#[test]
+fn a_point_is_on_the_screen_past_the_near_plane_and_inside_the_margins_0x007c4d20() {
+    let mut b = Bench::new();
+    // A rig as made: at the origin, looking along +y, 60 degrees.
+    b.rig = CameraRig::default();
+    let seen = |b: &mut Bench, p: Vec3, margin: [f32; 2]| {
+        b.with_frame(In::default(), |_, rig, frame| on_screen(rig, frame, p, margin))
+    };
+    assert!(seen(&mut b, Vec3::new(0.0, 1.0, 0.0), [0.0; 2]));
+    assert!(!seen(&mut b, Vec3::new(0.0, NEAR / 2.0, 0.0), [0.0; 2]));
+    assert!(!seen(&mut b, Vec3::new(0.0, -1.0, 0.0), [0.0; 2]));
+    // A pixel's place at a metre's depth: x = ndc x tan(30 degrees) x aspect.
+    let half = 30f32.to_radians().tan() * (CLIENT[0] / CLIENT[1]);
+    let at = |pixel: f32| Vec3::new((pixel / CLIENT[0] * 2.0 - 1.0) * half, 1.0, 0.0);
+    assert!(seen(&mut b, at(-0.5), [0.0; 2]));
+    assert!(!seen(&mut b, at(-1.5), [0.0; 2]));
+    assert!(seen(&mut b, at(320.5), [320.0, 0.0]));
+    assert!(!seen(&mut b, at(319.5), [320.0, 0.0]));
+    assert!(!seen(&mut b, at(960.5), [320.0, 0.0]));
+}
+
+/// `CameraRig::Update` (0x006C4C60) cuts a frame into 1 + trunc(dt / 0.015) substeps of at most 0.015 s that sum to it.
+/// Exact: the count. To a tolerance: the lengths.
+#[test]
+fn a_frame_is_cut_into_substeps_of_fifteen_milliseconds_and_the_rest_0x006c4c60() {
+    let steps: Vec<f32> = substeps(0.04).collect();
+    assert_eq!(steps.len(), 3);
+    assert!(close(steps[0], 0.015, 1e-7) && close(steps[1], 0.015, 1e-7) && close(steps[2], 0.01, 1e-6));
+    assert_eq!(substeps(0.01).count(), 1);
+    assert_eq!(substeps(0.0).count(), 1);
+}
+
+/// `ReadInput` (0x007EDC60), the keys: a turn key's rate is 0.1 at once and grows 3 a second to 1, left negative, and
+/// is nothing while a drag is latched; `InvertXAxis` turns the yaw's rate over; a pitch key adds 0.4 to the pitch's. To a
+/// tolerance (a settled rate r turns the camera by 3 x r a second through the lag).
+#[test]
+fn the_turn_keys_ramp_the_axes_invert_and_the_pitch_keys_tilt_0x007edc60() {
+    let left = In {
+        turn: -1,
+        ..In::default()
+    };
+    // The first frame's rate is -0.1, handed to the rig negated.
+    let mut b = Bench::new();
+    let yaw = b.yaw();
+    b.frame(left, FRAME);
+    assert!(close(b.yaw() - yaw, lagged(0.1, FRAME), 1e-6), "{}", b.yaw() - yaw);
+    // Held past a third of a second the rate is -1: three radians a second once the lag has settled.
+    b.frames(left, FRAME, 90);
+    let yaw = b.yaw();
+    b.frame(left, FRAME);
+    assert!(close(b.yaw() - yaw, 3.0 * FRAME, 1e-3), "{}", b.yaw() - yaw);
+    // The other key turns the other way; latched, neither turns.
+    let mut b = Bench::new();
+    let yaw = b.yaw();
+    b.frame(
+        In {
+            turn: 1,
+            ..In::default()
+        },
+        FRAME,
+    );
+    assert!(close(b.yaw() - yaw, lagged(-0.1, FRAME), 1e-6));
+    let mut b = Bench::new();
+    let yaw = b.yaw();
+    b.frame(In { latched: true, ..left }, FRAME);
+    assert_eq!(b.yaw(), yaw);
+    // InvertXAxis: the same drag turns the other way.
+    let drag = In {
+        look: true,
+        latched: true,
+        mouse: [10, 0],
+        ..In::default()
+    };
+    let (mut plain, mut inverted) = (Bench::new(), Bench::new());
+    inverted.invert[0] = true;
+    let yaw = plain.yaw();
+    plain.frame(drag, FRAME);
+    inverted.frame(drag, FRAME);
+    assert!(close(plain.yaw() - yaw, -(inverted.yaw() - yaw), 1e-6));
+    // A pitch key: 0.4 on the pitch's rate, up lowering the angle from straight above.
+    let mut b = Bench::new();
+    b.frames(
+        In {
+            tilt: 1,
+            ..In::default()
+        },
+        FRAME,
+        30,
+    );
+    let pitch = b.pitch();
+    b.frame(
+        In {
+            tilt: 1,
+            ..In::default()
+        },
+        FRAME,
+    );
+    assert!(
+        close(pitch - b.pitch(), 3.0 * 0.4 * FRAME, 1e-3),
+        "{}",
+        pitch - b.pitch()
+    );
+}
+
+/// `ReadInput` (0x007EDC60), the screen's edge: with `ScreenEdgePanning` on, no pan key and the pan button up, a cursor
+/// within a pixel of the client's left edge pans left as the left key does; a pan key wins over it. To a tolerance.
+#[test]
+fn the_screens_edge_pans_the_tactical_view_as_a_key_does_0x007edc60() {
+    let at_edge = In {
+        edge: Some([0.0, 300.0]),
+        ..In::default()
+    };
+    // The option off: nothing.
+    let mut b = Bench::tactical();
+    b.frames(at_edge, FRAME, 15);
+    assert_eq!(b.focus().x, 0.0);
+    // On: 20 m/s to the camera's left.
+    b.edge_panning = true;
+    b.frames(at_edge, FRAME, 15);
+    assert!(close(b.focus().x, -5.0, 2e-2), "{:?}", b.focus());
+    // The pan button down keeps the edge out; a pan key is the pan.
+    let x = b.focus().x;
+    b.frames(In { pan: true, ..at_edge }, FRAME, 5);
+    assert!(close(b.focus().x, x, 1e-4), "{:?}", b.focus());
+    b.frames(
+        In {
+            arrows: [1, 0],
+            ..at_edge
+        },
+        FRAME,
+        15,
+    );
+    assert!(close(b.focus().x, x + 5.0, 2e-2), "{:?}", b.focus());
+}
+
+/// The blocked tactical view (`CameraRig::UpdateTacticalCollision` 0x006C3180, `OnZoomChanged` 0x0076FAA0,
+/// `ReleaseBlockedTactical` 0x0076FBC0): a tactical camera whose place is in the level takes the setting back to 0.5 with
+/// no input and holds it there; once the wide test of the far place passes the setting goes back to -1. Exact.
+#[test]
+fn a_tactical_camera_in_the_level_comes_in_until_its_far_place_is_clear_0x0076fbc0() {
+    let mut b = Bench::tactical();
+    b.scene.blocked_far = Some(10.0);
+    b.frames(In::default(), FRAME, 200);
+    assert_eq!(b.setting(), 0.5);
+    assert!(close(b.zoom(), 0.5, 1e-5), "{}", b.zoom());
+    b.scene.blocked_far = None;
+    b.frames(In::default(), FRAME, 200);
+    assert_eq!(b.setting(), -1.0);
+    assert!(close(b.zoom(), -1.0, 1e-6), "{}", b.zoom());
 }

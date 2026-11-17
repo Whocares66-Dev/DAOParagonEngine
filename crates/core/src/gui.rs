@@ -241,11 +241,11 @@ pub struct Interface {
     pub highlighted_object: Option<u32>,
     /// The mode the last switch left (the mode controller's +0x88), [`GameMode::Invalid`] before any.
     pub previous_game_mode: GameMode,
-    /// The scene camera rig holds the explore controller's orbit and look-at records (kinds 2 and 3: `HasOrbit` 0x006C3260,
-    /// `HasLookAt` 0x006C3250). None at first (`GameModeController::Initialize` 0x00641870 clears the rig); every switch into
-    /// a mode clears them again (`ClearBehaviours` 0x006C4410, called at 0x00641E7E before the new mode's enter), and the
-    /// explore controller's update starts them anew ([`crate::camera::Camera::apply_orbit`]).
-    pub rig_orbit: bool,
+    /// The camera rig's behaviours are to be cleared (`CameraRig::ClearBehaviours` 0x006C4410): due from the start
+    /// (`GameModeController::Initialize` 0x00641870 clears the rig) and after every switch into a mode (the call at
+    /// 0x00641E7E, before the new mode's enter). The host, which holds the rig, takes it and clears
+    /// ([`crate::camera::CameraRig::clear_behaviours`]).
+    pub rig_cleared: bool,
     /// The movies a script queued (PlayMovie), in order, which the host plays and takes.
     pub movies: Vec<String>,
     /// `SetTrainingMode`'s mode, 0 for off.
@@ -794,7 +794,7 @@ impl Default for Interface {
             marked_target: None,
             highlighted_object: None,
             previous_game_mode: GameMode::Invalid,
-            rig_orbit: false,
+            rig_cleared: true,
             movies: Vec::new(),
             training_mode: 0,
             saving_flag: true,

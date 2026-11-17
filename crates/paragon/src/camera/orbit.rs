@@ -1,5 +1,5 @@
 //! The orbit (issue #335): the cursor held while the mouse's drag lasts. The drag and the turn keys through the engine's lag are
-//! `paragon_core::camera`'s ([`lag`](paragon_core::camera::lag), `Camera::orbit_frame`); the reading is kept here.
+//! `paragon_core::camera`'s (`CameraController`'s `ReadInput`, `CameraRig`'s `UpdateOrbit`); the reading is kept here.
 //!
 //! The mouse's orbit (#335), as `CameraControllerBase::ReadInput` (0x007EDC60) reads it and the base update
 //! (0x007EEB70) hands it on: once the right button's drag has latched (controls.rs), the frame's whole mickeys of x and
@@ -23,11 +23,11 @@ use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 /// `Eclipse::PlatformWin32::ReleaseCursor` (slot 14, 0x00414700): the hold let go, the cursor shown and given the clip
-/// the platform's rule returns ([`paragon_core::camera::Platform::release_cursor`]: the window's client area while the
+/// the platform's rule returns ([`paragon_core::app::platform::Platform::release_cursor`]: the window's client area while the
 /// platform's own clip is set, else none); nothing when it is not held (+0x5E, 0x00414703).
 pub(crate) fn release_cursor(
     game: &mut GameCamera,
-    platform: &paragon_core::camera::Platform,
+    platform: &paragon_core::app::platform::Platform,
     cursor: &mut Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     let Some(clip) = platform.release_cursor(&mut game.cursor_held) else {
@@ -41,12 +41,12 @@ pub(crate) fn release_cursor(
 
 /// The window's cursor hidden and clipped where it is while the orbit lasts (`hold`), and given back after: `HoldCursor`
 /// (PlatformWin32 slot 13, 0x00414630; winit's Locked is the same 1 x 1 clip at the cursor's place), nothing when it is
-/// already held (+0x5E, 0x00414636: [`paragon_core::camera::Platform::hold_cursor`]), and [`release_cursor`] (slot 14,
+/// already held (+0x5E, 0x00414636: [`paragon_core::app::platform::Platform::hold_cursor`]), and [`release_cursor`] (slot 14,
 /// 0x00414700).
 pub(super) fn hold_cursor(
     game: &mut GameCamera,
     hold: bool,
-    platform: &paragon_core::camera::Platform,
+    platform: &paragon_core::app::platform::Platform,
     cursor: &mut Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if !hold {
@@ -71,23 +71,23 @@ mod tests {
     /// A world with the camera (`held` its +0x5E) and a primary window's cursor (no device: the window is a plain entity).
     fn world(held: bool, options: CursorOptions) -> (World, Entity) {
         let mut world = World::new();
-        world.insert_resource(GameCamera(paragon_core::camera::Camera {
+        world.insert_resource(GameCamera {
             cursor_held: held,
-            ..GameCamera::default().0
-        }));
+            ..GameCamera::default()
+        });
         let window = world.spawn((Window::default(), options, PrimaryWindow)).id();
         (world, window)
     }
 
     /// The platform's clip state: `clipped` its +0x5D.
-    fn platform(clipped: bool) -> paragon_core::camera::Platform {
-        paragon_core::camera::Platform {
+    fn platform(clipped: bool) -> paragon_core::app::platform::Platform {
+        paragon_core::app::platform::Platform {
             full_screen: clipped,
             clipped,
         }
     }
 
-    fn hold_with(world: &mut World, hold: bool, platform: paragon_core::camera::Platform) {
+    fn hold_with(world: &mut World, hold: bool, platform: paragon_core::app::platform::Platform) {
         world
             .run_system_once(
                 move |mut game: ResMut<GameCamera>, mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>| {
@@ -101,7 +101,7 @@ mod tests {
         hold_with(world, hold, platform(false));
     }
 
-    fn release(world: &mut World, platform: paragon_core::camera::Platform) {
+    fn release(world: &mut World, platform: paragon_core::app::platform::Platform) {
         world
             .run_system_once(
                 move |mut game: ResMut<GameCamera>, mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>| {

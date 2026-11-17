@@ -700,7 +700,7 @@ pub enum CutoffToMesh {
 
 /// `EclipseUmbraScene::ApplyCutoffToMesh` (0x00466930): a cut-away mesh given the scene's cutoff. The FCOMP at 0x0046696D
 /// passes only a cutoff below 1 (JNP at 0x00466975: 1 or more returns at once); below it, the FCOMP at 0x0046697D hides one
-/// at 0 or less (0x00466985) and fades the rest. The roofs' fade (`paragon_core::camera::RoofFade`) runs between 0 and 1,
+/// at 0 or less (0x00466985) and fades the rest. The roofs' fade (`paragon_core::game_modes::roof_fade::RoofFade`) runs between 0 and 1,
 /// never a NaN (which the exe takes to the fade, where `SetMaterialOpacity`'s FCOM at 0x004F4911 skips the write).
 /// Not drawn here: the node's flag bit 0 (cleared at 0x0046695E, set again at 0x00466991 and 0x00466A09 for a mesh hidden
 /// or faded), which only Umbra reads (`SetCutoff` 0x004670C0 makes a node with it or 0x10 no occluder; `SyncUmbraProperties`

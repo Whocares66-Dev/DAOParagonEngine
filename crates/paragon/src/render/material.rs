@@ -43,8 +43,6 @@ pub(crate) use character::DaoCharacter;
 #[cfg(test)]
 pub(crate) use character::DaoCharacterParams;
 pub(crate) use static_mesh::DaoStatic;
-#[cfg(test)]
-pub(crate) use static_mesh::DaoStaticParams;
 
 pub struct DaoMaterialPlugin;
 

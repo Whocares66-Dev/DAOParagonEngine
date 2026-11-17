@@ -16,7 +16,7 @@
 use super::portrait::fit_distance;
 use super::tree::{Screen, Tree};
 use crate::ai::ai_slice::SECONDS_PER_MS;
-use crate::camera::camera_rig::Rig;
+use crate::camera::camera_rig::CameraRig;
 use crate::gui::panels::saves::create_character_folder;
 use crate::math::angle::degrees_to_radians;
 use crate::math::{Quat, Vec3};
@@ -207,7 +207,7 @@ fn drawn_back(position: Vec3, pivot: Vec3, height: f32, back: f32, side: f32) ->
 /// +0x1C8 seconds, +0x164 pitch).
 #[derive(Clone, Debug, Default)]
 pub struct PaperdollCamera {
-    pub rig: Rig,
+    pub rig: CameraRig,
     /// The current place and orientation (what the paperdoll hands to the rig), once the first `UpdateCamera` has run.
     current: Option<(Vec3, Quat)>,
     target: Option<Target>,

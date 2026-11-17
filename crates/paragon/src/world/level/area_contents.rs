@@ -225,7 +225,7 @@ pub fn spawn_area(
     // with one long step: `Camera::begin_fade`, which waits in the camera for the creature to be followed (spawned after the
     // area in a transition). `SetTarget` 0x007EE840 is called at 0x006C610B, `CameraRig::Update` 0x006C4C60 at 0x006C613D.
     if world.0.begin_area_load_steps() {
-        camera.write(crate::camera::CameraTarget::Faded);
+        camera.write(crate::camera::CameraTarget::Entered);
     }
     // CCArea::AddObject (0x0068BF90) queues the area's ENTER only where the area has it enabled (`IsEventTypeEnabled`
     // 0x006800F0, tested at 0x0068C06F, the jump to SetCurrent past the queueing).

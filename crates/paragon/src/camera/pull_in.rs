@@ -1,5 +1,5 @@
 //! The pull-in (#151): the camera pulled toward the pivot where the close view's capsule touches, and the release. The rule
-//! (with the exe's reading) is `paragon_core::camera::Camera::pull_in`; what is here is the physics scene answering it.
+//! (with the exe's reading) is `paragon_core::camera::CameraRig`'s update; what is here is the physics scene answering it.
 
 use paragon_core::camera::Sweeps;
 use paragon_core::math::Vec3;

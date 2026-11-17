@@ -1,36 +1,37 @@
-//! Who drives the game's camera, resolved once a frame, and the one place the camera's transform and field of view are
-//! written.
+//! Whose camera work moves the rig this frame, and the one place the scene camera's transform and field of view are
+//! written: from the rig.
 //!
-//! The camera of the area (`PathCamera`) is shown from one of six rigs ([`CameraRig`]); the rig is resolved by
-//! [`resolve_rig`] from the screens and the scene, in the order below, and each rig's system writes a pose
-//! ([`CameraPose`]) only when it is the active rig. [`apply_pose`] then gives the pose to the camera's `Transform` and
-//! `Projection`, before the transforms are propagated. Nothing else writes the camera while a rig other than
-//! [`CameraRig::Free`] holds it: the free camera is Bevy's `FreeCamera`, the level viewer's, and the one-off placings of
-//! the remote control and of an area entered (world/transition.rs) are for it alone.
-//!
-//! The order of the rigs, the first that holds:
+//! The game has one rig, which the current game mode moves ([`GameCamera::rig`], `paragon_core::camera::CameraRig`). Here
+//! the modes' camera work is five systems, and which of them writes the rig this frame is resolved once
+//! ([`resolve_driver`], [`CameraDriver`]) from the screens and the scene, the first that holds:
 //! 1. `Creation`: character creation's screen is open (ui/stage.rs).
 //! 2. `Picker`: the party picker is up (ui/picker_stage.rs).
 //! 3. `Cut`: a cutscene plays with a camera of its own (conversation/cutscene.rs).
 //! 4. `Line`: a conversation's line with no cut is shot from the speaker's eyes (conversation/line_camera.rs).
-//! 5. `Explore`: the game's explore camera is on (explore.rs), which always works out its pose, so a rig whose shot is not
-//!    ready (a picker before its figures are made, a line whose speaker is not drawn) shows it.
-//! 6. `Free`.
+//! 5. `Explore`: the game's camera is on (explore.rs: the explore controller, in the explore and combat modes).
+//! 6. `Free`: Bevy's `FreeCamera`, the level viewer's, which the rig does not move.
 //!
-//! A cut's camera and the picker's are given back when they end, as the game gives back the camera and the field of view
-//! it found (`GameModeCutscene::Leave` 0x00692450, DAOLib dev/CAMERA.md): the pose they found is kept as they take it and
-//! put back when the rig that follows is the free camera (the explore camera's own pose is worked out again each frame).
+//! The driver stands for the game mode itself: the exe has one current mode and only its update touches the rig; these
+//! screens and scenes are not each a game mode here yet. [`apply_pose`] then gives the rig's place, orientation and field
+//! of view to the camera's `Transform` and `Projection`, before the transforms are propagated, turned by the rig's shake
+//! (`CClientExoApp::FrameUpdate` 0x005D7560). Nothing else writes the camera while a driver other than
+//! [`CameraDriver::Free`] holds it.
+//!
+//! A conversation saves the rig's pose as it begins and puts it back as it ends (`GameModeDialog::Enter` 0x0068FE40,
+//! `Leave` 0x006910D0); the explore controller, back in its mode, then places the rig again. A cut's camera and the
+//! picker's taken from the free camera are given back to it when they end (`GameModeCutscene::Leave` 0x00692450).
 
 use super::GameCamera;
+use crate::vector::ToGlam;
 use bevy::prelude::*;
 
-/// The rig that holds the camera this frame.
+/// The mode whose camera work moves the rig this frame.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CameraRig {
+pub enum CameraDriver {
     /// Bevy's `FreeCamera`, the level viewer's.
     #[default]
     Free,
-    /// The game's explore camera, about the controlled creature (explore.rs).
+    /// The explore controller, about the controlled creature (explore.rs).
     Explore,
     /// A conversation's line with no cut (line_camera.rs).
     Line,
@@ -42,66 +43,39 @@ pub enum CameraRig {
     Creation,
 }
 
-impl CameraRig {
-    /// A rig that takes the camera from the explore one and gives it back, which the pose found is kept for.
+impl CameraDriver {
+    /// A driver that takes the camera from the free one and gives it back, which the transform found is kept for.
     fn borrows(self) -> bool {
         matches!(self, Self::Cut | Self::Picker)
     }
 }
 
-/// A camera's place and field of view (vertical, radians), in Bevy's space.
+/// The scene camera's place and field of view (vertical, radians), in Bevy's space: what a borrowing driver found.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
     pub at: Transform,
     pub fov: f32,
 }
 
-/// The pose of the frame: the explore camera's, always worked out, and the active rig's over it.
-#[derive(Resource, Default)]
-pub struct CameraPose {
-    explore: Option<Pose>,
-    over: Option<Pose>,
-}
+/// The rig's place, orientation and field of view (degrees), as a conversation keeps them.
+type RigPose = ([f32; 4], paragon_core::math::Quat, f32);
 
-impl CameraPose {
-    /// The explore camera's pose (explore.rs `place`).
-    pub fn set_explore(&mut self, at: Transform, fov: f32) {
-        self.explore = Some(Pose { at, fov });
-    }
-
-    /// The pose of the rig that holds the camera, which the explore camera's is under. Written only by the active rig's
-    /// system (`CameraRig` is the test).
-    pub fn set(&mut self, at: Transform, fov: f32) {
-        self.over = Some(Pose { at, fov });
-    }
-
-    /// The pose put back at a conversation's end (`GameModeDialog::Leave` 0x006910D0: `CameraRig::SetPosition`, `SetOrientation`
-    /// and `SetFOV` with the values `BeginConversation` 0x006913E0 saved). The explore controller then runs after it in the
-    /// same frame and places the rig again, so the put-back shows only where nothing else gave the frame a pose: when the mode
-    /// that follows is not explore (a screen, a movie, a cutscene with no camera of its own).
-    fn restore(&mut self, at: Transform, fov: f32) {
-        if self.explore.is_none() && self.over.is_none() {
-            self.over = Some(Pose { at, fov });
-        }
-    }
-
-    /// What the camera shows this frame.
-    fn shown(&self) -> Option<Pose> {
-        self.over.or(self.explore)
-    }
-}
-
-/// The camera's pose kept for a conversation: saved as the dialogue mode begins (`GameModeDialog::BeginConversation` 0x006913E0
+/// A pose kept for a conversation: saved as the dialogue mode begins (`GameModeDialog::BeginConversation` 0x006913E0
 /// copies the rig's position +0x70, orientation +0x90 and field of view +0xA0 to the mode's +0x180, +0x190 and +0x1A0, at the
 /// conversation's first line, `BeginOnce` 0x007EED30) and handed back when the conversation is gone (`Leave` 0x006910D0,
 /// inside its +0x2BE test, which `BeginConversation` sets).
-#[derive(Default)]
-pub struct KeptPose(Option<Pose>);
+pub struct KeptPose<P>(Option<P>);
 
-impl KeptPose {
-    /// One frame: `begun` is the conversation's dialogue mode begun, `playing` the conversation still there, `camera` what the
-    /// camera shows now (the last frame's, before this frame's rigs are applied). The answer is the pose to put back.
-    pub fn step(&mut self, begun: bool, playing: bool, camera: Option<Pose>) -> Option<Pose> {
+impl<P> Default for KeptPose<P> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<P> KeptPose<P> {
+    /// One frame: `begun` is the conversation's dialogue mode begun, `playing` the conversation still there, `camera` the
+    /// pose as it is now (the last frame's, before this frame's camera work). The answer is the pose to put back.
+    pub fn step(&mut self, begun: bool, playing: bool, camera: Option<P>) -> Option<P> {
         if playing {
             if begun && self.0.is_none() {
                 self.0 = camera;
@@ -113,30 +87,33 @@ impl KeptPose {
     }
 }
 
-/// Keeps the camera's pose for a conversation and puts it back as the conversation ends ([`KeptPose`]).
+/// Keeps the rig's pose for a conversation and puts it back as the conversation ends ([`KeptPose`]). It runs before the
+/// frame's camera work: the pose kept is the one the conversation found, and the pose put back shows only where nothing
+/// places the rig after it (a mode that follows which is not explore: a screen, a movie, a cutscene with no camera).
 pub(super) fn keep_conversation_pose(
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
-    mut pose: ResMut<CameraPose>,
-    cameras: Query<(&Transform, &Projection), With<crate::render::render_path::PathCamera>>,
-    mut kept: Local<KeptPose>,
+    mut game: ResMut<GameCamera>,
+    mut kept: Local<KeptPose<RigPose>>,
 ) {
-    let camera = cameras.iter().next().and_then(|(at, projection)| match projection {
-        Projection::Perspective(p) => Some(Pose { at: *at, fov: p.fov }),
-        _ => None,
-    });
-    if let Some(back) = kept.step(dialogue.begun(), dialogue.is_playing(), camera) {
-        pose.restore(back.at, back.fov);
+    let shown = game
+        .is_on()
+        .then_some((game.rig.place, game.rig.orientation, game.rig.fov));
+    if let Some((place, orientation, fov)) = kept.step(dialogue.begun(), dialogue.is_playing(), shown) {
+        game.rig.place = place;
+        game.rig.orientation = orientation;
+        game.rig.fov = fov;
+        game.written = true;
     }
 }
 
-/// The rig for this frame, from the game's camera and the screens (see the module for the order).
-pub(super) fn resolve_rig(
+/// The driver for this frame, from the game's camera and the screens (see the module for the order).
+pub(super) fn resolve_driver(
     game: Res<GameCamera>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     world: Res<crate::scripting::ScriptWorld>,
     #[cfg(feature = "gui")] tree: Option<Res<crate::ui::gui::SharedTree>>,
-    mut rig: ResMut<CameraRig>,
+    mut driver: ResMut<CameraDriver>,
 ) {
     #[cfg(feature = "gui")]
     let (creation, picker) = tree.map_or((false, false), |tree| {
@@ -148,43 +125,45 @@ pub(super) fn resolve_rig(
     let cut = cutscenes.playing.as_ref().is_some_and(|p| p.camera.is_some());
     let line = cutscenes.playing.is_none() && dialogue.speaker(&world).is_some();
     let wanted = if creation {
-        CameraRig::Creation
+        CameraDriver::Creation
     } else if picker {
-        CameraRig::Picker
+        CameraDriver::Picker
     } else if cut {
-        CameraRig::Cut
+        CameraDriver::Cut
     } else if line {
-        CameraRig::Line
+        CameraDriver::Line
     } else if game.is_on() {
-        CameraRig::Explore
+        CameraDriver::Explore
     } else {
-        CameraRig::Free
+        CameraDriver::Free
     };
-    if *rig != wanted {
-        *rig = wanted;
+    if *driver != wanted {
+        *driver = wanted;
     }
 }
 
-/// Gives the frame's pose to the camera, and clears it. A rig that took the camera from the free one gives it back as the
-/// free one returns.
+/// Gives the rig's pose to the scene's camera, where a mode wrote one this frame. A driver that took the camera from the
+/// free one gives it back as the free one returns.
 pub(super) fn apply_pose(
-    rig: Res<CameraRig>,
-    shake: Res<crate::camera::CameraShake>,
-    mut pose: ResMut<CameraPose>,
+    driver: Res<CameraDriver>,
+    mut game: ResMut<GameCamera>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render::render_path::PathCamera>>,
-    mut before: Local<(CameraRig, Option<Pose>)>,
+    mut before: Local<(CameraDriver, Option<Pose>)>,
 ) {
-    let shown = std::mem::take(&mut *pose).shown();
+    let written = game.written;
+    if written {
+        game.written = false;
+    }
     let (was, saved) = &mut *before;
-    if *was != *rig {
-        if rig.borrows() && !was.borrows() {
+    if *was != *driver {
+        if driver.borrows() && !was.borrows() {
             *saved = cameras.iter().next().and_then(|(at, projection)| match projection {
                 Projection::Perspective(p) => Some(Pose { at: *at, fov: p.fov }),
                 _ => None,
             });
-        } else if !rig.borrows() {
+        } else if !driver.borrows() {
             let found = saved.take();
-            if *rig == CameraRig::Free {
+            if *driver == CameraDriver::Free {
                 for (mut at, mut projection) in &mut cameras {
                     if let Some(found) = found {
                         *at = found.at;
@@ -195,26 +174,35 @@ pub(super) fn apply_pose(
                 }
             }
         }
-        *was = *rig;
+        *was = *driver;
     }
-    if *rig == CameraRig::Free {
+    if *driver == CameraDriver::Free || !written {
         return;
     }
-    let Some(shown) = shown else { return };
-    // The shake turns the view as `FrameUpdate` (0x005D7560) composes it after the mode's update, whichever rig holds the camera:
+    let rig = &game.rig;
+    let [x, y, z, _] = rig.place;
+    // The rig's orientation looks along its y axis with its z axis up (`Quaternion::GetYAxis` 0x004CBD30 is the camera's
+    // forward in `TacticalStep` 0x00771060 and `ApplyPullInHit` 0x006C32C0).
+    let shown = Transform::from_translation(crate::coords::to_bevy(Vec3::new(x, y, z))).looking_to(
+        crate::coords::to_bevy(rig.orientation.y_axis().glam()),
+        crate::coords::to_bevy(rig.orientation.z_axis().glam()),
+    );
+    // The field of view is the rig's degrees as radians (`FrameUpdate` 0x005D76EF: times 0.01745328).
+    let fov = rig.fov.to_radians();
+    // The shake turns the view as `FrameUpdate` (0x005D7560) composes it after the mode's update, whichever mode holds the camera:
     // orientation x FromYawPitchRoll(k x x, k x y, 0), a yaw about the camera's own up and a pitch about its right (Bevy's local Y
     // and X, the game's local Z and X of the rig's frame, a proper rotation).
     // The turn is the exe's degrees; Bevy's rotation takes radians, by `FromYawPitchRoll`'s own factor (0x004EE200).
-    let (yaw, pitch) = shake.view_turn();
+    let (yaw, pitch) = rig.shake.view_turn();
     let radians = paragon_core::math::angle::degrees_to_radians;
     let turned = Quat::from_rotation_y(radians(yaw)) * Quat::from_rotation_x(radians(pitch));
     for (mut at, mut projection) in &mut cameras {
-        *at = shown.at;
+        *at = shown;
         at.rotation *= turned;
         if let Projection::Perspective(p) = projection.as_mut()
-            && (p.fov - shown.fov).abs() > 1e-6
+            && (p.fov - fov).abs() > 1e-6
         {
-            p.fov = shown.fov;
+            p.fov = fov;
         }
     }
 }
@@ -222,12 +210,13 @@ pub(super) fn apply_pose(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vector::ToCore;
 
+    /// The driver, the game's camera and a scene camera at (1, 2, 3) with a field of view of 1 radian, with `apply_pose`.
     fn app() -> App {
         let mut app = App::new();
-        app.init_resource::<CameraRig>()
-            .init_resource::<CameraPose>()
-            .init_resource::<crate::camera::CameraShake>()
+        app.init_resource::<CameraDriver>()
+            .init_resource::<GameCamera>()
             .add_systems(Update, apply_pose);
         app.world_mut().spawn((
             crate::render::render_path::PathCamera,
@@ -237,7 +226,7 @@ mod tests {
         app
     }
 
-    fn camera(app: &mut App) -> (Vec3, f32) {
+    fn camera(app: &mut App) -> (Transform, f32) {
         let mut q = app
             .world_mut()
             .query_filtered::<(&Transform, &Projection), With<crate::render::render_path::PathCamera>>();
@@ -245,151 +234,112 @@ mod tests {
         let Projection::Perspective(p) = projection else {
             panic!()
         };
-        (at.translation, p.fov)
+        (*at, p.fov)
+    }
+
+    /// Fixture: a mode places the rig at the game's `place`, looking at the game's origin, `fov` degrees.
+    fn show(app: &mut App, place: Vec3, fov: f32) {
+        app.world_mut()
+            .resource_mut::<GameCamera>()
+            .show_looking(place.core(), (-place).core(), fov);
     }
 
     #[test]
     fn the_free_camera_is_left_alone_and_a_borrowed_pose_is_given_back() {
         let mut app = app();
-        let there = Transform::from_xyz(9.0, 9.0, 9.0);
-        // Free: a pose is dropped.
-        app.world_mut().resource_mut::<CameraPose>().set(there, 0.5);
+        let there = Vec3::new(9.0, 9.0, 9.0);
+        // Free: the rig's pose is not the camera's.
+        show(&mut app, there, 30.0);
         app.update();
-        assert_eq!(camera(&mut app), (Vec3::new(1.0, 2.0, 3.0), 1.0));
+        assert_eq!(camera(&mut app).0.translation, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(camera(&mut app).1, 1.0);
         // A cut takes it, and the free camera has it back as the cut ends.
-        *app.world_mut().resource_mut::<CameraRig>() = CameraRig::Cut;
-        app.world_mut().resource_mut::<CameraPose>().set(there, 0.5);
+        *app.world_mut().resource_mut::<CameraDriver>() = CameraDriver::Cut;
+        show(&mut app, there, 30.0);
         app.update();
-        assert_eq!(camera(&mut app), (Vec3::new(9.0, 9.0, 9.0), 0.5));
-        *app.world_mut().resource_mut::<CameraRig>() = CameraRig::Free;
+        assert_eq!(camera(&mut app).0.translation, crate::coords::to_bevy(there));
+        assert!((camera(&mut app).1 - 30f32.to_radians()).abs() < 1e-6);
+        *app.world_mut().resource_mut::<CameraDriver>() = CameraDriver::Free;
         app.update();
-        assert_eq!(camera(&mut app), (Vec3::new(1.0, 2.0, 3.0), 1.0));
+        assert_eq!(camera(&mut app).0.translation, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(camera(&mut app).1, 1.0);
     }
 
-    fn pose(x: f32) -> Pose {
-        Pose {
-            at: Transform::from_xyz(x, 0.0, 0.0),
-            fov: 1.0,
-        }
-    }
-
-    /// The camera saved as the mode begins comes back once, as the conversation is gone (Leave 0x006910D0 with +0x2BE set by
+    /// The pose saved as the mode begins comes back once, as the conversation is gone (Leave 0x006910D0 with +0x2BE set by
     /// BeginConversation 0x006913E0), not while it plays and not for one that never began (a bark).
     #[test]
     fn a_conversations_camera_is_put_back_when_it_ends() {
         let mut kept = KeptPose::default();
         assert_eq!(
-            kept.step(false, true, Some(pose(1.0))),
+            kept.step(false, true, Some(1)),
             None,
             "no line shown yet: nothing saved"
         );
-        assert_eq!(kept.step(true, true, Some(pose(1.0))), None, "saved at the first line");
+        assert_eq!(kept.step(true, true, Some(1)), None, "saved at the first line");
         assert_eq!(
-            kept.step(true, true, Some(pose(7.0))),
+            kept.step(true, true, Some(7)),
             None,
             "the line's camera is not kept over it"
         );
-        assert_eq!(kept.step(true, false, Some(pose(8.0))), Some(pose(1.0)));
-        assert_eq!(kept.step(true, false, Some(pose(8.0))), None, "once");
+        assert_eq!(kept.step(true, false, Some(8)), Some(1));
+        assert_eq!(kept.step(true, false, Some(8)), None, "once");
         let mut bark = KeptPose::default();
-        assert_eq!(bark.step(false, true, Some(pose(1.0))), None);
-        assert_eq!(bark.step(false, false, Some(pose(2.0))), None);
+        assert_eq!(bark.step(false, true, Some(1)), None);
+        assert_eq!(bark.step(false, false, Some(2)), None);
     }
 
-    /// Where the explore controller places the rig after the leave, its pose shows; where it does not, the put-back does.
+    /// The pose is the frame's: where no mode's camera work wrote the rig, the camera stays as it was.
     #[test]
-    fn the_put_back_shows_only_where_nothing_else_places_the_camera() {
-        let mut p = CameraPose::default();
-        p.restore(pose(1.0).at, 1.0);
-        assert_eq!(p.shown(), Some(pose(1.0)));
-        let mut p = CameraPose::default();
-        p.set_explore(pose(2.0).at, 1.0);
-        p.restore(pose(1.0).at, 1.0);
-        assert_eq!(p.shown(), Some(pose(2.0)));
-        let mut p = CameraPose::default();
-        p.set(pose(3.0).at, 1.0);
-        p.restore(pose(1.0).at, 1.0);
-        assert_eq!(p.shown(), Some(pose(3.0)));
-    }
-
-    #[test]
-    fn a_rig_without_its_shot_shows_the_explore_camera() {
+    fn with_no_pose_written_the_camera_stays() {
         let mut app = app();
-        *app.world_mut().resource_mut::<CameraRig>() = CameraRig::Picker;
-        app.world_mut()
-            .resource_mut::<CameraPose>()
-            .set_explore(Transform::from_xyz(4.0, 4.0, 4.0), 0.8);
+        *app.world_mut().resource_mut::<CameraDriver>() = CameraDriver::Picker;
+        show(&mut app, Vec3::new(4.0, 4.0, 4.0), 45.0);
         app.update();
-        assert_eq!(camera(&mut app), (Vec3::new(4.0, 4.0, 4.0), 0.8));
-        // The pose is the frame's: with none worked out, the camera stays.
+        let shown = camera(&mut app);
+        assert_eq!(shown.0.translation, crate::coords::to_bevy(Vec3::new(4.0, 4.0, 4.0)));
+        app.world_mut().resource_mut::<GameCamera>().rig.place = [0.0; 4];
         app.update();
-        assert_eq!(camera(&mut app), (Vec3::new(4.0, 4.0, 4.0), 0.8));
+        assert_eq!(camera(&mut app), shown);
     }
-}
 
-#[cfg(test)]
-mod shake_tests {
-    use super::*;
-    use crate::vector::ToCore;
-
-    fn app() -> App {
-        let mut app = App::new();
-        app.init_resource::<CameraRig>()
-            .init_resource::<CameraPose>()
-            .init_resource::<crate::camera::CameraShake>()
-            .add_systems(Update, apply_pose);
-        app.world_mut().spawn((
-            crate::render::render_path::PathCamera,
-            Transform::default(),
-            Projection::Perspective(PerspectiveProjection::default()),
-        ));
-        app
+    /// The scene camera as the rig at (4, -4, 4) looking at the origin leaves it, the driver the explore controller, with the
+    /// shake given.
+    fn shaken(shake: paragon_core::camera::CameraShake) -> Transform {
+        let mut app = app();
+        *app.world_mut().resource_mut::<CameraDriver>() = CameraDriver::Explore;
+        show(&mut app, Vec3::new(4.0, -4.0, 4.0), 60.0);
+        app.world_mut().resource_mut::<GameCamera>().rig.shake = shake;
+        app.update();
+        camera(&mut app).0
     }
 
     /// `FrameUpdate` (0x005D7560) turns the rig's orientation by the shake's offset, 50 degrees a unit (0x00B00610), about the
-    /// camera's up for x and its right for y: a running shake moves the view, a finished one leaves it.
+    /// camera's up for x and its right for y: a running shake moves the view, none leaves it.
     #[test]
     fn a_shake_turns_the_view_by_its_offset_about_the_cameras_own_axes() {
-        let mut app = app();
-        *app.world_mut().resource_mut::<CameraRig>() = CameraRig::Explore;
-        let base = Transform::from_xyz(4.0, 4.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y);
+        let base = shaken(Default::default());
+        // The rig looks from its place at the origin, with the world's up.
+        assert!((*base.forward() - (-base.translation).normalize()).length() < 1e-5);
+        assert!(base.up().y > 0.0 && base.right().y.abs() < 1e-5);
         let mut shake = paragon_core::camera::CameraShake::default();
         // Frequency 0: sin(0) = 0 for x, cos(0) = 1 for y, amplitude 0.1: the first update's offset is (0, 0.1).
         assert!(shake.start([0.0, 0.0], [0.5, 0.1], 1.0));
         shake.update(0.01);
         assert_eq!(shake.offset(), Vec3::new(0.0, 0.1, 0.0).core());
-        **app.world_mut().resource_mut::<crate::camera::CameraShake>() = shake;
-        app.world_mut().resource_mut::<CameraPose>().set_explore(base, 1.0);
-        app.update();
-        let mut q = app
-            .world_mut()
-            .query_filtered::<&Transform, With<crate::render::render_path::PathCamera>>();
-        let shown = *q.single(app.world()).unwrap();
-        let turned = shown.rotation * base.rotation.inverse();
+        let shown = shaken(shake);
         // Pitch only: the angle between the two views is 0.1 x 50 = 5 degrees, about the camera's own right.
-        assert!(
-            (shown.rotation.angle_between(base.rotation) - 5f32.to_radians()).abs() < 1e-4,
-            "{turned:?}"
-        );
+        assert!((shown.rotation.angle_between(base.rotation) - 5f32.to_radians()).abs() < 1e-4);
         let (axis, _) = (base.rotation.inverse() * shown.rotation).to_axis_angle();
         assert!((axis - Vec3::X).length() < 1e-4, "{axis:?}");
         // Looking up for a positive pitch: the forward moves toward the camera's up.
         assert!(shown.forward().dot(*base.up()) > base.forward().dot(*base.up()));
-        // No shake, no turn.
-        **app.world_mut().resource_mut::<crate::camera::CameraShake>() = Default::default();
-        app.world_mut().resource_mut::<CameraPose>().set_explore(base, 1.0);
-        app.update();
-        let shown = *q.single(app.world()).unwrap();
-        assert_eq!(shown.rotation, base.rotation);
     }
 
     /// `FrameUpdate` (0x005D7642 to 0x005D7669): the offset's x is the yaw, 50 degrees a unit (0x00B00610), about the camera's
     /// own up, the place untouched.
     #[test]
     fn a_shakes_x_offset_yaws_the_view_about_the_cameras_up() {
-        let mut app = app();
-        *app.world_mut().resource_mut::<CameraRig>() = CameraRig::Explore;
-        let base = Transform::from_xyz(4.0, 4.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y);
+        let base = shaken(Default::default());
         let mut shake = paragon_core::camera::CameraShake::default();
         // No y amplitude; the x offset is sin(frequency x progress) x amplitude x (1 - progress), nonzero from the second step.
         assert!(shake.start([1.0, 0.0], [0.2, 0.0], 1.0));
@@ -397,13 +347,7 @@ mod shake_tests {
         shake.update(0.1);
         let paragon_core::math::Vec3 { x, y, .. } = shake.offset();
         assert!(x > 0.0 && y == 0.0, "{x} {y}");
-        **app.world_mut().resource_mut::<crate::camera::CameraShake>() = shake;
-        app.world_mut().resource_mut::<CameraPose>().set_explore(base, 1.0);
-        app.update();
-        let mut q = app
-            .world_mut()
-            .query_filtered::<&Transform, With<crate::render::render_path::PathCamera>>();
-        let shown = *q.single(app.world()).unwrap();
+        let shown = shaken(shake);
         assert_eq!(shown.translation, base.translation);
         let (axis, angle) = (base.rotation.inverse() * shown.rotation).to_axis_angle();
         assert!(
@@ -418,38 +362,34 @@ mod shake_tests {
     #[test]
     fn the_camera_takes_the_rigs_place_and_its_field_of_view_in_radians() {
         let mut app = app();
-        *app.world_mut().resource_mut::<CameraRig>() = CameraRig::Explore;
-        let at = Transform::from_xyz(7.0, 8.0, 9.0);
-        let fov = paragon_core::camera::FOV_CLOSE.to_radians();
-        app.world_mut().resource_mut::<CameraPose>().set_explore(at, fov);
+        *app.world_mut().resource_mut::<CameraDriver>() = CameraDriver::Explore;
+        show(&mut app, Vec3::new(7.0, 8.0, 9.0), paragon_core::camera::FOV_CLOSE);
         app.update();
-        let mut q = app
-            .world_mut()
-            .query_filtered::<(&Transform, &Projection), With<crate::render::render_path::PathCamera>>();
-        let (shown, projection) = q.single(app.world()).unwrap();
-        assert_eq!(shown.translation, at.translation);
-        let Projection::Perspective(p) = projection else {
-            panic!()
-        };
-        assert!((p.fov - 60.0 * 0.01745328).abs() < 1e-5, "{}", p.fov);
+        let (shown, fov) = camera(&mut app);
+        assert_eq!(shown.translation, crate::coords::to_bevy(Vec3::new(7.0, 8.0, 9.0)));
+        assert!((fov - 60.0 * 0.01745328).abs() < 1e-5, "{fov}");
     }
 
     /// `FrameUpdate` reads the rig (0x005D75C1 on) after `GameModeController::Update` (0x005D75BA) in the same call: what the
-    /// mode's update leaves on the rig is on the camera that frame, not the next.
+    /// mode's camera work leaves on the rig is on the camera that frame, not the next.
     #[test]
     fn the_camera_shows_what_the_modes_update_left_the_same_frame() {
         let mut app = App::new();
-        app.init_resource::<CameraRig>()
-            .init_resource::<CameraPose>()
-            .init_resource::<crate::camera::CameraShake>()
-            .configure_sets(PostUpdate, crate::camera::CameraSystems::Apply)
+        app.init_resource::<CameraDriver>()
+            .init_resource::<GameCamera>()
+            .configure_sets(
+                PostUpdate,
+                (crate::camera::CameraSystems::Write, crate::camera::CameraSystems::Apply).chain(),
+            )
             .add_systems(PostUpdate, apply_pose.in_set(crate::camera::CameraSystems::Apply))
             .add_systems(
-                Update,
-                (|mut pose: ResMut<CameraPose>| pose.set_explore(Transform::from_xyz(5.0, 6.0, 7.0), 1.0))
-                    .in_set(crate::frame::ModeUpdateSet),
+                PostUpdate,
+                (|mut game: ResMut<GameCamera>| {
+                    game.show_looking(Vec3::new(5.0, 6.0, 7.0).core(), Vec3::NEG_Z.core(), 60.0);
+                })
+                .in_set(crate::camera::CameraSystems::Write),
             );
-        *app.world_mut().resource_mut::<CameraRig>() = CameraRig::Explore;
+        *app.world_mut().resource_mut::<CameraDriver>() = CameraDriver::Explore;
         app.world_mut().spawn((
             crate::render::render_path::PathCamera,
             Transform::default(),
@@ -459,6 +399,9 @@ mod shake_tests {
         let mut q = app
             .world_mut()
             .query_filtered::<&Transform, With<crate::render::render_path::PathCamera>>();
-        assert_eq!(q.single(app.world()).unwrap().translation, Vec3::new(5.0, 6.0, 7.0));
+        assert_eq!(
+            q.single(app.world()).unwrap().translation,
+            crate::coords::to_bevy(Vec3::new(5.0, 6.0, 7.0))
+        );
     }
 }

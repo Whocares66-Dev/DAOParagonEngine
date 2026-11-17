@@ -1516,10 +1516,10 @@ fn walk(
         if controlled_here && let Some(camera) = camera.as_deref_mut() {
             if controlled {
                 if !walker.path.is_empty() && !walker.driven {
-                    camera.trail.arm();
+                    camera.rig.trail.arm();
                 }
             } else if walker.held.is_some() {
-                camera.trail.clear();
+                camera.rig.trail.clear();
             }
         }
         // What the snap's search reads (`MovementController::IsMoving` 0x00A630E0, World::moving): kept without waking what

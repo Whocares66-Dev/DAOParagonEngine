@@ -14,9 +14,10 @@ use paragon_core::ai::drive::steering::{PlayerSteering, read_direction, read_inp
 use paragon_core::ai::drive::{camera_latch, turn_to_angle, turning_camera, turns_to_camera};
 use paragon_core::input::tables::NumberedInput;
 
-/// The camera's way as the steering takes it, degrees (`Vector3::ToAngle` 0x004EE570 of its level forward).
+/// The camera's way as the steering takes it, degrees (`Vector3::ToAngle` 0x004EE570 of its level forward: from the pivot
+/// away from the camera, the yaw being the way from the pivot to the camera).
 fn camera_angle(yaw: f32) -> f32 {
-    paragon_core::camera::flat_forward(yaw).extend(0.0).to_angle()
+    paragon_core::math::Vec3::new(-yaw.cos(), -yaw.sin(), 0.0).to_angle()
 }
 
 /// W, S, Q and E (`RunCharacter*`, inputs 2 to 5) drive the leader relative to the camera, as the game's keys do (steer.rs:
@@ -148,7 +149,7 @@ pub(crate) fn drive_leader(
         input => down(input),
     };
     let wanted = read_input(keys, world.0.party_state.run, flags);
-    let (unit, length) = read_direction(wanted, &mut game.trail);
+    let (unit, length) = read_direction(wanted, &mut game.rig.trail);
     let direction = kept.limit_turn_rate(unit, time.delta_secs());
     kept.keep_direction(direction, length);
     // The camera's way and the player's turning of it (0x00763CD0): when that ends with the leader standing, past 90 degrees
@@ -278,7 +279,7 @@ mod tests {
     /// steering's system.
     fn app() -> App {
         let mut camera = crate::camera::GameCamera::default();
-        camera.on = true;
+        camera.set_on(true);
         let mut app = App::new();
         app.insert_resource(camera)
             .insert_resource(crate::scripting::ScriptWorld(paragon_core::world::World::default()))
