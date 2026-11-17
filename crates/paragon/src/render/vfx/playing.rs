@@ -354,12 +354,12 @@ pub(crate) fn end(commands: &mut Commands, entity: Entity) {
 fn arm_bursts(emitters: &mut [EmitterSim], asset: &EffectAsset, name: &str) {
     let items = &asset.effect.items;
     let named = emitters.iter().map(|sim| {
-        let item = &items[sim.item];
+        let item = &items[sim.item()];
         (item.emitter.as_ref().map_or(0, |e| e.kind), item.name.as_str())
     });
     let armed: Vec<usize> = paragon_core::rendering::visual_effect::clip::trigger_emitter_burst(named, name).collect();
     for at in armed {
-        emitters[at].armed = true;
+        emitters[at].arm_burst();
     }
 }
 
@@ -548,8 +548,8 @@ pub(crate) fn advance_effects(
                     );
                 }
                 parameter => {
-                    for e in effect.emitters.iter_mut().filter(|e| e.item == item) {
-                        e.live.set(parameter, value);
+                    for e in effect.emitters.iter_mut().filter(|e| e.item() == item) {
+                        e.set_live(parameter, value);
                     }
                 }
             }
@@ -589,11 +589,10 @@ fn rest_value(effect: &VisualEffect, item: usize, parameter: u32) -> [f32; 4] {
             .find(|m| m.item == item)
             .and_then(|m| m.material_colour)
             .unwrap_or(WHITE),
-        parameter => effect
-            .emitters
-            .iter()
-            .find(|e| e.item == item)
-            .map_or([0.0; 4], |e| e.rest.value(parameter)),
+        // An emitter's value as its blueprint gives it (`LoadLiveParametersFromBlueprint` 0x0053EEB0).
+        parameter => effect.asset.emitter(item).map_or([0.0; 4], |e| {
+            paragon_core::rendering::emitter::sim::Live::of(e).value(parameter)
+        }),
     }
 }
 
@@ -927,7 +926,7 @@ mod tests {
         queue.apply(&mut ecs);
         effect(&mut ecs, entity)
             .emitters
-            .push(EmitterSim::bare(&crate::render::vfx::emitter::blueprint(&emitter)));
+            .push(EmitterSim::bare(0, &crate::render::vfx::emitter::blueprint(&emitter)));
         (ecs, entity)
     }
 
@@ -953,7 +952,7 @@ mod tests {
         let (mut ecs, entity) = placed([bursting(1.0), clip(1.0), None, None], false);
         assert_eq!(effect(&mut ecs, entity).life.phase(), CAST);
         run(&mut ecs, 0.1, 1);
-        assert!(effect(&mut ecs, entity).emitters[0].armed);
+        assert!(effect(&mut ecs, entity).emitters[0].is_armed());
         let (mut ecs, entity) = placed([None, clip(1.0), clip(1.0), None], false);
         assert_eq!(effect(&mut ecs, entity).life.phase(), IMPACT);
         let (mut ecs, entity) = placed([None, None, clip(1.0), None], false);
@@ -968,7 +967,7 @@ mod tests {
         run(&mut ecs, 0.1, 10);
         let made = effect(&mut ecs, entity);
         assert_eq!(made.life.phase(), Phase::Unstarted);
-        assert!(!made.emitters[0].armed);
+        assert!(!made.emitters[0].is_armed());
     }
 
     /// A held effect placed is marked placed with its phase still 0 (0x0079DA87), so `StartHeldEffect` (0x0079D810) advances
@@ -986,7 +985,7 @@ mod tests {
             assert_eq!(made.time, 0.0);
         }
         run(&mut ecs, 0.1, 1);
-        assert!(effect(&mut ecs, entity).emitters[0].armed);
+        assert!(effect(&mut ecs, entity).emitters[0].is_armed());
         run(&mut ecs, 0.1, 2);
         assert_eq!(effect(&mut ecs, entity).life.phase(), CAST);
         run(&mut ecs, 0.1, 1);
@@ -1025,7 +1024,7 @@ mod tests {
         run(&mut ecs, 0.1, 1);
         let made = effect(&mut ecs, entity);
         assert_eq!(made.life.phase(), DURATION);
-        assert!(!made.emitters[0].armed);
+        assert!(!made.emitters[0].is_armed());
     }
 
     /// FitDurationToVisual: every branch of 0x0079FA70.

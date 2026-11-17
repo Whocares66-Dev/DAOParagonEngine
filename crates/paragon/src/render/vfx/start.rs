@@ -384,8 +384,8 @@ pub(crate) fn start_effects(
         // 0x005413E0); an emitter is spawned only with a material, its instance.
         for sim in &effect.emitters {
             let (Some(emitter), Some(Some(material))) = (
-                effect.asset.effect.items[sim.item].emitter.as_ref(),
-                effect.asset.materials.get(sim.item),
+                effect.asset.effect.items[sim.item()].emitter.as_ref(),
+                effect.asset.materials.get(sim.item()),
             ) else {
                 continue;
             };
@@ -953,7 +953,7 @@ pub(crate) fn start_paperdoll_effects(
             attach_effect_object(&mut commands, &effect, &children, &physics.names, level_root);
             let items = &effect.asset.effect.items;
             let (hidden, kept): (Vec<_>, Vec<_>) = effect.emitters.drain(..).partition(|sim| {
-                items[sim.item]
+                items[sim.item()]
                     .emitter
                     .as_ref()
                     .map(|e| paragon_core::game::effects::paperdoll::paper_emitter(e.kind))
@@ -1109,6 +1109,8 @@ pub(crate) fn spawn_effect(
         }
         for copy in 0..counts[i] {
             let material = material.clone();
+            // The distortion's material takes the tangent vertex (a vertex stream of kind 6, 0x00553D4D).
+            let tangents = matches!(material, VfxMaterial::Distortion(_));
             let mesh = meshes.add(emitter_mesh());
             let mut drawn = commands.spawn((
                 Name::new(format!("particles {}", item.name)),
@@ -1143,7 +1145,13 @@ pub(crate) fn spawn_effect(
                 (entity, mesh)
             });
             emitters.push(EmitterSim {
-                sim: paragon_core::rendering::emitter::sim::EmitterSim::new(i, copy, emitter),
+                sim: paragon_core::rendering::emitter::sim::EmitterSim::new(
+                    i,
+                    copy,
+                    emitter,
+                    tangents,
+                    crate::render::vfx::emitter::resolve_target(&asset.effect, emitter),
+                ),
                 chunky: Vec::new(),
                 splat_mesh,
                 mesh_entity,

@@ -233,26 +233,29 @@ impl EffectLibrary {
             .zip(&emitters)
             .map(|(item, blueprint)| {
                 let emitter = item.emitter.as_ref()?;
-                let mesh = blueprint
-                    .as_ref()
-                    .is_some_and(paragon_core::rendering::emitter::sim::is_mesh_emitter);
-                self.material(install, definitions, assets, look, emitter, mesh, tint)
+                let blueprint = blueprint.as_ref()?;
+                let mesh = blueprint.node_kind() == paragon_core::rendering::emitter::blueprint::NodeKind::Mesh;
+                self.material(
+                    install,
+                    definitions,
+                    assets,
+                    look,
+                    emitter,
+                    mesh,
+                    blueprint.contact_sheet(),
+                    tint,
+                )
             })
             .collect();
-        let splat_materials = effect
-            .items
+        let splat_materials = emitters
             .iter()
-            .map(|item| {
-                let emitter = item.emitter.as_ref().filter(|e| e.is_physics_emitter)?;
-                let splat = emitter.splat.as_ref()?;
+            .map(|blueprint| {
+                let emitter = blueprint.as_ref().filter(|e| e.is_physics_emitter)?;
+                let splat = emitter.splat.as_ref().filter(|s| s.width > 0.0)?;
                 // A contact sheet's from the splat's flipbook, where it has a type; else its material's own.
-                let sheet = paragon_core::rendering::emitter_update::create_physics_emitter(
-                    splat.width,
-                    splat.flipbook_type,
-                    splat.flipbook_rows,
-                    splat.flipbook_columns,
-                )?
-                .map(|[columns, rows, frames, _]| Vec3::new(columns, rows, frames));
+                let sheet = splat
+                    .contact_sheet()
+                    .map(|[columns, rows, frames, _]| Vec3::new(columns, rows, frames));
                 match self.material_object(install, definitions, assets, look, &splat.material, sheet, None, false)? {
                     VfxMaterial::Sprite(handle) => Some(handle),
                     _ => None,

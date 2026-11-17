@@ -8,7 +8,7 @@ use crate::vector::ToGlam;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::prelude::*;
 use paragon_core::rendering::emitter::blueprint::Emitter;
-use paragon_core::rendering::mesh_particle::{object_node_emitter_mesh_render, object_node_emitter_mesh_shown};
+use paragon_core::rendering::emitter::mesh::{object_node_emitter_mesh_render, object_node_emitter_mesh_shown};
 
 /// A mesh emitter's particles (`ObjectNodeEmitterMesh<MeshParticle>`: 0x00583640, 0x00583960, no vertex fill): the model
 /// re-posed for each, its place, turn (OrientationBehavior unused), one uniform scale and colour
@@ -30,7 +30,7 @@ pub(crate) fn draw_mesh_particles(
     materials: &mut Assets<DaoVfxMesh>,
 ) {
     let up = paragon_core::math::Vec3::from_array(emitter.mesh_up_axis);
-    let shown = object_node_emitter_mesh_shown(opacity, sim.particles.len());
+    let shown = object_node_emitter_mesh_shown(opacity, sim.particles().len());
     while sim.chunky.len() < shown {
         let Some(material) = materials.get(base).cloned().map(|m| materials.add(m)) else {
             return;
@@ -56,9 +56,9 @@ pub(crate) fn draw_mesh_particles(
         sim.chunky.push((slot, material));
     }
     let EmitterSim { sim: rules, chunky, .. } = &*sim;
-    let live = &rules.live;
+    let live = rules.live();
     for (i, (slot, material)) in chunky.iter().enumerate() {
-        let Some(p) = rules.particles.get(i).filter(|_| i < shown) else {
+        let Some(p) = rules.particles().get(i).filter(|_| i < shown) else {
             commands.entity(*slot).try_insert(Visibility::Hidden);
             continue;
         };

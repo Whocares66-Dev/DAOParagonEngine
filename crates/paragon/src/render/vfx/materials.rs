@@ -63,6 +63,7 @@ impl EffectLibrary {
         look: &AreaLook,
         emitter: &Emitter,
         mesh_emitter: bool,
+        contact_sheet: Option<[f32; 4]>,
         tint: Option<Vec4>,
     ) -> Option<VfxMaterial> {
         if mesh_emitter {
@@ -74,12 +75,7 @@ impl EffectLibrary {
             assets,
             look,
             &emitter.material,
-            paragon_core::rendering::emitter_update::create_standard_emitter(
-                emitter.flipbook_type,
-                emitter.flipbook_rows,
-                emitter.flipbook_columns,
-            )
-            .map(|[columns, rows, frames, _]| Vec3::new(columns, rows, frames)),
+            contact_sheet.map(|[columns, rows, frames, _]| Vec3::new(columns, rows, frames)),
             tint,
             emitter.use_variation_tint,
         )
@@ -130,7 +126,7 @@ impl EffectLibrary {
     }
 
     /// A material object's material, its `mml_vContactSheetParams` `sheet` (columns, rows, frames) where its node sets
-    /// them (an emitter's, [`paragon_core::rendering::emitter_update::create_standard_emitter`]; a trail's is 1 by 1), and its
+    /// them (an emitter's, [`paragon_core::rendering::emitter::blueprint::Emitter::contact_sheet`]; a trail's is 1 by 1), and its
     /// material's own (1 by 1 where it has none) where `sheet` is None; its object given `tint` and its node's
     /// UseVariationTint as `use_variation_tint` ([`set_variation_tint`]).
     pub(crate) fn material_object(

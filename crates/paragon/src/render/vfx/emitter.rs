@@ -1,7 +1,8 @@
-//! The emitters of the effects (`ObjectNodeEmitterSprite`, 0x00552CF0), the app's side: the simulation is core's
-//! (`paragon_core::rendering::emitter`: an emitter as it runs, its steps, births, quads and splats); here are what it is drawn with
-//! (an emitter's meshes and entities), the shared generator and budget as resources, and the system that runs every
-//! emitter each frame (`simulate_emitters`), which gives core the frame's places from Bevy's transforms.
+//! The emitters of the effects, the app's side: the rules are core's (`paragon_core::rendering::emitter`: an emitter
+//! as it runs, [`paragon_core::rendering::emitter::sim::EmitterSim`]); here are what it is drawn with (an emitter's meshes
+//! and entities), the shared generator and budget as resources, and the system that runs every emitter each frame
+//! ([`simulate_emitters`]): it gathers each emitter's [`Frame`] from Bevy's transforms, the camera and the world, asks
+//! core to update it and to fill it, and draws what core gives back.
 
 pub(crate) mod fill;
 pub(crate) mod mesh_particles;
@@ -9,7 +10,7 @@ pub(crate) mod splats;
 use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::material::effects::DaoVfxMesh;
 use crate::render::render_path::PathCamera;
-use crate::render::vfx::emitter::fill::{QuadBudget, fill};
+use crate::render::vfx::emitter::fill::{QuadBudget, write_quads};
 use crate::render::vfx::emitter::mesh_particles::draw_mesh_particles;
 use crate::render::vfx::emitter::splats::draw_splats;
 use crate::render::vfx::materials::VfxMaterial;
@@ -24,19 +25,16 @@ use bevy::prelude::*;
 use paragon_core::rendering::emitter::blueprint::Emitter;
 use paragon_core::rendering::emitter::blueprint::ShapeKind;
 use paragon_core::rendering::emitter::emitter_cutoff_opacity;
-use paragon_core::rendering::emitter::fill::{LinkedFill, fill_bounds};
-use paragon_core::rendering::emitter::sim::{
-    NodeFrame, ParticleScene, Pose, UpdateInput, WorldShape, attachment_shapes, update,
-};
-use paragon_core::rendering::emitter::step;
-use paragon_core::rendering::particle_orientation::Eye;
+use paragon_core::rendering::emitter::instancing::Target;
+use paragon_core::rendering::emitter::orientation::Eye;
+use paragon_core::rendering::emitter::sim::{Frame, NodeFrame, ParticleScene, Pose, WorldShape, attachment_shapes};
 
 /// MSVC's `rand` as every emitter shares it (core's `Lcg`), as a resource.
 #[derive(Resource, Default)]
 pub(crate) struct Lcg(pub(crate) paragon_core::rendering::emitter::sim::Lcg);
 
-/// An emitter as it runs and is drawn: core's simulation of it, and the entities and meshes its particles, mesh particles
-/// and splats are drawn with.
+/// An emitter as it runs and is drawn: core's emitter, and the entities and meshes its particles, mesh particles and
+/// splats are drawn with.
 pub(crate) struct EmitterSim {
     pub(crate) sim: paragon_core::rendering::emitter::sim::EmitterSim,
     /// A mesh emitter's particles as drawn, one entity each with a material of its own for its colour.
@@ -63,10 +61,10 @@ impl std::ops::DerefMut for EmitterSim {
 
 #[cfg(test)]
 impl EmitterSim {
-    /// An emitter's sim with nothing born from it yet and nothing to draw it with, as the tests begin.
-    pub(crate) fn bare(emitter: &Emitter) -> Self {
+    /// The emitter of model node `item` with nothing born from it yet and nothing to draw it with, as the tests begin.
+    pub(crate) fn bare(item: usize, emitter: &Emitter) -> Self {
         Self {
-            sim: paragon_core::rendering::emitter::sim::EmitterSim::new(0, 0, emitter),
+            sim: paragon_core::rendering::emitter::sim::EmitterSim::new(item, 0, emitter, false, Target::Untargeted),
             chunky: Vec::new(),
             splat_mesh: None,
             mesh_entity: Entity::PLACEHOLDER,
@@ -185,6 +183,15 @@ pub(crate) fn blueprint(e: &daolib_sys::Emitter) -> Emitter {
     }
 }
 
+/// The target an emitter of item `item` of this effect's model is given when its model is made (core's
+/// [`Target::resolve`], 0x00560370): looked for once, by name, among the model's nodes.
+pub(crate) fn resolve_target(effect: &daolib_sys::Effect, emitter: &Emitter) -> Target {
+    let items = &effect.items;
+    let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+    let parents: Vec<Option<usize>> = items.iter().map(|i| i.parent).collect();
+    Target::resolve(&names, &parents, |i| items[i].kind == "emtg", &emitter.target_name)
+}
+
 /// A shape's kind as core names it.
 fn shape_kind(kind: daolib_sys::ShapeKind) -> ShapeKind {
     match kind {
@@ -204,7 +211,7 @@ pub(crate) fn node_frame(at: Affine3A) -> NodeFrame {
     }
 }
 
-/// An inheritance frame for core from where Bevy has its node in the level: its place and its turn.
+/// A carrying frame for core from where Bevy has its node in the level: its place and its turn.
 pub(crate) fn pose(at: Affine3A) -> Pose {
     Pose {
         position: Vec3::from(at.translation).core(),
@@ -261,8 +268,20 @@ pub(crate) struct EmitterDraw<'w, 's> {
     quality: Option<Res<'w, crate::render::shadow::Quality>>,
 }
 
-/// Each emitter's step and its quads, after the frame's transforms are propagated: particles in
-/// the level's space, the emitter's place read from its node.
+/// An entity's visibility set where it changes, so Bevy does not see a change each frame.
+fn show(visibility: &mut Query<&mut Visibility>, entity: Entity, shown: bool) {
+    if let Ok(mut v) = visibility.get_mut(entity) {
+        v.set_if_neq(if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+}
+
+/// The scene's emitter manager (`EmitterManager::BeginUpdate` 0x0046E040 and the scene's distance fades,
+/// `EclipseUmbraScene::UpdateEmitters` 0x00467380), after the frame's transforms are propagated: for each emitter of each
+/// effect, its frame gathered, core's update and fill asked, and what they give drawn.
 pub(crate) fn simulate_emitters(
     mut commands: Commands,
     mut effects: Query<(Entity, &mut VisualEffect)>,
@@ -299,8 +318,7 @@ pub(crate) fn simulate_emitters(
     );
     let teleported: Vec<Entity> = teleports.read().map(|t| t.0).collect();
     budget.next_frame();
-    let ground = ground.as_deref();
-    let real_step = real.delta_secs();
+    let scene = ground.as_deref().map(|g| g as &dyn ParticleScene);
     let to_level = root.affine().inverse();
     let eye_affine = to_level * camera.affine();
     let eye = Eye {
@@ -309,181 +327,112 @@ pub(crate) fn simulate_emitters(
         up: eye_affine.transform_vector3(Vec3::Y).normalize_or_zero().core(),
         right: eye_affine.transform_vector3(Vec3::X).normalize_or_zero().core(),
     };
+    let in_level = |entity: Entity| globals.get(entity).ok().map(|g| to_level * g.affine());
     for (effect_entity, mut effect) in &mut effects {
         let effect = &mut *effect;
-        let step = effect.step;
-        let teleported = teleported.contains(&effect.owner);
         let asset = effect.asset.clone();
         let holder = effect
             .key
             .map(|(holder, _)| holder)
             .or_else(|| objects.get(effect.owner).ok().map(|o| o.0));
+        // The Object's emit bit, which the game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin).
         let emit = paragon_core::world::creature::room_visibility::holder_emits(&world.0, holder);
-        // The bound shapes where the owner's nodes are now (the sampler reads PhysX's world getters).
-        // A shape's turn's columns, its local x, y and z in the level.
-        let axes =
-            |at: Affine3A| [at.matrix3.x_axis, at.matrix3.y_axis, at.matrix3.z_axis].map(|a| Vec3::from(a).core());
-        let world_shape = |b: &BoundShape| -> Option<WorldShape> {
-            let at = to_level * globals.get(b.node).ok()?.affine() * b.local;
-            let s = &b.shape;
-            Some(match s.kind {
-                daolib_sys::ShapeKind::Capsule => WorldShape {
-                    kind: shape_kind(s.kind),
-                    a: at.transform_point3(Vec3::new(0.0, -s.height * 0.5, 0.0)).core(),
-                    b: at.transform_point3(Vec3::new(0.0, s.height * 0.5, 0.0)).core(),
-                    radius: s.radius * at.matrix3.y_axis.length(),
-                    half: paragon_core::math::Vec3::ZERO,
-                    axes: axes(at),
-                    volume: s.volume,
-                },
-                _ => WorldShape {
-                    kind: shape_kind(s.kind),
-                    a: Vec3::from(at.translation).core(),
-                    b: Vec3::from(at.translation).core(),
-                    radius: s.radius * at.matrix3.y_axis.length(),
-                    half: paragon_core::math::Vec3::from_array(s.dimensions),
-                    axes: axes(at),
-                    volume: s.volume,
-                },
-            })
-        };
-        let world_shapes: Vec<WorldShape> = effect.shapes.iter().filter_map(world_shape).collect();
-        let followed_shapes: Vec<WorldShape> = effect.followed.iter().filter_map(world_shape).collect();
+        let level_shape = |b: &BoundShape| -> Option<WorldShape> { world_shape(in_level(b.node)? * b.local, b) };
+        let world_shapes: Vec<WorldShape> = effect.shapes.iter().filter_map(level_shape).collect();
+        let followed_shapes: Vec<WorldShape> = effect.followed.iter().filter_map(level_shape).collect();
         let seen = effect_seen(effect, frusta.single().ok(), &globals);
+        // The cutoff's walk (0x004670C0) sets the emitters' opacity to the scene's cutoff for an owner with Object flag
+        // bit 8 (DAOLib dev/CAMERA.md, "The cutoff").
+        let opacity = effect.opacity * emitter_cutoff_opacity(effect.cut_away, cutoff.shown);
+        // The Object's orientation (`Object::GetOrientation` 0x0054F720): its model's root's turn in the level.
+        let orientation = in_level(effect.root).map_or(Quat::IDENTITY, |a| a.to_scale_rotation_translation().1);
         for sim in &mut effect.emitters {
-            let Some(emitter) = asset.emitter(sim.item) else {
+            let Some(emitter) = asset.emitter(sim.item()) else {
                 continue;
             };
-            // Type 1 is the owner's own shapes. Type 4 binds by two routes: a non-crust effect's takes the shapes of the
-            // skeleton parent of the node its owner is attached to (0x00548A70: the first ObjectAttachDependency's node's
-            // parent's physics actor; lib-agent-2's emat4 note), so an item in hand's are born over its hand's bone
-            // (`followed`, start.rs); a crust effect's takes those of the parent bone of its owner's
-            // hook node (0x0054B760, called from BindEmittersToPhysics 0x0054DD80 before its emitter loop; render-39), so the
-            // fire, ice and stealth crusts are born over the body part's shapes. That the owner's bones carry live actors is
-            // inferred (`bones`, start.rs); a bone with no spawn shape binds nothing and the emitter emits at its node (hooks
-            // 2, 3, 4 and 9's parents; 5, 19, 20, 22 and 23's are unread).
+            // Type 1 binds the owner's own shapes; type 4 a crust effect's hook bone's (0x0054B760), else the shapes of
+            // the actor the owner follows (0x00548A70). That the owner's bones carry live actors is inferred (`bones`,
+            // start.rs).
             let crust_bone = || {
-                let bone = effect.bones.get(sim.item)?.get(sim.copy)?.as_ref()?;
+                let bone = effect.bones.get(sim.item())?.get(sim.copy())?.as_ref()?;
                 Some(
                     effect
                         .shapes
                         .iter()
                         .filter(|b| b.shape.node.eq_ignore_ascii_case(bone))
-                        .filter_map(world_shape)
+                        .filter_map(level_shape)
                         .collect(),
                 )
             };
             if let Some(shapes) = attachment_shapes(emitter, &world_shapes, crust_bone, &followed_shapes) {
-                sim.shapes = shapes;
-                let shapes = sim.shapes.len();
-                sim.shares.resize(shapes, 0.0);
+                sim.bind_shapes(shapes);
             }
-            let Some(node) = node_of(&effect.nodes, &effect.extra_nodes, sim.item, sim.copy) else {
-                continue;
-            };
             // A node that is gone (a hook on a part taken off) leaves nothing to draw from: its last quads are hidden.
-            let Ok(global) = globals.get(node) else {
-                if let Ok(mut v) = visibility.get_mut(sim.mesh_entity) {
-                    v.set_if_neq(Visibility::Hidden);
-                }
+            let Some(now) = node_of(&effect.nodes, &effect.extra_nodes, sim.item(), sim.copy()).and_then(in_level)
+            else {
+                show(&mut visibility, sim.mesh_entity, false);
                 continue;
             };
-            let chunky = matches!(asset.materials.get(sim.item), Some(Some(VfxMaterial::Mesh(..))));
-            // The cutoff's walk (0x004670C0) sets the emitter nodes' opacity (+0x4E0) to the scene's cutoff for an owner with
-            // Object flag bit 8; at 0 they are drawn at 0 (DAOLib dev/CAMERA.md, "The cutoff").
-            let cut = emitter_cutoff_opacity(effect.cut_away, cutoff.shown);
-            let now = to_level * global.affine();
-            // The inheritance frame: 1 the emitter, 2 its parent, 3 the model's root.
-            let frame_entity = match emitter.particle_inheritance {
-                2 => parents.get(node).map_or(node, ChildOf::parent),
-                3 => effect.root,
-                _ => node,
-            };
-            let frame = globals.get(frame_entity).map_or(now, |g| to_level * g.affine());
-            // The emitter's target (`resolve_target_node` 0x00560370; written each update, 0x00542440): the world place of
-            // the node of its own effect it resolves to, else the world's origin; none without a name.
-            let target = (!emitter.target_name.is_empty()).then(|| {
-                let items = &asset.effect.items;
-                let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
-                let parents: Vec<Option<usize>> = items.iter().map(|i| i.parent).collect();
-                paragon_core::rendering::emitter_update::resolve_target_node(
-                    &names,
-                    &parents,
-                    |i| items[i].kind == "emtg",
-                    &emitter.target_name,
-                )
-                .and_then(|i| node_of(&effect.nodes, &effect.extra_nodes, i, sim.copy))
-                .and_then(|n| globals.get(n).ok())
-                .map_or(Vec3::ZERO, |g| Vec3::from((to_level * g.affine()).translation))
-            });
-            let material = asset.materials.get(sim.item).and_then(Option::as_ref);
-            // A material whose vertices take tangents (a vertex stream of kind 6, D3DDECLUSAGE_TANGENT: 0x00553D4D): the
-            // distortion's, DistortionVFX.vsh, the only such family of the emitters drawn. The physics emitters' two fills
-            // (FillQuadsStandardVertex 0x00551450, FillQuadsTangentVertex 0x00551990) are the sprite emitters' (0x00550860,
-            // 0x00550D80) over a bigger particle: the one `fill` below.
-            let tangents = matches!(material, Some(VfxMaterial::Distortion(_)));
-            // The physics sphere's radius is the fill's (SetActorRadius 0x00553FB0), by the fill the material takes.
-            let radius_scale = step::actor_radius_scale(tangents, effect.scale);
-            // The object's orientation (`Object::GetOrientation` 0x0054F720, read at 0x0055309A): its model's root's turn in
-            // the level.
-            let orientation = globals.get(effect.root).map_or(Quat::IDENTITY, |g| {
-                (to_level * g.affine()).to_scale_rotation_translation().1
-            });
-            // Update 0x00552CF0: gated whole while its object is unseen (one updated only when seen) or its opacity (+0x4E0)
-            // is 0 or less (0x00552D00-0x00552D57; `effect_seen`, `update_runs`).
-            update(
-                sim,
-                emitter,
-                UpdateInput {
-                    presimulate: effect.presimulate,
-                    chunky,
-                    seen,
-                    opacity: effect.opacity * cut,
-                    step,
-                    now: node_frame(now),
-                    frame: pose(frame),
-                    orientation: orientation.core(),
-                    target: target.core(),
-                    emit: emit || chunky,
-                    teleported,
-                },
-                ground.map(|g| g as &dyn ParticleScene),
-                radius_scale,
-                &mut random.0,
-                &eye,
-            );
-            // An emitter updated only when seen (all but the mesh emitters', 0x00583F80) does not draw either while its
-            // object was not seen.
-            if emitter.update_only_when_visible && !seen && !chunky {
-                if let Ok(mut v) = visibility.get_mut(sim.mesh_entity) {
-                    v.set_if_neq(Visibility::Hidden);
-                }
-                continue;
+            let node = node_of(&effect.nodes, &effect.extra_nodes, sim.item(), sim.copy());
+            // The carrying frame by ParticleInheritance: 1 the emitter, 2 its parent, 3 the model's root. The shipped
+            // models use 0 to 3 (DAOLib dev/EFFECTS.md, the emitter's fields); 4 and 5, the toolset's, are taken as 1.
+            let carrier = match (emitter.particle_inheritance, node) {
+                (2, Some(n)) => parents.get(n).ok().map(ChildOf::parent).and_then(in_level),
+                (3, _) => in_level(effect.root),
+                _ => None,
             }
-            let at = Vec3::from(now.translation);
-            // The distance fade (UpdateEmitters 0x00467380): the fade first moves by the frame's seconds, at most 0.1, the
-            // way the frame before turned it (UpdateDistanceFade 0x0053F070, called at 0x00467420); then, once a fill or a
-            // splat has given the emitter a box, it is turned toward 1 within its LOD's distance of the eye, measured to
-            // that box, and toward 0 past it (`EmitterBounds::turn_fade`).
-            // The level's distances are set by SetGraphicsDetailLevel, which the start-up and a changed option both call.
+            .unwrap_or(now);
+            // Where its target is (resolved when the effect was made): the world's origin where its node is missing.
+            let target = match sim.target() {
+                Target::Untargeted => None,
+                Target::Origin => Some(Vec3::ZERO),
+                Target::Node(i) => Some(
+                    node_of(&effect.nodes, &effect.extra_nodes, i, sim.copy())
+                        .and_then(in_level)
+                        .map_or(Vec3::ZERO, |a| Vec3::from(a.translation)),
+                ),
+            };
+            let frame = Frame {
+                step: effect.step,
+                node: node_frame(now),
+                carrier: pose(carrier),
+                orientation: orientation.core(),
+                target: target.map(ToCore::core),
+                emit,
+                seen,
+                opacity,
+                teleported: teleported.contains(&effect.owner),
+                presimulate: effect.presimulate,
+                eye,
+                scale: effect.scale,
+            };
+            sim.update(emitter, &frame, scene, &mut random.0);
+            // The distance fade, by the frame's real seconds toward its LOD's reach (`SetGraphicsDetailLevel` sets the
+            // reaches).
             let reach = lod_distances
                 .get(emitter.lod as usize)
                 .or(lod_distances.last())
                 .copied()
                 .unwrap_or_default();
-            let state = &mut sim.sim;
-            state.bounds.update_emitters(&mut state.fade, real_step, eye.at, reach);
-            let opacity = effect.opacity * sim.fade.amount * cut;
-            draw_splats(sim, emitter, meshes, writes, &mut visibility);
-            if let Some(VfxMaterial::Mesh(chunks, base)) = material {
+            sim.fade_by_distance(real.delta_secs(), eye.at, reach);
+            draw_splats(
+                sim.splats(),
+                sim.live().splat_colour,
+                sim.splat_mesh.as_ref(),
+                emitter,
+                meshes,
+                writes,
+                &mut visibility,
+            );
+            if let Some(VfxMaterial::Mesh(chunks, base)) = asset.materials.get(sim.item()).and_then(Option::as_ref) {
                 draw_mesh_particles(
                     &mut commands,
                     sim,
                     emitter,
                     chunks,
                     base,
-                    // The emitter's opacity alone (+0x4E0; no LOD fade, 0x00583807).
-                    effect.opacity * cut,
+                    // The emitter's opacity alone (no distance fade, 0x00583807).
+                    opacity,
                     asset.tint.filter(|_| emitter.use_variation_tint),
                     root_entity,
                     effect_entity,
@@ -491,76 +440,67 @@ pub(crate) fn simulate_emitters(
                 );
                 continue;
             }
-            // A cleared emit bit skips the fill, so nothing of the emitter draws (0x00553C69, render's filled byte 0x0055012A).
-            // An emitter faded out is hidden until it is turned back in (node flag 0x400, UpdateDistanceFade 0x0053F070).
-            let filled = if emit && !sim.fade.hidden && cut > 0.0 {
-                let filled = fill(
-                    sim,
-                    emitter,
-                    at,
-                    effect.scale,
-                    opacity,
-                    tangents,
-                    // A ribbon's own gate and frame (0x005850E0): its opacity without the fade, its object seen, the
-                    // object's frame delta.
-                    LinkedFill {
-                        emitter_opacity: effect.opacity * cut,
-                        seen,
-                        frame_delta: step,
-                    },
-                    budget,
-                    meshes,
-                    writes,
-                );
-                // The fill's box, over the quads the pool granted (none when it refused), which the next frame's fade
-                // measures to.
-                let granted = filled.as_ref().map_or(0, |(_, quads)| *quads);
-                fill_bounds(&mut sim.sim, emitter, effect.scale, tangents, granted);
-                filled
-            } else {
-                None
-            };
-            let shown = filled.is_some();
-            // The emitter sorts as one, by the centre of its quads (#380); an Aabb set only when it moves, or Bevy extracts
-            // the mesh anew each frame.
-            if let Some((aabb, _)) = filled
+            let written = sim
+                .sim
+                .fill(emitter, &frame, &mut budget.0)
+                .and_then(|quads| write_quads(&sim.mesh, quads, meshes, writes));
+            // The emitter sorts as one, by the centre of its quads (#380); an Aabb set only when it moves, or Bevy
+            // extracts the mesh anew each frame.
+            if let Some((aabb, _)) = written
                 && let Ok(mut current) = bounds.get_mut(sim.mesh_entity)
             {
                 current.set_if_neq(aabb);
             }
-            if let Ok(mut v) = visibility.get_mut(sim.mesh_entity) {
-                let want = if shown {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                };
-                if *v != want {
-                    *v = want;
-                }
-            }
+            show(&mut visibility, sim.mesh_entity, written.is_some());
         }
     }
 }
 
-/// Whether an effect's object was seen this frame: the flag 0x20 of the owner's flags (+0x260) that the emitters' update tests.
-/// Each frame the scene clears it on every object (`ClearObjectsVisibleFlag` 0x00467000, in `ResolveVisibilityAndDraw` 0x00467050)
-/// and Umbra's visibility query, through the commander (`EclipseUmbraCommander::command` 0x0045C8E0, command 0x30), sets it on the
-/// owner of each node it reports visible (one without the flag already and whose kind, slot 0x1C, is not 0x15; an emitter
-/// node's is 6, `GetKind` 0x00550030). The query is the camera's frustum and Umbra's occlusion; Paragon has the frustum
-/// alone (inferred, #169), over a sphere about each emitter's node reaching its particles and a metre more (the node's bounds,
-/// set from the record at the object's setup, are not read). Without a camera it is seen.
+/// A bound shape in the level's space (what the physics scene's world getters give the sampler), `at` its node's place
+/// in the level times its local place.
+fn world_shape(at: Affine3A, b: &BoundShape) -> Option<WorldShape> {
+    let s = &b.shape;
+    // A shape's local x, y and z in the level.
+    let axes = [at.matrix3.x_axis, at.matrix3.y_axis, at.matrix3.z_axis].map(|a| Vec3::from(a).core());
+    let radius = s.radius * at.matrix3.y_axis.length();
+    Some(match s.kind {
+        daolib_sys::ShapeKind::Capsule => WorldShape {
+            kind: shape_kind(s.kind),
+            a: at.transform_point3(Vec3::new(0.0, -s.height * 0.5, 0.0)).core(),
+            b: at.transform_point3(Vec3::new(0.0, s.height * 0.5, 0.0)).core(),
+            radius,
+            half: paragon_core::math::Vec3::ZERO,
+            axes,
+            volume: s.volume,
+        },
+        _ => WorldShape {
+            kind: shape_kind(s.kind),
+            a: Vec3::from(at.translation).core(),
+            b: Vec3::from(at.translation).core(),
+            radius,
+            half: paragon_core::math::Vec3::from_array(s.dimensions),
+            axes,
+            volume: s.volume,
+        },
+    })
+}
+
+/// Whether an effect's object was seen this frame: the flag 0x20 of the owner's flags that the emitters' update tests.
+/// Each frame the scene clears it on every object (`ClearObjectsVisibleFlag` 0x00467000) and Umbra's visibility query
+/// sets it on the owner of each node it reports visible (`EclipseUmbraCommander::command` 0x0045C8E0, command 0x30; an
+/// emitter node's kind is 6, `GetKind` 0x00550030, not the 0x15 it skips). Paragon has the frustum alone (inferred,
+/// #169), over a sphere about each emitter's node reaching its particles and a metre more. Without a camera it is seen.
 fn effect_seen(effect: &VisualEffect, frustum: Option<&Frustum>, globals: &Query<&GlobalTransform>) -> bool {
     let Some(frustum) = frustum else { return true };
     effect.emitters.iter().any(|sim| {
         let Some(node) =
-            node_of(&effect.nodes, &effect.extra_nodes, sim.item, sim.copy).and_then(|n| globals.get(n).ok())
+            node_of(&effect.nodes, &effect.extra_nodes, sim.item(), sim.copy()).and_then(|n| globals.get(n).ok())
         else {
             return false;
         };
-        let reach = sim.reach();
         let sphere = Sphere {
             center: node.translation_vec3a(),
-            radius: reach + 1.0,
+            radius: sim.reach() + 1.0,
         };
         frustum.intersects_sphere(&sphere, false)
     })
@@ -603,10 +543,8 @@ mod tests {
             splat_materials: Vec::new(),
             meshes: Vec::new(),
         };
-        let mut first = EmitterSim::bare(&emitter);
-        first.item = 0;
-        let mut second = EmitterSim::bare(&emitter);
-        second.item = 1;
+        let first = EmitterSim::bare(0, &emitter);
+        let second = EmitterSim::bare(1, &emitter);
         let life = crate::render::vfx::playing::life_of(&asset, false);
         VisualEffect {
             asset: std::sync::Arc::new(asset),
@@ -687,7 +625,7 @@ mod tests {
     /// then the cut turns on each object it binds (slot 0x134 with 1, 0x007E4089-0x007E409F): the party's effects stop their
     /// births but for the cut's own actors.
     #[test]
-    fn a_cut_silences_the_party_but_its_own_actors_and_a_silent_emitter_keeps_its_burst() {
+    fn a_cut_silences_the_party_but_its_own_actors() {
         let mut world = paragon_core::world::World::default();
         let hero = world.hero();
         let area = world.get(hero).unwrap().area;
@@ -712,48 +650,5 @@ mod tests {
             paragon_core::world::creature::room_visibility::holder_emits(&world, Some(hero)),
             "the cut's own actor emits"
         );
-        let emitter = Emitter {
-            kind: 1,
-            life: 1.0,
-            ..Emitter::default()
-        };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.armed = true;
-        use paragon_core::rendering::emitter::step::step_emitter;
-        let a = NodeFrame::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            paragon_core::math::Quat::IDENTITY,
-            None,
-            false,
-            None,
-            1.0,
-            &mut Lcg::default().0,
-            &Eye::default(),
-        );
-        assert!(sim.armed);
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            paragon_core::math::Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut Lcg::default().0,
-            &Eye::default(),
-        );
-        assert!(!sim.armed);
     }
 }

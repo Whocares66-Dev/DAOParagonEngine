@@ -4,11 +4,10 @@
 
 use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::material::effects::ATTRIBUTE_VFX_FRAME;
-use crate::render::vfx::emitter::EmitterSim;
 use bevy::mesh::Indices;
 use bevy::prelude::*;
 use paragon_core::rendering::emitter::blueprint::Emitter;
-use paragon_core::rendering::emitter::splats::fill_splats;
+use paragon_core::rendering::emitter::splats::{SplatRecord, fill_splats};
 use paragon_core::rendering::splat_object_vertex_pool::splat_object_vertex_pool;
 
 /// An emitter's splats into their mesh (`FillSplats` 0x00540090, `SetSlotColour` 0x00562C90): a slot of the vertex pool
@@ -17,19 +16,21 @@ use paragon_core::rendering::splat_object_vertex_pool::splat_object_vertex_pool;
 /// age map that colours none, nothing is drawn.
 /// Written over the mesh's own buffer while the splats keep their count (`render::dynamic_mesh`, #400).
 pub(crate) fn draw_splats(
-    sim: &EmitterSim,
+    records: &[SplatRecord],
+    colour_multiplier: [f32; 4],
+    drawn: Option<&(Entity, Handle<Mesh>)>,
     emitter: &Emitter,
     meshes: &mut Assets<Mesh>,
     writes: &mut VertexWrites,
     visibility: &mut Query<&mut Visibility>,
 ) {
-    let (Some((entity, handle)), Some(splat)) = (&sim.splat_mesh, emitter.splat.as_ref()) else {
+    let (Some((entity, handle)), Some(splat)) = (drawn, emitter.splat.as_ref()) else {
         return;
     };
-    let colours = if sim.splats.is_empty() {
+    let colours = if records.is_empty() {
         None
     } else {
-        fill_splats(&sim.splats, splat, sim.live.splat_colour)
+        fill_splats(records, splat, colour_multiplier)
     };
     let want = if colours.is_none() {
         Visibility::Hidden
@@ -48,9 +49,9 @@ pub(crate) fn draw_splats(
         .into_iter()
         .map(|c| c.map(|x| f32::from(x) / f32::from(u8::MAX)))
         .collect();
-    let pool = splat_object_vertex_pool(splat.samples_width, splat.samples_height, sim.splats.len() as u32);
+    let pool = splat_object_vertex_pool(splat.samples_width, splat.samples_height, records.len() as u32);
     let (mut positions, mut frames) = (Vec::new(), Vec::new());
-    for record in &sim.splats {
+    for record in records {
         for (place, _) in &record.vertices {
             positions.push(place.to_array());
             frames.push([record.frame, 0.0]);
@@ -132,13 +133,13 @@ mod tests {
             .resource_mut::<Assets<Mesh>>()
             .add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
         let entity = world.spawn(Visibility::Hidden).id();
-        let mut sim = EmitterSim::bare(emitter);
-        sim.splats = records;
-        sim.splat_mesh = Some((entity, handle.clone()));
+        let mesh = (entity, handle.clone());
         let mut state: SystemState<(ResMut<Assets<Mesh>>, Query<&mut Visibility>)> = SystemState::new(&mut world);
         let (mut meshes, mut visibility) = state.get_mut(&mut world).unwrap();
         draw_splats(
-            &sim,
+            &records,
+            paragon_core::rendering::emitter::sim::Live::of(emitter).splat_colour,
+            Some(&mesh),
             emitter,
             &mut meshes,
             &mut VertexWrites::default(),
@@ -173,13 +174,13 @@ mod tests {
             .resource_mut::<Assets<Mesh>>()
             .add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
         let entity = world.spawn(Visibility::Inherited).id();
-        let mut sim = EmitterSim::bare(emitter);
-        sim.splats = records;
-        sim.splat_mesh = Some((entity, handle));
+        let mesh = (entity, handle);
         let mut state: SystemState<(ResMut<Assets<Mesh>>, Query<&mut Visibility>)> = SystemState::new(&mut world);
         let (mut meshes, mut visibility) = state.get_mut(&mut world).unwrap();
         draw_splats(
-            &sim,
+            &records,
+            paragon_core::rendering::emitter::sim::Live::of(emitter).splat_colour,
+            Some(&mesh),
             emitter,
             &mut meshes,
             &mut VertexWrites::default(),
