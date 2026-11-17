@@ -18,16 +18,17 @@
 //!    follows puts its holder on the camera's list; then
 //!    - an engine type ([`EngineType`]) has its own step run, and that step's answer is the apply's; on an inactive
 //!      holder nothing is run, and the effect waits, valid, for the holder's effects to be applied again;
-//!    - any other type is the scripts' ([`Functions::apply_scripted_type`]): a sync effect that is outranked or whose
-//!      partner stands too far is refused; the holder's script runs APPLY_EFFECT, and may refuse it; its visual is
-//!      started; its clip's length becomes or lengthens its duration; and it is queued as the holder's animation.
+//!    - any other type is the scripts' ([`Functions::apply_scripted_type`]): a sync effect that cannot play is
+//!      refused ([`sync_pair::refused`]); the holder's script runs APPLY_EFFECT, and may refuse it; its visual is
+//!      started; its clip's length becomes or lengthens its duration; it is queued as the holder's animation; and
+//!      a sync effect's part of its pair's animation is started ([`sync_pair::start`]).
 //! 3. **Ended** ([`Functions::end_effect`], by a removal a script asks for or by its time running out): the effect is
 //!    marked invalid first, then removed (4). It stays listed, to be dropped by its holder's next update; only on a
 //!    holder that is being emptied at once is it dropped now.
 //! 4. **Removed** ([`Functions::remove`], the undoing of an apply, which an end runs once and a suspended holder runs
 //!    for every effect it keeps): the camera lets go of the holder; an engine type's own removal runs; any other type
-//!    has the holder's script run REMOVE_EFFECT, its visual stopped, its sync partner let go, and a simulated death's
-//!    holder revived.
+//!    has the holder's script run REMOVE_EFFECT, its visual stopped, what a sync effect took of the holder given back
+//!    ([`sync_pair::release`]), and a simulated death's holder revived.
 //!
 //! The removals a script or a rule asks for ([`Functions::remove_effect`], [`Functions::remove_effects_where`],
 //! [`Functions::remove_matching_effects`], [`remove_effect_by_id`]) are all step 3 on the effects they pick, and none
@@ -46,6 +47,7 @@ use super::apply::has_top_death_effect;
 use super::death::{TYPE_SIMULATE_DEATH, get_death_animation};
 use super::manager::{Callback, EffectFilter, Test, Walked, place_of};
 use super::shimmer::{self, MarkerApplied};
+use super::sync_pair;
 use super::totals::{self, Change};
 use super::visuals::{self, VisualApplied};
 use super::{
@@ -296,9 +298,9 @@ impl Functions<'_> {
 
     /// The apply of a type that is the scripts' (the second branch of `ApplyEffect` 0x007A0E30, from 0x007A0F21): the
     /// sync refusal; the script's event with the visual's start and, for an upkeep effect, the holder's upkeep cost;
-    /// the clip's length; and, for an effect still valid, the holder's animation.
+    /// the clip's length; and, for an effect still valid, the holder's animation and a sync effect's start.
     fn apply_scripted_type(&mut self, holder: u32, e: &mut EffectData, events: bool) -> Applied {
-        if self.sync_refused(holder, e) {
+        if sync_pair::refused(self, holder, e) {
             e.invalid = true;
         } else {
             self.raise_apply_effect(holder, e, events);
@@ -318,13 +320,7 @@ impl Functions<'_> {
             super::death::on_death(self.world, holder); // the holder's slot 0x78, 0x007A1226
         }
         self.execute_effect(holder, e); // the holder's slot 0x1C, 0x007A129E
-        // A sync effect that may start has its partner animation started, unless the holder's notify byte is off.
-        if events
-            && let Some(data) = self.data
-            && super::animation::try_start_effect_animation(self.world, data, holder, e)
-        {
-            super::animation::s_effects_holder_on_sync_effect_applied(self.world, data, holder, e);
-        }
+        sync_pair::start(self, holder, e, events);
         Applied::Stands
     }
 
@@ -337,29 +333,6 @@ impl Functions<'_> {
             e.invalid = true;
         }
         self.start_effect_visual(holder, e);
-    }
-
-    /// The sync rules of an apply (0x007A0F21 to 0x007A10FA, [`crate::game::sync::refusal`]): a sync effect outranked by
-    /// the holder's top animation, or whose partner stands too far, is refused, and the effects of its ability by its
-    /// creator are ended on the other of the pair: on its creator when it is outranked (0x007A0FD1), on its partner
-    /// when the two are too far apart (0x007A1096). So a victim's GRABBED refused ends the grabber's GRABBING.
-    fn sync_refused(&mut self, holder: u32, e: &EffectData) -> bool {
-        let Some(data) = self.data else { return false };
-        let Some((why, outranked)) = crate::game::sync::refusal(self.world, data, holder, e) else {
-            return false;
-        };
-        self.log.push(format!(
-            "effect {} of ability {} on {holder} refused: {why}",
-            e.kind, e.ability
-        ));
-        let (creator, ability) = (e.creator, e.ability);
-        let other = if outranked {
-            creator
-        } else {
-            crate::game::sync::partner(holder, e)
-        };
-        self.remove_effects_where(other, |x| x.ability == ability && x.creator == creator);
-        true
     }
 
     /// Ends a holder's valid effect of an id, as a script's RemoveEffect does. One not there, or already ended, is left
@@ -475,12 +448,13 @@ impl Functions<'_> {
     }
 
     /// The removal of a type that is the scripts' (`RemoveEffect` from 0x007A0975): the script told and the visual
-    /// stopped; a sync effect's partner let go (the holder's slot 0x74, which clears the effect's sync flags); a
+    /// stopped; what a sync effect took of the holder given back (the holder's slot 0x74, which clears the marks on
+    /// the effect, written back to the listed one); a
     /// simulated death's holder revived unless a death or another simulated death still holds it down (the holder's
     /// slot 0x7C, 0x007A09B0); an upkeep effect's cost taken out of the holder's total.
     fn remove_scripted_type(&mut self, holder: u32, id: i32, at: usize, mut e: EffectData, events: bool) {
         self.raise_remove_effect(holder, &e, events);
-        super::animation::s_effects_holder_on_sync_effect_removed(self.world, self.data, holder, &mut e);
+        sync_pair::release(self.world, self.data, holder, &mut e);
         if let Some(listed) = listed_mut(self.world, holder, id, at) {
             listed.marks.clone_from(&e.marks);
         }

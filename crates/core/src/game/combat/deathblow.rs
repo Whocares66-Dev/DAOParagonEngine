@@ -202,7 +202,7 @@ pub fn deathblow_start(
     let target_apr = choice.victim.and_then(|v| appearance_of(f.world, v, host.target_look));
     if let Some(victim) = choice.victim {
         f.deathblow_death(attacker, victim, choice.row, choice.placement);
-        let tree = target_apr.and_then(|row| crate::game::effects::animation::get_sync_tree_name(f.data?, row));
+        let tree = target_apr.and_then(|row| crate::game::effects::sync_pair::sync_tree_name(f.data?, row));
         if let Some(tree) = tree {
             f.world
                 .apply_animation_tree(attacker, crate::animation::trees::APPLY_FIRST, &tree, true);

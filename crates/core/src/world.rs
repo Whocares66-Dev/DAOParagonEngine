@@ -483,9 +483,9 @@ pub struct World {
     /// fifth of its length, and drains the list.
     pub pause_plays: Vec<u32>,
     /// What the removals of sync effects left the host's animation of their holders to do, in order
-    /// (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, [`crate::game::effects::animation::SyncEffectRemoved`]): drained by the
+    /// (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, [`crate::game::effects::sync_pair::Released`]): drained by the
     /// effects' poses, dropped for a holder with no figure.
-    pub sync_effects_removed: Vec<crate::game::effects::animation::SyncEffectRemoved>,
+    pub sync_effects_removed: Vec<crate::game::effects::sync_pair::Released>,
     /// The creatures made a statue (true) or a creature again (false) since the host last looked (`CCCreature::SetIsStatue`
     /// 0x0069F4A0): the host replays a new statue's next animation and freezes it, or thaws a creature again
     /// ([`crate::world::creature::setters::set_is_statue`]).

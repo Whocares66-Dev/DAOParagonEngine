@@ -7,21 +7,6 @@
 //! 0x00699F30, `SetFadeScale` 0x00699F60 only forward to the object's own slots), which `World` does as one object type.
 
 use super::EffectData;
-use crate::scripting::commands::Functions;
-
-impl Functions<'_> {
-    /// `EffectsHolder::RemoveSyncEffects` (0x007A0DC0): the holder's sync effects ([`crate::game::sync::is_sync`], the
-    /// matcher `IsSync` 0x00A653D0) ended, each with its REMOVE_EFFECT, through `RemoveMatchingEffects` with the
-    /// protection on (0x007A0D30's twin with `includeProtected` false): the matchers for duration types 6, 5 and 4 are
-    /// added as exclusions, so a sync death (duration type 6), an innate or an equipped effect stays. The exe calls it
-    /// as an object is deactivated (`CCObject::SetActive` 0x00698E3A) and before a safe `SetPosition` moves a creature
-    /// (0x00655643), and as a jump finds its safe spot (`JumpToObject` at 0x007A3F48, `JumpToLocation` 0x007A4100 at
-    /// 0x007A42AD), so a grab does not outlast the creature's place. No data to say what is sync: nothing is.
-    pub fn remove_sync_effects(&mut self, holder: u32) {
-        let Some(data) = self.data else { return };
-        self.remove_effects_where(holder, |e| crate::game::sync::is_sync(data, e));
-    }
-}
 
 /// `SEffectsHolder::HasEffectOfType` (0x0079F6C0): whether the list holds an effect of the type (`EffectMatcher::TypeIs` as
 /// the only matcher, through `EffectList::CollectEffectsMatchingPattern` 0x00A64A80). That collection keeps every effect the matchers
@@ -268,6 +253,7 @@ mod tests {
     /// until the creature's update).
     fn kept_after_remove_sync(effects: Vec<EffectData>) -> Vec<i32> {
         use crate::math::Vec3;
+        use crate::scripting::commands::Functions;
         use crate::world::World;
         use crate::world::state::object::ObjectType;
         let mut w = World::default();

@@ -1566,9 +1566,7 @@ mod animation_tests {
         use crate::game::commands::EXECUTE_EFFECT;
         use crate::game::effects::EffectData;
         use crate::game::effects::EngineArguments;
-        use crate::game::effects::animation::SYNC_FLAG_STARTED;
-        use crate::game::effects::animation::SYNC_FLAG_TREE_ADDED;
-        use crate::game::effects::animation::SYNC_FLAG_UNCOLLIDED;
+        use crate::game::effects::sync_pair::Taken;
         use crate::math::Vec3;
         use crate::scripting::commands::Functions;
         use crate::scripting::commands::names::ENGINE_APPLY_EFFECT_ON_OBJECT;
@@ -1670,8 +1668,8 @@ mod animation_tests {
             w.get_mut(attacker).unwrap().appearance = ATTACKER_APPEARANCE;
             apply(&mut w, attacker, victim, UNCOLLIDE);
             let e = listed(&w, victim);
-            for flag in [SYNC_FLAG_STARTED, SYNC_FLAG_TREE_ADDED, SYNC_FLAG_UNCOLLIDED] {
-                assert_eq!(e.marks.get(flag), Some(&1), "flag {flag}");
+            for taken in [Taken::Clip, Taken::Tree, Taken::Controller] {
+                assert!(e.took(taken), "{taken:?}");
             }
             let v = w.get(victim).unwrap();
             assert_eq!(v.state.get(INTERACTION_COUNT), Some(&0));
@@ -1686,9 +1684,9 @@ mod animation_tests {
             let victim = creature(&mut w, area, 1, Vec3::new(1.0, 0.0, 0.0));
             apply(&mut w, attacker, victim, 0);
             let e = listed(&w, victim);
-            assert_eq!(e.marks.get(SYNC_FLAG_STARTED), Some(&1));
-            assert_ne!(e.marks.get(SYNC_FLAG_TREE_ADDED), Some(&1));
-            assert_ne!(e.marks.get(SYNC_FLAG_UNCOLLIDED), Some(&1));
+            assert!(e.took(Taken::Clip));
+            assert!(!e.took(Taken::Tree));
+            assert!(!e.took(Taken::Controller));
             let v = w.get(victim).unwrap();
             assert!(!v.state.contains_key(MANUAL_PLACEMENT));
             assert_ne!(v.state.get(INTERACTION_COUNT), Some(&0));

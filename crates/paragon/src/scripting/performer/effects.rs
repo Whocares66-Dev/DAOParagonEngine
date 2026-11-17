@@ -239,7 +239,7 @@ pub(in crate::scripting) fn effect_poses(
     {
         bodied.insert(object.0);
         // What its sync effects' removals left to do (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, core's
-        // `s_effects_holder_on_sync_effect_removed`), whatever the pose is doing, in order: the lent tree taken off
+        // `sync_pair::release`), whatever the pose is doing, in order: the lent tree taken off
         // (`ApplyAnimationTree` kind 2 at 0x006B93BF), a clip playing from it played again, its row if it loops, else the
         // pause (kind 2's tail, 0x006B5C3F to 0x006B5C77), and the look-at's part clips begun again (0x006B5CD8); then the
         // pause (`Play(1, 1.0, -2.0, 1)` at 0x006B944C). Each play is core's `animation::play::play` at speed 1.0 and the
@@ -445,7 +445,7 @@ pub(in crate::scripting) fn effect_poses(
                 // What the sub-action takes of the apply's flags (0x007AB169, 0x007AB252, 0x007AB2C7), so the removal gives
                 // back only the rest; not the paralysis's branch, which reaches none of them.
                 if kind != EFFECT_PARALYZE {
-                    paragon_core::game::effects::animation::execute_effect_takes_sync_flags(
+                    paragon_core::game::effects::sync_pair::taken_over_by_its_command(
                         &mut world.0,
                         object.0,
                         kind,

@@ -11637,7 +11637,7 @@ gog,decision,note
 0x007a0750,replaced,"SEffectsHolder::StopAllEffectVisuals: the host draws only valid effects' visuals from the list (EffectData::visual_row), so an invalid effect's visual stops by itself (crates/paragon/src/render/vfx.rs)"
 0x007a07f0,replaced,"SEffectsHolder::StopEffectVisualsMatching: same as StopAllEffectVisuals, by a filter; EffectData::visual_stopped and the list (crates/core/src/effects.rs)"
 0x007a0d30,replaced,SEffectsHolder::RemoveDeathEffects: remove_death_effects in crates/core/src/combat.rs
-0x007a0dc0,left,"EffectsHolder::RemoveSyncEffects: Functions::remove_sync_effects in crates/core/src/effects/holder.rs, called where the exe calls it: SetPosition, SetActive, JumpToObject (0x007A3F48) and JumpToLocation (0x007A42AD). Left: the TeleportPlayerToCursor caller (0x0070D4EC), a debug-only message whose key binding (TeleportPlayer--DEBUG) Paragon skips, as the game's own keymap does not offer it."
+0x007a0dc0,left,"EffectsHolder::RemoveSyncEffects: Functions::remove_sync_effects in crates/core/src/game/effects/sync_pair.rs, called where the exe calls it: SetPosition, SetActive, JumpToObject (0x007A3F48) and JumpToLocation (0x007A42AD). Left: the TeleportPlayerToCursor caller (0x0070D4EC), a debug-only message whose key binding (TeleportPlayer--DEBUG) Paragon skips, as the game's own keymap does not offer it."
 0x007a1800,replaced,"SEffectsHolder::UpdateEffects calls EffectsManager::Update: expire_effects in crates/core/src/effects.rs, each frame"
 0x007a1b00,not-needed,"CCObject::AddMoveToLocationSubAction: builds a sub-action 0xE for its one caller, StayNearLocation (0x007A4AF0), which the ledger has as not-needed (no creator found in the exe or scripts)."
 0x007a1bd0,not-needed,"CCObject::AddApproachRangedSubAction: builds a sub-action 0xF for ForceFollowObject (0x007A1F10) and StayNearObject (0x007A48B0, 0x007A49E0), all not-needed (no creator found in the exe or scripts)."
@@ -15635,3 +15635,5 @@ gog,decision,note
 0x0076fb60,replaced,"CameraControllerExplore::StepFocusEase: folded into CameraController::update_focus (crates/core/src/camera/controller.rs), its one caller."
 0x0076f420,replaced,"CameraControllerExplore::PanClearsLevel: folded into CameraController::player_pan (crates/core/src/camera/controller.rs), its one caller."
 0x00770a10,replaced,CameraControllerExplore::IsHostileTargetInCentre: folded into CameraController::keep_in_view (crates/core/src/camera/controller.rs); the hostile targets are the host's list (Party::hostile_targets).
+0x0079f2c0,replaced,"EffectMatcher::IsSync: the matcher's test is the closure of Functions::remove_sync_effects in crates/core/src/game/effects/sync_pair.rs, which asks sync_pair::is_sync of each effect."
+0x0079f4f0,replaced,"CGameEffect::IsHolderCreator: one comparison of the effect's creator with its holder, written where it is asked: sync_pair::partner and sync_pair::take_holder in crates/core/src/game/effects/sync_pair.rs."

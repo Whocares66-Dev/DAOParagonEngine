@@ -4,16 +4,16 @@
 //! first impact, its object 1 the victim, with `EFFECT_INTEGER_DONT_INTERPOLATE`) and the victim's (`GRABBED` 1028,
 //! `OVERWHELMED` 1042, put on it at the next impact, its creator the attacker). The engine knows them as sync effects
 //! by their ability's row in `syncabilityanimations` (m2da 101: Percentage, Distance, AngleATK, AngleTarg), shows each
-//! as any effect with an animation is shown (ExecuteEffect's sub-action 51), refuses one at its apply when its holder
-//! already shows as strong an effect or stands too far from its partner, and places the creature that shows one next
-//! to its partner by the row. The attacker's clip's impacts are the ability's (`ability::effect_shown`,
+//! as any effect with an animation is shown (ExecuteEffect's sub-action 51), and places the creature that shows one
+//! next to its partner by the row: that placing is this file. Which effect is a sync effect, who its partner is, the
+//! refusal of one that cannot play and what its start takes and its removal gives back are the effects'
+//! ([`crate::game::effects::sync_pair`]). The attacker's clip's impacts are the ability's (`ability::effect_shown`,
 //! `ability::animation_impact`). An effect's animation and priority are the effects' own (`EffectData::animation`, set
 //! when the effect is made, and `effects::animation_priority`, 0x00A65380).
 
-use crate::game::effects::EffectData;
-use crate::game::effects::animation::{animation_priority, top_animation_effect};
+use crate::game::effects::sync_pair::{is_sync, partner};
+use crate::game::effects::{EffectData, TYPE_DEATH};
 use crate::math::{Quat, Vec3};
-use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -24,63 +24,9 @@ pub const TYPE_GRABBED: i32 = 1028;
 pub const TYPE_GRABBING: i32 = 1029;
 pub const TYPE_OVERWHELMED: i32 = 1042;
 pub const TYPE_OVERWHELMING: i32 = 1043;
-/// The native types with an apply handler of their own (1 to 11): the sync rules of the apply are not theirs.
-const LAST_NATIVE: i32 = 11;
-/// EFFECT_TYPE_DEATH: its sync test is its int 0 (0x00A653D0).
-const TYPE_DEATH: i32 = 7;
 /// `EFFECT_INTEGER_DONT_INTERPOLATE` (effect_constants_h.nss: 3), the engine int sub-action 51 reads before it places
 /// a creature (the unsync death sets it too, effects.rs).
 const DONT_INTERPOLATE: usize = 3;
-/// What the apply allows beyond the row's Distance before it refuses a sync effect (0x007A107A: `Distance + 1.0`).
-const DISTANCE_SLACK: f32 = 1.0;
-
-/// Whether an effect is a sync effect (`0x00A653D0`; its matcher `EffectMatcher::IsSync` 0x0079F2C0 answers this): a death by its int 0 above 0 (a deathblow's sync death); any
-/// other with an ability, a priority above 0 and an animation, whose ability has a `syncabilityanimations` row with
-/// `Percentage` above 0 (column hash 0x414A699C).
-pub fn is_sync(data: &dyn Data, e: &EffectData) -> bool {
-    if e.kind == TYPE_DEATH {
-        return e.ints.first().copied().unwrap_or(0) > 0;
-    }
-    e.ability != 0
-        && animation_priority(e) > 0
-        && e.animation != 0
-        && data
-            .m2da_float(TABLE_SYNC_ABILITIES, "Percentage", e.ability, "")
-            .is_some_and(|p| p > 0.0)
-}
-
-/// A sync effect's partner (`0x0079F510`): the effect's object 1 when its holder made it (`0x0079F4F0`: the creator
-/// +0x40 is the holder; the attacker's GRABBING), else its creator (the victim's GRABBED: the attacker).
-pub fn partner(holder: u32, e: &EffectData) -> u32 {
-    if e.creator == holder {
-        e.objects.get(1).copied().unwrap_or(OBJECT_INVALID)
-    } else {
-        e.creator
-    }
-}
-
-/// Why the apply (`0x007A0E30`, 0x007A0F21..0x007A10FA) refuses a sync effect of a type with no handler of its own, or
-/// none: its holder's top effect is at least as strong (its priority not below the new one's), or the holder stands
-/// farther from the effect's partner than the ability's `Distance` (hash 0x909085DA) and a metre. A refused effect is
-/// made invalid (0x00424030), raises no APPLY_EFFECT and is not kept, and its creator's effects of its ability by it
-/// are removed (the filters `AbilityIs` and `CreatorIs`, read in 0x007A0E30).
-///
-/// The second answer says which: true when outranked (the creator's effects go), false when too far (the partner's).
-pub fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Option<(&'static str, bool)> {
-    if (1..=LAST_NATIVE).contains(&e.kind) || !is_sync(data, e) {
-        return None;
-    }
-    // The holder's top effect (creature +0x158 through 0x004621C0, `effects::top_animation_effect`).
-    let top = world.get(holder).and_then(top_animation_effect).map(animation_priority);
-    if top.is_some_and(|top| top >= animation_priority(e)) {
-        return Some(("its holder shows an effect as strong", true));
-    }
-    let distance = data.m2da_float(TABLE_SYNC_ABILITIES, "Distance", e.ability, "")?;
-    let (a, b) = (world.get(holder)?, world.get(partner(holder, e))?);
-    let d = a.position.distance(b.position);
-    (d > distance + DISTANCE_SLACK).then_some(("its holder is too far from its partner", false))
-}
-
 /// Where a creature that begins to show an effect's one-shot clip is put and turned: sub-action 51 starts the clip through
 /// `0x007A7290` when the effect's int 3 (`EFFECT_INTEGER_DONT_INTERPOLATE`, the +0x54 array) and its flag 0 are 0
 /// (0x007AB1A5..0x007AB1BC; DAOLib dev/ANIMATION.md, "Sync abilities"), and so does the effects holder's slot 29
@@ -547,12 +493,11 @@ mod tests {
     fn degrees(quarter_turns: f32) -> f32 {
         (f64::from(std::f32::consts::FRAC_PI_2 * quarter_turns) * crate::math::angle::DEGREES_PER_RADIAN) as f32
     }
+    use crate::scripting::value::OBJECT_INVALID;
     use crate::world::state::object::ObjectType;
 
     /// effects.gda (m2da 136).
     const TABLE_EFFECTS: i32 = 136;
-    /// EFFECT_TYPE_PARALYZE, a native type.
-    const TYPE_PARALYZE: i32 = 8;
 
     /// effects.gda's rows for the sync effects: each effect type's `Priority` and `Animation`.
     const ROWS_INTS: &[(i32, &str, i32, i32)] = &[
@@ -614,46 +559,6 @@ mod tests {
         assert_eq!(end_ms(0.25, 1367), 341);
         assert_eq!(end_ms(0.001, 1367), 101);
         assert_eq!(end_ms(0.1, 2000), 200);
-    }
-
-    #[test]
-    fn grabs_and_overwhelms_are_sync_by_their_rows() {
-        let e = effect(TYPE_GRABBING, 1, 90036, 2);
-        assert!(is_sync(&ROWS, &e));
-        assert_eq!(animation_priority(&e), 990);
-        // The ability makes it: a knockdown of no ability is none, one of the grab's would be.
-        assert!(!is_sync(&ROWS, &effect(1014, 1, 0, 2)));
-        assert!(is_sync(&ROWS, &effect(1014, 1, 90036, 2)));
-        // An ability with no row.
-        assert!(!is_sync(&ROWS, &effect(TYPE_GRABBING, 1, 90037, 2)));
-        // The partner: object 1 for the maker, the creator for the other.
-        assert_eq!(partner(1, &e), 2);
-        assert_eq!(partner(2, &effect(TYPE_GRABBED, 1, 90036, 2)), 1);
-    }
-
-    #[test]
-    fn the_apply_refuses_a_sync_effect_shown_over_or_out_of_reach() {
-        let mut w = World::default();
-        let ogre = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
-        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 180.0);
-        let grabbed = effect(TYPE_GRABBED, ogre, 90036, hero);
-        assert_eq!(refusal(&w, &ROWS, hero, &grabbed), None);
-        // Knocked down (981) she can still be grabbed (989); an overwhelm (10) is refused.
-        w.get_mut(hero)
-            .unwrap()
-            .effects
-            .push(effect(1014, ogre, 0, OBJECT_INVALID));
-        assert_eq!(refusal(&w, &ROWS, hero, &grabbed), None);
-        assert!(refusal(&w, &ROWS, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero)).is_some());
-        // Farther than Distance and a metre (3.33 m) from the ogre.
-        w.get_mut(hero).unwrap().effects.clear();
-        w.get_mut(hero).unwrap().position = Vec3::new(0.0, 3.4, 0.0);
-        assert!(refusal(&w, &ROWS, hero, &grabbed).is_some());
-        // A native type is never the sync rules'.
-        assert_eq!(
-            refusal(&w, &ROWS, hero, &effect(TYPE_PARALYZE, ogre, 90036, hero)),
-            None
-        );
     }
 
     #[test]

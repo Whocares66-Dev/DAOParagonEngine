@@ -34,6 +34,7 @@ pub(crate) mod manager;
 pub mod paperdoll;
 mod property_vfx;
 pub(crate) mod shimmer;
+pub mod sync_pair;
 pub(crate) mod totals;
 pub mod visuals;
 pub(crate) use visuals::stop_all_effect_visuals;

@@ -363,7 +363,7 @@ fn death_step_of(
     // or combat and whose next animation is of state 1 (0x005CA710) shows Dead (3) at once (0x007AB09F): `test al, 0x5` at
     // 0x007AB086 and `cmp eax, 0x1` at 0x007AB09A in `CSSubActionHandler::ExecuteEffect` (0x007AAC10).
     let disabled = super::effects_flags(world, Some(data), creature) & 5 != 0;
-    if !crate::game::sync::is_sync(data, e) && disabled && (rows.state)(current) == 1 {
+    if !super::sync_pair::is_sync(data, e) && disabled && (rows.state)(current) == 1 {
         row = DEAD;
     }
     let play = if loops(row) {
