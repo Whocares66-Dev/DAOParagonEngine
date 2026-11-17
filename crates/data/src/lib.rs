@@ -8,6 +8,7 @@
 //!
 //! - [`install_data`]: core's data trait answered from the install, which the script functions and the rules ask: the
 //!   data tables as `GetM2DA*` reads them, the talk tables' strings, the templates and the items they carry.
+//! - [`item_views`]: an item as the interface's movies read it, its template's and base item's texts read once.
 //! - [`talk_tables`]: the text of a string id, in the order of the hero's gender.
 //! - [`templates`]: a creature's, placeable's, item's, store's and trigger's template as the script world takes it.
 //! - [`placeable_types`]: a placeable's type: its state controller, its transition animations, its walk-grid patches.
@@ -21,6 +22,7 @@
 pub mod animation_clips;
 pub mod cursor_file;
 pub mod install_data;
+pub mod item_views;
 pub mod placeable_types;
 pub mod plot_files;
 pub mod talk_tables;

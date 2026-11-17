@@ -24,12 +24,19 @@ pub(crate) mod equipment;
 pub(crate) mod inventory;
 pub(crate) mod item_props;
 pub mod loot;
+pub(crate) mod owner_told;
 pub mod runes;
 pub mod saved;
 pub(crate) mod script_commands;
+pub(crate) mod stacking;
+pub(crate) mod worth;
 
+#[cfg(test)]
+mod contract_tests;
 pub mod list_item_location;
 pub mod money;
+#[cfg(test)]
+mod property_visuals_tests;
 pub mod purse;
 #[cfg(test)]
 mod tests;
@@ -1196,10 +1203,13 @@ mod items_tests {
         assert!(r.equip(c, arrows, 2));
         assert_eq!(r.slot(c, 0), None, "a sword shoots nothing: off it comes");
         assert!(r.w.backpack(c).contains(&sword));
-        // Real arrows over real arrows: the destroy leaves them, the move puts them out.
+        // Real arrows over the same real arrows: the destroy leaves them, and the add merges the new ones into them
+        // (0x0076233E), the arriving object destroyed.
         let more = r.item(ARROWS);
         assert!(r.equip(c, more, 2));
-        assert!(r.w.backpack(c).contains(&arrows));
+        assert_eq!(r.slot(c, 2), Some(arrows));
+        assert_eq!(r.w.get(arrows).unwrap().item.as_ref().unwrap().stack, 2);
+        assert!(r.w.get(more).is_none_or(|o| o.destroy_pending));
     }
 
     /// After the move, a melee weapon (0x006BCAC6) unequips the set's real ammunition (0x006BCB26) after its own EQUIP: the

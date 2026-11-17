@@ -1,22 +1,30 @@
-//! An item held: made from its template, put in and taken out of an owner's inventory, stacked, split, moved and
-//! destroyed, and an owner's template items loaded. The inventory core is here: the global item flags' bits, the
-//! stacking and merging (`CanStack`, `MergeStack`), `CanAdd`, the raisers of INVENTORY_ADDED and INVENTORY_REMOVED,
-//! and the one take and the one move (`take_item`, `move_into`) every other path is built on.
+//! An item's places: how an item is made, put into a place, taken out of it and moved between places.
+//!
+//! A place is a list (a creature's or the party's backpack and plot items, a placeable's or a store's stock) or a slot of
+//! a creature's equipment (equipment.rs). An item is in at most one place at a time, and every taker goes through the same
+//! two steps the exe has:
+//! 1. the removal ([`Functions::take_item`], `ItemLocation::Remove` 0x007619E0): out of its place, its wearer's numbers
+//!    taken off where it was worn, then the owner told (owner_told.rs);
+//! 2. the add ([`Functions::add_item`], `Inventory::Add` 0x00740950 and `ItemLocation::Add` 0x00762240): money and recipes
+//!    taken by the party's inventory, else merged onto stacks (stacking.rs) or placed, then the owner told.
+//!
+//! A move ([`Functions::move_into`], `ItemLocation::MoveItemTo` 0x00762990) asks the destination for room before anything
+//! moves, so a refused move leaves the item where it was. The global item flags (`g_inventoryFlags` 0x00C371B4,
+//! [`Functions::with_flags`]) are how a taker says how: no events, no room asked, no merging, no newly-acquired mark.
+//!
+//! Here too: making an item from its template and from a creature's or a placeable's template lists, the lists of what an
+//! object holds as the script commands walk them, and a removal of part of a stack.
 
 use super::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
 use super::loot::COPPER;
+use super::stacking::{ItemRecords, Removal};
 use super::{
-    ADD_ITEM_TO, BITM_BASE, DELIVER_NOW, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, ITEM_PROPERTIES, ItemData,
-    MATERIAL_RULES, MATERIAL_TYPES, NO_ALERT, NO_CAN_ADD, NO_EVENTS, NO_MERGE, NO_NEW_MARK, NO_WRAPPER_CHECK,
-    OPTION_BACKPACK, OPTION_EQUIPPED, TemplateItem,
+    ADD_ITEM_TO, BITM_BASE, ItemData, NO_ALERT, NO_CAN_ADD, NO_EVENTS, NO_NEW_MARK, NO_WRAPPER_CHECK, OPTION_BACKPACK,
+    OPTION_EQUIPPED, TemplateItem,
 };
-use crate::gui::GameMode;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
-use crate::scripting::events::{EventData, Queued, gated};
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::World;
-use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -32,25 +40,6 @@ impl Functions<'_> {
     pub(crate) fn base_column(&self, item: u32, column: &str) -> Option<i32> {
         let base = self.item(item)?.base_item;
         self.data?.m2da_int(BITM_BASE, column, base, "")
-    }
-
-    /// bitm_base's StackSize of an item's base item; 0 where it has none.
-    pub(crate) fn max_stack(&self, item: u32) -> i32 {
-        ItemRecords {
-            world: self.world,
-            data: self.data,
-        }
-        .max_stack(item)
-    }
-
-    /// Whether an item stacks (`IsStackable`, 0x00753C60, DAOLib dev/script_commands/items.md): not the engine's
-    /// made ammunition (item +0x5D0, registered as DefaultAmmo), and its StackSize above 1.
-    pub(crate) fn stacks(&self, item: u32) -> bool {
-        ItemRecords {
-            world: self.world,
-            data: self.data,
-        }
-        .stacks(item)
     }
 
     /// An item's count where items are counted: its stack for one that stacks, else 1.
@@ -116,42 +105,6 @@ impl Functions<'_> {
         // The template load's last step counts the Cost (0x0075795C).
         self.recalculate_cost(id);
         Some(id)
-    }
-
-    /// An item's Cost counted again (`CCItem::RecalculateCost`, 0x00755430; DAOLib dev/ITEMS.md "Item value"): its
-    /// base cost times the CostMultiplier of the materialrules row its material's `Material` names (the row 1 and the
-    /// multiplier 1.0 where the tables give none), truncated; with as many powers as properties, each property's
-    /// itemprps `BaseCost` times its power added, then for ammunition (bitm_base `Type` 7) a positive sum cut to 0.33 of
-    /// it, at least 1; then the Cost of each rune in its slots. Called at the template load, by a material change and
-    /// by a rune's attach and detach (0x007566DC, 0x00759BF3, 0x00759DCE), and by no property command. Nothing where
-    /// the host has no tables.
-    pub(crate) fn recalculate_cost(&mut self, item: u32) {
-        let (Some(data), Some(i)) = (self.data, self.item(item)) else {
-            return;
-        };
-        let row = data.m2da_int(MATERIAL_TYPES, "Material", i.material, "").unwrap_or(1);
-        let multiplier = data
-            .m2da_float(MATERIAL_RULES, "CostMultiplier", row, "")
-            .unwrap_or(1.0);
-        let costs: Option<Vec<(i32, i32)>> = (i.props.properties.len() == i.props.powers.len()).then(|| {
-            i.props
-                .properties
-                .iter()
-                .zip(&i.props.powers)
-                .map(|(&id, &power)| (data.m2da_int(ITEM_PROPERTIES, "BaseCost", id, "").unwrap_or(0), power))
-                .collect()
-        });
-        let ammunition = data.m2da_int(BITM_BASE, "Type", i.base_item, "") == Some(super::equipment::TYPE_AMMO);
-        let runes = i
-            .runes
-            .iter()
-            .filter_map(|&r| self.item(r))
-            .map(|r| r.value)
-            .fold(0, i32::saturating_add);
-        let value = cost_of(i.base_cost, f64::from(multiplier), costs.as_deref(), ammunition).saturating_add(runes);
-        if let Some(i) = self.item_mut(item) {
-            i.value = value;
-        }
     }
 
     /// Puts an item in an object's inventory (the backpack): the party's for a pool member, which then
@@ -578,9 +531,7 @@ impl Functions<'_> {
         if self.is_made(item) {
             return None;
         }
-        // The size `ItemLocation::Remove` compares the count with (0x00761A70 to 0x00761A88).
-        let have = if infinite { i32::MAX } else { stack };
-        if n > 0 && n < have {
+        if let Removal::Part(n) = Removal::of(stack, infinite, n) {
             // The record's place is the stack's, found before the split (`FindItemLocationOrInvalid`, CALL 0x00761A42).
             let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
             let set = self.set_of(owner, item);
@@ -613,31 +564,6 @@ impl Functions<'_> {
         for item in moved {
             self.for_script_destroy_object(item, 0, now); // CALL EAX at 0x00762222
         }
-    }
-
-    /// `n` of an item as an item of its own (`0x00759740`, the copy the holder's `Backpack::Remove` 0x007619E0 splits off
-    /// a stack, its only caller 0x00761AAE; DAOLib dev/script_commands/stores.md, "The split"): an item whose infinite
-    /// flag (+0x650) is set gives ONE copy of size `n`, not clamped to the base item's StackSize and not chunked, the
-    /// original left untouched; otherwise only for 0 < n < the stack a copy is made and the original's stack lowered by
-    /// `n`, else None (the caller takes the whole item). The copy is [`Self::copy_from`]'s (0x007589D0, its size then set
-    /// to `n`); it is put where the original is, silently, for the caller to move on.
-    pub(crate) fn split_off(&mut self, item: u32, n: i32) -> Option<u32> {
-        let data = self.item(item)?;
-        let (keep, stack, holder) = (data.props.infinite, data.stack, data.owner);
-        if !keep && !(0 < n && n < stack) {
-            return None;
-        }
-        let id = self.copy_from(item)?; // 0x007597AE, 0x00759825
-        if let Some(c) = self.item_mut(id) {
-            c.stack = n;
-        }
-        if !keep && let Some(i) = self.item_mut(item) {
-            i.stack -= n;
-        }
-        if self.world.get(holder).is_some() {
-            self.put_in(holder, id);
-        }
-        Some(id)
     }
 
     /// A new item made a copy of `source`: `CCItem::CCItem_copy` (0x00756DA0, a new object of its own, its script variables
@@ -747,41 +673,6 @@ impl Functions<'_> {
     }
 }
 
-/// The arithmetic of [`Functions::recalculate_cost`] before the runes: `costs` are the (BaseCost, power) of the
-/// properties, none where the lists differ in length (the exe then skips the sum and the ammunition cut alike).
-fn cost_of(base_cost: i32, multiplier: f64, costs: Option<&[(i32, i32)]>, ammunition: bool) -> i32 {
-    let mut value = (f64::from(base_cost) * multiplier) as i32;
-    let Some(costs) = costs else { return value };
-    for &(base, power) in costs {
-        value = value.saturating_add(base.saturating_mul(power));
-    }
-    if ammunition && value > 0 {
-        value = ((f64::from(value) * AMMUNITION_COST_SCALE) as i32).max(1);
-    }
-    value
-}
-
-/// The share of its counted cost an ammunition item (bitm_base `Type` 7) keeps: the double at 0x00B1C4D8, read by the
-/// `FMUL`s at 0x00755609 and 0x00755628 of `CCItem::RecalculateCost` (0x00755430).
-const AMMUNITION_COST_SCALE: f64 = 0.33;
-
-/// The power read for an index past the end of an item's power list: the arrays' default element,
-/// `ECDynArray<Attribute<int>>::s_default` at 0x00C1D204 (read at 0x00755C0B, 0x00755C3F and 0x00755C5F), zero in the image.
-const DEFAULT_POWER: i32 = 0;
-
-/// 0x00755A70's property-list test: lists of the same size, each id of `this`'s (`a`, walked at 0x00755BF0) found in `other`'s
-/// (`b`, `IndexOf` CALL at 0x00755C15) with the same power; a power past the end of its list reads as the default element.
-fn same_properties(a: &crate::game::items::ItemProps, b: &crate::game::items::ItemProps) -> bool {
-    let power = |p: &crate::game::items::ItemProps, i: usize| p.powers.get(i).copied().unwrap_or(DEFAULT_POWER); // 0x00755C36
-    a.properties.len() == b.properties.len()
-        && a.properties.iter().enumerate().all(|(i, id)| {
-            b.properties
-                .iter()
-                .position(|o| o == id)
-                .is_some_and(|j| power(a, i) == power(b, j))
-        })
-}
-
 /// `ListItemLocation::ReAddItem` (0x007CA770): an item of a list location taken out whole (`ItemLocation::Remove` with count -1, the
 /// holder's vtable slot 0x8 at 0x007CA7CC) and added again (`Backpack::AddItem` 0x00761940, 0x007CA7DF), which finds it a new place,
 /// with the global flags or'd with 0x46 = no events, no alert, no new mark ([`NO_EVENTS`], [`NO_ALERT`], [`NO_NEW_MARK`]) and put
@@ -842,73 +733,6 @@ impl ListPlace {
     }
 }
 
-/// The item records and the base-item table (bitm_base) that the rules over items read: what `CanStack`, `CanMergeWith` and
-/// `IsStackable` look at.
-#[derive(Clone, Copy)]
-pub(crate) struct ItemRecords<'a> {
-    pub(crate) world: &'a World,
-    pub(crate) data: Option<&'a dyn Data>,
-}
-
-impl ItemRecords<'_> {
-    fn item(&self, id: u32) -> Option<&ItemData> {
-        self.world.get(id)?.item.as_ref()
-    }
-
-    /// bitm_base's StackSize of an item's base item; 0 where it has none.
-    pub(crate) fn max_stack(&self, item: u32) -> i32 {
-        let base = self.item(item).map(|i| i.base_item);
-        base.and_then(|base| self.data?.m2da_int(BITM_BASE, "StackSize", base, ""))
-            .unwrap_or(0)
-    }
-
-    /// Whether an item stacks (`IsStackable`, 0x00753C60): not the engine's made ammunition (item +0x5D0, registered as
-    /// DefaultAmmo), and its StackSize above 1.
-    pub(crate) fn stacks(&self, item: u32) -> bool {
-        self.item(item).is_some_and(|i| !i.made) && self.max_stack(item) > 1
-    }
-
-    /// `CCItem::CanStack` (0x00755CB0) on `this` with `arg`: both stack (0x00753C60), `arg`'s size is below its base
-    /// item's maximum (0x00753070, table 6's column 0x39974122: that it is `StackSize` is [I]), and `this` finds them
-    /// alike (CanMergeWith 0x00755A70, [`Self::can_merge_with`] says on what). It has no test of `this == arg`. `MergeStack`
-    /// (0x00755D10, `PUSH ESI` the stack in place, `MOV ECX, EBX` the arriving item), `ItemLocation::Add` (0x00762240),
-    /// `FindLocationFor` (0x007CA5E0) and `CanAdd` (0x007CA890) all call it with `this` the arriving item and `arg` the
-    /// stack in place.
-    pub(crate) fn can_stack(&self, this: u32, arg: u32) -> bool {
-        let (onto, item) = (this, arg);
-        if !self.stacks(item) || !self.stacks(onto) {
-            return false;
-        }
-        let Some(a) = self.item(item) else {
-            return false;
-        };
-        // `this` asks it of `arg` (`MOV ECX, EBX` this, `PUSH ESI` arg, 0x00755CE8-0x00755CEB).
-        self.can_merge_with(this, arg) && a.stack < self.max_stack(item)
-    }
-
-    /// `CCItem::CanMergeWith` (0x00755A70, `this` the arriving `item`, the argument `other`): the tag (+0xB8, an ordinal,
-    /// case-sensitive wstring compare), MaterialType (+0x4FC), the ability (+0x660), the trade state (+0x5C0), +0x5E0 (damaged),
-    /// +0x640 (indestructible), +0x630 (irremovable) and the property lists alike.
-    pub(crate) fn can_merge_with(&self, item: u32, other: u32) -> bool {
-        let (Some(a), Some(ao), Some(b), Some(bo)) = (
-            self.item(item),
-            self.world.get(item),
-            self.item(other),
-            self.world.get(other),
-        ) else {
-            return false;
-        };
-        bo.tag == ao.tag
-            && b.material == a.material
-            && b.ability == a.ability
-            && b.trade == a.trade
-            && b.damaged == a.damaged
-            && b.indestructible == a.indestructible
-            && b.irremovable == a.irremovable
-            && same_properties(&a.props, &b.props) // this's ids looked up in other's (0x00755C1F)
-    }
-}
-
 /// Which of an `Inventory`'s three locations holds an item (`Inventory::FindLocationFor` 0x0073F710): a plot item (+0x2C4
 /// set, 0x0073F714) the PlotItems (+0x18), else copper (0x0073F739) the Money (+0x28), any other the Backpack (+0x8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -954,6 +778,11 @@ impl<'a> ListItemLocation<'a> {
         Self { records, entries }
     }
 
+    /// The list's entries in order, for the merge's walk ([`Functions::merge_onto`]).
+    pub(super) fn entries(self) -> Vec<u32> {
+        self.entries
+    }
+
     /// `ListItemLocation::FindLocationFor` (0x007CA5E0), `this` the list: walking it in order, the first entry that matches
     /// decides. A stackable item (0x00753C60) asks `CanStack` of each with itself as `this` and the entry pushed (0x007CA618,
     /// the call 0x007CA61A), any other asks `CanMergeWith` (0x007CA63C) and takes the entry's `StackingGroupID`; no entry is
@@ -996,85 +825,10 @@ impl Functions<'_> {
     /// walking the list; here the search answers for it, the item's own entry not excluded (an in-pack item answers for itself,
     /// as in `CanAdd`, 0x007CA900).
     pub(crate) fn find_location_for_or_invalid(&self, to: u32, item: u32) -> Option<u32> {
-        match ListItemLocation::of(
-            ItemRecords {
-                world: self.world,
-                data: self.data,
-            },
-            to,
-            item,
-        )
-        .find_location_for(item)
-        {
+        match ListItemLocation::of(self.records(), to, item).find_location_for(item) {
             ListPlace::Stack(entry) => Some(entry),
             ListPlace::Before { .. } | ListPlace::End { .. } => None,
         }
-    }
-
-    fn can_stack(&self, this: u32, arg: u32) -> bool {
-        ItemRecords {
-            world: self.world,
-            data: self.data,
-        }
-        .can_stack(this, arg)
-    }
-
-    /// The merge of `ItemLocation::Add` (0x00762240), each stack of `to`'s backpack in turn through `MergeStack`
-    /// (0x00755D10): an infinite stack takes the item whole and stays as it was; one the sum fits takes it whole; any other
-    /// is filled to its maximum and the walk goes on with what is left on the item. Answers whether the item is used up;
-    /// if not it is placed with what is left.
-    pub(crate) fn merge_onto_stacks(&mut self, to: u32, item: u32) -> bool {
-        self.merge_onto(to, item).is_some()
-    }
-
-    /// [`Self::merge_onto_stacks`]'s walk, answering the stack that took the last of the item (the move's item, +0x1C, set
-    /// to it at 0x00762356 and 0x007624B2), none where the item is not used up.
-    fn merge_onto(&mut self, to: u32, item: u32) -> Option<u32> {
-        // Flag bit 0 (`g_inventoryFlags & 1`, 0x0076231D) skips every merge: straight to placement.
-        if self.world.inventory_flags & NO_MERGE != 0 {
-            return None;
-        }
-        // The walk is the location's own iterator (`ItemIteratorHandle` 0x007641D0 on `this` at 0x007623F9): in an `Inventory`
-        // the list of the item's kind alone (`Inventory::FindLocationFor` 0x0073F710 picks the location `Add` runs on), so an
-        // item never merges onto a plot item's stack, nor a plot item onto a backpack one's.
-        let entries = ListItemLocation::of(
-            ItemRecords {
-                world: self.world,
-                data: self.data,
-            },
-            to,
-            item,
-        )
-        .entries;
-        for onto in entries {
-            // `Add`'s walk of the location's iterator skips the stack whose index is the item's own slot attribute
-            // (+4, 0x00762240's loop): an item already in the list is never merged onto itself. `CanStack`
-            // (0x00755CB0) has no such test, so it is here, where the exe has it; the item is its own cell.
-            // `Add` (0x00762476..0x00762478) and `MergeStack` (0x00755D1C..0x00755D1F) alike call `CanStack` on the
-            // arriving item with the stack in place pushed: the size below its maximum is the stack's, so a full stack
-            // is passed over and a full arriving item still merges onto one with room.
-            if onto == item || !self.can_stack(item, onto) {
-                continue;
-            }
-            let (Some(there), Some(arriving)) = (self.item(onto), self.item(item)) else {
-                continue;
-            };
-            if there.props.infinite {
-                return Some(onto);
-            }
-            let most = self.max_stack(onto);
-            let sum = there.stack + arriving.stack;
-            if let Some(i) = self.item_mut(onto) {
-                i.stack = sum.min(most);
-            }
-            if sum <= most {
-                return Some(onto);
-            }
-            if let Some(i) = self.item_mut(item) {
-                i.stack = sum - most;
-            }
-        }
-        None
     }
 
     /// The destination's `CanAdd` (the wrapper 0x007611A0 over `Backpack::CanAdd` 0x007CA890, under the `Inventory`'s
@@ -1095,74 +849,16 @@ impl Functions<'_> {
             || (self.world.backpack_entries(to) as i32) < max
     }
 
-    /// INVENTORY_ADDED or INVENTORY_REMOVED to an inventory's owner, as `RaiseItemAdded` 0x00763100 and
-    /// `RaiseItemRemoved` 0x00763240 raise them: none under the global flag 0x2, for made ammunition (item +0x5D0,
-    /// DefaultAmmo), or to an owner that has switched the event off (the gate 0x00698490); object 0 the item, int 0 1
-    /// where the flag 0x400 delivers it at once (as the engine's `DeliverNow`, 0x0064AD80, does) and 0 where it is
-    /// queued. The queued one goes through `AIMaster::AddEventDeltaTime(0, 0, owner, owner, 10)` (0x007631EC for ADDED),
-    /// due now but delivered only by `AIMaster::Update`'s drain, so it waits while the world is held
-    /// ([`World::queue_delayed`](crate::world::World::queue_delayed)). REMOVED also writes bit 5 of the global flags into
-    /// the event's flag 0 (`SetFlag(0, flags >> 5 & 1)`, 0x00763301..0x00763311); [`EventData`] has no flag list, so the
-    /// event made here does not carry it.
-    pub(crate) fn inventory_event(&mut self, kind: i32, owner: u32, item: u32) {
-        let flags = self.world.inventory_flags;
-        if flags & NO_EVENTS != 0 || self.is_made(item) {
-            return;
-        }
-        // `CCCreature::OnItemRemoved` (0x006A2FA0) and the possessor's slot 7 for an add (0x006A2EE0) switch the event off
-        // for a creature outside the party.
-        let told = if kind == EVENT_INVENTORY_REMOVED {
-            crate::world::creature::item_events::raises_item_removed(self.world, owner)
-        } else {
-            crate::world::creature::item_events::raises_item_added(self.world, owner)
-        };
-        if !told {
-            return;
-        }
-        let now = flags & DELIVER_NOW != 0;
-        for owner in self.world.inventory_recipients(owner) {
-            if self.world.get(owner).is_none() || gated(self.world, owner, kind) {
-                continue;
-            }
-            let mut e = EventData::new(kind);
-            e.creator = owner;
-            e.target = owner;
-            e.objects = vec![item];
-            e.ints = vec![i32::from(now)];
-            if now {
-                if let Err(error) = self.run_on_object(owner, e) {
-                    self.log.push(format!("event {kind} of {owner}: {error}"));
-                }
-            } else {
-                let at = self.world.now;
-                self.world.queue_delayed(Queued {
-                    at,
-                    event: e,
-                    script: None,
-                });
-            }
-        }
-    }
-
-    /// One item taken off whoever holds it (`ForScript_RemoveItem` 0x00762100 and the holder's `Remove` 0x007619E0):
-    /// out of its slot or backpack, UNEQUIP where it was worn, INVENTORY_REMOVED to the holder's owner, then, from a
-    /// placeable, `CCPlaceable::OnItemRemoved` (0x0074FC60): the party forgets the item as stored (`ForgetStoredItem`
-    /// 0x00636250, so a restore's move out of the chest ends its entry) and the emptied-container check. The item is left with no
-    /// holder, for the caller to place or destroy. Answers the holder; nothing is done for an item held by no one.
+    /// One item taken off whoever holds it (`ForScript_RemoveItem` 0x00762100 and the holder's `Remove` 0x007619E0): out of
+    /// its slot or backpack, UNEQUIP where it was worn, then the owner told ([`Self::tell_owner_removed`]). The item is left
+    /// with no holder, for the caller to place or destroy. Answers the holder; nothing is done for an item held by no one.
     pub(crate) fn take_item(&mut self, item: u32) -> u32 {
         if self.item(item).is_none_or(|i| i.owner == OBJECT_INVALID) {
             return OBJECT_INVALID;
         }
         let (from, slot, set) = self.detach(item);
         self.equipment_on_item_removed(from, item, slot, set);
-        self.inventory_event(EVENT_INVENTORY_REMOVED, from, item);
-        // The party's OnItemRemoved (0x00631470) raises the events first (CALL 0x006314A9) and only then takes the ability
-        // from the members, so a REMOVED handler run at once still sees it.
-        forget_party_item_ability(self.world, from, item); // CALL 0x006314C4
-        if self.world.get(from).is_some_and(|o| o.kind == ObjectType::Placeable) {
-            crate::game::party::stored_items::forget_stored_item(self.world, item);
-        }
-        self.emptied(from);
+        self.tell_owner_removed(from, item);
         from
     }
 
@@ -1244,112 +940,83 @@ impl Functions<'_> {
         out
     }
 
-    /// The add of one item with no holder into `to` (`Inventory::Add` 0x00740950 and `Backpack::Add` 0x00762240):
-    /// copper into the party's Inventory (the party object's, or a pool member's, which is the same) is added whole to
-    /// the party's purse and the item deleted, with no INVENTORY_ADDED (the branch 0x00740A01-0x00740A56 makes no call
-    /// to 0x00763390, ItemPossessor::OnItemAdded, which raises it; DAOLib dev/ITEMS.md,
-    /// "Copper made by it"; the absence of the raise is [I]); an item merging whole onto stacks is gone the same way,
-    /// the owner's OnItemAdded told of the stack that took the last of it (0x00762589: the event's item, the party's
-    /// newly-acquired mark and ability are that stack's; what does not fit is placed, unless the list has no room for one
-    /// more entry: the rest is then refused, left in no holder, and the owner told nothing); a recipe into an Inventory is
-    /// learnt and deleted (`learn_recipe`); else it is placed, the event raised. Answers whether an item was placed or
-    /// merged (true), false when it was consumed as money or a recipe, or its rest refused.
+    /// The add of one item with no holder into `to` (`Inventory::Add` 0x00740950, then `ItemLocation::Add` 0x00762240), in
+    /// the exe's order:
+    /// 1. an `Inventory` routes first: a recipe is learnt and deleted ([`Self::learn_recipe`]); copper that is not a plot
+    ///    item, into the party's inventory, is added whole to the party's money and deleted (0x00740A01-0x00740A56). Neither
+    ///    branch reaches the owner: no event, no notice;
+    /// 2. the item is merged onto the stacks of its list ([`Self::merge_onto`]). Merged whole, it is destroyed (its slot
+    ///    0x198 at 0x00762354 and 0x007624B0) and the owner is told of the stack that took the last of it (0x00762589);
+    /// 3. merged in part, the rest is tried again at a place found anew (`TryAddItem` 0x00762010, CALL at 0x007623A4), so
+    ///    the room is asked again ([`Self::can_add`]): a list with no room refuses the rest, which is left in no place, and
+    ///    the owner is told nothing (the jump to 0x007625AD);
+    /// 4. otherwise it is placed where the list's `FindLocationFor` says (`ListItemLocation::InsertItem` 0x007CAC30: before
+    ///    the entry it is alike, or at the end), taking that place's stacking group;
+    /// 5. the owner is told ([`Self::tell_owner_added`]).
+    ///
+    /// Answers whether the item is now in the place, itself or in a stack (true); false when it was consumed as money or a
+    /// recipe, or its rest refused.
     ///
     /// Of `ItemLocation::Add` not here: the occupant put out of a slot (0x007624EB to 0x00762539) is the equipment's
-    /// (`Self::displace`), a list inserts; the refused rest is also pushed on the move's list of items left over (+0x20,
-    /// `TryAddItem` 0x007620D7), which is the callers' to read; the room asked for a plot item's or copper's rest is the
-    /// backpack's exemption (`Self::can_add`), their own lists' limit (+0x28) not being kept.
+    /// ([`Self::equip`]); the refused rest pushed on the move's list of items left over (+0x20, `TryAddItem` 0x007620D7) is
+    /// the callers' to read; the room asked for a plot item's or copper's rest is the backpack's exemption, their own lists'
+    /// limit (+0x28) not being kept.
     pub(crate) fn add_item(&mut self, item: u32, to: u32) -> bool {
-        if self.learn_recipe(item, to) {
+        if self.learn_recipe(item, to) || self.add_to_money(item, to) {
             return false;
         }
         let stack = self.item(item).map_or(0, |i| i.stack);
-        // A plot item (+0x2C4 set, the JZ at 0x007409CA not taken) is added through the PlotItems (Inventory +0x18, its slot 4
-        // as the Backpack's) before the copper test, so plot copper is kept as an item, not put in the purse.
-        let copper = self.item(item).is_some_and(|i| i.base_item == COPPER && !i.plot);
-        let party = self.world.party();
-        if copper && self.world.pack_of(to) == party {
-            self.world.purse_add(party, stack);
+        if let Some(stack) = self.merge_onto(to, item) {
             self.world.destroy(item);
-            return false;
+            self.tell_owner_added(to, stack);
+            return true;
         }
-        let merged = self.merge_onto(to, item);
-        let consumed = merged.is_some();
-        // What is left of an item merged in part goes back through `TryAddItem` (0x00762010, the CALL at 0x007623A4 with the
-        // place found anew at 0x00762379, never the filled stack's own: `ListItemLocation::SameKey` 0x007CA5C0 at 0x0076238B),
-        // whose `CanAddChecked` (0x007611A0) is asked again, now with no stack to take it: a list with no room refuses the
-        // rest, and the add answers that refusal (the jump to 0x007625AD) without reaching its tail, the owner told nothing.
-        let merged_in_part = !consumed && self.item(item).is_some_and(|i| i.stack != stack);
+        let merged_in_part = self.item(item).is_some_and(|i| i.stack != stack);
         if merged_in_part && !self.can_add(to, item) {
             return false;
         }
-        // What the owner's OnItemAdded is told of (the move's item, pushed at 0x00762589): the item placed, or the stack
-        // that took the last of an item merged whole, which is destroyed before the owner is told (its slot 0x198 at
-        // 0x00762354 and 0x007624B0).
-        let told = merged.unwrap_or(item);
-        if consumed {
-            self.world.destroy(item);
-        }
-        let mut placed = false;
-        if !consumed {
-            // Placed at `FindLocationFor`'s index through the list's slot 0x38 (`ListItemLocation::InsertItem` 0x007CAC30: the
-            // array's InsertAt at the location's index, then the item's StackingGroupID, +0x600, set to the location's second word).
-            let place = ListItemLocation::of(
-                ItemRecords {
-                    world: self.world,
-                    data: self.data,
-                },
-                to,
-                item,
-            )
-            .find_location_for(item);
-            let held = self.world.backpack(to).contains(&item);
-            placed = self.place_in(to, item);
-            if !held {
-                let holder = self.world.pack_of(to);
-                if let Some(o) = self.world.get_mut(holder) {
-                    place.insert_item(&mut o.inventory, item);
-                }
-            }
-            let group = place.group(|e| self.item(e).map_or(0.0, |i| i.props.stacking_group));
-            if let Some(i) = self.item_mut(item) {
-                i.props.stacking_group = group;
-            }
-        }
-        self.inventory_event(EVENT_INVENTORY_ADDED, to, told);
-        // `CCParty`'s OnItemAdded, after the party's own raise (CALL 0x006313AA): the backpack's entries (0x00761220) not
-        // below its limit (+0x28, the JL at 0x006313D8) mark the pack full (0x006313DA), whatever the global flags.
-        if self.world.pack_of(to) == party && self.world.backpack_entries(party) as i32 >= self.world.max_slots(party) {
-            self.world.party_state.inventory_full = true;
-        }
-        self.placeable_on_item_added(to);
-        // The party's OnItemAdded marks the item it is told of newly acquired unless the flags hold 0x40 (the JNZ at
-        // 0x00631435, the item's +0x620 set at 0x00631448): the item placed, or the stack a merged one went onto.
-        if self.world.inventory_flags & NO_NEW_MARK == 0
-            && self.world.pack_of(to) == party
-            && let Some(i) = self.item_mut(told)
-        {
-            i.newly_acquired = true;
-        }
-        // Into the party's inventory (a pool member's, which is the party's): `CCParty`'s OnItemAdded (0x006313A0, its
-        // possessor's slot 7; DAOLib dev/ITEMS.md) raises the "Items received" alert after INVENTORY_ADDED unless the
-        // global flags hold 0x2 or 0x4 (the 0x4 test inside the 0x2 branch, 0x006313E8), and 0x00629620 makes it only
-        // outside the loading mode (GM_LOADING 9) and when none is up (0x00628500(3)). A merge onto a stack goes
-        // through the same slot (`ItemLocation::Add`'s tail 0x00762558, reached from both merges).
-        if self.world.inventory_flags & (NO_EVENTS | NO_ALERT) == 0
-            && self.world.pack_of(to) == party
-            && self.world.game_mode_controller.mode() != GameMode::Loading
-        {
-            self.world.interface.items_alert = true;
-        }
-        // Last, the party's OnItemAdded gives the pool the item's ability (`AddItemAbilityToMembers`, CALL 0x00631460, after
-        // the events, the alert and the newly-acquired mark): an INVENTORY_ADDED delivered at once runs before the pool has
-        // it, and the controlled creature's INVENTORY_ADDED is queued before its ABILITY_ACQUIRED. For a merged item it is
-        // the stack's ability that is given, which the pool has unless the hero has no source of it for the stack's tag.
-        if (placed || consumed) && self.world.pack_of(to) == party {
-            crate::game::party::item_abilities::on_item_added(self.world, told);
-        }
+        self.place_in_list(to, item);
+        self.tell_owner_added(to, item);
         true
+    }
+
+    /// `Inventory::Add`'s money branch (0x00740A01-0x00740A56): copper that is not a plot item (a plot item goes to the plot
+    /// items first, the JZ at 0x007409CA, so plot copper stays an item) into the party's inventory raises the party's money by
+    /// its stack and is deleted. Whether it was.
+    fn add_to_money(&mut self, item: u32, to: u32) -> bool {
+        let party = self.world.party();
+        let Some(stack) = self
+            .item(item)
+            .filter(|i| i.base_item == COPPER && !i.plot)
+            .map(|i| i.stack)
+        else {
+            return false;
+        };
+        if self.world.pack_of(to) != party {
+            return false;
+        }
+        self.world.purse_add(party, stack);
+        self.world.destroy(item);
+        true
+    }
+
+    /// An item put in the list of `to` where the list's `FindLocationFor` places it (`ListItemLocation::InsertItem`
+    /// 0x007CAC30: the array's InsertAt at the place's index, then the item's StackingGroupID, +0x600, set to the place's
+    /// second word).
+    fn place_in_list(&mut self, to: u32, item: u32) {
+        let place = ListItemLocation::of(self.records(), to, item).find_location_for(item);
+        let held = self.world.backpack(to).contains(&item);
+        self.place_in(to, item);
+        if !held {
+            let holder = self.world.pack_of(to);
+            if let Some(o) = self.world.get_mut(holder) {
+                place.insert_item(&mut o.inventory, item);
+            }
+        }
+        let group = place.group(|e| self.item(e).map_or(0.0, |i| i.props.stacking_group));
+        if let Some(i) = self.item_mut(item) {
+            i.props.stacking_group = group;
+        }
     }
 
     /// `Inventory::Add`'s recipe branch (0x00740950, 0x00740A5E to 0x00740A80; DAOLib dev/ITEMS.md): an item not plot
@@ -1388,827 +1055,13 @@ impl Functions<'_> {
 }
 
 #[cfg(test)]
-mod cost_tests {
-    use super::cost_of;
-
-    #[test]
-    fn a_cost_follows_the_exes_arithmetic() {
-        // DAOLib dev/ITEMS.md's check: Cost 3000, Drakeskin x18, one property of BaseCost 2500 at power 5.
-        assert_eq!(cost_of(3000, 18.0, Some(&[(2500, 5)]), false), 66500);
-        // 34 arrows in a save: 4000 x 0.33 = 1320; the stack is no factor. A cheap arrow is worth at least 1.
-        assert_eq!(cost_of(0, 1.0, Some(&[(4000, 1)]), true), 1320);
-        assert_eq!(cost_of(1, 1.0, Some(&[]), true), 1);
-        assert_eq!(cost_of(0, 1.0, Some(&[]), true), 0);
-        // Lists of different lengths: the cost and the material alone.
-        assert_eq!(cost_of(10, 2.0, None, true), 20);
-    }
-}
-
-#[cfg(test)]
-mod recalculate_cost_tests {
-    use super::*;
-    use crate::game::items::ItemTemplate;
-    use crate::game::items::equipment::TYPE_AMMO;
-    use std::collections::HashMap;
-
-    /// Fixture: a base item of bitm_base Type 7, ammunition.
-    const ARROWS: i32 = 27;
-    /// Fixture: a base item of a melee weapon's Type.
-    const SWORD: i32 = 2;
-    /// Fixture: a material type.
-    const MATERIAL: i32 = 60;
-    /// Fixture: a property id with a BaseCost.
-    const PROP_A: i32 = 4;
-    /// Fixture: a property id without one.
-    const PROP_B: i32 = 9;
-
-    #[derive(Default)]
-    struct Tables {
-        ints: HashMap<(i32, &'static str, i32), i32>,
-        floats: HashMap<(i32, &'static str, i32), f32>,
-    }
-
-    impl Data for Tables {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            self.ints
-                .iter()
-                .find(|((t, c, r), _)| *t == table && c.eq_ignore_ascii_case(column) && *r == row)
-                .map(|(_, v)| *v)
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            self.floats
-                .iter()
-                .find(|((t, c, r), _)| *t == table && c.eq_ignore_ascii_case(column) && *r == row)
-                .map(|(_, v)| *v)
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
-
-    impl Tables {
-        /// bitm_base Types for the arrows (ammunition) and the sword (a melee weapon, 2); itemprps BaseCost 20 for
-        /// PROP_A and none for PROP_B.
-        fn new() -> Self {
-            let mut t = Tables::default();
-            t.ints.insert((BITM_BASE, "Type", ARROWS), TYPE_AMMO);
-            t.ints.insert((BITM_BASE, "Type", SWORD), 2);
-            t.ints.insert((ITEM_PROPERTIES, "BaseCost", PROP_A), 20);
-            t
-        }
-    }
-
-    struct Spec<'a> {
-        base: i32,
-        cost: i32,
-        properties: &'a [i32],
-        powers: &'a [i32],
-        runes: &'a [u32],
-    }
-
-    impl Default for Spec<'_> {
-        fn default() -> Self {
-            Spec {
-                base: SWORD,
-                cost: 0,
-                properties: &[],
-                powers: &[],
-                runes: &[],
-            }
-        }
-    }
-
-    fn add_item(w: &mut World, s: &Spec<'_>) -> u32 {
-        let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
-        let mut data = ItemData::of(&ItemTemplate::default());
-        data.base_item = s.base;
-        data.base_cost = s.cost;
-        data.material = MATERIAL;
-        data.props.properties = s.properties.to_vec();
-        data.props.powers = s.powers.to_vec();
-        data.runes = s.runes.to_vec();
-        w.get_mut(id).unwrap().item = Some(data);
-        id
-    }
-
-    /// The item's Cost after `recalculate_cost`.
-    fn cost(w: &mut World, data: &Tables, item: u32) -> i32 {
-        let mut f = Functions::new(w);
-        f.data = Some(data);
-        f.recalculate_cost(item);
-        f.item(item).unwrap().value
-    }
-
-    fn cost_of_spec(data: &Tables, s: &Spec<'_>) -> i32 {
-        let mut w = World::default();
-        let item = add_item(&mut w, s);
-        cost(&mut w, data, item)
-    }
-
-    /// The base cost times the materialrules CostMultiplier of the row materialtypes' Material names, truncated
-    /// (0x007554AC-0x007554D1).
-    #[test]
-    fn a_cost_is_the_base_cost_times_the_materials_multiplier_truncated() {
-        let mut data = Tables::new();
-        data.ints.insert((MATERIAL_TYPES, "Material", MATERIAL), 5);
-        data.floats.insert((MATERIAL_RULES, "CostMultiplier", 5), 2.5);
-        data.floats.insert((MATERIAL_RULES, "CostMultiplier", 1), 7.0);
-        let s = Spec {
-            cost: 101,
-            ..Spec::default()
-        };
-        assert_eq!(cost_of_spec(&data, &s), 252);
-    }
-
-    /// No Material for the material: materialrules row 1 (0x00755443); no CostMultiplier: 1.0 (0x00755433).
-    #[test]
-    fn a_missing_material_reads_row_1_and_a_missing_multiplier_reads_1() {
-        let mut data = Tables::new();
-        data.floats.insert((MATERIAL_RULES, "CostMultiplier", 1), 3.0);
-        let s = Spec {
-            cost: 10,
-            ..Spec::default()
-        };
-        assert_eq!(cost_of_spec(&data, &s), 30);
-        let data = Tables::new();
-        assert_eq!(cost_of_spec(&data, &s), 10);
-    }
-
-    /// With as many powers as properties, each property's itemprps BaseCost times its power is added; one with no
-    /// BaseCost adds nothing (0x0075552C-0x007555D5).
-    #[test]
-    fn each_propertys_base_cost_times_its_power_is_added() {
-        let data = Tables::new();
-        let s = Spec {
-            cost: 10,
-            properties: &[PROP_A, PROP_B, PROP_A],
-            powers: &[3, 5, 2],
-            ..Spec::default()
-        };
-        assert_eq!(cost_of_spec(&data, &s), 10 + 20 * 3 + 20 * 2);
-    }
-
-    /// Lists of different lengths: no property is counted and ammunition is not cut (0x00755526 to 0x00755644).
-    #[test]
-    fn lists_of_different_lengths_skip_the_properties_and_the_ammunition_cut() {
-        let data = Tables::new();
-        let s = Spec {
-            base: ARROWS,
-            cost: 100,
-            properties: &[PROP_A],
-            powers: &[],
-            ..Spec::default()
-        };
-        assert_eq!(cost_of_spec(&data, &s), 100);
-    }
-
-    /// Ammunition with a positive sum keeps 0.33 of it, truncated, at least 1 (0x007555E3-0x00755642).
-    #[test]
-    fn ammunition_keeps_a_third_of_a_positive_sum_at_least_1() {
-        let data = Tables::new();
-        let arrows = |cost, properties: &'static [i32], powers: &'static [i32]| Spec {
-            base: ARROWS,
-            cost,
-            properties,
-            powers,
-            ..Spec::default()
-        };
-        assert_eq!(cost_of_spec(&data, &arrows(100, &[], &[])), 33);
-        assert_eq!(cost_of_spec(&data, &arrows(80, &[PROP_A], &[1])), 33);
-        assert_eq!(cost_of_spec(&data, &arrows(2, &[], &[])), 1);
-    }
-
-    /// An ammunition sum of 0 or less is kept as it is (`JLE` at 0x007555F8).
-    #[test]
-    fn ammunition_with_no_positive_sum_is_not_cut() {
-        let data = Tables::new();
-        for cost in [0, -9] {
-            let s = Spec {
-                base: ARROWS,
-                cost,
-                ..Spec::default()
-            };
-            assert_eq!(cost_of_spec(&data, &s), cost);
-        }
-    }
-
-    /// An item not of Type 7 keeps its whole sum (`JNZ` at 0x007555ED).
-    #[test]
-    fn an_item_not_ammunition_is_not_cut() {
-        let data = Tables::new();
-        let s = Spec {
-            cost: 100,
-            ..Spec::default()
-        };
-        assert_eq!(cost_of_spec(&data, &s), 100);
-    }
-
-    /// Each rune in a slot adds its own Cost; an empty slot (-1) and a rune that no longer exists add nothing
-    /// (0x0075568F, 0x007556A2).
-    #[test]
-    fn each_existing_runes_cost_is_added() {
-        let data = Tables::new();
-        let mut w = World::default();
-        let rune = add_item(&mut w, &Spec::default());
-        w.get_mut(rune).unwrap().item.as_mut().unwrap().value = 7;
-        let gone = add_item(&mut w, &Spec::default());
-        w.get_mut(gone).unwrap().item.as_mut().unwrap().value = 1000;
-        w.destroy(gone);
-        let item = add_item(
-            &mut w,
-            &Spec {
-                cost: 10,
-                runes: &[OBJECT_INVALID, rune, gone],
-                ..Spec::default()
-            },
-        );
-        assert_eq!(cost(&mut w, &data, item), 17);
-    }
-
-    /// The runes are added after the ammunition cut, so they are not cut (0x00755644 after 0x00755642).
-    #[test]
-    fn a_runes_cost_is_added_after_the_ammunition_cut() {
-        let data = Tables::new();
-        let mut w = World::default();
-        let rune = add_item(&mut w, &Spec::default());
-        w.get_mut(rune).unwrap().item.as_mut().unwrap().value = 50;
-        let item = add_item(
-            &mut w,
-            &Spec {
-                base: ARROWS,
-                cost: 100,
-                runes: &[rune],
-                ..Spec::default()
-            },
-        );
-        assert_eq!(cost(&mut w, &data, item), 33 + 50);
-    }
-
-    /// Lists of different lengths skip the properties and the cut, not the runes (`JNZ` at 0x00755526 lands on the
-    /// runes' loop at 0x00755644).
-    #[test]
-    fn a_runes_cost_is_added_where_the_lists_differ_in_length() {
-        let data = Tables::new();
-        let mut w = World::default();
-        let rune = add_item(&mut w, &Spec::default());
-        w.get_mut(rune).unwrap().item.as_mut().unwrap().value = 50;
-        let item = add_item(
-            &mut w,
-            &Spec {
-                base: ARROWS,
-                cost: 100,
-                properties: &[PROP_A],
-                powers: &[],
-                runes: &[rune],
-            },
-        );
-        assert_eq!(cost(&mut w, &data, item), 100 + 50);
-    }
-}
-
-#[cfg(test)]
-mod merge_tests {
-    use super::*;
-    use crate::game::items::ItemTemplate;
-
-    /// Fixture: one property id.
-    const PROP_A: i32 = 4;
-    /// Fixture: another property id.
-    const PROP_B: i32 = 9;
-    /// Fixture: a property's power.
-    const POWER: i32 = 3;
-    /// Fixture: a base item that stacks.
-    const STACKING: i32 = 2;
-    /// Fixture: `STACKING`'s bitm_base StackSize.
-    const STACK_SIZE: i32 = 99;
-
-    /// bitm_base where `STACKING` alone stacks.
-    struct Stacks;
-
-    impl Data for Stacks {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == BITM_BASE && column.eq_ignore_ascii_case("StackSize")).then_some(if row == STACKING {
-                STACK_SIZE
-            } else {
-                1
-            })
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
-
-    /// A world with two items alike from the same template, both tagged "gem": (world, this, other).
-    fn pair() -> (World, u32, u32) {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let [a, b] = [0; 2].map(|_| {
-            let i = w.add(ObjectType::Item, "gem", "gem", area, Vec3::ZERO);
-            w.get_mut(i).unwrap().item = Some(ItemData::of(&ItemTemplate::default()));
-            i
-        });
-        (w, a, b)
-    }
-
-    fn data(w: &mut World, i: u32) -> &mut ItemData {
-        w.get_mut(i).unwrap().item.as_mut().unwrap()
-    }
-
-    fn set_props(w: &mut World, i: u32, properties: &[i32], powers: &[i32]) {
-        let props = &mut data(w, i).props;
-        props.properties = properties.to_vec();
-        props.powers = powers.to_vec();
-    }
-
-    fn merges(w: &World, this: u32, other: u32) -> bool {
-        ItemRecords { world: w, data: None }.can_merge_with(this, other)
-    }
-
-    /// Items alike in every compared field, with no properties, merge: the answer is 1 from 0x00755BA5 and the walk does
-    /// not run (0x00755BE3).
-    #[test]
-    fn can_merge_with_0x00755a70_merges_alike_items_with_no_properties() {
-        let (w, a, b) = pair();
-        assert!(merges(&w, a, b));
-        assert!(merges(&w, b, a));
-    }
-
-    /// The tags are compared exactly, case and all (the wstring `operator==` at 0x00755A89).
-    #[test]
-    fn can_merge_with_0x00755a70_needs_the_same_tag_case_and_all() {
-        let (mut w, a, b) = pair();
-        w.get_mut(b).unwrap().tag = "Gem".into();
-        assert!(!merges(&w, a, b));
-        w.get_mut(b).unwrap().tag = "ring".into();
-        assert!(!merges(&w, a, b));
-    }
-
-    /// MaterialType (+0x4FC) must be the same (0x00755AAE).
-    #[test]
-    fn can_merge_with_0x00755a70_needs_the_same_material() {
-        let (mut w, a, b) = pair();
-        data(&mut w, b).material += 1;
-        assert!(!merges(&w, a, b));
-    }
-
-    /// The ability (+0x660) must be the same (0x00755ACE).
-    #[test]
-    fn can_merge_with_0x00755a70_needs_the_same_ability() {
-        let (mut w, a, b) = pair();
-        data(&mut w, b).ability += 1;
-        assert!(!merges(&w, a, b));
-    }
-
-    /// The trade state (+0x5C0) must be the same (0x00755AEA).
-    #[test]
-    fn can_merge_with_0x00755a70_needs_the_same_trade_state() {
-        let (mut w, a, b) = pair();
-        data(&mut w, b).trade += 1;
-        assert!(!merges(&w, a, b));
-    }
-
-    /// The damaged state (+0x5E0) must be the same (0x00755B06).
-    #[test]
-    fn can_merge_with_0x00755a70_needs_the_same_damaged_state() {
-        let (mut w, a, b) = pair();
-        let d = data(&mut w, b);
-        d.damaged = !d.damaged;
-        assert!(!merges(&w, a, b));
-    }
-
-    /// The indestructible flag (+0x640) must be the same (0x00755B22).
-    #[test]
-    fn can_merge_with_0x00755a70_needs_the_same_indestructible_flag() {
-        let (mut w, a, b) = pair();
-        let d = data(&mut w, b);
-        d.indestructible = !d.indestructible;
-        assert!(!merges(&w, a, b));
-    }
-
-    /// The irremovable flag (+0x630) must be the same (0x00755B3E).
-    #[test]
-    fn can_merge_with_0x00755a70_needs_the_same_irremovable_flag() {
-        let (mut w, a, b) = pair();
-        let d = data(&mut w, b);
-        d.irremovable = !d.irremovable;
-        assert!(!merges(&w, a, b));
-    }
-
-    /// Property lists of different lengths do not merge (0x00755B99), even where every id of the shorter is in the longer.
-    #[test]
-    fn can_merge_with_0x00755a70_needs_property_lists_of_the_same_length() {
-        let (mut w, a, b) = pair();
-        set_props(&mut w, a, &[PROP_A], &[POWER]);
-        set_props(&mut w, b, &[PROP_A, PROP_B], &[POWER, POWER]);
-        assert!(!merges(&w, a, b));
-        assert!(!merges(&w, b, a));
-    }
-
-    /// An id of `this`'s not in `other`'s list fails the merge (`IndexOf` -1, 0x00755C1F); the same ids in another order,
-    /// each with its power, merge.
-    #[test]
-    fn can_merge_with_0x00755a70_finds_each_id_in_the_others_list_in_any_order() {
-        let (mut w, a, b) = pair();
-        set_props(&mut w, a, &[PROP_A, PROP_B], &[POWER, POWER + 1]);
-        set_props(&mut w, b, &[PROP_B, PROP_A], &[POWER + 1, POWER]);
-        assert!(merges(&w, a, b));
-        set_props(&mut w, b, &[PROP_B, PROP_B], &[POWER + 1, POWER + 1]);
-        assert!(!merges(&w, a, b));
-    }
-
-    /// An id found must have the same power: `this`'s at its own index, `other`'s at the index found (0x00755C66).
-    #[test]
-    fn can_merge_with_0x00755a70_needs_each_found_id_to_have_the_same_power() {
-        let (mut w, a, b) = pair();
-        set_props(&mut w, a, &[PROP_A, PROP_B], &[POWER, POWER]);
-        set_props(&mut w, b, &[PROP_B, PROP_A], &[POWER, POWER + 1]);
-        assert!(!merges(&w, a, b));
-    }
-
-    /// The walk is over `this`'s ids, each looked up at its first place in `other`'s (0x00755C15): with an id repeated on
-    /// one side the answer depends on which item asks.
-    #[test]
-    fn can_merge_with_0x00755a70_walks_this_and_looks_up_the_first_match_in_other() {
-        let (mut w, a, b) = pair();
-        set_props(&mut w, a, &[PROP_A, PROP_A], &[POWER, POWER]);
-        set_props(&mut w, b, &[PROP_A, PROP_B], &[POWER, POWER]);
-        assert!(merges(&w, a, b));
-        assert!(!merges(&w, b, a));
-        // The first A in `other`'s list decides: a later A with `this`'s power does not help.
-        set_props(&mut w, a, &[PROP_A, PROP_B], &[POWER, POWER]);
-        set_props(&mut w, b, &[PROP_A, PROP_A], &[POWER + 1, POWER]);
-        assert!(!merges(&w, a, b));
-    }
-
-    /// A power past the end of its list reads as the default element, 0 (`s_default` 0x00C1D204, read at 0x00755C3F and
-    /// 0x00755C5F): it matches a stored 0 and nothing else.
-    #[test]
-    fn can_merge_with_0x00755a70_reads_a_missing_power_as_the_default() {
-        let (mut w, a, b) = pair();
-        set_props(&mut w, a, &[PROP_A], &[]);
-        set_props(&mut w, b, &[PROP_A], &[DEFAULT_POWER]);
-        assert!(merges(&w, a, b));
-        assert!(merges(&w, b, a));
-        set_props(&mut w, b, &[PROP_A], &[POWER]);
-        assert!(!merges(&w, a, b));
-        assert!(!merges(&w, b, a));
-    }
-
-    /// Items alike in all seven fields whose property lists match id for id and power for power merge (0x00755C89).
-    #[test]
-    fn can_merge_with_0x00755a70_merges_items_whose_properties_match() {
-        let (mut w, a, b) = pair();
-        for i in [a, b] {
-            set_props(&mut w, i, &[PROP_A, PROP_B], &[POWER, POWER + 1]);
-            let d = data(&mut w, i);
-            d.material = 5;
-            d.damaged = true;
-        }
-        assert!(merges(&w, a, b));
-    }
-
-    /// `CanStack` (0x00755CB0) asks `CanMergeWith` of `this` with `arg` pushed (`MOV ECX, EBX`, `PUSH ESI` at
-    /// 0x00755CE8): where the merge is not symmetric, `this` decides.
-    #[test]
-    fn can_stack_0x00755cb0_asks_can_merge_with_of_this_with_arg() {
-        let (mut w, a, b) = pair();
-        for i in [a, b] {
-            let d = data(&mut w, i);
-            d.base_item = STACKING;
-            d.stack = 1;
-        }
-        set_props(&mut w, a, &[PROP_A, PROP_A], &[POWER, POWER]);
-        set_props(&mut w, b, &[PROP_A, PROP_B], &[POWER, POWER]);
-        let r = ItemRecords {
-            world: &w,
-            data: Some(&Stacks),
-        };
-        assert!(r.can_stack(a, b));
-        assert!(!r.can_stack(b, a));
-    }
-}
-
-#[cfg(test)]
-mod removal_tests {
-    use super::*;
-    use crate::game::items::ItemTemplate;
-    use crate::scripting::commands::names::{
-        COUNT_ITEMS_BY_TAG, GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
-    };
-    use crate::scripting::events::Scripts;
-    use crate::scripting::machine::{Op, Script};
-    use crate::scripting::value::Value;
-    use std::sync::Arc;
-
-    /// A chest in its own area, holding one item tagged "gem" in its backpack.
-    fn chest_with_gem() -> (World, u32, u32) {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
-        let gem = w.add(ObjectType::Item, "gem", "gem", area, Vec3::ZERO);
-        let mut data = ItemData::of(&ItemTemplate::default());
-        data.owner = chest;
-        w.get_mut(gem).unwrap().item = Some(data);
-        w.get_mut(chest).unwrap().inventory.push(gem);
-        (w, chest, gem)
-    }
-
-    /// "rec": prints the event's type, then how many items tagged "gem" its owner holds.
-    struct Recorder(Arc<Script>);
-
-    impl Scripts for Recorder {
-        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-            (name == "rec").then(|| self.0.clone())
-        }
-    }
-
-    fn recorder() -> Recorder {
-        let ops = vec![
-            Op::Const(Value::Int(0)),
-            Op::Action {
-                command: GET_CURRENT_EVENT,
-                args: 0,
-            },
-            Op::Action {
-                command: GET_EVENT_TYPE,
-                args: 1,
-            },
-            Op::Action {
-                command: INT_TO_STRING,
-                args: 1,
-            },
-            Op::Action {
-                command: PRINT_STRING,
-                args: 2,
-            },
-            Op::Const(Value::Int(0)),
-            Op::Const(Value::String(Arc::from("gem"))),
-            Op::SelfObject,
-            Op::Action {
-                command: COUNT_ITEMS_BY_TAG,
-                args: 2,
-            },
-            Op::Action {
-                command: INT_TO_STRING,
-                args: 1,
-            },
-            Op::Action {
-                command: PRINT_STRING,
-                args: 2,
-            },
-            Op::Retn,
-        ];
-        Recorder(Arc::new(Script::assemble("rec", ops)))
-    }
-
-    /// `ItemPossessor::OnItemRemoved` (0x007633C0) sets the item's possessor (+0x440) to -1 (0x007633C8-0x007633D0): the
-    /// item taken off its holder is held by no one.
-    #[test]
-    fn on_item_removed_0x007633c0_leaves_the_item_held_by_no_one() {
-        let (mut w, chest, gem) = chest_with_gem();
-        let from = Functions::new(&mut w).take_item(gem);
-        assert_eq!(from, chest);
-        let item = w.get(gem).unwrap().item.as_ref().unwrap();
-        assert_eq!(item.owner, OBJECT_INVALID);
-        assert!(!w.get(chest).unwrap().inventory.contains(&gem));
-    }
-
-    /// `ItemPossessor::OnItemRemoved` (0x007633C0) raises INVENTORY_REMOVED on the holder with the item as object 0 (the
-    /// CALL 0x00763240 at 0x007633D8, ECX the holder, the item pushed); queued where the flags have no 0x400.
-    #[test]
-    fn on_item_removed_0x007633c0_tells_the_holder_inventory_removed_with_the_item() {
-        let (mut w, chest, gem) = chest_with_gem();
-        Functions::new(&mut w).take_item(gem);
-        let told: Vec<(u32, Vec<u32>, Vec<i32>)> = w
-            .pending_events()
-            .into_iter()
-            .filter(|(_, q)| q.event.kind == EVENT_INVENTORY_REMOVED)
-            .map(|(to, q)| (to, q.event.objects.clone(), q.event.ints.clone()))
-            .collect();
-        assert_eq!(told, [(chest, vec![gem], vec![0])]);
-    }
-
-    /// `ItemPossessor::OnItemRemoved` (0x007633C0) clears the possessor (0x007633D0) before it raises the event (0x007633D8):
-    /// a handler run at once (the flag 0x400) finds the item no longer its holder's.
-    #[test]
-    fn on_item_removed_0x007633c0_runs_a_handler_at_once_after_the_item_has_left() {
-        let (mut w, chest, gem) = chest_with_gem();
-        w.get_mut(chest).unwrap().script = "rec".into();
-        let mut scripts = recorder();
-        let mut f = Functions::new(&mut w);
-        f.scripts = Some(&mut scripts);
-        f.with_flags(DELIVER_NOW, |f| f.take_item(gem));
-        let digits: Vec<String> = f
-            .log
-            .iter()
-            .map(|l| l.chars().filter(char::is_ascii_digit).collect())
-            .collect();
-        assert_eq!(
-            digits,
-            [EVENT_INVENTORY_REMOVED.to_string(), "0".to_owned()],
-            "{:?}",
-            f.log
-        );
-        drop(f);
-        assert_eq!(w.get(gem).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
-    }
-
-    /// The INVENTORY_REMOVED events queued: (to whom, its objects, its ints).
-    fn removed(w: &World) -> Vec<(u32, Vec<u32>, Vec<i32>)> {
-        w.pending_events()
-            .into_iter()
-            .filter(|(_, q)| q.event.kind == EVENT_INVENTORY_REMOVED)
-            .map(|(to, q)| (to, q.event.objects.clone(), q.event.ints.clone()))
-            .collect()
-    }
-
-    /// `ItemPossessor::RaiseInventoryRemovedEvent` (0x00763240): the global flag 0x2 ([`NO_EVENTS`], TEST at 0x00763263)
-    /// raises nothing; the item still leaves.
-    #[test]
-    fn raise_inventory_removed_event_0x00763240_raises_nothing_under_the_flag_0x2() {
-        let (mut w, chest, gem) = chest_with_gem();
-        Functions::new(&mut w).with_flags(NO_EVENTS, |f| f.take_item(gem));
-        assert_eq!(removed(&w), []);
-        assert!(!w.get(chest).unwrap().inventory.contains(&gem));
-    }
-
-    /// Made ammunition (item +0x5D0, the JNZ at 0x007632B0) raises no INVENTORY_REMOVED.
-    #[test]
-    fn raise_inventory_removed_event_0x00763240_raises_nothing_for_made_ammunition() {
-        let (mut w, _, gem) = chest_with_gem();
-        w.get_mut(gem).unwrap().item.as_mut().unwrap().made = true;
-        Functions::new(&mut w).take_item(gem);
-        assert_eq!(removed(&w), []);
-    }
-
-    /// A holder that has switched event 7 off (`CCObject::IsEventEnabled(7)` not 1, the JNZ at 0x00763299) is told nothing.
-    #[test]
-    fn raise_inventory_removed_event_0x00763240_skips_a_holder_with_the_event_off() {
-        let (mut w, chest, gem) = chest_with_gem();
-        w.set_event_enabled(chest, EVENT_INVENTORY_REMOVED, false);
-        Functions::new(&mut w).take_item(gem);
-        assert_eq!(removed(&w), []);
-    }
-
-    /// "int0": prints the current event's int 0 (`GetEventInteger(ev, 0)`).
-    fn int_0_printer() -> Recorder {
-        let ops = vec![
-            Op::Const(Value::Int(0)),
-            Op::Const(Value::Int(0)),
-            Op::Action {
-                command: GET_CURRENT_EVENT,
-                args: 0,
-            },
-            Op::Action {
-                command: GET_EVENT_INTEGER,
-                args: 2,
-            },
-            Op::Action {
-                command: INT_TO_STRING,
-                args: 1,
-            },
-            Op::Action {
-                command: PRINT_STRING,
-                args: 2,
-            },
-            Op::Retn,
-        ];
-        Recorder(Arc::new(Script::assemble("rec", ops)))
-    }
-
-    /// With the flag 0x400 the event is delivered at once (`DeliverNow` 0x0064AD80, CALL at 0x00763376) with int 0 set to 1
-    /// (`SetInteger(0, 1)` at 0x00763360), and nothing is queued.
-    #[test]
-    fn raise_inventory_removed_event_0x00763240_delivers_at_once_with_int_0_one() {
-        let (mut w, chest, gem) = chest_with_gem();
-        w.get_mut(chest).unwrap().script = "rec".into();
-        let mut scripts = int_0_printer();
-        let mut f = Functions::new(&mut w);
-        f.scripts = Some(&mut scripts);
-        f.with_flags(DELIVER_NOW, |f| f.take_item(gem));
-        let digits: Vec<String> = f
-            .log
-            .iter()
-            .map(|l| l.chars().filter(char::is_ascii_digit).collect())
-            .collect();
-        assert_eq!(digits, ["1"], "{:?}", f.log);
-        drop(f);
-        assert_eq!(removed(&w), [], "delivered, not queued");
-    }
-
-    /// `CCParty::OnItemRemoved` (0x00631470) raises the event on the party (its base call, 0x00631479) and then again on the
-    /// controlled creature's possessor (0x006314A2): both told, each with the item, queued with int 0 = 0.
-    #[test]
-    fn raise_inventory_removed_event_0x00763240_tells_the_party_then_the_controlled_creature() {
-        let (mut w, _) = crate::test_support::world();
-        let (party, controlled) = (w.party(), crate::game::party::selection::controlled(&w));
-        assert_ne!(controlled, OBJECT_INVALID);
-        let gem = w.add(ObjectType::Item, "gem", "gem", OBJECT_INVALID, Vec3::ZERO);
-        let mut data = ItemData::of(&ItemTemplate::default());
-        data.owner = party;
-        w.get_mut(gem).unwrap().item = Some(data);
-        w.get_mut(party).unwrap().inventory.push(gem);
-        Functions::new(&mut w).take_item(gem);
-        assert_eq!(
-            removed(&w),
-            [(party, vec![gem], vec![0]), (controlled, vec![gem], vec![0])]
-        );
-    }
-
-    /// [`chest_with_gem`] with two more "gem" items after the first: the world, the chest, the three items in order.
-    fn chest_of_three_gems() -> (World, u32, [u32; 3]) {
-        let (mut w, chest, first) = chest_with_gem();
-        let area = w.get(chest).unwrap().area;
-        let mut more = || {
-            let gem = w.add(ObjectType::Item, "gem", "gem", area, Vec3::ZERO);
-            let mut data = ItemData::of(&ItemTemplate::default());
-            data.owner = chest;
-            w.get_mut(gem).unwrap().item = Some(data);
-            w.get_mut(chest).unwrap().inventory.push(gem);
-            gem
-        };
-        let (second, third) = (more(), more());
-        (w, chest, [first, second, third])
-    }
-
-    /// A stored-items entry noting `item` as `owner`'s, slot 0 of set 0.
-    fn note_stored(w: &mut World, item: u32, owner: u32) {
-        let stored = crate::game::party::stored_items::StoredItem {
-            owner,
-            slot: 0,
-            weapon_set: 0,
-        };
-        w.party_state.stored_items.insert(item, stored);
-    }
-
-    /// `CCPlaceable::OnItemRemoved` (0x0074FC60) has the party forget the item taken out of the chest (`ForgetStoredItem`
-    /// 0x00636250, CALL at 0x0074FC9C, the item's id at 0x0074FC94): its entry is erased, another item's stays.
-    #[test]
-    fn on_item_removed_0x0074fc60_has_the_party_forget_the_item_alone() {
-        let (mut w, chest, [a, b, _]) = chest_of_three_gems();
-        let party = w.party();
-        note_stored(&mut w, a, party);
-        note_stored(&mut w, b, party);
-        Functions::new(&mut w).take_item(a);
-        assert!(
-            !w.party_state.stored_items.contains_key(&a),
-            "the item taken is forgotten"
-        );
-        assert!(
-            w.party_state.stored_items.contains_key(&b),
-            "another item's entry stays"
-        );
-        assert!(!w.get(chest).unwrap().inventory.contains(&a));
-    }
-
-    /// `ForgetStoredItem` is given the item's id alone (PUSH EAX at 0x0074FC99): an entry noting a follower as the owner is
-    /// erased as the party's is.
-    #[test]
-    fn on_item_removed_0x0074fc60_forgets_the_item_whoever_stored_it() {
-        let (mut w, chest, gem) = chest_with_gem();
-        let area = w.get(chest).unwrap().area;
-        let follower = w.add(ObjectType::Creature, "f", "f", area, Vec3::ZERO);
-        note_stored(&mut w, gem, follower);
-        Functions::new(&mut w).take_item(gem);
-        assert!(!w.party_state.stored_items.contains_key(&gem));
-    }
-
-    /// `HandleEmptiedContainer` (0x0074E710, CALL at 0x0074FCA7) runs after the removal: a chest left empty, with no
-    /// +0x618 flag, has its innate type-2 effects removed (0x0074E81E); while it still holds an item it is left as it was.
-    #[test]
-    fn on_item_removed_0x0074fc60_handles_the_chest_once_it_is_emptied() {
-        let (mut w, chest, [a, b, c]) = chest_of_three_gems();
-        let innate = |id: i32, kind: i32| crate::game::effects::EffectData {
-            id,
-            kind,
-            duration_type: crate::game::effects::DURATION_INNATE,
-            ..Default::default()
-        };
-        w.get_mut(chest).unwrap().effects = vec![
-            innate(1, crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER),
-            innate(2, crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER + 1),
-        ]
-        .into();
-        let ids = |w: &World| {
-            let listed = &w.get(chest).unwrap().effects;
-            listed.iter().filter(|e| !e.invalid).map(|e| e.id).collect::<Vec<i32>>()
-        };
-        Functions::new(&mut w).take_item(a);
-        Functions::new(&mut w).take_item(b);
-        assert_eq!(ids(&w), [1, 2], "still holding an item: nothing done");
-        Functions::new(&mut w).take_item(c);
-        assert_eq!(ids(&w), [2], "emptied: the innate type-2 effect removed");
-    }
-}
-
-#[cfg(test)]
 // `ListItemLocation::ReAddItem` (0x007CA770): an item of a list location taken out whole and added again under the flags 0x46.
 mod re_add_item_tests {
     use super::*;
     use crate::game::items::ItemTemplate;
+    use crate::game::items::{DELIVER_NOW, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED};
+    use crate::world::World;
+    use crate::world::game::Data;
 
     /// Fixture: a material type.
     const MATERIAL: i32 = 1;
@@ -2403,205 +1256,17 @@ mod re_add_item_tests {
 }
 
 #[cfg(test)]
-// `ItemPossessor::RaiseInventoryAddedEvent` (0x00763100): the INVENTORY_ADDED an owner is told of an item added.
-mod added_event_tests {
-    use super::*;
-    use crate::game::items::ItemTemplate;
-    use crate::scripting::commands::names::{
-        GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
-    };
-    use crate::scripting::events::Scripts;
-    use crate::scripting::machine::{Op, Script};
-    use crate::scripting::value::Value;
-    use std::sync::Arc;
-
-    /// A chest in its own area, its script "rec", and an item held by no one.
-    fn chest_and_gem() -> (World, u32, u32) {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
-        w.get_mut(chest).unwrap().script = "rec".into();
-        let gem = w.add(ObjectType::Item, "gem", "gem", area, Vec3::ZERO);
-        w.get_mut(gem).unwrap().item = Some(ItemData::of(&ItemTemplate::default()));
-        (w, chest, gem)
-    }
-
-    /// "rec": prints its event's type, then the event's int 0.
-    struct Recorder(Arc<Script>);
-
-    impl Scripts for Recorder {
-        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-            (name == "rec").then(|| self.0.clone())
-        }
-    }
-
-    fn recorder() -> Recorder {
-        let print = |ops: &mut Vec<Op>| {
-            ops.extend([
-                Op::Action {
-                    command: INT_TO_STRING,
-                    args: 1,
-                },
-                Op::Action {
-                    command: PRINT_STRING,
-                    args: 2,
-                },
-            ]);
-        };
-        let mut ops = vec![
-            Op::Const(Value::Int(0)),
-            Op::Action {
-                command: GET_CURRENT_EVENT,
-                args: 0,
-            },
-            Op::Action {
-                command: GET_EVENT_TYPE,
-                args: 1,
-            },
-        ];
-        print(&mut ops);
-        ops.extend([
-            Op::Const(Value::Int(0)),
-            Op::Const(Value::Int(0)),
-            Op::Action {
-                command: GET_CURRENT_EVENT,
-                args: 0,
-            },
-            Op::Action {
-                command: GET_EVENT_INTEGER,
-                args: 2,
-            },
-        ]);
-        print(&mut ops);
-        ops.push(Op::Retn);
-        Recorder(Arc::new(Script::assemble("rec", ops)))
-    }
-
-    /// The digits of each line a run printed.
-    fn digits(log: &[String]) -> Vec<String> {
-        log.iter()
-            .map(|l| l.chars().filter(char::is_ascii_digit).collect())
-            .collect()
-    }
-
-    /// The INVENTORY_ADDED events queued: to whom, creator, target, objects, ints.
-    fn added(w: &World) -> Vec<(u32, u32, u32, Vec<u32>, Vec<i32>)> {
-        w.pending_events()
-            .into_iter()
-            .filter(|(_, q)| q.event.kind == EVENT_INVENTORY_ADDED)
-            .map(|(to, q)| {
-                (
-                    to,
-                    q.event.creator,
-                    q.event.target,
-                    q.event.objects.clone(),
-                    q.event.ints.clone(),
-                )
-            })
-            .collect()
-    }
-
-    /// The global flag 0x2 (`TEST byte ptr [0x00c371b4], 0x2` / JNZ at 0x00763123) raises nothing.
-    #[test]
-    fn raise_inventory_added_event_0x00763100_raises_nothing_under_the_flag_2() {
-        let (mut w, chest, gem) = chest_and_gem();
-        Functions::new(&mut w).with_flags(NO_EVENTS, |f| f.inventory_event(EVENT_INVENTORY_ADDED, chest, gem));
-        assert!(added(&w).is_empty());
-    }
-
-    /// An owner that is not there (`GetObjectById` null, the JZ at 0x00763147) is told nothing, and nothing is queued.
-    #[test]
-    fn raise_inventory_added_event_0x00763100_raises_nothing_for_an_owner_not_there() {
-        let (mut w, chest, gem) = chest_and_gem();
-        let gone = chest + 1000;
-        assert!(w.get(gone).is_none());
-        Functions::new(&mut w).inventory_event(EVENT_INVENTORY_ADDED, gone, gem);
-        assert!(added(&w).is_empty());
-    }
-
-    /// An owner that has switched INVENTORY_ADDED off (`IsEventEnabled(6)` not 1, 0x00763159) is told nothing; switched
-    /// back on, it is.
-    #[test]
-    fn raise_inventory_added_event_0x00763100_raises_nothing_to_an_owner_that_switched_it_off() {
-        let (mut w, chest, gem) = chest_and_gem();
-        w.set_event_enabled(chest, EVENT_INVENTORY_ADDED, false);
-        Functions::new(&mut w).inventory_event(EVENT_INVENTORY_ADDED, chest, gem);
-        assert!(added(&w).is_empty());
-        w.set_event_enabled(chest, EVENT_INVENTORY_ADDED, true);
-        Functions::new(&mut w).inventory_event(EVENT_INVENTORY_ADDED, chest, gem);
-        assert_eq!(added(&w).len(), 1);
-    }
-
-    /// Made ammunition (the item's +0x5D0, the JNZ at 0x00763170) raises nothing.
-    #[test]
-    fn raise_inventory_added_event_0x00763100_raises_nothing_for_made_ammunition() {
-        let (mut w, chest, gem) = chest_and_gem();
-        w.get_mut(gem).unwrap().item.as_mut().unwrap().made = true;
-        Functions::new(&mut w).inventory_event(EVENT_INVENTORY_ADDED, chest, gem);
-        assert!(added(&w).is_empty());
-    }
-
-    /// The event is INVENTORY_ADDED (6, 0x007631A8), to the owner from the owner (+0x24 at 0x007631AF; the owner pushed
-    /// twice, 0x007631E6/0x007631E7), the item its object 0 (`SetObject(0, item)` 0x007631BC) and, queued, its int 0 0
-    /// (0x007631D3).
-    #[test]
-    fn raise_inventory_added_event_0x00763100_tells_the_owner_with_the_item() {
-        let (mut w, chest, gem) = chest_and_gem();
-        Functions::new(&mut w).inventory_event(EVENT_INVENTORY_ADDED, chest, gem);
-        assert_eq!(EVENT_INVENTORY_ADDED, 6);
-        assert_eq!(added(&w), [(chest, chest, chest, vec![gem], vec![0])]);
-    }
-
-    /// Without the flag 0x400 the event is queued (`AddEventDeltaTime(0, 0, ..)` 0x007631EC): no script runs in the call, and
-    /// only `AIMaster::Update`'s drain delivers it, so it waits while the world is held and runs once the hold ends.
-    #[test]
-    fn raise_inventory_added_event_0x00763100_queued_waits_while_the_world_is_held() {
-        let (mut w, chest, gem) = chest_and_gem();
-        let mut scripts = recorder();
-        let mut f = Functions::new(&mut w);
-        f.scripts = Some(&mut scripts);
-        f.inventory_event(EVENT_INVENTORY_ADDED, chest, gem);
-        assert!(f.log.is_empty(), "{:?}", f.log);
-        drop(f);
-        w.set_held(true);
-        let held = crate::scripting::events::dispatch(&mut w, &mut scripts, None);
-        assert!(held.log.is_empty(), "{:?}", held.log);
-        assert_eq!(added(&w).len(), 1);
-        w.set_held(false);
-        let done = crate::scripting::events::dispatch(&mut w, &mut scripts, None);
-        assert_eq!(digits(&done.log), [EVENT_INVENTORY_ADDED.to_string(), "0".to_owned()]);
-        assert!(added(&w).is_empty());
-    }
-
-    /// Under the flag 0x400 (0x007631C1) the event's int 0 is 1 (`SetInteger(0, 1)` 0x0076320A) and it is delivered at once
-    /// (`DeliverNow` 0x00763220): the owner's script has run when the call returns, nothing queued.
-    #[test]
-    fn raise_inventory_added_event_0x00763100_delivers_at_once_under_the_flag_0x400() {
-        let (mut w, chest, gem) = chest_and_gem();
-        let mut scripts = recorder();
-        let mut f = Functions::new(&mut w);
-        f.scripts = Some(&mut scripts);
-        f.with_flags(DELIVER_NOW, |f| f.inventory_event(EVENT_INVENTORY_ADDED, chest, gem));
-        assert_eq!(
-            digits(&f.log),
-            [EVENT_INVENTORY_ADDED.to_string(), "1".to_owned()],
-            "{:?}",
-            f.log
-        );
-        drop(f);
-        assert!(added(&w).is_empty());
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::game::items::ItemTemplate;
     use crate::game::items::can_use::NO_ITEM_ABILITY;
+    use crate::game::items::{DELIVER_NOW, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, NO_MERGE};
     use crate::scripting::commands::names::{HAS_ABILITY, INT_TO_STRING, PRINT_STRING};
     use crate::scripting::events::Scripts;
     use crate::scripting::machine::{Op, Script};
     use crate::scripting::value::Value;
+    use crate::world::World;
+    use crate::world::game::Data;
     use std::sync::Arc;
 
     /// Fixture: an item ability, a row of abi_base.
@@ -2648,13 +1313,13 @@ mod tests {
     /// `CCParty::OnItemAdded` (0x006313A0) raises INVENTORY_ADDED with the item on the party (`ItemPossessor::OnItemAdded`,
     /// CALL 0x006313AA), then on the controlled creature (`RaiseInventoryAddedEvent`, CALL 0x00631415).
     #[test]
-    fn on_item_added_0x006313a0_tells_the_party_then_the_controlled_creature() {
+    fn on_item_added_0x006313a0_tells_the_controlled_creature_alone() {
         let (mut w, _) = crate::test_support::world();
-        let (party, controlled) = (w.party(), crate::game::party::selection::controlled(&w));
+        let controlled = crate::game::party::selection::controlled(&w);
         assert_ne!(controlled, OBJECT_INVALID);
         let i = item(&mut w, NO_ITEM_ABILITY, "a");
         add(&mut w, i, 0);
-        assert_eq!(added(&mut w), [(party, i), (controlled, i)]);
+        assert_eq!(added(&mut w), [(controlled, i)]);
     }
 
     /// With the flag 0x2 (`JNZ` at 0x006313E8) the controlled creature is told nothing and no "Items received" alert is
@@ -2690,14 +1355,14 @@ mod tests {
     #[test]
     fn on_item_added_0x006313a0_alerts_unless_flag_4_which_keeps_the_event() {
         let (mut w, _) = crate::test_support::world();
-        let party = w.party();
+        let controlled = crate::game::party::selection::controlled(&w);
         let (a, b) = (item(&mut w, NO_ITEM_ABILITY, "a"), item(&mut w, NO_ITEM_ABILITY, "b"));
         add(&mut w, a, 0);
         assert!(crate::gui::interface_queues::take_items_alert(&mut w));
         let _ = added(&mut w);
         add(&mut w, b, NO_ALERT);
         assert!(!crate::gui::interface_queues::take_items_alert(&mut w));
-        assert!(added(&mut w).contains(&(party, b)));
+        assert!(added(&mut w).contains(&(controlled, b)));
     }
 
     /// The item is marked newly acquired (slot 0x54 of +0x620 with 1, 0x00631448) unless the flags hold 0x40 (`JNZ` at
@@ -2826,13 +1491,13 @@ mod tests {
     /// INVENTORY_REMOVED with the item goes to the party (CALL 0x00631479), then to the controlled creature
     /// (`RaiseInventoryRemovedEvent`, CALL 0x006314A9).
     #[test]
-    fn on_item_removed_0x00631470_tells_the_party_then_the_controlled_creature() {
+    fn on_item_removed_0x00631470_tells_the_controlled_creature_alone() {
         let (mut w, _) = crate::test_support::world();
-        let (party, controlled) = (w.party(), crate::game::party::selection::controlled(&w));
+        let controlled = crate::game::party::selection::controlled(&w);
         assert_ne!(controlled, OBJECT_INVALID);
         let i = packed(&mut w, NO_ITEM_ABILITY, "a");
         Functions::new(&mut w).take_item(i);
-        assert_eq!(removed(&mut w), [(party, i), (controlled, i)]);
+        assert_eq!(removed(&mut w), [(controlled, i)]);
     }
 
     /// An item of an ability that was its source takes the ability from the pool (`RemoveItemAbilityFromMembers`, CALL
@@ -2944,7 +1609,7 @@ mod tests {
         add(&mut w, arriving, 0);
         assert!(w.get(arriving).is_none());
         assert_eq!(w.get(held).unwrap().item.as_ref().unwrap().stack, 5);
-        assert_eq!(added(&mut w), [(party, held), (controlled, held)]);
+        assert_eq!(added(&mut w), [(controlled, held)]);
         assert!(newly_acquired(&w, held));
     }
 
@@ -3928,7 +2593,9 @@ mod tests {
 /// `ScriptBackend::ForScript_RemoveItemsByTag` (0x007621E0): a move's items each asked their slot 0x198 with 0.
 mod remove_items_by_tag_tests {
     use super::*;
+    use crate::game::items::EVENT_INVENTORY_REMOVED;
     use crate::game::items::ItemTemplate;
+    use crate::world::World;
     use crate::world::destroy::{DESTROY_EVENT, due_at};
 
     /// A chest in its own area and `n` items in it, each tagged "gem".

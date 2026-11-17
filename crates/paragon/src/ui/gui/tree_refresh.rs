@@ -4,13 +4,13 @@
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use crate::ui::gui::item_views::{ItemCache, gone_item_view, item_view};
 use crate::ui::gui::screen_messages::specialisation_open;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use daolib_sys::{Creature, Placeable, PlaceableLoc, Store};
 use paragon_core::gui::system::handle_message_show_container_gui_message;
 use paragon_core::gui::tree::{Member, Screen, Slot, effect_icons};
+use paragon_data::item_views::{ItemCache, gone_item_view, item_view};
 
 /// A creature's name: the scripts' (SetName), else its template's (.utc LocName, a string reference), as GetName gives it
 /// (a follower hired by script, Ostagar's recruits, has no name of its own), else its tag; the templates' kept by resref.
