@@ -36,6 +36,12 @@ pub mod route;
 pub mod saved;
 pub mod shown;
 
+#[cfg(test)]
+mod contract_tests;
+#[cfg(test)]
+pub(crate) mod test_support;
+#[cfg(test)]
+mod tests;
 
 use std::collections::BTreeMap;
 

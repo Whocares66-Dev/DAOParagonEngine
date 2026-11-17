@@ -4174,7 +4174,7 @@ mod tests {
         }
     }
 
-    /// Travel state 2 (`TRAVEL_STATE_EVENT`, the jump to 0x007170EF) skips the scene call: the front stays as it was, up or
+    /// Travel state 2 (on the way to the destination, the jump to 0x007170EF) skips the scene call: the front stays as it was, up or
     /// down.
     #[test]
     fn show_book_front_message_0x007170c0_leaves_the_front_during_travel_state_two() {
@@ -4183,7 +4183,9 @@ mod tests {
                 front_up,
                 ..Default::default()
             };
-            b.show_book_front(Some(crate::gui::worldmap::TRAVEL_STATE_EVENT));
+            b.show_book_front(Some(
+                crate::world::worldmap::journey::TravelState::ToDestination.number(),
+            ));
             assert_eq!(b.front_up, front_up);
         }
     }

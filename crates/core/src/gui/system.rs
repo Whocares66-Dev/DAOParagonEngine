@@ -715,6 +715,9 @@ pub fn edges(was: &mut [bool], now: &[bool]) -> (Vec<usize>, Vec<usize>) {
 
 #[cfg(test)]
 mod tests {
+    /// The travel state on the way to the destination, as the interface reads it.
+    const TO_DESTINATION: u8 = 2;
+
     use super::*;
     use crate::math::Vec3;
 
@@ -1102,7 +1105,7 @@ mod tests {
     /// shown, or a state of 0, answers 0 (0x006C60DE).
     #[test]
     fn use_world_map_as_screen_wants_the_scene_shown_and_any_travel_state() {
-        for state in [1, crate::gui::worldmap::TRAVEL_STATE_EVENT, 3, u8::MAX] {
+        for state in [1, TO_DESTINATION, 3, u8::MAX] {
             assert!(keeps_world_map_up(true, true, state), "state {state}");
             assert!(
                 !keeps_world_map_up(true, false, state),
@@ -1120,9 +1123,9 @@ mod tests {
     fn use_world_map_as_screen_keeps_the_map_up_through_the_leave_only_when_it_answers_1() {
         use crate::gui::tree::{Screen, Tree};
         for (shown, state, kept) in [
-            (true, crate::gui::worldmap::TRAVEL_STATE_EVENT, true),
+            (true, TO_DESTINATION, true),
             (true, 0, false),
-            (false, crate::gui::worldmap::TRAVEL_STATE_EVENT, false),
+            (false, TO_DESTINATION, false),
         ] {
             let mut t = Tree {
                 screen: Screen::WorldMap,
@@ -1142,11 +1145,10 @@ mod tests {
     fn use_world_map_as_screen_makes_the_map_the_loads_screen_only_with_a_travel() {
         let mut w = crate::world::World::default();
         w.set_load_kind(7);
-        w.interface.world_map.travel.state = 0;
         assert!(!w.loading_screen_is_world_map(), "no travel: the load's own screen");
-        w.interface.world_map.travel.state = crate::gui::worldmap::TRAVEL_STATE_EVENT;
+        w.world_map_complete_random_encounter();
         assert!(w.loading_screen_is_world_map());
-        w.interface.world_map.travel.state = 1;
+        w.world_map_start_travelling("ran270ar", "start", None);
         assert!(w.loading_screen_is_world_map(), "any state but 0");
     }
 
@@ -1188,14 +1190,10 @@ mod tests {
         for kind in -1..=10 {
             let asked = matches!(kind, 4 | 5 | 7);
             assert_eq!(LoadKind::uses_world_map_as_screen(kind), asked, "kind {kind}");
-            assert_eq!(
-                keeps_world_map_up(asked, true, crate::gui::worldmap::TRAVEL_STATE_EVENT),
-                asked,
-                "kind {kind}"
-            );
+            assert_eq!(keeps_world_map_up(asked, true, TO_DESTINATION), asked, "kind {kind}");
         }
         let mut w = crate::world::World::default();
-        w.interface.world_map.travel.state = crate::gui::worldmap::TRAVEL_STATE_EVENT;
+        w.world_map_complete_random_encounter();
         for kind in [2, 3, 8] {
             w.set_load_kind(kind);
             assert!(!w.loading_screen_is_world_map(), "kind {kind}");
@@ -2287,11 +2285,10 @@ mod tests {
     /// a load of any other kind, or with no travel, is popped by the leave.
     #[test]
     fn a_load_keeps_the_world_map_up_only_with_a_travel() {
-        use crate::gui::worldmap::TRAVEL_STATE_EVENT;
-        assert!(keeps_world_map_up(true, true, TRAVEL_STATE_EVENT));
+        assert!(keeps_world_map_up(true, true, TO_DESTINATION));
         assert!(!keeps_world_map_up(true, true, 0), "no travel: popped");
-        assert!(!keeps_world_map_up(true, false, TRAVEL_STATE_EVENT), "map not shown");
-        assert!(!keeps_world_map_up(false, true, TRAVEL_STATE_EVENT), "another kind");
+        assert!(!keeps_world_map_up(true, false, TO_DESTINATION), "map not shown");
+        assert!(!keeps_world_map_up(false, true, TO_DESTINATION), "another kind");
     }
 
     #[test]

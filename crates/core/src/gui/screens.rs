@@ -1699,7 +1699,7 @@ mod tests {
         let mut tree = Tree::default();
         let world = World::default();
         assert!(!tree.bookback.show_contents);
-        assert!(tree.book_message("GUIBookback.ShowBookContents", world.interface.world_map.travel.state));
+        assert!(tree.book_message("GUIBookback.ShowBookContents", world.world_map.travel_state().number()));
         assert!(tree.bookback.show_contents);
     }
 
@@ -1708,7 +1708,7 @@ mod tests {
     fn register_message_handlers_0x00717530_routes_show_book_front() {
         let mut tree = Tree::default();
         let world = World::default();
-        assert!(tree.book_message("GUIBookback.ShowBookFront", world.interface.world_map.travel.state));
+        assert!(tree.book_message("GUIBookback.ShowBookFront", world.world_map.travel_state().number()));
         assert!(tree.bookback.front_up);
     }
 
@@ -1716,11 +1716,10 @@ mod tests {
     /// travels to an event.
     #[test]
     fn register_message_handlers_0x00717530_show_book_front_is_taken_while_travelling() {
-        use crate::gui::worldmap::TRAVEL_STATE_EVENT;
         let mut tree = Tree::default();
         let mut world = World::default();
-        world.interface.world_map.travel.state = TRAVEL_STATE_EVENT;
-        assert!(tree.book_message("GUIBookback.ShowBookFront", world.interface.world_map.travel.state));
+        world.world_map_complete_random_encounter();
+        assert!(tree.book_message("GUIBookback.ShowBookFront", world.world_map.travel_state().number()));
         assert!(!tree.bookback.front_up);
     }
 
@@ -1730,7 +1729,7 @@ mod tests {
         let mut tree = Tree::default();
         let world = World::default();
         tree.bookback.front_up = true;
-        assert!(tree.book_message("GUIBookback.HideBookFront", world.interface.world_map.travel.state));
+        assert!(tree.book_message("GUIBookback.HideBookFront", world.world_map.travel_state().number()));
         assert!(!tree.bookback.front_up);
     }
 
@@ -1758,7 +1757,7 @@ mod tests {
         let mut tree = Tree::default();
         let world = World::default();
         tree.bookback.back_up = true;
-        assert!(tree.book_message("GUIBookback.HideBookBack", world.interface.world_map.travel.state));
+        assert!(tree.book_message("GUIBookback.HideBookBack", world.world_map.travel_state().number()));
         assert!(!tree.bookback.back_up);
     }
 
@@ -1767,8 +1766,8 @@ mod tests {
     fn register_message_handlers_0x00717530_registers_only_the_four() {
         let mut tree = Tree::default();
         let world = World::default();
-        assert!(!tree.book_message("GUIBookback.SetShowBlack", world.interface.world_map.travel.state));
-        assert!(!tree.book_message("ShowBookBack", world.interface.world_map.travel.state));
+        assert!(!tree.book_message("GUIBookback.SetShowBlack", world.world_map.travel_state().number()));
+        assert!(!tree.book_message("ShowBookBack", world.world_map.travel_state().number()));
         assert_eq!(tree.bookback, BookBack::default());
     }
 
@@ -1778,17 +1777,17 @@ mod tests {
     fn register_class_0x00717560_leaves_the_four_messages_routed() {
         let mut tree = Tree::default();
         let world = World::default();
-        assert!(tree.book_message("GUIBookback.ShowBookContents", world.interface.world_map.travel.state));
-        assert!(tree.book_message("GUIBookback.ShowBookFront", world.interface.world_map.travel.state));
+        assert!(tree.book_message("GUIBookback.ShowBookContents", world.world_map.travel_state().number()));
+        assert!(tree.book_message("GUIBookback.ShowBookFront", world.world_map.travel_state().number()));
         {
             let t = &tree;
             assert!(t.bookback.show_contents);
             assert!(t.bookback.front_up);
         }
-        assert!(tree.book_message("GUIBookback.HideBookFront", world.interface.world_map.travel.state));
+        assert!(tree.book_message("GUIBookback.HideBookFront", world.world_map.travel_state().number()));
         assert!(!tree.bookback.front_up);
         tree.bookback.back_up = true;
-        assert!(tree.book_message("GUIBookback.HideBookBack", world.interface.world_map.travel.state));
+        assert!(tree.book_message("GUIBookback.HideBookBack", world.world_map.travel_state().number()));
         assert!(!tree.bookback.back_up);
     }
 
@@ -1800,15 +1799,15 @@ mod tests {
         let mut twice = Tree::default();
         let world = World::default();
         for name in ["GUIBookback.ShowBookContents", "GUIBookback.ShowBookFront"] {
-            assert!(once.book_message(name, world.interface.world_map.travel.state));
-            assert!(twice.book_message(name, world.interface.world_map.travel.state));
-            assert!(twice.book_message(name, world.interface.world_map.travel.state));
+            assert!(once.book_message(name, world.world_map.travel_state().number()));
+            assert!(twice.book_message(name, world.world_map.travel_state().number()));
+            assert!(twice.book_message(name, world.world_map.travel_state().number()));
         }
         assert_eq!(once.bookback, twice.bookback);
         for name in ["GUIBookback.HideBookFront", "GUIBookback.HideBookBack"] {
-            assert!(once.book_message(name, world.interface.world_map.travel.state));
-            assert!(twice.book_message(name, world.interface.world_map.travel.state));
-            assert!(twice.book_message(name, world.interface.world_map.travel.state));
+            assert!(once.book_message(name, world.world_map.travel_state().number()));
+            assert!(twice.book_message(name, world.world_map.travel_state().number()));
+            assert!(twice.book_message(name, world.world_map.travel_state().number()));
         }
         assert_eq!(once.bookback, twice.bookback);
     }
