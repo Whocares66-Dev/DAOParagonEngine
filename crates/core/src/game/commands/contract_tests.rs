@@ -17,7 +17,7 @@ use crate::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, han
 use crate::game::carrier::recorded::Recorded;
 use crate::game::carry_out::CommandHost;
 use crate::game::carry_out::tests::{Bare, nowhere};
-use crate::game::carry_out::{Outcome, StepCx, live_subactions, step_commands};
+use crate::game::carry_out::{Outcome, StepCx, step_commands};
 use crate::game::combat::attack::tests_support::pending_turn_recorder;
 use crate::game::commands::queue::{TABLE_COMMANDS, queue_player_command};
 use crate::game::commands::{
@@ -1580,8 +1580,8 @@ fn p10_a_save_gives_the_queue_back_in_order_under_new_sequence_numbers() {
 
 /// Property 10 (`SubAction::Write` 0x00743C70 writes the time spent and the length; `CurrentActionQueue::Read`
 /// 0x00747100 appends each saved sub-action as it was and runs no start handler): a wait saved under way comes back
-/// under way and is over once the owner's timer steps sum to what was left of it. The body's wait time is the body's
-/// to say ([`Bare`]'s `carrying.until`), as the app's save says it.
+/// under way and is over once the owner's timer steps sum to what was left of it. The body says nothing of it: the list is
+/// the save's.
 #[test]
 fn p10_a_wait_saved_under_way_goes_on_for_what_was_left_of_it() {
     let (mut s, c) = alone();
@@ -1590,11 +1590,7 @@ fn p10_a_wait_saved_under_way_goes_on_for_what_was_left_of_it() {
     s.frame(100.0);
     s.frame(300.0);
     s.frame(300.0);
-    let (until, now) = (s.bodies[&c].carrying.until, s.now);
-    let live = move |_: u32, command: &CommandData| {
-        live_subactions(command, until, None, None, now, &|c: &CommandData| c.to_saved().data)
-    };
-    let (queue, current, subs) = s.w.saved_commands(c, &live);
+    let (queue, current, subs) = s.w.saved_commands(c, &|_, _| None);
     let subs = subs.expect("the list of the command under way");
     assert!(queue.is_empty());
     assert_eq!(
@@ -1627,11 +1623,7 @@ fn p10_a_command_saved_mid_way_comes_back_under_way_with_its_sub_action_list() {
     s.give(c, &attack);
     s.frames(2);
     assert_eq!(s.current(c), ATTACK);
-    let (until, now) = (s.bodies[&c].carrying.until, s.now);
-    let live = move |_: u32, command: &CommandData| {
-        live_subactions(command, until, None, None, now, &|c: &CommandData| c.to_saved().data)
-    };
-    let (queue, current, subs) = s.w.saved_commands(c, &live);
+    let (queue, current, subs) = s.w.saved_commands(c, &|_, _| None);
     assert!(queue.is_empty(), "the command under way is not a queued one");
     assert_eq!(current.map(|c| i32::from(c.kind)), Some(ATTACK));
     assert!(subs.is_some_and(|list| !list.is_empty()));

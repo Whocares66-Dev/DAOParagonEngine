@@ -349,7 +349,7 @@ fn a_restored_command_with_no_sub_action_ends_at_the_first_step() {
         ..CommandData::default()
     };
     w.restore_commands(c, Some(wait), Vec::new(), Some(Vec::new()));
-    assert!(w.finished(c) && w.get(c).unwrap().resumed.is_none());
+    assert!(w.finished(c));
     w.advance_step();
     assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
 }
@@ -4056,7 +4056,6 @@ fn restored_commands_are_a_queue_with_new_ids() {
     let o = w.get(c).unwrap();
     assert_eq!(o.current.as_ref().map(|q| q.floats[0]), Some(CURRENT));
     assert_eq!(o.commands.iter().map(|q| q.floats[0]).collect::<Vec<_>>(), QUEUED);
-    assert!(o.resumed.is_none());
     assert!(w.finished(c));
     assert!(w.restore_commands(c, None, vec![wait(1.0), wait(2.0)], None));
     let o = w.get(c).unwrap();
@@ -4092,7 +4091,6 @@ fn a_restored_command_under_way_resumes_with_its_sub_actions() {
     assert_eq!(o.current.as_ref().map(|q| q.floats[0]), Some(1.0));
     assert_eq!(o.commands.len(), 1);
     // The wait's own list, as saved (`CurrentActionQueue::Read` 0x00747100 appends it as read).
-    assert!(o.resumed.is_none());
     let list = o.sub_actions.saved(o.current.as_ref().expect("under way"));
     assert_eq!(
         (list[0].kind, list[0].elapsed_ms, list[0].length_ms),
@@ -4102,11 +4100,10 @@ fn a_restored_command_under_way_resumes_with_its_sub_actions() {
     // The host's step takes the current command as it is, not the queue's front.
     assert_eq!(w.start_next(c, None).map(|q| q.floats[0]), Some(1.0));
     assert_eq!(w.get(c).unwrap().commands.len(), 1);
-    // No command under way: the list is still kept on the object (0x00747199 reads it apart), where nothing takes it up.
+    // No command under way: the list read apart (0x00747199) has nothing to run it, and is dropped.
     assert!(w.restore_commands(c, None, Vec::new(), Some(vec![Subaction::default()])));
     let o = w.get(c).unwrap();
-    assert!(o.current.is_none());
-    assert_eq!(o.resumed, Some(vec![Subaction::default()]));
+    assert!(o.current.is_none() && o.sub_actions.is_empty());
 }
 
 /// A party member's AI-given move is held back while the party's HoldPositions is set, but not the player's own order, not a
