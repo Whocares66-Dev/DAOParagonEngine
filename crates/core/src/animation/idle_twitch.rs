@@ -1,4 +1,18 @@
-//! The idle twitch's countdown, as `CCCreature::ResetTwitchCountdown` (0x006A59D0) sets it (DAOLib dev/ANIMATION.md 1.2).
+//! The idle twitch: a creature that stands in its pause with nothing to do now and then shifts its weight, scratches,
+//! looks about. It is a countdown on the creature that runs down while it stands idle, near the party, and queues one
+//! of the five twitch rows as a PlayAnimation command when it runs out.
+//!
+//! What this holds: nothing of its own; each creature's countdown is the world's (`World::twitch_countdowns`,
+//! `CCCreature+0x7E0`).
+//!
+//! What happens, in order, at a creature's twitch pass ([`update`]; `CCCreature::UpdateIdleTwitch` 0x006AB6E0):
+//! 1. A countdown is rolled where the creature has none yet (its load's) and where a command of it ended since.
+//! 2. Out of combat, in the pause (row 1) with no command, and near the party (or at AI level 2 and up), the countdown
+//!    runs down by the time since the creature's last update.
+//! 3. Run out, it queues the twitch (and first the unarmed exit while the combat trees are on), unless a blend-tree
+//!    ability is on or the weapons need drawing or are drawn, turns the look-at back to neutral, and is rolled again.
+//!
+//! The countdown, as `CCCreature::ResetTwitchCountdown` (0x006A59D0) sets it (DAOLib dev/ANIMATION.md 1.2):
 //!
 //! The countdown (+0x7E0, milliseconds) is `v + rand() % ftol(v * 0.5) + initial`, `v` a `globals.gda` row's `Value`: the
 //! GUI game mode's row 15 (`IDLE_TIME_GUI_MS`) whoever the creature is, else a party member's row 12, a creature hostile
@@ -179,16 +193,17 @@ const TWITCH_RANGE_SQUARED: f32 = 2500.0;
 /// says so, else the toggle (2), with no delay, and no twitch follows); a creature with a weapon drawn (0x007C34C0) stays;
 /// else the commands [`queued_commands`] gives are queued at the back, a PlayAnimation 111
 /// while the combat trees are on and the twitch itself, which then runs as any PlayAnimation does. `rand()` is the C
-/// runtime's (`Randoms::crt_rand`), a stream of its own. `countdown` is the creature's (`CCCreature` +0x7E0, milliseconds; none
-/// before the load's roll).
-pub fn update(
-    world: &mut World,
-    object: u32,
-    party: &Party,
-    frame: &Frame,
-    countdown: &mut Option<i32>,
-    data: &dyn Data,
-) {
+/// runtime's (`Randoms::crt_rand`), a stream of its own.
+pub fn update(world: &mut World, object: u32, party: &Party, frame: &Frame, data: &dyn Data) {
+    let mut countdown = world.twitch_countdowns.get(&object).copied();
+    run(world, object, party, frame, &mut countdown, data);
+    if let Some(left) = countdown {
+        world.twitch_countdowns.insert(object, left);
+    }
+}
+
+/// [`update`] over the creature's countdown (`CCCreature` +0x7E0, milliseconds; none before the load's roll).
+fn run(world: &mut World, object: u32, party: &Party, frame: &Frame, countdown: &mut Option<i32>, data: &dyn Data) {
     // The countdown's base (`ResetTwitchCountdown` 0x006A59D0): the mode, the party membership and the hostility to the
     // controlled creature, read where a countdown is rolled.
     let base = |world: &World| {
@@ -393,7 +408,7 @@ mod tests {
 // The idle twitch's contracts (`CCCreature::UpdateIdleTwitch` 0x006AB6E0): which twitch an expired countdown plays and
 // how the C runtime's `rand()` stream is drawn for it, which later draws of the same stream depend on.
 mod idle_twitch_tests {
-    use crate::animation::idle_twitch::{Frame, Party, TWITCH_FIRST, base_ms, countdown_ms, update};
+    use crate::animation::idle_twitch::{Frame, Party, TWITCH_FIRST, base_ms, countdown_ms, run as update};
     use crate::math::Vec3;
     use crate::random::Randoms;
     use crate::test_support::{creature, world};

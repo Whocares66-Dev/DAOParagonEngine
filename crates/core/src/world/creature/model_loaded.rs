@@ -20,9 +20,9 @@ pub const MODEL_LEVEL_SWAPPED: i32 = 1;
 /// - its appearance loaded (`LoadAppearance(appearance, struct, 0, 1)` 0x006C1E00 -> `SetAppearance` 0x006C1400), whose model's
 ///   first activation runs [`on_model_loaded`] in [`MODEL_LOADED`];
 /// - the twitch countdown's first roll (`ResetTwitchCountdown` 0x006C2118, its initial
-///   [`crate::animation::idle_twitch::load_offset_ms`]) is drawn at the creature's first twitch pass ([`crate::animation::idle_twitch::update`]), as
-///   the countdown is kept by the host with the figure that twitches (as `EndShared`'s reset is, `World::twitch_resets`): the
-///   hostility to the controlled creature and the game mode are read then, not here;
+///   [`crate::animation::idle_twitch::load_offset_ms`]) is drawn at the creature's first twitch pass ([`crate::animation::idle_twitch::update`]),
+///   where the creature has no countdown yet (`World::twitch_countdowns`; `EndShared`'s reset waits there too,
+///   `World::twitch_resets`): the hostility to the controlled creature and the game mode are read then, not here;
 /// - a creature whose top effect is a valid death one (`SEffectsHolder::HasTopDeathEffect(0)` 0x0079F4A0, 0x006C2122: a dead
 ///   creature restored from a save) gets the interactive effect (`CCObject::AddInteractiveEffect` 0x0069B900, 0x006C212D), the
 ///   shimmer of a body that holds loot.

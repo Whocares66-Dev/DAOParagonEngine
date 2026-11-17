@@ -435,6 +435,9 @@ pub struct World {
     /// The same ends, for the idle countdown's restart (`EndShared` 0x00746900 -> `ResetTwitchCountdown` 0x006A59D0); the
     /// idle twitch drains it.
     pub twitch_resets: Vec<u32>,
+    /// Each creature's idle twitch countdown, milliseconds (`CCCreature+0x7E0`): rolled at its first twitch pass and at
+    /// every command's end, run down while it stands idle ([`crate::animation::idle_twitch::update`]).
+    pub twitch_countdowns: std::collections::HashMap<u32, i32>,
     /// What scripts and effects asked of a creature's look-at since the host last looked (object, enabled): SetLookAtEnabled
     /// (805: case 0x325 of `ScriptCommand::SetObjectProperty` 0x0066BE50, into `CCCreature::SetLookAtEnabled` 0x0069EA50, which
     /// stores the byte +0x76C that `UpdateLookAt` 0x0069EAF0 tests, after a `ResetToNeutral` when it turns an enabled one off);
@@ -658,6 +661,7 @@ impl Default for World {
             movement_path_setups: Vec::new(),
             failed_uses: Vec::new(),
             twitch_resets: Vec::new(),
+            twitch_countdowns: std::collections::HashMap::new(),
             look_at_asked: Vec::new(),
             look_at_switches: Vec::new(),
             look_resumes: Vec::new(),

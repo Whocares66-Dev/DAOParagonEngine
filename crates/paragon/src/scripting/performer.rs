@@ -64,8 +64,6 @@ pub struct Performer {
     /// Whether `stance_wanted` has been given its first value (the creature's load, 0x006BDC70 calling 0x006A7F30 with
     /// the combat state, or 0x006A8580(1, 0) with WeaponsDrawn).
     pub(super) stance_known: bool,
-    /// Its idle twitch: the countdown (`CCCreature` +0x7E0, milliseconds; none before the load's roll) (`idle_twitch`).
-    twitch_ms: Option<i32>,
     /// The state of its small generator (`random`).
     rng: u32,
     /// Its draw and sheathing clips' events that move its weapons (3 EquipR, 4 EquipL, 5 UnequipR,
@@ -136,7 +134,6 @@ impl Performer {
             fighting: None,
             stance_wanted: false,
             stance_known: false,
-            twitch_ms: None,
             rng: 0x9E37_79B9,
             events: HashMap::default(),
             cast_events: HashMap::default(),

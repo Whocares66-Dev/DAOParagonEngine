@@ -5,6 +5,7 @@
 //!
 //! The rules were moved from the app as they were; each keeps the reading it was ported from.
 
+use crate::animation::clip_end::BLEND_START_WEIGHT;
 use crate::animation::clip_set::Sampling;
 use crate::animation::trees::TreeSet;
 use crate::game::commands::animation::TABLE_ANIMATIONS;
@@ -253,20 +254,6 @@ pub fn row_transition(data: &dyn Data, row: i32) -> i32 {
     data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(0)
 }
 
-/// The next animation (AnimBase +0x140, `CCObject::GetNextAnimation` 0x00695700) after a play of `row`, as
-/// `AnimBase::SetCurrentAnimation` (0x00A5FCC0) leaves it: a looping row is its own next (`IsAnimationLooping` 0x00A5E940, then
-/// the store); a one-shot's next is its TransitionTo where that is not 0 (`SetNextAnimationIfNotLooping` 0x00A5F480, the low
-/// word, zero-extended); a one-shot without one leaves the next it found.
-pub fn next_animation(next: Option<i32>, row: i32, data: &dyn Data) -> Option<i32> {
-    if row_loops(data, row) {
-        return Some(row);
-    }
-    match row_transition(data, row) {
-        0 => next,
-        to => Some(i32::from(to as u16)), // MOVZX EAX, AX at 0x00A5F49F
-    }
-}
-
 /// The play call's blend code for a fade over a fifth of the step (the float at 0x00AFF63C).
 pub const BLEND_CODE_FIFTH: f32 = -2.0;
 /// The play call's blend code for a fade over a twentieth of the step (the float at 0x00AF553C).
@@ -476,81 +463,6 @@ pub fn fade_out_finished_animation(tween: &mut crate::animation::clip_set::Weigh
     true
 }
 
-/// What `CCObject::OnAnimEventAnimationDone` (0x00696C50) leaves the host to do with the finished clip.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AnimationDone {
-    /// Nothing: the clip loops (`IsAnimationLooping` 0x00695390, the return at 0x00696C71), or it is not the object's
-    /// current animation (`GetPlayingAnimation` 0x006956B0, the jump at 0x00696CB2); the event is handled (1).
-    Handled,
-    /// A clip its tree flags override or additive (`AnimBase::GetAnimationState` 0x00A5E8A0 answering 1 or 2, 0x00696C86 and
-    /// 0x00696C93): the object's slot 0xD0 (`FadeOutFinishedAnimation`, [`fade_out_finished_animation`], called at
-    /// 0x00696CA0), its answer the event's.
-    FadeOut,
-    /// A deactivation was pending (+0x421, 0x00696CB6): the object deactivated (slot 0x140 with 0, 0x00696CC7), nothing
-    /// played; the root motion's end time and flags cleared ([`AnimationDone::clears_root_motion`]).
-    Deactivated,
-    /// The next animation (AnimBase +0x140, `GetNextAnimation` 0x00695700) played at speed 1 and the blend 3.0 (the float at
-    /// 0x00AE7130, [`Blend::TRANSITION`](crate::game::commands::animation::Blend::TRANSITION); `CCObject::Play` 0x0069B3D0, slot 0xB0,
-    /// 0x00696CEB), then the root motion's end time and flags cleared.
-    PlayNext,
-}
-
-impl AnimationDone {
-    /// Whether the animation base's root motion is cleared after (0x00696CF3: +0xE4 = 0; 0x00696D05-0x00696D0B: +0xE8..+0xEA
-    /// = 0), the stores of `CCCreature::ClearRootMotionFlags` (0x006A3CD0): for a current clip, deactivated or handed on.
-    pub fn clears_root_motion(self) -> bool {
-        matches!(self, AnimationDone::Deactivated | AnimationDone::PlayNext)
-    }
-}
-
-/// `CCObject::OnAnimEventAnimationDone` (0x00696C50): the end of `object`'s clip of animation `row` (the event's clip name made
-/// an id, `AnimationEvent::GetAnimationId` 0x00694C40). `looping` is `IsAnimationLooping` (0x00695390) of the row, `sampling`
-/// the clip's tree flags (`GetAnimationState` 0x00A5E8A0) and `playing` the object's current animation (`GetPlayingAnimation`
-/// 0x006956B0, AnimBase +0x13C). In the exe's order:
-/// - a looping clip is handled, nothing done (0x00696C6C);
-/// - an override or additive clip is the object's FadeOut (0x00696CA0), whatever it plays now;
-/// - a clip that is not the current animation is handled, nothing done (0x00696CB2);
-/// - else, a deactivation pending (+0x421), the object is deactivated (slot 0x140 with 0 at 0x00696CC7: a creature's
-///   `CCCreature::SetActive` 0x006B5D90, [`World::set_active`](crate::world::World)); with none the host plays the next animation
-///   ([`AnimationDone::PlayNext`]); either way the root motion's end time and its three flags are then cleared (0x00696CF3 to
-///   0x00696D0B): the no-clip byte (+0xEA) here, [`CreatureData::lunging`](crate::game::combat::CreatureData), the rest the host's.
-///
-/// The event is handled (`MOV AL, 1` at 0x00696D11) but for the FadeOut, whose answer is always 1 too
-/// ([`fade_out_finished_animation`]).
-///
-/// Left: the second `GetAnimationState` (0x00696C8B) is the `||` compiled, as in `OnAnimEventBlendStart`: the clip's flags
-/// are read once (`sampling`).
-pub fn on_anim_event_animation_done(
-    world: &mut crate::world::World,
-    object: u32,
-    row: i32,
-    looping: bool,
-    sampling: Sampling,
-    playing: i32,
-) -> AnimationDone {
-    if looping {
-        return AnimationDone::Handled; // 0x00696C6C
-    }
-    if matches!(sampling, Sampling::Override | Sampling::Additive) {
-        return AnimationDone::FadeOut; // CALL EDX (slot 0xD0) at 0x00696CA0
-    }
-    if row != playing {
-        return AnimationDone::Handled; // JNZ 0x00696D0E at 0x00696CB2
-    }
-    let pending = world.get(object).is_some_and(|o| o.deactivating); // CMP byte [ESI + 0x421] at 0x00696CB6
-    if pending {
-        world.set_active(object, false); // slot 0x140(0) at 0x00696CC7
-    }
-    if let Some(o) = world.get_mut(object) {
-        o.creature.lunging = false; // the no-clip byte +0xEA, 0x00696D0B
-    }
-    if pending {
-        AnimationDone::Deactivated
-    } else {
-        AnimationDone::PlayNext
-    }
-}
-
 /// An override layer (the hit's flinch, row 103) rises linearly from 0 to weight 1 over 0.20 s (blend rate 5.0, `0x00659300` to
 /// `0x00696B50`; lib-agent-2, layer2) and then holds the clip's pose on the bones it keys. No fade-out was found in the exe (the sampler
 /// `0x00549E30` gives W >= 1 the override alone): the layer is let go when the clip ends, where Done's
@@ -568,53 +480,10 @@ pub fn layer_weight(t: f32, upper: bool) -> f32 {
     OVERRIDE_WEIGHT * (t / if upper { UPPER_RISE } else { OVERRIDE_RISE }).min(1.0)
 }
 
-/// The event id of a clip's BlendStart: a key of this id in the clip's `.evt`, as the shipped draw and sheathe clips carry.
-/// `SweepEvents` 0x00815990 would also make id 0xB at the clip's end less the entry's notify time, but only when that time is
-/// not negative, and the game never sets one: `ModelAnimationTree::PlayNode` 0x00813D70 and `Entry::RetireIfFinished`
-/// 0x00811C70 put it back to -1.0, and its one setter, `SetNotifyTime` 0x008138D0, is reached only through
-/// `Object::SetAnimationNodeNotifyTime` 0x00547170 (slot +0x58 of `Object`'s vtable 0x00AF85DC), which nothing calls. So the
-/// `.evt` key is the only BlendStart.
-pub const EVENT_BLEND_START: i32 = 11;
-
-/// The weight a blend of 3.0 (`CCObject::OnAnimEventBlendStart` 0x00696BD0: `SetWeightById(id, 1e-6, 3.0)`) leaves a layer at.
-pub const BLEND_START_WEIGHT: f32 = 1e-6;
-
-/// What a clip's BlendStart does (`CCObject::OnAnimEventBlendStart` 0x00696BD0).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BlendStart {
-    /// The row's weight to [`BLEND_START_WEIGHT`] at a 3.0 blend (`SetWeightById` 0x00A5C840 at 0x00696C22); the event is
-    /// handled (1).
-    Fade,
-    /// The object's `OnAnimEventAnimationDone` (slot 0xCC, 0x00696C50, at 0x00696C3B), its answer the event's: the clip is
-    /// done there, as at its end (Done hands on only a clip still current).
-    Done,
-}
-
-/// `CCObject::OnAnimEventBlendStart` (0x00696BD0): a BlendStart of a clip its tree flags override or additive
-/// (`AnimBase::GetAnimationState` 0x00A5E8A0 answering 1 or 2, 0x00696BF4 and 0x00696C01) fades it; any other clip's is
-/// its Done.
-///
-/// Left:
-/// - the second `GetAnimationState` (0x00696BF9) is the `||` compiled: 0x00A5E8A0 reads nothing the first call changes, so
-///   the clip's flags are read once (the caller's `Sampling`);
-/// - `SetWeightById` 0x00A5C840 does nothing for row 0 or a row with no name (0x00A5C84F, 0x00A5C86E); a clip whose tree
-///   flags it has a row with a name, or `GetAnimationState` answers 0 (0x00A5E8D1);
-/// - the answer (1 for a fade at 0x00696C2A, Done's own at 0x00696C3B) goes back to the event's dispatcher alone, and
-///   nothing here dispatches a clip's events by answer;
-/// - a normal clip's Done at its BlendStart (0x00696C3B) is not applied by the app: its Done rule (`ClipSet`) runs at the
-///   main clip's end, and no main clip's `.evt` is swept for a BlendStart (`SweepEvents` 0x00815990); only the draw and
-///   sheathe rows' keys are loaded. The same holds a flinch layer's fade back: the app loads no `.evt` for its row.
-pub fn on_anim_event_blend_start(sampling: Sampling) -> BlendStart {
-    match sampling {
-        Sampling::Override | Sampling::Additive => BlendStart::Fade,
-        Sampling::Normal => BlendStart::Done,
-    }
-}
-
 /// A layer's weight `t` seconds after it began as [`layer_weight`] gives it, and once its BlendStart has come (at
 /// `blend_start`, seconds from the clip's start; `None` for a clip with none) falling from what it had then at the 3.0 blend's
 /// rate, as the rise runs (the rate is the blend a second: `WeightTween::SetLinear` 0x00815130), to [`BLEND_START_WEIGHT`]. Only an override
-/// or additive clip fades ([`on_anim_event_blend_start`]); any other clip's BlendStart is its Done.
+/// or additive clip fades ([`crate::animation::clip_end::blend_start`]); any other clip's BlendStart is its Done.
 pub fn layer_weight_fading(t: f32, upper: bool, blend_start: Option<f32>) -> f32 {
     let weight = layer_weight(t, upper);
     match blend_start {
@@ -1934,31 +1803,9 @@ mod tests {
         assert_eq!(draws.get(), 0);
     }
 
-    /// `OnAnimEventBlendStart` 0x00696BD0: an override clip's BlendStart (`GetAnimationState` 1, 0x00696BF4) fades it.
+    /// An override clip's BlendStart (`OnAnimEventBlendStart` 0x00696BD0) fades its layer to a millionth at the blend 3.0.
     #[test]
-    fn on_anim_event_blend_start_fades_an_override_clip() {
-        assert_eq!(on_anim_event_blend_start(Sampling::Override), BlendStart::Fade);
-    }
-
-    /// 0x00696C01: an additive clip's BlendStart (`GetAnimationState` 2) fades it too.
-    #[test]
-    fn on_anim_event_blend_start_fades_an_additive_clip() {
-        assert_eq!(on_anim_event_blend_start(Sampling::Additive), BlendStart::Fade);
-        // A clip with both flags is the additive list's (`Sampling::of`) and fades as either.
-        assert_eq!(on_anim_event_blend_start(Sampling::of(true, true)), BlendStart::Fade);
-    }
-
-    /// 0x00696C3B: a normal clip's BlendStart is its Done (slot 0xCC, 0x00696C50), not a fade.
-    #[test]
-    fn on_anim_event_blend_start_is_a_normal_clips_done() {
-        assert_eq!(on_anim_event_blend_start(Sampling::Normal), BlendStart::Done);
-        assert_eq!(on_anim_event_blend_start(Sampling::of(false, false)), BlendStart::Done);
-    }
-
-    /// 0x00696C22: the fade is to 1e-6 (0x00B0EC30), not 0, so the layer stays on to its clip's end; it falls at the 3.0
-    /// blend's rate (0x00AE7130), a third of a second from full weight.
-    #[test]
-    fn on_anim_event_blend_start_fades_to_a_millionth_not_to_zero() {
+    fn a_layers_blend_start_fades_it_to_a_millionth_not_to_zero() {
         // An upper layer at full weight when its BlendStart comes at 0.5 s.
         let at = 0.5;
         assert_eq!(layer_weight_fading(at, true, Some(at)), OVERRIDE_WEIGHT);
@@ -2332,21 +2179,6 @@ mod tests {
         assert_eq!(blend_length(200_000_000, BLEND_CODE_FIFTH), -2_949_672);
     }
 
-    /// Fixture: a looping row.
-    const LOOP_ROW: i32 = 800;
-    /// Fixture: a one-shot that hands to [`LOOP_ROW`].
-    const ENTER_ROW: i32 = 801;
-    /// Fixture: a one-shot with no TransitionTo.
-    const GESTURE_ROW: i32 = 802;
-
-    const ANIM_ROWS: crate::test_support::Tables = crate::test_support::Tables {
-        ints: &[
-            (TABLE_ANIMATIONS, "Type", LOOP_ROW, 1),
-            (TABLE_ANIMATIONS, "TransitionTo", ENTER_ROW, LOOP_ROW),
-        ],
-        ..crate::test_support::Tables::NONE
-    };
-
     /// anim_base `State` cells for PLAYOVERLAYANIMATION's test: row 0 and row 3 State 1, row 2 State 2, row 4 State 0, row 5 none.
     const STATE_ROWS: crate::test_support::Tables = crate::test_support::Tables {
         ints: &[
@@ -2444,16 +2276,6 @@ mod tests {
         assert_eq!(layer_weight(1.0, false), OVERRIDE_WEIGHT);
     }
 
-    /// `AnimBase::SetCurrentAnimation` (0x00A5FCC0) leaves +0x140 (`GetNextAnimation` 0x00695700): a looping row its own row,
-    /// a one-shot its TransitionTo (`SetNextAnimationIfNotLooping` 0x00A5F480), a one-shot with none the next it found.
-    #[test]
-    fn set_current_animation_0x00a5fcc0_leaves_the_next_animation() {
-        assert_eq!(next_animation(None, LOOP_ROW, &ANIM_ROWS), Some(LOOP_ROW));
-        assert_eq!(next_animation(Some(PAUSE_ROW), ENTER_ROW, &ANIM_ROWS), Some(LOOP_ROW));
-        assert_eq!(next_animation(Some(LOOP_ROW), GESTURE_ROW, &ANIM_ROWS), Some(LOOP_ROW));
-        assert_eq!(next_animation(None, GESTURE_ROW, &ANIM_ROWS), None);
-    }
-
     /// Rows for `GetAnimTransitionTo` (0x005CA6B0): TransitionTo cells, a row with other columns only, and other tables'
     /// TransitionTo cells that must not be read.
     struct TransitionRows;
@@ -2507,9 +2329,12 @@ mod tests {
     #[test]
     fn the_transition_cell_is_masked_by_its_caller_not_by_get_anim_transition_to() {
         assert_eq!(row_transition(&TransitionRows, 13), 0x10005);
-        assert_eq!(next_animation(None, 13, &TransitionRows), Some(5));
+        let mut rows = crate::animation::playing::PlayingRows::default();
+        rows.play(13, Some(&TransitionRows));
+        assert_eq!(rows.next(), 5);
         // A 0 cell keeps the next the caller found.
-        assert_eq!(next_animation(Some(7), 30, &TransitionRows), Some(7));
+        rows.play(30, Some(&TransitionRows));
+        assert_eq!(rows.next(), 5);
     }
 
     /// A creature that has switched to two weapons lands off-hand blows with off-hand rows: the mask follows its weapon style now
@@ -3618,145 +3443,6 @@ mod tests {
             own_clip(181, Some("c_wolf.pause.ani".into()), Some("c_wolf.pause.ani")),
             None
         );
-    }
-
-    /// Fixture: the finished clip's animation row.
-    const DONE_ROW: i32 = 250;
-    /// Fixture: another animation row, the one the object plays now.
-    const OTHER_ROW: i32 = 251;
-
-    /// A creature, active, its deactivation pending or not, lunging (its no-clip byte +0xEA set).
-    fn done_creature(pending: bool) -> (World, u32) {
-        let mut w = World::default();
-        let module = w.module();
-        let c = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "c",
-            "c",
-            module,
-            Vec3::ZERO,
-        );
-        let o = w.get_mut(c).unwrap();
-        o.active = true;
-        o.deactivating = pending;
-        o.creature.lunging = true;
-        (w, c)
-    }
-
-    /// 0x00696C6C: a looping clip is handled with nothing done, even with a deactivation pending and current.
-    #[test]
-    fn on_anim_event_animation_done_0x00696c50_does_nothing_for_a_looping_clip() {
-        let (mut w, c) = done_creature(true);
-        let done = on_anim_event_animation_done(&mut w, c, DONE_ROW, true, Sampling::Normal, DONE_ROW);
-        assert_eq!(done, AnimationDone::Handled);
-        assert!(!done.clears_root_motion());
-        let o = w.get(c).unwrap();
-        assert!(o.active && o.deactivating, "the deactivation stays pending");
-        assert!(o.creature.lunging, "the root motion is left");
-    }
-
-    /// 0x00696C6C comes before 0x00696C86: a looping clip its tree flags override or additive is not faded out.
-    #[test]
-    fn on_anim_event_animation_done_0x00696c50_tests_the_loop_before_the_clips_flags() {
-        for sampling in [Sampling::Override, Sampling::Additive] {
-            let (mut w, c) = done_creature(false);
-            let done = on_anim_event_animation_done(&mut w, c, DONE_ROW, true, sampling, DONE_ROW);
-            assert_eq!(done, AnimationDone::Handled, "{sampling:?}");
-        }
-    }
-
-    /// 0x00696C86, 0x00696C93, 0x00696CA0: an override or additive clip goes to FadeOut (slot 0xD0), current or not,
-    /// with a deactivation pending left pending and the root motion left.
-    #[test]
-    fn on_anim_event_animation_done_0x00696c50_fades_out_an_override_or_additive_clip() {
-        for sampling in [Sampling::Override, Sampling::Additive] {
-            for playing in [DONE_ROW, OTHER_ROW] {
-                let (mut w, c) = done_creature(true);
-                let done = on_anim_event_animation_done(&mut w, c, DONE_ROW, false, sampling, playing);
-                assert_eq!(done, AnimationDone::FadeOut, "{sampling:?} {playing}");
-                assert!(!done.clears_root_motion());
-                let o = w.get(c).unwrap();
-                assert!(o.active && o.deactivating, "{sampling:?} {playing}");
-                assert!(o.creature.lunging, "{sampling:?} {playing}");
-            }
-        }
-    }
-
-    /// 0x00696CB2: a normal clip that is not the current animation is handled with nothing done.
-    #[test]
-    fn on_anim_event_animation_done_0x00696c50_does_nothing_for_a_clip_not_current() {
-        for pending in [false, true] {
-            let (mut w, c) = done_creature(pending);
-            let done = on_anim_event_animation_done(&mut w, c, DONE_ROW, false, Sampling::Normal, OTHER_ROW);
-            assert_eq!(done, AnimationDone::Handled);
-            assert!(!done.clears_root_motion());
-            let o = w.get(c).unwrap();
-            assert!(o.active, "pending {pending}");
-            assert_eq!(o.deactivating, pending);
-            assert!(o.creature.lunging, "pending {pending}");
-        }
-    }
-
-    /// 0x00696CB6, 0x00696CC7: a current normal clip with a deactivation pending deactivates the object (slot 0x140 with 0),
-    /// the mark cleared, nothing played.
-    #[test]
-    fn on_anim_event_animation_done_0x00696c50_carries_out_a_pending_deactivation() {
-        let (mut w, c) = done_creature(true);
-        let done = on_anim_event_animation_done(&mut w, c, DONE_ROW, false, Sampling::Normal, DONE_ROW);
-        assert_eq!(done, AnimationDone::Deactivated);
-        let o = w.get(c).unwrap();
-        assert!(!o.active && !o.deactivating);
-    }
-
-    /// 0x00696CCB-0x00696CEB: a current normal clip with no deactivation pending plays the next animation; the object stays
-    /// active.
-    #[test]
-    fn on_anim_event_animation_done_0x00696c50_plays_the_next_with_none_pending() {
-        let (mut w, c) = done_creature(false);
-        let done = on_anim_event_animation_done(&mut w, c, DONE_ROW, false, Sampling::Normal, DONE_ROW);
-        assert_eq!(done, AnimationDone::PlayNext);
-        let o = w.get(c).unwrap();
-        assert!(o.active && !o.deactivating);
-    }
-
-    /// 0x00696CF3-0x00696D0B: after the deactivation or the next play the root motion's end time and flags are cleared, the
-    /// no-clip byte among them.
-    #[test]
-    fn on_anim_event_animation_done_0x00696c50_clears_the_root_motion_of_a_current_clip() {
-        for pending in [false, true] {
-            let (mut w, c) = done_creature(pending);
-            let done = on_anim_event_animation_done(&mut w, c, DONE_ROW, false, Sampling::Normal, DONE_ROW);
-            assert!(done.clears_root_motion(), "pending {pending}");
-            assert!(!w.get(c).unwrap().creature.lunging, "pending {pending}");
-        }
-    }
-
-    /// Slot 0x140 of a creature is `CCCreature::SetActive` (0x006B5D90): a member of the active party with a deactivation
-    /// pending only has its mark cleared and stays active; its root motion is still cleared.
-    #[test]
-    fn on_anim_event_animation_done_0x00696c50_keeps_a_party_member_active() {
-        let (mut w, c) = done_creature(false);
-        crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
-        w.get_mut(c).unwrap().deactivating = true;
-        let done = on_anim_event_animation_done(&mut w, c, DONE_ROW, false, Sampling::Normal, DONE_ROW);
-        assert_eq!(done, AnimationDone::Deactivated);
-        let o = w.get(c).unwrap();
-        assert!(o.active && !o.deactivating);
-        assert!(!o.creature.lunging);
-    }
-
-    /// 0x00696D11 and FadeOutFinishedAnimation's 0x00694ECE: every path answers the event handled; the FadeOut's own answer
-    /// is always 1.
-    #[test]
-    fn on_anim_event_animation_done_0x00696c50_answers_handled() {
-        let (mut w, c) = done_creature(false);
-        let done = on_anim_event_animation_done(&mut w, c, DONE_ROW, false, Sampling::Override, DONE_ROW);
-        assert_eq!(done, AnimationDone::FadeOut);
-        assert!(fade_out_finished_animation(&mut WeightTween::at(1.0)));
-        for (looping, playing) in [(true, DONE_ROW), (false, OTHER_ROW), (false, DONE_ROW)] {
-            let done = on_anim_event_animation_done(&mut w, c, DONE_ROW, looping, Sampling::Normal, playing);
-            assert_ne!(done, AnimationDone::FadeOut, "the others are the function's own 1");
-        }
     }
 
     /// `CCCreature::Play` (0x006AA7E0, 0x006AA854-0x006AA870): the enter rows 100 and 110 ask `SetCombatTrees(1)`, the exit

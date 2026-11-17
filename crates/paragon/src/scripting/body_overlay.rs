@@ -7,7 +7,8 @@
 //!   -1), `ApplyWieldModelTrees` (0x006B78D0: slot 0, 0.05) and `SetCombatTrees` (0x006A7F30: both, 3.0). Here the two slots are
 //!   worked out each frame from the creature as it is, and asked when what they come to changes (a chest item put on or taken
 //!   off, a gender or appearance made over): at 0.05 (slot 1 at -1, the animation's own). A change of the combat trees
-//!   (`SetCombatTrees`, whose flag `+0xB29` both slots give 0 under) asks again at 3.0 (core's `COMBAT_TREES_BLEND`), so the overlay fades
+//!   (`SetCombatTrees`, which puts the movement controller in the combat speed both slots give 0 under) asks again at 3.0
+//!   (core's `COMBAT_TREES_BLEND`), so the overlay fades
 //!   out as combat begins and back as it ends.
 //! - **What the rules read**: the appearance's row is 3 (human, the `+0x58` of the appearance record), the gender (1 male, 2
 //!   female), the chest slot's (4) item's base item (`+0x464`), the base item's `WieldModelOverlay` (bitm_base, table 6, column
@@ -51,8 +52,8 @@ pub struct BodyOverlay {
 
 impl BodyOverlay {
     /// The clip is made at `node` (or could not be): the exe stores the result of its adding (+0x18).
-    fn clip_made(&mut self, node: Option<AnimationNodeIndex>, weight: f32, blend: f32) {
-        self.asks.clip_made(node.is_some(), weight, blend);
+    fn clip_made(&mut self, node: Option<AnimationNodeIndex>, blend: f32) {
+        self.asks.clip_made(node.is_some(), blend);
         self.node = node;
     }
 }
@@ -109,16 +110,16 @@ pub(super) fn overlay(
                     .and_then(|c| c.text().map(|t| !t.is_empty()))
                     .unwrap_or(false);
                 ChestItem {
-                    armour_class: item.base_item as u16,
-                    row_named: named,
+                    base_item: item.base_item as u16,
+                    has_overlay_tree: named,
                 }
             });
         let gender = o.state.get("gender").copied().unwrap_or(1);
-        // `SetCombatTrees` sets the flag (+0xB29) both slots give 0 under, asking them again (0x006A7F97, 0x006A6D90).
+        // `SetCombatTrees` sets the combat speed both slots give 0 under, asking them again (0x006A7F97, 0x006A6D90).
         let combat = performer.clips.combat_trees();
         let (slot0, slot1) = weights(o.appearance, gender, chest, combat, global_13, global_14);
         let step = overlay.asks.ask(slot0, slot1, combat, wield);
-        if let Step::Make { weight, blend } = step {
+        if let Step::Make { blend, .. } = step {
             let made = load_row(
                 &install.0,
                 &mut graphs,
@@ -129,7 +130,7 @@ pub(super) fn overlay(
                 &mut performer,
                 ROW,
             );
-            overlay.clip_made(made.map(|(node, _)| node), weight, blend);
+            overlay.clip_made(made.map(|(node, _)| node), blend);
             if let Some((node, _)) = made {
                 player.play(node).repeat().set_weight(0.0);
             }
@@ -148,7 +149,7 @@ pub(super) fn step_weight(
     let dt = step.0.max(0.0);
     for (mut overlay, mut set) in &mut creatures {
         if let Some(node) = overlay.node {
-            let weight = overlay.asks.tween.update(dt);
+            let weight = overlay.asks.step(dt);
             set.set_override(node, weight);
         }
     }

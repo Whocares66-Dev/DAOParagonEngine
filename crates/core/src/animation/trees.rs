@@ -1432,12 +1432,12 @@ mod ability_animation_tests {
     /// `CCCreature` +0xB29 (the combat flag it writes) set, which gives each 0: a woman in armour and a man through slot 1 lose their overlay in combat.
     #[test]
     fn set_combat_trees_asks_the_body_overlay_again_0x006a7f97() {
-        let armour = |flag_b29: bool| Slot0 {
+        let armour = |combat_speed: bool| Slot0 {
             human_female: true,
-            flag_b29,
+            combat_speed,
             chest: Some(crate::animation::body_overlay::ChestItem {
-                armour_class: 12,
-                row_named: false,
+                base_item: 12,
+                has_overlay_tree: false,
             }),
             global_13: 0.1,
         };
@@ -1510,30 +1510,22 @@ mod ability_animation_tests {
                     blend: BLEND
                 }
             );
-            o.clip_made(true, 0.2, BLEND);
-            o.tween.update(100.0);
-            assert!((o.tween.weight() - 0.2).abs() < 1e-6);
+            o.clip_made(true, BLEND);
+            o.step(100.0);
+            assert!((o.weight() - 0.2).abs() < 1e-6);
             o
         };
         let mut combat = settled();
         combat.ask(0.0, 0.0, true, false);
-        combat.tween.update(0.05);
+        combat.step(0.05);
         let expected = 0.2 - COMBAT_TREES_BLEND * 0.05;
-        assert!(
-            (combat.tween.weight() - expected).abs() < 1e-5,
-            "{}",
-            combat.tween.weight()
-        );
+        assert!((combat.weight() - expected).abs() < 1e-5, "{}", combat.weight());
         // The same drop with no switch of the flag fades at the ordinary blend.
         let mut plain = settled();
         plain.ask(0.0, 0.0, false, false);
-        plain.tween.update(0.05);
+        plain.step(0.05);
         let expected = 0.2 - BLEND * 0.05;
-        assert!(
-            (plain.tween.weight() - expected).abs() < 1e-5,
-            "{}",
-            plain.tween.weight()
-        );
+        assert!((plain.weight() - expected).abs() < 1e-5, "{}", plain.weight());
     }
 
     /// 0x006A8049 and 0x006A8053: an appearance with no ModelTree, or no CombatModelTree, moves no tree on or off, its

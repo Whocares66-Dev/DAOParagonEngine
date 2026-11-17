@@ -96,7 +96,7 @@ pub(super) fn next_animation_clip(
     transitions: &ClipSet,
     performer: Option<&crate::scripting::performer::Performer>,
 ) -> Option<AnimationNodeIndex> {
-    let row = transitions.next_animation()?;
+    let row = transitions.next_animation();
     performer?.clips.get(&row).map(|&(node, _)| node)
 }
 

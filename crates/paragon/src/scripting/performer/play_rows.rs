@@ -105,10 +105,8 @@ pub(in crate::scripting) fn statues(
             continue;
         };
         if statue {
-            if let Some(row) = set
-                .next_animation()
-                .filter(|&row| row != crate::creature::clipset::MOVEMENT_ANIMATION)
-            {
+            let row = set.next_animation();
+            if row != crate::creature::clipset::MOVEMENT_ANIMATION {
                 rows.write(PlayRow { object, row }); // CALL [slot 0xB0] at 0x0069F4F1
             }
             commands.entity(entity).insert(Statue);
@@ -409,7 +407,7 @@ pub(in crate::scripting) fn idle_twitch(
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     pass: Res<crate::scripting::world_pass::PassCreature>,
-    mut creatures: Query<(&ScriptObject, &mut Performer, &ClipSet)>,
+    creatures: Query<(&ScriptObject, &Performer, &ClipSet)>,
 ) {
     let frame_ms = paragon_core::ai::ai_slice::ms_of(time.delta_secs());
     let party = paragon_core::animation::idle_twitch::Party {
@@ -420,10 +418,9 @@ pub(in crate::scripting) fn idle_twitch(
     let ended = world.0.twitch_resets.contains(&pass.id);
     world.0.twitch_resets.retain(|o| *o != pass.id);
     let data = InstallData::new(&install.0, None);
-    let mut turn = creatures.iter_many_mut(&pass.entities);
-    while let Some(item) = turn.fetch_next() {
+    for item in pass.entities.iter().map(|&e| creatures.get(e)) {
         // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
-        let Ok((object, mut performer, transitions)) = item else {
+        let Ok((object, performer, transitions)) = item else {
             continue;
         };
         // The update's `ObjectTimer` milliseconds (0x006BE58D): a creature sliced out of frames is given them at its turn.
@@ -434,13 +431,6 @@ pub(in crate::scripting) fn idle_twitch(
             combat_trees: performer.clips.combat_trees(),
             command_ended: ended,
         };
-        paragon_core::animation::idle_twitch::update(
-            &mut world.0,
-            object.0,
-            &party,
-            &frame,
-            &mut performer.twitch_ms,
-            &data,
-        );
+        paragon_core::animation::idle_twitch::update(&mut world.0, object.0, &party, &frame, &data);
     }
 }

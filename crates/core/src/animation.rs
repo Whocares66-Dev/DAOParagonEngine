@@ -1,17 +1,35 @@
-//! A creature's animation rules as plain data (issue #392): the clip set's weights, the look-at's parts, the face's hold and
-//! fade, the body tilt and the animation step length, with rotations as [`crate::math::Quat`] (x, y, z, w) and places as [`crate::math::Vec3`] (the
-//! game's own space, z up) and no engine, asset or clock in them. The app crate (`paragon`, creature/) reads its components,
-//! calls these with the frame's seconds and writes the answer to the bones and the players.
+//! A creature's animation as game logic: what its body plays, and what the rest of the game reads off it. The game
+//! never samples a pose; it decides which row of the Animations table a body plays, how one clip hands over to the
+//! next, what a clip's marks tell the game, and when a body at rest twitches. The pose itself, and the clips' weights
+//! as Bevy blends them, are the app's (crates/paragon's creature/).
+//!
+//! The mechanisms, in the order a play runs through them:
+//! - [`play`]: a play of a row: the blend code, the look rows queued as requests, the replacement, the pause's speed;
+//! - [`playing`]: the rows the body is playing, played before and will play next;
+//! - [`trees`]: the creature's animation trees in the order a row's clip is looked for in them;
+//! - [`clip_events`]: a clip's marks handed out a frame later to their readers; [`clip_end`]: a clip's end and its
+//!   BlendStart, the hand-on to the next row;
+//! - [`idle_twitch`]: the twitch of a creature standing idle; [`body_overlay`]: the overlay clip's weight;
+//! - [`clip_set`]: the weight tween, the exe's rule for how a weight moves.
+//!
+//! The controllers that sit on these (the movement's animation, root motion, the look-at, the sync tie) are
+//! [`look_at`], [`sync_align`] and `ai/movement`; the appearance is [`character`], the face [`face`], the body tilt
+//! [`tilt`]. Rotations are [`crate::math::Quat`] (x, y, z, w) and places [`crate::math::Vec3`] (the game's own space, z
+//! up).
 
 pub mod body_overlay;
 pub mod character;
+pub mod clip_end;
 pub mod clip_events;
 pub mod clip_set;
+#[cfg(test)]
+mod contract_tests;
 pub mod controllers;
 pub mod face;
 pub mod idle_twitch;
 pub mod look_at;
 pub mod play;
+pub mod playing;
 pub mod rows;
 pub mod sync_align;
 pub mod tilt;

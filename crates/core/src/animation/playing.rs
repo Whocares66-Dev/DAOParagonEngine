@@ -1,0 +1,170 @@
+//! What a body is playing: the three animation rows the rest of the game reads off a creature's animation.
+//!
+//! The game does not ask a creature's pose what it is doing; it asks three numbers its animation keeps: the row it is
+//! playing now (an attack, a gesture, the pause, a death), the row it played before, and the row it will play when
+//! the one now ends. A command waits on the first, the idle twitch tests it for the pause, a clip's end compares its
+//! own row with it, and the end plays the third.
+//!
+//! What this holds: [`PlayingRows`], one per body, written by every play and read by everyone.
+//!
+//! What happens, in order, at each play of a row (`AnimBase::SetCurrentAnimation` 0x00A5FCC0):
+//! 1. A looping row becomes its own next row (`IsAnimationLooping` 0x00A5E940, then the store).
+//! 2. The row playing becomes the previous one (+0x144), the row asked the current one (+0x13C).
+//! 3. A row that plays once and names a `TransitionTo` makes that the next row (`SetNextAnimationIfNotLooping`
+//!    0x00A5F480); one that names none leaves the next row as it was.
+//!
+//! The record is made whether or not the body then starts the clip again: a looping clip asked for again goes on as it
+//! was (`PlayCurrentAnimation` 0x00A5F9C0 returns at 0x00A5FA21), but it is still the row played, and the previous row
+//! is now that row too. Which clip the body starts, and how its weight moves, is the host's (crates/paragon's
+//! creature/clipset.rs); the rows are the game's.
+
+use crate::game::performing::{row_loops, row_transition};
+use crate::world::game::Data;
+
+/// Row 0 of the Animations table: the movement tree, which a body plays while its movement controller runs the walk
+/// and run loops; a body's current and previous rows before its first play (`AnimBase::AnimBase` 0x00A60B50 stores 0
+/// at 0x00A60C66 and 0x00A60C76).
+pub const MOVEMENT_TREE: i32 = 0;
+
+/// Row 1, the pause: the next row a body has before its first play (the 1 stored at +0x140 by `AnimBase::AnimBase`
+/// 0x00A60B50), and the row a body at rest plays.
+pub const PAUSE: i32 = 1;
+
+/// The rows a body is playing, has played and will play next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlayingRows {
+    /// The row playing now (+0x13C, `CCObject::GetPlayingAnimation` 0x006956B0).
+    current: i32,
+    /// The row played before it (+0x144).
+    previous: i32,
+    /// The row a finished one-shot hands to (+0x140, `CCObject::GetNextAnimation` 0x00695700).
+    next: i32,
+    /// How many plays have been recorded: Paragon's own count, by which a reader tells a new play of the same row
+    /// (the body tilt marks a play by it).
+    plays: u32,
+}
+
+impl Default for PlayingRows {
+    fn default() -> Self {
+        Self {
+            current: MOVEMENT_TREE,
+            previous: MOVEMENT_TREE,
+            next: PAUSE,
+            plays: 0,
+        }
+    }
+}
+
+impl PlayingRows {
+    /// The row playing now.
+    pub fn current(&self) -> i32 {
+        self.current
+    }
+
+    /// The row played before the current one.
+    pub fn previous(&self) -> i32 {
+        self.previous
+    }
+
+    /// The row the current one hands to when it is done.
+    pub fn next(&self) -> i32 {
+        self.next
+    }
+
+    /// The plays recorded so far.
+    pub fn plays(&self) -> u32 {
+        self.plays
+    }
+
+    /// A play of `row` recorded (`AnimBase::SetCurrentAnimation` 0x00A5FCC0), the next row worked out from the
+    /// Animations table in `data`; with no table (a body made without the install) the next row stays as it was.
+    pub fn play(&mut self, row: i32, data: Option<&dyn Data>) {
+        self.previous = self.current;
+        self.current = row;
+        self.plays = self.plays.wrapping_add(1);
+        if let Some(data) = data {
+            self.next = next_after(self.next, row, data);
+        }
+    }
+
+    /// The next row set outright, as the movement controller sets the pause when it comes to rest
+    /// (`MovementAnimController::EnterIdle` 0x00A6ABF0 stores 1 at +0x140, 0x00A6ACA8).
+    pub fn set_next(&mut self, row: i32) {
+        self.next = row;
+    }
+}
+
+/// The next row after a play of `row`: a looping row is its own next; a one-shot's is its `TransitionTo` where that is
+/// not 0, its low word (`MOVZX EAX, AX` at 0x00A5F49F); a one-shot without one leaves `next` as it was.
+fn next_after(next: i32, row: i32, data: &dyn Data) -> i32 {
+    if row_loops(data, row) {
+        return row;
+    }
+    match row_transition(data, row) {
+        0 => next,
+        to => i32::from(to as u16),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::game::commands::animation::TABLE_ANIMATIONS;
+
+    /// A looping row, a one-shot that hands to it, a one-shot that hands to nothing, and one whose `TransitionTo` names
+    /// the loop above the low word.
+    const LOOP: i32 = 10;
+    const ENTER: i32 = 11;
+    const GESTURE: i32 = 12;
+    const WIDE: i32 = 13;
+    const ROWS: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (TABLE_ANIMATIONS, "Type", LOOP, 1),
+            (TABLE_ANIMATIONS, "TransitionTo", ENTER, LOOP),
+            (TABLE_ANIMATIONS, "TransitionTo", WIDE, 0x1_0000 + LOOP),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
+
+    /// A body before its first play is in the movement tree, and its next row is the pause (0x00A60B50).
+    #[test]
+    fn a_new_body_plays_the_movement_tree_and_will_hand_to_the_pause() {
+        let rows = PlayingRows::default();
+        assert_eq!(
+            (rows.current(), rows.previous(), rows.next()),
+            (MOVEMENT_TREE, MOVEMENT_TREE, PAUSE)
+        );
+    }
+
+    /// Each play makes the row current and the one before it previous; the next row follows the table: a loop is its
+    /// own, a one-shot its `TransitionTo`, a one-shot without one keeps what was there, a wide `TransitionTo` its low
+    /// word.
+    #[test]
+    fn a_play_records_the_row_and_works_out_the_next() {
+        let mut rows = PlayingRows::default();
+        for (row, current, previous, next) in [
+            (LOOP, LOOP, MOVEMENT_TREE, LOOP),
+            (GESTURE, GESTURE, LOOP, LOOP),
+            (ENTER, ENTER, GESTURE, LOOP),
+            (WIDE, WIDE, ENTER, LOOP),
+        ] {
+            rows.play(row, Some(&ROWS));
+            assert_eq!(
+                (rows.current(), rows.previous(), rows.next()),
+                (current, previous, next),
+                "row {row}"
+            );
+        }
+        assert_eq!(rows.plays(), 4);
+    }
+
+    /// A looping row asked for again is still recorded: the previous row becomes that same row.
+    #[test]
+    fn a_loop_asked_again_is_its_own_previous() {
+        let mut rows = PlayingRows::default();
+        rows.play(LOOP, Some(&ROWS));
+        rows.play(LOOP, Some(&ROWS));
+        assert_eq!((rows.current(), rows.previous(), rows.plays()), (LOOP, LOOP, 2));
+    }
+}

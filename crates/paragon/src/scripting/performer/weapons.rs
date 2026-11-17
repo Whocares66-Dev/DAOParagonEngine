@@ -18,7 +18,7 @@ pub fn weapon_events(install: &daolib_sys::Index, file: &str) -> Vec<(f32, i32)>
         .and_then(|b| daolib_sys::clip_events(&b).ok())
         .unwrap_or_default()
         .into_iter()
-        .filter(|e| (3..=6).contains(&e.id) || e.id == paragon_core::game::performing::EVENT_BLEND_START as u32)
+        .filter(|e| (3..=6).contains(&e.id) || e.id == paragon_core::animation::clip_end::EVENT_BLEND_START as u32)
         .map(|e| (e.time as f32, e.id as i32))
         .collect();
     events.sort_by(|a, b| a.0.total_cmp(&b.0));

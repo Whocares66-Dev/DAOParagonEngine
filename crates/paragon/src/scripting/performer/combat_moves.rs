@@ -129,8 +129,8 @@ pub(in crate::scripting) fn additive_animations(
                 // 0x00696BD0: weight 1e-6 at a 3.0 blend, for an override or additive clip); a normal clip's is its Done,
                 // which hands on only the current clip, so a layer goes on. The flinch's layer gets no BlendStart here (the app loads no `.evt` for its
                 // row: left, in the rule's doc).
-                let fades = paragon_core::game::performing::on_anim_event_blend_start(performer.kinds.of(node))
-                    == paragon_core::game::performing::BlendStart::Fade;
+                let fades = paragon_core::animation::clip_end::blend_start(performer.kinds.of(node))
+                    == paragon_core::animation::clip_end::BlendStart::Fade;
                 let blend_start = (slot != 0 && fades)
                     .then(|| performer.drawing.map(|d| d.1))
                     .flatten()
@@ -138,7 +138,7 @@ pub(in crate::scripting) fn additive_animations(
                     .and_then(|events| {
                         events
                             .iter()
-                            .find(|e| e.1 == paragon_core::game::performing::EVENT_BLEND_START)
+                            .find(|e| e.1 == paragon_core::animation::clip_end::EVENT_BLEND_START)
                             .map(|e| e.0)
                     });
                 let weight = paragon_core::game::performing::layer_weight_fading(t, slot != 0, blend_start);

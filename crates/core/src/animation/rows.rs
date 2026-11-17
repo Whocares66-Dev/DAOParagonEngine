@@ -494,12 +494,17 @@ die
     /// plays its next.
     #[test]
     fn get_animation_id_0x00694c40_done_of_a_shared_name_row_does_nothing() {
+        use crate::animation::clip_end::{AnimationDone, EndedClip, clip_done};
         use crate::animation::clip_set::Sampling;
-        use crate::game::performing::{AnimationDone, on_anim_event_animation_done};
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
         let done = |w: &mut crate::world::World, played: i32| {
-            on_anim_event_animation_done(w, c, event_id(played), false, Sampling::Normal, played)
+            let clip = EndedClip {
+                row: event_id(played),
+                looping: false,
+                sampling: Sampling::Normal,
+            };
+            clip_done(w, c, clip, played)
         };
         assert_eq!(done(&mut w, 20), AnimationDone::Handled);
         assert_eq!(done(&mut w, 30), AnimationDone::PlayNext);
