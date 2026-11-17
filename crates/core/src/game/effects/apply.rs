@@ -523,14 +523,8 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::game::effects::DURATION_PERMANENT;
-    use crate::math::Vec3;
     use crate::scripting::commands::Functions;
-    use crate::test_support::{creature, world};
     use crate::world::World;
-
-    /// Fixture: a scripted effect type (above the native 0 to 11), with no handler and no row.
-    const SCRIPTED: i32 = 10000;
 
     /// effects.gda (m2da 0x88) as `ReadEffectRow` (0x00A650C0) reads it: each row's Priority, Animation and Flags are its
     /// number plus 1, 2 and 3; row [`NO_ANIMATION_ROW`] has no Animation cell. Every number has a row, the natives' too.
@@ -589,108 +583,5 @@ mod tests {
             read_row(NO_ANIMATION_ROW),
             (NO_ANIMATION_ROW + 1, 0, NO_ANIMATION_ROW + 3)
         );
-    }
-
-    /// A world with two living creatures in its area.
-    fn two() -> (World, u32, u32) {
-        let (mut w, area) = world();
-        let a = creature(&mut w, area, 0, Vec3::ZERO);
-        let b = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
-        w.set_dead_for_test(a, false);
-        w.set_dead_for_test(b, false);
-        (w, a, b)
-    }
-
-    /// An effect of `kind` and `duration_type` made and added to `holder` (`SEffectsHolder::AddEffect` 0x007A1A20 to
-    /// `EffectsManager::AddEffect` 0x007A1920); its id.
-    fn add(w: &mut World, holder: u32, kind: i32, duration_type: i32) -> i32 {
-        let mut f = Functions::new(w);
-        let mut e = f.new_effect(kind, holder);
-        e.duration_type = duration_type;
-        let id = e.id;
-        f.hold_effect(holder, e);
-        id
-    }
-
-    /// The manager applies before it lists (0x007A1920 calls ApplyEffect 0x007A0E30, then adds): an effect the apply refuses
-    /// (type 0, 0x007A0E58) is listed all the same, marked invalid.
-    #[test]
-    fn add_effect_lists_a_refused_effect_invalid() {
-        let (mut w, a, _) = two();
-        add(&mut w, a, 0, DURATION_PERMANENT);
-        let listed: Vec<(i32, bool)> = w.get(a).unwrap().effects.iter().map(|e| (e.kind, e.invalid)).collect();
-        assert_eq!(listed, [(0, true)]);
-    }
-
-    /// `RemoveEffectById` (0x007A1740) of `id` on `holder`: the log of the removal.
-    fn remove_by_id(w: &mut World, holder: u32, id: i32) -> Vec<String> {
-        let mut f = Functions::new(w);
-        crate::game::effects::life::remove_effect_by_id(&mut f, holder, id);
-        f.log
-    }
-
-    /// The listed effects: (id, invalid).
-    fn listed(w: &World, holder: u32) -> Vec<(i32, bool)> {
-        w.get(holder)
-            .unwrap()
-            .effects
-            .iter()
-            .map(|e| (e.id, e.invalid))
-            .collect()
-    }
-
-    /// `IdIs` (0x006517B0) with `EndEffect` (0x007A0A90): a timed effect of the id is ended, listed invalid until the holder's
-    /// update.
-    #[test]
-    fn remove_effect_by_id_0x007a1740_ends_an_effect_of_the_id() {
-        let (mut w, a, _) = two();
-        let id = add(&mut w, a, SCRIPTED, crate::game::effects::DURATION_TEMPORARY);
-        remove_by_id(&mut w, a, id);
-        assert_eq!(listed(&w, a), [(id, true)]);
-    }
-
-    /// One matcher, the id: the holder's other effects stay listed and valid.
-    #[test]
-    fn remove_effect_by_id_0x007a1740_leaves_the_other_effects() {
-        let (mut w, a, _) = two();
-        let gone = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
-        let kept = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
-        remove_by_id(&mut w, a, gone);
-        assert_eq!(listed(&w, a), [(gone, true), (kept, false)]);
-    }
-
-    /// The walk's `EndEffect` with the holder's events on raises REMOVE_EFFECT (34): seen here by its refusal at the raise's
-    /// depth limit, which logs the event it did not run.
-    #[test]
-    fn remove_effect_by_id_0x007a1740_raises_remove_effect() {
-        let (mut w, a, _) = two();
-        let id = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
-        w.effect_events.depth = crate::game::effects::life::DEPTH;
-        let log = remove_by_id(&mut w, a, id);
-        let raised = format!("event {} raised", crate::game::effects::life::EVENT_REMOVE);
-        assert!(log.iter().any(|l| l.contains(&raised)), "{log:?}");
-    }
-
-    /// `EndEffect` passes over an effect already invalid (0x007A0A90): no REMOVE_EFFECT again, and it stays listed.
-    #[test]
-    fn remove_effect_by_id_0x007a1740_passes_over_an_invalid_effect() {
-        let (mut w, a, _) = two();
-        let id = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
-        w.get_mut(a).unwrap().effects[0].invalid = true;
-        w.effect_events.depth = crate::game::effects::life::DEPTH;
-        let log = remove_by_id(&mut w, a, id);
-        assert!(log.is_empty(), "{log:?}");
-        assert_eq!(listed(&w, a), [(id, true)]);
-    }
-
-    /// An id the holder holds no effect of: nothing matched, nothing changed.
-    #[test]
-    fn remove_effect_by_id_0x007a1740_changes_nothing_for_an_id_not_held() {
-        let (mut w, a, b) = two();
-        let id = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
-        let other = add(&mut w, b, SCRIPTED, DURATION_PERMANENT);
-        assert!(remove_by_id(&mut w, a, other).is_empty());
-        assert_eq!(listed(&w, a), [(id, false)]);
-        assert_eq!(listed(&w, b), [(other, false)]);
     }
 }

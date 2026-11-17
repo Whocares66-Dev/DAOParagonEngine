@@ -3425,42 +3425,6 @@ fn a_valid_death_queues_the_death_command_and_is_listed_valid() {
     assert!(world.dying.iter().any(|d| d.creature == c));
 }
 
-/// `SEffectsHolder::RemoveEffectById` (0x007A1740): includeProtected false (0x007A179C), so an equipped, innate or death
-/// effect of the id stays and a timed one goes.
-#[test]
-fn remove_effect_by_id_0x007a1740_spares_the_protected_durations() {
-    let mut world = World::default();
-    let c = creature(&mut world, "");
-    /// Fixture: the timed effect's id.
-    const TIMED_ID: i32 = 1;
-    /// Fixture: the equipped effect's id.
-    const EQUIPPED_ID: i32 = 2;
-    /// Fixture: the innate effect's id.
-    const INNATE_ID: i32 = 3;
-    /// Fixture: the death effect's id.
-    const DEATH_ID: i32 = 4;
-    world.get_mut(c).unwrap().effects = vec![
-        held(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0, c, TIMED_ID),
-        held(TYPE_VISUAL_EFFECT, DURATION_EQUIPPED, 0, c, EQUIPPED_ID),
-        held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, INNATE_ID),
-        held(TYPE_VISUAL_EFFECT, DURATION_DEATH, 0, c, DEATH_ID),
-    ]
-    .into();
-    let mut f = Functions::new(&mut world);
-    for id in [TIMED_ID, EQUIPPED_ID, INNATE_ID, DEATH_ID] {
-        super::life::remove_effect_by_id(&mut f, c, id);
-    }
-    let left: Vec<_> = world
-        .get(c)
-        .unwrap()
-        .effects
-        .iter()
-        .filter(|e| !e.invalid)
-        .map(|e| e.id)
-        .collect();
-    assert_eq!(left, [EQUIPPED_ID, INNATE_ID, DEATH_ID]);
-}
-
 /// The death effect's removal (0x007A1410) applies again only the effects its three matchers take (0x007A1460..0x007A14BC):
 /// duration type 5, type 4, not invalid. A revived creature has its crust back; an invalid innate visual, a visual of another
 /// duration type and an innate effect of another type (2, its visual made by its own handler with the loot shimmer on) are
@@ -3922,36 +3886,6 @@ fn listed_with_visual(kind: i32, creator: u32, id: i32) -> EffectData {
     e
 }
 
-/// `InitHandlerTables` (0x007A1820) leaves entries 0 and 3 zero (0x007A1840..0x007A1859) and has 12 entries (0x30 bytes): a
-/// type 3 or a scripted type has no handler, so its apply raises APPLY_EFFECT and its removal REMOVE_EFFECT.
-#[test]
-fn init_handler_tables_0x007a1820_types_3_and_above_11_raise_their_events() {
-    for kind in [3, 1015] {
-        let mut world = World::default();
-        let c = creature(&mut world, "keeper");
-        let log = hold_logged(&mut world, c, held(kind, DURATION_PERMANENT, 0, c, 1), None);
-        assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()), "type {kind}");
-        let log = remove_logged(&mut world, c, 1);
-        assert_eq!(log.first(), Some(&EVENT_REMOVE.to_string()), "type {kind}");
-    }
-}
-
-/// Types 1, 2 and 4..11 have both an apply and a remove handler (0x007A185D..0x007A190C): neither event is raised for them.
-/// The death (7) is left out, its own handler raising both itself (0x007A1371, 0x007A1410); the area of effect (5) makes an
-/// area, tested at its handler.
-#[test]
-fn init_handler_tables_0x007a1820_handled_types_raise_no_event() {
-    for kind in [1, 2, 4, 6, 8, 9, 10, 11] {
-        let mut world = World::default();
-        let c = creature(&mut world, "keeper");
-        let log = hold_logged(&mut world, c, held(kind, DURATION_TEMPORARY, 0, c, 1), None);
-        assert!(log.is_empty(), "type {kind} applied: {log:?}");
-        let log = remove_logged(&mut world, c, 1);
-        assert!(log.is_empty(), "type {kind} removed: {log:?}");
-        assert!(effect_on(&world, c).is_empty(), "type {kind}");
-    }
-}
-
 /// Type 1's apply is `ReturnZero` (0x007A185D) and its remove `ReturnTrue` (0x007A1867): the effect holds, valid, with
 /// nothing done (no visual, no command), and is removed with nothing done.
 #[test]
@@ -4074,32 +4008,6 @@ fn add_effect_0x007a1920_another_duration_is_applied_beside_a_death_effect() {
     assert!(!world.get(c).unwrap().effects[1].invalid);
 }
 
-/// After the listing the holder's slot 0x34 runs (0x007A1A06, `CCCreature::MarkEffectsDirty` 0x0069EB30), for an effect the
-/// script refused and one refused as a second death too.
-#[test]
-fn add_effect_0x007a1920_marks_the_holders_effects_dirty_for_a_refused_effect_too() {
-    let mut world = World::default();
-    let rejecter = creature(&mut world, "rejecter");
-    world.get_mut(rejecter).unwrap().creature.timers.effects_dirty = false;
-    hold_logged(
-        &mut world,
-        rejecter,
-        held(1014, DURATION_PERMANENT, 0, rejecter, 1),
-        None,
-    );
-    assert!(world.get(rejecter).unwrap().effects[0].invalid);
-    assert!(world.get(rejecter).unwrap().creature.timers.effects_dirty);
-    let dead = creature(&mut world, "keeper");
-    world
-        .get_mut(dead)
-        .unwrap()
-        .effects
-        .push(held(1014, DURATION_DEATH, 0, dead, 2));
-    world.get_mut(dead).unwrap().creature.timers.effects_dirty = false;
-    hold_logged(&mut world, dead, held(1015, DURATION_DEATH, 0, dead, 3), None);
-    assert!(world.get(dead).unwrap().creature.timers.effects_dirty);
-}
-
 /// `EffectsManager::AddEffect`'s apply of one effect, the handler scripts on and `data` given: what the scripts printed.
 fn hold_logged(
     world: &mut World,
@@ -4138,34 +4046,6 @@ const FOLLOW_ROWS: crate::test_support::Tables = crate::test_support::Tables {
     ints: &[(136, "CameraFollow", 1014, 1), (136, "CameraFollow", 10, 1)],
     ..crate::test_support::Tables::NONE
 };
-
-/// `EffectsManager::ApplyEffect` (0x007A0E30) at 0x007A0E74..0x007A0E85: an effect of type 0 is marked invalid
-/// (`SetInvalidWord(1)` at 0x007A0E80) and answers 3. No APPLY_EFFECT is raised, and nothing is queued even under the death
-/// duration whose priority (999) would queue any other effect's ExecuteEffect.
-#[test]
-fn apply_effect_0x007a0e30_type_0_is_marked_invalid_and_applied_in_no_part() {
-    let mut world = World::default();
-    let c = creature(&mut world, "keeper");
-    let log = hold_logged(&mut world, c, held(0, DURATION_DEATH, 0, c, 1), None);
-    assert!(log.is_empty(), "{log:?}");
-    assert!(world.get(c).unwrap().effects[0].invalid);
-    assert!(!execute_effect_queued(&world, c));
-}
-
-/// 0x007A0E6F: an effect already invalid goes straight to the answer 3 (0x007A0E85): no APPLY_EFFECT, no ExecuteEffect.
-#[test]
-fn apply_effect_0x007a0e30_an_invalid_effect_is_applied_in_no_part() {
-    let mut world = World::default();
-    let c = creature(&mut world, "keeper");
-    let e = EffectData {
-        invalid: true,
-        ..held(1014, DURATION_DEATH, 0, c, 1)
-    };
-    let log = hold_logged(&mut world, c, e, None);
-    assert!(log.is_empty(), "{log:?}");
-    assert!(world.get(c).unwrap().effects[0].invalid);
-    assert!(!execute_effect_queued(&world, c));
-}
 
 /// `CameraControllerBase::SetObjectFollowed` (0x007EED00) with follow set: `push_back` (CALL 0x00698C30 at 0x007EED0F), the
 /// id after those already on the list.
@@ -4262,19 +4142,6 @@ fn apply_effect_0x007a0e30_without_camera_follow_the_holder_is_not_followed() {
     hold_logged(&mut world, c, held(1014, DURATION_PERMANENT, 0, c, 2), None);
     assert!(world.interface.camera_followed.is_empty());
     assert!(world.get(c).unwrap().effects.iter().all(|e| e.marks.get(3) != Some(&1)));
-}
-
-/// A type with a handler (1, 2, 4..11) answers the handler's result at once (CALL EDX at 0x007A0F18, JMP 0x007A12C0): an
-/// alpha effect under the death duration (priority 999) raises no APPLY_EFFECT and queues no ExecuteEffect, as it does not
-/// reach the slot 0x1C call at 0x007A129E; it still holds.
-#[test]
-fn apply_effect_0x007a0e30_a_handled_type_is_applied_by_its_handler_alone() {
-    let mut world = World::default();
-    let c = creature(&mut world, "keeper");
-    let log = hold_logged(&mut world, c, held(10, DURATION_DEATH, 0, c, 1), None);
-    assert!(log.is_empty(), "{log:?}");
-    assert!(!execute_effect_queued(&world, c));
-    assert!(!world.get(c).unwrap().effects[0].invalid);
 }
 
 /// The upkeep sum after the raise (0x007A1114..0x007A11C9): the effect's own float 0 plus every listed upkeep effect's under
@@ -4404,18 +4271,6 @@ fn a_temporary_effect_is_lengthened_by_its_clip_unless_the_clips_own_node_loops(
     );
     let kept = world.get(caster).unwrap().effects[0].duration;
     assert!(lengthened > kept && (kept - 2.0).abs() < 1e-5, "{lengthened} {kept}");
-}
-
-/// The manager's screen-shake handler answers 1 for an effect that is not temporary, which marks it invalid though the manager
-/// lists it all the same (0x007A0E30's handler exit, `ApplyCameraShake`; `AddEffect` 0x007A1920).
-#[test]
-fn a_screen_shake_not_temporary_is_listed_invalid() {
-    let mut world = World::default();
-    let c = creature(&mut world, "keeper");
-    apply_with_data(&mut world, c, c, 6, DURATION_PERMANENT, 0.0, None);
-    apply_with_data(&mut world, c, c, 6, DURATION_TEMPORARY, 1.0, None);
-    let held: Vec<bool> = world.get(c).unwrap().effects.iter().map(|e| e.invalid).collect();
-    assert_eq!(held, [true, false]);
 }
 
 /// A real death runs the holder's death hook too (slot 0x78 from the health handler, `SEffectsHolder_OnDeath` 0x006B3620): its
@@ -4567,40 +4422,6 @@ fn a_placeables_movement_rate_slot_changes_nothing() {
     assert!(!o.effects[0].invalid);
     Functions::new(&mut world).remove_effect(p, 1);
     assert_eq!(world.get(p).unwrap().creature.speed_multiplier, None);
-}
-
-/// `EffectsManager::ApplyCameraShake` (0x0079F308..0x0079F318): a temporary camera shake is handed to its holder's slot
-/// 0x48 (`CCObject::ApplyCameraShake` 0x00695FE0) with the effect itself: the host's queue gets the holder and the
-/// effect, its length and floats as applied.
-#[test]
-fn apply_camera_shake_0x0079f300_hands_a_temporary_shake_to_its_holder() {
-    let mut world = World::default();
-    let c = creature(&mut world, "");
-    let mut shake = held(super::life::TYPE_CAMERA_SHAKE, DURATION_TEMPORARY, 0, c, 2);
-    shake.duration = 1.5;
-    shake.floats = vec![1.0, 2.0, 0.5, 0.25];
-    Functions::new(&mut world).hold_effect(c, shake);
-    assert_eq!(world.camera_shakes.len(), 1);
-    let (holder, effect) = &world.camera_shakes[0];
-    assert_eq!(*holder, c);
-    assert_eq!(effect.id, 2);
-    assert_eq!(effect.duration, 1.5);
-    assert_eq!(effect.floats, vec![1.0, 2.0, 0.5, 0.25]);
-}
-
-/// `ApplyCameraShake` answers 0 for a temporary shake (`XOR EAX, EAX` at 0x0079F31A): the effect stays valid and is
-/// listed on its holder.
-#[test]
-fn apply_camera_shake_0x0079f300_a_temporary_shake_stays_valid_and_listed() {
-    let mut world = World::default();
-    let c = creature(&mut world, "");
-    let mut shake = held(super::life::TYPE_CAMERA_SHAKE, DURATION_TEMPORARY, 0, c, 2);
-    shake.duration = 1.0;
-    Functions::new(&mut world).hold_effect(c, shake);
-    let effects = &world.get(c).unwrap().effects;
-    assert_eq!(effects.len(), 1);
-    assert_eq!(effects[0].id, 2);
-    assert!(!effects[0].invalid);
 }
 
 /// The manager's walk takes the effects that pass every matcher, and the empty filter all of them (`MatchesAll` 0x00A64770);

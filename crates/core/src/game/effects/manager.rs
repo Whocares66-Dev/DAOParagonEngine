@@ -412,17 +412,6 @@ mod tests {
         w.get(c).unwrap().effects.iter().map(|e| (e.id, !e.invalid)).collect()
     }
 
-    /// With includeProtected 1, the JNZ at 0x007A0CAC skips the pushes: equipped, innate and death effects end like any
-    /// other.
-    #[test]
-    fn remove_matching_effects_including_protected_ends_them_too() {
-        use super::super::{DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE};
-        let (mut w, c) = holder_with(&[DURATION_EQUIPPED, DURATION_INNATE, DURATION_DEATH, DURATION_TEMPORARY]);
-        Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), true);
-        assert!(listed(&w, c).iter().all(|&(_, valid)| !valid));
-        assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
-    }
-
     /// The caller's matchers and the added ones are ANDed in the one walk (0x007A0AF0 → `ForEachMatchingEffect`
     /// 0x0079F5D0): an effect the caller's filter refuses stays, whatever its duration type, and with includeProtected
     /// 1 too.

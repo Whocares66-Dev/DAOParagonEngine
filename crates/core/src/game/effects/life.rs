@@ -624,3 +624,328 @@ fn listed_mut(world: &mut World, holder: u32, id: i32, at: usize) -> Option<&mut
     let place = place_of(world, holder, id, at)?;
     world.get_mut(holder)?.effects.list.get_mut(place)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::commands::EXECUTE_EFFECT;
+    use crate::game::effects::tests::table;
+    use crate::game::effects::{DURATION_PERMANENT, TYPE_DAMAGE, TYPE_VISUAL_EFFECT};
+    use crate::math::Vec3;
+    use crate::test_support::{creature, world};
+
+    /// A scripted effect type with no row in any table.
+    const SCRIPTED: i32 = 1015;
+
+    /// A world with one creature whose event script prints each effect event it is told ("keeper") or prints it and
+    /// then marks the effect invalid ("rejecter"); "" has no script.
+    fn holder(script: &str) -> (World, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().script = script.into();
+        (w, c)
+    }
+
+    fn effect(id: i32, effect_type: i32, duration_type: i32) -> EffectData {
+        EffectData {
+            id,
+            kind: effect_type,
+            duration_type,
+            duration: 1.0,
+            ..EffectData::default()
+        }
+    }
+
+    /// What `step` of the life prints from the holders' scripts: the event types they were told, in order.
+    fn events_told(w: &mut World, step: impl FnOnce(&mut Functions<'_>)) -> Vec<String> {
+        let mut scripts = table();
+        let mut f = Functions::new(w);
+        f.scripts = Some(&mut scripts);
+        step(&mut f);
+        let told = [EVENT_APPLY.to_string(), EVENT_REMOVE.to_string()];
+        f.log.iter().filter(|line| told.contains(line)).cloned().collect()
+    }
+
+    /// The holder's list: each effect's id and whether it is invalid.
+    fn listed_ids(w: &World, holder: u32) -> Vec<(i32, bool)> {
+        w.get(holder)
+            .unwrap()
+            .effects
+            .with_invalid()
+            .iter()
+            .map(|e| (e.id, e.invalid))
+            .collect()
+    }
+
+    fn animation_queued(w: &World, holder: u32) -> bool {
+        let o = w.get(holder).unwrap();
+        o.current
+            .iter()
+            .chain(o.commands.iter())
+            .any(|c| c.kind == EXECUTE_EFFECT)
+    }
+
+    /// How the holder is when the effect is handed to it.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Holder {
+        Active,
+        Inactive,
+        /// Already holding a valid death-duration effect.
+        Dead,
+    }
+
+    /// Each case: an effect handed to a creature; then whether it is listed valid, whether the creature's script was
+    /// told of the apply, and how many shakes the camera was handed. Every effect is listed, whatever became of it,
+    /// and none that is refused is queued as the holder's animation.
+    #[test]
+    fn what_becomes_of_an_effect_handed_to_its_holder() {
+        let invalid_already = EffectData {
+            invalid: true,
+            ..effect(1, SCRIPTED, DURATION_DEATH)
+        };
+        // (the case, the holder's script, the holder, the effect, it is listed valid, its script is told, shakes)
+        let mut cases = vec![
+            (
+                "an effect of no type is refused, and no script hears of it".to_string(),
+                "keeper",
+                Holder::Active,
+                effect(1, 0, DURATION_DEATH),
+                false,
+                false,
+                0,
+            ),
+            (
+                "an effect that comes invalid is applied in no part".to_string(),
+                "keeper",
+                Holder::Active,
+                invalid_already,
+                false,
+                false,
+                0,
+            ),
+            (
+                "a type that is the scripts' tells the holder's script and stands".to_string(),
+                "keeper",
+                Holder::Active,
+                effect(1, SCRIPTED, DURATION_PERMANENT),
+                true,
+                true,
+                0,
+            ),
+            (
+                "type 3 has no engine step either: it is the scripts'".to_string(),
+                "keeper",
+                Holder::Active,
+                effect(1, 3, DURATION_PERMANENT),
+                true,
+                true,
+                0,
+            ),
+            (
+                "an effect its script refuses is told and listed invalid".to_string(),
+                "rejecter",
+                Holder::Active,
+                effect(1, SCRIPTED, DURATION_PERMANENT),
+                false,
+                true,
+                0,
+            ),
+            (
+                "a second death on a holder that has one is refused unapplied: no script hears of it".to_string(),
+                "keeper",
+                Holder::Dead,
+                effect(1, SCRIPTED, DURATION_DEATH),
+                false,
+                false,
+                0,
+            ),
+            (
+                "a shake that is not temporary is refused".to_string(),
+                "keeper",
+                Holder::Active,
+                effect(1, TYPE_CAMERA_SHAKE, DURATION_PERMANENT),
+                false,
+                false,
+                0,
+            ),
+            (
+                "a temporary shake stands and is handed to the camera".to_string(),
+                "keeper",
+                Holder::Active,
+                effect(1, TYPE_CAMERA_SHAKE, DURATION_TEMPORARY),
+                true,
+                false,
+                1,
+            ),
+            (
+                "an engine type on an inactive holder waits: listed valid, its step not run".to_string(),
+                "keeper",
+                Holder::Inactive,
+                effect(1, TYPE_CAMERA_SHAKE, DURATION_TEMPORARY),
+                true,
+                false,
+                0,
+            ),
+            (
+                "an engine type is applied by its own step alone, whatever duration type it comes with".to_string(),
+                "keeper",
+                Holder::Active,
+                effect(1, totals::TYPE_ALPHA, DURATION_DEATH),
+                true,
+                false,
+                0,
+            ),
+        ];
+        for engine_type in [1, 2, 4, 8, 9, 10, 11] {
+            cases.push((
+                format!("the engine's type {engine_type} tells no script"),
+                "keeper",
+                Holder::Active,
+                effect(1, engine_type, DURATION_TEMPORARY),
+                true,
+                false,
+                0,
+            ));
+        }
+        for (name, script, state, handed, stands, told, shakes) in cases {
+            let (mut w, c) = holder(script);
+            match state {
+                Holder::Active => {}
+                Holder::Inactive => w.get_mut(c).unwrap().active = false,
+                Holder::Dead => {
+                    let death = effect(9, SCRIPTED, DURATION_DEATH);
+                    w.get_mut(c).unwrap().effects = vec![death].into();
+                }
+            }
+            let queued_before = animation_queued(&w, c);
+            let events = events_told(&mut w, |f| f.hold_effect(c, handed));
+            let listed = listed_ids(&w, c);
+            assert_eq!(listed.last(), Some(&(1, !stands)), "{name}: listed, valid or not");
+            let expected: &[String] = if told { &[EVENT_APPLY.to_string()] } else { &[] };
+            assert_eq!(events, expected, "{name}: the script");
+            assert_eq!(w.camera_shakes.len(), shakes, "{name}: shakes");
+            if !stands {
+                assert_eq!(animation_queued(&w, c), queued_before, "{name}: no animation queued");
+            }
+        }
+    }
+
+    /// A shake handed to the camera is the effect itself, with its holder: the camera reads the shake's time and
+    /// strengths from it (`ApplyCameraShake` 0x0079F300, the holder's slot 0x48).
+    #[test]
+    fn the_camera_is_handed_the_shake_with_its_holder() {
+        let (mut w, c) = holder("");
+        let mut shake = effect(2, TYPE_CAMERA_SHAKE, DURATION_TEMPORARY);
+        shake.duration = 1.5;
+        shake.floats = vec![1.0, 2.0, 0.5, 0.25];
+        Functions::new(&mut w).hold_effect(c, shake);
+        let (shaken, handed) = &w.camera_shakes[0];
+        assert_eq!((*shaken, handed.id, handed.duration), (c, 2, 1.5));
+        assert_eq!(handed.floats, [1.0, 2.0, 0.5, 0.25]);
+    }
+
+    /// The holder is told its effects changed for an effect that is refused too: the list takes every effect handed
+    /// over (`AddEffect` 0x007A1920, the holder's slot 0x34 after the list's add).
+    #[test]
+    fn a_refused_effect_changes_the_holders_effects_too() {
+        for (script, state, duration_type) in [
+            ("rejecter", Holder::Active, DURATION_PERMANENT),
+            ("keeper", Holder::Dead, DURATION_DEATH),
+        ] {
+            let (mut w, c) = holder(script);
+            if state == Holder::Dead {
+                w.get_mut(c).unwrap().effects = vec![effect(9, SCRIPTED, DURATION_DEATH)].into();
+            }
+            w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
+            events_told(&mut w, |f| f.hold_effect(c, effect(1, SCRIPTED, duration_type)));
+            assert_eq!(listed_ids(&w, c).last(), Some(&(1, true)));
+            assert!(w.get(c).unwrap().creature.timers.effects_dirty, "{script}");
+        }
+    }
+
+    /// Each case: a creature holding some effects, and a removal asked by the id of one; then the list after, and
+    /// whether the creature's script was told of a removal. An ended effect stays listed, invalid, for the holder's
+    /// update to drop.
+    #[test]
+    fn what_a_removal_by_id_leaves() {
+        const ASKED: i32 = 1;
+        const OTHER: i32 = 2;
+        let ended_already = EffectData {
+            invalid: true,
+            ..effect(ASKED, SCRIPTED, DURATION_PERMANENT)
+        };
+        // (the case, the effects held, the list after, the script is told)
+        let mut cases = vec![
+            (
+                "a scripted effect of the id is ended, its script told, and the holder's others are left".to_string(),
+                vec![
+                    effect(ASKED, SCRIPTED, DURATION_TEMPORARY),
+                    effect(OTHER, SCRIPTED, DURATION_PERMANENT),
+                ],
+                vec![(ASKED, true), (OTHER, false)],
+                true,
+            ),
+            (
+                "type 3 is the scripts' at its removal too".to_string(),
+                vec![effect(ASKED, 3, DURATION_PERMANENT)],
+                vec![(ASKED, true)],
+                true,
+            ),
+            (
+                "an effect ended already is not ended again: no second REMOVE_EFFECT".to_string(),
+                vec![ended_already],
+                vec![(ASKED, true)],
+                false,
+            ),
+            (
+                "an id the holder holds no effect of changes nothing".to_string(),
+                vec![effect(OTHER, SCRIPTED, DURATION_PERMANENT)],
+                vec![(OTHER, false)],
+                false,
+            ),
+        ];
+        for engine_type in [1, 2, 4, 6, 8, 9, 10, 11] {
+            cases.push((
+                format!("the engine's type {engine_type} is ended and tells no script"),
+                vec![effect(ASKED, engine_type, DURATION_TEMPORARY)],
+                vec![(ASKED, true)],
+                false,
+            ));
+        }
+        for (duration_type, what) in [
+            (DURATION_EQUIPPED, "an equipped"),
+            (DURATION_INNATE, "an innate"),
+            (DURATION_DEATH, "a death"),
+        ] {
+            cases.push((
+                format!("{what} effect is spared by a removal that does not ask for it"),
+                vec![effect(ASKED, TYPE_VISUAL_EFFECT, duration_type)],
+                vec![(ASKED, false)],
+                false,
+            ));
+        }
+        for (name, held, after, told) in cases {
+            let (mut w, c) = holder("keeper");
+            w.get_mut(c).unwrap().effects = held.into();
+            let events = events_told(&mut w, |f| remove_effect_by_id(f, c, ASKED));
+            assert_eq!(listed_ids(&w, c), after, "{name}");
+            let expected: &[String] = if told { &[EVENT_REMOVE.to_string()] } else { &[] };
+            assert_eq!(events, expected, "{name}: the script");
+        }
+    }
+
+    /// A removal that asks for the protected effects ends them as any other (`RemoveMatchingEffects` 0x007A0C90 with
+    /// its last argument set, which adds no matcher for the duration types 4, 5 and 6).
+    #[test]
+    fn a_removal_that_includes_the_protected_ends_them_too() {
+        let (mut w, c) = holder("");
+        w.get_mut(c).unwrap().effects = vec![
+            effect(1, TYPE_DAMAGE, DURATION_EQUIPPED),
+            effect(2, TYPE_DAMAGE, DURATION_INNATE),
+            effect(3, TYPE_DAMAGE, DURATION_DEATH),
+        ]
+        .into();
+        Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), true);
+        assert_eq!(listed_ids(&w, c), [(1, true), (2, true), (3, true)]);
+    }
+}
