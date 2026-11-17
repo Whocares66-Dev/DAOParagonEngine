@@ -1535,7 +1535,7 @@ fn set_health_0x006ab5b0_stores_the_value_as_the_current_health() {
     let mut w = World::default();
     let (c, rows) = creature_with_health_base(&mut w, 50.0);
     for value in [30, 1, 50, 0, 17] {
-        super::set_health(&mut w, &rows, c, value);
+        crate::world::creature::life::set_health(&mut w, &rows, c, value);
         assert_eq!(
             health_value(&w, &rows, c, crate::world::properties::CURRENT),
             value as f32,
@@ -1551,7 +1551,7 @@ fn set_health_0x006ab5b0_holds_a_value_above_the_total_to_the_total() {
     let mut w = World::default();
     let (c, rows) = creature_with_health_base(&mut w, 50.0);
     for value in [51, 80, 32767] {
-        super::set_health(&mut w, &rows, c, value);
+        crate::world::creature::life::set_health(&mut w, &rows, c, value);
         assert_eq!(
             health_value(&w, &rows, c, crate::world::properties::CURRENT),
             50.0,
@@ -1566,8 +1566,8 @@ fn set_health_0x006ab5b0_holds_a_negative_value_to_zero() {
     let mut w = World::default();
     let (c, rows) = creature_with_health_base(&mut w, 50.0);
     for value in [-1, -5, -32768] {
-        super::set_health(&mut w, &rows, c, 20);
-        super::set_health(&mut w, &rows, c, value);
+        crate::world::creature::life::set_health(&mut w, &rows, c, 20);
+        crate::world::creature::life::set_health(&mut w, &rows, c, value);
         assert_eq!(
             health_value(&w, &rows, c, crate::world::properties::CURRENT),
             0.0,
@@ -1587,7 +1587,7 @@ fn set_health_0x006ab5b0_holds_an_immortal_creature_to_one() {
         .state
         .insert(crate::world::creature::immortal::HEALTH_MINIMUM, 1);
     for (value, current) in [(0, 1.0), (-10, 1.0), (1, 1.0), (12, 12.0)] {
-        super::set_health(&mut w, &rows, c, value);
+        crate::world::creature::life::set_health(&mut w, &rows, c, value);
         assert_eq!(
             health_value(&w, &rows, c, crate::world::properties::CURRENT),
             current,
@@ -1610,7 +1610,7 @@ fn set_health_0x006ab5b0_leaves_the_base_modifier_and_total() {
     );
     let total = health_value(&w, &rows, c, crate::world::properties::TOTAL);
     for value in [10, 0, 100, -3] {
-        super::set_health(&mut w, &rows, c, value);
+        crate::world::creature::life::set_health(&mut w, &rows, c, value);
         assert_eq!(
             health_value(&w, &rows, c, crate::world::properties::BASE),
             50.0,
@@ -1635,8 +1635,8 @@ fn set_health_0x006ab5b0_leaves_the_base_modifier_and_total() {
 fn set_health_0x006ab5b0_raises_no_health_change_so_zero_is_no_death() {
     let mut w = World::default();
     let (c, rows) = creature_with_health_base(&mut w, 50.0);
-    super::set_health(&mut w, &rows, c, 20);
-    super::set_health(&mut w, &rows, c, 0);
+    crate::world::creature::life::set_health(&mut w, &rows, c, 20);
+    crate::world::creature::life::set_health(&mut w, &rows, c, 0);
     assert_eq!(w.health_of(c), 0);
     assert!(w.get(c).unwrap().effects.is_empty(), "no death effect");
     let death = crate::game::effects::EffectData {
@@ -1644,7 +1644,7 @@ fn set_health_0x006ab5b0_raises_no_health_change_so_zero_is_no_death() {
         ..Default::default()
     };
     w.get_mut(c).unwrap().effects.push(death);
-    super::set_health(&mut w, &rows, c, 30);
+    crate::world::creature::life::set_health(&mut w, &rows, c, 30);
     assert_eq!(w.health_of(c), 30);
     assert_eq!(w.get(c).unwrap().effects.len(), 1, "no revive: the death effect stays");
 }
@@ -2659,7 +2659,7 @@ fn perceiving_hostiles_alone_and_as_a_party() {
     let thing = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.get_mut(foe).unwrap().state.insert("group", 1);
     w.set_dead_for_test(foe, true);
-    w.get_mut(hero).unwrap().creature.perceived.push(foe);
+    w.get_mut(hero).unwrap().creature.perception.insert(foe);
     assert_eq!(call(&mut w, c, IS_PERCEIVING_HOSTILES, &[O(hero)]), [I(1)]);
     assert_eq!(call(&mut w, c, IS_PERCEIVING_HOSTILES, &[O(c)]), [I(0)]);
     assert_eq!(call(&mut w, c, IS_PARTY_PERCEIVING_HOSTILES, &[O(c)]), [I(1)]);
@@ -2688,8 +2688,8 @@ fn the_party_perceives_no_hostile_when_no_member_lists_one() {
     let hero = w.hero();
     let friend = of_group(&mut w, c, 0, 3.0);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
-    w.get_mut(hero).unwrap().creature.perceived.push(friend);
-    w.get_mut(c).unwrap().creature.perceived.push(friend);
+    w.get_mut(hero).unwrap().creature.perception.insert(friend);
+    w.get_mut(c).unwrap().creature.perception.insert(friend);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
 }
 
@@ -2702,7 +2702,7 @@ fn any_active_member_perceiving_a_hostile_holds_the_party() {
     crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
     let hero = w.hero();
     let foe = of_group(&mut w, c, 1, 5.0);
-    w.get_mut(c).unwrap().creature.perceived.push(foe);
+    w.get_mut(c).unwrap().creature.perception.insert(foe);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(1)]);
     assert_eq!(call(&mut w, c, IS_PARTY_PERCEIVING_HOSTILES, &[O(c)]), [I(1)]);
     let stranger = of_group(&mut w, c, 0, 8.0);
@@ -2722,8 +2722,8 @@ fn only_the_active_party_s_perception_counts() {
     let hero = w.hero();
     let foe = of_group(&mut w, c, 1, 5.0);
     let outsider = of_group(&mut w, c, 0, 2.0);
-    w.get_mut(c).unwrap().creature.perceived.push(foe);
-    w.get_mut(outsider).unwrap().creature.perceived.push(foe);
+    w.get_mut(c).unwrap().creature.perception.insert(foe);
+    w.get_mut(outsider).unwrap().creature.perception.insert(foe);
     assert_eq!(call(&mut w, hero, IS_PERCEIVING_HOSTILES, &[O(outsider)]), [I(1)]);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
     crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
@@ -2739,9 +2739,9 @@ fn a_hostile_near_but_unperceived_does_not_hold_the_party() {
     let hero = w.hero();
     let friend = of_group(&mut w, c, 0, 3.0);
     let foe = of_group(&mut w, c, 1, 1.0);
-    w.get_mut(hero).unwrap().creature.perceived.push(friend);
+    w.get_mut(hero).unwrap().creature.perception.insert(friend);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
-    w.get_mut(hero).unwrap().creature.perceived.push(foe);
+    w.get_mut(hero).unwrap().creature.perception.insert(foe);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(1)]);
 }
 
@@ -3072,7 +3072,7 @@ fn ability_list_keeps_each_types_order() {
     assert_eq!(list(&mut w, 1, 1), ints(&[10]));
 }
 
-fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
+pub(crate) fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
     let area = world.get(holder).unwrap().area;
     let id = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     world.get_mut(id).unwrap().item = Some(crate::game::items::ItemData {
@@ -5777,7 +5777,7 @@ fn mana_world(with_mana: bool) -> (World, u32) {
 fn depleted_creators(w: &mut World, c: u32) -> Vec<u32> {
     w.take_due_for_test()
         .into_iter()
-        .filter(|(to, e)| *to == c && e.kind == MANA_STAM_DEPLETED)
+        .filter(|(to, e)| *to == c && e.kind == crate::world::creature::life::MANA_STAM_DEPLETED)
         .map(|(_, e)| e.creator)
         .collect()
 }
@@ -5825,7 +5825,10 @@ fn on_mana_stamina_changed_0x006afb90_left_above_zero_raises_nothing() {
 #[test]
 fn on_mana_stamina_changed_0x006afb90_of_a_creature_with_the_event_off_raises_nothing() {
     let (mut w, c) = mana_world(true);
-    w.get_mut(c).unwrap().disabled_events.insert(MANA_STAM_DEPLETED);
+    w.get_mut(c)
+        .unwrap()
+        .disabled_events
+        .insert(crate::world::creature::life::MANA_STAM_DEPLETED);
     set_mana(&mut w, c, 30.0);
     set_mana(&mut w, c, 0.0);
     assert!(depleted_creators(&mut w, c).is_empty());
@@ -6828,7 +6831,7 @@ fn health_handler_world() -> (World, u32) {
     let (mut w, c) = set_modifier_world();
     let area = w.get(c).unwrap().area;
     let seen = w.add(ObjectType::Creature, "s", "s", area, Vec3::ZERO);
-    w.get_mut(c).unwrap().creature.perceived.push(seen);
+    w.get_mut(c).unwrap().creature.perception.insert(seen);
     w.look_at_switches.clear();
     w.death_notices.clear();
     (w, c)
@@ -6871,13 +6874,21 @@ fn on_health_changed_0x006bc4b0_takes_a_branch_only_across_zero() {
     let (mut w, c) = health_handler_world();
     write_health(&mut w, c, 20.0, true);
     assert_eq!(death_effects(&w, c), 0, "alive to alive");
-    assert_eq!(w.get(c).unwrap().creature.perceived.len(), 1, "alive to alive");
+    assert_eq!(
+        w.get(c).unwrap().creature.perception.perceived().count(),
+        1,
+        "alive to alive"
+    );
     write_health(&mut w, c, 0.0, true);
     assert_eq!(death_effects(&w, c), 1, "alive to dead");
-    w.get_mut(c).unwrap().creature.perceived.push(c);
+    w.get_mut(c).unwrap().creature.perception.insert(c);
     write_health(&mut w, c, 0.0, true);
     assert_eq!(death_effects(&w, c), 1, "dead to dead: no second death");
-    assert_eq!(w.get(c).unwrap().creature.perceived, [c], "dead to dead");
+    assert_eq!(
+        w.get(c).unwrap().creature.perception.perceived().collect::<Vec<_>>(),
+        [c],
+        "dead to dead"
+    );
     write_health(&mut w, c, 20.0, true);
     assert_eq!(death_effects(&w, c), 0, "dead to alive");
 
@@ -6888,7 +6899,7 @@ fn on_health_changed_0x006bc4b0_takes_a_branch_only_across_zero() {
         .insert((HEALTH, crate::world::properties::CURRENT), f32::NAN);
     write_health(&mut w, c, 0.0, true);
     assert_eq!(death_effects(&w, c), 0, "a NaN old health goes down neither branch");
-    assert_eq!(w.get(c).unwrap().creature.perceived.len(), 1);
+    assert_eq!(w.get(c).unwrap().creature.perception.perceived().count(), 1);
 }
 
 /// The death applies a death effect (slot 0x50 at 0x006BC512) only with the writer's flag (0x006BC4F7) and on a creature that
@@ -6918,7 +6929,7 @@ fn on_health_changed_0x006bc4b0_clears_the_perception_list_at_a_death() {
     for flag in [true, false] {
         let (mut w, c) = health_handler_world();
         write_health(&mut w, c, 0.0, flag);
-        assert!(w.get(c).unwrap().creature.perceived.is_empty(), "flag {flag}");
+        assert!(w.get(c).unwrap().creature.perception.is_empty(), "flag {flag}");
     }
 }
 
@@ -7259,7 +7270,7 @@ fn on_health_changed_0x006bc4b0_a_simulate_death_skips_the_hooks_alone() {
     simulating_death(&mut w, c);
     write_health(&mut w, c, 0.0, false);
     assert!(
-        w.get(c).unwrap().creature.perceived.is_empty(),
+        w.get(c).unwrap().creature.perception.is_empty(),
         "the death's list clear"
     );
     assert!(w.death_notices.is_empty(), "no death hook");
@@ -7611,7 +7622,7 @@ fn new_stats_creature() -> (World, u32) {
 #[test]
 fn creature_stats_0x0071e940_start_with_no_perception_range() {
     let (w, c) = new_stats_creature();
-    assert_eq!(w.get(c).unwrap().creature.perception_range, 0.0);
+    assert_eq!(w.get(c).unwrap().creature.perception.range(), 0.0);
 }
 
 /// The race (+0xB0) starts at 0 (0x0071E9F5..0x0071E9F9): GetCreatureRacialType answers 0 for a creature never given one.
@@ -8335,7 +8346,7 @@ fn get_perceived_creature_list_0x00670d40_pops_object_then_filter_and_pushes_one
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
     let seen = w.add(ObjectType::Creature, "s", "s", area, Vec3::new(2.0, 0.0, 0.0));
-    w.get_mut(c).unwrap().creature.perceived = vec![seen];
+    w.get_mut(c).unwrap().creature.perception.replace([seen]);
     for (o, ids) in [(c, vec![O(seen)]), (OBJECT_INVALID, vec![])] {
         let ops = vec![
             Op::Const(I(7)),
@@ -8363,7 +8374,7 @@ fn get_perceived_creature_list_0x00670d40_is_empty_for_anything_not_a_creature()
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().creature.perceived = vec![c];
+    w.get_mut(p).unwrap().creature.perception.replace([c]);
     assert_eq!(perceived_list(&mut w, c, p, 0), []);
     assert_eq!(perceived_list(&mut w, c, OBJECT_INVALID, 0), []);
     assert_eq!(perceived_list(&mut w, c, 0x7777, 0), []);
@@ -8382,7 +8393,11 @@ fn get_perceived_creature_list_0x00670d40_filter_0_answers_the_whole_set_ascendi
     w.get_mut(b).unwrap().state.insert("group", 1);
     let mut ids = [a, b, d];
     ids.sort_unstable();
-    w.get_mut(c).unwrap().creature.perceived = vec![ids[2], ids[0], ids[1]];
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .perception
+        .replace([ids[2], ids[0], ids[1]]);
     assert_eq!(perceived_list(&mut w, c, c, 0), ids.map(O));
 }
 
@@ -8400,7 +8415,7 @@ fn get_perceived_creature_list_0x00670d40_filter_1_answers_the_hostile_of_the_cr
     for f in [foe1, foe2] {
         w.get_mut(f).unwrap().state.insert("group", 1);
     }
-    w.get_mut(c).unwrap().creature.perceived = vec![foe2, friend, foe1];
+    w.get_mut(c).unwrap().creature.perception.replace([foe2, friend, foe1]);
     let mut foes = [foe1, foe2];
     foes.sort_unstable();
     // The caller is a foe itself: hostile to `c` and to the friend, not to the other foe.
@@ -8418,7 +8433,7 @@ fn get_perceived_creature_list_0x00670d40_other_filters_answer_an_empty_array() 
     let area = w.get(c).unwrap().area;
     let foe = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
     w.get_mut(foe).unwrap().state.insert("group", 1);
-    w.get_mut(c).unwrap().creature.perceived = vec![foe];
+    w.get_mut(c).unwrap().creature.perception.replace([foe]);
     for filter in [2, -1, 100] {
         assert_eq!(perceived_list(&mut w, c, c, filter), [], "filter {filter}");
     }
@@ -8434,7 +8449,7 @@ fn get_perceived_creature_list_0x00670d40_answers_an_id_the_world_no_longer_has(
     let seen = w.add(ObjectType::Creature, "s", "s", area, Vec3::new(2.0, 0.0, 0.0));
     let gone = 0x7777;
     assert!(w.get(gone).is_none() && seen < gone, "fixture");
-    w.get_mut(c).unwrap().creature.perceived = vec![gone, seen];
+    w.get_mut(c).unwrap().creature.perception.replace([gone, seen]);
     assert_eq!(perceived_list(&mut w, c, c, 0), [O(seen), O(gone)]);
 }
 
@@ -8447,7 +8462,7 @@ fn get_perceived_creature_list_0x006b3330_an_empty_set_answers_an_empty_array() 
     let area = w.get(c).unwrap().area;
     let foe = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
     w.get_mut(foe).unwrap().state.insert("group", 1);
-    assert!(w.get(c).unwrap().creature.perceived.is_empty(), "fixture");
+    assert!(w.get(c).unwrap().creature.perception.is_empty(), "fixture");
     for filter in [0, 1] {
         assert_eq!(perceived_list(&mut w, c, c, filter), [], "filter {filter}");
     }
