@@ -4,6 +4,7 @@ use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::GET_PLACEABLE_STATE;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::world::objects::script_commands::{FIELDS, TEXTS};
 use crate::world::objects::script_commands::{NOT_PLACEABLE, OBJECT_ONLY, PLACEABLE_ONLY};
 use crate::world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE};
 use crate::world::state::object::ObjectType;
@@ -11,14 +12,10 @@ use std::sync::Arc;
 
 impl Functions<'_> {
     /// The handler of the getters `FIELDS` lists.
-    pub(super) fn get_placeable_state(
-        &mut self,
-        m: &mut Machine,
-        command: u16,
-        key: &'static str,
-        default: i32,
-        args: u8,
-    ) -> Result<(), String> {
+    pub(crate) fn get_placeable_state(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+        let Some(&(_, _, key, default)) = FIELDS.iter().find(|f| f.0 == command) else {
+            return Err(format!("script function {command} is not one of FIELDS' getters"));
+        };
         let refused = |w: &crate::world::World, o: u32| {
             PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
@@ -50,12 +47,10 @@ impl Functions<'_> {
     }
 
     /// The handler of the setters `FIELDS` lists.
-    pub(super) fn set_placeable_state_command(
-        &mut self,
-        m: &mut Machine,
-        command: u16,
-        key: &'static str,
-    ) -> Result<(), String> {
+    pub(crate) fn set_placeable_state_command(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        let Some(&(_, _, key, _)) = FIELDS.iter().find(|f| f.1 == command) else {
+            return Err(format!("script function {command} is not one of FIELDS' setters"));
+        };
         let refused = |w: &crate::world::World, o: u32| {
             PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
@@ -75,12 +70,10 @@ impl Functions<'_> {
     }
 
     /// The handler of the getters `TEXTS` lists.
-    pub(super) fn get_placeable_popup_text(
-        &mut self,
-        m: &mut Machine,
-        command: u16,
-        key: &'static str,
-    ) -> Result<(), String> {
+    pub(crate) fn get_placeable_popup_text(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        let Some(&(_, key)) = TEXTS.iter().find(|t| t.0 == command) else {
+            return Err(format!("script function {command} is not one of TEXTS' getters"));
+        };
         let refused = |w: &crate::world::World, o: u32| {
             PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
@@ -102,7 +95,7 @@ impl Functions<'_> {
 
     // Placeables.
     // SetPlaceableActionResult 0x0065EEC0: handler (DAOLib dev/script_commands)
-    pub(super) fn set_placeable_action_result(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn set_placeable_action_result(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let refused = |w: &crate::world::World, o: u32| {
             PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
@@ -132,7 +125,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_placeable_base_type(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn get_placeable_base_type(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let refused = |w: &crate::world::World, o: u32| {
             PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };

@@ -1,34 +1,6 @@
 //! The party's `ScriptCommand` handlers, by number.
 
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::ADD_CREATURE_MONEY;
-use crate::scripting::commands::names::ADD_NON_PARTY_FOLLOWER;
-use crate::scripting::commands::names::ADD_TO_PARTY;
-use crate::scripting::commands::names::ADJUST_FOLLOWER_APPROVAL;
-use crate::scripting::commands::names::END_HEARTBEAT;
-use crate::scripting::commands::names::GET_AUTO_LEVEL_FOLLOWERS;
-use crate::scripting::commands::names::GET_CREATURE_MONEY;
-use crate::scripting::commands::names::GET_FOLLOW_PARTY_LEADER;
-use crate::scripting::commands::names::GET_FOLLOWER_APPROVAL;
-use crate::scripting::commands::names::GET_FOLLOWER_SUB_STATE;
-use crate::scripting::commands::names::GET_FOLLOWER_WOULD_BE_LOCATION;
-use crate::scripting::commands::names::GET_MAIN_CONTROLLED;
-use crate::scripting::commands::names::INIT_HEARTBEAT;
-use crate::scripting::commands::names::IS_FOLLOWER_LOCKED;
-use crate::scripting::commands::names::IS_PARTY_AI_ENABLED;
-use crate::scripting::commands::names::REMOVE_FROM_PARTY;
-use crate::scripting::commands::names::REMOVE_NON_PARTY_FOLLOWER;
-use crate::scripting::commands::names::SET_CONTROLLABLE;
-use crate::scripting::commands::names::SET_CREATURE_MONEY;
-use crate::scripting::commands::names::SET_FOLLOW_PARTY_LEADER;
-use crate::scripting::commands::names::SET_FOLLOWER_APPROVAL_DESCRIPTION;
-use crate::scripting::commands::names::SET_FOLLOWER_APPROVAL_ENABLED;
-use crate::scripting::commands::names::SET_FOLLOWER_LOCKED;
-use crate::scripting::commands::names::SET_FOLLOWER_STATE;
-use crate::scripting::commands::names::SET_FOLLOWER_SUB_STATE;
-use crate::scripting::commands::names::SET_PARTY_LEADER;
-use crate::scripting::commands::names::SET_PRIMARY_CONTROLLED;
-use crate::scripting::machine::Machine;
 
 impl Functions<'_> {
     pub(crate) fn state(&self, o: u32, key: &str, default: i32) -> i32 {
@@ -43,70 +15,6 @@ impl Functions<'_> {
         if let Some(o) = self.world.get_mut(o) {
             o.state.insert(key, v);
         }
-    }
-
-    /// A party function by its number (one `handles` lists).
-    pub(crate) fn party_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        match command {
-            GET_CREATURE_MONEY => self.get_creature_money(m),
-            SET_CREATURE_MONEY => self.set_creature_money(m),
-            ADD_CREATURE_MONEY => self.add_creature_money(m),
-            GET_MAIN_CONTROLLED => self.get_main_controlled(m),
-            SET_PRIMARY_CONTROLLED => self.set_primary_controlled(m),
-            SET_PARTY_LEADER => self.set_party_leader(m),
-            SET_CONTROLLABLE => self.set_controllable(m),
-            GET_AUTO_LEVEL_FOLLOWERS => self.get_auto_level_followers(m),
-            SET_FOLLOWER_STATE => self.set_follower_state_command(m),
-            GET_FOLLOWER_SUB_STATE => self.get_follower_sub_state(m),
-            IS_FOLLOWER_LOCKED => self.is_follower_locked(m),
-            SET_FOLLOWER_SUB_STATE => self.set_follower_sub_state(m),
-            SET_FOLLOWER_LOCKED => self.set_follower_locked(m),
-            GET_FOLLOW_PARTY_LEADER => self.get_follow_party_leader(m),
-            SET_FOLLOW_PARTY_LEADER => self.set_follow_party_leader(m),
-            GET_FOLLOWER_APPROVAL => self.get_follower_approval(m),
-            ADJUST_FOLLOWER_APPROVAL => self.adjust_follower_approval(m, args),
-            SET_FOLLOWER_APPROVAL_ENABLED => self.set_follower_approval_enabled(m),
-            SET_FOLLOWER_APPROVAL_DESCRIPTION => self.set_follower_approval_description(m),
-            ADD_NON_PARTY_FOLLOWER => self.add_non_party_follower(m),
-            REMOVE_NON_PARTY_FOLLOWER => self.remove_non_party_follower(m),
-            ADD_TO_PARTY => self.add_to_party(m),
-            REMOVE_FROM_PARTY => self.remove_from_party(m),
-            GET_FOLLOWER_WOULD_BE_LOCATION => self.get_follower_would_be_location(m),
-            IS_PARTY_AI_ENABLED => self.is_party_ai_enabled(m),
-            INIT_HEARTBEAT => self.init_heartbeat(m),
-            END_HEARTBEAT => self.end_heartbeat(m),
-            _ => unreachable!("handles() lists only these"),
-        }
-    }
-}
-
-/// The arguments the party functions take (script.ldf).
-pub(crate) fn handles(command: u16) -> bool {
-    match command {
-        GET_MAIN_CONTROLLED | GET_AUTO_LEVEL_FOLLOWERS => true, // GetMainControlled, GetAutoLevelFollowers
-        IS_FOLLOWER_LOCKED | GET_FOLLOW_PARTY_LEADER => true,   // IsFollowerLocked, GetFollowPartyLeader
-        // SetFollowerSubState, SetFollowerLocked, SetFollowPartyLeader, SetControllable
-        SET_FOLLOWER_SUB_STATE | SET_FOLLOWER_LOCKED | SET_FOLLOW_PARTY_LEADER | SET_CONTROLLABLE => true,
-        // GetCreatureMoney, SetPrimaryControlled, SetPartyLeader, GetFollowerSubState,
-        // GetFollowerApproval, AddNonPartyFollower, RemoveNonPartyFollower,
-        // GetFollowerWouldBeLocation, IsPartyAIEnabled, EndHeartbeat
-        GET_CREATURE_MONEY
-        | SET_PRIMARY_CONTROLLED
-        | SET_PARTY_LEADER
-        | GET_FOLLOWER_SUB_STATE
-        | GET_FOLLOWER_APPROVAL
-        | ADD_NON_PARTY_FOLLOWER
-        | REMOVE_NON_PARTY_FOLLOWER
-        | GET_FOLLOWER_WOULD_BE_LOCATION
-        | IS_PARTY_AI_ENABLED
-        | END_HEARTBEAT => true,
-        REMOVE_FROM_PARTY => true, // RemoveFromParty, not in script.ldf (the exe's registration)
-        ADD_TO_PARTY => true,      // AddToParty, not in script.ldf (the exe's registration)
-        // SetFollowerState, SetFollowerApprovalEnabled, SetFollowerApprovalDescription,
-        // InitHeartbeat
-        SET_FOLLOWER_STATE | SET_FOLLOWER_APPROVAL_ENABLED | SET_FOLLOWER_APPROVAL_DESCRIPTION | INIT_HEARTBEAT => true,
-        ADD_CREATURE_MONEY | SET_CREATURE_MONEY | ADJUST_FOLLOWER_APPROVAL => true, // AddCreatureMoney, SetCreatureMoney, AdjustFollowerApproval
-        _ => false,
     }
 }
 
@@ -130,9 +38,13 @@ mod tests {
     use crate::game::party::tests_support::hero_and_follower;
     use crate::gui::interface_queues::take_approval_notices;
     use crate::math::Vec3;
+    use crate::scripting::commands::names::GET_FOLLOWER_APPROVAL;
     use crate::scripting::commands::names::GET_FOLLOWER_STATE;
     use crate::scripting::commands::names::IS_FOLLOWER;
+    use crate::scripting::commands::names::SET_FOLLOWER_APPROVAL_DESCRIPTION;
+    use crate::scripting::commands::names::SET_FOLLOWER_APPROVAL_ENABLED;
     use crate::scripting::commands::party::tests_support::tests::{adjust_approval_on, approving_follower, record_ids};
+    use crate::scripting::machine::Machine;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value;
     use crate::scripting::value::Value::Int as I;

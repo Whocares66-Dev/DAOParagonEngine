@@ -14,7 +14,7 @@ impl Functions<'_> {
     // does: DAOLib dev/PARTY.md, "Does the engine evaluate tactics? No"). #34: only a
     // creature in the party's pool has them (`has_tactics`); the rest answer the defaults.
     /// The handler of `GET_NUM_TACTICS | GET_TACTIC_PRESET_ID`.
-    pub(super) fn get_num_tactics(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn get_num_tactics(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // #34: GetNumTactics (0x0066D580) answers 0 while the party AI is off, or with no
         // tactics. GetTacticPresetID (0x00651650, `ForScript_GetTacticPresetID` 0x007ADAB0) answers the preset SetTacticPresetID made
         // the creature's (PresetType 2), else 0, and 0 while Dirty (the screen's change of a
@@ -32,7 +32,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_num_tactics(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_num_tactics(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetNumTactics (0x0066D600, Party.md; `PartyTactics::SetNumTactics` 0x007AFB70 through
         // `PartyTactics::ResizeEntries` 0x007AF2E0): a creature's tactics resized to n, those past it deleted, no clamp; bSendNotification's notice of new slots is the interface's.
         // A negative n changes nothing: taken unsigned it is at least the row count, so no row is deleted
@@ -65,7 +65,7 @@ impl Functions<'_> {
     }
 
     // AddTacticPresetID 0x00651710: handler (DAOLib dev/script_commands)
-    pub(super) fn add_tactic_preset_id(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn add_tactic_preset_id(&mut self, m: &mut Machine) -> Result<(), String> {
         // AddTacticPresetID (0x007AF4E0): any id, once, on a creature.
         let o = m.pop_object()?;
         let preset = m.pop_int()?;
@@ -78,7 +78,7 @@ impl Functions<'_> {
     }
 
     // SetTacticPresetID 0x006516B0: handler (DAOLib dev/script_commands)
-    pub(super) fn set_tactic_preset_id(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_tactic_preset_id(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetTacticPresetID (0x007ADB40, Party.md): only a preset AddTacticPresetID added.
         // Every tactic is reset (enabled, the rest 0), EVENT_TYPE_LOAD_TACTICS_PRESET (83)
         // delivered at once to the creature (object 0 the creature, int 0 the preset) for
@@ -112,7 +112,7 @@ impl Functions<'_> {
 
     // GetTacticTargetType..GetTacticCommandParam: GetTacticCommandParam 0x0066B050 (entry +0xB8).
     /// The handler of `774..=GET_TACTIC_COMMAND_PARAM`.
-    pub(super) fn is_tactic_enabled(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn is_tactic_enabled(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let o = m.pop_object()?;
         let index = m.pop_int()?;
         let t = self.tactic(o, index);
@@ -133,7 +133,7 @@ impl Functions<'_> {
 
     // GetTacticTargetObject 0x0066AE10, GetTacticConditionObject 0x0066AF30: handler (DAOLib dev/script_commands)
     /// The handler of `GET_TACTIC_TARGET_OBJECT | GET_TACTIC_CONDITION_OBJECT`.
-    pub(super) fn get_tactic_target_object(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn get_tactic_target_object(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // GetTacticTargetObject, GetTacticConditionObject (Party.md): the objects a
         // per-follower tactic names, which SetTacticEntry sets none of: a row none was given
         // answers its constructor's 0 (0x007AD310 makes TargetID and ConditionID 0). Out of
@@ -158,7 +158,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_tactic_command_item_tag(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_tactic_command_item_tag(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetTacticCommandItemTag (0x006614F0): +0x128, the item's tag, which SetTacticEntry does not
         // set (a save's load and the item refresh, refresh_tactic_items, do).
         let o = m.pop_object()?;
@@ -167,7 +167,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_tactic_entry(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_tactic_entry(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetTacticEntry (0x006615F0, Party.md): the index counted from 1, within the
         // creature's number of tactics; a tactic its tables or the validity test refuse
         // (tactic_allowed) is silently not set, and nothing is pushed either way. The preset is not marked changed. Only +0x58, +0x68, +0x88, +0xA8

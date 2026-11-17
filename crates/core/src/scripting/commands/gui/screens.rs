@@ -1,6 +1,7 @@
 //! The script commands' handlers that open the game's screens (SetGameMode, the cutscene, the start menu, the inventory, the party picker, the store, the death screen), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::gui::GameMode;
+use crate::gui::script_commands::GUIS;
 use crate::gui::script_commands::{set_death_hint, set_load_hint};
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -8,7 +9,7 @@ use crate::scripting::value::Value;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    pub(super) fn set_load_hint(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_load_hint(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let hint = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00660F17
         // SETLOADHINT 0x00660EE0 (COMMAND_SETLOADHINT 322): the 2DA reference is popped for 2 or more arguments alone
         // (`CMP argc,2 / JL` at 0x00660F38), else it stays 206 (0xCE, set at 0x00660F3D).
@@ -21,7 +22,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_game_mode(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_game_mode(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetGameMode(nGameMode) (0x0065E4E0, then GameModeController::SetGameMode 0x006414A0, the CALL at 0x0065E511, with force 0 and
         // no data). A number script.ldf does not name (outside -1 to 12) indexes the controller's mode table at
         // +0x58 unbounded (0x006414D8): undefined in the exe, and no script asks for one (every call names a GM_*
@@ -36,7 +37,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn load_cutscene(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn load_cutscene(&mut self, m: &mut Machine) -> Result<(), String> {
         // LoadCutscene(rCutscene, oPlayer, bPlayImmediately, aTags, aReplacements,
         // bActorsHaveWeapons): the cutscene is loaded and plays at once, in GM_CUTSCENE (5),
         // PlayCutscene doing nothing after (DAOLib dev/CUTSCENES.md); the host plays it and runs
@@ -67,7 +68,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn show_start_menu(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn show_start_menu(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // ShowStartMenu (0x0066A5A0, DAOLib dev/script_commands/game_modes.md): the game
         // unpaused (0x005DD310, SetPaused(false, false)), then SetGameMode(8) asked for, unforced; entering
         // GameModePregame (0x0064CB50) tears the module down first (0x005D6A50). The music object's byte +0x94
@@ -98,7 +99,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn open_inventory(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn open_inventory(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // OpenInventory(oObject, oPlayer, bCanAddItems) (0x0065FA40, DAOLib dev/PLACEABLES.md, "Containers and the
         // loot panel"; dev/script_commands/inventory.md): nothing unless oObject is an object (GetObjectById
         // 0x005D5BE0), oPlayer a creature (GetCreatureById 0x005D58C0) and oObject has an inventory (its vtable +0x34,
@@ -137,7 +138,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn open_item_upgrade_gui(&mut self) -> Result<(), String> {
+    pub(crate) fn open_item_upgrade_gui(&mut self) -> Result<(), String> {
         // OpenItemUpgradeGUI (0x0065AC40, DAOLib dev/script_commands/stores.md): no arguments, no conditions:
         // `SetFullScreenGUIMessage("ItemUpgrade")` to the GUI system (0x0060B260: the scene by name, 0x25, GUI mode 3,
         // the scene opened), the host's.
@@ -146,7 +147,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn begin_slideshow(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn begin_slideshow(&mut self, m: &mut Machine) -> Result<(), String> {
         // BeginSlideshow(rConversation) (0x0065DC30, DAOLib dev/script_commands/dialog.md, dev/PLOTS.md): the name cut
         // at the first '.', a conversation built from it with no participants and forced (0x0068CEE0(-1, -1, name,
         // 1)) and game mode 4 asked for with it (0x006414A0). A conversation that does not open (`Conversation::Open`
@@ -162,7 +163,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn play_movie(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn play_movie(&mut self, m: &mut Machine) -> Result<(), String> {
         // PlayMovie(sMovie) (0x0065ECB0, ForScript_PlayMovie 0x006DC680, DAOLib
         // dev/script_commands/cutscene.md): the name as given is queued when it is not empty
         // (`GameModeMovie::QueueMovie` 0x006DC660), and mode 10 is asked unforced whatever the name (0x006DC6CE), so an
@@ -184,7 +185,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn show_crafting_gui(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn show_crafting_gui(&mut self, m: &mut Machine) -> Result<(), String> {
         // ShowCraftingGUI(nCraftingSkillID) (0x00663AB0, crafting.rs): a skill of 0 does nothing; any other is the
         // crafting scene's Skill, and the screen is opened unless it is up already (the host's).
         let skill = m.pop_int()?;
@@ -195,7 +196,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn show_chanters_gui(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn show_chanters_gui(&mut self, m: &mut Machine) -> Result<(), String> {
         // ShowChantersGUI(nBoard): the board is built for the screen (chanters.rs).
         let board = m.pop_int()?;
         self.show_chanters(board);
@@ -204,7 +205,10 @@ impl Functions<'_> {
     }
 
     /// The handler of the commands `GUIS` lists.
-    pub(super) fn play_cutscene(&mut self, m: &mut Machine, args: u8, name: &str) -> Result<(), String> {
+    pub(crate) fn play_cutscene(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        let Some(&(_, args, name)) = GUIS.iter().find(|g| g.0 == command) else {
+            return Err(format!("script function {command} is not one GUIS lists"));
+        };
         // The first argument, where it is a name, says which (the movie, the cutscene, ...).
         let mut what = String::new();
         for i in 0..args {
@@ -220,7 +224,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_death_hint(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_death_hint(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let hint = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00660DF7
         // SETDEATHHINT 0x00660DC0 (COMMAND_SETDEATHHINT 321: `00676ff5 PUSH 0x660dc0 / PUSH 0x141`): the 2DA reference
         // is popped for 2 or more arguments alone (`00660e25`), else it stays 205 (0xCD).
@@ -231,7 +235,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn show_death_screen(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn show_death_screen(&mut self, m: &mut Machine) -> Result<(), String> {
         // ShowDeathScreen(bCaptured) (0x00660D60, DAOLib dev/script_commands/spells_combat.md): CapturedOnDeath is
         // 1 alone, then the game mode dead (2) always; the screen is the host's (GameModeDead shows GUIDeath).
         let captured = m.pop_int()? == 1;
@@ -243,7 +247,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn show_party_picker_gui(&mut self) -> Result<(), String> {
+    pub(crate) fn show_party_picker_gui(&mut self) -> Result<(), String> {
         // ShowPartyPickerGUI (0x006635E0, DAOLib dev/script_commands/inventory.md "Which modes take it", corrected
         // 2026-10-23): ShowPartyPickerMessage always goes to the mode at index 0 (explore), whatever the mode, whose
         // handler (0x007183A0) only asks SetGameMode(12, 0, 0), with no test of the mode: taken at once from explore,
@@ -254,7 +258,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn open_store(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn open_store(&mut self, m: &mut Machine) -> Result<(), String> {
         // OpenStore (0x0065A8B0, DAOLib dev/script_commands/stores.md): a store object alone
         // is sent OpenStoreMessage (handler `Store::HandleMessage_OpenStoreMessage` 0x007EB9D0: binds the object to the
         // data tree's `Store` token, then SetFullScreenGUI `Store`), which opens the full-screen GUI `Store` (GUI mode, which
@@ -268,7 +272,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_party_picker_stage(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_party_picker_stage(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetPartyPickerStage (0x0065F8F0, DAOLib dev/script_commands/plotman.md): the stage
         // area's name, then the table's, into the module, unchecked (`CCModule::SetSharedCharAreaName` 0x00652370 and
         // `SetSharedChar2DAName` 0x006523D0; the picker reads the table back by `GetPartyPicker` 0x0062EE20). The party picker's GUI
@@ -281,14 +285,14 @@ impl Functions<'_> {
     }
 
     // SetPartyPickerGUIStatus 0x00663660: handler (DAOLib dev/script_commands)
-    pub(super) fn set_party_picker_gui_status(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_party_picker_gui_status(&mut self, m: &mut Machine) -> Result<(), String> {
         let ui = &mut self.world.interface;
         ui.party_picker = m.pop_int()?;
         Ok(())
     }
 
     // GetPartyPickerGUIStatus 0x006636B0: handler (DAOLib dev/script_commands)
-    pub(super) fn get_party_picker_gui_status(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_party_picker_gui_status(&mut self, m: &mut Machine) -> Result<(), String> {
         let ui = &mut self.world.interface;
         m.push(Value::Int(ui.party_picker));
         Ok(())

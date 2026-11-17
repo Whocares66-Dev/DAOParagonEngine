@@ -7,7 +7,7 @@ use crate::scripting::value::Value;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    pub(super) fn set_appearance_type(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_appearance_type(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetAppearanceType (0x00674C80, DAOLib dev/script_commands/bio_appearance.md), on
         // a creature alone: only -1 (back to the original row) or a row above 0, taken as
         // its low 16 bits. bSetAsOriginal with a row makes it the original first; the same
@@ -76,7 +76,7 @@ impl Functions<'_> {
     }
 
     // IsMoving 0x00666550: handler (DAOLib dev/script_commands)
-    pub(super) fn is_moving(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_moving(&mut self, m: &mut Machine) -> Result<(), String> {
         // IsMoving (0x00666550): a creature (`GetCreatureById`, 0x00666582) whose mover's state (+0xB20, the movement
         // controller's +0xF0) is not 0 (`CMP [EAX+0xB20], EDX` at 0x0066658D, `SETNZ`): walking, running, stopping or
         // turning in place, whatever drives it, not only a move command. The host keeps those creatures in
@@ -91,7 +91,7 @@ impl Functions<'_> {
     }
 
     // Death and bodies.
-    pub(super) fn get_can_die_permanently(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_can_die_permanently(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetCanDiePermanently (0x006645A0, spells_combat.md): a creature not in the party
         // pool whose template's NoPermDeath (+0xBD8, where the host gives it:
         // "no_perm_death") is 0; anything not a creature FALSE. Death is not consulted. The pool is
@@ -108,7 +108,7 @@ impl Functions<'_> {
     }
 
     // GetCreatureBodyBag 0x0065F3D0: handler (DAOLib dev/script_commands)
-    pub(super) fn get_creature_body_bag(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_creature_body_bag(&mut self, m: &mut Machine) -> Result<(), String> {
         // The body bag SpawnBodyBag recorded (the exe's CCCreature +0x790), a destroyed one's id too; else none.
         let o = m.pop_object()?;
         m.push(Value::Object(get_creature_body_bag(self.world, o)));
@@ -116,7 +116,7 @@ impl Functions<'_> {
     }
 
     // SpawnBodyBag 0x0065E3A0: handler (DAOLib dev/script_commands)
-    pub(super) fn spawn_body_bag(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn spawn_body_bag(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let o = m.pop_object()?;
         // SpawnBodyBag 672: bForce is popped only for more than 1 argument (0x0065E3D6).
         let force = (if args >= 2 { m.pop_int()? } else { 0 }) != 0;
@@ -129,7 +129,7 @@ impl Functions<'_> {
     // layer: lib-agent-2, anim2-hits).
     // The first argument is on top, as for every command (rules_core 0x678e pushes 0, 103,
     // then the target).
-    pub(super) fn play_additive_animation(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn play_additive_animation(&mut self, m: &mut Machine) -> Result<(), String> {
         // PLAYOVERLAYANIMATION (0x00659300): GetObjectById must find the object (0x00659375); the row's state tests
         // (the playing animation's State 1 declines, 0x00659387: `performing::script_command_play_overlay_animation`;
         // the clip an override or additive one, a weight not 0 unless forced: 0x00696B50) are asked by the host,
@@ -147,7 +147,7 @@ impl Functions<'_> {
     // 0x0066C123) that is a body bag (+0x600, `JZ` at 0x0066C134) whose creature (+0x664) `GetCreatureById` (0x005D58C0,
     // `JZ` at 0x0066C14A) finds has that creature's decay delay set (0x0069F360 at 0x0066C153; decay.rs). Anything
     // else, a creature given itself too, nothing: a creature's own cases do not take 0x2BA (0x0066BF6C).
-    pub(super) fn set_bodybag_decay_delay(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_bodybag_decay_delay(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, ms) = Self::pop_object_property_value(m, args)?;
         let creature = self
             .world

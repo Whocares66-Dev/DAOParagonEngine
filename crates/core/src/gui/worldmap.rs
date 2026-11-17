@@ -66,17 +66,11 @@
 //! (`build_route`, `route`); the movie reads the two halves under `WorldMap.PrimaryMap.TravelPath*RandomEncounter`.
 
 use crate::math::Vec3;
-use crate::scripting::commands::names::{
-    CLOSE_PRIMARY_WORLD_MAP, OPEN_PRIMARY_WORLD_MAP, SET_WORLD_MAP_GUI_STATUS, SET_WORLD_MAP_LOCATION_LOC_NAME,
-    SET_WORLD_MAP_LOCATION_STATUS, SET_WORLD_MAP_PLAYER_LOCATION, SET_WORLD_MAP_PRIMARY, SET_WORLD_MAP_SECONDARY,
-    WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER, WORLD_MAP_START_TRAVELLING,
-};
 use std::collections::BTreeMap;
 
 use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
 use crate::scripting::events::{EventData, Queued};
-use crate::scripting::machine::Machine;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -893,25 +887,6 @@ impl Functions<'_> {
         let event = self.world.world_map_closed_event(kind);
         let module = self.world.module();
         self.run_event_script(module, event); // DeliverNow, CALL 0x007006C6
-    }
-
-    /// The world map's commands (arrays.md): `Ok(true)` where `command` was one. None fails for a wrong or missing object: it does
-    /// nothing, as the exe's handlers.
-    pub(crate) fn world_map_command(&mut self, command: u16, m: &mut Machine, args: u8) -> Result<bool, String> {
-        match command {
-            SET_WORLD_MAP_LOCATION_STATUS => self.set_world_map_location_status(m, args)?,
-            SET_WORLD_MAP_PLAYER_LOCATION => self.set_world_map_player_location(m)?,
-            SET_WORLD_MAP_PRIMARY => self.set_world_map_primary(m)?,
-            SET_WORLD_MAP_SECONDARY => self.set_world_map_secondary(m)?,
-            SET_WORLD_MAP_GUI_STATUS => self.set_world_map_gui_status(m)?,
-            OPEN_PRIMARY_WORLD_MAP => self.open_primary_world_map()?,
-            CLOSE_PRIMARY_WORLD_MAP => self.close_primary_world_map()?,
-            SET_WORLD_MAP_LOCATION_LOC_NAME => self.set_world_map_location_loc_name(m)?,
-            WORLD_MAP_START_TRAVELLING => self.world_map_start_travelling(m, args)?,
-            WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER => self.world_map_complete_random_encounter()?,
-            _ => return Ok(false),
-        }
-        Ok(true)
     }
 }
 

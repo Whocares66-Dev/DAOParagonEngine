@@ -18,7 +18,7 @@ impl Functions<'_> {
     // `QueueCommand` (0x0073CD10 at 0x0066E1AF, `queue::queue_command`) with the command as the script holds it, its
     // id kept and a player's order raising PLAYER_COMMAND_ADDED again, and its 1 pushed.
     // Left: the -0x27E of a push out of memory (0x0066E1D4): `Machine::push` cannot fail.
-    pub(super) fn add_command(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn add_command(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let object = m.pop_object()?;
         let mut c = self.pop_command(m)?;
         // QueueCommand, called at 0x0066E1AF with the raw int, tests it against 1 (`0073ce93`), so 2 queues at the back.
@@ -46,7 +46,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn remove_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn remove_command(&mut self, m: &mut Machine) -> Result<(), String> {
         // RemoveCommand (0x0066EB20, commands.md): by the command's sequence number. The
         // command under way with it is cleared (COMMAND_COMPLETE with -2) unless static;
         // else the first queued with it is taken out silently. The exe faults on a null
@@ -69,7 +69,7 @@ impl Functions<'_> {
     // (0x0065BE3E `CMP [ESP+0x8], 0x1; SETZ`); the result is 1 whenever the object exists (0x0065BE3C, 0x0065BE50
     // `MOV ESI, 0x1`), whatever the clear did, else 0. The object is `GetObjectById`'s (0x005D5BE0 at 0x0065BE35,
     // `World::object`): an id not found, or the module's, an area's or the party's, is cleared of nothing and answers 0.
-    pub(super) fn clear_all_commands(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn clear_all_commands(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         let hard = m.pop_int()? == 1;
         let exists = self.world.object(object).is_some();
@@ -85,7 +85,7 @@ impl Functions<'_> {
     // object is `GetObjectById`'s (0x005D5BE0 at 0x0066D1ED, `World::object`): an id not found, or the module's, an
     // area's or the party's, answers 0 (ESI cleared at 0x0066D1CD).
     // Left: the -0x27E of a push out of memory (0x0066D20A): `Machine::push` cannot fail.
-    pub(super) fn get_command_queue_size(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_command_queue_size(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         m.push(Value::Int(
             self.world.object(object).map_or(0, |o| o.commands.len() as i32),
@@ -95,7 +95,7 @@ impl Functions<'_> {
 
     // GetCurrentCommand 0x0065BEF0: handler (DAOLib dev/script_commands)
     /// The handler of `GET_CURRENT_COMMAND | GET_COMMAND_BY_INDEX`.
-    pub(super) fn get_current_command(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn get_current_command(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // GetCurrentCommand; GetCommandByIndex (0x0065BFA0, commands.md): the queue alone,
         // index 0 the next waiting, read as its low 16 bits unsigned; a null command past
         // the end, for a negative index or an invalid object.
@@ -130,7 +130,7 @@ impl Functions<'_> {
     }
 
     // GetCommandType 0x0066EBA0: handler (DAOLib dev/script_commands)
-    pub(super) fn get_command_type(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_command_type(&mut self, m: &mut Machine) -> Result<(), String> {
         let c = self.pop_command(m)?;
         m.push(Value::Int(c.kind));
         Ok(())
@@ -139,7 +139,7 @@ impl Functions<'_> {
     // GetCommandInt 0x0066EC70, GetCommandFloat 0x0066EDB0, GetCommandObject 0x0066EF20 (a null command or an index
     // past the list answers OBJECT_INVALID): handler (DAOLib dev/script_commands)
     /// The handler of `GET_COMMAND_INT | GET_COMMAND_FLOAT | GET_COMMAND_OBJECT`.
-    pub(super) fn get_command_int(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn get_command_int(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // GetCommandObject is 550 (0x0066EF20: -1 for a null command)
         // GetCommandInt (0x0066EC70): both pops first (0x0066EC8E, 0x0066ECAF), then the command's int by
         // `CDataArrays::GetInteger` (0x00A5A220 at 0x0066ECC8, `CommandData::get_integer`) over the exe's layout:
@@ -166,7 +166,7 @@ impl Functions<'_> {
     // 0x0065C0DC), then the object, `GetObjectById`'s (0x005D5BE0 at 0x0065C0EF, `World::object_mut`), whose +0x3D4
     // (`command_result`) takes the int as it is (0x0065C0FC); an id not found, or the module's, an area's or the
     // party's, keeps nothing (`JZ` at 0x0065C0F6). Nothing is pushed (0x0065C102 returns 0).
-    pub(super) fn set_command_result(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_command_result(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         let result = m.pop_int()?;
         if let Some(o) = self.world.object_mut(object) {
@@ -175,7 +175,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_command_int(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_command_int(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetCommandInt (0x0066ED10, commands.md): set on the handler's own copy, which it
         // then frees, returning nothing: it changes no command at all.
         self.pop_command(m)?;
@@ -198,7 +198,7 @@ impl Functions<'_> {
     // and `pop_command` hold type 0 as the null command, and only CommandStartConversation run for an invalid
     // OBJECT_SELF (0x0066E1F0) makes one. SetCommandObject's index below -1 (`CommandData::clear_objects`).
     /// The handler of `SET_COMMAND_FLOAT | SET_COMMAND_OBJECT`.
-    pub(super) fn set_command_float(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn set_command_float(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let mut c = self.pop_command(m)?;
         let value = m.pop()?;
         let index = m.pop_int()?;
@@ -223,7 +223,7 @@ impl Functions<'_> {
     // 0x0065BEBD) the command its last end kept; an id not found, or the module's, an area's or the party's, pushes
     // the null command (ESI cleared at 0x0065BEB0), type 0, which `keep_command` makes no id for.
     // Left: the -0x27E of a push out of memory (0x0065BEDB): `Machine::push` cannot fail.
-    pub(super) fn get_previous_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_previous_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         let c = self
             .world
@@ -235,7 +235,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn remove_command_by_index(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn remove_command_by_index(&mut self, m: &mut Machine) -> Result<(), String> {
         // RemoveCommandByIndex (0x0065C040, commands.md): the queue alone (index 0 the next
         // waiting), its low 16 bits unsigned; taken out silently, with no end.
         // `CCObject::ForScript_RemoveCommandByIndex` (0x0073CA90, at 0x0065C0A2): the queue (+0x2CC) walked from its
@@ -257,7 +257,7 @@ impl Functions<'_> {
     // ClearCurrentCommand 0x0065BF50: handler (DAOLib dev/script_commands). The object is `GetObjectById`'s
     // (0x005D5BE0 at 0x0065BF77, `World::object`): an id not found, or the module's, an area's or the party's, is
     // cleared of nothing (`JZ` at 0x0065BF7E). Nothing is pushed (0x0065BF8F returns 0).
-    pub(super) fn clear_current_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn clear_current_command(&mut self, m: &mut Machine) -> Result<(), String> {
         // `ClearCurrentCommand(-2, 0, 1, 0)` (0x0065BF8A): the command under way ends as cleared
         // (COMMAND_FAILED_COMMAND_CLEARED) unless static (0x0073C759), whatever its step.
         let object = m.pop_object()?;
@@ -269,21 +269,21 @@ impl Functions<'_> {
 
     // GetCommandIsPlayerIssued (0x00651090): the command's +0x10 (read at 0x006510C0), which QueuePlayerCommand sets
     // (`player_issued`), 0 for a script's own and for the null command.
-    pub(super) fn get_command_is_player_issued(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_command_is_player_issued(&mut self, m: &mut Machine) -> Result<(), String> {
         let c = self.pop_command(m)?;
         m.push(Value::Int(c.player_issued.into())); // CALL 0x006510CA
         Ok(())
     }
 
     // GetCommandPriority (0x0066EC10): always 0, nothing read.
-    pub(super) fn get_command_priority(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_command_priority(&mut self, m: &mut Machine) -> Result<(), String> {
         self.pop_command(m)?;
         m.push(Value::Int(0));
         Ok(())
     }
 
     // GetLocalCommand 0x00657500: handler (DAOLib dev/script_commands)
-    pub(super) fn get_local_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_local_command(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetLocalCommand (`ScriptBackend::ForScript_GetLocalCommand` 0x00703170).
         let object = m.pop_object()?;
         let name = m.pop_string()?;
@@ -306,7 +306,7 @@ impl Functions<'_> {
     // keep a table, an area by its type byte (4, +0x260 at 0x0066E4C9), the module (3, +0x394 at 0x0066E4DA) and a
     // `CCObject` by its cast (slot +0x18, +0x2E0 at 0x0066E4F4); the party, a world map or a pin, as an id not
     // found, keeps nothing (`ObjectType::has_script_state`). Nothing is pushed (0x0066E54C returns 0).
-    pub(super) fn set_local_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_local_command(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetLocalCommand (`ScriptBackend::ForScript_SetLocalCommand` 0x00704020).
         let object = m.pop_object()?;
         let name = m.pop_string()?.to_string();

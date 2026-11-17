@@ -8,7 +8,7 @@ use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
 impl Functions<'_> {
-    pub(super) fn set_plot_giver(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_plot_giver(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetPlotGiver (0x00663E90, the object's slot 98, 0x0074E6A0; DAOLib
         // dev/script_commands/plotman.md): a creature's or placeable's flag (+0x25A, saved as
         // SavegameIsPlotGiver), any non-zero as 1; anything else nothing. The journal's list of
@@ -29,7 +29,7 @@ impl Functions<'_> {
 
     // The plot actions control.
     // SetPlotActionState 0x00665980: handler (DAOLib dev/script_commands)
-    pub(super) fn set_plot_action_state(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_plot_action_state(&mut self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
         let state = m.pop_int()?;
         self.plot_action_table();
@@ -38,7 +38,7 @@ impl Functions<'_> {
     }
 
     // GetPlotActionState 0x006659E0 (ForScript_GetPlotActionState 0x006FD020: the action found by `FindArmyInfoById` 0x006FCA50, 0 for none)
-    pub(super) fn get_plot_action_state(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_plot_action_state(&mut self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
         self.plot_action_table();
         m.push(Value::Int(self.world.plot_actions.get_plot_action_state(id)));
@@ -46,7 +46,7 @@ impl Functions<'_> {
     }
 
     // SetPlotActionCount 0x00665A50 (ForScript_SetPlotActionCount 0x006FD050: only an action in the list)
-    pub(super) fn set_plot_action_count(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_plot_action_count(&mut self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
         let count = m.pop_int()?;
         self.plot_action_table();
@@ -55,7 +55,7 @@ impl Functions<'_> {
     }
 
     // GetPlotActionCount 0x00665AB0 (ForScript_GetPlotActionCount 0x006FD080)
-    pub(super) fn get_plot_action_count(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_plot_action_count(&mut self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
         self.plot_action_table();
         m.push(Value::Int(self.world.plot_actions.get_plot_action_count(id)));
@@ -63,7 +63,7 @@ impl Functions<'_> {
     }
 
     // SetPlotActionSet 0x006658E0: handler (DAOLib dev/script_commands)
-    pub(super) fn set_plot_action_set(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_plot_action_set(&mut self, m: &mut Machine) -> Result<(), String> {
         let set = m.pop_int()?;
         self.plot_action_table();
         self.world.plot_actions.set_set(set);
@@ -71,7 +71,7 @@ impl Functions<'_> {
     }
 
     // SetPlotActionsEnabled 0x00665930 (ForScript_SetPlotActionsEnabled 0x006FC450: the byte stored, the attribute notified)
-    pub(super) fn set_plot_actions_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_plot_actions_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
         self.world.plot_actions.enabled = m.pop_int()? != 0;
         Ok(())
     }
@@ -79,7 +79,7 @@ impl Functions<'_> {
     // SetPlotActionCooldown (0x00665B20, ForScript 0x006FCF40): the action, the seconds, the event type, the object it goes to
     // and the script, popped only when the call has more than four arguments (`4 < param_3`, 0x00665BBD; the machine
     // puts the empty default under a shorter call: `Functions::call`).
-    pub(super) fn set_plot_action_cooldown(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_plot_action_cooldown(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let id = m.pop_int()?;
         let seconds = m.pop_float()?;
         let event = m.pop_int()?;
@@ -100,7 +100,7 @@ impl Functions<'_> {
     }
 
     // Plots, by their files (plots.rs).
-    pub(super) fn get_plot_summary(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_plot_summary(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetPlotSummary (0x006640B0): the flag's journal text (0x0075F520) cut to what lies between "<summary>"
         // (0x00B08044) and "</summary>" (0x00B0802C); "" when the text is empty or lacks either marker.
         let plot = m.pop_string()?;
@@ -115,7 +115,7 @@ impl Functions<'_> {
     }
 
     // GetPlotGUID 0x0065FE60 (ForScript_GetPlotGUID 0x0075CB30: the plot found by its resref, answering the manager's key, its GUID)
-    pub(super) fn get_plot_guid(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_plot_guid(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetPlotGUID: the plot's GUID by its resref; "" for none.
         let plot = m.pop_string()?;
         // ForScript_GetPlotGUID (0x0075CB30, called at 0x0065FF01): a GUID, or a resref in another case, answers ""
@@ -135,7 +135,7 @@ impl Functions<'_> {
     }
 
     // GetPlotFlagRewardId 0x00660100 (ForScript_GetPlotFlagRewardId 0x0075F710 over FindPlot 0x0075E850)
-    pub(super) fn get_plot_flag_reward_id(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_plot_flag_reward_id(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetPlotFlagRewardId: the flag's reward (a row of the rewards table); 0 for none.
         let plot = m.pop_string()?;
         let flag = m.pop_int()?;

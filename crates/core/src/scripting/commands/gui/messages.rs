@@ -10,7 +10,7 @@ use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
 impl Functions<'_> {
-    pub(super) fn show_spec_unlocked_notification(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn show_spec_unlocked_notification(&mut self, m: &mut Machine) -> Result<(), String> {
         // ShowSpecUnlockedNotification (0x00663B80 over `ForScript_ShowSpecUnlockedNotification` 0x00628E10): a type 11
         // notification whose text is the Classes (3) row's NameStrRef and whose icon its Icon; a row the table lacks
         // leaves both empty (the getter's failure skips the copy; no table, none).
@@ -31,7 +31,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn show_area_unlocked_notification(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn show_area_unlocked_notification(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // ShowAreaUnlockedNotification (0x00663BD0 over `ForScript_ShowAreaUnlockedNotification` 0x00629360): a type 10
         // notification with the area name and the image as given (no lookup). A cell that is no string fails the command
         // (-639, the jumps to 0x00663C30); the image is popped only for more than 1 argument (`Functions::call` puts ""
@@ -48,7 +48,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn show_floaty_icon(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn show_floaty_icon(&mut self, m: &mut Machine) -> Result<(), String> {
         // ShowFloatyIcon (oCreature, sIconName), 0x00662DB0: a creature's only (`GetCreatureById`), the icon floaty
         // replaced by the layer (`ShowFloatyIcon` 0x0063FCF0).
         let creature = m.pop_object()?;
@@ -63,14 +63,14 @@ impl Functions<'_> {
     }
 
     // GetStringByStringId 0x00650680: handler (DAOLib dev/script_commands)
-    pub(super) fn get_string_by_string_id(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_string_by_string_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
         let s = self.data.and_then(|d| d.string(id)).unwrap_or_default();
         m.push(Value::String(Arc::from(s)));
         Ok(())
     }
 
-    pub(super) fn display_floaty_message(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn display_floaty_message(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let ui = &mut self.world.interface;
         // DisplayFloatyMessage (oCreature, sMessage, nStyle, nColour, nDuration), 0x00662180: popped in that
         // order, the duration only with five arguments (0.0 else, 0x006621C8: `Functions::call` puts it under a shorter
@@ -96,7 +96,7 @@ impl Functions<'_> {
     }
 
     // DisplayPortraitMessage 0x00661F40: handler (DAOLib dev/script_commands)
-    pub(super) fn display_portrait_message(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn display_portrait_message(&mut self, m: &mut Machine) -> Result<(), String> {
         let ui = &mut self.world.interface;
         // DisplayPortraitMessage (oPlayerCreature, sMessage, nColour), 0x00661F40: the message "<object id> <colour>
         // <text>" (the id and the colour in decimal) sent as an InvokeCallbackMessage for the movie "Portraits" and
@@ -114,7 +114,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn display_status_message(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn display_status_message(&mut self, m: &mut Machine) -> Result<(), String> {
         let ui = &mut self.world.interface;
         // DisplayStatusMessage (sMessage, nColour), 0x006623E0: the floaty layer's status line (0x0063C260).
         let text = m.pop_string()?;
@@ -124,7 +124,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn show_popup(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn show_popup(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let ui = &mut self.world.interface;
         // ShowPopup(nMessageStrRef, nPopupType, oOwner, bShowInputField, nDefaultInputStrRef) (0x00663810,
         // DAOLib dev/script_commands/inventory.md): type 0 shows nothing; any other is queued for the host's popup

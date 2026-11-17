@@ -7424,7 +7424,7 @@ gog,decision,note
 0x006744e0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x006749a0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x00674a90,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
-0x00675210,replaced,Fills the command table with the handlers; Paragon's dispatch by command id (core vm/functions.rs and the command files) is that table.
+0x00675210,replaced,"Fills the command table with the handlers; Paragon's table is the constant array HANDLERS (crates/core/src/scripting/commands/table.rs), a slot a number, each filled in one place."
 0x00679670,not-needed,CProjectile allocation; the world adds the object.
 0x006796e0,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
 0x006796f0,not-needed,Constructor of the projectile's load task (a worker-thread job).

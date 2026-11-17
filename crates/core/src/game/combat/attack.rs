@@ -8,11 +8,6 @@
 //! `GetAttackImpactDamageEffect` (695) and applies it. The host walks, turns and plays the swing
 //! ([`attack_pending`] and [`attack_impact`] are its calls); the records are kept here.
 
-use crate::scripting::commands::names::GET_ATTACK_IMPACT_DAMAGE_EFFECT;
-use crate::scripting::commands::names::SET_AIM_LOOP_DURATION;
-use crate::scripting::commands::names::SET_ATTACK_DURATION;
-use crate::scripting::commands::names::SET_ATTACK_RESULT;
-
 pub mod combat_anim_table;
 pub mod combat_data;
 pub mod deathblow_start;
@@ -37,15 +32,6 @@ pub const RESULT_DEATHBLOW: i32 = 4;
 /// script.ldf's `COMMAND_FAILED` and `COMMAND_FAILED_TARGET_DESTROYED`.
 pub const FAILED: i32 = -1;
 pub const TARGET_DESTROYED: i32 = -7;
-
-/// The attack functions (script.ldf).
-pub(crate) fn handles(command: u16) -> bool {
-    match command {
-        SET_ATTACK_RESULT => true, // SetAttackResult
-        SET_ATTACK_DURATION | SET_AIM_LOOP_DURATION | GET_ATTACK_IMPACT_DAMAGE_EFFECT => true, // SetAttackDuration, SetAimLoopDuration, GetAttackImpactDamageEffect
-        _ => false,
-    }
-}
 
 /// The attack command's contracts: how `Commands::AttackStart` (0x00742FD0) chooses the approach and its range
 /// (`CCCreature::HasRangedWeapon` 0x006A2AD0), a creature's personal space (`CCCreature::PersonalSpace` 0x006A21A0), the turn to

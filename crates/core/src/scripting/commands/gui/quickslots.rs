@@ -7,7 +7,7 @@ use crate::scripting::value::Value;
 use std::sync::Arc;
 
 impl Functions<'_> {
-    pub(super) fn set_quickslot(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_quickslot(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetQuickslot (0x0066B690 to CCCreatureStats 0x0071F230): object, slot, ability, the item's tag.
         let o = m.pop_object()?;
         let slot = m.pop_int()?;
@@ -19,7 +19,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_quickslot(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_quickslot(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetQuickslot (0x0066B800, ForScript_GetQuickslot 0x0071C620): the current bar's ability, 0 if none.
         let o = m.pop_object()?;
         let slot = m.pop_int()?;
@@ -31,7 +31,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_quickslot_bar(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_quickslot_bar(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetQuickslotBar (0x0066BE50 case 0x148, 0x00719AE0): the current bar, when it differs and is below 5
         // (a signed test: a negative bar is stored).
         let (o, n) = Self::pop_object_property_value(m, args)?;
@@ -46,7 +46,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn lock_quickslot_bar(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn lock_quickslot_bar(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // LockQuickslotBar (0x0066BE50 case 0x149, 0x00719AC0): locked when bLock > 0.
         let (o, lock) = Self::pop_object_property_value(m, args)?;
         if let Some(b) = self.quickbar(o) {

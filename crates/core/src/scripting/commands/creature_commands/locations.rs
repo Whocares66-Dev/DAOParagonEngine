@@ -9,7 +9,7 @@ use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     // Locations and places.
-    pub(super) fn get_facing(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_facing(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetFacing (0x00655090, DAOLib dev/script_commands/posorient.md): the object's orientation (+0x130,
         // copied at 0x006550FD), its y negated (`FMUL -1.0` at 0x00655121) when bMirrorYAxis is EXACTLY 1 (the
         // default, `CMP 1` at 0x006550F8), then `Vector3::ToAngle` (0x00655130): atan2(-x, y) of the vector as
@@ -31,7 +31,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_facing(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_facing(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetFacing (0x006551D0, posorient.md): the direction `Vector3::FromAngle` (0x0065523B) of the float as
         // given, unwrapped, its y negated (`FMUL -1.0` at 0x0065524E) when bMirrorYAxis is EXACTLY 1 (`CMP 1` at
         // 0x00655243): a script facing; any other value takes the engine angle. An active creature turns over
@@ -67,14 +67,14 @@ impl Functions<'_> {
     // (0x00655409), for any other id.
     // Left: the -0x27E of a push out of memory (0x00655493): `Machine::push` cannot fail. The fourth lane the
     // `MOVAPS` copies (+0x12C, 0x00655477): `StackPushVector` (0x00A2D6D0) pushes x, y and z alone.
-    pub(super) fn get_position(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_position(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         m.push_vector(self.world.object(object).map_or(Vec3::ZERO, |o| o.position));
         Ok(())
     }
 
     // Vector 0x0064F0A0: pops x, y, z and pushes them as they are.
-    pub(super) fn vector(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn vector(&mut self, m: &mut Machine) -> Result<(), String> {
         let x = m.pop_float()?;
         let y = m.pop_float()?;
         let z = m.pop_float()?;
@@ -90,7 +90,7 @@ impl Functions<'_> {
     // (GetFacingFromLocation, SetLocation) have the exe's bits, not those of the engine angle's own FromAngle.
     // Left: the -0x27E of a push out of memory (0x0065ADE2): `Machine::push` cannot fail. The failed operator new
     // (0x0065AD82) and the delete after the push (0x0065AE02): memory management, the location a value here.
-    pub(super) fn location(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn location(&mut self, m: &mut Machine) -> Result<(), String> {
         let area = m.pop_object()?;
         let position = m.pop_vector()?;
         let facing = m.pop_float()?;
@@ -108,7 +108,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn is_location_valid(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_location_valid(&mut self, m: &mut Machine) -> Result<(), String> {
         // IsLocationValid (0x0065AE20, DAOLib dev/script_commands/locations.md): its area
         // must be an area (`CClientExoApp::GetAreaById` 0x005D5960 at 0x0065AE71: an object of the area type),
         // and a location whose position is (0, 0, 0) (the three `FCOM`s with 0 at 0x0065AEBF..0x0065AED5, -0
@@ -127,7 +127,7 @@ impl Functions<'_> {
     }
 
     // GetLocation 0x0065B2A0: handler (DAOLib dev/script_commands)
-    pub(super) fn get_location(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_location(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         // The default location (0x007ABD00: zero vectors, area -1) for an id not found; else the object's
         // position, orientation vector (+0x130, raw) and area.
@@ -137,7 +137,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_location_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_location_command(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetLocation (0x0065B3B0, locations.md): at once, not a command; none is queued or
         // cleared; the place is SetPosition's (a creature's snap for a move over 0.05 m). The area changes only to an
         // area: a location whose area is not one (OBJECT_INVALID, a creature's id) still
@@ -153,20 +153,20 @@ impl Functions<'_> {
     }
 
     // GetPositionFromLocation 0x0065B4D0: handler (DAOLib dev/script_commands)
-    pub(super) fn get_position_from_location(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_position_from_location(&mut self, m: &mut Machine) -> Result<(), String> {
         let l = self.pop_location(m)?;
         m.push_vector(l.position);
         Ok(())
     }
 
     // GetAreaFromLocation 0x00650F90: handler (DAOLib dev/script_commands)
-    pub(super) fn get_area_from_location(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_area_from_location(&mut self, m: &mut Machine) -> Result<(), String> {
         let l = self.pop_location(m)?;
         m.push(Value::Object(l.area));
         Ok(())
     }
 
-    pub(super) fn get_facing_from_location(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_facing_from_location(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetFacingFromLocation (0x0065B630, locations.md): the facing read back from the
         // orientation vector, so from -180 to 180 (a 270 given reads back as -90), not as given.
         let l = self.pop_location(m)?;

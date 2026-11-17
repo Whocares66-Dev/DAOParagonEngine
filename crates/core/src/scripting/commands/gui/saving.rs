@@ -9,12 +9,12 @@ impl Functions<'_> {
     // and sends it through `ClientExoApp+0x150` (Messages::Send 0x004D20C0) to the save proxy, whose handler
     // (SaveLoadProxy::HandleMessage_SaveGameMessage 0x006D1C60) begins the save with `CClientExoApp::BeginSave`.
     // Kind 3 passes the controller's gate (`save_allowed`); the host carries it out.
-    pub(super) fn save_game_post_campaign(&mut self) -> Result<(), String> {
+    pub(crate) fn save_game_post_campaign(&mut self) -> Result<(), String> {
         self.world.interface.post_campaign_save_asked = true;
         Ok(())
     }
 
-    pub(super) fn do_auto_save(&mut self) -> Result<(), String> {
+    pub(crate) fn do_auto_save(&mut self) -> Result<(), String> {
         // DoAutoSave (0x00660B20, DAOLib dev/script_commands/players.md): nothing popped, 0 returned; with the options'
         // AutoSave on a SaveGameMessage (slot -1, kind 1: autosave, empty name) goes straight to the save proxy
         // (Messages::Send), which asks the mode controller at once (0x006CB740, `may_autosave`: refused only around

@@ -5,7 +5,7 @@ use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 
 impl Functions<'_> {
-    pub(super) fn set_atmosphere_rgb(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_atmosphere_rgb(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetAtmosphereRGB (0x00664D60, DAOLib dev/script_commands/Party.md): the sun's (20),
         // the clouds' (21) and the fog's (23) colour on the controlled creature's area; any other
         // parameter fails the script (the handler returns -640). A cell that is no int, then three
@@ -38,7 +38,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn fb_set_effect_resource(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn fb_set_effect_resource(&mut self, m: &mut Machine) -> Result<(), String> {
         // FB_SetEffectResource (0x00651880): the effect, its float resource and the value, for the renderer, which ignores
         // an unknown effect or a resource that is not a float.
         let effect = m.pop_string()?.to_string();
@@ -48,7 +48,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn fb_set_effect_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn fb_set_effect_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
         // FB_SetEffectEnabled (0x006519B0): the effect switched on (any non-zero) or off.
         let effect = m.pop_string()?.to_string();
         let on = m.pop_int()? != 0;
@@ -56,7 +56,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_atmosphere_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_atmosphere_command(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetAtmosphere (0x00664A10): one float into the live sky block by parameter id (30 cases; the colour ids 8, 19, 20,
         // 21 and 23, and any above 29, return -640 and fail the script). Id 29 writes block +0x7C. Nothing without a
         // controlled area.
@@ -76,7 +76,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn reset_atmosphere(&mut self) -> Result<(), String> {
+    pub(crate) fn reset_atmosphere(&mut self) -> Result<(), String> {
         // ResetAtmosphere (0x00664E80): the live sky restored from the area's own block, undoing every set.
         // Nothing without a controlled area (GetControlledArea's call at 0x00664E8D, JZ at 0x00664E94).
         let area = crate::game::party::selection::get_controlled_area(self.world); // GetControlledArea's call, 0x00664E8D

@@ -5,7 +5,7 @@ use super::animation::{
 };
 use super::apply::{ALL_ATTRIBUTES, EVENT_APPLY, EVENT_REMOVE};
 use super::death::{SPAWN_DEAD, SPAWNED_DEAD_MARK, TYPE_SIMULATE_DEATH, death_shown, play_death};
-use super::functions::null_effect;
+use super::script_commands::null_effect;
 use crate::math::Vec3;
 use crate::scripting::commands::names::{
     APPLY_EFFECT_MODIFY_PROPERTY, APPLY_EFFECT_VISUAL_EFFECT, EFFECT as EFFECT_COMMAND, EFFECT_AREA_OF_EFFECT,

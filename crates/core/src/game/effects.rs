@@ -22,8 +22,8 @@ pub(crate) use apply::{
 };
 pub use apply::{apply_requested_effects, select_top_effect_visual, set_effects_active};
 pub mod death;
-pub(crate) mod functions;
 mod hand_items;
+pub(crate) mod script_commands;
 #[cfg(test)]
 pub(crate) use hand_items::{GHOST_ABILITY, STEALTH_ABILITY};
 pub(crate) use hand_items::{

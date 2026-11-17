@@ -10,7 +10,7 @@ use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::state::engine_structures::EngineData;
 
 impl Functions<'_> {
-    pub(super) fn set_attack_result(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_attack_result(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetAttackResult (`ScriptCommand::SETATTACKRESULT` 0x0065DE40, read 2026-11-06): only for a creature with a
         // current command whose object 0 is not -1 (any command, finished or not); per hand the result and that
         // target; for a result other than a miss with an effect of a type (+0x24) not 0, the hand's effect is the
@@ -52,7 +52,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `SET_ATTACK_DURATION | SET_AIM_LOOP_DURATION`.
-    pub(super) fn set_attack_duration(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn set_attack_duration(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // SetAttackDuration, SetAimLoopDuration: seconds for the swing the host plays.
         let object = m.pop_object()?;
         let seconds = m.pop_float()?;
@@ -66,7 +66,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_attack_impact_damage_effect(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_attack_impact_damage_effect(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetAttackImpactDamageEffect (0x0065E180): the kept effect of that id, else an
         // empty one. It is taken, not copied: the store's getter (0x007C3770, finding it by `CCCombatData::FindImpactEffect` 0x007C36E0 on the effect's id) removes the effect
         // from its list (std::remove and erase, 0x004E9640) and the command deletes it after the

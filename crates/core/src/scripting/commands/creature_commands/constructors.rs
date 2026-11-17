@@ -14,7 +14,7 @@ use crate::world::World;
 
 impl Functions<'_> {
     // The constructors.
-    pub(super) fn command_play_animation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn command_play_animation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // CommandPlayAnimation 0x0066FC20: the animation, then one integer each for more than 1, 2 and 3 arguments,
         // which else stay 0, 0 and 1.
         let mut ints = vec![m.pop_int()?, 0, 0, 1];
@@ -32,7 +32,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn command_wait(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn command_wait(&mut self, m: &mut Machine) -> Result<(), String> {
         // CommandWait (0x0066FDB0): a time not above 0 is 0 (FCOM at 0x0066FE5C), and the command keeps whole
         // milliseconds, the seconds times the double 1000.0 at 0x00AEBC00 truncated (`_ftol2_sse` at 0x0066FE79)
         // into int 0 (`SetInteger(0, ..)` at 0x0066FE83). Paragon keeps the wait as seconds in float 0: those
@@ -50,7 +50,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `COMMAND_MOVE_TO_LOCATION | COMMAND_JUMP_TO_LOCATION`.
-    pub(super) fn command_move_to_location(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+    pub(crate) fn command_move_to_location(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         // CommandMoveToLocation (0x0066F080, lib-agent-2's reading): flag 1 bRunToLocation,
         // flag 10 bDeactivateAtEnd, no ints in the exe; int 0 holds the run too, where the
         // host reads it (Paragon's own).
@@ -83,7 +83,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn command_move_to_object(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn command_move_to_object(&mut self, m: &mut Machine) -> Result<(), String> {
         // CommandMoveToObject (ScriptCommand::COMMANDMOVETOOBJECT 0x0066F260, commands.md): the pops are the
         // target (0x0066F299), the run (0x0066F2C7), the minimum range (0x0066F2DB), bUseOriginalPosition
         // (0x0066F2EF) and the maximum range (0x0066F309). The maximum is raised to the minimum only when the
@@ -119,7 +119,7 @@ impl Functions<'_> {
     }
 
     // CommandJumpToObject 0x0066FEF0: handler (DAOLib dev/script_commands)
-    pub(super) fn command_jump_to_object(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn command_jump_to_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let target = m.pop_object()?;
         let v = self.keep_command(CommandData {
             kind: JUMP_TO_OBJECT,
@@ -130,7 +130,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn command_move_to_multi_locations(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn command_move_to_multi_locations(&mut self, m: &mut Machine) -> Result<(), String> {
         let places = match m.pop()? {
             Value::Array(_, elements) => elements.to_vec(),
             v => return Err(format!("a location[] wanted, {v:?} found")),
@@ -163,7 +163,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn command_attack(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn command_attack(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let target = m.pop_object()?;
         let forced = if args > 1 { m.pop_int()? } else { 0 };
         let v = self.keep_command(CommandData {
@@ -176,7 +176,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn command_turn(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn command_turn(&mut self, m: &mut Machine) -> Result<(), String> {
         let facing = m.pop_float()?;
         let v = self.keep_command(crate::game::commands::command_turn(facing));
         m.push(v);
@@ -196,7 +196,7 @@ impl Functions<'_> {
     // `Machine::push` cannot fail. The data's failed operator new (0x006702E9) and the release of the
     // handler's reference (`CommandPool::ReleaseCommand` 0x0066E3A0 at 0x00670383): memory management, the
     // command a value here.
-    pub(super) fn command_use_ability(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn command_use_ability(&mut self, m: &mut Machine) -> Result<(), String> {
         let ability = m.pop_int()?;
         let target = m.pop_object()?;
         let point = m.pop_vector()?;
@@ -220,7 +220,7 @@ impl Functions<'_> {
     }
 
     // CommandUseObject 0x0066F770: handler (DAOLib dev/script_commands)
-    pub(super) fn command_use_object(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn command_use_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let target = m.pop_object()?;
         let action = m.pop_int()?;
         let v = self.keep_command(CommandData {
@@ -233,7 +233,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn command_move_away_from_object(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn command_move_away_from_object(&mut self, m: &mut Machine) -> Result<(), String> {
         // CommandMoveAwayFromObject (0x0066F430, commands.md): a MoveToObject (type 21), its
         // range 0.5 and 0, float 4 the distance away, flag 1 run, flag 5 set.
         let target = m.pop_object()?;
@@ -252,7 +252,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn command_fly(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn command_fly(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // CommandFly (ScriptCommand::COMMANDFLY 0x0066F5C0, commands.md): the place to fly to, and
         // static as CommandDeathBlow's is; flag 0 is a second int script.ldf does not declare, popped after
         // the location only when the call gives more than one argument (`if (1 < paramCount)`). The
@@ -271,7 +271,7 @@ impl Functions<'_> {
     }
 
     // CommandSwitchWeaponSet 0x0066FA20: handler (DAOLib dev/script_commands)
-    pub(super) fn command_switch_weapon_set(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn command_switch_weapon_set(&mut self, m: &mut Machine) -> Result<(), String> {
         let set = m.pop_int()?;
         let v = self.keep_command(CommandData {
             kind: SWITCH_WEAPON_SETS,
@@ -283,7 +283,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `COMMAND_SHEATHE_WEAPONS | COMMAND_UNSHEATHE_WEAPONS`.
-    pub(super) fn command_sheathe_weapons(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn command_sheathe_weapons(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // Sheathing (0x0066FB30, commands.md), int 0 whether it sheathes (0) or draws (1).
         let v = self.keep_command(CommandData {
             kind: SHEATHING,
@@ -297,7 +297,7 @@ impl Functions<'_> {
     // CommandDeathBlow 0x0066E860: handler (DAOLib dev/script_commands). Type 0x26 (`Command::SetType` at 0x0066E96E),
     // int 0 the death flag (`SetInteger(0, ..)` at 0x0066E954), object 0 the target (`SetObject(0, ..)` at
     // 0x0066E962), and static (+0xC = 1 at 0x0066E973), which AddCommand then overwrites with its bStatic.
-    pub(super) fn command_death_blow(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn command_death_blow(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let mut target = m.pop_object()?;
         let death = m.pop_int()?;
         // A third argument is an object that replaces the target (`0066E8DF CMP argc,2 / JLE`).
@@ -315,7 +315,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn command_start_conversation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn command_start_conversation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // CommandStartConversation (0x0066E1F0, commands.md): filled only when the script
         // runs for a valid OBJECT_SELF; else a command of no type and no arguments. The
         // exe faults when one is started with an invalid target; here the host fails it.
@@ -340,7 +340,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn interact_with_object_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn interact_with_object_command(&mut self, m: &mut Machine) -> Result<(), String> {
         // InteractWithObject (0x0065C110, commands.md): for a creature only, then for the
         // target too if it is a creature (its other party the creature, not the initiator).
         let creature = m.pop_object()?;
@@ -361,7 +361,7 @@ impl Functions<'_> {
 
     // CommandEquipItem 0x00651150, CommandEquipItem 0x0066F8B0: handler (DAOLib dev/script_commands)
     /// The handler of `COMMAND_EQUIP_ITEM | COMMAND_UNEQUIP_ITEM`.
-    pub(super) fn command_equip_item(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn command_equip_item(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let item = m.pop_object()?;
         let (kind, ints) = if command == COMMAND_EQUIP_ITEM {
             (EQUIP_ITEM, vec![m.pop_int()?, m.pop_int()?])

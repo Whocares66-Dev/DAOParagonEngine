@@ -1,6 +1,6 @@
 //! The script commands' handlers that apply, remove and list the effects an object holds, each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::effects::functions::{CREATOR_ANY, prepare};
+use crate::game::effects::script_commands::{CREATOR_ANY, prepare};
 use crate::game::effects::{
     DURATION_DEATH, DURATION_INNATE, EffectData, TYPE_DEATH, TYPE_DECREASE_PROPERTY, TYPE_MODIFY_PROPERTY,
     TYPE_VISUAL_EFFECT, creator_of, effects_flags, has_top_death_effect,
@@ -369,7 +369,7 @@ mod tests {
     mod apply_or_remove_effect_modify_property {
         use crate::game::combat::HEALTH;
         use crate::game::effects::apply::ALL_ATTRIBUTES;
-        use crate::game::effects::functions::null_effect;
+        use crate::game::effects::script_commands::null_effect;
         use crate::game::effects::{EFFECT, EffectData, TYPE_DAMAGE, TYPE_DECREASE_PROPERTY, TYPE_MODIFY_PROPERTY};
         use crate::math::Vec3;
         use crate::scripting::commands::names::{APPLY_EFFECT_MODIFY_PROPERTY, REMOVE_EFFECT_MODIFY_PROPERTY};
@@ -815,7 +815,7 @@ mod tests {
     /// `ScriptCommand::APPLYEFFECTONOBJECT` (0x0065CA20): Engine_ApplyEffectOnObject.
     mod apply_effect_on_object {
         use crate::game::effects::EffectData;
-        use crate::game::effects::functions::null_effect;
+        use crate::game::effects::script_commands::null_effect;
         use crate::game::effects::{DURATION_TEMPORARY, EFFECT, TYPE_DEATH};
         use crate::math::Vec3;
         use crate::scripting::commands::Functions;
@@ -1069,7 +1069,7 @@ mod tests {
     mod apply_effect_at_location {
         use crate::game::commands::Location;
         use crate::game::effects::EffectData;
-        use crate::game::effects::functions::null_effect;
+        use crate::game::effects::script_commands::null_effect;
         use crate::game::effects::{DURATION_TEMPORARY, EFFECT};
         use crate::math::Vec3;
         use crate::scripting::commands::Functions;
@@ -2145,7 +2145,7 @@ mod tests {
     }
 
     mod remove_effect {
-        use crate::game::effects::functions::null_effect;
+        use crate::game::effects::script_commands::null_effect;
         use crate::game::effects::{
             DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY, EFFECT,
         };

@@ -10,7 +10,7 @@ use crate::scripting::value::Value;
 
 impl Functions<'_> {
     // SetGameCompletionPercentage 0x00663CD0.
-    pub(super) fn set_game_completion_percentage(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_game_completion_percentage(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetGameCompletionPercentage (the call at 0x00663D18 into ForScript_SetGameCompletionPercentage 0x0073BF80,
         // inventory.md): clamped to 0..100. Anything not above 0 (`TEST AH,0x41` at 0x0073BF8A, true for a NaN's
         // unordered compare and for -0.0) becomes the FLDZ's +0.0 (0x0073BF80), so no -0.0 is kept; 100 or more is
@@ -22,14 +22,14 @@ impl Functions<'_> {
 
     // UnlockAchievementByID 0x00651BE0 (0x0047DAC0): one record serves the id and the name, the table's row and its
     // `AchievementID`; a row with no name cannot unlock (`unlock_achievement_by_index`).
-    pub(super) fn unlock_achievement_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn unlock_achievement_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let ui = &mut self.world.interface;
         let id = m.pop_int()?;
         unlock_achievement_by_index(ui, self.data, id); // CALL 0x0047DAC0 at 0x00651CB0
         Ok(())
     }
 
-    pub(super) fn get_has_achievement_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_has_achievement_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let ui = &mut self.world.interface;
         let id = m.pop_int()?;
         m.push(Value::Int(ui.achievements.contains(&id).into()));
@@ -37,7 +37,7 @@ impl Functions<'_> {
     }
 
     // IncrementAchievementCountByID 0x00651E20 (ForScript_IncrementAchievementCountByID 0x0047EB30: adds to record `index` (0x124 bytes each) count +0x114 and, once it reaches the record's target +0x110, pins it there and, if not yet unlocked (+0x10C), unlocks it with `UnlockAchievementByIndex`; a bad index does nothing). The records and their targets are those the offline achievements' initialiser makes of achievements.gda (below).
-    pub(super) fn increment_achievement_count_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn increment_achievement_count_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let ui = &mut self.world.interface;
         // The threshold is achievements.gda's `UnlockedAt`, which `InitializeOfflineAchievements` 0x00486B80 reads into
         // the record (column 0xE43D219B; 1 where the cell is empty, -1 where it is below 0: `achievement_target`): on reaching it the count is held there and, if the
@@ -83,7 +83,7 @@ impl Functions<'_> {
 
     // UnlockAchievement 0x00651BE0 (0x0047D7C0): the record whose name is the string (exact), the same record
     // `UnlockAchievementByID` unlocks; no such record, nothing. With no tables the name alone is kept.
-    pub(super) fn unlock_achievement(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn unlock_achievement(&mut self, m: &mut Machine) -> Result<(), String> {
         let ui = &mut self.world.interface;
         let name = m.pop_string()?;
         match self.data {
@@ -100,7 +100,7 @@ impl Functions<'_> {
     }
 
     // GetHasAchievement 0x00651CF0: `OnlineFeatures::HasAchievementByName` 0x0047A610.
-    pub(super) fn get_has_achievement(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_has_achievement(&mut self, m: &mut Machine) -> Result<(), String> {
         let ui = &mut self.world.interface;
         let name = m.pop_string()?;
         m.push(Value::Int(ui.has_achievement_by_name(self.data, &name).into()));
@@ -108,7 +108,7 @@ impl Functions<'_> {
     }
 
     // GetAchievementCountByID 0x00666810: handler (DAOLib dev/script_commands)
-    pub(super) fn get_achievement_count_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_achievement_count_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let ui = &mut self.world.interface;
         let id = m.pop_int()?;
         m.push(Value::Int(ui.achievement_counts.get(&id).copied().unwrap_or(0)));
@@ -117,7 +117,7 @@ impl Functions<'_> {
 
     // GetOnlineStatistic: no online services; nothing counted.
     // GetOnlineStatistic 0x00652050 (ForScript_GetOnlineStatistic 0x00480980: asks the service, only with the online layer on; the answer comes back later by a callback): nothing here, 0.0.
-    pub(super) fn get_online_statistic(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_online_statistic(&mut self, m: &mut Machine) -> Result<(), String> {
         m.pop_string()?;
         m.pop_int()?;
         m.push(Value::Float(0.0));

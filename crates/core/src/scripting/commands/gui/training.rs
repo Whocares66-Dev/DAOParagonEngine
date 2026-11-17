@@ -5,7 +5,7 @@ use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 
 impl Functions<'_> {
-    pub(super) fn begin_training_step(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn begin_training_step(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // BeginTrainingStep (0x00663760 over 0x00693190): the step, the event the tutorial waits for and its argument
         // (0 for any), kept where TutorialControl::send_event reads them (0x00693290: an event of the type, and the argument
         // 0 or equal), then every GUI highlight cleared (0x0060EAE0). A cell that is no int fails the command (-639, the
@@ -30,7 +30,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn highlight_gui_element(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn highlight_gui_element(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // HighlightGuiElement (0x00663D30 over 0x0060EA60): the element's on flag and argument, for an element below the
         // array's count (unsigned); never turned off by this command.
         let element = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
@@ -47,7 +47,7 @@ impl Functions<'_> {
     // 0x0066370A), then `ForScript_SetTrainingMode` on the module's tutorial control (CALL 0x00692E90 at 0x00663751)
     // only with a module (`GetModule` 0x005D4FC0 null, the jump at 0x00663726: nothing). The control's own null test
     // (0x0066373A) is left: the control here is a value of the world's interface, always there. It answers 0.
-    pub(super) fn set_training_mode_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_training_mode_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let mode = m.pop_int()?; // StackPopInteger, CALL 0x00A2F3C0 at 0x00663703
         if self.world.get(self.world.module()).is_some() {
             self.set_training_mode(mode)?; // CALL 0x00692E90 at 0x00663751
@@ -56,7 +56,7 @@ impl Functions<'_> {
     }
 
     // ShowTutorial 0x00651780: handler (DAOLib dev/script_commands)
-    pub(super) fn show_tutorial(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn show_tutorial(&mut self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
         self.log.push(format!("tutorial: {id}"));
         Ok(())

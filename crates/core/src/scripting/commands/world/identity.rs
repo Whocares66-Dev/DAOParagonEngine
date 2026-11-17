@@ -8,7 +8,7 @@ use crate::world::objects::script_commands::{DOG_TAG, OBJECTS};
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    pub(super) fn get_team(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_team(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetTeam (COMMAND_GETTEAM 0x0066E570, over `CCArea::GetTeam` 0x0066E3D0): the current area's team of
         // one object type, in the order the objects joined it (`AddObjectToTeam` 0x00687980). The type is
         // `OBJECT_TYPE_*`'s highest set bit as the exe's own number (log2 + 1; creature 32 is its 6): a
@@ -49,7 +49,7 @@ impl Functions<'_> {
     }
 
     // IsObjectHostile 0x0065BA20 (ForScript_IsObjectHostile 0x0064BB40: both ids resolved as creatures, then IsCreatureHostile)
-    pub(super) fn is_object_hostile(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_object_hostile(&mut self, m: &mut Machine) -> Result<(), String> {
         // By their groups, as GetGroupHostility, unless the target's reaction is
         // overridden (SetReactionOverride): the same answer perception takes.
         let a = m.pop_object()?;
@@ -62,7 +62,7 @@ impl Functions<'_> {
     }
 
     // SetName 0x0066BA00: handler (DAOLib dev/script_commands)
-    pub(super) fn set_name(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_name(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let name = m.pop_string()?;
         // `GetObjectById` (0x005D5BE0, called at 0x0066BAA2): an area, the module or the party answers null as no
@@ -79,7 +79,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_tag(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_tag(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetTag (0x006693E0, objects.md): the object out of the module's tag index and
         // back in with the tag as given (World::retag, which registers it again). An empty tag does nothing
         // (the string's length tested at 0x0066949A), so a tag cannot be cleared; nor does an area, the module
@@ -104,7 +104,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn deprecated_get_max_health(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn deprecated_get_max_health(&mut self, m: &mut Machine) -> Result<(), String> {
         // Deprecated_GetMaxHealth (0x0065A2C0, the object's slot +0x128; DAOLib
         // dev/script_commands/stats.md): a creature's health's total, truncated; a
         // placeable's maximum (+0x670, as SetMaxHealth keeps it); every other object, a

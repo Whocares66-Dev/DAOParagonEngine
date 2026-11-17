@@ -5,15 +5,6 @@
 
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::commands::names::{
-    DEBUG_PRINT_TO_SCREEN, GET_APPEARANCE_TYPE, GET_ARRAY_SIZE, GET_CREATURE_GORE_LEVEL, GET_CREATURE_PROPERTY,
-    GET_CREATURE_PROPERTY_TYPE, GET_FOLLOWER_STATE, GET_GAME_DIFFICULTY, GET_GAME_MODE, GET_HERO, GET_LOW_RES_TIMER,
-    GET_M2DA_COLUMNS, GET_M2DA_FLOAT, GET_M2DA_INT, GET_M2DA_RESOURCE, GET_M2DA_STRING, GET_NAME, GET_PARTY,
-    GET_PARTY_LEADER, GET_PARTY_LIST, GET_PARTY_PLOT_FLAG, GET_PARTY_POOL_LIST, GET_PARTY_SIZE, GET_PLOT_ENTRY_NAME,
-    GET_PLOT_FLAG_NAME, GET_PLOT_RES_REF, GET_TLK_TABLE_STRING, IS_DEAD, IS_FOLLOWER, IS_HERO, IS_STRING_EMPTY,
-    LOG_TRACE, SEND_GAME_EVENT_RUN_DATABASE, SET_CREATURE_GORE_LEVEL, SET_CREATURE_PROPERTY,
-    SET_CREATURES_GLOBAL_MAX_TIME_BEFORE_DECAY, SET_PARTY_PLOT_FLAG, TO_STRING, WARNING,
-};
 
 use crate::world::state::object::ObjectType;
 
@@ -373,10 +364,6 @@ pub struct ObjectTemplate {
     pub head_morph: String,
 }
 
-/// Functions whose systems Paragon does not have yet (sound, ...), by number and argument
-/// count: they take their arguments and do nothing, and return nothing.
-pub(crate) const NOTHING_YET: &[(u16, u8)] = &[];
-
 /// The engine log's Script channel, the one `LogTrace` (0x006688A0) writes every entry on (`PUSH 0x14` at 0x006689B5,
 /// the channel `ECLog::LogNoFlush` 0x004BFA20 reads at 0x004BFA21 of the log `EngineServices::GetLog` 0x004BFFD0
 /// answers), whatever channel the script names.
@@ -393,42 +380,39 @@ impl crate::world::World {
     }
 }
 
-/// The arguments the game-state functions take (script.ldf).
-pub(crate) fn handles(command: u16) -> bool {
-    if NOTHING_YET.iter().any(|n| n.0 == command) {
-        return true;
-    }
-    match command {
-        GET_HERO | GET_PARTY_LEADER | GET_GAME_MODE | GET_LOW_RES_TIMER | GET_GAME_DIFFICULTY | GET_PARTY_POOL_LIST => {
-            true
-        }
-        SET_CREATURES_GLOBAL_MAX_TIME_BEFORE_DECAY => true, // SetCreaturesGlobalMaxTimeBeforeDecay
-        GET_CREATURE_GORE_LEVEL => true,                    // GetCreatureGoreLevel
-        SET_CREATURE_GORE_LEVEL => true, // SetCreatureGoreLevel                                   // GetHero, GetPartyLeader, GetGameMode
-        IS_HERO | IS_FOLLOWER | GET_FOLLOWER_STATE | GET_PARTY_SIZE | GET_PARTY | GET_PARTY_LIST | TO_STRING
-        | WARNING | IS_STRING_EMPTY | GET_ARRAY_SIZE | IS_DEAD | GET_APPEARANCE_TYPE | GET_NAME => true,
-        GET_PLOT_RES_REF | GET_PLOT_ENTRY_NAME => true, // GetPlotResRef, GetPlotEntryName
-        GET_PLOT_FLAG_NAME => true,                     // GetPlotFlagName
-        LOG_TRACE => true,                              // LogTrace
-        DEBUG_PRINT_TO_SCREEN => true,                  // DEBUG_PrintToScreen
-        GET_CREATURE_PROPERTY => true,                  // GetCreatureProperty
-        GET_CREATURE_PROPERTY_TYPE => true,             // GetCreaturePropertyType
-        SET_CREATURE_PROPERTY => true,                  // SetCreatureProperty
-        GET_PARTY_PLOT_FLAG => true,                    // GetPartyPlotFlag
-        SET_PARTY_PLOT_FLAG => true,                    // SetPartyPlotFlag
-        SEND_GAME_EVENT_RUN_DATABASE => true,           // SendGameEventRunDatabase
-        GET_M2DA_COLUMNS => true,                       // GetM2DAColumns
-        GET_TLK_TABLE_STRING => true,                   // GetTlkTableString
-        GET_M2DA_STRING | GET_M2DA_RESOURCE | GET_M2DA_FLOAT | GET_M2DA_INT => true, // GetM2DAString, Float, Int
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::gui::GameMode;
     use crate::scripting::commands::Functions;
+    use crate::scripting::commands::names::GET_APPEARANCE_TYPE;
+    use crate::scripting::commands::names::GET_CREATURE_PROPERTY;
+    use crate::scripting::commands::names::GET_CREATURE_PROPERTY_TYPE;
+    use crate::scripting::commands::names::GET_GAME_DIFFICULTY;
+    use crate::scripting::commands::names::GET_GAME_MODE;
+    use crate::scripting::commands::names::GET_HERO;
+    use crate::scripting::commands::names::GET_LOW_RES_TIMER;
+    use crate::scripting::commands::names::GET_M2DA_COLUMNS;
+    use crate::scripting::commands::names::GET_M2DA_FLOAT;
+    use crate::scripting::commands::names::GET_M2DA_INT;
+    use crate::scripting::commands::names::GET_M2DA_RESOURCE;
+    use crate::scripting::commands::names::GET_M2DA_STRING;
+    use crate::scripting::commands::names::GET_NAME;
+    use crate::scripting::commands::names::GET_PARTY;
+    use crate::scripting::commands::names::GET_PARTY_LEADER;
+    use crate::scripting::commands::names::GET_PARTY_LIST;
+    use crate::scripting::commands::names::GET_PARTY_POOL_LIST;
+    use crate::scripting::commands::names::GET_PLOT_ENTRY_NAME;
+    use crate::scripting::commands::names::GET_PLOT_FLAG_NAME;
+    use crate::scripting::commands::names::GET_PLOT_RES_REF;
+    use crate::scripting::commands::names::GET_TLK_TABLE_STRING;
+    use crate::scripting::commands::names::IS_STRING_EMPTY;
+    use crate::scripting::commands::names::LOG_TRACE;
+    use crate::scripting::commands::names::SET_CREATURE_GORE_LEVEL;
+    use crate::scripting::commands::names::SET_CREATURE_PROPERTY;
+    use crate::scripting::commands::names::SET_CREATURES_GLOBAL_MAX_TIME_BEFORE_DECAY;
+    use crate::scripting::commands::names::TO_STRING;
+    use crate::scripting::machine::Host;
     use crate::scripting::machine::Machine;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value;
@@ -1537,7 +1521,7 @@ mod tests {
             ..Default::default()
         };
         let mut machine = Machine::default();
-        let answer = Functions::new(&mut world).game_function(&mut machine, GET_LOW_RES_TIMER, 0);
+        let answer = Functions::new(&mut world).call(&mut machine, GET_LOW_RES_TIMER, 0);
         assert_eq!(answer, Ok(()));
         assert_eq!(machine.stack(), &[Value::Int(1000)]);
         assert!(low_res_timer(1.0).0);
@@ -1549,7 +1533,7 @@ mod tests {
         for v in stack {
             machine.push(v.clone());
         }
-        let answer = Functions::new(world).game_function(&mut machine, GET_PARTY, 0);
+        let answer = Functions::new(world).call(&mut machine, GET_PARTY, 0);
         (answer, machine.stack().to_vec())
     }
 
@@ -1686,7 +1670,7 @@ mod tests {
         let mut f = Functions::new(&mut world);
         f.data = Some(&host);
         // The call's count is the cells given: an M2DA getter pops its file name for more than 3 arguments alone.
-        let answer = f.game_function(&mut machine, command, u8::try_from(stack.len()).expect("a few cells"));
+        let answer = f.call(&mut machine, command, u8::try_from(stack.len()).expect("a few cells"));
         (answer, machine.stack().to_vec())
     }
 
@@ -2179,7 +2163,7 @@ mod tests {
         if tables {
             f.data = Some(&data);
         }
-        let answer = f.game_function(&mut machine, GET_M2DA_COLUMNS, 0);
+        let answer = f.call(&mut machine, GET_M2DA_COLUMNS, 0);
         (answer, machine.stack().to_vec())
     }
 

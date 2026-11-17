@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 impl Functions<'_> {
     // SetCreaturesGlobalMaxTimeBeforeDecay (0x00665630): the engine's global, stored as given (decay.rs).
-    pub(super) fn set_creatures_global_max_time_before_decay(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_creatures_global_max_time_before_decay(&mut self, m: &mut Machine) -> Result<(), String> {
         self.world.decay.total_ms = f64::from(m.pop_int()?);
         Ok(())
     }
 
-    pub(super) fn get_appearance_type(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_appearance_type(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetAppearanceType (0x0065D6D0, DAOLib dev/script_commands/bio_appearance.md): a
         // creature's apr_base row, a placeable's placeable_types row, each a u16; -1 for
         // anything else and no object.
@@ -27,7 +27,7 @@ impl Functions<'_> {
     }
 
     // GetName 0x0066BBA0: handler (DAOLib dev/script_commands)
-    pub(super) fn get_name(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_name(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // CALL StackPopObject at 0x0066BBF2
         // The talk table's text of the name's strref, where it has one with text.
         let text = |x: &crate::world::state::object::Object| {
@@ -57,7 +57,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_creature_gore_level(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_creature_gore_level(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetCreatureGoreLevel (0x0065D5D0, bio_appearance.md): a creature's gore (its
         // appearance's +0x180); 0.0 for anything else. The exe answers 0.0 when the gore option is off:
         // the option is `ShowGore`, the client options' byte at +0x88 (`[0x00C32938]+0x88` read by
@@ -69,7 +69,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_creature_gore_level(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_creature_gore_level(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetCreatureGoreLevel (0x0065D650, bio_appearance.md): on a creature, within 0
         // and 1 (CAppearance::SetGore stores 1.0 for a NaN, 0x0065D6AD: its compare is unordered); the model's
         // blood is the host's to draw from it.
@@ -81,7 +81,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn is_dead(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_dead(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         // IsDead (0x0065A3A0 -> 0x00695300): the slot +0x120's health, GetHealth's, at or
         // below 0; an invalid object, 0. There is no dead flag.
@@ -90,7 +90,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_creature_property(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_creature_property(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let property = m.pop_int()?;
         let kind = m.pop_int()?;
@@ -107,7 +107,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_creature_property_type(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_creature_property_type(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetCreaturePropertyType (0x0066D120, over ForScript_GetCreaturePropertyType 0x0066C770: ids below 1000 the creature's own store, 1000 to 1999 a second one, 2000 and up the party's, the property object's class answering): the
         // class of the property object the creature's store built from properties.gda's
         // Type (PROPERTY_TYPE_*: attribute 1, simple 2, depletable 3, derived 4);
@@ -127,7 +127,7 @@ impl Functions<'_> {
     }
 
     // SetCreatureProperty 0x00669890: handler (DAOLib dev/script_commands)
-    pub(super) fn set_creature_property(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_creature_property(&mut self, m: &mut Machine) -> Result<(), String> {
         use crate::world::properties::{MODIFIER, TOTAL};
         let o = m.pop_object()?;
         let property = m.pop_int()?;

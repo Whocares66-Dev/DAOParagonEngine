@@ -7,7 +7,7 @@ use daolib_sys::{Index, ldf_functions};
 use paragon_core::scripting::commands::is_here;
 use paragon_core::scripting::commands::names::{
     ADD_ITEM_SUB_ITEM, ADD_TO_PARTY, GET_ABILITY_LIST, GET_CONVERSATION_ENTRY_PARAMETER, GET_PARTY_SIZE,
-    IS_PACKAGE_LOADED, REMOVE_FROM_PARTY, REMOVE_ITEM_SUB_ITEM, SET_PLOT_ACTION_COOLDOWN,
+    IS_PACKAGE_LOADED, REMOVE_FROM_PARTY, REMOVE_ITEM_SUB_ITEM, REQUEST_TARGET, SET_PLOT_ACTION_COOLDOWN,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -22,7 +22,8 @@ fn game() -> Option<PathBuf> {
 /// Registered by the exe, not declared in script.ldf (AddToParty and RemoveFromParty are there
 /// commented out): RemoveFromParty, AddToParty, GetAbilityList, IsPackageLoaded, and
 /// GetConversationEntryParameter (443, 0x0065DBD0; DAOLib dev/PLOTS.md), SetPlotActionCooldown (861, 0x00665B20),
-/// GETPARTYSIZE (398, 0x0065E610), ADDITEMSUBITEM (822, 0x00654E40) and REMOVEITEMSUBITEM (823, 0x00654F30).
+/// GETPARTYSIZE (398, 0x0065E610), ADDITEMSUBITEM (822, 0x00654E40), REMOVEITEMSUBITEM (823, 0x00654F30) and
+/// REQUESTTARGET (860, 0x00664840).
 const UNDECLARED: &[u16] = &[
     ADD_TO_PARTY,
     REMOVE_FROM_PARTY,
@@ -33,6 +34,7 @@ const UNDECLARED: &[u16] = &[
     GET_ABILITY_LIST,
     SET_PLOT_ACTION_COOLDOWN,
     IS_PACKAGE_LOADED,
+    REQUEST_TARGET,
 ];
 
 #[test]

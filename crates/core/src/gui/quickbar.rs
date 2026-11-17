@@ -595,7 +595,6 @@ pub const QUICKSLOTS: i32 = 50;
 const TRAINING_QUICKSLOT: i32 = 0x428;
 
 impl Functions<'_> {
-    /// An interface, sound or meta function by its number (one `handles` lists).
     /// A creature's quickbars, where it has them (`has_party_data`).
     pub(crate) fn quickbar(&mut self, o: u32) -> Option<&mut Quickbar> {
         if !has_party_data(self.world, o) {

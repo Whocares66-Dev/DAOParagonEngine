@@ -2,37 +2,6 @@
 //! of their arguments, by their script.ldf numbers. Angles are in degrees (NWN's; Dragon Age's
 //! not read).
 
-use crate::scripting::commands::names::{
-    // The exe's pi/180 (double 0x00AF14C0, a little short of the true value) and 180/pi (0x00AF0E50).
-    // FeetToMeters's command id, from script.ldf (handler ScriptCommand::FEETTOMETERS 0x0064FD70; registered by the PUSH at 0x006758FE, its immediate at 0x006758FF).
-    ANGLE_TO_VECTOR,
-    CHAR_TO_INT,
-    EC_SPLIT_STRING,
-    FEET_TO_METERS,
-    FIND_SUB_STRING,
-    GET_DISTANCE_BETWEEN_LOCATIONS,
-    GET_VECTOR_MAGNITUDE,
-    GET_VECTOR_NORMALIZE,
-    HEX_STRING_TO_INT,
-    INT_TO_CHAR,
-    INT_TO_HEX_STRING,
-    IS_VECTOR_EMPTY,
-    LOG,
-    OBJECT_TO_STRING,
-    POW,
-    PRINT_RESOURCE,
-    RESOURCE_TO_STRING,
-    SQRT,
-    STRING_LEFT,
-    STRING_LOWER_CASE,
-    STRING_RIGHT,
-    STRING_TO_FLOAT,
-    STRING_TO_VECTOR,
-    STRING_UPPER_CASE,
-    VECTOR_TO_ANGLE,
-    VECTOR_TO_STRING,
-    YARDS_TO_METERS,
-};
 use std::sync::Arc;
 
 use crate::scripting::value::Value;
@@ -277,18 +246,6 @@ fn is_tie_at_six_places(f: f32) -> bool {
 /// The type byte of a string array.
 pub(crate) const STRINGS: u8 = 0x42;
 
-pub(crate) fn handles(command: u16) -> bool {
-    matches!(
-        command,
-        26..=LOG | SQRT | FEET_TO_METERS | YARDS_TO_METERS | POW | GET_DISTANCE_BETWEEN_LOCATIONS |
-        IS_VECTOR_EMPTY | GET_VECTOR_MAGNITUDE | GET_VECTOR_NORMALIZE | ANGLE_TO_VECTOR | VECTOR_TO_ANGLE |
-        STRING_TO_FLOAT | OBJECT_TO_STRING | VECTOR_TO_STRING | STRING_TO_VECTOR | INT_TO_HEX_STRING |
-        HEX_STRING_TO_INT | CHAR_TO_INT | INT_TO_CHAR | STRING_UPPER_CASE | STRING_LOWER_CASE |
-        RESOURCE_TO_STRING | EC_SPLIT_STRING | STRING_RIGHT | STRING_LEFT | PRINT_RESOURCE |
-        101..=FIND_SUB_STRING
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,10 +256,24 @@ mod tests {
     use crate::scripting::commands::names::ACOS;
     use crate::scripting::commands::names::ASIN;
     use crate::scripting::commands::names::ATAN;
+    use crate::scripting::commands::names::CHAR_TO_INT;
     use crate::scripting::commands::names::COS;
     use crate::scripting::commands::names::FABS;
+    use crate::scripting::commands::names::FEET_TO_METERS;
+    use crate::scripting::commands::names::FIND_SUB_STRING;
+    use crate::scripting::commands::names::GET_DISTANCE_BETWEEN_LOCATIONS;
+    use crate::scripting::commands::names::GET_VECTOR_MAGNITUDE;
+    use crate::scripting::commands::names::GET_VECTOR_NORMALIZE;
     use crate::scripting::commands::names::INSERT_STRING;
+    use crate::scripting::commands::names::INT_TO_CHAR;
+    use crate::scripting::commands::names::INT_TO_HEX_STRING;
+    use crate::scripting::commands::names::IS_VECTOR_EMPTY;
+    use crate::scripting::commands::names::LOG;
+    use crate::scripting::commands::names::OBJECT_TO_STRING;
+    use crate::scripting::commands::names::RESOURCE_TO_STRING;
     use crate::scripting::commands::names::SIN;
+    use crate::scripting::commands::names::SQRT;
+    use crate::scripting::commands::names::STRING_LEFT;
     use crate::scripting::commands::names::SUB_STRING;
     use crate::scripting::commands::names::TAN;
     use crate::scripting::commands::names::{

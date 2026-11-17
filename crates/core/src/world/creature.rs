@@ -15,77 +15,6 @@
 
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::{
-    ADD_ABILITY,
-    ENGINE_SET_IMMORTAL,
-    ENGINE_SET_MODAL_ABILITY_GUI,
-    GET_ACTIVE_WEAPON_SET,
-    GET_AI_LEVEL,
-    // GetCombatState's command id: the PUSH at 0x006780EB, immediate at 0x006780EC, registers handler 0x0065DDD0.
-    GET_BACKGROUND_DEFAULTS_INDEX,
-    GET_CLASS_RANK,
-    GET_COMBAT_STATE,
-    GET_COMBATANT_TYPE,
-    GET_CREATURE_CAN_BE_TRACKED,
-    // GetCreatureTreasureCategory's command id: the PUSH at 0x006765CC, immediate at 0x006765CD, registers handler 0x0065F430.
-    GET_CREATURE_GENDER,
-    GET_CREATURE_RACIAL_TYPE,
-    GET_CREATURE_RANK,
-    GET_CREATURE_TREASURE_CATEGORY,
-    GET_DISTANCE_BETWEEN,
-    GET_GROUP_HOSTILITY,
-    GET_GROUP_ID,
-    GET_ITEM_IN_EQUIP_SLOT,
-    GET_NEAREST_OBJECT,
-    GET_NEAREST_OBJECT_BY_GROUP,
-    GET_NEAREST_OBJECT_BY_HOSTILITY,
-    GET_NEAREST_OBJECT_BY_TAG,
-    GET_NEAREST_OBJECT_TO_LOCATION,
-    GET_OBJECT_INTERACTIVE,
-    GET_PACKAGE,
-    GET_PACKAGE_AI,
-    GET_ROAM_LOCATION,
-    // GetTeamId's command id: the PUSH at 0x00677B2B registers handler 0x0065BCD0, immediate at 0x00677B30.
-    GET_STEALTH_ENABLED,
-    GET_TEAM_ID,
-    GET_WEAPONS_UNSHEATHED_STATUS,
-    HAS_ABILITY,
-    IS_CONTROLLED,
-    IS_HUMANOID,
-    IS_IMMORTAL,
-    IS_MODAL_ABILITY_ACTIVE,
-    IS_PLOT,
-    PRINT_INTEGER,
-    RANDOM_FLOAT,
-    REMOVE_ABILITY,
-    RESET_REACTION,
-    // SetCombatState's command id: InitializeCommands registers its handler 0x0065DD60 with the PUSH at 0x006780D5, immediate
-    // at 0x006780D6.
-    SET_AI_LEVEL,
-    SET_CAN_CHANGE_EQUIPMENT,
-    SET_CAN_USE_ITEM,
-    SET_CLASS_RANK,
-    SET_COMBAT_STATE,
-    SET_CREATURE_CAN_BE_TRACKED,
-    SET_CREATURE_GENDER,
-    SET_CREATURE_IS_GHOST,
-    SET_CREATURE_IS_STATUE,
-    SET_CREATURE_RACIAL_TYPE,
-    SET_CREATURE_RANK,
-    SET_GROUP_HOSTILITY,
-    SET_GROUP_ID,
-    SET_OBJECT_ALWAYS_VISIBLE,
-    SET_OBJECT_INTERACTIVE,
-    SET_PLOT,
-    SET_REACTION_OVERRIDE,
-    SET_ROAM_LOCATION,
-    SET_ROAM_RADIUS,
-    // SetStealthEnabled's command: script command 758 (`ClientScriptCommand::SETSTEALTHENABLED` 0x006D7840).
-    SET_STEALTH_ENABLED,
-    SET_TEAM_ID,
-    SHOW_AS_ALLY_ON_MAP,
-};
-use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::creature::drawn_weapons::DRAWN_MAIN;
 use crate::world::creature::nearest::Nearest;
@@ -110,70 +39,36 @@ pub mod setters;
 #[cfg(test)]
 pub(crate) mod tests_support;
 
-/// A state's getter and setter by their script.ldf numbers (0 for none), its key in the
-/// object's state and its default.
-const STATES: &[(u16, u16, &str, i32)] = &[
-    // GetActiveWeaponSet 0x0065CD20 (ForScript_GetActiveWeaponSet 0x00797410: the equipment's attribute at +0x10).
-    (GET_ACTIVE_WEAPON_SET, 0, "weapon_set", 0),
-    // GetGroupId 0x0065BAA0 answers -1 for no object. The constructor's -1 (0x00699670: +0x3C0); ReadFields 0x0069AAD0 reads GroupId over it, so an object with no group
-    // field (an item, a trigger, the one template without) keeps it.
-    (GET_GROUP_ID, 470, "group", -1),
-    // GetGroupId 0x0065BAA0 (any object, -1 for none), SetGroupId 0x0065BB00 above.
-    // GetTeamId 0x0065BCD0 (SetTeamID 0x0065BC30 is the setter).
-    (GET_TEAM_ID, 806, "team", -1),
-    // GetCombatState 0x0065DDD0, SetCombatState 0x0065DD60.
-    (GET_COMBAT_STATE, 525, "combat_state", 0),
-    (GET_OBJECT_INTERACTIVE, 676, "interactive", 1),
-    // GetCreatureRank 0x0066BB30, SetCreatureRank 0x00664520.
-    (GET_CREATURE_RANK, 766, "rank", 0),
-    (GET_AI_LEVEL, 222, "ai_level", 0),
-    // IsPlot 0x00659B10 (byte +0x2C4).
-    (IS_PLOT, 218, "plot", 0),
-    (GET_CREATURE_GENDER, 264, "gender", 1),
-    // The racial type (`CCCreature::GetRacialType` 0x006A7D90, `SetRacialType` 0x006A7D50): the stats' value, which the setter also
-    // writes into the appearance record; a creature with neither answers -1 in the exe, the template's race here.
-    (GET_CREATURE_RACIAL_TYPE, 270, "race", 0),
-    // GetPackage 0x00661430 (creature +0x7E8), GetPackageAI 0x00661490 (+0x7EC).
-    (GET_PACKAGE, 0, "package", 0),
-    (GET_PACKAGE_AI, 0, "package_ai", 0),
-    // GetCombatantType 0x00664640: the creature's `Combatant` (+0xBD4, read at 0x0066467E), 0 unless the template says otherwise.
-    (GET_COMBATANT_TYPE, 0, "combatant", 0),
-    // Immortal: read and set by is_immortal and set_immortal; a creature's health kept from
-    // falling below 1 (properties.rs).
-    // IsImmortal 0x00659BE0, Engine_SetImmortal 0x00659C50 (is_immortal / set_immortal below).
-    (IS_IMMORTAL, 220, "immortal", 0),
-    // IsHumanoid (0x00666450): apr_base's CombatModelTree contains "combat_humanoid"; the host says.
-    (IS_HUMANOID, 0, "humanoid", 0),
-    // In stealth.
-    (GET_STEALTH_ENABLED, 758, "stealth", 0),
-    // GetWeaponsUnsheathedStatus (0x00668A20 case 0): answered from the hands' drawn bytes by `weapons_drawn`
-    // (0x007C34C0), below; no state of its own, the row only lists the getter.
-    (GET_WEAPONS_UNSHEATHED_STATUS, 0, DRAWN_MAIN, 0),
-    // The template's TreasureCategory, where the host gives it.
-    // GetCreatureTreasureCategory 0x0065F430 (creature +0xBD0).
-    (GET_CREATURE_TREASURE_CATEGORY, 0, "treasure_category", 0),
-    // Frozen as a statue (+0xC94: the update's statue block, creature_update.rs, is skipped); a ghost; what an item's
-    // usability test answered: kept, nothing reads the last two yet.
-    // SetCreatureIsStatue (`CCCreature::SetIsStatue` 0x0069F4A0, `InPartyByte` 0x0069F140's neighbour +0xC94): the byte is `value != 0`,
-    // and on it ends everything the creature is doing ([`set_statue`]).
-    (PRINT_INTEGER, 642, "statue", 0),
-    (PRINT_INTEGER, 643, "ghost", 0),
-    (PRINT_INTEGER, 813, "can_use_item", 0),
-    // Hostile (1) or not (0) whatever its group (combat.rs's hostile_to); ResetReaction (669)
-    // removes it.
-    // SetReactionOverride 0x0065BB70 (+0x3B8 = 1, +0x3BC = bHostile; no notification).
-    (PRINT_INTEGER, 471, "reaction_override", 0),
-    // Whether the Survival skill can track it: a creature can until a script says otherwise.
-    (GET_CREATURE_CAN_BE_TRACKED, 764, "can_be_tracked", 1),
-    // Drawn however far or hidden: kept, but nothing in the exe reads the byte (+0x2C6) it writes,
-    // and it is not saved (DAOLib dev/script_commands/objects.md), so the host culls nothing by it.
-    (PRINT_INTEGER, 187, "always_visible", 0),
-    // Whether the player may change its equipment: kept for the interface, which has none yet.
-    (PRINT_INTEGER, 391, "can_change_equipment", 1),
-    // GetBackgroundDefaultsIndex (637) is computed in creature_function; its row here gives the arity.
-    (GET_BACKGROUND_DEFAULTS_INDEX, 0, "background_defaults_index", 0),
-    // ShowAsAllyOnMap (0x006665C0): the creature's +0xCB4, which the map lists a perceived creature by (map.rs).
-    (PRINT_INTEGER, SHOW_AS_ALLY_ON_MAP, "show_as_ally_on_map", 0),
+/// The keys of the states the object-state script commands keep in an object's state (their handlers:
+/// scripting/commands/world/object_states.rs), for setting one an object has not been given yet.
+const STATE_KEYS: &[&str] = &[
+    "weapon_set",
+    "group",
+    "team",
+    "combat_state",
+    "interactive",
+    "rank",
+    "ai_level",
+    "plot",
+    "gender",
+    "race",
+    "package",
+    "package_ai",
+    "combatant",
+    "immortal",
+    "humanoid",
+    "stealth",
+    DRAWN_MAIN,
+    "treasure_category",
+    "statue",
+    "ghost",
+    "can_use_item",
+    "reaction_override",
+    "can_be_tracked",
+    "always_visible",
+    "can_change_equipment",
+    "background_defaults_index",
+    "show_as_ally_on_map",
 ];
 
 /// The combat block's drawn byte of the main hand (`CCCombatData` +0x08, set by EquipR and UnequipR) and of the off hand
@@ -184,7 +79,7 @@ const GUI_TYPE_HIDDEN: i32 = 12;
 
 /// A state's key by its name, for setting one an object has not been given yet.
 pub fn state_key(name: &str) -> Option<&'static str> {
-    STATES.iter().map(|s| s.2).find(|k| *k == name)
+    STATE_KEYS.iter().copied().find(|k| *k == name)
 }
 
 impl Functions<'_> {
@@ -288,106 +183,6 @@ impl Functions<'_> {
                 icon,
                 ability_type,
             });
-    }
-
-    /// An object-state function by its number (one `arity` lists).
-    pub(crate) fn creature_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        match command {
-            GET_CREATURE_GENDER => self.get_creature_gender(m),
-            GET_CREATURE_RACIAL_TYPE => self.get_creature_racial_type(m),
-            GET_BACKGROUND_DEFAULTS_INDEX => self.get_background_defaults_index(m),
-            IS_IMMORTAL => self.is_immortal(m),
-            ENGINE_SET_IMMORTAL => self.engine_set_immortal(m),
-            IS_HUMANOID => self.is_humanoid(m),
-            GET_WEAPONS_UNSHEATHED_STATUS => self.get_weapons_unsheathed_status(m, args),
-            GET_AI_LEVEL => self.get_ai_level(m),
-            SET_AI_LEVEL => self.set_ai_level(m),
-            GET_ACTIVE_WEAPON_SET => self.get_active_weapon_set(m),
-            GET_GROUP_ID => self.get_group_id(m),
-            GET_TEAM_ID => self.get_team_id(m),
-            GET_COMBAT_STATE => self.get_combat_state(m),
-            GET_OBJECT_INTERACTIVE => self.get_object_interactive(m, args),
-            GET_CREATURE_RANK => self.get_creature_rank(m),
-            IS_PLOT => self.is_plot(m),
-            GET_PACKAGE => self.get_package(m),
-            GET_PACKAGE_AI => self.get_package_ai(m),
-            GET_COMBATANT_TYPE => self.get_combatant_type(m),
-            GET_STEALTH_ENABLED => self.get_stealth_enabled(m, args),
-            GET_CREATURE_TREASURE_CATEGORY => self.get_creature_treasure_category(m),
-            GET_CREATURE_CAN_BE_TRACKED => self.get_creature_can_be_tracked(m, args),
-            SET_GROUP_ID => self.set_group_id(m),
-            SET_OBJECT_INTERACTIVE => self.set_object_interactive_command(m, args),
-            SET_TEAM_ID => self.set_team_id(m),
-            SET_COMBAT_STATE => self.set_combat_state(m),
-            SET_CREATURE_RANK => self.set_creature_rank(m),
-            SET_PLOT => self.set_plot(m),
-            SET_CREATURE_GENDER => self.set_creature_gender(m),
-            SET_CREATURE_RACIAL_TYPE => self.set_creature_racial_type(m),
-            SET_STEALTH_ENABLED => self.set_stealth_enabled(m, args),
-            SET_CREATURE_IS_STATUE => self.set_creature_is_statue(m, args),
-            SET_CREATURE_IS_GHOST => self.set_creature_is_ghost(m, args),
-            SET_CAN_USE_ITEM => self.set_can_use_item(m, args),
-            SET_REACTION_OVERRIDE => self.set_reaction_override(m),
-            SET_CREATURE_CAN_BE_TRACKED => self.set_creature_can_be_tracked(m, args),
-            SET_OBJECT_ALWAYS_VISIBLE => self.set_object_always_visible(m),
-            SET_CAN_CHANGE_EQUIPMENT => self.set_can_change_equipment(m),
-            SHOW_AS_ALLY_ON_MAP => self.show_as_ally_on_map(m),
-            IS_CONTROLLED => self.is_controlled(m),
-            GET_DISTANCE_BETWEEN => self.get_distance_between(m),
-            GET_GROUP_HOSTILITY => self.get_group_hostility(m),
-            SET_GROUP_HOSTILITY => self.set_group_hostility(m),
-            HAS_ABILITY | ADD_ABILITY | REMOVE_ABILITY => self.has_add_or_remove_ability(m, command, args),
-            ENGINE_SET_MODAL_ABILITY_GUI => self.engine_set_modal_ability_gui(m),
-            IS_MODAL_ABILITY_ACTIVE => self.is_modal_ability_active(m),
-            GET_ITEM_IN_EQUIP_SLOT => self.get_item_in_equip_slot(m, args),
-            GET_NEAREST_OBJECT
-            | GET_NEAREST_OBJECT_BY_TAG
-            | GET_NEAREST_OBJECT_BY_GROUP
-            | GET_NEAREST_OBJECT_BY_HOSTILITY
-            | GET_NEAREST_OBJECT_TO_LOCATION => self.get_nearest_objects_command(m, command, args),
-            RESET_REACTION => self.reset_reaction(m),
-            SET_CLASS_RANK => self.set_class_rank(m),
-            GET_CLASS_RANK => self.get_class_rank(m),
-            RANDOM_FLOAT => self.random_float(m),
-            SET_ROAM_RADIUS => self.set_roam_radius(m),
-            SET_ROAM_LOCATION => self.set_roam_location(m),
-            GET_ROAM_LOCATION => self.get_roam_location(m),
-            _ => unreachable!("handles() lists only these"),
-        }
-    }
-}
-
-/// The arguments the object-state functions take (script.ldf).
-pub(crate) fn handles(command: u16) -> bool {
-    // 0 is STATES' "none" (and PrintInteger, which is not here).
-    if command == PRINT_INTEGER {
-        return false;
-    }
-    if STATES.iter().any(|s| s.0 == command) {
-        return true;
-    }
-    if STATES.iter().any(|s| s.1 == command) {
-        return true;
-    }
-    match command {
-        IS_CONTROLLED | GET_ROAM_LOCATION => true, // IsControlled, GetRoamLocation
-        GET_DISTANCE_BETWEEN | GET_GROUP_HOSTILITY => true, // GetDistanceBetween, GetGroupHostility
-        HAS_ABILITY => true,                       // HasAbility
-        ADD_ABILITY => true,                       // AddAbility
-        ENGINE_SET_MODAL_ABILITY_GUI => true,      // Engine_SetModalAbilityGUI
-        IS_MODAL_ABILITY_ACTIVE => true,           // IsModalAbilityActive
-        GET_NEAREST_OBJECT => true,                // GetNearestObject
-        GET_NEAREST_OBJECT_TO_LOCATION => true,    // GetNearestObjectToLocation
-        GET_NEAREST_OBJECT_BY_TAG | GET_NEAREST_OBJECT_BY_GROUP | GET_NEAREST_OBJECT_BY_HOSTILITY => true, // GetNearestObjectByTag, ByGroup, ByHostility
-        REMOVE_ABILITY => true,
-        SET_ROAM_RADIUS | SET_ROAM_LOCATION => true, // SetRoamRadius, SetRoamLocation
-        SET_GROUP_HOSTILITY => true,                 // SetGroupHostility
-        GET_ITEM_IN_EQUIP_SLOT => true,              // GetItemInEquipSlot
-        RANDOM_FLOAT => true,                        // RandomFloat
-        RESET_REACTION => true,                      // ResetReaction
-        GET_CLASS_RANK => true,                      // GetClassRank
-        SET_CLASS_RANK => true,                      // SetClassRank
-        _ => false,
     }
 }
 

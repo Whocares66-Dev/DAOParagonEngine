@@ -8,7 +8,7 @@ use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     // EnableWeaponTrail 0x0065E420 (the creature's +0xB6D byte).
-    pub(super) fn enable_weapon_trail(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn enable_weapon_trail(&mut self, m: &mut Machine) -> Result<(), String> {
         // EnableWeaponTrail (0x006A01B0): the flag (+0xB6D) is kept, and the weapons told, only where the creature has an
         // animation base (the virtual 0x60 of its +0x70, tested at 0x006A01C0): one made once at its load for a first
         // appearance row whose model kind is not 0 (`AnimBase::Create` 0x00A61770, as `SetAppearanceType` reads it:
@@ -26,7 +26,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_physics_controller(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_physics_controller(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetPhysicsController (0x0066BE50, case at 0x0066C01D; DAOLib dev/script_commands/effect_access.md, the key
         // read in dev/COMBAT.md "PHYSICS_DISABLED"): on a creature alone, its local PHYSICS_DISABLED (the engine's
         // well-known variable {0, 0xB}) set to !bEnable through ForScript_SetLocalInt (0x0066C046), then the
@@ -63,7 +63,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_sound_set(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_sound_set(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetSoundSet(oCreature, sSoundSet) (`ScriptCommand::SETSOUNDSET` 0x00664350): the object, then the string;
         // a creature (GetCreatureById) takes it as its set and its default (`ForScript_SetSoundSet`, flag 1).
         let o = m.pop_object()?;
@@ -72,7 +72,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_look_at_enabled(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_look_at_enabled(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetLookAtEnabled(oCreature, bEnabled) (case 0x325 of 0x0066BE50, into `CCCreature::SetLookAtEnabled` 0x0069EA50): the look-at applies it, on its next update (the byte +0x76C).
         // A case of the creature cast alone (slot 0x10 at 0x0066BEB8, `JZ` at 0x0066BEC2): any other object falls
         // through to cases that do not take 0x325, and nothing is asked. The flag is any non-zero (`SETNZ` at 0x0066BFDF).
@@ -88,7 +88,7 @@ impl Functions<'_> {
     // creature (`Functions::create_pool`). A failed pop fails the command (-639, 0x00659937); with no controlled
     // creature, or one whose area is no area, `CCArea::CreatePool` is not called and the script gets FALSE
     // (`JZ` at 0x00659965).
-    pub(super) fn create_pool_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn create_pool_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let template = m.stack_pop_resource()?; // StackPopResource, 0x0065991D
         let size = m.pop_int()?; // StackPopInteger, 0x0065994D
         let area = crate::game::party::selection::get_controlled_creature_area(self.world); // CALL 0x005D6B30 at 0x0065995C

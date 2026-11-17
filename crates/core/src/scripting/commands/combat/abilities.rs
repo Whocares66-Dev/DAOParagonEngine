@@ -12,7 +12,7 @@ use std::sync::Arc;
 impl Functions<'_> {
     // Cooldowns, against the world's clock.
     // GetRemainingCooldown 0x0066A280: handler (DAOLib dev/script_commands)
-    pub(super) fn get_remaining_cooldown(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_remaining_cooldown(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
         // GETREMAININGCOOLDOWN 0x0066A280 (COMMAND_GETREMAININGCOOLDOWN 195): the tag for 3 or more arguments alone
@@ -28,7 +28,7 @@ impl Functions<'_> {
     }
 
     // SetCooldown 0x0066A150: handler (DAOLib dev/script_commands)
-    pub(super) fn set_cooldown(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_cooldown(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
         let seconds = m.pop_float()?;
@@ -41,7 +41,7 @@ impl Functions<'_> {
     }
 
     // Abilities.
-    pub(super) fn get_ability_list(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_ability_list(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetAbilityList (oCreature, nAbilityType, bOnCooldownOnly; ScriptCommand::GETABILITYLIST
         // 0x00673080 over 0x0071D920, not declared in script.ldf): a creature's (GetStats) type vectors
         // (abilities.rs), for type 0 talents, spells and skills appended in turn (0x0071D410 for 0x007199D0's
@@ -80,7 +80,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn is_ability_available(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_ability_available(&mut self, m: &mut Machine) -> Result<(), String> {
         // IsAbilityAvailable (0x0065A690 over 0x0071BEF0, stats.md): 0 for a creature without the party's
         // per-member data (stats+0x1B4, made by 0x0071CCD0 as it joins the pool; the getter 0x0069FE20).
         let o = m.pop_object()?;
@@ -92,7 +92,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_ability_count(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_ability_count(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetAbilityCount (GetObjectProperty 0x00668A20 over `CCCreatureStats::CountAbilities`
         // 0x0071A2F0, stats.md): the stats' type vectors (abilities.rs); nType 0 counts the
         // four (+0x150 to +0x180), 1 to 4 one, any other the talents (0x007199D0's fallback).
@@ -102,7 +102,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_abilities_due_to_aoes(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_abilities_due_to_aoes(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetAbilitiesDueToAOEs (0x006734B0, DAOLib dev/script_commands.csv): the creature's +0xBA8 list walked in
         // order, the triggers skipped, each area of effect's ability (+0x4D4) pushed when it is not 0; an
         // array. Empty for anything not a creature (`GetCreatureById` 0x005D58C0, the `JZ` at 0x00673529). Each id
@@ -129,7 +129,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_conditioned_abilities(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_conditioned_abilities(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetConditionedAbilities (0x006743A0 over `ScriptBackend::ForScript_GetConditionedAbilities`
         // 0x0071DD10): the creature's modal abilities switched on (the stats' +0xF8 list) whose asked
         // conditions fail now (`ForScript_CanUseConditionedAbility` 0x0071C310 not 1); empty for an invalid
@@ -147,7 +147,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn is_conjuring(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_conjuring(&mut self, m: &mut Machine) -> Result<(), String> {
         // IsConjuring (ScriptCommand 0x00659CC0): 1 when ForScript_IsConjuring (0x0073C7B0) gives sub-action type 7,
         // the current command's first, which is the conjure of an ability's use. The host files it on the creature
         // (`CONJURING`) as its cast enters and leaves the conjure phase; rules_core's damage test of a caster asks it.
@@ -162,7 +162,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn can_use_conditioned_ability(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn can_use_conditioned_ability(&mut self, m: &mut Machine) -> Result<(), String> {
         // CanUseConditionedAbility (0x0066C1F0 over 0x0071C310, DAOLib
         // dev/script_commands/abilities.md); no shipped script calls it.
         let o = m.pop_object()?;
@@ -173,7 +173,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_ability_result(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_ability_result(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetAbilityResult (0x0065E050, spells_combat.md): the creature's cast record
         // takes its current command's ability and the two results, which the impact's
         // ABILITY_CAST_IMPACT gives back (ability.rs's cast_impact). Nothing for anything

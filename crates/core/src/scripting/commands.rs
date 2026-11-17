@@ -6,17 +6,6 @@
 //! Here so far: printing, conversions, strings, local variables, objects by tag and their
 //! fields, `Random`, and events. Each family is added as the scripts in reach call it.
 
-use crate::scripting::commands::names::{
-    DELAY_EVENT, DEPRECATED_EXECUTE_SCRIPT, EVENT as EVENT_COMMAND, FLOAT_TO_INT, FLOAT_TO_STRING, GET_AREA,
-    GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_FLOAT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_STRING,
-    GET_EVENT_TARGET, GET_EVENT_TYPE, GET_LOCAL_EVENT, GET_LOCAL_FLOAT, GET_LOCAL_INT, GET_LOCAL_OBJECT,
-    GET_LOCAL_STRING, GET_MODULE, GET_OBJECT_ACTIVE, GET_OBJECT_BY_TAG, GET_OBJECT_TYPE, GET_RES_REF,
-    GET_STRING_LENGTH, GET_TAG, HANDLE_EVENT, INT_TO_FLOAT, INT_TO_STRING, IS_EVENT_VALID, IS_OBJECT_VALID,
-    IS_PACKAGE_LOADED, PRINT_FLOAT, PRINT_INTEGER, PRINT_OBJECT, PRINT_STRING, PRINT_TO_LOG, PRINT_TO_LOG_AND_FLUSH,
-    PRINT_TO_LOG_WINDOW, PRINT_VECTOR, PROBE, RANDOM, REQUEST_TARGET, SEND_GAME_EVENT_RUN_DATABASE, SET_EVENT_CREATOR,
-    SET_EVENT_FLOAT, SET_EVENT_INTEGER, SET_EVENT_OBJECT, SET_EVENT_STRING, SET_EVENT_TYPE, SET_LOCAL_EVENT,
-    SET_LOCAL_FLOAT, SET_LOCAL_INT, SET_LOCAL_OBJECT, SET_LOCAL_STRING, SIGNAL_EVENT, STRING_TO_INT,
-};
 use std::sync::Arc;
 
 use crate::scripting::events::{EventData, Queued, Scripts, run_event};
@@ -34,6 +23,7 @@ pub(crate) mod items;
 mod machine;
 pub mod names;
 pub(crate) mod party;
+pub(crate) mod table;
 pub(crate) mod world;
 
 #[cfg(test)]
@@ -326,42 +316,6 @@ impl<'a> Functions<'a> {
     }
 }
 
-fn handles(command: u16) -> bool {
-    match command {
-        PRINT_INTEGER | PRINT_STRING => true, // PrintInteger, PrintString (the value, bPrepend)
-        PRINT_FLOAT => true,                  // PrintFloat (fFloat, nWidth, nDecimals, bPrepend)
-        PRINT_TO_LOG => true,                 // PrintToLog
-        PRINT_OBJECT | PRINT_VECTOR => true,  // PrintObject, PrintVector (the value, bPrepend)
-        PRINT_TO_LOG_AND_FLUSH => true,       // PrintToLogAndFlush
-        PROBE => true,                        // Probe (sOutput, fValue)
-        DEPRECATED_EXECUTE_SCRIPT => true,    // Deprecated_ExecuteScript (rScript, oTarget)
-        RANDOM => true,                       // Random
-        48..=STRING_TO_INT => true,           // IntToFloat, FloatToInt, IntToString, StringToInt
-        FLOAT_TO_STRING => true,              // FloatToString (fFloat, nWidth, nDecimals)
-        GET_LOCAL_INT | GET_LOCAL_FLOAT | GET_LOCAL_STRING | GET_LOCAL_OBJECT => true, // GetLocalInt, GetLocalFloat, GetLocalString, GetLocalObject
-        SET_LOCAL_INT | SET_LOCAL_FLOAT | SET_LOCAL_STRING | SET_LOCAL_OBJECT => true, // SetLocalInt, SetLocalFloat, SetLocalString, SetLocalObject
-        PRINT_TO_LOG_WINDOW => true,                                                   // PrintToLogWindow
-        GET_STRING_LENGTH => true,                                                     // GetStringLength
-        GET_OBJECT_ACTIVE => true,                                                     // GetObjectActive
-        206..=GET_TAG => true,                  // IsObjectValid, GetObjectType, GetResRef, GetTag
-        GET_OBJECT_BY_TAG => true,              // GetObjectByTag
-        GET_LOCAL_EVENT => true,                // GetLocalEvent
-        SET_LOCAL_EVENT => true,                // SetLocalEvent
-        SIGNAL_EVENT => true,                   // SignalEvent (oObject, evEvent, bProcessImmediate)
-        EVENT_COMMAND | IS_EVENT_VALID => true, // Event, IsEventValid
-        GET_CURRENT_EVENT => true,              // GetCurrentEvent
-        GET_EVENT_CREATOR | GET_EVENT_TYPE | GET_EVENT_TARGET => true, // GetEventCreator, GetEventType, GetEventTarget
-        SET_EVENT_CREATOR | SET_EVENT_TYPE => true, // SetEventCreator, SetEventType
-        GET_EVENT_INTEGER | GET_EVENT_FLOAT | GET_EVENT_OBJECT | GET_EVENT_STRING => true, // GetEventInteger, Float, Object, String
-        SET_EVENT_INTEGER | SET_EVENT_FLOAT | SET_EVENT_OBJECT | SET_EVENT_STRING => true, // SetEventInteger, Float, Object, String
-        HANDLE_EVENT => true, // HandleEvent (evEvent, rScriptName)
-        DELAY_EVENT => true,  // DelayEvent (fSeconds, oObject, evEvent, scriptname)
-        GET_AREA => true,     // GetArea
-        GET_MODULE => true,   // GetModule
-        _ => false,
-    }
-}
-
 /// The id an event's object list is grown with: `CDataArrays::SetObject` (0x00A5B950) grows the `vector<unsigned int>` by
 /// `resize(index + 1)` (0x0063D330, called at 0x00A5B9CF), which value-initialises the new slots to 0, not OBJECT_INVALID.
 pub const EVENT_OBJECT_FILL: u32 = 0;
@@ -386,22 +340,12 @@ pub(crate) fn script_stem(name: &str) -> &str {
     }
 }
 
-/// Whether a script function is here: one of the tables under scripting/commands holds its handler. A number the exe
-/// registers no handler for (`CVirtualMachineCommands::ExecuteCommand` 0x0064DD60 answers -642 for its null slot) is in
-/// none.
+/// Whether a script function is answered here as the exe answers it: its slot of the table ([`table::HANDLERS`]) holds
+/// a handler, or it is one of the declared numbers whose slot the exe leaves null ([`table::NULL_SLOTS`]), which
+/// `CVirtualMachineCommands::ExecuteCommand` (0x0064DD60) answers with -642 and [`Host::call`] with its `Err`. A number
+/// whose handler is not ported is not here.
 pub fn is_here(command: u16) -> bool {
-    handles(command)
-        || crate::game::combat::attack::handles(command)
-        || crate::game::commands::script_commands::handles(command)
-        || crate::world::game::handles(command)
-        || crate::world::creature::handles(command)
-        || crate::game::items::script_commands::handles(command)
-        || crate::scripting::strings::handles(command)
-        || crate::game::effects::functions::handles(command)
-        || crate::gui::script_commands::handles(command)
-        || crate::world::objects::script_commands::handles(command)
-        || crate::game::combat::script_commands::handles(command)
-        || crate::game::party::script_commands::handles(command)
+    table::HANDLERS.get(usize::from(command)).is_some_and(Option::is_some) || table::NULL_SLOTS.contains(&command)
 }
 
 /// GetTeam's default object type number, the creature's (0x0066E5D6 keeps 6): floor(log2(mask)) + 1 of OBJECT_TYPE_CREATURE.
@@ -415,103 +359,17 @@ pub(crate) const PLOT_ACTION_COOLDOWN_SCRIPT_ARGS: u8 = 5;
 pub(crate) const SHOW_START_MENU_CREDITS_ARGS: u8 = 1;
 
 impl Host for Functions<'_> {
-    /// `CVirtualMachineCommands::ExecuteCommand` (0x0064DD60): the command's handler run with the call's argument count
-    /// (CALL EDX at 0x0064DD81), its answer the script's. The exe keeps the handlers as a table of pointers (this+0xC);
-    /// here the command picks its module's `match` arm. Neither the count nor a cell's type is looked at before the
-    /// handler. A number whose slot is empty answers -642 before anything is popped (`JZ` at 0x0064DD76): an `Err` here,
-    /// from an arm of its own or from the last one for a number no table holds. The table's bound (`CMP EDX,0x35F / JGE`
-    /// at 0x0064DD64, the same -642) is that last arm too: no table holds a number past 862, the last the exe registers
-    /// (IsPackageLoaded).
+    /// `CVirtualMachineCommands::ExecuteCommand` (0x0064DD60): the command's handler, taken from the table by the
+    /// command's number ([`table::HANDLERS`], the exe's table of pointers at this+0xC), run with the call's argument
+    /// count (CALL EDX at 0x0064DD81), its answer the script's. Neither the count nor a cell's type is looked at before
+    /// the handler. A number whose slot is empty answers -642 before anything is popped (`JZ` at 0x0064DD76), and so
+    /// does a number at or past the table's bound (`CMP EDX,0x35F / JGE` at 0x0064DD64): an `Err` here.
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        if command == IS_PACKAGE_LOADED {
-            return self.is_package_loaded(m);
-        }
-        if command == REQUEST_TARGET {
-            return self.request_target(m, args);
-        }
-        if command == PRINT_TO_LOG_WINDOW {
-            return self.print_to_log_window(m, args);
-        }
-        if command == SEND_GAME_EVENT_RUN_DATABASE {
-            return self.send_game_event_run_database(m, args);
-        }
-        if crate::game::combat::attack::handles(command) {
-            return self.attack_function(m, command);
-        }
-        if crate::game::commands::script_commands::handles(command) {
-            return self.command_function(m, command, args);
-        }
-        if crate::world::game::handles(command) {
-            return self.game_function(m, command, args);
-        }
-        if crate::world::creature::handles(command) {
-            return self.creature_function(m, command, args);
-        }
-        if crate::game::items::script_commands::handles(command) {
-            return self.item_function(m, command, args);
-        }
-        if crate::scripting::strings::handles(command) {
-            return self.string_function(m, command);
-        }
-        if crate::game::effects::functions::handles(command) {
-            return self.effect_function(m, command, args);
-        }
-        if crate::gui::script_commands::handles(command) {
-            return self.interface_function(m, command, args);
-        }
-        if crate::world::objects::script_commands::handles(command) {
-            return self.object_function(m, command, args);
-        }
-        if crate::game::combat::script_commands::handles(command) {
-            return self.combat_function(m, command, args);
-        }
-        if crate::game::party::script_commands::handles(command) {
-            return self.party_function(m, command, args);
-        }
-        match command {
-            PRINT_INTEGER => self.print_integer(m),
-            PRINT_FLOAT => self.print_float(m),
-            PRINT_STRING => self.print_string(m),
-            PRINT_TO_LOG => self.print_to_log(m),
-            PRINT_TO_LOG_AND_FLUSH => self.print_to_log_and_flush(m),
-            PRINT_OBJECT => self.print_object(m),
-            PRINT_VECTOR => self.print_vector(m),
-            PROBE => self.probe(m),
-            DEPRECATED_EXECUTE_SCRIPT => self.deprecated_execute_script(m),
-            RANDOM => self.random_command(m),
-            INT_TO_FLOAT => self.int_to_float(m),
-            FLOAT_TO_INT => self.float_to_int(m),
-            INT_TO_STRING => self.int_to_string(m),
-            STRING_TO_INT => self.string_to_int(m),
-            FLOAT_TO_STRING => self.float_to_string(m),
-            GET_LOCAL_INT | GET_LOCAL_FLOAT | GET_LOCAL_STRING | GET_LOCAL_OBJECT => self.get_local_int(m, command),
-            SET_LOCAL_INT | SET_LOCAL_FLOAT | SET_LOCAL_STRING | SET_LOCAL_OBJECT => self.set_local_int(m, command),
-            GET_STRING_LENGTH => self.get_string_length(m),
-            GET_OBJECT_ACTIVE => self.get_object_active(m, args),
-            IS_OBJECT_VALID => self.is_object_valid(m),
-            GET_OBJECT_TYPE => self.get_object_type(m),
-            GET_RES_REF | GET_TAG => self.get_res_ref(m, command),
-            GET_OBJECT_BY_TAG => self.get_object_by_tag(m),
-            GET_AREA => self.get_area(m),
-            GET_MODULE => self.get_module(m),
-            GET_LOCAL_EVENT => self.get_local_event(m),
-            SET_LOCAL_EVENT => self.set_local_event(m),
-            SIGNAL_EVENT => self.signal_event(m, args),
-            EVENT_COMMAND => self.event(m),
-            IS_EVENT_VALID => self.is_event_valid(m),
-            GET_CURRENT_EVENT => self.get_current_event(m),
-            GET_EVENT_CREATOR | GET_EVENT_TYPE | GET_EVENT_TARGET => self.get_event_creator(m, command),
-            SET_EVENT_CREATOR => self.set_event_creator(m),
-            SET_EVENT_TYPE => self.set_event_type(m),
-            GET_EVENT_INTEGER | GET_EVENT_FLOAT | GET_EVENT_OBJECT | GET_EVENT_STRING => {
-                self.get_event_integer(m, command)
-            }
-            SET_EVENT_INTEGER | SET_EVENT_FLOAT | SET_EVENT_OBJECT | SET_EVENT_STRING => {
-                self.set_event_integer(m, command)
-            }
-            HANDLE_EVENT => self.handle_event_command(m),
-            DELAY_EVENT => self.delay_event(m, args),
-            _ => Err(format!("script function {command} is not here yet")),
+        match table::HANDLERS.get(usize::from(command)).copied().flatten() {
+            Some(handler) => handler(self, m, command, args),
+            None => Err(format!(
+                "script function {command} has no handler (-642): the script aborts"
+            )),
         }
     }
 }
@@ -669,6 +527,7 @@ mod tests {
         with_objects, with_strings,
     };
     use crate::scripting::commands::names::CHAR_GEN_CLEAR_ABILITY_LIST;
+    use crate::scripting::commands::names::SET_EVENT_OBJECT;
     use crate::scripting::commands::names::{
         ADD_COMMAND, COMMAND_MOVE_TO_LOCATION, COMMAND_WAIT, GET_ATTACK_TARGET, GET_CURRENT_EVENT, GET_EVENT_INTEGER,
         INT_TO_STRING, PRINT_STRING,

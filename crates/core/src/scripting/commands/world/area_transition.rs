@@ -5,7 +5,7 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
 impl Functions<'_> {
-    pub(super) fn do_area_transition(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn do_area_transition(&mut self, m: &mut Machine) -> Result<(), String> {
         // DoAreaTransition: kept for the host, which loads the area and places the party.
         let area = m.pop_string()?;
         let waypoint = m.pop_string()?;

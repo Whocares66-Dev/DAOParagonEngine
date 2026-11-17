@@ -18,7 +18,7 @@ impl Functions<'_> {
     // alone) and the slot; each sends the item the message its rune screen sends (AttachRuneToItem 0x00759B00, DetachRuneFromItem
     // 0x00759C60), nothing for an item that is none.
     /// The handler of `ADD_ITEM_SUB_ITEM | REMOVE_ITEM_SUB_ITEM`.
-    pub(super) fn add_item_sub_item(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn add_item_sub_item(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let item = m.pop_object()?;
         let rune = if command == ADD_ITEM_SUB_ITEM {
             m.pop_object()?
@@ -36,7 +36,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_item_sub_items(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_item_sub_items(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetItemSubItems (0x00670BE0, DAOLib dev/script_commands/items.md): the item's rune vector as it is,
         // an empty slot included; an empty object[] for no item.
         let item = m.pop_object()?;
@@ -47,7 +47,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn add_item_visual_effect_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn add_item_visual_effect_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let vfx = m.pop_int()?;
         self.add_item_visual_effect(item, vfx);
@@ -55,7 +55,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `REMOVE_ITEM_VISUAL_EFFECT | REMOVE_ALL_ITEM_VISUAL_EFFECTS`.
-    pub(super) fn remove_item_visual_effect(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn remove_item_visual_effect(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let item = m.pop_object()?;
         let id = if command == REMOVE_ITEM_VISUAL_EFFECT {
             Some(m.pop_int()?)
@@ -67,7 +67,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `c if GETTERS.contains(&c)`.
-    pub(super) fn get_base_item_type(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+    pub(crate) fn get_base_item_type(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         let item = if crate::scripting::commands::OBJECT_PROPERTY_GETTERS.contains(&command) {
             Self::pop_object_property(m, args)?.0
         } else {
@@ -118,7 +118,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `c if SETTERS.contains(&c)`.
-    pub(super) fn set_item_material_type(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+    pub(crate) fn set_item_material_type(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         let (item, v) = if crate::scripting::commands::OBJECT_PROPERTY_SETTERS.contains(&command) {
             Self::pop_object_property_value(m, args)?
         } else {
@@ -208,7 +208,7 @@ impl Functions<'_> {
     }
 
     // SetItemAbilityId 0x0065E330: handler (DAOLib dev/script_commands)
-    pub(super) fn set_item_ability_id(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_item_ability_id(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetItemAbilityId (0x00752D80, items.md): the item's ability. The exe pops only the
         // item and nAbilityId, leaving nPower on the stack, as here (no shipped script calls it).
         // An equipped item's ability is not given again: the tail call, the item's vtable +0x64
@@ -224,14 +224,14 @@ impl Functions<'_> {
     }
 
     // GetItemStat 0x00665670 (over `ForScript_GetItemStat` 0x00753CE0, see `stat_of`).
-    pub(super) fn get_item_stat(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_item_stat(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let stat = m.pop_int()?;
         m.push(Value::Float(self.item_stat(item, stat)));
         Ok(())
     }
 
-    pub(super) fn get_item_attack_rating(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_item_attack_rating(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetItemAttackRating (0x0065E230, items.md): bitm_base's CombatRating at the base
         // item's row, no material or properties; 0.0 for no item.
         let item = m.pop_object()?;
@@ -241,14 +241,14 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn scale_equipped_items_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn scale_equipped_items_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let creature = m.pop_object()?;
         let level = m.pop_int()?;
         self.scale_equipped_items(creature, level);
         Ok(())
     }
 
-    pub(super) fn get_item_visual_effects_ids(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_item_visual_effects_ids(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetItemVisualEffectsIDs(oTarget) (0x00673BE0, DAOLib dev/script_commands/effect_access.md): for an item
         // (0x005D5870), the ids (+0x20) of the type-4 effects in its effect record (+0x158, the list at +4), as
         // an int[]: the ids RemoveItemVisualEffect (782) takes. Not an item: empty. Read-only. The record is the
@@ -275,7 +275,7 @@ impl Functions<'_> {
     }
 
     // CanUseItem (0x00665710): pops the creature, then the item (items/can_use.rs).
-    pub(super) fn can_use_item_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn can_use_item_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let creature = m.pop_object()?;
         let item = m.pop_object()?;
         let can = self.can_use_item(creature, item);

@@ -3,21 +3,6 @@
 use super::{COMMAND, CommandData, INTERACT, LOCATION, Location};
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::{
-    ADD_COMMAND, CLEAR_ALL_COMMANDS, CLEAR_CURRENT_COMMAND, COMMAND_ATTACK, COMMAND_DEATH_BLOW, COMMAND_EQUIP_ITEM,
-    COMMAND_FLY, COMMAND_JUMP_TO_LOCATION, COMMAND_JUMP_TO_OBJECT, COMMAND_MOVE_AWAY_FROM_OBJECT,
-    COMMAND_MOVE_TO_LOCATION, COMMAND_MOVE_TO_MULTI_LOCATIONS, COMMAND_MOVE_TO_OBJECT, COMMAND_PLAY_ANIMATION,
-    COMMAND_SHEATHE_WEAPONS, COMMAND_START_CONVERSATION, COMMAND_SWITCH_WEAPON_SET, COMMAND_TURN, COMMAND_UNEQUIP_ITEM,
-    COMMAND_UNSHEATHE_WEAPONS, COMMAND_USE_ABILITY, COMMAND_USE_OBJECT, COMMAND_WAIT, GET_AREA_FROM_LOCATION,
-    GET_COMMAND_BY_INDEX, GET_COMMAND_FLOAT, GET_COMMAND_INT, GET_COMMAND_IS_PLAYER_ISSUED, GET_COMMAND_OBJECT,
-    GET_COMMAND_PRIORITY, GET_COMMAND_QUEUE_SIZE, GET_COMMAND_TYPE, GET_CURRENT_COMMAND, GET_CURRENT_SCRIPT_NAME,
-    GET_CURRENT_SCRIPT_RESOURCE, GET_EVENT_LOCATION, GET_EVENT_RESOURCE, GET_FACING, GET_FACING_FROM_LOCATION,
-    GET_LOCAL_COMMAND, GET_LOCATION, GET_POSITION, GET_POSITION_FROM_LOCATION, GET_PREVIOUS_COMMAND,
-    HANDLE_EVENT_STRING, INTERACT_WITH_OBJECT, IS_LOCATION_VALID, LOCATION as LOCATION_COMMAND, REMOVE_COMMAND,
-    REMOVE_COMMAND_BY_INDEX, SET_COMMAND_FLOAT, SET_COMMAND_INT, SET_COMMAND_OBJECT, SET_COMMAND_RESULT,
-    SET_EVENT_LOCATION, SET_EVENT_RESOURCE, SET_EVENT_SCRIPT, SET_FACING, SET_LOCAL_COMMAND, SET_LOCATION,
-    UNREGISTER_EVENT_LISTENER, VECTOR,
-};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::state::engine_structures::EngineData;
@@ -143,52 +128,6 @@ impl Functions<'_> {
 
 /// The arguments script.ldf declares for CommandDeathBlow (0x0066E860): the target and the death flag.
 pub(crate) const DEATHBLOW_DECLARED_ARGUMENTS: u8 = 2;
-
-/// The arguments the command and location functions take (script.ldf).
-pub(crate) fn handles(command: u16) -> bool {
-    match command {
-        GET_FACING => true,       // GetFacing (oTarget, bMirrorYAxis)
-        SET_FACING => true,       // SetFacing (oTarget, fFacing, bMirrorYAxis)
-        GET_POSITION => true,     // GetPosition
-        VECTOR => true,           // Vector
-        LOCATION_COMMAND => true, // Location (oArea, vPosition, fAngle)
-        IS_LOCATION_VALID
-        | GET_LOCATION
-        | GET_POSITION_FROM_LOCATION
-        | GET_AREA_FROM_LOCATION
-        | GET_FACING_FROM_LOCATION => true, // IsLocationValid, GetLocation, GetPosition/Area/FacingFromLocation
-        SET_LOCATION => true,     // SetLocation
-        ADD_COMMAND => true,      // AddCommand
-        REMOVE_COMMAND | CLEAR_ALL_COMMANDS | GET_COMMAND_BY_INDEX | SET_COMMAND_RESULT => true, // RemoveCommand, ClearAllCommands, GetCommandByIndex, SetCommandResult
-        GET_COMMAND_QUEUE_SIZE | GET_CURRENT_COMMAND | GET_COMMAND_TYPE => true, // GetCommandQueueSize, GetCurrentCommand, GetCommandType
-        GET_COMMAND_INT | GET_COMMAND_FLOAT | GET_COMMAND_OBJECT => true,        // GetCommandInt, Float, Object
-        COMMAND_PLAY_ANIMATION => true,                                          // CommandPlayAnimation
-        COMMAND_WAIT => true,                                                    // CommandWait
-        COMMAND_MOVE_TO_LOCATION => true,                                        // CommandMoveToLocation
-        COMMAND_JUMP_TO_LOCATION => true,                                        // CommandJumpToLocation
-        COMMAND_MOVE_TO_OBJECT => true,                                          // CommandMoveToObject
-        COMMAND_JUMP_TO_OBJECT => true,                                          // CommandJumpToObject
-        SET_COMMAND_INT | SET_COMMAND_FLOAT | SET_COMMAND_OBJECT => true,        // SetCommandInt, Float, Object
-        COMMAND_MOVE_TO_MULTI_LOCATIONS => true,                                 // CommandMoveToMultiLocations
-        COMMAND_ATTACK | COMMAND_USE_OBJECT | COMMAND_DEATH_BLOW | COMMAND_START_CONVERSATION => true, // CommandAttack, UseObject, DeathBlow, StartConversation
-        COMMAND_TURN | COMMAND_FLY | COMMAND_SWITCH_WEAPON_SET | GET_PREVIOUS_COMMAND => true, // CommandTurn, Fly, SwitchWeaponSet, GetPreviousCommand
-        COMMAND_USE_ABILITY => true,                                                           // CommandUseAbility
-        COMMAND_MOVE_AWAY_FROM_OBJECT => true, // CommandMoveAwayFromObject
-        COMMAND_SHEATHE_WEAPONS | COMMAND_UNSHEATHE_WEAPONS | GET_CURRENT_SCRIPT_NAME | GET_CURRENT_SCRIPT_RESOURCE => {
-            true
-        } // Sheathe, Unsheathe, GetCurrentScriptName, Resource
-        INTERACT_WITH_OBJECT => true,          // InteractWithObject
-        GET_EVENT_LOCATION | GET_EVENT_RESOURCE => true, // GetEventLocation, GetEventResource
-        SET_EVENT_LOCATION | SET_EVENT_RESOURCE => true, // SetEventLocation, SetEventResource
-        SET_EVENT_SCRIPT => true,              // SetEventScript
-        REMOVE_COMMAND_BY_INDEX | GET_LOCAL_COMMAND => true,
-        CLEAR_CURRENT_COMMAND | COMMAND_UNEQUIP_ITEM | GET_COMMAND_IS_PLAYER_ISSUED | GET_COMMAND_PRIORITY => true,
-        COMMAND_EQUIP_ITEM | SET_LOCAL_COMMAND => true,
-        123..=UNREGISTER_EVENT_LISTENER => true,
-        HANDLE_EVENT_STRING => true,
-        _ => false,
-    }
-}
 
 /// AddCommand's bFront value that queues at the front: QueueCommand's `param_3 == 1` (0x0073CE93).
 pub(crate) const ADD_COMMAND_FRONT: i32 = 1;

@@ -8,7 +8,7 @@ use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     // SetAutoLevelUp 0x0066B900.
-    pub(super) fn set_auto_level_up(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_auto_level_up(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetAutoLevelUp (0x00719B10, DAOLib dev/script_commands/inventory.md): the int as
         // given on the creature's party data (tested at +0x1B4, whose quick bars are here: the hero has it, a creature
         // that left the pool keeps it), which a member of the party pool gets at its join: the pool join
@@ -27,7 +27,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_max_level(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_max_level(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetMaxLevel (0x00662F00, inventory.md): the last row index of the experience table
         // (164) whose XP is at most properties.gda's (98) Max for experience (row 19), as the
         // party's constructor works it out; the interface's 25 with no tables at hand.
@@ -53,7 +53,7 @@ impl Functions<'_> {
     }
 
     // CharGen_ClearAbilityList 0x0066A0D0.
-    pub(super) fn char_gen_clear_ability_list(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn char_gen_clear_ability_list(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // CharGen_ClearAbilityList (0x0071F160, DAOLib dev/script_commands/spells_combat.md): a creature's abilities
         // of a type removed, by abi_base's AbilityType: 0 for the vectors of talents, spells and skills (1 to 3, the
         // vector of 4 skipped: 0x0071F18B), 1 to 3 that one alone; any other kind nothing (0x0071F17C: the loop
@@ -95,7 +95,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn start_char_gen(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn start_char_gen(&mut self, m: &mut Machine) -> Result<(), String> {
         // StartCharGen(oCreature, nMode, bImportEnabled) (0x0066B0E0, DAOLib dev/CHARGEN.md): mode 0 publishes the
         // creature as `CharGenCreature`, gives it to the creation screen (GUI screen 1) and asks for game mode 11 (character
         // creation); mode 1 gives it to the level-up screen (0x2E). The screens are the host's, which takes the request and
@@ -156,7 +156,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_can_level_up(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_can_level_up(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetCanLevelUp (0x00662EA0): the flag argument is popped (where the call has it: `Functions::call`) and unused; the creature's flag (+0xB84, GetCanLevelUp and
         // the quickbar's PortraitLevelUp) is worked out from its points by `CCCreature::UpdateCanLevelUp` (0x006ACA10).
         let o = m.pop_object()?;
@@ -173,7 +173,7 @@ impl Functions<'_> {
     // (`JNZ` at 0x0066B8B2 not taken). Left: the failed pop's code, -638 here (0x0066B8B4) where other handlers give
     // -639: a failed pop is an `Err` with no code and aborts the script alike for either; and the push's failure
     // (-639, 0x0066B8ED..0x0066B8F6), the VM stack unable to grow: `Machine::push` grows a `Vec` and cannot fail.
-    pub(super) fn get_can_level_up(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_can_level_up(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B8AB
         let creature = self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B8CA
         let ui = &self.world.interface;
@@ -188,7 +188,7 @@ impl Functions<'_> {
     // Left: the null test on the creature's stats (`SmartData::Attribute::Get` 0x0053CC40 of +0x7C4, the `JZ` at
     // 0x0066B9C8): a creature here always has its stats, they are the `Object`'s own fields; and the push's failure
     // (-639, 0x0066B9DF..0x0066B9E8), the VM stack unable to grow: `Machine::push` grows a `Vec` and cannot fail.
-    pub(super) fn get_auto_level_up(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_auto_level_up(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B993
         let creature = self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B9B2
         let ui = &self.world.interface;

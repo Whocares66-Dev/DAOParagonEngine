@@ -1,6 +1,6 @@
 //! The script commands' handlers of an effect value (its constructors, its fields' getters and setters, the local and current effect), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::effects::functions::{null_effect, put_at};
+use crate::game::effects::script_commands::{null_effect, put_at};
 use crate::game::effects::{
     EffectData, TYPE_AOE, TYPE_DAMAGE, TYPE_DECREASE_PROPERTY, TYPE_IMPACT, TYPE_MODIFY_PROPERTY, put,
 };
@@ -765,7 +765,7 @@ mod tests {
     /// `ScriptCommand::APPLYEFFECTONPARTY` (0x00672200): Engine_ApplyEffectOnParty (nDurationType, eEffect, fDuration,
     /// oCreator, nAbilityId, bExcludeCreator).
     mod apply_effect_on_party {
-        use crate::game::effects::functions::null_effect;
+        use crate::game::effects::script_commands::null_effect;
         use crate::game::effects::{DURATION_TEMPORARY, EFFECT, EffectData};
         use crate::game::party::membership::ACTIVE;
         use crate::game::party::membership::AVAILABLE;
@@ -1069,7 +1069,7 @@ mod tests {
     mod set_effect_engine_value {
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
-        use crate::game::effects::functions::null_effect;
+        use crate::game::effects::script_commands::null_effect;
         use crate::math::Vec3;
         use crate::scripting::commands::Functions;
         use crate::scripting::commands::names::{
@@ -1501,7 +1501,7 @@ mod tests {
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
         use crate::game::effects::apply::{EVENT_APPLY, EVENT_REMOVE};
-        use crate::game::effects::functions::null_effect;
+        use crate::game::effects::script_commands::null_effect;
         use crate::math::Vec3;
         use crate::scripting::commands::names::{
             GET_CURRENT_EFFECT, GET_EFFECT_TYPE, IS_EFFECT_VALID, SET_IS_CURRENT_EFFECT_VALID,
@@ -1866,7 +1866,7 @@ mod tests {
     mod get_effect_valid {
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
-        use crate::game::effects::functions::null_effect;
+        use crate::game::effects::script_commands::null_effect;
         use crate::scripting::commands::names::IS_EFFECT_VALID;
         use crate::scripting::value::Engine;
         use crate::scripting::value::Value;
@@ -1975,7 +1975,7 @@ mod tests {
     mod get_effect_value {
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
-        use crate::game::effects::functions::null_effect;
+        use crate::game::effects::script_commands::null_effect;
         use crate::scripting::commands::names::{
             GET_EFFECT_FLOAT, GET_EFFECT_INTEGER, GET_EFFECT_OBJECT, GET_EFFECT_STRING,
         };
@@ -2139,7 +2139,7 @@ mod tests {
     mod set_effect_value {
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
-        use crate::game::effects::functions::null_effect;
+        use crate::game::effects::script_commands::null_effect;
         use crate::scripting::commands::names::{
             SET_EFFECT_FLOAT, SET_EFFECT_INTEGER, SET_EFFECT_OBJECT, SET_EFFECT_STRING,
         };
@@ -2344,7 +2344,7 @@ mod tests {
     mod get_local_effect {
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
-        use crate::game::effects::functions::null_effect;
+        use crate::game::effects::script_commands::null_effect;
         use crate::math::Vec3;
         use crate::scripting::commands::names::{
             GET_EFFECT_CREATOR, GET_EFFECT_ID, GET_EFFECT_TYPE, GET_LOCAL_EFFECT, IS_EFFECT_VALID, SET_EFFECT_INTEGER,
@@ -2823,7 +2823,7 @@ mod tests {
     mod get_effect_property {
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
-        use crate::game::effects::functions::null_effect;
+        use crate::game::effects::script_commands::null_effect;
         use crate::scripting::commands::names::{
             GET_EFFECT_ABILITY_ID, GET_EFFECT_ANIMATION, GET_EFFECT_CREATOR, GET_EFFECT_DURATION_TYPE,
             GET_EFFECT_FLAGS, GET_EFFECT_ID, GET_EFFECT_TYPE,
@@ -3032,7 +3032,7 @@ mod tests {
     mod set_effect_property {
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
-        use crate::game::effects::functions::null_effect;
+        use crate::game::effects::script_commands::null_effect;
         use crate::scripting::commands::names::{
             GET_EFFECT_CREATOR, SET_EFFECT_ABILITY_ID, SET_EFFECT_ANIMATION, SET_EFFECT_CREATOR, SET_EFFECT_FLAGS,
         };

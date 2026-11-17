@@ -1,12 +1,13 @@
 //! The script commands' handlers of the game's settings and platform (ReadIniEntry, the options, the time, the add-ins, the debug console), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::gui::script_commands::NOTHING_YET;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use std::sync::Arc;
 
 impl Functions<'_> {
-    pub(super) fn set_zoom_level(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_zoom_level(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetZoomLevel (0x00666790; DAOLib dev/CAMERA.md): the explore controller's pending zoom (+0x50), clamp(z, 0, 1)
         // x 2 - 1, which the camera's update takes (camera.rs).
         let z = m.pop_float()?;
@@ -20,13 +21,10 @@ impl Functions<'_> {
     /// exe handlers test the call's count (`count`), which pop as those do: TakeScreenshot (0x00653700) four integers and
     /// a string for any argument at all; Screenshot (0x0064E7B0) two strings, then an integer for more than 2 arguments;
     /// OpenJournalPRCTab (0x00666CB0) a string for any argument at all.
-    pub(super) fn take_screenshot(
-        &mut self,
-        m: &mut Machine,
-        command: u16,
-        cells: u8,
-        count: u8,
-    ) -> Result<(), String> {
+    pub(crate) fn take_screenshot(&mut self, m: &mut Machine, command: u16, count: u8) -> Result<(), String> {
+        let Some(&(_, cells)) = NOTHING_YET.iter().find(|n| n.0 == command) else {
+            return Err(format!("script function {command} is not one NOTHING_YET lists"));
+        };
         use crate::scripting::commands::names::{OPEN_JOURNAL_PRC_TAB, SCREENSHOT, TAKE_SCREENSHOT};
         match command {
             TAKE_SCREENSHOT => {
@@ -60,7 +58,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn debug_console_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn debug_console_command(&mut self, m: &mut Machine) -> Result<(), String> {
         // DEBUG_ConsoleCommand (0x0064E990): the console's Execute (slot 4, 0x008425C0) with the flag 0, its answer
         // pushed.
         let line = m.pop_string()?;
@@ -77,7 +75,7 @@ impl Functions<'_> {
     // 0x006750F2), a run started with the command line's runcutscene (EclipseGame +0x251, set by
     // ProcessCommandLineOption 0x00404ED5) answers "1" (0x00AE8078) for ("DebugOptions", "SkipCharGen"), both
     // compared without case (WideEqualNoCase folds A to Z only).
-    pub(super) fn read_ini_entry(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn read_ini_entry(&mut self, m: &mut Machine) -> Result<(), String> {
         let heading = m.pop_string()?;
         let label = m.pop_string()?;
         let text = if &*heading == "OnlineOptions" {
@@ -99,7 +97,7 @@ impl Functions<'_> {
     }
 
     // SetCheatUsedFlag 0x00665890 (ForScript_SetCheatUsedFlag 0x00643570: the save's version struct's field 0x3E87 set to 1 when the struct has it). Kept here; the host's save writer is to write it (the VERS struct's cheat byte).
-    pub(super) fn set_cheat_used_flag(&mut self) -> Result<(), String> {
+    pub(crate) fn set_cheat_used_flag(&mut self) -> Result<(), String> {
         let ui = &mut self.world.interface;
         ui.cheat_used = true;
         Ok(())
@@ -109,7 +107,7 @@ impl Functions<'_> {
     // a pop that fails (`StackPopInteger` 0x00A2F3C0 answers 0 and pops nothing for a cell that is no int, or an empty
     // stack: `JNZ` at 0x0066A7B2 not taken) does not fail the command but toggles, `SetPaused(!paused, 0)` (the pause
     // byte read at 0x0066A7C2, `SETZ` at 0x0066A7C9). Either way it answers 0, a training mode's refusal included.
-    pub(super) fn toggle_game_pause(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn toggle_game_pause(&mut self, m: &mut Machine) -> Result<(), String> {
         let paused = match m.stack().last().and_then(Value::int) {
             Some(_) => m.pop_int()? != 0, // StackPopInteger, CALL 0x0066A7AB
             None => !self.world.paused(), // CALL 0x00838210 at 0x0066A7C2
@@ -121,7 +119,7 @@ impl Functions<'_> {
     // GetTime: the timer's running total in seconds (the scripts' AI timers count seconds). A load leaves it
     // alone (`WorldTimer::Load` sets the day and ms offsets, not the total: DAOLib dev/SAVES.md).
     // GetTime 0x00653C50: handler (DAOLib dev/script_commands)
-    pub(super) fn get_time(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_time(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.world.now as i32));
         Ok(())
     }
@@ -130,7 +128,7 @@ impl Functions<'_> {
     // each call the whole seconds the frame clock has moved since the last call (a truncation per call), so its total can
     // be up to a second behind this one, which truncates the sum.
     // GetPlayTime 0x00666B40 (ForScript_GetPlayTime 0x0069D340: the frame clock's whole seconds, the change since its last reading added to the running total). Each reading's added change telescopes to the clock's whole seconds now less those at the sample the reset or load took (`World::set_clocks`, `reset_play_time`), which is what truncating `play_time` gives.
-    pub(super) fn get_play_time(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_play_time(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.world.play_time() as i32));
         Ok(())
     }
@@ -139,7 +137,7 @@ impl Functions<'_> {
     // (exactly as given) installed, enabled and authorised. Here: installed, enabled in AddIns.xml and its
     // content readable (core's Index::Whole), Paragon's stand-in for "authorised": an add-in whose archives
     // can't be read can't be played. "" or an unknown UID: 0.
-    pub(super) fn get_prc_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_prc_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
         let uid = m.pop_string()?;
         let whole = !uid.is_empty() && self.data.is_some_and(|d| d.addin_whole(&uid));
         m.push(Value::Int(whole.into()));
@@ -148,21 +146,21 @@ impl Functions<'_> {
 
     // GetPlatform: PLATFORM_PC.
     // GetPlatform 0x00651AB0: handler (DAOLib dev/script_commands)
-    pub(super) fn get_platform(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_platform(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(1));
         Ok(())
     }
 
     // BuyDownload, IsPRC: no DLC store to send to, no add-in loaded; FALSE.
     // BuyDownload 0x00666B80: handler (DAOLib dev/script_commands)
-    pub(super) fn buy_download(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn buy_download(&mut self, m: &mut Machine) -> Result<(), String> {
         m.pop_string()?;
         m.push(Value::Int(0));
         Ok(())
     }
 
     // IsPRC 0x00652260: handler (DAOLib dev/script_commands)
-    pub(super) fn is_prc(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_prc(&mut self, m: &mut Machine) -> Result<(), String> {
         m.pop_string()?;
         m.pop_int()?;
         m.push(Value::Int(0));
@@ -170,30 +168,30 @@ impl Functions<'_> {
     }
 
     // GetGraphicsDetailLevel: the host's option.
-    pub(super) fn get_graphics_detail_level(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_graphics_detail_level(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.world.interface.graphics_detail_level));
         Ok(())
     }
 
     // The options the host sets (DragonAge.ini): GetAutoPauseCombatStatus 0x0065E520, GetShowSpecialMoveFloaties
     // 0x00666340 and GetGamePlotAssist 0x00666B10 read them from ClientOptions.
-    pub(super) fn get_auto_pause_combat_status(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_auto_pause_combat_status(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.world.interface.auto_pause_combat.into()));
         Ok(())
     }
 
-    pub(super) fn get_show_special_move_floaties(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_show_special_move_floaties(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.world.interface.show_special_move_floaties.into()));
         Ok(())
     }
 
-    pub(super) fn get_game_plot_assist(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_game_plot_assist(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.world.interface.plot_assist));
         Ok(())
     }
 
     // Debug helpers off (GetDebugHelpersEnabled 0x00653C30: always 0).
-    pub(super) fn get_debug_helpers_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_debug_helpers_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(0));
         Ok(())
     }
@@ -203,7 +201,7 @@ impl Functions<'_> {
     // 0x0066D97B, `SETG` at 0x0066D97E, answered at 0x0066D9C8..0x0066D9D2), else the online features' list (+0x6D1C, 0x1D0 an
     // entry: 0x0066D99B..0x0066D9C0). That list is filled over the network by the store's offers; Paragon makes no such
     // connection, so it lists none and only the add-ins count.
-    pub(super) fn is_prc_available(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_prc_available(&mut self, m: &mut Machine) -> Result<(), String> {
         let listed = self.data.is_some_and(|d| d.addin_count() > 0); // the manager's list, CALL 0x0066D955
         m.push(Value::Int(listed.into())); // StackPushInteger, CALL 0x0066D9DF
         Ok(())

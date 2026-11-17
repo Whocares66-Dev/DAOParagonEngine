@@ -28,11 +28,6 @@
 //!   store's location (+0x444). The buyer's purse is `+0xBF0` -> `+0x28` -> `+0x90`, the party's for a pool member.
 
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::{
-    GET_STORE_MARK_DOWN, GET_STORE_MARK_UP, GET_STORE_MAX_BUY_PRICE, GET_STORE_MONEY, SET_STORE_MARK_DOWN,
-    SET_STORE_MARK_UP, SET_STORE_MAX_BUY_PRICE, SET_STORE_MONEY,
-};
-use crate::scripting::machine::Machine;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -471,42 +466,6 @@ pub fn handle_message_buy_item_message(
         }
     }
     Ok(())
-}
-
-/// The stores' getters and setters (stores.md): GetStoreMoney 448, GetStoreMaxBuyPrice 450, GetStoreMarkUp 452,
-/// GetStoreMarkDown 313 and SetStoreMoney 449, SetStoreMaxBuyPrice 451, SetStoreMarkUp 453, SetStoreMarkDown 314. A
-/// store's values are `StoreData`.
-// GetStoreMaxBuyPrice 0x0065A9F0, SetStoreMaxBuyPrice 0x0065AA60, SetStoreMarkUp 0x0065AAD0, SetStoreMarkDown 0x0065ABC0.
-const STORE_GETTERS: [u16; 4] = [
-    GET_STORE_MONEY,
-    GET_STORE_MAX_BUY_PRICE,
-    GET_STORE_MARK_UP,
-    GET_STORE_MARK_DOWN,
-];
-const STORE_SETTERS: [u16; 4] = [
-    SET_STORE_MONEY,
-    SET_STORE_MAX_BUY_PRICE,
-    SET_STORE_MARK_UP,
-    SET_STORE_MARK_DOWN,
-];
-
-/// Whether a script command is one of the stores' getters and setters.
-pub(crate) fn is_store_command(command: u16) -> bool {
-    STORE_GETTERS.contains(&command) || STORE_SETTERS.contains(&command)
-}
-
-impl Functions<'_> {
-    /// A store command (`is_store_command`).
-    pub(crate) fn store_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        match command {
-            GET_STORE_MONEY | SET_STORE_MONEY => self.get_store_money(m),
-            GET_STORE_MAX_BUY_PRICE => self.get_store_max_buy_price(m),
-            GET_STORE_MARK_UP | GET_STORE_MARK_DOWN => self.get_store_mark_up_or_down(m),
-            SET_STORE_MAX_BUY_PRICE => self.set_store_max_buy_price(m),
-            SET_STORE_MARK_UP => self.set_store_mark_up(m),
-            _ => self.set_store_mark_down(m),
-        }
-    }
 }
 
 /// The store screen's close (`Store::HandleMessage_CloseStoreMessage` 0x007EC8B0): every store item's and backpack item's trade

@@ -21,7 +21,7 @@ impl Functions<'_> {
     // there: placement.rs), but in game mode 9 (loading) or for a move of 0.05 m or less. A party member
     // asked for a safe position onto the controlled creature's own spot takes its formation spot first
     // (0x006555F9, `place_in_party_formation`, 0x006AA440).
-    pub(super) fn set_position_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_position_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let mut p = m.pop_vector()?;
         let safe = m.pop_int()? != 0;
@@ -70,7 +70,7 @@ impl Functions<'_> {
     }
 
     // GetOrientation 0x00655290: handler (DAOLib dev/script_commands)
-    pub(super) fn get_orientation(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_orientation(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         // Its +0x130 as it is (not normalized, z kept, 0x00655307); (0, 0, 0) for no object, and for an area, the
         // module or the party, which `GetGameObjectById` (0x005D5840) finds but whose slot 0x18 (AsCCObject, called at
@@ -80,7 +80,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_orientation(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_orientation(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         // SetOrientation 0x00655340 stores normalize(v) (0x00451A30) through `CCObject::SetOrientation` (0x006553EC),
         // for any object, active or not, at once: a vector of squared length 1e-6 or less is (1, 0, 0), east; a z is
@@ -95,7 +95,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_angle_between_objects(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_angle_between_objects(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetAngleBetweenObjects 0x00655910: b = normalize(A - B) in 3D (0x00451A30), s = SignedAngleBetween(A's
         // orientation, b) (0x004D4D10: acos of the clamped dot, negated when the xy cross is negative), the answer
         // s + 180: the angle from A's facing to B, counterclockwise, 0 ahead (360 exactly ahead), 90 left, 180
@@ -118,7 +118,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_facing_position(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_facing_position(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let p = m.pop_vector()?;
         // SetFacingPosition 0x006556B0: the 3D direction normalized (0x00451A30), so a point within 1e-3 m of the
@@ -133,7 +133,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_facing_object(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_facing_object(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // bInvert TRUE (the default) faces the target; FALSE turns the other way, as the
         // ballista's script (cli220ip_ballista_top) uses it for a model built backwards.
         let o = m.pop_object()?;
@@ -157,7 +157,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_melee_ring_position(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_melee_ring_position(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetMeleeRingPosition (0x0066CAC0, objects.md): the centre of the creature's ring
         // nRingIndex, (0, 0, 0) for anything not a creature or an index not below its
         // ring count (compared unsigned, so a negative one too). The rings are melee_ring.rs's:
@@ -186,7 +186,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_visual_effect_location(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_visual_effect_location(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetVisualEffectLocation (0x006646B0, DAOLib dev/script_commands/
         // effect_access.md): for a visual effect (type 4) alone, by its object 0, which its
         // start makes its holder: an area gives the effect's vectors 0 and 1 as position and

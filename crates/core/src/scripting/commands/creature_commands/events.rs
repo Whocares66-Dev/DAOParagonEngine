@@ -10,7 +10,7 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 
 impl Functions<'_> {
     // EnablevEvent 0x00658CC0: handler (DAOLib dev/script_commands)
-    pub(super) fn enablev_event(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn enablev_event(&mut self, m: &mut Machine) -> Result<(), String> {
         // EnablevEvent: the object's set (0x00698C00), the module's (`CCModule::SetEventEnabled` 0x00601610, tested by
         // `IsEventEnabled` 0x005FFE90) insert the type when bEnable is 0 and erase it otherwise; the area's (0x00681750, its set at +0x3A8) is the same code.
         // The object is `GetGameObjectById`'s (0x005D5840 at 0x00658D15) and only three classes keep a set: a
@@ -26,7 +26,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `REGISTER_EVENT_LISTENER | UNREGISTER_EVENT_LISTENER`.
-    pub(super) fn register_event_listener(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn register_event_listener(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // RegisterEventListener (0x00658DB0, DAOLib dev/script_commands/events.md; the area's 0x00682930 and the module's
         // 0x00601D00 find or make the record of the type in a list kept sorted by type, FindEventListener 0x005FE8A0, and append
         // the listener; the area's UnregisterEventListener 0x0067FAF0 removes it) ignores
@@ -51,7 +51,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn handle_event_string(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn handle_event_string(&mut self, m: &mut Machine) -> Result<(), String> {
         // HandleEvent_String (0x006588E0, events.md): the event handed to OBJECT_SELF at
         // once with sName as the script, or its own script where sName is empty; not
         // through engineevents.gda. By OBJECT_SELF's kind (Functions::hand_on): an area's or
@@ -82,20 +82,20 @@ impl Functions<'_> {
 
     // The running script: its name, and as a resource with its extension.
     // GetCurrentScriptName 0x00654D40: handler (DAOLib dev/script_commands)
-    pub(super) fn get_current_script_name(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_current_script_name(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::String(m.script.clone().into()));
         Ok(())
     }
 
     // GetCurrentScriptResource 0x00654D70: handler (DAOLib dev/script_commands)
-    pub(super) fn get_current_script_resource(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_current_script_resource(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Resource(format!("{}.ncs", m.script).into()));
         Ok(())
     }
 
     // Events' locations and resources.
     /// The handler of `GET_EVENT_LOCATION | GET_EVENT_RESOURCE`.
-    pub(super) fn get_event_location(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn get_event_location(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let e = self.pop_event(m)?;
         // A negative index passes the exe's signed `count > index` test (JLE at 0x00658500) and reads outside the vector;
         // that read is undefined, so it answers the past-the-end (0, 0, 0) here.
@@ -127,7 +127,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `SET_EVENT_LOCATION | SET_EVENT_RESOURCE`.
-    pub(super) fn set_event_location(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn set_event_location(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // SetEventLocation (0x006585F0) keeps the location's position alone, its area and
         // orientation dropped; SetEventResource (0x006591D0, `ScriptBackend::ForScript_SetEventResource` 0x0069CF90)
         // the name as given, unchecked.
@@ -174,7 +174,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_event_script(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_event_script(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetEventScript (0x00658AA0, events.md): the name cut at its first `.`
         // (R"x.ncs" is x); empty clears the script, so its events then run nothing. Not
         // checked to exist; events already queued run the new one. The object is `GetGameObjectById`'s

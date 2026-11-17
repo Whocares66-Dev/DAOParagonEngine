@@ -7,7 +7,7 @@ use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     // RevealCurrentMap 0x00665030 (the interface records the area; the host fills the bitmap).
-    pub(super) fn reveal_current_map(&mut self) -> Result<(), String> {
+    pub(crate) fn reveal_current_map(&mut self) -> Result<(), String> {
         // RevealCurrentMap (0x00665030): the explored-map bitmap of the controlled creature's area filled with 0xFF; nothing
         // without a controlled creature (the host owns the bitmap and the minimap refresh 0x007C9D70).
         // `GetControlledCreatureArea` CALL 0x00665036, JZ at 0x0066503D: no area of the controlled creature, nothing.
@@ -19,7 +19,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn open_fade_map(&mut self) -> Result<(), String> {
+    pub(crate) fn open_fade_map(&mut self) -> Result<(), String> {
         // OpenFadeMap (0x00665010, DAOLib dev/script_commands/arrays.md): only with a module (0x005D57E0), then
         // `ForScript_OpenFadeMap` (0x007000A0): `SetFullScreenGUIMessage("FadeMap")` (scene 0x1F, GUI mode 3), the
         // host's.
@@ -30,7 +30,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_loc_name(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_loc_name(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetLocName (0x00664440, DAOLib dev/script_commands/bio_appearance.md): the object's
         // name attribute (+0xD4) given the string id with its text empty, so a name SetName
         // gave it is gone; the strref is not checked. Nothing for no object. GetNameStrref (838,
@@ -46,7 +46,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_map_pin_state(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_map_pin_state(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetMapPinState (0x0065ED90, `CCWayPoint::ForScript_SetMapPinState` 0x007C4930, DAOLib dev/script_commands/waypatches.md): a
         // waypoint's MapNoteEnabled, any non-zero as 1; anything not a waypoint, nothing.
         // Whether the map shows it (the engine's shown-pins list: HasMapNote set, in the
@@ -60,7 +60,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_map_pin_state(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_map_pin_state(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetMapPinState (0x0065EE00, waypatches.md): a waypoint's MapNoteEnabled as set,
         // else its template's ("map_note_enabled" where the host gives it, else 0); -1 for
         // anything not a waypoint.
@@ -77,7 +77,7 @@ impl Functions<'_> {
     // to the module's list (+0x340, 0x00602B24 copies the two strings, 0x00602B38 pushes without a search) and the
     // script gets TRUE (0x00602B4E); the host reads the pairs as an area loads, for the explored ground to be shared.
     // LinkAreaMiniMaps 0x0065F7C0: handler (DAOLib dev/script_commands)
-    pub(super) fn link_area_mini_maps(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn link_area_mini_maps(&mut self, m: &mut Machine) -> Result<(), String> {
         let a = m.pop_string()?;
         let b = m.pop_string()?;
         self.world.interface.minimap_links.push((a.to_string(), b.to_string()));
@@ -88,7 +88,7 @@ impl Functions<'_> {
     // GetPlayerMapPatch, GetPlayerMapPin: the nth object of the tag, the one player's
     // areas being the world's.
     /// The handler of `GET_PLAYER_MAP_PATCH | GET_PLAYER_MAP_PIN`.
-    pub(super) fn get_player_map_patch(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_player_map_patch(&mut self, m: &mut Machine) -> Result<(), String> {
         m.pop_object()?;
         let tag = m.pop_string()?;
         let nth = m.pop_int()?;

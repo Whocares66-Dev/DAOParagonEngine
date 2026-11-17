@@ -9,7 +9,7 @@ use std::sync::Arc;
 impl Functions<'_> {
     // GetM2DAString 0x00653EF0, GetM2DAResource 0x00654150, GetM2DAFloat 0x006547C0: handler (DAOLib dev/script_commands)
     /// The handler of `GET_M2DA_STRING | GET_M2DA_RESOURCE | GET_M2DA_FLOAT | GET_M2DA_INT`.
-    pub(super) fn get_m2da_string(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+    pub(crate) fn get_m2da_string(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         let table = m.pop_int()?;
         let popped = m.pop_string()?;
         let row = m.pop_int()?;
@@ -43,7 +43,7 @@ impl Functions<'_> {
 
     // GetM2DAColumns: 0 where the table is not there.
     // GetM2DAColumns 0x00654AE0: handler (DAOLib dev/script_commands)
-    pub(super) fn get_m2da_columns(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_m2da_columns(&mut self, m: &mut Machine) -> Result<(), String> {
         let table = m.pop_int()?;
         let columns = self.data.and_then(|d| d.m2da_columns(table));
         m.push(Value::Int(columns.unwrap_or(0)));
@@ -52,7 +52,7 @@ impl Functions<'_> {
 
     // GetTlkTableString 0x00654B50: the talk table's string of the id, empty where there is none (the lookup's
     // failure leaves the empty string the push reads, 0x00654C28).
-    pub(super) fn get_tlk_table_string(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_tlk_table_string(&mut self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
         // The gender is popped and answers nothing: the exe makes one other than 0 or 1 a 0 (0x00654BFA, 0x00654C05)
         // and stores it as the table's current gender (+0x1C, 0x00654C17), but `CTlkTable::GetString` (0x004E4990) is

@@ -7,7 +7,7 @@ use crate::world::game::SCRIPT_LOG_CHANNEL;
 use std::sync::Arc;
 
 impl Functions<'_> {
-    pub(super) fn command_to_string(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn command_to_string(&mut self, m: &mut Machine) -> Result<(), String> {
         // ToString 0x00668F30: an int as "%ld", a float as "%f" (six decimals, cut at 30 characters; `ForScript_FloatToString` 0x004C2B80), an object as
         // its tag (the `CCObject`'s +0xB8 string, read at 0x00669037); any other type, a string too, is the text below.
         // An id `GetGameObjectById` (0x005D5840) finds no object for leaves the empty string (the JZ at 0x0066901F skips
@@ -33,7 +33,7 @@ impl Functions<'_> {
     // Script channel ([`SCRIPT_LOG_CHANNEL`], 0x006689B5), and the target is looked up (0x0066897C) but never appears.
     // The line is Paragon's script trace's own form, as its other commands' are: the exe's file line (its format
     // 0x00B03AB0, the source file and line 0x00B082F8 and 0x10E6) is `ECLog`'s to shape.
-    pub(super) fn log_trace(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn log_trace(&mut self, m: &mut Machine) -> Result<(), String> {
         m.pop_int()?; // CALL 0x00A2F3C0 at 0x006688FA
         let entry = m.pop_string()?; // CALL 0x00A2F4C0 at 0x00668921
         m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066894C
@@ -42,7 +42,7 @@ impl Functions<'_> {
     }
 
     // DEBUG_PrintToScreen 0x0064E290: three pops, nothing shown.
-    pub(super) fn debug_print_to_screen(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn debug_print_to_screen(&mut self, m: &mut Machine) -> Result<(), String> {
         // DEBUG_PrintToScreen: to the log.
         let text = m.pop_string()?;
         m.pop_int()?;
@@ -52,21 +52,21 @@ impl Functions<'_> {
     }
 
     // Warning 0x0064E450 (shared with SendToRunDatabase 174): pops the string, shows nothing.
-    pub(super) fn warning(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn warning(&mut self, m: &mut Machine) -> Result<(), String> {
         let s = m.pop_string()?;
         self.log.push(format!("warning: {s}"));
         Ok(())
     }
 
     // IsStringEmpty 0x00657D80: handler (DAOLib dev/script_commands)
-    pub(super) fn is_string_empty(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_string_empty(&mut self, m: &mut Machine) -> Result<(), String> {
         let s = m.pop_string()?;
         m.push(Value::Int(s.is_empty().into()));
         Ok(())
     }
 
     // GetArraySize 0x006608F0: handler (DAOLib dev/script_commands)
-    pub(super) fn get_array_size(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_array_size(&mut self, m: &mut Machine) -> Result<(), String> {
         match m.pop()? {
             Value::Array(_, elements) => m.push(Value::Int(elements.len() as i32)),
             // A value that is not an array has size 0, pushed as the command's answer (0x006609AD).
@@ -78,7 +78,7 @@ impl Functions<'_> {
     // GetGameMode (0x0065E490, DAOLib dev/script_commands/game_modes.md): the mode as the
     // last switch set it, GM_EXPLORE at first; in GM_FLYCAM (6) the mode it was switched
     // from, so a script never sees FlyCam unless FlyCam followed FlyCam.
-    pub(super) fn get_game_mode(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_game_mode(&mut self, m: &mut Machine) -> Result<(), String> {
         let mode = self.world.game_mode_controller.script_mode();
         m.push(Value::Int(mode as i32));
         Ok(())
@@ -86,14 +86,14 @@ impl Functions<'_> {
 
     // GetGameDifficulty (0x00654CB0, DAOLib dev/script_commands/actionsys.md): the client options' difficulty,
     // which the host puts here (gui_options.rs); GAME_DIFFICULTY_NORMAL, 1, without one.
-    pub(super) fn get_game_difficulty(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_game_difficulty(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.world.interface.game_difficulty));
         Ok(())
     }
 
     // GetLowResTimer: the game's clock in milliseconds.
     // GetLowResTimer 0x0064E960 pushes GetTickCount() (ms since Windows started); the world clock stands in.
-    pub(super) fn get_low_res_timer(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_low_res_timer(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int((self.world.now * 1000.0) as i32));
         Ok(())
     }

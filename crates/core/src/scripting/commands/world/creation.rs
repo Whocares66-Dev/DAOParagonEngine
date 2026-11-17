@@ -6,7 +6,7 @@ use crate::scripting::value::Value;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    pub(super) fn destroy_object(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn destroy_object(&mut self, m: &mut Machine) -> Result<(), String> {
         // DestroyObject (0x006599E0, DAOLib dev/script_commands/objects.md): never inside
         // the calling script. Its slot +0x198 (0x00696A60) sets the destroy pending
         // (+0x2BD) and queues the engine event 0xB nDelay milliseconds on, which the
@@ -37,7 +37,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn is_destroyable(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_destroyable(&mut self, m: &mut Machine) -> Result<(), String> {
         // IsDestroyable (0x00659A50): the flag +0x2BC, as SetDestroyable or the template
         // set it, TRUE by default (Object::destroyable); FALSE for no object, an area, the
         // module or the party.
@@ -47,7 +47,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_destroyable(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_destroyable(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetDestroyable (0x00659AB0): `bDestroyable != 0` into +0x2BC, which the destroy
         // event reads as it arrives (World::next_due_event); an object whose destroy is
         // already pending is not destroyed by a later DestroyObject all the same. Nothing
@@ -60,7 +60,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn create_object_command(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn create_object_command(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // CreateObject(nType, rTemplate, lLocation, sOverrideScript, bSpawnActive,
         // bNoPermDeath): the object made from its template as an area's spawn makes a
         // placed one (level.rs): its tag, script, VarTable, state, abilities, perception

@@ -10,7 +10,7 @@ use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     // Properties.
-    pub(super) fn get_health(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_health(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetHealth (0x0065A1E0, the object's slot +0x120; DAOLib
         // dev/script_commands/stats.md): a creature's health's current, truncated; a
         // placeable's health (+0x66C, as SetPlaceableHealth keeps it); a waypoint's slot
@@ -22,7 +22,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_max_health(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_max_health(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetMaxHealth (0x0065A330, its slot call at 0x0065A388, stats.md): the value sign-extended from its low 16
         // bits. A creature's slot (0x006AB5B0) sets its health's CURRENT, not its maximum
         // (script.ldf's "maximum health" is not what the exe does): within its minimum and
@@ -49,7 +49,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `SET_CREATURE_MAX_STAMINA | SET_CREATURE_MAX_MANA`.
-    pub(super) fn set_creature_max_stamina(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_creature_max_stamina(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetCreatureMaxStamina, SetCreatureMaxMana (one handler, 0x0066CE90, stats.md):
         // property 8's SetBase, so the maximum is the value plus WIL's share and the
         // modifier; the current is pulled down to a lower total, not filled to a higher.
@@ -70,7 +70,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `GET_CREATURE_MANA | GET_CREATURE_MAX_MANA | GET_CREATURE_STAMINA | GET_CREATURE_MAX_STAMINA`.
-    pub(super) fn get_creature_mana(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn get_creature_mana(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // GetCreatureMana, GetCreatureMaxMana, GetCreatureStamina, GetCreatureMaxStamina
         // (0x0066CC30 and 0x0066CDC0, each pair one handler, stats.md): property 8's
         // current or total, truncated, whatever the class; -1 for anything not a creature.
@@ -90,7 +90,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `SET_CREATURE_MANA | SET_CREATURE_STAMINA`.
-    pub(super) fn set_creature_mana(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_creature_mana(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetCreatureMana, SetCreatureStamina (one handler, 0x0066CD00, stats.md): property
         // 8's current, within its minimum and its total; a creature alone (`GetCreatureById` 0x005D58C0, the
         // `JZ` at 0x0066CD46). The handler calls the property's own SetCurrent (slot +0x2C, 0x0066CDAA), not
@@ -108,7 +108,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn update_creature_property(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn update_creature_property(&mut self, m: &mut Machine) -> Result<(), String> {
         // UpdateCreatureProperty (0x006699C0): pops the object, the property, the delta, then the value kind;
         // on a creature, kind 3 adds to the current and kind 4 to the modifier, each notified with the flag 1
         // ([`Self::update_property_flagged`]); any other kind is not updated.
@@ -123,7 +123,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_creature_attribute(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_creature_attribute(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetCreatureAttribute (0x0066D0A0 over GetCreatureProperty's helper 0x0066CF60,
         // stats.md): the value truncated (`_ftol2_sse` at 0x0066D0BB); -1 for anything not a
         // creature (the `JZ` at 0x0066CFC3) or a value type outside 1 to 4 (0x0066CFE9): the
@@ -141,7 +141,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn clear_creature_properties(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn clear_creature_properties(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // ClearCreatureProperties (0x0066BE50 into `CreatureProperties::ResetToDefaults` 0x00795C10 on the
         // stats' own set, +0x190, stats.md): each property of the main list (ids below 1000) given max(Min, 0)
         // within Max as its base and, a depletable, its current within its new total, as the template load

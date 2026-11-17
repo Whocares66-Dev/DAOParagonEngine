@@ -10,7 +10,7 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
-    pub(super) fn get_max_inventory_size(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_max_inventory_size(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetMaxInventorySize (0x0066C2A0, inventory.md): the backpack's size (the Inventory +0xBF0's Backpack +0x8,
         // its +0x28), the party's for a pool member, for a creature; -1 for anything else. OBJECT_INVALID is the
         // controlled creature (`GetControlledCreatureId` 0x005D5CA0 at 0x0066C2D5), not the hero: with none
@@ -27,7 +27,7 @@ impl Functions<'_> {
     }
 
     // SetMaxInventorySize 0x0066C340: handler (DAOLib dev/script_commands)
-    pub(super) fn set_max_inventory_size(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_max_inventory_size(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetMaxInventorySize (0x0066C340, the set `ListItemLocation::SetMaxInventorySize` 0x007CA4F0 at 0x0066C3E2):
         // the size popped first, then the object; clamped to 1..125; the creature's backpack (Inventory +0xBF0,
         // Backpack +0x8), the party's for a pool member; anything not a creature nothing. OBJECT_INVALID is the
@@ -52,7 +52,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_items_in_inventory(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn get_items_in_inventory(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetItemsInInventory (COMMAND_GETITEMSININVENTORY 0x00672410): pops the object, nGetItemsOptions, the base
         // type (0 any, else the item's +0x464), the tag ("" any; compared exactly, case and all) and, when the call
         // has five arguments, bIgnorePlotItems. By the object's type: a creature lists its equipment when the
@@ -115,7 +115,7 @@ impl Functions<'_> {
     }
 
     // EquipItem 0x0065CDA0: handler (DAOLib dev/script_commands)
-    pub(super) fn equip_item(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn equip_item(&mut self, m: &mut Machine) -> Result<(), String> {
         let creature = m.pop_object()?;
         let item = m.pop_object()?;
         let slot = m.pop_int()?;
@@ -125,7 +125,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn unequip_item(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn unequip_item(&mut self, m: &mut Machine) -> Result<(), String> {
         let creature = m.pop_object()?;
         let item = m.pop_object()?;
         // UnequipItem 0x0065CDA0: `CCCreature::Unequip(item)` on the creature, whatever holds the item (0x006B7690).
@@ -134,7 +134,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn create_item_on_object(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn create_item_on_object(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let resref = m.stack_pop_resource()?; // StackPopResource, 0x00673690
         let target = m.pop_object()?;
         let count = m.pop_int()?;
@@ -150,7 +150,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn load_items_from_template_command(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn load_items_from_template_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let creature = m.pop_object()?;
         let template = m.pop_string()?;
         let replace = m.pop_int()? != 0;
@@ -158,7 +158,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn remove_item_command(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn remove_item_command(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let item = m.pop_object()?;
         // REMOVEITEMFROMINVENTORY 0x0066C400 (RemoveItem): the count is popped for 2 or more arguments alone, else it stays
         // -1, the whole item (`CMP argc,2 / JL` at 0x0066C45D, the -1 set at 0x0066C455).
@@ -167,7 +167,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn remove_items_by_tag(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn remove_items_by_tag(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // RemoveItemsByTag (0x006660C0, inventory.md; `ForScript_RemoveItemsByTag` 0x007621E0 drops the collected
         // list: each item's slot +0x198 with 0, then the list is cleared; the matches are gathered into an `ItemMove` and destroyed by 0x007621E0 at 0x006661AF, `for_script_remove_items_by_tag`; each location's loop is `ItemLocation::RemoveByTag`
         // 0x00761B30: the items whose tag matches, each `Remove`d for what is left of the count, stopping when it is
@@ -289,7 +289,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn count_items_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn count_items_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
         // CountItemsByTag (0x00666210, inventory.md): a stack counts its size where the
         // item stacks, else 1; a creature's backpack and equipment. A placeable's, a store's and the party's
         // (`ItemPossessor::CountItemsByTag` 0x007630D0, `TakeItemsByTag` 0x00763070) go to its one inventory, a possessor
@@ -301,7 +301,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn get_item_possessed_by(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_item_possessed_by(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetItemPossessedBy (0x0065CBA0, inventory.md): the first in the backpack, else in
         // the equipment.
         let o = m.pop_object()?;
@@ -338,7 +338,7 @@ impl Functions<'_> {
     }
 
     // MoveItem 0x00665EF0: handler (DAOLib dev/script_commands)
-    pub(super) fn move_item(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn move_item(&mut self, m: &mut Machine) -> Result<(), String> {
         // MoveItem (0x007633F0, inventory.md): the source and target must be possessors and
         // the item an item; the whole stack is taken from wherever it is, the source only
         // checked to exist.
@@ -353,7 +353,7 @@ impl Functions<'_> {
     }
 
     // StorePartyInventory 0x00665CF0: handler (DAOLib dev/script_commands)
-    pub(super) fn store_party_inventory(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn store_party_inventory(&mut self, m: &mut Machine) -> Result<(), String> {
         // StorePartyInventory (0x00638D10, inventory.md): the party's Backpack list into a placeable, each item
         // noted in the party's map (+0x434) as the party's, {party, 0, 0}; then the placeable made interactive.
         // The location walked and moved is the party Inventory's (+0x20C) Backpack at +0x8 (0x00638D4E..0x00638D5C),
@@ -392,7 +392,7 @@ impl Functions<'_> {
     }
 
     // StoreFollowerInventory 0x00665D50: handler (DAOLib dev/script_commands)
-    pub(super) fn store_follower_inventory(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn store_follower_inventory(&mut self, m: &mut Machine) -> Result<(), String> {
         // StoreFollowerInventory (0x00638EB0, inventory.md): a follower's equipment, every
         // set's, into a placeable, each item noted with the follower, its slot and set; its
         // backpack (the party's) is left. UNEQUIP for the active set's items as they go, by the
@@ -428,7 +428,7 @@ impl Functions<'_> {
     }
 
     // RestorePartyInventory 0x00665DF0: handler (DAOLib dev/script_commands)
-    pub(super) fn restore_party_inventory(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn restore_party_inventory(&mut self, m: &mut Machine) -> Result<(), String> {
         // RestorePartyInventory (0x00639070, inventory.md): the placeable's items noted
         // as the party's back into its backpack; what the player added,
         // or a member's stored equipment, stays.
@@ -444,7 +444,7 @@ impl Functions<'_> {
     }
 
     // RestoreFollowerInventory 0x00665E50: handler (DAOLib dev/script_commands)
-    pub(super) fn restore_follower_inventory(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn restore_follower_inventory(&mut self, m: &mut Machine) -> Result<(), String> {
         // RestoreFollowerInventory (0x00639290, inventory.md): the placeable's items noted
         // with the follower back to their slot and set, the slot's refusal not asked (g_inventoryFlags |= 0x100 at 0x00639467).
         let follower = m.pop_object()?;
@@ -470,7 +470,7 @@ impl Functions<'_> {
     }
 
     // MoveAllItems 0x00666020: handler (DAOLib dev/script_commands)
-    pub(super) fn move_all_items(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn move_all_items(&mut self, m: &mut Machine) -> Result<(), String> {
         // `ScriptBackend::ForScript_MoveAllItems` (0x00763570), called on the target's possessor with the source's
         // id: the source's item location (slot +0x18, CALL at 0x007635CF) moved into the target's (0x007635DF) by
         // `ItemLocation::MoveAllItems` (0x00762E90 at 0x00763608): the Inventory's Backpack and PlotItems for a

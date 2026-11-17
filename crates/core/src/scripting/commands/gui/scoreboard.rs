@@ -6,7 +6,7 @@ use crate::scripting::commands::names::SET_CHAMPIONSHIP_SCOREBOARD_ENTRY;
 use crate::scripting::machine::Machine;
 
 impl Functions<'_> {
-    pub(super) fn add_general_scoreboard_entry(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn add_general_scoreboard_entry(&mut self, m: &mut Machine) -> Result<(), String> {
         // AddGeneralScoreboardEntry (0x00663210, ForScript_AddGeneralScoreboardEntry 0x0072D860): an entry appended to the scoreboard scene's list, no cap.
         // The name, then five ints (victories, defeats, fatalities, qualified, dead); a cell of another kind fails the
         // command (-639, the jumps to 0x00663262). The two flags are any non-zero (`SETNZ` at 0x00663319, 0x00663320).
@@ -31,7 +31,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `SET_CHAMPIONSHIP_SCOREBOARD_ENTRY | SET_TOURNAMENT_SCOREBOARD_ENTRY`.
-    pub(super) fn set_championship_scoreboard_entry(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn set_championship_scoreboard_entry(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // SetChampionshipScoreboardEntry (0x00663380, ForScript_SetChampionshipScoreboardEntry 0x0072C210, ids 0 to 30) and SetTournamentScoreboardEntry (0x006634B0, ForScript_SetTournamentScoreboardEntry 0x0072B690, ids 0 to
         // 14): the fixed slot's name, winner (or defeated) and is-player flags; an id out of range (compared unsigned) is
         // dropped.

@@ -1,12 +1,6 @@
 //! Sound and music: the sounds the scripts ask the host for, kept on their objects, and the music's volume.
 
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::{
-    ACTIVATE_SOUND_BY_TAG, PLAY_SOUND, PLAY_SOUND_OBJECT, PLAY_SOUND_SET, SET_MUSIC_INTENSITY,
-    SET_MUSIC_VOLUME_STATE_BY_TAG, STOP_SOUND, STOP_SOUND_OBJECT,
-};
-use crate::scripting::machine::Machine;
 use crate::world::state::object::ObjectType;
 
 /// A sound function's request for the host's audio (DAOLib dev/script_commands/sounds.md),
@@ -160,42 +154,17 @@ impl crate::world::World {
     }
 }
 
-/// The sound functions `sound_function` answers.
-pub(crate) const SOUNDS: &[u16] = &[
-    PLAY_SOUND,
-    STOP_SOUND,
-    PLAY_SOUND_OBJECT,
-    STOP_SOUND_OBJECT,
-    SET_MUSIC_INTENSITY,
-    ACTIVATE_SOUND_BY_TAG,
-    SET_MUSIC_VOLUME_STATE_BY_TAG,
-    PLAY_SOUND_SET,
-];
-
-impl Functions<'_> {
-    /// A sound function (DAOLib dev/script_commands/sounds.md): what it changes kept on the
-    /// objects, what the audio should do queued for the host (`Interface::sounds`). None fails the
-    /// script.
-    pub(crate) fn sound_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        match command {
-            PLAY_SOUND => self.play_sound(m),
-            STOP_SOUND => self.stop_sound(m),
-            PLAY_SOUND_OBJECT => self.play_sound_object(m),
-            STOP_SOUND_OBJECT => self.stop_sound_object(m),
-            SET_MUSIC_INTENSITY => self.set_music_intensity(m),
-            ACTIVATE_SOUND_BY_TAG => self.activate_sound_by_tag(m),
-            SET_MUSIC_VOLUME_STATE_BY_TAG => self.set_music_volume_state_by_tag(m),
-            _ => self.play_sound_set(m, args),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::scripting::commands::gui::sound_tests_support::tests::{
         creature_world, run_script, sound_set, sound_world, stop_sound, text,
     };
+    use crate::scripting::commands::names::PLAY_SOUND;
+    use crate::scripting::commands::names::PLAY_SOUND_OBJECT;
+    use crate::scripting::commands::names::PLAY_SOUND_SET;
+    use crate::scripting::commands::names::SET_MUSIC_INTENSITY;
+    use crate::scripting::commands::names::STOP_SOUND_OBJECT;
     use crate::scripting::machine::Op;
     use crate::scripting::value::Value;
     use crate::world::World;

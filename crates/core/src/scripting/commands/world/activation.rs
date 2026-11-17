@@ -6,7 +6,7 @@ use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     // COMMAND_SETACTIVE (140: `00676068 PUSH 0x6618b0 / PUSH 0x8c` in InitializeCommands 0x00675210), 0x006618B0.
-    pub(super) fn set_object_active(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn set_object_active(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetObjectActive(oObject, bActive, nAnimation = 0, nVFX = 0). A disabled object's commands are cleared, as
         // script.ldf says. The object's top effect animation priority is read first (0x006618B0 calls
         // `GetTopEffectAnimationPriority` 0x0079F270): above 0 it skips the clip, the Wait and the vfx.

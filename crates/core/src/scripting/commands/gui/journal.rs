@@ -5,7 +5,7 @@ use crate::scripting::commands::names::CLOSE_QUEST_GROUP;
 use crate::scripting::machine::Machine;
 
 impl Functions<'_> {
-    pub(super) fn log_story_event(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn log_story_event(&mut self, m: &mut Machine) -> Result<(), String> {
         // LogStoryEvent (0x00666DA0): an id above 0 (`JLE` at 0x00666DF6) is logged with an empty string (0x00666E13).
         let id = m.pop_int()?;
         if id > 0 {
@@ -15,7 +15,7 @@ impl Functions<'_> {
     }
 
     /// The handler of `CLOSE_QUEST_GROUP | REMOVE_QUEST`.
-    pub(super) fn close_quest_group(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn close_quest_group(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // CloseQuestGroup (0x00663F00) and RemoveQuest (0x00663FE0): a name in the journal's plot groups
         // (Journal::IsInPlotGroups 0x006EBAC0: the groups list, and every plot of entry type 14 that the plot manager's
         // load adds to it) is a group: CloseQuestGroup completes its entries (CompletePlotGroup 0x006F5DA0, no event) and
@@ -43,7 +43,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn set_story_plot(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn set_story_plot(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetStoryPlot (0x00663DA0, plotman.md): the plot's resref, by GUID or resref, as the
         // journal's story plot (`Journal::SetStoryPlot` 0x0064DBA0, CALL at 0x00663E4F); "" for a plot not known
         // (`ForScript_GetPlotResRef` 0x0075F070 leaves its string empty), which clears it. A cell that is no string

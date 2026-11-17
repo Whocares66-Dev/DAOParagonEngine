@@ -35,9 +35,7 @@
 use super::{ITEM_PROPERTIES, SLOT_CHEST};
 use crate::game::effects::{DURATION_EQUIPPED, EffectData};
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::{ADD_ITEM_PROPERTY, GET_ITEM_PROPERTY_POWER, REMOVE_ITEM_PROPERTY};
 use crate::scripting::events::EventData;
-use crate::scripting::machine::Machine;
 use crate::world::state::object::ObjectType;
 
 /// `itemprps.IPType`: passive on the wearer, on hit.
@@ -321,16 +319,6 @@ impl Functions<'_> {
         // (0x007581E3, the post `CALL` at 0x00758210) before the rune loop at 0x0075824B, so the item's events run first among those due together.
         for rune in self.runes_of(item) {
             self.item_on_hit(creator, target, rune);
-        }
-    }
-
-    /// AddItemProperty, RemoveItemProperty, GetItemPropertyPower and GetItemProperties.
-    pub(crate) fn item_property_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        match command {
-            ADD_ITEM_PROPERTY => self.add_item_property_command(m),
-            REMOVE_ITEM_PROPERTY => self.remove_item_property_command(m),
-            GET_ITEM_PROPERTY_POWER => self.get_item_property_power(m),
-            _ => self.get_item_properties(m),
         }
     }
 }

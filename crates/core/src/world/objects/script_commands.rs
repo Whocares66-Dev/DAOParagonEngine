@@ -4,23 +4,11 @@ use super::{PLACEABLE_ACTION, PLACEABLE_STATE};
 use crate::game::commands::{CommandData, JUMP_TO_LOCATION, Location};
 use crate::math::Vec3;
 use crate::scripting::commands::names::{
-    BEGIN_CONVERSATION, CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR, CLEAR_AMBIENT_DIALOGS, CREATE_OBJECT,
-    DEPRECATED_GET_MAX_HEALTH, DESTROY_OBJECT, DIALOG_IS_AMBIENT, DO_AREA_TRANSITION, FILTER_OBJECTS_IN_SHAPE,
-    GET_ANGLE_BETWEEN_OBJECTS, GET_AOE_FLAGS, GET_CLUSTER_CENTER, GET_CONVERSATION_ENTRY_PARAMETER,
-    GET_CREATURES_IN_AOE, GET_HASHED_M2DA_INT, GET_LOCAL_ITEM_PROPERTY, GET_LOCAL_LOCATION, GET_LOCAL_PLAYER,
-    GET_LOCAL_RESOURCE, GET_M2DA_ROW_ID_FROM_ROW_INDEX, GET_M2DA_ROWS, GET_MELEE_RING_POSITION, GET_NAME_STRREF,
-    GET_OBJECTS_IN_AREA, GET_OBJECTS_IN_SHAPE, GET_ORIENTATION, GET_ORIENTATION_FROM_LOCATION, GET_PC_SPEAKER,
-    GET_PLACEABLE_ACTION, GET_PLACEABLE_AUTO_REMOVE_KEY, GET_PLACEABLE_BASE_TYPE, GET_PLACEABLE_KEY_REQUIRED,
-    GET_PLACEABLE_KEY_TAG, GET_PLACEABLE_PICK_LOCK_LEVEL, GET_PLACEABLE_POPUP_TEXT, GET_PLACEABLE_STATE,
-    GET_PLACEABLE_TREASURE_CATEGORY, GET_PLACEABLE_TREASURE_RANK, GET_PLOT_ACTION_COUNT, GET_PLOT_ACTION_STATE,
-    GET_PLOT_FLAG_REWARD_ID, GET_PLOT_GUID, GET_PLOT_SUMMARY, GET_SAFE_LOCATION, GET_TEAM,
-    GET_TRAP_DETECTION_DIFFICULTY, GET_TRAP_DISARM_DIFFICULTY, GET_VISUAL_EFFECT_LOCATION, HAS_CONVERSATION,
-    IS_DESTROYABLE, IS_IN_AOE, IS_IN_TRIGGER, IS_LOCATION_SAFE, IS_OBJECT_HOSTILE, PRINT_INTEGER, SET_AOE_FLAGS,
-    SET_DESTROYABLE, SET_FACING_OBJECT, SET_FACING_POSITION, SET_LOCAL_ITEM_PROPERTY, SET_LOCAL_LOCATION,
-    SET_LOCAL_PLAYER, SET_LOCAL_RESOURCE, SET_LOCATION_AREA, SET_LOCATION_FACING, SET_LOCATION_ORIENTATION,
-    SET_LOCATION_POSITION, SET_NAME, SET_OBJECT_ACTIVE, SET_ORIENTATION, SET_PLACEABLE_ACTION_RESULT,
-    SET_PLACEABLE_STATE, SET_PLOT_ACTION_COOLDOWN, SET_PLOT_ACTION_COUNT, SET_PLOT_ACTION_SET, SET_PLOT_ACTION_STATE,
-    SET_PLOT_ACTIONS_ENABLED, SET_POSITION, SET_TAG, SET_TRAP_DETECTED, UT_GET_NEAREST_OBJECT_BY_TAG,
+    GET_NAME_STRREF, GET_PLACEABLE_ACTION, GET_PLACEABLE_AUTO_REMOVE_KEY, GET_PLACEABLE_BASE_TYPE,
+    GET_PLACEABLE_KEY_REQUIRED, GET_PLACEABLE_KEY_TAG, GET_PLACEABLE_PICK_LOCK_LEVEL, GET_PLACEABLE_POPUP_TEXT,
+    GET_PLACEABLE_STATE, GET_PLACEABLE_TREASURE_CATEGORY, GET_PLACEABLE_TREASURE_RANK, GET_TRAP_DETECTION_DIFFICULTY,
+    GET_TRAP_DISARM_DIFFICULTY, HAS_CONVERSATION, PRINT_INTEGER, SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_STATE,
+    SET_TRAP_DETECTED,
 };
 
 use crate::scripting::commands::Functions;
@@ -508,76 +496,6 @@ impl World {
                 self.set_active(id, true);
             }
         }
-    }
-}
-
-/// The arguments the object, place and space functions take (script.ldf).
-pub(crate) fn handles(command: u16) -> bool {
-    // A 0 in FIELDS is no function (0 is PrintInteger).
-    if command == PRINT_INTEGER {
-        return false;
-    }
-    if FIELDS.iter().any(|f| f.0 == command) || TEXTS.iter().any(|t| t.0 == command) {
-        return true;
-    }
-    if FIELDS.iter().any(|f| f.1 == command) {
-        return true;
-    }
-    match command {
-        DIALOG_IS_AMBIENT | GET_PC_SPEAKER | GET_CONVERSATION_ENTRY_PARAMETER => true, // DialogIsAmbient, GetPCSpeaker, GetConversationEntryParameter
-        IS_DESTROYABLE
-        | DEPRECATED_GET_MAX_HEALTH
-        | GET_ORIENTATION
-        | GET_ORIENTATION_FROM_LOCATION
-        | GET_SAFE_LOCATION
-        | GET_VISUAL_EFFECT_LOCATION
-        | GET_CREATURES_IN_AOE
-        | GET_PLACEABLE_BASE_TYPE
-        | CLEAR_AMBIENT_DIALOGS => true, // IsDestroyable, ..., ClearAmbientDialogs
-        GET_PLOT_ACTION_STATE
-        | GET_PLOT_ACTION_COUNT
-        | SET_PLOT_ACTION_SET
-        | SET_PLOT_ACTIONS_ENABLED
-        | GET_PLOT_GUID => true, // GetPlotActionState, ..., GetPlotGUID
-        GET_TEAM
-        | IS_OBJECT_HOSTILE
-        | DESTROY_OBJECT
-        | GET_OBJECTS_IN_AREA
-        | SET_NAME
-        | SET_TAG
-        | SET_ORIENTATION
-        | GET_ANGLE_BETWEEN_OBJECTS
-        | SET_FACING_POSITION => true, // GetTeam, ..., SetFacingPosition
-        SET_LOCATION_POSITION
-        | SET_LOCATION_FACING
-        | GET_MELEE_RING_POSITION
-        | CHECK_LINE_OF_SIGHT_OBJECT
-        | IS_IN_TRIGGER
-        | IS_IN_AOE
-        | DO_AREA_TRANSITION
-        | SET_PLOT_ACTION_STATE
-        | SET_PLOT_ACTION_COUNT => true, // SetLocationPosition, ..., SetPlotActionCount
-        GET_PLOT_SUMMARY | GET_PLOT_FLAG_REWARD_ID | GET_LOCAL_RESOURCE | GET_M2DA_ROWS => true, // GetPlotSummary, ..., GetM2DARows
-        SET_DESTROYABLE => true,                                                                 // SetDestroyable
-        GET_AOE_FLAGS => true,                                                                   // GetAOEFlags
-        SET_AOE_FLAGS => true,                                                                   // SetAOEFlags
-        IS_LOCATION_SAFE => true,                                                                // IsLocationSafe
-        SET_LOCATION_AREA | SET_LOCATION_ORIENTATION | CHECK_LINE_OF_SIGHT_VECTOR => true, // SetLocationArea, ..., CheckLineOfSightVector
-        GET_LOCAL_LOCATION | GET_LOCAL_PLAYER | GET_LOCAL_ITEM_PROPERTY => true, // GetLocalLocation, Player; ItemProperty, the exe's null slot
-        SET_LOCAL_LOCATION | SET_LOCAL_PLAYER | SET_LOCAL_ITEM_PROPERTY => true, // SetLocalLocation, Player; ItemProperty, the exe's null slot
-        UT_GET_NEAREST_OBJECT_BY_TAG
-        | SET_POSITION
-        | SET_FACING_OBJECT
-        | BEGIN_CONVERSATION
-        | SET_LOCAL_RESOURCE
-        | GET_M2DA_ROW_ID_FROM_ROW_INDEX
-        | GET_HASHED_M2DA_INT => true, // UT_GetNearestObjectByTag, ..., GetHashedM2DAInt
-        SET_OBJECT_ACTIVE | SET_PLACEABLE_ACTION_RESULT => true, // SetObjectActive, SetPlaceableActionResult
-        GET_CLUSTER_CENTER | SET_PLOT_ACTION_COOLDOWN => true,   // GetClusterCenter, SetPlotActionCooldown
-        CREATE_OBJECT => true,                                   // CreateObject
-        GET_OBJECTS_IN_SHAPE => true,                            // GetObjectsInShape
-        FILTER_OBJECTS_IN_SHAPE => true,                         // FilterObjectsInShape
-        _ => false,
     }
 }
 

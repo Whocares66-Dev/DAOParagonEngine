@@ -6,14 +6,14 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 
 impl Functions<'_> {
     // DialogIsAmbient (0x0065DC00): the client app's +0x214, which the conversation's last action or condition set.
-    pub(super) fn dialog_is_ambient(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn dialog_is_ambient(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.world.conversation_globals.ambient.into()));
         Ok(())
     }
 
     // GetConversationEntryParameter (0x0065DBD0): the client app's +0x210, the last action's or condition's
     // ScriptParameter.
-    pub(super) fn get_conversation_entry_parameter(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_conversation_entry_parameter(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.world.conversation_globals.parameter));
         Ok(())
     }
@@ -25,7 +25,7 @@ impl Functions<'_> {
     // 0x00A31E70's fourth argument): one run with none, as Deprecated_ExecuteScript of a target
     // not found (0x00653E99) and a cutscene's end script (0x006925DC) are, OBJECT_SELF invalid
     // in Paragon, answers OBJECT_INVALID (the -1 at 0x00661870).
-    pub(super) fn get_pc_speaker(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_pc_speaker(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Object(if m.caller == OBJECT_INVALID {
             OBJECT_INVALID
         } else {
@@ -35,7 +35,7 @@ impl Functions<'_> {
     }
 
     // BeginConversation 0x0065D9A0: handler (DAOLib dev/script_commands)
-    pub(super) fn begin_conversation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
+    pub(crate) fn begin_conversation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // BeginConversation(oInitiator, oTarget, rDialogFile): the name cut at its first '.', the initiator the
         // controlled creature where it is the target; a target missing, inactive or dead asks nothing and answers 0
         // (`crate::conversation::begin_conversation_initiator`). Else asked of the host, which plays the target's
@@ -67,7 +67,7 @@ impl Functions<'_> {
     }
 
     // ClearAmbientDialogs 0x006510F0: handler (DAOLib dev/script_commands)
-    pub(super) fn clear_ambient_dialogs(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn clear_ambient_dialogs(&mut self, m: &mut Machine) -> Result<(), String> {
         // `ScriptCommand::CLEARAMBIENTDIALOGS` (0x006510F0): the manager's `Clear(id, id == -1, 1)` (after the pop's success test at 0x00651115, call at 0x00651129), its barks the
         // host's (`World::bark_clears`), then 1.
         let id = m.pop_object()?;

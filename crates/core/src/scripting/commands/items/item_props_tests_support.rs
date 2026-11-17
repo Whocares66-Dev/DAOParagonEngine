@@ -7,6 +7,7 @@ pub(crate) mod tests {
     use crate::math::Vec3;
     use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::GET_ITEM_PROPERTY_POWER;
+    use crate::scripting::machine::Host;
     use crate::scripting::machine::Machine;
     use crate::scripting::value::Value;
     use crate::world::World;
@@ -105,7 +106,7 @@ pub(crate) mod tests {
         m.push(Value::Int(sub_items));
         m.push(Value::Int(id));
         m.push(Value::Object(item));
-        f.item_property_function(&mut m, GET_ITEM_PROPERTY_POWER).unwrap();
+        f.call(&mut m, GET_ITEM_PROPERTY_POWER, 0).unwrap();
         m.pop_int().unwrap()
     }
 

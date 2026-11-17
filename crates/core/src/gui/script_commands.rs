@@ -3,33 +3,10 @@
 use super::{GUI_HIGHLIGHTS, GameMode};
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
-    ACTIVATE_SOUND_BY_TAG, ADD_GENERAL_SCOREBOARD_ENTRY, BEGIN_SLIDESHOW, BEGIN_TRAINING_STEP, BUY_DOWNLOAD,
-    CHAR_GEN_CLEAR_ABILITY_LIST, CLOSE_PRIMARY_WORLD_MAP, CLOSE_QUEST_GROUP, CREATE_POOL, DEBUG_CONSOLE_COMMAND,
-    DEBUG_SEND_RAW_INPUT_EVENT, DEBUG_SET_CURSOR_POSITION, DEBUG_SPAWN_SCRIPT_DEBUGGER, DISPLAY_FLOATY_MESSAGE,
-    DISPLAY_PORTRAIT_MESSAGE, DISPLAY_STATUS_MESSAGE, DO_AUTO_SAVE, ENABLE_WEAPON_TRAIL, FB_SET_EFFECT_ENABLED,
-    FB_SET_EFFECT_RESOURCE, GET_ACHIEVEMENT_COUNT_BY_ID, GET_AUTO_LEVEL_UP, GET_AUTO_PAUSE_COMBAT_STATUS,
-    GET_CAN_LEVEL_UP, GET_DEBUG_HELPERS_ENABLED, GET_GAME_PLOT_ASSIST, GET_GRAPHICS_DETAIL_LEVEL, GET_HAS_ACHIEVEMENT,
-    GET_HAS_ACHIEVEMENT_BY_ID, GET_MAP_PATCH_STATE, GET_MAP_PIN_STATE, GET_MAX_LEVEL, GET_ONLINE_STATISTIC,
-    GET_PARTY_PICKER_GUI_STATUS, GET_PLATFORM, GET_PLAY_TIME, GET_PLAYER_MAP_PATCH, GET_PLAYER_MAP_PIN,
-    GET_PRC_ENABLED, GET_QUICKSLOT, GET_SHOW_SPECIAL_MOVE_FLOATIES, GET_STRING_BY_STRING_ID, GET_TIME,
-    HIGHLIGHT_GUI_ELEMENT, INCREMENT_ACHIEVEMENT_COUNT_BY_ID, IS_PRC, IS_PRC_AVAILABLE, LINK_AREA_MINI_MAPS,
-    LOAD_CUTSCENE, LOCK_QUICKSLOT_BAR, LOG_STORY_EVENT, OPEN_FADE_MAP, OPEN_INVENTORY, OPEN_ITEM_UPGRADE_GUI,
-    OPEN_JOURNAL_PRC_TAB, OPEN_PRIMARY_WORLD_MAP, OPEN_STORE, PLAY_CUTSCENE, PLAY_MOVIE, PLAY_MUSIC, PLAY_SOUND,
-    PLAY_SOUND_OBJECT, PLAY_SOUND_SET, PRELOAD_CHAR_GEN, READ_INI_ENTRY, REMOVE_QUEST, RESET_ATMOSPHERE,
-    REVEAL_CURRENT_MAP, SAVE_GAME_POST_CAMPAIGN, SCREENSHOT, SEND_ONLINE_SCREEN_SHOT, SEND_ONLINE_TELEMETRY,
-    SEND_TO_RUN_DATABASE, SET_ATMOSPHERE, SET_ATMOSPHERE_RGB, SET_AUTO_LEVEL_UP, SET_CAN_LEVEL_UP,
-    SET_CHAMPIONSHIP_SCOREBOARD_ENTRY, SET_CHEAT_USED_FLAG, SET_DEATH_HINT, SET_GAME_COMPLETION_PERCENTAGE,
-    SET_GAME_MODE, SET_LOAD_HINT, SET_LOAD_IMAGE, SET_LOC_NAME, SET_LOOK_AT_ENABLED, SET_MAP_PATCH_STATE,
-    SET_MAP_PIN_STATE, SET_MUSIC_INTENSITY, SET_MUSIC_VOLUME_STATE_BY_TAG, SET_PARTY_PICKER_GUI_STATUS,
-    SET_PARTY_PICKER_STAGE, SET_PHYSICS_CONTROLLER, SET_QUICKSLOT, SET_QUICKSLOT_BAR, SET_SOUND_SET, SET_STORY_PLOT,
-    SET_TOURNAMENT_SCOREBOARD_ENTRY, SET_TRAINING_MODE, SET_WORLD_MAP_GUI_STATUS, SET_WORLD_MAP_LOCATION_LOC_NAME,
-    SET_WORLD_MAP_LOCATION_STATUS, SET_WORLD_MAP_PLAYER_LOCATION, SET_WORLD_MAP_PRIMARY, SET_WORLD_MAP_SECONDARY,
-    SET_ZOOM_LEVEL, SHOW_ALL_CODEX_ENTRIES, SHOW_AREA_UNLOCKED_NOTIFICATION, SHOW_CHAMPIONSHIP_SCOREBOARD_GUI,
-    SHOW_CHANTERS_GUI, SHOW_CRAFTING_GUI, SHOW_DEATH_SCREEN, SHOW_FLOATY_ICON, SHOW_GENERAL_SCOREBOARD_GUI,
-    SHOW_PARTY_PICKER_GUI, SHOW_POPUP, SHOW_SPEC_UNLOCKED_NOTIFICATION, SHOW_START_MENU,
-    SHOW_TOURNAMENT_SCOREBOARD_GUI, SHOW_TUTORIAL, START_CHAR_GEN, STOP_MUSIC, STOP_SOUND, STOP_SOUND_OBJECT,
-    TAKE_SCREENSHOT, TOGGLE_GAME_PAUSE, UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID, UPDATE_ONLINE_STATISTIC,
-    WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER, WORLD_MAP_START_TRAVELLING,
+    DEBUG_SEND_RAW_INPUT_EVENT, DEBUG_SET_CURSOR_POSITION, DEBUG_SPAWN_SCRIPT_DEBUGGER, OPEN_JOURNAL_PRC_TAB,
+    PLAY_CUTSCENE, PRELOAD_CHAR_GEN, SCREENSHOT, SEND_ONLINE_SCREEN_SHOT, SEND_ONLINE_TELEMETRY, SEND_TO_RUN_DATABASE,
+    SET_LOAD_IMAGE, SHOW_ALL_CODEX_ENTRIES, SHOW_CHAMPIONSHIP_SCOREBOARD_GUI, SHOW_GENERAL_SCOREBOARD_GUI,
+    SHOW_TOURNAMENT_SCOREBOARD_GUI, TAKE_SCREENSHOT, UPDATE_ONLINE_STATISTIC,
 };
 use crate::scripting::machine::Machine;
 use crate::world::state::object::ObjectType;
@@ -176,12 +153,9 @@ pub(crate) const NOTHING_YET: &[(u16, u8)] = &[
     (TAKE_SCREENSHOT, 5),      // TakeScreenshot: the achievement screenshots
     (SCREENSHOT, 3),           // Screenshot (0x0064E7B0): pops its arguments, takes none
     (SEND_TO_RUN_DATABASE, 1), // SendToRunDatabase: the game's telemetry
-    (SET_LOAD_HINT, 2),        // SetLoadHint: kept in `load_hint` (the arguments are popped there, before this list)
-    (SET_ATMOSPHERE_RGB, 4),   // SetAtmosphereRGB: its parameter checked (interface_function)
     // PreloadCharGen 0x00651770: calls the backend preload (0x007C0480) and pops nothing; a resource warm-up, no state.
-    (PRELOAD_CHAR_GEN, 0),            // PreloadCharGen: no character generation yet
-    (CHAR_GEN_CLEAR_ABILITY_LIST, 2), // CharGen_ClearAbilityList: done in interface_function
-    (SET_LOAD_IMAGE, 1),              // SetLoadImage: no loading screen
+    (PRELOAD_CHAR_GEN, 0), // PreloadCharGen: no character generation yet
+    (SET_LOAD_IMAGE, 1),   // SetLoadImage: no loading screen
     // ShowAllCodexEntries 0x006658B0 (ForScript_ShowAllCodexEntries 0x00760250: every plot of a codex type, each of its flags set TRUE by SetPlotFlag with no script): a debug command; a census of every .ncs of the install finds no script that calls command 619, so it
     // stays a no-op (the ledger's not-needed rows, 0x006658B0 and 0x00760250).
     (SHOW_ALL_CODEX_ENTRIES, 0), // ShowAllCodexEntries: no codex yet
@@ -205,15 +179,6 @@ pub(crate) const NOTHING_YET: &[(u16, u8)] = &[
 /// named in the log (the screens are the host's, which shows them and tells `gui_opened`; ShowChantersGUI also builds
 /// the board, chanters.rs).
 pub(crate) const GUIS: &[(u16, u8, &str)] = &[
-    (OPEN_INVENTORY, 3, "inventory"),           // OpenInventory
-    (SHOW_CHANTERS_GUI, 1, "chanter's board"),  // ShowChantersGUI
-    (SHOW_CRAFTING_GUI, 1, "crafting"),         // ShowCraftingGUI
-    (OPEN_ITEM_UPGRADE_GUI, 0, "item upgrade"), // OpenItemUpgradeGUI
-    (SHOW_START_MENU, 1, "start menu"),         // ShowStartMenu
-    (PLAY_MOVIE, 1, "movie"),                   // PlayMovie
-    (BEGIN_SLIDESHOW, 1, "slideshow"),          // BeginSlideshow
-    // LoadCutscene 0x0066D230 (the GUI table pops its six arguments; the cutscene itself is cutscene.rs and the host).
-    (LOAD_CUTSCENE, 6, "cutscene"), // LoadCutscene
     // PlayCutscene 0x00651240: pops one object and does nothing else.
     (PLAY_CUTSCENE, 1, "cutscene played"), // PlayCutscene
     // ShowGeneralScoreboardGUI 0x00663030 (scene 0x18), 0x006630D0 championship (0x19), 0x00663170 tournament (0x1A): GUI mode 3, paused, GUI_OPENED.
@@ -372,114 +337,6 @@ impl Functions<'_> {
 pub(crate) fn play_or_stop_music(m: &mut Machine) -> Result<(), String> {
     m.pop_string()?; // StackPopString, CALL 0x00A2F4C0 at 0x0065D01A
     Ok(())
-}
-
-/// The arguments the interface and meta functions take (script.ldf).
-pub(crate) fn handles(command: u16) -> bool {
-    if NOTHING_YET.iter().any(|n| n.0 == command) {
-        return true;
-    }
-    if GUIS.iter().any(|g| g.0 == command) {
-        return true;
-    }
-    match command {
-        SAVE_GAME_POST_CAMPAIGN => true, // SaveGamePostCampaign (registered in InitializeCommands 0x00675210)
-        GET_MAX_LEVEL
-        | GET_PARTY_PICKER_GUI_STATUS
-        | DO_AUTO_SAVE
-        | SHOW_PARTY_PICKER_GUI
-        | OPEN_PRIMARY_WORLD_MAP
-        | OPEN_FADE_MAP
-        | CLOSE_PRIMARY_WORLD_MAP
-        | WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER
-        | SET_CHEAT_USED_FLAG
-        | GET_TIME
-        | GET_PLAY_TIME
-        | GET_DEBUG_HELPERS_ENABLED
-        | GET_GRAPHICS_DETAIL_LEVEL
-        | GET_AUTO_PAUSE_COMBAT_STATUS
-        | GET_SHOW_SPECIAL_MOVE_FLOATIES
-        | GET_GAME_PLOT_ASSIST
-        | IS_PRC_AVAILABLE
-        | GET_PLATFORM
-        | RESET_ATMOSPHERE
-        | REVEAL_CURRENT_MAP => true,
-        // StartCharGen
-        START_CHAR_GEN => true,
-        // OpenStore, StopSound, PlaySoundObject, StopSoundObject, SetMusicIntensity, SetZoomLevel
-        OPEN_STORE | STOP_SOUND | PLAY_SOUND_OBJECT | STOP_SOUND_OBJECT | SET_MUSIC_INTENSITY | SHOW_DEATH_SCREEN
-        | SET_ZOOM_LEVEL => true,
-        // PlaySound, SetMusicVolumeStateByTag, SetPartyPickerStage
-        PLAY_SOUND | SET_MUSIC_VOLUME_STATE_BY_TAG | SET_PARTY_PICKER_STAGE | SET_DEATH_HINT => true,
-        SET_SOUND_SET => true,  // SetSoundSet
-        PLAY_SOUND_SET => true, // PlaySoundSet
-        GET_STRING_BY_STRING_ID
-        | DEBUG_CONSOLE_COMMAND
-        | SET_GAME_MODE
-        | SET_TRAINING_MODE
-        | SET_STORY_PLOT
-        | GET_CAN_LEVEL_UP
-        | GET_AUTO_LEVEL_UP
-        | SET_PARTY_PICKER_GUI_STATUS
-        | GET_MAP_PIN_STATE
-        | SET_WORLD_MAP_PRIMARY
-        | SET_WORLD_MAP_SECONDARY
-        | SET_WORLD_MAP_GUI_STATUS
-        | UNLOCK_ACHIEVEMENT_BY_ID
-        | GET_HAS_ACHIEVEMENT_BY_ID
-        | UNLOCK_ACHIEVEMENT
-        | GET_HAS_ACHIEVEMENT
-        | SET_GAME_COMPLETION_PERCENTAGE
-        | TOGGLE_GAME_PAUSE
-        | GET_PRC_ENABLED
-        | SHOW_TUTORIAL
-        | GET_MAP_PATCH_STATE
-        | GET_ACHIEVEMENT_COUNT_BY_ID
-        | BUY_DOWNLOAD
-        | CLOSE_QUEST_GROUP
-        | REMOVE_QUEST
-        | LOG_STORY_EVENT
-        | PLAY_MUSIC
-        | STOP_MUSIC
-        | SHOW_SPEC_UNLOCKED_NOTIFICATION => true,
-        ENABLE_WEAPON_TRAIL
-        | READ_INI_ENTRY
-        | DISPLAY_STATUS_MESSAGE
-        | SET_CAN_LEVEL_UP
-        | SET_AUTO_LEVEL_UP
-        | SET_MAP_PIN_STATE
-        | SET_WORLD_MAP_PLAYER_LOCATION
-        | INCREMENT_ACHIEVEMENT_COUNT_BY_ID
-        | SET_LOC_NAME
-        | ACTIVATE_SOUND_BY_TAG
-        | LINK_AREA_MINI_MAPS
-        | CREATE_POOL
-        | GET_QUICKSLOT
-        | SET_MAP_PATCH_STATE
-        | SET_WORLD_MAP_LOCATION_LOC_NAME
-        | GET_ONLINE_STATISTIC
-        | IS_PRC
-        | SET_QUICKSLOT_BAR
-        | LOCK_QUICKSLOT_BAR
-        | SET_PHYSICS_CONTROLLER
-        | SET_LOOK_AT_ENABLED
-        | SET_ATMOSPHERE
-        | HIGHLIGHT_GUI_ELEMENT
-        | FB_SET_EFFECT_ENABLED
-        | SHOW_AREA_UNLOCKED_NOTIFICATION => true,
-        DISPLAY_PORTRAIT_MESSAGE
-        | SET_WORLD_MAP_LOCATION_STATUS
-        | GET_PLAYER_MAP_PATCH
-        | GET_PLAYER_MAP_PIN
-        | WORLD_MAP_START_TRAVELLING
-        | BEGIN_TRAINING_STEP
-        | FB_SET_EFFECT_RESOURCE => true,
-        SET_QUICKSLOT | SET_CHAMPIONSHIP_SCOREBOARD_ENTRY | SET_TOURNAMENT_SCOREBOARD_ENTRY => true,
-        SHOW_FLOATY_ICON => true, // ShowFloatyIcon
-        DISPLAY_FLOATY_MESSAGE | SHOW_POPUP => true,
-        ADD_GENERAL_SCOREBOARD_ENTRY => true,
-        _ => false,
-    }
 }
 
 /// The atmosphere commands (`ScriptCommand::SETATMOSPHERE` 0x00664A10, `SETATMOSPHERE_RGB` 0x00664D60, `RESETATMOSPHERE`

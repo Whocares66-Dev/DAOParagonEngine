@@ -54,6 +54,7 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
+    use crate::scripting::machine::Host;
 
     use crate::game::effects::DURATION_EQUIPPED;
     use crate::scripting::commands::Functions;
@@ -180,7 +181,7 @@ mod tests {
         m.push(Value::Int(power));
         m.push(Value::Int(id));
         m.push(Value::Object(item));
-        f.item_property_function(&mut m, ADD_ITEM_PROPERTY).unwrap();
+        f.call(&mut m, ADD_ITEM_PROPERTY, 0).unwrap();
     }
 
     /// `ADDITEMPROPERTY` 0x00665290 on an item with no wearer: `CCItem::AddProperty` (0x00665357) appends the id and its
@@ -302,7 +303,7 @@ mod tests {
         let mut m = Machine::default();
         m.push(Value::Int(id));
         m.push(Value::Object(item));
-        f.item_property_function(&mut m, REMOVE_ITEM_PROPERTY).unwrap();
+        f.call(&mut m, REMOVE_ITEM_PROPERTY, 0).unwrap();
     }
 
     /// `REMOVEITEMPROPERTY` 0x00665370 on an item with no wearer: `CCItem::RemoveProperty` (0x006653FF) takes the first
@@ -506,7 +507,7 @@ mod tests {
         m.push(Value::Int(0));
         m.push(Value::Int(13));
         m.push(Value::Object(item));
-        f.item_property_function(&mut m, GET_ITEM_PROPERTY_POWER).unwrap();
+        f.call(&mut m, GET_ITEM_PROPERTY_POWER, 0).unwrap();
         assert_eq!(m.pop_int().unwrap(), 2);
         assert!(m.pop().is_err());
     }
@@ -518,7 +519,7 @@ mod tests {
         let mut m = Machine::default();
         m.push(Value::Int(sub_items));
         m.push(Value::Object(item));
-        f.item_property_function(&mut m, GET_ITEM_PROPERTIES).unwrap();
+        f.call(&mut m, GET_ITEM_PROPERTIES, 0).unwrap();
         match m.pop().unwrap() {
             Value::Array(0x40, ids) => ids.to_vec().iter().map(|v| v.int().unwrap()).collect(),
             v => panic!("an int array wanted, {v:?} found"),

@@ -9,14 +9,14 @@ use crate::scripting::value::Value;
 
 impl Functions<'_> {
     // abs 0x0064EB80: (x ^ x>>31) - x>>31, so abs(i32::MIN) wraps.
-    pub(super) fn abs(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn abs(&mut self, m: &mut Machine) -> Result<(), String> {
         let i = m.pop_int()?;
         m.push(Value::Int(i.wrapping_abs()));
         Ok(())
     }
 
     /// The handler of `27..=LOG | SQRT | FEET_TO_METERS | YARDS_TO_METERS`.
-    pub(super) fn fabs(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    pub(crate) fn fabs(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let f = m.pop_float()?;
         // fabs 0x0064EBD0, cos 0x0064EC30, sin 0x0064EC90, tan 0x0064ECF0, acos 0x0064ED50 (radians, no
         // conversion); asin 0x0064EDB0 and atan 0x0064EE20 take the argument times pi/180 (k, 0x00AF14C0, though
@@ -68,7 +68,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn pow(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn pow(&mut self, m: &mut Machine) -> Result<(), String> {
         let f = m.pop_float()?;
         let e = m.pop_float()?;
         // pow 0x0064EF00: a zero base to a negative exponent is 0.0, not infinity; the rest is the CRT's.
@@ -85,7 +85,7 @@ impl Functions<'_> {
     }
 
     // GetDistanceBetweenLocations 0x00655B70: the 3D distance when both areas' ids are equal, else -1.0.
-    pub(super) fn get_distance_between_locations(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_distance_between_locations(&mut self, m: &mut Machine) -> Result<(), String> {
         let a = self.pop_location(m)?;
         let b = self.pop_location(m)?;
         let d = a.position.distance(b.position);
@@ -94,20 +94,20 @@ impl Functions<'_> {
     }
 
     // IsVectorEmpty 0x0064F010: each component exactly 0.0, no tolerance.
-    pub(super) fn is_vector_empty(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn is_vector_empty(&mut self, m: &mut Machine) -> Result<(), String> {
         let v = m.pop_vector()?;
         m.push(Value::Int((v == Vec3::ZERO).into()));
         Ok(())
     }
 
     // GetVectorMagnitude 0x0064F120.
-    pub(super) fn get_vector_magnitude(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_vector_magnitude(&mut self, m: &mut Machine) -> Result<(), String> {
         let v = m.pop_vector()?;
         m.push(Value::Float(v.length()));
         Ok(())
     }
 
-    pub(super) fn get_vector_normalize(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_vector_normalize(&mut self, m: &mut Machine) -> Result<(), String> {
         let v = m.pop_vector()?;
         // GetVectorNormalize 0x0064F1B0 normalizes only when x, y and z are ALL non-zero (the exe's test is
         // `!= 0` on each, so (3, 4, 0) answers the zero vector); the normalize is 0x00451A30.
@@ -119,7 +119,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn angle_to_vector(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn angle_to_vector(&mut self, m: &mut Machine) -> Result<(), String> {
         // AngleToVector 0x0064F260: a' = -angle * k (degrees), the vector (sin a', cos a', 0): 0 degrees is +Y
         // and 90 is -X, counter-clockwise.
         // The product is stored to a float before `FSINCOS` (`FSTP dword ptr` at 0x0064F2B4), so the angle is rounded to f32.
@@ -128,7 +128,7 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(super) fn vector_to_angle(&mut self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn vector_to_angle(&mut self, m: &mut Machine) -> Result<(), String> {
         let v = m.pop_vector()?;
         // VectorToAngle 0x0064F310: `Vector3::ToAngle` (CALL 0x004EE570 at 0x0064F362) of the normalized vector
         // (CALL 0x00451A30 at 0x0064F350), 0 degrees being +Y; the range is (-180, 180], not 0..360.
