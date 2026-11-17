@@ -271,3 +271,137 @@ pub fn object_name_by_id(names: &[(u32, String)], args: &str) -> String {
         .find(|(m, _)| *m == id)
         .map_or_else(String::new, |(_, name)| name.clone())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::contract_tests::{party, send, set_entry, tables};
+    use super::super::party_tactics::PartyTactics;
+    use super::{attribute, member_count, object_name_by_id, question, set_attribute};
+    use crate::gui::panels::crafting::ItemDisplay;
+    use crate::scripting::commands::Functions;
+
+    /// The questions' arguments as the exe reads them: `ListTacticActions` and `ListTacticAbilities` read the creature, the
+    /// target and the base in turn, a read that finds no number ending the reading (0x00714E20, 0x00714FD0);
+    /// `ListTacticConditions` splits at the first space, with none both halves the whole (0x00714AF0); the others `atoi`.
+    #[test]
+    fn the_questions_read_their_arguments_as_the_exe_does() {
+        let (mut w, _, a, _) = party();
+        w.get_mut(a).unwrap().abilities.add_ability(50);
+        let data = tables();
+        let ask = |args: &str| question(&w, &data, "ListTacticActions", args).unwrap().0;
+        let cases: &[(&str, String, Vec<i32>)] = &[
+            ("creature, Self, base 1", format!("{a} 1 1"), vec![4]),
+            ("an enemy", format!("{a} 3"), vec![2, 4]),
+            ("no target read: target 0 has no type", format!("{a} x 3"), vec![]),
+            ("no creature read", "x 3 1".into(), vec![]),
+        ];
+        for (case, args, offered) in cases {
+            assert_eq!(&ask(args), offered, "{case}");
+        }
+        assert_eq!(
+            question(&w, &data, "ListTacticConditions", "1").unwrap().0,
+            [10],
+            "1 is base and target"
+        );
+        assert_eq!(
+            question(&w, &data, "ListTacticBaseConditions", "3abc").unwrap().0,
+            [1, 4]
+        );
+        assert_eq!(question(&w, &data, "Another", ""), None);
+    }
+
+    /// The attributes as the movie reads them: bools 0 or 1, the preset's kind as its number, the lists' member counts, a
+    /// row's item "none" as 4294967295; a write of the item as text that does not parse leaves it.
+    #[test]
+    fn the_movie_reads_and_writes_the_attributes() {
+        let (mut w, _, a, _) = party();
+        set_entry(&mut w, a, 1, [1, 3, 10, 2, 0]);
+        let read = |w: &crate::world::World, rest: &[&str]| attribute(PartyTactics::of(w, a).unwrap(), rest);
+        let cases: &[(&[&str], &str)] = &[
+            (&["Enabled"], "1"),
+            (&["Dirty"], "0"),
+            (&["PresetType"], "1"),
+            (&["NumCustomSlots"], "3"),
+            (&["TacticsList", "0", "Command"], "2"),
+            (&["TacticsList", "0", "CommandItem"], "4294967295"),
+            (&["TacticsList", "0", "ItemName"], ""),
+        ];
+        for (rest, text) in cases {
+            assert_eq!(read(&w, rest).as_deref(), Some(*text), "{rest:?}");
+        }
+        assert_eq!(read(&w, &["TacticsList", "9", "Command"]), None);
+        assert!(set_attribute(&mut w, a, &["TacticsList", "0", "CommandItem"], "55"));
+        assert!(set_attribute(&mut w, a, &["TacticsList", "0", "CommandItem"], ""));
+        assert_eq!(read(&w, &["TacticsList", "0", "CommandItem"]).as_deref(), Some("55"));
+        assert!(set_attribute(&mut w, a, &["Enabled"], "0"));
+        assert_eq!(read(&w, &["Enabled"]).as_deref(), Some("0"));
+        assert!(!set_attribute(&mut w, a, &["Unknown"], "1"));
+        let path = format!("{}.TacticsList", super::TOKEN);
+        assert_eq!(member_count(PartyTactics::of(&w, a), &path), Some(4));
+        assert_eq!(member_count(None, &path), Some(0));
+    }
+
+    /// `ValidateAction` (0x007B0170) takes a command the row may no longer hold off it, the item with it; a valid one stays.
+    #[test]
+    fn validate_action_drops_a_command_the_row_may_not_hold() {
+        let (mut w, _, a, _) = party();
+        set_entry(&mut w, a, 1, [1, 3, 10, 2, 0]);
+        assert!(send(&mut w, a, "ValidateAction 0"));
+        assert_eq!(PartyTactics::of(&w, a).unwrap().row(1).unwrap().command(), 2);
+        assert!(set_attribute(&mut w, a, &["TacticsList", "0", "Target"], "1"));
+        assert!(set_attribute(&mut w, a, &["TacticsList", "0", "CommandItem"], "8"));
+        assert!(send(&mut w, a, "ValidateAction 0"));
+        let r = PartyTactics::of(&w, a).unwrap().row(1).unwrap();
+        assert_eq!((r.command(), r.command_param(), r.item()), (0, 0, None));
+        assert!(send(&mut w, a, "ValidateAction 9"), "a row past the end is handled");
+    }
+
+    /// `RefreshTacticsData` with its flag shows a Use Item row with no item by its saved resref's template
+    /// (0x007ACDF0, `ReadDisplay` 0x007532E0); without the flag it is left.
+    #[test]
+    fn a_saved_use_item_row_is_shown_by_its_template_with_the_flag() {
+        let (mut w, _, a, _) = party();
+        let mut saved = PartyTactics::of(&w, a).unwrap().record();
+        saved.rows[0].command = 7;
+        saved.rows[0].item_resref = "gen_im_potion".into();
+        PartyTactics::restore(&mut w, a, &saved);
+        let mut shown = |resref: &str, out: &mut ItemDisplay| {
+            out.name = format!("name of {resref}");
+            out.icon = "icon".into();
+        };
+        let text = format!("{}.RefreshTacticsData", super::TOKEN);
+        for (flag, name) in [("0", ""), ("1", "name of gen_im_potion")] {
+            super::message(&mut Functions::new(&mut w), a, &format!("{text} {flag}"), &mut shown);
+            let t = PartyTactics::of(&w, a).unwrap();
+            assert_eq!(
+                attribute(t, &["TacticsList", "0", "ItemName"]).as_deref(),
+                Some(name),
+                "flag {flag}"
+            );
+        }
+    }
+
+    /// `SetBehaviour` (0x007AD120) sets the creature's property 18; a message that is not the tactics' is not taken.
+    #[test]
+    fn set_behaviour_sets_property_18_and_other_messages_are_not_taken() {
+        let (mut w, _, a, _) = party();
+        assert!(send(&mut w, a, "SetBehaviour 2"));
+        assert_eq!(crate::world::properties::property_total(&w, a, 18), 2.0);
+        let mut none = |_: &str, _: &mut ItemDisplay| {};
+        assert!(!super::message(
+            &mut Functions::new(&mut w),
+            a,
+            "GUI.SelectedChar.EquipItem 3",
+            &mut none
+        ));
+    }
+
+    /// `GetObjectNameByID` (0x007160B0): the name of the object of that id, blank for none or no number (0xFFFFFFFF).
+    #[test]
+    fn an_object_is_named_by_its_id() {
+        let names = [(5, "Alistair".to_string())];
+        for (args, name) in [("5", "Alistair"), (" 5x", "Alistair"), ("6", ""), ("", ""), ("-1", "")] {
+            assert_eq!(object_name_by_id(&names, args), name, "{args:?}");
+        }
+    }
+}

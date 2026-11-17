@@ -102,14 +102,14 @@ fn joining_puts_a_creature_in_the_pool_and_the_active_party() {
     ] {
         let (mut w, _) = hero_alone();
         let c = stranger(&mut w, "c");
-        w.get_mut(c).unwrap().creature.num_tactics = 9;
         set_state(&mut w, c, number);
         assert!(pool(&w).contains(&c) && members(&w).contains(&c), "{number}");
         assert_eq!(record(&w, c).copied(), Some(FollowerInfo::new(state)));
         assert_eq!(w.pack_of(c), w.party(), "the party's inventory is its");
         assert_eq!(
-            w.get(c).unwrap().creature.num_tactics,
-            crate::game::combat::tactics::TACTICS_AT_FIRST
+            crate::ai::tactics::party_tactics::PartyTactics::of(&w, c),
+            Some(&crate::ai::tactics::party_tactics::PartyTactics::new(c)),
+            "new tactics"
         );
         assert_eq!(ask(&mut w, GET_FOLLOWER_STATE, c), number);
         assert_eq!(ask(&mut w, IS_FOLLOWER, c), 1);
@@ -160,15 +160,14 @@ fn benching_keeps_a_creature_in_the_pool_out_of_the_active_party() {
 fn leaving_takes_a_creature_out_of_the_pool_and_the_active_party() {
     let (mut w, _) = hero_alone();
     let c = follower(&mut w, "c", ACTIVE);
-    w.get_mut(c).unwrap().creature.num_tactics = 9;
     set_state(&mut w, c, 0);
     assert!(!members(&w).contains(&c) && !pool(&w).contains(&c));
     assert_eq!(record(&w, c), None);
     assert_eq!(ask(&mut w, GET_FOLLOWER_STATE, c), 0);
     assert_eq!(w.pack_of(c), c);
-    assert_eq!(
-        w.get(c).unwrap().creature.num_tactics,
-        crate::game::combat::tactics::TACTICS_AT_FIRST
+    assert!(
+        crate::ai::tactics::party_tactics::PartyTactics::of(&w, c).is_none(),
+        "its tactics go"
     );
 }
 

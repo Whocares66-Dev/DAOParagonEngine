@@ -45,8 +45,6 @@ mod combat_tests {
     use crate::game::combat::melee_ring::melee_ring_spot;
     use crate::math::Vec3;
     use crate::scripting::commands::Functions;
-    use crate::scripting::commands::names::ADD_TACTIC_PRESET_ID;
-    use crate::scripting::commands::names::SET_TACTIC_PRESET_ID;
     use crate::test_support::call;
     use crate::test_support::creature;
     use crate::test_support::set_health;
@@ -61,56 +59,6 @@ mod combat_tests {
         /// Fixture: an id no object has.
         const NO_CREATURE: u32 = 9999;
         assert!(melee_ring_spot(&mut Functions::new(&mut w), NO_CREATURE, target, true, &|_| Some(0.0)).is_none());
-    }
-
-    /// `ForScript_SetTacticPresetID` (0x007ADB40): it stores the preset index and type (0x007ADCB4) and writes no dirty flag (+0xE4): a
-    /// creature whose tactics were changed since the last load stays dirty.
-    #[test]
-    fn set_tactic_preset_id_0x007adb40_leaves_the_dirty_flag_as_it_was() {
-        use crate::scripting::value::Value::Int;
-        let (mut w, area) = world();
-        let hero = w.hero();
-        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        crate::game::party::membership::set_follower_state(&mut w, c, 1);
-        call(
-            &mut w,
-            hero,
-            ADD_TACTIC_PRESET_ID,
-            &[crate::scripting::value::Value::Object(c), Int(7)],
-        );
-        w.get_mut(c).unwrap().creature.tactic_dirty = true;
-        call(
-            &mut w,
-            hero,
-            SET_TACTIC_PRESET_ID,
-            &[crate::scripting::value::Value::Object(c), Int(7)],
-        );
-        let data = &w.get(c).unwrap().creature;
-        assert_eq!(data.tactic_preset_type, 2);
-        assert!(data.tactic_dirty, "no write to +0xE4");
-    }
-
-    /// `PartyTactics` ctor 0x007B1120 (0x007B1247: Dirty built as 0) and `PartyTactics::Load` 0x007AFBF0 (0x007AFDE0: the saved
-    /// custom lists fill the three slots the object has): a new party member's tactics are not dirty, and a save's custom lists
-    /// neither add slots nor remove them.
-    #[test]
-    fn party_tactics_ctor_0x007b1247_is_clean_and_load_0x007afde0_keeps_three_custom_slots() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        crate::game::party::membership::set_follower_state(&mut w, c, 1);
-        let fresh = crate::game::combat::tactics::tactics_of(&w, c).expect("a follower has tactics");
-        assert!(!fresh.dirty, "Dirty 0 at 0x007B1247");
-        assert_eq!(fresh.custom.len(), 3);
-        for lists in [0, 2, 5] {
-            let mut t = fresh.clone();
-            t.custom = vec![Vec::new(); lists];
-            assert!(crate::game::combat::tactics::restore_tactics(&mut w, c, t));
-            assert_eq!(
-                crate::game::combat::tactics::tactics_of(&w, c).unwrap().custom.len(),
-                3,
-                "{lists} saved lists"
-            );
-        }
     }
 
     /// `ScriptCommand::SETMAXHEALTH` 0x0065A330 on a creature is `CCCreature::SetHealth` 0x006AB5B0: the health property's own `SetCurrent`

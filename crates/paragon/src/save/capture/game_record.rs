@@ -844,6 +844,8 @@ mod tests {
         };
         world.add_command(hero, walking);
         world.start_next(hero, None);
+        // The hero joins the pool at a new game, which gives it its tactics (`EnsurePartyTactics` 0x006A9030).
+        paragon_core::ai::tactics::party_tactics::PartyTactics::ensure(&mut world, hero);
         let tactics = crate::save::savecommand::tactics_of(&world, hero).expect("the hero has tactics");
         let tactics = daolib_sys::save::SavedTactics {
             enabled: false,

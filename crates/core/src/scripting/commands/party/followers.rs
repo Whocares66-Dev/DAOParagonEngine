@@ -284,8 +284,6 @@ mod tests {
     use crate::game::party::membership::members;
     use crate::game::party::membership::set_follower_state;
     use crate::game::party::membership::{ACTIVE, get_party, in_party, pool};
-    use crate::game::party::party_ai::party_ai;
-    use crate::game::party::party_ai::set_party_ai;
     use crate::game::party::selection::{controlled, set_selection};
     use crate::game::party::tests_support::approval_of;
     use crate::game::party::tests_support::approving;
@@ -307,7 +305,6 @@ mod tests {
     use crate::scripting::commands::names::IS_TACTIC_ENABLED;
     use crate::scripting::commands::names::SET_GROUP_ID;
     use crate::scripting::commands::names::SET_NUM_TACTICS;
-    use crate::scripting::commands::names::SET_TACTIC_ENTRY;
     use crate::scripting::commands::names::{
         ADD_NON_PARTY_FOLLOWER, ADD_TO_PARTY, ADJUST_FOLLOWER_APPROVAL, END_HEARTBEAT, GET_AUTO_LEVEL_FOLLOWERS,
         GET_FOLLOW_PARTY_LEADER, GET_FOLLOWER_APPROVAL, GET_FOLLOWER_SUB_STATE, GET_FOLLOWER_WOULD_BE_LOCATION,
@@ -1027,12 +1024,14 @@ mod tests {
         let hero = w.hero();
         let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(AVAILABLE)]);
-        set_party_ai(&mut w, f, false);
+        crate::ai::tactics::party_tactics::PartyTactics::of_mut(&mut w, f)
+            .unwrap()
+            .set_party_ai(false);
         let state = follower_state(&w, f);
         for _ in 0..2 {
             assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(0)]);
         }
-        assert!(!party_ai(&w, f));
+        assert!(!crate::ai::tactics::party_tactics::PartyTactics::of(&w, f).is_some_and(|t| t.party_ai()));
         assert_eq!(follower_state(&w, f), state);
         assert!(in_pool(&w, f));
     }
@@ -1649,27 +1648,25 @@ mod tests {
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(1)]);
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(stranger)]), [I(0)]);
         call(&mut w, hero, SET_NUM_TACTICS, &[O(f), I(3), I(0)]);
-        // A row is enabled only with a target, a condition and a command.
-        call(
-            &mut w,
-            hero,
-            SET_TACTIC_ENTRY,
-            &[O(f), I(1), I(1), I(1), I(2), I(3), I(0)],
-        );
-        call(
-            &mut w,
-            hero,
-            SET_TACTIC_ENTRY,
-            &[O(f), I(2), I(1), I(1), I(0), I(3), I(0)],
-        );
+        // A row is in use only with a target, a condition and a command (written as the screen writes them: the scripts'
+        // write needs the tables).
+        for (row, values) in [("0", ["1", "2", "3"]), ("1", ["1", "0", "3"])] {
+            for (field, value) in ["Target", "Condition", "Command"].into_iter().zip(values) {
+                crate::ai::tactics::screen::set_attribute(&mut w, f, &["TacticsList", row, field], value);
+            }
+        }
         assert_eq!(call(&mut w, hero, IS_TACTIC_ENABLED, &[O(f), I(1)]), [I(1)]);
         assert_eq!(call(&mut w, hero, IS_TACTIC_ENABLED, &[O(f), I(2)]), [I(0)]);
         // Off: no tactics counted, the rows kept.
-        set_party_ai(&mut w, f, false);
+        crate::ai::tactics::party_tactics::PartyTactics::of_mut(&mut w, f)
+            .unwrap()
+            .set_party_ai(false);
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(0)]);
         assert_eq!(call(&mut w, hero, GET_NUM_TACTICS, &[O(f)]), [I(0)]);
         assert_eq!(call(&mut w, hero, IS_TACTIC_ENABLED, &[O(f), I(1)]), [I(1)]);
-        set_party_ai(&mut w, f, true);
+        crate::ai::tactics::party_tactics::PartyTactics::of_mut(&mut w, f)
+            .unwrap()
+            .set_party_ai(true);
         assert_eq!(call(&mut w, hero, GET_NUM_TACTICS, &[O(f)]), [I(3)]);
         // #34: one outside the pool has no tactics: 0 rows, nothing kept.
         call(&mut w, hero, SET_NUM_TACTICS, &[O(stranger), I(5), I(0)]);

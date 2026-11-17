@@ -338,3 +338,128 @@ impl TacticsTable {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::contract_tests::{item_data, party, tables};
+    use super::super::row::NamedFollower;
+    use super::Offers;
+    use crate::math::Vec3;
+    use crate::world::state::object::ObjectType;
+
+    /// `IsCommandValid` (0x007B0040): a command offered is valid whatever its parameter; one not offered is valid only as
+    /// Use Ability with an ability offered for its parameter, or as Use Item with an item given and the parameter among
+    /// the items offered (an ability id compared with item ids, as the exe compares them).
+    #[test]
+    fn a_command_is_valid_when_offered_or_by_the_ability_or_item_it_names() {
+        let (mut w, _, a, _) = party();
+        w.get_mut(a).unwrap().abilities.add_ability(50);
+        let party_pack = w.party();
+        let item = w.add(ObjectType::Item, "p", "p", party_pack, Vec3::ZERO);
+        w.get_mut(item).unwrap().item = Some(item_data(party_pack, 60));
+        w.get_mut(party_pack).unwrap().inventory.push(item);
+        let data = tables().int(1, "TargetType", 60, 4).int(1, "ShowInTactics", 60, 1);
+        let offers = Offers::new(&w, &data);
+        // Target 9 has no row: no command is offered for it, so only the fall-backs can make a command valid.
+        let cases: &[(&str, i32, i32, i32, i32, Option<u32>, bool)] = &[
+            ("attack, offered for an enemy", 3, 1, 2, 999, None, true),
+            ("attack, not offered for Self", 1, 1, 2, 0, None, false),
+            ("Use Ability offered: any parameter", 1, 1, 4, 999, None, true),
+            (
+                "Use Ability not offered, the parameter an ability offered",
+                9,
+                1,
+                4,
+                50,
+                None,
+                true,
+            ),
+            (
+                "Use Ability not offered, an ability it has not",
+                9,
+                1,
+                4,
+                51,
+                None,
+                false,
+            ),
+            (
+                "Use Item offered for an enemy (ability 60's bit 4)",
+                3,
+                1,
+                7,
+                0,
+                None,
+                true,
+            ),
+            ("Use Item not offered, no item given", 9, 1, 7, item as i32, None, false),
+            (
+                "Use Item not offered, no item for the target",
+                9,
+                1,
+                7,
+                item as i32,
+                Some(item),
+                false,
+            ),
+            ("a mode with none", 1, 1, 5, 0, None, false),
+        ];
+        for &(case, target, base, command, param, given, valid) in cases {
+            assert_eq!(
+                offers.command_valid(a, target, base, command, param, given),
+                valid,
+                "{case}"
+            );
+        }
+    }
+
+    /// `ListItems` (0x007AF6C0): an item whose ability is 0 is passed over before its row is read; a shown ability with the
+    /// target's bit (`TargetTypeToAbilityTargetBit` 0x007AC000: Self 1, Enemy 4, any other 2) lists the item.
+    #[test]
+    fn the_party_items_offered_are_those_whose_ability_fits_the_target() {
+        let (mut w, _, _, _) = party();
+        let pack = w.party();
+        let item = |w: &mut crate::world::World, ability| {
+            let i = w.add(ObjectType::Item, "i", "i", pack, Vec3::ZERO);
+            w.get_mut(i).unwrap().item = Some(item_data(pack, ability));
+            w.get_mut(pack).unwrap().inventory.push(i);
+            i
+        };
+        let none = item(&mut w, 0);
+        let enemy_only = item(&mut w, 60);
+        let data = tables()
+            .int(1, "TargetType", 60, 4)
+            .int(1, "ShowInTactics", 60, 1)
+            .ids(1, &[60]);
+        let offers = Offers::new(&w, &data);
+        assert_eq!(offers.items(3), [enemy_only]);
+        assert_eq!(offers.items(1), Vec::<u32>::new());
+        assert_eq!(offers.items(2), Vec::<u32>::new());
+        assert!(!offers.items(3).contains(&none));
+    }
+
+    /// `ListCommands` (0x007AFE80): a command whose cells do not all read is passed over; a `UseType` other than 0, 2 and 4
+    /// is never offered; a target whose `Type` is 0 has none.
+    #[test]
+    fn a_command_needs_every_cell_and_a_known_use() {
+        let (w, _, a, _) = party();
+        let data = tables()
+            .int(141, "FollowerAI", 8, 1)
+            .int(141, "ValidForTarget", 8, 4)
+            .int(141, "FollowerAI", 19, 1)
+            .int(141, "ValidForTarget", 19, 4)
+            .int(141, "UseType", 19, 3)
+            .int(141, "UseItem", 19, 0)
+            .int(140, "FollowerAI", 7, 1)
+            .int(140, "Type", 7, 0)
+            .ids(141, &[2, 8, 19]);
+        let offers = Offers::new(&w, &data);
+        assert_eq!(
+            offers.commands(a, 3, 0),
+            [2],
+            "8 lacks UseType and UseItem, 19's use is unknown"
+        );
+        assert_eq!(offers.commands(a, 7, 0), Vec::<i32>::new());
+        assert_eq!(offers.targets(a)[0], (3, NamedFollower::NoFollower));
+    }
+}

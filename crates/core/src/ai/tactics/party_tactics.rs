@@ -407,3 +407,95 @@ fn copy_preset_fields(from: &[TacticRow], to: &mut [TacticRow]) {
         to.take_preset_fields(from);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::contract_tests::{party, set_entry};
+    use super::super::saved::TacticsRecord;
+    use super::{CUSTOM_SLOTS, PartyTactics, PresetKind, ROWS_AT_FIRST};
+    use crate::scripting::commands::Functions;
+
+    /// A new object (0x007B1120): the AI on, four new rows, no preset ids, three custom slots of four rows, from custom
+    /// slot 0, not edited (0x007B1247).
+    #[test]
+    fn a_new_object_is_on_with_four_rows_from_custom_slot_0() {
+        let t = PartyTactics::new(7);
+        assert!(t.party_ai() && !t.edited());
+        assert_eq!((t.rows().len(), t.custom_slots().len()), (ROWS_AT_FIRST, CUSTOM_SLOTS));
+        assert!(t.custom_slots().iter().all(|s| s.len() == ROWS_AT_FIRST));
+        assert_eq!(
+            (t.preset(), t.preset_index(), t.preset_ids()),
+            (PresetKind::Custom, 0, &[][..])
+        );
+    }
+
+    /// `SetPresetId` (0x007ADB40) takes the first place of an id and leaves whether the rows were edited as it was; the
+    /// preset id then reads 0 while edited (0x007ADAB0), and its place past the list reads 0 too.
+    #[test]
+    fn a_predefined_preset_takes_the_first_place_and_leaves_edited_alone() {
+        let (mut w, _, a, _) = party();
+        let t = PartyTactics::of_mut(&mut w, a).unwrap();
+        for id in [4, 9, 4] {
+            t.add_preset_id(id);
+        }
+        assert_eq!(t.preset_ids(), [4, 9], "added once");
+        t.mark_edited();
+        PartyTactics::load_predefined(&mut Functions::new(&mut w), a, 9);
+        let t = PartyTactics::of(&w, a).unwrap();
+        assert_eq!(
+            (t.preset(), t.preset_index(), t.edited(), t.preset_id()),
+            (PresetKind::Predefined, 1, true, 0)
+        );
+        let mut t = t.clone();
+        t.load(&TacticsRecord {
+            preset_kind: 2,
+            preset_index: 5,
+            preset_ids: vec![4],
+            party_ai: true,
+            ..TacticsRecord::default()
+        });
+        assert_eq!(t.preset_id(), 0, "a place past the list");
+    }
+
+    /// `Load` (0x007AFBF0, 0x007AFDE0): only as many custom slots are read as the object has; whatever the save holds, it
+    /// keeps three. `CopyEntryValues` (0x007AE160) copies only between lists of one length: a slot saved short is not
+    /// loaded over the rows.
+    #[test]
+    fn a_load_keeps_three_slots_and_a_short_slot_does_not_load() {
+        for saved_slots in [0, 2, 5] {
+            let mut t = PartyTactics::new(1);
+            t.load(&TacticsRecord {
+                custom_slots: vec![Vec::new(); saved_slots],
+                rows: PartyTactics::new(1).record().rows,
+                ..TacticsRecord::default()
+            });
+            assert_eq!(t.custom_slots().len(), CUSTOM_SLOTS, "{saved_slots} saved slots");
+        }
+        let (mut w, _, a, _) = party();
+        set_entry(&mut w, a, 1, [1, 3, 10, 2, 0]);
+        let t = PartyTactics::of_mut(&mut w, a).unwrap();
+        let mut short = t.record();
+        short.custom_slots[0].truncate(1);
+        t.load(&short);
+        assert!(t.load_custom(0), "the slot exists");
+        assert_eq!(t.row(1).unwrap().command(), 2, "rows of another length are not copied");
+    }
+
+    /// The screen's switch-off (0x007AE4B0, any other kind) resets every row, keeping its follower words, then turns it
+    /// off.
+    #[test]
+    fn switching_off_resets_the_rows_and_keeps_their_followers() {
+        let (mut w, _, a, b) = party();
+        assert!(super::super::screen::set_attribute(
+            &mut w,
+            a,
+            &["TacticsList", "0", "ConditionID"],
+            &b.to_string()
+        ));
+        let t = PartyTactics::of_mut(&mut w, a).unwrap();
+        t.switch_off();
+        let r = t.row(1).unwrap();
+        assert!(!r.enabled() && !t.party_ai());
+        assert_eq!(r.condition_follower(), super::super::row::NamedFollower::Follower(b));
+    }
+}
