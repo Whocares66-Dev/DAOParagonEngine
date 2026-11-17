@@ -32,7 +32,9 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
         // Its room and that room's seen state (0 never, 1 in view, 2 seen before) and darkness, as Eluvian's creatures
         // tool gives them (rooms.rs); `shown` is false for one the room visibility culls.
         let room = ground.as_ref().and_then(|g| g.room_of(script, id));
-        let seen = room.and_then(|r| rooms.state_of(r));
+        let seen = room
+            .and_then(|r| rooms.state_of(r))
+            .map(paragon_core::world::rooms::RoomSeen::number);
         if let (Some(c), Some(r)) = (near, radius)
             && o.position
                 .xy()

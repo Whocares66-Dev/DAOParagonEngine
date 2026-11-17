@@ -227,7 +227,7 @@ impl paragon_core::gui::floaty::Frame for Frame<'_> {
         self.ground?.room_of(self.w, object).filter(|r| *r != -1)
     }
 
-    fn room_state(&self, room: i32) -> Option<u8> {
+    fn room_state(&self, room: i32) -> Option<paragon_core::world::rooms::RoomSeen> {
         self.rooms.state_of(room)
     }
 

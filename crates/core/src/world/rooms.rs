@@ -10,14 +10,46 @@ use std::collections::{HashMap, HashSet};
 pub const ROOM_1: &str = "room_id_1";
 pub const ROOM_2: &str = "room_id_2";
 
-pub const NEVER_SEEN: u8 = 0;
-pub const IN_VIEW: u8 = 1;
-pub const SEEN_BEFORE: u8 = 2;
+/// A room's seen state for its area (`CRoom` +0x100, set by `CRoom::SetSeen` 0x005D2210 from `CCArea::RoomsSeen`
+/// 0x006886F0): what the party has of it. A placeable keeps its rooms' state as the number (`CCPlaceable` +0x6E4,
+/// [`ROOM_SEEN_STATE`]): 0 never seen, 1 in view, 2 seen before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RoomSeen {
+    /// Never seen by the party: hidden, fading to black.
+    #[default]
+    NeverSeen,
+    /// Seen from a room a party member stands in now: lit.
+    InView,
+    /// Seen before and out of view now: shown, dimmed.
+    SeenBefore,
+}
 
-/// `CCPlaceable::IsRoomInView` (0x0074CA70), a placeable's slot 0x1A4: its rooms' state (+0x6E4) is [`IN_VIEW`]. A room
+impl RoomSeen {
+    /// The state as a placeable keeps it (+0x6E4).
+    pub fn number(self) -> i32 {
+        match self {
+            RoomSeen::NeverSeen => 0,
+            RoomSeen::InView => 1,
+            RoomSeen::SeenBefore => 2,
+        }
+    }
+
+    /// The state a placeable's number names; never seen for any other.
+    pub fn of_number(n: i32) -> RoomSeen {
+        match n {
+            1 => RoomSeen::InView,
+            2 => RoomSeen::SeenBefore,
+            _ => RoomSeen::NeverSeen,
+        }
+    }
+}
+
+use RoomSeen::{InView, NeverSeen, SeenBefore};
+
+/// `CCPlaceable::IsRoomInView` (0x0074CA70), a placeable's slot 0x1A4: its rooms' state (+0x6E4) is [`InView`]. A room
 /// seen before but out of view now is not.
-pub fn is_room_in_view(state: u8) -> bool {
-    state == IN_VIEW
+pub fn is_room_in_view(state: RoomSeen) -> bool {
+    state == InView
 }
 
 /// The script object state key of a placeable's rooms' state (`CCPlaceable` +0x6E4), which its update stores each frame
@@ -25,12 +57,11 @@ pub fn is_room_in_view(state: u8) -> bool {
 /// [`crate::world::objects::placeables::placeable_ai_update`]).
 pub const ROOM_SEEN_STATE: &str = "room_seen_state";
 
-/// A placeable's rooms' state (+0x6E4) as its last update stored it: [`NEVER_SEEN`] before its first.
-pub fn room_seen_state(o: &Object) -> u8 {
+/// A placeable's rooms' state (+0x6E4) as its last update stored it: [`NeverSeen`] before its first.
+pub fn room_seen_state(o: &Object) -> RoomSeen {
     o.state
         .get(ROOM_SEEN_STATE)
-        .and_then(|s| u8::try_from(*s).ok())
-        .unwrap_or(NEVER_SEEN)
+        .map_or(NeverSeen, |&n| RoomSeen::of_number(n))
 }
 
 /// A placeable's slot 0x1A4 (`IsRoomInView` 0x0074CA70, [`is_room_in_view`]) of the state its update stored
@@ -71,7 +102,7 @@ impl SineFade {
     /// to the target it already had. Its length (+0x330) is [`FADE_SECONDS`], or 0 when `immediate` (the caller's flag, or
     /// the game mode loading, 9, at 0x005D21A4): then the level is the target at once and `Advance` never moves it
     /// (0x005D21DE), which an elapsed at the length stands for here. The room's darkness (+0x364) is the level.
-    pub fn start_darkness_fade(&mut self, seen: u8, immediate: bool) {
+    pub fn start_darkness_fade(&mut self, seen: RoomSeen, immediate: bool) {
         let to = dark_target(Some(seen));
         *self = Self {
             from: self.level,
@@ -105,10 +136,10 @@ pub fn room_shown(darkness: f32) -> bool {
 }
 
 /// A room's darkness it fades toward by its state: black never seen, [`DARK_SEEN_BEFORE`] seen before, none in view.
-pub fn dark_target(state: Option<u8>) -> f32 {
+pub fn dark_target(state: Option<RoomSeen>) -> f32 {
     match state {
-        Some(NEVER_SEEN) => 1.0,
-        Some(SEEN_BEFORE) => DARK_SEEN_BEFORE,
+        Some(NeverSeen) => 1.0,
+        Some(SeenBefore) => DARK_SEEN_BEFORE,
         _ => 0.0,
     }
 }
@@ -305,8 +336,8 @@ pub struct RoomVisibility {
     pub connects: HashMap<i32, Vec<i32>>,
     /// Area +0x460.
     pub seen_list: Vec<i32>,
-    /// Each room's state: [`NEVER_SEEN`], [`IN_VIEW`], [`SEEN_BEFORE`].
-    pub state: HashMap<i32, u8>,
+    /// Each room's state: [`NeverSeen`], [`InView`], [`SeenBefore`].
+    pub state: HashMap<i32, RoomSeen>,
     /// Each room's darkness now.
     pub dark: HashMap<i32, SineFade>,
     pub last_party: Vec<i32>,
@@ -351,7 +382,7 @@ impl RoomVisibility {
     }
 
     /// A room's state, none where the area has no rooms hidden.
-    pub fn state_of(&self, room: i32) -> Option<u8> {
+    pub fn state_of(&self, room: i32) -> Option<RoomSeen> {
         self.engaged.then(|| self.state.get(&room).copied()).flatten()
     }
 
@@ -384,7 +415,7 @@ impl RoomVisibility {
     pub fn suspend_rooms_for_cutscene(&mut self) {
         let rooms: Vec<i32> = self.sees.keys().copied().collect();
         for room in rooms {
-            self.state.insert(room, IN_VIEW);
+            self.state.insert(room, InView);
             self.dark.insert(room, SineFade::settled(0.0));
         }
         self.dirty = true;
@@ -444,11 +475,11 @@ impl RoomVisibility {
             let rooms: Vec<i32> = self.sees.keys().copied().collect();
             for room in rooms {
                 let state = if view.contains(&room) {
-                    IN_VIEW
+                    InView
                 } else if self.seen_list.contains(&room) {
-                    SEEN_BEFORE
+                    SeenBefore
                 } else {
-                    NEVER_SEEN
+                    NeverSeen
                 };
                 self.state.insert(room, state);
                 self.dark
@@ -477,7 +508,7 @@ impl RoomVisibility {
     /// #169: Castle Cousland's main hall door, cast into the unseen hall, was neither drawn nor clickable from the corridor);
     /// any other object by the room its place casts into (`room_of`, asked only then).
     pub fn unseen(&self, rooms: Option<(i32, i32)>, room_of: impl FnOnce() -> Option<i32>) -> bool {
-        let never = |room: i32| self.state.get(&room) == Some(&NEVER_SEEN);
+        let never = |room: i32| self.state.get(&room) == Some(&NeverSeen);
         match rooms {
             Some((a, b)) => never(a) && never(b),
             None => room_of().is_some_and(never),
@@ -583,14 +614,14 @@ mod tests {
     /// 0x0074CA70: `CMP [ECX+0x6E4], 1 / SETZ AL`, true for the state in view.
     #[test]
     fn ccplaceable_is_room_in_view_0x0074ca70_in_view_is_true() {
-        assert!(is_room_in_view(IN_VIEW));
+        assert!(is_room_in_view(InView));
     }
 
     /// Every other state is false: never seen, and seen before but out of view now.
     #[test]
     fn ccplaceable_is_room_in_view_0x0074ca70_other_states_are_false() {
-        assert!(!is_room_in_view(NEVER_SEEN));
-        assert!(!is_room_in_view(SEEN_BEFORE));
+        assert!(!is_room_in_view(NeverSeen));
+        assert!(!is_room_in_view(SeenBefore));
     }
 
     /// A room the area holds as seen before, read through `state_of` in an engaged area, is not in view; one in view is.
@@ -600,8 +631,8 @@ mod tests {
             engaged: true,
             ..Default::default()
         };
-        vis.state.insert(3, SEEN_BEFORE);
-        vis.state.insert(4, IN_VIEW);
+        vis.state.insert(3, SeenBefore);
+        vis.state.insert(4, InView);
         assert_eq!(vis.state_of(3).map(is_room_in_view), Some(false));
         assert_eq!(vis.state_of(4).map(is_room_in_view), Some(true));
     }
@@ -629,11 +660,11 @@ mod tests {
         let mut vis = RoomVisibility::default();
         vis.sees.insert(ROOM, vec![]);
         assert!(vis.suspended_for_cut(true));
-        assert_eq!(vis.state.get(&ROOM), Some(&IN_VIEW));
+        assert_eq!(vis.state.get(&ROOM), Some(&InView));
         // A state set while suspended is not put back each frame: the suspend ran once.
-        vis.state.insert(ROOM, NEVER_SEEN);
+        vis.state.insert(ROOM, NeverSeen);
         assert!(vis.suspended_for_cut(true));
-        assert_eq!(vis.state.get(&ROOM), Some(&NEVER_SEEN));
+        assert_eq!(vis.state.get(&ROOM), Some(&NeverSeen));
         assert!(!vis.suspended_for_cut(false));
         assert!(vis.dirty, "the resume works the rooms out again");
     }
@@ -648,14 +679,14 @@ mod tests {
         for room in ROOMS {
             vis.sees.insert(room, vec![]);
         }
-        vis.state.insert(ROOMS[0], NEVER_SEEN);
-        vis.state.insert(ROOMS[1], SEEN_BEFORE);
+        vis.state.insert(ROOMS[0], NeverSeen);
+        vis.state.insert(ROOMS[1], SeenBefore);
         vis.dark.insert(ROOMS[0], SineFade::settled(1.0));
         vis.hidden.insert(9);
         vis.dirty = false;
         vis.suspend_rooms_for_cutscene();
         for room in ROOMS {
-            assert_eq!(vis.state.get(&room), Some(&IN_VIEW), "room {room}");
+            assert_eq!(vis.state.get(&room), Some(&InView), "room {room}");
             assert_eq!(vis.dark.get(&room).map(|d| d.level), Some(0.0), "room {room}");
         }
         assert!(vis.hidden.is_empty());
@@ -675,7 +706,7 @@ mod tests {
         assert!(!vis.suspended_for_cut(false));
         let fade = vis.dark.get_mut(&ROOM).unwrap();
         assert_eq!(fade.level, 0.0);
-        fade.start_darkness_fade(NEVER_SEEN, false);
+        fade.start_darkness_fade(NeverSeen, false);
         assert_eq!(fade.from, 0.0);
         fade.advance(FADE_SECONDS / 2.0);
         assert!(fade.level > 0.0 && fade.level < 1.0);
@@ -701,14 +732,14 @@ mod tests {
         vis.sees.insert(1, vec![]);
         vis.sees.insert(2, vec![]);
         vis.seen_list = vec![1];
-        vis.state.insert(1, SEEN_BEFORE);
-        vis.state.insert(2, NEVER_SEEN);
+        vis.state.insert(1, SeenBefore);
+        vis.state.insert(2, NeverSeen);
         vis.dark.insert(1, SineFade::settled(0.7));
         vis.dark.insert(2, SineFade::settled(1.0));
         vis.hidden.insert(9);
         vis.suspend_rooms_for_cutscene();
         for room in [1, 2] {
-            assert_eq!(vis.state_of(room), Some(IN_VIEW));
+            assert_eq!(vis.state_of(room), Some(InView));
             assert_eq!(vis.dark_of(room), 0.0);
         }
         assert!(vis.hidden.is_empty());
@@ -734,7 +765,7 @@ mod tests {
         assert_eq!(vis.seen_list, vec![1, 2, 3]);
         assert_eq!(
             (vis.state[&1], vis.state[&2], vis.state[&3]),
-            (SEEN_BEFORE, SEEN_BEFORE, IN_VIEW)
+            (SeenBefore, SeenBefore, InView)
         );
         // A door's change sets +0x608: the rooms are worked out again for the same party.
         vis.note_doors(&[Door {
@@ -764,7 +795,7 @@ mod tests {
         assert!(!vis.dirty);
         assert_eq!(vis.rooms_seen(&[2], &[]), Some(vec![2]));
         assert_eq!(vis.last_party, vec![2]);
-        assert_eq!((vis.state[&1], vis.state[&2]), (SEEN_BEFORE, IN_VIEW));
+        assert_eq!((vis.state[&1], vis.state[&2]), (SeenBefore, InView));
         assert_eq!(vis.rooms_seen(&[2], &[]), None, "the new list is the one kept");
     }
 
@@ -781,10 +812,10 @@ mod tests {
     #[test]
     fn update_0x0068af30_an_unchanged_party_with_the_flag_clear_does_nothing() {
         let mut vis = two_rooms();
-        vis.state.insert(2, SEEN_BEFORE);
+        vis.state.insert(2, SeenBefore);
         let fade = vis.dark[&1];
         assert_eq!(vis.rooms_seen(&[1], &[]), None);
-        assert_eq!(vis.state[&2], SEEN_BEFORE);
+        assert_eq!(vis.state[&2], SeenBefore);
         let now = vis.dark[&1];
         assert_eq!(
             (now.from, now.to, now.elapsed, now.level),
@@ -817,10 +848,10 @@ mod tests {
     fn update_0x0068af30_a_cut_skips_the_rooms_and_its_end_works_them_out_again() {
         let mut vis = two_rooms();
         assert!(vis.suspended_for_cut(true), "skipped while the cut lasts");
-        assert_eq!(vis.state[&2], IN_VIEW, "the suspend's every room in view");
+        assert_eq!(vis.state[&2], InView, "the suspend's every room in view");
         assert!(!vis.suspended_for_cut(false));
         assert_eq!(vis.rooms_seen(&[1], &[]), Some(vec![1]));
-        assert_eq!((vis.state[&1], vis.state[&2]), (IN_VIEW, NEVER_SEEN));
+        assert_eq!((vis.state[&1], vis.state[&2]), (InView, NeverSeen));
     }
 
     /// 0x0068AFF5-0x0068B023: each room's fade advances by the frame's seconds, after RoomsSeen started it that frame.
@@ -878,7 +909,7 @@ mod tests {
         assert_eq!(vis.seen_list, vec![1]);
         assert!(!vis.state.contains_key(&9));
         assert!(!vis.seen_list.contains(&9));
-        assert_eq!(vis.state[&2], NEVER_SEEN);
+        assert_eq!(vis.state[&2], NeverSeen);
     }
 
     /// 0x0068881B-0x00688857: a room in a party room's visibility list (+0xB0) is in view only when
@@ -892,7 +923,7 @@ mod tests {
             blocks: true,
         }];
         assert_eq!(vis.rooms_seen(&[1, 2], &shut), Some(vec![1, 2, 4]));
-        assert_eq!(vis.state[&3], NEVER_SEEN);
+        assert_eq!(vis.state[&3], NeverSeen);
         // The door open: 3 is met first in 1's list.
         let open = [Door {
             pair: (1, 3),
@@ -934,7 +965,7 @@ mod tests {
         vis.rooms_seen(&[1], &[]);
         assert_eq!(
             (vis.state[&1], vis.state[&2], vis.state[&3]),
-            (IN_VIEW, NEVER_SEEN, SEEN_BEFORE)
+            (InView, NeverSeen, SeenBefore)
         );
     }
 
@@ -972,12 +1003,12 @@ mod tests {
         vis.rooms_seen(&[1], &[]);
         assert_eq!(
             (vis.state[&1], vis.state[&2], vis.state[&3]),
-            (IN_VIEW, NEVER_SEEN, NEVER_SEEN)
+            (InView, NeverSeen, NeverSeen)
         );
         vis.rooms_seen(&[2], &[]);
         assert_eq!(
             (vis.state[&1], vis.state[&2], vis.state[&3]),
-            (SEEN_BEFORE, IN_VIEW, NEVER_SEEN)
+            (SeenBefore, InView, NeverSeen)
         );
     }
 
@@ -1026,7 +1057,7 @@ mod tests {
         assert!(level > 0.0 && level < DARK_HIDDEN);
         vis.dirty = true;
         vis.rooms_seen(&[2], &[]);
-        assert_eq!(vis.state[&2], IN_VIEW);
+        assert_eq!(vis.state[&2], InView);
         let fade = vis.dark[&2];
         assert_eq!((fade.from, fade.to, fade.elapsed, fade.level), (level, 0.0, 0.0, level));
     }
@@ -1066,7 +1097,7 @@ mod tests {
     #[test]
     fn a_fade_retargeted_starts_again_from_its_level_and_ends_on_the_target() {
         let mut fade = SineFade::settled(1.0);
-        fade.start_darkness_fade(IN_VIEW, false);
+        fade.start_darkness_fade(InView, false);
         fade.advance(FADE_SECONDS / 2.0);
         assert!((fade.level - 0.5).abs() < 1e-6);
         fade.advance(FADE_SECONDS);
@@ -1080,20 +1111,20 @@ mod tests {
     #[test]
     fn start_darkness_fade_0x005d2150_starts_from_the_level_reached() {
         let mut fade = SineFade::settled(1.0);
-        fade.start_darkness_fade(IN_VIEW, false);
+        fade.start_darkness_fade(InView, false);
         fade.advance(FADE_SECONDS / 2.0);
         let level = fade.level;
-        fade.start_darkness_fade(SEEN_BEFORE, false);
+        fade.start_darkness_fade(SeenBefore, false);
         assert_eq!(fade.from, level);
     }
 
     /// 0x005D2167-0x005D217E: the target is 1 never seen (FLD1), 0.7 seen before (0xB58750), 0 in view.
     #[test]
     fn start_darkness_fade_0x005d2150_targets_by_the_seen_state() {
-        for (seen, to) in [(NEVER_SEEN, 1.0), (SEEN_BEFORE, DARK_SEEN_BEFORE), (IN_VIEW, 0.0)] {
+        for (seen, to) in [(NeverSeen, 1.0), (SeenBefore, DARK_SEEN_BEFORE), (InView, 0.0)] {
             let mut fade = SineFade::settled(0.5);
             fade.start_darkness_fade(seen, false);
-            assert_eq!(fade.to, to, "seen {seen}");
+            assert_eq!(fade.to, to, "seen {seen:?}");
         }
     }
 
@@ -1102,7 +1133,7 @@ mod tests {
     #[test]
     fn start_darkness_fade_0x005d2150_fades_over_its_length_when_not_immediate() {
         let mut fade = SineFade::settled(1.0);
-        fade.start_darkness_fade(IN_VIEW, false);
+        fade.start_darkness_fade(InView, false);
         assert_eq!((fade.level, fade.elapsed), (1.0, 0.0));
         fade.advance(FADE_SECONDS / 2.0);
         assert!(fade.level > 0.0 && fade.level < 1.0);
@@ -1115,7 +1146,7 @@ mod tests {
     #[test]
     fn start_darkness_fade_0x005d2150_immediate_sets_the_target_at_once() {
         let mut fade = SineFade::settled(1.0);
-        fade.start_darkness_fade(SEEN_BEFORE, true);
+        fade.start_darkness_fade(SeenBefore, true);
         assert_eq!(fade.level, DARK_SEEN_BEFORE);
         fade.advance(1.0);
         assert_eq!(fade.level, DARK_SEEN_BEFORE);
@@ -1175,7 +1206,7 @@ mod tests {
     #[test]
     fn update_darkness_advances_the_fade_by_the_frames_seconds() {
         let mut fade = SineFade::settled(0.0);
-        fade.start_darkness_fade(SEEN_BEFORE, false);
+        fade.start_darkness_fade(SeenBefore, false);
         fade.advance(FADE_SECONDS / 2.0);
         assert!((fade.level - DARK_SEEN_BEFORE / 2.0).abs() < 1e-6);
         fade.advance(FADE_SECONDS / 2.0);
@@ -1186,7 +1217,7 @@ mod tests {
     #[test]
     fn update_darkness_gives_the_room_its_fades_level() {
         let mut fade = SineFade::settled(0.0);
-        fade.start_darkness_fade(NEVER_SEEN, false);
+        fade.start_darkness_fade(NeverSeen, false);
         fade.advance(FADE_SECONDS / 2.0);
         assert!((fade.level - 0.5).abs() < 1e-6);
         assert!(room_shown(fade.level));
@@ -1207,12 +1238,12 @@ mod tests {
         assert!(room_shown(DARK_SEEN_BEFORE));
         assert!(room_shown(0.999));
         let mut fade = SineFade::settled(0.0);
-        fade.start_darkness_fade(NEVER_SEEN, false);
+        fade.start_darkness_fade(NeverSeen, false);
         fade.advance(FADE_SECONDS * 0.99);
         assert!(room_shown(fade.level), "still fading toward black");
         fade.advance(FADE_SECONDS);
         assert!(!room_shown(fade.level), "the fade ended at exactly 1");
-        fade.start_darkness_fade(IN_VIEW, false);
+        fade.start_darkness_fade(InView, false);
         fade.advance(0.01);
         assert!(room_shown(fade.level), "out of black from the first step");
     }
@@ -1247,21 +1278,21 @@ mod tests {
     #[test]
     fn show_0x005d2360_hides_only_at_exactly_fully_dark() {
         let mut fade = SineFade::settled(0.0);
-        fade.start_darkness_fade(NEVER_SEEN, false);
+        fade.start_darkness_fade(NeverSeen, false);
         fade.advance(FADE_SECONDS * 0.9);
         assert!(room_shown(fade.level));
         fade.advance(FADE_SECONDS);
         assert!(!room_shown(fade.level));
-        fade.start_darkness_fade(IN_VIEW, false);
+        fade.start_darkness_fade(InView, false);
         fade.advance(0.01);
         assert!(room_shown(fade.level));
     }
 
     #[test]
     fn a_room_fades_toward_black_unseen_dim_seen_before_and_clear_in_view() {
-        assert_eq!(dark_target(Some(NEVER_SEEN)), 1.0);
-        assert_eq!(dark_target(Some(SEEN_BEFORE)), DARK_SEEN_BEFORE);
-        assert_eq!(dark_target(Some(IN_VIEW)), 0.0);
+        assert_eq!(dark_target(Some(NeverSeen)), 1.0);
+        assert_eq!(dark_target(Some(SeenBefore)), DARK_SEEN_BEFORE);
+        assert_eq!(dark_target(Some(InView)), 0.0);
         assert_eq!(dark_target(None), 0.0);
     }
 

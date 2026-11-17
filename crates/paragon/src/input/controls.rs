@@ -707,7 +707,8 @@ fn cursor_pick_traced(
     // 2026-11-07) of the ground's point, as `Ground::room_at` has it (placeable shapes skipped, the room list, the layout chunk):
     // its room's seen state (+0x100) 0, never seen.
     let hidden_room = |at: [f32; 3]| {
-        collision.room_at(at).and_then(|r| scene.rooms.state_of(r)) == Some(paragon_core::world::rooms::NEVER_SEEN)
+        collision.room_at(at).and_then(|r| scene.rooms.state_of(r))
+            == Some(paragon_core::world::rooms::RoomSeen::NeverSeen)
     };
     let (skips, aim_target_type) = (scene.skips(w), w.input.aim.aim_target_type());
     pick(

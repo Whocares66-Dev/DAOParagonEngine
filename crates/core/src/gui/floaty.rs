@@ -758,9 +758,9 @@ pub trait Frame {
     fn room_level(&self) -> bool;
     /// The room an object stands in (+0x150); none where it has none.
     fn room_of(&self, object: u32) -> Option<i32>;
-    /// A room's state (its +0x100: [`crate::world::rooms::NEVER_SEEN`], `IN_VIEW` or `SEEN_BEFORE`); none where the area
+    /// A room's state (its +0x100: [`crate::world::rooms::RoomSeen::NeverSeen`], `InView` or `SeenBefore`); none where the area
     /// hides no rooms.
-    fn room_state(&self, room: i32) -> Option<u8>;
+    fn room_state(&self, room: i32) -> Option<crate::world::rooms::RoomSeen>;
     /// `World::IsRayClear` (0x00648DA0) with no radius: the ray between two places meets nothing under `mask`; false
     /// where there is no world to cast in (`g_clientExoApp` +0x10C null, 0x00764961).
     fn ray_clear(&self, from: Vec3, to: Vec3, mask: u32) -> bool;
@@ -3288,7 +3288,7 @@ mod tests {
         let (mut h, ids) = host(1);
         let c = ids[0];
         let hero = h.w.hero();
-        h.w.get_mut(hero).unwrap().area = 1;
+        h.w.put_in_area(hero, 1);
         h.w.layout_origin = Some(Vec3::ZERO);
         crate::test_support::set_health(&mut h.w, c, 5.0);
         h.w.get_mut(c).unwrap().creature.seen_by_party = true;
@@ -3438,7 +3438,7 @@ mod tests {
     fn update_interaction_markers_0x0070d340_a_gone_object_is_passed_over() {
         let (mut h, ids) = host(3);
         let hero = h.w.hero();
-        h.w.get_mut(hero).unwrap().area = 1;
+        h.w.put_in_area(hero, 1);
         h.w.layout_origin = Some(Vec3::ZERO);
         for &id in &ids {
             crate::test_support::set_health(&mut h.w, id, 5.0);
@@ -3875,7 +3875,7 @@ mod tests {
         /// The places `IsObjectOnScreen` refuses; every other is on the screen.
         off_screen: Vec<Vec3>,
         /// The rooms' states (+0x100) the test gives; a room without one has none.
-        room_states: HashMap<i32, u8>,
+        room_states: HashMap<i32, crate::world::rooms::RoomSeen>,
         /// Every ray cast is blocked.
         blocked: bool,
         /// The rays asked: from, to, mask.
@@ -3925,7 +3925,7 @@ mod tests {
         fn room_of(&self, object: u32) -> Option<i32> {
             self.rooms.get(&object).copied()
         }
-        fn room_state(&self, room: i32) -> Option<u8> {
+        fn room_state(&self, room: i32) -> Option<crate::world::rooms::RoomSeen> {
             self.room_states.get(&room).copied()
         }
         fn ray_clear(&self, from: Vec3, to: Vec3, mask: u32) -> bool {
@@ -3959,7 +3959,7 @@ mod tests {
             crate::scripting::value::OBJECT_INVALID,
             Vec3::ZERO,
         );
-        h.w.get_mut(hero).unwrap().area = area;
+        h.w.put_in_area(hero, area);
         h.w.layout_origin = Some(Vec3::ZERO);
         let c = h.w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         crate::world::objects::scene::set_visible(&mut h.w, c, true, 0.0, 0.0);
@@ -4682,18 +4682,18 @@ mod tests {
         assert_eq!(layer.pass(0.1, &scene).show_ids, [id]);
     }
 
-    /// 0x0076492F: an owner in a room not in view (+0x100 other than [`crate::world::rooms::IN_VIEW`]) is out of sight with no
+    /// 0x0076492F: an owner in a room not in view (+0x100 other than [`crate::world::rooms::RoomSeen::InView`]) is out of sight with no
     /// ray cast.
     #[test]
     fn update_0x00764820_a_room_not_in_view_gives_no_sight() {
-        use crate::world::rooms::{IN_VIEW, NEVER_SEEN, SEEN_BEFORE};
+        use crate::world::rooms::{RoomSeen::InView, RoomSeen::NeverSeen, RoomSeen::SeenBefore};
         let (mut h, ids) = host(1);
         h.rooms.insert(ids[0], 3);
         let at = Vec3::new(1.0, 2.0, 3.0);
-        for (state, sees) in [(NEVER_SEEN, false), (SEEN_BEFORE, false), (IN_VIEW, true)] {
+        for (state, sees) in [(NeverSeen, false), (SeenBefore, false), (InView, true)] {
             h.room_states.insert(3, state);
             h.rays.borrow_mut().clear();
-            assert_eq!(FrameScene(&h).in_sight(ids[0], at), sees, "state {state}");
+            assert_eq!(FrameScene(&h).in_sight(ids[0], at), sees, "state {state:?}");
             assert_eq!(
                 h.rays.borrow().len(),
                 usize::from(sees),
@@ -4706,7 +4706,7 @@ mod tests {
     /// 0x3024 decides.
     #[test]
     fn update_0x00764820_the_ray_from_the_camera_decides_sight() {
-        use crate::world::rooms::IN_VIEW;
+        use crate::world::rooms::RoomSeen::InView;
         let (mut h, ids) = host(1);
         let at = Vec3::new(1.0, 2.0, 3.0);
         assert!(FrameScene(&h).in_sight(ids[0], at), "no room, a clear ray");
@@ -4714,7 +4714,7 @@ mod tests {
         h.blocked = true;
         assert!(!FrameScene(&h).in_sight(ids[0], at), "no room, a blocked ray");
         h.rooms.insert(ids[0], 3);
-        h.room_states.insert(3, IN_VIEW);
+        h.room_states.insert(3, InView);
         assert!(!FrameScene(&h).in_sight(ids[0], at), "in view, a blocked ray");
         h.blocked = false;
         assert!(FrameScene(&h).in_sight(ids[0], at), "in view, a clear ray");

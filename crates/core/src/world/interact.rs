@@ -1679,19 +1679,14 @@ mod tests {
     /// `IsRoomInView` 0x0074CA70) exactly while the latest state is in view, whatever the states before it.
     #[test]
     fn ccplaceable_set_room_seen_state_0x0074bde0_the_latest_state_rules_in_view() {
-        use crate::world::rooms::{IN_VIEW, NEVER_SEEN, SEEN_BEFORE, is_room_in_view};
+        use crate::world::rooms::{RoomSeen::InView, RoomSeen::NeverSeen, RoomSeen::SeenBefore, is_room_in_view};
         let mut world = World::default();
         let p = placeable(&mut world, false);
         let o = world.get(p).unwrap();
-        for (state, lit) in [
-            (NEVER_SEEN, false),
-            (IN_VIEW, true),
-            (SEEN_BEFORE, false),
-            (IN_VIEW, true),
-        ] {
-            assert_eq!(is_room_in_view(state), lit, "state {state}");
+        for (state, lit) in [(NeverSeen, false), (InView, true), (SeenBefore, false), (InView, true)] {
+            assert_eq!(is_room_in_view(state), lit, "state {state:?}");
             let level = update_glow(o, true, is_room_in_view(state), ALL_MARKS);
-            assert_eq!(level == GlowLevel::Lit, lit, "state {state}");
+            assert_eq!(level == GlowLevel::Lit, lit, "state {state:?}");
         }
     }
 
@@ -1699,29 +1694,29 @@ mod tests {
     /// 0 with every mark set and a detected trap; back in view it is lit by its marks (or 2 by its trap) again.
     #[test]
     fn ccplaceable_set_room_seen_state_0x0074bde0_a_change_works_the_glow_out_again() {
-        use crate::world::rooms::{IN_VIEW, SEEN_BEFORE, is_room_in_view};
+        use crate::world::rooms::{RoomSeen::InView, RoomSeen::SeenBefore, is_room_in_view};
         let mut world = World::default();
         let plain = placeable(&mut world, false);
         let trapped = placeable(&mut world, true);
         let (plain, trapped) = (world.get(plain).unwrap(), world.get(trapped).unwrap());
         assert_eq!(
-            update_glow(plain, true, is_room_in_view(IN_VIEW), ALL_MARKS),
+            update_glow(plain, true, is_room_in_view(InView), ALL_MARKS),
             GlowLevel::Lit
         );
         assert_eq!(
-            update_glow(plain, true, is_room_in_view(SEEN_BEFORE), ALL_MARKS),
+            update_glow(plain, true, is_room_in_view(SeenBefore), ALL_MARKS),
             GlowLevel::None
         );
         assert_eq!(
-            update_glow(trapped, true, is_room_in_view(SEEN_BEFORE), ALL_MARKS),
+            update_glow(trapped, true, is_room_in_view(SeenBefore), ALL_MARKS),
             GlowLevel::None
         );
         assert_eq!(
-            update_glow(plain, true, is_room_in_view(IN_VIEW), ALL_MARKS),
+            update_glow(plain, true, is_room_in_view(InView), ALL_MARKS),
             GlowLevel::Lit
         );
         assert_eq!(
-            update_glow(trapped, true, is_room_in_view(IN_VIEW), ALL_MARKS),
+            update_glow(trapped, true, is_room_in_view(InView), ALL_MARKS),
             GlowLevel::Trapped
         );
     }
