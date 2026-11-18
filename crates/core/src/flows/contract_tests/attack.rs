@@ -18,19 +18,20 @@ const EVENTS: [(Who, i32); 5] = [
 /// The facts of the flow.
 const FACTS: [Fact; 5] = [
     Fact::Swung,
-    Fact::ImpactQueued,
+    Fact::MarkCrossed,
     Fact::FoeDead,
     Fact::BodyBag,
     Fact::Marker,
 ];
 
 /// When the player orders an attack on a foe in reach, the game shall in this order: PLAYER_COMMAND_ADDED,
-/// ORDER_RECEIVED, COMMAND_PENDING, the swing, ATTACK_IMPACT queued then run, the foe dead, its DEATH, its bag, its
-/// marker. [commands: a_players_command_runs_player_command_added_before_its_clear (QueueCommand 0x0073CD10, Orders::Attack
+/// ORDER_RECEIVED, COMMAND_PENDING, the swing, its impact mark crossed, ATTACK_IMPACT run at the next frame, the foe
+/// dead, its DEATH, its bag, its marker. [commands: a_players_command_runs_player_command_added_before_its_clear (QueueCommand 0x0073CD10, Orders::Attack
 /// 0x007F6410, OrderReceived 0x007F6370: the open list's item 2); attack: a_swings_command_pending_runs_before_its_clip_begins
 /// (Swing 0x007A87C0, SignalAttackPending 0x006A4000), the_clips_impact_event_queues_attack_impact_from_the_main_hands_record
-/// (OnAnimEventAttackImpact 0x006A6230, RaiseAttackImpact 0x006A6080); scripting:
-/// an_event_the_objects_update_queues_waits_for_the_next_frames_drain (World_Update 0x0064B010, ProcessEvent 0x0064A8C0);
+/// (OnAnimEventAttackImpact 0x006A6230, RaiseAttackImpact 0x006A6080 with no delay); scripting:
+/// the_frames_drain_comes_after_the_client_pass (DispatchAnimationEvents 0x0069A600 in ClientAIMaster::Update 0x0064A2D0 at
+/// 0x00641FC0, then the drain at 0x0064B047);
 /// creature: a_write_of_health_to_0_or_below_kills_at_once (SetCreatureProperty 0x00669890, OnHealthChanged 0x006BC4B0);
 /// effects: health_reaching_0_applies_the_creatures_own_death (ApplyDeathEffect 0x007A1A40),
 /// death_runs_once_at_the_update_the_step_runs_out (ExecuteEffect 0x007AAC10); corpse:
@@ -60,7 +61,7 @@ fn an_attack_order_strikes_kills_and_leaves_the_foes_loot_marked() {
         told,
         pending,
         swung,
-        Seen::Is(Fact::ImpactQueued),
+        Seen::Is(Fact::MarkCrossed),
         blow,
         dead,
         death,
@@ -68,10 +69,13 @@ fn an_attack_order_strikes_kills_and_leaves_the_foes_loot_marked() {
         marker,
     ]);
     // Each step's own timing, as its area states it: the order's two events inside the order; COMMAND_PENDING and the
-    // clip's start in one step; the foe dead inside the blow's script; its bag and marker inside its DEATH's.
+    // clip's start in one step; the blow in the frame after its mark is crossed (the playhead moves after the frame's
+    // update, the next frame's client pass hands the mark out and that frame's drain runs the blow); the foe dead inside
+    // the blow's script; its bag and marker inside its DEATH's.
     trace.happened_immediately(&added);
     trace.happened_immediately(&told);
     trace.with(&pending, &swung);
+    trace.at_update_after(&Seen::Is(Fact::MarkCrossed), &blow);
     trace.with(&blow, &dead);
     trace.with(&death, &bag);
     trace.with(&death, &marker);

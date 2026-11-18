@@ -566,6 +566,43 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
     }
 }
 
+/// A creature's command step (`CCObject::StepCommands` 0x0073D320) on its body, the creature's fighter the body an attack's
+/// and a use's steps ask; a creature with no body takes none.
+fn step_body(
+    f: &mut Functions<'_>,
+    bodies: &mut HashMap<u32, Bare>,
+    fighters: &mut HashMap<u32, Recorded>,
+    id: u32,
+    now: f32,
+    ms: f32,
+) {
+    let Some(body) = bodies.get_mut(&id) else { return };
+    // The body is drawn where the world has its creature, as the app's drawing follows the world's place.
+    if let Some(o) = f.game.world.get(id) {
+        body.here = o.position;
+    }
+    let update_ms = f.game.world.update_ms(id, ms);
+    let data = f.game.tables;
+    body.carrier = fighters.remove(&id).unwrap_or_default();
+    {
+        let mut cx = StepCx {
+            game: &mut f.game,
+            ctx: crate::ai::move_update::PathContext {
+                data,
+                scene: None,
+                focus: None,
+                safe_spot: &nowhere,
+            },
+            object: id,
+            now,
+            frame_ms: ms,
+            update_ms,
+        };
+        step_commands(&mut cx, body);
+    }
+    fighters.insert(id, std::mem::take(&mut body.carrier));
+}
+
 pub(crate) struct Stage {
     pub(crate) w: World,
     pub(crate) area: u32,
@@ -729,32 +766,56 @@ impl Stage {
             move_drawn(&mut f, bodies, &mut self.clips, ms);
         }
         crate::frame::update_creatures(&mut f, ms, false, &crate::frame::OpenHost, &mut |f, id| {
-            let Some(body) = bodies.get_mut(&id) else { return };
-            // The body is drawn where the world has its creature, as the app's drawing follows the world's place.
-            if let Some(o) = f.game.world.get(id) {
-                body.here = o.position;
-            }
-            let update_ms = f.game.world.update_ms(id, ms);
-            let data = f.game.tables;
-            body.carrier = fighters.remove(&id).unwrap_or_default();
-            {
-                let mut cx = StepCx {
-                    game: &mut f.game,
-                    ctx: crate::ai::move_update::PathContext {
-                        data,
-                        scene: None,
-                        focus: None,
-                        safe_spot: &nowhere,
-                    },
-                    object: id,
-                    now,
-                    frame_ms: ms,
-                    update_ms,
-                };
-                step_commands(&mut cx, body);
-            }
-            fighters.insert(id, std::mem::take(&mut body.carrier));
+            step_body(f, bodies, fighters, id, now, ms)
         });
+        self.move_playheads(ms / 1000.0);
+    }
+
+    /// One frame of the game, `ms` long, walked through core's frame ([`crate::frame::walk_frame`]: the clock advanced to the
+    /// stage's seconds, the switch, the client pass, the drain, each object's update, the mode's update), the stage's bodies
+    /// its host: the client pass's host part the hand-out of the clip events raised in the frame before and the movement of
+    /// the creatures with movement clips ([`move_drawn`]), a creature's step its command step on its body, as
+    /// [`Stage::frame`]'s; no switch's host part, no projectiles, no twitch. Last the fighters' playheads move by the frame,
+    /// as the animation task's do after the game's update. `at` is told the game at each host part, before it runs (false)
+    /// and after (true).
+    pub(crate) fn walk(&mut self, ms: f32, at: &mut dyn FnMut(&World, crate::frame::HostPart, bool)) {
+        self.now += ms / 1000.0;
+        let now = self.now;
+        self.install_machine();
+        let Stage {
+            w,
+            bodies,
+            fighters,
+            clips,
+            heard,
+            scripts,
+            data,
+            ..
+        } = self;
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.scripts = scripts.as_mut().map(|s| s as &mut dyn Scripts);
+        f.game.tables = data.map(|d| d as &dyn Data);
+        crate::frame::walk_frame(
+            &mut f,
+            &mut crate::game_modes::game_mode_controller::NoHost,
+            f64::from(now),
+            ms / 1000.0,
+            &crate::frame::OpenHost,
+            &mut |f, part| {
+                at(f.game.world, part, false);
+                match part {
+                    crate::frame::HostPart::Client => {
+                        hand_out_clip_events(f, heard);
+                        if !clips.is_empty() {
+                            move_drawn(f, bodies, clips, ms);
+                        }
+                    }
+                    crate::frame::HostPart::Step(turn) => step_body(f, bodies, fighters, turn.id, now, ms),
+                    _ => {}
+                }
+                at(f.game.world, part, true);
+            },
+        );
         self.move_playheads(ms / 1000.0);
     }
 

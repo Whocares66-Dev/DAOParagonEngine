@@ -6,9 +6,10 @@
 //!
 //! The game's flows (level 6), each the description of the one test that checks it, a file a flow under
 //! `contract_tests/`: a click to an arrival (`click`), an attack to the loot on its victim (`attack`), a fight saved and
-//! loaded (`save`). A flow is built only from what its areas' requirements state: each step is asked through the
+//! loaded (`save`), and the frame itself, its steps in order (`frame`). A flow is built only from what its areas' requirements state: each step is asked through the
 //! boundary its area's requirement asks it through, and the test asserts the steps' order over a trace of the frames
-//! ([`crate::test_support::trace`]), not only where the flow ends.
+//! ([`crate::test_support::trace`]), not only where the flow ends. A flow is run through core's frame
+//! ([`crate::frame::walk_frame`]) and nothing else, so it cannot be green by its own scene's order.
 //!
 //! Each requirement is one sentence, `[scope] [condition] the game shall <timing> <response>. [evidence]`, its evidence
 //! the areas' requirements it rests on, by their tests' names, and the exe's functions where a step is the exe's. The
@@ -29,28 +30,21 @@
 //! hold. Each script the scene gives keeps a sequence number on the module for each event it runs (see [`heard`]), so
 //! two events of one step are listed in the order they ran, nested runs included.
 //!
-//! A frame of the scene is, in this order: the clock advanced to the frame's end and the game mode controller's
-//! switch (`World::tick`); the AI master's drain of what is due (`AIMaster::Update` 0x0064AF00); the stage's frame (the
-//! client pass's clip events and movement, then each object's update to its commands' step, `World_Update`
-//! 0x0064B010); then the host's death clip, begun for a creature that died in the frame (the app's `die`,
-//! paragon/src/scripting/death.rs, which plays a dead creature's death and gives its length to
-//! `game::effects::death::play_death`).
+//! A frame of the scene is core's frame walked ([`crate::frame::walk_frame`], the stage's `walk`: the clock advanced to
+//! the frame's end, the switch, the client pass, the drain, each object's update, the area step, the mode's update), the
+//! stage's bodies its host parts (the client pass's clip events and movement, each creature's commands' step); then the
+//! fighters' playheads moved by the frame, as the animation task's after the game's update; then the host's death clip,
+//! begun for a creature that died in the frame (the app's `die`, paragon/src/scripting/death.rs, which plays a dead
+//! creature's death and gives its length to `game::effects::death::play_death`).
 //!
 //! # Open list
 //!
 //! Gaps between the areas' requirements a flow meets, and what cannot yet be stated exactly, with the evidence; none of
 //! them is asserted until settled.
 //!
-//! 1. No core call makes a whole frame, and the scene's frame is one frame late at one hand-off; the app's is not.
-//!    `frame::client_pass_and_drain` has the client pass's own parts before the drain (`ClientAIMaster::Update`
-//!    0x0064A2D0 at 0x00641FC0, then the drain at 0x0064B047), but the clip events' hand-out and the drawn creatures'
-//!    movement are the stage's frame's, which has no drain between them and the objects' updates. So the scene drains
-//!    before the stage's frame, and an event the clip hand-out queues (ATTACK_IMPACT) reaches its script at the scene's
-//!    next frame. The app hands the clip events out before its drain in the same frame (paragon/src/creature/
-//!    clip_events.rs `hand_out`, `.before(run_scripts)` in `ClipEventSet`; `run_scripts` then calls
-//!    `client_pass_and_drain`), as the exe does: the departure is the scene's alone. The flows assert the order of their
-//!    steps, which it leaves alone, and no frame count across that hand-off. Settled by level 6's frame function (one
-//!    core call for the whole frame), scheduled after the command chain's visit.
+//! 1. Closed: the scene walks core's frame ([`crate::frame::walk_frame`]), the client pass's clip events handed out
+//!    before the drain as the exe hands them (`ClientAIMaster::Update` 0x0064A2D0 at 0x00641FC0, the drain at
+//!    0x0064B047), so an ATTACK_IMPACT the hand-out queues reaches its script in the same frame.
 //! 2. The player's attack order, `Orders::Attack` 0x007F6410 (`gui::explore_actions::attack_order`: the player's ATTACK
 //!    queued in front, commands.gda's row 1, then ORDER_RECEIVED), is stated by no area's requirement; the command
 //!    chain asks PLAYER_COMMAND_ADDED of a player's attack queued at the back
@@ -72,7 +66,9 @@
 //!    the record read, field for field.
 //! 6. A creature's combat state across a save: no area states what a load makes of it; a reading on the saves' open
 //!    list (its item 7, which combat's open item 5 hands there). The save flow does not ask it: the scene makes its
-//!    creatures afresh, so their state 0 would be the fixture's, not the load's.
+//!    creatures afresh, so their state 0 would be the fixture's, not the load's. Nor the swing's own blow after a load:
+//!    the impact is its clip's mark (`OnAnimEventAttackImpact` 0x006A6230), and where the loaded swing's clip resumes
+//!    is stated by no area; the save flow does not assert it.
 //! 7. A saved game's first drain and the loading mode's events (MODULE_LOAD, the hero's ENTER, the area's ENTER):
 //!    the saves' `loading.rs` states their order through the loading mode; the save flow's load appends the queue to a
 //!    world in explore, so where the saved events fall among those is not asked here.
@@ -100,6 +96,7 @@ use crate::world::state::ai_master::{ReadEvent, ReadScriptEvent};
 
 mod attack;
 mod click;
+mod frame;
 mod save;
 
 // ---- The scene ----
@@ -173,8 +170,10 @@ pub(super) enum Fact {
     AttackUnderWay,
     /// The hero's recorded body has begun a swing clip.
     Swung,
-    /// ATTACK_IMPACT waits on the AI master's queue for the hero.
-    ImpactQueued,
+    /// A playhead of the hero has crossed a mark the client pass has not handed out yet.
+    MarkCrossed,
+    /// HEARTBEAT2 waits on the AI master's queue for the hero, its update having queued it.
+    HeartbeatQueued,
     /// The foe is dead (its health 0 or below, `IsDead`).
     FoeDead,
     /// GetCreatureBodyBag of the foe answers a bag.
@@ -413,10 +412,12 @@ impl Scene {
 
     /// One frame of [`FRAME_MS`], as the head says.
     pub(super) fn frame(&mut self) {
-        let end = self.stage.now + FRAME_MS / 1000.0;
-        self.stage.w.tick(f64::from(end));
-        self.stage.drain();
-        self.stage.frame(FRAME_MS);
+        self.frame_seen(&mut |_, _, _| {});
+    }
+
+    /// [`Scene::frame`], `at` told the game at each host part of the walk, before it runs (false) and after (true).
+    pub(super) fn frame_seen(&mut self, at: &mut dyn FnMut(&crate::world::World, crate::frame::HostPart, bool)) {
+        self.stage.walk(FRAME_MS, at);
         let followed: Vec<u32> = [Some(self.hero), self.foe].into_iter().flatten().collect();
         for c in followed {
             if self.stage.w.creature_dead(c) && !self.deaths_played.contains(&c) {
@@ -424,17 +425,6 @@ impl Scene {
                 crate::game::effects::death::play_death(&mut self.stage.w, c, DEATH_CLIP);
             }
         }
-    }
-
-    /// Frames until `fact` holds, at most [`MOST_FRAMES`].
-    pub(super) fn frames_until(&mut self, fact: Fact) {
-        for _ in 0..MOST_FRAMES {
-            self.frame();
-            if self.holds(fact) {
-                return;
-            }
-        }
-        panic!("{fact:?} never held");
     }
 
     // ---- Reading the scene ----
@@ -495,12 +485,13 @@ impl Scene {
                 .is_some_and(|goal| self.stage.w.finished(hero) && self.away_from(goal) < ARRIVED_WITHIN),
             Fact::AttackUnderWay => self.stage.current(hero) == ATTACK,
             Fact::Swung => !self.stage.fighters[&hero].played.is_empty(),
-            Fact::ImpactQueued => self
+            Fact::MarkCrossed => self.stage.w.clip_events.waiting() > 0,
+            Fact::HeartbeatQueued => self
                 .stage
                 .w
                 .pending_events()
                 .iter()
-                .any(|(to, q)| *to == hero && q.event.kind == crate::game::combat::attack::ATTACK_IMPACT),
+                .any(|(to, q)| *to == hero && q.event.kind == crate::scripting::event_types::heartbeat2::KIND),
             Fact::FoeDead => self.stage.w.creature_dead(self.id(Who::Foe)),
             Fact::BodyBag => self.bag() != OBJECT_INVALID,
             Fact::Marker => crate::game::effects::shimmer::has_marker(&self.stage.w, self.id(Who::Foe)),
