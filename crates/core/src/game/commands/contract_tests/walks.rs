@@ -714,7 +714,7 @@ fn away(s: &Stage, c: u32, from: Vec3) -> f32 {
 fn stood_until_over(s: &mut Stage, c: u32) -> usize {
     let mut frames = 0;
     while s.current(c) != 0 || frames == 0 {
-        s.w.get_mut(c).unwrap().state.insert("ai_level", COUNTED_LEVEL);
+        s.w.get_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
         s.frame(FRAME_MS);
         frames += 1;
         assert!(frames < MOST_FRAMES, "the move never failed");
@@ -1558,7 +1558,7 @@ fn a_moves_immediate_end_runs_its_handler_before_it_deactivates_the_owner() {
         s.w.get_mut(c).unwrap().commands[0].set_flag(FLAG_DEACTIVATE, true);
         let mut frames = 0;
         while s.ran(c, COMMAND_COMPLETE) == 0 {
-            s.w.get_mut(c).unwrap().state.insert("ai_level", COUNTED_LEVEL);
+            s.w.get_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
             s.frame(FRAME_MS);
             frames += 1;
             assert!(frames < MOST_FRAMES, "{case}: the move never ended");
@@ -3080,7 +3080,7 @@ fn out_of_time(regoals: bool) -> Vec<(i32, i32)> {
 /// The use's walker that stands until the move update's standing count ends it.
 fn stands() -> Vec<(i32, i32)> {
     let (mut w, c, _, mut host, mut grid, mut now) = use_walking();
-    w.get_mut(c).unwrap().state.insert("ai_level", COUNTED_LEVEL);
+    w.get_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
     while w.get(c).unwrap().current.is_some() {
         assert!(now < 10.0, "the standing count ends the walk");
         step_on(&mut w, &mut host, c, now, &mut grid);

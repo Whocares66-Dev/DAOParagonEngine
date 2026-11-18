@@ -1187,7 +1187,7 @@ mod tests {
         let ids = unlevelled(&mut w, 1);
         crate::ai::ai_level::set_ai_level(&mut w, ids[0], 1);
         assert_eq!(w.slice.list(1), &[ids[0]]);
-        w.get_mut(ids[0]).unwrap().state.insert(crate::ai::ai_level::AI_LOCK, 0);
+        w.get_mut(ids[0]).unwrap().ai_level.lock = false;
         crate::ai::ai_level::set_ai_level(&mut w, ids[0], 2);
         assert!(w.slice.list(1).is_empty());
         assert_eq!(w.slice.list(2), &[ids[0]]);
@@ -1215,7 +1215,7 @@ mod tests {
         for id in &ids {
             crate::ai::ai_level::set_ai_level(&mut w, *id, 1);
         }
-        w.get_mut(ids[1]).unwrap().state.insert(crate::ai::ai_level::AI_LOCK, 0);
+        w.get_mut(ids[1]).unwrap().ai_level.lock = false;
         crate::ai::ai_level::set_ai_level(&mut w, ids[1], 2);
         assert_eq!(w.slice.list(1), &[ids[0], ids[2], ids[3]]);
     }
@@ -1246,7 +1246,7 @@ mod tests {
         crate::ai::ai_level::set_ai_level(&mut w, ids[2], 2);
         assert_eq!(w.slice.list(1), &[ids[0], ids[1]]);
         assert_eq!(w.slice.list(2), &[ids[2]]);
-        assert_eq!(w.get(ids[2]).unwrap().state.get("ai_level"), Some(&2));
+        assert_eq!(w.get(ids[2]).unwrap().ai_level.level, 2);
     }
 
     /// `LevelList::AddUnique` (0x0064B2B0), reached through `SetAILevel` (0x0064B400): an object not in the level's list
@@ -1284,7 +1284,7 @@ mod tests {
         let (a, b) = (ids[0], ids[1]);
         w.slice.lists[2] = vec![a, b];
         crate::ai::ai_level::set_ai_level(&mut w, a, 2);
-        assert_eq!(w.get(a).unwrap().state.get("ai_level"), Some(&2));
+        assert_eq!(w.get(a).unwrap().ai_level.level, 2);
         assert_eq!(w.slice.list(2), &[a, b]);
     }
 

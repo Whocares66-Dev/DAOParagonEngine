@@ -110,7 +110,7 @@ pub(crate) fn store_ai_level(world: &mut World, o: u32, level: i32) {
 /// `AIMaster::SetAILevel` or `ClearAILevel` next moves it: nothing in the frame lists an object (`ai_slice::begin_frame`).
 pub(crate) fn ccobject_set_ai_level(world: &mut World, o: u32, level: i32) {
     if let Some(c) = world.get_mut(o) {
-        c.state.insert("ai_level", level); // MOV [ECX + 0x2B0], EAX at 0x00699FC4
+        c.ai_level.level = level; // MOV [ECX + 0x2B0], EAX at 0x00699FC4
     }
 }
 
@@ -124,7 +124,7 @@ pub(crate) fn held_ai_level(world: &World, o: u32) -> i32 {
         ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect => 0,
         _ => -1,
     };
-    c.state.get("ai_level").copied().unwrap_or(made)
+    c.ai_level.level
 }
 
 /// The highest AI level a list exists for (`AIMaster::SetAILevel` 0x0064B400 takes 0..=4: `CMP EDI, 4; JA` at 0x0064B40C).
@@ -198,13 +198,13 @@ pub fn set_ai_level(world: &mut World, o: u32, level: i32) {
     }
     let Some(c) = world.get_mut(o) else { return };
     if level == -1 {
-        c.state.insert(AI_LOCK, 0); // 0x00659E9E
+        c.ai_level.lock = false; // 0x00659E9E
         request_ai_level_update(world, o); // slot 0x154, CALL EDX at 0x00659EA8
         return;
     }
     for_script_set_ai_level(world, o, level); // CALL 0x0064B480 at 0x00659EC0
     if let Some(c) = world.get_mut(o) {
-        c.state.insert(AI_LOCK, 1); // 0x00659EC5
+        c.ai_level.lock = true; // 0x00659EC5
     }
 }
 
@@ -217,7 +217,7 @@ pub fn set_ai_level(world: &mut World, o: u32, level: i32) {
 pub(crate) fn for_script_set_ai_level(world: &mut World, o: u32, level: i32) {
     let Some(c) = world.get(o) else { return };
     // ForScript_SetAILevel 0x0064B480: 0x0064B484 `cmp [eax+0x2b4], 0; jnz ret0`, 0x0064B491 `cmp [eax+0x2b0], edx; jnz`.
-    let locked = c.state.get(AI_LOCK).is_some_and(|l| *l != 0);
+    let locked = c.ai_level.lock;
     let held = held_ai_level(world, o); // +0x2B0, read at 0x0064B491
     if locked || held == level {
         return;
@@ -284,7 +284,7 @@ mod tests {
         assert_eq!(level(&w), 2, "past 4: nothing");
         for_script_set_ai_level(&mut w, c, -1);
         assert_eq!(level(&w), -1, "-1 clears it");
-        w.get_mut(c).unwrap().state.insert(AI_LOCK, 1);
+        w.get_mut(c).unwrap().ai_level.lock = true;
         for_script_set_ai_level(&mut w, c, 3);
         assert_eq!(level(&w), -1, "the lock holds");
     }
@@ -341,7 +341,7 @@ mod tests {
         let mut w = World::default();
         let c = unlevelled(&mut w, 1)[0];
         for_script_set_ai_level(&mut w, c, 2);
-        w.get_mut(c).unwrap().state.insert(AI_LOCK, 1);
+        w.get_mut(c).unwrap().ai_level.lock = true;
         for level in [0, 3, 4, -1] {
             for_script_set_ai_level(&mut w, c, level);
             assert_eq!(held_ai_level(&w, c), 2, "{level}");
@@ -452,14 +452,14 @@ mod tests {
         let hero = w.hero();
         let c = unlevelled(&mut w, 1)[0];
         for_script_set_ai_level(&mut w, c, 2);
-        assert_eq!(w.get(c).unwrap().state.get(AI_LOCK).copied().unwrap_or(0), 0);
+        assert_eq!(i32::from(w.get(c).unwrap().ai_level.lock), 0);
         call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(7)]);
-        assert_eq!(w.get(c).unwrap().state.get(AI_LOCK), Some(&1));
+        assert!(w.get(c).unwrap().ai_level.lock);
         assert_eq!(held_ai_level(&w, c), 2);
         call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(3)]);
         assert_eq!(held_ai_level(&w, c), 2, "pinned");
         call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(-1)]);
-        assert_eq!(w.get(c).unwrap().state.get(AI_LOCK), Some(&0));
+        assert!(!w.get(c).unwrap().ai_level.lock);
     }
 
     /// SETAILEVEL (0x00659E40) with -1: the lock cleared (0x00659E9E) and the creature's UpdateAILevel run (slot 0x154 at
@@ -473,7 +473,7 @@ mod tests {
         call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(4)]);
         assert_eq!(held_ai_level(&w, c), 4);
         call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(-1)]);
-        assert_eq!(w.get(c).unwrap().state.get(AI_LOCK), Some(&0));
+        assert!(!w.get(c).unwrap().ai_level.lock);
         assert_eq!(held_ai_level(&w, c), 1);
     }
 
@@ -489,7 +489,7 @@ mod tests {
         call(&mut w, hero, SET_AI_LEVEL, &[O(plate), I(3)]);
         assert_eq!(held_ai_level(&w, plate), 3);
         call(&mut w, hero, SET_AI_LEVEL, &[O(plate), I(-1)]);
-        assert_eq!(w.get(plate).unwrap().state.get(AI_LOCK), Some(&0));
+        assert!(!w.get(plate).unwrap().ai_level.lock);
         assert_eq!(held_ai_level(&w, plate), 1);
     }
 
@@ -502,9 +502,9 @@ mod tests {
         let item = w.add(ObjectType::Item, "i", "", here, Vec3::ZERO);
         call(&mut w, hero, SET_AI_LEVEL, &[O(item), I(2)]);
         assert_eq!(held_ai_level(&w, item), 2);
-        assert_eq!(w.get(item).unwrap().state.get(AI_LOCK), Some(&1));
+        assert!(w.get(item).unwrap().ai_level.lock);
         call(&mut w, hero, SET_AI_LEVEL, &[O(item), I(-1)]);
-        assert_eq!(w.get(item).unwrap().state.get(AI_LOCK), Some(&0));
+        assert!(!w.get(item).unwrap().ai_level.lock);
         assert_eq!(held_ai_level(&w, item), 2);
     }
 
@@ -529,7 +529,7 @@ mod tests {
         for level in [2, 5, 100, -2] {
             let c = unlevelled(&mut w, 1)[0];
             call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(level)]);
-            assert_eq!(w.get(c).unwrap().state.get(AI_LOCK), Some(&1), "{level}");
+            assert!(w.get(c).unwrap().ai_level.lock, "{level}");
         }
         let c = unlevelled(&mut w, 1)[0];
         call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(9)]);
@@ -572,7 +572,7 @@ mod tests {
             for level in [2, -1] {
                 call(&mut w, hero, SET_AI_LEVEL, &[O(o), I(level)]);
                 assert_eq!(held_ai_level(&w, o), before, "{o} {level}");
-                assert_eq!(w.get(o).unwrap().state.get(AI_LOCK), None, "{o} {level}");
+                assert!(!w.get(o).unwrap().ai_level.lock, "{o} {level}");
             }
         }
         assert!(call(&mut w, hero, SET_AI_LEVEL, &[O(9999), I(2)]).is_empty());
@@ -723,14 +723,14 @@ mod tests {
         let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
         w.get_mut(plate).unwrap().state.insert("health", 1);
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
-        assert_eq!(w.get(plate).unwrap().state.get("ai_level"), Some(&1));
+        assert_eq!(w.get(plate).unwrap().ai_level.level, 1);
         w.put_in_area(plate, OTHER_AREA);
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
-        assert_eq!(w.get(plate).unwrap().state.get("ai_level"), Some(&0));
-        w.get_mut(plate).unwrap().state.insert(AI_LOCK, 1);
+        assert_eq!(w.get(plate).unwrap().ai_level.level, 0);
+        w.get_mut(plate).unwrap().ai_level.lock = true;
         w.put_in_area(plate, here);
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
-        assert_eq!(w.get(plate).unwrap().state.get("ai_level"), Some(&0));
+        assert_eq!(w.get(plate).unwrap().ai_level.level, 0);
     }
 
     /// `CCPlaceable::UpdateAILevel` (0x0074D840): a dead placeable (`ForScript_IsDead` 0x00695300, health at or below 0; the
@@ -766,9 +766,9 @@ mod tests {
     fn update_ai_level_0x0074d840_leaves_anything_but_a_placeable() {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "", OTHER_AREA, Vec3::ZERO);
-        let before = w.get(c).unwrap().state.get("ai_level").copied();
+        let before = Some(w.get(c).unwrap().ai_level.level);
         crate::world::objects::placeables::update_ai_level(&mut w, c);
-        assert_eq!(w.get(c).unwrap().state.get("ai_level").copied(), before);
+        assert_eq!(Some(w.get(c).unwrap().ai_level.level), before);
     }
 
     /// `CCObject::RequestAILevelUpdate` (0x00695170) on a creature runs its slot 0x154 (`CALL EDX` at 0x00695178),
@@ -778,7 +778,7 @@ mod tests {
         let mut w = World::default();
         let here = w.get(w.hero()).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
-        w.get_mut(c).unwrap().state.insert("ai_level", 3);
+        w.get_mut(c).unwrap().ai_level.level = 3;
         request_ai_level_update(&mut w, c);
         assert_eq!(ai_level(&w, c), 1);
         assert_eq!(ai_level(&w, c), chosen_ai_level(&w, c));
@@ -791,13 +791,13 @@ mod tests {
         let (mut w, here) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         w.get_mut(p).unwrap().state.insert("health", 1);
-        w.get_mut(p).unwrap().state.insert("ai_level", 0);
+        w.get_mut(p).unwrap().ai_level.level = 0;
         request_ai_level_update(&mut w, p);
         assert_eq!(held_ai_level(&w, p), 1);
         w.put_in_area(p, OTHER_AREA);
         request_ai_level_update(&mut w, p);
         assert_eq!(held_ai_level(&w, p), 0);
-        w.get_mut(p).unwrap().state.insert(AI_LOCK, 1);
+        w.get_mut(p).unwrap().ai_level.lock = true;
         w.put_in_area(p, here);
         request_ai_level_update(&mut w, p);
         assert_eq!(held_ai_level(&w, p), 0, "the lock holds");
@@ -810,7 +810,7 @@ mod tests {
         let mut w = World::default();
         let here = w.get(w.hero()).unwrap().area;
         let t = w.add(ObjectType::Trigger, "t", "", here, Vec3::ZERO);
-        w.get_mut(t).unwrap().state.insert("ai_level", 2);
+        w.get_mut(t).unwrap().ai_level.level = 2;
         let before = all_lists(&w);
         request_ai_level_update(&mut w, t);
         assert_eq!(held_ai_level(&w, t), 2);
@@ -825,8 +825,8 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         w.get_mut(p).unwrap().state.insert("health", 1);
-        w.get_mut(p).unwrap().state.insert("ai_level", 0);
-        w.get_mut(c).unwrap().state.insert("ai_level", 3);
+        w.get_mut(p).unwrap().ai_level.level = 0;
+        w.get_mut(c).unwrap().ai_level.level = 3;
         set_current(&mut w, here);
         assert_eq!(held_ai_level(&w, p), 1);
         assert_eq!(ai_level(&w, c), 1);
@@ -922,7 +922,7 @@ mod tests {
     fn clear_ai_level_0x0064b240_stores_minus_1_though_the_list_lacks_the_object() {
         let mut w = World::default();
         let ids = unlevelled(&mut w, 1);
-        w.get_mut(ids[0]).unwrap().state.insert("ai_level", 1);
+        w.get_mut(ids[0]).unwrap().ai_level.level = 1;
         assert!(w.slice.list(1).is_empty(), "held but not listed");
         clear_ai_level(&mut w, ids[0]);
         assert_eq!(ai_level(&w, ids[0]), -1);
@@ -939,7 +939,7 @@ mod tests {
         clear_ai_level(&mut w, ids[0]);
         assert_eq!(ai_level(&w, ids[0]), -1);
         assert_eq!(all_lists(&w), before);
-        w.get_mut(ids[0]).unwrap().state.insert("ai_level", MAX_AI_LEVEL + 1);
+        w.get_mut(ids[0]).unwrap().ai_level.level = MAX_AI_LEVEL + 1;
         clear_ai_level(&mut w, ids[0]);
         assert_eq!(ai_level(&w, ids[0]), MAX_AI_LEVEL + 1);
         assert_eq!(all_lists(&w), before);

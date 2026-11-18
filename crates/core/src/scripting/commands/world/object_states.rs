@@ -1730,7 +1730,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let c = creature_elsewhere(&mut w);
-        w.get_mut(c).unwrap().state.insert("ai_level", 3);
+        w.get_mut(c).unwrap().ai_level.level = 3;
         w.get_mut(c).unwrap().creature.combat.set_attack_target(Some(7));
         // The state a creature starts with is 0.
         call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(0)]);

@@ -989,7 +989,7 @@ fn add_non_party_follower_lists_a_creature_outside_the_pool() {
     let [a, b] = ["a", "b"].map(|t| stranger(&mut w, t));
     w.get_mut(a).unwrap().active = false;
     w.get_mut(a).unwrap().lod_class = LOD_CLASS_LEFT;
-    w.get_mut(a).unwrap().state.remove("ai_level");
+    w.get_mut(a).unwrap().ai_level.level = -1;
     w.band_pass_due = false;
     assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(b)]), [I(1)]);
     assert!(w.band_pass_due);
@@ -998,7 +998,7 @@ fn add_non_party_follower_lists_a_creature_outside_the_pool() {
     for o in [a, b] {
         let c = w.get(o).unwrap();
         assert!(
-            c.is_active() && c.lod_class == LOD_CLASS_PARTY && c.state.contains_key("ai_level"),
+            c.is_active() && c.lod_class == LOD_CLASS_PARTY && (c.ai_level.level != -1),
             "{o}"
         );
         assert!(!pool(&w).contains(&o) && is_non_party_follower(&w, o));
@@ -1112,7 +1112,7 @@ fn a_destroyed_creature_leaves_the_party_by_force() {
     );
     assert!(!pool(&w).contains(&a));
     assert_eq!(w.interface.level_up_notices, [(a, false)]);
-    assert_eq!(gone.state.get("ai_level"), Some(&-1));
+    assert_eq!(gone.ai_level.level, -1);
     assert!((0..=4).all(|level| !w.slice.list(level).contains(&a)));
 
     let (mut w, hero, a, _) = hero_a_b();

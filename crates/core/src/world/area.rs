@@ -240,7 +240,7 @@ impl crate::world::World {
         if let Some(level) = r.ai_level {
             crate::ai::ai_level::ccobject_set_ai_level(self, object, level); // CALL [EDX + 0x150] at 0x0069B18B
             if let Some(o) = self.get_mut(object) {
-                o.state.insert(crate::ai::ai_level::AI_LOCK, 1);
+                o.ai_level.lock = true;
             }
         }
         if let Some(dialog) = r.conversation.as_ref()

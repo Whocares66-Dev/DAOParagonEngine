@@ -537,7 +537,7 @@ fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
     if f.game
         .world
         .get(target)
-        .is_some_and(|t| t.state.get("ai_level").copied().unwrap_or(0) == 0)
+        .is_some_and(|t| t.ai_level.level == 0)
     {
         crate::ai::ai_level::for_script_set_ai_level(f.game.world, target, 1);
     }
@@ -773,9 +773,9 @@ mod tests {
     fn a_talk_wakes_its_target_and_is_not_a_player_command() {
         let (mut w, hero) = party_of_one();
         let npc = creature(&mut w, "npc", 0);
-        w.get_mut(npc).unwrap().state.insert("ai_level", 0);
+        w.get_mut(npc).unwrap().ai_level.level = 0;
         act(&mut w, npc, KIND_TALK);
-        assert_eq!(w.get(npc).unwrap().state.get("ai_level"), Some(&1));
+        assert_eq!(w.get(npc).unwrap().ai_level.level, 1);
         let order = w.get(hero).unwrap().commands.back().cloned().unwrap();
         assert_eq!(order.kind, START_CONVERSATION);
         assert!(!order.player_issued);
@@ -785,7 +785,7 @@ mod tests {
         let pinned = creature(&mut w, "pinned", 0);
         crate::ai::ai_level::set_ai_level(&mut w, pinned, 0);
         act(&mut w, pinned, KIND_TALK);
-        assert_eq!(w.get(pinned).unwrap().state.get("ai_level"), Some(&0));
+        assert_eq!(w.get(pinned).unwrap().ai_level.level, 0);
     }
 
     /// A stealthed creature offers the primary click nothing (0x0070CAD0, +0x7F0): no attack, talk or loot of it.

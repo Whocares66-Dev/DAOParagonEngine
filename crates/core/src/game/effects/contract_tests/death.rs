@@ -1302,7 +1302,7 @@ fn ending_a_simulated_death_revives_only_its_last_with_no_death_on_top() {
     apply_kind(&mut w, None, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0);
     apply_kind(&mut w, None, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0);
     w.look_at_switches.clear();
-    w.get_mut(c).unwrap().state.insert("ai_level", 7);
+    w.get_mut(c).unwrap().ai_level.level = 7;
     let handles = get_effects(&mut w, c);
     assert_eq!(handles.len(), 2);
     remove_handle(&mut w, c, handles[0].clone());

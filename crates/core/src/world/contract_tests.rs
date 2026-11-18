@@ -1201,7 +1201,7 @@ pub(super) fn ai_levels(w: &World, o: u32) -> (i32, i32) {
 
 /// `o`'s AI level stored as `level` by a script (`SetAILevel`), stale against what `UpdateAILevel` chooses.
 pub(super) fn stale_ai_level(w: &mut World, o: u32, level: i32) {
-    w.get_mut(o).expect("the object").state.insert("ai_level", level);
+    w.get_mut(o).expect("the object").ai_level.level = level;
 }
 
 /// The deaths under way the effects manager holds, as (creature, killer, due).

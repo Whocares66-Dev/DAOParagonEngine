@@ -714,18 +714,18 @@ mod idle_twitch_tests {
         let far = Vec3::new(50.0, 0.0, 0.0);
         for level in [-1, 0, 1] {
             let p = pass(far, 0, 100, false, &no_tables(), |o| {
-                o.state.insert("ai_level", level);
+                o.ai_level.level = level;
             });
             assert!(p.queued().is_empty(), "{level}");
             assert_eq!(p.countdown, Some(0), "{level}");
         }
         // Just within: 49.9 m on the ground, whatever the height.
         let near = pass(Vec3::new(49.9, 0.0, 30.0), 0, 100, false, &no_tables(), |o| {
-            o.state.insert("ai_level", 1);
+            o.ai_level.level = 1;
         });
         assert_eq!(near.queued().len(), 1);
         let always = pass(far, 0, 100, false, &no_tables(), |o| {
-            o.state.insert("ai_level", 2);
+            o.ai_level.level = 2;
         });
         assert_eq!(always.queued().len(), 1);
     }

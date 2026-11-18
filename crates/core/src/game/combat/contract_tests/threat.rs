@@ -426,7 +426,7 @@ fn the_creatures_own_milliseconds_cool_its_table() {
     let (c, e) = in_combat(&mut w, -1.0);
     let o = w.get_mut(c).unwrap();
     o.active = true;
-    o.state.insert("ai_level", 1);
+    o.ai_level.level = 1;
     crate::ai::ai_slice::run_pass(&mut w, 16.0, false, &mut |_, _| {});
     crate::ai::ai_slice::run_pass(&mut w, 500.0, false, &mut |_, _| {});
     update(&mut w, c, 1000.0);

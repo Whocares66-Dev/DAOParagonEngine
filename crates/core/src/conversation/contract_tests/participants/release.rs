@@ -284,7 +284,7 @@ fn held_creature() -> (World, u32) {
     let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
     let o = w.get_mut(c).unwrap();
     o.active = true;
-    o.state.insert("ai_level", 1);
+    o.ai_level.level = 1;
     for _ in 0..2 {
         run_pass(&mut w, FRAME_MS, false, &mut |_, _| {});
     }
@@ -559,7 +559,7 @@ fn a_release_restarts_the_objects_timer() {
         let id = w.add(ObjectType::Creature, &format!("c{i}"), "", area, Vec3::ZERO);
         let o = w.get_mut(id).unwrap();
         o.active = true;
-        o.state.insert("ai_level", 1);
+        o.ai_level.level = 1;
         id
     });
     pass(&mut w);
