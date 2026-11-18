@@ -666,10 +666,12 @@ impl Plugin for ScriptPlugin {
                 (
                     client_options,
                     hero_at_camera,
-                    run_scripts,
-                    // What is not a creature's update: the shots' and projectiles' flight, the blocked tick (slot 0x160).
-                    carry_out_frame,
+                    // The client pass's (`ClientAIMaster::Update` 0x0064A2D0), before the drain at 0x0064B047: the
+                    // blocked tick (slot 0x160's `UpdateMovement` 0x006BB890, after the walk and the root motion), then
+                    // the projectiles' flight, the pass's last call (`CProjectileManager::Update` 0x00679D20).
+                    carry_out_frame.after(crate::creature::root_motion::RootMotionSet),
                     abilities_frame,
+                    run_scripts,
                     // Each creature's update whole in turn (World_Update 0x0064B010, world_pass.rs).
                     world_pass::update_creatures,
                     apply_requested_effects,
