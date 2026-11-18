@@ -31,7 +31,6 @@
 use crate::ai::in_way::Blocked;
 use crate::ai::move_update::{PathCall, PathContext, mover_of, plain_goal, request_path};
 use crate::ai::movement::movement_controller::MovementController;
-use crate::ai::pathfinding::grid::WalkGrid;
 use crate::ai::pathfinding::request_path::Answer;
 use crate::game::approach::{decides_run_or_walk, fighting};
 use crate::game::combat::melee_ring::within_band;
@@ -419,7 +418,7 @@ impl SlotPath {
 }
 
 /// The move update of a walk through places for its creature, one run of the sub-action (0x007A9BD0): the creature's
-/// controller, its standing count and its two path slots, over the world, the walk grid and the area.
+/// controller, its standing count and its two path slots, over the world (and its area's walk grid) and the area.
 ///
 /// Between runs the controller holds the current slot's path (its `path` and `next`); for a run the host puts it into the slot
 /// and takes it back after, so that the slot the controller's +0x10 names is the one walked, as in the exe, and a path is never
@@ -428,7 +427,6 @@ impl SlotPath {
 pub struct MultiMoveWalker<'a, N> {
     pub world: &'a mut World,
     pub ctx: PathContext<'a>,
-    pub grid: Option<&'a mut WalkGrid>,
     pub object: u32,
     /// The creature's place (creature +0x120).
     pub here: Vec3,
@@ -487,19 +485,14 @@ impl<N> MultiMoveWalker<'_, N> {
             // The command's flag 1, for the run decided on the path the call gives (#277).
             let flag = self.run_flag();
             let slot = self.slots.current();
-            let answer = match self.grid.as_deref_mut() {
-                Some(g) => {
-                    let call = PathCall {
-                        object: self.object,
-                        follower: slot.next,
-                        level: self.walker.model_lod,
-                        from: from.xy(),
-                        to: goal.xy(),
-                    };
-                    request_path(self.world, &self.ctx, g, &mut slot.search, call)
-                }
-                None => Answer::NoPath,
+            let call = PathCall {
+                object: self.object,
+                follower: slot.next,
+                level: self.walker.model_lod,
+                from: from.xy(),
+                to: goal.xy(),
             };
+            let answer = request_path(self.world, &self.ctx, &mut slot.search, call);
             walk.new_goal = false;
             match answer {
                 // Answer 4: still searching (flags 0 and 4 set, 0x007A9471); the walker's state is left as it is.
@@ -630,24 +623,27 @@ impl<N> Mover for MultiMoveWalker<'_, N> {
 }
 
 /// The first run's goals (flag 0 clear): each place made its approach goal (`PlainApproachGoal` 0x007A31C0 with floats 1 and
-/// 0, [`plain_goal`]) from where the creature stands; with no walk grid the places as they are. `range` is floats 0 and 1 as
-/// the data holds them: the exe reads them (0x007A9CC6, 0x007A9CD3) before `ClampRangeFloats` (0x007A9D53) clamps them.
+/// 0, [`plain_goal`]) from where the creature stands; in an area with no walk grid the places as they are. `range` is floats
+/// 0 and 1 as the data holds them: the exe reads them (0x007A9CC6, 0x007A9CD3) before `ClampRangeFloats` (0x007A9D53)
+/// clamps them.
 pub fn first_goals(
     world: &mut World,
     ctx: &PathContext<'_>,
-    grid: Option<&WalkGrid>,
     object: u32,
     here: Vec2,
     places: &[Vec3],
     range: (f32, f32),
 ) -> Vec<Vec3> {
-    let Some(grid) = grid else {
+    if world.walk_grid_of(object).is_none() {
         return places.to_vec();
-    };
+    }
     let mut f = crate::scripting::commands::Functions::new(world);
     f.data = ctx.data;
     let probe = f.safe_probe(object, false);
-    let mover = mover_of(ctx.data, f.world, object);
+    let mover = mover_of(ctx.data, world, object);
+    let Some(grid) = world.walk_grid_of(object) else {
+        return places.to_vec();
+    };
     places
         .iter()
         .map(|&p| plain_goal(ctx, grid, &probe, mover, p, here, range))
@@ -2040,6 +2036,7 @@ mod tests {
 mod walker_tests {
     use super::*;
     use crate::ai::movement::Motion;
+    use crate::ai::pathfinding::grid::WalkGrid;
 
     /// No safe spot anywhere.
     fn nowhere(
@@ -2073,7 +2070,6 @@ mod walker_tests {
                 focus: None,
                 safe_spot: &nowhere,
             },
-            grid: None,
             object: 1,
             here,
             walker: &mut walker,
@@ -2109,25 +2105,15 @@ mod walker_tests {
             safe_spot: &nowhere,
         };
         let places = [Vec3::new(5.0, 0.0, 0.0)];
-        let goals = first_goals(
-            &mut world,
-            &ctx,
-            Some(&grid),
-            1,
-            Vec2::new(0.0, 0.0),
-            &places,
-            (1.0, -2.0),
+        // The module's area (none) has the grid: its object 1 is the mover here.
+        world.set_walk_grid(
+            crate::scripting::value::OBJECT_INVALID,
+            grid,
+            std::sync::Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
         );
+        let goals = first_goals(&mut world, &ctx, 1, Vec2::new(0.0, 0.0), &places, (1.0, -2.0));
         assert_eq!(goals, vec![Vec3::new(7.0, 0.0, 0.0)]);
-        let goals = first_goals(
-            &mut world,
-            &ctx,
-            Some(&grid),
-            1,
-            Vec2::new(0.0, 0.0),
-            &places,
-            (1.0, 2.0),
-        );
+        let goals = first_goals(&mut world, &ctx, 1, Vec2::new(0.0, 0.0), &places, (1.0, 2.0));
         assert_eq!(goals, vec![Vec3::new(3.0, 0.0, 0.0)]);
     }
 
@@ -2150,7 +2136,6 @@ mod walker_tests {
                 focus: None,
                 safe_spot: &nowhere,
             },
-            grid: None,
             object: 1,
             here,
             walker: &mut walker,

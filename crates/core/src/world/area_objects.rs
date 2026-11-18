@@ -303,6 +303,10 @@ impl World {
             o.area = area;
         }
         self.join_lists(object, area);
+        // `CCPlaceable::SetLocation` (0x00750B10) after `CCObject::SetLocation`: an active placeable stamps its patch.
+        if self.get(object).is_some_and(|o| o.kind == ObjectType::Placeable) {
+            self.placeable_entered(object);
+        }
         let controlled = crate::game::party::selection::controlled(self);
         if object != controlled || !self.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
             return false;
@@ -322,6 +326,11 @@ impl World {
         let Some(area) = self.area(object) else {
             return false;
         };
+        // `CCPlaceable::RemoveFromArea` (0x00750A60), the class's slot 0xFC before `CCObject::RemoveFromArea`: its patch
+        // lifted from the grid of the area it leaves (0x00750AB9).
+        if self.get(object).is_some_and(|o| o.kind == ObjectType::Placeable) {
+            self.apply_current_walk_patch(object, crate::world::objects::walk_patch::PatchWrite::Lift);
+        }
         self.leave_lists(object, area);
         if let Some(o) = self.get_mut(object) {
             o.area = OBJECT_INVALID;
@@ -518,6 +527,10 @@ impl World {
             self.add_to_area(object);
         }
         self.add_to_team(object);
+        // `CCPlaceable::SetLocation` (0x00750B10): an active placeable stamps its patch where the area's grid is read.
+        if self.get(object).is_some_and(|o| o.kind == ObjectType::Placeable) {
+            self.placeable_entered(object);
+        }
     }
 }
 

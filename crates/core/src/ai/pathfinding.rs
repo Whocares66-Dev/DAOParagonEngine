@@ -17,9 +17,12 @@
 //! 4. A safe place for a mover (`IsLocationSafe`, `GetSafeLocation`, `NearestFree`, `FanSearch`: [`placement`]) joins
 //!    the end test with the host's physics answers ([`placement::Scene`]).
 //!
+//! The grids are the world's, one an area ([`area_grids`]), so a stamp is written inside the call that causes it.
+//!
 //! Who asks for a path, when, with which stamps lifted, and what is done with the answer is movement's and the commands'.
 
 pub mod area_effect_marks;
+pub mod area_grids;
 #[cfg(test)]
 mod contract_tests;
 pub mod grid;

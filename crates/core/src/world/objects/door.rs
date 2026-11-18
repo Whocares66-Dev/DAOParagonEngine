@@ -20,7 +20,7 @@ use crate::world::game::Data;
 use crate::world::objects::placeable::state_row;
 
 /// `placeable_types.BaseType` of a door (`CCPlaceable` +0x638).
-const DOOR_BASE_TYPE: i32 = 1;
+pub const DOOR_BASE_TYPE: i32 = 1;
 
 /// The fade scale of a door drawn open (`s_doorOpenModelValue` 0x00C0CBC8): the game draws Redcliffe's open gate at this
 /// opacity, and the shut one opaque.

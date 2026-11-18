@@ -213,8 +213,8 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     };
     let away = step.away;
     let mover = mover_of(cx.ctx.data, cx.f.world, object);
-    let world = &mut *cx.f.world;
-    let goal = cx.grid.as_deref_mut().and_then(|g| {
+    let (grid, random) = cx.f.world.walk_grid_and_random(object);
+    let goal = grid.and_then(|g| {
         // The mover as the pathfinder sees it, its class too: a ghost (the wisps) minds no creature's stamp (kind 6).
         // 0x007A5450 lifts the mover's own stamp (LiftObstacle 0x00A627D0 at 0x007A553C) before any candidate and puts it
         // back on both exits (PlaceObstacle 0x006A3BC0 at 0x007A596D, 0x007A59A3), in place; the target's is not lifted
@@ -227,7 +227,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
                 away,
                 space,
                 // The function's own seed (`ChooseAwayGoal::s_randomSeed` 0x00C389D8), not the scripts' `Random`.
-                &mut |n| world.random.away_goal_below(n.max(0) as u32) as i32,
+                &mut |n| random.away_goal_below(n.max(0) as u32) as i32,
                 // IsFree's radius, half the size (`MovementPath::IsFree` 0x00A62A90).
                 &|p, strict| grid.is_free_with(p, space * 0.5, false, strict),
                 // `MovementPath::Direct(0, 1)` (0x00A626F0; PUSH 1, PUSH 0 at 0x007A5788 and 0x007A58D4): the creature stamps

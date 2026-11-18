@@ -494,8 +494,6 @@ pub(crate) struct Stage {
     pub(crate) fighters: HashMap<u32, Recorded>,
     /// What the clip events' hand-out asked of the bodies.
     pub(crate) heard: Heard,
-    /// The area's walk grid for the command steps' path searches; none: an area with no grid, where no path is found.
-    pub(crate) ground: Option<crate::ai::pathfinding::grid::WalkGrid>,
     /// None: no object has a script, and an event the engine delivers now runs none; a test reads it from the
     /// deliveries made ([`Stage::queued`]).
     pub(crate) scripts: Option<Book>,
@@ -514,7 +512,6 @@ impl Stage {
             fighters: HashMap::new(),
             clips: HashMap::new(),
             heard: Heard::default(),
-            ground: None,
             scripts: None,
             data: None,
         }
@@ -529,6 +526,26 @@ impl Stage {
         set_health(&mut self.w, c, 10.0);
         self.bodies.insert(c, Bare::default());
         c
+    }
+
+    /// The area's walk grid made `grid`, for the command steps' path searches and the melee rings' places; a stage given
+    /// none is an area with no grid, where no path is found and no ring place fits.
+    pub(crate) fn give_ground(&mut self, grid: crate::ai::pathfinding::grid::WalkGrid) {
+        self.w.set_walk_grid(
+            self.area,
+            grid,
+            Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
+        );
+    }
+
+    /// Open ground 20 m a side about (10, 10), half-metre cells.
+    pub(crate) fn give_open_ground(&mut self) {
+        /// The cells on a side.
+        const SIDE: i32 = 40;
+        self.give_ground(crate::ai::pathfinding::grid::WalkGrid::test_grid(
+            vec![0u8; (SIDE * SIDE) as usize],
+            SIDE,
+        ));
     }
 
     /// `o` is shown: on the client pass's list, so it hears its clips' events, and its controller drawn.
@@ -617,7 +634,7 @@ impl Stage {
         // The world's count of steps, which the host's frame moves on (a finished command ends at a later step's head).
         self.w.step += 1;
         self.install_machine();
-        let (bodies, fighters, ground) = (&mut self.bodies, &mut self.fighters, &mut self.ground);
+        let (bodies, fighters) = (&mut self.bodies, &mut self.fighters);
         let mut f = Functions::new(&mut self.w);
         f.scripts = self.scripts.as_mut().map(|s| s as &mut dyn Scripts);
         f.data = self.data.map(|d| d as &dyn Data);
@@ -643,7 +660,6 @@ impl Stage {
                         focus: None,
                         safe_spot: &nowhere,
                     },
-                    grid: ground.as_mut(),
                     object: id,
                     now,
                     frame_ms: ms,
@@ -797,17 +813,11 @@ impl Stage {
     }
 }
 
-/// An attacker's body at `here`, facing +x, on open ground 20 m a side about (10, 10).
+/// An attacker's body at `here`, facing +x.
 pub(crate) fn open_body(here: Vec3) -> Recorded {
-    /// The cells on a side, half a metre each.
-    const SIDE: i32 = 40;
     Recorded {
         here,
         orientation: Some(Vec3::X),
-        grid: Some(crate::ai::pathfinding::grid::WalkGrid::test_grid(
-            vec![0u8; (SIDE * SIDE) as usize],
-            SIDE,
-        )),
         ..Recorded::default()
     }
 }
@@ -816,6 +826,7 @@ pub(crate) fn open_body(here: Vec3) -> Recorded {
 fn duel() -> (Stage, u32, u32) {
     const HERE: Vec3 = Vec3::new(5.0, 10.0, 0.0);
     let mut s = Stage::new();
+    s.give_open_ground();
     let c = s.creature(HERE);
     let target = s.creature(HERE + Vec3::X * 6.0);
     s.fighters.insert(c, open_body(HERE));

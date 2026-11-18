@@ -9,7 +9,6 @@ use crate::game::combat::attack::combat_data::Hand;
 use crate::game::combat::attack::combat_data::Swing;
 use crate::game::combat::attack::line_of_sight::attack_sight_ray;
 use crate::game::combat::attack::reach::in_striking_reach;
-use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
@@ -276,7 +275,7 @@ pub fn swing_lunge(
     f: &mut Functions<'_>,
     attacker: u32,
     target: u32,
-    fits: &dyn Fn(Vec2, f32) -> Option<f32>,
+    fits: crate::game::combat::melee_ring::RingFit<'_>,
 ) -> Result<Option<Vec3>, i32> {
     let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
         return Ok(None);
@@ -496,6 +495,7 @@ mod tests {
     use crate::game::effects::EffectData;
     use crate::game::swing::SWING_SECONDS;
     use crate::math::Quat;
+    use crate::math::Vec2;
     use crate::scripting::commands::names::GET_ATTACK_IMPACT_DAMAGE_EFFECT;
     use crate::scripting::machine::Op;
     use crate::scripting::value::Engine;
@@ -672,19 +672,34 @@ mod tests {
         world.get_mut(target).unwrap().creature.attack_target = Some(attacker);
         world.get_mut(target).unwrap().creature.lunging = true;
         assert_eq!(
-            swing_lunge(&mut Functions::new(&mut world), attacker, target, &open),
+            swing_lunge(
+                &mut Functions::new(&mut world),
+                attacker,
+                target,
+                crate::game::combat::melee_ring::RingFit::By(&open)
+            ),
             Ok(None)
         );
         world.get_mut(target).unwrap().creature.attack_target = None;
         assert!(
-            swing_lunge(&mut Functions::new(&mut world), attacker, target, &open)
-                .unwrap()
-                .is_some()
+            swing_lunge(
+                &mut Functions::new(&mut world),
+                attacker,
+                target,
+                crate::game::combat::melee_ring::RingFit::By(&open)
+            )
+            .unwrap()
+            .is_some()
         );
         let area = world.get(attacker).unwrap().area;
         let chest = world.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(2.0, 0.0, 0.0));
         assert_eq!(
-            swing_lunge(&mut Functions::new(&mut world), attacker, chest, &open),
+            swing_lunge(
+                &mut Functions::new(&mut world),
+                attacker,
+                chest,
+                crate::game::combat::melee_ring::RingFit::By(&open)
+            ),
             Ok(None)
         );
     }
@@ -1145,9 +1160,14 @@ mod tests {
         world.get_mut(attacker).unwrap().position = Vec3::new(-1.9, 0.0, 0.0);
         world.get_mut(attacker).unwrap().set_facing(-90.0);
         let mut f = crate::world::game::human_spaces(&mut world);
-        let spot = swing_lunge(&mut f, attacker, target, &raised)
-            .unwrap()
-            .expect("a lunge");
+        let spot = swing_lunge(
+            &mut f,
+            attacker,
+            target,
+            crate::game::combat::melee_ring::RingFit::By(&raised),
+        )
+        .unwrap()
+        .expect("a lunge");
         assert!((spot.z - 1.0).abs() < 1e-6, "the place stands on the cell: {spot:?}");
         let under = Vec3::new(spot.x, spot.y, 0.0);
         world.get_mut(attacker).unwrap().position = under;
@@ -1156,7 +1176,16 @@ mod tests {
         let way = crate::game::combat::melee_ring::striking_point(&f, target, under) - spot;
         world.get_mut(attacker).unwrap().orientation = Vec3::new(way.x, way.y, 0.0).normalized();
         let mut f = crate::world::game::human_spaces(&mut world);
-        assert!(swing_lunge(&mut f, attacker, target, &raised).unwrap().is_some());
+        assert!(
+            swing_lunge(
+                &mut f,
+                attacker,
+                target,
+                crate::game::combat::melee_ring::RingFit::By(&raised)
+            )
+            .unwrap()
+            .is_some()
+        );
     }
 
     /// 0x007A8B8E `FCOMP double [0x00af7068]` (30), 0x007A8B99 `TEST AH, 0x5; JP`: the lunge starts with the facing 29 degrees
@@ -1169,14 +1198,27 @@ mod tests {
         world.get_mut(attacker).unwrap().position = here;
         world.get_mut(attacker).unwrap().set_facing(-90.0);
         let mut f = crate::world::game::human_spaces(&mut world);
-        let spot = swing_lunge(&mut f, attacker, target, &open).unwrap().expect("a lunge");
+        let spot = swing_lunge(
+            &mut f,
+            attacker,
+            target,
+            crate::game::combat::melee_ring::RingFit::By(&open),
+        )
+        .unwrap()
+        .expect("a lunge");
         let way = crate::game::combat::melee_ring::striking_point(&f, target, here) - spot;
         let bearing = way.to_angle();
         for (off, lunges) in [(29.0, true), (-29.0, true), (31.0, false), (-31.0, false)] {
             world.get_mut(attacker).unwrap().creature.lunging = false;
             world.get_mut(attacker).unwrap().set_facing(bearing + off);
             let mut f = crate::world::game::human_spaces(&mut world);
-            let got = swing_lunge(&mut f, attacker, target, &open).unwrap();
+            let got = swing_lunge(
+                &mut f,
+                attacker,
+                target,
+                crate::game::combat::melee_ring::RingFit::By(&open),
+            )
+            .unwrap();
             assert_eq!(got.is_some(), lunges, "{off} degrees off");
         }
         assert_eq!(LUNGE_CONE, 30.0);
@@ -1245,7 +1287,14 @@ mod tests {
         world.get_mut(target).unwrap().position.z = 3.0;
         let mut f = crate::world::game::human_spaces(&mut world);
         let at = f.world.get(attacker).unwrap().position;
-        let spot = swing_lunge(&mut f, attacker, target, &open).unwrap().expect("a lunge");
+        let spot = swing_lunge(
+            &mut f,
+            attacker,
+            target,
+            crate::game::combat::melee_ring::RingFit::By(&open),
+        )
+        .unwrap()
+        .expect("a lunge");
         let way = crate::game::combat::melee_ring::striking_point(&f, target, at) - spot;
         let steep = Vec3::X.angle_between_unit_degrees(way.normalized());
         assert!(steep > LUNGE_CONE, "the fixture's way is {steep} degrees off the level");
@@ -1289,7 +1338,14 @@ mod tests {
         world.get_mut(attacker).unwrap().position = Vec3::new(-1.9, 0.0, 0.0);
         world.get_mut(attacker).unwrap().set_facing(-90.0);
         let mut f = crate::world::game::human_spaces(&mut world);
-        let spot = swing_lunge(&mut f, attacker, target, &open).unwrap().expect("a lunge");
+        let spot = swing_lunge(
+            &mut f,
+            attacker,
+            target,
+            crate::game::combat::melee_ring::RingFit::By(&open),
+        )
+        .unwrap()
+        .expect("a lunge");
         assert!(
             (spot.x - 2.0).hypot(spot.y) < 2.0,
             "the place is on the target's ring: {spot:?}"
@@ -1303,7 +1359,7 @@ mod tests {
                 &mut crate::world::game::human_spaces(&mut world),
                 attacker,
                 target,
-                &open
+                crate::game::combat::melee_ring::RingFit::By(&open)
             ),
             Ok(None)
         );
@@ -1318,7 +1374,7 @@ mod tests {
                 &mut crate::world::game::human_spaces(&mut world),
                 attacker,
                 target,
-                &open
+                crate::game::combat::melee_ring::RingFit::By(&open)
             ),
             Ok(None)
         );
@@ -1331,7 +1387,7 @@ mod tests {
                 &mut crate::world::game::human_spaces(&mut world),
                 attacker,
                 target,
-                &open
+                crate::game::combat::melee_ring::RingFit::By(&open)
             ),
             Ok(None)
         );
@@ -1342,7 +1398,7 @@ mod tests {
                 &mut crate::world::game::human_spaces(&mut world),
                 attacker,
                 target,
-                &|_, _| None
+                crate::game::combat::melee_ring::RingFit::By(&|_, _| None)
             ),
             Err(crate::game::swing::NO_SPACE)
         );
@@ -1377,7 +1433,7 @@ mod tests {
                 &mut crate::world::game::human_spaces(&mut world),
                 attacker,
                 target,
-                &open,
+                crate::game::combat::melee_ring::RingFit::By(&open),
             );
             assert_eq!(got.unwrap().is_some(), lunges, "flags {flags}");
             assert_eq!(world.get(attacker).unwrap().creature.lunging, lunges, "flags {flags}");

@@ -6849,28 +6849,6 @@ fn set_trap_detected_0x0065a740_leaves_anything_but_a_placeable_and_succeeds() {
     assert_eq!(set_trap_detected(&mut world, me, trap, 1), [Value::Int(7)]);
 }
 
-/// SETTRAPDETECTED (0x0065A740) passes force 0 (PUSH 0 at 0x0065A794), so `ForScript_SetTrapDetected` (0x0074FBD0) acts on
-/// a change alone (0x0074FBDF): the value the grid already applied counts nothing again, another value other than 0 is
-/// counted anew, and 0 lifts it.
-#[test]
-fn set_trap_detected_0x0065a740_acts_on_a_change_alone() {
-    use crate::world::doors::{TrapStep, trap_step};
-    let mut world = World::default();
-    let area = area_with(&mut world);
-    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
-    let trap = world.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
-    let flag = |w: &World| w.get(trap).unwrap().placeable.as_ref().map_or(0, |p| p.trap_detected());
-    set_trap_detected(&mut world, me, trap, 1);
-    assert_eq!(trap_step(flag(&world), 0, 5), TrapStep::Count);
-    // The grid has applied 1: the same value again does nothing.
-    set_trap_detected(&mut world, me, trap, 1);
-    assert_eq!(trap_step(flag(&world), 1, 5), TrapStep::Nothing);
-    set_trap_detected(&mut world, me, trap, 3);
-    assert_eq!(trap_step(flag(&world), 1, 5), TrapStep::Count);
-    set_trap_detected(&mut world, me, trap, 0);
-    assert_eq!(trap_step(flag(&world), 3, 5), TrapStep::Lift);
-}
-
 /// A state controller for SetPlaceableActionResult (0x0065EEC0): appearance 1's state 0 offers action 1 (Success0 2,
 /// Success0a 4) and action 5 (Success1 6, Success1a 7); state 1 offers action 1 with both results -1 and action 1 again as
 /// Action1 (Success1 3). Appearance 2 has no controller.

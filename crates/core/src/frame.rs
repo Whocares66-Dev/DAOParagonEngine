@@ -35,12 +35,11 @@
 //! their own updates ([`object_update`]).
 
 use crate::game::combat::perception::PerceptionFrame;
-use crate::math::Vec2;
 use crate::scripting::commands::Functions;
 use crate::scripting::events::Dispatched;
 use crate::world::World;
 
-/// What the creatures' updates ask of the host: its level's rooms, sight and walk grid, and its animation.
+/// What the creatures' updates ask of the host: its level's rooms and sight, and its animation.
 pub trait CreatureHost {
     /// Whether the second creature stands in a room the first's room sees (perception's room part, 0x00685B50).
     fn views(&self, _world: &World, _a: u32, _b: u32) -> bool {
@@ -54,19 +53,6 @@ pub trait CreatureHost {
     /// Whether the first creature sees the second: the room walk (0x00687EC0) and the eye-to-eye ray (0x0067C530).
     fn sees(&self, _world: &World, _a: u32, _b: u32) -> bool {
         true
-    }
-    /// Whether a ring of `radius` about `centre` is clear of the walk grid's walls (0x00A46FC0).
-    fn ring_clear(&self, _centre: Vec2, _radius: f32) -> bool {
-        true
-    }
-    /// Whether a melee place's wedge is clear (0x00A471E0).
-    fn wedge_clear(&self, _wedge: [Vec2; 3]) -> bool {
-        true
-    }
-    /// The height of the walk grid's cell a point is in (`Pathfinding::World::GetCellHeight` 0x00A473A0); 0 with no grid
-    /// (0x00A473EA) or off it.
-    fn cell_height(&self, _at: Vec2) -> f32 {
-        0.0
     }
     /// The creature's playing animation row (`CCObject::GetPlayingAnimation` 0x006956B0), if it has a body.
     fn playing(&self, _id: u32) -> Option<i32> {
@@ -442,15 +428,7 @@ fn statue_block_with(
     crate::game::creature_update::check_roam_distance(f.world, id, ms);
     f.world.clear_target_if_gone(id);
     crate::world::properties::regenerate_one(f, id, crate::ai::ai_slice::secs_of_ms(ms));
-    let ring_clear = |c: Vec2, r: f32| host.ring_clear(c, r);
-    let wedge_clear = |t: [Vec2; 3]| host.wedge_clear(t);
-    let cell_height = |at: Vec2| host.cell_height(at);
-    let walls = crate::game::combat::melee_ring::RingWalls {
-        ring_clear: &ring_clear,
-        wedge_clear: &wedge_clear,
-        cell_height: &cell_height,
-    };
-    crate::game::combat::melee_ring::refresh_melee_ring(f, id, &walls);
+    crate::game::combat::melee_ring::refresh_melee_ring(f, id, crate::game::combat::melee_ring::Walls::WalkGrid);
 }
 
 /// The end of one creature's update after the host's part of the statue block (the party's update, then the twitch where the
@@ -591,15 +569,6 @@ mod tests {
     use crate::math::Vec2;
     use crate::math::Vec3;
     use crate::world::state::object::ObjectType;
-
-    /// `GetCellHeight` (0x00A473A0): an area with no walk grid (`AreaGridMap::Find` null, 0x00A473AF) answers 0 (`FLDZ`
-    /// 0x00A473EA) wherever the point: a host with no level reads every cell as ground at 0.
-    #[test]
-    fn get_cell_height_0x00a473a0_no_walk_grid_answers_0() {
-        for p in [Vec2::new(0.0, 0.0), Vec2::new(12.5, -3.0), Vec2::new(-1e6, 1e6)] {
-            assert_eq!(OpenHost.cell_height(p), 0.0, "{p:?}");
-        }
-    }
 
     fn creature(w: &mut World, tag: &str, level: i32) -> u32 {
         let area = w.get(w.hero()).unwrap().area;

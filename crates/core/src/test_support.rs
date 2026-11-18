@@ -591,3 +591,32 @@ pub(crate) fn install_scripts<S: crate::scripting::events::Scripts + Send + 'sta
     w.set_script_host(installed.clone());
     installed
 }
+
+/// `run` with `grid` as the walk grid of the area `object` is in, the grid read back into `grid` after it: a test that
+/// keeps its grid in hand between steps hands it to the world for each.
+pub(crate) fn on_walk_grid<T>(
+    world: &mut World,
+    object: u32,
+    grid: &mut crate::ai::pathfinding::grid::WalkGrid,
+    run: impl FnOnce(&mut World) -> T,
+) -> T {
+    let area = world.get(object).expect("the object").area;
+    world.set_walk_grid(
+        area,
+        grid.clone(),
+        Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
+    );
+    let out = run(world);
+    *grid = world.walk_grid(area).expect("its grid").clone();
+    out
+}
+
+/// `grid` made the walk grid of the area `object` is in.
+pub(crate) fn give_walk_grid(world: &mut World, object: u32, grid: crate::ai::pathfinding::grid::WalkGrid) {
+    let area = world.get(object).expect("the object").area;
+    world.set_walk_grid(
+        area,
+        grid,
+        Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
+    );
+}

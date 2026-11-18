@@ -20,7 +20,7 @@ pub(super) fn use_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     let (object, now, ms) = (cx.object, cx.now, cx.update_ms);
     let mut casting = None;
     let f = &mut *cx.f;
-    host.using(cx.grid.as_deref_mut(), now, ms, &mut |caster| {
+    host.using(now, ms, &mut |caster| {
         casting = Casting::begin(f, caster, object, command);
     });
     let Some(casting) = casting else { return };
@@ -44,7 +44,7 @@ pub(super) fn run<N>(
     let mut answer = Answer::GoingOn;
     let mut launched = None;
     let f = &mut *cx.f;
-    host.using(cx.grid.as_deref_mut(), now, ms, &mut |caster| {
+    host.using(now, ms, &mut |caster| {
         let casting = &mut step.casting;
         answer = match step.step {
             UseStep::Approach => casting.approach_run(f, caster, object),
@@ -89,7 +89,7 @@ pub(super) fn begin_again<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost
 pub(super) fn use_end<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, after: Option<i32>) {
     let (object, now, ms) = (cx.object, cx.now, cx.update_ms);
     let world = &mut *cx.f.world;
-    host.using(cx.grid.as_deref_mut(), now, ms, &mut |caster| {
+    host.using(now, ms, &mut |caster| {
         Casting::end_on_body(world, caster, object, after);
     });
 }

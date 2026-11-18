@@ -538,7 +538,7 @@ fn a_placeable_patch_changes_the_cells_under_it_at_once_and_counters_bar_straigh
     assert_eq!(onto_wall.kind(r, c), OUTSIDE, "no patch kind on the outside");
 
     let mut trap = open();
-    trap.count_trap(2, Some(&one_cell_patch()), at, facing);
+    trap.count_patch(&one_cell_patch(), at, facing);
     assert_eq!(trap.placeable_count(r, c), 1);
     assert!(
         !trap.direct(a, b, Mover::default()),
@@ -554,6 +554,50 @@ fn a_placeable_patch_changes_the_cells_under_it_at_once_and_counters_bar_straigh
         !effect.direct(a, b, Mover::default()),
         "no straight walk over an area effect"
     );
+}
+
+/// Property 8, before the call returns (exact; `ForScript_SetPlaceableState` 0x0074F9D0 and `ForScript_SetTrapDetected`
+/// 0x0074FBD0 over `CCPlaceable::ApplyWalkPatch` 0x0074DBA0 and `StampTrapPatch` 0x0074E5E0): the grid is the world's, so the
+/// straight walk asked right after a script opens a door passes the doorway, and right after it shuts the door or marks a
+/// trap there it does not; no frame passes between the call and the question.
+#[test]
+fn a_door_a_script_opens_is_open_to_the_next_question_in_the_same_step() {
+    use crate::world::objects::walk_patch::test_types::{OneType, area_with_grid};
+    let mut world = crate::world::World::default();
+    let shut = crate::ai::pathfinding::placeable_patch::WalkPatch {
+        cells: vec![DOOR],
+        ..one_cell_patch()
+    };
+    let types = OneType {
+        patches: vec![shut, one_cell_patch()],
+        door: true,
+        removed_when_dead: false,
+    };
+    let area = area_with_grid(&mut world, open(), types);
+    let g = world.walk_grid(area).unwrap();
+    let at = centre(g, 5, 4) - Vec2::new(0.25, 0.25);
+    let (a, b) = (centre(g, 5, 1), centre(g, 5, 8));
+    let door = world.add(
+        crate::world::state::object::ObjectType::Placeable,
+        "door",
+        "door",
+        crate::scripting::value::OBJECT_INVALID,
+        at.extend(0.0),
+    );
+    let o = world.get_mut(door).unwrap();
+    o.appearance = 1;
+    o.state.insert("health", 1);
+    world.add_object(door, area, crate::world::area_objects::Entry::Arrival);
+    let walks = |w: &crate::world::World| w.walk_grid(area).unwrap().direct(a, b, Mover::default());
+    assert!(!walks(&world), "shut as it is put down");
+    let mut f = crate::scripting::commands::Functions::new(&mut world);
+    f.set_placeable_state(door, 1);
+    assert!(walks(f.world), "opened: open before the call returns");
+    f.set_trap_detected(door, 1);
+    assert!(!walks(f.world), "a detected trap there: no straight walk");
+    f.set_trap_detected(door, 0);
+    f.set_placeable_state(door, 0);
+    assert!(!walks(f.world), "shut again");
 }
 
 /// Property 9 (exact for which point, to a tolerance for heights; `CCArea::GetSafeLocation` 0x0073E370, `IsLocationSafe`

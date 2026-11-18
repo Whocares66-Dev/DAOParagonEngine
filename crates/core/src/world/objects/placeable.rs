@@ -14,7 +14,7 @@
 //! 3. A state change ([`Functions::for_script_set_placeable_state`], 0x0074F9D0) makes all its effects before it returns:
 //!    the transition asked of the model ([`Look`]), the state stored, a door's collision and fade
 //!    ([`Functions::update_door_collision`]), a state that offers no action made not interactive, the action labels made
-//!    again. The walk-grid patch of the state is the host's to swap (`crates/paragon`'s `world/doors.rs`, once a frame).
+//!    again, and the old state's walk patch lifted and the new one's stamped ([`crate::world::objects::walk_patch`]).
 //! 4. The transition's end ([`placeable_animation_done`], 0x0074D200) makes the placeable usable again, and removes a dead
 //!    one whose type is removed when dead.
 //!
@@ -24,6 +24,7 @@
 use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::objects::walk_patch::PatchWrite;
 use crate::world::state::object::{Object, ObjectType};
 
 #[cfg(test)]
@@ -46,6 +47,10 @@ pub struct Placeable {
     /// What the model was last asked to play, and how many times it has been asked: the host plays each ask once.
     look: Option<Look>,
     looks: u32,
+    /// The collision mask (+0x6D8): its model's physics object's groups mask, taken as the model enters the scene
+    /// (`AddToScene` 0x0074F7A0); none is the constructor's -1, which keeps a placeable that is not a door off the walk
+    /// grid.
+    collision_mask: Option<u32>,
 }
 
 /// What a state change asks of the placeable's model (`ForScript_SetPlaceableState` 0x0074F9D0, the play calls at 0x0074FA3E
@@ -79,6 +84,11 @@ impl Placeable {
         self.trap_detected
     }
 
+    /// The collision mask (+0x6D8), none until the model is in the scene.
+    pub fn collision_mask(&self) -> Option<u32> {
+        self.collision_mask
+    }
+
     /// What the model is to play, with the count of asks: the host plays an ask whose count it has not played yet.
     pub fn look(&self) -> Option<(u32, Look)> {
         self.look.map(|look| (self.looks, look))
@@ -94,7 +104,7 @@ impl Placeable {
     }
 
     /// The trap's detected word as a save stores it (field 0x3F83, read by `LoadFromStruct` 0x0074FE30); the walk grid's
-    /// count is applied again by the areas' restore (`RestoreState` 0x007500D0, the host's).
+    /// count is applied again by the areas' restore (`RestoreState` 0x007500D0, [`World::set_walk_grid`]).
     pub fn load_trap_detected(&mut self, detected: i32) {
         self.trap_detected = detected;
     }
@@ -111,10 +121,19 @@ impl Placeable {
         self.action_in_use = action;
     }
 
-    /// `ForScript_SetTrapDetected(detected, 0)` (0x0074FBD0), the word's side: stored when it changes; whether it did. The
-    /// glow is drawn from the word; the walk grid's counter under the patch is the host's (`WalkGrid::for_script_set_trap_detected`).
+    /// `ForScript_SetTrapDetected` (0x0074FBD0), the word's side: stored; whether it changed. The glow is drawn from the
+    /// word; the walk grid's count is [`World::for_script_set_trap_detected`]'s.
     pub(crate) fn set_trap_detected(&mut self, detected: i32) -> bool {
         std::mem::replace(&mut self.trap_detected, detected) != detected
+    }
+
+    /// `AddToScene` (0x0074F7A0): the model's groups mask taken where the mask is still the constructor's; whether it was.
+    pub(crate) fn take_collision_mask(&mut self, groups_mask: u32) -> bool {
+        let first = self.collision_mask.is_none();
+        if first {
+            self.collision_mask = Some(groups_mask);
+        }
+        first
     }
 
     /// The state change's own words, in the exe's order (0x0074F9D0): the model asked to play `look`; for a transition, the
@@ -279,8 +298,11 @@ impl Functions<'_> {
     /// 5. A state that offers no action makes the placeable not interactive (`SetObjectInteractive(0)`, 0x0074FBA1).
     /// 6. The action labels made again (0x0074FBAA).
     ///
-    /// The rooms' dirty byte (0x0074FAF7) and the walk patches (0x0074FB27, 0x0074FB4E) are the host's, which follow the
-    /// stored state each frame (`world/rooms.rs`, the app's `world/doors.rs`).
+    /// 7. The old state's walk patch lifted (0x0074FB27) whether or not the placeable is in an area or active, and in an
+    ///    area the new state's stamped after the door's collision (0x0074FB4E): an inactive placeable's state change puts
+    ///    its patch on the grid as the exe's does.
+    ///
+    /// The rooms' dirty byte (0x0074FAF7) is the host's, which follows the stored state each frame (`world/rooms.rs`).
     pub(crate) fn for_script_set_placeable_state(&mut self, o: u32, state: i32, at_once: bool) {
         let Some(p) = self.world.get(o).filter(|p| p.placeable.is_some()) else {
             return;
@@ -314,12 +336,14 @@ impl Functions<'_> {
         if let Some(placeable) = self.world.get_mut(o).and_then(|p| p.placeable.as_mut()) {
             placeable.change(look, loops, stored);
         }
+        self.world.apply_walk_patch(o, old, PatchWrite::Lift);
         if self
             .world
             .get(o)
             .is_some_and(|p| p.area != crate::scripting::value::OBJECT_INVALID)
         {
             self.update_door_collision(o, false);
+            self.world.apply_walk_patch(o, stored, PatchWrite::Stamp);
         }
         if state_row(self.world, self.data, o, None).is_some_and(|row| !row.offers_an_action()) {
             self.set_object_interactive(o, false);
@@ -349,10 +373,8 @@ impl Functions<'_> {
     }
 
     /// SETTRAPDETECTED (0x0065A740 over `ForScript_SetTrapDetected(detected, 0)` 0x0074FBD0): the word stored when it
-    /// changes, and the glow drawn from it.
+    /// changes, the glow drawn from it, and the trap's patch counted on the walk grid or the count taken off.
     pub(crate) fn set_trap_detected(&mut self, o: u32, detected: i32) {
-        if let Some(placeable) = self.world.get_mut(o).and_then(|p| p.placeable.as_mut()) {
-            placeable.set_trap_detected(detected);
-        }
+        self.world.for_script_set_trap_detected(o, detected, false);
     }
 }

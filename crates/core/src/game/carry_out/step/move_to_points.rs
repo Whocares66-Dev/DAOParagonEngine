@@ -138,7 +138,6 @@ fn walk_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: 
         first_goals(
             cx.f.world,
             &cx.ctx,
-            cx.grid.as_deref(),
             object,
             here.xy(),
             &points.walk.places,
@@ -157,7 +156,6 @@ fn walk_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: 
     let mut mover = MultiMoveWalker {
         world: &mut *cx.f.world,
         ctx: cx.ctx,
-        grid: cx.grid.as_deref_mut(),
         object,
         here,
         walker: &mut *w,

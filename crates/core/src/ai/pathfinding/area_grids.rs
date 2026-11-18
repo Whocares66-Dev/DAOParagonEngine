@@ -1,0 +1,121 @@
+//! The world's walk grids, by area (`Pathfinding::World`'s `AreaGridMap`): the one place a rule finds the grid of the area an
+//! object stands in, so a stamp is written inside the call that causes it and the next question in the same step reads it.
+//!
+//! What happens, in order:
+//! 1. An area's layout is read and its grid handed in with the install's placeable types ([`World::set_walk_grid`],
+//!    `AreaGridMap::AddAreaGrid` 0x00A48E30). Paragon reads the grid of the area shown alone, so the grid of the area left
+//!    goes ([`AreaGrids::insert`], `RemoveAreaGrid` 0x00A48730); the area's placeables then stamp what their own entries
+//!    and the areas' restore stamp in the exe ([`World::restore_walk_patches`]).
+//! 2. Every rule asks for the grid of an area, or of the area an object is in (`AreaGridMap::Find` 0x00A486A0: the
+//!    object's area id, +0x254), at the point it reads or writes it; an area with no grid answers none.
+//! 3. A stamp that the other readers of the grid copy (a placeable's patch, a trap's or an area effect's counter, a grid
+//!    handed in) moves the revision on ([`AreaGrids::revision`]); a creature's stamp and a search's lift do not.
+//!
+//! The grids hold no saved state: a load reads the layout again and the objects stamp it again.
+
+use crate::ai::pathfinding::grid::WalkGrid;
+use crate::world::World;
+use crate::world::objects::walk_patch::PlaceableTypes;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// The walk grids of the areas whose layouts are read, by area id, and what the install says of the placeable types that
+/// stamp them.
+#[derive(Default)]
+pub struct AreaGrids {
+    grids: BTreeMap<u32, WalkGrid>,
+    /// The placeable types' patches and removal at death, as the host read them with the grid.
+    types: Option<Arc<dyn PlaceableTypes>>,
+    /// How many times a stamp the grid's copies follow has been written.
+    revision: u64,
+}
+
+impl std::fmt::Debug for AreaGrids {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AreaGrids")
+            .field("areas", &self.grids.keys().collect::<Vec<_>>())
+            .field("revision", &self.revision)
+            .finish()
+    }
+}
+
+impl AreaGrids {
+    /// The grid of `area`, none where the map holds no grid for it (`AreaGridMap::Find` 0x00A486A0).
+    pub fn get(&self, area: u32) -> Option<&WalkGrid> {
+        self.grids.get(&area)
+    }
+
+    /// The grid of `area` to write.
+    pub fn get_mut(&mut self, area: u32) -> Option<&mut WalkGrid> {
+        self.grids.get_mut(&area)
+    }
+
+    /// `area`'s grid put in place of every other (`AddAreaGrid` 0x00A48E30; the area left's taken out as
+    /// `RemoveAreaGrid` 0x00A48730 does at its unload), with the install's placeable types.
+    fn insert(&mut self, area: u32, grid: WalkGrid, types: Arc<dyn PlaceableTypes>) {
+        self.grids.clear();
+        self.grids.insert(area, grid);
+        self.types = Some(types);
+        self.changed();
+    }
+
+    /// The placeable types handed in with the grids.
+    pub(crate) fn types(&self) -> Option<Arc<dyn PlaceableTypes>> {
+        self.types.clone()
+    }
+
+    /// A stamp the grid's copies follow was written.
+    pub(crate) fn changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// The count of stamps the grid's copies follow: a reader that keeps a copy takes it again when this moves.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
+impl World {
+    /// The walk grid of `area`, none where the map holds no grid for it.
+    pub fn walk_grid(&self, area: u32) -> Option<&WalkGrid> {
+        self.walk_grids.get(area)
+    }
+
+    /// The walk grid of `area` to write.
+    pub fn walk_grid_mut(&mut self, area: u32) -> Option<&mut WalkGrid> {
+        self.walk_grids.get_mut(area)
+    }
+
+    /// The walk grid of the area `object` is in (its area id, +0x254, as `ApplyWalkPatch` 0x0074DBA0 and `RequestPath`
+    /// 0x0073EA80 pass it to `AreaGridMap::Find`).
+    pub fn walk_grid_of(&self, object: u32) -> Option<&WalkGrid> {
+        let area = self.get(object)?.area;
+        self.walk_grids.get(area)
+    }
+
+    /// The walk grid of the area `object` is in, to write.
+    pub fn walk_grid_of_mut(&mut self, object: u32) -> Option<&mut WalkGrid> {
+        let area = self.get(object)?.area;
+        self.walk_grids.get_mut(area)
+    }
+
+    /// The walk grid of `object`'s area beside the scripts' random streams, for a search that draws from both (the away
+    /// goal's candidates).
+    pub(crate) fn walk_grid_and_random(&mut self, object: u32) -> (Option<&mut WalkGrid>, &mut crate::random::Randoms) {
+        let area = self.get(object).map(|o| o.area);
+        (area.and_then(|a| self.walk_grids.get_mut(a)), &mut self.random)
+    }
+
+    /// The count of stamps the grids' copies follow ([`AreaGrids::revision`]).
+    pub fn walk_grid_revision(&self) -> u64 {
+        self.walk_grids.revision()
+    }
+
+    /// `area`'s layout read: its grid in place of the area left's, with the install's placeable `types`
+    /// (`AreaGridMap::AddAreaGrid` 0x00A48E30). The objects already in the area stamp it as the exe's did into a grid that
+    /// was there from the area's load on ([`World::restore_walk_patches`]): a grid read again starts with no stamp.
+    pub fn set_walk_grid(&mut self, area: u32, grid: WalkGrid, types: Arc<dyn PlaceableTypes>) {
+        self.walk_grids.insert(area, grid, types);
+        self.restore_walk_patches(area);
+    }
+}

@@ -638,7 +638,7 @@ impl Casting {
         let here = host.here();
         let stop_left = host.stop_left(f.world, object);
         let (arrived, goal) = if self.melee {
-            let Some(place) = crate::game::combat::melee_ring::melee_place(f, host.grid(), object, target) else {
+            let Some(place) = crate::game::combat::melee_ring::melee_place(f, object, target) else {
                 return self.end(f, host, object, NO_SPACE);
             };
             let arrived = crate::game::combat::melee_ring::on_place(here.xy(), place)

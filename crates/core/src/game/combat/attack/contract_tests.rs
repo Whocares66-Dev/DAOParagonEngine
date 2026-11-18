@@ -55,7 +55,7 @@ const MOST_FRAMES: usize = 100;
 /// The effect type of a death (`CGameEffect::CGameEffect(effect, 7)` in `Commands::DeathblowStart` 0x00745E10).
 const EFFECT_DEATH: i32 = 7;
 
-/// A body at `here` facing +x on open ground 20 m a side, with the swing clip and its marks.
+/// A body at `here` facing +x, with the swing clip and its marks.
 fn body(here: Vec3) -> Recorded {
     let mut body = open_body(here);
     body.clips.insert(ATTACK_SWING, CLIP);
@@ -72,6 +72,13 @@ fn body(here: Vec3) -> Recorded {
 /// A stage with an attacker at [`HERE`] facing its target, `away` metres along +x, every creature's personal space a
 /// human's. The attacker is shown, so it hears its swing clip's events.
 fn fight(away: f32) -> (Stage, u32, u32) {
+    let (mut s, attacker, target) = fight_with_no_ground(away);
+    s.give_open_ground();
+    (s, attacker, target)
+}
+
+/// [`fight`] in an area with no walk grid.
+fn fight_with_no_ground(away: f32) -> (Stage, u32, u32) {
     let mut s = Stage::new();
     s.data = Some(&crate::world::game::HUMAN_SPACES);
     let attacker = s.creature(HERE);
@@ -512,6 +519,7 @@ fn p4_a_swing_whose_clip_has_no_impact_event_strikes_nothing() {
 #[test]
 fn p4_an_attacker_that_is_not_shown_strikes_nothing() {
     let mut s = Stage::new();
+    s.give_open_ground();
     s.data = Some(&crate::world::game::HUMAN_SPACES);
     let a = s.creature(HERE);
     let t = s.creature(HERE + Vec3::X * CLOSE);
@@ -635,8 +643,7 @@ fn c8_command_pending_that_clears_its_own_command_ends_it_once_as_cleared() {
 /// finds no place on any ring ends the command with -5.
 #[test]
 fn g1_an_approach_with_no_place_on_the_targets_rings_ends_with_minus_five() {
-    let (mut s, a, t) = fight(FAR);
-    s.fighters.get_mut(&a).unwrap().grid = None;
+    let (mut s, a, t) = fight_with_no_ground(FAR);
     attack(&mut s, a, t, HIT);
     until_ended(&mut s, a);
     assert_eq!(s.completes(a), [(ATTACK, NO_SPACE)]);

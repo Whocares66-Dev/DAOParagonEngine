@@ -7,7 +7,6 @@
 //! and the scene about it (the level's rays, the walk grid, the clips' files); the app answers with Bevy's players and the
 //! install.
 
-use crate::ai::pathfinding::grid::WalkGrid;
 use crate::game::approach::Approach;
 use crate::game::combat::attack::turn_toward::TURN_NO_WAY_SQUARED;
 use crate::game::combat::attack::turn_toward::TurnRun;
@@ -76,8 +75,6 @@ pub trait CarrierHost {
     /// The turn's goal let go (`ClearMoveTarget` at 0x007A53FC and `RequestStop` at 0x007A5403).
     fn turn_done(&mut self);
 
-    /// The area's walk grid, where it has one.
-    fn grid(&mut self) -> Option<&mut WalkGrid>;
     /// Whether the level's ray sees along `ray` with `target` ignored (`Combat::LineOfSight` 0x0067C750); clear where the
     /// level has no collision, not seen with no ray.
     fn shot_sight(&self, ray: Option<crate::game::combat::attack::line_of_sight::SightRay>, target: u32) -> bool;
@@ -156,8 +153,6 @@ pub(crate) mod recorded {
         pub stance: Option<f32>,
         /// The level's rays see nothing.
         pub blind: bool,
-        /// The area's walk grid, where it has one.
-        pub grid: Option<WalkGrid>,
         /// What the walk ends with, where it ends.
         pub walk_ends: Option<i32>,
         pub lines: Vec<String>,
@@ -238,9 +233,6 @@ pub(crate) mod recorded {
         }
         fn turn_done(&mut self) {
             self.asked.push("turn_done");
-        }
-        fn grid(&mut self) -> Option<&mut WalkGrid> {
-            self.grid.as_mut()
         }
         fn shot_sight(&self, _ray: Option<crate::game::combat::attack::line_of_sight::SightRay>, _target: u32) -> bool {
             !self.blind

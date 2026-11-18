@@ -298,12 +298,21 @@ impl World {
     ///
     /// [`HolderEffects::RemoveSync`]: crate::world::state::effects_holder::HolderEffects::RemoveSync
     /// [`Functions::set_active`]: crate::vm::functions::Functions::set_active
-    pub(crate) fn set_active(&mut self, o: u32, active: bool) {
+    pub fn set_active(&mut self, o: u32, active: bool) {
         self.set_active_with(None, o, active);
     }
 
-    /// [`World::set_active`] with the effects' tables where the caller has them (`data`).
+    /// [`World::set_active`] with the effects' tables where the caller has them (`data`): the object's own `SetActive`
+    /// (0x00698CD0), then a placeable's walk patch stamped or lifted (`CCPlaceable::SetActive` 0x0074F200).
     pub(crate) fn set_active_with(&mut self, data: Option<&dyn crate::world::game::Data>, o: u32, active: bool) {
+        self.object_set_active(data, o, active);
+        if self.get(o).is_some_and(|x| x.kind == ObjectType::Placeable) {
+            self.placeable_set_active(o, active); // CALL 0x0074DBA0 at 0x0074F21E, 0x0074F234
+        }
+    }
+
+    /// `CCObject::SetActive` (0x00698CD0), every class's part.
+    fn object_set_active(&mut self, data: Option<&dyn crate::world::game::Data>, o: u32, active: bool) {
         if active && let Some(x) = self.get_mut(o).filter(|x| x.active && x.deactivating) {
             x.deactivating = false;
             return;

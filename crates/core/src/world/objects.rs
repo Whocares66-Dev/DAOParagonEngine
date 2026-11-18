@@ -52,6 +52,7 @@ pub mod placeables;
 pub mod plot_actions;
 pub(crate) mod script_commands;
 pub mod shapes;
+pub mod walk_patch;
 
 pub mod scene;
 #[cfg(test)]

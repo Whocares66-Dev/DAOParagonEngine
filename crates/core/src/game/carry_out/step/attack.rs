@@ -40,7 +40,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
     let mut answer = Answer::GoingOn;
     let Entry { action, length_ms, .. } = entry;
     let f = &mut *cx.f;
-    host.attacking(cx.grid.as_deref_mut(), now, ms, &mut |attacker| {
+    host.attacking(now, ms, &mut |attacker| {
         answer = match action {
             SubAction::AttackApproach(step) => approach_run(f, attacker, object, step),
             SubAction::AttackPrepare(order) => prepare_run(f, attacker, object, *order),

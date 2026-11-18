@@ -242,7 +242,7 @@ pub fn approach_run(
     } else {
         // The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0 over the walk
         // grid, its own stamp lifted): none where the ring has no room.
-        let Some(place) = crate::game::combat::melee_ring::melee_place(f, host.grid(), object, target) else {
+        let Some(place) = crate::game::combat::melee_ring::melee_place(f, object, target) else {
             return fail(f, host, object, NO_SPACE);
         };
         // A later run of `ApproachMelee` (flag 0 set: `GetFlag(0)`, 0x007AA684 `JNZ 0x007aa86d`) fails -8 for a creature
@@ -588,10 +588,13 @@ fn melee_swing(
     // The lunge, after the play (0x007A8A8E), only for a swing of some time (0x007A8A88 `JLE` past it): to the attacker's
     // ring place, fitted with the attacker's own personal space (the 0.0 the swing pushes is never read, 0x006A8F47).
     if seconds > 0.0 {
-        let lunge = crate::game::combat::melee_ring::with_own_stamp_lifted(host.grid(), object, |grid| {
-            crate::game::combat::attack::swing::swing_lunge(f, object, target, &|p, space| {
-                crate::game::combat::melee_ring::ring_fits(grid, p, space)
-            })
+        let lunge = crate::game::combat::melee_ring::with_own_stamp_lifted(f, object, |f| {
+            crate::game::combat::attack::swing::swing_lunge(
+                f,
+                object,
+                target,
+                crate::game::combat::melee_ring::RingFit::WalkGrid,
+            )
         })?;
         if let Some(to) = lunge {
             host.say(format!("{now:.2} s: object {object} lunges to {to:.2?}"));
@@ -958,10 +961,8 @@ mod tests {
         let mut world = World::default();
         let (attacker, target, _) = attacking(&mut world, 0);
         world.get_mut(target).unwrap().position = HERE + Vec3::X * 6.0;
-        let mut host = Recorded {
-            grid: Some(open_ground()),
-            ..host()
-        };
+        crate::test_support::give_walk_grid(&mut world, attacker, open_ground());
+        let mut host = host();
         let mut f = Functions::new(&mut world);
         assert_eq!(
             step(&mut f, &mut host, attacker, 0.0),
@@ -992,9 +993,9 @@ mod tests {
         let mut world = World::default();
         let (attacker, _, order) = attacking(&mut world, 1);
         approached(&mut world, attacker, order);
+        crate::test_support::give_walk_grid(&mut world, attacker, open_ground());
         let mut host = Recorded {
             stance: Some(1.0),
-            grid: Some(open_ground()),
             ..host()
         };
         host.clips.insert(ATTACK_SWING, 2.0);
@@ -1047,12 +1048,10 @@ mod tests {
     }
 
     /// A host with clips for both side turns and the swing, and a standing draw of `stance` seconds (none: nothing drawn).
-    fn reach_host(stance: Option<f32>) -> Recorded {
-        let mut host = Recorded {
-            stance,
-            grid: Some(open_ground()),
-            ..host()
-        };
+    /// The attacker's area is given open ground.
+    fn reach_host(world: &mut World, attacker: u32, stance: Option<f32>) -> Recorded {
+        crate::test_support::give_walk_grid(world, attacker, open_ground());
+        let mut host = Recorded { stance, ..host() };
         for row in [
             crate::game::combat::attack::turn_toward::PENDING_TURN_RIGHT,
             crate::game::combat::attack::turn_toward::PENDING_TURN_LEFT,
@@ -1077,7 +1076,7 @@ mod tests {
         let mut world = World::default();
         let (attacker, target, _) = in_reach(&mut world, 47);
         crate::test_support::set_health(&mut world, target, 0.0);
-        let mut host = reach_host(Some(1.0));
+        let mut host = reach_host(&mut world, attacker, Some(1.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&OGRE);
         let destroyed = crate::game::combat::attack::TARGET_DESTROYED;
@@ -1105,7 +1104,7 @@ mod tests {
                     ..order
                 },
             );
-            let mut host = reach_host(Some(1.0));
+            let mut host = reach_host(&mut world, attacker, Some(1.0));
             let mut f = Functions::new(&mut world);
             let answer = step(&mut f, &mut host, attacker, 0.0);
             let drew = host.lines.iter().any(|l| l.contains("draws before its swing"));
@@ -1126,7 +1125,7 @@ mod tests {
     fn attack_prepare_0x007a6150_the_side_attack_waits_for_the_draw() {
         let mut world = World::default();
         let (attacker, _, _) = in_reach(&mut world, 47);
-        let mut host = reach_host(Some(1.0));
+        let mut host = reach_host(&mut world, attacker, Some(1.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&OGRE);
         assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::GoingOn);
@@ -1159,7 +1158,7 @@ mod tests {
                 ..order
             },
         );
-        let mut host = reach_host(None);
+        let mut host = reach_host(&mut world, attacker, None);
         let mut f = Functions::new(&mut world);
         f.data = Some(&OGRE);
         assert_eq!(
@@ -1178,7 +1177,7 @@ mod tests {
     fn attack_prepare_0x007a6150_strikes_a_side_target_with_the_turn_attack_alone() {
         let mut world = World::default();
         let (attacker, _, _) = in_reach(&mut world, 47);
-        let mut host = reach_host(None);
+        let mut host = reach_host(&mut world, attacker, None);
         let mut f = Functions::new(&mut world);
         f.data = Some(&OGRE);
         assert_eq!(
@@ -1202,7 +1201,7 @@ mod tests {
             let mut world = World::default();
             let (attacker, target, _) = in_reach(&mut world, appearance);
             world.get_mut(target).unwrap().position = at;
-            let mut host = reach_host(None);
+            let mut host = reach_host(&mut world, attacker, None);
             // The host's body faces as the world's does, +y.
             host.orientation = Some(Vec3::Y);
             let mut f = Functions::new(&mut world);
@@ -1231,7 +1230,7 @@ mod tests {
             let mut world = World::default();
             let (attacker, target, _) = in_reach(&mut world, 47);
             world.get_mut(target).unwrap().position = start;
-            let mut host = reach_host(Some(1.0));
+            let mut host = reach_host(&mut world, attacker, Some(1.0));
             host.orientation = Some(Vec3::Y);
             {
                 let mut f = Functions::new(&mut world);
@@ -1276,7 +1275,7 @@ mod tests {
         let (attacker, _, order) = attacking(&mut world, 1);
         approached(&mut world, attacker, order);
         host.stance = Some(1.0);
-        host.grid = Some(open_ground());
+        crate::test_support::give_walk_grid(&mut world, attacker, open_ground());
         let mut f = Functions::new(&mut world);
         f.data = Some(data);
         for now in [0.0, 1.0, 1.0, 1.0] {

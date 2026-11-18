@@ -294,6 +294,11 @@ impl World {
         for aoe in areas {
             crate::game::combat::aoe::area_of_effect_effect_ended(self, aoe);
         }
+        // A placeable's destructor takes it out of its area first (`~CCPlaceable` 0x00751160 -> `CCPlaceable::RemoveFromArea`
+        // 0x00750A60): its patch lifted from the grid.
+        if self.objects.get(&id).is_some_and(|o| o.kind == ObjectType::Placeable) {
+            self.apply_current_walk_patch(id, crate::world::objects::walk_patch::PatchWrite::Lift);
+        }
         // Out of the module's tag index and its area's lists (`~CCObject` 0x0069A140: 0x00600270, `RemoveFromArea`).
         self.unregister(id);
         self.forget_in_area(id);

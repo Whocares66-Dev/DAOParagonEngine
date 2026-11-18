@@ -14773,8 +14773,8 @@ gog,decision,note
 0x00a44410,not-needed,"Network::FormatLastWinSockError: the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
 0x00a45320,not-needed,"CNetLayerInternal::ConnectTcpSocket: the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
 0x00a45440,not-needed,"CNetLayerInternal::SetResolvedHost: the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
-0x00a454d0,replaced,Pathfinding::World::CreateInstance: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
-0x00a45540,replaced,Pathfinding::World::DestroyInstance: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
+0x00a454d0,replaced,Pathfinding::World::CreateInstance: The registry of area grids by area id: the world holds them (core ai/pathfinding/area_grids.rs, World::walk_grid); Paragon reads the grid of the area shown alone, so a grid handed in replaces the one of the area left.
+0x00a45540,replaced,Pathfinding::World::DestroyInstance: The registry of area grids by area id: the world holds them (core ai/pathfinding/area_grids.rs, World::walk_grid); Paragon reads the grid of the area shown alone, so a grid handed in replaces the one of the area left.
 0x00a455a0,replaced,"Pathfinding::Grid::CanStepOnto: Kind below 8: the to-cell test of step_ok (0x00A455C0, which cites it)."
 0x00a45620,not-needed,Pathfinding::SearchEnvironment::SearchEnvironment: Constructor: fields start as the Rust type's defaults.
 0x00a45630,not-needed,Pathfinding::SearchEnvironment::`scalar deleting destructor': Destructor: Rust drops it.
@@ -14786,8 +14786,8 @@ gog,decision,note
 0x00a45ea0,not-needed,Pathfinding::MapAbstractionSearchEnvironment::~MapAbstractionSearchEnvironment: Destructor: Rust drops it.
 0x00a45ed0,not-needed,Pathfinding::MapAbstractionSearchEnvironment::`scalar deleting destructor': Destructor: Rust drops it.
 0x00a46590,not-needed,Pathfinding::World::World: Constructor: fields start as the Rust type's defaults.
-0x00a46630,replaced,Pathfinding::World::AddAreaGrid: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
-0x00a46670,replaced,Pathfinding::World::RemoveAreaGrid: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
+0x00a46630,replaced,Pathfinding::World::AddAreaGrid: The registry of area grids by area id: the world holds them (core ai/pathfinding/area_grids.rs, World::walk_grid); Paragon reads the grid of the area shown alone, so a grid handed in replaces the one of the area left.
+0x00a46670,replaced,Pathfinding::World::RemoveAreaGrid: The registry of area grids by area id: the world holds them (core ai/pathfinding/area_grids.rs, World::walk_grid); Paragon reads the grid of the area shown alone, so a grid handed in replaces the one of the area left.
 0x00a46680,not-needed,Pathfinding::World::~World: Destructor: Rust drops it.
 0x00a467a0,replaced,Pathfinding::World::StepPath: Looks the area grid up and hands the move to the search driver 0x00A4E1B0: Paragon calls WalkGrid::search_route_from (the driver legs and passes) through scripting/route.rs request_path.
 0x00a46870,replaced,"Pathfinding::World::GetCellData: A cell read by area id: the one WalkGrid reads its cell directly (ai/pathfinding/grid.rs kind, ground)."
@@ -14817,14 +14817,14 @@ gog,decision,note
 0x00a484c0,not-needed,Pathfinding::Path::~Path: Destructor: Rust drops it.
 0x00a48570,not-needed,Pathfinding::AreaGridEntry::~AreaGridEntry: Destructor: Rust drops it.
 0x00a485a0,not-needed,Gff4::StructReader::MakeListReader: a GFF4 list's reader; DAOLib reads the format.
-0x00a48600,replaced,Pathfinding::AreaGridMap::Clear: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
-0x00a486a0,replaced,Pathfinding::AreaGridMap::Find: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
-0x00a48730,replaced,Pathfinding::AreaGridMap::RemoveAreaGrid: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
+0x00a48600,replaced,Pathfinding::AreaGridMap::Clear: The registry of area grids by area id: the world holds them (core ai/pathfinding/area_grids.rs, World::walk_grid); Paragon reads the grid of the area shown alone, so a grid handed in replaces the one of the area left.
+0x00a486a0,replaced,Pathfinding::AreaGridMap::Find: The registry of area grids by area id: the world holds them (core ai/pathfinding/area_grids.rs, World::walk_grid); Paragon reads the grid of the area shown alone, so a grid handed in replaces the one of the area left.
+0x00a48730,replaced,Pathfinding::AreaGridMap::RemoveAreaGrid: The registry of area grids by area id: the world holds them (core ai/pathfinding/area_grids.rs, World::walk_grid); Paragon reads the grid of the area shown alone, so a grid handed in replaces the one of the area left.
 0x00a487a0,not-needed,Pathfinding::AreaGridMap::AreaGridMap: Constructor: fields start as the Rust type's defaults.
 0x00a487d0,not-needed,Pathfinding::AreaGridMap::~AreaGridMap: Destructor: Rust drops it.
 0x00a48870,not-needed,Pathfinding::MapAbstractionBuilder::~MapAbstractionBuilder: Destructor: Rust drops it.
 0x00a48d90,not-needed,Pathfinding::AreaGridEntry::AreaGridEntry: Constructor: fields start as the Rust type's defaults.
-0x00a48e30,replaced,Pathfinding::AreaGridMap::AddAreaGrid: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
+0x00a48e30,replaced,Pathfinding::AreaGridMap::AddAreaGrid: The registry of area grids by area id: the world holds them (core ai/pathfinding/area_grids.rs, World::walk_grid); Paragon reads the grid of the area shown alone, so a grid handed in replaces the one of the area left.
 0x00a48f00,not-needed,Pathfinding::Grid::Grid: Constructor: fields start as the Rust type's defaults.
 0x00a48f70,replaced,"Pathfinding::Grid::SetNormal: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (ai/pathfinding/grid.rs centre, kind, ground, stamps.rs)."
 0x00a48fb0,left,Grid light subsets: only a list with one entry per cell exists in shipped data; a coarser list is not read in Paragon (spec: no observable difference).

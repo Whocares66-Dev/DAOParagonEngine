@@ -92,6 +92,12 @@ pub trait Data {
     fn walk_patch(&self, _appearance: i32, _state: i32) -> Option<crate::ai::pathfinding::placeable_patch::WalkPatch> {
         None
     }
+    /// The groups mask a placeable's model's physics object answers as the model enters the scene (`AddToScene`
+    /// 0x0074F7A0: `PhysicsObject::GetGroupsMask` 0x00839080, the first of its node actors' masks that is not 0, 0 for a
+    /// model with no shapes); none for a type with no model, or whose `EnableCollisionEvent` the table does not give.
+    fn placeable_groups_mask(&self, _appearance: i32) -> Option<u32> {
+        None
+    }
     /// The transition animation of a state change (`PlaceableStateTable::GetTransitionAnimation(from, to)` 0x00A3BA80): none
     /// where there is none (its id 0) or the host cannot say.
     fn placeable_transition(&self, _appearance: i32, _from: i32, _to: i32) -> Option<PlaceableTransition> {

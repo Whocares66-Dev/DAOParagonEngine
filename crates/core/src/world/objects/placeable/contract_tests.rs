@@ -1,13 +1,14 @@
 //! The placeable's contract (scratch-tools pages/placeables.md, part 5, the placeable's half: 1 to 8 and 11), each property
 //! asked where a player, a script or a save meets it: a use, a script command, the pick, the model's asks, the door's fade,
-//! the walk patch the host is told to hold, a load.
+//! the walk grid's cells under it, a load.
 
 use super::Look;
 use crate::game::carry_out::use_object;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
-    GET_PLACEABLE_ACTION, GET_PLACEABLE_STATE, SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_STATE, SET_TRAP_DETECTED,
+    GET_PLACEABLE_ACTION, GET_PLACEABLE_STATE, SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_HEALTH, SET_PLACEABLE_STATE,
+    SET_TRAP_DETECTED,
 };
 use crate::scripting::events::EventData;
 use crate::scripting::machine::{Machine, Op, Script};
@@ -313,28 +314,106 @@ fn a_state_with_no_action_ends_the_use_until_an_item_comes() {
     assert!(interactive(&w, p));
 }
 
-/// Contract 3 and 5 (0x0074F9D0, `ApplyWalkPatch` 0x0074DBA0, `SetActive` 0x0074F200): the patch the host is to hold on
-/// the walk grid follows the state from the call, and none while the placeable is inactive, out of an area, or dead of a
-/// type removed when dead. The host's grid acts on it at the frame's patch pass (crates/paragon's world/doors.rs). Exact.
+/// The kinds the tables' patches write: a shut state's (locked, closed) and an open one's.
+const SHUT_KIND: u8 = 7;
+const OPEN_KIND: u8 = 1;
+
+/// The stage's area given an open walk grid, its placeables' patches by state: shut for locked and closed, open for the
+/// rest; the placeable activated on it. The kind and the counter of the cell under the placeable are read with
+/// [`under`].
+fn on_grid(w: &mut World, p: u32, door: bool, removed_when_dead: bool) {
+    use crate::ai::pathfinding::placeable_patch::WalkPatch;
+    let one = |kind: u8| WalkPatch {
+        columns: 1,
+        rows: 1,
+        cell: 0.5,
+        base: crate::math::Vec2::ZERO,
+        padding: 0.25,
+        cells: vec![kind],
+    };
+    let types = crate::world::objects::walk_patch::test_types::OneType {
+        patches: vec![
+            one(SHUT_KIND),
+            one(SHUT_KIND),
+            one(OPEN_KIND),
+            one(OPEN_KIND),
+            one(OPEN_KIND),
+        ],
+        door,
+        removed_when_dead,
+    };
+    let area = w.get(p).unwrap().area;
+    let grid = crate::ai::pathfinding::grid::WalkGrid::test_grid(vec![0u8; 100], 10);
+    w.set_walk_grid(area, grid, Arc::new(types));
+    w.set_active(p, true);
+}
+
+/// The kind and the placeable counter of the walk grid's cell under the placeable.
+fn under(w: &World, p: u32) -> (u8, u8) {
+    let o = w.get(p).unwrap();
+    let g = w.walk_grid_of(p).unwrap();
+    let (r, c) = g.point_cell(o.position.xy() + crate::math::Vec2::new(0.25, 0.25));
+    (g.kind(r, c), g.placeable_count(r, c))
+}
+
+/// Contract 3 and 5 (0x0074F9D0, `ApplyWalkPatch` 0x0074DBA0, `SetActive` 0x0074F200, `SetCurrentHealth` 0x0074E8E0,
+/// `CCPlaceable::RemoveFromArea` 0x00750A60): the walk grid holds the state's patch when the command returns: the new
+/// state's after a state change, none after a deactivation, none for one dead of a type removed when dead, none once it
+/// is out of its area. Exact.
 #[test]
 fn the_walk_patch_follows_the_state_and_the_placeables_life() {
-    let stamp = |w: &World, p: u32| {
-        let o = w.get(p).unwrap();
-        crate::world::doors::walk_patch_stamp(o, || super::removed_when_dead(Some(&Tables), o.appearance))
-            .map(|s| s.state)
-    };
     let (mut w, p, _) = stage(REMOVED_DOOR, CLOSED);
-    assert_eq!(stamp(&w, p), Some(CLOSED));
+    on_grid(&mut w, p, true, true);
+    assert_eq!(under(&w, p).0, SHUT_KIND);
     set_state(&mut w, p, OPENED);
-    assert_eq!(stamp(&w, p), Some(OPENED), "the new state's patch");
-    w.get_mut(p).unwrap().active = false;
-    assert_eq!(stamp(&w, p), None, "inactive");
-    w.get_mut(p).unwrap().active = true;
-    w.get_mut(p).unwrap().state.insert("health", 0);
-    assert_eq!(stamp(&w, p), None, "dead, of a type removed when dead");
-    w.get_mut(p).unwrap().state.insert("health", 1);
-    w.put_in_area(p, OBJECT_INVALID);
-    assert_eq!(stamp(&w, p), None, "in no area");
+    assert_eq!(under(&w, p).0, OPEN_KIND, "the new state's patch");
+    set_state(&mut w, p, CLOSED);
+    assert_eq!(under(&w, p).0, SHUT_KIND, "shut again");
+    w.set_active(p, false);
+    assert_eq!(under(&w, p).0, OPEN_KIND, "inactive");
+    w.set_active(p, true);
+    assert_eq!(under(&w, p).0, SHUT_KIND, "active again");
+    call(&mut w, SET_PLACEABLE_HEALTH, &[Value::Object(p), Value::Int(0)]);
+    assert_eq!(under(&w, p).0, OPEN_KIND, "dead, of a type removed when dead");
+    let (mut w, p, _) = stage(DOOR, CLOSED);
+    on_grid(&mut w, p, true, false);
+    let area = w.get(p).unwrap().area;
+    w.remove_object(p);
+    let g = w.walk_grid(area).unwrap();
+    assert!(
+        (0..g.rows).all(|r| (0..g.columns).all(|c| g.kind(r, c) != SHUT_KIND)),
+        "out of its area"
+    );
+}
+
+/// Contract 3, the exe's own way (0x0074F9D0 at 0x0074FB27 and 0x0074FB4E, with no test of activity): an inactive
+/// placeable in an area whose state is set has the new state's patch stamped. Exact.
+#[test]
+fn an_inactive_placeables_state_change_stamps_its_new_patch() {
+    let (mut w, p, _) = stage(DOOR, OPENED);
+    on_grid(&mut w, p, true, false);
+    w.set_active(p, false);
+    assert_eq!(under(&w, p).0, OPEN_KIND);
+    set_state(&mut w, p, CLOSED);
+    assert_eq!(under(&w, p).0, SHUT_KIND, "stamped though inactive");
+}
+
+/// Contract 7 (0x0074FBD0 over `StampPlaceablePatch` 0x00A46E60): SetTrapDetected with a new value counts the cells under
+/// the current state's patch one up (not 0) or one down (0), within 0 to 3, when the command returns; the same value
+/// again does nothing. Exact.
+#[test]
+fn a_trap_detected_counts_the_cells_under_it_when_the_command_returns() {
+    let (mut w, p, _) = stage(CHEST, CLOSED);
+    on_grid(&mut w, p, false, false);
+    let detect = |w: &mut World, d: i32| {
+        call(w, SET_TRAP_DETECTED, &[Value::Object(p), Value::Int(d)]);
+        under(w, p).1
+    };
+    assert_eq!(detect(&mut w, 1), 1);
+    assert_eq!(detect(&mut w, 1), 1, "the same value");
+    assert_eq!(detect(&mut w, 2), 2, "another value");
+    assert_eq!(detect(&mut w, 0), 1);
+    assert_eq!(detect(&mut w, 0), 1, "the same value");
 }
 
 /// Contract 4 (`DoorBlocks` 0x0074BCC0): a door cuts the sight between its rooms exactly while it is active and its state's

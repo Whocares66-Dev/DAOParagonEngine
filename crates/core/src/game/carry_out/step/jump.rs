@@ -116,9 +116,9 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     // 0x0073D570 answers false for a disc it crosses, and with its modes 0 (the trailing arguments here) it always does: any
     // disc blocks.
     let probe = cx.f.safe_probe(object, true);
-    // The walk grid held is the creature's area's: a location in another area has none here to ask.
+    // The grid asked is the creature's area's: a location in another area has none here to ask.
     let same_area = jump_area.is_none_or(|a| cx.f.world.get(object).is_some_and(|o| o.area == a));
-    let target = match cx.grid.as_deref().filter(|_| same_area) {
+    let target = match cx.f.world.walk_grid_of(object).filter(|_| same_area) {
         Some(g) => {
             // Reachable: a jump to a location asks its command's flag 0 (0x007A4166, kept 0x007A4178, pushed
             // 0x007A4272..0x007A427D), which CommandJumpToLocation sets (0x00670010); a jump to an object asks 0 (`push 0` at

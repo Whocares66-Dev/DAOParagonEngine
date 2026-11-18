@@ -34,7 +34,12 @@ fn g1_a_claims_points_are_fitted_with_the_attackers_own_personal_space() {
     assert!(!asked.borrow().is_empty());
     assert!(asked.borrow().iter().all(|r| *r == own), "{:?}", asked.borrow());
     asked.borrow_mut().clear();
-    let _ = crate::game::combat::attack::swing::swing_lunge(&mut f, attacker, target, &fits);
+    let _ = crate::game::combat::attack::swing::swing_lunge(
+        &mut f,
+        attacker,
+        target,
+        crate::game::combat::melee_ring::RingFit::By(&fits),
+    );
     assert!(
         asked.borrow().iter().all(|r| *r == own),
         "the lunge: {:?}",

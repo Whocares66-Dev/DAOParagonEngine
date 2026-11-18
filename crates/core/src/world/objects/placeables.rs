@@ -50,13 +50,18 @@ impl Functions<'_> {
     /// points are collected (`CollectNodePoints` 0x00751EA0 at 0x0075207D, [`Functions::collect_node_points`]), the activity
     /// is set to what `IsActive` answers (slot 0x140 at 0x00752096, `CCPlaceable::SetActive` 0x0074F200:
     /// `CCObject::SetActive` 0x00698CD0, [`crate::world::World::set_active`], which clears a deactivation pending and so
-    /// leaves such a placeable inactive, then the walk patch, the host's) and the top height stored (+0x6C8,
+    /// leaves such a placeable inactive, then the walk patch) and the top height stored (+0x6C8,
     /// `GetModelTopHeight` 0x0074CC80, which [`super::get_height`] answers from the model's being made). The model-ready byte
     /// +0x6D4 it sets is read by nothing but the copy (0x007525A4).
+    ///
+    /// The model's entry to the scene (`AddToScene` 0x0074F7A0) comes with it: its collision mask taken and its patch
+    /// stamped the first time ([`Functions::add_to_scene_walk_patch`]) before the state is applied and the activity set, so
+    /// an inactive placeable's stamp is lifted again by its `SetActive(0)`; its door collision and fade last.
     pub fn on_model_ready(&mut self, o: u32, failed: bool) {
         if failed {
             return;
         }
+        self.add_to_scene_walk_patch(o);
         let Some(state) = self.world.get(o).map(state_of) else {
             return;
         };
@@ -284,18 +289,17 @@ const TURNING: &str = "turning";
 impl Functions<'_> {
     /// Part of `CCPlaceable::SetCurrentHealth`: `CCPlaceable::SetCurrentHealth` (0x0074E8E0, slot 73): at health below 1 a placeable with no items is made not interactive
     /// (`SetObjectInteractive(0)`), and one whose type is removed when dead (`IsRemovedWhenDead` 0x0074D1B0) has its walk patch taken
-    /// out and its collision off, which the host reads from the health ([`crate::world::doors::patch_lost_dead`],
-    /// [`placeable_shapes`]); then the health is
-    /// stored. Anything not a placeable keeps the plain value.
+    /// out ([`Functions::lift_walk_patch_at_death`]) and its collision off, which the host reads from the health
+    /// ([`placeable_shapes`]); then the health is stored. Anything not a placeable keeps the plain value.
     ///
     /// The health is stored last (0x0074E92F), so `ApplyWalkPatch` (0x0074DBA0) tests the health before the call
-    /// (0x0074DBC3): a placeable already dead has no patch to take out, one alive loses it. Either way a dead one of a
-    /// removed type has none after, which is what the host reads.
+    /// (0x0074DBC3): a placeable already dead has no patch to take out, one alive loses it.
     pub(super) fn set_placeable_current_health(&mut self, o: u32, health: i32) {
         let Some(p) = self.world.get(o) else { return };
         if p.kind == ObjectType::Placeable && health < 1 && is_inventory_empty(p) {
             self.set_object_interactive(o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
         }
+        self.lift_walk_patch_at_death(o, health); // CALL 0x0074DBA0 at 0x0074E91D
         if let Some(p) = self.world.get_mut(o) {
             p.state.insert("health", health);
         }
@@ -1054,18 +1058,6 @@ mod rules {
         assert_eq!(f.world.get(p).unwrap().state["interactive"], 1);
     }
 
-    /// `SetCurrentHealth` (0x0074E8E0): dead, a type removed when dead (`IsRemovedWhenDead` 0x0074D1B0) has its state's walk
-    /// patch taken out (`ApplyWalkPatch(+0x658, 1)`, 0x0074E921).
-    #[test]
-    fn set_current_health_0x0074e8e0_takes_a_removed_types_patch_out_at_death() {
-        let mut w = World::default();
-        let p = standing(&mut w);
-        assert!(crate::world::doors::walk_patch_stamp(w.get(p).unwrap(), || true).is_some());
-        let mut f = Functions::new(&mut w);
-        f.set_placeable_current_health(p, 0);
-        assert_eq!(crate::world::doors::walk_patch_stamp(w.get(p).unwrap(), || true), None);
-    }
-
     /// `SetCurrentHealth` (0x0074E8E0): dead, a type removed when dead has its collision off (`SetCollisionBlocking(0)` at
     /// 0x0074E92A): the mask written over every shape is Items alone, whatever the object's own was.
     #[test]
@@ -1101,7 +1093,7 @@ mod rules {
         );
     }
 
-    /// `SetCurrentHealth` (0x0074E8E0): dead, a type not removed when dead (JZ at 0x0074E913) keeps its patch and its shapes.
+    /// `SetCurrentHealth` (0x0074E8E0): dead, a type not removed when dead (JZ at 0x0074E913) keeps its shapes.
     #[test]
     fn set_current_health_0x0074e8e0_leaves_a_staying_types_patch_and_shapes() {
         let mut w = World::default();
@@ -1109,7 +1101,6 @@ mod rules {
         let mut f = Functions::new(&mut w);
         f.set_placeable_current_health(p, 0);
         let o = w.get(p).unwrap();
-        assert!(crate::world::doors::walk_patch_stamp(o, || false).is_some());
         assert_eq!(placeable_shapes(o, false, false, || false), Shapes::Own);
         assert_eq!(placeable_shapes(o, true, true, || false), Shapes::Door { blocks: true });
         assert_eq!(
@@ -1118,7 +1109,7 @@ mod rules {
         );
     }
 
-    /// `SetCurrentHealth` (0x0074E8E0): alive, a type removed when dead keeps its patch and its shapes.
+    /// `SetCurrentHealth` (0x0074E8E0): alive, a type removed when dead keeps its shapes.
     #[test]
     fn set_current_health_0x0074e8e0_above_0_leaves_the_patch_and_shapes() {
         let mut w = World::default();
@@ -1126,13 +1117,12 @@ mod rules {
         let mut f = Functions::new(&mut w);
         f.set_placeable_current_health(p, 1);
         let o = w.get(p).unwrap();
-        assert!(crate::world::doors::walk_patch_stamp(o, || true).is_some());
         assert_eq!(placeable_shapes(o, false, false, || true), Shapes::Own);
         assert_eq!(placeable_shapes(o, true, true, || true), Shapes::Door { blocks: true });
     }
 
     /// `SetCurrentHealth` (0x0074E8E0): the item test (0x0074E8F9) and the removed-when-dead test (0x0074E90C) are each
-    /// made: an empty dead placeable of a removed type is not interactive and loses its patch and collision both.
+    /// made: an empty dead placeable of a removed type is not interactive and loses its collision.
     #[test]
     fn set_current_health_0x0074e8e0_an_empty_dead_removed_placeable_takes_both_sides() {
         let mut w = World::default();
@@ -1141,7 +1131,6 @@ mod rules {
         f.set_placeable_current_health(p, 0);
         let o = w.get(p).unwrap();
         assert!(!crate::world::interact::interactive(o));
-        assert_eq!(crate::world::doors::walk_patch_stamp(o, || true), None);
         assert_eq!(placeable_shapes(o, false, false, || true), Shapes::Dead);
     }
 

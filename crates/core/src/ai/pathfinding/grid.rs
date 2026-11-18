@@ -1,7 +1,6 @@
 //! `Pathfinding::Grid`: the walk grid's data ([`WalkGrid`]) and its cell reads and writes.
 
 use crate::ai::pathfinding::map_abstraction::GridLevel;
-use crate::ai::pathfinding::placeable_patch::PlaceableStamp;
 use crate::ai::pathfinding::stopwatch::Clock;
 use crate::math::Vec2;
 use crate::math::Vec3;
@@ -90,17 +89,6 @@ pub struct WalkGrid {
     pub levels: Arc<Vec<GridLevel>>,
     /// The placeable whose patch last wrote each cell it stamped (a state's kind 7 or 8).
     pub(super) stampers: HashMap<(i32, i32), u32>,
-    /// Each placeable's patch on this grid, by its object: what it was stamped with. Kept with the cells it wrote, so a grid
-    /// read again (an area entered or returned to, a save loaded into the area shown) starts with none, as the engine's
-    /// new area does: each active placeable stamps its state's patch as it is put into the area (0x00750B10, CCPlaceable's
-    /// slot 63, calls 0x0074DBA0(+0x658, 0) after SetLocation when active; DAOLib dev/PLACEABLES.md:110, :201), and a record
-    /// kept beside the grid instead
-    /// (issues #213, #248) took the new grid for stamped already and left the doors out of it.
-    pub(super) placeables: HashMap<u32, PlaceableStamp>,
-    /// The traps whose detected flag this grid has applied (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 acts on a
-    /// change of +0x5EC alone, 0x0074FBDC): the flag's last value as the grid saw it, by its object, none for 0, so a set
-    /// and a clear each count once. What was counted is not kept: the removal reads the placeable as it is then (0x0074E640).
-    pub(super) trap_detected: HashMap<u32, i32>,
     /// The cells each area of effect at a location counted into the placeable counter, by its object, as (row, column):
     /// the area of effect's own vector of cells (+0x4E0, pushed at 0x007E6390 as row << 16 | column), kept with the cells
     /// it counted so a grid read again starts with none ([`Self::mark_area_of_effect`]).
@@ -130,8 +118,6 @@ impl WalkGrid {
             clearance: grid.clearance,
             levels: Arc::new(grid.levels),
             stampers: HashMap::new(),
-            placeables: HashMap::new(),
-            trap_detected: Default::default(),
             areas_of_effect: HashMap::new(),
             creatures: crate::ai::pathfinding::stamps::Creatures::default(),
             clock: Clock::default(),
@@ -373,13 +359,9 @@ pub(crate) mod tests {
     use crate::ai::movement::path_search::Mover;
     use crate::ai::pathfinding::tests_support::EAST_CELL;
     use crate::ai::pathfinding::tests_support::FROM_CELL;
-    use crate::ai::pathfinding::tests_support::OTHER_TRAP;
     use crate::ai::pathfinding::tests_support::STEP_SIDE;
-    use crate::ai::pathfinding::tests_support::TRAP;
     use crate::ai::pathfinding::tests_support::TRAP_AT;
     use crate::ai::pathfinding::tests_support::TRAP_CELL;
-    use crate::ai::pathfinding::tests_support::TRAP_GRID_CELLS;
-    use crate::ai::pathfinding::tests_support::TRAP_GRID_COLUMNS;
     use crate::ai::pathfinding::tests_support::WIDE_PADDING;
     use crate::ai::pathfinding::tests_support::counted;
     use crate::ai::pathfinding::tests_support::heighted;
@@ -1306,10 +1288,11 @@ pub(crate) mod tests {
         }
     }
 
-    /// A detected trap counts its patch's cells into bits 4-5 and undetecting clears them (0x00A490B0, 0x00A49110); the
-    /// cap is 3, the floor 0, the kind is left alone, and the straight walk and the step cost then mind it.
+    /// A trap's patch counted puts one on each cell's bits 4-5 and taken off clears it (0x00A490B0, 0x00A49110, over
+    /// `StampPlaceablePatch` 0x00A46E60); the kind is left alone, and the straight walk and the step cost then mind it; the
+    /// cap is 3, the floor 0.
     #[test]
-    fn a_detected_trap_counts_its_cells_and_undetecting_clears_them() {
+    fn a_counted_patch_marks_its_cells_and_taken_off_clears_them() {
         let mut g = make(vec![0u8; 100], 10);
         let patch = one_cell_patch();
         let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
@@ -1322,23 +1305,15 @@ pub(crate) mod tests {
         let before = g.step_cost((4, 4), false, class0, true, (9, 9));
         g.set_kind(4, 4, 6);
         let (at, facing) = (TRAP_AT, Vec2::Y);
-        g.count_trap(TRAP, Some(&patch), at, facing);
+        g.count_patch(&patch, at, facing);
         assert_eq!(g.placeable_counter(TRAP_CELL.0, TRAP_CELL.1), 1);
         assert_eq!(g.kind(4, 4), 6);
-        // Detected twice is counted once (0x0074FBDC: the flag unchanged).
-        g.count_trap(TRAP, Some(&patch), at, facing);
-        assert_eq!(g.placeable_counter(TRAP_CELL.0, TRAP_CELL.1), 1);
         g.set_kind(4, 4, 0);
         assert!(!g.direct(a, b, class0));
         assert_eq!(g.step_cost((4, 4), false, class0, true, (9, 9)), before + 2.0);
-        g.uncount_trap(TRAP, Some(&patch), at, facing);
+        g.uncount_patch(&patch, at, facing);
         assert_eq!(g.placeable_counter(TRAP_CELL.0, TRAP_CELL.1), 0);
         assert!(g.direct(a, b, class0));
-        // Undetected twice is taken off once.
-        g.add_counter(TRAP_CELL.0, TRAP_CELL.1);
-        g.uncount_trap(TRAP, Some(&patch), at, facing);
-        assert_eq!(g.placeable_counter(TRAP_CELL.0, TRAP_CELL.1), 1);
-        g.remove_counter(TRAP_CELL.0, TRAP_CELL.1);
         // The cap of 3, and the floor.
         for _ in 0..5 {
             g.add_counter(4, 4);
@@ -1348,23 +1323,5 @@ pub(crate) mod tests {
             g.remove_counter(4, 4);
         }
         assert_eq!(g.placeable_counter(4, 4), 0);
-    }
-
-    /// The restore stamps and lifts where the placeable is now (+0x120 at 0x0074E614 and 0x0074E674), not where a count
-    /// was made: a detected trap that moved is counted at its new cell, and an undetected one lifts the cell under it alone.
-    #[test]
-    fn restore_state_acts_at_the_current_place() {
-        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
-        let patch = one_cell_patch();
-        let (r, c) = TRAP_CELL;
-        let moved = Vec2::new(1.0, 1.0);
-        let (mr, mc) = (2, 2);
-        g.count_trap(TRAP, Some(&patch), TRAP_AT, Vec2::Y);
-        g.restore_state(TRAP, 1, Some(&patch), moved, Vec2::Y);
-        assert_eq!(g.placeable_counter(r, c), 1);
-        assert_eq!(g.placeable_counter(mr, mc), 1);
-        g.restore_state(OTHER_TRAP, 0, Some(&patch), moved, Vec2::Y);
-        assert_eq!(g.placeable_counter(mr, mc), 0);
-        assert_eq!(g.placeable_counter(r, c), 1);
     }
 }

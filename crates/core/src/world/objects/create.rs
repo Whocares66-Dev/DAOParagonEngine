@@ -150,7 +150,7 @@ impl Functions<'_> {
                 // 0x006A8AC0 (the AI level, the hero and follower handling, the hostility cache); a placeable's is 0x007500D0,
                 // `SetTrapDetected(+0x5EC, 1)`, the flag set to itself and its stamp asked of an area the object does not have
                 // yet (+0x254 is the constructor's none until SetLocation, so `StampPlaceablePatch` 0x00A46E60 finds no
-                // grid): nothing to do here (`WalkGrid::restore_state`).
+                // grid): nothing to do here ([`crate::world::World::for_script_set_trap_detected`] finds no grid either).
                 if k == ObjectType::Creature {
                     crate::world::creature::restore_state::restore_state(self.world, id);
                 }

@@ -2267,20 +2267,13 @@ pub(crate) mod tests {
         }
         fn attacking(
             &mut self,
-            _: Option<&mut WalkGrid>,
             now: f32,
             _: f32,
             run: &mut dyn FnMut(&mut dyn crate::game::swing::carry_out::AttackHost),
         ) {
             run(self.carrier_at(now));
         }
-        fn using(
-            &mut self,
-            _: Option<&mut WalkGrid>,
-            now: f32,
-            _: f32,
-            run: &mut dyn FnMut(&mut dyn crate::game::cast::use_ability::UseHost),
-        ) {
+        fn using(&mut self, now: f32, _: f32, run: &mut dyn FnMut(&mut dyn crate::game::cast::use_ability::UseHost)) {
             run(self.carrier_at(now));
         }
         fn launched(&mut self, projectile: u32, _: &crate::game::cast::use_ability::Launched) {
@@ -2335,7 +2328,6 @@ pub(crate) mod tests {
                 focus: None,
                 safe_spot: &nowhere,
             },
-            grid: None,
             object: c,
             now,
             frame_ms: FRAME_MS,
@@ -2924,7 +2916,6 @@ pub(crate) mod tests {
                 focus: None,
                 safe_spot: &nowhere,
             },
-            grid: None,
             object: c,
             now: 0.0,
             frame_ms: 50.0,
@@ -3247,22 +3238,23 @@ pub(crate) mod tests {
 
     /// The object's command step at `now` (seconds) over `grid`, its body `host`.
     fn step_on(w: &mut World, host: &mut Bare, c: u32, now: f32, grid: &mut WalkGrid) {
-        let mut f = Functions::new(w);
-        let mut cx = StepCx {
-            f: &mut f,
-            ctx: crate::ai::move_update::PathContext {
-                data: None,
-                scene: None,
-                focus: None,
-                safe_spot: &nowhere,
-            },
-            grid: Some(grid),
-            object: c,
-            now,
-            frame_ms: 50.0,
-            update_ms: 50.0,
-        };
-        step_commands(&mut cx, host)
+        crate::test_support::on_walk_grid(w, c, grid, |w| {
+            let mut f = Functions::new(w);
+            let mut cx = StepCx {
+                f: &mut f,
+                ctx: crate::ai::move_update::PathContext {
+                    data: None,
+                    scene: None,
+                    focus: None,
+                    safe_spot: &nowhere,
+                },
+                object: c,
+                now,
+                frame_ms: 50.0,
+                update_ms: 50.0,
+            };
+            step_commands(&mut cx, host)
+        })
     }
 
     /// A live creature at the origin (the [`Bare`] body's place) with a use of a new object of `kind` at `at` queued.
@@ -3527,23 +3519,24 @@ pub(crate) mod tests {
             let mut grid = barred();
             let mut retries = 0;
             for i in 0..60 {
-                let mut f = Functions::new(&mut w);
-                f.data = Some(&Covering);
-                let mut cx = StepCx {
-                    f: &mut f,
-                    ctx: crate::ai::move_update::PathContext {
-                        data: Some(&Covering),
-                        scene: None,
-                        focus: None,
-                        safe_spot: &nowhere,
-                    },
-                    grid: Some(&mut grid),
-                    object: c,
-                    now: i as f32 * 0.05,
-                    frame_ms: 50.0,
-                    update_ms: 50.0,
-                };
-                step_commands(&mut cx, &mut host);
+                crate::test_support::on_walk_grid(&mut w, c, &mut grid, |w| {
+                    let mut f = Functions::new(w);
+                    f.data = Some(&Covering);
+                    let mut cx = StepCx {
+                        f: &mut f,
+                        ctx: crate::ai::move_update::PathContext {
+                            data: Some(&Covering),
+                            scene: None,
+                            focus: None,
+                            safe_spot: &nowhere,
+                        },
+                        object: c,
+                        now: i as f32 * 0.05,
+                        frame_ms: 50.0,
+                        update_ms: 50.0,
+                    };
+                    step_commands(&mut cx, &mut host);
+                });
                 let respot = match steps(&w, c).first() {
                     Some(SubAction::ApproachMelee(step)) => step
                         .walk
@@ -4426,23 +4419,28 @@ pub(crate) mod tests {
         grid: Option<&'a mut WalkGrid>,
         data: &'a dyn crate::world::game::Data,
     ) {
-        let mut f = Functions::new(w);
-        f.data = Some(data);
-        let mut cx = StepCx {
-            f: &mut f,
-            ctx: crate::ai::move_update::PathContext {
-                data: Some(data),
-                scene: None,
-                focus: None,
-                safe_spot: &nowhere,
-            },
-            grid,
-            object: c,
-            now,
-            frame_ms: 50.0,
-            update_ms: 50.0,
+        let mut step = |w: &mut World| {
+            let mut f = Functions::new(w);
+            f.data = Some(data);
+            let mut cx = StepCx {
+                f: &mut f,
+                ctx: crate::ai::move_update::PathContext {
+                    data: Some(data),
+                    scene: None,
+                    focus: None,
+                    safe_spot: &nowhere,
+                },
+                object: c,
+                now,
+                frame_ms: 50.0,
+                update_ms: 50.0,
+            };
+            step_commands(&mut cx, host)
         };
-        step_commands(&mut cx, host)
+        match grid {
+            Some(grid) => crate::test_support::on_walk_grid(w, c, grid, step),
+            None => step(w),
+        }
     }
 
     /// The COMMAND_COMPLETEs of this step and the next: a failure ends the command in its own step, a success at the next.
@@ -5296,7 +5294,6 @@ pub(crate) mod tests {
                 focus: None,
                 safe_spot: &nowhere,
             },
-            grid: None,
             object: c,
             now: 0.0,
             frame_ms: 50.0,

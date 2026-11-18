@@ -66,8 +66,6 @@ pub(crate) fn make(bytes: Vec<u8>, side: i32) -> WalkGrid {
         clearance: 0.0,
         levels: Arc::new(Vec::new()),
         stampers: HashMap::new(),
-        placeables: HashMap::new(),
-        trap_detected: Default::default(),
         areas_of_effect: HashMap::new(),
         creatures: crate::ai::pathfinding::stamps::Creatures::default(),
         clock: Clock::default(),
@@ -276,11 +274,6 @@ pub(crate) fn spot_of(
 pub(crate) fn near(a: Option<Vec2>, b: Vec2) -> bool {
     a.is_some_and(|a| (a - b).length() < 1e-4)
 }
-
-/// Fixture: a trap placeable's id.
-pub(crate) const TRAP: u32 = 7;
-/// Fixture: a second trap's id.
-pub(crate) const OTHER_TRAP: u32 = 8;
 
 /// Fixture: where a trap stands, over [`TRAP_CELL`] of the ten by ten grid of half-metre cells.
 pub(crate) const TRAP_AT: Vec2 = Vec2::new(2.0, 2.0);

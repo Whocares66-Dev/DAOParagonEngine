@@ -250,7 +250,7 @@ pub(super) fn step_search<N>(
     };
     if first
         && chooses
-        && let Some(g) = cx.grid.as_deref()
+        && let Some(g) = cx.f.world.walk_grid_of(object)
     {
         let probe = cx.f.safe_probe(object, false);
         let mover = mover_of(cx.ctx.data, cx.f.world, object);
@@ -367,7 +367,7 @@ pub(super) fn step_search<N>(
 pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk) -> Option<Walked> {
     let growing = walk.growing.take()?;
     // A stop since cleared the search with the path (`MovementPath::Clear`).
-    if !walk.moving || host.parts().1.search.is_none() || cx.grid.is_none() {
+    if !walk.moving || host.parts().1.search.is_none() || cx.f.world.walk_grid_of(cx.object).is_none() {
         return None;
     }
     match request_path(cx, host, growing.goal) {
@@ -398,9 +398,6 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
 /// it stands to `goal`, its search the movement controller's; no path where the area has no walk grid.
 fn request_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal: Vec3) -> Answer {
     let object = cx.object;
-    let Some(grid) = cx.grid.as_deref_mut() else {
-        return Answer::NoPath;
-    };
     let here = host.here();
     let w = host.parts().1;
     let call = PathCall {
@@ -410,7 +407,7 @@ fn request_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal:
         from: here.xy(),
         to: goal.xy(),
     };
-    let answer = crate::ai::move_update::request_path(cx.f.world, &cx.ctx, grid, &mut w.search, call);
+    let answer = crate::ai::move_update::request_path(cx.f.world, &cx.ctx, &mut w.search, call);
     if let Answer::Barred(barred) = &answer {
         let blocker = cx.f.world.path_blockers.get(&object).copied();
         host.debug(&format!(

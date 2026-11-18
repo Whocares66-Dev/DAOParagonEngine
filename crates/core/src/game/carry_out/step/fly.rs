@@ -42,11 +42,11 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
     let personal_space = crate::game::combat::attack::reach::per_space(cx.f, object);
     // The grid `CanWalkStraight` looks up is the from location's area's (+0x20), and Fly gives both of its locations the
     // creature's own area (+0x254 read at 0x007A2D29, stored at 0x007A2D51 and 0x007A2D62), never the command location's:
-    // the walk grid held, which is that area's.
-    let grid = cx.grid.as_deref();
+    // the grid of that area.
+    let grid = cx.f.world.walk_grid_of(object);
     let walks = |from: Vec3, to: Vec3| {
         // `CanWalkStraight` (0x00A46710) with flags 1 and 1 (PUSH 1, PUSH 1 at 0x007A2D40): the creature stamps and the
-        // placeable counter not minded. With no grid held the walk test fails.
+        // placeable counter not minded. In an area with no grid the walk test fails.
         WalkGrid::can_walk_straight(grid, from, to, mover, true, true)
     };
     let flight = crate::game::carry_out::fly_at(

@@ -4,7 +4,6 @@
 //! layout and the first reading; the addresses below are GOG's). Each rule cites its address; the eight #322
 //! left were read on 2026-10-30 (DAOParagonEngine #169).
 
-use crate::ai::pathfinding::grid::WalkGrid;
 use crate::game::effects::EffectData;
 use crate::game::effects::life::Notify;
 use crate::gui::GameMode;
@@ -807,8 +806,8 @@ impl Functions<'_> {
 /// 0x007E60D0, finds it among the area's objects no longer: [`Functions::join_area`]), and one whose owner is not put back
 /// stays in none.
 ///
-/// The walk grid's cells it counted are given back (0x007E56BB..0x007E573D) by [`sync_walk_grid`], which the host runs on
-/// the grid it holds.
+/// The walk grid's cells it counted are given back (0x007E56BB..0x007E573D) by [`sync_walk_grid`], which the host runs
+/// once a frame.
 fn remove_from_area(f: &mut Functions<'_>, aoe: u32) {
     if f.world.area(aoe).is_some() {
         f.exit_listed_inside(aoe);
@@ -834,33 +833,35 @@ pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
 /// 0x007E56BB-0x007E573D) that reaches the grid of the area (`AreaGridMap::Find` 0x00A486A0 for the area's id; none for an
 /// area whose grid is not loaded, 0x007E62C3). Each one in `area` not yet on the grid counts the cells around its centre
 /// that it holds (its own containment, [`AoeData::contains`] at its position, slot 0x180 at 0x007E6365) into their
-/// placeable counters ([`WalkGrid::mark_area_of_effect`]). Each one on the grid that is no longer an area of effect in
-/// `area` (taken out of it, or destroyed) gives them back ([`WalkGrid::unmark_area_of_effect`]). An area of effect on an
-/// object counts nothing. The host holds the grid and calls this with the area that grid is of; the counter is what
-/// the pathfinder's cost and the counted free test read.
-pub fn sync_walk_grid(world: &World, grid: &mut WalkGrid, area: u32) {
-    for id in grid.areas_of_effect_marked() {
-        if counted_on_grid(world, area, id).is_none() {
-            grid.unmark_area_of_effect(id);
-        }
-    }
-    for id in world.ids() {
-        if let Some((at, a)) = counted_on_grid(world, area, id) {
-            grid.mark_area_of_effect(id, at, a.radius, |p| a.contains(at, p));
-        }
-    }
-}
-
-/// Whether [`sync_walk_grid`] would change the grid: an area of effect on it that is no longer one to count, or one to
-/// count not yet on it. The host asks first, so a grid with nothing to do is not written.
-pub fn walk_grid_stale(world: &World, grid: &WalkGrid, area: u32) -> bool {
-    grid.areas_of_effect_marked()
+/// placeable counters ([`crate::ai::pathfinding::grid::WalkGrid::mark_area_of_effect`]). Each one on the grid that is no
+/// longer an area of effect in `area` (taken out of it, or destroyed) gives them back
+/// ([`crate::ai::pathfinding::grid::WalkGrid::unmark_area_of_effect`]). An area of effect on an
+/// object counts nothing. The host runs it once a frame for the area shown; the counter is what the pathfinder's cost and
+/// the counted free test read. A grid with nothing to change is left as it is, its revision too.
+pub fn sync_walk_grid(world: &mut World, area: u32) {
+    let Some(grid) = world.walk_grid(area) else { return };
+    let gone: Vec<u32> = grid
+        .areas_of_effect_marked()
         .into_iter()
-        .any(|id| counted_on_grid(world, area, id).is_none())
-        || world
-            .ids()
-            .into_iter()
-            .any(|id| counted_on_grid(world, area, id).is_some() && !grid.area_of_effect_marked(id))
+        .filter(|&id| counted_on_grid(world, area, id).is_none())
+        .collect();
+    let new: Vec<(u32, Vec3, AoeData)> = world
+        .ids()
+        .into_iter()
+        .filter(|&id| !grid.area_of_effect_marked(id))
+        .filter_map(|id| counted_on_grid(world, area, id).map(|(at, a)| (id, at, a.clone())))
+        .collect();
+    if gone.is_empty() && new.is_empty() {
+        return;
+    }
+    let Some(grid) = world.walk_grid_mut(area) else { return };
+    for id in gone {
+        grid.unmark_area_of_effect(id);
+    }
+    for (id, at, a) in new {
+        grid.mark_area_of_effect(id, at, a.radius, |p| a.contains(at, p));
+    }
+    world.walk_grids.changed();
 }
 
 /// An area of effect at a location in `area`: its centre and its values; none for anything else.
@@ -1170,6 +1171,7 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::pathfinding::grid::WalkGrid;
     use crate::game::combat::tests::call;
     use crate::scripting::commands::names::{
         DESTROY_OBJECT, EFFECT_AREA_OF_EFFECT, ENGINE_APPLY_EFFECT_AT_LOCATION, ENGINE_APPLY_EFFECT_ON_OBJECT,
@@ -4147,6 +4149,17 @@ mod tests {
 
     /// An open walk grid of 20 by 20 cells of 0.5 m (padding 0.25, base at the origin): cell (r, c)'s position is
     /// (c * 0.5 + 0.25, r * 0.5 + 0.25, 0).
+    /// The world's grid of `area` made `g`, brought to its areas of effect ([`sync_walk_grid`]), and read back into `g`.
+    fn synced(w: &mut World, area: u32, g: &mut WalkGrid) {
+        w.set_walk_grid(
+            area,
+            g.clone(),
+            std::sync::Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
+        );
+        sync_walk_grid(w, area);
+        *g = w.walk_grid(area).expect("the area's grid").clone();
+    }
+
     fn open_grid() -> WalkGrid {
         WalkGrid::test_grid(vec![0; 400], 20)
     }
@@ -4175,7 +4188,7 @@ mod tests {
         let mut g = open_grid();
         g.cell = 0.1;
         let aoe = at_location(&mut w, area, Vec3::new(1.25, 1.25, 0.0), 1.0);
-        sync_walk_grid(&w, &mut g, area);
+        synced(&mut w, area, &mut g);
         let reach = (1.0 + crate::ai::pathfinding::area_effect_marks::AOE_MARK_PAD) as i32 + 1;
         let mut want = Vec::new();
         for c in 10 - reach..=10 + reach {
@@ -4203,7 +4216,7 @@ mod tests {
         let (mut w, area) = scan_world();
         let mut g = open_grid();
         let aoe = at_location(&mut w, area, CELL_10, 1.0);
-        sync_walk_grid(&w, &mut g, area);
+        synced(&mut w, area, &mut g);
         let mut want = Vec::new();
         for dc in -3i32..=3 {
             for dr in -3i32..=3 {
@@ -4226,10 +4239,9 @@ mod tests {
         let mut g = open_grid();
         let aoe = at_location(&mut w, area, CELL_10, 1.0);
         w.get_mut(aoe).unwrap().aoe.as_mut().unwrap().stationary = false;
-        sync_walk_grid(&w, &mut g, area);
+        synced(&mut w, area, &mut g);
         assert!(!g.area_of_effect_marked(aoe));
         assert_eq!(g.placeable_count(10, 10), 0);
-        assert!(!walk_grid_stale(&w, &g, area));
     }
 
     /// `RemoveFromArea` (0x007E5670, 0x007E56BB-0x007E573D): taken out of its area, it gives back each cell it counted.
@@ -4238,11 +4250,10 @@ mod tests {
         let (mut w, area) = scan_world();
         let mut g = open_grid();
         let aoe = at_location(&mut w, area, CELL_10, 1.0);
-        sync_walk_grid(&w, &mut g, area);
+        synced(&mut w, area, &mut g);
         assert_eq!(g.placeable_count(10, 10), 1);
         w.put_in_area(aoe, OBJECT_INVALID);
-        assert!(walk_grid_stale(&w, &g, area));
-        sync_walk_grid(&w, &mut g, area);
+        synced(&mut w, area, &mut g);
         assert!(!g.area_of_effect_marked(aoe));
         assert_eq!(g.placeable_count(10, 10), 0);
         assert_eq!(g.placeable_count(10, 12), 0);
@@ -4255,17 +4266,17 @@ mod tests {
         let (mut w, area) = scan_world();
         let mut g = open_grid();
         let ids: Vec<u32> = (0..4).map(|_| at_location(&mut w, area, CELL_10, 1.0)).collect();
-        sync_walk_grid(&w, &mut g, area);
+        synced(&mut w, area, &mut g);
         assert_eq!(g.placeable_count(10, 10), 3);
         for &id in &ids[..1] {
             w.destroy(id);
         }
-        sync_walk_grid(&w, &mut g, area);
+        synced(&mut w, area, &mut g);
         assert_eq!(g.placeable_count(10, 10), 2, "one off the capped 3");
         for &id in &ids[1..] {
             w.destroy(id);
         }
-        sync_walk_grid(&w, &mut g, area);
+        synced(&mut w, area, &mut g);
         assert_eq!(g.placeable_count(10, 10), 0);
     }
 

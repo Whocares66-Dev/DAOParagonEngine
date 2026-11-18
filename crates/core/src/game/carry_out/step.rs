@@ -72,12 +72,12 @@ pub(super) mod use_object;
 pub(super) mod wait;
 
 /// What the creature's update hands the command step: the scripts' functions over the world (with the install's data and
-/// scripts), the area's path context and walk grid, the creature, the creatures' clock (seconds), the frame's milliseconds
-/// and the creature's own.
+/// scripts), the area's path context, the creature, the creatures' clock (seconds), the frame's milliseconds and the
+/// creature's own. The walk grid is the world's, asked of it where a step reads or writes it
+/// ([`World::walk_grid_of`]), so a stamp a script makes inside the step is read by what follows it.
 pub struct StepCx<'a, 'f> {
     pub f: &'a mut Functions<'f>,
     pub ctx: PathContext<'a>,
-    pub grid: Option<&'a mut WalkGrid>,
     pub object: u32,
     pub now: f32,
     pub frame_ms: f32,
@@ -182,12 +182,12 @@ pub trait CommandHost<N> {
     /// `AttackEnd`'s pause (0x00746B50): stopped where it is, row 1 played through the creature's slot 44 at speed 1.0
     /// with the blend code -2.0 (0x00AFF63C), a fade over a fifth of the clip.
     fn pause_at_end(&mut self);
-    /// An attack's questions of the body and the scene ([`AttackHost`]) answered within `run`, with the area's walk
-    /// grid, the creatures' clock and the creature's milliseconds.
-    fn attacking(&mut self, grid: Option<&mut WalkGrid>, now: f32, ms: f32, run: &mut dyn FnMut(&mut dyn AttackHost));
+    /// An attack's questions of the body and the scene ([`AttackHost`]) answered within `run`, with the creatures' clock
+    /// and the creature's milliseconds.
+    fn attacking(&mut self, now: f32, ms: f32, run: &mut dyn FnMut(&mut dyn AttackHost));
     /// A use of an ability's questions of the body and the scene ([`UseHost`]) answered within `run`, as
     /// [`Self::attacking`].
-    fn using(&mut self, grid: Option<&mut WalkGrid>, now: f32, ms: f32, run: &mut dyn FnMut(&mut dyn UseHost));
+    fn using(&mut self, now: f32, ms: f32, run: &mut dyn FnMut(&mut dyn UseHost));
     /// A projectile a use launched (the creature's slot 61, 0x006B6F60), made as the world object `projectile`: the host
     /// puts it at the caster's hold node it leaves from and sounds its launch.
     fn launched(&mut self, projectile: u32, launched: &Launched);

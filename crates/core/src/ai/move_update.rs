@@ -89,10 +89,12 @@ pub struct PathCall {
 /// ability on the ground, a talk to or an interaction with a placeable, whose target is no creature anyway) or 52. Only a
 /// creature's stamp is lifted (`GetCreatureById` at 0x0073ED75), so the command's first object, where it is a creature, is the
 /// target lifted.
+///
+/// The grid is the one of the creature's area (`AreaGridMap::Find` 0x00A486A0 with its +0x254); a creature in an area with no
+/// grid has no path.
 pub fn request_path(
     world: &mut World,
     ctx: &PathContext<'_>,
-    grid: &mut WalkGrid,
     search: &mut Option<PathSearch>,
     call: PathCall,
 ) -> Answer {
@@ -103,6 +105,9 @@ pub fn request_path(
         from,
         to,
     } = call;
+    if world.walk_grid_of(object).is_none() {
+        return Answer::NoPath;
+    }
     // The time slice's profile names this call's part of the creature's update, and the stamp's lift and its putting back
     // apart.
     let _search = world.slice.time_part(object, "search");
@@ -120,21 +125,33 @@ pub fn request_path(
                     .is_some_and(|t| t.kind == crate::world::state::object::ObjectType::Creature)
         });
     let lift = world.slice.time_part(object, "lift");
-    let lifted: Vec<(u32, CreatureStamp)> = std::iter::once(object)
-        .chain(target)
-        .filter_map(|id| grid.creature_stamp(id).copied().map(|stamp| (id, stamp)))
-        .collect();
-    for (id, _) in &lifted {
-        grid.lift_creature(*id);
-    }
+    let lifted: Vec<(u32, CreatureStamp)> = {
+        let Some(grid) = world.walk_grid_of_mut(object) else {
+            return Answer::NoPath;
+        };
+        let lifted: Vec<(u32, CreatureStamp)> = std::iter::once(object)
+            .chain(target)
+            .filter_map(|id| grid.creature_stamp(id).copied().map(|stamp| (id, stamp)))
+            .collect();
+        for (id, _) in &lifted {
+            grid.lift_creature(*id);
+        }
+        lifted
+    };
     drop(lift);
     // The rays of RequestPath's end repairs (NearestFree, FanSearch: IsLocationSafe 0x0073DE70) count the other creatures'
     // controllers: the probe is made only for a call that repairs an end.
-    let probe = grid.ends_need_rays(search, from, to, mover).then(|| {
+    let repairs = world
+        .walk_grid_of(object)
+        .is_some_and(|grid| grid.ends_need_rays(search, from, to, mover));
+    let probe = repairs.then(|| {
         let mut functions = crate::scripting::commands::Functions::new(world);
         functions.data = ctx.data;
         functions.safe_probe(object, false)
     });
+    let (Some(grid), random) = world.walk_grid_and_random(object) else {
+        return Answer::NoPath;
+    };
     let request = grid.request(
         search,
         from,
@@ -144,16 +161,20 @@ pub fn request_path(
         &|goal| crate::game::approach::goal_far_from_camera_focus(level.unwrap_or(-1), goal.extend(0.0), ctx.focus),
         ctx.scene,
         probe.as_ref(),
-        &mut world.random,
+        random,
     );
     let lift = world.slice.time_part(object, "lift");
-    for (id, stamp) in lifted {
-        grid.place_creature(id, stamp);
+    if let Some(grid) = world.walk_grid_of_mut(object) {
+        for (id, stamp) in lifted {
+            grid.place_creature(id, stamp);
+        }
     }
     drop(lift);
+    let ground = |world: &World, at: Vec2| world.walk_grid_of(object).map_or(0.0, |grid| grid.ground(at));
     if let Some(start) = request.moved_start {
+        let z = ground(world, start);
         if let Some(o) = world.get_mut(object) {
-            o.position = start.extend(grid.ground(start));
+            o.position = start.extend(z);
         }
         if !world.placed.contains(&object) {
             world.placed.push(object);
@@ -163,7 +184,8 @@ pub fn request_path(
         // Answer 6: no path; the creature's PathBlocker names the placeable over the barred cell, the object
         // COMMAND_COMPLETE (-9) then carries. The barred position is the cell's `CellPosition` (0x00A4D708, no trace), its
         // z the cell's height (0x00A49BC9).
-        let blocker = path_blocker(world, ctx.data, object, barred.extend(grid.ground(barred)));
+        let z = ground(world, barred);
+        let blocker = path_blocker(world, ctx.data, object, barred.extend(z));
         world.path_blockers.insert(object, blocker);
     }
     request.answer
@@ -257,7 +279,6 @@ pub struct MoveCx<'a, N> {
     pub z: f32,
     pub world: &'a mut World,
     pub ctx: PathContext<'a>,
-    pub grid: Option<&'a mut WalkGrid>,
     pub walker: &'a mut MovementController<N>,
     /// Whether the creature has the combat movement tree's strafe leaves: only such a one takes a move target.
     pub strafes: bool,
@@ -298,7 +319,7 @@ pub enum Walk {
 /// moving, 0x007A935F: `MovementPath::NextWaypoint` 0x00A625E0 answers the follower's index +0x88, and
 /// `MovementController::IsMoving` 0x00A630E0 is, for a controller that is on, the state not idle or, drawn, the anim
 /// controller not yet faded: [`crate::ai::movement::movement_controller::MovementController::is_moving`]).
-pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag: bool) -> Walk {
+pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, N>, goal: Vec2, flag: bool) -> Walk {
     if approach.timed_out() {
         return Walk::Ended(TIMEOUT);
     }
@@ -322,7 +343,7 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
     if chosen
         && cx.look_ahead
         && approach.goal.is_some()
-        && let Some(grid) = cx.grid.as_deref()
+        && let Some(grid) = cx.world.walk_grid_of(cx.object)
     {
         let mover = mover_of(cx.ctx.data, cx.world, cx.object);
         let mut path: Vec<Vec3> = cx.walker.path.clone();
@@ -386,19 +407,14 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
         // A path this search has already given grows by this call (the answers 2 and 3 keep flag 4 set, 0x007A9130);
         // a fresh search's first path is a walk begun.
         let growing = approach.growing && !block.settles;
-        let answer = match cx.grid.as_deref_mut() {
-            Some(g) => {
-                let call = PathCall {
-                    object: cx.object,
-                    follower: cx.walker.next,
-                    level: cx.walker.model_lod,
-                    from: cx.here,
-                    to: goal,
-                };
-                request_path(cx.world, &cx.ctx, g, &mut cx.walker.search, call)
-            }
-            None => Answer::NoPath,
+        let call = PathCall {
+            object: cx.object,
+            follower: cx.walker.next,
+            level: cx.walker.model_lod,
+            from: cx.here,
+            to: goal,
         };
+        let answer = request_path(cx.world, &cx.ctx, &mut cx.walker.search, call);
         approach.search = None;
         approach.growing = false;
         match answer {
@@ -525,6 +541,17 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
 mod search_tests {
     use super::*;
     use crate::ai::pathfinding::tests_support::row_of_blocks;
+
+    /// [`request_path`] with `grid` as the walk grid of the mover's area.
+    fn request_on(
+        world: &mut World,
+        ctx: &PathContext<'_>,
+        grid: &mut WalkGrid,
+        search: &mut Option<PathSearch>,
+        call: PathCall,
+    ) -> Answer {
+        crate::test_support::on_walk_grid(world, call.object, grid, |world| request_path(world, ctx, search, call))
+    }
 
     /// One RequestPath call over `grid` as the host makes it ([`request_path`]): the mover's stamp lifted in place about the
     /// search and put back, a walker that has not moved along its path.
@@ -765,8 +792,7 @@ mod search_tests {
             g.set_kind(row, 8, 7);
         }
         let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
-        let mut world = World::default();
-        let object = 7;
+        let (mut world, _, object) = area_with_creature();
         let stamp = CreatureStamp {
             position: a,
             personal_space: 0.5,
@@ -778,7 +804,7 @@ mod search_tests {
         let mut search = None;
         let mut last = Answer::Searching;
         for _ in 0..20 {
-            last = request_path(
+            last = request_on(
                 &mut world,
                 &ctx,
                 &mut g,
@@ -1055,7 +1081,7 @@ mod search_tests {
         let mut search = None;
         let mut last = Answer::Searching;
         for _ in 0..20 {
-            last = request_path(
+            last = request_on(
                 &mut world,
                 &ctx,
                 &mut g,
@@ -1088,7 +1114,7 @@ mod search_tests {
         let mut search = None;
         let mut last = Answer::Searching;
         for _ in 0..20 {
-            last = request_path(
+            last = request_on(
                 world,
                 ctx,
                 g,
@@ -1174,7 +1200,7 @@ mod search_tests {
         g.place_creature(target, stamp);
         let ctx = context(&nowhere);
         let ask = |world: &mut World, g: &mut WalkGrid| {
-            request_path(
+            request_on(
                 world,
                 &ctx,
                 g,
@@ -1351,7 +1377,6 @@ mod search_tests {
                 z: 0.0,
                 world: &mut world,
                 ctx: context(&nowhere),
-                grid: None,
                 walker: &mut walker,
                 strafes: false,
                 blocked: &mut blocked,
@@ -1379,22 +1404,23 @@ mod search_tests {
         goal: Vec2,
     ) -> Walk {
         let mut blocked = Blocked::default();
-        let cx = MoveCx {
-            object: 1,
-            ms: 33.0,
-            here,
-            z: 0.0,
-            world,
-            ctx: context(&nowhere),
-            grid: Some(grid),
-            walker,
-            strafes: false,
-            blocked: &mut blocked,
-            view: &|_, _, _| true,
-            look_ahead: false,
-            stop_left: 0.0,
-        };
-        walk(approach, cx, goal, false)
+        crate::test_support::on_walk_grid(world, 1, grid, |world| {
+            let cx = MoveCx {
+                object: 1,
+                ms: 33.0,
+                here,
+                z: 0.0,
+                world,
+                ctx: context(&nowhere),
+                walker,
+                strafes: false,
+                blocked: &mut blocked,
+                view: &|_, _, _| true,
+                look_ahead: false,
+                stop_left: 0.0,
+            };
+            walk(approach, cx, goal, false)
+        })
     }
 
     /// A begun walk given a new goal over a detour (`walled`): the fresh call's 4 makes the waypoint it was walking to its
@@ -1717,22 +1743,27 @@ mod search_tests {
         here: Vec2,
         goal: Vec2,
     ) -> Walk {
-        let cx = MoveCx {
-            object: 1,
-            ms: 33.0,
-            here,
-            z: 0.0,
-            world,
-            ctx: context(&nowhere),
-            grid,
-            walker,
-            strafes: false,
-            blocked,
-            view: &|_, _, _| true,
-            look_ahead: false,
-            stop_left: 0.0,
+        let mut step = |world: &mut World| {
+            let cx = MoveCx {
+                object: 1,
+                ms: 33.0,
+                here,
+                z: 0.0,
+                world,
+                ctx: context(&nowhere),
+                walker,
+                strafes: false,
+                blocked,
+                view: &|_, _, _| true,
+                look_ahead: false,
+                stop_left: 0.0,
+            };
+            walk(approach, cx, goal, false)
         };
-        walk(approach, cx, goal, false)
+        match grid {
+            Some(grid) => crate::test_support::on_walk_grid(world, 1, grid, step),
+            None => step(world),
+        }
     }
 
     /// `MoveUpdate` 0x007A9130: RequestPath's 4 (the search under way, 0x007A9437-0x007A947D) answers 0 and walks nothing;

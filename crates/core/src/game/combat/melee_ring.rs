@@ -779,7 +779,26 @@ pub fn melee_ring_spot(
     claim: bool,
     fits: &dyn Fn(Vec2, f32) -> Option<f32>,
 ) -> Option<Vec2> {
-    melee_ring_place(f, attacker, target, claim, fits).map(Vec3::xy)
+    melee_ring_place(f, attacker, target, claim, RingFit::By(fits)).map(Vec3::xy)
+}
+
+/// Where a ring's place is fitted (`MeleeRing::PointFits` 0x007CB0E0's grid half): on the walk grid of the attacker's area as
+/// it stands when the place is tried ([`ring_fits`]), or by the caller's own answer.
+#[derive(Clone, Copy)]
+pub enum RingFit<'a> {
+    /// The world's walk grid of the attacker's area.
+    WalkGrid,
+    /// A given answer: the height under a point whose circle of the radius is clear, none where it is not.
+    By(&'a dyn Fn(Vec2, f32) -> Option<f32>),
+}
+
+impl RingFit<'_> {
+    fn fits(self, world: &World, attacker: u32, at: Vec2, space: f32) -> Option<f32> {
+        match self {
+            RingFit::WalkGrid => ring_fits(world.walk_grid_of(attacker), at, space),
+            RingFit::By(fits) => fits(at, space),
+        }
+    }
 }
 
 /// [`melee_ring_spot`] with the place's height: `MeleeRing::StandPoint` (0x007CBA90) answers the point `PointFits` passed, whose
@@ -789,7 +808,7 @@ pub fn melee_ring_place(
     attacker: u32,
     target: u32,
     claim: bool,
-    fits: &dyn Fn(Vec2, f32) -> Option<f32>,
+    fits: RingFit<'_>,
 ) -> Option<Vec3> {
     // `CCCreature::MeleeRingSpot` (0x006A8EE0) finds the attacker by `GetCreatureById` (0x005D58C0, the object's type 6 only):
     // an id naming no creature claims nothing (0x006A8EFC). The space and offset are the attacker's own (its slot 0x9C
@@ -805,8 +824,6 @@ pub fn melee_ring_place(
     }
     let face = ring_facing(f.world.get(target)?);
     let ar = ring_data(f, attacker);
-    // Every point is fitted with the attacker's own personal space (0x006A8F47 down to `PointFits` 0x007CB0E0).
-    let fits = &|p: Vec2| fits(p, ar.space);
     // Asking to claim lets go of the attacker's places on this target's rings first (`MeleeRings::ClaimNearest` 0x007CC5B0 runs
     // `MeleeRings::ReleaseClaim` 0x007CC060 on its own container, the target's +0xB44, at 0x007CC5E5); its places on another
     // target's rings stay until that command ends. A find alone ignores its own.
@@ -827,7 +844,10 @@ pub fn melee_ring_place(
         .collect();
     order.sort_by(|a, b| a.1.total_cmp(&b.1));
     for (i, _) in order {
-        if let Some(point) = claim_in_ring(&mut rings[i], &geoms[i], face, attacker, from, &ar, claim, fits) {
+        // Every point is fitted with the attacker's own personal space (0x006A8F47 down to `PointFits` 0x007CB0E0).
+        let world = &*f.world;
+        let fit = |p: Vec2| fits.fits(world, attacker, p, ar.space);
+        if let Some(point) = claim_in_ring(&mut rings[i], &geoms[i], face, attacker, from, &ar, claim, &fit) {
             if claim {
                 f.world.melee.by_target.insert(target, rings);
             }
@@ -1050,6 +1070,14 @@ pub struct RingWalls<'a> {
     pub cell_height: &'a dyn Fn(Vec2) -> f32,
 }
 
+/// Where a ring's walls are read: the walk grid of the owner's area in the world, as it stands at the refresh, or walls
+/// given.
+#[derive(Clone, Copy)]
+pub enum Walls<'a> {
+    WalkGrid,
+    Given(&'a RingWalls<'a>),
+}
+
 fn open_ring(_: Vec2, _: f32) -> bool {
     true
 }
@@ -1127,7 +1155,7 @@ fn mark_near(ring: &mut Ring, g: &Geom, face: f32, walls: &RingWalls<'_>) {
 /// the statue block, so an owner whose update does not run this frame (its turn in the time slice, `World_Update`
 /// 0x0064B010; a statue, a non-combatant, one in no AI level list) keeps its rings as they were. One owner, at its turn in
 /// the world pass: the bodies are where the updates before it this frame left them.
-pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'_>) {
+pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: Walls<'_>) {
     // The centres are made again here only for a creature whose visible byte (+0x1AC) is clear (0x006AC51F `CMP byte
     // [EBX+0x1AC], 0`, 0x006AC52C `JNZ`): a shown one's are the client update's (CALL 0x006BD5F4), made before the updates.
     if f.world.get(owner).is_some_and(|o| !o.scene.shown()) {
@@ -1143,8 +1171,24 @@ pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'
         e.insert(vec![Ring::default(); geoms.len()]);
     }
     let face = f.world.get(owner).map_or(0.0, ring_facing);
+    let area = f.world.get(owner).map(|o| o.area);
+    let World { melee, walk_grids, .. } = &mut *f.world;
+    // The owner's area's grid (`AreaGridMap::Find` 0x00A486A0 in 0x00A46FC0, 0x00A471E0 and 0x00A473A0), as it stands now.
+    let grid = area.and_then(|a| walk_grids.get(a));
+    let ring_clear = |c: Vec2, r: f32| grid.is_some_and(|g| g.is_free_with(c, r, false, false));
+    let wedge_clear = |t: [Vec2; 3]| grid.is_some_and(|g| g.triangle_clear(t));
+    let cell_height = |at: Vec2| grid.map_or(0.0, |g| g.cell_height(at));
+    let on_grid = RingWalls {
+        ring_clear: &ring_clear,
+        wedge_clear: &wedge_clear,
+        cell_height: &cell_height,
+    };
+    let walls = match walls {
+        Walls::WalkGrid => &on_grid,
+        Walls::Given(walls) => walls,
+    };
     // The near-only marks come before the bodies, whose runs stop at them (0x007CC730).
-    if let Some(rings) = f.world.melee.by_target.get_mut(&owner) {
+    if let Some(rings) = melee.by_target.get_mut(&owner) {
         for (i, ring) in rings.iter_mut().enumerate() {
             match geoms.get(i) {
                 Some(g) if !ring.empty() || g.data.always => {
@@ -1217,31 +1261,34 @@ pub fn ring_fits(grid: Option<&crate::ai::pathfinding::grid::WalkGrid>, at: Vec2
 }
 
 /// `CCCreature::MeleeRingSpot`'s (0x006A8EE0) way with the walk grid: `claim` run with the attacker's own creature stamp
-/// lifted from the grid where it has one (0x006A8F25, `MovementPath::LiftObstacle` 0x00A627D0 at 0x006A8F30) and put back
-/// after it (0x006A8F7D, `PlaceObstacle` 0x006A3BC0), so the attacker's own body does not make the places about it unfit;
-/// as it is where the level has no grid.
+/// lifted from its area's grid where it has one (0x006A8F25, `MovementPath::LiftObstacle` 0x00A627D0 at 0x006A8F30) and put
+/// back after it (0x006A8F7D, `PlaceObstacle` 0x006A3BC0), so the attacker's own body does not make the places about it
+/// unfit; as it is where the area has no grid.
 pub fn with_own_stamp_lifted<T>(
-    grid: Option<&mut crate::ai::pathfinding::grid::WalkGrid>,
+    f: &mut Functions<'_>,
     attacker: u32,
-    claim: impl FnOnce(Option<&crate::ai::pathfinding::grid::WalkGrid>) -> T,
+    claim: impl FnOnce(&mut Functions<'_>) -> T,
 ) -> T {
-    match grid {
-        Some(g) => g.with_lifted(attacker, |lifted| claim(Some(lifted))),
-        None => claim(None),
+    let lifted = f.world.walk_grid_of_mut(attacker).and_then(|g| {
+        let stamp = g.creature_stamp(attacker).copied()?;
+        g.lift_creature(attacker);
+        Some(stamp)
+    });
+    let out = claim(f);
+    if let Some(stamp) = lifted
+        && let Some(g) = f.world.walk_grid_of_mut(attacker)
+    {
+        g.place_creature(attacker, stamp);
     }
+    out
 }
 
 /// The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0, its own stamp lifted),
-/// each place fitted to the walk grid with the attacker's own personal space: the space the melee approach hands the query
-/// (its float 3, read at 0x007AA5FD) is never read. None where the ring has no room.
-pub fn melee_place(
-    f: &mut Functions<'_>,
-    grid: Option<&mut crate::ai::pathfinding::grid::WalkGrid>,
-    attacker: u32,
-    target: u32,
-) -> Option<Vec2> {
-    with_own_stamp_lifted(grid, attacker, |grid| {
-        melee_ring_spot(f, attacker, target, true, &|p, space| ring_fits(grid, p, space))
+/// each place fitted to its area's walk grid with the attacker's own personal space: the space the melee approach hands the
+/// query (its float 3, read at 0x007AA5FD) is never read. None where the ring has no room.
+pub fn melee_place(f: &mut Functions<'_>, attacker: u32, target: u32) -> Option<Vec2> {
+    with_own_stamp_lifted(f, attacker, |f| {
+        melee_ring_place(f, attacker, target, true, RingFit::WalkGrid).map(Vec3::xy)
     })
 }
 
@@ -1253,7 +1300,7 @@ pub(crate) fn refresh_bodies(f: &mut Functions<'_>, walls: &RingWalls<'_>) {
     owners.sort_unstable();
     for owner in owners {
         if crate::frame::turn_of(f.world, owner).is_some_and(|t| t.statue_block) {
-            refresh_melee_ring(f, owner, walls);
+            refresh_melee_ring(f, owner, Walls::Given(walls));
         }
     }
 }
@@ -2096,7 +2143,7 @@ mod tests {
         let attacker = creature(&mut world, Vec3::ZERO);
         let target = creature(&mut world, Vec3::X);
         let mut f = Functions::new(&mut world);
-        assert_eq!(melee_place(&mut f, None, attacker, target), None);
+        assert_eq!(melee_place(&mut f, attacker, target), None);
     }
 
     /// A creature in the hero's area, so at an AI level and updated (a ring's refresh is its owner's update's).
@@ -2528,20 +2575,27 @@ mod tests {
             soft: false,
         };
         grid.place_creature(a, stamp);
+        let area = world.get(a).unwrap().area;
+        world.set_walk_grid(
+            area,
+            grid,
+            std::sync::Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
+        );
         let mut f = Functions::new(&mut world);
         f.data = Some(&SPOT_TABLES);
         // The stamp left on the grid: the place under the attacker is not given.
-        let blocked = melee_ring_spot(&mut f, a, target, false, &|p, _| ring_fits(Some(&grid), p, PLAIN_SPACE));
+        let blocked = melee_ring_place(&mut f, a, target, false, RingFit::WalkGrid).map(Vec3::xy);
         assert!(blocked.is_none_or(|p| apart(p, want) > 1e-3), "{blocked:?}");
         // The function's own way: lifted for the claim, the place under it fits.
-        let got = melee_place(&mut f, Some(&mut grid), a, target).unwrap();
+        let got = melee_place(&mut f, a, target).unwrap();
         assert!(apart(got, want) < 1e-4, "{got:?} against {want:?}");
         // Placed again: the stamp is the attacker's, and its cells block as before.
+        let grid = f.world.walk_grid(area).unwrap();
         assert_eq!(grid.creature_stamp(a), Some(&stamp));
         assert!(!grid.is_free_with(want, PLAIN_SPACE, true, false));
         // An attacker with no stamp is given a place and no stamp.
-        assert!(melee_place(&mut f, Some(&mut grid), unstamped, target).is_some());
-        assert_eq!(grid.creature_stamp(unstamped), None);
+        assert!(melee_place(&mut f, unstamped, target).is_some());
+        assert_eq!(f.world.walk_grid(area).unwrap().creature_stamp(unstamped), None);
     }
 
     /// The stand point's retry (`0x007CBA90`): the radius steps in by max(0.1 * (den - dist), 0.01), a floor, and gives up when
@@ -2845,7 +2899,7 @@ mod tests {
         if always {
             f.data = Some(&tables);
         }
-        refresh_melee_ring(&mut f, target, &RingWalls::open());
+        refresh_melee_ring(&mut f, target, Walls::Given(&RingWalls::open()));
         // A target whose every ring the refresh emptied keeps no entry: its ring is as `BuildPlaces` made it.
         world
             .melee
@@ -4794,7 +4848,7 @@ mod tests {
         let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, target_z));
         let mut f = Functions::new(&mut world);
         f.data = Some(&SPOT_TABLES);
-        melee_ring_place(&mut f, a, target, false, fits)
+        melee_ring_place(&mut f, a, target, false, RingFit::By(fits))
     }
 
     /// The elevation of the direction from the origin to `p` at height `z`, as `PointFits` takes it: `Vector3::Elevation`
@@ -4895,7 +4949,7 @@ mod tests {
         let a = of_row(&mut world, POINT_ATTACKER_ROW, Vec3::new(0.0, 5.0, 0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&POINT_TABLES);
-        let got = melee_ring_place(&mut f, a, target, false, &|_, _| Some(0.0005)).unwrap();
+        let got = melee_ring_place(&mut f, a, target, false, RingFit::By(&|_, _| Some(0.0005))).unwrap();
         assert!(got.xy().length() < 1e-5, "{got:?}");
         assert_eq!(got.z, 0.0005);
     }
@@ -5373,8 +5427,8 @@ mod tests {
             assert!(nearest_usable_ring(f, closed, Vec3::ZERO).is_none());
             assert!(melee_ring_spot(f, a, closed, true, &|_, _| Some(0.0)).is_none());
             assert!(nearest_usable_ring(f, open, Vec3::ZERO).is_some());
-            refresh_melee_ring(f, always, &RingWalls::open());
-            refresh_melee_ring(f, open, &RingWalls::open());
+            refresh_melee_ring(f, always, Walls::Given(&RingWalls::open()));
+            refresh_melee_ring(f, open, Walls::Given(&RingWalls::open()));
         });
         assert!(world.melee.by_target.contains_key(&always));
         assert!(!world.melee.by_target.contains_key(&open));
@@ -5629,7 +5683,7 @@ mod tests {
     }
 
     fn refresh_open(world: &mut World, owner: u32) {
-        refresh_melee_ring(&mut Functions::new(world), owner, &RingWalls::open());
+        refresh_melee_ring(&mut Functions::new(world), owner, Walls::Given(&RingWalls::open()));
     }
 
     /// 0x006AC51F, CALL 0x006AC54C: a creature whose visible byte (+0x1AC) is clear has its centres made again from where it
@@ -5711,7 +5765,7 @@ mod tests {
             world.get_mut(target).unwrap().creature.perception.replace([body]);
             let mut f = Functions::new(&mut world);
             f.data = Some(&SPOT_TABLES);
-            refresh_melee_ring(&mut f, target, &RingWalls::open());
+            refresh_melee_ring(&mut f, target, Walls::Given(&RingWalls::open()));
             world.melee.by_target[&target][0]
                 .body
                 .iter()
@@ -5725,6 +5779,28 @@ mod tests {
     /// The near-only marks of `target`'s ring 0.
     fn near_marks(world: &World, target: u32) -> [bool; PLACES] {
         world.melee.by_target[&target][0].near
+    }
+
+    /// `RefreshMeleeRing` (0x006AC510) over the walk grid of the owner's area: where the area has none, `CircleClear` and
+    /// `TriangleClear` answer 0 (0x00A46FE0, 0x00A4720E: no entry in the area's grid map), so every open place is near-only;
+    /// on an open grid none is.
+    #[test]
+    fn refresh_melee_ring_0x006ac510_a_ring_in_an_area_with_no_walk_grid_is_near_only_all_round() {
+        let mut world = World::default();
+        // In the middle of a 20 m grid's ground, so the whole ring is on it.
+        let target = creature(&mut world, Vec3::new(10.0, 10.0, 0.0));
+        let a = creature(&mut world, Vec3::new(10.0, 15.0, 0.0));
+        spot(&mut world, a, target, &|_| true).unwrap();
+        refresh_melee_ring(&mut Functions::new(&mut world), target, Walls::WalkGrid);
+        assert!(near_marks(&world, target).iter().all(|&near| near), "no grid");
+        let area = world.get(target).unwrap().area;
+        world.set_walk_grid(
+            area,
+            crate::ai::pathfinding::grid::WalkGrid::test_grid(vec![0u8; 1600], 40),
+            std::sync::Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
+        );
+        refresh_melee_ring(&mut Functions::new(&mut world), target, Walls::WalkGrid);
+        assert!(near_marks(&world, target).iter().all(|&near| !near), "an open grid");
     }
 
     /// 0x006AC659 not taken, 0x006AC76B..0x006AC77D: with the ring not clear each open place's mark is what its own triangle
@@ -5743,7 +5819,7 @@ mod tests {
                 wedge_clear,
                 cell_height: &|_| 0.0,
             };
-            refresh_melee_ring(&mut Functions::new(&mut world), target, &walls);
+            refresh_melee_ring(&mut Functions::new(&mut world), target, Walls::Given(&walls));
             near_marks(&world, target)
         };
         // Places 0 to 19 are the bearings 0 to 180, the east.
@@ -5773,7 +5849,7 @@ mod tests {
                 wedge_clear: &no_wedge,
                 cell_height: &|_| 0.0,
             };
-            refresh_melee_ring(&mut Functions::new(&mut world), target, &walls);
+            refresh_melee_ring(&mut Functions::new(&mut world), target, Walls::Given(&walls));
             near_marks(&world, target)
         };
         assert!(refresh(false).iter().all(|n| *n));
@@ -6498,7 +6574,7 @@ mod tests {
             };
             let mut f = Functions::new(&mut world);
             f.data = Some(&Tables);
-            refresh_melee_ring(&mut f, target, &walls);
+            refresh_melee_ring(&mut f, target, Walls::Given(&walls));
             near_marks(&world, target)
         };
         let closed_north = |p: usize| (8..=32).contains(&p);
@@ -6528,7 +6604,7 @@ mod tests {
                 wedge_clear: &no_wedge,
                 cell_height: &|_| 0.0,
             };
-            refresh_melee_ring(&mut Functions::new(&mut world), target, &walls);
+            refresh_melee_ring(&mut Functions::new(&mut world), target, Walls::Given(&walls));
             let r = &world.melee.by_target[&target][0];
             (r.near, r.claim, r.margin)
         };
@@ -6556,7 +6632,7 @@ mod tests {
                 cell_height: &cell_height,
                 ..RingWalls::open()
             };
-            refresh_melee_ring(&mut Functions::new(&mut world), target, &walls);
+            refresh_melee_ring(&mut Functions::new(&mut world), target, Walls::Given(&walls));
             near_marks(&world, target)
         };
         for side in [1.0, -1.0] {
@@ -6595,7 +6671,7 @@ mod tests {
             };
             let mut f = Functions::new(&mut world);
             f.data = Some(&Tables);
-            refresh_melee_ring(&mut f, target, &walls);
+            refresh_melee_ring(&mut f, target, Walls::Given(&walls));
             near_marks(&world, target)
         };
         let south = Vec3::new(0.0, -1.0, 0.0);
@@ -7485,7 +7561,7 @@ mod melee_ring_tests {
     }
 
     fn refresh(w: &mut World, target: u32, walls: &RingWalls<'_>) {
-        refresh_melee_rings(&mut Functions::new(w), target, walls);
+        refresh_melee_rings(&mut Functions::new(w), target, super::Walls::Given(walls));
     }
 
     /// `RefreshMeleeRing` 0x006AC8B2 (the slope pass 0x006AC89D, `Vector3::Elevation` 0x004EE5A0 over the place's middle at its
@@ -7697,7 +7773,7 @@ mod melee_ring_tests {
             let attacker = creature(&mut w, area, 0, ATTACKER_AT);
             let mut f = Functions::new(&mut w);
             f.data = Some(&ALWAYS_ROWS);
-            refresh_melee_rings(&mut f, target, &RingWalls::open());
+            refresh_melee_rings(&mut f, target, super::Walls::Given(&RingWalls::open()));
             melee_ring_spot(&mut f, attacker, target, true, &|_, _| Some(0.0)).unwrap()
         };
         assert!(

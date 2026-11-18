@@ -252,7 +252,7 @@ fn ask_use_spot<N>(
     let base = crate::world::objects::melee_ring_spot(t);
     // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0, 0x0074F56A and 0x0074F5F3).
     let probe = cx.f.safe_probe(object, false);
-    match (base, cx.grid.as_deref()) {
+    match (base, cx.f.world.walk_grid_of(object)) {
         (Some(base), _) => Some(base),
         (None, None) => Some(t.position.xy().extend(0.0)),
         (None, Some(g)) => {
@@ -274,7 +274,11 @@ fn use_spot_floor(cx: &StepCx<'_, '_>, target: u32, spot: Vec2) -> f32 {
     let base = cx.f.world.get(target).and_then(crate::world::objects::melee_ring_spot);
     match base {
         Some(base) => base.z,
-        None => cx.grid.as_deref().map_or(0.0, |g| g.grid_height_at(spot)),
+        None => {
+            cx.f.world
+                .walk_grid_of(cx.object)
+                .map_or(0.0, |g| g.grid_height_at(spot))
+        }
     }
 }
 
@@ -349,7 +353,7 @@ fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step
     let here = host.here();
     let barred_by_target = cx.f.world.path_blockers.get(&object) == Some(&target);
     if barred_by_target
-        && let Some(g) = cx.grid.as_deref()
+        && let Some(g) = cx.f.world.walk_grid_of(object)
         && let Some(t) = cx.f.world.get(target)
     {
         // The blocker is a placeable (`CCCreature::PathBlocker` 0x006A7E10 answers no other object), so the spot asked

@@ -583,7 +583,7 @@ pub(super) mod tests {
     /// A stage on open ground with a creature at [`START`] that walks at [`WALK_SPEED`].
     pub(in crate::game::carry_out::step) fn walker() -> (Stage, u32) {
         let mut s = Stage::new();
-        s.ground = Some(open_ground());
+        s.give_ground(open_ground());
         let c = s.creature(START);
         s.bodies.get_mut(&c).unwrap().controller.walk_speed = WALK_SPEED;
         (s, c)
@@ -869,7 +869,7 @@ pub(super) mod tests {
                 s.hide(c);
             }
             s.data = Some(&COVERING);
-            let ground = s.ground.as_mut().unwrap();
+            let ground = s.w.walk_grid_mut(s.area).unwrap();
             for row in 0..40 {
                 let kind = if DOOR_ROWS.contains(&row) { SHUT_DOOR } else { WALL };
                 ground.set_kind(row, WALL_COLUMN, kind);

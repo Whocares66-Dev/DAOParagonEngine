@@ -188,6 +188,9 @@ pub struct World {
     /// triggers, `CCTrigger::SetLocation` 0x0079B6B0; the containment 0x00799130): what a creature's regions are sought
     /// among (aoe.rs `regions_at`), each frame and inside `SetActive` (`RefreshTriggerMembership` 0x006B2F70).
     pub triggers: Vec<(u32, Vec<Vec2>)>,
+    /// The areas' walk grids (`Pathfinding::World`'s `AreaGridMap`): read and written where each rule acts
+    /// ([`crate::ai::pathfinding::area_grids`]).
+    pub(crate) walk_grids: crate::ai::pathfinding::area_grids::AreaGrids,
     /// Each creature's path blocker (CCCreature::PathBlocker, 0x006A7E10): the placeable over the cell its last
     /// path search barred (answer 6), set by the host when RequestPath answers 6; COMMAND_COMPLETE with status -9
     /// (`PATH_ACTION_REQUIRED`) carries it as object 2 (0x00743DD0, DAOLib dev/COMBAT.md).
@@ -558,6 +561,7 @@ impl Default for World {
             melee: Default::default(),
             swing_rows: Default::default(),
             triggers: Vec::new(),
+            walk_grids: Default::default(),
             path_blockers: HashMap::new(),
             destroyed: Vec::new(),
             additive_animations: Vec::new(),
