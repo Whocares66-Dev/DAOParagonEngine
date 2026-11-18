@@ -20,6 +20,8 @@
 
 use crate::game::combat::threat::ThreatTable;
 use crate::game::effects::EffectData;
+use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// How many impact effects the record keeps: `CCCombatData::StoreImpactEffect` (0x007C3840) drops the oldest once a push
 /// leaves more than 5.
@@ -241,10 +243,36 @@ impl CombatData {
         self.attack_target
     }
 
-    /// The attack target written: an attack's start (`Commands::AttackStart` 0x00742FD0), an ability's (0x00744204), the
-    /// leave of combat and an ability's end (none), `ClearTargetIfGone` (0x007C3490, none).
+    /// The attack target written: an attack's start (`Commands::AttackStart` 0x00742FD0) and the leave of combat (none);
+    /// an ability's start and end and the check for a gone target are the record's own operations below.
     pub fn set_attack_target(&mut self, target: Option<u32>) {
         self.attack_target = target;
+    }
+
+    /// An ability's start writes its target once its checks pass (`Commands::UseAbilityStart` 0x00743F50, the store at
+    /// 0x00744204): `target`, none for the ground or for an id no object answers to (-1 at 0x007441CC), except that
+    /// a use by `user` on itself keeps the old target (the compare at 0x007441F8).
+    pub fn ability_target_chosen(&mut self, user: u32, target: Option<u32>) {
+        if target != Some(user) {
+            self.attack_target = target;
+        }
+    }
+
+    /// An ability's end (`Commands::UseAbilityEnd` 0x00746BA0, the store at 0x00746D32): a member of the party (`in_party`,
+    /// the creature's byte +0xC95, `InPartyByte`) that is not in combat is left with no target; anyone else keeps it.
+    pub fn ability_ended(&mut self, in_party: bool) {
+        if in_party && !self.is_in_combat() {
+            self.attack_target = None;
+        }
+    }
+
+    /// `CCCombatData::ClearTargetIfGone` (0x007C3490): the target put back to none (the write of -1 at 0x007C34B2) where
+    /// `gone` answers for it that no object answers to its id (`GetObjectById`, `JZ` at 0x007C34A4) or that object is
+    /// dead (`ForScript_IsDead` answering 1). No target stays none.
+    pub fn clear_target_if_gone(&mut self, gone: impl FnOnce(u32) -> bool) {
+        if self.attack_target.is_some_and(gone) {
+            self.attack_target = None;
+        }
     }
 
     /// `CCCombatData::SetWeaponsDrawn` (0x007C33D0): the drawn byte of the hand, or of both, set.
@@ -395,6 +423,32 @@ fn whole_ms(seconds: f32) -> i32 {
     crate::ai::ai_slice::ms_of(seconds) as i32
 }
 
+/// A creature's update calls its record's `ClearTargetIfGone` (`CCCreature::Update` 0x006BE4B0, the CALL at 0x006BE805,
+/// in its statue block: [`crate::frame`]): a target killed by an earlier creature's update this frame is cleared at this
+/// one's. Whether the target is gone is the world's to answer, so the record is taken out of its creature while it asks
+/// and put back after. Anything not a creature has no record.
+pub(crate) fn clear_creatures_target_if_gone(world: &mut World, creature: u32) {
+    let Some(o) = world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) else {
+        return;
+    };
+    let mut record = std::mem::take(&mut o.creature.combat);
+    record.clear_target_if_gone(|t| world.get(t).is_none() || world.is_dead(t));
+    if let Some(o) = world.get_mut(creature) {
+        o.creature.combat = record;
+    }
+}
+
+/// [`clear_creatures_target_if_gone`] for every creature whose turn runs its statue block, in the pass's order: what a
+/// test runs in place of the whole loop ([`crate::world_update`]).
+#[cfg(test)]
+pub(crate) fn clear_targets_if_gone(world: &mut World) {
+    for id in world.update_order() {
+        if crate::frame::turn_of(world, id).is_some_and(|t| t.statue_block) {
+            clear_creatures_target_if_gone(world, id);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,5 +530,100 @@ mod tests {
         assert_eq!(c.take_impact_effect(1), None, "the oldest was dropped");
         assert_eq!(c.take_impact_effect(4).map(|e| e.id), Some(4));
         assert_eq!(c.take_impact_effect(4), None, "taken once");
+    }
+}
+
+/// `CCCombatData::ClearTargetIfGone` (0x007C3490): a creature's attack target put back to none when it is gone or dead.
+#[cfg(test)]
+mod clear_target_if_gone_tests {
+    use super::clear_creatures_target_if_gone;
+    use crate::math::Vec3;
+    use crate::test_support::{creature, set_health, world};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
+
+    /// An attacker and its target, both alive (health 5), in one area.
+    fn pair() -> (World, u32, u32) {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let t = creature(&mut w, area, 1, Vec3::new(1.0, 0.0, 0.0));
+        set_health(&mut w, a, 5.0);
+        set_health(&mut w, t, 5.0);
+        w.get_mut(a).unwrap().creature.combat.set_attack_target(Some(t));
+        (w, a, t)
+    }
+
+    fn target(w: &World, a: u32) -> Option<u32> {
+        w.get(a).unwrap().creature.combat.attack_target()
+    }
+
+    /// `GetObjectById` (0x005D5BE0) finds no object (`JZ` at 0x007C34A4): a target destroyed since is put back to none
+    /// (0x007C34B2).
+    #[test]
+    fn clear_target_if_gone_0x007c3490_clears_a_target_no_object_answers_to() {
+        let (mut w, a, t) = pair();
+        w.destroy(t);
+        assert_eq!(target(&w, a), Some(t), "the destruction itself leaves the record");
+        clear_creatures_target_if_gone(&mut w, a);
+        assert_eq!(target(&w, a), None);
+    }
+
+    /// `ForScript_IsDead` (0x00695300) answers 1, the health at or below 0 (0x007C34AD): the target is put back to none.
+    #[test]
+    fn clear_target_if_gone_0x007c3490_clears_a_dead_target() {
+        for health in [0.0, -3.0, 0.5] {
+            let (mut w, a, t) = pair();
+            set_health(&mut w, t, health);
+            clear_creatures_target_if_gone(&mut w, a);
+            assert_eq!(target(&w, a), None, "health {health}");
+        }
+    }
+
+    /// A target found and alive (health above 0, truncated to at least 1) is kept (0x007C34B0 to 0x007C34B9).
+    #[test]
+    fn clear_target_if_gone_0x007c3490_keeps_a_living_target() {
+        for health in [1.0, 1.5, 50.0] {
+            let (mut w, a, t) = pair();
+            set_health(&mut w, t, health);
+            clear_creatures_target_if_gone(&mut w, a);
+            assert_eq!(target(&w, a), Some(t), "health {health}");
+        }
+    }
+
+    /// Dead is the object's own slot 0x120 at or below 0 (0x00695302..0x0069530E), whatever its kind: a placeable target
+    /// of health 0 is cleared, one of health 10 kept.
+    #[test]
+    fn clear_target_if_gone_0x007c3490_reads_a_placeables_own_health() {
+        for (health, kept) in [(0, false), (10, true)] {
+            let (mut w, a, _) = pair();
+            let area = w.get(a).unwrap().area;
+            let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+            w.get_mut(p).unwrap().state.insert("health", health);
+            w.get_mut(a).unwrap().creature.combat.set_attack_target(Some(p));
+            clear_creatures_target_if_gone(&mut w, a);
+            assert_eq!(target(&w, a), kept.then_some(p), "health {health}");
+        }
+    }
+
+    /// No target (-1, no object) stays none: the write at 0x007C34B2 puts back what was there.
+    #[test]
+    fn clear_target_if_gone_0x007c3490_leaves_no_target_as_none() {
+        let (mut w, a, _) = pair();
+        w.get_mut(a).unwrap().creature.combat.set_attack_target(None);
+        clear_creatures_target_if_gone(&mut w, a);
+        assert_eq!(target(&w, a), None);
+    }
+
+    /// Only the creature asked about is checked: another creature's dead target stays until its own turn.
+    #[test]
+    fn clear_target_if_gone_0x007c3490_clears_only_its_own_creatures_target() {
+        let (mut w, a, t) = pair();
+        let area = w.get(a).unwrap().area;
+        let b = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(b).unwrap().creature.combat.set_attack_target(Some(t));
+        set_health(&mut w, t, 0.0);
+        clear_creatures_target_if_gone(&mut w, a);
+        assert_eq!(target(&w, a), None);
+        assert_eq!(target(&w, b), Some(t));
     }
 }

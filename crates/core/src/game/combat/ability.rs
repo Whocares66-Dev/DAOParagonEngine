@@ -4964,11 +4964,14 @@ mod abilities_tests {
         let c = creature(&mut w, area);
         let t = creature(&mut w, area);
         let attack_target = |w: &World| w.get(c).unwrap().creature.combat.attack_target();
-        w.ability_target_written(c, t);
+        let chosen = |w: &mut World, target: Option<u32>| {
+            w.get_mut(c).unwrap().creature.combat.ability_target_chosen(c, target);
+        };
+        chosen(&mut w, Some(t));
         assert_eq!(attack_target(&w), Some(t));
-        w.ability_target_written(c, c);
+        chosen(&mut w, Some(c));
         assert_eq!(attack_target(&w), Some(t), "a use on itself keeps it");
-        w.ability_target_written(c, OBJECT_INVALID);
+        chosen(&mut w, None);
         assert_eq!(attack_target(&w), None, "the ground writes none");
     }
 

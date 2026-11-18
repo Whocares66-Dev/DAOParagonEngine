@@ -811,35 +811,43 @@ mod tests {
         world.put_in_area(hero, area);
         crate::ai::ai_level::update_all_ai_levels(&mut world);
         let target = |w: &mut World| call(w, area, 522, &[O(mage)]);
+        let chosen = |w: &mut World, t: u32| {
+            let t = Some(t).filter(|&t| w.get(t).is_some());
+            w.get_mut(mage).unwrap().creature.combat.ability_target_chosen(mage, t);
+        };
+        let ended = |w: &mut World| {
+            let in_party = crate::game::creature_update::party_byte(w, mage);
+            w.get_mut(mage).unwrap().creature.combat.ability_ended(in_party);
+        };
         // A cast replaces the target; a self-cast keeps it; a ground-target cast (no object) puts none.
-        world.ability_target_written(mage, foe);
+        chosen(&mut world, foe);
         assert_eq!(target(&mut world), [O(foe)]);
-        world.ability_target_written(mage, mage);
+        chosen(&mut world, mage);
         assert_eq!(target(&mut world), [O(foe)]);
-        world.ability_target_written(mage, ally);
+        chosen(&mut world, ally);
         assert_eq!(target(&mut world), [O(ally)]);
-        world.ability_target_written(mage, OBJECT_INVALID);
+        chosen(&mut world, OBJECT_INVALID);
         assert_eq!(target(&mut world), [O(OBJECT_INVALID)]);
         // A target gone or dead is cleared at the next update, not before.
-        world.ability_target_written(mage, foe);
-        world.validate_attack_targets();
+        chosen(&mut world, foe);
+        crate::game::combat::combat_data::clear_targets_if_gone(&mut world);
         assert_eq!(target(&mut world), [O(foe)]);
         world.set_dead_for_test(foe, true);
-        world.validate_attack_targets();
+        crate::game::combat::combat_data::clear_targets_if_gone(&mut world);
         assert_eq!(target(&mut world), [O(OBJECT_INVALID)]);
         // The cast's end clears it for a party member out of combat, not in combat, not for a creature outside the party.
-        world.ability_target_written(mage, ally);
-        world.ability_target_ended(mage);
+        chosen(&mut world, ally);
+        ended(&mut world);
         assert_eq!(target(&mut world), [O(ally)], "not in the party");
         crate::game::party::membership::set_follower_state(&mut world, mage, 1);
         // The party byte (+0xC95) the end reads is the update's: made at the mage's next update.
         crate::game::creature_update::raise_update_events(&mut world, 0.0);
         call(&mut world, area, 525, &[O(mage), I(1)]);
-        world.ability_target_ended(mage);
+        ended(&mut world);
         assert_eq!(target(&mut world), [O(ally)], "in combat");
         call(&mut world, area, 525, &[O(mage), I(0)]);
-        world.ability_target_written(mage, ally);
-        world.ability_target_ended(mage);
+        chosen(&mut world, ally);
+        ended(&mut world);
         assert_eq!(target(&mut world), [O(OBJECT_INVALID)]);
         // The party's attack order's write is gui/explore_actions.rs's test.
     }
