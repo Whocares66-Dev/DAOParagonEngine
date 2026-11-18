@@ -12,28 +12,29 @@
 
 use paragon_core::world::state::object::Object;
 
-/// A waypoint's map note set on its object, as the load does (`CCWayPoint::Load` 0x007C4520, from 0x007C4522: HasMapNote zero leaves the rest unread).
+/// A map note's text that names no talk-table string, as the file and the save keep it.
+const NO_TEXT: u32 = u32::MAX;
+
+/// A waypoint's map note set on its object, as the load does (`CCWayPoint::Load` 0x007C4520, from 0x007C4522: HasMapNote
+/// is stored, and where it is zero the rest is left unread). Anything not a waypoint has no map note.
 pub fn set_map_note(o: &mut Object, note: Option<daolib_sys::MapNote>) {
-    match note {
-        Some(n) => {
-            o.insert_state("has_map_note", 1);
-            o.insert_state("map_note_enabled", n.enabled.into());
-            o.insert_state("map_note_type", n.kind);
-            o.insert_state("map_note_text", n.text as i32);
-        }
-        None => {
-            for key in ["has_map_note", "map_note_enabled", "map_note_type", "map_note_text"] {
-                o.state.remove(key);
-            }
-        }
+    let Some(w) = o.waypoint.as_mut() else { return };
+    let map_note = &mut w.map_note;
+    map_note.has = note.is_some();
+    if let Some(n) = note {
+        map_note.enabled = n.enabled;
+        map_note.kind = n.kind;
+        map_note.text = (n.text != NO_TEXT).then_some(n.text as i32);
     }
 }
 
-/// A waypoint's map note as its object holds it (SetMapPinState having changed the enabled state).
+/// A waypoint's map note as its object holds it (SetMapPinState having changed the enabled state); none for one without a
+/// note and for anything not a waypoint.
 pub fn map_note_of(o: &Object) -> Option<daolib_sys::MapNote> {
-    (o.state.get("has_map_note").copied().unwrap_or(0) != 0).then(|| daolib_sys::MapNote {
-        enabled: o.state.get("map_note_enabled").copied().unwrap_or(0) != 0,
-        kind: o.state.get("map_note_type").copied().unwrap_or(0),
-        text: o.state.get("map_note_text").copied().map_or(u32::MAX, |t| t as u32),
+    let n = &o.waypoint.as_ref()?.map_note;
+    n.has.then(|| daolib_sys::MapNote {
+        enabled: n.enabled,
+        kind: n.kind,
+        text: n.text.map_or(NO_TEXT, |t| t as u32),
     })
 }

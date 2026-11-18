@@ -145,15 +145,11 @@ pub fn area_load_minimap(
 /// `ForScript_SetMapPinState` 0x007C4930) run it each time one of these changes, so the list is this rule over the waypoints,
 /// read where it is shown. The call through the list's slot +0x24 after is `Stub::ReturnZero` (0x004137B0).
 pub fn update_map_note_list(world: &World, waypoint: u32) -> bool {
-    let Some(o) = world
-        .get(waypoint)
-        .filter(|o| o.kind == crate::world::state::object::ObjectType::Waypoint)
-    else {
+    let Some((o, w)) = world.get(waypoint).and_then(|o| Some((o, o.waypoint.as_ref()?))) else {
         return false;
     };
-    let flag = |key: &str| o.state.get(key).copied().unwrap_or(0) != 0;
-    flag("has_map_note")
-        && flag("map_note_enabled")
+    w.map_note.has
+        && w.map_note.enabled
         && o.area != crate::scripting::value::OBJECT_INVALID
         && o.area == crate::game::party::player::controlled_area(world)
 }
@@ -1279,8 +1275,8 @@ mod tests {
     fn waypoint(w: &mut World, area: u32, has: i32, enabled: i32) -> u32 {
         let id = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
         let o = w.get_mut(id).unwrap();
-        o.insert_state("has_map_note", has);
-        o.insert_state("map_note_enabled", enabled);
+        o.waypoint.as_mut().unwrap().map_note.has = has != 0;
+        o.waypoint.as_mut().unwrap().map_note.enabled = enabled != 0;
         id
     }
 
@@ -1348,9 +1344,7 @@ mod tests {
     fn update_map_note_list_holds_waypoints_alone() {
         let (mut w, area) = plot_world();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        let o = w.get_mut(p).unwrap();
-        o.insert_state("has_map_note", 1);
-        o.insert_state("map_note_enabled", 1);
+        assert!(w.get(p).unwrap().waypoint.is_none(), "a placeable has no map note");
         assert!(!update_map_note_list(&w, p));
     }
 

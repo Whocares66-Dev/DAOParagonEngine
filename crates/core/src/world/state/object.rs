@@ -240,6 +240,12 @@ pub struct Object {
     pub aoe: Option<crate::game::combat::aoe::AoeData>,
     /// A placeable's state machine ([`crate::world::objects::placeable`]); none for any other object.
     pub placeable: Option<crate::world::objects::placeable::Placeable>,
+    /// A trigger's own fields ([`crate::world::objects::trigger`]); none for any other object.
+    pub trigger: Option<crate::world::objects::trigger::Trigger>,
+    /// A sound object's own flags ([`crate::world::objects::sound`]); none for any other object.
+    pub sound: Option<crate::world::objects::sound::Sound>,
+    /// A waypoint's own fields ([`crate::world::objects::waypoint`]); none for any other object.
+    pub waypoint: Option<crate::world::objects::waypoint::Waypoint>,
     /// Who it sides with.
     pub allegiance: Allegiance,
     /// Whether it can be hurt.
@@ -546,6 +552,12 @@ impl Object {
             "creature" => self.kind == ObjectType::Creature && self.creature.set_field(rest, value),
             // A placeable's records: nothing for an object that is not one, as `GetPlaceableById` answers for it.
             "placeable" => self.placeable.as_mut().is_some_and(|p| p.set_field(rest, value)),
+            // A trigger's records: nothing for an object that is not one.
+            "trigger" => self.trigger.as_mut().is_some_and(|t| t.set_field(rest, value)),
+            // A sound object's flags: nothing for an object that is not one.
+            "sound" => self.sound.as_mut().is_some_and(|s| record::set(s, rest, value)),
+            // A waypoint's records: nothing for an object that is not one.
+            "waypoint" => self.waypoint.as_mut().is_some_and(|w| w.set_field(rest, value)),
             _ => false,
         }
     }
@@ -567,6 +579,9 @@ impl Object {
             "purse" => record::get(&self.purse, rest),
             "creature" => (self.kind == ObjectType::Creature).then(|| self.creature.field(rest))?,
             "placeable" => self.placeable.as_ref()?.field(rest),
+            "trigger" => self.trigger.as_ref()?.field(rest),
+            "sound" => record::get(self.sound.as_ref()?, rest),
+            "waypoint" => self.waypoint.as_ref()?.field(rest),
             _ => None,
         }
     }
@@ -643,9 +658,17 @@ impl Object {
         let creature = key
             .strip_prefix("creature.")
             .or((self.kind == ObjectType::Creature).then_some(key));
+        let trigger = key
+            .strip_prefix("trigger.")
+            .or((self.kind == ObjectType::Trigger).then_some(key));
+        let waypoint = key
+            .strip_prefix("waypoint.")
+            .or((self.kind == ObjectType::Waypoint).then_some(key));
         let owner = Self::record_owning(key)
             .or_else(|| placeable.and_then(crate::world::objects::placeable::Placeable::owns))
-            .or_else(|| creature.and_then(crate::game::combat::CreatureData::owns));
+            .or_else(|| creature.and_then(crate::game::combat::CreatureData::owns))
+            .or_else(|| trigger.and_then(crate::world::objects::trigger::Trigger::owns))
+            .or_else(|| waypoint.and_then(crate::world::objects::waypoint::Waypoint::owns));
         let Some((record, field)) = owner else {
             return false;
         };

@@ -739,11 +739,8 @@ mod tests {
             map_note: Some(note(true)),
             ..Default::default()
         });
-        let o = world.get(id).unwrap();
-        assert_eq!(o.state.get("has_map_note"), Some(&1));
-        assert_eq!(o.state.get("map_note_enabled"), Some(&1));
-        assert_eq!(o.state.get("map_note_type"), Some(&4));
-        assert_eq!(o.state.get("map_note_text"), Some(&1234));
+        let n = &world.get(id).unwrap().waypoint.as_ref().unwrap().map_note;
+        assert_eq!((n.has, n.enabled, n.kind, n.text), (true, true, 4, Some(1234)));
     }
 
     /// 0x007C46FD `MOVZX EDX, AL` stored at 0x007C470C: a note saved disabled is loaded disabled.
@@ -756,8 +753,8 @@ mod tests {
             ..Default::default()
         });
         let o = world.get(id).unwrap();
-        assert_eq!(o.state.get("has_map_note"), Some(&1));
-        assert_eq!(o.state.get("map_note_enabled"), Some(&0));
+        let n = &o.waypoint.as_ref().unwrap().map_note;
+        assert_eq!((n.has, n.enabled), (true, false));
         assert_eq!(crate::ui::fog::map_note_of(o), Some(note(false)));
     }
 
@@ -772,9 +769,11 @@ mod tests {
         });
         let o = world.get(id).unwrap();
         assert_eq!(crate::ui::fog::map_note_of(o), None);
-        for key in ["has_map_note", "map_note_enabled", "map_note_type", "map_note_text"] {
-            assert_eq!(o.state.get(key), None, "{key}");
-        }
+        assert_eq!(
+            o.waypoint.as_ref().unwrap().map_note,
+            paragon_core::world::objects::waypoint::MapNote::default(),
+            "the note as made: none, the rest unread"
+        );
     }
 
     /// SaveToStruct (0x007C3C30) writes +0x440, +0x444, +0x448 and the text, Load reads them back: a note a script disabled
@@ -788,7 +787,7 @@ mod tests {
             ..Default::default()
         });
         // SetMapPinState's change of the enabled flag (+0x444).
-        world.get_mut(id).unwrap().insert_state("map_note_enabled", 0);
+        world.get_mut(id).unwrap().waypoint.as_mut().unwrap().map_note.enabled = false;
         let kept = crate::ui::fog::map_note_of(world.get(id).unwrap());
         assert_eq!(kept, Some(note(false)));
         let (world, id) = waypoint_loaded(SavedWaypoint {

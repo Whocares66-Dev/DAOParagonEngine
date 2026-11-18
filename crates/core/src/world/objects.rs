@@ -52,7 +52,10 @@ pub mod placeables;
 pub mod plot_actions;
 pub(crate) mod script_commands;
 pub mod shapes;
+pub mod sound;
+pub mod trigger;
 pub mod walk_patch;
+pub mod waypoint;
 
 pub mod scene;
 #[cfg(test)]

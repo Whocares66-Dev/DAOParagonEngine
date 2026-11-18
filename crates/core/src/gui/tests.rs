@@ -3617,7 +3617,7 @@ fn map_pins_are_waypoints_and_patches_abort() {
     assert_eq!(call(&mut world, c, GET_MAP_PIN_STATE, &[O(pin)]), [I(1)]);
     call(&mut world, c, SET_MAP_PIN_STATE, &[O(c), I(1)]);
     assert_eq!(call(&mut world, c, GET_MAP_PIN_STATE, &[O(c)]), [I(-1)]);
-    assert!(!world.get(c).unwrap().state.contains_key("map_note_enabled"));
+    assert!(world.get(c).unwrap().waypoint.is_none());
     let ops = vec![
         int(1),
         Op::Const(Value::Object(pin)),
