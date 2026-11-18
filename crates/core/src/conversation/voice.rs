@@ -10,7 +10,7 @@ use crate::world::World;
 fn is_female(world: &World, id: u32) -> bool {
     world
         .get(id)
-        .is_some_and(|o| o.state.get("gender") == Some(&VOICE_FEMALE_GENDER))
+        .is_some_and(|o| crate::world::creature::appearance::gender(o) == VOICE_FEMALE_GENDER)
 }
 
 /// The gender `Conversation::BuildVoiceOverName` compares the party leader's with (`CMP ..., 2` at 0x007F2C2A): 2, a woman.

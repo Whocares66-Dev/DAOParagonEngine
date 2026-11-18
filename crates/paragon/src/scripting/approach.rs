@@ -19,7 +19,7 @@ pub(super) fn clip_tree_of(world: &paragon_core::world::World, object: u32) -> O
     let o = world.get(object)?;
     Some(crate::world::level::ClipTree {
         appearance: o.appearance,
-        gender: o.state.get("gender").copied().unwrap_or(1),
+        gender: paragon_core::world::creature::appearance::gender(o),
     })
 }
 

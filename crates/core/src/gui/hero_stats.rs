@@ -299,7 +299,7 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
     root.set_attribute("Avatar", format!("{folder}{AVATAR_SUFFIX}"));
     root.set_attribute("Race", h.state.get("race").copied().unwrap_or(0));
     root.set_attribute("Class", value(CLASS, BASE));
-    root.set_attribute("Gender", h.state.get("gender").copied().unwrap_or(0) as u8);
+    root.set_attribute("Gender", crate::world::creature::appearance::gender(h) as u8);
     root.set_attribute("Area", area);
     root.set_attribute("Origin", value(BACKGROUND, BASE));
     let sound_set = h.strings.get(crate::world::creature::set_sound_set::SOUND_SET);

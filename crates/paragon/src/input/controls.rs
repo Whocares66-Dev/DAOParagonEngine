@@ -544,7 +544,7 @@ pub(crate) fn body_size(install: &daolib_sys::Index, c: &paragon_core::world::st
             .map(|n| n as f32)
             .filter(|n| *n > 0.0)
     };
-    let female = c.state.get("gender").copied() == Some(2);
+    let female = paragon_core::world::creature::appearance::gender(c) == paragon_core::gui::portrait::GENDER_FEMALE;
     let radius = number("PerSpace").unwrap_or(0.4);
     let height = number(if female { "Height_F" } else { "Height" }).unwrap_or(1.8);
     (radius, height)

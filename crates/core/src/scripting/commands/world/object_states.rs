@@ -112,11 +112,11 @@ impl Functions<'_> {
     }
 
     /// GetCreatureGender (`ScriptCommand::GETCREATUREGENDER` 0x0065A400): the object popped; a creature's gender (its
-    /// appearance's byte +0x50, 1 where none was given), -1 for anything else and for no object.
+    /// appearance's byte +0x50, the constructor's 0 where none was given), -1 for anything else and for no object.
     pub(crate) fn get_creature_gender(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = match self.game.world.get(o) {
-            Some(o) if o.kind == ObjectType::Creature => o.state.get("gender").copied().unwrap_or(1),
+            Some(o) if o.kind == ObjectType::Creature => crate::world::creature::appearance::gender(o),
             _ => -1,
         };
         m.push(Value::Int(v));
@@ -368,7 +368,7 @@ impl Functions<'_> {
         let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
             return Ok(());
         };
-        let held = x.state.get("gender").copied().unwrap_or(1);
+        let held = crate::world::creature::appearance::gender(x);
         if held == v {
             return Ok(());
         }

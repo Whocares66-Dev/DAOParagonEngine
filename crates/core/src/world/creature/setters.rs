@@ -3,14 +3,14 @@
 use crate::world::state::object::ObjectType;
 
 /// `CCCreature::SetGender` (0x006A68C0, from SetCreatureGender 0x0065A470 at 0x0065A56E), after the gender is stored on the
-/// creature's appearance (`CAppearance::SetGender` at 0x006A68CF, the "gender" state its caller wrote): where the creature is
+/// creature's appearance (`CAppearance::SetGender` at 0x006A68CF, the gender its caller stored): where the creature is
 /// the party's leader (party +0x1E8 against the creature's id, 0x006A68F2), the talk tables are ordered by its gender
 /// (`CTlkTable::SetGender`, 0x006A6904 and 0x006A691A), female for 2, as `SetPartyLeader` orders them.
 pub(crate) fn set_gender(world: &mut crate::world::World, o: u32) {
     if crate::game::party::membership::leader(world) != o {
         return; // JNZ at 0x006A68F5
     }
-    let female = world.get(o).and_then(|c| c.state.get("gender")).copied() == Some(crate::gui::portrait::GENDER_FEMALE); // CMP [ECX + 0x50], 2 at 0x006A68FD
+    let female = world.get(o).is_some_and(|c| crate::world::creature::appearance::gender(c) == crate::gui::portrait::GENDER_FEMALE); // CMP [ECX + 0x50], 2 at 0x006A68FD
     world.party_state.talk_female = Some(female);
 }
 

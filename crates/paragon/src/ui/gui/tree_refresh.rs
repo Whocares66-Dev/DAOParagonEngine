@@ -456,7 +456,7 @@ pub(super) fn refresh_tree(
                     paragon_core::gui::views::race_name(name, |strref| talks.string(strref)) // CALL 0x006A7D74 (CCCreature::SetRacialType)
                 })
                 .clone(),
-            gender: o.state.get("gender").copied().unwrap_or(1),
+            gender: paragon_core::world::creature::appearance::gender(o),
             // `[[+0xC60]] == 1` (CCCombatData's state) as the floaty layer reads `IsInCombat` (floaty.rs): `combat_state` 1.
             // The token `InCombat` is the attribute at +0x624 (`CCCreature::InitMembers` 0x006B4DB4, named at 0x006B5297), which `SetCombatState`
             // (0x006AE0A0) sets to `state == 1` (0x006AE0D7 to 0x006AE0E9) with the state's own write.

@@ -241,7 +241,7 @@ pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u3
             .map(|r| r.appearance);
         (template != Some(o.appearance)).then(|| daolib_sys::Look {
             appearance: o.appearance,
-            gender: o.state.get("gender").copied().unwrap_or(1),
+            gender: paragon_core::world::creature::appearance::gender(o),
             head_morph: String::new(),
             hair_color: 0,
             skin_tint: 0,

@@ -22,7 +22,7 @@ impl Functions<'_> {
         let (kind, appearance, gender, is_active, pending) = (
             object.kind,
             object.appearance,
-            object.state.get("gender").copied().unwrap_or(1),
+            crate::world::creature::appearance::gender(object),
             object.is_active(), // slot 0x6C, called at 0x00661992 (activate) and 0x00661A91 (deactivate)
             object.deactivating,
         );

@@ -233,7 +233,7 @@ pub fn for_script_set_party_leader(world: &mut World, o: u32) {
         return; // JZ at 0x00636199
     }
     set_leader(world, o);
-    let female = world.get(o).and_then(|c| c.state.get("gender")).copied() == Some(crate::gui::portrait::GENDER_FEMALE); // 0x006361B7
+    let female = world.get(o).is_some_and(|c| crate::world::creature::appearance::gender(c) == crate::gui::portrait::GENDER_FEMALE); // 0x006361B7
     world.party_state.talk_female = Some(female); // CALL 0x004E5CF0 at 0x006361D5
 }
 

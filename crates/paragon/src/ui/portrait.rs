@@ -587,7 +587,7 @@ fn make(
             (
                 o.map_or_else(String::new, |o| o.tag.clone()),
                 o.map_or(0, |o| o.appearance),
-                o.and_then(|o| o.state.get("gender").copied()).unwrap_or(0),
+                o.map_or(paragon_core::world::creature::appearance::GENDER_CONSTRUCTED, paragon_core::world::creature::appearance::gender),
             )
         }
     };

@@ -895,7 +895,7 @@ fn a_changed_appearance_asks_off_every_mode_but_the_shapes() {
         Row { case: "another row", first_row: None, command: SET_APPEARANCE_TYPE, value: ANOTHER_ROW, shape_valid: true, after: &[BEAR] },
         Row { case: "the row it has: no change, no check", first_row: None, command: SET_APPEARANCE_TYPE, value: MADE_AS, shape_valid: true, after: &[BEAR, OTHER] },
         Row { case: "another gender", first_row: None, command: SET_CREATURE_GENDER, value: 2, shape_valid: true, after: &[BEAR] },
-        Row { case: "the gender it has", first_row: None, command: SET_CREATURE_GENDER, value: 1, shape_valid: true, after: &[BEAR, OTHER] },
+        Row { case: "the gender it has", first_row: None, command: SET_CREATURE_GENDER, value: 0, shape_valid: true, after: &[BEAR, OTHER] },
         Row { case: "back to itself with the shape invalid, as in its removal: no shape, none", first_row: Some(ANOTHER_ROW), command: SET_APPEARANCE_TYPE, value: -1, shape_valid: false, after: &[BEAR, OTHER] },
     ];
     let mode_rows = mode_rows();

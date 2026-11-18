@@ -603,7 +603,7 @@ pub fn built_trees_of(
     let record = o.creature.combat.weapon_set();
     Some(built_trees(
         &a,
-        o.state.get("gender").copied() == Some(2),
+        crate::world::creature::appearance::gender(o) == crate::gui::portrait::GENDER_FEMALE,
         has_resource,
         o.creature.combat.is_in_combat(),
         &mode_trees(world, data, creature),

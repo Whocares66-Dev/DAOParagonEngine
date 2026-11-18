@@ -40,9 +40,26 @@ fn a_gender_is_stored_as_its_low_byte_held_to_1_to_3() {
     for c in cases {
         let (mut w, area) = world();
         let it = creature(&mut w, area, 0, Vec3::ZERO);
+        // A template's gender 1, so that every value asked differs from the one held and is stored.
+        template_field(&mut w, it, "gender", 1);
         assert!(set_gender(&mut w, it, c.value).is_empty(), "{}: nothing pushed", c.name);
         assert_eq!(int(&mut w, it, GET_CREATURE_GENDER, &[O(it)]), c.stored, "{}", c.name);
     }
+}
+
+/// When a creature is made and no template or script has given its gender, the creature shall hold the appearance
+/// constructor's 0, which GetCreatureGender answers, and a script's 1 shall then be a new gender that rebuilds its model.
+/// [CAppearance::CAppearance 0x0074A440: 0x0074A46B, 0x0074A497; GETCREATUREGENDER 0x0065A400: the byte of appearance
+/// +0x7B0 at +0x50; SetCreatureGender 0x0065A470: the raw compare 0x0065A50B]
+#[test]
+fn a_creature_given_no_gender_holds_the_constructors_0() {
+    let (mut w, area) = world();
+    let it = creature(&mut w, area, 0, Vec3::ZERO);
+    assert_eq!(int(&mut w, it, GET_CREATURE_GENDER, &[O(it)]), 0);
+    drawn_at_lod(&mut w, it, LOD_CLASS_PARTY);
+    set_gender(&mut w, it, 1);
+    assert_eq!(w.get(it).unwrap().lod_class, LOD_CLASS_LEFT);
+    assert_eq!(int(&mut w, it, GET_CREATURE_GENDER, &[O(it)]), 1);
 }
 
 /// When a script sets a creature's gender, the creature shall immediately rebuild its model for the host only for a

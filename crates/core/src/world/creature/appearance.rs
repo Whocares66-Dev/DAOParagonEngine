@@ -1,4 +1,14 @@
-//! `CAppearance::SetGender`.
+//! The creature's gender, its appearance's byte (`CAppearance` +0x50): as it is made, read and set.
+
+/// The gender a creature's appearance is made with, before a template or a script gives one: `CAppearance::CAppearance`
+/// (0x0074A440) stores the zero of EBX (`XOR EBX, EBX` at 0x0074A46B) at +0x50 (0x0074A497).
+pub const GENDER_CONSTRUCTED: i32 = 0;
+
+/// The creature's gender (`CAppearance` +0x50): what its template or `SetCreatureGender` stored, else the constructor's
+/// [`GENDER_CONSTRUCTED`]. Every reader of the byte reads it here.
+pub fn gender(o: &crate::world::state::object::Object) -> i32 {
+    o.state.get("gender").copied().unwrap_or(GENDER_CONSTRUCTED)
+}
 
 /// What `CAppearance::SetGender` takes off the gender byte before its range test (`SUB DL, 1`, 0x00747B56).
 const GENDER_BASE: u8 = 1;

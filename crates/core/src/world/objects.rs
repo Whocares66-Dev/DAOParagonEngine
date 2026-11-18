@@ -85,7 +85,7 @@ pub fn get_height(
     let Some(o) = world.get(id) else { return 0.0 };
     match o.kind {
         crate::world::state::object::ObjectType::Creature => {
-            let gender = o.state.get("gender").copied().unwrap_or(0);
+            let gender = crate::world::creature::appearance::gender(o);
             crate::world::area::height_from_apr_base(
                 |column| data.and_then(|d| d.m2da_float(crate::TABLE_APPEARANCE, column, o.appearance, "")),
                 gender,

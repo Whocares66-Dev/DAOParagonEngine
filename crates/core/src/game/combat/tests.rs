@@ -425,8 +425,8 @@ fn appearance_gender_race_gore_and_death_effect() {
     assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(p)]), [I(3)]);
     assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(wp)]), [I(-1)]);
     assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(OBJECT_INVALID)]), [I(-1)]);
-    // Gender and race: -1 but for a creature; the race set on a creature alone.
-    assert_eq!(call(&mut w, c, GET_CREATURE_GENDER, &[O(c)]), [I(1)]);
+    // Gender and race: -1 but for a creature (one given no gender holds the constructor's 0); the race set on a creature alone.
+    assert_eq!(call(&mut w, c, GET_CREATURE_GENDER, &[O(c)]), [I(0)]);
     assert_eq!(call(&mut w, c, GET_CREATURE_GENDER, &[O(p)]), [I(-1)]);
     assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(OBJECT_INVALID)]), [I(-1)]);
     call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(p), I(2)]);

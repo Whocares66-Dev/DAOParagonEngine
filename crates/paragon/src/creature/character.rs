@@ -233,7 +233,7 @@ pub fn hero_look(world: &paragon_core::world::World) -> Option<Look> {
     let hero = world.get(world.hero())?;
     (hero.appearance > 0).then(|| Look {
         appearance: hero.appearance,
-        gender: hero.state.get("gender").copied().unwrap_or(1),
+        gender: paragon_core::world::creature::appearance::gender(hero),
         // The save's morph only in the hero's own appearance (core's `build_appearance_model_takes_player_morph`).
         head_morph: made_head()
             .or_else(|| {

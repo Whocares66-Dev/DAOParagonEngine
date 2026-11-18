@@ -114,7 +114,7 @@ pub(super) fn overlay(
                     has_overlay_tree: named,
                 }
             });
-        let gender = o.state.get("gender").copied().unwrap_or(1);
+        let gender = paragon_core::world::creature::appearance::gender(o);
         // `SetCombatTrees` sets the combat speed both slots give 0 under, asking them again (0x006A7F97, 0x006A6D90).
         let combat = performer.clips.combat_trees();
         let (slot0, slot1) = weights(o.appearance, gender, chest, combat, global_13, global_14);
