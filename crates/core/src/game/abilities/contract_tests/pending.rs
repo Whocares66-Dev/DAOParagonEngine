@@ -296,6 +296,34 @@ fn the_launch_runs_on_ability_core_with_the_caster_alone() {
     }
 }
 
+/// If the caster has switched ABILITY_CAST_START or PROJECTILE_LAUNCHED off, then the use shall never run that event on
+/// ability_core. [UseAbility 0x007A7440: DeliverEventScript 0x006985F0 at 0x007A7606; RaiseProjectileLaunched 0x006AFA40:
+/// at 0x006AFB4C; DeliverEventScript's IsEventEnabled at 0x00698633]
+#[test]
+fn a_cast_start_or_launch_switched_off_is_not_run() {
+    for off in [ABILITY_CAST_START, PROJECTILE_LAUNCHED] {
+        let (mut w, caster, target) = bolt_scene();
+        w.get_mut(caster).unwrap().disabled_events.insert(off);
+        let record = CastRecord {
+            ability: ARCANE_BOLT,
+            target,
+            ..CastRecord::RESET
+        };
+        let mut scripts = Scripts::default().with(keeper(ABILITY_CORE, Vec::new()));
+        rule_in(&mut w, &bolt_rows(), Some(&mut scripts), |f| {
+            if off == ABILITY_CAST_START {
+                assert_eq!(
+                    cast_start(&mut f.game, caster, ARCANE_BOLT, target, OBJECT_INVALID),
+                    Ok(())
+                );
+            } else {
+                projectile_launched(&mut f.game, caster, Some(&record));
+            }
+        });
+        assert!(local_event(&w, caster, "e").is_none(), "{off} switched off: not run");
+    }
+}
+
 /// When an item ability's cast impact is raised, the use-ability command shall immediately queue CAST_IMPACT to the
 /// caster with objects the caster, the item and the target. [UseAbility 0x007A7440: 0x007A75A9, 0x007A75D3; the
 /// impact's event 0x006AF5D0]

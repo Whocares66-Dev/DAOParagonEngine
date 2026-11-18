@@ -783,8 +783,10 @@ pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, i
     } else {
         OBJECT_INVALID
     };
+    // Delivered on `ability_core` (`CCObject::DeliverEventScript` 0x006985F0 at 0x007A7606): not run where the caster has
+    // switched the type off, its target field the caster, then its listeners told.
     let e = crate::scripting::event_types::ability_cast_start::use_ability(caster, ability, item_object, target);
-    if let Err(error) = through_functions(game, |f| f.handle_event(caster, e, ABILITY_CORE)) {
+    if let Err(error) = through_functions(game, |f| f.deliver(caster, e, ABILITY_CORE)) {
         game.print(format!("ABILITY_CAST_START (ability {ability}) of {caster}: {error}"));
     }
     Ok(())
@@ -794,7 +796,8 @@ pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, i
 /// 0x006AFA50: DAOLib dev/ABILITIES.md), for a launch with a cast record: the look-at's loaded byte cleared (0x006AFA6F),
 /// then, the projectile there (`record`, the cast record the load handed it, [`launch_record`]; 0x006AFA8F) and that
 /// record's ability non-zero (0x006AFAAA), `EVENT_TYPE_ABILITY_PROJECTILE_LAUNCHED` run at once on the caster with
-/// `ability_core`: creator the caster, its target the caster (`DeliverEventScript` 0x006985F0 fills a target left -1),
+/// `ability_core` (`DeliverEventScript` 0x006985F0 at 0x006AFB4C: not run where the caster has switched the type off,
+/// then its listeners told): creator the caster, its target the caster (the delivery fills a target left -1),
 /// object 0 the caster and no other (only `SetObject(0)`, `SetInteger(0)` and `SetVector(0)` are called, 0x006AFB07: a
 /// script reading object 1 or 2 gets none), int 0 the record's ability (0x006AFB16), location 0 the record's vector
 /// (+0x10, 0x006AFB25 `SetVector(0)`) in the caster's area. `ability_core` sets a projectile ability's cooldown here. It
@@ -805,7 +808,7 @@ pub fn projectile_launched(game: &mut Game<'_>, caster: u32, record: Option<&Cas
     if let Some(record) = record.filter(|r| r.ability != 0) {
         let ability = record.ability;
         let e = crate::scripting::event_types::projectile_launched::launch(caster, ability, record.point);
-        if let Err(error) = through_functions(game, |f| f.handle_event(caster, e, ABILITY_CORE)) {
+        if let Err(error) = through_functions(game, |f| f.deliver(caster, e, ABILITY_CORE)) {
             game.print(format!("PROJECTILE_LAUNCHED (ability {ability}) of {caster}: {error}"));
         }
     }
