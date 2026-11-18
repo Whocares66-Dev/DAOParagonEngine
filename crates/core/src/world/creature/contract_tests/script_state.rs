@@ -457,7 +457,11 @@ fn show_as_ally_is_stored_as_a_flag_on_a_creature_alone() {
     let c = template_creature(&mut w, area, 0, Vec3::ZERO);
     for (value, flag) in FLAG_STEPS {
         assert!(show_as_ally(&mut w, c, value).is_empty());
-        assert_eq!(field(&w, c, "show_as_ally_on_map"), Some(flag), "{value}");
+        assert_eq!(
+            field(&w, c, "creature.ally_marker.show_as_ally_on_map"),
+            Some(flag),
+            "{value}"
+        );
     }
     let kinds = [
         Of::Placeable,
@@ -472,7 +476,7 @@ fn show_as_ally_is_stored_as_a_flag_on_a_creature_alone() {
         let o = of_kind(&mut w, area, kind);
         assert!(show_as_ally(&mut w, o, 1).is_empty(), "{kind:?}");
         if let Some(x) = w.get(o) {
-            assert!(!x.state.contains_key("show_as_ally_on_map"), "{kind:?}");
+            assert!(!x.creature.ally_marker.show_as_ally_on_map, "{kind:?}");
         }
     }
 }

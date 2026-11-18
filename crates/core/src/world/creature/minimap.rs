@@ -10,7 +10,7 @@ pub fn get_minimap_flags(world: &crate::world::World, creature: u32, controlled:
     let Some(o) = world.get(creature) else {
         return MINIMAP_NONE;
     };
-    let ally = o.state.get("show_as_ally_on_map").is_some_and(|v| *v != 0);
+    let ally = o.creature.ally_marker.show_as_ally_on_map;
     let flag = |set: bool, bit: i32| if set { bit } else { MINIMAP_NONE };
     flag(
         crate::gui::explore_actions::is_hostile(world, creature),

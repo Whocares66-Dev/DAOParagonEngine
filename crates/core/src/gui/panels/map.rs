@@ -544,9 +544,7 @@ pub fn map_creatures(w: &crate::world::World, members: &[u32], controlled: u32) 
             list.push(m);
         }
         for c in p.creature.perception.perceived() {
-            let ally = w
-                .get(c)
-                .is_some_and(|c| c.state.get("show_as_ally_on_map").is_some_and(|v| *v != 0));
+            let ally = w.get(c).is_some_and(|c| c.creature.ally_marker.show_as_ally_on_map);
             if (crate::game::combat::hostile_to(w, m, c) || ally) && !list.contains(&c) {
                 list.push(c);
             }

@@ -490,8 +490,8 @@ impl Functions<'_> {
     /// (map.rs).
     pub(crate) fn show_as_ally_on_map(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = i32::from(m.pop_int()? != 0);
-        self.set_creature_state(o, "show_as_ally_on_map", v);
+        let v = m.pop_int()? != 0;
+        self.set_creature_field(o, |c| c.ally_marker.show_as_ally_on_map = v);
         Ok(())
     }
 }
@@ -1704,8 +1704,8 @@ mod tests {
             2,
         );
         assert_eq!(stack, [I(77)]);
-        assert_eq!(w.get(d).unwrap().state["show_as_ally_on_map"], 1);
-        assert!(!w.get(hero).unwrap().state.contains_key("show_as_ally_on_map"));
+        assert!(w.get(d).unwrap().creature.ally_marker.show_as_ally_on_map);
+        assert!(!w.get(hero).unwrap().creature.ally_marker.show_as_ally_on_map);
     }
 
     /// `SetCombatState` (0x0065DD60, command 525) and `GetCombatState` (0x0065DDD0, 526): GetCreatureById answers null for a
