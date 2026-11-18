@@ -278,7 +278,7 @@ pub fn spawn_area(
     // game's load). Paragon has its rooms in at once.
     // Step 3's AREALOAD_SPECIAL runs at once on the area's script, before the drain that delivers ENTER and PRELOADEXIT.
     let saved = world.0.save_marks.loaded_from_save();
-    paragon_core::world::area::area_load_steps(&mut world.0, area_object, saved, &mut |w, area, special| {
+    paragon_core::world::area::area_load_steps(&mut world.0, saved, &mut |w, area, special| {
         crate::scripting::with_world_functions(w, &install.0, &mut script_cache, None, |f| {
             f.run_event_script(area, special); // CALL 0x0067F180 at 0x0067F275
         });

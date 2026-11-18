@@ -17,7 +17,7 @@ fn an_areas_load_runs_its_special_at_once_then_enter_and_its_load_exits_from_the
             let (mut w, hero, a, _) = two_areas();
             let mut heard: Vec<(i32, u32)> = Vec::new();
             crate::world::area::arrive(&mut w, a);
-            crate::world::area::area_load_steps(&mut w, a, saved, &mut |_, area, e| {
+            crate::world::area::area_load_steps(&mut w, saved, &mut |_, area, e| {
                 assert_eq!(area, a);
                 heard.push((e.kind, e.creator));
             });
@@ -45,7 +45,7 @@ fn the_load_steps_raise_their_events_in_the_steps_order_once_each() {
     w.world_map_start_travelling("no_such_area", "start", None);
     w.world_map_pre_transition();
     w.take_raised_now();
-    area_load_steps(&mut w, area, false);
+    area_load_steps(&mut w, false);
     let module = w.module();
     let mut given: Vec<(u32, i32, u32)> = w
         .take_raised_now()
@@ -74,7 +74,7 @@ fn a_new_lists_scripts_run_between_the_load_exits() {
     with_script(&mut w, area, "area_script");
     crate::game::party::membership::join_new_game(&mut w);
     crate::world::area::enter_area(&mut w, area);
-    area_load_steps(&mut w, area, false);
+    area_load_steps(&mut w, false);
     let mut scripts = Every(returning("rec"));
     let ran: Vec<(u32, i32)> = ran(&mut w, &mut scripts, Some(&OneListScript))
         .into_iter()
@@ -133,7 +133,7 @@ fn the_load_events_come_from_the_controlled_creature() {
             w.party_state.selection.put(&ids);
             // With nobody controlled the steps have no area to queue the load exits to: the special alone is raised.
             if row.creator.is_some() {
-                area_load_steps(&mut w, area, saved);
+                area_load_steps(&mut w, saved);
             } else {
                 area_load_special(&mut w, area, saved);
             }
@@ -155,6 +155,43 @@ fn the_load_events_come_from_the_controlled_creature() {
                 .map(|&kind| (area, kind, creator, OBJECT_INVALID, 0))
                 .collect();
             assert_eq!(events, want, "{}, saved {saved}", row.name);
+        }
+    }
+}
+
+/// A row of who is controlled as an area's load comes to its steps, with nobody controlled in an area.
+struct NoneControlled {
+    name: &'static str,
+    /// The selection: 0 the hero, 1 an id of nothing.
+    selection: &'static [usize],
+    /// Whether the hero is taken out of its area first.
+    hero_left: bool,
+}
+
+/// If nobody is controlled, or the controlled creature is in no area, when an area's load comes to its steps, then the
+/// area shall never raise AREALOAD_SPECIAL, PRELOADEXIT or POSTLOADEXIT. [`GameModeLoading::AreaLoadSteps` 0x006C8EF0:
+/// step 3 asks `CCPlayer::GetControlledCreature` and `CCObject::Area` before `RaiseAreaLoadSpecialEvent` (0x006C9008),
+/// steps 4 and 8 the creature and its slot +0xA0 before each `AddEventDeltaTime` (0x006C9086, 0x006C9294)]
+#[test]
+fn with_nobody_controlled_in_an_area_the_load_steps_raise_nothing() {
+    #[rustfmt::skip]
+    let rows = [
+        NoneControlled { name: "nobody selected", selection: &[], hero_left: false },
+        NoneControlled { name: "an id of nothing", selection: &[1], hero_left: false },
+        NoneControlled { name: "the hero controlled in no area", selection: &[0], hero_left: true },
+    ];
+    for row in rows {
+        for saved in [false, true] {
+            let (mut w, hero, _, area) = at_the_load_steps();
+            let who = [hero, gone(&mut w, area)];
+            let ids: Vec<u32> = row.selection.iter().map(|&i| who[i]).collect();
+            w.party_state.selection.put(&ids);
+            if row.hero_left {
+                leave(&mut w, hero);
+                due(&mut w); // the area's EXIT the leaving queued
+            }
+            area_load_steps(&mut w, saved);
+            assert!(due_with_targets(&mut w).is_empty(), "{}, saved {saved}", row.name);
         }
     }
 }

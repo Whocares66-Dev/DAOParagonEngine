@@ -110,10 +110,9 @@
 //!     module (`world::area::module_events_due`, the app's gate); the exe sends them from `CCModule::Load` 0x00605430
 //!     when New Game's `LoadModule` runs. Paragon's side:
 //!     module::open_12_the_module_events_are_sent_with_the_first_area_alone.
-//! 13. With no controlled creature (or one in no area), the area load's steps queue neither PRELOADEXIT nor
-//!     POSTLOADEXIT (`GameModeLoading::AreaLoadSteps` 0x006C8EF0 tests `CCPlayer::GetControlledCreature` and its slot
-//!     +0xA0 before each of the two `AddEventDeltaTime` calls); no requirement asks Paragon's side of that case yet, only
-//!     AREALOAD_SPECIAL's creator (OBJECT_INVALID, 0x0067F255, area_load.rs).
+//! 13. Settled at family 1's visit: with nobody controlled, or the controlled creature in no area, the area load's steps
+//!     raise neither AREALOAD_SPECIAL, PRELOADEXIT nor POSTLOADEXIT, as `GameModeLoading::AreaLoadSteps` 0x006C8EF0 asks
+//!     at steps 3, 4 and 8 (area_load.rs).
 //! 14. The arrival's read (`GameModeLoading::UpdateAreaTransition` 0x006C7380 running `ReadArrivalPoint` 0x006C7080)
 //!     has no one core function: transition.rs states the rule over the pieces the app's host joins
 //!     (world/transition.rs `is_current_area`, `same_list`, `arrival_load_kind`, `World::update_area_transition`)
@@ -1979,10 +1978,10 @@ pub(super) fn due_with_targets(w: &mut World) -> Vec<(u32, i32, u32, u32)> {
         .collect()
 }
 
-/// The area `area`'s load come to its steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0), the events each step raises
-/// queued to the area as the queue hands them on, the world map's POSTTRANSITION delivered at once.
-pub(super) fn area_load_steps(w: &mut World, area: u32, saved: bool) {
-    crate::world::area::area_load_steps(w, area, saved, &mut crate::world::area::queue_handed_on);
+/// The controlled creature's area's load come to its steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0), the events
+/// each step raises queued to the area as the queue hands them on, the world map's POSTTRANSITION delivered at once.
+pub(super) fn area_load_steps(w: &mut World, saved: bool) {
+    crate::world::area::area_load_steps(w, saved, &mut crate::world::area::queue_handed_on);
 }
 
 /// An area transition's load come to its steps: the loading mode entered for a transition's request (kind 7), what that

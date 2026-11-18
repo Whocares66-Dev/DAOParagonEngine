@@ -140,7 +140,7 @@ fn new_game_routine(world: &mut bevy::ecs::world::World) {
         w.place_party_after_load(area, |w| {
             paragon_core::world::area::arrive(w, area);
         }); // step 0x15
-        paragon_core::world::area::area_load_steps(w, area, false, &mut |w, area, special| {
+        paragon_core::world::area::area_load_steps(w, false, &mut |w, area, special| {
             crate::scripting::with_world_functions(w, &install, &mut cache, Some(&talks), |f| {
                 f.run_event_script(area, special); // CALL 0x0067F180 at 0x0067F275
             });
