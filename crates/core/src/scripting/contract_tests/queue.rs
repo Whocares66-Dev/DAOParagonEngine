@@ -7,7 +7,8 @@ use super::*;
 use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
-    DELAY_EVENT, EVENT, GET_CURRENT_EVENT, GET_EVENT_TYPE, GET_LOCAL_INT, SET_LOCAL_INT, SIGNAL_EVENT,
+    DELAY_EVENT, EVENT, FLOAT_TO_INT, GET_CURRENT_EVENT, GET_EVENT_TYPE, GET_LOCAL_INT, GET_REMAINING_COOLDOWN,
+    SET_LOCAL_INT, SIGNAL_EVENT,
 };
 
 /// Fixture: an id no object has.
@@ -108,6 +109,48 @@ fn budgeted(count: usize, readings: &'static [i64]) -> (World, u32, Book) {
         readings[i.min(readings.len() - 1)]
     });
     (w, hero, reporters(&["rec"]))
+}
+
+/// Fixture: an ability a creature's timer runs for.
+const COOLING: i32 = 10;
+
+/// When a frame runs the world, the AI master shall drain after the client pass: a script it delivers reads a cooldown
+/// as that frame's tick left it. [GameModeController::Update 0x00641F90: ClientAIMaster::Update 0x0064A2D0 at
+/// 0x00641FC0, then AIMaster::UpdateObjects 0x0064B010 and its drain at 0x0064B047; TickCooldowns 0x0071CA70]
+#[test]
+fn the_frames_drain_comes_after_the_client_pass() {
+    let mut w = world();
+    w.game_mode_controller.set_mode_for_test(GameMode::Explore);
+    let c = creature(&mut w, "rec");
+    w.get_mut(c)
+        .unwrap()
+        .abilities
+        .cooldowns_mut()
+        .running(COOLING, "", 4.0, 4.0);
+    // SetLocalInt(OBJECT_SELF, "LEFT", FloatToInt(GetRemainingCooldown(OBJECT_SELF, COOLING, "") * 1000.0)).
+    let reads_the_cooldown = vec![
+        s(""),
+        i(COOLING),
+        Op::SelfObject,
+        action(GET_REMAINING_COOLDOWN, 3),
+        Op::Const(F(1000.0)),
+        Op::Mul(Pair::FloatFloat),
+        action(FLOAT_TO_INT, 1),
+        s("LEFT"),
+        Op::SelfObject,
+        action(SET_LOCAL_INT, 3),
+        Op::Retn,
+    ];
+    let mut book = Book::default().with("rec", reads_the_cooldown);
+    queue(&mut w, c, 0, event(SCRIPTS_OWN, c, OBJECT_INVALID));
+    w.slice.set_client_pass([(c, Some(1.0))]);
+    let done = crate::frame::client_pass_and_drain(&mut w, &mut book, None, 1.0);
+    assert_eq!(ran(&done), [("rec", c, SCRIPTS_OWN)]);
+    assert_eq!(
+        local_int(&w, c, "LEFT"),
+        Some(3000),
+        "the second the client pass took off, seen by the script"
+    );
 }
 
 /// When the frame's drain is past its budget of 1000 + 100 x (queued / 10) us, the AI master shall leave the rest for

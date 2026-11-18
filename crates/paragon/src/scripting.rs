@@ -989,8 +989,9 @@ fn conjuring_to_world(
 
 /// The head of the world's frame (`CClientExoApp::FrameUpdate` 0x005D7560 into `GameModeController::Update` 0x00641F90):
 /// the world's clock advanced (held in a cutscene: `World::advance_clock`), the controller's one switch with the modes'
-/// parts the app holds ([`crate::conversation::mode_host::ModeParts`]), every event due delivered within the drain's
-/// budget, and the client pass's parts that are not an object's own update: the cooldowns and the shown corpses. The
+/// parts the app holds ([`crate::conversation::mode_host::ModeParts`]), the client pass's parts that are not an object's
+/// own update (the cooldowns, the shown corpses, the quickbar) and then every event due delivered within the drain's
+/// budget, in the exe's order ([`paragon_core::frame::client_pass_and_drain`]). The
 /// objects' updates follow, each whole in turn ([`world_pass::update_creatures`]). The game's pause is agreed with the
 /// clock around each step that can change it ([`agree_on_pause`]).
 pub(crate) fn run_scripts(
@@ -1023,24 +1024,14 @@ pub(crate) fn run_scripts(
         cache: &cache.0,
     };
     let data = InstallData::new(&install.0, talks.as_deref());
-    // AIMaster::Update's drain (0x0064AE30): within its time budget, the rest left for the next frame; none in a frame
-    // whose world update the exe does not run (a pause, a cutscene's hold, a mode that does not run the world).
-    let done = paragon_core::scripting::events::dispatch_budgeted(&mut world.0, &mut scripts, Some(&data));
+    // The client pass's parts (`ClientAIMaster::Update` 0x0064A2D0, called at 0x00641FC0), then AIMaster::Update's drain
+    // (0x0064B047) within its time budget, the rest left for the next frame; none in a frame whose world update the exe does
+    // not run (a pause, a cutscene's hold, a mode that does not run the world).
+    let done = paragon_core::frame::client_pass_and_drain(&mut world.0, &mut scripts, Some(&data), time.delta_secs());
     // A pause an event's script set or lifted (`CClientExoApp::SetPaused` 0x005D6740 from ToggleGamePause 0x0066A7A0 or
     // ShowStartMenu's unpause) is the clock's at once.
     agree_on_pause(&mut world.0, &mut clock, &mut agreed_pause);
     for line in &done.log {
-        info!("script: {line}");
-    }
-    let mut functions = paragon_core::scripting::delivery::functions(&mut world.0);
-    functions.game.scripts = Some(&mut scripts);
-    functions.game.tables = Some(&data);
-    // The client pass's parts (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160): the cooldowns' tick (`TickCooldowns`
-    // 0x0071CA70), the shown corpses' decay (0x006BD58C) and the quickbar's step and rebuild (0x006BD6B0, 0x006BD6BE).
-    paragon_core::world::properties::tick_cooldowns(functions.game.world, time.delta_secs());
-    paragon_core::game::combat::decay::decay_corpses_shown(&mut functions, time.delta_secs());
-    paragon_core::gui::quickbar::update_quickbars_in_client_update(&mut functions, time.delta_secs());
-    for line in functions.game.take_printed().into_iter() {
         info!("script: {line}");
     }
     trace_ran(&mut trace, world.0.now, done.ran);

@@ -54,12 +54,7 @@
 //! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
 //! none of them is a test until it is settled, but a test that states Paragon's own side of one is named by it.
 //!
-//! 1. Where the frame drains the queue. The exe runs the client pass (`ClientAIMaster::Update` 0x0064A2D0, called at
-//!    0x00641FC0: the cooldowns' tick 0x0071CA70, the shown corpses' decay, the quickbar) before `AIMaster::UpdateObjects`
-//!    (0x0064B010) drains the queue (0x0064B047); the app's `run_scripts` (crates/paragon/src/scripting.rs) drains first
-//!    and runs those parts after, so a script delivered in the drain reads a cooldown one frame's tick less spent than the
-//!    exe's; the quickbar's step (`update_quickbars_in_client_update`) is after the drain there too. The order is the
-//!    app's; core states the drain's own orders (queue.rs).
+//! 1. Settled: the frame's client pass comes before the drain (queue.rs, #536).
 //! 2. Lines the exe never writes. Paragon's log carries a missing event script's "no script <name> for event <type> of
 //!    <object>" (events.rs `deliver`, the HandleEvent path), a missing list script's "no list script <name>"
 //!    (list_scripts.rs `run_due`) and a failed nested script's "Deprecated_ExecuteScript <name>: <error>"

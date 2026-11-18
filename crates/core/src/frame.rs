@@ -73,6 +73,36 @@ pub struct Frame {
     perception: Option<PerceptionFrame>,
 }
 
+/// The world's part of a frame before the objects' updates, in the order `GameModeController::Update` (0x00641F90) runs
+/// it where the mode runs the world: first the client pass's parts that are no object's own update (`ClientAIMaster::Update`
+/// 0x0064A2D0, called at 0x00641FC0: the cooldowns' tick `TickCooldowns` 0x0071CA70, the shown corpses' decay 0x006BD58C,
+/// the quickbar's step and rebuild 0x006BD6B0, 0x006BD6BE), then the AI events' drain, the first call of
+/// `AIMaster::UpdateObjects` (0x0064B010, at 0x0064B047; [`crate::scripting::events::dispatch_budgeted`]). A script the
+/// drain delivers so reads the cooldowns and the corpses as this frame's client pass left them. What the client parts
+/// printed comes first in the answer's log, then what the drain ran and printed.
+pub fn client_pass_and_drain<S: crate::scripting::events::Scripts>(
+    world: &mut World,
+    scripts: &mut S,
+    data: Option<&dyn crate::world::game::Data>,
+    seconds: f32,
+) -> Dispatched {
+    let printed = {
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.scripts = Some(&mut *scripts);
+        f.game.tables = data;
+        crate::world::properties::tick_cooldowns(f.game.world, seconds); // TickCooldowns 0x0071CA70
+        crate::game::combat::decay::decay_corpses_shown(&mut f, seconds); // 0x006BD58C
+        crate::gui::quickbar::update_quickbars_in_client_update(&mut f, seconds); // 0x006BD6B0, 0x006BD6BE
+        f.game.take_printed()
+    };
+    let mut done = Dispatched {
+        log: printed,
+        ..Dispatched::default()
+    };
+    done.absorb(crate::scripting::events::dispatch_budgeted(world, scripts, data)); // 0x0064B047
+    done
+}
+
 /// The frame's head after the drain (`World_Update` 0x0064B010, from 0x0064B05F): perception's creature trees rebuilt, in
 /// every mode (perception's own frame is made only where `perceives` asks: not in a conversation, whose mode does not
 /// perceive), then the time slice's pass opened ([`crate::ai::ai_slice::begin_frame`]). The host then takes the creatures with
