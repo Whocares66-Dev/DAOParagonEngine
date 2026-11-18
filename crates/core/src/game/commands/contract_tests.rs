@@ -516,7 +516,10 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
             let target = body.controller.move_target;
             let aim = |from: Vec3| {
                 target.map(|t| {
-                    crate::ai::strafe::direction_to_target(from, crate::ai::strafe::aim_point(functions, t, from))
+                    crate::ai::strafe::direction_to_target(
+                        from,
+                        crate::ai::strafe::aim_point(&*functions.game.world, t, from),
+                    )
                 })
             };
             let mut frame = Frame {
@@ -736,7 +739,7 @@ impl Stage {
             body.carrier = fighters.remove(&id).unwrap_or_default();
             {
                 let mut cx = StepCx {
-                    f: &mut *f,
+                    game: &mut f.game,
                     ctx: crate::ai::move_update::PathContext {
                         data,
                         scene: None,

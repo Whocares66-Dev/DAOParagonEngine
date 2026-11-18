@@ -570,7 +570,7 @@ mod tests {
                 ..CommandData::default()
             };
             assert!(queue_player_command(
-                &mut crate::scripting::delivery::functions(&mut w),
+                &mut crate::scripting::delivery::functions(&mut w).game,
                 c,
                 order,
                 false

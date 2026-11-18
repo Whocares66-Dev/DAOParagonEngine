@@ -128,12 +128,12 @@ pub(super) fn run<N>(
     // (0x007A467E): on a run after the set-up, or on the set-up's own where the play is untimed.
     let time_is_out = before.phase().is_some() || matches!(next, AnimationStep::End { .. });
     if step.playing.counted_out() && time_is_out {
-        adjust_controller_interaction_count(cx.f.game.world, object, true);
+        adjust_controller_interaction_count(cx.game.world, object, true);
         step.playing.count_in();
     }
     match next {
         AnimationStep::Run { play, seconds, blend } => {
-            if let (Some(row), Some(data)) = (play, cx.f.game.tables) {
+            if let (Some(row), Some(data)) = (play, cx.game.tables) {
                 host.play_row(row, blend, row_loops(data, row));
             }
             if setting_up {
@@ -157,8 +157,8 @@ pub(super) fn run<N>(
 /// 0x005CAAF0, the test at the handler's head).
 fn what_comes_now<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>, playing: &mut PlayingAnimation) -> AnimationStep {
     let object = cx.object;
-    let world = &*cx.f.game.world;
-    let Some(data) = cx.f.game.tables else {
+    let world = &*cx.game.world;
+    let Some(data) = cx.game.tables else {
         return AnimationStep::End {
             status: INVALID_DATA,
             play: None,
@@ -184,7 +184,7 @@ fn what_comes_now<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>, playing: &m
 /// clip.
 fn set_up<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &PlayingAnimation) {
     if playing.counted_out() {
-        adjust_controller_interaction_count(cx.f.game.world, cx.object, false);
+        adjust_controller_interaction_count(cx.game.world, cx.object, false);
     }
     host.parts().1.drop_walk();
 }
@@ -200,7 +200,7 @@ fn place<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &Playin
     if placement.facing.is_some() {
         host.parts().1.desired_facing = Vec3::ZERO;
     }
-    let seconds = host.step_seconds(cx.f.game.world, cx.object, playing.animation);
+    let seconds = host.step_seconds(cx.game.world, cx.object, playing.animation);
     host.clip_placed(playing.animation, seconds, placement);
 }
 
@@ -236,7 +236,7 @@ fn end<N>(
 /// One run of a tree change (sub-action 5, `CSSubActionHandler::ApplyOrRemoveAnimationTree` 0x007A2110): the order handed to
 /// the creature's trees (`ApplyAnimationTree(kind, name)`), done at once.
 pub(super) fn apply_tree(cx: &mut StepCx<'_, '_>, order: &TreeOrder) -> Answer {
-    if let Some(o) = cx.f.game.world.get_mut(cx.object) {
+    if let Some(o) = cx.game.world.get_mut(cx.object) {
         o.creature.tree_orders.push(order.clone());
     }
     Answer::Done

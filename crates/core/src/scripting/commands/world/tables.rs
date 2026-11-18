@@ -1545,8 +1545,8 @@ mod get_m2da_rows_tests {
         join_team(&mut w, mover, 4);
         join_team(&mut w, here, 4);
         assert_eq!(team_members(&mut w, 4, ObjectType::Creature), [here]);
-        crate::game::commands::script_commands::set_location(
-            &mut crate::scripting::delivery::functions(&mut w),
+        crate::game::commands::script_commands::class_set_location(
+            &mut crate::scripting::delivery::functions(&mut w).game,
             mover,
             area,
             Vec3::ZERO,

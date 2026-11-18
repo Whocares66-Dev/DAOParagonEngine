@@ -201,8 +201,8 @@ impl World {
         let Some(area) = self.area(receiver) else { return };
         let place = Vec3::from_array(std::array::from_fn(float));
         self.with_installed_tables(|f| {
-            crate::game::commands::script_commands::set_location(
-                f,
+            crate::game::commands::script_commands::class_set_location(
+                &mut f.game,
                 mover,
                 area,
                 place,

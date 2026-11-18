@@ -412,12 +412,15 @@ fn ended_on() -> (World, u32, u32, u32) {
 /// A location kept for a script, in `area` at `at`.
 fn location(w: &mut World, area: u32, at: Vec3) -> Value {
     rule(w, None, |f| {
-        f.keep_location(crate::game::commands::Location {
-            area,
-            position: at,
-            facing: 0.0,
-            orientation: None,
-        })
+        crate::game::commands::script_commands::keep_location(
+            &mut f.game,
+            crate::game::commands::Location {
+                area,
+                position: at,
+                facing: 0.0,
+                orientation: None,
+            },
+        )
     })
     .0
 }

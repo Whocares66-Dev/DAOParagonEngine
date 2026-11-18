@@ -325,7 +325,7 @@ pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
     }
     // Override -1: commands.gda's add behaviour of row 31, read through `f.data` (`queue_player_command`).
     crate::game::commands::queue::queue_player_command(
-        f,
+        &mut f.game,
         user,
         CommandData {
             kind: crate::game::commands::USE_OBJECT,

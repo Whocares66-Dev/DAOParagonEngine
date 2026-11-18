@@ -945,7 +945,10 @@ fn an_effect_at_a_location_is_listed_on_its_area() {
             facing: 90.0,
             orientation: None,
         };
-        rule(w, None, |f| f.keep_location(l)).0
+        rule(w, None, |f| {
+            crate::game::commands::script_commands::keep_location(&mut f.game, l)
+        })
+        .0
     };
     let l = at(&mut w);
     cmd(

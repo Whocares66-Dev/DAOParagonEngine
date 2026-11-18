@@ -667,7 +667,7 @@ pub fn play_miss_evade_reaction(
     }
     let row = evade_row(random()); // CALL 0x008E6A8E at 0x006AAFBF
     crate::game::commands::queue::queue_new_command(
-        f,
+        &mut f.game,
         target,
         CommandData {
             kind: crate::game::commands::PLAY_ANIMATION,

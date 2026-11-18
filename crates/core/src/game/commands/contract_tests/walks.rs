@@ -76,7 +76,7 @@ fn step_with(
         let mut f = crate::scripting::delivery::functions(w);
         f.game.tables = data;
         let mut cx = StepCx {
-            f: &mut f,
+            game: &mut f.game,
             ctx: crate::ai::move_update::PathContext {
                 data,
                 scene: None,
@@ -2055,7 +2055,7 @@ fn a_jump_to_a_location_places_its_owner_in_the_step_that_starts_it() {
         position: THERE,
         ..Location::empty()
     };
-    let place = s.functions().keep_location(place);
+    let place = crate::game::commands::script_commands::keep_location(&mut s.functions().game, place);
     let jump = s.cmd(c, COMMAND_JUMP_TO_LOCATION, &[place]).remove(0);
     s.give(c, &jump);
     s.frame(FRAME_MS);

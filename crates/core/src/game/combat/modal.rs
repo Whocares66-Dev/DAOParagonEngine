@@ -22,7 +22,6 @@
 //! `Orders::UseAbility` 0x007F6690).
 
 use crate::game::Game;
-use crate::scripting::delivery::through_functions;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -96,9 +95,7 @@ pub(crate) fn queue_blend_tree(game: &mut Game<'_>, creature: u32, tree: String,
         is_static: true,
         ..Default::default()
     };
-    through_functions(game, |f| {
-        queue::queue_new_command(f, creature, command, behaviour, true)
-    });
+    queue::queue_new_command(game, creature, command, behaviour, true);
 }
 
 /// What the interface is told of a modal ability (`CCCreatureStats::SetAbilityGuiAttribute` 0x00719A40(ability, value):
@@ -368,7 +365,7 @@ pub fn queue_player_command_now(
     let mut f = delivery::functions(world);
     f.game.scripts = Some(scripts);
     f.game.tables = Some(data);
-    let queued = queue::queue_player_command(&mut f, object, command, false);
+    let queued = queue::queue_player_command(&mut f.game, object, command, false);
     (queued, f.game.take_printed())
 }
 

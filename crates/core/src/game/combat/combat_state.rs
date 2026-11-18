@@ -34,7 +34,6 @@ use crate::game::combat::combat_data::CombatState;
 use crate::game::commands;
 use crate::game::commands::queue;
 use crate::game::commands::{CommandData, PLAY_ANIMATION, SHEATHING};
-use crate::scripting::delivery::through_functions;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -190,7 +189,7 @@ fn play_in_front(game: &mut Game<'_>, o: u32, row: i32) {
         is_static: true,
         ..CommandData::default()
     };
-    through_functions(game, |f| queue::queue_new_command(f, o, command, -1, true));
+    queue::queue_new_command(game, o, command, -1, true);
 }
 
 /// The Sheathing command of a draw (`draw`) or a sheathe (`QueueNewCommand(0x27, data, 0, 0, 0, 0, 0)`): int 0 whether it

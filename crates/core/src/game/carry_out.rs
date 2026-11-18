@@ -108,13 +108,8 @@ pub const EVENT_TYPE_DIALOGUE: i32 = 18;
 /// `JZ`/`JNZ 0x007a37f8` at 0x007A3741 and 0x007A3750) and nothing is said. Answers the status. The data's flag 0, set by the first step
 /// ([`talk_waits`]), is not kept: an event's flags are read by no script command. Nor are the data's two vector lists (+0x18,
 /// +0x1C), which the copy takes too: a start-conversation command has none (its constructor sets object 0 and string 0 alone).
-pub fn speak_to(
-    f: &mut crate::scripting::commands::Functions<'_>,
-    target: u32,
-    speaker: u32,
-    command: &CommandData,
-) -> i32 {
-    if f.game.world.get(target).is_none() || f.game.world.is_dead(target) {
+pub fn speak_to(game: &mut crate::game::Game<'_>, target: u32, speaker: u32, command: &CommandData) -> i32 {
+    if game.world.get(target).is_none() || game.world.is_dead(target) {
         return crate::game::combat::attack::FAILED;
     }
     let mut e = EventData::new(EVENT_TYPE_DIALOGUE);
@@ -124,7 +119,7 @@ pub fn speak_to(
     e.data.set_floats(command.floats.clone());
     e.data.set_objects(command.objects.clone());
     e.data.set_strings(command.strings.clone());
-    f.run_event_script(target, e);
+    crate::scripting::delivery::through_functions(game, |f| f.run_event_script(target, e));
     SUCCESSFUL
 }
 
@@ -753,7 +748,7 @@ pub(crate) mod tests {
             .replace(now)
             .map_or(FRAME_MS, |then| (now - then) * 1000.0);
         let mut cx = StepCx {
-            f: &mut f,
+            game: &mut f.game,
             ctx: crate::ai::move_update::PathContext {
                 data: None,
                 scene: None,

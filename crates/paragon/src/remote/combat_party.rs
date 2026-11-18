@@ -272,7 +272,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             world.resource_scope(|world, talks: Mut<Talks>| {
                 let mut script = world.resource_mut::<ScriptWorld>();
                 crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                    paragon_core::game::commands::queue::queue_new_command(f, object, c, TABLE_DECIDES, true)
+                    paragon_core::game::commands::queue::queue_new_command(&mut f.game, object, c, TABLE_DECIDES, true)
                 });
             });
         });

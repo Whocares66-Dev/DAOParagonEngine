@@ -1690,12 +1690,12 @@ pub(super) fn x_lists_kept(w: &mut World) {
 /// The script's SetLocation of `object` into `area` at `at` (`ScriptCommand::SETLOCATION` 0x0065B3B0 through the class's
 /// SetLocation).
 pub(super) fn script_moves(w: &mut World, object: u32, area: u32, at: Vec3) {
-    functions(w).set_location(object, area, at, None);
+    crate::game::commands::script_commands::set_location(&mut functions(w).game, object, area, at, None);
 }
 
 /// `CCObject::SetLocation(area, at, mode)` (0x00696F90) called by the engine: mode 0 a move, 1 a forced re-add.
 pub(super) fn set_location_in_mode(w: &mut World, object: u32, area: u32, at: Vec3, mode: i32) {
-    crate::game::commands::script_commands::set_location(&mut functions(w), object, area, at, mode);
+    crate::game::commands::script_commands::class_set_location(&mut functions(w).game, object, area, at, mode);
 }
 
 /// The area's x-sorted list (+0x690), of `among` alone where it is given.
@@ -2093,7 +2093,7 @@ pub(super) fn objects_in_area(w: &mut World, caller: u32, area: u32, tag: Option
 
 /// A location command of (location, value) run by `caller`: the location it pushes, read back.
 pub(super) fn location_with(w: &mut World, caller: u32, command: u16, l: Location, value: &[Value]) -> Location {
-    let cell = functions(w).keep_location(l);
+    let cell = crate::game::commands::script_commands::keep_location(&mut functions(w).game, l);
     let mut cells = vec![cell];
     cells.extend(value.iter().cloned());
     let args = 2;
@@ -2349,7 +2349,7 @@ impl Places {
 
     /// A location kept for a script.
     pub(super) fn keep(&mut self, l: Location) -> Value {
-        functions(&mut self.w).keep_location(l)
+        crate::game::commands::script_commands::keep_location(&mut functions(&mut self.w).game, l)
     }
 }
 
@@ -3556,7 +3556,7 @@ pub(super) fn placeable_health(w: &mut World, p: u32, health: i32) {
 /// the ids of the object array it answers (any other answer fails the test).
 pub(super) fn in_shape_asked(w: &mut World, among: Option<&[u32]>, shape: &Shape) -> Vec<u32> {
     use crate::scripting::commands::names::{FILTER_OBJECTS_IN_SHAPE, GET_OBJECTS_IN_SHAPE};
-    let location = functions(w).keep_location(shape.at);
+    let location = crate::game::commands::script_commands::keep_location(&mut functions(w).game, shape.at);
     let mut cells: Vec<Value> = Vec::new();
     if let Some(ids) = among {
         cells.push(Value::array(

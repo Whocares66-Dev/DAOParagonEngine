@@ -160,12 +160,12 @@ impl Walk {
     /// begun again (0x007A9130), its goal kept.
     fn set_walking<N>(&mut self, cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, points: Vec<Vec3>, goal: Vec3) {
         let object = cx.object;
-        let (flag, fighting) =
-            cx.f.game
-                .world
-                .get(object)
-                .and_then(|o| o.current.as_ref())
-                .map_or((false, false), |c| (run_flag(c), fighting(cx.f.game.world, object)));
+        let (flag, fighting) = cx
+            .game
+            .world
+            .get(object)
+            .and_then(|o| o.current.as_ref())
+            .map_or((false, false), |c| (run_flag(c), fighting(cx.game.world, object)));
         let w = host.parts().1;
         w.running = runs(flag, fighting, points[0], goal, &points);
         w.path = points;
@@ -209,14 +209,14 @@ pub(super) fn step_search<N>(
     // MovementController::Free 0x00A625B0, then RequestPath afresh). The place is compared with the one the search was
     // asked for, not its goal: the first run makes that goal safe, and a goal that differs from the command's place by
     // the safe point is no retarget.
-    let to =
-        cx.f.game
-            .world
-            .get(object)
-            .and_then(|o| o.current.as_ref())
-            .filter(|c| c.kind == MOVE_TO_LOCATION)
-            .and_then(|c| c.location)
-            .map(|l| l.position);
+    let to = cx
+        .game
+        .world
+        .get(object)
+        .and_then(|o| o.current.as_ref())
+        .filter(|c| c.kind == MOVE_TO_LOCATION)
+        .and_then(|c| c.location)
+        .map(|l| l.position);
     if let (Some(asked), Some(to)) = (walk.asked.as_mut(), to)
         && to.xy().distance(asked.xy()) > RETARGET_MOVED
     {
@@ -239,7 +239,7 @@ pub(super) fn step_search<N>(
     // (0x007AA560 at 0x007AA786) switches off the modes whose AutoCancel has bit 0, after their `SetWeaponState`; a later
     // run's search (a retarget, a re-goal, a re-path, a use spot asked again) switches off none.
     if first && search.kind == Search::First {
-        crate::game::combat::modal::cancel_auto_modals(&mut cx.f.game, object);
+        crate::game::combat::modal::cancel_auto_modals(&mut cx.game, object);
     }
     let here = host.here();
     // The first run of sub-action 14 or 15 chooses the walk's goal, vector 1 (SetApproachGoal 0x007A6CA0, PlainApproachGoal
@@ -250,12 +250,12 @@ pub(super) fn step_search<N>(
         Search::Regoal => true,
         Search::Retarget | Search::Repath | Search::Respot => false,
     };
-    if first
-        && chooses
-        && let Some(g) = cx.f.game.world.walk_grid_of(object)
+    let probe = (first && chooses)
+        .then(|| crate::scripting::delivery::through_functions(cx.game, |f| f.safe_probe(object, false)));
+    if let Some(probe) = probe
+        && let Some(g) = cx.game.world.walk_grid_of(object)
     {
-        let probe = cx.f.safe_probe(object, false);
-        let mover = mover_of(cx.ctx.data, cx.f.game.world, object);
+        let mover = mover_of(cx.ctx.data, cx.game.world, object);
         search.goal = plain_goal(&cx.ctx, g, &probe, mover, search.goal, here.xy(), search.range);
         // A re-goal moves vector 1 at once and keeps float 2 (0x007AA2F0).
         if search.kind == Search::Regoal
@@ -369,7 +369,7 @@ pub(super) fn step_search<N>(
 pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk) -> Option<Walked> {
     let growing = walk.growing.take()?;
     // A stop since cleared the search with the path (`MovementPath::Clear`).
-    if !walk.moving || host.parts().1.search.is_none() || cx.f.game.world.walk_grid_of(cx.object).is_none() {
+    if !walk.moving || host.parts().1.search.is_none() || cx.game.world.walk_grid_of(cx.object).is_none() {
         return None;
     }
     match request_path(cx, host, growing.goal) {
@@ -409,9 +409,9 @@ fn request_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal:
         from: here.xy(),
         to: goal.xy(),
     };
-    let answer = crate::ai::move_update::request_path(cx.f.game.world, &cx.ctx, &mut w.search, call);
+    let answer = crate::ai::move_update::request_path(cx.game.world, &cx.ctx, &mut w.search, call);
     if let Answer::Barred(barred) = &answer {
-        let blocker = cx.f.game.world.path_blockers.get(&object).copied();
+        let blocker = cx.game.world.path_blockers.get(&object).copied();
         host.debug(&format!(
             "object {object}: path to {goal:?} barred at {barred:?}, blocker {blocker:?}"
         ));

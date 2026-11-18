@@ -61,7 +61,10 @@ pub(crate) fn call_counted(w: &mut World, caller: u32, command: u16, cells: &[Va
 
 /// A location cell as a script holds one: an empty location (no area, the origin) kept in `w`.
 pub(crate) fn location_cell(w: &mut World) -> Value {
-    crate::scripting::delivery::functions(w).keep_location(crate::game::commands::Location::empty())
+    crate::game::commands::script_commands::keep_location(
+        &mut crate::scripting::delivery::functions(w).game,
+        crate::game::commands::Location::empty(),
+    )
 }
 
 /// An effect cell as a script holds one: a type-0 effect, what `Effect()` makes, kept in `w`.

@@ -22,7 +22,6 @@ pub mod steering;
 
 use crate::game::commands::{CommandData, FLAG_RUN, SUCCESSFUL};
 use crate::math::{Vec2, Vec3};
-use crate::scripting::commands::Functions;
 use crate::world::World;
 
 /// script.ldf's COMMAND_TYPE for the drive, commands.gda's row 33 (0x21).
@@ -187,28 +186,28 @@ pub struct Apply {
 /// overlay set, before `CheckModalAbilities` ([`Step::weapon_mode`] for the host's draw or sheathe over the legs).
 /// Hand-off to paragon-agent-2's `RequestPath` port: `MovementPath::LiftObstacle` and `PlaceObstacle` (the walk grid's own
 /// stamps are the host's). The vector 0 write of the position is never read by anything.
-pub fn drive(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
-    let live = f.game.world.under_way(object).filter(|c| c.kind == DRIVE)?.clone();
-    if crate::game::commands::queue::move_blocked_by_hold_position(f.game.world, f.game.tables, object) {
-        f.game.world.complete(object, crate::game::combat::ability::DISABLED);
+pub fn drive(game: &mut crate::game::Game<'_>, object: u32, mover: Mover) -> Option<Step> {
+    let live = game.world.under_way(object).filter(|c| c.kind == DRIVE)?.clone();
+    if crate::game::commands::queue::move_blocked_by_hold_position(game.world, game.tables, object) {
+        game.world.complete(object, crate::game::combat::ability::DISABLED);
         return None;
     }
     let started = live.flag(FLAG_STARTED);
     let refreshed = live.flag(FLAG_REFRESHED);
     let mut apply = refreshed || !started || matches!(mover, Mover::Moving);
-    if crate::game::party::membership::in_party(f.game.world, object) {
-        apply &= crate::game::party::selection::controlled(f.game.world) == object;
+    if crate::game::party::membership::in_party(game.world, object) {
+        apply &= crate::game::party::selection::controlled(game.world) == object;
     }
-    if let Some(c) = f.game.world.get_mut(object).and_then(|o| o.current.as_mut()) {
+    if let Some(c) = game.world.get_mut(object).and_then(|o| o.current.as_mut()) {
         c.set_flag(FLAG_REFRESHED, false);
         c.set_flag(FLAG_STARTED, true);
     }
-    let in_party = crate::game::party::membership::in_party(f.game.world, object);
+    let in_party = crate::game::party::membership::in_party(game.world, object);
     let weapon_mode = (!started).then(|| live.ints.get(MOVEMENT_MODE).copied().unwrap_or(0));
     if !started {
-        crate::game::combat::modal::cancel_auto_modals(&mut f.game, object);
+        crate::game::combat::modal::cancel_auto_modals(game, object);
         if in_party {
-            crate::game::party::follow::replan(f.game.world);
+            crate::game::party::follow::replan(game.world);
         }
     }
     let heading = live.floats.get(HEADING).copied().unwrap_or(0.0);
@@ -223,9 +222,9 @@ pub fn drive(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
     let ended = mover == Mover::Idle && apply.is_none();
     if ended {
         if in_party {
-            crate::game::party::follow::replan(f.game.world);
+            crate::game::party::follow::replan(game.world);
         }
-        f.game.world.complete(object, SUCCESSFUL);
+        game.world.complete(object, SUCCESSFUL);
     }
     Some(Step {
         direction,
@@ -282,9 +281,9 @@ pub fn turning_camera(act: bool, free_look: bool, mouse_x: i32, camera_left: boo
 /// (`SetVector(0)`, 0x006ADEFF). Where a turn is under way, the exe looks among its sub-actions for a 0x28 (0x006ADED4);
 /// a turn runs a 0x2A (`TurnStart` 0x00742200), so none is found and nothing is turned. Else [`queue_turn_command`]
 /// (0x006A22D0, CALL 0x006ADF5F).
-pub fn turn_to_angle(f: &mut crate::scripting::commands::Functions, o: u32, angle: f32) {
+pub fn turn_to_angle(game: &mut crate::game::Game<'_>, o: u32, angle: f32) {
     let way = Vec3::from_angle(angle);
-    let Some(object) = f.game.world.get_mut(o) else {
+    let Some(object) = game.world.get_mut(o) else {
         return;
     };
     let turning = object
@@ -303,7 +302,7 @@ pub fn turn_to_angle(f: &mut crate::scripting::commands::Functions, o: u32, angl
         }
         return;
     }
-    queue_turn_command(f, o, angle);
+    queue_turn_command(game, o, angle);
 }
 
 /// `CCCreature::QueueTurnCommand` (0x006A22D0): where the creature has no command (`GetCurrentCommandType` 0x0073C600 is
@@ -311,8 +310,8 @@ pub fn turn_to_angle(f: &mut crate::scripting::commands::Functions, o: u32, angl
 /// (`QueueCommand` 0x0073CD10, 0x006A23C0), not static (+0xC zeroed at 0x006A23B9). Its one datum is vector 0, the engine
 /// angle's way: `Vector3::FromAngle(angle)` worked inline (the negated angle times the double at 0x00AF14C0 rounded to a
 /// float, `FSINCOS` at 0x006A2330, so (-sin a, cos a, 0)). Whether it queued one is its answer.
-pub fn queue_turn_command(f: &mut crate::scripting::commands::Functions, o: u32, angle: f32) -> bool {
-    if crate::game::commands::current_command_type(f.game.world, o) != 0 {
+pub fn queue_turn_command(game: &mut crate::game::Game<'_>, o: u32, angle: f32) -> bool {
+    if crate::game::commands::current_command_type(game.world, o) != 0 {
         return false;
     }
     let command = CommandData {
@@ -320,7 +319,7 @@ pub fn queue_turn_command(f: &mut crate::scripting::commands::Functions, o: u32,
         vectors: vec![Vec3::from_angle(angle)],
         ..CommandData::default()
     };
-    crate::game::commands::queue::queue_new_command(f, o, command, -1, false);
+    crate::game::commands::queue::queue_new_command(game, o, command, -1, false);
     true
 }
 
@@ -409,7 +408,7 @@ mod tests {
         assert_eq!(c.kind, DRIVE);
         assert!(c.ints.is_empty());
         let mut f = crate::scripting::delivery::functions(&mut world);
-        assert!(drive(&mut f, p, Mover::Idle).is_none());
+        assert!(crate::ai::drive::drive(&mut f.game, p, Mover::Idle).is_none());
     }
 
     /// 0x007458C9..0x007458FA: a creature's drive is begun on its own data: the steering's floats and flags as given, the
@@ -485,7 +484,7 @@ mod tests {
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         let mut f = crate::scripting::delivery::functions(&mut world);
-        let first = drive(&mut f, a, Mover::Idle).unwrap();
+        let first = crate::ai::drive::drive(&mut f.game, a, Mover::Idle).unwrap();
         assert_eq!(first.weapon_mode, Some(2), "begun out of combat: sheathe");
 
         let mut world = World::default();
@@ -506,7 +505,9 @@ mod tests {
             .set_state(crate::game::combat::combat_data::CombatState::Out);
         let mut f = crate::scripting::delivery::functions(&mut world);
         assert_eq!(
-            drive(&mut f, a, Mover::Idle).unwrap().weapon_mode,
+            crate::ai::drive::drive(&mut f.game, a, Mover::Idle)
+                .unwrap()
+                .weapon_mode,
             Some(1),
             "begun in combat: draw"
         );
@@ -696,7 +697,7 @@ mod tests {
         started(&mut world, a);
         let mut f = crate::scripting::delivery::functions(&mut world);
         // First run: the direction given though the controller is still idle (SetMoving is what makes it move), so no end.
-        let first = drive(&mut f, a, Mover::Idle).unwrap();
+        let first = crate::ai::drive::drive(&mut f.game, a, Mover::Idle).unwrap();
         let apply = first.apply.expect("the first run gives the direction");
         assert!(
             (apply.direction.x + 1.0).abs() < 1e-5 && apply.direction.y.abs() < 1e-5,
@@ -704,17 +705,32 @@ mod tests {
         );
         assert!(apply.run && !first.ended);
         // Moving: given again each frame; stopping: left alone.
-        assert!(drive(&mut f, a, Mover::Moving).unwrap().apply.is_some());
-        assert!(drive(&mut f, a, Mover::Stopping).unwrap().apply.is_none());
+        assert!(
+            crate::ai::drive::drive(&mut f.game, a, Mover::Moving)
+                .unwrap()
+                .apply
+                .is_some()
+        );
+        assert!(
+            crate::ai::drive::drive(&mut f.game, a, Mover::Stopping)
+                .unwrap()
+                .apply
+                .is_none()
+        );
         // A refresh is taken even while stopping, once.
         let w: &mut World = f.game.world;
         steer_drive(w, a, 90.0, steer(0.0, false));
         let mut f = crate::scripting::delivery::functions(&mut world);
-        let refreshed = drive(&mut f, a, Mover::Stopping).unwrap();
+        let refreshed = crate::ai::drive::drive(&mut f.game, a, Mover::Stopping).unwrap();
         assert!((refreshed.apply.unwrap().direction.y - 1.0).abs() < 1e-5);
-        assert!(drive(&mut f, a, Mover::Stopping).unwrap().apply.is_none());
+        assert!(
+            crate::ai::drive::drive(&mut f.game, a, Mover::Stopping)
+                .unwrap()
+                .apply
+                .is_none()
+        );
         // Idle ends it with success.
-        let last = drive(&mut f, a, Mover::Idle).unwrap();
+        let last = crate::ai::drive::drive(&mut f.game, a, Mover::Idle).unwrap();
         assert!(last.ended);
         assert!(world.finished(a));
     }
@@ -731,9 +747,9 @@ mod tests {
         steer_drive(&mut w, c, 0.0, steer(0.0, true));
         started(&mut w, c);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        let first = drive(&mut f, c, Mover::Idle).expect("a drive");
+        let first = crate::ai::drive::drive(&mut f.game, c, Mover::Idle).expect("a drive");
         assert_eq!(first.weapon_mode, Some(2), "out of combat, no template draw: sheathe");
-        let second = drive(&mut f, c, Mover::Moving).expect("a drive");
+        let second = crate::ai::drive::drive(&mut f.game, c, Mover::Moving).expect("a drive");
         assert_eq!(second.weapon_mode, None, "only the first run");
     }
 
@@ -750,7 +766,12 @@ mod tests {
         steer_drive(world, c, 0.0, s);
         started(world, c);
         let mut f = crate::scripting::delivery::functions(world);
-        assert!(drive(&mut f, c, Mover::Idle).unwrap().apply.is_some());
+        assert!(
+            crate::ai::drive::drive(&mut f.game, c, Mover::Idle)
+                .unwrap()
+                .apply
+                .is_some()
+        );
     }
 
     /// The follow timer `ForceReplan` (0x0062EB90) leaves.
@@ -766,10 +787,13 @@ mod tests {
         let mut w = World::default();
         let c = creature(&mut w);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert!(drive(&mut f, c, Mover::Idle).is_none());
+        assert!(crate::ai::drive::drive(&mut f.game, c, Mover::Idle).is_none());
         steer_drive(&mut w, c, 0.0, steer(0.0, false));
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert!(drive(&mut f, c, Mover::Idle).is_none(), "queued, not under way");
+        assert!(
+            crate::ai::drive::drive(&mut f.game, c, Mover::Idle).is_none(),
+            "queued, not under way"
+        );
         let mut w = World::default();
         let c = creature(&mut w);
         w.add_command(
@@ -781,7 +805,7 @@ mod tests {
         );
         started(&mut w, c);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert!(drive(&mut f, c, Mover::Moving).is_none());
+        assert!(crate::ai::drive::drive(&mut f.game, c, Mover::Moving).is_none());
         assert_eq!(
             w.get(c).unwrap().current.as_ref().unwrap().kind,
             crate::game::commands::WAIT
@@ -802,7 +826,7 @@ mod tests {
         });
         w.party_state.follow.timer = -1.0;
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert!(drive(&mut f, c, Mover::Idle).is_none());
+        assert!(crate::ai::drive::drive(&mut f.game, c, Mover::Idle).is_none());
         let o = w.get(c).unwrap();
         assert!(o.current.is_none(), "the failure ends the drive at once");
         assert!(!w.finished(c));
@@ -819,12 +843,17 @@ mod tests {
         started(&mut w, c);
         assert!(!w.get(c).unwrap().current.as_ref().unwrap().flag(FLAG_STARTED));
         let mut f = crate::scripting::delivery::functions(&mut w);
-        let first = drive(&mut f, c, Mover::Idle).unwrap();
+        let first = crate::ai::drive::drive(&mut f.game, c, Mover::Idle).unwrap();
         assert!(first.apply.is_some());
         assert!(!first.ended, "given the direction, it was set moving");
         assert!(w.get(c).unwrap().current.as_ref().unwrap().flag(FLAG_STARTED));
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert!(drive(&mut f, c, Mover::Stopping).unwrap().apply.is_none());
+        assert!(
+            crate::ai::drive::drive(&mut f.game, c, Mover::Stopping)
+                .unwrap()
+                .apply
+                .is_none()
+        );
     }
 
     /// 0x007A8DEE: the first run's weapon state is the movement mode: 1 (draw) where the template draws.
@@ -837,11 +866,23 @@ mod tests {
         started(&mut w, c);
         let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
-            drive(&mut f, c, Mover::Idle).unwrap().weapon_mode,
+            crate::ai::drive::drive(&mut f.game, c, Mover::Idle)
+                .unwrap()
+                .weapon_mode,
             Some(movement_mode(false, true))
         );
-        assert_eq!(drive(&mut f, c, Mover::Moving).unwrap().weapon_mode, None);
-        assert_eq!(drive(&mut f, c, Mover::Moving).unwrap().weapon_mode, None);
+        assert_eq!(
+            crate::ai::drive::drive(&mut f.game, c, Mover::Moving)
+                .unwrap()
+                .weapon_mode,
+            None
+        );
+        assert_eq!(
+            crate::ai::drive::drive(&mut f.game, c, Mover::Moving)
+                .unwrap()
+                .weapon_mode,
+            None
+        );
     }
 
     /// 0x007A8E1F: the first run asks the party to replan; a later run that does not end does not.
@@ -853,11 +894,11 @@ mod tests {
         started(&mut w, c);
         w.party_state.follow.timer = -1.0;
         let mut f = crate::scripting::delivery::functions(&mut w);
-        drive(&mut f, c, Mover::Idle).unwrap();
+        crate::ai::drive::drive(&mut f.game, c, Mover::Idle).unwrap();
         assert_eq!(w.party_state.follow.timer, replanned_timer());
         w.party_state.follow.timer = -1.0;
         let mut f = crate::scripting::delivery::functions(&mut w);
-        drive(&mut f, c, Mover::Moving).unwrap();
+        crate::ai::drive::drive(&mut f.game, c, Mover::Moving).unwrap();
         assert_eq!(w.party_state.follow.timer, -1.0);
     }
 
@@ -871,14 +912,20 @@ mod tests {
             steer_drive(&mut w, c, 0.0, steer(90.0, true));
             assert!(w.get(c).unwrap().current.as_ref().unwrap().flag(FLAG_REFRESHED));
             let mut f = crate::scripting::delivery::functions(&mut w);
-            let step = drive(&mut f, c, mover).unwrap();
+            let step = crate::ai::drive::drive(&mut f.game, c, mover).unwrap();
             let apply = step.apply.expect("the refresh is given");
             assert_eq!(apply.direction, Vec3::from_angle(90.0).xy(), "{mover:?}");
             assert!(apply.run);
             assert!(!step.ended, "{mover:?}");
             assert!(!w.get(c).unwrap().current.as_ref().unwrap().flag(FLAG_REFRESHED));
             let mut f = crate::scripting::delivery::functions(&mut w);
-            assert!(drive(&mut f, c, Mover::Stopping).unwrap().apply.is_none(), "{mover:?}");
+            assert!(
+                crate::ai::drive::drive(&mut f.game, c, Mover::Stopping)
+                    .unwrap()
+                    .apply
+                    .is_none(),
+                "{mover:?}"
+            );
         }
     }
 
@@ -890,10 +937,15 @@ mod tests {
         first_run(&mut w, c, steer(0.0, false));
         let mut f = crate::scripting::delivery::functions(&mut w);
         for _ in 0..3 {
-            assert!(drive(&mut f, c, Mover::Moving).unwrap().apply.is_some());
+            assert!(
+                crate::ai::drive::drive(&mut f.game, c, Mover::Moving)
+                    .unwrap()
+                    .apply
+                    .is_some()
+            );
         }
         for mover in [Mover::Stopping, Mover::Turning] {
-            let step = drive(&mut f, c, mover).unwrap();
+            let step = crate::ai::drive::drive(&mut f.game, c, mover).unwrap();
             assert!(step.apply.is_none() && !step.ended, "{mover:?}");
         }
     }
@@ -912,13 +964,22 @@ mod tests {
         steer_drive(&mut w, c, 30.0, s);
         started(&mut w, c);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        let apply = drive(&mut f, c, Mover::Idle).unwrap().apply.unwrap();
+        let apply = crate::ai::drive::drive(&mut f.game, c, Mover::Idle)
+            .unwrap()
+            .apply
+            .unwrap();
         assert_eq!(apply.direction, Vec3::from_angle(30.0).xy());
         assert_eq!(apply.facing, Vec3::from_angle(-60.0).xy());
         assert!(apply.run);
         steer_drive(&mut w, c, 30.0, Steer { run: false, ..s });
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert!(!drive(&mut f, c, Mover::Moving).unwrap().apply.unwrap().run);
+        assert!(
+            !crate::ai::drive::drive(&mut f.game, c, Mover::Moving)
+                .unwrap()
+                .apply
+                .unwrap()
+                .run
+        );
     }
 
     /// 0x007A8DB2: a party member the player does not control is given nothing, refreshed or moving.
@@ -932,12 +993,15 @@ mod tests {
         started(&mut w, c);
         crate::game::party::selection::set_selection(&mut w, other, false);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        let first = drive(&mut f, c, Mover::Moving).unwrap();
+        let first = crate::ai::drive::drive(&mut f.game, c, Mover::Moving).unwrap();
         assert!(first.apply.is_none(), "first run, not controlled");
         steer_drive(&mut w, c, 0.0, steer(10.0, false));
         let mut f = crate::scripting::delivery::functions(&mut w);
         assert!(
-            drive(&mut f, c, Mover::Moving).unwrap().apply.is_none(),
+            crate::ai::drive::drive(&mut f.game, c, Mover::Moving)
+                .unwrap()
+                .apply
+                .is_none(),
             "refreshed and moving"
         );
     }
@@ -949,7 +1013,7 @@ mod tests {
         let c = controlled_member(&mut w);
         first_run(&mut w, c, steer(120.0, false));
         let mut f = crate::scripting::delivery::functions(&mut w);
-        let step = drive(&mut f, c, Mover::Stopping).unwrap();
+        let step = crate::ai::drive::drive(&mut f.game, c, Mover::Stopping).unwrap();
         assert!(step.apply.is_none());
         assert_eq!(step.direction, Vec3::from_angle(120.0).xy());
     }
@@ -963,17 +1027,20 @@ mod tests {
         first_run(&mut w, c, steer(0.0, false));
         steer_drive(&mut w, c, 0.0, steer(10.0, false));
         let mut f = crate::scripting::delivery::functions(&mut w);
-        let given = drive(&mut f, c, Mover::Idle).unwrap();
+        let given = crate::ai::drive::drive(&mut f.game, c, Mover::Idle).unwrap();
         assert!(given.apply.is_some() && !given.ended);
         assert!(!w.finished(c));
         w.party_state.follow.timer = -1.0;
         let mut f = crate::scripting::delivery::functions(&mut w);
-        let last = drive(&mut f, c, Mover::Idle).unwrap();
+        let last = crate::ai::drive::drive(&mut f.game, c, Mover::Idle).unwrap();
         assert!(last.apply.is_none() && last.ended);
         assert!(w.finished(c), "a success: finished, ended at the next step");
         assert_eq!(w.party_state.follow.timer, replanned_timer());
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert!(drive(&mut f, c, Mover::Idle).is_none(), "a finished drive runs no more");
+        assert!(
+            crate::ai::drive::drive(&mut f.game, c, Mover::Idle).is_none(),
+            "a finished drive runs no more"
+        );
     }
 
     #[test]
@@ -1046,7 +1113,7 @@ mod tests {
     fn turn_to_angle_queues_a_turn_where_there_is_no_command() {
         let (mut w, c) = turn_world();
         let mut f = crate::scripting::delivery::functions(&mut w);
-        turn_to_angle(&mut f, c, 30.0);
+        crate::ai::drive::turn_to_angle(&mut f.game, c, 30.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), 1);
         assert_eq!(o.commands[0].kind, crate::game::commands::TURN);
@@ -1068,7 +1135,7 @@ mod tests {
         });
         o.commands.push_back(crate::game::commands::command_turn(0.0));
         let mut f = crate::scripting::delivery::functions(&mut w);
-        turn_to_angle(&mut f, c, -45.0);
+        crate::ai::drive::turn_to_angle(&mut f.game, c, -45.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), 2);
         assert_eq!(o.commands[1].kind, crate::game::commands::TURN);
@@ -1083,7 +1150,7 @@ mod tests {
         let first = crate::game::commands::command_turn(0.0);
         w.get_mut(c).unwrap().current = Some(first.clone());
         let mut f = crate::scripting::delivery::functions(&mut w);
-        turn_to_angle(&mut f, c, 90.0);
+        crate::ai::drive::turn_to_angle(&mut f.game, c, 90.0);
         let o = w.get(c).unwrap();
         assert!(o.commands.is_empty());
         assert_eq!(o.current.as_ref().map(|q| q.vectors.clone()), Some(first.vectors));
@@ -1094,7 +1161,7 @@ mod tests {
             ..Default::default()
         });
         let mut f = crate::scripting::delivery::functions(&mut w);
-        turn_to_angle(&mut f, c, 90.0);
+        crate::ai::drive::turn_to_angle(&mut f.game, c, 90.0);
         let o = w.get(c).unwrap();
         assert!(o.commands.is_empty());
         assert_eq!(o.current.as_ref().map(|q| q.kind), Some(crate::game::commands::WAIT));
@@ -1110,7 +1177,7 @@ mod tests {
             .commands
             .push_back(crate::game::commands::command_turn(0.0));
         let mut f = crate::scripting::delivery::functions(&mut w);
-        turn_to_angle(&mut f, c, 90.0);
+        crate::ai::drive::turn_to_angle(&mut f.game, c, 90.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), 1);
         assert!(near(o.commands[0].vectors[0], camera_way(90.0)));
@@ -1132,7 +1199,7 @@ mod tests {
             let o = w.get_mut(c).unwrap();
             o.commands.push_back(wait());
             o.commands.push_back(crate::game::commands::command_turn(10.0));
-            turn_to_angle(&mut crate::scripting::delivery::functions(&mut w), c, angle);
+            crate::ai::drive::turn_to_angle(&mut crate::scripting::delivery::functions(&mut w).game, c, angle);
             assert_eq!(
                 w.get(c).unwrap().commands[1].vectors[0],
                 Vec3::from_angle(angle),
@@ -1152,7 +1219,7 @@ mod tests {
         o.commands.push_back(wait());
         o.commands.push_back(crate::game::commands::command_turn(10.0));
         o.commands.push_back(later.clone());
-        turn_to_angle(&mut crate::scripting::delivery::functions(&mut w), c, 60.0);
+        crate::ai::drive::turn_to_angle(&mut crate::scripting::delivery::functions(&mut w).game, c, 60.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), 3);
         assert_eq!(o.commands[0].kind, crate::game::commands::WAIT);
@@ -1168,7 +1235,7 @@ mod tests {
         let o = w.get_mut(c).unwrap();
         o.current = Some(wait());
         o.commands.push_back(crate::game::commands::command_turn(10.0));
-        turn_to_angle(&mut crate::scripting::delivery::functions(&mut w), c, -45.0);
+        crate::ai::drive::turn_to_angle(&mut crate::scripting::delivery::functions(&mut w).game, c, -45.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.current, Some(wait()));
         assert_eq!(o.commands.len(), 1);
@@ -1185,7 +1252,7 @@ mod tests {
         let o = w.get_mut(c).unwrap();
         o.current = Some(running.clone());
         o.commands.push_back(queued.clone());
-        turn_to_angle(&mut crate::scripting::delivery::functions(&mut w), c, 90.0);
+        crate::ai::drive::turn_to_angle(&mut crate::scripting::delivery::functions(&mut w).game, c, 90.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.current, Some(running));
         assert_eq!(o.commands.len(), 1);
@@ -1200,7 +1267,7 @@ mod tests {
         let o = w.get_mut(c).unwrap();
         o.current = Some(wait());
         o.commands.push_back(wait());
-        turn_to_angle(&mut crate::scripting::delivery::functions(&mut w), c, 30.0);
+        crate::ai::drive::turn_to_angle(&mut crate::scripting::delivery::functions(&mut w).game, c, 30.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.current, Some(wait()));
         assert_eq!(o.commands.len(), 1);
@@ -1226,7 +1293,7 @@ mod tests {
         };
         w.get_mut(c).unwrap().current = Some(wait.clone());
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert!(!queue_turn_command(&mut f, c, 30.0));
+        assert!(!crate::ai::drive::queue_turn_command(&mut f.game, c, 30.0));
         let o = w.get(c).unwrap();
         assert!(o.commands.is_empty());
         assert_eq!(o.current.as_ref(), Some(&wait));
@@ -1243,7 +1310,7 @@ mod tests {
         };
         w.get_mut(c).unwrap().commands.push_back(wait);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert!(queue_turn_command(&mut f, c, 30.0));
+        assert!(crate::ai::drive::queue_turn_command(&mut f.game, c, 30.0));
         let kinds: Vec<i32> = w.get(c).unwrap().commands.iter().map(|q| q.kind).collect();
         assert_eq!(kinds, [crate::game::commands::WAIT, crate::game::commands::TURN]);
     }
@@ -1253,7 +1320,7 @@ mod tests {
     fn queue_turn_command_queues_one_turn_for_an_idle_creature() {
         let (mut w, c) = turn_world();
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert!(queue_turn_command(&mut f, c, 30.0));
+        assert!(crate::ai::drive::queue_turn_command(&mut f.game, c, 30.0));
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), 1);
         assert_eq!(o.commands[0].kind, crate::game::commands::TURN);
@@ -1268,7 +1335,7 @@ mod tests {
         for angle in [0.0f32, 30.0, 90.0, -135.0, 180.0] {
             let (mut w, c) = turn_world();
             let mut f = crate::scripting::delivery::functions(&mut w);
-            assert!(queue_turn_command(&mut f, c, angle));
+            assert!(crate::ai::drive::queue_turn_command(&mut f.game, c, angle));
             let radians = (-f64::from(angle) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
             let (s, co) = f64::from(radians).sin_cos();
             let way = Vec3::new(s as f32, co as f32, 0.0);
@@ -1280,7 +1347,7 @@ mod tests {
         }
         let (mut w, c) = turn_world();
         let mut f = crate::scripting::delivery::functions(&mut w);
-        queue_turn_command(&mut f, c, 0.0);
+        crate::ai::drive::queue_turn_command(&mut f.game, c, 0.0);
         assert_eq!(w.get(c).unwrap().commands[0].vectors, [Vec3::Y]);
     }
 
@@ -1289,7 +1356,7 @@ mod tests {
     fn queue_turn_command_queues_a_plain_engine_turn() {
         let (mut w, c) = turn_world();
         let mut f = crate::scripting::delivery::functions(&mut w);
-        queue_turn_command(&mut f, c, -45.0);
+        crate::ai::drive::queue_turn_command(&mut f.game, c, -45.0);
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), 1);
         let turn = &o.commands[0];
@@ -1302,9 +1369,9 @@ mod tests {
     #[test]
     fn turn_to_angle_queues_what_queue_turn_command_does() {
         let (mut a, c) = turn_world();
-        turn_to_angle(&mut crate::scripting::delivery::functions(&mut a), c, 30.0);
+        crate::ai::drive::turn_to_angle(&mut crate::scripting::delivery::functions(&mut a).game, c, 30.0);
         let (mut b, d) = turn_world();
-        queue_turn_command(&mut crate::scripting::delivery::functions(&mut b), d, 30.0);
+        crate::ai::drive::queue_turn_command(&mut crate::scripting::delivery::functions(&mut b).game, d, 30.0);
         assert_eq!(
             a.get(c).unwrap().commands[0].vectors,
             b.get(d).unwrap().commands[0].vectors

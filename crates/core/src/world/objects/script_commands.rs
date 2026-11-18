@@ -268,7 +268,7 @@ impl World {
         // Override -1: commands.gda's add behaviour of the jump's row, read through `data` as QueueCommand reads it (0x0073CD10).
         let mut f = crate::scripting::delivery::functions(self);
         f.game.tables = data;
-        crate::game::commands::queue::queue_new_command(&mut f, object, command, -1, front)
+        crate::game::commands::queue::queue_new_command(&mut f.game, object, command, -1, front)
     }
 
     /// `SetActive` of an object at once (CCCreature 0x006B5D90, the body of SetObjectActive without its animation). A

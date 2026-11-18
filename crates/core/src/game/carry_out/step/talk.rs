@@ -86,17 +86,17 @@ pub(in crate::game::carry_out) fn start_conversation_start(
 /// ([`crate::game::carry_out::speak_to`], 0x007A37DF).
 pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, target: u32, waited: &mut bool) -> Answer {
     let speaker = cx.object;
-    match crate::game::carry_out::talk_waits(cx.f.game.world, target, waited) {
+    match crate::game::carry_out::talk_waits(cx.game.world, target, waited) {
         Err(answer) => return Answer::Failed(answer),
         Ok(true) => return Answer::GoingOn,
         Ok(false) => {}
     }
-    let Some(command) = cx.f.game.world.get(speaker).and_then(|o| o.current.clone()) else {
+    let Some(command) = cx.game.world.get(speaker).and_then(|o| o.current.clone()) else {
         return Answer::GoingOn;
     };
     let now = cx.now;
     host.say(format!("{now:.2} s: object {speaker} talks to {target}"));
-    match crate::game::carry_out::speak_to(cx.f, target, speaker, &command) {
+    match crate::game::carry_out::speak_to(cx.game, target, speaker, &command) {
         SUCCESSFUL => Answer::Done,
         failure => Answer::Failed(failure),
     }

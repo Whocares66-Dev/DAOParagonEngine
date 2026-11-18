@@ -429,7 +429,7 @@ fn a_players_command_runs_player_command_added_before_its_clear() {
                 By::PlayersAttack => {
                     let target = s.creature(Vec3::new(20.0, 0.0, 0.0));
                     assert!(queue_player_command(
-                        &mut s.functions(),
+                        &mut s.functions().game,
                         c,
                         order(ATTACK, vec![target]),
                         false
@@ -437,7 +437,7 @@ fn a_players_command_runs_player_command_added_before_its_clear() {
                 }
                 By::PlayersAbility => {
                     assert!(queue_player_command(
-                        &mut s.functions(),
+                        &mut s.functions().game,
                         c,
                         order(USE_ABILITY, vec![]),
                         false
@@ -486,7 +486,7 @@ fn a_players_command_runs_player_command_added_before_its_clear() {
         ..CommandData::default()
     };
     assert!(
-        !queue_player_command(&mut s.functions(), NOT_THERE, order, false),
+        !queue_player_command(&mut s.functions().game, NOT_THERE, order, false),
         "no such object"
     );
 }

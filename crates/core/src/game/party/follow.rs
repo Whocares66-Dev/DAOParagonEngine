@@ -725,24 +725,22 @@ pub fn queue_move_to_location(game: &mut Game<'_>, o: u32, spot: Location, m: Qu
     flags[FLAG_PLAYER] = m.player;
     flags[crate::ai::in_way::FLAG_PUSHED] = m.pushed;
     flags[crate::ai::in_way::FLAG_FOLLOW] = m.follow;
-    through_functions(game, |f| {
-        queue::queue_new_command(
-            f,
-            o,
-            CommandData {
-                kind: MOVE_TO_LOCATION,
-                ints: vec![m.run.into(), 0, m.delay_ms],
-                floats: vec![m.distance],
-                location: Some(spot.unoriented()),
-                flags,
-                is_static: m.is_static,
-                player_issued: m.player_issued,
-                ..CommandData::default()
-            },
-            m.behaviour,
-            m.front,
-        )
-    })
+    queue::queue_new_command(
+        game,
+        o,
+        CommandData {
+            kind: MOVE_TO_LOCATION,
+            ints: vec![m.run.into(), 0, m.delay_ms],
+            floats: vec![m.distance],
+            location: Some(spot.unoriented()),
+            flags,
+            is_static: m.is_static,
+            player_issued: m.player_issued,
+            ..CommandData::default()
+        },
+        m.behaviour,
+        m.front,
+    )
 }
 
 /// The party's follow, its clock moved on by `seconds` (the party update 0x00630F60): planned every

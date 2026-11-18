@@ -827,8 +827,8 @@ pub(crate) fn cell_under(w: &World, area: u32) -> (u8, u8) {
 
 /// The class SetLocation as the script's command passes it (mode 0), to (1, 2, 0) in `area`.
 pub(crate) fn place(w: &mut World, p: u32, area: u32) {
-    crate::game::commands::script_commands::set_location(
-        &mut crate::scripting::delivery::functions(w),
+    crate::game::commands::script_commands::class_set_location(
+        &mut crate::scripting::delivery::functions(w).game,
         p,
         area,
         Vec3::new(1.0, 2.0, 0.0),

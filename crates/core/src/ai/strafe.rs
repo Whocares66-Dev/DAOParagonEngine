@@ -120,11 +120,11 @@ pub const MOVE_TARGET_POINT: Vec3 = Vec3::ZERO;
 /// 0x00A637BC, `CCCreature::GetStrikePoint` 0x006A4EA0: the nearest usable melee ring's centre, else its position; a
 /// placeable's its own). Where the target's object is gone (the input's +0x38, `GetObjectById` of the move target at
 /// 0x006BB890, null: 0x00A637A6) the controller's own point, [`MOVE_TARGET_POINT`].
-pub fn aim_point(f: &Functions<'_>, target: u32, from: Vec3) -> Vec3 {
-    if f.game.world.get(target).is_none() {
+pub fn aim_point(world: &World, target: u32, from: Vec3) -> Vec3 {
+    if world.get(target).is_none() {
         return MOVE_TARGET_POINT;
     }
-    crate::game::combat::melee_ring::striking_point(f.game.world, target, from)
+    crate::game::combat::melee_ring::striking_point(world, target, from)
 }
 
 /// The direction a creature with a move target turns toward (`MovementController::DirectionToTarget` 0x00A63770): the 3D delta
@@ -733,7 +733,7 @@ mod tests {
         f.game.tables = Some(&data);
         crate::game::combat::melee_ring::create_melee_rings(f.game.world, f.game.tables(), foe);
         let from = Vec3::new(0.7, 0.0, 0.0);
-        let aim = aim_point(&f, foe, from);
+        let aim = aim_point(f.game.world, foe, from);
         assert!(near(aim, Vec3::new(3.7, 3.0, 0.0)), "{aim:?}");
         let half = 0.5_f32.sqrt();
         assert!(near(direction_to_target(from, aim), Vec3::new(half, half, 0.0)));
@@ -748,7 +748,7 @@ mod tests {
         w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        assert_eq!(aim_point(&f, foe, Vec3::ZERO), Vec3::new(4.0, 0.0, 0.0));
+        assert_eq!(aim_point(f.game.world, foe, Vec3::ZERO), Vec3::new(4.0, 0.0, 0.0));
     }
 
     /// Slot 29 is the target's own class's (0x00A637B1..0x00A637BC): a placeable has no ring, so it is aimed at where it
@@ -761,7 +761,7 @@ mod tests {
         w.get_mut(chest).unwrap().orientation = Vec3::new(0.0, -1.0, 0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        let aim = aim_point(&f, chest, Vec3::ZERO);
+        let aim = aim_point(f.game.world, chest, Vec3::ZERO);
         assert_eq!(aim, Vec3::new(0.0, 4.0, 0.0));
         assert_eq!(direction_to_target(Vec3::ZERO, aim), Vec3::new(0.0, 1.0, 0.0));
     }
@@ -773,7 +773,7 @@ mod tests {
         let at = Vec3::new(2.0, 3.0, 1.0);
         let (mut w, _, foe) = fight(at);
         let f = crate::scripting::delivery::functions(&mut w);
-        let aim = aim_point(&f, foe, at);
+        let aim = aim_point(f.game.world, foe, at);
         assert_eq!(aim, at);
         assert_eq!(direction_to_target(at, aim), Vec3::new(1.0, 0.0, 0.0));
     }
@@ -785,7 +785,7 @@ mod tests {
         let (mut w, _, foe) = fight(Vec3::new(4.0, 0.0, 0.0));
         let f = crate::scripting::delivery::functions(&mut w);
         let from = Vec3::new(3.0, 4.0, 0.0);
-        let aim = aim_point(&f, foe + 1000, from);
+        let aim = aim_point(f.game.world, foe + 1000, from);
         assert_eq!(aim, MOVE_TARGET_POINT);
         assert!(near(direction_to_target(from, aim), Vec3::new(-0.6, -0.8, 0.0)));
     }
@@ -795,7 +795,7 @@ mod tests {
     fn the_direction_is_the_unit_difference_in_three_axes_0x00a637d9() {
         let (mut w, _, foe) = fight(Vec3::new(3.0, 0.0, 4.0));
         let f = crate::scripting::delivery::functions(&mut w);
-        let d = direction_to_target(Vec3::ZERO, aim_point(&f, foe, Vec3::ZERO));
+        let d = direction_to_target(Vec3::ZERO, aim_point(f.game.world, foe, Vec3::ZERO));
         assert!(near(d, Vec3::new(0.6, 0.0, 0.8)), "{d:?}");
         assert!((d.length() - 1.0).abs() < 1e-6);
     }
@@ -808,8 +808,8 @@ mod tests {
         w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        let first = aim_point(&f, foe, Vec3::ZERO);
-        assert_eq!(aim_point(&f, foe, Vec3::ZERO), first);
+        let first = aim_point(f.game.world, foe, Vec3::ZERO);
+        assert_eq!(aim_point(f.game.world, foe, Vec3::ZERO), first);
         drop(f);
         assert_eq!(w.get(foe).unwrap().position, Vec3::new(4.0, 0.0, 0.0));
         assert_eq!(w.get(foe).unwrap().orientation, Vec3::new(-1.0, 0.0, 0.0));

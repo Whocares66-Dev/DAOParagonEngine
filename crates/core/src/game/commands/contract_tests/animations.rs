@@ -1397,8 +1397,13 @@ fn an_actors_step_plays_the_other_sides_clip_on_a_creature_partner() {
     let (mut s, giver, _) = bench_stage();
     let area = s.area;
     let taker = s.w.add(ObjectType::Creature, "taker", "taker", area, Vec3::X);
-    s.functions()
-        .interact_with_object(giver, taker, true, &[EMBRACE, 0, 0, 0, 1]);
+    crate::game::commands::script_commands::interact_with_object(
+        &mut s.functions().game,
+        giver,
+        taker,
+        true,
+        &[EMBRACE, 0, 0, 0, 1],
+    );
     s.frames(2);
     assert_eq!(rows_played(&s, giver), [EMBRACE_GIVEN]);
     let on_partner: Vec<(u32, i32)> = s.bodies[&giver]
@@ -1416,8 +1421,13 @@ fn an_actor_already_showing_its_clip_plays_neither_side_again() {
     let (mut s, giver, _) = bench_stage();
     let taker = actor(&mut s);
     s.bodies.get_mut(&taker).unwrap().showing = EMBRACE_TAKEN;
-    s.functions()
-        .interact_with_object(taker, giver, false, &[EMBRACE, 0, 0, 0, 1]);
+    crate::game::commands::script_commands::interact_with_object(
+        &mut s.functions().game,
+        taker,
+        giver,
+        false,
+        &[EMBRACE, 0, 0, 0, 1],
+    );
     let time = lasted(&mut s, taker);
     assert!(s.bodies[&taker].played.is_empty());
     assert!(s.bodies[&taker].partner_played.is_empty());

@@ -136,7 +136,7 @@ fn walk_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: 
     // [`first_goals`]), from where the creature stands.
     let goals = (!points.walk.begun).then(|| {
         first_goals(
-            cx.f.game.world,
+            cx.game.world,
             &cx.ctx,
             object,
             here.xy(),
@@ -154,7 +154,7 @@ fn walk_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: 
         slot.blocked = c.blocked;
     }
     let mut mover = MultiMoveWalker {
-        world: &mut *cx.f.game.world,
+        world: &mut *cx.game.world,
         ctx: cx.ctx,
         object,
         here,
@@ -177,7 +177,7 @@ fn walk_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: 
     w.search = slot.search.take();
     c.blocked = slot.blocked;
     deliver_reached(reached, object, |event| {
-        cx.f.run_event_script(object, event);
+        crate::scripting::delivery::through_functions(cx.game, |f| f.run_event_script(object, event));
     });
     answer
 }

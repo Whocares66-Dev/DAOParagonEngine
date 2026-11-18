@@ -76,7 +76,7 @@ impl Functions<'_> {
         // That the items come before SPAWN is [I].
         let kind = m.pop_int()?;
         let template = m.stack_pop_resource()?; // StackPopResource, 0x006695CF
-        let l = self.pop_location(m)?;
+        let l = crate::game::commands::script_commands::pop_location(&mut self.game, m)?;
         let script = m.pop_string()?;
         let active = m.pop_int()? != 0;
         let no_perm_death = if args > 5 { m.pop_int()? } else { 0 }; // kept as +0xBD8 by a pooled creature only (0x00669550)

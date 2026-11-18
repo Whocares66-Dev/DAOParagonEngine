@@ -18,15 +18,15 @@ use crate::world::World;
 /// (departure: the exe's wait plays nothing; the body's carrier played it at a Wait command's end before the list, and the
 /// pause stands until the body is told otherwise).
 pub(super) fn wait<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, entry: &mut Entry, ms: i32) -> Answer {
-    let answer = wait_answer(cx.f.game.world, cx.object, entry, ms);
+    let answer = wait_answer(cx.game.world, cx.object, entry, ms);
     if answer != Answer::Done {
         return answer;
     }
-    let last =
-        cx.f.game
-            .world
-            .get(cx.object)
-            .is_some_and(|o| o.sub_actions.entries().is_empty());
+    let last = cx
+        .game
+        .world
+        .get(cx.object)
+        .is_some_and(|o| o.sub_actions.entries().is_empty());
     if last {
         let (object, now) = (cx.object, cx.now);
         announce(host, format!("{now:.2} s: object {object} completes its command"));

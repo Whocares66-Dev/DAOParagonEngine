@@ -22,11 +22,13 @@ pub(super) fn attack_start(cx: &mut StepCx<'_, '_>, command: &CommandData) {
         .first()
         .copied()
         .unwrap_or(crate::scripting::value::OBJECT_INVALID);
-    let Some(order) = crate::game::swing::attack_start(cx.f, object, target) else {
+    let Some(order) =
+        crate::scripting::delivery::through_functions(cx.game, |f| crate::game::swing::attack_start(f, object, target))
+    else {
         return;
     };
     let steps = attack_steps(order, crate::game::approach::approach_timeout(command), cx.now);
-    if let Some(o) = cx.f.game.world.get_mut(object) {
+    if let Some(o) = cx.game.world.get_mut(object) {
         for step in steps {
             o.sub_actions.push(step);
         }
@@ -39,15 +41,15 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
     let (object, now, ms) = (cx.object, cx.now, cx.update_ms);
     let mut answer = Answer::GoingOn;
     let Entry { action, length_ms, .. } = entry;
-    let f = &mut *cx.f;
+    let game = &mut *cx.game;
     host.attacking(now, ms, &mut |attacker| {
-        answer = match action {
+        answer = crate::scripting::delivery::through_functions(game, |f| match action {
             SubAction::AttackApproach(step) => approach_run(f, attacker, object, step),
             SubAction::AttackPrepare(order) => prepare_run(f, attacker, object, *order),
             SubAction::AttackTurn { order, turning } => turn_run(f, attacker, object, *order, turning),
             SubAction::Strike(strike) => strike_run(f, attacker, object, strike, length_ms),
             _ => Answer::GoingOn,
-        };
+        });
     });
     answer
 }
@@ -65,7 +67,7 @@ pub(super) fn attack_end<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<
         walker.next = 0;
         return;
     }
-    let ranged = crate::game::combat::attack::reach::has_ranged_weapon(&mut cx.f.game, cx.object);
+    let ranged = crate::game::combat::attack::reach::has_ranged_weapon(&mut cx.game, cx.object);
     if crate::game::combat::attack::swing::attack_end(status, ranged) {
         host.pause_at_end();
     } else {

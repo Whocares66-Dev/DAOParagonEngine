@@ -29,7 +29,7 @@ impl Functions<'_> {
     // SetRoamLocation 0x00666A10: handler (DAOLib dev/script_commands)
     pub(crate) fn set_roam_location(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let l = self.pop_location(m)?;
+        let l = crate::game::commands::script_commands::pop_location(&mut self.game, m)?;
         // The object is found by `GetCreatureById` (CALL 0x005D58C0 at 0x00666A5B): anything not a creature is none
         // and nothing is written (`JZ` at 0x00666A62). Only the position is read back (+0xCD0, `MOVAPS` at 0x00666A81).
         if let Some(o) = self.game.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
@@ -57,7 +57,7 @@ impl Functions<'_> {
                     ..crate::game::commands::Location::empty() // the constructor's CALL at 0x00666916
                 }
             });
-        let v = self.keep_location(l);
+        let v = crate::game::commands::script_commands::keep_location(&mut self.game, l);
         m.push(v);
         Ok(())
     }

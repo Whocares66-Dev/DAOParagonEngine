@@ -131,25 +131,25 @@ pub(in crate::game::carry_out) fn use_object_start(world: &World, object: u32, c
 /// ([`crate::game::carry_out::use_object`]).
 pub(super) fn use_placeable<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, target: u32) -> Answer {
     let user = cx.object;
-    let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut cx.f.game, user, target);
+    let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut cx.game, user, target);
     let sees = host.sees(ray, target);
-    let answer = match crate::game::carry_out::use_check(cx.f.game.world, target, user, sees) {
+    let answer = match crate::game::carry_out::use_check(cx.game.world, target, user, sees) {
         Err(failure) => failure,
         Ok(false) => SUCCESSFUL,
         Ok(true) => {
-            crate::game::items::loot::fill_body_bag(&mut cx.f.game, target);
-            let action =
-                cx.f.game
-                    .world
-                    .get(user)
-                    .and_then(|o| o.current.as_ref())
-                    .filter(|c| c.kind == USE_OBJECT)
-                    .and_then(|c| c.ints.first().copied())
-                    .unwrap_or(0);
-            crate::game::carry_out::use_object(cx.f.game.world, cx.f.game.tables, target, user, action)
+            crate::game::items::loot::fill_body_bag(&mut cx.game, target);
+            let action = cx
+                .game
+                .world
+                .get(user)
+                .and_then(|o| o.current.as_ref())
+                .filter(|c| c.kind == USE_OBJECT)
+                .and_then(|c| c.ints.first().copied())
+                .unwrap_or(0);
+            crate::game::carry_out::use_object(cx.game.world, cx.game.tables, target, user, action)
         }
     };
-    let tag = cx.f.game.world.get(target).map_or("?", |o| o.tag.as_str()).to_owned();
+    let tag = cx.game.world.get(target).map_or("?", |o| o.tag.as_str()).to_owned();
     host.info(&format!("use {tag}: {answer}"));
     if answer == SUCCESSFUL {
         Answer::Done
@@ -197,24 +197,24 @@ fn answer<N>(
 fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Answer {
     let (object, now) = (cx.object, cx.now);
     step.walk.begun = true;
-    if use_target_gone(cx.f.game.world, object, step.target) {
+    if use_target_gone(cx.game.world, object, step.target) {
         return Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED);
     }
-    let Some(there) = cx.f.game.world.get(step.target).map(|o| o.position) else {
+    let Some(there) = cx.game.world.get(step.target).map(|o| o.position) else {
         return Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED);
     };
     let here = host.here();
-    step.personal_space = crate::game::combat::attack::reach::per_space(cx.f.game.world, cx.f.game.tables(), object);
+    step.personal_space = crate::game::combat::attack::reach::per_space(cx.game.world, cx.game.tables(), object);
     // A body bag's use radius asks for the appearance it holds (`GetBodyBagPersonalSpace` 0x0074CC30, from `MeleeRingSpot`
     // 0x0074F305), which is cached at the first ask (`CacheBodyBagAppearanceType` 0x0074CB30).
-    crate::world::doors::cache_body_bag_appearance_type(cx.f.game.world, step.target, None);
+    crate::world::doors::cache_body_bag_appearance_type(cx.game.world, step.target, None);
     let Some(spot) = ask_use_spot(cx, host, step.target, step.personal_space) else {
         return Answer::Failed(crate::game::swing::NO_SPACE);
     };
     if approach::in_melee_reach(there, here, spot) {
         return arrived(cx, host, &mut step.walk);
     }
-    host.set_weapon_state(cx.f.game.world, object, step.mode, now);
+    host.set_weapon_state(cx.game.world, object, step.mode, now);
     host.parts().0.approach_timer = step.timeout.map(|t| Approach::new(now, Some(t)));
     step.spot = spot;
     step.seen = there.xy();
@@ -250,16 +250,16 @@ fn ask_use_spot<N>(
 ) -> Option<Vec3> {
     let object = cx.object;
     let here = host.here();
-    let t = cx.f.game.world.get(target)?;
-    let base = crate::world::objects::melee_ring_spot(t);
     // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0, 0x0074F56A and 0x0074F5F3).
-    let probe = cx.f.safe_probe(object, false);
-    match (base, cx.f.game.world.walk_grid_of(object)) {
+    let probe = crate::scripting::delivery::through_functions(cx.game, |f| f.safe_probe(object, false));
+    let t = cx.game.world.get(target)?;
+    let base = crate::world::objects::melee_ring_spot(t);
+    match (base, cx.game.world.walk_grid_of(object)) {
         (Some(base), _) => Some(base),
         (None, None) => Some(t.position.xy().extend(0.0)),
         (None, Some(g)) => {
             // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
-            let eye = cx.f.game.world.get(object).map_or(
+            let eye = cx.game.world.get(object).map_or(
                 crate::game::combat::attack::line_of_sight::DEFAULT_HEAD,
                 crate::game::combat::attack::line_of_sight::head_height,
             );
@@ -273,19 +273,18 @@ fn ask_use_spot<N>(
 /// cell's height, as `MeleeRingSpot` gives a free spot (`CCArea::GetGridHeightAt` 0x0073DE20, 0x0074F240); an object that
 /// is no placeable nor creature gives its own place, its height its own (`CCObject::MeleeRingSpot` 0x0069A0E0).
 fn use_spot_floor(cx: &StepCx<'_, '_>, target: u32, spot: Vec2) -> f32 {
-    let base =
-        cx.f.game
-            .world
-            .get(target)
-            .and_then(crate::world::objects::melee_ring_spot);
+    let base = cx
+        .game
+        .world
+        .get(target)
+        .and_then(crate::world::objects::melee_ring_spot);
     match base {
         Some(base) => base.z,
-        None => {
-            cx.f.game
-                .world
-                .walk_grid_of(cx.object)
-                .map_or(0.0, |g| g.grid_height_at(spot))
-        }
+        None => cx
+            .game
+            .world
+            .walk_grid_of(cx.object)
+            .map_or(0.0, |g| g.grid_height_at(spot)),
     }
 }
 
@@ -306,24 +305,24 @@ fn use_spot_floor(cx: &StepCx<'_, '_>, target: u32, spot: Vec2) -> f32 {
 fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Option<Answer> {
     let object = cx.object;
     let target = step.target;
-    if use_target_gone(cx.f.game.world, object, target) {
+    if use_target_gone(cx.game.world, object, target) {
         fail_walk(cx, host, "loses the target of its walk to a use spot");
         return Some(Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED));
     }
-    if crate::game::combat::attack::swing::movement_disabled(cx.f.game.world, cx.f.game.tables(), object) {
+    if crate::game::combat::attack::swing::movement_disabled(cx.game.world, cx.game.tables(), object) {
         fail_walk(cx, host, "cannot move on its walk to a use spot");
         return Some(Answer::Failed(crate::game::combat::attack::turn_toward::TURN_DISABLED));
     }
     // Slot 33 at vector 1 (0x007AA8D3), before the spot is asked again and before the timeout: the answer 1 (0x007AA74F).
     let here = host.here();
-    if approach::use_arrived(cx.f.game.world, target, here, step.spot) {
+    if approach::use_arrived(cx.game.world, target, here, step.spot) {
         step.walk.searching = None;
         step.walk.growing = None;
         host.parts().1.stop_movement(true);
         return Some(arrived(cx, host, &mut step.walk));
     }
-    let there = cx.f.game.world.get(target).map_or(Vec2::ZERO, |t| t.position.xy());
-    let stop_left = host.stop_left(cx.f.game.world, object);
+    let there = cx.game.world.get(target).map_or(Vec2::ZERO, |t| t.position.xy());
+    let stop_left = host.stop_left(cx.game.world, object);
     // ApproachGoalMoved (0x007A50F0) of vector 3 to vector 0 (the target's place), int 3 less the update's milliseconds.
     let seen = step.seen;
     let due = approach::use_spot_due(&mut step.renew_ms, cx.update_ms as i32, || {
@@ -358,20 +357,21 @@ fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step
     let object = cx.object;
     let target = step.target;
     let here = host.here();
-    let barred_by_target = cx.f.game.world.path_blockers.get(&object) == Some(&target);
-    if barred_by_target
-        && let Some(g) = cx.f.game.world.walk_grid_of(object)
-        && let Some(t) = cx.f.game.world.get(target)
+    let barred_by_target = cx.game.world.path_blockers.get(&object) == Some(&target);
+    // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0).
+    let probe = barred_by_target
+        .then(|| crate::scripting::delivery::through_functions(cx.game, |f| f.safe_probe(object, false)));
+    if let Some(probe) = probe
+        && let Some(g) = cx.game.world.walk_grid_of(object)
+        && let Some(t) = cx.game.world.get(target)
     {
         // The blocker is a placeable (`CCCreature::PathBlocker` 0x006A7E10 answers no other object), so the spot asked
         // again is the placeable's own: the base slot (`CCObject::MeleeRingSpot` 0x0069A0E0) is never asked here.
         // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
-        let eye = cx.f.game.world.get(object).map_or(
+        let eye = cx.game.world.get(object).map_or(
             crate::game::combat::attack::line_of_sight::DEFAULT_HEAD,
             crate::game::combat::attack::line_of_sight::head_height,
         );
-        // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0).
-        let probe = cx.f.safe_probe(object, false);
         let Some(spot) = host.use_spot(g, t, here, step.personal_space, eye, true, &probe) else {
             step.walk.let_go(host);
             return Answer::Failed(crate::game::swing::NO_SPACE);
@@ -382,5 +382,5 @@ fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step
         return Answer::GoingOn;
     }
     step.walk.let_go(host);
-    Answer::Failed(cx.f.game.world.no_path_status(object))
+    Answer::Failed(cx.game.world.no_path_status(object))
 }

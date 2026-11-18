@@ -947,7 +947,9 @@ fn a_creature_put_in_another_area_takes_its_area_effects_out_of_the_old() {
     enter_regions(&mut w, inside, vec![aoe]);
     drain(&mut w);
     let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-    let ran = with_scripts(&mut w, |f| f.set_location(owner, elsewhere, Vec3::ZERO, None));
+    let ran = with_scripts(&mut w, |f| {
+        crate::game::commands::script_commands::set_location(&mut f.game, owner, elsewhere, Vec3::ZERO, None)
+    });
     assert!(!listed(&w, inside, aoe));
     let exits: Vec<Vec<String>> = ran.chunks(6).map(<[String]>::to_vec).collect();
     assert!(
@@ -966,7 +968,13 @@ fn a_creature_put_in_another_area_ends_its_barks_and_path() {
     let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
     crate::test_support::set_health(&mut w, c, 10.0);
     let elsewhere = w.add(ObjectType::Area, "b", "b", OBJECT_INVALID, Vec3::ZERO);
-    crate::scripting::delivery::functions(&mut w).set_location(c, elsewhere, Vec3::ZERO, None);
+    crate::game::commands::script_commands::set_location(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        c,
+        elsewhere,
+        Vec3::ZERO,
+        None,
+    );
     assert!(w.bark_clears.contains(&BarkClear::of(c, true)));
     assert_eq!(w.path_clears, [c]);
     assert_eq!(

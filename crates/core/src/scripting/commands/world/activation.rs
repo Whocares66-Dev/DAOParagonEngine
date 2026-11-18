@@ -67,7 +67,7 @@ impl Functions<'_> {
                         is_static: true,
                         ..crate::game::commands::CommandData::default()
                     };
-                    crate::game::commands::queue::queue_new_command(self, o, wait, -1, true); // QueueCommand(wait, 1, -1) called at 0x00661A79
+                    crate::game::commands::queue::queue_new_command(&mut self.game, o, wait, -1, true); // QueueCommand(wait, 1, -1) called at 0x00661A79
                 }
             }
         } else {
@@ -86,7 +86,7 @@ impl Functions<'_> {
                     is_static: true,
                     ..crate::game::commands::CommandData::default()
                 };
-                crate::game::commands::queue::queue_new_command(self, o, play, -1, true); // QueueCommand(play, 1, -1) called at 0x00661B16
+                crate::game::commands::queue::queue_new_command(&mut self.game, o, play, -1, true); // QueueCommand(play, 1, -1) called at 0x00661B16
                 if let Some(x) = self.game.world.get_mut(o) {
                     x.deactivating = true;
                 }

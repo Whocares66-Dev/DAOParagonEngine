@@ -728,7 +728,12 @@ fn get_command_priority_answers_0_for_any_command() {
         floats: vec![2.0],
         ..CommandData::default()
     };
-    queue_player_command(&mut crate::scripting::delivery::functions(&mut f.w), c, order, false);
+    queue_player_command(
+        &mut crate::scripting::delivery::functions(&mut f.w).game,
+        c,
+        order,
+        false,
+    );
     let w = &mut f.w;
     // (case, the command)
     let cases = [
@@ -1155,7 +1160,7 @@ fn get_command_is_player_issued_answers_whether_the_player_ordered_it() {
         ..CommandData::default()
     };
     assert!(queue_player_command(
-        &mut crate::scripting::delivery::functions(&mut f.w),
+        &mut crate::scripting::delivery::functions(&mut f.w).game,
         c,
         order,
         false

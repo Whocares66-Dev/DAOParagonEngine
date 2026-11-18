@@ -609,13 +609,13 @@ pub(super) fn walk(
             combat: performer.is_some_and(|p| p.exploring.as_ref().and_then(|s| s.run).map(|(node, _)| node) != *run),
         };
         let (updated, next) = {
-            let f = paragon_core::scripting::delivery::functions(&mut script.bypass_change_detection().0);
+            let world = &script.0;
             let move_target = controller.move_target;
             let aim = |from: paragon_core::math::Vec3| {
                 move_target.map(|target| {
                     paragon_core::ai::strafe::direction_to_target(
                         from,
-                        paragon_core::ai::strafe::aim_point(&f, target, from),
+                        paragon_core::ai::strafe::aim_point(world, target, from),
                     )
                 })
             };

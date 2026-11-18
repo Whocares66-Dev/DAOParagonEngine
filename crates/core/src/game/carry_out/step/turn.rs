@@ -128,7 +128,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, tur
         Toward::Facing(way) => way,
         Toward::Point(point) => turn_to_point_way(point, here),
         Toward::Object(target) => {
-            match crate::game::combat::attack::turn_toward::turn_goal(&mut cx.f.game, object, target) {
+            match crate::game::combat::attack::turn_toward::turn_goal(&mut cx.game, object, target) {
                 Some(goal) => turn_to_object_way(goal, here),
                 None => return Answer::Failed(FAILED),
             }
@@ -166,14 +166,9 @@ enum Turn {
 fn turn_toward<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, way: Vec3, turn: Turn) -> TurnRun {
     let object = cx.object;
     let facing = host.parts().1.orientation.to_angle();
-    let run = crate::game::combat::attack::turn_toward::turn_toward_run(
-        cx.f.game.world,
-        cx.f.game.tables(),
-        object,
-        way,
-        facing,
-    );
-    let drawn = crate::world::objects::scene::controller_drawn(cx.f.game.world, object);
+    let run =
+        crate::game::combat::attack::turn_toward::turn_toward_run(cx.game.world, cx.game.tables(), object, way, facing);
+    let drawn = crate::world::objects::scene::controller_drawn(cx.game.world, object);
     let ms = cx.update_ms as i32;
     let w = host.parts().1;
     match (run, turn) {

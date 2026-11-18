@@ -408,7 +408,7 @@ pub(crate) fn carry_out(
         };
         with_world_functions(&mut world.0, &install.0, &mut cache, talks.as_deref(), |f| {
             let mut cx = StepCx {
-                f,
+                game: &mut f.game,
                 ctx: area.context(&scene),
                 object,
                 now,

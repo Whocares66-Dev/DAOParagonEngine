@@ -57,7 +57,7 @@ impl Functions<'_> {
         // effect is kept on the area for the host to draw.
         let duration_type = m.pop_int()?;
         let e = crate::game::effects::script_commands::pop_effect_or_null(self.game.world, m)?;
-        let l = self.pop_location(m)?;
+        let l = crate::game::commands::script_commands::pop_location(&mut self.game, m)?;
         let duration = m.pop_float()?;
         let creator = m.pop_object()?;
         let ability = if args > 5 { m.pop_int()? } else { 0 };
@@ -694,12 +694,15 @@ mod tests {
             ability: i32,
         ) -> EffectData {
             let effect = handle(w, e);
-            let l = crate::scripting::delivery::functions(w).keep_location(Location {
-                area,
-                position: Vec3::ZERO,
-                facing: 0.0,
-                orientation: None,
-            });
+            let l = crate::game::commands::script_commands::keep_location(
+                &mut crate::scripting::delivery::functions(w).game,
+                Location {
+                    area,
+                    position: Vec3::ZERO,
+                    facing: 0.0,
+                    orientation: None,
+                },
+            );
             let hero = w.hero();
             call(
                 w,
@@ -1124,12 +1127,15 @@ mod tests {
         }
 
         fn location(w: &mut World, area: u32, position: Vec3, orientation: Vec3) -> Value {
-            crate::scripting::delivery::functions(w).keep_location(Location {
-                area,
-                position,
-                facing: 0.0,
-                orientation: Some(orientation),
-            })
+            crate::game::commands::script_commands::keep_location(
+                &mut crate::scripting::delivery::functions(w).game,
+                Location {
+                    area,
+                    position,
+                    facing: 0.0,
+                    orientation: Some(orientation),
+                },
+            )
         }
 
         /// Calls the command with `effect` at a location in `area`, TEMPORARY for 1.5 seconds, ability 7; the stack after.

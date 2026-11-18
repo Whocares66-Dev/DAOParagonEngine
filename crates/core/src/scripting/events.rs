@@ -376,7 +376,8 @@ fn party_leaves_area(world: &mut World) -> bool {
     let mut cleared = false;
     for o in crate::game::party::membership::pool(world) {
         // `CCCreature::RemoveFromArea` (0x006B6E60) up to the items' effects: the barks, the path, the commands, the areas of effect.
-        cleared |= world.with_installed_tables(|f| crate::game::commands::script_commands::remove_from_area(f, o)); // slot 0xFC, from 0x006C8720
+        cleared |=
+            world.with_installed_tables(|f| crate::game::commands::script_commands::remove_from_area(&mut f.game, o)); // slot 0xFC, from 0x006C8720
         // Then the equipped items' effects taken off, whether or not it was in an area (`SetEquippedItemsEffectsActive(false)`, the
         // CALL at 0x006B6F44, after the physics controller's destruction), the host to run ([`crate::game::effects::suspend::apply_requested_effects`]).
         crate::game::effects::suspend::request_equipped_items_effects_active(world, o, false);
@@ -690,7 +691,13 @@ mod tests {
         let hero = world.hero();
         world.put_in_area(hero, a);
         let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
-        crate::scripting::delivery::functions(&mut world).set_location(other, b, Vec3::ZERO, None);
+        crate::game::commands::script_commands::set_location(
+            &mut crate::scripting::delivery::functions(&mut world).game,
+            other,
+            b,
+            Vec3::ZERO,
+            None,
+        );
         assert_eq!(world.get(other).unwrap().area, b);
         assert!(!world.has_queued(EXIT));
     }
@@ -809,8 +816,8 @@ mod tests {
         let mut world = World::default();
         let (area, hero, other, fresh) = area_with_a_stale_level(&mut world);
         world.put_in_area(hero, crate::scripting::value::OBJECT_INVALID);
-        crate::game::commands::script_commands::set_location(
-            &mut crate::scripting::delivery::functions(&mut world),
+        crate::game::commands::script_commands::class_set_location(
+            &mut crate::scripting::delivery::functions(&mut world).game,
             hero,
             area,
             Vec3::ZERO,
@@ -836,7 +843,13 @@ mod tests {
         let hero = world.hero();
         world.put_in_area(hero, a);
         let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
-        crate::scripting::delivery::functions(&mut world).set_location(other, b, Vec3::ZERO, None);
+        crate::game::commands::script_commands::set_location(
+            &mut crate::scripting::delivery::functions(&mut world).game,
+            other,
+            b,
+            Vec3::ZERO,
+            None,
+        );
         assert_eq!(world.get(other).unwrap().area, b);
         assert!(world.objects_by_x(b).contains(&other));
         assert!(!world.objects_by_x(a).contains(&other));

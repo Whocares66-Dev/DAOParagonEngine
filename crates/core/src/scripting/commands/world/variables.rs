@@ -64,7 +64,7 @@ impl Functions<'_> {
             // 0x007ABD00 when FindVariable finds nothing): zero vectors, facing -90.
             Some(x) => {
                 let l = x.locals.locations.get(&*name).copied();
-                self.keep_location(l.unwrap_or_else(Location::empty)) // 0x0070301B
+                crate::game::commands::script_commands::keep_location(&mut self.game, l.unwrap_or_else(Location::empty)) // 0x0070301B
             }
         };
         m.push(v);
@@ -75,7 +75,7 @@ impl Functions<'_> {
     pub(crate) fn set_local_location(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let name = m.pop_string()?.to_string();
-        let l = self.pop_location(m)?;
+        let l = crate::game::commands::script_commands::pop_location(&mut self.game, m)?;
         // ForScript_SetLocalLocation (0x00703EB0, called at 0x00656E97 with create 0): a declared name only, as the other
         // setters. The table is GetLocalLocation's: the module's, an area's or a CCObject's; the party, a world map and a
         // pin have none (slot 0x18 null, the `JZ` at 0x00656E56) and are left alone, as is an id `GetGameObjectById`

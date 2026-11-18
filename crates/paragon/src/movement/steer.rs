@@ -175,7 +175,7 @@ pub(crate) fn drive_leader(
                     .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
                 let mut f = paragon_core::scripting::delivery::functions(&mut world.0);
                 f.game.tables = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
-                turn_to_angle(&mut f, object.0, camera);
+                turn_to_angle(&mut f.game, object.0, camera);
             }
             None => walker.turning = Some(paragon_core::math::Vec3::from_angle(camera)),
         }
@@ -223,7 +223,7 @@ pub(crate) fn drive_leader(
     if let Some(data) = data.as_ref() {
         f.game.tables = Some(data);
     }
-    let Some(step) = paragon_core::ai::drive::drive(&mut f, object.0, walker.mover()) else {
+    let Some(step) = paragon_core::ai::drive::drive(&mut f.game, object.0, walker.mover()) else {
         return;
     };
     // `Drive`'s first run (0x007A8DC2): `SetWeaponState` (0x007A4F90) with the command's mode and its overlay set: a creature out

@@ -145,7 +145,7 @@ fn answer<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut 
         Walked::Failed(status) => Answer::Failed(status),
         Walked::NoPath => {
             walk.let_go(host);
-            Answer::Failed(cx.f.game.world.no_path_status(cx.object))
+            Answer::Failed(cx.game.world.no_path_status(cx.object))
         }
     }
 }
@@ -169,7 +169,7 @@ fn answer<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut 
 fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut MoveToLocation) -> Answer {
     let object = cx.object;
     step.walk.begun = true;
-    let command = cx.f.game.world.get_mut(object).and_then(|o| o.current.as_mut());
+    let command = cx.game.world.get_mut(object).and_then(|o| o.current.as_mut());
     let location_move = command.as_ref().is_some_and(|c| c.kind == MOVE_TO_LOCATION);
     let place = match (step.place, command) {
         (Some(place), _) => Some(place),
@@ -191,7 +191,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     if crate::game::combat::melee_ring::within_band(host.here().xy(), place.xy(), most, least) {
         return arrived(cx, host, &mut step.walk);
     }
-    host.set_weapon_state(cx.f.game.world, object, step.mode, cx.now);
+    host.set_weapon_state(cx.game.world, object, step.mode, cx.now);
     // #34: kept for a retarget in place, as asked: the command's place is what a retarget is compared with.
     step.walk.asked = location_move.then_some(place);
     step.walk.searching = Some(Searching::new(Search::First, place, (most, least)));
@@ -216,20 +216,20 @@ fn retarget<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mu
     if !walk.moving || matches!(host.parts().0.blocked, Blocked::Waiting(_)) || walk.asked.is_none() {
         return None;
     }
-    let to =
-        cx.f.game
-            .world
-            .get_mut(object)
-            .and_then(|o| o.current.as_mut())
-            .and_then(|c| {
-                let to = c
-                    .location
-                    .filter(|_| c.kind == MOVE_TO_LOCATION && c.flag(crate::game::commands::FLAG_REGOAL))?
-                    .position;
-                // The request clears flag 3 (0x007A9307).
-                c.set_flag(crate::game::commands::FLAG_REGOAL, false);
-                Some(to)
-            })?;
+    let to = cx
+        .game
+        .world
+        .get_mut(object)
+        .and_then(|o| o.current.as_mut())
+        .and_then(|c| {
+            let to = c
+                .location
+                .filter(|_| c.kind == MOVE_TO_LOCATION && c.flag(crate::game::commands::FLAG_REGOAL))?
+                .position;
+            // The request clears flag 3 (0x007A9307).
+            c.set_flag(crate::game::commands::FLAG_REGOAL, false);
+            Some(to)
+        })?;
     walk.asked = Some(to);
     walk.searching = Some(Searching::new(Search::Retarget, to, (0.0, 0.0)));
     Some(step_search(cx, host, walk, Walking::ToGoal))
@@ -314,13 +314,13 @@ pub(super) fn walk_part<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     // personal spaces ahead (`CCCreature::PersonalSpace` 0x006A21A0, slot 0x9C) is inside it is held, state 4 with a timer of
     // 0x7FFFFFFF, and listed for the mode's leave.
     let w = host.parts().1;
-    if cx.f.game.world.game_mode_controller.mode() == crate::gui::GameMode::Dialog && w.path.get(w.next).is_some() {
-        let appearance = cx.f.game.world.get(object).map_or(0, |o| o.appearance);
+    if cx.game.world.game_mode_controller.mode() == crate::gui::GameMode::Dialog && w.path.get(w.next).is_some() {
+        let appearance = cx.game.world.get(object).map_or(0, |o| o.appearance);
         let space =
             crate::game::combat::attack::reach::per_space_of(cx.ctx.data.unwrap_or(&crate::game::NoTables), appearance);
         let forward = host.forward();
         let c = host.parts().0;
-        if cx.f.game.world.keep_out.keep_walker_out_of_conversation(
+        if cx.game.world.keep_out.keep_walker_out_of_conversation(
             true,
             Some(c.blocked.state()),
             object,
@@ -348,7 +348,7 @@ pub(super) fn fail_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
 /// does.
 fn hold_fails<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Walked {
     let disabled = crate::game::combat::ability::DISABLED;
-    if crate::game::commands::queue::filter_move_result(cx.f.game.world, cx.ctx.data, cx.object, 0) != disabled {
+    if crate::game::commands::queue::filter_move_result(cx.game.world, cx.ctx.data, cx.object, 0) != disabled {
         return Walked::GoingOn;
     }
     fail_walk(cx, host, "is held in position");
@@ -390,22 +390,21 @@ const MOVED_SQUARED: f32 = 1e-10;
 /// creature drawn.
 fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: f32) {
     let object = cx.object;
-    if crate::world::objects::scene::controller_drawn(cx.f.game.world, object)
-        || !cx.f.game.world.movement_enabled(object)
+    if crate::world::objects::scene::controller_drawn(cx.game.world, object) || !cx.game.world.movement_enabled(object)
     {
         return;
     }
-    let Some(was) = cx.f.game.world.get(object).map(|o| o.position) else {
+    let Some(was) = cx.game.world.get(object).map(|o| o.position) else {
         return;
     };
-    let in_combat = approach::is_in_combat(cx.f.game.world, object);
-    let pace = crate::ai::movement::get_speed(cx.f.game.world, object, host.table_speed(in_combat));
+    let in_combat = approach::is_in_combat(cx.game.world, object);
+    let pace = crate::ai::movement::get_speed(cx.game.world, object, host.table_speed(in_combat));
     let (moved, moving, facing) = {
-        let f = &*cx.f;
+        let world = &*cx.game.world;
         let w = host.parts().1;
         let target = w.move_target;
         let aim = |from: Vec3| {
-            target.map(|t| crate::ai::strafe::direction_to_target(from, crate::ai::strafe::aim_point(f, t, from)))
+            target.map(|t| crate::ai::strafe::direction_to_target(from, crate::ai::strafe::aim_point(world, t, from)))
         };
         let mut frame = UndrawnFrame {
             ms: update_ms as i32,
@@ -421,7 +420,7 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
             w.orientation,
         )
     };
-    let world = &mut *cx.f.game.world;
+    let world = &mut *cx.game.world;
     if moving {
         world.moving.insert(object);
     } else {
@@ -433,9 +432,9 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
         if stepped.length_squared() > MOVED_SQUARED {
             world.move_direction.insert(object, stepped);
         }
-        cx.f.set_position(object, to, false);
+        crate::scripting::delivery::through_functions(cx.game, |f| f.set_position(object, to, false));
     }
-    if let Some(o) = cx.f.game.world.get_mut(object) {
+    if let Some(o) = cx.game.world.get_mut(object) {
         o.orientation = facing;
     }
 }
@@ -447,18 +446,18 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
 /// (`JNZ 0x007a9482`). So the step a creature not drawn takes in this run already faces the target it took.
 fn take_move_target<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: Vec3) {
     let object = cx.object;
-    let no_move_target =
-        cx.f.game
-            .world
-            .get(object)
-            .and_then(|o| o.current.as_ref())
-            .is_some_and(crate::ai::strafe::walk_takes_no_move_target);
+    let no_move_target = cx
+        .game
+        .world
+        .get(object)
+        .and_then(|o| o.current.as_ref())
+        .is_some_and(crate::ai::strafe::walk_takes_no_move_target);
     let strafes = host.strafes();
     let w = host.parts().1;
     if no_move_target {
         w.clear_move_target();
     } else if strafes {
-        let mut f = crate::scripting::delivery::functions(cx.f.game.world);
+        let mut f = crate::scripting::delivery::functions(cx.game.world);
         f.game.tables = cx.ctx.data;
         let goal = w.path.last().copied().unwrap_or(here);
         let target = crate::ai::strafe::within_approach_range(&mut f, object, goal, false, w.move_target.is_some());
@@ -469,8 +468,8 @@ fn take_move_target<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, h
 /// Where the creature is for the move update: a creature drawn where its body is drawn; one not drawn where the world
 /// has it, its own step having put it there ([`step_undrawn`]).
 fn standing_at<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>) -> Vec3 {
-    let drawn = crate::world::objects::scene::controller_drawn(cx.f.game.world, cx.object);
-    let placed = cx.f.game.world.get(cx.object).map(|o| o.position);
+    let drawn = crate::world::objects::scene::controller_drawn(cx.game.world, cx.object);
+    let placed = cx.game.world.get(cx.object).map(|o| o.position);
     placed.filter(|_| !drawn).unwrap_or_else(|| host.here())
 }
 
@@ -484,11 +483,11 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
     let Some(next) = w.path.get(w.next).copied() else {
         return false;
     };
-    let current = cx.f.game.world.get(object).and_then(|o| o.current.as_ref());
+    let current = cx.game.world.get(object).and_then(|o| o.current.as_ref());
     let follow = current.is_some_and(|c| c.flag(in_way::FLAG_FOLLOW));
-    let in_combat = approach::is_in_combat(cx.f.game.world, object);
+    let in_combat = approach::is_in_combat(cx.game.world, object);
     let mut blocked = host.parts().0.blocked;
-    let mut f = crate::scripting::delivery::functions(cx.f.game.world);
+    let mut f = crate::scripting::delivery::functions(cx.game.world);
     f.game.tables = cx.ctx.data;
     let verdict = in_way::step(
         &mut f,
@@ -528,8 +527,8 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut 
     // 0x007AA7CC, `ApproachRanged` 0x007AA200 at 0x007AA546) call 0x007A9130 with the parameter 7, as `MoveToLocation`
     // does (0x007A9BB9). Slot 33's arrival is tested each update, so a use held short of its spot (the Fade's jump portals)
     // has arrived before this.
-    let quick = approach::quick_stall(cx.f.game.world, object);
-    let level = crate::ai::ai_level::ai_level(cx.f.game.world, object);
+    let quick = approach::quick_stall(cx.game.world, object);
+    let level = crate::ai::ai_level::ai_level(cx.game.world, object);
     let w = host.parts().1;
     let walking = w.next < w.path.len();
     if (walk.band.is_some() || walking) && walk.stall.stood(here.xy(), cx.update_ms, quick, level) {

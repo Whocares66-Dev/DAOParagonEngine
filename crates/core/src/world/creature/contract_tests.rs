@@ -1011,8 +1011,8 @@ pub(super) fn controlled_in_area() -> (World, u32, u32, u32) {
 
 /// The class's SetLocation of `object` (`CCObject::SetLocation` 0x00696F90 and the class's own) with the mode given.
 pub(super) fn class_set_location(w: &mut World, object: u32, area: u32, at: Vec3, mode: i32) {
-    crate::game::commands::script_commands::set_location(
-        &mut crate::scripting::delivery::functions(w),
+    crate::game::commands::script_commands::class_set_location(
+        &mut crate::scripting::delivery::functions(w).game,
         object,
         area,
         at,

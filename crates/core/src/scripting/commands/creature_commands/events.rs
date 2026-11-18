@@ -113,11 +113,14 @@ impl Functions<'_> {
             // GetFacingFromLocation reads back as -90 (0x00658577).
             let area = self.game.world.object(e.creator).map_or(0, |o| o.area);
             let position = e.data.vectors().get(i).copied().unwrap_or(Vec3::ZERO);
-            let v = self.keep_location(Location {
-                area,
-                position,
-                ..Location::empty()
-            });
+            let v = crate::game::commands::script_commands::keep_location(
+                &mut self.game,
+                Location {
+                    area,
+                    position,
+                    ..Location::empty()
+                },
+            );
             m.push(v);
         } else {
             // GetEventResource (0x00659090, the event's `CScriptEvent::GetResource` 0x0069C0F0): a name that is not a
@@ -142,7 +145,7 @@ impl Functions<'_> {
         let index = m.pop_int()?;
         let i = usize::try_from(index).ok();
         if command == SET_EVENT_LOCATION {
-            let l = self.pop_location(m)?;
+            let l = crate::game::commands::script_commands::pop_location(&mut self.game, m)?;
             if let Some(i) = i {
                 e.data.set_vector(i, l.position);
             }

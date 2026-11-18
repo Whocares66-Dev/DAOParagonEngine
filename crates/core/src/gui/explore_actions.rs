@@ -391,7 +391,7 @@ pub(crate) fn attack_order(f: &mut Functions<'_>, member: u32, target: u32) {
         objects: vec![target],
         ..CommandData::default()
     };
-    crate::game::commands::queue::queue_player_command(f, member, order, true);
+    crate::game::commands::queue::queue_player_command(&mut f.game, member, order, true);
     order_received(f, member, target);
 }
 
@@ -493,7 +493,7 @@ pub fn use_ability(
         }),
         ..CommandData::default()
     };
-    crate::game::commands::queue::queue_player_command(f, creature, order, false);
+    crate::game::commands::queue::queue_player_command(&mut f.game, creature, order, false);
     AbilityOrder::Queued
 }
 
@@ -543,7 +543,7 @@ fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
         strings: vec![String::new()],
         ..CommandData::default()
     };
-    crate::game::commands::queue::queue_new_command(f, speaker, order, -1, false);
+    crate::game::commands::queue::queue_new_command(&mut f.game, speaker, order, -1, false);
     order_received(f, speaker, target);
 }
 

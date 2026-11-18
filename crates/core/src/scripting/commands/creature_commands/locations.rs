@@ -96,7 +96,8 @@ impl Functions<'_> {
         let facing = m.pop_float()?;
         let mut orientation = Vec3::from_angle(facing);
         orientation.y = -orientation.y;
-        let v = self.keep_location(
+        let v = crate::game::commands::script_commands::keep_location(
+            &mut self.game,
             Location {
                 area,
                 position,
@@ -119,7 +120,7 @@ impl Functions<'_> {
         // Left: the null location (`JZ` at 0x0065AE5C, 0 pushed): `pop_location` always gives one. The -0x27E
         // of a push out of memory (0x0065AF10): `Machine::push` cannot fail. The delete after the push
         // (0x0065AF2C): memory management, the location a value here.
-        let l = self.pop_location(m)?;
+        let l = crate::game::commands::script_commands::pop_location(&mut self.game, m)?;
         let empty = l.position == Vec3::ZERO && l.vector().length() == 0.0;
         let valid = !empty && self.game.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area);
         m.push(Value::Int(valid.into()));
@@ -132,7 +133,7 @@ impl Functions<'_> {
         // The default location (0x007ABD00: zero vectors, area -1) for an id not found; else the object's
         // position, orientation vector (+0x130, raw) and area.
         let l = self.game.world.get(object).map_or(Location::empty(), Location::of);
-        let v = self.keep_location(l);
+        let v = crate::game::commands::script_commands::keep_location(&mut self.game, l);
         m.push(v);
         Ok(())
     }
@@ -146,22 +147,28 @@ impl Functions<'_> {
         // (0x006B6C9C), on the first entry alone (World::add_to_area; DAOLib
         // dev/LOAD_EVENTS.md "SPAWN at the first entry").
         let object = m.pop_object()?;
-        let l = self.pop_location(m)?;
+        let l = crate::game::commands::script_commands::pop_location(&mut self.game, m)?;
         // The location's orientation vector stored as it is (0x0065B4A3), (0, 0, 0) for a default one.
-        self.set_location(object, l.area, l.position, Some(l.vector()));
+        crate::game::commands::script_commands::set_location(
+            &mut self.game,
+            object,
+            l.area,
+            l.position,
+            Some(l.vector()),
+        );
         Ok(())
     }
 
     // GetPositionFromLocation 0x0065B4D0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_position_from_location(&mut self, m: &mut Machine) -> Result<(), String> {
-        let l = self.pop_location(m)?;
+        let l = crate::game::commands::script_commands::pop_location(&mut self.game, m)?;
         m.push_vector(l.position);
         Ok(())
     }
 
     // GetAreaFromLocation 0x00650F90: handler (DAOLib dev/script_commands)
     pub(crate) fn get_area_from_location(&mut self, m: &mut Machine) -> Result<(), String> {
-        let l = self.pop_location(m)?;
+        let l = crate::game::commands::script_commands::pop_location(&mut self.game, m)?;
         m.push(Value::Object(l.area));
         Ok(())
     }
@@ -169,7 +176,7 @@ impl Functions<'_> {
     pub(crate) fn get_facing_from_location(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetFacingFromLocation (0x0065B630, locations.md): the facing read back from the
         // orientation vector, so from -180 to 180 (a 270 given reads back as -90), not as given.
-        let l = self.pop_location(m)?;
+        let l = crate::game::commands::script_commands::pop_location(&mut self.game, m)?;
         m.push(Value::Float(crate::game::commands::get_facing_from_location(&l)));
         Ok(())
     }

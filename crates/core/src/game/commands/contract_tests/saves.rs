@@ -97,8 +97,8 @@ fn a_saved_queue_comes_back_in_order_under_new_sequence_numbers() {
     let turn = s.cmd(c, COMMAND_TURN, &[F(30.0)]).remove(0);
     s.add(c, &wait, 0, 1, 0);
     s.add(c, &turn, 0, 0, 0);
-    assert!(crate::game::commands::queue::queue_player_command(
-        &mut s.functions(),
+    assert!(queue_player_command(
+        &mut s.functions().game,
         c,
         CommandData {
             kind: WAIT,

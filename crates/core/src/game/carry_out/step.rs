@@ -33,6 +33,7 @@ use crate::ai::move_update::PathContext;
 use crate::ai::movement::Motion;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::pathfinding::grid::WalkGrid;
+use crate::game::Game;
 use crate::game::carry_out::FlyClip;
 use crate::game::carry_out::carrying::Carrying;
 use crate::game::carry_out::step::deathblow::begin_deathblow;
@@ -49,7 +50,6 @@ use crate::game::swing::carry_out::AttackHost;
 use crate::game::sync::Placement;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::placement::SafeProbe;
 use crate::world::state::object::Object;
@@ -71,12 +71,11 @@ pub(super) mod use_ability;
 pub(super) mod use_object;
 pub(super) mod wait;
 
-/// What the creature's update hands the command step: the scripts' functions over the world (with the install's data and
-/// scripts), the area's path context, the creature, the creatures' clock (seconds), the frame's milliseconds and the
+/// What the creature's update hands the command step: the game (the world, the install's tables and scripts), the area's path context, the creature, the creatures' clock (seconds), the frame's milliseconds and the
 /// creature's own. The walk grid is the world's, asked of it where a step reads or writes it
 /// ([`World::walk_grid_of`]), so a stamp a script makes inside the step is read by what follows it.
 pub struct StepCx<'a, 'f> {
-    pub f: &'a mut Functions<'f>,
+    pub game: &'a mut Game<'f>,
     pub ctx: PathContext<'a>,
     pub object: u32,
     pub now: f32,
@@ -230,7 +229,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
     // The step runs only for an active object (its byte +0x2C5, `CMP byte ptr [ESI + 0x2c5], 0x0 / JZ 0x0073d44f`): one made
     // inactive earlier in its own update (its heartbeat's SetObjectActive) neither runs its sub-action nor begins the next
     // command, as the head's end of a finished one (`World::take_finished`) does not.
-    if !cx.f.game.world.get(object).is_some_and(|o| o.active) {
+    if !cx.game.world.get(object).is_some_and(|o| o.active) {
         return;
     }
     // In an effect's pose: nothing else is done until it ends.
@@ -238,7 +237,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
         return;
     }
     let step_ms = whole_ms(cx.update_ms);
-    if cx.f.game.world.get(object).is_some_and(|o| o.current.is_none()) {
+    if cx.game.world.get(object).is_some_and(|o| o.current.is_none()) {
         start_next(cx, host);
     }
     let mut runs = CreatureRuns {
@@ -247,7 +246,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
     };
     if let Answer::Failed(result) = run_current_command(&mut runs, object, step_ms) {
         // `ClearCurrentCommand(answer, 1, 1, 0)` at 0x0073D436: the end is immediate.
-        cx.f.game.world.complete(object, result);
+        cx.game.world.complete(object, result);
     }
 }
 
@@ -281,7 +280,7 @@ struct CreatureRuns<'c, 'a, 'f, N> {
 
 impl<N> Runs for CreatureRuns<'_, '_, '_, N> {
     fn world(&mut self) -> &mut World {
-        self.cx.f.game.world
+        self.cx.game.world
     }
 
     fn run(&mut self, entry: &mut Entry) -> Answer {
@@ -320,10 +319,10 @@ fn whole_ms(update_ms: f32) -> i32 {
 /// deathblow's ([`begin_deathblow`]), an attack's ([`attack::attack_start`]) and a use's ([`use_ability::use_start`]).
 fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     let (object, now) = (cx.object, cx.now);
-    cx.f.game.world.start_next(object, cx.ctx.data);
+    cx.game.world.start_next(object, cx.ctx.data);
     end_on_body(cx, host);
-    host.end_commands(cx.f.game.world, object);
-    let Some(command) = cx.f.game.world.get(object).and_then(|o| o.current.clone()) else {
+    host.end_commands(cx.game.world, object);
+    let Some(command) = cx.game.world.get(object).and_then(|o| o.current.clone()) else {
         return;
     };
     // #34, #277: run or walked is decided as each walk's path comes (`runs`); until then it walks.
@@ -351,23 +350,23 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
 /// any).
 fn end_on_body<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     let object = cx.object;
-    let ended: Vec<(i32, i32)> =
-        cx.f.game
-            .world
-            .command_ends
-            .iter()
-            .filter(|e| e.object == object && matches!(e.kind, ATTACK | USE_ABILITY))
-            .map(|e| (e.kind, e.status))
-            .collect();
+    let ended: Vec<(i32, i32)> = cx
+        .game
+        .world
+        .command_ends
+        .iter()
+        .filter(|e| e.object == object && matches!(e.kind, ATTACK | USE_ABILITY))
+        .map(|e| (e.kind, e.status))
+        .collect();
     if ended.is_empty() {
         return;
     }
-    let after =
-        cx.f.game
-            .world
-            .get(object)
-            .and_then(|o| o.current.as_ref())
-            .map(|c| c.kind);
+    let after = cx
+        .game
+        .world
+        .get(object)
+        .and_then(|o| o.current.as_ref())
+        .map(|c| c.kind);
     for (kind, status) in ended {
         match kind {
             ATTACK => attack::attack_end(cx, host, status, after),
@@ -386,7 +385,7 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
     if let SubAction::Wait { ms } = entry.action {
         return wait::wait(cx, host, entry, ms);
     }
-    let dead = cx.f.game.world.creature_dead(cx.object);
+    let dead = cx.game.world.creature_dead(cx.object);
     let spent_ms = entry.spent_ms;
     match &mut entry.action {
         SubAction::DrawOrSheathe { begun, on } => {
