@@ -2,22 +2,73 @@
 //! corpse, its senses, its updates, its combat state and the script commands of its own state), each the description of
 //! the one test that checks it, a file a mechanism under `contract_tests/`. A test changes a creature as a script does
 //! (`SetCreatureProperty` and the other script commands), as the world's update does (whole frames of
-//! [`crate::frame::update_creatures`], as `World_Update` 0x0064B010 runs them, the host's rooms and sight a test's), or as
-//! a load does, and reads what a script, the creature's event queue, the host or a save is given.
+//! [`crate::frame::update_creatures`], as `World_Update` 0x0064B010 runs them, the host's rooms and sight a test's), or
+//! as a load does, and reads what a script, the creature's event queue, the host or a save is given.
 //!
 //! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
 //! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
 //! returns), `at the next update`, `within N updates` or `within N ms`, `for`, `until`, `before`, `after`, `never`, `in
 //! this order`; a continuous value carries its tolerance. Several cases of one requirement are one test with a named
 //! case table. Timings over updates are asserted with [`crate::test_support::trace`]. Every test is set up through this
-//! file's [`world`] and [`creature`] (and the few set-ups beside them), so a change to what a rule is given is made here.
+//! file's [`world`] and [`creature`] (and the few set-ups beside them), so a change to what a rule is given is made
+//! here.
+//!
+//! # Components
+//!
+//! A sentence's subject is one of these, each the module that holds the rule:
+//!
+//! - `the creature`: `world/creature.rs` and `world/creature/` (`CCCreature`: its life and death, its state and the
+//!   script commands of it).
+//! - `the properties`: `world/properties/` (`CreatureProperties`, `CreatureProperty` and its variants, regeneration).
+//! - `perception`: `game/combat/perception.rs` (`CCCreature::UpdatePerception` and its tests of who is perceived).
+//! - `the world update`: `frame.rs`'s `update_creatures` (`CCCreature::Update`, its parts and their order).
+//! - `the corpse`: `game/combat/decay.rs` and `game/combat/body_bag.rs` (the decay and the body bag).
+//!
+//! set_location.rs's sentences came whole from the command chain's contract_tests/places.rs and keep its subjects (the
+//! class's SetLocation, `CCCreature::SetLocation`, `CCCreature::RemoveFromArea`) until the world's rollout.
+//!
+//! # Lodged elsewhere
+//!
+//! The rest of what setting an object into or out of an area does (`CCObject::SetLocation`'s own steps: the team, the
+//! scene, ENTER and EXIT; the location values and the facing) is lodged in the command chain's
+//! game/commands/contract_tests/places.rs until the world's rollout.
 //!
 //! # Open list
 //!
 //! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
 //! none of them is a test until it is settled.
 //!
-//! None.
+//! 1. The interface's mirror of a creature's properties: the exe copies a property's base, current, total and modifier
+//!    into its `CCreatureAttribute` only in `CCCreature::AIUpdate` (0x006BD4D0, `RefreshCreatureAttributes` 0x0071E300
+//!    called at 0x006BD6D5 while the dirty byte is set), for every creature of combatant type 0, so `GetLevel`
+//!    (0x00630460), the ability prerequisites (0x0071A230) and the party's tracking (`Attributes[15]`, 0x006B87DD) read
+//!    values as of the last refresh, one client update behind a write. Paragon reads the properties at once, and
+//!    refreshes the shown level in the per-frame update (`refresh_shown_level`, game/creature_update.rs, from
+//!    `client_update`), which `frame::update_creatures` does not run.
+//!    properties::the_interfaces_mirror_holds_the_fields_a_propertys_class_keeps states which fields, and
+//!    tracking::the_leader_tracks_a_trackable_creature_by_its_shown_level both readings (shown, never shown); the lag
+//!    is no requirement until it is measured in the running game.
+//! 2. A creature with no perception range from its host: Paragon takes 30 m, the hero 35 m (`DEFAULT_RANGE`,
+//!    `HERO_RANGE`, game/combat/perception.rs); the exe always has the template's PerceptionClass row (class 9 by
+//!    default, 0x0071E9AB; `LoadFromTemplate` 0x0071F60D). No requirement states the stand-ins; settled when the
+//!    template load always gives the range.
+//! 3. A stealthed hostile the leader tracks past its own range counts as a stealthed hostile met (0x006B890A), so the
+//!    stealth countdown is not zeroed (`find_newcomers`, game/combat/perception.rs). No requirement states it yet: the
+//!    case needs the leader, a Survival range, a running countdown and a later stealthed APPEAR's timing in one row.
+//! 4. LeaveCombat's sheathe or exit command is queued before SetCombatState returns in the exe (`LeaveCombat`
+//!    0x006ABBF0 from `SetCombatState` 0x006AE0A0: command 39 with int 0 = 0); Paragon files the leave for the
+//!    creature's next turn (`World::combat_changes`, game/carry_out.rs), only the enter's command queued inside the
+//!    call. combat_state::leaving_combat_clears_the_attack_target_inside_the_call asserts only what both agree on.
+//! 5. A pair of groups where one is negative: the exe orders a pair's groups as unsigned (`ForScript_SetGroupHostility`
+//!    0x0064C060), so group -1 is the higher; Paragon keys the pair by signed min and max (`World::set_hostile`,
+//!    world/creature/group_hostility.rs) and writes rows only for groups 0 to a-1 (`saved_hostility_rows`), so a pair
+//!    with a negative group is lost across a save. Settled by reading `ForScript_GetGroupHostility` 0x0064B9A0's
+//!    compare and by a negative group set and saved in the running game.
+//! 6. An Update called directly (`Conversation::SendAmbientContinue` 0x007F26F0, the call at 0x007F27B3): the exe runs
+//!    `CCCreature::Update` 0x006BE4B0 inside the call; Paragon files it as owed (`frame.rs` `update_out_of_turn`) and
+//!    runs it whole at the head of the next pass (`update_creatures`, `take_owed`). They differ in what a script
+//!    reading the creature right after AMBIENT_CONTINUE sees. The code's reason: the host holds parts of the update
+//!    (the twitch, the approach timer, the commands' step).
 
 use crate::frame::{CreatureHost, update_creatures};
 use crate::math::Vec3;
@@ -157,8 +208,8 @@ pub(super) fn row(kind: Kind, min: f32, max: f32, link: i32) -> Row {
     }
 }
 
-/// A world as [`world`] gives it, its properties.gda the [`rows`] with each of `changed` put in, or taken out for `None`
-/// (ids 1000 up HeroicStats' rows, 2000 up HeroicPartyStats').
+/// A world as [`world`] gives it, its properties.gda the [`rows`] with each of `changed` put in, or taken out for
+/// `None` (ids 1000 up HeroicStats' rows, 2000 up HeroicPartyStats').
 pub(super) fn world_with(changed: &[(i32, Option<Row>)]) -> (World, u32) {
     let (mut w, area) = world();
     let mut rows = rows();
@@ -198,8 +249,8 @@ pub(super) fn talking(w: &mut World, c: u32, on: bool) {
     }
 }
 
-/// A creature's weapons as its template and its last draw left them: its weapon-set record (`WeaponSet::of_id`: -1 none,
-/// 0 one weapon, 1 weapon and shield, 3 dual), each hand's drawn byte (`CCCombatData` +8, +9) and the template's
+/// A creature's weapons as its template and its last draw left them: its weapon-set record (`WeaponSet::of_id`: -1
+/// none, 0 one weapon, 1 weapon and shield, 3 dual), each hand's drawn byte (`CCCombatData` +8, +9) and the template's
 /// WeaponsDrawn byte (+0x0A); no tree order left over.
 pub(super) fn arm(w: &mut World, c: u32, record: i32, main: bool, off: bool, template: bool) {
     use crate::game::combat::combat_data::{DrawnHand, WeaponSet};
@@ -414,8 +465,8 @@ pub(super) fn death_effects(w: &World, c: u32) -> usize {
 }
 
 /// The host's rooms and sight as a test gives them: every room sees every other but the pairs in `unseen_rooms` (a pair
-/// `(c, c)` puts `c` in no room), every segment is clear but the pairs in `blind`, and a creature's room sees the rooms of
-/// its entry in `rooms` (every room where it has none).
+/// `(c, c)` puts `c` in no room), every segment is clear but the pairs in `blind`, and a creature's room sees the rooms
+/// of its entry in `rooms` (every room where it has none).
 #[derive(Default)]
 pub(super) struct Sight {
     pub(super) blind: Vec<(u32, u32)>,
@@ -459,8 +510,8 @@ pub(super) fn frames_with(
     stepped
 }
 
-/// The hero, the party's leader and its controlled creature, made active and alive at `at` as [`creature`] makes one, of
-/// the party's group (0).
+/// The hero, the party's leader and its controlled creature, made active and alive at `at` as [`creature`] makes one,
+/// of the party's group (0).
 pub(super) fn leader(w: &mut World, at: Vec3) -> u32 {
     let hero = w.hero();
     let o = w.get_mut(hero).unwrap();
@@ -505,8 +556,8 @@ pub(super) fn switch_off(w: &mut World, c: u32, event: i32) {
 }
 
 /// The install's tables perception and the party's tracking read: globals.gda's STEALTH_CHECK_INTERVAL_MS Value (row
-/// 11, the hashed column `Value`) where `stealth_interval_ms` gives one, survival.gda (112) rows 1 to 4 as the game ships
-/// them (Range 60, 72, 85, 100; DetectLevel -2, 0, 2, 10000; Stealth only row 4's), ranges.gda (134) row 16's
+/// 11, the hashed column `Value`) where `stealth_interval_ms` gives one, survival.gda (112) rows 1 to 4 as the game
+/// ships them (Range 60, 72, 85, 100; DetectLevel -2, 0, 2, 10000; Stealth only row 4's), ranges.gda (134) row 16's
 /// PrimaryRange 71, and abi_base's row of Survival 2 for AddAbility.
 pub(super) fn tables(stealth_interval_ms: Option<f32>) -> crate::test_support::TableRows {
     /// globals.gda's row of STEALTH_CHECK_INTERVAL_MS and the hash of its column `Value`.
@@ -548,8 +599,8 @@ pub(super) fn perceiver_and(w: &mut World, area: u32, group: i32, at: Vec3, rang
 }
 
 /// Three creatures 5 m apart in the controlled creature's area, each perceiving the other two after one frame, the
-/// events of that frame taken: `me` of group 0, `other` of `group`, `third` of group 5 (hostile to neither 0 nor 1 by the
-/// default matrix).
+/// events of that frame taken: `me` of group 0, `other` of `group`, `third` of group 5 (hostile to neither 0 nor 1 by
+/// the default matrix).
 pub(super) fn three_perceiving(group: i32) -> (World, u32, u32, u32) {
     let (mut w, area) = world();
     let me = creature(&mut w, area, 0, Vec3::ZERO);
@@ -785,8 +836,8 @@ pub(super) const HEROIC_STATS: i32 = 0x10D;
 pub(super) const HEROIC_PARTY_STATS: i32 = 0x10E;
 
 /// An install's properties.gda of six rows whose IDs (10 to 60) are not their indices: an attribute linked to the
-/// defence (link 2, DEX's share), a depletable regenerating by 14 and 28, one with no Type from -5 to 50, a derived one,
-/// a depletable with no regeneration, one of an unknown Type.
+/// defence (link 2, DEX's share), a depletable regenerating by 14 and 28, one with no Type from -5 to 50, a derived
+/// one, a depletable with no regeneration, one of an unknown Type.
 pub(super) fn properties_gda() -> crate::test_support::TableRows {
     use crate::test_support::{ANY, ANY_COLUMN, TableRows};
     let t = crate::world::properties::PROPERTIES_TABLE;
@@ -902,6 +953,162 @@ pub(super) fn thing(of: Thing) -> (World, u32) {
     (w, o)
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// A creature set into or out of an area (`CCCreature::SetLocation`, `CCCreature::RemoveFromArea`): the set-ups of
+// set_location.rs, whose requirements came whole from the command chain's contract_tests/places.rs.
+
+/// The place a test's move puts its creature.
+pub(super) const GIVEN: Vec3 = Vec3::new(1.0, 2.0, 0.0);
+/// The equipment slot the test's item is worn in.
+pub(super) const SLOT: i32 = 3;
+/// The visual effects row the test's effects show.
+pub(super) const VISUAL_ROW: i32 = 77;
+/// The effects' duration type, a permanent one.
+pub(super) const PERMANENT: i32 = 3;
+
+/// The objects of a test of places: a creature `c` in `area`, a second area `there` and a placeable in `area`, beside
+/// a world map, a pin, three other creatures and a party object.
+pub(super) struct Places {
+    pub(super) w: World,
+    pub(super) c: u32,
+    pub(super) area: u32,
+    pub(super) there: u32,
+    pub(super) placeable: u32,
+}
+
+pub(super) fn places() -> Places {
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.add(ObjectType::Map, "m", "m", area, Vec3::ZERO);
+    w.add(ObjectType::MapPatch, "pin", "pin", area, Vec3::ZERO);
+    for i in 0..3 {
+        w.add(ObjectType::Creature, &format!("l{i}"), "l", area, Vec3::ZERO);
+    }
+    w.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
+    Places {
+        w,
+        c,
+        area,
+        there,
+        placeable,
+    }
+}
+
+impl Places {
+    /// One script command run by `c`: what it left on the stack.
+    pub(super) fn cmd(&mut self, command: u16, args: &[Value]) -> Vec<Value> {
+        call(&mut self.w, self.c, command, args)
+    }
+}
+
+/// The hero, controlled, put in an area of its own `here`, with a second area `there`: (world, hero, here, there).
+pub(super) fn controlled_in_area() -> (World, u32, u32, u32) {
+    let mut w = World::default();
+    let c = w.hero();
+    let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    w.put_in_area(c, here);
+    (w, c, here, there)
+}
+
+/// The class's SetLocation of `object` (`CCObject::SetLocation` 0x00696F90 and the class's own) with the mode given.
+pub(super) fn class_set_location(w: &mut World, object: u32, area: u32, at: Vec3, mode: i32) {
+    crate::game::commands::script_commands::set_location(&mut Functions::new(w), object, area, at, mode);
+}
+
+/// A location in `area` at `position` held by its engine facing alone.
+pub(super) fn faced(area: u32, position: Vec3, facing: f32) -> crate::game::commands::Location {
+    crate::game::commands::Location {
+        area,
+        position,
+        facing,
+        orientation: None,
+    }
+}
+
+/// A world with a plate trigger over (-1..1, -1..1) in its area and a living, active creature at `at`, its trigger set
+/// empty: (world, area, trigger, creature).
+pub(super) fn plate(at: Vec3) -> (World, u32, u32, u32) {
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let hero = w.hero();
+    w.put_in_area(hero, area);
+    w.get_mut(hero).unwrap().active = false;
+    let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+    w.get_mut(trigger).unwrap().script = "plate".into();
+    w.triggers = vec![(trigger, square(crate::math::Vec2::ZERO))];
+    let c = w.add(ObjectType::Creature, "c", "c", area, at);
+    let o = w.get_mut(c).unwrap();
+    o.active = true;
+    o.properties
+        .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 10.0);
+    (w, area, trigger, c)
+}
+
+/// A trigger's square, 2 m a side, about `centre`.
+pub(super) fn square(centre: crate::math::Vec2) -> Vec<crate::math::Vec2> {
+    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+        .map(|(x, y)| crate::math::Vec2::new(centre.x + x, centre.y + y))
+        .to_vec()
+}
+
+/// Where a case row of the class's SetLocation sends its object.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum To {
+    Here,
+    There,
+    Nowhere,
+}
+
+/// A visual effect of `id` held by `holder`, its picture stopped as a hide leaves it.
+pub(super) fn stopped_visual(holder: u32, id: i32) -> crate::game::effects::EffectData {
+    crate::game::effects::EffectData {
+        id,
+        kind: crate::game::effects::TYPE_VISUAL_EFFECT,
+        duration_type: PERMANENT,
+        creator: holder,
+        script: crate::game::effects::Arguments {
+            ints: vec![VISUAL_ROW],
+            ..crate::game::effects::Arguments::default()
+        },
+        visual: crate::game::effects::Visual::None,
+        ..Default::default()
+    }
+}
+
+/// How a case row sets its creature's location.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum By {
+    /// The script's SetLocation (`Functions::set_location`).
+    Script,
+    /// The class's SetLocation, mode 0.
+    Class,
+}
+
+/// A living creature in `here`, with `there` a second area: (world, creature, here, there).
+pub(super) fn creature_in_two_areas() -> (World, u32, u32, u32) {
+    let mut w = World::default();
+    let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let c = w.add(ObjectType::Creature, "c", "c", here, Vec3::ZERO);
+    w.set_dead_for_test(c, false);
+    (w, c, here, there)
+}
+
+/// A creature of `places` with a PlayAnimation under way: a command only a hard clear ends.
+pub(super) fn playing(p: &mut Places) -> u32 {
+    use crate::scripting::commands::names::{ADD_COMMAND, COMMAND_PLAY_ANIMATION};
+    let c = p.c;
+    let play = p.cmd(COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
+    p.cmd(ADD_COMMAND, &[O(c), play, I(0), I(0), I(0)]);
+    p.w.start_next(c, None);
+    assert!(p.w.get(c).unwrap().current.is_some());
+    c
+}
+
 mod body_bag;
 mod class_rank;
 mod combat_state;
@@ -930,6 +1137,7 @@ mod roam;
 mod rooms;
 mod save;
 mod script_state;
+mod set_location;
 mod sound_set;
 mod statue;
 mod stealth;

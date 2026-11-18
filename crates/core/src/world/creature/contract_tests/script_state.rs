@@ -1,13 +1,13 @@
 //! The creature's requirements: the script commands of its own state (its race, plot flag, the flags of
-//! `SetObjectProperty`, its packages and combatant type, its rank, the equipment and map flags, its name, its first entry
-//! into an area), what a failed pop does, and the two of its client update a script's change waits for.
+//! `SetObjectProperty`, its packages and combatant type, its rank, the equipment and map flags, its name, its first
+//! entry into an area), what a failed pop does, and the two of its client update a script's change waits for.
 
 use super::*;
 use crate::scripting::commands::names::{
     GET_COMBATANT_TYPE, GET_NAME, GET_PACKAGE, GET_PACKAGE_AI, IS_CONTROLLED, SET_CAN_CHANGE_EQUIPMENT,
     SET_CAN_USE_ITEM, SET_CREATURE_CAN_BE_TRACKED, SET_CREATURE_IS_GHOST, SET_CREATURE_IS_STATUE,
-    SET_CREATURE_RACIAL_TYPE, SET_CREATURE_RANK, SET_LOC_NAME, SET_LOCATION, SET_OBJECT_ALWAYS_VISIBLE,
-    SET_REACTION_OVERRIDE, SET_STEALTH_ENABLED, SHOW_AS_ALLY_ON_MAP,
+    SET_CREATURE_RACIAL_TYPE, SET_CREATURE_RANK, SET_LOC_NAME, SET_OBJECT_ALWAYS_VISIBLE, SET_REACTION_OVERRIDE,
+    SET_STEALTH_ENABLED, SHOW_AS_ALLY_ON_MAP,
 };
 use crate::scripting::machine::{Machine, Op, Script};
 use crate::test_support::trace::Trace;
@@ -82,8 +82,8 @@ struct Race {
 }
 
 /// When a script gives a creature a race other than its own, the creature shall immediately rebuild its model, filed
-/// under LOD class 1; its own race shall rebuild nothing. [SETCREATURERACIALTYPE 0x0065A600: SetAppearance 0x006C1400 at
-/// 0x0065A67E, the LOD class +0x240 at 0x006C1551]
+/// under LOD class 1; its own race shall rebuild nothing. [SETCREATURERACIALTYPE 0x0065A600: SetAppearance 0x006C1400
+/// at 0x0065A67E, the LOD class +0x240 at 0x006C1551]
 #[test]
 fn a_new_race_rebuilds_the_creatures_model() {
     use crate::rendering::model_lod_level::{LOD_CLASS_LEFT, LOD_CLASS_PARTY};
@@ -176,9 +176,10 @@ struct Plot {
     mana: f32,
 }
 
-/// Whenever a creature's plot flag is set to any int but 0, the properties shall at each regeneration step leave its
-/// health where it is, its mana regenerating. [ForScript_SetPlot 0x006AD1A0: Health alone, PUSH 0x7 at 0x006AD1E3;
-/// SetRegenerationParameter 0x0079C4D0 kind 2, SETNZ 0x0079C4F6-0x0079C4FE; Regenerate 0x0079CAD0, +0x74 at 0x0079CADA]
+/// Whenever a creature's plot flag is set to any int but 0, the properties shall immediately at each regeneration step
+/// leave its health where it is, its mana regenerating. [ForScript_SetPlot 0x006AD1A0: Health alone, PUSH 0x7 at
+/// 0x006AD1E3; SetRegenerationParameter 0x0079C4D0 kind 2, SETNZ 0x0079C4F6-0x0079C4FE; Regenerate 0x0079CAD0, +0x74 at
+/// 0x0079CADA]
 #[test]
 fn a_plot_creatures_health_does_not_regenerate() {
     #[rustfmt::skip]
@@ -390,8 +391,9 @@ fn can_change_equipment_on_no_creature_is_stored_nowhere() {
     }
 }
 
-/// Whenever a creature's quickbar is locked, the creature shall answer its item abilities locked out exactly while
-/// SetCanChangeEquipment last gave it 0. [SetCanChangeEquipment 0x00665C80, +0x5F4; the quickbar lock's test 0x006AE93B]
+/// Whenever a creature's quickbar is locked, the creature shall immediately answer its item abilities locked out
+/// exactly while SetCanChangeEquipment last gave it 0. [SetCanChangeEquipment 0x00665C80, +0x5F4; the quickbar lock's
+/// test 0x006AE93B]
 #[test]
 fn a_locked_quickbar_locks_out_a_creature_that_cannot_change_equipment() {
     /// A case: the values given in turn, whether its item abilities are locked out after.
@@ -434,7 +436,8 @@ fn show_as_ally(w: &mut World, o: u32, v: i32) -> Vec<Value> {
 
 /// When a script shows a creature as an ally on the map, the creature shall immediately store the int as a flag, any
 /// value but 0 as 1, the last call standing; on no creature it shall store nothing. [ShowAsAllyOnMap 0x006665C0: SETNZ
-/// DL at 0x00666635, the setter at 0x0066663F, GetCreatureById 0x005D58C0 and the JZ at 0x00666625, XOR EAX at 0x00666641]
+/// DL at 0x00666635, the setter at 0x0066663F, GetCreatureById 0x005D58C0 and the JZ at 0x00666625, XOR EAX at
+/// 0x00666641]
 #[test]
 fn show_as_ally_is_stored_as_a_flag_on_a_creature_alone() {
     let (mut w, area) = world();
@@ -461,8 +464,9 @@ fn show_as_ally_is_stored_as_a_flag_on_a_creature_alone() {
     }
 }
 
-/// Whenever a party member perceives a creature that is not hostile, the creature shall be listed on the map exactly
-/// while it is shown as an ally. [ShowAsAllyOnMap 0x006665C0, +0xCB4; CCParty::UpdateHostileIndicators 0x00633E10]
+/// Whenever a party member perceives a creature that is not hostile, the creature shall at the next update be listed on
+/// the map exactly while it is shown as an ally. [ShowAsAllyOnMap 0x006665C0, +0xCB4; CCParty::UpdateHostileIndicators
+/// 0x00633E10]
 #[test]
 fn a_perceived_friend_shown_as_an_ally_is_on_the_map() {
     /// A case: the values given in turn, whether the friend is listed after.
@@ -525,26 +529,6 @@ fn a_name_is_the_talk_tables_text_of_its_strref() {
         let got = run(&mut w, c, GET_NAME, &[O(o)], Some(&data)).unwrap();
         assert_eq!(got, [Value::String(Arc::from(name))], "{case}");
     }
-}
-
-/// When a script moves a creature into an area it has not entered, the creature shall immediately queue SPAWN and stand
-/// in that area. [CCCreature::SetLocation 0x006B6BC0: the first-entry flag +0xC54, SPAWN at 0x006B6C0D; the script's
-/// SetLocation 0x0065B45B]
-#[test]
-fn a_creatures_first_entry_into_an_area_queues_spawn() {
-    use crate::scripting::commands::names::GET_LOCATION;
-    /// script.ldf's EVENT_TYPE_SPAWN.
-    const SPAWN: i32 = 3;
-    let (mut w, area) = world();
-    let module = w.module();
-    let elsewhere = object(&mut w, module, ObjectType::Area, "b", Vec3::ZERO);
-    let marker = template_creature(&mut w, area, 0, Vec3::ZERO);
-    let c = template_creature(&mut w, elsewhere, 0, Vec3::new(1.0, 0.0, 0.0));
-    let here = call(&mut w, marker, GET_LOCATION, &[O(marker)]).remove(0);
-    assert!(!w.has_queued(SPAWN), "fixture: none queued");
-    call(&mut w, c, SET_LOCATION, &[O(c), here]);
-    assert!(w.has_queued(SPAWN));
-    assert_eq!(w.get(c).unwrap().area, area);
 }
 
 /// If a script asks IsControlled of no object or of an object that is no creature, then the creature shall immediately
@@ -640,8 +624,9 @@ fn a_change_of_visibility_is_filed_for_the_throttle() {
 }
 
 /// After a script enables a party creature's stealth, the creature shall give its hand item the stealth effect at the
-/// next client update, and not inside the call. [SetStealthEnabled's dirty byte +0x7F8; CCCreature::RefreshHandItemStealth
-/// 0x006BC420, from AIUpdate 0x006BD4D0 at 0x006BD6E3; the in-party branch 0x006BC439]
+/// next client update, and not inside the call. [SetStealthEnabled's dirty byte +0x7F8;
+/// CCCreature::RefreshHandItemStealth 0x006BC420, from AIUpdate 0x006BD4D0 at 0x006BD6E3; the in-party branch
+/// 0x006BC439]
 #[test]
 fn a_hand_items_stealth_waits_for_the_client_update() {
     let (mut w, _) = world();
