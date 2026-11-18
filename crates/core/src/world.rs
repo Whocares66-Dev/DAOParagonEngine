@@ -26,6 +26,8 @@ pub mod area_index;
 pub mod area_list;
 pub mod area_objects;
 pub mod codex;
+#[cfg(test)]
+mod contract_tests;
 pub mod creature;
 pub mod destroy;
 pub mod doors;
