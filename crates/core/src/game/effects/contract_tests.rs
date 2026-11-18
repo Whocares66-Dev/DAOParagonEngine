@@ -375,7 +375,27 @@ impl Data for Tree {
 
 mod animation;
 mod death;
+mod hand_items;
 mod life;
+mod models;
+mod paperdoll;
 mod projectiles;
+mod queries;
 mod removal;
+mod suspension;
 mod visuals;
+
+/// A world whose hero wears an item in its main hand: the world, the hero and the item.
+fn armed() -> (World, u32, u32) {
+    let mut w = World::default();
+    let creature = w.hero();
+    let area = w.get(creature).unwrap().area;
+    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    w.get_mut(creature).unwrap().equipped.insert(0, item);
+    (w, creature, item)
+}
+
+/// The abilities of an item's valid effects.
+fn marks(w: &World, item: u32) -> Vec<i32> {
+    effect_on(w, item).iter().map(|e| e.ability).collect()
+}
