@@ -145,7 +145,9 @@ fn a_holder_in_no_area_makes_no_area_effect() {
     assert!(held.len() == 1 && held[0].invalid, "no area: listed invalid");
     let (mut w, area) = scan_world();
     let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::ZERO);
-    w.get_mut(plate).unwrap().insert_state("health", 1);
+    if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
+    h.durability.health = 1;
+}
     apply_on(
         &mut w,
         plate,
@@ -309,7 +311,9 @@ fn an_area_effect_holds_its_effects_creator_ability_id_and_script() {
     }
     // A script's apply: "plate.ncs" kept as "plate".
     let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(30.0, 0.0, 0.0));
-    w.get_mut(plate).unwrap().insert_state("health", 1);
+    if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
+    h.durability.health = 1;
+}
     apply_on(
         &mut w,
         plate,

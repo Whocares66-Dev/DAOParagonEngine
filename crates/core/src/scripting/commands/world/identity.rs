@@ -110,7 +110,7 @@ impl Functions<'_> {
                 .game
                 .world
                 .get(o)
-                .map_or(0, |o| o.state.get(MAX_HEALTH).copied().unwrap_or(0)),
+                .map_or(0, |o| o.placeable.as_ref().map(|h| h.durability.max_health).unwrap_or(0)),
             _ => -1,
         };
         m.push(Value::Int(v));

@@ -69,7 +69,7 @@ pub fn facing_direction(degrees: f32) -> Vec2 {
 /// replaces, below 1. `Placeable_HandleSpawned` (placeable_h.nss) raises only the maximum (`SetMaxHealth` leaves the health), so
 /// a placeable of a removed-when-dead type whose health is 0 is never stamped.
 pub fn patch_lost_dead(o: &Object, removed_when_dead: impl FnOnce() -> bool) -> bool {
-    o.state.get("health").copied().unwrap_or(0) < 1 && removed_when_dead()
+    o.placeable.as_ref().map(|h| h.durability.health).unwrap_or(0) < 1 && removed_when_dead()
 }
 
 /// The radius of the circle a placeable with no patch for its state has for the rectangle, 4 times the user's PersonalSpace (read at

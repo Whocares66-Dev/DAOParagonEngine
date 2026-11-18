@@ -634,7 +634,9 @@ pub(crate) fn drop_dying_health(game: &mut Game<'_>, creature: u32) {
         {
             o.properties
                 .store(crate::game::combat::HEALTH, crate::game::combat::CURRENT, 0.0);
-            o.insert_state("health", 0);
+            if let Some(h) = o.placeable.as_mut() {
+    h.durability.health = 0;
+}
         }
         return;
     }

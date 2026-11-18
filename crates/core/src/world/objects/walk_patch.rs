@@ -62,7 +62,7 @@ fn mask_lets_stamp(mask: Option<u32>) -> bool {
 /// Whether a placeable is dead for its walk patch: health (+0x66C) below 1. The constructor's health is 0 (`InitFields`
 /// 0x0074EEC4) until the template's or the instance's replaces it.
 fn dead(o: &Object) -> bool {
-    o.state.get("health").copied().unwrap_or(0) < 1
+    o.placeable.as_ref().map(|h| h.durability.health).unwrap_or(0) < 1
 }
 
 impl World {

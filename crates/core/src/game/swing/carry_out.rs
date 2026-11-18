@@ -1132,7 +1132,9 @@ mod tests {
             let (attacker, creature, order) = in_reach(&mut world, 1);
             let area = world.get(creature).unwrap().area;
             let placeable = world.add(ObjectType::Placeable, "p", "p", area, HERE + Vec3::X);
-            world.get_mut(placeable).unwrap().insert_state("health", health);
+            if let Some(h) = world.get_mut(placeable).unwrap().placeable.as_mut() {
+    h.durability.health = health;
+}
             approached(
                 &mut world,
                 attacker,

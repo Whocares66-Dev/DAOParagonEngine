@@ -455,14 +455,18 @@ fn a_placeables_maximum_health_is_its_own_field_apart_from_its_health() {
         |w: &mut World, p: u32| call_with(w, None, OBJECT_INVALID, DEPRECATED_GET_MAX_HEALTH, &[Value::Object(p)]);
     let (mut w, p) = made();
     assert_eq!(ask(&mut w, p), [Value::Int(0)], "as made");
-    object(&mut w, p).insert_state("health", 90);
+    if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    h.durability.health = 90;
+}
     assert_eq!(
         ask(&mut w, p),
         [Value::Int(0)],
         "the health neither replaces nor raises it"
     );
     for max in [70, 1, 0, -1, 40_000] {
-        object(&mut w, p).insert_state(crate::world::objects::MAX_HEALTH, max);
+        if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    h.durability.max_health = max;
+}
         assert_eq!(ask(&mut w, p), [Value::Int(max)]);
     }
     assert_eq!(w.health_of(p), 90);

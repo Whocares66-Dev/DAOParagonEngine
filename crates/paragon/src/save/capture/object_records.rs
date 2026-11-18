@@ -1300,7 +1300,9 @@ mod tests {
         for (key, v) in KEPT {
             chest_o.insert_state(key, v);
         }
-        chest_o.insert_state("health", 10);
+        if let Some(h) = chest_o.placeable.as_mut() {
+    h.durability.health = 10;
+}
         let placeable = placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None);
 
         let mut fresh = World::default();

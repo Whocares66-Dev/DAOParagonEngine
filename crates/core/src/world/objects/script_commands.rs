@@ -2060,7 +2060,7 @@ mod set_health_tests {
         for o in [area, module, party] {
             assert_eq!(set_health(&mut w, o, 0), [], "{o}");
             let x = w.get(o).unwrap();
-            assert!(!x.state.contains_key("health"), "{o}");
+            assert!(!x.placeable.as_ref().map(|h| h.durability.health).is_some_and(|v| v != 0), "{o}");
             assert!(x.interaction.interactive, "{o}");
         }
     }
@@ -2198,7 +2198,9 @@ mod get_max_health_tests {
     fn get_max_health_pops_one_object_and_pushes_one_int() {
         let (mut w, area) = world();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().insert_state(MAX_HEALTH, 9);
+        if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    h.durability.max_health = 9;
+}
         let run = |w: &mut World, top: Value| {
             let ops = vec![
                 Op::Const(Value::Int(5)),

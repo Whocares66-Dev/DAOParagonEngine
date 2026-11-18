@@ -799,7 +799,9 @@ fn set_max_health_0x0065a330_stores_a_placeables_maximum_and_leaves_its_health()
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().insert_state("health", 40);
+    if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    h.durability.health = 40;
+}
     for maximum in [70, 10, 0, -4] {
         call(&mut w, c, SET_MAX_HEALTH, &[O(p), I(maximum)]);
         assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(p)]), [I(maximum)]);
@@ -830,7 +832,7 @@ fn set_max_health_0x0065a330_does_nothing_to_an_object_that_is_no_creature_or_pl
         assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(o)]), [I(-1)], "{kind:?}");
         let o = w.get(o).unwrap();
         assert!(o.properties.is_empty(), "{kind:?}");
-        assert!(!o.state.contains_key(crate::world::objects::MAX_HEALTH), "{kind:?}");
+        assert!(!o.placeable.as_ref().map(|h| h.durability.max_health).is_some_and(|v| v != 0), "{kind:?}");
     }
 }
 
@@ -887,7 +889,9 @@ fn is_dead_and_get_health_agree() {
     assert_eq!(check(&mut w, c), 12);
     // A placeable: its health (none set, 0); a waypoint 1; an item -1; no object -1, not dead.
     assert_eq!(check(&mut w, p), 0);
-    w.get_mut(p).unwrap().insert_state("health", 30);
+    if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    h.durability.health = 30;
+}
     assert_eq!(check(&mut w, p), 30);
     assert_eq!(check(&mut w, wp), 1);
     assert_eq!(check(&mut w, item), -1);
@@ -944,7 +948,9 @@ fn get_health_of_other_kinds_is_their_slot() {
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(0)]);
     call(&mut w, c, SET_MAX_HEALTH, &[O(p), I(70)]);
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(0)]);
-    w.get_mut(p).unwrap().insert_state("health", 30);
+    if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    h.durability.health = 30;
+}
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(30)]);
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(wp)]), [I(1)]);
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(item)]), [I(-1)]);
@@ -1019,9 +1025,13 @@ fn is_dead_0x0065a3a0_of_a_placeable_is_its_health_at_or_below_0() {
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(1)]);
-    w.get_mut(p).unwrap().insert_state("health", 30);
+    if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    h.durability.health = 30;
+}
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(0)]);
-    w.get_mut(p).unwrap().insert_state("health", -2);
+    if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    h.durability.health = -2;
+}
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(1)]);
 }
 

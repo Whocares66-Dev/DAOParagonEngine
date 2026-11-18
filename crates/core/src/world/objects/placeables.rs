@@ -308,7 +308,9 @@ impl Functions<'_> {
         }
         self.lift_walk_patch_at_death(o, health); // CALL 0x0074DBA0 at 0x0074E91D
         if let Some(p) = self.game.world.get_mut(o) {
-            p.insert_state("health", health);
+            if let Some(h) = p.placeable.as_mut() {
+    h.durability.health = health;
+}
         }
     }
 

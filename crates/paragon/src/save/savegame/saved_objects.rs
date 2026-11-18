@@ -464,7 +464,9 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         }
         // Its health (+0x66C, as SetPlaceableHealth and damage leave it; the save's CurrentHealth): a gate bashed down
         // stays down after a load, not its template's again (#296).
-        o.insert_state("health", p.health as i32);
+        if let Some(h) = o.placeable.as_mut() {
+    h.durability.health = p.health as i32;
+}
         // The rest `CCPlaceable::LoadFromStruct` (0x0074FE30) reads: MaxHealth (+0x670), Rank (+0x6BC), TreasureCategory (+0x6C0)
         // and PickLock (+0x5E0), a lock changed since the template's staying so. The trap's detection and disarm difficulties
         // (+0x644, +0x648; 16260, 16261) too, where the record has them: else the template's stay.
@@ -478,7 +480,9 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     h.trap.checks.disarm = d;
 }
         }
-        o.insert_state("max_health", p.max_health as i32);
+        if let Some(h) = o.placeable.as_mut() {
+    h.durability.max_health = p.max_health as i32;
+}
         if let Some(h) = o.placeable.as_mut() {
     h.container.treasure_rank = p.rank;
 }

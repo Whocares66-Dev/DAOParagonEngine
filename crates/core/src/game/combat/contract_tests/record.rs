@@ -311,7 +311,9 @@ fn the_attack_target_is_put_back_to_none_when_gone_or_dead() {
             }
             Target::Placeable(health) => {
                 let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-                w.get_mut(p).unwrap().insert_state("health", health);
+                if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    h.durability.health = health;
+}
                 Some(p)
             }
             Target::Nobody => None,

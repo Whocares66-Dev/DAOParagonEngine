@@ -221,7 +221,7 @@ pub fn health_of(world: &World, object: u32) -> i32 {
     let Some(o) = world.get(object) else { return -1 };
     match o.kind {
         ObjectType::Creature => o.properties.current(crate::game::combat::HEALTH) as i32,
-        ObjectType::Placeable => o.state.get("health").copied().unwrap_or(0),
+        ObjectType::Placeable => o.placeable.as_ref().map(|h| h.durability.health).unwrap_or(0),
         ObjectType::Waypoint => 1,
         _ => -1,
     }

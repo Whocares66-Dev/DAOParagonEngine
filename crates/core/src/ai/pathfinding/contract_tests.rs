@@ -586,7 +586,9 @@ fn a_door_a_script_opens_is_open_to_the_next_question_in_the_same_step() {
     );
     let o = world.get_mut(door).unwrap();
     o.appearance = 1;
-    o.insert_state("health", 1);
+    if let Some(h) = o.placeable.as_mut() {
+    h.durability.health = 1;
+}
     world.add_object(door, area, crate::world::area_objects::Entry::Arrival);
     let walks = |w: &crate::world::World| w.walk_grid(area).unwrap().direct(a, b, Mover::default());
     assert!(!walks(&world), "shut as it is put down");

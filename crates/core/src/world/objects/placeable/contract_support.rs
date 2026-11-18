@@ -177,7 +177,9 @@ pub(crate) fn placeable(w: &mut World, area: u32, appearance: i32, state: i32) -
     let p = w.add(ObjectType::Placeable, "p", "p", area, crate::math::Vec3::ZERO);
     let o = w.get_mut(p).unwrap();
     o.appearance = appearance;
-    o.insert_state("health", 1);
+    if let Some(h) = o.placeable.as_mut() {
+    h.durability.health = 1;
+}
     o.placeable.as_mut().unwrap().load(state);
     p
 }
@@ -354,7 +356,9 @@ pub(crate) fn standing(w: &mut World, appearance: i32, state: i32) -> u32 {
     let o = object(w, p);
     o.appearance = appearance;
     o.active = true;
-    o.insert_state("health", 5);
+    if let Some(h) = o.placeable.as_mut() {
+    h.durability.health = 5;
+}
     o.placeable.as_mut().unwrap().load(state);
     p
 }
@@ -813,7 +817,9 @@ pub(crate) fn unplaced(w: &mut World, state: i32) -> u32 {
     let p = w.add(ObjectType::Placeable, "p", "p", OBJECT_INVALID, PATCHED_AT);
     let o = object(w, p);
     o.appearance = 1;
-    o.insert_state("health", 5);
+    if let Some(h) = o.placeable.as_mut() {
+    h.durability.health = 5;
+}
     o.placeable.as_mut().unwrap().load(state);
     p
 }

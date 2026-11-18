@@ -477,7 +477,9 @@ fn talk_stage(at: Vec3, placeable: Option<(f32, Vec3)>) -> (Stage, u32, u32) {
             let t = s.w.add(ObjectType::Placeable, "t", "t", area, at);
             let o = s.w.get_mut(t).unwrap();
             // Alive: a placeable's health is its own state.
-            o.insert_state("health", 10);
+            if let Some(h) = o.placeable.as_mut() {
+    h.durability.health = 10;
+}
             o.interaction_radius = radius;
             o.orientation = orientation;
             t
@@ -777,7 +779,9 @@ fn door_and_user() -> (World, u32, u32) {
     let mut w = World::default();
     let area = w.module();
     let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::new(0.0, 1.0, 0.0));
-    w.get_mut(door).unwrap().insert_state("health", 1);
+    if let Some(h) = w.get_mut(door).unwrap().placeable.as_mut() {
+    h.durability.health = 1;
+}
     let user = w.add(ObjectType::Creature, "user", "user", area, Vec3::ZERO);
     w.set_dead_for_test(user, false);
     (w, door, user)
@@ -843,7 +847,9 @@ fn a_use_fails_on_a_target_gone_dead_or_unseen() {
         other
     }
     fn a_dead_door(w: &mut World, door: u32, _: u32) -> u32 {
-        w.get_mut(door).unwrap().insert_state("health", 0);
+        if let Some(h) = w.get_mut(door).unwrap().placeable.as_mut() {
+    h.durability.health = 0;
+}
         door
     }
     fn a_dead_door_with_loot(w: &mut World, door: u32, user: u32) -> u32 {

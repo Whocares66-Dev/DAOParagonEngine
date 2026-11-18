@@ -19,7 +19,9 @@ fn alive() -> (World, u32) {
 #[test]
 fn a_placeables_health_is_kept_unclamped() {
     let (mut w, p) = alive();
-    object(&mut w, p).insert_state("max_health", 10);
+    if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    h.durability.max_health = 10;
+}
     for health in [50, 25] {
         call_with(
             &mut w,

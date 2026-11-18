@@ -735,7 +735,9 @@ fn placeable(w: &mut World) -> u32 {
     let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
     let o = w.get_mut(p).unwrap();
     o.script = "keeper".into();
-    o.insert_state("health", 10);
+    if let Some(h) = o.placeable.as_mut() {
+    h.durability.health = 10;
+}
     p
 }
 
