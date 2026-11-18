@@ -175,7 +175,7 @@ pub(crate) fn switch_modal_off(game: &mut Game<'_>, creature: u32, ability: i32)
     }
     let e = command_pending::modal_off(creature, ability);
     if let Err(error) = delivery::run_on_object(game, creature, e) {
-        game.print(format!("COMMAND_PENDING (modal {ability} off) of {creature}: {error}"));
+        game.note(format!("COMMAND_PENDING (modal {ability} off) of {creature}: {error}"));
     }
     // After the event: the blend tree off, queued when the creature has no command under way (0x0073C600 answering 0,
     // 0x006B9A75: a command queued and not begun is not counted), else applied at once.
