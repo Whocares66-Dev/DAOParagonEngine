@@ -57,10 +57,7 @@
 //! 4. PLACEABLE_COLLISION is raised from a per-frame overlap test with a baseline sample (`PlaceableCollisions`,
 //!    game/traps.rs, marked inferred) standing for the physics report's enter (0x007E96B0) and the once-a-frame byte
 //!    (+0x6CD, cleared in `AIUpdate` 0x0074D8C0). `trap.rs`'s open item 4 test states Paragon's side.
-//! 5. The state change writes the interactive byte directly (world/objects/placeable.rs) where the exe calls
-//!    `CCObject::SetObjectInteractive(0)` (0x0069BA70), which also ends the interactive marker; the requirements read
-//!    the byte only.
-//! 6. The state table is read by column name through the host's data (`placeable_row`), where the exe finds the action
+//! 5. The state table is read by column name through the host's data (`placeable_row`), where the exe finds the action
 //!    groups by position against BlockVis (0x00A3BBB0); the same for every shipped table.
 
 use super::contract_support::*;

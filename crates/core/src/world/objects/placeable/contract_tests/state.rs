@@ -225,6 +225,16 @@ fn a_state_with_no_action_clears_the_interactive_byte_and_one_with_an_action_lea
     assert!(interactive(&w, p));
 }
 
+/// When a placeable's state changes to one that offers no action, the placeable shall immediately end its interactive
+/// marker. [ForScript_SetPlaceableState 0x0074F9D0: CALL at 0x0074FBA1; CCObject::SetObjectInteractive 0x0069BA70]
+#[test]
+fn a_state_with_no_action_ends_the_interactive_marker() {
+    let (mut w, p, _) = stage(CHEST, CLOSED);
+    stale_marker(&mut w, p);
+    set_state(&mut w, p, DESTROYED);
+    assert_eq!(markers(&w, p), 0);
+}
+
 /// When a placeable's state changes, the placeable shall immediately make its two action labels again from the new
 /// state's actions, the enabled texts. [ForScript_SetPlaceableState 0x0074F9D0: 0x0074FBAA; RefreshActionLabels
 /// 0x0074C760]
