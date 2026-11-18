@@ -475,8 +475,12 @@ fn make_area_contents(
                 placeable.load(placed.state.max(0));
             }
             // The rooms it stands between (RoomIDs): a door's registration for the room visibility (rooms.rs).
-            o.insert_state(paragon_core::world::rooms::ROOM_1, placed.rooms.0);
-            o.insert_state(paragon_core::world::rooms::ROOM_2, placed.rooms.1);
+            if let Some(h) = o.placeable.as_mut() {
+    h.rooms.room_1 = placed.rooms.0;
+}
+            if let Some(h) = o.placeable.as_mut() {
+    h.rooms.room_2 = placed.rooms.1;
+}
             if bare {
                 o.insert_state(paragon_core::world::state::object::NO_MODEL, 1);
             }

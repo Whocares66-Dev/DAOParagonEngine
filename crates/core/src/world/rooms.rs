@@ -229,8 +229,8 @@ pub struct Door {
 /// [table + 0x20]`); it blocks while active and its state has BlockVis (0x0074BCC0). `blocks_in(appearance, state)` is that state's
 /// BlockVis, none past the table's last state (the app keeps each (appearance, state)'s from the install).
 pub fn door_of(o: &Object, mut blocks_in: impl FnMut(i32, i32) -> Option<bool>) -> Option<Door> {
-    let a = o.state.get(ROOM_1).copied().unwrap_or(-1);
-    let b = o.state.get(ROOM_2).copied().unwrap_or(-1);
+    let a = o.placeable.as_ref().map(|h| h.rooms.room_1).unwrap_or(-1);
+    let b = o.placeable.as_ref().map(|h| h.rooms.room_2).unwrap_or(-1);
     if (a == -1 && b == -1) || a == b || o.appearance <= 0 {
         return None;
     }

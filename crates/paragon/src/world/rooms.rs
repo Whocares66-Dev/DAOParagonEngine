@@ -191,9 +191,8 @@ pub(crate) fn update_rooms(
             continue;
         };
         let rooms = o
-            .state
-            .get(ROOM_1)
-            .zip(o.state.get(ROOM_2))
+            .placeable.as_ref().map(|h| h.rooms.room_1).as_ref()
+            .zip(o.placeable.as_ref().map(|h| h.rooms.room_2).as_ref())
             .map(|(&a, &b)| (a, b))
             .filter(|&(a, b)| a >= 0 && b >= 0 && a != b);
         if vis.unseen(rooms, || ground.room_of(&script.0, object.0)) {

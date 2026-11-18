@@ -4275,8 +4275,12 @@ mod tests {
         h.rooms = HashMap::from([(p, 4), (a, 7)]);
         let set = |h: &mut Host, one: i32, two: i32| {
             let o = h.w.get_mut(p).unwrap();
-            o.insert_state(ROOM_1, one);
-            o.insert_state(ROOM_2, two);
+            if let Some(h) = o.placeable.as_mut() {
+    h.rooms.room_1 = one;
+}
+            if let Some(h) = o.placeable.as_mut() {
+    h.rooms.room_2 = two;
+}
         };
         set(&mut h, 7, 3);
         assert!(is_within_camera_range(&h, p), "RoomID1");
@@ -4298,8 +4302,12 @@ mod tests {
         h.members = vec![a, b];
         h.rooms = HashMap::from([(a, 7)]);
         let o = h.w.get_mut(p).unwrap();
-        o.insert_state(ROOM_1, -1);
-        o.insert_state(ROOM_2, -1);
+        if let Some(h) = o.placeable.as_mut() {
+    h.rooms.room_1 = -1;
+}
+        if let Some(h) = o.placeable.as_mut() {
+    h.rooms.room_2 = -1;
+}
         assert!(!is_within_camera_range(&h, p));
     }
 
