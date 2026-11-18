@@ -8,11 +8,12 @@ use super::{
     boots_worn, columned, modifier, scale, scaling_boots, set_area_id, stat_define,
 };
 use crate::game::items::contract_tests::Tables;
-use crate::game::items::{BITM_BASE, ITEM_STATS, MATERIAL_RULES, MATERIAL_TYPES, TABLE_AREA_DATA, TS_MATERIAL};
+use crate::game::items::{BITM_BASE, MATERIAL_TYPES};
 use crate::math::Vec3;
 use crate::scripting::commands::names::{SCALE_EQUIPPED_ITEMS, SET_ITEM_MATERIAL_TYPE, UNEQUIP_ITEM};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value::{Int as I, Object as O};
+use crate::tables::{areadata, itemstats, materialrules, ts_material};
 use crate::world::state::object::ObjectType;
 
 /// How the tables differ from the test tables in a case of [`an_item_worn_gives_its_wearer_its_stats_by_the_tables_rules`].
@@ -37,16 +38,16 @@ impl Tweak {
             Tweak::Plain => {}
             Tweak::Speed => {
                 stat_define(d, 4, 30, "SPEED");
-                d.floats.insert((ITEM_STATS, "speed".into(), 1), 4.0);
-                d.floats.insert((ITEM_STATS, "speed".into(), 2), 9.0);
+                d.floats.insert((itemstats::ID, "speed".into(), 1), 4.0);
+                d.floats.insert((itemstats::ID, "speed".into(), 2), 9.0);
             }
             Tweak::Material70 => {
                 d.ints.insert((MATERIAL_TYPES, "material".into(), 70), 3);
-                d.floats.insert((MATERIAL_RULES, "armor".into(), 3), 2.0);
+                d.floats.insert((materialrules::ID, "armor".into(), 3), 2.0);
             }
-            Tweak::RulesRow0(factor) => _ = d.floats.insert((MATERIAL_RULES, "armor".into(), 0), factor),
-            Tweak::Leather(Some(factor)) => _ = d.floats.insert((MATERIAL_RULES, "armor".into(), 2), factor),
-            Tweak::Leather(None) => _ = d.floats.remove(&(MATERIAL_RULES, "armor".into(), 2)),
+            Tweak::RulesRow0(factor) => _ = d.floats.insert((materialrules::ID, "armor".into(), 0), factor),
+            Tweak::Leather(Some(factor)) => _ = d.floats.insert((materialrules::ID, "armor".into(), 2), factor),
+            Tweak::Leather(None) => _ = d.floats.remove(&(materialrules::ID, "armor".into(), 2)),
             Tweak::Unread => stat_define(d, 4, 31, "Nothing"),
         }
     }
@@ -132,7 +133,7 @@ fn the_stats_are_applied_in_the_defines_order_skipping_only_property_0() {
     let mut b = Bench::new();
     stat_define(&mut b.data, 4, 0, "Speed");
     stat_define(&mut b.data, 5, -2, "Speed");
-    b.data.floats.insert((ITEM_STATS, "speed".into(), 1), 3.0);
+    b.data.floats.insert((itemstats::ID, "speed".into(), 1), 3.0);
     let (c, boots) = boots_worn(&mut b, LEATHER);
     let applied = b.data(boots).applied.clone();
     assert!(
@@ -153,7 +154,7 @@ fn the_stats_are_applied_in_the_defines_order_skipping_only_property_0() {
 fn a_material_change_swaps_the_old_amount_for_the_new() {
     let mut b = Bench::new();
     b.data.ints.insert((MATERIAL_TYPES, "material".into(), 70), 3);
-    b.data.floats.insert((MATERIAL_RULES, "armor".into(), 3), 2.0);
+    b.data.floats.insert((materialrules::ID, "armor".into(), 3), 2.0);
     let (c, boots) = boots_worn(&mut b, LEATHER);
     b.call(c, SET_ITEM_MATERIAL_TYPE, &[O(boots), I(70)]);
     assert!((modifier(&b, c, ARMOUR).unwrap() - 1.5).abs() < 1e-6);
@@ -171,7 +172,7 @@ fn a_stat_that_takes_the_wearers_health_to_0_kills_it() {
     use crate::world::properties::{BASE, CURRENT};
     let mut b = Bench::new();
     stat_define(&mut b.data, 4, crate::game::combat::HEALTH, "Vitality");
-    b.data.floats.insert((ITEM_STATS, "vitality".into(), 1), -60.0);
+    b.data.floats.insert((itemstats::ID, "vitality".into(), 1), -60.0);
     let mut rows = Rows::new();
     rows.insert(
         crate::game::combat::HEALTH,
@@ -435,10 +436,8 @@ fn a_level_picks_the_column_of_the_equipped_items_material() {
         let mut b = Bench::new();
         b.data = columned();
         if let Some(target) = r.target {
-            b.data
-                .ints
-                .insert((TABLE_AREA_DATA, TARGET_LEVEL.into(), AREA_54), target);
-            b.data.ints.insert((TABLE_AREA_DATA, TARGET_LEVEL.into(), 0), target);
+            b.data.ints.insert((areadata::ID, TARGET_LEVEL.into(), AREA_54), target);
+            b.data.ints.insert((areadata::ID, TARGET_LEVEL.into(), 0), target);
         }
         let (c, boots) = scaling_boots(&mut b, BOOTS);
         if let Some(id) = r.area {
@@ -594,11 +593,21 @@ impl Differs {
             Differs::NoShowCell => _ = b.data.ints.remove(&(BITM_BASE, "showmaterial".into(), 1)),
             Differs::NoProgression => b.data(boots).material_progress = 0,
             Differs::OtherProgression => {
-                b.data.ints.insert((TS_MATERIAL, "material1".into(), 46), 90);
+                b.data.ints.insert((ts_material::ID, "material1".into(), 46), 90);
                 b.data(boots).material_progress = 46;
             }
-            Differs::ZeroCell => _ = b.data.ints.insert((TS_MATERIAL, "material1".into(), BOOTS_PROGRESS), 0),
-            Differs::UnreadCell => _ = b.data.ints.remove(&(TS_MATERIAL, "material1".into(), BOOTS_PROGRESS)),
+            Differs::ZeroCell => {
+                _ = b
+                    .data
+                    .ints
+                    .insert((ts_material::ID, "material1".into(), BOOTS_PROGRESS), 0)
+            }
+            Differs::UnreadCell => {
+                _ = b
+                    .data
+                    .ints
+                    .remove(&(ts_material::ID, "material1".into(), BOOTS_PROGRESS))
+            }
         }
     }
 }

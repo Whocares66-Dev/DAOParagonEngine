@@ -8,6 +8,7 @@ use crate::scripting::commands::names::{
     ADD_ITEM_PROPERTY, ADD_ITEM_SUB_ITEM, GET_ITEM_MATERIAL_PROGRESSION, GET_ITEM_MATERIAL_TYPE, REMOVE_ITEM_SUB_ITEM,
     SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE,
 };
+use crate::tables::{itemprps, materialrules};
 use crate::world::properties::MODIFIER;
 
 /// The material type the cost cases are made of, and the effect type of the passive rows of the robe's property (modify property).
@@ -43,9 +44,11 @@ fn rune_tables(b: &mut Bench) {
     b.data.ints.insert((MATERIAL_TYPES, "material".into(), LEATHER), 5);
     b.data
         .ints
-        .insert((MATERIAL_RULES, "runecount".into(), 5), TWO_SLOTS as i32);
-    b.data.floats.insert((MATERIAL_RULES, "costmultiplier".into(), 5), 3.0);
-    b.data.ints.insert((MATERIAL_RULES, "runecount".into(), 0), 1);
+        .insert((materialrules::ID, "runecount".into(), 5), TWO_SLOTS as i32);
+    b.data
+        .floats
+        .insert((materialrules::ID, "costmultiplier".into(), 5), 3.0);
+    b.data.ints.insert((materialrules::ID, "runecount".into(), 0), 1);
 }
 
 /// Who holds an item whose material a script sets.
@@ -108,7 +111,7 @@ fn a_material_set_on_an_unworn_item_changes_no_stats() {
     const ARMOUR_PROPERTY: i32 = 11;
     let mut b = bench();
     b.data.ints.insert((MATERIAL_TYPES, "material".into(), DOUBLING), 3);
-    b.data.floats.insert((MATERIAL_RULES, "armor".into(), 3), 2.0);
+    b.data.floats.insert((materialrules::ID, "armor".into(), 3), 2.0);
     let c = b.stranger();
     let boots = b.create("boots", c, 1);
     let armour = |b: &Bench| b.w.get(c).unwrap().properties.value(ARMOUR_PROPERTY, MODIFIER);
@@ -620,14 +623,23 @@ fn an_items_cost_is_its_base_cost_times_its_material_plus_its_properties() {
         let mut b = bench();
         b.data
             .ints
-            .insert((ITEM_PROPERTIES, "basecost".into(), PRICED), PRICED_COST);
+            .insert((itemprps::ID, "basecost".into(), PRICED), PRICED_COST);
         match rules {
             Rules::Row5 => {
                 b.data.ints.insert((MATERIAL_TYPES, "material".into(), COSTED), 5);
-                b.data.floats.insert((MATERIAL_RULES, "costmultiplier".into(), 5), 2.5);
-                b.data.floats.insert((MATERIAL_RULES, "costmultiplier".into(), 1), 7.0);
+                b.data
+                    .floats
+                    .insert((materialrules::ID, "costmultiplier".into(), 5), 2.5);
+                b.data
+                    .floats
+                    .insert((materialrules::ID, "costmultiplier".into(), 1), 7.0);
             }
-            Rules::NoRow => _ = b.data.floats.insert((MATERIAL_RULES, "costmultiplier".into(), 1), 3.0),
+            Rules::NoRow => {
+                _ = b
+                    .data
+                    .floats
+                    .insert((materialrules::ID, "costmultiplier".into(), 1), 3.0)
+            }
             Rules::NoMultiplier => _ = b.data.ints.insert((MATERIAL_TYPES, "material".into(), COSTED), 5),
         }
         let item = stock.made(&mut b);
@@ -668,7 +680,7 @@ fn an_items_runes_add_their_own_cost_after_the_rest() {
         let mut b = bench();
         b.data
             .ints
-            .insert((ITEM_PROPERTIES, "basecost".into(), PRICED), PRICED_COST);
+            .insert((itemprps::ID, "basecost".into(), PRICED), PRICED_COST);
         let worth = b.item_of(RUNE_BASE);
         b.data(worth).value = RUNE_WORTH;
         let gone = b.item_of(RUNE_BASE);
@@ -728,8 +740,8 @@ fn an_items_cost_matches_the_games_own_figures() {
         b.data.ints.insert((MATERIAL_TYPES, "material".into(), COSTED), 5);
         b.data
             .floats
-            .insert((MATERIAL_RULES, "costmultiplier".into(), 5), multiplier);
-        b.data.ints.insert((ITEM_PROPERTIES, "basecost".into(), PRICED), cost);
+            .insert((materialrules::ID, "costmultiplier".into(), 5), multiplier);
+        b.data.ints.insert((itemprps::ID, "basecost".into(), PRICED), cost);
         let item = b.item_of(if ammunition { ARROWS_BASE } else { LONGSWORD });
         let d = b.data(item);
         (d.base_cost, d.material, d.props.properties, d.props.powers) = (base_cost, COSTED, vec![PRICED], vec![power]);
@@ -748,13 +760,13 @@ fn a_cost_is_counted_again_by_a_material_and_not_by_a_property_or_a_stack() {
     const ADDED: i32 = 4001;
     const ADDED_COST: i32 = 1000;
     let mut b = bench();
-    b.data.floats.insert((MATERIAL_RULES, "costmultiplier".into(), 2), 1.5);
+    b.data
+        .floats
+        .insert((materialrules::ID, "costmultiplier".into(), 2), 1.5);
     b.data
         .ints
-        .insert((ITEM_PROPERTIES, "basecost".into(), PRICED_ONE), PRICED_ONE_COST);
-    b.data
-        .ints
-        .insert((ITEM_PROPERTIES, "basecost".into(), ADDED), ADDED_COST);
+        .insert((itemprps::ID, "basecost".into(), PRICED_ONE), PRICED_ONE_COST);
+    b.data.ints.insert((itemprps::ID, "basecost".into(), ADDED), ADDED_COST);
     b.data.items.insert(
         "priced".into(),
         ItemTemplate {

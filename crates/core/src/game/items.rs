@@ -74,16 +74,10 @@ pub const SLOT_INVALID: i32 = 255;
 /// The slots each weapon set has its own of (the rest are the creature's whatever the set).
 const WEAPON_SLOTS: [i32; 3] = [SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO];
 
-/// The ids of the tables items read, by the names other areas and the tests know them: each is its declaration's
+/// The ids of bitm_base and materialtypes by the names other areas know them: each is its declaration's
 /// ([`crate::tables`]).
 pub(crate) use crate::tables::bitm_base::ID as BITM_BASE;
 pub use crate::tables::materialtypes::ID as MATERIAL_TYPES;
-#[cfg(test)]
-pub(crate) use crate::tables::{
-    apr_base::ID as TABLE_APPEARANCE, areadata::ID as TABLE_AREA_DATA, itemprps::ID as ITEM_PROPERTIES,
-    itemstatdefines::ID as ITEM_STAT_DEFINES, itemstats::ID as ITEM_STATS, materialrules::ID as MATERIAL_RULES,
-    ts_material::ID as TS_MATERIAL,
-};
 
 /// `GUIInventory::HandleMessage_ClearNewlyAcquiredFlagMessage` (0x00731B70): the item's NewlyAcquired off (0x00731BC3), and,
 /// where it is in one of the party inventory's two lists, the same of every item of that list with the same

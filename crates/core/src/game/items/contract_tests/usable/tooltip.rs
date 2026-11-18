@@ -3,9 +3,9 @@
 
 use super::*;
 use crate::game::abilities::held::AbilityType;
-use crate::game::items::ITEM_PROPERTIES;
 use crate::game::items::can_use::{CANNOT_EQUIP_ON_CREATURE, RequirementsCreature, get_item_requirements};
 use crate::gui::views::{ItemView, Member};
+use crate::tables::itemprps;
 
 /// The item the movie names.
 fn item(base_item: i32, properties: &[i32], slots: i32) -> ItemView {
@@ -196,7 +196,7 @@ fn each_restriction_is_a_line_with_its_scripts_answer() {
 #[test]
 fn without_the_itemprps_table_no_restriction_is_listed() {
     let mut d = sheets();
-    d.rows.remove(&ITEM_PROPERTIES);
+    d.rows.remove(&itemprps::ID);
     let staff = item(PLAIN_BASE, &[RESTRICTION_PROPERTY, 501], 0x10);
     assert_eq!(answer(&d, &staff, None), "");
     let dog = member("dog", &[]);

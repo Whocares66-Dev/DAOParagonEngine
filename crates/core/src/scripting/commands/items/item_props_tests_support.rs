@@ -3,7 +3,6 @@
 pub(crate) mod tests {
 
     use crate::game::effects::{DURATION_EQUIPPED, EffectData};
-    use crate::game::items::ITEM_PROPERTIES;
     use crate::game::items::item_props::{IP_ON_HIT, IP_PASSIVE};
     use crate::math::Vec3;
     use crate::scripting::commands::Functions;
@@ -11,6 +10,7 @@ pub(crate) mod tests {
     use crate::scripting::machine::Host;
     use crate::scripting::machine::Machine;
     use crate::scripting::value::Value;
+    use crate::tables::itemprps;
     use crate::world::World;
     use crate::world::game::Data;
     use crate::world::state::object::ObjectType;
@@ -25,14 +25,14 @@ pub(crate) mod tests {
     impl Data for Tables {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             match (table, column, row) {
-                (ITEM_PROPERTIES, "IPType", 10 | 11 | 13) => Some(IP_ON_HIT),
-                (ITEM_PROPERTIES, "IPType", 12) => Some(IP_PASSIVE),
-                (ITEM_PROPERTIES, "VFX", 10) => Some(5000),
-                (ITEM_PROPERTIES, "VFX", 11) => Some(5001),
-                (ITEM_PROPERTIES, "VFX", 12) => Some(5002),
-                (ITEM_PROPERTIES, "IPType", 14) => Some(IP_PASSIVE),
-                (ITEM_PROPERTIES, "Effect", 14) => Some(MODIFY_PROPERTY),
-                (ITEM_PROPERTIES, "Int0", 14) => Some(3),
+                (itemprps::ID, "IPType", 10 | 11 | 13) => Some(IP_ON_HIT),
+                (itemprps::ID, "IPType", 12) => Some(IP_PASSIVE),
+                (itemprps::ID, "VFX", 10) => Some(5000),
+                (itemprps::ID, "VFX", 11) => Some(5001),
+                (itemprps::ID, "VFX", 12) => Some(5002),
+                (itemprps::ID, "IPType", 14) => Some(IP_PASSIVE),
+                (itemprps::ID, "Effect", 14) => Some(MODIFY_PROPERTY),
+                (itemprps::ID, "Int0", 14) => Some(3),
                 _ => None,
             }
         }

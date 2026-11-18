@@ -10,14 +10,15 @@
 //! a test that states Paragon's own side of an open item names it by its number there (E2, I2, ...).
 
 use super::{BOLTS, Bench, Tables};
+use crate::game::items::TemplateItem;
 use crate::game::items::saved::{Holding, SavedItem};
-use crate::game::items::{ITEM_STAT_DEFINES, TS_MATERIAL, TemplateItem};
 use crate::scripting::commands::names::{
     GET_CURRENT_EVENT, GET_EVENT_TYPE, INT_TO_STRING, IS_OBJECT_VALID, PRINT_STRING, SCALE_EQUIPPED_ITEMS,
 };
 use crate::scripting::machine::Op;
 use crate::scripting::value::Value;
 use crate::scripting::value::Value::{Int as I, Object as O};
+use crate::tables::{itemstatdefines, ts_material};
 use crate::world::properties::MODIFIER;
 use crate::world::state::object::WEAPON_SET;
 
@@ -157,17 +158,19 @@ fn boots_worn(b: &mut Bench, material: i32) -> (u32, u32) {
 /// Defines itemstatdefines row `row` as the creature property `property`, named `label`.
 fn stat_define(data: &mut Tables, row: i32, property: i32, label: &str) {
     data.ints
-        .insert((ITEM_STAT_DEFINES, "creatureprop".into(), row), property);
+        .insert((itemstatdefines::ID, "creatureprop".into(), row), property);
     data.strings
-        .insert((ITEM_STAT_DEFINES, "label".into(), row), label.into());
+        .insert((itemstatdefines::ID, "label".into(), row), label.into());
 }
 
 /// Tables with ts_material's row 45 giving column k (Material<k>) the material type 100 + k.
 fn columned() -> Tables {
     let mut data = Tables::new();
     for k in 1..=8 {
-        data.ints
-            .insert((TS_MATERIAL, format!("material{k}"), BOOTS_PROGRESS), COLUMN_BASE + k);
+        data.ints.insert(
+            (ts_material::ID, format!("material{k}"), BOOTS_PROGRESS),
+            COLUMN_BASE + k,
+        );
     }
     data
 }

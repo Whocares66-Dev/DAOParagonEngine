@@ -11,14 +11,13 @@
 //! The components (a closed list), what is lodged here and the open list are the head's (items/contract_tests.rs);
 //! a test that states Paragon's own side of an open item names it by its number there (E2, I2, ...).
 
+use crate::tables::materialrules;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::Bench;
 use super::Tables;
-use crate::game::items::{
-    BITM_BASE, ITEM_PROPERTIES, ItemData, ItemTemplate, MATERIAL_RULES, MATERIAL_TYPES, TemplateItem,
-};
+use crate::game::items::{BITM_BASE, ItemData, ItemTemplate, MATERIAL_TYPES, TemplateItem};
 use crate::math::Vec3;
 use crate::scripting::commands::names::{CREATE_ITEM_ON_OBJECT, GET_ITEM_VALUE};
 use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
@@ -100,12 +99,13 @@ fn bench() -> Bench {
         .ints
         .insert((MATERIAL_TYPES, "material".into(), PLAIN_MATERIAL), PLAIN_RULE);
     b.data.ints.insert(
-        (MATERIAL_RULES, "runecount".into(), PLAIN_RULE),
+        (materialrules::ID, "runecount".into(), PLAIN_RULE),
         PLAIN_RUNE_SLOTS as i32,
     );
-    b.data
-        .floats
-        .insert((MATERIAL_RULES, "costmultiplier".into(), PLAIN_RULE), PLAIN_MULTIPLIER);
+    b.data.floats.insert(
+        (materialrules::ID, "costmultiplier".into(), PLAIN_RULE),
+        PLAIN_MULTIPLIER,
+    );
     b
 }
 

@@ -2,8 +2,9 @@
 //! and the inventory size a base item gives (`CItem::GetInventorySize` 0x00A66570).
 
 use super::*;
-use crate::game::items::{ITEM_STAT_DEFINES, ITEM_STATS, get_inventory_size};
+use crate::game::items::get_inventory_size;
 use crate::scripting::commands::names::GET_ITEM_STAT;
+use crate::tables::{itemstatdefines, itemstats, materialrules};
 
 /// The base item row the stat cases give their item, the stat row they define, and the column it names.
 const STAT_BASE: i32 = 400;
@@ -38,21 +39,21 @@ impl Tweak {
         };
         if !matches!(self, Tweak::NoLabel) {
             d.strings
-                .insert((ITEM_STAT_DEFINES, "label".into(), STAT), label.into());
+                .insert((itemstatdefines::ID, "label".into(), STAT), label.into());
         }
         d.ints.insert((MATERIAL_TYPES, "material".into(), RULED), RULE);
         d.ints.insert((MATERIAL_TYPES, "material".into(), RULE_ZERO), 0);
         match *self {
-            Tweak::MixedCase => _ = d.floats.insert((ITEM_STATS, "attackbonus".into(), STAT_BASE), 7.0),
-            Tweak::NoCell => _ = d.floats.insert((ITEM_STATS, "attack".into(), STAT_BASE + 1), CELL),
+            Tweak::MixedCase => _ = d.floats.insert((itemstats::ID, "attackbonus".into(), STAT_BASE), 7.0),
+            Tweak::NoCell => _ = d.floats.insert((itemstats::ID, "attack".into(), STAT_BASE + 1), CELL),
             _ => {
-                d.floats.insert((ITEM_STATS, "attack".into(), STAT_BASE), CELL);
-                d.floats.insert((ITEM_STATS, "defense".into(), STAT_BASE), 99.0);
+                d.floats.insert((itemstats::ID, "attack".into(), STAT_BASE), CELL);
+                d.floats.insert((itemstats::ID, "defense".into(), STAT_BASE), 99.0);
             }
         }
         if let Tweak::Rule(row, factor) = *self {
-            d.floats.insert((MATERIAL_RULES, "attack".into(), row), factor);
-            d.floats.insert((MATERIAL_RULES, "defense".into(), row), 3.0);
+            d.floats.insert((materialrules::ID, "attack".into(), row), factor);
+            d.floats.insert((materialrules::ID, "defense".into(), row), 3.0);
         }
     }
 }

@@ -9,6 +9,7 @@
 //! The interface's questions (the requirement lines of a tooltip, the movie's can-use question) are lodged here, the
 //! interface's at its rollout.
 
+use crate::tables::{itemprps, materialrules};
 use std::collections::HashMap;
 
 use super::*;
@@ -193,7 +194,7 @@ fn set_ignore_global(sheets: &mut Sheets, value: f32) {
 /// cell holds [`IGNORES`]. Material 7 is of the rule 3, whose first mod adds 2 to either requirement.
 fn sheets() -> Sheets {
     use crate::game::items::can_use::{REQUIRES, RESTRICTION};
-    use crate::game::items::{BITM_BASE, ITEM_PROPERTIES, MATERIAL_RULES, MATERIAL_TYPES};
+    use crate::game::items::{BITM_BASE, MATERIAL_TYPES};
     use crate::tables::properties::ID as PROPERTIES;
     /// The hashes `GuiFSCommand::GetItemRequirements` (0x00715440) pushes, which some cells below are given by:
     /// properties' NameLowerStrID (0x007156BB) and Stat (0x007156EE), itemprps' IPType (0x00715937), NameStrID
@@ -212,8 +213,8 @@ fn sheets() -> Sheets {
     s.floats
         .insert((BITM_BASE, "ReqProp2Val", DEMANDING_BASE), DEXTERITY_ASKED);
     s.ints.insert((MATERIAL_TYPES, "Material", 7), 3);
-    s.floats.insert((MATERIAL_RULES, "ReqProp1Mod", 3), 2.0);
-    s.floats.insert((MATERIAL_RULES, "ReqProp2Mod", 3), 100.0);
+    s.floats.insert((materialrules::ID, "ReqProp1Mod", 3), 2.0);
+    s.floats.insert((materialrules::ID, "ReqProp2Mod", 3), 100.0);
     // The property of a row is the row's index (`LoadDefinitions` 0x007964F0), so the rows run from 0.
     s.rows.insert(PROPERTIES, (0..=MAGIC).collect());
     s.hashed_ints.insert((PROPERTIES, PROPERTY_NAME, STRENGTH), 100);
@@ -221,30 +222,27 @@ fn sheets() -> Sheets {
     s.hashed_strings
         .insert((PROPERTIES, PROPERTY_LABEL, DEXTERITY), "Dex".into());
     s.rows
-        .insert(ITEM_PROPERTIES, vec![RESTRICTION_PROPERTY, 501, NOT_A_RESTRICTION]);
+        .insert(itemprps::ID, vec![RESTRICTION_PROPERTY, 501, NOT_A_RESTRICTION]);
     for (property, kind) in [
         (RESTRICTION_PROPERTY, RESTRICTION),
         (501, RESTRICTION),
         (NOT_A_RESTRICTION, 1),
     ] {
-        s.hashed_ints
-            .insert((ITEM_PROPERTIES, ITEM_PROPERTY_TYPE, property), kind);
+        s.hashed_ints.insert((itemprps::ID, ITEM_PROPERTY_TYPE, property), kind);
     }
     s.ints
-        .insert((ITEM_PROPERTIES, "IPType", RESTRICTION_PROPERTY), RESTRICTION);
-    s.ints.insert((ITEM_PROPERTIES, "IPType", NOT_A_RESTRICTION), 1);
+        .insert((itemprps::ID, "IPType", RESTRICTION_PROPERTY), RESTRICTION);
+    s.ints.insert((itemprps::ID, "IPType", NOT_A_RESTRICTION), 1);
     s.strings.insert(
-        (ITEM_PROPERTIES, "ConditionScript", RESTRICTION_PROPERTY),
+        (itemprps::ID, "ConditionScript", RESTRICTION_PROPERTY),
         "cond_500".into(),
     );
-    s.strings.insert(
-        (ITEM_PROPERTIES, "ConditionScript", NOT_A_RESTRICTION),
-        "cond_502".into(),
-    );
+    s.strings
+        .insert((itemprps::ID, "ConditionScript", NOT_A_RESTRICTION), "cond_502".into());
     s.hashed_ints
-        .insert((ITEM_PROPERTIES, ITEM_PROPERTY_NAME, RESTRICTION_PROPERTY), 200);
+        .insert((itemprps::ID, ITEM_PROPERTY_NAME, RESTRICTION_PROPERTY), 200);
     s.hashed_strings
-        .insert((ITEM_PROPERTIES, ITEM_PROPERTY_LABEL, 501), "Lbl".into());
+        .insert((itemprps::ID, ITEM_PROPERTY_LABEL, 501), "Lbl".into());
     s.rows.insert(EQUIPMENT_LAYOUT, vec![0, 1]);
     s.strings.insert((EQUIPMENT_LAYOUT, "Tag", 0), "DEFAULT".into());
     s.strings.insert((EQUIPMENT_LAYOUT, "Tag", 1), "dog".into());

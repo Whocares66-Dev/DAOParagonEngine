@@ -12,6 +12,7 @@ use crate::scripting::commands::names::{
     UNEQUIP_ITEM,
 };
 use crate::scripting::events::{EventData, Queued};
+use crate::tables::itemprps;
 use std::collections::BTreeMap;
 
 /// The effect type itemprps' `Effect` gives the passive rows of the cases (modify property).
@@ -37,33 +38,33 @@ const STALE: i32 = 100;
 fn property_rows(b: &mut Bench) {
     let d = &mut b.data;
     for (row, ip) in [(10, 2), (11, 2), (13, 2), (12, 1), (14, 1)] {
-        d.ints.insert((ITEM_PROPERTIES, "iptype".into(), row), ip);
+        d.ints.insert((itemprps::ID, "iptype".into(), row), ip);
     }
     for (row, vfx) in [(10, ON_HIT_VFX), (11, STRONGER_VFX), (12, 5002)] {
-        d.ints.insert((ITEM_PROPERTIES, "vfx".into(), row), vfx);
+        d.ints.insert((itemprps::ID, "vfx".into(), row), vfx);
     }
-    d.ints.insert((ITEM_PROPERTIES, "effect".into(), 14), MODIFY_PROPERTY);
-    d.ints.insert((ITEM_PROPERTIES, "int0".into(), 14), 3);
+    d.ints.insert((itemprps::ID, "effect".into(), 14), MODIFY_PROPERTY);
+    d.ints.insert((itemprps::ID, "int0".into(), 14), 3);
     for row in [20, 21, 22, 23, 26] {
-        d.ints.insert((ITEM_PROPERTIES, "iptype".into(), row), IP_PASSIVE);
+        d.ints.insert((itemprps::ID, "iptype".into(), row), IP_PASSIVE);
     }
-    d.ints.insert((ITEM_PROPERTIES, "iptype".into(), 24), IP_ON_HIT);
-    d.ints.insert((ITEM_PROPERTIES, "iptype".into(), 25), 3);
+    d.ints.insert((itemprps::ID, "iptype".into(), 24), IP_ON_HIT);
+    d.ints.insert((itemprps::ID, "iptype".into(), 25), 3);
     for row in [20, 21, 22, 24, 25, 26] {
-        d.ints.insert((ITEM_PROPERTIES, "effect".into(), row), MODIFY_PROPERTY);
+        d.ints.insert((itemprps::ID, "effect".into(), row), MODIFY_PROPERTY);
     }
-    d.ints.insert((ITEM_PROPERTIES, "int0".into(), FULL_ROW), 3);
-    d.ints.insert((ITEM_PROPERTIES, "int1".into(), FULL_ROW), 4);
+    d.ints.insert((itemprps::ID, "int0".into(), FULL_ROW), 3);
+    d.ints.insert((itemprps::ID, "int1".into(), FULL_ROW), 4);
     for (row, vfx) in [(20, 6000), (23, 6001), (24, 6002), (25, 6003)] {
-        d.ints.insert((ITEM_PROPERTIES, "vfx".into(), row), vfx);
+        d.ints.insert((itemprps::ID, "vfx".into(), row), vfx);
     }
     for row in [20, 21, 22] {
-        d.floats.insert((ITEM_PROPERTIES, "float0".into(), row), 1.5);
-        d.floats.insert((ITEM_PROPERTIES, "float1".into(), row), 2.0);
+        d.floats.insert((itemprps::ID, "float0".into(), row), 1.5);
+        d.floats.insert((itemprps::ID, "float1".into(), row), 2.0);
     }
     for (row, name) in [(20, "Float1"), (21, "FLOAT0"), (22, "power"), (26, "float0")] {
         d.strings
-            .insert((ITEM_PROPERTIES, "scalingvector".into(), row), name.into());
+            .insert((itemprps::ID, "scalingvector".into(), row), name.into());
     }
     d.ints.insert((BITM_BASE, "equippableslots".into(), SUPPRESSING), 1);
     d.ints.insert((BITM_BASE, "suppresspropertyvfx".into(), SUPPRESSING), 1);

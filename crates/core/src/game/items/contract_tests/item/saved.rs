@@ -6,6 +6,7 @@ use crate::game::items::runes::RUNE_ENABLED;
 use crate::game::items::saved::{Holding, SavedInventory, SavedItem, saved_property_vfx, saved_subitems, tag_of};
 use crate::game::items::{EVENT_INVENTORY_ADDED, ItemProps};
 use crate::game::store::StoreMark;
+use crate::tables::materialrules;
 use crate::world::state::script_variables::Locals;
 
 /// A saved item of the template `resref`, a stack of 1 and no other field.
@@ -627,7 +628,7 @@ fn a_loaded_items_property_lists_and_visuals_are_restored_together() {
 fn a_loaded_item_holds_its_saved_runes_in_their_slots_after_its_material_sized_them() {
     let mut b = bench();
     b.data.ints.insert((BITM_BASE, "runecount".into(), LONGSWORD), 0);
-    b.data.ints.insert((MATERIAL_RULES, "runecount".into(), 2), 2);
+    b.data.ints.insert((materialrules::ID, "runecount".into(), 2), 2);
     let mut locals = Locals::default();
     locals.ints.insert(RUNE_ENABLED.into(), 1);
     b.data.items.insert(

@@ -2,8 +2,8 @@
 //! interface's question, and who hears the event.
 
 use super::*;
-use crate::game::items::ITEM_PROPERTIES;
 use crate::scripting::commands::names::SET_CAN_USE_ITEM;
+use crate::tables::itemprps;
 
 /// What a restriction's script is, or is not.
 #[derive(Clone, Copy)]
@@ -41,7 +41,7 @@ const RESTRICTED: [Restricted; 7] = [
 ];
 
 /// The cell of itemprps that names the restriction's script in [`sheets`]: table, column, row.
-const CONDITION_SCRIPT_CELL: (i32, &str, i32) = (ITEM_PROPERTIES, "ConditionScript", RESTRICTION_PROPERTY);
+const CONDITION_SCRIPT_CELL: (i32, &str, i32) = (itemprps::ID, "ConditionScript", RESTRICTION_PROPERTY);
 /// A can-use flag a script left behind, which the question clears.
 const STALE_FLAG: i32 = 1;
 

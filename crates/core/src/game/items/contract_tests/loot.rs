@@ -5,6 +5,7 @@
 //! `Inventory` makes of what arrives (`Inventory::Add` 0x00740950, `Inventory::Remove` 0x00740300) and how a location
 //! merges it (`CCItem::CanStack` 0x00755CB0, `ItemLocation::Add` 0x00762240).
 
+use crate::tables::apr_base;
 use std::sync::Arc;
 
 use super::Bench;
@@ -79,7 +80,7 @@ impl Data for Tables {
         None
     }
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-        (table == crate::game::items::TABLE_APPEARANCE && column == "CorpseModel" && row == COIN_BAG_APPEARANCE)
+        (table == apr_base::ID && column == "CorpseModel" && row == COIN_BAG_APPEARANCE)
             .then(|| COIN_BAG_MODEL.to_owned())
     }
     /// A body bag's controller: state 0 offers Action0 (a use), state 1 none.

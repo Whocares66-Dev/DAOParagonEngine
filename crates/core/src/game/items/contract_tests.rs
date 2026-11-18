@@ -190,13 +190,13 @@
 //!     property's visual off (the effect is protected, duration type 4), so no script, player or save reaches that
 //!     half; it is the effects area's (`SEffectsHolder::RemoveEffect`) and is not stated here.
 
+use crate::tables::{apr_base, areadata, itemstatdefines, itemstats, materialrules, ts_material};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::saved::{Holding, SavedItem};
 use super::{
-    BITM_BASE, DELIVER_NOW, ITEM_STAT_DEFINES, ITEM_STATS, ItemData, ItemTemplate, MATERIAL_RULES, MATERIAL_TYPES,
-    NO_EVENTS, TABLE_APPEARANCE, TABLE_AREA_DATA, TS_MATERIAL, TemplateItem, TemplateItems,
+    BITM_BASE, DELIVER_NOW, ItemData, ItemTemplate, MATERIAL_TYPES, NO_EVENTS, TemplateItem, TemplateItems,
 };
 use crate::game::store::load as store_load;
 use crate::game::store::{StoreFields, StoreStock, StoreTemplate};
@@ -292,35 +292,34 @@ impl Tables {
         // apr_base's CombatModelTree: appearance 0 a humanoid's (as 1 to 3 have it), 4 a
         // dragon's.
         t.strings.insert(
-            (TABLE_APPEARANCE, "combatmodeltree".into(), 0),
+            (apr_base::ID, "combatmodeltree".into(), 0),
             "combat_humanoid.anb".into(),
         );
-        t.strings.insert(
-            (TABLE_APPEARANCE, "combatmodeltree".into(), 4),
-            "c_dragona_cbt.anb".into(),
-        );
+        t.strings
+            .insert((apr_base::ID, "combatmodeltree".into(), 4), "c_dragona_cbt.anb".into());
         int(MATERIAL_TYPES, "Material", 82, 0);
         // TS_Material: progression 45 (all leather, cut down) is material type 82 at column 1,
         // 60 at columns 2, 3 and 8.
-        int(TS_MATERIAL, "Material1", 45, 82);
-        int(TS_MATERIAL, "Material2", 45, 60);
-        int(TS_MATERIAL, "Material3", 45, 60);
+        int(ts_material::ID, "Material1", 45, 82);
+        int(ts_material::ID, "Material2", 45, 60);
+        int(ts_material::ID, "Material3", 45, 60);
         // bitm_base's ShowMaterial: boots show theirs; areadata 54's TargetLevel 7.
         int(BITM_BASE, "ShowMaterial", 1, 1);
-        int(TABLE_AREA_DATA, "TargetLevel", 54, 7);
-        int(TS_MATERIAL, "Material8", 45, 60);
+        int(areadata::ID, "TargetLevel", 54, 7);
+        int(ts_material::ID, "Material8", 45, 60);
         for (id, label, property) in [(1, "Armor", 11), (2, "Damage", 0), (3, "Defense", 10)] {
-            int(ITEM_STAT_DEFINES, "CreatureProp", id, property);
-            t.strings.insert((ITEM_STAT_DEFINES, "label".into(), id), label.into());
+            int(itemstatdefines::ID, "CreatureProp", id, property);
+            t.strings
+                .insert((itemstatdefines::ID, "label".into(), id), label.into());
         }
         let mut float = |table, column: &str, row, v| _ = t.floats.insert((table, column.to_ascii_lowercase(), row), v);
         float(BITM_BASE, "CombatRating", 2, 2.0);
-        float(ITEM_STATS, "Armor", 1, 0.75);
-        float(ITEM_STATS, "Damage", 2, 7.0);
-        float(ITEM_STATS, "Defense", 6, 5.0);
-        float(MATERIAL_RULES, "Armor", 2, 1.2);
-        float(MATERIAL_RULES, "Damage", 2, 1.1);
-        float(MATERIAL_RULES, "Defense", 2, 0.0);
+        float(itemstats::ID, "Armor", 1, 0.75);
+        float(itemstats::ID, "Damage", 2, 7.0);
+        float(itemstats::ID, "Defense", 6, 5.0);
+        float(materialrules::ID, "Armor", 2, 1.2);
+        float(materialrules::ID, "Damage", 2, 1.1);
+        float(materialrules::ID, "Defense", 2, 0.0);
         float(BITM_BASE, "CombatRating", 2, 2.0);
         // A shortbow's Range, and a melee weapon's (a greatsword, which does not make it ranged).
         float(BITM_BASE, "Range", 19, 45.0);
