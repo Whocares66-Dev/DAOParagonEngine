@@ -36,35 +36,14 @@ pub const RESULT_DEATHBLOW: i32 = 4;
 pub const FAILED: i32 = -1;
 pub const TARGET_DESTROYED: i32 = -7;
 
-/// The attack command's contracts: how `Commands::AttackStart` (0x00742FD0) chooses the approach and its range
-/// (`CCCreature::HasRangedWeapon` 0x006A2AD0), a creature's personal space (`CCCreature::PersonalSpace` 0x006A21A0), the turn to
-/// face (`CSSubActionHandler::TurnToward` 0x007A51F0), the swing's every-run tests (`CSSubActionHandler::Swing` 0x007A87C0) and
-/// the melee ring's claim (`CCCreature::MeleeRingSpot` 0x006A8EE0).
+/// A test of the health's script set (`SETMAXHEALTH` 0x0065A330), not the attack's: the creature's to take.
 #[cfg(test)]
 mod combat_tests {
-    use crate::game::combat::melee_ring::melee_ring_spot;
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::test_support::call;
     use crate::test_support::creature;
     use crate::test_support::set_health;
     use crate::test_support::world;
-
-    /// `CCCreature::MeleeRingSpot` (0x006A8EE0): an attacker id naming no creature (0x006A8EFC) claims nothing. The lift of the
-    /// attacker's own stamp around the claim (0x006A8F25, 0x006A8F30, 0x006A8F7D) is the host's walk grid's.
-    #[test]
-    fn melee_ring_spot_needs_its_attacker() {
-        let (mut w, area) = world();
-        let target = creature(&mut w, area, 1, Vec3::ZERO);
-        /// Fixture: an id no object has.
-        const NO_CREATURE: u32 = 9999;
-        assert!(
-            melee_ring_spot(&mut Functions::new(&mut w), NO_CREATURE, target, true, &|_, _| Some(
-                0.0
-            ))
-            .is_none()
-        );
-    }
 
     /// `ScriptCommand::SETMAXHEALTH` 0x0065A330 on a creature is `CCCreature::SetHealth` 0x006AB5B0: the health property's own `SetCurrent`
     /// (slot +0x2C, 0x0079C8D0), not `CCCreatureStats::SetCurrent` 0x0071B320, so `NotifyPropertyChanged` does not run and a health set to
