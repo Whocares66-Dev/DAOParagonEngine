@@ -539,27 +539,17 @@ impl DialogueMode {
         }
     }
 
-    /// A dialogue stopped for a load (an area transition, a saved game's load): the mode marked finished and left now,
-    /// its participants given back inside the leave and no end action run; a conversation that had ended and waits for
-    /// the leave is deleted there with its end action.
+    /// A conversation let go with the world it plays in (the start menu's start-over): its participants given back and no
+    /// end action run; one that had ended and waits for the leave is deleted with its end action. No mode is switched:
+    /// the world is about to be made again. A load never meets one: it is a request the controller takes only once the
+    /// dialogue mode has finished and its leave deleted the conversation.
     pub fn stop(&mut self, world: &mut World, scripts: &mut dyn Scripts, files: &dyn Files) {
+        let mut talk = Talk { world, scripts, files };
         if let Some(mut conversation) = self.conversation.take() {
             self.screen.reset();
-            world.leave_dialogue_with(|w| {
-                conversation.let_go(&mut Talk {
-                    world: w,
-                    scripts,
-                    files,
-                })
-            });
+            conversation.let_go(&mut talk);
         } else if let Some(conversation) = self.ended.take() {
-            world.leave_dialogue_with(|w| {
-                conversation.end(&mut Talk {
-                    world: w,
-                    scripts,
-                    files,
-                })
-            });
+            conversation.end(&mut talk);
         }
     }
 

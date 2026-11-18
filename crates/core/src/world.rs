@@ -114,6 +114,9 @@ pub struct World {
     /// Game mode 5's own state: the cut handed in, its finished byte, its subtitle
     /// ([`crate::conversation::cutscene::cutscene_mode::CutsceneMode`]).
     pub cutscene_mode: crate::conversation::cutscene::cutscene_mode::CutsceneMode,
+    /// The loading mode's own state: the arrival point and the save its routine works on
+    /// ([`crate::game_modes::game_mode_loading::GameModeLoading`]).
+    pub(crate) loading_mode: crate::game_modes::game_mode_loading::GameModeLoading,
     /// Cutscenes the scripts asked to load (LoadCutscene), for the host to read (`Self::ask_cutscene`).
     pub cutscenes_asked: Vec<(String, Vec<(String, u32)>)>,
     /// The conversation lines spoken whose Visibility is 2, offered once in a game, by their text's
@@ -191,13 +194,6 @@ pub struct World {
     pub path_blockers: HashMap<u32, u32>,
     /// The objects destroyed since the host last took them, so it removes what shows them.
     pub destroyed: Vec<u32>,
-    /// The area transition a script asked for (`DoAreaTransition`): the area's tag and the
-    /// waypoint's, for the host to carry out.
-    pub area_transition: Option<(String, String)>,
-    /// The object that asked for it (`ArrivalPoint+0x7C`, copied from the command's caller at 0x0065F6A7 before
-    /// `ForScript_DoAreaTransition`): set with `area_transition` by `DoAreaTransition`, `OBJECT_INVALID` for one asked another
-    /// way (the world map, a chargen choice).
-    pub area_transition_caller: u32,
     /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`):
     /// the object, the anim_base row and bForce, for the host to play and clear.
     pub additive_animations: Vec<(u32, i32, bool)>,
@@ -550,6 +546,7 @@ impl Default for World {
             located: Vec::new(),
             map_icons: HashMap::new(),
             cutscene_mode: Default::default(),
+            loading_mode: Default::default(),
             cutscenes_asked: Vec::new(),
             hostile: HashMap::new(),
             declared_vars: HashMap::new(),
@@ -563,8 +560,6 @@ impl Default for World {
             triggers: Vec::new(),
             path_blockers: HashMap::new(),
             destroyed: Vec::new(),
-            area_transition: None,
-            area_transition_caller: OBJECT_INVALID,
             additive_animations: Vec::new(),
             death_notices: Vec::new(),
             physics_released: Vec::new(),

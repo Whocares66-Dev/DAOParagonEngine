@@ -214,7 +214,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
             "transitionPlaying": p.transition_playing(),
             "trapDetected": p.trap_detected(),
         })),
-        "areaTransition": script.area_transition,
+        "areaTransition": script.area_transition_asked().map(|a| (a.area.clone(), a.waypoint.clone())),
     })
 }
 

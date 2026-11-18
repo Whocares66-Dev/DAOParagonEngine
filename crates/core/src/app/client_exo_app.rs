@@ -40,6 +40,38 @@ impl World {
         self.interface.achievement_counts = records.achievement_counts;
     }
 
+    /// The unload a saved game's load makes (`UpdateGameLoad` 0x006C76F0, step 3: `UnloadModule` at 0x006C78CB) from inside
+    /// the loading mode: [`Self::unload_module`], with what is the application's and not the module's carried into
+    /// `made` as well: the game mode controller and its loading mode (`CClientExoApp`'s, made once at 0x005DC030), so the
+    /// game stays in the loading mode with the load's kind, state and marks, and the save proxy's saving flag.
+    pub fn unload_module_for_game_load(&mut self, made: World) {
+        let controller = self.game_mode_controller.clone();
+        let loading_mode = std::mem::take(&mut self.loading_mode);
+        let marks = std::mem::take(&mut self.save_marks);
+        let ui = &self.interface;
+        let loading = (
+            ui.loading_kind,
+            ui.loading,
+            ui.loading_lod,
+            ui.loading_error,
+            ui.loading_world_map_asked,
+            ui.saving_flag,
+        );
+        self.unload_module(made);
+        self.game_mode_controller = controller;
+        self.loading_mode = loading_mode;
+        self.save_marks = marks;
+        let ui = &mut self.interface;
+        (
+            ui.loading_kind,
+            ui.loading,
+            ui.loading_lod,
+            ui.loading_error,
+            ui.loading_world_map_asked,
+            ui.saving_flag,
+        ) = loading;
+    }
+
     /// `CClientExoApp::ReturnToStartMenu` (0x005DD310): the game unpaused first (`SetPaused(0, 0)`, 0x005DD34A), then GM_PREGAME
     /// asked for with the pregame data whose scene is 62, the credits, when `credits` is asked and -1 else (0x005DD4F4: `(credits
     /// ? 0x3f : 0) - 1`). The start-up list ends with it (`GameModeMovie::Finish` 0x006DC040, once; no list at all

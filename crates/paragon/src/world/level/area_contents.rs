@@ -67,24 +67,12 @@ pub fn spawn_area(
     // (transition.rs), as a first visit is from its file, under the ids the tree kept.
     let kept_area =
         paragon_core::world::transition::area_named(&world.0, &area.tag).filter(|id| kept.0.contains_key(id));
-    let area_object = match kept_area {
-        Some(id) => id,
-        None => make_area_object(&mut world.0, area), // CALL 0x006FAD72
-    };
-    shown_area.0 = Some(area_object);
-    // The module's load, as the engine raises it (lib-agent-2, 0x00605430): MODULE_LOAD (20) and,
-    // for a new game, MODULE_START (19), to the module (world::area::send_module_events queues them with the module as the
-    // target and no script of their own, so the queue's drain runs the target's event script). That script is the campaign's
-    // (singleplayer.cif through core's CampaignOf, scripting::world_of_campaign: sp_module), so they reach it.
-    // The hero's event script is default_player.utc's, given when the world is made
-    // (scripting::world_of_campaign).
-    // The hero in it, and its area list the current one, which GetObjectByTag searches (World::by_tag).
-    paragon_core::world::area::enter_area(&mut world.0, area_object);
-    if world.0.game_load_held() {
-        paragon_core::game::party::membership::adopt_party(&mut world.0, area_object);
-        // The loading mode takes the saved game's load, until the area's last load event has run (savegame::end_loading).
-        world.0.begin_game_load();
-    }
+    // The module's load, as the engine raises it (lib-agent-2, 0x00605430), before any area of the list is made (the game
+    // load's step 8, ahead of its step 0x11): MODULE_LOAD (20) and, for a new game, MODULE_START (19), to the module
+    // (world::area::send_module_events queues them with the module as the target and no script of their own, so the
+    // queue's drain runs the target's event script). That script is the campaign's (singleplayer.cif through core's
+    // CampaignOf, scripting::world_of_campaign: sp_module), so they reach it. The hero's event script is
+    // default_player.utc's, given when the world is made (scripting::world_of_campaign).
     if paragon_core::world::area::module_events_due(module_loaded.sent, module_loaded.held) {
         module_loaded.sent = true;
         let (from_save, cache) = (world.0.save_marks.loaded_from_save(), &mut *script_cache);
@@ -99,6 +87,8 @@ pub fn spawn_area(
             );
         }
     }
+    // The area arrived in: kept with the list in memory, else made in its entry's turn of the list's load.
+    let mut arrived = kept_area;
     if let Some(kept_area) = kept_area.and_then(|id| kept.0.get(&id)) {
         // Its script triggers' outlines, the regions a creature is sought in while it is shown (aoe.rs `regions_at`).
         world.0.triggers = kept_area.outlines.clone();
@@ -157,13 +147,18 @@ pub fn spawn_area(
             made_clips: Vec::new(),
         };
 
-        // The list's areas, each loaded in its entry's turn (`CSAreaList::LoadAreas` 0x006FABB0, the swap's step 9): the one
-        // shown drawn, the others' objects made and none drawn, their waiting objects added with their SPAWNs before the
-        // area's load events (step 0xB, `IsAnyObjectLoading` 0x006C6EE0 for every area of the list).
+        // The list's areas, each made and loaded in its entry's turn (`CSAreaList::LoadAreas` 0x006FABB0, the swap's step
+        // 9): the one shown drawn, the others' objects made and none drawn; then every area's waiting placeables and
+        // creatures entered with their SPAWNs, in the list's order, before the area's load events (step 0xB,
+        // `IsAnyObjectLoading` 0x006C6EE0, core's `World::enter_waiting_objects`).
         let detail = world.0.interface.graphics_detail_level;
-        let to_build = paragon_core::world::transition::areas_to_build(&world.0, area_object); // CALL 0x006C8D5F
+        let to_build = paragon_core::world::transition::areas_to_build(&world.0, &area.tag); // CALL 0x006C8D5F
+        let mut built = Vec::new();
         for tag in to_build {
-            if paragon_core::world::transition::area_named(&world.0, &tag) == Some(area_object) {
+            if tag.eq_ignore_ascii_case(&area.tag) {
+                let area_object = make_area_object(&mut world.0, area); // CALL 0x006FAD72
+                arrived = Some(area_object);
+                built.push(area_object);
                 let made = make_area_contents(
                     &mut world,
                     &install,
@@ -201,6 +196,7 @@ pub fn spawn_area(
                 }
             };
             let other_object = make_area_object(&mut world.0, &other); // CALL 0x006FAD72
+            built.push(other_object);
             let looks = creature_looks_of(&install.0, &other);
             let made = make_area_contents(
                 &mut world,
@@ -217,6 +213,20 @@ pub fn spawn_area(
             );
             keep_area(&mut fixtures, &mut kept, other_object, other, made, rooms);
         }
+        world.0.enter_waiting_objects(&built); // CALL 0x0067F420 for each area, from 0x006C6EE0
+    }
+    let Some(area_object) = arrived else {
+        warn!("area {}: not built", area.tag);
+        return;
+    };
+    shown_area.0 = Some(area_object);
+    // The hero in it, and its area list the current one, which GetObjectByTag searches (World::by_tag).
+    paragon_core::world::area::enter_area(&mut world.0, area_object);
+    if world.0.game_load_held() {
+        paragon_core::game::party::membership::adopt_party(&mut world.0, area_object);
+        // The load's worker leaves the loading mode's LOD gate set (0x006C65C6): the saved game's load runs in the mode the
+        // controller entered for its request.
+        world.0.set_loading_lod();
     }
     // After the creatures' SPAWNs: the hero ENTERs the area, then the area's load steps follow.
     // The module's ENTER is the game load's (`CCPlayer::LoadFromSavegame` 0x0069DBB0, with the module's events above), not
@@ -422,7 +432,7 @@ fn make_area_contents(
         });
         // As an object of the script world: its template's script and variables, its own ints
         // over them, usable with E.
-        let object = world.0.add_as(
+        let object = world.0.add_waiting(
             placed.saved.as_ref().map(|s| s.id()),
             paragon_core::world::state::object::ObjectType::Placeable,
             &placed.tag,
@@ -519,10 +529,12 @@ fn make_area_contents(
         crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
             f.refresh_action_labels(object, true) // CALL 0x0075298B in 0x007528D0
         });
-        // Its SPAWN (3), once, on the area's first visit (lib-agent-2: placed objects are added from the area's waiting list
-        // before the party is placed; one restored gets none). Added after its load (0x0074EFE0) is done, as
-        // `CCArea::ReadPlaceableList` (0x00683380) adds it: an instance whose EnabledEvents switches SPAWN off gets none.
-        world.0.enter_loaded(object, placed.saved.is_some());
+        // One restored gets no SPAWN; the rest get theirs, once, when the area's waiting list is entered (lib-agent-2: placed
+        // objects are added from the area's waiting list before the party is placed, `World::enter_waiting_objects`), after
+        // its load (0x0074EFE0) is done: an instance whose EnabledEvents switches SPAWN off gets none.
+        if placed.saved.is_some() {
+            world.0.mark_spawned(object);
+        }
         let (Some(d), Some(entity)) = (d.as_deref_mut(), entity) else {
             made.placeables += 1;
             continue;
@@ -620,7 +632,7 @@ fn make_area_contents(
         made.creatures += 1;
         // Every creature is an object of the script world, drawn or not, active or not (a script
         // wakes the inactive with SetObjectActive: the Fade's demons, Mouse's other shapes).
-        let object = world.0.add_as(
+        let object = world.0.add_waiting(
             placed.saved.as_ref().map(|s| s.id()),
             paragon_core::world::state::object::ObjectType::Creature,
             &placed.tag,
@@ -718,9 +730,9 @@ fn make_area_contents(
                 crate::save::savegame::saved_objects::apply_saved(f, object, saved)
             });
         } else {
-            // Its first entry (add-to-area 0x006B6BC0: +0xC54 still 0, as an area's placed creatures keep it): SPAWN,
-            // creator and target itself (DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry").
-            world.0.add_to_area(object);
+            // Its first entry (add-to-area 0x006B6BC0: +0xC54 still 0, as an area's placed creatures keep it) queues its SPAWN,
+            // creator and target itself, when the area's waiting list is entered (DAOLib dev/LOAD_EVENTS.md "SPAWN at the
+            // first entry"; `World::enter_waiting_objects`).
             {
                 let _phase = daolib_sys::profile::phase("give_template_items");
                 // With the scripts: an equipped item's property effects (a weapon's -1 Dexterity, its armour
@@ -761,9 +773,6 @@ fn make_area_contents(
                     .insert(crate::scripting::performer::play_rows::StartRow(row));
             }
         }
-        // Its team joined as its `SetLocation` joins it (`AddObjectToTeam` 0x00687980 at 0x0069703B), the team its instance or
-        // its save gave it.
-        world.0.add_to_team(object);
         // The load's last step (`CCCreature::OnCreated` 0x006C2010), after the equipment, whose equip events sheathe
         // (`refresh_wielded_weapons`): the PHYSICS_DISABLED local's controller count, its model loaded (`OnModelLoaded`
         // 0x006C04C0 in its first mode: a template with WeaponsDrawn raises the draws of both hands at once, with no clip, and

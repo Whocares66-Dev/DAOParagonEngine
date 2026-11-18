@@ -336,7 +336,7 @@ mod tests {
         if entered {
             world.interface.chargen.level_up = true;
             world.set_game_mode(GameMode::CharGen, true);
-            world.switch_mode_now();
+            world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
         }
         let tree = SharedTree::default();
         // Past the start menu (0 lists the heroes) and not waiting on creation (3).
@@ -400,7 +400,7 @@ mod tests {
         tree.0.lock().unwrap().front_end = 1;
         let mut world = paragon_core::world::World::default();
         world.set_game_mode(GameMode::Explore, true);
-        world.switch_mode_now();
+        world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
         world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
         let mut inside = false;
@@ -423,7 +423,7 @@ mod tests {
         tree.0.lock().unwrap().front_end = 2;
         let mut world = paragon_core::world::World::default();
         world.set_game_mode(GameMode::Explore, true);
-        world.switch_mode_now();
+        world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
         world.interface.chargen.level_up = true;
         assert!(world.set_paused(true));
         world.set_game_mode(GameMode::CharGen, false);
@@ -447,7 +447,7 @@ mod tests {
         tree.0.lock().unwrap().front_end = 2;
         let mut world = paragon_core::world::World::default();
         world.set_game_mode(GameMode::Explore, true);
-        world.switch_mode_now();
+        world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
         world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
         let mut inside = false;
@@ -465,9 +465,9 @@ mod tests {
     fn the_escape_menus_show_hides_the_hud_and_turns_the_tutorials_off() {
         let mut world = paragon_core::world::World::default();
         world.set_game_mode(GameMode::Combat, false);
-        world.switch_mode_now();
+        world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
         world.set_game_mode(GameMode::Explore, false);
-        world.switch_mode_now();
+        world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
         assert!(world.interface.tutorials.enabled);
         let tree = SharedTree::default();
         let mut app = App::new();

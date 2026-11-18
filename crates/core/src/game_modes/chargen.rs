@@ -2,7 +2,7 @@
 //! choice an event run at once on the module, the module its creator and the hero object 0, in the screen's order: start,
 //! gender, race, class, background, voice, attributes, abilities, name, end. sys_chargen (through sp_module and module_core)
 //! applies each to the hero; its end sends the module MODULE_CHARGEN_DONE, whose Campaign_ChargenDone asks for the origin's
-//! area (World.area_transition) once the dispatcher delivers it. This is what the choices are and the events they make; the
+//! area (`World::ask_area_transition`) once the dispatcher delivers it. This is what the choices are and the events they make; the
 //! app (`paragon`, scripting/chargen.rs) runs them on the script world.
 
 use crate::game_modes::chargen::gui_char_gen::UNNAMED_HERO;
@@ -21,7 +21,7 @@ pub(crate) mod tests_support;
 /// and the hero object 0, in the screen's order: start, gender, race, class, background, voice,
 /// attributes, abilities, name, end. sys_chargen (through sp_module and module_core) applies each
 /// to the hero; its end sends the module MODULE_CHARGEN_DONE, whose Campaign_ChargenDone asks for the
-/// origin's area (World.area_transition) once the dispatcher delivers it.
+/// origin's area (`World::ask_area_transition`) once the dispatcher delivers it.
 pub struct Chargen {
     pub gender: i32,
     /// RACE_*: 1 dwarf, 2 elf, 3 human.

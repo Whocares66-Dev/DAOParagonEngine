@@ -124,14 +124,17 @@ pub enum ModeData {
     },
     /// `GameModeDialogData`: the conversation, which the host starts as the request is taken.
     Conversation(ConversationRequest),
+    /// `GameModeLoadingData`: the load's kind and what its routine needs, which the loading mode's `AcceptData`
+    /// (0x006C6D90) takes.
+    Loading(crate::game_modes::game_mode_loading::LoadingRequest),
 }
 
 impl GameMode {
     /// Whether a request for the mode must carry the datum this record models (slot 0x24, `TakesData`, asked in
-    /// `TakeRequest` at 0x00640DA4): the conversation and the cutscene. The front end and the loading mode take data in
-    /// the exe too; theirs is not in the request here ([`ModeData`]).
+    /// `TakeRequest` at 0x00640DA4): the conversation, the cutscene and the load. The front end takes data in the exe
+    /// too; its popup is not in the request here ([`ModeData`]).
     pub fn takes_request_data(self) -> bool {
-        matches!(self, GameMode::Dialog | GameMode::Cutscene)
+        matches!(self, GameMode::Dialog | GameMode::Cutscene | GameMode::Loading)
     }
 }
 
@@ -507,13 +510,13 @@ pub struct Interface {
     /// `LodManager::Update`, so no object gets a LOD band. See [`crate::world::World::set_loading_lod`].
     pub loading_lod: bool,
     /// The loading mode's small answers (`IsFinished` 0x006C51E0, `IsInterruptible` 0x006C58C0), which the controller's take reads
-    /// ([`crate::world::World::mode_request_waits`]): the load is under way from [`crate::world::World::ask_loading`] until the host's forced
-    /// base request ends it.
+    /// ([`crate::world::World::mode_request_waits`]): the load is under way from the take of its request
+    /// ([`crate::world::World::accept_loading`]) until its routine or its failure ends it.
     pub loading: crate::gui::mode_effects::LoadingFlags,
     /// The loading state's error code (the dword at +0 of the state `GameModeLoading` +0x130 points to): 0 for none, the
     /// failure's code once `GameModeLoading::FailLoad` (0x006C5A60) has stored it (0x006C5B3D,
     /// [`crate::world::World::fail_load`]); `GameModeLoadingState::Begin` (0x006C50B0) clears it with the state's other fields
-    /// ([`crate::world::World::ask_loading`]).
+    /// ([`crate::world::World::accept_loading`]).
     pub loading_error: i32,
     /// ShowStartMenu's flag on the music object (`[soundmgr+0x120]`+0x94, written at 0x0066A61D): "end-of-game credits",
     /// set to bShowCredits. The credits' start (0x005BBA20) then plays `music/_EndOfGameCredits`, and their end
@@ -640,12 +643,12 @@ impl Interface {
 ///
 /// `SaveLoadProxy::CanSaveOrLoad` (0x006CB740): shut while `GameModeController::HasLoadingRequest` (0x00640360, the CALL
 /// at 0x006CB755) finds a request for 9 on the controller's stack (+0xA0, any entry: the loop at 0x00640370 does not stop
-/// at the first), an area transition asked for and not yet begun being such a request (`World::area_transition`); open
+/// at the first), an area transition asked for and not yet begun being such a request; open
 /// away from loading (`IsLoading` 0x00640070, the current mode +0x78 is 9); in loading, shut where the loading mode's
 /// kind (its slot +0x34, called at 0x006CB77D) is 2 or 3 (`CMP AX` at 0x006CB782, 0x006CB788), open for any other.
 pub fn may_autosave(world: &crate::world::World) -> bool {
     let ui = &world.interface;
-    let has_loading_request = world.area_transition.is_some() || world.game_mode_controller.has_loading_request(); // CALL 0x00640360
+    let has_loading_request = world.game_mode_controller.has_loading_request(); // CALL 0x00640360
     if has_loading_request {
         return false;
     }

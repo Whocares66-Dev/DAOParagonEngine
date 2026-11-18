@@ -139,6 +139,17 @@ fn stage_marks(app: &mut App) {
     mark(app, Last, "after Last");
 }
 
+/// PARAGON_LOAD's load taken by the controller before the area is built (`GameModeController::Update` 0x00641F90, the
+/// switch at its head), so the area is built in the loading mode with the from-a-save mark set, as a load from the game's
+/// own screens builds it. With no load asked for, nothing waits and nothing changes.
+fn take_the_load(mut world: ResMut<scripting::ScriptWorld>) {
+    if world.0.game_mode_controller.has_loading_request() {
+        world
+            .0
+            .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+    }
+}
+
 /// PARAGON_GPU: Bevy's render diagnostics, added after the render plugins that they record into.
 struct GpuDiagnostics;
 
@@ -307,7 +318,13 @@ fn main() -> AppExit {
         conversation::dialogue::talks::Talks::new(index.clone())
     };
     let mut script_world = match &loaded {
-        Some(l) => save::savegame::world_restore::world_from_save(&game, &index, &talks, &l.save, 0.0),
+        Some(l) => {
+            // The saved game's load asked for (`LoadModule` 0x005D95C0), which the controller takes before the area is
+            // built ([`take_the_load`]): the area's build is the load's routine, in the loading mode.
+            let mut world = save::savegame::world_restore::world_from_save(&game, &index, &talks, &l.save, 0.0);
+            world.ask_game_load();
+            world
+        }
         None => scripting::world_of_campaign(&game, &index),
     };
     // The scripts' `Random` is seeded from entropy once, at launch (0x004E7510); every later world goes on from it.
@@ -459,6 +476,7 @@ fn main() -> AppExit {
     .add_systems(
         Startup,
         (
+            take_the_load,
             world::level::layout::spawn_level,
             world::level::area_contents::spawn_area,
             spawn_camera,

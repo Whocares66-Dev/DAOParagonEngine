@@ -1,5 +1,5 @@
 //! Area transitions (issue #18): when a script asks for one (DoAreaTransition, through
-//! UT_DoAreaTransition: `World.area_transition`, an area's tag and a waypoint's), the area shown
+//! UT_DoAreaTransition: `World::ask_area_transition`, an area's tag and a waypoint's), the area shown
 //! is let go and the next loaded as the first was: its level, walk grid, objects, the walked
 //! creature at the waypoint, and its load events (ENTER, AREALOAD_PRELOADEXIT and POSTLOADEXIT;
 //! the module's own are sent only with the first area).
@@ -8,7 +8,9 @@
 //! list is built at the list's load, `CSAreaList::LoadAreas` 0x006FABB0). A swap to another list writes every area of the
 //! list left into the save tree and lets their objects go (savegame::leave_areas); the area entered is built from the tree's
 //! struct under the same ids, or from its templates the first time (savegame.rs), and the rest of its list with it. The game
-//! builds it in mode 9 (Loading), which ends with its last load event.
+//! builds it in mode 9 (Loading): the transition is a request for that mode (`World::ask_area_transition`), taken by the
+//! controller's update once the current mode gives way to it (a conversation's or a cutscene's end), and carried out by
+//! the mode's update ([`update_loading_mode`]); the area's load steps end it.
 
 use crate::scripting::ScriptWorld;
 use crate::vector::{ToCore, ToGlam};
@@ -26,7 +28,7 @@ impl Plugin for TransitionPlugin {
             .init_resource::<crate::save::savegame::SaveTree>()
             .init_resource::<crate::world::area::Fixtures>()
             .init_resource::<crate::world::area::KeptAreas>()
-            .add_systems(Last, change_area)
+            .add_systems(Last, update_loading_mode)
             .add_systems(
                 Update,
                 (
@@ -42,31 +44,40 @@ impl Plugin for TransitionPlugin {
     }
 }
 
-/// The light loading's arrival: the party placed by `PlaceParty` (0x006C73C0, the CALL at 0x006C8647 of `UpdateLightLoading`).
-fn change_area(world: &mut World) {
-    // A transition asked for while a script's cutscene plays waits for its end (the plot that loads
-    // bhm500cs_harrowing asks for the Fade at once; in the game the cutscene plays first. Inferred:
-    // how the mode controller takes a loading request in cutscene mode is not read).
-    if world
-        .resource::<crate::conversation::cutscene::Cutscenes>()
-        .playing
-        .as_ref()
-        .is_some_and(|p| !p.is_line_cut())
-    {
-        return;
+/// The loading mode's update (`GameModeLoading::Update` 0x006C9680): the routine core names for the load's kind
+/// (`World::loading_routine`) carried out where it needs the install and the scene: an area transition's ([`change_area`]),
+/// a saved game's load (`savegame::loading::load_routine`), the end of the area's load steps (core's
+/// `World::update_loading_mode`). A save's worker is saving.rs's.
+fn update_loading_mode(world: &mut World) {
+    use paragon_core::game_modes::game_mode_loading::LoadRoutine;
+    let routine = world.resource::<ScriptWorld>().0.loading_routine();
+    match routine {
+        Some(LoadRoutine::AreaTransition(arrival)) => change_area(world, &arrival.area, &arrival.waypoint),
+        Some(LoadRoutine::GameLoad) => crate::save::savegame::loading::load_routine(world),
+        Some(LoadRoutine::AreaLoadSteps) => world.resource_mut::<ScriptWorld>().0.update_loading_mode(),
+        Some(LoadRoutine::Save) | None => {}
     }
-    let Some((tag, waypoint)) = world.resource_mut::<ScriptWorld>().0.area_transition.take() else {
-        return;
-    };
-    // A transition to the area the party is already in is dropped: the loading mode's state 7 (0x006C7236) finds
-    // the target's id equal to the controlled creature's area and sets no load. Nothing is saved, unloaded or loaded,
-    // the waypoint isn't read and the arrival isn't reached (DAOLib dev/LOAD_EVENTS.md:202; issue #140). Scripts move
-    // within an area with UT_LocalJump and UT_TeamJump instead.
-    if paragon_core::world::transition::is_current_area(
+}
+
+/// The area transition's routine (`UpdateAreaTransition` 0x006C7380), in the loading mode the controller entered for the
+/// request: the arrival read (`ReadArrivalPoint` 0x006C7080: none for the area the party is in, which ends the load),
+/// then the light loading or the list swap, the party placed, the area's load steps begun.
+fn change_area(world: &mut World, tag: &str, waypoint: &str) {
+    let (tag, waypoint) = (tag.to_owned(), waypoint.to_owned());
+    // A transition to the area the party is already in sets no load: `ReadArrivalPoint` finds the target's id equal to the
+    // controlled creature's area (0x006C7236) and answers false, so the kind becomes 1, which ends the load. Nothing is
+    // saved, unloaded or loaded, the waypoint isn't read and the arrival isn't reached (DAOLib dev/LOAD_EVENTS.md:202;
+    // issue #140). Scripts move within an area with UT_LocalJump and UT_TeamJump instead.
+    let current = paragon_core::world::transition::is_current_area(
         world.resource::<AreaToShow>().0.as_ref().map(|a| a.tag.as_str()),
         &tag,
-    ) {
+    );
+    if current {
         info!("area transition to {tag} at {waypoint}: the area is the current one, so nothing is done");
+        world
+            .resource_mut::<ScriptWorld>()
+            .0
+            .update_area_transition(&tag, |_| false);
         return;
     }
     // PARAGON_PROFILE: this transition's time and its phases, when the function ends.
@@ -90,19 +101,20 @@ fn change_area(world: &mut World) {
     let mut area = match crate::world::area::Area::read(&install, &tag) {
         Ok(area) => area,
         Err(e) => {
-            warn!("area transition to {tag}: {e}");
+            // The area's file does not open: the load fails (`FailLoad` 0x006C5A60 with 0x12, the swap's and the light
+            // loading's failure), to the front end with its box.
+            let failure = world
+                .resource_mut::<ScriptWorld>()
+                .0
+                .fail_load(paragon_core::gui::mode_effects::FAIL_LOAD_AREA);
+            warn!("area transition to {tag}: {e}: {:?}", failure.reason);
             return;
         }
     };
     info!("area transition to {tag} at {waypoint}: level {}", area.layout);
-    world.resource_scope(
-        |world, mut dialogue: Mut<crate::conversation::dialogue::open_conversation::Dialogue>| {
-            dialogue.stop(world);
-        },
-    );
-    // The stopped conversation's line cut let go now, its actors put back and unfrozen before the
-    // party is placed in the area entered: let go a frame later, its release would put the party
-    // back at its places in the area left (#63: Ostagar's gate to the Wilds, the gate guard's line).
+    // A conversation's line cut let go now, its actors put back and unfrozen before the party is placed in the area
+    // entered: let go a frame later, its release would put the party back at its places in the area left (#63: Ostagar's
+    // gate to the Wilds, the gate guard's line).
     if let Err(e) = world.run_system_cached(crate::conversation::cutscene::loading::let_go_line) {
         warn!("area transition: the line's cut: {e}");
     }
@@ -154,15 +166,8 @@ fn change_area(world: &mut World) {
     } else {
         crate::save::savegame::loading::leave_areas(world, &gone);
     }
-    // The engine builds the area in mode 9 (Loading), the mode in which a placed creature is not snapped to the ground
-    // (0x006B5F76); it ends with the area's last load event (savegame::end_loading). A kind-7 request (DoAreaTransition,
-    // 0x00600B90; DAOLib dev/LOAD_EVENTS.md "A request's kind").
-    {
-        let w = &mut world.resource_mut::<ScriptWorld>().0;
-        w.ask_loading(7);
-        w.switch_mode_now();
-    }
-    // The kind's routine (`UpdateAreaTransition` 0x006C7380): the arrival found above, `ReadArrivalPoint` (0x006C7080) sets
+    // The area is built in mode 9 (Loading), the mode in which a placed creature is not snapped to the ground (0x006B5F76);
+    // the area's load steps end it (core's `World::update_loading_mode`). The kind's routine (`UpdateAreaTransition` 0x006C7380): the arrival found above, `ReadArrivalPoint` (0x006C7080) sets
     // the light loading's kind or the list swap's.
     let failed = world.resource_mut::<ScriptWorld>().0.update_area_transition(&tag, |w| {
         w.set_load_kind(paragon_core::world::transition::arrival_load_kind(same_list) as i32);

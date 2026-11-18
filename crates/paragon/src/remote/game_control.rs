@@ -100,7 +100,9 @@ pub(super) fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
             script.0.interface.load_hint = Some(strref);
         }
     }
-    script.0.area_transition = Some((area.to_owned(), waypoint.to_owned()));
+    script
+        .0
+        .ask_area_transition(area, waypoint, paragon_core::scripting::value::OBJECT_INVALID);
     Ok(json!({ "area": area, "waypoint": waypoint }))
 }
 

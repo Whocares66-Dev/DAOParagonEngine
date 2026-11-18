@@ -542,8 +542,9 @@ mod tests {
         let request = w.game_mode_controller.requests().front().unwrap();
         assert_eq!((request.mode, request.force), (GameMode::PartyPicker, false));
         assert!(request.data.is_none());
-        assert!(
-            !w.game_mode_controller.base_request_pending(),
+        assert_eq!(
+            w.game_mode_controller.base_request_mode(),
+            GameMode::Explore,
             "the picker is no base mode: the base slot is untouched"
         );
         assert_eq!(log, ["gui: party picker"]);
@@ -889,7 +890,10 @@ mod tests {
                 .0
                 .is_err()
         );
-        assert!(!w.game_mode_controller.base_request_pending());
+        assert_eq!(
+            w.game_mode_controller.base_request_mode(),
+            crate::gui::GameMode::Explore
+        );
         assert!(w.game_mode_controller.requests().is_empty());
         w.tick(1.0);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
@@ -911,10 +915,9 @@ mod tests {
         assert_eq!(
             (
                 w.game_mode_controller.base_request_mode(),
-                w.game_mode_controller.base_request_force(),
-                w.game_mode_controller.base_request_pending()
+                w.game_mode_controller.base_request_force()
             ),
-            (GameMode::Combat, false, true)
+            (GameMode::Combat, false)
         );
         w.tick(1.0);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Combat);

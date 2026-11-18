@@ -1857,11 +1857,11 @@ mod tests {
             let stack =
                 crate::test_support::call(&mut w, hero, DO_AREA_TRANSITION, &[string("nowhere"), string("start")]);
             assert_eq!(stack, [Value::Int(0)]);
-            assert!(w.area_transition.is_none());
+            assert!(w.transition_asked().is_none());
             let stack = crate::test_support::call(&mut w, hero, DO_AREA_TRANSITION, &[string("A"), string("start")]);
             assert_eq!(stack, [Value::Int(1)]);
-            assert_eq!(w.area_transition, Some(("A".into(), "start".into())));
-            assert_eq!(w.area_transition_caller, hero);
+            assert_eq!(w.transition_asked(), Some(("A".into(), "start".into())));
+            assert_eq!(w.transition_caller(), hero);
         }
 
         /// ScriptCommand::SETDEATHHINT 0x00660DC0: the row is looked up at the call, the table 205 where one argument is given

@@ -26,6 +26,11 @@
 //!   EXIT (9) from it unless switched off, and stops being the current one.
 //! - **Is spawned** ([`World::add_to_area`]): a creature's, placeable's or trigger's first entry into any area queues SPAWN
 //!   (3) to itself, once in its life; one restored from a save is marked spawned ([`World::mark_spawned`]) and gets none.
+//! - **Waits** ([`World::add_waiting`], [`World::enter_waiting_objects`]): an area's read makes its placeables and
+//!   creatures and keeps them waiting; once every area of the list has been read, each area in the list's order enters
+//!   its waiting placeables, then its waiting creatures, each with its SPAWN and its team (`CCArea::AddWaitingObjects`
+//!   0x0067F420 from `GameModeLoading::IsAnyObjectLoading` 0x006C6EE0). The area's waypoints, triggers, sounds, stores
+//!   and areas of effect enter as they are read.
 //!
 //! The area's own load and the party's placement put objects in an area's lists with no event ([`World::put_in_area`]).
 //! A projectile carries an area's id and is in none of its lists: `CProjectile::Start` (0x007E8700) writes its +0x254 and
@@ -104,6 +109,11 @@ pub struct Area {
     teams: TeamMaps,
     /// The creature tree as the controlled creature's last frame here built it (+0x584).
     pub(crate) tree: Option<CreatureTree>,
+    /// The placeables the area's read made, waiting to enter (+0x244, `CCArea::ReadPlaceableList` 0x00683380).
+    waiting_placeables: Vec<u32>,
+    /// The creatures the area's read made, waiting to enter after its placeables (+0x254, `CCArea::ReadCreatureList`
+    /// 0x00683820).
+    waiting_creatures: Vec<u32>,
 }
 
 impl Area {
@@ -434,6 +444,59 @@ impl World {
                 event: spawn,
                 script: None,
             });
+        }
+    }
+
+    /// An object an area's read makes that enters the area later, with the rest of its list (`CCArea::ReadPlaceableList`
+    /// 0x00683380 and `ReadCreatureList` 0x00683820 put each one they make on the area's waiting lists, +0x244 and +0x254):
+    /// its id taken (the one `wanted` where free, [`World::add_as`]) and registered under its tag, its area named, and in
+    /// none of the area's lists, no team and no SPAWN until [`World::enter_waiting_objects`]. A placeable or a creature.
+    pub fn add_waiting(
+        &mut self,
+        wanted: Option<u32>,
+        kind: ObjectType,
+        tag: &str,
+        resref: &str,
+        area: u32,
+        position: crate::math::Vec3,
+    ) -> u32 {
+        let id = self.add_as(wanted, kind, tag, resref, OBJECT_INVALID, position);
+        if let Some(o) = self.objects.get_mut(&id) {
+            o.area = area;
+        }
+        let waiting = self.area_entry(area);
+        if kind == ObjectType::Creature {
+            waiting.waiting_creatures.push(id);
+        } else {
+            waiting.waiting_placeables.push(id);
+        }
+        id
+    }
+
+    /// The waiting objects of `areas` entered, each area in the order given (the list's: `IsAnyObjectLoading` 0x006C6EE0
+    /// calls `CCArea::AddWaitingObjects` 0x0067F420 for each area of the list): in each, its placeables in the order read,
+    /// then its creatures, each by its class's add-to-area (slot +0xF8): its SPAWN where it is new ([`World::add_to_area`];
+    /// none for one restored, already marked), then its `SetLocation`'s entry into the area's lists and team (0x00696F90),
+    /// a creature into the area's scene with its AI level reconsidered. One destroyed meanwhile is passed over.
+    pub fn enter_waiting_objects(&mut self, areas: &[u32]) {
+        for &area in areas {
+            let Some(a) = self.areas.get_mut(&area) else {
+                continue;
+            };
+            let placeables = std::mem::take(&mut a.waiting_placeables);
+            let creatures = std::mem::take(&mut a.waiting_creatures);
+            for object in placeables.into_iter().chain(creatures) {
+                let Some(kind) = self.get(object).map(|o| o.kind) else {
+                    continue;
+                };
+                self.add_to_area(object);
+                self.join_lists(object, area);
+                self.add_to_team(object);
+                if kind == ObjectType::Creature {
+                    self.scene_creatures.join(area, object);
+                    crate::ai::ai_level::update_ai_level(self, object);
+                }
+            }
         }
     }
 

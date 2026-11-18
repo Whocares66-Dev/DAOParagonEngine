@@ -142,9 +142,9 @@ mod tests {
         area_lists(&mut w, &["far"]);
         let stack = crate::test_support::call(&mut w, hero, DO_AREA_TRANSITION, &[s("nowhere"), s("wp")]);
         assert_eq!(stack, [crate::scripting::value::Value::Int(0)]);
-        assert!(w.area_transition.is_none());
+        assert!(w.transition_asked().is_none());
         let stack = crate::test_support::call(&mut w, hero, DO_AREA_TRANSITION, &[s("far"), s("wp_gate")]);
         assert_eq!(stack, [crate::scripting::value::Value::Int(1)]);
-        assert_eq!(w.area_transition, Some(("far".into(), "wp_gate".into())));
+        assert_eq!(w.transition_asked(), Some(("far".into(), "wp_gate".into())));
     }
 }

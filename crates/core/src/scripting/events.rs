@@ -202,7 +202,8 @@ pub fn dispatch_budgeted(
 ) -> Dispatched {
     let mode = world.game_mode_controller.mode();
     let stopped = world.interface.animation_pause.clocks_are_stopped();
-    if !frame_drains(mode, stopped, world.world_held()) {
+    let area_steps = world.loading_routine() == Some(crate::game_modes::game_mode_loading::LoadRoutine::AreaLoadSteps);
+    if !frame_drains(mode, stopped, world.world_held(), area_steps) {
         return world.take_delivered_now();
     }
     // 0x0064AE33 `CMP byte [ESP+0x18], 0; JZ` (the mode-9 call and character creation's are unbudgeted); 0x0064AE4A
@@ -232,15 +233,16 @@ pub fn dispatch_budgeted(
 ///   (`CClientExoApp::SetWorldClocksStopped` 0x005D5540, set by the game's pause and by a cutscene's enter alike);
 /// - character creation: its slot is false, and `GameModeCharGen::Update` (0x007193C0) calls `AIMaster::Update(0)` itself
 ///   every frame, with no test of the byte;
-/// - the loading mode: its slot is false, and its own steps call the drain (`GameModeLoading::AreaLoadSteps` 0x006C8EF0,
-///   `UpdateGameLoad` 0x006C76F0, `UpdateAreaListSwap` 0x006C8800), which the host's frame stands for here while the mode
-///   lasts, a cutscene's hold (`held`) alone stopping it;
+/// - the loading mode: its slot is false, and the area load steps call the drain themselves (`GameModeLoading::AreaLoadSteps`
+///   0x006C8EF0, steps 4, 5 and 8), which the host's frame stands for here while the mode is at those steps (`area_steps`),
+///   a cutscene's hold (`held`) alone stopping it. Before them a load's routine drains only where it says so itself (the
+///   list swap's EXIT, [`controlled_exits_area`]), so a load taken this frame delivers nothing of the world it leaves;
 /// - any other mode (a cutscene, a movie, the party picker, the fixed camera: slot +0x48 `Stub::ReturnFalse` 0x005C5E80), and
 ///   no mode at all (`JZ` 0x00641FA4): nothing calls it, and the events wait for a mode that does.
-pub fn frame_drains(mode: crate::gui::GameMode, stopped: bool, held: bool) -> bool {
+pub fn frame_drains(mode: crate::gui::GameMode, stopped: bool, held: bool, area_steps: bool) -> bool {
     match mode {
         crate::gui::GameMode::CharGen => true,
-        crate::gui::GameMode::Loading => !held,
+        crate::gui::GameMode::Loading => area_steps && !held,
         mode => mode.runs_world() && !stopped,
     }
 }
@@ -1330,9 +1332,9 @@ mod tests {
             .set_clock(move || c.fetch_add(100_000, std::sync::atomic::Ordering::Relaxed) + 100_000);
         dispatch_budgeted(&mut world, &mut table(), None);
         assert_eq!(world.queue_len(), 19, "the first runs whatever the clock");
-        world.switch_mode_at_once(crate::gui::GameMode::Loading, true);
+        world.begin_loading(crate::gui::mode_effects::LoadKind::AreaLoadSteps as i32);
         dispatch_budgeted(&mut world, &mut table(), None);
-        assert_eq!(world.queue_len(), 0, "the loading mode drains them all");
+        assert_eq!(world.queue_len(), 0, "the loading mode's area steps drain them all");
     }
 
     /// A world whose frame the host runs (`begin_frame`), `count` events due now on the hero, and a clock giving `readings`
@@ -1397,7 +1399,7 @@ mod tests {
     #[test]
     fn update_state_0x0064ae30_drains_every_event_in_the_loading_mode() {
         let mut world = budgeted_world(20, vec![0, 1_000_000]);
-        world.switch_mode_at_once(crate::gui::GameMode::Loading, true);
+        world.begin_loading(crate::gui::mode_effects::LoadKind::AreaLoadSteps as i32);
         dispatch_budgeted(&mut world, &mut table(), None);
         assert_eq!(world.queue_len(), 0);
     }

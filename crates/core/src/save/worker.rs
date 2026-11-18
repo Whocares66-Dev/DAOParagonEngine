@@ -2,10 +2,11 @@
 //! `GameModeLoadingState`+0x70), from the save the proxy began ([`crate::save::ask::SaveAsked`]) to the game handed back.
 //!
 //! In order:
-//! 0. the loading mode takes the request or drops it (`GameModeLoading::AcceptData` 0x006C6D90: refused while other
-//!    requests wait on the controller's stack, unless it is the post-campaign save, or where the controller's base mode
-//!    does not allow saving; [`crate::gui::mode_effects::accepts_load_request`]); taken, the mode is entered with the
-//!    save's kind (3), which marks a save as being written ([`crate::save::marks::SaveMarks::writing`]);
+//! 0. the save asked for as a request for the loading mode ([`World::ask_save`]), which the controller's next update
+//!    takes or drops (`GameModeLoading::AcceptData` 0x006C6D90: refused while other requests wait on the controller's
+//!    stack, unless it is the post-campaign save, or where the controller's base mode does not allow saving;
+//!    [`crate::gui::mode_effects::accepts_load_request`]); taken, the mode is entered with the save's kind (3), which
+//!    marks a save as being written ([`crate::save::marks::SaveMarks::writing`]), and this worker made;
 //! 1. the game paused, then the wait: the frames' seconds summed on the proxy's timer until they pass half a second
 //!    (`KeyFrameTimer` 0x006CB330), the sum zeroed when the saving screen's movie reaches its key frame
 //!    (`HandleMessage_SaveKeyFrameMessage` 0x006CB370), so the writing begins half a second after the key frame, or after
@@ -41,23 +42,12 @@ enum Step {
 }
 
 impl SaveWorker {
-    /// The loading mode asked for with the save's request (`CClientExoApp::BeginSave` 0x005D7FC0's `SetGameMode(9, 1, data)`)
-    /// and taken or dropped (step 0 of the module's head). Taken: the loading mode entered with the save's kind, the save
-    /// marked as being written, and the worker at its wait. Dropped: nothing changes, and the module's PRESAVE, run when
-    /// the save was begun, stays run.
-    pub fn begin(world: &mut World, asked: SaveAsked) -> Option<Self> {
-        use crate::gui::mode_effects::{LoadKind, LoadRequest, accepts_load_request};
-        let request = LoadRequest::for_kind(LoadKind::Save as i32, asked.kind.number());
-        if !accepts_load_request(request, &world.game_mode_controller) {
-            return None;
-        }
-        world.ask_loading(LoadKind::Save as i32);
-        world.switch_mode_now();
-        world.save_marks.save_accepted();
-        Some(Self {
+    /// The worker of a save the loading mode has taken (step 0, [`World::accept_loading`]): at its wait.
+    pub(crate) fn new(asked: SaveAsked) -> Self {
+        Self {
             asked,
             step: Step::WaitingForKeyFrame { seconds: 0.0 },
-        })
+        }
     }
 
     /// The save as the proxy began it.
@@ -102,14 +92,11 @@ mod tests {
     use crate::save::ask::SaveKind;
 
     fn worker() -> SaveWorker {
-        SaveWorker {
-            asked: SaveAsked {
-                kind: SaveKind::Manual,
-                slot: 1,
-                description: String::new(),
-            },
-            step: Step::WaitingForKeyFrame { seconds: 0.0 },
-        }
+        SaveWorker::new(SaveAsked {
+            kind: SaveKind::Manual,
+            slot: 1,
+            description: String::new(),
+        })
     }
 
     /// The frame the save is written on, by the frames' seconds and the frame the key frame arrives in (none for no key

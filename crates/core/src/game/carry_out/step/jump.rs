@@ -151,7 +151,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     // An object in another area (slot 0xA0 of the creature differing from the target's, 0x007A3F75): the same slot 0xF8 with
     // the spot alone (0x007A40C9), the orientation left. Left: the controlled creature's own jump there, an area-list
     // transition (`SetGameMode(9)` with the spot as its arrival point, 0x007A3FB0-0x007A4094), which the host's transition
-    // (`World::area_transition`, an area and a waypoint by tag) cannot carry; it is moved as any other.
+    // (`World::ask_area_transition`, an area and a waypoint by tag) cannot carry; it is moved as any other.
     if let Some(area) = jump_area
         && cx.f.world.get(object).is_some_and(|o| o.area != area)
     {

@@ -658,7 +658,6 @@ impl Plugin for ScriptPlugin {
                     die,
                     places_to_world,
                     crate::movement::creature_stamps::sync,
-                    crate::save::savegame::loading::end_loading,
                     crate::save::capture::save_slots::autosave,
                     crate::save::capture::save_slots::post_campaign_save,
                 )
@@ -1143,12 +1142,16 @@ mod clock_tests {
         let until = creature_clock(&world) + 2.0;
         world.0.tick(11.0);
         world.0.load_cutscene("cut".to_owned(), Vec::new());
-        world.0.switch_mode_now();
+        world
+            .0
+            .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
         world.0.tick(13.0);
         world.0.tick(16.0);
         assert_eq!(creature_clock(&world), 11.0, "the clock stands in the cut");
         world.0.mark_cutscene_finished();
-        world.0.switch_mode_now();
+        world
+            .0
+            .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
         world.0.tick(16.5);
         assert!(
             creature_clock(&world) < until,

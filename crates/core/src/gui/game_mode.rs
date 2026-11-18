@@ -444,9 +444,16 @@ mod game_modes_tests {
         for (kind, kept) in [(3, 1), (7, 0)] {
             let mut world = World::default();
             world.switch_mode_at_once(GameMode::Cutscene, true);
-            world.switch_mode_at_once(GameMode::Loading, false);
+            if kind == 3 {
+                world.ask_save(crate::save::ask::SaveAsked {
+                    kind: crate::save::ask::SaveKind::PostCampaign,
+                    slot: 1,
+                    description: String::new(),
+                });
+            } else {
+                world.ask_area_transition("a", "w", crate::scripting::value::OBJECT_INVALID);
+            }
             world.switch_mode_at_once(GameMode::Movie, false);
-            world.interface.loading_kind = kind;
             world.leave_cutscene();
             assert_eq!(world.game_mode_controller.mode(), GameMode::Loading);
             assert_eq!(world.game_mode_controller.requests().len(), kept, "kind {kind}");
@@ -612,7 +619,7 @@ mod game_modes_tests {
         assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
         world.tick(1.0);
         assert_eq!(world.game_mode_controller.mode(), GameMode::Combat);
-        assert!(!world.game_mode_controller.base_request_force() && !world.game_mode_controller.base_request_pending());
+        assert!(!world.game_mode_controller.base_request_force());
         // An unforced request for the current mode is dropped, a forced one is taken (0x00640D3E, 0x00640D45).
         world.set_game_mode(GameMode::Combat, false);
         world.tick(2.0);
@@ -845,9 +852,9 @@ mod game_modes_tests {
         assert_eq!(first, second);
         assert!(!first);
         assert_eq!(world.game_mode_controller.mode(), GameMode::Gui);
-        assert_eq!(world.game_mode_controller.base_request_mode(), GameMode::Combat);
-        assert!(
-            world.game_mode_controller.base_request_pending(),
+        assert_eq!(
+            world.game_mode_controller.base_request_mode(),
+            GameMode::Combat,
             "the request still waits"
         );
     }

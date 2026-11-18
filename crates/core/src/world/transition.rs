@@ -141,38 +141,33 @@ pub fn area_named(world: &World, tag: &str) -> Option<u32> {
     found.first().copied()
 }
 
-/// The areas of the current list whose load is still to run, by tag, in the list's order: `CSAreaList::LoadAreas`
+/// The areas of the list `arrived` is in whose load is still to run, by tag, in the list's order: `CSAreaList::LoadAreas`
 /// (0x006FABB0), one entry a call from the list's cursor (+0xC8), makes and loads (`CCArea::Load` 0x0068B1B0) every area of the
 /// list, the one arrived in among the others, each in its entry's turn (the cursor moved on at 0x006FADB6; the switch to the
 /// area arrived in is the swap's next step, `SwitchToArrivalArea`). The swap's step 9 runs it until the list is done
 /// (`UpdateAreaListSwap` 0x006C8D5F), and step 0xB then adds the waiting objects of every area of the list
-/// (`IsAnyObjectLoading` 0x006C6EE0 calling `CCArea::AddWaitingObjects` 0x0067F420 for each), so each one's placed objects
-/// get their SPAWN at the list's load.
+/// ([`World::enter_waiting_objects`]), so each one's placed objects get their SPAWN at the list's load.
 ///
-/// `arrived` is the area arrived in, which the host has made already and entered (the list is known by it): its objects are
-/// made in its entry's turn, so it is among the answers; another area already made is not made again. Where no entry names
-/// `arrived` (no list known: a level shown alone) it is the one area to load.
-///
-/// Left as the host has it: the object of the area arrived in is made before the entries listed ahead of it, so its own id
-/// and its place in the tag index are taken first, where the exe makes it in its turn; the host enters it and sends the
-/// module's events with it before any area's objects are made.
+/// The area arrived in is among the answers, in its turn; another area already made is not made again. Where no list holds
+/// `arrived` (a level shown alone) it is the one area to load.
 ///
 /// Not ported, no shipped play reaching them: the "already loaded" answer 0x12 (0x006FAD28; a swap destroys the old list's
 /// areas, 0x006FBEE0, before it reads the new list, and a game's load starts with none), a null from `operator new`
 /// (0x006FAD4A) and a failed `CCArea::Load` (0x006FAD8B), each of which fails the whole load (`FailLoad`, 0x006C8D5F's
 /// caller).
-pub fn areas_to_build(world: &World, arrived: u32) -> Vec<String> {
-    let is_arrived = |tag: &str| area_named(world, tag) == Some(arrived);
+pub fn areas_to_build(world: &World, arrived: &str) -> Vec<String> {
+    let Some(list) = world.list_named(arrived) else {
+        return vec![arrived.to_owned()];
+    };
     let mut order: Vec<String> = world
-        .current_list_entries()
+        .list_order
+        .areas(&list)
         .into_iter()
-        .filter(|&tag| area_named(world, tag).is_none() || is_arrived(tag))
+        .filter(|tag| tag.eq_ignore_ascii_case(arrived) || area_named(world, tag).is_none())
         .map(str::to_owned)
         .collect();
-    if !order.iter().any(|tag| is_arrived(tag.as_str()))
-        && let Some(area) = world.get(arrived)
-    {
-        order.insert(0, area.tag.clone());
+    if !order.iter().any(|tag| tag.eq_ignore_ascii_case(arrived)) {
+        order.insert(0, arrived.to_owned());
     }
     order
 }
@@ -225,6 +220,46 @@ pub fn areas_to_let_go(world: &World, target: &str) -> Vec<u32> {
     };
     areas.sort_unstable();
     areas
+}
+
+/// The list left dropped (`UpdateAreaListSwap` 0x006C8800 step 5, `CCModule::DropAreaList` 0x005FE140): its destructor
+/// (`CSAreaList::~CSAreaList` 0x006FBEE0) destroys each area of it with its contents (`CCArea::DestroyContents` 0x00684760),
+/// with no event raised to any of them: every object in those areas but the party's travelling members, then the areas.
+/// The areas were written into the save tree before (step 4); events still queued for the objects' ids stay queued, to
+/// reach them when the list is built again under the same ids. Answers the objects let go, the areas excluded, in id order.
+pub fn drop_area_list(world: &mut World, areas: &[u32]) -> Vec<u32> {
+    use crate::world::state::object::ObjectType;
+    let travelling = crate::game::party::membership::travelling(world);
+    let mut gone: Vec<u32> = world
+        .ids()
+        .into_iter()
+        .filter(|id| {
+            world.get(*id).is_some_and(|o| {
+                areas.contains(&o.area)
+                    && matches!(
+                        o.kind,
+                        ObjectType::Creature
+                            | ObjectType::Placeable
+                            | ObjectType::Trigger
+                            | ObjectType::Store
+                            | ObjectType::Waypoint
+                            | ObjectType::AreaOfEffect
+                            | ObjectType::Sound
+                    )
+                    && !travelling.contains(id)
+            })
+        })
+        .collect();
+    gone.sort_unstable();
+    for area in areas {
+        if let Some(tag) = world.get(*area).map(|a| a.tag.clone()) {
+            world.frame_effects.destroy_area(&tag); // `~CCArea` 0x0068A7E0
+        }
+    }
+    let mut unloaded = gone.clone();
+    unloaded.extend_from_slice(areas);
+    world.unload(&unloaded);
+    gone
 }
 
 /// Where the party arrives: the waypoint's point, and its right and ahead directions (the waypoint's turn applied to x and y)
@@ -1614,30 +1649,30 @@ mod area_list_step_tests {
         let mut w = listed(&[("b", None), ("a", None), ("c", None)]);
         let a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         crate::world::area::enter_area(&mut w, a);
-        assert_eq!(crate::world::transition::areas_to_build(&w, a), ["b", "a", "c"]);
+        assert_eq!(crate::world::transition::areas_to_build(&w, "a"), ["b", "a", "c"]);
     }
 
     /// 0x006FAC12 not taken: with every entry's area loaded nothing more is made. Of a list whose other areas are built
     /// only the arrival's own turn is left, and an area found by its tag without case is not made again.
     #[test]
     fn csarealist_load_areas_0x006fac14_makes_nothing_once_the_list_is_loaded() {
-        let (mut w, a) = campaign();
-        assert_eq!(crate::world::transition::areas_to_build(&w, a), ["a", "b", "c"]);
+        let (mut w, _) = campaign();
+        assert_eq!(crate::world::transition::areas_to_build(&w, "a"), ["a", "b", "c"]);
         w.add(ObjectType::Area, "B", "b", w.module(), Vec3::ZERO);
-        assert_eq!(crate::world::transition::areas_to_build(&w, a), ["a", "c"]);
+        assert_eq!(crate::world::transition::areas_to_build(&w, "a"), ["a", "c"]);
         w.add(ObjectType::Area, "c", "c", w.module(), Vec3::ZERO);
-        assert_eq!(crate::world::transition::areas_to_build(&w, a), ["a"]);
+        assert_eq!(crate::world::transition::areas_to_build(&w, "a"), ["a"]);
     }
 
     /// The loads are the current list's alone: another list's areas are not built, and an area of no list is loaded alone.
     #[test]
     fn csarealist_load_areas_0x006fabb0_loads_the_current_lists_areas_only() {
-        let (w, a) = campaign();
-        assert!(!crate::world::transition::areas_to_build(&w, a).contains(&"d".to_string()));
+        let (w, _) = campaign();
+        assert!(!crate::world::transition::areas_to_build(&w, "a").contains(&"d".to_string()));
         let mut alone = World::default();
         let level = alone.add(ObjectType::Area, "level", "level", alone.module(), Vec3::ZERO);
         crate::world::area::enter_area(&mut alone, level);
-        assert_eq!(crate::world::transition::areas_to_build(&alone, level), ["level"]);
+        assert_eq!(crate::world::transition::areas_to_build(&alone, "level"), ["level"]);
     }
 
     /// 0x006FACC4 taken (no struct in the save tree): the area is made under the id its entry holds, the entry's first
@@ -1711,7 +1746,7 @@ mod area_list_step_tests {
         assert_ne!(b, taken);
         assert_eq!(crate::world::transition::area_named(&w, "b"), Some(b));
         assert_eq!(w.current_list_entries(), ["a", "b"]);
-        assert_eq!(crate::world::transition::areas_to_build(&w, a), ["a"]);
+        assert_eq!(crate::world::transition::areas_to_build(&w, "a"), ["a"]);
     }
 
     /// With every area of the list built, GetObjectByTag finds an object of an area the party has not entered: the tag index

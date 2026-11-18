@@ -4,9 +4,9 @@
 //! written, and the saving screen's movie.
 //!
 //! In order, each frame of [`run`]:
-//! 1. a save asked for ([`ask`]: the proxy's answer, then `BeginSave`'s PRESAVE run at once) waits as a mode request until
-//!    the controller takes it (a script's cutscene holds it back: `World::mode_request_waits`);
-//! 2. the loading mode takes it or drops it (core's `SaveWorker::begin`); taken, the clock is paused and the frame's picture
+//! 1. a save asked for ([`ask`]: the proxy's answer, then `BeginSave`'s PRESAVE run at once, then core's `World::ask_save`)
+//!    waits as a mode request until the controller's update takes it (a script's cutscene holds it back);
+//! 2. the loading mode takes it or drops it (its `AcceptData`, in the controller's take); taken, the clock is paused and the frame's picture
 //!    asked for, the world without the interface (`crate::ui::picture`: the engine's deferred screenshot with the
 //!    hide-the-interface flag, `RequestScreenshot` 0x00527F90 at 0x006C6BC0): the world is paused from then, so the frame is
 //!    the one the engine's step 10 takes;
@@ -22,7 +22,6 @@
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use paragon_core::save::ask::{SaveAsked, SaveKind};
-use paragon_core::save::worker::SaveWorker;
 use std::sync::{Arc, Mutex};
 
 /// A save asked for: what the proxy began and the file it goes to among Paragon's saves.
@@ -63,9 +62,9 @@ impl Saving {
     }
 }
 
-/// A save the loading mode has taken.
+/// A save the loading mode has taken; its worker is the loading mode's (core's `World::save_worker_mut`).
 struct Run {
-    worker: SaveWorker,
+    asked: SaveAsked,
     file: String,
     /// The world's picture, taken as the save begins.
     picture: Arc<Mutex<Option<Vec<u8>>>>,
@@ -129,8 +128,10 @@ pub fn ask_ignoring_gate(world: &mut World, what: SaveAsk) -> bool {
         return false;
     }
     info!("save: {} asked ({:?})", what.file, what.asked.kind);
+    let asked = what.asked.clone();
     saving.asked = Some(what);
     raise_module_presave(world);
+    world.resource_mut::<ScriptWorld>().0.ask_save(asked); // SetGameMode(9, 1, data), 0x005D7FC0
     true
 }
 
@@ -162,13 +163,20 @@ pub fn run(world: &mut World) {
         saving.screen.up = true;
         return;
     }
-    if !run.worker.update(seconds, key_frame) {
+    let written = world
+        .resource_mut::<ScriptWorld>()
+        .0
+        .save_worker_mut()
+        .is_some_and(|worker| worker.update(seconds, key_frame));
+    if !written {
         return;
     }
-    let Some(run) = saving.run.take() else { return };
+    let Some(run) = world.resource_mut::<Saving>().run.take() else {
+        return;
+    };
     write(world, &run);
     world.resource_mut::<Time<Virtual>>().unpause();
-    run.worker.finish(&mut world.resource_mut::<ScriptWorld>().0);
+    world.resource_mut::<ScriptWorld>().0.finish_save();
     let mut saving = world.resource_mut::<Saving>();
     saving.screen.outro = true;
     if !saving.screen.movie {
@@ -177,36 +185,33 @@ pub fn run(world: &mut World) {
     }
 }
 
-/// The save asked for, taken by the loading mode as the controller takes the request (`TakeRequest` 0x00640C60 asking the
-/// mode's `AcceptData`), or dropped.
+/// The save asked for, once the controller's update has taken its request (`TakeRequest` 0x00640C60 asking the loading
+/// mode's `AcceptData` 0x006C6D90): taken, the loading mode holds its worker, and the clock is paused and the picture asked
+/// for; dropped, no request and no worker remain.
 fn take(world: &mut World) {
     let Some(what) = world.resource::<Saving>().asked.clone() else {
         return;
     };
-    if world
-        .resource::<ScriptWorld>()
-        .0
-        .mode_request_waits(paragon_core::gui::GameMode::Loading)
-    {
+    let script = &mut world.resource_mut::<ScriptWorld>().0;
+    if script.save_worker_mut().is_none() {
+        if !script.save_asked() {
+            world.resource_mut::<Saving>().asked = None;
+            warn!("save: {} refused by the loading mode", what.file);
+        }
         return;
     }
     world.resource_mut::<Saving>().asked = None;
-    let begun = SaveWorker::begin(&mut world.resource_mut::<ScriptWorld>().0, what.asked);
-    let Some(worker) = begun else {
-        warn!("save: {} refused by the loading mode", what.file);
-        return;
-    };
     world.resource_mut::<Time<Virtual>>().pause();
     let picture = Arc::new(Mutex::new(None));
     #[cfg(feature = "gui")]
-    if worker.asked().kind.takes_picture() {
+    if what.asked.kind.takes_picture() {
         crate::ui::saves::shot_into(world, picture.clone());
     }
     let mut saving = world.resource_mut::<Saving>();
     saving.screen.key_frame = false;
     saving.screen.outro = false;
     saving.run = Some(Run {
-        worker,
+        asked: what.asked,
         file: what.file,
         picture,
         first: true,
@@ -234,7 +239,7 @@ fn write(world: &mut World, run: &Run) {
 /// A save of the original's format in Paragon's own folder, with the picture the screens show beside it (`screen.dds` in
 /// the slot's folder, where the engine's is: `SaveLoadProxy::ScreenshotPath` 0x006CB7A0).
 fn write_das(world: &mut World, run: &Run) {
-    let asked = run.worker.asked().clone();
+    let asked = run.asked.clone();
     match crate::save::savewrite::save_own(world, &run.file, asked.description.trim(), asked.kind.number()) {
         Ok(made) => {
             #[cfg(feature = "gui")]
@@ -251,7 +256,7 @@ fn write_das(world: &mut World, run: &Run) {
 
 /// A save of Paragon's JSON format.
 fn write_json(world: &mut World, run: &Run) {
-    let asked = run.worker.asked().clone();
+    let asked = run.asked.clone();
     match crate::save::capture::save_slots::save_game_any(world, &run.file, asked.kind.number()) {
         Ok(path) => {
             #[cfg(feature = "gui")]
@@ -371,12 +376,16 @@ mod tests {
                 GameMode::Explore
             );
             assert!(!world.resource::<Time<Virtual>>().is_paused());
+            world
+                .resource_mut::<ScriptWorld>()
+                .0
+                .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
             run(&mut world);
             let w = &world.resource::<ScriptWorld>().0;
             assert_eq!(w.game_mode_controller.mode(), GameMode::Loading, "{kind:?}");
             assert!(w.save_marks.writing(), "{kind:?}: a save is being written");
             let saving = world.resource::<Saving>();
-            assert_eq!(saving.run.as_ref().map(|r| r.worker.asked()), Some(&what(kind).asked));
+            assert_eq!(saving.run.as_ref().map(|r| &r.asked), Some(&what(kind).asked));
             assert!(world.resource::<Time<Virtual>>().is_paused());
         }
     }

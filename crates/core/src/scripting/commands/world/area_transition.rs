@@ -6,7 +6,7 @@ use crate::scripting::value::Value;
 
 impl Functions<'_> {
     pub(crate) fn do_area_transition(&mut self, m: &mut Machine) -> Result<(), String> {
-        // DoAreaTransition: kept for the host, which loads the area and places the party.
+        // DoAreaTransition: a request for the loading mode, which the controller takes at its next update.
         let area = m.pop_string()?;
         let waypoint = m.pop_string()?;
         // CCModule::ForScript_DoAreaTransition (0x00600A40) looks the tag up in the module's areas (map +0x2D0,
@@ -19,9 +19,8 @@ impl Functions<'_> {
         // The tag is looked up as given, an empty one too (0x00600AA3): no test of it before.
         let ok = known;
         if ok {
-            self.world.area_transition = Some((area.to_string(), waypoint.to_string()));
-            // ArrivalPoint+0x7C from the command's +0x8 (0x0065F6E2).
-            self.world.area_transition_caller = m.caller;
+            // `SetGameMode(9, 1, data)` at 0x00600B9F; ArrivalPoint+0x7C from the command's +0x8 (0x0065F6E2).
+            self.world.ask_area_transition(&area, &waypoint, m.caller);
         }
         m.push(Value::Int(ok.into()));
         Ok(())
@@ -65,7 +64,7 @@ mod do_area_transition_tests {
             call(&mut w, hero, DO_AREA_TRANSITION, &[s("far"), s("wp_gate")]),
             [Value::Int(1)]
         );
-        assert_eq!(w.area_transition, Some(("far".into(), "wp_gate".into())));
+        assert_eq!(w.transition_asked(), Some(("far".into(), "wp_gate".into())));
     }
 
     /// The first argument is the area: the same strings the other way round ask for an area "wp_gate", which the module
@@ -78,7 +77,7 @@ mod do_area_transition_tests {
             call(&mut w, hero, DO_AREA_TRANSITION, &[s("wp_gate"), s("far")]),
             [Value::Int(0)]
         );
-        assert!(w.area_transition.is_none());
+        assert!(w.transition_asked().is_none());
     }
 
     /// ForScript_DoAreaTransition (0x00600A40) answers false for a tag the module does not hold: 0 pushed, no request.
@@ -86,13 +85,13 @@ mod do_area_transition_tests {
     fn do_area_transition_0x0065f5f0_unknown_area_answers_0_and_files_nothing() {
         let (mut w, _) = with_far();
         let hero = w.hero();
-        let before = w.area_transition_caller;
+        let before = w.transition_caller();
         assert_eq!(
             call(&mut w, hero, DO_AREA_TRANSITION, &[s("nowhere"), s("wp")]),
             [Value::Int(0)]
         );
-        assert!(w.area_transition.is_none());
-        assert_eq!(w.area_transition_caller, before);
+        assert!(w.transition_asked().is_none());
+        assert_eq!(w.transition_caller(), before);
     }
 
     /// 0x0065F6E2: the command's +8, the object running the script, is the ArrivalPoint's caller (+0x7C).
@@ -101,7 +100,7 @@ mod do_area_transition_tests {
         let (mut w, area) = with_far();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         call(&mut w, c, DO_AREA_TRANSITION, &[s("far"), s("wp")]);
-        assert_eq!(w.area_transition_caller, c);
+        assert_eq!(w.transition_caller(), c);
     }
 
     /// The two strings are popped and one int pushed (0x0065F71C): a value under the arguments stays under the answer.
@@ -129,7 +128,7 @@ mod do_area_transition_tests {
             let mut machine = Machine::default();
             machine.caller = hero;
             assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err(), "{args:?}");
-            assert!(w.area_transition.is_none(), "{args:?}");
+            assert!(w.transition_asked().is_none(), "{args:?}");
         }
     }
 }

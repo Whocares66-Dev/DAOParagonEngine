@@ -207,7 +207,7 @@ impl World {
                 let arrival = (journey.encounter_area.clone(), journey.encounter_waypoint.clone());
                 let module = self.get(self.module()).is_some();
                 if module && self.module_has_area(&arrival.0) {
-                    self.area_transition = Some(arrival);
+                    self.ask_area_transition(&arrival.0, &arrival.1, crate::scripting::value::OBJECT_INVALID);
                 } else {
                     self.world_map_complete_random_encounter();
                 }

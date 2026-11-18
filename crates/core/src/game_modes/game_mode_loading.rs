@@ -1,21 +1,244 @@
-//! `GameModeLoading`: the load kinds, their routines' steps and a failed load.
+//! `GameModeLoading`, the game mode a load runs in: a saved game's load, a save, an area transition. A load is asked like
+//! any other mode, and made in steps by the mode's own update, a frame at a time.
+//!
+//! In order:
+//! 1. **Asked** ([`World::ask_game_load`], [`World::ask_save`], [`World::ask_area_transition`]): a request for the
+//!    loading mode filed with what the load needs ([`LoadingRequest`], `GameModeLoadingData`), forced, on the
+//!    controller's queue (`SetGameMode(9, 1, data)` 0x006414A0). Nothing changes in the call: a load asked during a
+//!    conversation or a cutscene waits for its end, as any queued request does. A transition asked while another waits
+//!    replaces it (0x00641534).
+//! 2. **Taken** by the controller's next update ([`World::accept_loading`], `GameModeLoading::AcceptData` 0x006C6D90): a
+//!    save is refused over a base mode that does not allow saving or while other requests wait; anything else is taken,
+//!    its kind set (which begins the loading state and clears its marks), the from-a-save mark copied, the save or the
+//!    arrival point kept for the routine. Entered, the mode throws away what else was queued, a save's excepted.
+//! 3. **Run** by the mode's update (`GameModeLoading::Update` 0x006C9680, a routine by the kind): the host carries out
+//!    the routine the kind names ([`World::loading_routine`]): the saved game's load (`UpdateGameLoad` 0x006C76F0), the
+//!    save's worker (`Worker` 0x006C6520, [`crate::save::worker`]), the transition (`UpdateAreaTransition` 0x006C7380,
+//!    then the light loading or the list swap); each ends in the area's load steps (kind 6, `AreaLoadSteps`
+//!    0x006C8EF0), whose first step asks for explore, forced, and whose last finishes the load once the area's
+//!    post-load event has been delivered ([`World::update_loading_mode`]).
+//! 4. **Left** by the controller's next update: what was queued during the load first, else explore.
+//!
+//! A load that fails ([`World::fail_load`]) finishes the mode and asks for the front end with its box.
 
 use crate::gui::GameMode;
+use crate::gui::mode_effects::LoadKind;
+use crate::save::ask::SaveAsked;
+use crate::save::worker::SaveWorker;
+use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 
+/// Where an area transition arrives (`ArrivalPoint`, copied into the loading mode by `AcceptData` 0x006C6D90 from the
+/// request's +0x30): the area's tag, the waypoint's tag and the object that asked for it (+0x7C, the script command's
+/// caller, 0x0065F6A7; none for a transition the world map or the engine asked for).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArrivalPoint {
+    pub area: String,
+    pub waypoint: String,
+    pub caller: u32,
+}
+
+impl Default for ArrivalPoint {
+    fn default() -> Self {
+        ArrivalPoint {
+            area: String::new(),
+            waypoint: String::new(),
+            caller: OBJECT_INVALID,
+        }
+    }
+}
+
+/// What a request for the loading mode carries (`GameModeLoadingData`, 0x110 bytes, vtable 0x00B1082C), by the family of
+/// its constructor; its kind is the loading mode's state once it is taken ([`LoadKind`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum LoadingRequest {
+    /// A game's load (`GameModeLoadingData_load` 0x006C5510, made by `CClientExoApp::LoadModule` 0x005D95C0): kind 2 from a
+    /// save, the from-a-save flag set; kind 8 a new game's module.
+    Game { from_save: bool },
+    /// A save (0x006C56F0, made by `CClientExoApp::BeginSave` 0x005D7FC0): kind 3, the proxy's slot, kind and name.
+    Save(SaveAsked),
+    /// An area transition (`GameModeLoadingData_transition`, made by `CCModule::ForScript_DoAreaTransition` 0x00600A40):
+    /// kind 7 and where it arrives.
+    AreaTransition(ArrivalPoint),
+}
+
+impl LoadingRequest {
+    /// The request's kind (`GameModeLoadingData` +4).
+    pub fn kind(&self) -> LoadKind {
+        match self {
+            LoadingRequest::Game { from_save: true } => LoadKind::GameLoad,
+            LoadingRequest::Game { from_save: false } => LoadKind::NewGame,
+            LoadingRequest::Save(_) => LoadKind::Save,
+            LoadingRequest::AreaTransition(_) => LoadKind::AreaTransition,
+        }
+    }
+
+    /// The request as `AcceptData`'s test reads it ([`crate::gui::mode_effects::accepts_load_request`]).
+    fn accepted_as(&self) -> crate::gui::mode_effects::LoadRequest {
+        use crate::gui::mode_effects::LoadRequest;
+        match self {
+            LoadingRequest::Game { .. } => LoadRequest::Game,
+            LoadingRequest::Save(asked) => LoadRequest::Save {
+                save_kind: asked.kind.number(),
+            },
+            LoadingRequest::AreaTransition(_) => LoadRequest::Area,
+        }
+    }
+
+    /// Whether the request is one of the transition kinds a newer one replaces on the queue (4, 5 and 7: the test at
+    /// 0x0064150B).
+    pub(crate) fn is_transition(&self) -> bool {
+        matches!(self, LoadingRequest::AreaTransition(_))
+    }
+}
+
+/// What the loading mode keeps of the request it took, for its routine: the arrival point (`GameModeLoading`'s
+/// `ArrivalPoint`) and the save the worker writes (the state's slot +8, kind +0xC and name, here the worker itself).
+#[derive(Clone, Debug, Default)]
+pub struct GameModeLoading {
+    arrival: Option<ArrivalPoint>,
+    save: Option<SaveWorker>,
+}
+
+/// The routine the loading mode's update runs this frame (`GameModeLoading::Update` 0x006C9680, its switch on the kind),
+/// for the host to carry out what needs the install and the picture.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LoadRoutine {
+    /// Kinds 2 and 8, `UpdateGameLoad` (0x006C76F0): the game unloaded, the save read, its areas built, the party placed.
+    GameLoad,
+    /// Kind 3, `Worker` (0x006C6520): the save's wait and its writing ([`World::save_worker_mut`]).
+    Save,
+    /// Kind 7, `UpdateAreaTransition` (0x006C7380) into the light loading (`UpdateLightLoading` 0x006C8420) or the list
+    /// swap (`UpdateAreaListSwap` 0x006C8800): the area left, the area arrived in shown, the party placed.
+    AreaTransition(ArrivalPoint),
+    /// Kind 6, `AreaLoadSteps` (0x006C8EF0): the area's load events, then the load's end ([`World::update_loading_mode`]).
+    AreaLoadSteps,
+}
+
 impl World {
-    /// A load asked for (`SetGameMode(9, force, data)` with a `GameModeLoadingData` of `kind`: 2 a saved game's load, 3 a
-    /// save, 7 an area transition, 8 a new game; DAOLib dev/LOAD_EVENTS.md "A request's kind"): the kind set as
-    /// `GameModeLoading::AcceptData` (0x006C6D90) sets it through slot +0x38, and the loading mode's request filed,
-    /// forced; the controller's update enters it. What was queued and the conversations and cuts asked go with it, as
-    /// the switch's `ClearRequests` (0x00641EAB) makes of the queue once the mode is entered.
-    pub fn ask_loading(&mut self, kind: i32) {
-        // Every kind a host load begins with runs no fade (`LoadKind::begins_fade`), so nothing is due here; the kind's
-        // case begins the loading state.
-        self.set_load_kind(kind);
-        self.game_mode_controller.clear_requests();
-        self.cutscenes_asked.clear();
-        self.set_game_mode(GameMode::Loading, true);
+    /// A saved game's load asked for (`CClientExoApp::LoadModule` 0x005D95C0 from `LoadGameFromSlot` 0x005DA500:
+    /// `SetGameMode(9, 1, data)` at 0x005D9A5F with a kind 2 request, the from-a-save flag set). The host has read the
+    /// save and keeps it for the routine.
+    pub fn ask_game_load(&mut self) {
+        self.ask_loading(LoadingRequest::Game { from_save: true });
+    }
+
+    /// A save asked for (`CClientExoApp::BeginSave` 0x005D7FC0, after its PRESAVE: `SetGameMode(9, 1, data)` with a kind 3
+    /// request).
+    pub fn ask_save(&mut self, asked: SaveAsked) {
+        self.ask_loading(LoadingRequest::Save(asked));
+    }
+
+    /// An area transition asked for (`CCModule::ForScript_DoAreaTransition` 0x00600A40: `SetGameMode(9, 1, data)` at
+    /// 0x00600B9F with a kind 7 request): to `area`, at its waypoint `waypoint`, asked by `caller`.
+    pub fn ask_area_transition(&mut self, area: &str, waypoint: &str, caller: u32) {
+        self.ask_loading(LoadingRequest::AreaTransition(ArrivalPoint {
+            area: area.to_owned(),
+            waypoint: waypoint.to_owned(),
+            caller,
+        }));
+    }
+
+    /// The request filed, forced (`SetGameMode(9, 1, data)` 0x006414A0).
+    fn ask_loading(&mut self, request: LoadingRequest) {
+        self.game_mode_controller
+            .set_game_mode(GameMode::Loading, true, Some(crate::gui::ModeData::Loading(request)));
+    }
+
+    /// The arrival of the area transition waiting on the controller's queue, the newest first: none where no transition
+    /// is asked for.
+    pub fn area_transition_asked(&self) -> Option<&ArrivalPoint> {
+        self.game_mode_controller
+            .requests()
+            .iter()
+            .rev()
+            .find_map(|r| match &r.data {
+                Some(crate::gui::ModeData::Loading(LoadingRequest::AreaTransition(arrival))) => Some(arrival),
+                _ => None,
+            })
+    }
+
+    /// Whether a save waits on the controller's queue for the loading mode to take it.
+    pub fn save_asked(&self) -> bool {
+        self.game_mode_controller
+            .requests()
+            .iter()
+            .any(|r| matches!(&r.data, Some(crate::gui::ModeData::Loading(LoadingRequest::Save(_)))))
+    }
+
+    /// `GameModeLoading::AcceptData` (0x006C6D90), asked by the controller's take before the old mode is left: a save is
+    /// refused while other requests wait on the queue (but the post-campaign save) or where the base request's mode does
+    /// not allow saving ([`crate::gui::mode_effects::accepts_load_request`]); taken, the kind is set through slot +0x38
+    /// (`SetLoadKind` 0x006C63F0, which begins the loading state and zeroes its marks), then the request's part kept: a
+    /// game's from-a-save flag into the state's +0x68, a save's slot and kind (the worker, at its wait, with the
+    /// being-written mark of its step), a transition's arrival point. Answers whether it was taken.
+    pub(crate) fn accept_loading(&mut self, request: LoadingRequest) -> bool {
+        if !crate::gui::mode_effects::accepts_load_request(request.accepted_as(), &self.game_mode_controller) {
+            return false;
+        }
+        self.set_load_kind(request.kind() as i32);
+        match request {
+            LoadingRequest::Game { from_save } => {
+                if from_save {
+                    self.save_marks.saved_game_accepted();
+                }
+            }
+            LoadingRequest::Save(asked) => {
+                self.save_marks.save_accepted();
+                self.loading_mode.save = Some(SaveWorker::new(asked));
+            }
+            LoadingRequest::AreaTransition(arrival) => self.loading_mode.arrival = Some(arrival),
+        }
+        true
+    }
+
+    /// The routine the loading mode's update runs this frame (`GameModeLoading::Update` 0x006C9680), by the kind: none
+    /// outside the loading mode, once the load is over, and for the kinds the host's transition carries out within its
+    /// own routine (4 and 5).
+    pub fn loading_routine(&self) -> Option<LoadRoutine> {
+        if self.game_mode_controller.mode() != GameMode::Loading || self.interface.loading.is_finished() {
+            return None;
+        }
+        match LoadKind::from_i32(self.interface.loading_kind)? {
+            LoadKind::GameLoad | LoadKind::NewGame => Some(LoadRoutine::GameLoad),
+            LoadKind::Save => Some(LoadRoutine::Save),
+            LoadKind::AreaTransition => Some(LoadRoutine::AreaTransition(
+                self.loading_mode.arrival.clone().unwrap_or_default(),
+            )),
+            LoadKind::AreaLoadSteps => Some(LoadRoutine::AreaLoadSteps),
+            LoadKind::AreaListSwap | LoadKind::LightLoading => None,
+        }
+    }
+
+    /// The save the loading mode writes, while it is at it.
+    pub fn save_worker_mut(&mut self) -> Option<&mut SaveWorker> {
+        self.loading_mode.save.as_mut()
+    }
+
+    /// The save written ([`SaveWorker::finish`]): the worker let go and the game handed back.
+    pub fn finish_save(&mut self) {
+        if let Some(worker) = self.loading_mode.save.take() {
+            worker.finish(self);
+        }
+    }
+
+    /// The area load steps' end, the part of `AreaLoadSteps` (0x006C8EF0) the loading mode's update makes once the host's
+    /// drains have delivered the events the steps queued ([`crate::world::area::area_load_steps`]): with no area-load event
+    /// left on the queue (38 to 43: the area's PRELOADEXIT and POSTLOADEXIT of a load or a saved game's), the LOD gate
+    /// set (step 6, 0x006C9199) and the kind set to 1 through slot +0x38 (step 8, 0x006C9357), which finishes the load:
+    /// the controller's next update takes what was queued meanwhile, else the explore the steps' first step asked for.
+    /// Nothing in another kind or mode.
+    pub fn update_loading_mode(&mut self) {
+        if self.loading_routine() != Some(LoadRoutine::AreaLoadSteps) {
+            return;
+        }
+        let area_load_events = crate::world::area::AREALOAD_PRELOADEXIT
+            ..=crate::world::area::AREALOAD_POSTLOADEXIT + crate::world::area::SAVED_LOAD_STEP;
+        if area_load_events.into_iter().any(|kind| self.has_queued(kind)) {
+            return;
+        }
+        self.set_loading_lod(); // step 6, 0x006C9199
+        self.set_load_kind(crate::gui::mode_effects::LOAD_KIND_NO_ARRIVAL); // step 8, slot +0x38 at 0x006C9357
     }
 
     /// The load is over: the loading state's active byte cleared, so the mode's `IsFinished` (0x006C51E0) answers true
@@ -114,10 +337,9 @@ impl World {
     /// and where it set none the kind becomes [`LOAD_KIND_NO_ARRIVAL`](crate::interface::mode_effects::LOAD_KIND_NO_ARRIVAL)
     /// through slot +0x38 (`SetLoadKind`, 0x006C73B2), which ends the load. Answers the failure where the load failed here.
     ///
-    /// Left to the host: the requests `ReadArrivalPoint` answers false for (the area the party is in, 0x006C7246; an area
-    /// the module has no row for, 0x006C7112) the app's transition drops before it enters the loading mode
-    /// ([`crate::world::transition::is_current_area`], or the area's file failing to open), so its call always finds the arrival and the
-    /// kind 1 is set by no host call: the mode is not entered and left about such a request as the exe's is.
+    /// The host's `read_arrival_point` answers false for the area the party is in (0x006C7246,
+    /// [`crate::world::transition::is_current_area`]): the mode is entered and left about such a request with no load, as
+    /// the exe's is.
     pub fn update_area_transition(
         &mut self,
         area: &str,
@@ -168,9 +390,16 @@ impl World {
     /// swap's at 0x006C8E57. The host makes the routines' work at once and then queues the steps' events, so it calls this
     /// before them. Only the loading mode sets a kind: an area shown with no load (a level from the command line) has none.
     /// Answers whether `BeginFade`'s camera work is due ([`Self::set_load_kind`]).
+    ///
+    /// The steps' first step asks for explore, forced (`SetGameMode(0, 1, 0)` at 0x006C8F91): the base request the
+    /// controller takes once the steps have finished the load, where nothing was queued meanwhile.
     pub fn begin_area_load_steps(&mut self) -> bool {
-        use crate::gui::mode_effects::LoadKind;
-        self.game_mode_controller.mode() == GameMode::Loading && self.set_load_kind(LoadKind::AreaLoadSteps as i32)
+        if self.game_mode_controller.mode() != GameMode::Loading {
+            return false;
+        }
+        let fade = self.set_load_kind(LoadKind::AreaLoadSteps as i32);
+        self.set_game_mode(GameMode::Explore, true); // step 1, CALL 0x006414A0 at 0x006C8F91
+        fade
     }
 
     /// The loading mode's LOD gate set (`GameModeLoading` +0x14B := 1): by the load's worker (0x006C65C6), by the light loading
@@ -190,6 +419,20 @@ impl World {
 }
 
 #[cfg(test)]
+impl World {
+    /// The area and waypoint of the transition waiting on the queue, as plain strings.
+    pub(crate) fn transition_asked(&self) -> Option<(String, String)> {
+        self.area_transition_asked()
+            .map(|a| (a.area.clone(), a.waypoint.clone()))
+    }
+
+    /// The object that asked for the transition waiting on the queue, none where none waits.
+    pub(crate) fn transition_caller(&self) -> u32 {
+        self.area_transition_asked().map_or(OBJECT_INVALID, |a| a.caller)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::gui::mode_effects::FAIL_BAD_SAVE;
@@ -200,17 +443,13 @@ mod tests {
     use crate::gui::mode_effects::FAIL_POPUP_EVENT;
     use crate::gui::mode_effects::FAIL_VERSION;
 
-    /// A world in the loading mode, its load of `kind` begun: every kind with a routine begins the loading state but the
-    /// area load steps' (6), whose case of `SetLoadKind` (0x006C63F0) is `BeginFade` alone (0x006C64C4), with no
-    /// `GameModeLoadingState::Begin` (0x006C50B0).
+    /// A world in the loading mode, its load of `kind` begun by the request that carries it (the kinds 4, 5 and 6 set by a
+    /// transition's routine after its own kind began the state).
     fn loading(kind: i32) -> World {
         let mut w = World::default();
         w.begin_loading(kind);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
-        assert_eq!(
-            w.interface.loading.active,
-            kind != crate::gui::mode_effects::LoadKind::AreaLoadSteps as i32
-        );
+        assert!(w.interface.loading.active, "the request's kind began the state");
         w
     }
 
@@ -540,6 +779,7 @@ mod tests {
         let mut w = loading(2);
         w.fail_load(FAIL_CHARACTER);
         assert_eq!(w.interface.loading_error, FAIL_CHARACTER);
+        w.tick(w.now);
         w.begin_loading(2);
         assert_eq!(w.interface.loading_error, 0);
         assert!(w.interface.loading.active);
