@@ -346,6 +346,7 @@ fn bark_lines() -> ConversationFile {
 mod asking;
 mod availability;
 mod barks;
+mod journal;
 mod participants;
 mod replies;
 mod speakers;
