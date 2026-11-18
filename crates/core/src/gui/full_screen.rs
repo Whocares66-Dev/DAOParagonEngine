@@ -22,9 +22,9 @@
 //! Where Paragon departs: in the exe the screen follows the mode (`SetFullScreenGUIMessage` asks for mode 3 and stores
 //! the screen in `GameModeGUI`, whose enter shows it, 0x007183C0, 0x007187D0); here a message shows its screen at once
 //! and the mode follows the screens ([`Tree::follow_gui_mode`] asks for it when one is up and finishes it when none is).
-//! The reason is the panels' openers in the app (the store, the Chanter's board, crafting, the Fade map, the item upgrade,
-//! the loot panel), which open on a world request each frame it stands, not on a message: a screen shown only at the
-//! mode's enter would be asked for again in the frame between. The screen is up one frame sooner than the exe's.
+//! The panels a script opens send their message once (panels/openers.rs), so the screen could follow the mode as the
+//! exe's does; the loot panel still opens from the world's open container each frame it stands, which a screen shown only
+//! at the mode's enter would ask again in the frame between. The screen is up one frame sooner than the exe's.
 
 use super::scenes;
 use super::tree::Tree;
@@ -624,7 +624,7 @@ impl Tree {
         self.full_screens.pop_all();
         self.store = None;
         self.chanters = None;
-        self.crafting = None;
+        self.crafting.recipes.clear();
     }
 
     /// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the

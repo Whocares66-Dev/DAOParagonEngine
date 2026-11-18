@@ -1,7 +1,7 @@
 //! The crafting screen: the game's crafting.gfx (the full-screen GUI `Crafting`, scene 0x26, layer 3, with the book),
 //! opened where a script calls ShowCraftingGUI (a crafting skill's use: skill_crafting.ncs). Which recipes it lists, what
 //! each needs and making one are paragon-core's `crafting` module, read from the exe's `GUICrafting`; this file is the
-//! screen: the data tree the movie reads, the request taken, the movie's messages routed.
+//! screen: the data tree the movie reads, the scene's show and close, the movie's messages routed.
 //!
 //! What was taken from where:
 //! - The movie (crafting.gfx's ActionScript, FFDec export of the install's movie, class `Crafting`, also in DAOTurnBased's
@@ -26,11 +26,8 @@ use daolib_sys::{Item, ItemInt, ItemLoc, ItemText};
 use paragon_core::game::crafting;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::crafting::{
-    BITM_BASE_TABLE, ItemDisplay, TemplateFields, gui_crafting_on_show, handle_message_show_crafting_gui_message,
-    read_display,
+    BITM_BASE_TABLE, ItemDisplay, RecipeView, TemplateFields, gui_crafting_on_show, read_display,
 };
-
-use paragon_core::gui::panels::crafting::CraftingView;
 
 /// bitm_base's DefaultIcon of a base item: the fallback icon of `ItemTemplate::ReadDisplay` (0x00753475, 0x00A2CC40).
 fn default_icon(install: &daolib_sys::Index, base: i32) -> Option<String> {
@@ -101,65 +98,35 @@ pub(crate) fn read_template_display(
     );
 }
 
-/// The screen's `GUICrafting` from the world: core's `gui_crafting_on_show` (0x007276E0, then 0x007262D0), the templates
-/// read from the install.
-fn build(
+/// The scene's recipes from the world: core's `gui_crafting_on_show` (0x007276E0, then 0x007262D0), the templates read
+/// from the install.
+fn recipes(
     f: &paragon_core::scripting::commands::Functions<'_>,
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
-    skill: i32,
-) -> CraftingView {
-    let recipes = gui_crafting_on_show(f, |resref| template(install, talks, resref)).unwrap_or_default();
-    CraftingView { skill, recipes }
+) -> Vec<RecipeView> {
+    gui_crafting_on_show(f, |resref| template(install, talks, resref)).unwrap_or_default()
 }
 
-/// ShowCraftingGUI's screen, opened once nothing else is up and no conversation or cutscene runs (a request while it is up
-/// sets its Skill, as the handler does); let go when the screen is closed.
-pub(crate) fn open(
-    tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<crate::world::level::Install>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Res<crate::conversation::dialogue::talks::Talks>,
-    mut up: Local<bool>,
-) {
-    let mut t = tree.0.lock().unwrap();
-    if t.front_end != 2 {
-        return;
-    }
-    if t.up(Screen::Crafting) {
-        *up = true;
-        if world.0.interface.crafting.is_some()
-            && let Some(view) = t.crafting.as_mut()
-        {
-            handle_message_show_crafting_gui_message(&mut world.0.interface.crafting, Some(&mut view.skill));
-            t.written.remove("GUICrafting.Skill");
-        }
-        return;
-    }
-    if *up {
-        *up = false;
-        t.crafting = None;
-        info!("gui: crafting closed");
-        return;
-    }
-    if world.0.interface.crafting.is_none() || t.game_mode.is_dialog_or_cutscene() || t.popup || t.any_screen() {
-        return;
-    }
-    let Some(skill) = handle_message_show_crafting_gui_message(&mut world.0.interface.crafting, None) else {
-        return;
-    };
-    let view = crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-        build(f, &install.0, &talks, skill)
+/// The crafting screen's show (`GUICrafting::OnShow` 0x007276E0): its recipes made for the scene's Skill, which
+/// ShowCraftingGUI set (core's panels/openers.rs).
+pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
+    let made = crate::scripting::with_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
+        recipes(f, cx.install, cx.talks)
     });
+    let mut t = cx.tree.0.lock().unwrap();
     info!(
-        "gui: crafting {skill} opened: {:?}",
-        view.recipes.iter().map(|r| (r.id, r.have_all())).collect::<Vec<_>>()
+        "gui: crafting {} opened: {:?}",
+        t.crafting.skill,
+        made.iter().map(|r| (r.id, r.have_all())).collect::<Vec<_>>()
     );
-    t.written.remove("GUICrafting.Skill");
-    t.crafting = Some(view);
-    t.full_screens.show_only(Screen::Crafting);
-    world.0.interface.open_container = None;
+    t.crafting.recipes = made;
+}
+
+/// The crafting screen's close (`GUICrafting::Close` 0x00727BF0): its recipes emptied, its Skill kept.
+pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
+    cx.tree.0.lock().unwrap().close_panel(Screen::Crafting);
+    info!("gui: crafting closed");
 }
 
 /// The screen's CraftItem: the world's craft (crafting.rs), then the screen's recipes counted again. True where it was one.
@@ -179,29 +146,17 @@ pub(crate) fn message(
     let (Some(&recipe), Some(&character)) = (n.first(), n.get(1)) else {
         return true;
     };
-    // The tab the movie shows now: its own write over the scene's.
-    let skill = {
-        let t = tree.0.lock().unwrap();
-        t.written
-            .get("GUICrafting.Skill")
-            .and_then(|s| s.parse().ok())
-            .or(t.crafting.as_ref().map(|v| v.skill))
-            .unwrap_or(0)
-    };
-    let (made, view) = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+    let (made, listed) = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
         let made = crafting::craft_item(f, recipe as i32, character as u32);
-        (made, build(f, install, talks, skill))
+        (made, recipes(f, install, talks))
     });
     info!(
         "gui: craft {recipe} by {character}: {}",
         if made { "made" } else { "refused" }
     );
     let mut t = tree.0.lock().unwrap();
-    if t.crafting.is_some() {
-        t.crafting = Some(CraftingView {
-            skill: t.crafting.as_ref().map_or(skill, |v| v.skill),
-            ..view
-        });
+    if t.up(Screen::Crafting) {
+        t.crafting.recipes = listed;
     }
     true
 }

@@ -3,8 +3,8 @@
 //!
 //! What was taken from where:
 //! - The command: OpenFadeMap (0x00665010) is, with a module, `ForScript_OpenFadeMap` (0x007000A0):
-//!   `SetFullScreenGUIMessage("FadeMap")` (GUI mode 3, which pauses). No script command closes it; the script crate keeps the
-//!   request (`fade_map_asked`).
+//!   `SetFullScreenGUIMessage("FadeMap")` (GUI mode 3, which pauses), filed by core's panels/openers.rs for the GUI
+//!   system. No script command closes it.
 //! - The data: the world map object's `FadeMap` (`WorldMap` +0x88, registered by name at 0x007021D6) is the map loaded from
 //!   `fade_map.map`: the world map's load (0x00701990) makes a map object of each `.map` and sets +0x88 to the one whose
 //!   file is that name (0x00701B3B). Its pins are the script world's (world/worldmap.rs), their states set by the scripts
@@ -29,25 +29,14 @@ use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::fademap::FadeMapView;
 use paragon_core::world::worldmap::PinStatus;
 
-/// OpenFadeMap's screen, opened once nothing else is up and no conversation or cutscene runs; the map's pins read from the
-/// world while it is up.
-pub(crate) fn open(
+/// The Fade map's pins while its scene is up (OpenFadeMap's message opens it, core's panels/openers.rs): what the movie
+/// wrote kept on the pins, and the view read again from the world map.
+pub(crate) fn refresh(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
     talks: Res<crate::conversation::dialogue::talks::Talks>,
 ) {
     let mut t = tree.0.lock().unwrap();
-    if t.front_end != 2 {
-        return;
-    }
-    if world.0.interface.fade_map_asked && !t.up(Screen::FadeMap) && !t.game_mode.is_dialog_or_cutscene() && !t.popup {
-        world.0.interface.fade_map_asked = false;
-        t.full_screens.show_only(Screen::FadeMap);
-        world.0.interface.open_container = None;
-        info!("gui: fade map opened");
-    } else if t.up(Screen::FadeMap) {
-        world.0.interface.fade_map_asked = false;
-    }
     if !t.up(Screen::FadeMap) {
         t.fademap = None;
         return;

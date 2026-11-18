@@ -1,6 +1,8 @@
 //! The script commands' handlers that open the game's screens (SetGameMode, the cutscene, the start menu, the inventory, the party picker, the store, the death screen), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::gui::GameMode;
+use crate::gui::full_screen::Screen;
+use crate::gui::panels::openers::ScreenAsk;
 use crate::gui::script_commands::GUIS;
 use crate::gui::script_commands::{set_death_hint, set_load_hint};
 use crate::scripting::commands::Functions;
@@ -141,8 +143,8 @@ impl Functions<'_> {
     pub(crate) fn open_item_upgrade_gui(&mut self) -> Result<(), String> {
         // OpenItemUpgradeGUI (0x0065AC40, DAOLib dev/script_commands/stores.md): no arguments, no conditions:
         // `SetFullScreenGUIMessage("ItemUpgrade")` to the GUI system (0x0060B260: the scene by name, 0x25, GUI mode 3,
-        // the scene opened), the host's.
-        self.world.interface.item_upgrade_asked = true;
+        // the scene opened).
+        crate::gui::panels::openers::ask(self.world, ScreenAsk::FullScreen(Screen::ItemUpgrade)); // Messages::Send at 0x0065AC9A
         self.log.push("gui: item upgrade".to_owned());
         Ok(())
     }
@@ -186,11 +188,11 @@ impl Functions<'_> {
     }
 
     pub(crate) fn show_crafting_gui(&mut self, m: &mut Machine) -> Result<(), String> {
-        // ShowCraftingGUI(nCraftingSkillID) (0x00663AB0, crafting.rs): a skill of 0 does nothing; any other is the
-        // crafting scene's Skill, and the screen is opened unless it is up already (the host's).
+        // ShowCraftingGUI(nCraftingSkillID) (0x00663AB0): a skill of 0 sends nothing (`JZ` at 0x00663B1C); any other is
+        // sent as ShowCraftingGUIMessage (0x0060B300: the crafting scene's Skill, the screen opened unless it is up).
         let skill = m.pop_int()?;
         if skill != 0 {
-            self.world.interface.crafting = Some(skill);
+            crate::gui::panels::openers::ask(self.world, ScreenAsk::Crafting { skill });
         }
         self.log.push(format!("gui: crafting {skill}"));
         Ok(())
@@ -260,9 +262,11 @@ impl Functions<'_> {
 
     pub(crate) fn open_store(&mut self, m: &mut Machine) -> Result<(), String> {
         // OpenStore (0x0065A8B0): a store object alone is sent OpenStoreMessage, whose handler binds it to the data
-        // tree's `Store` and opens the full-screen GUI `Store` (GUI mode, which pauses); anything else nothing.
+        // tree's `Store` and sends `SetFullScreenGUIMessage("Store")` (0x007EB9D0: the GUI mode, which pauses); anything
+        // else nothing.
         let store = m.pop_object()?;
         if crate::game::store::visit::open(self.world, store) {
+            crate::gui::panels::openers::ask(self.world, ScreenAsk::FullScreen(Screen::Store));
             self.log.push("gui: store".into());
         }
         Ok(())
@@ -783,7 +787,7 @@ mod tests {
     }
 
     /// ShowCraftingGUI (0x00663AB0) sends its skill to `HandleMessage_ShowCraftingGUIMessage` (0x0060B300), which makes it
-    /// the crafting scene's Skill (0x0060B34D): the request holds it for the screen.
+    /// the crafting scene's Skill (0x0060B34D): the message carries it.
     #[test]
     fn show_crafting_gui_message_0x0060b300_takes_the_skill_as_the_scenes() {
         let (mut w, _) = crate::test_support::world();
@@ -794,21 +798,26 @@ mod tests {
             crate::scripting::commands::names::SHOW_CRAFTING_GUI,
             &[I(5)],
         );
-        assert_eq!(w.interface.crafting, Some(5));
+        assert_eq!(
+            w.interface.screen_asks,
+            [crate::gui::panels::openers::ScreenAsk::Crafting { skill: 5 }]
+        );
     }
 
-    /// ShowCraftingGUI (0x00663AB0): a skill of 0 sends no message (`JZ` at 0x00663B1C), so it files no request and an
-    /// earlier one stands.
+    /// ShowCraftingGUI (0x00663AB0): a skill of 0 sends no message (`JZ` at 0x00663B1C); an earlier one stands.
     #[test]
     fn show_crafting_gui_0x00663ab0_sends_nothing_for_skill_zero() {
         use crate::scripting::commands::names::SHOW_CRAFTING_GUI;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         crate::test_support::call(&mut w, hero, SHOW_CRAFTING_GUI, &[I(0)]);
-        assert_eq!(w.interface.crafting, None);
+        assert!(w.interface.screen_asks.is_empty());
         crate::test_support::call(&mut w, hero, SHOW_CRAFTING_GUI, &[I(3)]);
         crate::test_support::call(&mut w, hero, SHOW_CRAFTING_GUI, &[I(0)]);
-        assert_eq!(w.interface.crafting, Some(3));
+        assert_eq!(
+            w.interface.screen_asks,
+            [crate::gui::panels::openers::ScreenAsk::Crafting { skill: 3 }]
+        );
     }
 
     /// ShowCraftingGUI (0x00663AB0): StackPopInteger failing (a cell that is no int, or none) returns -639 (0x00663AFE),
@@ -828,7 +837,7 @@ mod tests {
                 .0
                 .is_err()
         );
-        assert_eq!(w.interface.crafting, None);
+        assert!(w.interface.screen_asks.is_empty());
     }
 
     /// ShowCraftingGUI (0x00663AB0) answers 0 (`XOR EAX, EAX` at 0x00663B66) and pushes nothing for the script.
@@ -842,30 +851,6 @@ mod tests {
         let (result, stack) = run_one_argument_in(&mut w, SHOW_CRAFTING_GUI, &[I(0)]);
         assert!(result.is_ok());
         assert!(stack.is_empty());
-    }
-
-    /// 0x0060B300 writes the scene's Skill each time (0x0060B34D): of two requests before the screen opens, the later
-    /// skill is the one it gets.
-    #[test]
-    fn show_crafting_gui_message_0x0060b300_keeps_the_last_skill_sent() {
-        let (mut w, _) = crate::test_support::world();
-        let hero = w.hero();
-        crate::test_support::call(
-            &mut w,
-            hero,
-            crate::scripting::commands::names::SHOW_CRAFTING_GUI,
-            &[I(5)],
-        );
-        crate::test_support::call(
-            &mut w,
-            hero,
-            crate::scripting::commands::names::SHOW_CRAFTING_GUI,
-            &[I(9)],
-        );
-        assert_eq!(w.interface.crafting, Some(9));
-        let skill =
-            crate::gui::panels::crafting::handle_message_show_crafting_gui_message(&mut w.interface.crafting, None);
-        assert_eq!(skill, Some(9));
     }
 
     /// PlayCutscene run over the cells `cells` (the last on top) with one argument: the run's result and the stack it leaves.

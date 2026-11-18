@@ -75,6 +75,9 @@ pub struct CraftingView {
 
 pub const RECIPES: &str = "GUICrafting.Recipes";
 
+/// The scene's Skill, which the movie writes as its tab changes.
+pub const SKILL: &str = "GUICrafting.Skill";
+
 /// A path below `GUICrafting`.
 pub fn get(view: &CraftingView, rest: &[&str]) -> Option<String> {
     match rest {
@@ -112,15 +115,15 @@ pub fn get(view: &CraftingView, rest: &[&str]) -> Option<String> {
 }
 
 /// How many members a crafting list has (`GetNumMembers`), none for another path.
-pub fn count(view: Option<&CraftingView>, path: &str) -> Option<usize> {
+pub fn count(view: &CraftingView, path: &str) -> Option<usize> {
     if path == RECIPES {
-        return Some(view.map_or(0, |v| v.recipes.len()));
+        return Some(view.recipes.len());
     }
     let n = path
         .strip_prefix("GUICrafting.Recipes.")?
         .strip_suffix(".Ingredients")?;
     let n: usize = n.parse().ok()?;
-    Some(view.and_then(|v| v.recipes.get(n)).map_or(0, |r| r.ingredients.len()))
+    Some(view.recipes.get(n).map_or(0, |r| r.ingredients.len()))
 }
 
 /// An icon's name: the text before its last '.', all of it where there is none.
@@ -284,21 +287,6 @@ pub fn handle_message_count_ingredients_message(f: &Functions<'_>, recipes: &mut
     }
 }
 
-/// `DragonAgeGUISystem::HandleMessage_ShowCraftingGUIMessage` (0x0060B300): ShowCraftingGUI's skill (`request`, taken)
-/// becomes the crafting scene's Skill (+0xC0, slot +0x54, set first whatever the scene's state); where the scene is shown
-/// (+0xBC, `shown` its Skill) that is all, else the full-screen GUI `Crafting` is opened with it: the skill to open with,
-/// `None` where there is no request or the screen is up.
-pub fn handle_message_show_crafting_gui_message(request: &mut Option<i32>, shown: Option<&mut i32>) -> Option<i32> {
-    let skill = request.take()?;
-    match shown {
-        Some(scene_skill) => {
-            *scene_skill = skill;
-            None
-        }
-        None => Some(skill),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,10 +331,10 @@ mod tests {
             Some("25")
         );
         assert_eq!(get(&v, &["Recipes", "2", "ID"]), None);
-        assert_eq!(count(Some(&v), RECIPES), Some(2));
-        assert_eq!(count(Some(&v), "GUICrafting.Recipes.1.Ingredients"), Some(2));
-        assert_eq!(count(None, RECIPES), Some(0));
-        assert_eq!(count(Some(&v), "Journal.PlotList"), None);
+        assert_eq!(count(&v, RECIPES), Some(2));
+        assert_eq!(count(&v, "GUICrafting.Recipes.1.Ingredients"), Some(2));
+        assert_eq!(count(&CraftingView::default(), RECIPES), Some(0));
+        assert_eq!(count(&v, "Journal.PlotList"), None);
     }
 
     /// A template lookup that knows one resref.
@@ -664,50 +652,6 @@ mod screen_tests {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, 1);
         assert_eq!(listed[0].product, "Poultice.uti");
-    }
-
-    /// 0x0060B300: the skill is set on the scene (0x0060B34D) before the shown test (0x0060B34F), so a shown screen's
-    /// Skill becomes the new one.
-    #[test]
-    fn show_crafting_gui_message_sets_a_shown_screens_skill() {
-        let mut request = Some(7);
-        let mut scene_skill = 3;
-        handle_message_show_crafting_gui_message(&mut request, Some(&mut scene_skill));
-        assert_eq!(scene_skill, 7);
-        assert_eq!(request, None, "the request is taken");
-    }
-
-    /// 0x0060B300: a scene not shown (+0xBC clear) opens the full-screen GUI `Crafting` (0x0060B358-0x0060B384) with the
-    /// skill as its Skill.
-    #[test]
-    fn show_crafting_gui_message_opens_the_screen_when_not_shown() {
-        let mut request = Some(7);
-        assert_eq!(handle_message_show_crafting_gui_message(&mut request, None), Some(7));
-        assert_eq!(request, None);
-    }
-
-    /// 0x0060B300: a shown scene (`JNZ` at 0x0060B356) is not opened again: the answer is no open.
-    #[test]
-    fn show_crafting_gui_message_does_not_reopen_a_shown_screen() {
-        let mut request = Some(7);
-        let mut scene_skill = 3;
-        assert_eq!(
-            handle_message_show_crafting_gui_message(&mut request, Some(&mut scene_skill)),
-            None
-        );
-    }
-
-    /// Without a request (no ShowCraftingGUI sent) nothing is opened and a shown Skill stays as it is.
-    #[test]
-    fn show_crafting_gui_message_without_a_request_does_nothing() {
-        let mut request = None;
-        let mut scene_skill = 3;
-        assert_eq!(
-            handle_message_show_crafting_gui_message(&mut request, Some(&mut scene_skill)),
-            None
-        );
-        assert_eq!(scene_skill, 3);
-        assert_eq!(handle_message_show_crafting_gui_message(&mut request, None), None);
     }
 
     /// crafting_recipes for the OnShow tests. Row 1: Type 3, Skill 100061, StrRef 0, Label "Poultice", ingredients

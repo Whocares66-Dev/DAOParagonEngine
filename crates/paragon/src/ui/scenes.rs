@@ -15,8 +15,9 @@
 //!   - The save and load screen: the close sets `SaveLoadProxy::SetMode(0)` (0x0072DFB0).
 //!   - The inventory: the close moves a lone off-hand item to the main hand (0x00731855-0x00731881).
 //!   - The journal: the close empties its notices and keeps the selection (0x00707CB0).
-//!   - The store: the close is `CloseStoreMessage` (0x00729820, 0x007EC8B0).
-//!   - The chanter's board: the close lets the board go.
+//!   - The store: the show makes its views anew (0x007296B0); the close is `CloseStoreMessage` (0x00729820, 0x007EC8B0).
+//!   - The chanter's board: the show reads the journal's board, the close lets it go.
+//!   - Crafting: the show makes the recipes (0x007276E0), the close empties them and keeps the Skill (0x00727BF0).
 //!   - The party picker: the show keeps the application's pause and lifts it, the close puts it back (`GUIPartyPicker::OnShow`
 //!     0x0072B5B0, `Close` 0x0072B550); the list is built as the picker opens (party.rs).
 //!   - The character record: the show tells the module at once of the selected creature (`EVENT_TYPE_CHAR_RECORD_OPENED`,
@@ -27,12 +28,11 @@
 //!     field nothing reads.
 //!
 //! The scenes the list above leaves out, each settled from the exe's own hook (dev/exe_ledger.csv has each row):
-//! - Done by the screen's own system when it shows: Crafting's show (0x007276E0: core's crafting.rs, ui/crafting.rs), Skills and
+//! - Done by the screen's own system when it shows: Skills and
 //!   SpellsTalents' show (0x0072FBB0, 0x0072FF10: ui/abilities.rs), the inventory's show (0x00731280), the record's paperdoll at its show
 //!   and its close (0x0073C1D0, 0x0073BF30: ui/paperdoll.rs), Death's close, which empties the hint (0x0072E250: core's screens.rs, called by ui/death.rs), Bookback's show and
 //!   close (0x007169D0, 0x00717090: ui/gui.rs and core's views.rs).
-//! - Replaced or not needed (dev/ledger_notes.csv): Crafting's close (0x00727BF0, the view is derived while the screen is up),
-//!   StartMenu's close (0x0072E6C0, the movie's lifetime is the Ruffle host's), CharGen's show and close (0x007354D0, 0x007355D0:
+//! - Replaced or not needed (dev/ledger_notes.csv): StartMenu's close (0x0072E6C0, the movie's lifetime is the Ruffle host's), CharGen's show and close (0x007354D0, 0x007355D0:
 //!   ui/stage.rs), CustomLoading's close (0x007281D0, no movie in the install), and the online screens' hooks (Screenshots,
 //!   ContentManager, PurchaseConfirm, the scoreboard, AchievementUnlocked, CommunityFeatures, Login): no online side.
 //!
@@ -53,6 +53,9 @@ pub(crate) fn on_show(screen: Screen) -> Option<Hook> {
         Screen::Options => Some(crate::ui::options_menu::show),
         Screen::PartyPicker => Some(crate::ui::party::scene::on_show),
         Screen::CharacterRecord => Some(crate::ui::gui::screen_messages::character_record_show),
+        Screen::Store => Some(crate::ui::store::on_show),
+        Screen::Chanters => Some(crate::ui::chanters::on_show),
+        Screen::Crafting => Some(crate::ui::crafting::on_show),
         _ => None,
     }
 }
@@ -67,6 +70,7 @@ pub(crate) fn on_close(screen: Screen) -> Option<Hook> {
         Screen::Store => Some(crate::ui::store::close),
         Screen::PartyPicker => Some(crate::ui::party::scene::close),
         Screen::Chanters => Some(crate::ui::chanters::close),
+        Screen::Crafting => Some(crate::ui::crafting::close),
         _ => None,
     }
 }

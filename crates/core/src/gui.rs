@@ -377,9 +377,9 @@ pub struct Interface {
     pub portraits_to_render: Vec<u32>,
     /// The store OpenStore last opened, for the host's store GUI (the full-screen GUI `Store`).
     pub store: Option<u32>,
-    /// The crafting skill ShowCraftingGUI asked the crafting screen for (the scene's `Skill`, +0xC0), until the host
-    /// opens it (crafting.rs).
-    pub crafting: Option<i32>,
+    /// The messages the panels' script commands sent the GUI system (OpenStore, ShowChantersGUI, ShowCraftingGUI,
+    /// OpenItemUpgradeGUI, OpenFadeMap), in order, until the host hands them over (panels/openers.rs).
+    pub screen_asks: Vec<panels::openers::ScreenAsk>,
     /// The container OpenInventory last opened, for the host's loot panel (the inventory movie's container view); the host
     /// closes it (the panel's Close). Any object with an inventory: a placeable, a creature or a store (0x0065FA40).
     pub open_container: Option<u32>,
@@ -389,12 +389,6 @@ pub struct Interface {
     /// The event `PlayOpenContainerSound` (0x0074C2B0) starts when the container panel opens on a placeable (placeable_types'
     /// `OpenContainerSound`): a plain event played without a position, until the host takes it.
     pub open_container_sound: Option<String>,
-    /// OpenItemUpgradeGUI asked for the full-screen GUI `ItemUpgrade` (scene 0x25, the runes), until the host opens it
-    /// (0x0065AC40). The item and creature shown are the screen's own choice.
-    pub item_upgrade_asked: bool,
-    /// OpenFadeMap asked for the full-screen GUI `FadeMap` (scene 0x1F), until the host opens it (0x00665010 ->
-    /// 0x007000A0). No script command closes it.
-    pub fade_map_asked: bool,
     /// BeginSlideshow's conversation (its name cut at the first '.'), until the host plays it: a conversation with no
     /// participants, built forced (0x0068CEE0(-1, -1, name, 1)), in game mode 4 even from an ambient line; one that
     /// cannot be built (no such conversation) is dropped and nothing happens (0x0065DC30).
@@ -707,12 +701,10 @@ impl Default for Interface {
             movie_calls: Vec::new(),
             portraits_to_render: Vec::new(),
             store: None,
-            crafting: None,
+            screen_asks: Vec::new(),
             open_container: None,
             open_container_can_add: false,
             open_container_sound: None,
-            item_upgrade_asked: false,
-            fade_map_asked: false,
             slideshow: None,
             party_picker_area: "char_stage".into(),
             party_picker_table: "partypicker".into(),

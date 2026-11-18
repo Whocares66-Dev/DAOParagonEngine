@@ -4,8 +4,8 @@
 //!
 //! What was taken from where:
 //! - The command: OpenItemUpgradeGUI (0x0065AC40) is `SetFullScreenGUIMessage("ItemUpgrade")` (0x0060B260: the scene by
-//!   name, GUI mode 3, which pauses), no arguments and no conditions (DAOLib dev/script_commands/stores.md); the script crate
-//!   keeps the request (`item_upgrade_asked`).
+//!   name, GUI mode 3, which pauses), no arguments and no conditions (DAOLib dev/script_commands/stores.md); core's
+//!   panels/openers.rs files the message for the GUI system.
 //! - The scene: `GUIItemUpgrade` (ctor 0x00730490) registers `GUIItemUpgrade.InactiveWeaponSetItems` and
 //!   `.InactiveWeaponSetOwners`, two object id arrays. `OnShow` (0x00730280) fills them: for each creature of the party pool
 //!   (CCParty +0x244, in its order) the creature's `Equipment::GetStoredItemIds` (0x00798190: the item in every slot of every
@@ -31,32 +31,9 @@
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use paragon_core::gui::full_screen::Screen;
 
 use paragon_core::gui::panels::upgrade::item_at;
 use paragon_core::gui::panels::upgrade::view_changed;
-
-/// OpenItemUpgradeGUI's screen, opened once nothing else is up and no conversation or cutscene runs (Sandal's line asks
-/// for it inside his conversation; it opens once the conversation is over, as the store's does: the request for the GUI mode waits,
-/// `GameModeController::TakeRequest` 0x00640C60).
-pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
-    let mut t = tree.0.lock().unwrap();
-    if t.front_end != 2 || !world.0.interface.item_upgrade_asked {
-        return;
-    }
-    if t.up(Screen::ItemUpgrade) {
-        world.0.interface.item_upgrade_asked = false;
-        return;
-    }
-    if t.game_mode.is_dialog_or_cutscene() || t.popup {
-        return;
-    }
-    world.0.interface.item_upgrade_asked = false;
-    // SetFullScreenGUIMessage closes the full-screen GUI up before (GUI.md, "Short answers" 4).
-    t.full_screens.show_only(Screen::ItemUpgrade);
-    world.0.interface.open_container = None;
-    info!("gui: item upgrade opened");
-}
 
 /// The screen's messages: a rune put in or taken out. True where it was one.
 pub(crate) fn message(

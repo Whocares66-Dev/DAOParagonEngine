@@ -6168,7 +6168,6 @@ gog,decision,note
 0x0060adf0,not-needed,PlaySoundSetEntryMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x0060ae60,replaced,"GUI::DragonAgeGUISystem::Initialize: DragonAgeGUISystem::Initialize (the base, the tactics and item commands, scene 0x12 cached): the command match, and the start menu opened by the front end (ui/gui.rs)."
 0x0060b260,left,"GUI::DragonAgeGUISystem::HandleMessage_SetFullScreenGUIMessage: left: an unknown scene name popping every screen, and the world map refused with the map already up, are reached by no shipped script or key."
-0x0060b300,left,"GUI::DragonAgeGUISystem::HandleMessage_ShowCraftingGUIMessage: left: the exe requests game mode 3 at once and the mode controller queues it behind a dialog or cutscene (InsertRequest); ui/crafting.rs waits for the same moment, so the screen opens when the mode would."
 0x0060b3c0,replaced,"GUI::DragonAgeGUISystem::HandleMessage_HideCraftingGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (core's interface/tree.rs), from the script command or mode that opens them; no sender of this message exists."
 0x0060b4d0,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_GoToStoreMessage: GoToForgotPassword, GoToStore and GoToOnlineProfile open a web page (the online token appended): online store and account features."
 0x0060b6f0,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_GoToOnlineProfileMessage: GoToForgotPassword, GoToStore and GoToOnlineProfile open a web page (the online token appended): online store and account features."
@@ -9383,7 +9382,6 @@ gog,decision,note
 0x00727570,not-needed,GUI::GUICrafting::RegisterClass: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
 0x007275c0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::Recipe*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00727640,not-needed,GUI::GUICrafting::GUICrafting(const GUICrafting&): C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
-0x00727bf0,replaced,GUICrafting::Close: clears the scene's recipe list; Paragon's crafting view is derived while the screen is up (ui/crafting.rs).
 0x00727c10,not-needed,GUI::GUICrafting::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x00727c80,not-needed,"GUI::GUICrafting::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x00727ca0,replaced,"Messages::RegisterText<CountIngredientsMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."

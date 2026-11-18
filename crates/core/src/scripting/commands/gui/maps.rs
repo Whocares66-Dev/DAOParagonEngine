@@ -21,10 +21,12 @@ impl Functions<'_> {
 
     pub(crate) fn open_fade_map(&mut self) -> Result<(), String> {
         // OpenFadeMap (0x00665010, DAOLib dev/script_commands/arrays.md): only with a module (0x005D57E0), then
-        // `ForScript_OpenFadeMap` (0x007000A0): `SetFullScreenGUIMessage("FadeMap")` (scene 0x1F, GUI mode 3), the
-        // host's.
+        // `ForScript_OpenFadeMap` (0x007000A0): `SetFullScreenGUIMessage("FadeMap")` (scene 0x1F, GUI mode 3).
         if self.world.get(self.world.module()).is_some() {
-            self.world.interface.fade_map_asked = true;
+            crate::gui::panels::openers::ask(
+                self.world,
+                crate::gui::panels::openers::ScreenAsk::FullScreen(crate::gui::full_screen::Screen::FadeMap),
+            ); // ForScript_OpenFadeMap's Messages::Send at 0x00700112
         }
         self.log.push("gui: fade map".to_owned());
         Ok(())

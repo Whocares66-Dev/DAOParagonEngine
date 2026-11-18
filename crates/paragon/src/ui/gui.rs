@@ -28,7 +28,7 @@ use crate::ui::gui::scene_host::{
     QuickSaveKey, book_blur, book_scene, explore_select_default, front_end, hud_on_mode_change, quit_asked,
     saving_scene, scene_events, screen_pause, screens,
 };
-use crate::ui::gui::screen_messages::{TalkAsked, levelup_chains, portrait_talk, screen_keys};
+use crate::ui::gui::screen_messages::{TalkAsked, levelup_chains, portrait_talk, screen_keys, script_screen_asks};
 use crate::ui::gui::tree_refresh::{SelectionChanged, announce_selection_change, quickbars_update, refresh_tree};
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
@@ -174,15 +174,8 @@ impl Plugin for GuiPlugin {
                     screen_keys,
                     levelup_chains,
                     crate::ui::popup::show,
-                    crate::ui::store::open,
-                    crate::ui::chanters::open,
-                    (
-                        crate::ui::crafting::open,
-                        crate::ui::upgrade::open,
-                        crate::ui::fademap::open,
-                        crate::ui::army::sync,
-                    )
-                        .chain(),
+                    script_screen_asks,
+                    (crate::ui::fademap::refresh, crate::ui::army::sync).chain(),
                     (
                         crate::ui::party::open,
                         crate::ui::party::open_step,

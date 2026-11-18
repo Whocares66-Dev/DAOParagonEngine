@@ -140,10 +140,15 @@ impl Functions<'_> {
         board
     }
 
-    /// ShowChantersGUI(n): the board built and kept (the old one gone) for the screen.
+    /// ShowChantersGUI(n) (0x00662F40): the board built and kept (the old one gone), then `SetFullScreenGUIMessage
+    /// ("Chanters")` sent to the GUI system (`Messages::Send` at 0x00662FEB).
     pub fn show_chanters(&mut self, id: i32) {
         let board = self.build_chanter_board(id);
         self.world.chanter_board = Some(board);
+        crate::gui::panels::openers::ask(
+            self.world,
+            crate::gui::panels::openers::ScreenAsk::FullScreen(crate::gui::full_screen::Screen::Chanters),
+        );
     }
 
     /// `Journal::HandleMessage_AcceptChantersQuestMessage` (0x006EB850): the entry `index` accepted (its Accepted set to 1,

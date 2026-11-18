@@ -98,8 +98,9 @@ pub struct Tree {
     pub fade_complete: bool,
     /// The Chanter's board while its screen is up (`Journal.ChanterBoard`), the world's as ShowChantersGUI built it.
     pub chanters: Option<crate::game::chanters::ChanterBoard>,
-    /// The crafting screen's `GUICrafting` while it is up (gui_crafting.rs).
-    pub crafting: Option<super::panels::crafting::CraftingView>,
+    /// The crafting scene's `GUICrafting`: its Skill, kept for the game as the scene is, and the recipes its show made
+    /// (empty while it is closed).
+    pub crafting: super::panels::crafting::CraftingView,
     /// The item upgrade's backpack and other weapon sets while it is up (gui_upgrade.rs).
     pub upgrade: Option<super::panels::upgrade::UpgradeView>,
     /// The Fade map's pins while it is up (gui_fademap.rs).

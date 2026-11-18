@@ -22,7 +22,8 @@
 //! The screen opens once the conversation whose line asked for it has ended (the plots' GEN_OPEN_STORE is set by a reply's
 //! action): `OPENSTORE` (0x0065A8B0) sends OpenStoreMessage, whose handler (0x007EB9D0) sends SetFullScreenGUIMessage("Store"), whose
 //! handler (0x0060B260) requests the GUI mode (`SetGameMode(3)`), and `GameModeController::TakeRequest` (0x00640C60) holds a request
-//! while a conversation or cutscene runs ([`paragon_core::gui::GameMode::take_request`]: neither is interruptible).
+//! while a conversation or cutscene runs: core's panels/openers.rs files the message and the full-screen stack keeps the
+//! scene for the conversation's end.
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
@@ -42,33 +43,10 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     info!("gui: store closed");
 }
 
-/// The store OpenStore asked for, opened once nothing else is up and no conversation or cutscene runs.
-pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up: Local<bool>) {
-    let mut t = tree.0.lock().unwrap();
-    if t.front_end != 2 {
-        return;
-    }
-    if t.up(Screen::Store) {
-        *up = true;
-        return;
-    }
-    // Just closed: the scene's close hook (`close`) lets the store go with the next frame, and it is not opened again meanwhile.
-    if *up {
-        *up = false;
-        return;
-    }
-    let Some(store) = world.0.interface.store else { return };
-    if world.0.get(store).is_none() {
-        world.0.interface.store = None;
-        return;
-    }
-    if t.game_mode.is_dialog_or_cutscene() || t.popup {
-        return;
-    }
-    t.full_screens.show_only(Screen::Store);
-    t.category = 0;
-    world.0.interface.open_container = None;
-    info!("gui: store {store} opened");
+/// The store screen's show (`GUIStore::OnShow` 0x007296B0): its views made anew (core's `Tree::show_panel`).
+pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
+    cx.tree.0.lock().unwrap().show_panel(&cx.world.0, Screen::Store);
+    info!("gui: store {:?} opened", cx.world.0.interface.store);
 }
 
 /// The callback `Store::BuyItem` (0x007ECF00 at 0x007ED14C) sends when the backpack refuses: `Store.FlashFullOverlay` with the text of

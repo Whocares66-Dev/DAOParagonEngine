@@ -140,7 +140,7 @@ impl Tree {
             },
             // An empty hint is the engine's value, which the movie ignores; its own `SetText("")` leaves Ruffle's field showing
             // "null", so a blank is given instead (the movie then writes it over, and fades it in, as it does a hint).
-            "GUICrafting" => crate::gui::panels::crafting::get(self.crafting.as_ref()?, rest),
+            "GUICrafting" => crate::gui::panels::crafting::get(&self.crafting, rest),
             "Journal" if rest.first() == Some(&"ChanterBoard") => {
                 crate::gui::panels::chanters::get(self.chanters.as_ref()?, &rest[1..])
             }
@@ -368,42 +368,8 @@ impl Tree {
             },
             "PartyPicker" => self.picker.as_ref()?.get(rest),
             "GUIDeath" if rest == ["DeathHint"] => Some(self.death_hint.clone()),
-            "Store" => {
-                let s = self.store.as_ref()?;
-                match rest {
-                    [] | ["ID"] => Some(s.id.to_string()),
-                    ["Name"] => Some(s.name.clone()),
-                    ["MarkUp"] => Some(s.markup.to_string()),
-                    ["MarkDown"] => Some(s.markdown.to_string()),
-                    _ => None,
-                }
-            }
-            "GUIStore" => {
-                let digest = |items: &[ItemView]| {
-                    items
-                        .iter()
-                        .map(|i| format!("{}x{}s{}", i.id, i.stack, i.store_flag))
-                        .collect::<Vec<_>>()
-                        .join(",")
-                };
-                let entry = |items: &[ItemView], n: &str, tail: &[&str]| {
-                    let item = items.get(n.parse::<usize>().ok()?)?;
-                    match tail {
-                        ["GroupSize"] => Some(item.group_size.max(1).to_string()),
-                        ["AbilityInstance"] => Some("0".into()),
-                        ["Item", field @ ..] => item.field(field),
-                        _ => None,
-                    }
-                };
-                let store = self.store.as_ref().map_or(&[][..], |s| &s.items[..]);
-                match rest {
-                    ["StoreView"] => Some(digest(store)),
-                    ["PartyBackpackView"] => Some(digest(&self.backpack_items)),
-                    ["StoreView", n, tail @ ..] => entry(store, n, tail),
-                    ["PartyBackpackView", n, tail @ ..] => entry(&self.backpack_items, n, tail),
-                    _ => None,
-                }
-            }
+            "Store" => crate::gui::panels::store::store_path(self.store.as_ref(), rest),
+            "GUIStore" => crate::gui::panels::store::scene_path(self.store.as_ref(), &self.backpack_items, rest),
             // The item split's stack (`GUIPopupLayer.ItemStack` is the item's id, which the store's Popups.ShowItemSplitDialog
             // writes): its cost, trade state and icon, for the sale's value.
             "GUIPopupLayer" => match rest {
@@ -594,7 +560,10 @@ impl Tree {
         ) {
             return n;
         }
-        if let Some(n) = crate::gui::panels::crafting::count(self.crafting.as_ref(), path) {
+        if let Some(n) = crate::gui::panels::crafting::count(&self.crafting, path) {
+            return n;
+        }
+        if let Some(n) = crate::gui::panels::store::count(self.store.as_ref(), &self.backpack_items, path) {
             return n;
         }
         if let Some(n) = crate::gui::panels::upgrade::count(self, path) {
@@ -646,10 +615,7 @@ impl Tree {
             "Party.Alerts" => self.alerts.list.len(),
             "Party.UberAlerts" => self.alerts.uber.len(),
             "Party.Summons" | "Party.PoolMembers" => 0,
-            "GUIInventory.PartyBackpackView" | "GUIInventory.PartyPlotItemsView" | "GUIStore.PartyBackpackView" => {
-                self.backpack_items.len()
-            }
-            "GUIStore.StoreView" => self.store.as_ref().map_or(0, |s| s.items.len()),
+            "GUIInventory.PartyBackpackView" | "GUIInventory.PartyPlotItemsView" => self.backpack_items.len(),
             "Container.Inventory" | "GUIInventory.ContainerView" => {
                 self.container.as_ref().map_or(0, |c| c.items.len())
             }

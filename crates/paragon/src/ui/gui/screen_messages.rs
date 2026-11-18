@@ -494,6 +494,28 @@ pub(super) fn screen_message(
     true
 }
 
+/// The panels' messages the scripts sent since the last frame (core's panels/openers.rs: OpenStore, ShowChantersGUI,
+/// ShowCraftingGUI, OpenItemUpgradeGUI, OpenFadeMap), each handed to the GUI system once, in order, as each command's
+/// `Messages::Send` does in its call; a scene shown runs what a message's show runs. Kept until the game is up.
+pub(super) fn script_screen_asks(
+    tree: Res<SharedTree>,
+    mut world: ResMut<ScriptWorld>,
+    install: Res<Install>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    talks: Res<Talks>,
+) {
+    if tree.0.lock().unwrap().front_end != 2 {
+        return;
+    }
+    for ask in paragon_core::gui::panels::openers::take_screen_asks(&mut world.0) {
+        let shown = tree.0.lock().unwrap().handle_screen_ask(&mut world.0, ask);
+        info!("gui: {ask:?}: {shown:?}");
+        if let Some(screen) = shown {
+            full_screen_shown(&tree, &mut world, &install.0, &mut cache, &talks, screen);
+        }
+    }
+}
+
 /// A full-screen scene a message has shown: what its show does that needs the install and the scripts. Any loot panel is let
 /// go; the skills' and the spells' list is made before the movie's first read of it; the journal's show fills its groups
 /// (0x00708280) before the movie reads them.

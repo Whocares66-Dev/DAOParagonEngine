@@ -1,0 +1,101 @@
+//! The panels a script opens: the store, the Chanter's board, crafting, the item upgrade and the Fade map. Each script
+//! command sends the GUI system one message, once, in the call (`Messages::Send`): `SetFullScreenGUIMessage` with the
+//! scene's name, or for crafting `ShowCraftingGUIMessage` with its skill; the system shows the scene alone in the GUI
+//! mode, or keeps it as the mode's screen while a conversation or a cutscene holds the mode's request.
+//!
+//! What happens, in order:
+//! 1. the command does its own part (OpenStore binds the store as the data tree's `Store`, 0x007EB9D0; ShowChantersGUI
+//!    builds the journal's board, 0x00662F40) and files its message ([`ask`]);
+//! 2. the host hands each message to the GUI system once, in the order filed ([`take_screen_asks`], then
+//!    [`Tree::handle_screen_ask`]): the full-screen stack's own handler (`SetFullScreenGUIMessage` 0x0060B260) shows the
+//!    scene alone, refuses the world map at GUI status 0, or keeps it for the end of a conversation;
+//! 3. the scene's show fills what the panel shows ([`Tree::show_panel`]: the store's views made anew, the board read from
+//!    the journal), and its close lets it go ([`Tree::close_panel`]: crafting's recipes emptied, `GUICrafting::Close`
+//!    0x00727BF0).
+//!
+//! A message is handled once: a scene closed is not opened again until a script asks again.
+
+use super::super::full_screen::Screen;
+use super::super::tree::Tree;
+use crate::gui::GameMode;
+use crate::world::World;
+
+/// A message a script command sends the GUI system to open a panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenAsk {
+    /// `SetFullScreenGUIMessage` of the scene: OpenStore's (through `OpenStoreMessage` 0x007EB9D0), ShowChantersGUI's
+    /// (0x00662F40), OpenItemUpgradeGUI's (0x0065AC40) and OpenFadeMap's (`ForScript_OpenFadeMap` 0x007000A0).
+    FullScreen(Screen),
+    /// `ShowCraftingGUIMessage` (ShowCraftingGUI 0x00663AB0) with the crafting skill the screen opens on.
+    Crafting { skill: i32 },
+}
+
+/// The message filed for the host, as the command's `Messages::Send` to the GUI system.
+pub fn ask(world: &mut World, ask: ScreenAsk) {
+    world.interface.screen_asks.push(ask);
+}
+
+/// The messages the scripts sent since the host last took them, in order.
+pub fn take_screen_asks(world: &mut World) -> Vec<ScreenAsk> {
+    std::mem::take(&mut world.interface.screen_asks)
+}
+
+impl Tree {
+    /// One script's message handled by the GUI system: answers the scene it showed, none where nothing was shown (a
+    /// screen refused, kept for the end of a conversation, or crafting up already). A screen shown alone closes the loot
+    /// panel with the rest of the stack (it is the inventory's view, popped by `ShowOnlyFullScreen` 0x00611740).
+    pub fn handle_screen_ask(&mut self, world: &mut World, ask: ScreenAsk) -> Option<Screen> {
+        let status = world.world_map.gui_status();
+        let mode = world.game_mode_controller.mode();
+        let shown = match ask {
+            ScreenAsk::FullScreen(screen) => {
+                self.handle_message_set_full_screen_gui_message(screen.name(), status, mode)
+            }
+            ScreenAsk::Crafting { skill } => self.handle_message_show_crafting_gui_message(skill, status, mode),
+        };
+        if shown.is_some() {
+            world.interface.open_container = None;
+        }
+        shown
+    }
+
+    /// `DragonAgeGUISystem::HandleMessage_ShowCraftingGUIMessage` (0x0060B300): the skill becomes the crafting scene's
+    /// Skill first (the scene's slot +0x54 at 0x0060B34D), whatever its state; a scene shown (+0xBC, 0x0060B34F) is left
+    /// so, else `SetFullScreenGUIMessage("Crafting")` is handled (0x0060B384). The movie's own write of the Skill gives way
+    /// to it, as the attribute is one.
+    pub fn handle_message_show_crafting_gui_message(
+        &mut self,
+        skill: i32,
+        world_map_status: i32,
+        mode: GameMode,
+    ) -> Option<Screen> {
+        self.crafting.skill = skill;
+        self.written.remove(super::crafting::SKILL);
+        if self.up(Screen::Crafting) {
+            return None;
+        }
+        self.handle_message_set_full_screen_gui_message(Screen::Crafting.name(), world_map_status, mode)
+    }
+
+    /// What a panel's scene does as it is shown, for the panels whose data the tree holds: the store's two views made
+    /// anew (`GUIStore::OnShow` 0x007296B0: each a new `FilteredGroupedItemView`, whose filter is the constructor's, all
+    /// items), the board read from the journal (`Journal.ChanterBoard`, which ShowChantersGUI built). Crafting's recipes
+    /// need the install's templates: the host makes them ([`super::crafting::gui_crafting_on_show`]).
+    pub fn show_panel(&mut self, world: &World, screen: Screen) {
+        match screen {
+            Screen::Store => self.category = super::item_list::ALL_ITEMS_KEY,
+            Screen::Chanters => self.chanters.clone_from(&world.chanter_board),
+            _ => {}
+        }
+    }
+
+    /// What a panel's scene does as it is closed: crafting's recipes emptied and its Skill kept (`GUICrafting::Close`
+    /// 0x00727BF0, `DestroyAll` of +0xD0); the board's copy dropped (the movie's FinishScene clears the journal's).
+    pub fn close_panel(&mut self, screen: Screen) {
+        match screen {
+            Screen::Crafting => self.crafting.recipes.clear(),
+            Screen::Chanters => self.chanters = None,
+            _ => {}
+        }
+    }
+}

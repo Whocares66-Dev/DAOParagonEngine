@@ -22,6 +22,9 @@ pub enum ItemFilter {
     BuybackSellback,
 }
 
+/// The tab key of [`ItemFilter::All`], the filter a new view has (`FilteredGroupedItemView`'s constructor, 0x007FAEB0).
+pub const ALL_ITEMS_KEY: i32 = 0;
+
 impl ItemFilter {
     pub fn from_key(key: i32) -> Self {
         match key {

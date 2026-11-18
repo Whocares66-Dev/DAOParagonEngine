@@ -15,10 +15,15 @@ pub mod item_order;
 pub mod journal;
 pub mod map;
 pub mod messages;
+pub mod openers;
 pub mod options;
 pub mod party;
 pub mod popup;
 pub mod saves;
+pub mod store;
 pub mod tutorials;
 pub mod upgrade;
 pub mod world_map;
+
+#[cfg(test)]
+mod contract_tests;

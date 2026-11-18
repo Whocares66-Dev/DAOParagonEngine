@@ -25,49 +25,28 @@ use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
 
-/// The board screen's close: the board let go (the movie's FinishScene has asked for it already, unless the movie is not played).
-pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
-    cx.tree.0.lock().unwrap().chanters = None;
-    paragon_core::scripting::commands::Functions::new(&mut cx.world.0).clear_chanter_board();
-    info!("gui: chanter's board closed");
+/// The board screen's show: the journal's board, as ShowChantersGUI built it (core's `Tree::show_panel`).
+pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
+    cx.tree.0.lock().unwrap().show_panel(&cx.world.0, Screen::Chanters);
+    if let Some(board) = &cx.world.0.chanter_board {
+        info!(
+            "gui: chanter's board {} opened: {:?}",
+            board.id,
+            board
+                .entries
+                .iter()
+                .map(|e| (e.plot_res_ref.as_str(), e.accepted))
+                .collect::<Vec<_>>()
+        );
+    }
 }
 
-/// ShowChantersGUI's board, opened once nothing else is up and no conversation or cutscene runs; the screen's copy kept as
-/// the world's board; the board let go when the screen is closed (the movie's FinishScene has asked for it already, unless
-/// the movie is not played).
-pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up: Local<bool>) {
-    let mut t = tree.0.lock().unwrap();
-    if t.front_end != 2 {
-        return;
-    }
-    if t.up(Screen::Chanters) {
-        *up = true;
-        t.chanters.clone_from(&world.0.chanter_board);
-        return;
-    }
-    // Just closed: the scene's close hook (`close`) lets the board go, and it is not opened again meanwhile.
-    if *up {
-        *up = false;
-        return;
-    }
-    let Some(board) = world.0.chanter_board.as_ref() else {
-        return;
-    };
-    if t.game_mode.is_dialog_or_cutscene() || t.popup || t.any_screen() {
-        return;
-    }
-    info!(
-        "gui: chanter's board {} opened: {:?}",
-        board.id,
-        board
-            .entries
-            .iter()
-            .map(|e| (e.plot_res_ref.as_str(), e.accepted))
-            .collect::<Vec<_>>()
-    );
-    t.chanters = Some(board.clone());
-    t.full_screens.show_only(Screen::Chanters);
-    world.0.interface.open_container = None;
+/// The board screen's close: the board let go (the movie's FinishScene has asked for it already, unless the movie is not
+/// played).
+pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
+    cx.tree.0.lock().unwrap().close_panel(Screen::Chanters);
+    paragon_core::scripting::commands::Functions::new(&mut cx.world.0).clear_chanter_board();
+    info!("gui: chanter's board closed");
 }
 
 /// The board's messages: Accept (the plot's flag set, its script run) and Clear. True where it was one.
