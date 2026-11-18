@@ -192,9 +192,7 @@ pub(crate) fn set_equipped_items_effects_active(f: &mut Functions<'_>, creature:
 
 /// The requests filed since the host last drained them ([`World::effects_requests`]), in the order asked: a holder
 /// resumed ([`apply_all_effects`]), suspended ([`Functions::remove_all_effects_keep`]), an object resumed
-/// ([`resume_effects`]), a deactivated holder's sync effects ended, or a placeable's marker hidden where its class says
-/// it glitters (`GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0: its slot 0x94, `CALL EAX` at 0x007F309D, then
-/// the stop).
+/// ([`resume_effects`]) or a deactivated holder's sync effects ended.
 pub fn apply_requested_effects(f: &mut Functions<'_>) {
     for (holder, what) in std::mem::take(&mut f.world.effects_requests) {
         match what {
@@ -202,11 +200,6 @@ pub fn apply_requested_effects(f: &mut Functions<'_>) {
             HolderEffects::Remove => f.remove_all_effects_keep(holder),
             HolderEffects::Resume => resume_effects(f, holder),
             HolderEffects::RemoveSync => f.remove_sync_effects(holder),
-            HolderEffects::HideMarker => {
-                if f.shows_marker(holder) {
-                    super::shimmer::hide(f.world, holder);
-                }
-            }
         }
     }
 }

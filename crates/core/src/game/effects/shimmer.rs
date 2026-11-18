@@ -155,8 +155,8 @@ fn glitter_is_off(world: &World) -> bool {
         )
 }
 
-/// Whether an object holds a valid marker effect, innate or not: what a conversation's start looks for before it asks
-/// for the object's markers to be hidden.
+/// Whether an object holds a valid marker effect, innate or not: what the tests of an object's glitter look for.
+#[cfg(test)]
 pub(crate) fn has_marker(world: &World, holder: u32) -> bool {
     !valid_markers(world, holder).is_empty()
 }
@@ -322,7 +322,7 @@ mod tests {
             w.set_dead_for_test(corpse, true);
             w.set_money(corpse, 5);
             w.get_mut(corpse).unwrap().effects = effects.into();
-            w.clear_type2_effect_visuals_in_area(area);
+            w.clear_type2_effect_visuals_in_area(area, None);
             let now_stopped: Vec<bool> = w
                 .get(corpse)
                 .unwrap()

@@ -49,11 +49,13 @@ impl ModeParts<'_, '_> {
             return;
         };
         let no_talks = Talks::default();
+        let data = crate::scripting::install_data::InstallData::new(install, talks);
         let mut host = ModeHost {
             commands: &mut self.commands,
             install,
             cache,
             talks: talks.unwrap_or(&no_talks),
+            data: &data,
             dialogue,
             barks: &mut barks.0,
             open_at: &mut open_at.0,
@@ -70,6 +72,9 @@ pub(crate) struct ModeHost<'a, 'w, 's> {
     pub install: &'a daolib_sys::Index,
     pub cache: &'a mut ScriptCache,
     pub talks: &'a Talks,
+    /// The install's tables, which a conversation's and a cut's enter read for the area's placeables
+    /// ([`FrameHost::data`]).
+    pub data: &'a dyn paragon_core::world::game::Data,
     pub dialogue: &'a mut Dialogue,
     pub barks: &'a mut AmbientDialogs,
     /// The line the remote control asks the next conversation accepted to open at.
@@ -128,5 +133,9 @@ impl FrameHost for ModeHost<'_, '_, '_> {
             area_shown: self.area_shown,
         }
         .end_cutscene(world);
+    }
+
+    fn data(&self) -> Option<&dyn paragon_core::world::game::Data> {
+        Some(self.data)
     }
 }

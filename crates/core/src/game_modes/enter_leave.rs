@@ -80,7 +80,7 @@ impl World {
             GameMode::Explore | GameMode::Combat => self.game_mode_explore_enter(mode),
             GameMode::Gui => self.gui_mode_enter(),
             GameMode::Dialog => self.dialogue_mode_enter(host),
-            GameMode::Cutscene => self.cutscene_mode_enter(),
+            GameMode::Cutscene => self.cutscene_mode_enter(host),
             GameMode::Pregame => self.pregame_mode_enter(),
             GameMode::Loading => self.loading_mode_enter(),
             GameMode::CharGen => self.char_gen_mode_enter(),
@@ -112,7 +112,7 @@ impl World {
         self.modes.dialog.finished = false;
         self.deactivate_hostiles();
         host.enter_dialogue(self);
-        self.release_area_entries_and_type2_visuals();
+        self.release_area_entries_and_type2_visuals(host);
         self.modes.dialog.was_paused = self.paused();
         self.set_paused(false);
     }
@@ -135,10 +135,10 @@ impl World {
     /// `GameModeCutscene::Enter` (0x00692980): the mode's finished byte and subtitle cleared, the world's clocks stopped
     /// with the animation let run (`SetWorldClocksStopped(1)` at 0x00692B17, [`Self::set_held`]), the party's area slots
     /// let go (0x00692BFA) and the area's type 2 effects' visuals stopped (0x00692BFF).
-    fn cutscene_mode_enter(&mut self) {
+    fn cutscene_mode_enter(&mut self, host: &mut dyn FrameHost) {
         self.cutscene_mode.enter();
         self.set_held(true);
-        self.release_area_entries_and_type2_visuals();
+        self.release_area_entries_and_type2_visuals(host);
     }
 
     /// `GameModeCutscene::Leave` (0x00692450): the subtitle cleared, the player torn down and its end script run by the
@@ -152,11 +152,11 @@ impl World {
 
     /// The dialogue's and the cut's enters alike: `RemoveMembersAreaEntries` (0x006300B0), which the host makes on the
     /// party's slots ([`Self::take_area_entries_released`]), then `ClearType2EffectVisualsInArea` (0x007F2FF0) on the
-    /// current area.
-    fn release_area_entries_and_type2_visuals(&mut self) {
+    /// current area, a placeable's slot 0x94 answered from the host's tables ([`FrameHost::data`]).
+    fn release_area_entries_and_type2_visuals(&mut self, host: &dyn FrameHost) {
         self.area_entries_released = true;
         if let Some(area) = crate::game::party::selection::current_area(self) {
-            self.clear_type2_effect_visuals_in_area(area);
+            self.clear_type2_effect_visuals_in_area(area, host.data());
         }
     }
 

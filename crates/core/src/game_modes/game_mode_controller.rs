@@ -42,6 +42,13 @@ pub trait FrameHost {
     fn update_objects(&mut self, _world: &mut World) {}
     /// The current mode's update (its slot 8), `dt` the frame's seconds.
     fn mode_update(&mut self, _world: &mut World, _dt: f32) {}
+    /// The game's tables, which a conversation's and a cut's enter ask of each placeable of the area: its slot 0x94
+    /// (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) reads its state's primary action from the placeable state
+    /// table (`GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0). A host with no tables has every placeable answer
+    /// false there, so no placeable's marker is stopped.
+    fn data(&self) -> Option<&dyn crate::world::game::Data> {
+        None
+    }
 }
 
 /// A host with nothing of its own: no conversation to delete, no pass to run.
@@ -708,6 +715,11 @@ impl World {
     /// The host's general call as the tests written against it make it: under a mode that holds its requests, a forced
     /// base request is the host's word that the mode is over; otherwise the mode is entered at once, with no data.
     pub(crate) fn switch_mode_at_once(&mut self, mode: GameMode, force: bool) {
+        self.switch_mode_at_once_with(mode, force, &mut NoHost);
+    }
+
+    /// [`Self::switch_mode_at_once`] with `host` handed to the switch it makes.
+    pub(crate) fn switch_mode_at_once_with(&mut self, mode: GameMode, force: bool, host: &mut dyn FrameHost) {
         if mode == GameMode::Invalid {
             self.game_mode_controller.base_mode = mode;
             return;
@@ -737,7 +749,7 @@ impl World {
                 self.game_mode_controller.base_mode = mode;
                 if force {
                     self.interface.loading.active = false;
-                    self.take_and_switch(&mut NoHost);
+                    self.take_and_switch(host);
                 }
             }
             return;
@@ -758,7 +770,7 @@ impl World {
                 return;
             }
         }
-        self.switch_taken(mode, force, &mut NoHost, false);
+        self.switch_taken(mode, force, host, false);
     }
 
     /// A stack mode's request filed on the controller's queue (0x00641220): it waits for the current mode's take.

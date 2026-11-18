@@ -461,17 +461,18 @@ impl World {
     /// - a creature's (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840,
     ///   [`crate::world::creature::effect_queries::creature_should_show_interactive_effect`]) is answered from the world, so its visuals
     ///   are stopped here: a lootable corpse's, a live creature's never;
-    /// - a placeable's (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) asks its state's primary action of the
-    ///   placeable state table, which the world does not hold: one holding a valid type 2 effect has the stop asked of its
-    ///   holder ([`HolderEffects::HideMarker`]), and the host runs the slot and the stop with the tables
-    ///   ([`crate::game::effects::suspend::apply_requested_effects`]), as it does a deactivation's sync effects;
+    /// - a placeable's (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940,
+    ///   [`crate::world::objects::placeables::placeable_should_show_interactive_effect`]) asks its state's primary action
+    ///   of the placeable state table, `data` (the frame host's), so its visuals are stopped here too, in the same walk;
     /// - any other class's is `CCObject`'s `ReturnFalse` (0x005C5E80): nothing of it is stopped.
     ///
     /// The exe's list is the area's +0x690, here the objects whose area is this one (the same set unless an object's area
     /// field and that list differ, which nothing makes).
-    ///
-    /// [`HolderEffects::HideMarker`]: crate::world::state::effects_holder::HolderEffects::HideMarker
-    pub(crate) fn clear_type2_effect_visuals_in_area(&mut self, area: u32) {
+    pub(crate) fn clear_type2_effect_visuals_in_area(
+        &mut self,
+        area: u32,
+        data: Option<&dyn crate::world::game::Data>,
+    ) {
         let objects: Vec<(u32, ObjectType)> = self
             .objects
             .iter()
@@ -485,9 +486,10 @@ impl World {
                 {
                     crate::game::effects::shimmer::hide(self, id);
                 }
-                ObjectType::Placeable if crate::game::effects::shimmer::has_marker(self, id) => {
-                    self.effects_requests
-                        .push((id, crate::world::state::effects_holder::HolderEffects::HideMarker));
+                ObjectType::Placeable
+                    if crate::world::objects::placeables::placeable_should_show_interactive_effect(self, data, id) =>
+                {
+                    crate::game::effects::shimmer::hide(self, id);
                 }
                 _ => {}
             }
@@ -2088,10 +2090,8 @@ mod clear_type2_effect_visuals_in_area_tests {
     use crate::game::effects::{Arguments, EffectData, TYPE_VISUAL_EFFECT};
     use crate::gui::GameMode;
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::test_support::{creature, world};
     use crate::world::World;
-    use crate::world::state::effects_holder::HolderEffects;
     use crate::world::state::object::ObjectType;
 
     /// A host whose placeable state rows offer the placeable's appearance as Action0 and nothing else.
@@ -2152,11 +2152,17 @@ mod clear_type2_effect_visuals_in_area_tests {
         p
     }
 
-    /// The stops asked of the holders, run by the host with its tables.
-    fn drain(w: &mut World) {
-        let mut f = Functions::new(w);
-        f.data = Some(&Chests);
-        crate::game::effects::suspend::apply_requested_effects(&mut f);
+    /// The frame host, holding the tables of [`Chests`].
+    struct WithChests;
+    impl crate::game_modes::game_mode_controller::FrameHost for WithChests {
+        fn data(&self) -> Option<&dyn crate::world::game::Data> {
+            Some(&Chests)
+        }
+    }
+
+    /// `mode` entered by the controller's switch, its host holding the tables.
+    fn enter(w: &mut World, mode: GameMode) {
+        w.switch_mode_at_once_with(mode, true, &mut WithChests);
     }
 
     fn stopped(w: &World, o: u32) -> Vec<bool> {
@@ -2170,7 +2176,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         let (mut w, area) = world();
         let c = corpse(&mut w, area);
         w.get_mut(c).unwrap().effects = vec![shimmer(1)].into();
-        w.switch_mode_at_once(GameMode::Dialog, true);
+        enter(&mut w, GameMode::Dialog);
         let effects = &w.get(c).unwrap().effects;
         assert_eq!(effects.len(), 1);
         assert!(!effects[0].visual.is_made() && !effects[0].invalid);
@@ -2185,26 +2191,22 @@ mod clear_type2_effect_visuals_in_area_tests {
         w.set_dead_for_test(live, false);
         w.set_money(live, 5);
         w.get_mut(live).unwrap().effects = vec![shimmer(1)].into();
-        w.switch_mode_at_once(GameMode::Dialog, true);
-        drain(&mut w);
+        enter(&mut w, GameMode::Dialog);
         assert_eq!(stopped(&w, live), [false]);
         assert!(w.visuals.stops().is_empty());
     }
 
     /// A placeable's slot 0x94 (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) answering true, for a primary action
-    /// of 3 and of 0xB with items held: its type 2 visual is stopped once the host has run the stop with the tables.
+    /// of 3 and of 0xB with items held: its type 2 visual is stopped inside the enter, in the same walk as a corpse's
+    /// (0x007F309D, 0x007F30E3), with nothing left for a later pass.
     #[test]
     fn clear_type2_effect_visuals_in_area_0x007f2ff0_stops_a_lootable_placeables_type_2_visual() {
         for action in [3, 0xB] {
             let (mut w, area) = world();
             let p = chest(&mut w, area, action, 1);
             w.get_mut(p).unwrap().effects = vec![shimmer(1)].into();
-            w.switch_mode_at_once(GameMode::Dialog, true);
-            assert!(
-                w.effects_requests.contains(&(p, HolderEffects::HideMarker)),
-                "action {action}"
-            );
-            drain(&mut w);
+            enter(&mut w, GameMode::Dialog);
+            assert!(w.effects_requests.is_empty(), "action {action}");
             let e = &w.get(p).unwrap().effects[0];
             assert!(!e.visual.is_made() && !e.invalid, "action {action}");
             assert_eq!(w.visuals.stops(), [(p, 1, false)], "action {action}");
@@ -2223,8 +2225,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         for p in [empty, inert, door] {
             w.get_mut(p).unwrap().effects = vec![shimmer(1)].into();
         }
-        w.switch_mode_at_once(GameMode::Dialog, true);
-        drain(&mut w);
+        enter(&mut w, GameMode::Dialog);
         for p in [empty, inert, door] {
             assert_eq!(stopped(&w, p), [false]);
         }
@@ -2238,9 +2239,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         let (mut w, area) = world();
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         w.get_mut(item).unwrap().effects = vec![shimmer(1)].into();
-        w.switch_mode_at_once(GameMode::Dialog, true);
-        assert!(!w.effects_requests.iter().any(|&(o, _)| o == item));
-        drain(&mut w);
+        enter(&mut w, GameMode::Dialog);
         assert_eq!(stopped(&w, item), [false]);
         assert!(w.visuals.stops().is_empty());
     }
@@ -2255,8 +2254,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         for o in [c, p] {
             w.get_mut(o).unwrap().effects = vec![effect(1, TYPE_VISUAL_EFFECT, true), shimmer(2)].into();
         }
-        w.switch_mode_at_once(GameMode::Dialog, true);
-        drain(&mut w);
+        enter(&mut w, GameMode::Dialog);
         assert_eq!(stopped(&w, c), [false, true]);
         assert_eq!(stopped(&w, p), [false, true]);
     }
@@ -2273,8 +2271,7 @@ mod clear_type2_effect_visuals_in_area_tests {
             stale.invalid = true;
             w.get_mut(o).unwrap().effects = vec![stale, shimmer(2)].into();
         }
-        w.switch_mode_at_once(GameMode::Dialog, true);
-        drain(&mut w);
+        enter(&mut w, GameMode::Dialog);
         assert_eq!(stopped(&w, c), [false, true]);
         assert_eq!(stopped(&w, p), [false, true]);
         assert_eq!(w.visuals.stops().len(), 2);
@@ -2290,8 +2287,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         for o in [c, p] {
             w.get_mut(o).unwrap().effects = vec![effect(1, 2, false)].into();
         }
-        w.switch_mode_at_once(GameMode::Dialog, true);
-        drain(&mut w);
+        enter(&mut w, GameMode::Dialog);
         // Neither has a visual, before or after.
         assert_eq!(stopped(&w, c), [true]);
         assert_eq!(stopped(&w, p), [true]);
@@ -2310,9 +2306,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         for o in [far_corpse, far_chest, near] {
             w.get_mut(o).unwrap().effects = vec![shimmer(1)].into();
         }
-        w.switch_mode_at_once(GameMode::Dialog, true);
-        assert!(!w.effects_requests.iter().any(|&(o, _)| o == far_chest));
-        drain(&mut w);
+        enter(&mut w, GameMode::Dialog);
         assert_eq!(stopped(&w, far_corpse), [false]);
         assert_eq!(stopped(&w, far_chest), [false]);
         assert_eq!(stopped(&w, near), [true]);
@@ -2329,13 +2323,11 @@ mod clear_type2_effect_visuals_in_area_tests {
             for o in [c, p] {
                 w.get_mut(o).unwrap().effects = vec![shimmer(1)].into();
             }
-            w.switch_mode_at_once(GameMode::Explore, true);
+            enter(&mut w, GameMode::Explore);
             assert_eq!(stopped(&w, c), [false], "explore's enter stops none");
-            assert!(!w.effects_requests.contains(&(p, HolderEffects::HideMarker)));
-            w.switch_mode_at_once(mode, true);
+            assert_eq!(stopped(&w, p), [false], "explore's enter stops none");
+            enter(&mut w, mode);
             assert_eq!(stopped(&w, c), [true], "{mode:?}");
-            assert!(w.effects_requests.contains(&(p, HolderEffects::HideMarker)), "{mode:?}");
-            drain(&mut w);
             assert_eq!(stopped(&w, p), [true], "{mode:?}");
         }
     }
