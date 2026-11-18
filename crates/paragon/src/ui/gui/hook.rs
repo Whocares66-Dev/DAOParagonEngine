@@ -244,7 +244,7 @@ impl Host for Hook {
                         &self.install,
                         &mut lent.cache,
                         Some(&self.talks),
-                        |f| paragon_core::game::combat::has_ability_pre_requisites(&mut f.game, args),
+                        |f| paragon_core::game::combat::has_ability_pre_requisites(f.game.world, f.game.tables(), args),
                     )
                 })??;
                 Some(ExternalValue::Bool(open).into())

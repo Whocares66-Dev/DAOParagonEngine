@@ -6,7 +6,7 @@ use crate::game::commands::DEATHBLOW;
 use crate::game::effects::death::{SPAWN_DEAD, TYPE_SIMULATE_DEATH};
 
 /// A write of health a case makes: a script's (`SetCreatureProperty`, the writer's flag passed, 0x00669890), the
-/// engine's with no flag (`Functions::update_property`, the effects' caller), or a script's on a creature whose command
+/// engine's with no flag (`life::update_property`, the effects' caller), or a script's on a creature whose command
 /// under way is a deathblow.
 #[derive(Clone, Copy)]
 enum By {
@@ -21,7 +21,8 @@ fn write_health(w: &mut World, c: u32, by: By, value: f32) {
         By::Script => set(w, c, HEALTH, CURRENT, value),
         By::Engine => {
             let delta = value - get(w, c, HEALTH, CURRENT);
-            crate::world::creature::life::update_property(&mut crate::scripting::delivery::functions(w).game, 
+            crate::world::creature::life::update_property(
+                &mut crate::scripting::delivery::functions(w).game,
                 c,
                 HEALTH,
                 crate::world::properties::CURRENT,

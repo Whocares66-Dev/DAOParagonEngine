@@ -452,7 +452,8 @@ pub fn death_hold(world: &mut World, object: u32, data: &dyn Data, playing: Opti
     if !animation_loops(f.game.world, f.game.tables, object, row) {
         return false;
     }
-    crate::world::creature::life::set_property(&mut f.game, 
+    crate::world::creature::life::set_property(
+        &mut f.game,
         object,
         crate::game::combat::HEALTH,
         crate::world::properties::CURRENT,

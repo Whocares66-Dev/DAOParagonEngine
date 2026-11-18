@@ -16,6 +16,7 @@
 
 use super::CommandData;
 use crate::math::{Quat, Vec3};
+use crate::world::World;
 use crate::world::game::Data;
 
 /// syncplaceableanimations (0x7B): a placeable partner's rows (Enter, Pose1..3, Exit, and the placement columns).
@@ -175,7 +176,7 @@ pub struct PhaseClips {
 
 /// `CSSubActionHandler::InteractWithObject` (0x007A6EA0) at 0x007A6EE2: the partner (object 0) looked up each step; gone,
 /// the command fails with TARGET_DESTROYED (0x007A6EED), else whether it is a creature (its slot +0x10, 0x007A6F08).
-pub fn interact_with_object_partner(world: &crate::world::World, partner: u32) -> Result<bool, i32> {
+pub fn interact_with_object_partner(world: &World, partner: u32) -> Result<bool, i32> {
     world
         .get(partner)
         .map(|p| p.kind == crate::world::state::object::ObjectType::Creature)
@@ -305,7 +306,7 @@ pub fn phase_seconds(looping: bool, length: f32, step_length: f32, loops: i32) -
 /// The clips an interact command may play on its creature, for a host that loads them before the command runs: the rows
 /// [`clips_of`] gives for the command's interaction, its table by whether the partner is a creature and its side by the
 /// initiator flag ([`first_side`]).
-pub fn clip_rows(world: &crate::world::World, data: &dyn Data, command: &CommandData) -> Vec<i32> {
+pub fn clip_rows(world: &World, data: &dyn Data, command: &CommandData) -> Vec<i32> {
     let partner_creature = command
         .objects
         .first()
@@ -332,7 +333,7 @@ pub fn asks(c: &CommandData) -> (i32, i32, i32, bool) {
 /// does not take (`first_side` of the actor, inverted) in the creature table, whether or not the partner has a command of its
 /// own. Asked of the one actor whose step it is, for its interact command under way or waiting; none for another command, a
 /// partner that is no creature, or the actor itself.
-pub fn partner_rows(world: &crate::world::World, actor: u32, data: &dyn Data) -> Option<(u32, Vec<i32>)> {
+pub fn partner_rows(world: &World, actor: u32, data: &dyn Data) -> Option<(u32, Vec<i32>)> {
     let o = world.get(actor)?;
     let command = o.current.as_ref().or(o.commands.front())?;
     if command.kind != crate::game::commands::INTERACT {
@@ -416,7 +417,7 @@ impl Interacting {
 /// ([`plan_start`]), or the status it ends with at once (a start that finds no partner data completes with success; a
 /// partner gone is the animation's -7).
 pub fn begin(
-    world: &crate::world::World,
+    world: &World,
     data: Option<&dyn Data>,
     object: u32,
     command: &CommandData,
@@ -441,7 +442,7 @@ pub fn begin(
 /// Sub-action 53's first run (0x007A6EA0) takes the creature's controller out of the way: the interaction count 0
 /// (`SetControllerInteractionCount(0)`, CALL 0x0069EBB0 at 0x007A7130) and the manual placement flag set (+0x420, the store
 /// at 0x007A7139, [`crate::ai::movement::MANUAL_PLACEMENT`]). [`interact_end`] gives both back.
-pub fn controller_off(world: &mut crate::world::World, object: u32) {
+pub fn controller_off(world: &mut World, object: u32) {
     crate::ai::movement::set_controller_interaction_count(world, object, 0);
     if let Some(o) = world.get_mut(object) {
         o.state.insert(crate::ai::movement::MANUAL_PLACEMENT, 1);
@@ -456,7 +457,7 @@ pub fn controller_off(world: &mut crate::world::World, object: u32) {
 ///
 /// Left: the tests of a null object (0x007472EB) and a null command (0x007472F1). The one caller,
 /// `World::command_completed`, passes the object whose command ended and that command.
-pub fn interact_end(world: &mut crate::world::World, object: u32) {
+pub fn interact_end(world: &mut World, object: u32) {
     if world
         .get(object)
         .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)

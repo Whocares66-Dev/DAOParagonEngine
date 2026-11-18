@@ -86,7 +86,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         // IsDead (0x0065A3A0 -> 0x00695300): the slot +0x120's health, GetHealth's, at or
         // below 0; an invalid object, 0. There is no dead flag.
-        crate::world::properties::read_property_tables(&mut self.game);
+        crate::world::properties::read_property_tables(self.game.world, self.game.tables());
         m.push(Value::Int(self.game.world.is_dead(o).into()));
         Ok(())
     }
@@ -100,7 +100,10 @@ impl Functions<'_> {
         let creature = self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
         let known_kind = PropertyValue::from_script(kind); // 0x0066CF60
         let v = match known_kind.filter(|_| creature) {
-            Some(kind) => crate::world::creature::life::property(&mut self.game, o, property, kind).unwrap_or(-1.0),
+            Some(kind) => {
+                crate::world::creature::life::property(self.game.world, self.game.tables(), o, property, kind)
+                    .unwrap_or(-1.0)
+            }
             None => -1.0,
         };
         m.push(Value::Float(v));
@@ -116,7 +119,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let property = m.pop_int()?;
         let creature = self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
-        crate::world::properties::read_property_tables(&mut self.game);
+        crate::world::properties::read_property_tables(self.game.world, self.game.tables());
         let v = match self.game.world.property_kind(o, property) {
             Some(kind) if creature => kind.script_number(),
             _ => 0,

@@ -2582,7 +2582,13 @@ fn mana_world(with_mana: bool) -> (World, u32) {
     let mut w = World::default();
     w.set_property_rows(rows);
     let c = creature(&mut w);
-    crate::world::creature::life::set_property(&mut crate::scripting::delivery::functions(&mut w).game, c, MANA_STAMINA, crate::world::properties::BASE, 30.0);
+    crate::world::creature::life::set_property(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        c,
+        MANA_STAMINA,
+        crate::world::properties::BASE,
+        30.0,
+    );
     (w, c)
 }
 
@@ -2598,7 +2604,13 @@ fn depleted_creators(w: &mut World, c: u32) -> Vec<u32> {
 /// Sets property 8's current through `SetCreatureProperty`'s path (`CCCreatureStats::SetCurrent` 0x0071B320, which notifies
 /// with the current from before).
 fn set_mana(w: &mut World, c: u32, current: f32) {
-    crate::world::creature::life::set_property(&mut crate::scripting::delivery::functions(w).game, c, MANA_STAMINA, crate::world::properties::CURRENT, current);
+    crate::world::creature::life::set_property(
+        &mut crate::scripting::delivery::functions(w).game,
+        c,
+        MANA_STAMINA,
+        crate::world::properties::CURRENT,
+        current,
+    );
 }
 
 /// `CCCreature::OnManaStaminaChanged` (0x006AFB90): a current above 0 before the write and at or below 0 after it queues
@@ -2619,7 +2631,7 @@ fn on_mana_stamina_changed_0x006afb90_from_zero_raises_nothing() {
     let (mut w, c) = mana_world(true);
     set_mana(&mut w, c, 0.0);
     set_mana(&mut w, c, 0.0);
-    crate::world::creature::life::mana_changed(&mut crate::scripting::delivery::functions(&mut w).game, c, MANA_STAMINA, -4.0);
+    crate::world::creature::life::mana_changed(&mut w, &crate::game::NoTables, c, MANA_STAMINA, -4.0);
     assert!(depleted_creators(&mut w, c).is_empty());
 }
 
@@ -2652,7 +2664,7 @@ fn on_mana_stamina_changed_0x006afb90_of_a_creature_with_the_event_off_raises_no
 #[test]
 fn on_mana_stamina_changed_0x006afb90_without_the_property_reads_zero_and_raises() {
     let (mut w, c) = mana_world(false);
-    crate::world::creature::life::mana_changed(&mut crate::scripting::delivery::functions(&mut w).game, c, MANA_STAMINA, 10.0);
+    crate::world::creature::life::mana_changed(&mut w, &crate::game::NoTables, c, MANA_STAMINA, 10.0);
     assert_eq!(depleted_creators(&mut w, c), [c]);
 }
 
@@ -2662,7 +2674,7 @@ fn on_mana_stamina_changed_0x006afb90_without_the_property_reads_zero_and_raises
 fn on_mana_stamina_changed_0x006afb90_of_a_nan_old_value_raises_nothing() {
     let (mut w, c) = mana_world(true);
     set_mana(&mut w, c, 0.0);
-    crate::world::creature::life::mana_changed(&mut crate::scripting::delivery::functions(&mut w).game, c, MANA_STAMINA, f32::NAN);
+    crate::world::creature::life::mana_changed(&mut w, &crate::game::NoTables, c, MANA_STAMINA, f32::NAN);
     assert!(depleted_creators(&mut w, c).is_empty());
 }
 
@@ -2675,7 +2687,7 @@ fn on_mana_stamina_changed_0x006afb90_of_a_nan_current_raises_nothing() {
         .unwrap()
         .properties
         .store(MANA_STAMINA, crate::world::properties::CURRENT, f32::NAN);
-    crate::world::creature::life::mana_changed(&mut crate::scripting::delivery::functions(&mut w).game, c, MANA_STAMINA, 10.0);
+    crate::world::creature::life::mana_changed(&mut w, &crate::game::NoTables, c, MANA_STAMINA, 10.0);
     assert!(depleted_creators(&mut w, c).is_empty());
 }
 
@@ -3090,9 +3102,15 @@ fn notify_property_changed_0x00719a00_of_a_non_creature_notifies_nothing() {
     props.store(MANA_STAMINA, CURRENT, 0.0);
     props.store(HEALTH, BASE, 50.0);
     props.store(HEALTH, CURRENT, 50.0);
-    crate::world::creature::life::mana_changed(&mut crate::scripting::delivery::functions(&mut w).game, p, MANA_STAMINA, 10.0);
+    crate::world::creature::life::mana_changed(&mut w, &crate::game::NoTables, p, MANA_STAMINA, 10.0);
     assert!(depleted_creators(&mut w, p).is_empty());
-    crate::world::creature::life::set_property(&mut crate::scripting::delivery::functions(&mut w).game, p, HEALTH, CURRENT, 0.0);
+    crate::world::creature::life::set_property(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        p,
+        HEALTH,
+        CURRENT,
+        0.0,
+    );
     assert_eq!(death_effects(&w, p), 0);
 }
 
@@ -3104,17 +3122,53 @@ fn notify_property_changed_0x00719a00_hands_health_its_flag() {
     use crate::world::properties::{BASE, CURRENT};
     let mut w = World::default();
     let c = creature(&mut w);
-    crate::world::creature::life::set_property(&mut crate::scripting::delivery::functions(&mut w).game, c, HEALTH, BASE, 50.0);
-    crate::world::creature::life::set_property(&mut crate::scripting::delivery::functions(&mut w).game, c, HEALTH, CURRENT, 50.0);
-    crate::world::creature::life::update_property(&mut crate::scripting::delivery::functions(&mut w).game, c, HEALTH, CURRENT, -100.0);
+    crate::world::creature::life::set_property(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        c,
+        HEALTH,
+        BASE,
+        50.0,
+    );
+    crate::world::creature::life::set_property(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        c,
+        HEALTH,
+        CURRENT,
+        50.0,
+    );
+    crate::world::creature::life::update_property(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        c,
+        HEALTH,
+        CURRENT,
+        -100.0,
+    );
     assert!(w.creature_dead(c));
     assert_eq!(death_effects(&w, c), 0);
 
     let mut w = World::default();
     let c = creature(&mut w);
-    crate::world::creature::life::set_property(&mut crate::scripting::delivery::functions(&mut w).game, c, HEALTH, BASE, 50.0);
-    crate::world::creature::life::set_property(&mut crate::scripting::delivery::functions(&mut w).game, c, HEALTH, CURRENT, 50.0);
-    crate::world::creature::life::set_property(&mut crate::scripting::delivery::functions(&mut w).game, c, HEALTH, CURRENT, 0.0);
+    crate::world::creature::life::set_property(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        c,
+        HEALTH,
+        BASE,
+        50.0,
+    );
+    crate::world::creature::life::set_property(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        c,
+        HEALTH,
+        CURRENT,
+        50.0,
+    );
+    crate::world::creature::life::set_property(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        c,
+        HEALTH,
+        CURRENT,
+        0.0,
+    );
     assert!(w.creature_dead(c));
     assert_eq!(death_effects(&w, c), 1);
 }
@@ -3126,7 +3180,8 @@ fn notify_property_changed_0x00719a00_hands_mana_its_old_value() {
     let (mut w, c) = mana_world(true);
     set_mana(&mut w, c, 30.0);
     assert!(depleted_creators(&mut w, c).is_empty());
-    crate::world::creature::life::update_property(&mut crate::scripting::delivery::functions(&mut w).game, 
+    crate::world::creature::life::update_property(
+        &mut crate::scripting::delivery::functions(&mut w).game,
         c,
         MANA_STAMINA,
         crate::world::properties::CURRENT,
@@ -3146,8 +3201,14 @@ fn notify_property_changed_0x00719a00_of_another_property_notifies_nothing() {
     props.store(MANA_STAMINA, CURRENT, 0.0);
     props.store(HEALTH, BASE, 50.0);
     props.store(HEALTH, CURRENT, 0.0);
-    crate::world::creature::life::set_property(&mut crate::scripting::delivery::functions(&mut w).game, c, 1, BASE, 0.0);
-    crate::world::creature::life::mana_changed(&mut crate::scripting::delivery::functions(&mut w).game, c, 1, 10.0);
+    crate::world::creature::life::set_property(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        c,
+        1,
+        BASE,
+        0.0,
+    );
+    crate::world::creature::life::mana_changed(&mut w, &crate::game::NoTables, c, 1, 10.0);
     assert!(depleted_creators(&mut w, c).is_empty());
     assert_eq!(death_effects(&w, c), 0);
 }
@@ -3189,12 +3250,17 @@ fn set_modifier_world() -> (World, u32) {
 
 /// `SetCreatureProperty`'s modifier: `CCCreatureStats::SetModifier` 0x0071B280 with flag 1 (0x00669982).
 fn set_modifier(w: &mut World, o: u32, p: i32, value: f32) {
-    crate::world::creature::life::set_property(&mut crate::scripting::delivery::functions(w).game, o, p, crate::world::properties::MODIFIER, value);
+    crate::world::creature::life::set_property(
+        &mut crate::scripting::delivery::functions(w).game,
+        o,
+        p,
+        crate::world::properties::MODIFIER,
+        value,
+    );
 }
 
 fn current(w: &mut World, o: u32, p: i32) -> f32 {
-    crate::world::creature::life::property(&mut crate::scripting::delivery::functions(w).game, o, p, crate::world::properties::CURRENT)
-        .unwrap()
+    crate::world::creature::life::property(w, &crate::game::NoTables, o, p, crate::world::properties::CURRENT).unwrap()
 }
 
 /// `CCCreatureStats::SetModifier` 0x0071B280 writes the modifier through `CreatureProperties::SetModifier` (0x0071B2A6),
@@ -3204,9 +3270,15 @@ fn set_modifier_0x0071b280_writes_the_modifier_and_keeps_the_current_within_the_
     use crate::world::properties::{MODIFIER, TOTAL};
     let (mut w, c) = set_modifier_world();
     set_modifier(&mut w, c, HEALTH, -20.0);
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    assert_eq!(crate::world::creature::life::property(&mut f.game, c, HEALTH, MODIFIER), Some(-20.0));
-    assert_eq!(crate::world::creature::life::property(&mut f.game, c, HEALTH, TOTAL), Some(30.0));
+    let f = crate::scripting::delivery::functions(&mut w);
+    assert_eq!(
+        crate::world::creature::life::property(f.game.world, f.game.tables(), c, HEALTH, MODIFIER),
+        Some(-20.0)
+    );
+    assert_eq!(
+        crate::world::creature::life::property(f.game.world, f.game.tables(), c, HEALTH, TOTAL),
+        Some(30.0)
+    );
     assert_eq!(current(&mut w, c, HEALTH), 30.0);
     assert_eq!(death_effects(&w, c), 0);
 }
@@ -3288,7 +3360,9 @@ fn set_modifier_0x0071b280_of_another_property_does_not_notify_health() {
         .store(HEALTH, crate::world::properties::CURRENT, 0.5);
     set_modifier(&mut w, c, SET_MODIFIER_OTHER, 5.0);
     assert_eq!(
-        crate::world::creature::life::property(&mut crate::scripting::delivery::functions(&mut w).game, 
+        crate::world::creature::life::property(
+            &mut w,
+            &crate::game::NoTables,
             c,
             SET_MODIFIER_OTHER,
             crate::world::properties::MODIFIER
@@ -3303,7 +3377,8 @@ fn set_modifier_0x0071b280_of_another_property_does_not_notify_health() {
 /// from the passives (`ApplyPassive`, 0x0071B82F) and an item's stats (`ApplyItemStats`, 0x0071B582), 0 from the engine's
 /// effects.
 fn add_modifier(w: &mut World, o: u32, p: i32, value: f32, flag: bool) {
-    crate::world::creature::life::update_property_flagged(&mut crate::scripting::delivery::functions(w).game, 
+    crate::world::creature::life::update_property_flagged(
+        &mut crate::scripting::delivery::functions(w).game,
         o,
         p,
         crate::world::properties::MODIFIER,
@@ -3320,9 +3395,15 @@ fn add_modifier_0x0071b2d0_accumulates_and_keeps_the_current_within_the_total() 
     let (mut w, c) = set_modifier_world();
     add_modifier(&mut w, c, HEALTH, -10.0, true);
     add_modifier(&mut w, c, HEALTH, -15.0, true);
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    assert_eq!(crate::world::creature::life::property(&mut f.game, c, HEALTH, MODIFIER), Some(-25.0));
-    assert_eq!(crate::world::creature::life::property(&mut f.game, c, HEALTH, TOTAL), Some(25.0));
+    let f = crate::scripting::delivery::functions(&mut w);
+    assert_eq!(
+        crate::world::creature::life::property(f.game.world, f.game.tables(), c, HEALTH, MODIFIER),
+        Some(-25.0)
+    );
+    assert_eq!(
+        crate::world::creature::life::property(f.game.world, f.game.tables(), c, HEALTH, TOTAL),
+        Some(25.0)
+    );
     assert_eq!(current(&mut w, c, HEALTH), 25.0);
     assert_eq!(death_effects(&w, c), 0);
 }
@@ -3412,7 +3493,8 @@ fn add_modifier_0x0071b2d0_of_a_non_creature_notifies_nothing() {
 
 /// `CCCreatureStats::AddToCurrent` 0x0071B370 with the caller's flag: 1 from `UpdateCreatureProperty` (0x00669A87).
 fn add_to_current(w: &mut World, o: u32, p: i32, value: f32, flag: bool) {
-    crate::world::creature::life::update_property_flagged(&mut crate::scripting::delivery::functions(w).game, 
+    crate::world::creature::life::update_property_flagged(
+        &mut crate::scripting::delivery::functions(w).game,
         o,
         p,
         crate::world::properties::CURRENT,
@@ -3434,9 +3516,15 @@ fn add_to_current_0x0071b370_adds_to_the_current_within_the_total() {
     assert_eq!(current(&mut w, c, HEALTH), 50.0, "held at the total");
     add_to_current(&mut w, c, MANA_STAMINA, -100.0, true);
     assert_eq!(current(&mut w, c, MANA_STAMINA), 0.0, "held at 0");
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    assert_eq!(crate::world::creature::life::property(&mut f.game, c, HEALTH, BASE), Some(50.0));
-    assert_eq!(crate::world::creature::life::property(&mut f.game, c, HEALTH, MODIFIER).unwrap_or(0.0), 0.0);
+    let f = crate::scripting::delivery::functions(&mut w);
+    assert_eq!(
+        crate::world::creature::life::property(f.game.world, f.game.tables(), c, HEALTH, BASE),
+        Some(50.0)
+    );
+    assert_eq!(
+        crate::world::creature::life::property(f.game.world, f.game.tables(), c, HEALTH, MODIFIER).unwrap_or(0.0),
+        0.0
+    );
 }
 
 /// `CCCreatureStats::AddToCurrent` 0x0071B370 hands `NotifyPropertyChanged` (0x0071B3AB) the current read before the add
@@ -3524,9 +3612,15 @@ fn update_creature_property_0x006699c0_of_another_kind_neither_writes_nor_notifi
             &[O(c), I(HEALTH), F(-10.0), I(kind)],
         );
     }
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    assert_eq!(crate::world::creature::life::property(&mut f.game, c, HEALTH, BASE), Some(50.0));
-    assert_eq!(crate::world::creature::life::property(&mut f.game, c, HEALTH, MODIFIER).unwrap_or(0.0), 0.0);
+    let f = crate::scripting::delivery::functions(&mut w);
+    assert_eq!(
+        crate::world::creature::life::property(f.game.world, f.game.tables(), c, HEALTH, BASE),
+        Some(50.0)
+    );
+    assert_eq!(
+        crate::world::creature::life::property(f.game.world, f.game.tables(), c, HEALTH, MODIFIER).unwrap_or(0.0),
+        0.0
+    );
     assert_eq!(current(&mut w, c, HEALTH), 0.5);
     assert_eq!(death_effects(&w, c), 0);
 }
@@ -3543,9 +3637,15 @@ fn update_creature_property_0x006699c0_kind_current_adds_to_the_current() {
         &[O(c), I(HEALTH), F(-20.0), I(CURRENT.number())],
     );
     assert_eq!(current(&mut w, c, HEALTH), 30.0);
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    assert_eq!(crate::world::creature::life::property(&mut f.game, c, HEALTH, BASE), Some(50.0));
-    assert_eq!(crate::world::creature::life::property(&mut f.game, c, HEALTH, MODIFIER).unwrap_or(0.0), 0.0);
+    let f = crate::scripting::delivery::functions(&mut w);
+    assert_eq!(
+        crate::world::creature::life::property(f.game.world, f.game.tables(), c, HEALTH, BASE),
+        Some(50.0)
+    );
+    assert_eq!(
+        crate::world::creature::life::property(f.game.world, f.game.tables(), c, HEALTH, MODIFIER).unwrap_or(0.0),
+        0.0
+    );
 }
 
 /// Kind 4 (`AddModifier` 0x0071B2D0, at 0x00669A71) adds the delta to the modifier: two updates sum, and the total falls.
@@ -3565,10 +3665,19 @@ fn update_creature_property_0x006699c0_kind_modifier_adds_to_the_modifier() {
         UPDATE_CREATURE_PROPERTY,
         &[O(c), I(HEALTH), F(-10.0), I(MODIFIER.number())],
     );
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    assert_eq!(crate::world::creature::life::property(&mut f.game, c, HEALTH, MODIFIER), Some(-15.0));
-    assert_eq!(crate::world::creature::life::property(&mut f.game, c, HEALTH, BASE), Some(50.0));
-    assert_eq!(crate::world::creature::life::property(&mut f.game, c, HEALTH, TOTAL), Some(35.0));
+    let f = crate::scripting::delivery::functions(&mut w);
+    assert_eq!(
+        crate::world::creature::life::property(f.game.world, f.game.tables(), c, HEALTH, MODIFIER),
+        Some(-15.0)
+    );
+    assert_eq!(
+        crate::world::creature::life::property(f.game.world, f.game.tables(), c, HEALTH, BASE),
+        Some(50.0)
+    );
+    assert_eq!(
+        crate::world::creature::life::property(f.game.world, f.game.tables(), c, HEALTH, TOTAL),
+        Some(35.0)
+    );
 }
 
 /// Both updates notify with the flag 1 (`PUSH 1` at 0x00669A61 and 0x00669A87): a health taken to 0 is a death, its death
@@ -3641,9 +3750,15 @@ fn update_creature_property_0x006699c0_pops_its_four_arguments_in_order_and_push
 }
 
 /// `CCCreature::SetCurrentHealth` (0x006A7DD0) as Paragon runs it: `CCCreatureStats::SetCurrent(7, value, flag)` (0x006A7DEF
-/// `PUSH 0x7`, 0x006A7DFA), which is `Functions::set_property` of the health's current, with its flag 1.
+/// `PUSH 0x7`, 0x006A7DFA), which is `life::set_property` of the health's current, with its flag 1.
 fn set_current_health(w: &mut World, o: u32, value: i32) {
-    crate::world::creature::life::set_property(&mut crate::scripting::delivery::functions(w).game, o, HEALTH, crate::world::properties::CURRENT, value as f32);
+    crate::world::creature::life::set_property(
+        &mut crate::scripting::delivery::functions(w).game,
+        o,
+        HEALTH,
+        crate::world::properties::CURRENT,
+        value as f32,
+    );
 }
 
 /// `SetCurrentHealth` (0x006A7DD0) writes the int value, made a float (FILD at 0x006A7DE6), as property 7's current; the base
@@ -3656,7 +3771,7 @@ fn set_current_health_0x006a7dd0_writes_the_current_health() {
     assert_eq!(current(&mut w, c, HEALTH), 30.0);
     assert_eq!(w.health_of(c), 30);
     assert_eq!(
-        crate::world::creature::life::property(&mut crate::scripting::delivery::functions(&mut w).game, c, HEALTH, BASE),
+        crate::world::creature::life::property(&mut w, &crate::game::NoTables, c, HEALTH, BASE),
         Some(50.0)
     );
     assert_eq!(death_effects(&w, c), 0);
@@ -3725,7 +3840,13 @@ fn write_health(w: &mut World, c: u32, value: f32, flag: bool) {
         .unwrap()
         .properties
         .store(HEALTH, crate::world::properties::CURRENT, value);
-    crate::world::creature::life::notify_property_changed(&mut crate::scripting::delivery::functions(w).game, c, HEALTH, old, flag);
+    crate::world::creature::life::notify_property_changed(
+        &mut crate::scripting::delivery::functions(w).game,
+        c,
+        HEALTH,
+        old,
+        flag,
+    );
 }
 
 /// The creature dead as a stored health of 0 leaves it, with no handler run.

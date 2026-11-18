@@ -7,8 +7,10 @@
 //! gains the total of its rate property ([`super::set::CreatureProperties::regenerate_all`]); then, every call, health and
 //! mana are notified with the currents noted, which raises MANA_STAM_DEPLETED for a step that took mana from above 0.
 
+use crate::game::Game;
 use crate::game::combat::{HEALTH, MANA_STAMINA};
-use crate::scripting::commands::Functions;
+use crate::world::creature::life;
+use crate::world::properties;
 use crate::world::state::object::ObjectType;
 
 /// The milliseconds between two regeneration steps, out of combat and in it (0x0071B0F5, 0x0071B101).
@@ -17,8 +19,8 @@ const PERIOD_IN_COMBAT_MS: f32 = 2000.0;
 
 /// One creature's regeneration at its turn in the world pass, `seconds` the frame's. In a held world (a cutscene) nothing
 /// runs.
-pub fn regenerate_one(game: &mut crate::game::Game<'_>, id: u32, seconds: f32) {
-    crate::world::properties::read_property_tables(game);
+pub fn regenerate_one(game: &mut Game<'_>, id: u32, seconds: f32) {
+    properties::read_property_tables(game.world, game.tables());
     if game.world.world_held() {
         return;
     }
@@ -42,6 +44,6 @@ pub fn regenerate_one(game: &mut crate::game::Game<'_>, id: u32, seconds: f32) {
             o.properties.regenerate_all(in_combat);
         }
     }
-    crate::world::creature::life::notify_property_changed(game, id, HEALTH, old_health, true); // 0x0071B201
-    crate::world::creature::life::notify_property_changed(game, id, MANA_STAMINA, old_mana, true); // 0x0071B214
+    life::notify_property_changed(game, id, HEALTH, old_health, true); // 0x0071B201
+    life::notify_property_changed(game, id, MANA_STAMINA, old_mana, true); // 0x0071B214
 }

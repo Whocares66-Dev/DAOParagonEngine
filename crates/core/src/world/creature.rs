@@ -13,10 +13,14 @@
 //! item-ability instances, are party/item_abilities.rs (called from 0x0062FB25, 0x0062FC4F, 0x0062FCAC);
 //! `ForScript_GetClassRank` 0x006B1560 and `ForScript_SetClassRank` 0x006B6120 are the arms 623 and 325 below.
 
+use crate::game::combat;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::value::Value;
+use crate::world::World;
+use crate::world::area_index;
 use crate::world::creature::nearest::Nearest;
+use crate::world::game::Data;
+use crate::world::properties;
 use crate::world::state::object::ObjectType;
 
 pub mod appearance;
@@ -104,7 +108,7 @@ pub fn state_key(name: &str) -> Option<&'static str> {
 /// The source itself only with `include_self`. Equal distances keep the exe's scan order, the
 /// area's list sorted by x walked outward from the source (0x006849C0, as `World::objects_by_x` holds it).
 pub(crate) fn get_nearest_objects(
-    game: &crate::game::Game<'_>,
+    world: &World,
     area: u32,
     at: Vec3,
     from: u32,
@@ -115,9 +119,7 @@ pub(crate) fn get_nearest_objects(
     include_self: bool,
     what: &Nearest,
 ) -> Vec<Value> {
-    let seen = self
-        .game
-        .world
+    let seen = world
         .get(from)
         .filter(|o| o.kind == ObjectType::Creature)
         .map(|o| o.creature.perception.perceived().collect::<Vec<_>>())
@@ -127,27 +129,26 @@ pub(crate) fn get_nearest_objects(
             && (kind == -1 || o.kind.bit() & kind != 0)
             && (what.tag.is_empty() || o.tag.eq_ignore_ascii_case(&what.tag))
             && (what.group == -1 || o.state.get("group").copied().unwrap_or(-1) == what.group)
-            && (!what.hostile || crate::game::combat::hostile_to(game.world, o.id, from))
-            && (!living || crate::world::properties::health_of(game.world, o.id) > 0)
+            && (!what.hostile || combat::hostile_to(world, o.id, from))
+            && (!living || properties::health_of(world, o.id) > 0)
             && (!perceived || seen.contains(&o.id))
     };
     // GetNearestObjects (0x006849C0): the area's list sorted by x, the source found in it (0x00684AEE and 0x00684B02: none, no result),
     // the source first at distance 0 with include_self when it passes the filter, then the list walked outward from the
     // source's index. An id already held is skipped, an id the world no longer has is skipped, and an object that fails the
     // filter is skipped without a stop test.
-    let sorted = game.world.objects_by_x(area);
+    let sorted = world.objects_by_x(area);
     let Some(start) = sorted.iter().position(|&id| id == from) else {
         return Vec::new();
     };
     let wanted = count.max(1) as usize; // 0x00671510 clamps the count to at least 1 before the call
     let mut found: Vec<(f32, u32)> = Vec::new();
-    if include_self && game.world.get(from).is_some_and(passes) {
+    if include_self && world.get(from).is_some_and(passes) {
         found.insert(0, (0.0, from));
     }
     // The walk from the source's index (0x00684D71-0x00684DA3, one code with 0x00684DD0's: `area_index::walk_nearest`),
     // the ends of the list at 0x00684B8F and 0x00684BB7, the stop test at 0x00684CAD, the insertion at 0x00684D2F.
-    let world = &*game.world;
-    let found = crate::world::area_index::walk_nearest(&sorted, start, at, wanted, found, |id| {
+    let found = area_index::walk_nearest(&sorted, start, at, wanted, found, |id| {
         world.get(id).filter(|o| passes(o)).map(|o| o.position)
     });
     // The caller (the command's handler, 0x00671828) keeps the first `count` of the list given.
@@ -163,8 +164,8 @@ pub(crate) fn get_nearest_objects(
 /// name (+0x1C8, `NameStrRef`, hash 0x3273F70D, read at 0x0062CA5B) and icon (+0xD0, `Icon`) go with it. The record is an abi_base row:
 /// `GuiAbilityRecords::Find` (0x0062C730) reads each field of it from table 1 by column hash (GUIType 0xDE32796D into
 /// +0x1B8 at 0x0062C97D).
-pub(crate) fn alert_ability_given(game: &mut crate::game::Game<'_>, creature: u32, ability: i32, kind: i32) {
-    let Some(d) = game.tables else { return };
+pub(crate) fn alert_ability_given(world: &mut World, tables: &dyn Data, creature: u32, ability: i32, kind: i32) {
+    let d = tables;
     let Some(ability_type) = d.m2da_int(1, "AbilityType", ability, "") else {
         return;
     };
@@ -173,8 +174,7 @@ pub(crate) fn alert_ability_given(game: &mut crate::game::Game<'_>, creature: u3
     }
     let name = d.m2da_int(1, "NameStrRef", ability, "").unwrap_or(0);
     let icon = d.m2da_string(1, "Icon", ability, "").unwrap_or_default();
-    self.game
-        .world
+    world
         .interface
         .alert_requests
         .push(crate::gui::AlertRequest::UberAbility {

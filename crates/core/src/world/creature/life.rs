@@ -23,9 +23,19 @@
 //! 0x006BC4B0 (1); `OnManaStaminaChanged` 0x006AFB90 (2); `CCCreature::SetHealth` 0x006AB5B0; and the death check of
 //! `CCCreature::LoadFromStruct` 0x006BE980.
 
+use crate::game::Game;
+use crate::game::combat;
+use crate::game::combat::aoe;
+use crate::game::combat::perception;
 use crate::game::combat::{HEALTH, MANA_STAMINA};
-use crate::scripting::commands::Functions;
+use crate::game::creature_update;
+use crate::game::effects::shimmer;
+use crate::game::party::membership;
+use crate::scripting::events;
 use crate::world::World;
+use crate::world::creature::immortal;
+use crate::world::game::Data;
+use crate::world::properties;
 use crate::world::properties::set::List;
 use crate::world::properties::{CURRENT, MODIFIER, PropertyValue};
 use crate::world::state::object::ObjectType;
@@ -58,42 +68,49 @@ impl Crossing {
 }
 
 /// A property of an object as `GetCreatureProperty` answers it ([`World::property`]); none for no object.
-pub(crate) fn property(game: &mut crate::game::Game<'_>, o: u32, p: i32, value: PropertyValue) -> Option<f32> {
-    crate::world::properties::read_property_tables(game);
-    game.world.get(o)?;
-    Some(game.world.property(o, p, value))
+pub(crate) fn property(world: &mut World, tables: &dyn Data, o: u32, p: i32, value: PropertyValue) -> Option<f32> {
+    properties::read_property_tables(world, tables);
+    world.get(o)?;
+    Some(world.property(o, p, value))
 }
 
 /// A write as `SetCreatureProperty` (0x00669890) makes it, with the writer's flag set (`PUSH 1` before `SetBase` at
 /// 0x0066994A, `SetCurrent` at 0x00669970, `SetModifier` at 0x00669982): the property's current read, the property
-/// written, the creature told ([`Self::notify_property_changed`]). A party-wide property tells no one.
-pub(crate) fn set_property(game: &mut crate::game::Game<'_>, o: u32, p: i32, value: PropertyValue, to: f32) {
-    crate::world::properties::read_property_tables(game);
+/// written, the creature told ([`notify_property_changed`]). A party-wide property tells no one.
+pub(crate) fn set_property(game: &mut Game<'_>, o: u32, p: i32, value: PropertyValue, to: f32) {
+    properties::read_property_tables(game.world, game.tables());
     if List::of(p).is_some_and(|(list, _)| list == List::Party) {
         game.world.set_property_value(o, p, value, to);
         return;
     }
-    let old = property(game, o, p, CURRENT).unwrap_or(0.0);
+    let old = property(game.world, game.tables(), o, p, CURRENT).unwrap_or(0.0);
     game.world.set_property_value(o, p, value, to);
     notify_property_changed(game, o, p, old, true);
 }
 
 /// An addition to a current or a modifier as the engine's own callers make it, with no flag: the effects'. (The
-/// passives and an item's stats pass the flag, through [`Self::update_property_flagged`].)
-pub(crate) fn update_property(game: &mut crate::game::Game<'_>, o: u32, p: i32, value: PropertyValue, delta: f32) {
+/// passives and an item's stats pass the flag, through [`update_property_flagged`].)
+pub(crate) fn update_property(game: &mut Game<'_>, o: u32, p: i32, value: PropertyValue, delta: f32) {
     update_property_flagged(game, o, p, value, delta, false);
 }
 
 /// `CCCreatureStats::AddModifier` (0x0071B2D0) and `AddToCurrent` (0x0071B370), as `UpdateCreatureProperty`
 /// (0x006699C0) reaches them with the flag 1 (0x00669A61, 0x00669A87): the current read, the addition made, the creature
 /// told with the old current. Any other kind of value, and a party-wide property, reaches neither and tells no one.
-pub(crate) fn update_property_flagged(game: &mut crate::game::Game<'_>, o: u32, p: i32, value: PropertyValue, delta: f32, flag: bool) {
+pub(crate) fn update_property_flagged(
+    game: &mut Game<'_>,
+    o: u32,
+    p: i32,
+    value: PropertyValue,
+    delta: f32,
+    flag: bool,
+) {
     let party = List::of(p).is_some_and(|(list, _)| list == List::Party);
     if party || !matches!(value, CURRENT | MODIFIER) {
         return;
     }
-    crate::world::properties::read_property_tables(game);
-    let old = property(game, o, p, CURRENT).unwrap_or(0.0);
+    properties::read_property_tables(game.world, game.tables());
+    let old = property(game.world, game.tables(), o, p, CURRENT).unwrap_or(0.0);
     if let Some(x) = game.world.get_mut(o) {
         x.properties.add(p, value, delta);
     }
@@ -102,9 +119,9 @@ pub(crate) fn update_property_flagged(game: &mut crate::game::Game<'_>, o: u32, 
 
 /// `CCCreatureStats::NotifyPropertyChanged` (0x00719A00): `old` is property `p`'s current before the write. Only a
 /// creature's stats tell anyone (stats+0x5C, `TEST ECX, ECX; JZ` at 0x00719A03): health goes to
-/// [`Self::health_changed`], mana or stamina to [`Self::mana_changed`], any other property nowhere.
-pub(crate) fn notify_property_changed(game: &mut crate::game::Game<'_>, o: u32, p: i32, old: f32, flag: bool) {
-    if !crate::game::combat::is_creature(game.world, o) {
+/// [`health_changed`], mana or stamina to [`mana_changed`], any other property nowhere.
+pub(crate) fn notify_property_changed(game: &mut Game<'_>, o: u32, p: i32, old: f32, flag: bool) {
+    if !combat::is_creature(game.world, o) {
         return;
     }
     match p {
@@ -113,7 +130,7 @@ pub(crate) fn notify_property_changed(game: &mut crate::game::Game<'_>, o: u32, 
             Some(_) => health_changed(game, o, true, flag),
             None => {}
         },
-        MANA_STAMINA => mana_changed(game, o, p, old),
+        MANA_STAMINA => mana_changed(game.world, game.tables(), o, p, old),
         _ => {}
     }
 }
@@ -121,8 +138,8 @@ pub(crate) fn notify_property_changed(game: &mut crate::game::Game<'_>, o: u32, 
 /// `CCCreature::OnHealthChanged` (0x006BC4B0): `was_dead` is the old health's side of 0 as the caller compared the
 /// float (strictly above 0 is alive, `TEST AH, 0x41; JNZ` at 0x006BC4DD), `flag` the writer's. The new side is
 /// `GetHealth` (slot 0x120 at 0x006BC4BE), the current truncated.
-pub(crate) fn health_changed(game: &mut crate::game::Game<'_>, o: u32, was_dead: bool, flag: bool) {
-    if !crate::game::combat::is_creature(game.world, o) {
+pub(crate) fn health_changed(game: &mut Game<'_>, o: u32, was_dead: bool, flag: bool) {
+    if !combat::is_creature(game.world, o) {
         return;
     }
     match Crossing::of(was_dead, game.world.creature_dead(o)) {
@@ -137,15 +154,15 @@ pub(crate) fn health_changed(game: &mut crate::game::Game<'_>, o: u32, was_dead:
 /// `ClearPerceptionList` (0x006B8D20 at 0x006BC516); for a party member, the party's tracking (`UpdateSurvival`
 /// 0x00631F30 at 0x006BC533); the glow off (`SetGlow(0)` at 0x006BC544, the host's, drawn from state); and, unless a
 /// SimulateDeath effect is held (`HasSimulateDeath(0)` 0x0079FD80), `SEffectsHolder_OnDeath` (0x006B3620 at 0x006BC561).
-fn die(game: &mut crate::game::Game<'_>, o: u32, flag: bool) {
-    if flag && crate::world::creature::immortal::is_immortal(game.world, o) == 0 {
+fn die(game: &mut Game<'_>, o: u32, flag: bool) {
+    if flag && immortal::is_immortal(game.world, o) == 0 {
         crate::game::effects::death::apply_death_effect(game, o);
     }
-    crate::game::combat::perception::clear_perception_list(game.world, o);
-    if crate::game::party::membership::in_party(game.world, o) {
-        crate::game::combat::perception::refresh_survival(game.world, game.tables());
+    perception::clear_perception_list(game.world, o);
+    if membership::in_party(game.world, o) {
+        perception::refresh_survival(game.world, game.tables());
     }
-    if !simulates_death(game, o) {
+    if !simulates_death(game.world, o) {
         crate::game::effects::death::on_death(game.world, o);
     }
 }
@@ -156,7 +173,7 @@ fn die(game: &mut crate::game::Game<'_>, o: u32, flag: bool) {
 /// tracking (0x006BC5C5); `RefreshTriggerMembership` (0x006B2F70 at 0x006BC5E4); `CREATURE_SPAWN_DEAD` 1 made 0
 /// (0x006BC60B, 0x006BC631); the interactive marker taken off (`RemoveInnateType2Effects` 0x0069B830 at 0x006BC638); and,
 /// unless a SimulateDeath effect is held, `SEffectsHolder_OnRevive` (0x006B3690 at 0x006BC655).
-fn revive(game: &mut crate::game::Game<'_>, o: u32, flag: bool) {
+fn revive(game: &mut Game<'_>, o: u32, flag: bool) {
     game.world.clear_all_commands_hard(o);
     if flag {
         remove_death_effects(game, o);
@@ -164,26 +181,25 @@ fn revive(game: &mut crate::game::Game<'_>, o: u32, flag: bool) {
     if let Some(x) = game.world.get_mut(o) {
         x.creature.decay.dead_ms = 0.0;
     }
-    if crate::game::party::membership::in_party(game.world, o) {
-        crate::game::combat::perception::refresh_survival(game.world, game.tables());
+    if membership::in_party(game.world, o) {
+        perception::refresh_survival(game.world, game.tables());
     }
-    crate::game::combat::aoe::refresh_trigger_membership(game.world, o);
+    aoe::refresh_trigger_membership(game.world, o);
     if let Some(x) = game.world.get_mut(o)
         && x.locals.ints.get(crate::game::effects::death::SPAWN_DEAD) == Some(&1)
     {
         x.locals.set_int(crate::game::effects::death::SPAWN_DEAD, 0);
     }
-    crate::game::effects::shimmer::remove_markers(game, o);
-    if !simulates_death(game, o) {
+    shimmer::remove_markers(game, o);
+    if !simulates_death(game.world, o) {
         crate::game::effects::death::on_revive(game.world, o);
     }
 }
 
 /// Whether a SimulateDeath effect is held (`EffectsHolder::HasSimulateDeath(0)` 0x0079FD80): the death and revive hooks
 /// wait for it to end.
-fn simulates_death(game: &crate::game::Game<'_>, o: u32) -> bool {
-    self.game
-        .world
+fn simulates_death(world: &World, o: u32) -> bool {
+    world
         .get(o)
         .is_some_and(crate::game::effects::death::has_simulate_death)
 }
@@ -191,30 +207,24 @@ fn simulates_death(game: &crate::game::Game<'_>, o: u32) -> bool {
 /// `CCCreature::OnManaStaminaChanged` (0x006AFB90): the current was strictly above 0 (`TEST AH, 5; JP` at 0x006AFC21: a
 /// NaN goes no further) and is now at or below it (0x006AFC30), and the creature has MANA_STAM_DEPLETED enabled: the
 /// event is queued to it, its own creator and target, with no delay (`AIMaster::AddEventDeltaTime` 0x0064ACE0).
-pub(crate) fn mana_changed(game: &mut crate::game::Game<'_>, o: u32, p: i32, old: f32) {
+pub(crate) fn mana_changed(world: &mut World, tables: &dyn Data, o: u32, p: i32, old: f32) {
     use std::cmp::Ordering::Greater;
-    if p != MANA_STAMINA
-        || old.partial_cmp(&0.0) != Some(Greater)
-        || !crate::game::combat::is_creature(game.world, o)
-    {
+    if p != MANA_STAMINA || old.partial_cmp(&0.0) != Some(Greater) || !combat::is_creature(world, o) {
         return;
     }
-    let Some(now) = property(game, o, MANA_STAMINA, CURRENT) else {
+    let Some(now) = property(world, tables, o, MANA_STAMINA, CURRENT) else {
         return;
     };
-    if matches!(now.partial_cmp(&0.0), Some(Greater) | None)
-        || crate::scripting::events::gated(&*game.world, o, MANA_STAM_DEPLETED)
-    {
+    if matches!(now.partial_cmp(&0.0), Some(Greater) | None) || events::gated(&*world, o, MANA_STAM_DEPLETED) {
         return;
     }
-    crate::game::creature_update::raise(game.world, o, MANA_STAM_DEPLETED, Vec::new());
+    creature_update::raise(world, o, MANA_STAM_DEPLETED, Vec::new());
 }
 
 /// The effects holder's `RemoveDeathEffects` (0x007A0D30, through `RemoveMatchingEffects` with the protection off): every
 /// effect of duration type DEATH removed, each with its REMOVE_EFFECT.
-pub(crate) fn remove_death_effects(game: &mut crate::game::Game<'_>, o: u32) {
-    let ids: Vec<i32> = self
-        .game
+pub(crate) fn remove_death_effects(game: &mut Game<'_>, o: u32) {
+    let ids: Vec<i32> = game
         .world
         .get(o)
         .map(|x| {
@@ -244,12 +254,12 @@ pub(crate) fn set_health(world: &mut World, o: u32, value: i32) {
 /// its health is above 0 has `SetCurrentHealth(0, 1)` (slot 0x124, 0x006A7DD0: the stats' writer with the flag), so it
 /// dies as any notified write kills: its perception forgotten and the death hook run, a second death effect refused as
 /// its holder has one. An immortal creature's health is held at 1 and it lives.
-pub fn die_if_saved_dead(game: &mut crate::game::Game<'_>, o: u32) {
-    let dead_on_top =
-        game.world.get(o).is_some_and(|x| {
-            x.kind == ObjectType::Creature && crate::game::effects::death::has_top_death_effect(x, false)
-        });
-    if dead_on_top && crate::world::properties::health_of(game.world, o) > 0 {
+pub fn die_if_saved_dead(game: &mut Game<'_>, o: u32) {
+    let dead_on_top = game
+        .world
+        .get(o)
+        .is_some_and(|x| x.kind == ObjectType::Creature && crate::game::effects::death::has_top_death_effect(x, false));
+    if dead_on_top && properties::health_of(game.world, o) > 0 {
         set_property(game, o, HEALTH, CURRENT, 0.0);
     }
 }

@@ -13,6 +13,7 @@ use crate::game::combat::{TOTAL, read_unsigned};
 use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
@@ -200,7 +201,7 @@ pub fn meets_item_property_condition(f: &mut Functions<'_>, creature: u32, item:
 
 /// Whether the quickbar's lock keeps a creature from an item with an ability (0x006AE93B): the bar locked (`LockQuickslotBar`, its
 /// party data's byte, which `CCCreatureStats::IsQuickbarLocked` 0x0071A1D0 answers, 0 for a creature with no party data), unless it may change its equipment (creature +0x5F4, `SetCanChangeEquipment`).
-pub fn quickbar_locked_out(world: &crate::world::World, creature: u32) -> bool {
+pub fn quickbar_locked_out(world: &World, creature: u32) -> bool {
     let can_change = world
         .get(creature)
         .and_then(|o| o.state.get("can_change_equipment").copied())
@@ -253,12 +254,23 @@ impl Functions<'_> {
                     .world
                     .get(creature)
                     .is_some_and(|o| o.abilities.holds(COMBAT_MAGIC));
-                let strength = crate::world::creature::life::property(&mut self.game, creature, 1, TOTAL).unwrap_or(0.0);
-                let magic = crate::world::creature::life::property(&mut self.game, creature, 4, TOTAL).unwrap_or(0.0);
+                let strength =
+                    crate::world::creature::life::property(self.game.world, self.game.tables(), creature, 1, TOTAL)
+                        .unwrap_or(0.0);
+                let magic =
+                    crate::world::creature::life::property(self.game.world, self.game.tables(), creature, 4, TOTAL)
+                        .unwrap_or(0.0);
                 let has = |a: i32| a == COMBAT_MAGIC && has_magic;
                 let total = |p: i32| if p == 1 { strength } else { magic };
                 let (property, value) = item_requirement(d, base, material, index, Some((&has, &total)));
-                let total = crate::world::creature::life::property(&mut self.game, creature, property, TOTAL).unwrap_or(0.0);
+                let total = crate::world::creature::life::property(
+                    self.game.world,
+                    self.game.tables(),
+                    creature,
+                    property,
+                    TOTAL,
+                )
+                .unwrap_or(0.0);
                 if !meets_item_requirement(total, value, in_pool) {
                     return false;
                 }
@@ -424,7 +436,7 @@ pub fn get_item_requirements(
 /// 0x007A8600, 0x007A8715..0x007A8790): the item must be the creature's own, or the party's where the creature is active in the
 /// party; and the stack not used in full by others, or the creature already among them; then the place is made if it is not
 /// there (`CCItem::AddReservationIfAbsent` 0x007A83C0). False fails the use (-1).
-pub(crate) fn reserve_for_use(world: &mut crate::world::World, creature: u32, item: u32) -> bool {
+pub(crate) fn reserve_for_use(world: &mut World, creature: u32, item: u32) -> bool {
     let Some(i) = world.get(item).and_then(|o| o.item.as_ref()) else {
         return true;
     };
@@ -444,7 +456,7 @@ pub(crate) fn reserve_for_use(world: &mut crate::world::World, creature: u32, it
 /// A creature's place let go (`Core::VectorRemoveValue` on +0x6EC, which the exe's `CCItem::AddReservation` 0x006AEC10 is, named for
 /// the opposite): at the end of an item ability's use (`Commands::UseAbilityEnd` 0x00746BA0, 0x00746CDE), and where its impact
 /// is raised (`CCCreature::RaiseAbilityImpact` 0x006AF600; the direct use's, 0x007A77F1).
-pub(crate) fn release_for_use(world: &mut crate::world::World, creature: u32, item: u32) {
+pub(crate) fn release_for_use(world: &mut World, creature: u32, item: u32) {
     if item != OBJECT_INVALID
         && let Some(i) = world.get_mut(item).and_then(|o| o.item.as_mut())
     {

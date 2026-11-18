@@ -1,6 +1,11 @@
 //! `CCCreature::OnCreated` and `OnModelLoaded`.
 
-use crate::scripting::commands::Functions;
+use crate::ai::movement;
+use crate::animation::sync_align;
+use crate::game::Game;
+use crate::game::combat::melee_ring;
+use crate::game::effects::death;
+use crate::game::effects::shimmer;
 use crate::world::creature::drawn_weapons::recheck_instant;
 use crate::world::creature::setters::set_is_statue;
 use crate::world::state::object::ObjectType;
@@ -29,22 +34,21 @@ pub const MODEL_LEVEL_SWAPPED: i32 = 1;
 ///
 /// Left: the debug name `"(%u)%ls"` of the id and tag handed to slot +0x70 (0x006C2183), which no rule reads, and slot +0x64's
 /// call (0x006C218C), whose answer is dropped.
-pub fn on_created(game: &mut crate::game::Game<'_>, creature: u32) {
-    let disabled = f
-        .game
+pub fn on_created(game: &mut Game<'_>, creature: u32) {
+    let disabled = game
         .world
         .get(creature)
         .is_some_and(|o| o.locals.ints.get(crate::gui::PHYSICS_DISABLED).is_some_and(|&v| v != 0));
     if disabled {
-        crate::ai::movement::set_controller_interaction_count(game.world, creature, 0); // CALL 0x0069EBB0 at 0x006C2074
+        movement::set_controller_interaction_count(game.world, creature, 0); // CALL 0x0069EBB0 at 0x006C2074
     }
     on_model_loaded(game, creature, MODEL_LOADED); // LoadAppearance 0x006C1E00 at 0x006C20CD
-    if f.game
+    if game
         .world
         .get(creature)
-        .is_some_and(|o| crate::game::effects::death::has_top_death_effect(o, false))
+        .is_some_and(|o| death::has_top_death_effect(o, false))
     {
-        crate::game::effects::shimmer::add_marker(game, creature); // CALL 0x0069B900 at 0x006C212D
+        shimmer::add_marker(game, creature); // CALL 0x0069B900 at 0x006C212D
     }
 }
 
@@ -67,18 +71,13 @@ pub fn on_created(game: &mut crate::game::Game<'_>, creature: u32) {
 ///
 /// Either way the fade is applied to the model (`ApplyFade(1)` 0x00695080, 0x006C06C9), the host's drawing of
 /// [`crate::game::combat::decay::CorpseDecay::fade`]. Any other mode does nothing more.
-pub fn on_model_loaded(game: &mut crate::game::Game<'_>, creature: u32, mode: i32) {
-    if !f
-        .game
-        .world
-        .get(creature)
-        .is_some_and(|o| o.kind == ObjectType::Creature)
-    {
+pub fn on_model_loaded(game: &mut Game<'_>, creature: u32, mode: i32) {
+    if !game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
         return;
     }
     match mode {
         MODEL_LOADED => {
-            crate::game::combat::melee_ring::create_melee_rings(game.world, game.tables(), creature); // CALL 0x006AC2A0 at 0x006C058E
+            melee_ring::create_melee_rings(game.world, game.tables(), creature); // CALL 0x006AC2A0 at 0x006C058E
             let world = &mut *game.world;
             let Some(o) = world.get_mut(creature) else { return };
             recheck_instant(o, false); // CALL 0x006A8580 at 0x006C061C
@@ -86,7 +85,7 @@ pub fn on_model_loaded(game: &mut crate::game::Game<'_>, creature: u32, mode: i3
             set_is_statue(world, creature, statue); // CALL 0x0069F4A0 at 0x006C062B
         }
         MODEL_LEVEL_SWAPPED => {
-            crate::animation::sync_align::refresh_with_partner(game.world, creature); // CALL 0x007C1A60 at 0x006C06B9
+            sync_align::refresh_with_partner(game.world, creature); // CALL 0x007C1A60 at 0x006C06B9
             if let Some(o) = game.world.get_mut(creature) {
                 o.creature.timers.stealth_dirty = true; // MOV byte [ESI + 0x7F8], 1 at 0x006C06BE
             }

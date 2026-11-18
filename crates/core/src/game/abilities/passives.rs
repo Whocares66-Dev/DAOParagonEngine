@@ -133,11 +133,28 @@ impl Functions<'_> {
             Direction::On => 1.0,
             Direction::Off => -1.0,
         };
-        let max_health = |f: &mut Self| crate::world::creature::life::property(&mut f.game, creature, HEALTH, TOTAL).map_or(-1, |t| t as i32);
+        let max_health = |f: &mut Self| {
+            crate::world::creature::life::property(f.game.world, f.game.tables(), creature, HEALTH, TOTAL)
+                .map_or(-1, |t| t as i32)
+        };
         for (property, amount) in passive_of(data, ability, style) {
             let max_before = max_health(self);
-            crate::world::creature::life::update_property_flagged(&mut self.game, creature, property, MODIFIER, amount * sign, true);
-            let current_after = crate::world::creature::life::property(&mut self.game, creature, property, CURRENT).map_or(0, |c| c as i32);
+            crate::world::creature::life::update_property_flagged(
+                &mut self.game,
+                creature,
+                property,
+                MODIFIER,
+                amount * sign,
+                true,
+            );
+            let current_after = crate::world::creature::life::property(
+                self.game.world,
+                self.game.tables(),
+                creature,
+                property,
+                CURRENT,
+            )
+            .map_or(0, |c| c as i32);
             if direction == Direction::On && tops_up(property, max_before, max_health(self), current_after) {
                 crate::world::creature::life::update_property(&mut self.game, creature, property, CURRENT, amount);
             }

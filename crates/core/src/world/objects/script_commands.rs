@@ -14,6 +14,7 @@ use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// What `ScriptCommand::SETLOCATIONFACING` (0x0065B6F0) multiplies the direction's y by (`FMUL double ptr [0x00AF0E48]` at
@@ -202,7 +203,8 @@ impl Functions<'_> {
         let value = i32::from(value as i16); // 0x0065A298
         match self.game.world.object(o).map(|x| x.kind) {
             Some(ObjectType::Creature) => {
-                crate::world::creature::life::set_property(&mut self.game, 
+                crate::world::creature::life::set_property(
+                    &mut self.game,
                     o,
                     crate::game::combat::HEALTH,
                     crate::world::properties::CURRENT,
@@ -229,7 +231,7 @@ impl World {
     /// dev/PARTY.md). False where there is no such object.
     pub(crate) fn queue_jump_to_location(
         &mut self,
-        data: Option<&dyn crate::world::game::Data>,
+        data: Option<&dyn Data>,
         object: u32,
         position: Vec3,
         area: u32,
@@ -307,7 +309,7 @@ impl World {
 
     /// [`World::set_active`] with the effects' tables where the caller has them (`data`): the object's own `SetActive`
     /// (0x00698CD0), then a placeable's walk patch stamped or lifted (`CCPlaceable::SetActive` 0x0074F200).
-    pub(crate) fn set_active_with(&mut self, data: Option<&dyn crate::world::game::Data>, o: u32, active: bool) {
+    pub(crate) fn set_active_with(&mut self, data: Option<&dyn Data>, o: u32, active: bool) {
         self.object_set_active(data, o, active);
         if self.get(o).is_some_and(|x| x.kind == ObjectType::Placeable) {
             self.placeable_set_active(o, active); // CALL 0x0074DBA0 at 0x0074F21E, 0x0074F234
@@ -315,7 +317,7 @@ impl World {
     }
 
     /// `CCObject::SetActive` (0x00698CD0), every class's part.
-    fn object_set_active(&mut self, data: Option<&dyn crate::world::game::Data>, o: u32, active: bool) {
+    fn object_set_active(&mut self, data: Option<&dyn Data>, o: u32, active: bool) {
         if active && let Some(x) = self.get_mut(o).filter(|x| x.active && x.deactivating) {
             x.deactivating = false;
             return;
@@ -407,7 +409,7 @@ impl World {
     /// loading mode (the game mode +0x78 tested against 9 at 0x006B21B8, CALL 0x006B1790 at 0x006B21C2), the creature placed
     /// as it stands in it (0x006B21C9). A snap
     /// that moves the creature does so as its `SetPosition(spot, 0)` does: kept for the host and its regions refreshed.
-    pub(crate) fn create_physics_controller(&mut self, data: Option<&dyn crate::world::game::Data>, o: u32) {
+    pub(crate) fn create_physics_controller(&mut self, data: Option<&dyn Data>, o: u32) {
         if self.game_mode_controller.mode() == crate::gui::GameMode::Loading {
             return;
         }
@@ -471,11 +473,7 @@ impl World {
     ///
     /// The exe's list is the area's +0x690, here the objects whose area is this one (the same set unless an object's area
     /// field and that list differ, which nothing makes).
-    pub(crate) fn clear_type2_effect_visuals_in_area(
-        &mut self,
-        area: u32,
-        data: Option<&dyn crate::world::game::Data>,
-    ) {
+    pub(crate) fn clear_type2_effect_visuals_in_area(&mut self, area: u32, data: Option<&dyn Data>) {
         let objects: Vec<(u32, ObjectType)> = self
             .objects
             .iter()
@@ -2002,7 +2000,7 @@ mod set_health_tests {
         set_health(&mut w, c, 30);
         assert_eq!(get_health(&mut w, c), [Value::Int(30)]);
         assert_eq!(
-            crate::world::creature::life::property(&mut crate::scripting::delivery::functions(&mut w).game, c, HEALTH, BASE),
+            crate::world::creature::life::property(&mut w, &crate::game::NoTables, c, HEALTH, BASE),
             Some(50.0)
         );
         assert!(!w.creature_dead(c));

@@ -38,6 +38,7 @@ use crate::game::combat::perception::PerceptionFrame;
 use crate::scripting::commands::Functions;
 use crate::scripting::events::Dispatched;
 use crate::world::World;
+use crate::world::game::Data;
 
 /// What the creatures' updates ask of the host: its level's rooms and sight, and its animation.
 pub trait CreatureHost {
@@ -83,7 +84,7 @@ pub struct Frame {
 pub fn client_pass_and_drain<S: crate::scripting::events::Scripts>(
     world: &mut World,
     scripts: &mut S,
-    data: Option<&dyn crate::world::game::Data>,
+    data: Option<&dyn Data>,
     seconds: f32,
 ) -> Dispatched {
     let printed = {

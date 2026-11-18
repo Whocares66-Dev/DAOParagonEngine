@@ -3,6 +3,7 @@
 
 use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::world::World;
 use crate::world::state::object::ObjectType;
 use std::collections::HashMap;
 
@@ -348,7 +349,7 @@ fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
     if bar.current_slots().iter().any(|k| bar.slots[k].changed) {
         refresh_quickslot_usable(f, o, None);
     }
-    let world: &crate::world::World = f.game.world;
+    let world: &World = f.game.world;
     let Some(bar) = world.interface.quickbars.get(&o) else {
         return;
     };
@@ -372,7 +373,7 @@ fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
 /// asks for): the party data is the quickbars here, made by [`ensure_party_data`] where a creature joins the pool and
 /// dropped where it leaves ([`crate::game::party::item_abilities::on_leave_pool`]), so a creature in the pool without it is
 /// one whose join did not run (a test's).
-pub(crate) fn has_party_data(world: &crate::world::World, o: u32) -> bool {
+pub(crate) fn has_party_data(world: &World, o: u32) -> bool {
     world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && world.interface.quickbars.contains_key(&o)
 }
 
@@ -383,7 +384,7 @@ pub(crate) fn has_party_data(world: &crate::world::World, o: u32) -> bool {
 /// here: a creature's own ability has its instance whatever the bars did, and the item abilities' are the party's
 /// `item_abilities`, made by the pack ([`crate::game::party::item_abilities`]) and the rebuild ([`rebuild_movie_quick_slots`]). The
 /// creature's heroic properties are made with it (`LoadHeroicDefinitions`, 0x007966D0).
-pub(crate) fn ensure_party_data(world: &mut crate::world::World, o: u32) {
+pub(crate) fn ensure_party_data(world: &mut World, o: u32) {
     if world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && !world.interface.quickbars.contains_key(&o) {
         world.interface.quickbars.insert(o, Default::default());
         // Its heroic properties made with the party data (`LoadHeroicDefinitions` 0x007966D0, the CALL at 0x0071CE34).
@@ -581,7 +582,7 @@ fn drop_item_ability(f: &mut Functions<'_>, o: u32, ability: i32, tag: &str) {
 }
 
 /// A creature's quickbars, where it has them (`has_party_data`).
-fn party_quickbar(world: &mut crate::world::World, o: u32) -> Option<&mut Quickbar> {
+fn party_quickbar(world: &mut World, o: u32) -> Option<&mut Quickbar> {
     if !has_party_data(world, o) {
         return None;
     }
@@ -591,7 +592,7 @@ fn party_quickbar(world: &mut crate::world::World, o: u32) -> Option<&mut Quickb
 /// `CreatureAbilities::RemoveQuickslotsFor` (0x0062BFA0), which `CreatureAbilities::RemoveAbility` (0x0062CF60) runs for an ability lost: in
 /// the creature's CURRENT bar (+0x1B0) only, each slot whose instance is `ability` (and, given a tag, an item ability of that tag)
 /// is emptied. A creature without party data has no bars to clear.
-pub fn remove_quickslots_for(world: &mut crate::world::World, o: u32, ability: i32, tag: Option<&str>) {
+pub fn remove_quickslots_for(world: &mut World, o: u32, ability: i32, tag: Option<&str>) {
     let Some(bar) = party_quickbar(world, o) else { return };
     let current = bar.current;
     bar.slots
@@ -635,7 +636,7 @@ pub struct SavedQuickslot {
 /// record found by tag, 0x0062A300), or none where it is gone, the slot kept and greyed (CanUseAbility's 244342; DAOLib
 /// dev/GUI.md, "The quickbar: ... a slot's item"). The party data's auto level-up (16329) is read by the same load.
 pub fn load_quickbars(
-    world: &mut crate::world::World,
+    world: &mut World,
     id: u32,
     slots: &[SavedQuickslot],
     current: i32,
@@ -691,7 +692,7 @@ pub fn load_quickbars(
 /// slot its ability, its item's tag and template (an item used from: the slot's copies, kept when the item is gone; DAOLib
 /// dev/GUI.md, "The quickbar: ... a slot's item"), and its slot number (the bar's map key, always written), in slot order.
 /// None for a creature without party data.
-pub fn save_quickbars(world: &crate::world::World, id: u32) -> Vec<SavedQuickslot> {
+pub fn save_quickbars(world: &World, id: u32) -> Vec<SavedQuickslot> {
     let Some(bars) = world.interface.quickbars.get(&id) else {
         return Vec::new();
     };
@@ -729,7 +730,7 @@ pub struct SavedQuickbarState {
 /// The bar shown, the lock and the auto level-up as `CreatureAbilities::SaveQuickbars` (0x0062B1E0, 0x0062B3F3..0x0062B476)
 /// writes them; none for a creature without party data, which writes no quick bar (`SaveToStruct` tests +0x1B4 at
 /// 0x0071BCC7).
-pub fn save_quickbars_state(world: &crate::world::World, id: u32) -> Option<SavedQuickbarState> {
+pub fn save_quickbars_state(world: &World, id: u32) -> Option<SavedQuickbarState> {
     let bar = world.interface.quickbars.get(&id)?;
     Some(SavedQuickbarState {
         current: bar.current,

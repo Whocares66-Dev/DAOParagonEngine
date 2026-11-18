@@ -220,7 +220,7 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
     for e in &mut out {
         e.state = if has(e.id) {
             1
-        } else if crate::game::combat::ability_available(&mut f.game, creature, e.id) {
+        } else if crate::game::combat::ability_available(f.game.world, f.game.tables(), creature, e.id) {
             2
         } else {
             3

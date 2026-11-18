@@ -15,7 +15,7 @@
 //!    ([`death_step`], [`execute_effect_holds_dead`]); each update brings the health down to 0
 //!    ([`drop_dying_health`](crate::game::effects::death::drop_dying_health)) and, once the step is out, finishes the death ([`finish_death`]): DEATH runs on
 //!    the creature's script, the party lets it go, its collision goes.
-//! 4. **Ended** by the health rising ([`Functions::remove_death_effects`](crate::scripting::commands::Functions::remove_death_effects)): REMOVE_EFFECT, and the innate visuals shown
+//! 4. **Ended** by the health rising ([`life::remove_death_effects`](crate::world::creature::life::remove_death_effects)): REMOVE_EFFECT, and the innate visuals shown
 //!    again ([`restart_innate_visuals`](crate::game::effects::death::restart_innate_visuals)).
 //!
 //! The holder's two hooks ([`on_death`], [`on_revive`]) are the creature's: the look-at, the obstacle, the trigger
@@ -496,7 +496,13 @@ pub fn spawn_dead(game: &mut Game<'_>, o: u32) -> bool {
             // Slot 0x124 (`SetCurrentHealth` 0x006A7DD0) with 0 and the flag 1: the health handler's death branch applies
             // the death effect unless the creature is immortal (combat.rs `health_changed`).
             through_functions(game, |f| {
-                crate::world::creature::life::set_property(&mut f.game, o, crate::game::combat::HEALTH, crate::world::properties::CURRENT, 0.0)
+                crate::world::creature::life::set_property(
+                    &mut f.game,
+                    o,
+                    crate::game::combat::HEALTH,
+                    crate::world::properties::CURRENT,
+                    0.0,
+                )
             });
         }
         2 => {
@@ -515,7 +521,9 @@ pub fn spawn_dead(game: &mut Game<'_>, o: u32) -> bool {
             }
         }
         -1 => {
-            through_functions(game, |f| crate::world::creature::life::remove_death_effects(&mut f.game, o)); // slot 0x54, CALL at 0x006BF83A
+            through_functions(game, |f| {
+                crate::world::creature::life::remove_death_effects(&mut f.game, o)
+            }); // slot 0x54, CALL at 0x006BF83A
             let filter = EffectFilter::default().require(Test::Type(TYPE_SIMULATE_DEATH));
             super::life::remove_matching_effects(game, o, filter, true); // CALL 0x007A0C90 at 0x006BF85D
         }
@@ -608,7 +616,7 @@ pub(super) fn apply_death_natively(world: &mut World, target: u32, killer: u32) 
 /// update, a creature whose health is above 0 gets slot 0x48 (0x007AB313-0x007AB33B; DAOLib dev/COMBAT.md) written 0, the
 /// flag 0), so a creature the death effect has been applied to reads dead from the command's first update on, not before,
 /// and one the scripts healed meanwhile is brought down again. The write runs the health handler
-/// ([`Functions::health_changed`](crate::scripting::commands::Functions::health_changed): the perception list cleared, the party's tracking again). Inferred: that the update (0x007AB313) is each `expire_effects`'s, as the command reaches its first tick in the frame it was queued or the next.
+/// ([`life::health_changed`](crate::world::creature::life::health_changed): the perception list cleared, the party's tracking again). Inferred: that the update (0x007AB313) is each `expire_effects`'s, as the command reaches its first tick in the frame it was queued or the next.
 pub(crate) fn drop_dying_health(game: &mut Game<'_>, creature: u32) {
     if game
         .world
@@ -632,5 +640,7 @@ pub(crate) fn drop_dying_health(game: &mut Game<'_>, creature: u32) {
         o.properties
             .store(crate::game::combat::HEALTH, crate::game::combat::CURRENT, 0.0);
     }
-    through_functions(game, |f| crate::world::creature::life::health_changed(&mut f.game, creature, false, false));
+    through_functions(game, |f| {
+        crate::world::creature::life::health_changed(&mut f.game, creature, false, false)
+    });
 }

@@ -34,7 +34,7 @@ impl Functions<'_> {
     /// perceived flags, and the include-self flag for 6 or more arguments of GetNearestObject and 7 or more of the
     /// others (else 0).
     ///
-    /// By object ([`Self::get_nearest_objects`], `ScriptBackend::GetNearestObjects` 0x006849C0 at 0x00671800): the
+    /// By object ([`get_nearest_objects`](crate::world::creature::get_nearest_objects), `ScriptBackend::GetNearestObjects` 0x006849C0 at 0x00671800): the
     /// source found by `GetObjectById` (CALL 0x005D5BE0 at 0x006717B7: an area, the module or the party is none) and
     /// its area by `CCObject::Area` (CALL 0x00695180 at 0x006717C4: none where its area id names no area); either
     /// missing pushes the empty array (`JZ` at 0x006717C0 and 0x006717CB to 0x00671828).
@@ -79,7 +79,18 @@ impl Functions<'_> {
                 .object(from)
                 .and_then(|o| self.game.world.area(from).map(|area| (area, o.position)));
             let found = source.map_or_else(Vec::new, |(area, at)| {
-                crate::world::creature::get_nearest_objects(&self.game, area, at, from, kind, count, living, perceived, include_self, &what) // 0x00671800
+                crate::world::creature::get_nearest_objects(
+                    self.game.world,
+                    area,
+                    at,
+                    from,
+                    kind,
+                    count,
+                    living,
+                    perceived,
+                    include_self,
+                    &what,
+                ) // 0x00671800
             });
             m.push(Value::array(crate::game::combat::OBJECTS, found));
             return Ok(());

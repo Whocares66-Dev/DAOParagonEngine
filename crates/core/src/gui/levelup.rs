@@ -64,7 +64,16 @@ pub struct Points {
 
 /// The points a creature has to spend (the totals of properties 34, 35, 36 and 38).
 pub fn points(f: &mut Functions<'_>, creature: u32) -> Points {
-    let mut get = |p| crate::world::creature::life::property(&mut f.game, creature, p, crate::world::properties::TOTAL).unwrap_or(0.0);
+    let mut get = |p| {
+        crate::world::creature::life::property(
+            f.game.world,
+            f.game.tables(),
+            creature,
+            p,
+            crate::world::properties::TOTAL,
+        )
+        .unwrap_or(0.0)
+    };
     Points {
         attribute: get(ATTRIBUTE_POINTS),
         skill: get(SKILL_POINTS),
@@ -103,7 +112,7 @@ pub fn plan(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Result<Ve
 fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Result<Vec<Step>, String> {
     use crate::world::properties::BASE;
     let mut left = points(f, creature);
-    crate::world::properties::read_property_tables(&mut f.game);
+    crate::world::properties::read_property_tables(f.game.world, f.game.tables());
     let mut steps: Vec<Step> = Vec::new();
     // The attributes first: a prerequisite attribute of an ability may be one of these.
     let mut seen = Vec::new();
@@ -138,7 +147,8 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
             .get(creature)
             .and_then(|o| o.properties.property(attribute))
             .map_or(f32::MAX, |p| p.maximum());
-        let base = crate::world::creature::life::property(&mut f.game, creature, attribute, BASE).unwrap_or(0.0);
+        let base = crate::world::creature::life::property(f.game.world, f.game.tables(), creature, attribute, BASE)
+            .unwrap_or(0.0);
         if base + n as f32 > max {
             return Err(format!(
                 "attribute {attribute}: {base} and {n} more is above its maximum {max}"
@@ -230,7 +240,7 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         if left.specialization < 1.0 {
             return Err(format!("specialization {ability}: no specialization point left"));
         }
-        if !crate::game::combat::ability_available(&mut f.game, creature, ability) {
+        if !crate::game::combat::ability_available(f.game.world, f.game.tables(), creature, ability) {
             return Err(format!(
                 "specialization {ability} cannot be learnt yet: {}",
                 why_not(f, creature, ability)
@@ -261,7 +271,14 @@ fn why_not(f: &mut Functions<'_>, creature: u32, ability: i32) -> String {
         column("PrereqAttribute"),
         column("PrereqAttValue"),
     );
-    let level = crate::world::creature::life::property(&mut f.game, creature, 15, crate::world::properties::TOTAL).unwrap_or(0.0);
+    let level = crate::world::creature::life::property(
+        f.game.world,
+        f.game.tables(),
+        creature,
+        15,
+        crate::world::properties::TOTAL,
+    )
+    .unwrap_or(0.0);
     if level < level_needed as f32 {
         return format!("it needs level {level_needed} and the creature is level {level}");
     }
@@ -269,8 +286,14 @@ fn why_not(f: &mut Functions<'_>, creature: u32, ability: i32) -> String {
         return format!("it needs ability {needs} first");
     }
     if attribute != 0 {
-        let have = crate::world::creature::life::property(&mut f.game, creature, attribute, crate::world::properties::TOTAL)
-            .unwrap_or(0.0);
+        let have = crate::world::creature::life::property(
+            f.game.world,
+            f.game.tables(),
+            creature,
+            attribute,
+            crate::world::properties::TOTAL,
+        )
+        .unwrap_or(0.0);
         if have < value as f32 {
             return format!("it needs attribute {attribute} at {value} and the creature has {have}");
         }

@@ -7,7 +7,7 @@ use crate::world::creature::model_loaded::{MODEL_LEVEL_SWAPPED, MODEL_LOADED, on
 
 /// The model callback `OnModelLoadedCallback` gives `c` in `mode`.
 fn model_callback(w: &mut World, c: u32, mode: i32) {
-    crate::world::creature::model_loaded::on_model_loaded(&mut crate::scripting::delivery::functions(w).game, c, mode);
+    on_model_loaded(&mut crate::scripting::delivery::functions(w).game, c, mode);
 }
 
 /// The innate interactive effects (type 2) `c` holds, valid.
@@ -171,7 +171,7 @@ fn the_load_end_excludes_a_physics_disabled_creatures_controller() {
         if let Some(v) = row.local {
             local_int(&mut w, c, crate::gui::PHYSICS_DISABLED, v);
         }
-        crate::world::creature::model_loaded::on_created(&mut crate::scripting::delivery::functions(&mut w).game, c);
+        on_created(&mut crate::scripting::delivery::functions(&mut w).game, c);
         let o = w.get(c).unwrap();
         assert_eq!(interaction_count(o), row.count, "{}", row.case);
         if row.count == 0 {
@@ -220,7 +220,7 @@ fn the_load_end_marks_a_body_restored_dead() {
             };
             give_effect(&mut w, c, death);
         }
-        crate::world::creature::model_loaded::on_created(&mut crate::scripting::delivery::functions(&mut w).game, c);
+        on_created(&mut crate::scripting::delivery::functions(&mut w).game, c);
         assert_eq!(interactive_effects(&w, c), row.marked, "{}", row.case);
     }
 }

@@ -6,6 +6,7 @@
 use crate::math::Vec2;
 use crate::math::Vec3;
 
+use crate::world::World;
 use crate::world::state::object::ObjectType;
 
 /// The game's data tables, as `GetM2DA*` read them: a cell of a table by its m2da_base number
@@ -161,18 +162,18 @@ pub trait Data {
     /// (0x00A285D0 on the second's +0x41C: 0x0067A3C0, its own bits against the first room's visible mask), the
     /// perception update's area query's test (`perception::perceive_with`'s `view`). None where the host has no rooms
     /// (the test is then passed).
-    fn room_views(&self, _world: &crate::world::World, _a: u32, _b: u32) -> Option<bool> {
+    fn room_views(&self, _world: &World, _a: u32, _b: u32) -> Option<bool> {
         None
     }
     /// The rooms a creature's room sees, the mask a query of the area's creature tree is made with
     /// ([`crate::world::area::creature_tree::RoomsSeen`]: `CCArea::SpatialQuerySphere` 0x00686F70's first argument, a room's
     /// +0x278). None where the host has no rooms (every room is then taken as seen).
-    fn rooms_seen(&self, _world: &crate::world::World, _id: u32) -> Option<crate::world::rooms::RoomMask> {
+    fn rooms_seen(&self, _world: &World, _id: u32) -> Option<crate::world::rooms::RoomMask> {
         None
     }
     /// The rooms an object counts in for the party's room tests (`CCParty::IsObjectInMemberRoom` 0x00637460): its own room
     /// (+0x150) first, then the two (+0x6A8, +0x6AC) of the object its slot 0x24 (`AsPlaceable`) answers, the placeable itself; empty where the host has no rooms.
-    fn object_rooms(&self, _world: &crate::world::World, _o: u32) -> Vec<i32> {
+    fn object_rooms(&self, _world: &World, _o: u32) -> Vec<i32> {
         Vec::new()
     }
     /// `CCArea::IsLocationSafe` (0x0073DE70) for the script command `ISLOCATIONSAFE` (0x0065AF40), which has no mover:
@@ -380,7 +381,7 @@ pub struct ObjectTemplate {
 /// answers), whatever channel the script names.
 pub const SCRIPT_LOG_CHANNEL: i32 = 0x14;
 
-impl crate::world::World {
+impl World {
     /// A creature's gore level as the scripts and a save are given it: a creature's gore (its appearance's +0x180), 0.0 when the client's gore option
     /// (`interface.show_gore`) is off, and 0.0 for anything but a creature.
     pub fn gore_level(&self, object: u32) -> f32 {
@@ -1255,7 +1256,7 @@ mod tests {
         property: i32,
         kind: crate::world::properties::PropertyValue,
     ) -> Option<f32> {
-        crate::world::creature::life::property(&mut crate::scripting::delivery::functions(world).game, o, property, kind)
+        crate::world::creature::life::property(world, &crate::game::NoTables, o, property, kind)
     }
 
     fn death_effects(world: &crate::world::World, o: u32) -> usize {

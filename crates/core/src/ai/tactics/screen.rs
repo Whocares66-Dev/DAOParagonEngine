@@ -204,7 +204,8 @@ fn load_preset(f: &mut Functions<'_>, creature: u32, place: i32, kind: i32) {
 /// `HandleMessage_SetBehaviourMessage` (0x007AD120): the behaviour is the creature's property 18, its base set
 /// (`CCCreatureStats::SetBase` 0x0071B230) and its attributes refreshed; it is not tactics state.
 fn set_behaviour(f: &mut Functions<'_>, creature: u32, behaviour: i32) {
-    crate::world::creature::life::set_property(&mut f.game, 
+    crate::world::creature::life::set_property(
+        &mut f.game,
         creature,
         AI_BEHAVIOUR,
         crate::world::properties::TOTAL,

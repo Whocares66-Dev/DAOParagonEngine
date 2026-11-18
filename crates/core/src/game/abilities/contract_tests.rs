@@ -245,7 +245,9 @@ pub(super) fn mana(w: &mut World, c: u32, max: f32, current: f32) {
 
 /// `amount` added to property `p`'s modifier, as an effect's apply adds it (`AddModifier` 0x0071B2D0).
 pub(super) fn add_modifier(w: &mut World, c: u32, p: i32, amount: f32) {
-    rule(w, |f| crate::world::creature::life::update_property(&mut f.game, c, p, MODIFIER, amount));
+    rule(w, |f| {
+        crate::world::creature::life::update_property(&mut f.game, c, p, MODIFIER, amount)
+    });
 }
 
 /// An item of base `base` put in `slot` of `c`, then the equip handler's call (`ReapplyPassivesForCondition`

@@ -268,7 +268,8 @@ fn a_model_built_for_a_new_appearance_or_loaded_drops_every_claim_and_body() {
     world.get_mut(target).unwrap().appearance = ALWAYS;
     crate::game::items::equipment::build_model(&mut with_book(&mut world), target, true);
     held(&mut world);
-    crate::world::creature::model_loaded::on_model_loaded(&mut with_book(&mut world).game,
+    crate::world::creature::model_loaded::on_model_loaded(
+        &mut with_book(&mut world).game,
         target,
         crate::world::creature::model_loaded::MODEL_LOADED,
     );

@@ -232,7 +232,7 @@ pub(super) fn world_from_tables(tables: &crate::test_support::TableRows, hero_se
     }
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(tables);
-    crate::world::properties::load_property_rows(&mut f.game);
+    crate::world::properties::load_property_rows(f.game.world, f.game.tables());
     (w, area)
 }
 
@@ -889,7 +889,7 @@ pub(super) fn set_up_hero(w: &mut World, tables: &crate::test_support::TableRows
         .insert(crate::world::creature::char_type::CHAR_TYPE, 1);
     let mut f = crate::scripting::delivery::functions(w);
     f.game.tables = Some(tables);
-    crate::world::properties::load_property_rows(&mut f.game);
+    crate::world::properties::load_property_rows(f.game.world, f.game.tables());
 }
 
 /// The object a health case asks of: a creature whose health's current a save holds (none: its row's default, Min 1),

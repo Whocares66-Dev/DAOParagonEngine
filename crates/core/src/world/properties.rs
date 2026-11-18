@@ -21,6 +21,8 @@
 //! 0x0071E300 when the set's dirty byte is set) is read fresh from the properties ([`refresh_creature_attribute`]), so
 //! the set keeps no dirty byte.
 
+use crate::world::game::Data;
+
 pub mod definitions;
 pub mod formulas;
 pub mod property;
@@ -30,7 +32,7 @@ pub mod set;
 
 use std::sync::Arc;
 
-use crate::scripting::commands::Functions;
+use crate::game::party::membership;
 use crate::world::World;
 use crate::world::properties::definitions::Definitions;
 use crate::world::properties::property::{Kind, Property};
@@ -262,7 +264,7 @@ pub fn update_can_level_up(world: &mut World, creature: u32) {
     }
     // A change tells the party's alerts (SetLevelUp with the flag for a member of the active party, else with 0), then
     // stores the flag.
-    let marked = flag && crate::game::party::membership::in_party(world, creature);
+    let marked = flag && membership::in_party(world, creature);
     world.interface.level_up_notices.push((creature, marked));
     if flag {
         world.interface.can_level_up.insert(creature);
@@ -273,8 +275,8 @@ pub fn update_can_level_up(world: &mut World, creature: u32) {
 
 /// The definitions read when the engine starts (`CreatureProperties::LoadDefinitions` 0x007964F0), so a host's reading of
 /// a creature's properties sees the kinds, the limits and the engine links from the first frame.
-pub fn load_property_rows(game: &mut crate::game::Game<'_>) {
-    read_property_tables(game);
+pub fn load_property_rows(world: &mut World, tables: &dyn Data) {
+    read_property_tables(world, tables);
 }
 
 /// One element of a creature's attribute mirror, the interface's `Attributes.<id>` (a `CCreatureAttribute`: Base +0x58,
@@ -345,21 +347,18 @@ pub enum TreeOrder {
 /// prototypes; and, once the hero is set up, HeroicPartyStats' rows into the party-wide set (the second half of
 /// `LoadHeroicDefinitions` 0x007966D0 runs for the hero alone: `isHero != 1` returns before it, the `JNZ` at
 /// 0x00796811). Tables that give no rows leave the definitions of a world with no tables.
-pub(crate) fn read_property_tables(game: &mut crate::game::Game<'_>) {
-    let Some(data) = game.tables else { return };
-    if !game.world.property_tables_read {
-        game.world.property_tables_read = true;
-        let rows = definitions::read_creature_rows(data);
+pub(crate) fn read_property_tables(world: &mut World, tables: &dyn Data) {
+    if !world.property_tables_read {
+        world.property_tables_read = true;
+        let rows = definitions::read_creature_rows(tables);
         if !rows.is_empty() {
-            self.game
-                .world
-                .install_property_definitions(Arc::new(Definitions::from_rows(&rows)));
+            world.install_property_definitions(Arc::new(Definitions::from_rows(&rows)));
         }
     }
-    let hero_set_up = game.world.is_hero(game.world.hero());
-    if game.world.property_definitions.tables_read() && !game.world.party_rows_loaded && hero_set_up {
-        game.world.party_properties = definitions::party_list(&definitions::read_party_rows(data));
-        game.world.party_rows_loaded = true;
+    let hero_set_up = world.is_hero(world.hero());
+    if world.property_definitions.tables_read() && !world.party_rows_loaded && hero_set_up {
+        world.party_properties = definitions::party_list(&definitions::read_party_rows(tables));
+        world.party_rows_loaded = true;
     }
 }
 

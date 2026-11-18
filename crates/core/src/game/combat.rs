@@ -2,9 +2,7 @@
 //! stamina and its other properties, its threat table, what it perceives, its tactics, its weapons and its body. The fight itself is played by the host (attack.rs, ability.rs,
 //! melee_ring.rs, aoe.rs, decay.rs and body_bag.rs are its rules); the functions here answer from that state.
 
-use crate::game::Game;
 use crate::math::{Quat, Vec3};
-use crate::scripting::delivery::through_functions;
 use crate::world::game::Data;
 pub mod ability;
 pub mod aoe;
@@ -33,6 +31,8 @@ pub(crate) mod tests;
 
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::creature::life;
+use crate::world::properties;
 use crate::world::state::object::ObjectType;
 
 use crate::game::abilities::gate;
@@ -375,17 +375,16 @@ pub(crate) fn count_abilities(world: &World, tables: &dyn Data, o: u32, kind: i3
 /// ability already is
 /// not asked. The exe's 0 for a creature with no stats+0x1B4 (the creature's ability interface, made lazily by `CCCreatureStats::EnsureCreatureAbilities` 0x0071CCD0 and tested by
 /// the command's stats getter `CCCreature::GetStats` 0x0069FE20, not by 0x0071BEF0) is not kept: Paragon makes no such record.
-pub(crate) fn ability_available(game: &mut Game<'_>, o: u32, ability: i32) -> bool {
-    let d = game.tables();
-    let level = through_functions(game, |f| crate::world::creature::life::property(&mut f.game, o, 15, TOTAL)).unwrap_or(0.0);
+pub(crate) fn ability_available(world: &mut World, tables: &dyn Data, o: u32, ability: i32) -> bool {
+    let level = life::property(world, tables, o, 15, TOTAL).unwrap_or(0.0);
     let mut bases = std::collections::HashMap::new();
-    if let Some(attribute) = d.m2da_int(1, "PrereqAttribute", ability, "").filter(|a| *a != 0) {
-        let base = through_functions(game, |f| crate::world::creature::life::property(&mut f.game, o, attribute, crate::world::properties::BASE));
+    if let Some(attribute) = tables.m2da_int(1, "PrereqAttribute", ability, "").filter(|a| *a != 0) {
+        let base = life::property(world, tables, o, attribute, crate::world::properties::BASE);
         bases.insert(attribute, base.unwrap_or(0.0));
     }
-    let world = &*game.world;
+    let world = &*world;
     ability_open(
-        d,
+        tables,
         level,
         |id| world.get(o).is_some_and(|c| c.abilities.holds(id)),
         |p| bases.get(&p).copied().unwrap_or(0.0),
@@ -400,19 +399,19 @@ pub(crate) fn ability_available(game: &mut Game<'_>, o: u32, ability: i32) -> bo
 /// 0 (0x00715ECB). The creature is any creature of the world, in the party or not (`CClientExoApp::GetCreatureById`
 /// 0x005D58C0 at 0x00715EDF: the object of that id whose type is creature); none, no answer (0x00715EE6). Its stats
 /// (+0x7C4) are asked `CCCreatureStats::IsAbilityAvailable` 0x0071BEF0 directly (0x00715F02, [`ability_available`](crate::game::combat::ability_available)).
-pub fn has_ability_pre_requisites(game: &mut Game<'_>, args: &str) -> Option<bool> {
+pub fn has_ability_pre_requisites(world: &mut World, tables: &dyn Data, args: &str) -> Option<bool> {
     let mut rest = args;
     let creature = read_unsigned(&mut rest)?;
     let ability = read_unsigned(&mut rest).unwrap_or(0);
-    is_creature(game.world, creature).then(|| ability_available(game, creature, ability as i32))
+    is_creature(world, creature).then(|| ability_available(world, tables, creature, ability as i32))
 }
 
 /// Whether a creature meets an ability's use conditions, as `ScriptBackend::ForScript_CanUseConditionedAbility`
 /// 0x0071C310 tests them for CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): [`use_conditions`](crate::game::abilities::gate::use_conditions)
 /// passed.
-pub(crate) fn conditions_met(game: &mut Game<'_>, o: u32, ability: i32, asked: i32) -> bool {
-    through_functions(game, |f| crate::world::properties::read_property_tables(&mut f.game));
-    gate::use_conditions(game.world, Some(game.tables()), o, ability, asked).0
+pub(crate) fn conditions_met(world: &mut World, tables: &dyn Data, o: u32, ability: i32, asked: i32) -> bool {
+    properties::read_property_tables(world, tables);
+    gate::use_conditions(world, Some(tables), o, ability, asked).0
 }
 
 /// The next unsigned int a wide string stream reads, `basic_istream<wchar_t>::operator>>(unsigned int&)` 0x00454190 as the

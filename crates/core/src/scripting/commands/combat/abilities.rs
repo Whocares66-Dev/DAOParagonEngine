@@ -87,7 +87,7 @@ impl Functions<'_> {
         let ability = m.pop_int()?;
         let yes = crate::game::combat::is_creature(self.game.world, o)
             && crate::gui::quickbar::has_party_data(self.game.world, o)
-            && crate::game::combat::ability_available(&mut self.game, o, ability);
+            && crate::game::combat::ability_available(self.game.world, self.game.tables(), o, ability);
         m.push(Value::Int(yes.into()));
         Ok(())
     }
@@ -149,7 +149,7 @@ impl Functions<'_> {
             .get(o)
             .filter(|o| o.kind == ObjectType::Creature)
             .map_or(Vec::new(), |o| o.creature.modal.to_vec());
-        modes.retain(|&a| !crate::game::combat::conditions_met(&mut self.game, o, a, conditions));
+        modes.retain(|&a| !crate::game::combat::conditions_met(self.game.world, self.game.tables(), o, a, conditions));
         m.push(Value::array(INTS, modes.into_iter().map(Value::Int).collect()));
         Ok(())
     }
@@ -177,7 +177,7 @@ impl Functions<'_> {
         let ability = m.pop_int()?;
         let conditions = m.pop_int()?;
         let yes = crate::game::combat::is_creature(self.game.world, o)
-            && crate::game::combat::conditions_met(&mut self.game, o, ability, conditions);
+            && crate::game::combat::conditions_met(self.game.world, self.game.tables(), o, ability, conditions);
         m.push(Value::Int(yes.into()));
         Ok(())
     }

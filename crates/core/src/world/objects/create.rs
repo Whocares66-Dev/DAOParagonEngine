@@ -242,9 +242,21 @@ impl Functions<'_> {
             return;
         }
         for property in [crate::game::combat::HEALTH, 8] {
-            let total = crate::world::creature::life::property(&mut self.game, id, property, crate::world::properties::TOTAL)
-                .unwrap_or(0.0);
-            crate::world::creature::life::set_property(&mut self.game, id, property, crate::world::properties::CURRENT, total);
+            let total = crate::world::creature::life::property(
+                self.game.world,
+                self.game.tables(),
+                id,
+                property,
+                crate::world::properties::TOTAL,
+            )
+            .unwrap_or(0.0);
+            crate::world::creature::life::set_property(
+                &mut self.game,
+                id,
+                property,
+                crate::world::properties::CURRENT,
+                total,
+            );
         }
         // 0x006AB9F6: the creature's area (slot 0xA0), when it has one, takes it out of its team (RemoveObjectFromTeam) and the
         // current team becomes the original (0x006AB9FB, unconditional: a creature never changed has none recorded, its
