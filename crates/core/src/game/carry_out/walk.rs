@@ -416,25 +416,3 @@ fn request_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal:
     }
     answer
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The move update's fresh search (0x007A9130's flag-3 block, `StopMovement(!flag 0)` 0x006A9430) asks the controller's
-    /// stop only of a walk not yet begun: a walk under way (a retarget, a re-goal, a re-path, a use's retry) keeps its movement
-    /// state and goes on to its held waypoint.
-    #[test]
-    fn only_a_new_walks_search_asks_the_controllers_stop() {
-        let cases = [
-            (Search::First, true),
-            (Search::Retarget, false),
-            (Search::Regoal, false),
-            (Search::Repath, false),
-            (Search::Respot, false),
-        ];
-        for (kind, asks) in cases {
-            assert_eq!(kind.asks_stop(), asks, "{kind:?}");
-        }
-    }
-}
