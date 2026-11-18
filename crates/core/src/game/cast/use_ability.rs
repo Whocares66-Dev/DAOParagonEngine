@@ -619,7 +619,7 @@ impl Casting {
             self.loaded = Some(crate::game::combat::ability::launch_record(world, object)); // CALL 0x006B72A2, CALL 0x006B72B0
             // The look-at's loaded set from 0x006B72DD, until the launch clears it (`RaiseProjectileLaunched` 0x006AFA40).
             if let Some(o) = world.get_mut(object) {
-                o.creature.loaded.load_look_at(); // the stores at 0x006B72DD of 0x006B6F60
+                o.loaded.load_look_at(); // the stores at 0x006B72DD of 0x006B6F60
             }
         }
     }

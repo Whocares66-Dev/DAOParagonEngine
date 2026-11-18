@@ -1522,7 +1522,7 @@ fn every_end_resets_the_creatures_combat_records() {
 #[test]
 fn every_end_lets_go_the_loaded_shot() {
     let (mut w, _, c) = owner();
-    w.get_mut(c).unwrap().creature.loaded.on_anim_event_projectile_load(7);
+    w.get_mut(c).unwrap().loaded.on_anim_event_projectile_load(7);
     failed(
         &mut w,
         c,
@@ -1532,7 +1532,7 @@ fn every_end_lets_go_the_loaded_shot() {
         },
         FAILURE,
     );
-    let loaded = &w.get(c).unwrap().creature.loaded;
+    let loaded = &w.get(c).unwrap().loaded;
     assert!(!loaded.look_loaded && loaded.queue.is_empty());
 }
 

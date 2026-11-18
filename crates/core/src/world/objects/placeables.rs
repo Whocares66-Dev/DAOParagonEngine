@@ -363,7 +363,7 @@ impl Functions<'_> {
             },
         );
         if let Some(p) = self.game.world.get_mut(o) {
-            p.creature.loaded.queue.push(id);
+            p.loaded.queue.push(id);
         }
         Some(id)
     }

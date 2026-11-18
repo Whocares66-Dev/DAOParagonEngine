@@ -194,7 +194,7 @@ pub fn load_attack_projectile(
         p.hook = hook.unwrap_or(0);
     });
     if let Some(o) = world.get_mut(shooter) {
-        o.creature.loaded.on_anim_event_projectile_load(id);
+        o.loaded.on_anim_event_projectile_load(id);
     }
     Some(id)
 }

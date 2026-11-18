@@ -78,6 +78,7 @@ impl World {
                 shown_automatic: true,
                 highlighted: false,
                 progress: Default::default(),
+                loaded: Default::default(),
                 interaction_radius: 0.0,
                 abilities: Default::default(),
                 effects: Default::default(),

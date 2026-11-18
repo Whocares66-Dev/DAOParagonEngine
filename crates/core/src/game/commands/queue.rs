@@ -521,7 +521,7 @@ impl World {
         // manager's `RemoveProjectile` (0x00679B90, at 0x00745DB0), which destroys each: no impact, no ammunition, no event.
         let released = self
             .get_mut(object)
-            .map(|o| o.creature.loaded.release_look_at_and_projectiles())
+            .map(|o| o.loaded.release_look_at_and_projectiles())
             .unwrap_or_default();
         for projectile in released {
             self.destroy(projectile);

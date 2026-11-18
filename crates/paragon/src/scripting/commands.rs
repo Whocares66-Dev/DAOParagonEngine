@@ -116,13 +116,10 @@ pub(super) fn stance(
         }
         if !performer.stance_known {
             // The creature's load.
-            let keeps_drawn = o.creature.combat.keeps_weapons_drawn();
+            let keeps_drawn = o.combat.keeps_weapons_drawn();
             performer.stance_known = true;
-            performer.stance_wanted = combat_state::combat_trees_at_load(
-                o.creature.combat.state(),
-                keeps_drawn,
-                o.creature.combat.weapons_drawn(),
-            );
+            performer.stance_wanted =
+                combat_state::combat_trees_at_load(o.combat.state(), keeps_drawn, o.combat.weapons_drawn());
         }
         for change in asked {
             match change {

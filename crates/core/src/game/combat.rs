@@ -107,9 +107,6 @@ pub struct CreatureData {
     /// clock and to the root motion's second rate, +0x6C of the record at +0x80): its clips and their root motion stand
     /// still together. Written by [`crate::world::creature::setters::set_animation_paused`].
     pub animation_paused: bool,
-    /// The projectiles it made at "Projectile Load" and has not launched, and the look-at's loaded-shot byte (+0x0E): the
-    /// object's queue at +0x158 (end_shared.rs).
-    pub loaded: crate::game::end_shared::LoadedShots,
     /// What it perceives and what its perception keeps between updates (perception.rs).
     pub perception: crate::game::combat::perception::Perception,
     /// Its level as the interface last showed it (`Attributes[15]`'s Total, creature +0x528: `RefreshCreatureAttributes`

@@ -153,7 +153,7 @@ pub(crate) fn set_weapon_state(
         return;
     }
     // 0x007A4F90: the record is not `CCCombatData::s_weaponSetNone` (0x00AD2F73's initialiser).
-    let has_weapon_set = o.creature.combat.weapon_set() != paragon_core::game::combat::combat_data::WeaponSet::None;
+    let has_weapon_set = o.combat.weapon_set() != paragon_core::game::combat::combat_data::WeaponSet::None;
     if let Some(on) = paragon_core::game::performing::as_asked_trees(performer.stance_wanted, wanted, has_weapon_set) {
         performer.stance_wanted = on;
     }

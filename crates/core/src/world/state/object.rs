@@ -189,6 +189,10 @@ pub struct Object {
     /// A creature's sub-action progress (`CCCreature` +0xB64, made on first use by `GetOrCreateSubActionProgress` 0x006AB440; a
     /// zeroed record is the same as none): the bar the action-bar floaty shows ([`crate::game::cast::SubActionProgress`]).
     pub progress: crate::game::cast::SubActionProgress,
+    /// The projectiles it made at "Projectile Load" and has not launched, and the look-at's loaded-shot byte (+0x0E): the
+    /// object's queue at +0x158 ([`crate::game::end_shared::LoadedShots`]), a creature's and a placeable's alike (a
+    /// placeable's container loads its shots too).
+    pub loaded: crate::game::end_shared::LoadedShots,
     /// How far from its edge a user stands to use it, metres: `CCObject` +0x3CC, `GetInteractionRadius` 0x006953D0 (the
     /// constructor's 0, `ReadFields` 0x0069AAD0 over the instance's or the template's `InteractRadius`, saved as
     /// `SavegameInteractionRadius` 16262). A placeable's approach adds it to the user's PersonalSpace

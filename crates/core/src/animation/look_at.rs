@@ -744,7 +744,6 @@ pub fn attack_slot(world: &crate::world::World, creature: u32) -> AttackSlot {
         return AttackSlot::default();
     };
     let projectile = o
-        .creature
         .loaded
         .queue
         .first()
@@ -3611,7 +3610,6 @@ mod tests {
         world
             .get_mut(archer)
             .unwrap()
-            .creature
             .loaded
             .on_anim_event_projectile_load(arrow);
         let point = attack_slot(&world, archer);
@@ -4732,7 +4730,6 @@ mod look_at_tests {
         world
             .get_mut(archer)
             .unwrap()
-            .creature
             .loaded
             .on_anim_event_projectile_load(arrow);
         let point = attack_slot(&world, archer);
@@ -4792,7 +4789,6 @@ mod look_at_tests {
         world
             .get_mut(archer)
             .unwrap()
-            .creature
             .loaded
             .on_anim_event_projectile_load(arrow);
         arrow
@@ -4813,7 +4809,6 @@ mod look_at_tests {
         world
             .get_mut(archer)
             .unwrap()
-            .creature
             .loaded
             .on_anim_event_projectile_load(9_999);
         assert_eq!(

@@ -450,12 +450,7 @@ mod tests {
             crate::math::Vec3::ZERO,
         );
         let hero = world.hero();
-        world
-            .get_mut(hero)
-            .unwrap()
-            .creature
-            .loaded
-            .on_anim_event_projectile_load(id);
+        world.get_mut(hero).unwrap().loaded.on_anim_event_projectile_load(id);
         id
     }
 
@@ -482,7 +477,7 @@ mod tests {
         );
         // `ReleaseLookAtAndProjectiles` (0x00745D70) hands the popped id to `RemoveProjectile` (0x00745DB0), which destroys it.
         assert!(world.get(shot).is_none());
-        assert!(!world.get(hero).unwrap().creature.loaded.look_loaded);
+        assert!(!world.get(hero).unwrap().loaded.look_loaded);
     }
 
     /// 0x00745D7F: the look-at's byte +0x0E is cleared before the queue is read, so an empty queue still clears it; the
@@ -530,7 +525,7 @@ mod tests {
         );
         assert!(world.get(shots[0]).is_none() && world.get(shots[1]).is_none());
         assert!(world.get(shots[2]).is_some());
-        assert_eq!(world.get(hero).unwrap().creature.loaded.queue, [shots[2]]);
+        assert_eq!(world.get(hero).unwrap().loaded.queue, [shots[2]]);
     }
 
     /// 0x00745D95: a command's end with nothing queued destroys nothing and still clears the look-at's byte.
@@ -543,6 +538,6 @@ mod tests {
             &crate::game::commands::CommandData::default(),
             crate::game::commands::SUCCESSFUL,
         );
-        assert!(!world.get(hero).unwrap().creature.loaded.look_loaded);
+        assert!(!world.get(hero).unwrap().loaded.look_loaded);
     }
 }
