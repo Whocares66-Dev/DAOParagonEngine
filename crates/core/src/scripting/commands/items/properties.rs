@@ -168,18 +168,13 @@ impl Functions<'_> {
             let heraldry = v & 0xFF;
             let holder = crate::game::items::inventory::item_mut(self.game.world, item).map(|i| {
                 i.heraldry = heraldry; // 0x0065D820
-                i.owner // 0x0065D826
+                (i.owner, i.base_item) // 0x0065D826
             });
             // GetCreatureById 0x005D58C0: a holder that is no creature (a store, a placeable) is none (JZ at 0x0065D83D).
-            let holder = holder.filter(|&h| self.game.world.get(h).is_some_and(|o| o.kind == ObjectType::Creature));
-            if let Some(holder) = holder {
-                let mask = crate::game::items::inventory::base_cell(
-                    self.game.world,
-                    self.game.tables(),
-                    item,
-                    crate::tables::bitm_base::equippable_slots,
-                )
-                .unwrap_or(0) as u32;
+            let holder =
+                holder.filter(|&(h, _)| self.game.world.get(h).is_some_and(|o| o.kind == ObjectType::Creature));
+            if let Some((holder, base)) = holder {
+                let mask = crate::tables::bitm_base::equippable_slots(self.game.tables(), base) as u32;
                 let masked = crate::animation::character::mask_to_slot(mask); // call at 0x0065D854
                 let slot = crate::animation::character::slot_of_inventory_slot(i32::from(masked)); // 0x0065D85A
                 if let Some(o) = self.game.world.get_mut(holder) {

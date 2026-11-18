@@ -15,7 +15,7 @@ table! { bitm_base = 6 {
     /// The kind of the base item (2 a melee weapon, 3 a shield, 5 a staff, 6 a bow or crossbow, 7 ammunition). Where
     /// absent it shall answer 0: `CCCreature::HasRangedWeapon` 0x006A2AD0 reads it into a zero (0x006A2B04), and no
     /// other reader's test takes 0 for a kind.
-    r#type: Int "Type" 0x12A02374, absent 0;
+    type_: Int "Type" 0x12A02374, absent 0;
     /// The equipment slots the item fits, a mask. Where absent it shall answer 0, no slot: `CItem::GetEquippableSlots`
     /// 0x00A66440, read by `CCCreature::CanEquipItemInSlot` 0x006AF630 (0x006AF664) and `CItem::IsTwoHanded` 0x00A664C0.
     equippable_slots: Int "EquippableSlots" 0xD5B0AE22, absent 0;

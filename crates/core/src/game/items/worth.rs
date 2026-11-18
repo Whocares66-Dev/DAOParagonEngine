@@ -52,7 +52,7 @@ pub(crate) fn recalculate_cost(world: &mut World, tables: &dyn Data, item: u32) 
             })
             .collect()
     });
-    let ammunition = bitm_base::r#type(tables, i.base_item) == TYPE_AMMO;
+    let ammunition = bitm_base::type_(tables, i.base_item) == TYPE_AMMO;
     let runes = i
         .runes
         .iter()

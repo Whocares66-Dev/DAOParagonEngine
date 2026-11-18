@@ -261,7 +261,7 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
     }
     // The tail: a slot the creature can equip it in, then a stack not used in full by others (0x006AEB7C).
     let tag = game.world.get(creature).map_or("", |o| o.tag.as_str());
-    let item_slots = inventory::base_cell(game.world, game.tables(), item, bitm_base::equippable_slots).unwrap_or(0);
+    let item_slots = bitm_base::equippable_slots(d, base);
     slot_fits(item_slots, available_slots(d, tag))
         && inventory::item(game.world, item).is_some_and(|i| stack_free_to(i.stack, &i.reservations, creature))
 }

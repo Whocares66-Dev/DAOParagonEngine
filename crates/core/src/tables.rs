@@ -31,7 +31,8 @@
 //! ([`bitm_base`], [`materialtypes`]), so a reader who knows the GDA finds it. The block gives the table's m2da_base id
 //! once, and a line a column the rules read: the getter's name (the column's own, in snake case), the column's type as
 //! the exe's getter reads it, its name as the files spell it, the hash the exe pushes where an exe read is the evidence,
-//! and what the read answers where the cell is absent. The line's doc is the requirement sentence and its evidence.
+//! and what the read answers where the cell is absent. The line's doc is the requirement sentence and its evidence. A
+//! column whose name is a Rust keyword takes a trailing underscore: bitm_base's `Type` is `type_`.
 //!
 //! ```ignore
 //! table! { bitm_base = 6 {

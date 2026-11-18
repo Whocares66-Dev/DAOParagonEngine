@@ -479,7 +479,7 @@ pub(crate) fn hands_of(world: &World, tables: &dyn Data, creature: u32) -> (Opti
         let item = in_slot(world, creature, slot, set)?;
         let base = world.get(item)?.item.as_ref()?.base_item;
         Some((
-            bitm_base::r#type(tables, base),
+            bitm_base::type_(tables, base),
             bitm_base::equippable_slots(tables, base) == 1,
         ))
     };
@@ -609,11 +609,15 @@ pub fn unequip_sound_row(item_type: i32, variation: i32) -> i32 {
     }
 }
 
+/// The base item's `Type` and `SoundVariation`, which choose an equip's and an unequip's sound row. The messages ask them
+/// of the item they found (0x006BE330, 0x006BC050); no item is a type and a variation of 0, the rows' fallback.
 fn sound_cells(world: &World, tables: &dyn Data, item: u32) -> (i32, i32) {
+    let Some(item) = crate::game::items::inventory::item(world, item) else {
+        return (0, 0);
+    };
     (
-        crate::game::items::inventory::base_cell(world, tables, item, crate::tables::bitm_base::r#type).unwrap_or(0),
-        crate::game::items::inventory::base_cell(world, tables, item, crate::tables::bitm_base::sound_variation)
-            .unwrap_or(0),
+        bitm_base::type_(tables, item.base_item),
+        bitm_base::sound_variation(tables, item.base_item),
     )
 }
 

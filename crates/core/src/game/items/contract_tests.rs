@@ -195,9 +195,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::saved::{Holding, SavedItem};
-use super::{
-    BITM_BASE, DELIVER_NOW, ItemData, ItemTemplate, MATERIAL_TYPES, NO_EVENTS, TemplateItem, TemplateItems,
-};
+use super::{BITM_BASE, DELIVER_NOW, ItemData, ItemTemplate, MATERIAL_TYPES, NO_EVENTS, TemplateItem, TemplateItems};
 use crate::game::store::load as store_load;
 use crate::game::store::{StoreFields, StoreStock, StoreTemplate};
 use crate::gui::quickbar::{QuickSlot, Quickbar};

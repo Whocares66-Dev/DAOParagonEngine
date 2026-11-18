@@ -42,15 +42,6 @@ use crate::world::destroy;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
-/// A bitm_base column of an item's base item (+0x464), by the column's getter ([`crate::tables::bitm_base`]); none
-/// where there is no such item.
-pub(crate) fn base_cell<T>(world: &World, tables: &dyn Data, item: u32, column: fn(&dyn Data, i32) -> T) -> Option<T> {
-    Some(column(
-        tables,
-        crate::game::items::inventory::item(world, item)?.base_item,
-    ))
-}
-
 /// An item's count where items are counted: its stack for one that stacks, else 1.
 pub(crate) fn count_of(world: &World, tables: &dyn Data, item: u32) -> i32 {
     if stacking::stacks(world, tables, item) {

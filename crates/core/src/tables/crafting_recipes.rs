@@ -13,7 +13,7 @@ table! { crafting_recipes = 144 {
     /// The talk table's string of the recipe's name; 0 where absent.
     str_ref: Int "StrRef" 0x406341BE, absent 0;
     /// The recipe's group on the screen, a row of crafting_recipe_types; 0 where absent.
-    r#type: Int "Type" 0x12A02374, absent 0;
+    type_: Int "Type" 0x12A02374, absent 0;
     /// The template of what the recipe makes; empty where absent (`Inventory::CraftRecipe` 0x0073FE00).
     item_created: Text "ItemCreated" 0x781EA8E1, absent "";
     /// The tag of the first ingredient; empty where absent.

@@ -94,7 +94,7 @@ pub fn recipe_row(tables: &dyn Data, id: i32) -> Option<RecipeRow> {
         id,
         label: crafting_recipes::label(tables, id),
         strref: crafting_recipes::str_ref(tables, id),
-        kind: crafting_recipes::r#type(tables, id),
+        kind: crafting_recipes::type_(tables, id),
         skill,
         ingredients,
         product: crafting_recipes::item_created(tables, id),
