@@ -1096,24 +1096,36 @@ fn no_impact_is_raised_without_an_event_target() {
 /// birth 0x00697258..0x00697264]
 #[test]
 fn the_impacts_ints_are_the_records_and_the_base_item() {
+    use crate::game::data_arrays::Int;
+    use crate::scripting::event_types::attack_impact::{BASE_ITEM, EFFECT, RESULT};
     let (mut w, id, _, _) = impacting(7);
-    let a = land(&mut w, id).remove(0).2.data.ints().to_vec();
+    let a = land(&mut w, id).remove(0).2;
     let (mut w, id, _, _) = impacting(0);
-    let b = land(&mut w, id).remove(0).2.data.ints().to_vec();
-    let c = swept(&[40]).3.remove(0).2.data.ints().to_vec();
+    let b = land(&mut w, id).remove(0).2;
+    let c = swept(&[40]).3.remove(0).2;
     struct Case {
         case: &'static str,
-        ints: Vec<i32>,
+        event: EventData,
         expect: [i32; 3],
+        named: [(Int, i32); 3],
     }
     #[rustfmt::skip]
     let cases: [Case; 3] = [
-        Case { case: "base item 7", ints: a, expect: [0, -1, 7] },
-        Case { case: "base item 0", ints: b, expect: [0, -1, 0] },
-        Case { case: "a sweep's", ints: c, expect: [0, -1, 0] },
+        Case { case: "base item 7", event: a, expect: [0, -1, 7], named: [(RESULT, 0), (EFFECT, -1), (BASE_ITEM, 7)] },
+        Case { case: "base item 0", event: b, expect: [0, -1, 0], named: [(RESULT, 0), (EFFECT, -1), (BASE_ITEM, 0)] },
+        Case { case: "a sweep's", event: c, expect: [0, -1, 0], named: [(RESULT, 0), (EFFECT, -1), (BASE_ITEM, 0)] },
     ];
-    for Case { case, ints, expect } in cases {
-        assert_eq!(ints, expect, "{case}");
+    for Case {
+        case,
+        event,
+        expect,
+        named,
+    } in cases
+    {
+        assert_eq!(event.data.ints(), expect, "{case}");
+        for (slot, value) in named {
+            assert_eq!(event.data.get(slot), value, "{case}: {slot:?}");
+        }
     }
 }
 
@@ -1122,22 +1134,36 @@ fn the_impacts_ints_are_the_records_and_the_base_item() {
 /// 0x007E8838, 0x007E88A8, 0x007E88BD]
 #[test]
 fn the_impacts_objects_are_the_event_target_then_the_struck() {
+    use crate::scripting::event_types::attack_impact::{STRIKER, STRUCK};
     let (mut w, id, receiver, _) = impacting(0);
-    let landing = land(&mut w, id).remove(0).2.data.objects().to_vec();
+    let landing = land(&mut w, id).remove(0).2;
     let (_, _, sreceiver, mut found) = swept(&[42, 40, 41]);
-    let sweep = found.remove(0).2.data.objects().to_vec();
+    let sweep = found.remove(0).2;
     struct Case {
         case: &'static str,
-        objects: Vec<u32>,
+        event: EventData,
         expect: Vec<u32>,
+        striker: u32,
+        struck: Vec<u32>,
     }
     #[rustfmt::skip]
     let cases: [Case; 2] = [
-        Case { case: "a landing: the record's target", objects: landing, expect: vec![receiver, OBJECT_INVALID] },
-        Case { case: "a sweep: the hit list in order", objects: sweep, expect: vec![sreceiver, 42, 40, 41] },
+        Case { case: "a landing: the record's target", event: landing, expect: vec![receiver, OBJECT_INVALID],
+               striker: receiver, struck: vec![OBJECT_INVALID] },
+        Case { case: "a sweep: the hit list in order", event: sweep, expect: vec![sreceiver, 42, 40, 41],
+               striker: sreceiver, struck: vec![42, 40, 41] },
     ];
-    for Case { case, objects, expect } in cases {
-        assert_eq!(objects, expect, "{case}");
+    for Case {
+        case,
+        event,
+        expect,
+        striker,
+        struck,
+    } in cases
+    {
+        assert_eq!(event.data.objects(), expect, "{case}");
+        assert_eq!(event.data.get(STRIKER), striker, "{case}: the event target");
+        assert_eq!(event.data.get(STRUCK), struck, "{case}: the struck");
     }
 }
 

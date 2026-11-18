@@ -219,6 +219,7 @@ fn set_ability_result_writes_nothing_without_a_creatures_use_under_way() {
 /// [CCCreature::RaiseAbilityImpact 0x006AF430: 0x006AF4DA..0x006AF5C6]
 #[test]
 fn an_ability_impact_event_queues_cast_impact_from_the_cast_record() {
+    use crate::scripting::event_types::ability_cast_impact::{ABILITY, HIT, RESULT, TARGET};
     let (mut w, caster, target) = using();
     w.now = 5.0;
     let q = impact(&mut w, None, caster, filled(target), "");
@@ -229,6 +230,12 @@ fn an_ability_impact_event_queues_cast_impact_from_the_cast_record() {
     assert_eq!((q.event.creator, q.event.target), (caster, target));
     assert_eq!(q.event.data.objects(), [caster, OBJECT_INVALID, target]);
     assert_eq!(q.event.data.ints(), [ARCANE_BOLT, 2, 4]);
+    assert_eq!(q.event.data.get(TARGET), target, "the record's target");
+    assert_eq!(
+        [ABILITY, RESULT, HIT].map(|slot| q.event.data.get(slot)),
+        [ARCANE_BOLT, 2, 4],
+        "the record's ability and result, and the counter"
+    );
     assert_eq!(q.event.data.vectors().len(), 1);
     assert_eq!(
         q.event.data.get(crate::scripting::event_types::ability_cast_impact::AT),
@@ -242,6 +249,7 @@ fn an_ability_impact_event_queues_cast_impact_from_the_cast_record() {
 /// 0x006AF539..0x006AF55D, wstring::find 0x004C0FB0]
 #[test]
 fn an_impacts_int_3_says_whether_its_string_does_not_begin_with_left() {
+    use crate::scripting::event_types::ability_cast_impact::NOT_LEFT;
     let (mut w, caster, target) = using();
     // (case, the event's string, the ints after the counter)
     let cases: [(&str, &str, &[i32]); 5] = [
@@ -254,6 +262,9 @@ fn an_impacts_int_3_says_whether_its_string_does_not_begin_with_left() {
     for (case, text, rest) in cases {
         let q = impact(&mut w, None, caster, filled(target), text);
         assert_eq!(&q.event.data.ints()[3..], rest, "{case}");
+        if let [not_left] = rest {
+            assert_eq!(q.event.data.get(NOT_LEFT), *not_left, "{case}: int 3");
+        }
     }
 }
 
@@ -457,6 +468,7 @@ fn an_effect_shown_fills_the_cast_records_ability_and_target() {
 /// RaiseAbilityImpact 0x006AF430; the vanilla log of #262, Overwhelm 90129]
 #[test]
 fn an_effect_clip_raises_numbered_impacts() {
+    use crate::scripting::event_types::ability_cast_impact::HIT;
     const OVERWHELM: i32 = 90129;
     let (mut w, caster, victim) = using();
     reset_cast_record(&mut w, caster);
@@ -466,6 +478,7 @@ fn an_effect_clip_raises_numbered_impacts() {
         assert!(animation_impact(&mut w, &crate::game::NoTables, caster, text));
     }
     let mut seen = Vec::new();
+    let mut numbers = Vec::new();
     while let Some((to, q)) = w.next_due_to() {
         assert_eq!(
             (to, q.event.kind, q.event.target),
@@ -473,6 +486,7 @@ fn an_effect_clip_raises_numbered_impacts() {
         );
         assert_eq!(q.event.data.objects(), [caster, OBJECT_INVALID, victim]);
         seen.push(q.event.data.ints().to_vec());
+        numbers.push(q.event.data.get(HIT));
     }
     let unset = CastRecord::RESET.resistance;
     let counted: [&[i32]; 6] = [
@@ -484,6 +498,7 @@ fn an_effect_clip_raises_numbered_impacts() {
         &[OVERWHELM, unset, 6],
     ];
     assert_eq!(seen, counted);
+    assert_eq!(numbers, [1, 2, 3, 4, 5, 6], "numbered 1 to N");
     reset_cast_record(&mut w, caster);
     assert!(
         !animation_impact(&mut w, &crate::game::NoTables, caster, ""),
@@ -496,6 +511,7 @@ fn an_effect_clip_raises_numbered_impacts() {
 /// [SetAbilityResult 0x0065E050, RaiseAbilityImpact 0x006AF430]
 #[test]
 fn a_cast_clips_impact_is_the_records_from_set_ability_result() {
+    use crate::scripting::event_types::ability_cast_impact::{HIT, RESULT, TARGET};
     let (mut w, caster, target) = using();
     reset_cast_record(&mut w, caster);
     {
@@ -506,7 +522,13 @@ fn a_cast_clips_impact_is_the_records_from_set_ability_result() {
     assert!(animation_impact(&mut w, &crate::game::NoTables, caster, ""));
     let (_, q) = w.next_due_to().unwrap();
     assert_eq!(q.event.data.ints(), [ARCANE_BOLT, 3, 1]);
+    assert_eq!(
+        [RESULT, HIT].map(|slot| q.event.data.get(slot)),
+        [3, 1],
+        "the result given, the count from 1"
+    );
     assert_eq!(q.event.data.objects(), [caster, OBJECT_INVALID, target]);
+    assert_eq!(q.event.data.get(TARGET), target, "the use's target");
     assert_eq!(
         q.event.data.get(crate::scripting::event_types::ability_cast_impact::AT),
         Vec3::new(1.0, 2.0, 3.0)
@@ -630,6 +652,7 @@ fn launched_toward(aim: Vec3) -> Flying {
 /// [CProjectile::QueueAbilityCastImpact 0x007E71C0: 0x007E7221..0x007E72B0, 0x007E7313, 0x007E7370]
 #[test]
 fn an_ability_projectiles_arrival_queues_cast_impact_to_its_receiver() {
+    use crate::scripting::event_types::ability_cast_impact::{ABILITY, RESULT};
     let (mut w, caster, target) = using();
     w.now = 5.0;
     let flying = launched_toward(Vec3::new(4.0, 15.0, 6.0));
@@ -658,6 +681,11 @@ fn an_ability_projectiles_arrival_queues_cast_impact_to_its_receiver() {
             "{case}"
         );
         assert_eq!(q.event.data.ints(), [ARCANE_BOLT, 2], "{case}");
+        assert_eq!(
+            [ABILITY, RESULT].map(|slot| q.event.data.get(slot)),
+            [ARCANE_BOLT, 2],
+            "{case}: the ability and the result"
+        );
         assert_eq!(q.event.data.vectors().len(), 2, "{case}");
         assert_eq!(
             q.event.data.get(crate::scripting::event_types::ability_cast_impact::AT),
@@ -703,6 +731,7 @@ fn an_arrivals_objects_name_the_hits_or_the_records_target() {
 /// [CSSubActionHandler::UseAbility 0x007A7440: 0x007A761E, 0x007A76AB..0x007A781A]
 #[test]
 fn a_use_with_no_cast_clip_queues_cast_impact_from_the_record() {
+    use crate::scripting::event_types::ability_cast_impact::{ABILITY, RESULT};
     let (mut w, caster, target) = using();
     let mut scripts = keeper();
     w.now = 2.0;
@@ -723,6 +752,11 @@ fn a_use_with_no_cast_clip_queues_cast_impact_from_the_record() {
         q.event.data.ints(),
         [ARCANE_BOLT, CastRecord::RESET.resistance],
         "the result unset until SetAbilityResult"
+    );
+    assert_eq!(
+        [ABILITY, RESULT].map(|slot| q.event.data.get(slot)),
+        [ARCANE_BOLT, CastRecord::RESET.resistance],
+        "its ability and result"
     );
     assert_eq!(q.event.data.objects(), [caster, OBJECT_INVALID, target]);
     assert_eq!(
