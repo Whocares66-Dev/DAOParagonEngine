@@ -39,6 +39,12 @@ use bevy::prelude::*;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InputDispatchSet;
 
+/// The head of `GameModeController::Update` (0x00641F90) after FrameUpdate's clock (`EC::WorldTimer::Advance` 0x00A35A10):
+/// the controller's switch (`SwitchMode` at 0x00641F9A), before the client pass (0x00641FC0) whose parts are in
+/// [`ClipEventSet`] and [`WorldPassSet`]: the client pass runs under the mode the switch entered.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FrameHeadSet;
+
 /// The readers of a clip's events (the `OnAnimationEvent` handlers of `CCObject::DispatchAnimationEvents` 0x0069A600, V3b):
 /// the movement controller's events 25 and 26, a node hidden or shown (0x27 and 0x28), a visual effect played once (0x26) and
 /// the game speed (0x21). They run before [`WorldPassSet`], the events of the last frame's animation tick being delivered
@@ -75,7 +81,14 @@ impl Plugin for FrameOrderPlugin {
             .init_resource::<WorldTime>()
             .configure_sets(
                 Update,
-                (InputDispatchSet, ClipEventSet, WorldPassSet, ModeUpdateSet).chain(),
+                (
+                    InputDispatchSet,
+                    FrameHeadSet,
+                    ClipEventSet,
+                    WorldPassSet,
+                    ModeUpdateSet,
+                )
+                    .chain(),
             )
             .add_systems(
                 PostUpdate,

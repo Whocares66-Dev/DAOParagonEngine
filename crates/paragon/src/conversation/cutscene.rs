@@ -201,6 +201,7 @@ impl Plugin for CutscenePlugin {
                 Update,
                 (
                     settle
+                        .after(crate::frame::FrameHeadSet)
                         .after(crate::conversation::dialogue::DialogueEntry)
                         .before(crate::creature::update_gate::UpdateGateSet),
                     settle

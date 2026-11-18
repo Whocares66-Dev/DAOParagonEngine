@@ -54,7 +54,10 @@ impl Plugin for UpdateGatePlugin {
             .add_systems(Startup, start_world_timer)
             .add_systems(
                 Update,
-                gate.in_set(UpdateGateSet).before(crate::world::rooms::update_rooms),
+                // The client pass, after the frame's switch (0x00641F9A before 0x00641FC0).
+                gate.in_set(UpdateGateSet)
+                    .after(crate::frame::FrameHeadSet)
+                    .before(crate::world::rooms::update_rooms),
             );
     }
 }

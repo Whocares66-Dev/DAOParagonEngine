@@ -652,6 +652,8 @@ impl Plugin for ScriptPlugin {
         app.init_resource::<ScriptWorld>()
             .init_resource::<ScriptCache>()
             .init_resource::<ScriptTrace>()
+            .init_resource::<AgreedPause>()
+            .add_systems(Update, frame_head.in_set(crate::frame::FrameHeadSet))
             .add_systems(PreStartup, ensure_script_host)
             .add_systems(First, ensure_script_host)
             .add_message::<crate::audio::creature_sound::ProjectileSound>()
@@ -763,7 +765,9 @@ impl Plugin for ScriptPlugin {
                         .after(crate::camera::CameraUpdateSet),
                     // `ClientAIMaster::Update` (0x0064A2D0) runs each object's `UpdateFade` before its slot 0x160: the list the
                     // gate reads is this frame's.
-                    scene_fades.before(crate::creature::update_gate::UpdateGateSet),
+                    scene_fades
+                        .after(crate::frame::FrameHeadSet)
+                        .before(crate::creature::update_gate::UpdateGateSet),
                     scene_model::scene_model,
                     #[cfg(feature = "gui")]
                     tutorial_option,
@@ -997,28 +1001,45 @@ fn conjuring_to_world(
     }
 }
 
+/// The game's pause as it and the host's clock last agreed ([`agree_on_pause`]), kept across the frame's systems.
+#[derive(Resource, Default)]
+pub(crate) struct AgreedPause(bool);
+
 /// The head of the world's frame (`CClientExoApp::FrameUpdate` 0x005D7560 into `GameModeController::Update` 0x00641F90):
-/// the world's clock advanced (held in a cutscene: `World::advance_clock`), the controller's one switch with the modes'
-/// parts the app holds ([`crate::conversation::mode_host::ModeParts`]), the client pass's parts that are not an object's
-/// own update (the cooldowns, the shown corpses, the quickbar) and then every event due delivered within the drain's
-/// budget, in the exe's order ([`paragon_core::frame::client_pass_and_drain`]). The
-/// objects' updates follow, each whole in turn ([`world_pass::update_creatures`]). The game's pause is agreed with the
-/// clock around each step that can change it ([`agree_on_pause`]).
+/// the world's clock advanced (held in a cutscene: `World::advance_clock`, `EC::WorldTimer::Advance` 0x00A35A10), then the
+/// controller's one switch with the modes' parts the app holds ([`crate::conversation::mode_host::ModeParts`], `SwitchMode`
+/// at 0x00641F9A), before the client pass ([`crate::frame::FrameHeadSet`]). The game's pause is agreed with the clock
+/// around the switch ([`agree_on_pause`]).
+pub(crate) fn frame_head(
+    time: Res<Time>,
+    mut clock: ResMut<Time<Virtual>>,
+    mut agreed_pause: ResMut<AgreedPause>,
+    install: Res<crate::world::level::Install>,
+    mut world: ResMut<ScriptWorld>,
+    mut cache: ResMut<ScriptCache>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
+    mut modes: crate::conversation::mode_host::ModeParts,
+) {
+    world.0.advance_clock(time.elapsed_secs_f64());
+    agree_on_pause(&mut world.0, &mut clock, &mut agreed_pause.0);
+    modes.update_game_mode(&mut world.0, &install.0, &mut cache, talks.as_deref());
+    agree_on_pause(&mut world.0, &mut clock, &mut agreed_pause.0);
+}
+
+/// The world's frame after the client pass's host systems: the client pass's parts that are not an object's own update
+/// (the cooldowns, the shown corpses, the quickbar) and then every event due delivered within the drain's budget, in the
+/// exe's order ([`paragon_core::frame::client_pass_and_drain`]). The objects' updates follow, each whole in turn
+/// ([`world_pass::update_creatures`]). The game's pause is agreed with the clock after the drain ([`agree_on_pause`]).
 pub(crate) fn run_scripts(
     time: Res<Time>,
     mut clock: ResMut<Time<Virtual>>,
-    mut agreed_pause: Local<bool>,
+    mut agreed_pause: ResMut<AgreedPause>,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
     mut trace: ResMut<ScriptTrace>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut modes: crate::conversation::mode_host::ModeParts,
 ) {
-    world.0.advance_clock(time.elapsed_secs_f64());
-    agree_on_pause(&mut world.0, &mut clock, &mut agreed_pause);
-    modes.update_game_mode(&mut world.0, &install.0, &mut cache, talks.as_deref());
-    agree_on_pause(&mut world.0, &mut clock, &mut agreed_pause);
     // The explore mode's update lets a colour fade go (`GameModeExplore::Update` 0x00712F90, 0x0071318F).
     if world.0.game_mode_controller.mode().is_explore_or_combat() {
         world.0.frame_effects.explore_colour_fade(time.delta_secs());
@@ -1040,7 +1061,7 @@ pub(crate) fn run_scripts(
     let done = paragon_core::frame::client_pass_and_drain(&mut world.0, &mut scripts, Some(&data), time.delta_secs());
     // A pause an event's script set or lifted (`CClientExoApp::SetPaused` 0x005D6740 from ToggleGamePause 0x0066A7A0 or
     // ShowStartMenu's unpause) is the clock's at once.
-    agree_on_pause(&mut world.0, &mut clock, &mut agreed_pause);
+    agree_on_pause(&mut world.0, &mut clock, &mut agreed_pause.0);
     for line in &done.log {
         info!("script: {line}");
     }

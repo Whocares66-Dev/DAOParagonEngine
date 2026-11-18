@@ -16,7 +16,7 @@
 use crate::conversation::dialogue::barks::{Barks, bark_on, bark_place, restore_barks};
 use crate::conversation::dialogue::lines::{choose, voice_began, voice_line};
 use crate::conversation::dialogue::open_conversation::{OpenAt, RepliesHeld};
-use crate::conversation::dialogue::starting::{EntryAct, entry_acts, start, talk_key, test_talk};
+use crate::conversation::dialogue::starting::{EntryAct, entry_acts, pass_on_entry_acts, start, talk_key, test_talk};
 use crate::conversation::dialogue::talks::talk_tables_follow_hero;
 use crate::conversation::dialogue::text::{setup_text, show};
 use bevy::prelude::*;
@@ -36,10 +36,11 @@ pub(crate) use talks::Talks;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DialogueSystems;
 
-/// The dialogue mode's entry: the request taken, `BeginConversation`'s steps (the controlled creature's `SetState(0)`, the owner's
-/// `HardStop` and standing turn) and the first line shown. `GameModeController::Update` (0x00641F90) runs `SwitchMode` (the
-/// modes' `Leave` and `Enter`) first, then `ClientAIMaster::Update` and `World_Update`, so this runs before the client pass
-/// (`UpdateGateSet`, walk, root motion) and `run_scripts`.
+/// The dialogue mode's entry: the request filed before the frame's switch takes it, and after the switch
+/// `BeginConversation`'s steps the enter made (the controlled creature's `SetState(0)`, the owner's `HardStop` and standing
+/// turn). `GameModeController::Update` (0x00641F90) runs `SwitchMode` (the modes' `Leave` and `Enter`, 0x00641F9A) first,
+/// then `ClientAIMaster::Update` (0x00641FC0) and `World_Update`, so the steps are done before the client pass
+/// (`UpdateGateSet`, walk, root motion) moves anyone.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DialogueEntry;
 
@@ -90,11 +91,17 @@ impl Plugin for DialoguePlugin {
             .add_systems(PreUpdate, talk_tables_follow_hero)
             .add_systems(
                 Update,
-                (talk_key, test_talk, restore_barks, start, entry_acts)
-                    .chain()
+                (
+                    (talk_key, test_talk, restore_barks, start)
+                        .chain()
+                        .before(crate::frame::FrameHeadSet),
+                    (pass_on_entry_acts, entry_acts)
+                        .chain()
+                        .after(crate::frame::FrameHeadSet)
+                        .before(crate::creature::update_gate::UpdateGateSet),
+                )
                     .in_set(DialogueSystems)
-                    .in_set(DialogueEntry)
-                    .before(crate::creature::update_gate::UpdateGateSet),
+                    .in_set(DialogueEntry),
             )
             .add_systems(
                 Update,
