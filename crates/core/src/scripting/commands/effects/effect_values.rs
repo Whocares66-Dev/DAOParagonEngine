@@ -354,7 +354,12 @@ impl Functions<'_> {
             SET_EFFECT_OBJECT => {
                 let v = m.pop_object()?;
                 if let Some(e) = e.as_mut() {
-                    put_at(&mut e.script.objects, i, OBJECT_INVALID, v);
+                    put_at(
+                        &mut e.script.objects,
+                        i,
+                        crate::scripting::commands::EVENT_OBJECT_FILL,
+                        v,
+                    );
                 }
             }
             _ => {
@@ -404,7 +409,12 @@ impl Functions<'_> {
             _ => {
                 let v = m.pop_object()?;
                 if let Some(e) = e.as_mut() {
-                    put_at(&mut e.engine.objects, i, OBJECT_INVALID, v);
+                    put_at(
+                        &mut e.engine.objects,
+                        i,
+                        crate::scripting::commands::EVENT_OBJECT_FILL,
+                        v,
+                    );
                 }
             }
         }
@@ -1268,7 +1278,8 @@ mod tests {
             assert_eq!(d.script.vectors, [Vec3::new(9.0, 9.0, 9.0)]);
         }
 
-        /// SetSize(index + 1) (0x00A5AA28): past the end the list grows, the slots between the zero, earlier entries kept.
+        /// SetSize(index + 1) (0x00A5AA28): past the end the list grows, the slots between the zero, earlier entries kept;
+        /// an object's too (`CDataArrays::SetObject` 0x00A5B950 resizes a `vector<unsigned int>`, 0x00A5B9CF).
         #[test]
         fn seteffectenginevalue_0x00660650_grows_the_list_to_the_index() {
             let mut w = World::default();
@@ -1278,7 +1289,7 @@ mod tests {
             let e = call(&mut w, me, SET_EFFECT_ENGINE_INTEGER, &[e, I(3), I(8)]).remove(0);
             assert_eq!(read(&w, &e).engine.ints, [4, 0, 0, 8]);
             let e = call(&mut w, me, SET_EFFECT_ENGINE_OBJECT, &[e, I(2), O(5)]).remove(0);
-            assert_eq!(read(&w, &e).engine.objects, [OBJECT_INVALID, OBJECT_INVALID, 5]);
+            assert_eq!(read(&w, &e).engine.objects, [0, 0, 5]);
             let e = call(&mut w, me, SET_EFFECT_ENGINE_FLOAT, &[e, I(1), F(1.5)]).remove(0);
             assert_eq!(read(&w, &e).engine.floats, [0.0, 1.5]);
         }
@@ -2306,7 +2317,8 @@ mod tests {
             assert_eq!(read(&w, &out).script.strings, ["a", "z"]);
         }
 
-        /// The resize to index + 1 (0x00A5B84F): past the end the array grows, the entries between zeroed, those there kept.
+        /// The resize to index + 1 (0x00A5B84F): past the end the array grows, the entries between zeroed, those there kept;
+        /// an object's too (`CDataArrays::SetObject` 0x00A5B950 resizes a `vector<unsigned int>`, 0x00A5B9CF).
         #[test]
         fn set_effect_value_0x00651430_past_the_end_grows_the_array_with_zeros() {
             let (mut w, _) = world();
@@ -2316,7 +2328,7 @@ mod tests {
             let out = set(&mut w, SET_EFFECT_FLOAT, e.clone(), 3, F(1.0));
             assert_eq!(read(&w, &out).script.floats, [1.5, 2.5, 0.0, 1.0]);
             let out = set(&mut w, SET_EFFECT_OBJECT, e.clone(), 3, O(1));
-            assert_eq!(read(&w, &out).script.objects, [7, 8, OBJECT_INVALID, 1]);
+            assert_eq!(read(&w, &out).script.objects, [7, 8, 0, 1]);
             let out = set(&mut w, SET_EFFECT_STRING, e, 3, s("d"));
             assert_eq!(read(&w, &out).script.strings, ["a", "b", "", "d"]);
         }
