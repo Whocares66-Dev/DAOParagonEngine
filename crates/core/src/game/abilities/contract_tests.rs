@@ -54,15 +54,13 @@
 //!    0x0071B600, 0x0071B8FB). No case tells the orders apart: it needs a passive with health in Prop1 and again in
 //!    Prop2, which no shipped row has as far as the tests go;
 //!    passives::a_full_creature_stays_full_as_a_health_passive_goes_on asserts the one-pair case alone.
-//! 3. A use-ability command queued with no script runner at hand (`World::add_command` outside a script call): the modal
-//!    check runs at the next dispatch (`World::queued_abilities`, game/combat/modal.rs `queued_ability_check`), where the
-//!    exe runs `CheckModalAbilities(0, ability, 0)` inside the queueing (`CCObject::QueueCommand` 0x0073CD10, the call
-//!    at 0x0073CEF3). modes::a_queued_use_asks_off_the_modes_of_its_group_inside_the_queueing states the exe's order
-//!    with a runner installed.
 //!
 //! The page's other departures (part 7) are closed on master: the template's passives go on inside the giving, in the
 //! order given; a cooldown is time left; SetCooldown under the empty tag no longer reaches an item ability held under
-//! its tag; the gate reads the conjure under way itself.
+//! its tag; the gate reads the conjure under way itself; a use-ability command queued with no script call in hand
+//! (`World::add_command`) has its modal check made inside the queueing, as `CCObject::QueueCommand` 0x0073CD10 calls
+//! `CheckModalAbilities(0, ability, 0)` at 0x0073CEF3
+//! (modes::a_queued_use_asks_off_the_modes_of_its_group_inside_the_queueing).
 
 use crate::game::abilities::giving::Acquisition;
 use crate::game::abilities::held::AbilityType;
