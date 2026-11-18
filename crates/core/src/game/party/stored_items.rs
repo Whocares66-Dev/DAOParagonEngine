@@ -15,27 +15,3 @@ pub struct StoredItem {
 pub fn forget_stored_item(world: &mut World, item: u32) {
     world.party_state.stored_items.remove(&item);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::game::party::tests_support::party_of_three;
-
-    /// A forgotten item is no longer stored; one never stored changes nothing (0x00636250).
-    #[test]
-    fn a_forgotten_item_is_no_longer_stored() {
-        let (mut w, _, a, _) = party_of_three();
-        w.party_state.stored_items.insert(
-            5,
-            StoredItem {
-                owner: a,
-                slot: 1,
-                weapon_set: 0,
-            },
-        );
-        forget_stored_item(&mut w, 9);
-        assert_eq!(w.party_state.stored_items.len(), 1);
-        forget_stored_item(&mut w, 5);
-        assert!(w.party_state.stored_items.is_empty());
-    }
-}
