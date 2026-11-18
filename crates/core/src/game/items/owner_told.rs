@@ -196,7 +196,7 @@ pub(crate) fn raise_inventory_event(game: &mut Game<'_>, event: InventoryEvent, 
     e.data.set_ints(vec![i32::from(now)]);
     if now {
         if let Err(error) = delivery::run_on_object(game, recipient, e) {
-            game.print(format!("event {kind} of {recipient}: {error}"));
+            game.note(format!("event {kind} of {recipient}: {error}"));
         }
     } else {
         let at = game.world.now;

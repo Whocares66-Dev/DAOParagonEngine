@@ -205,7 +205,7 @@ pub(crate) fn for_script_destroy_object(game: &mut Game<'_>, item: u32, delay: i
 /// store's load"). The item made, or none where there is no such template; the item is gone where it merged.
 pub(crate) fn add_listed(game: &mut Game<'_>, to: u32, entry: &TemplateItem) -> Option<u32> {
     let Some(item) = make_item(game, &entry.resref) else {
-        game.print(format!("no item {}", entry.resref));
+        game.note(format!("no item {}", entry.resref));
         return None;
     };
     read_entry_fields(game.world, item, entry);
@@ -258,7 +258,7 @@ pub(crate) fn load_items_from_template(game: &mut Game<'_>, creature: u32, templ
         return;
     }
     let Some(items) = game.tables().creature_items(template) else {
-        game.print(format!("LoadItemsFromTemplate: no template {template}"));
+        game.note(format!("LoadItemsFromTemplate: no template {template}"));
         return;
     };
     let held: Vec<u32> = game.world.get(creature).map_or_else(Vec::new, |o| {
@@ -303,7 +303,7 @@ pub(crate) fn load_items_from_template(game: &mut Game<'_>, creature: u32, templ
 pub(crate) fn load_equip_item_list(game: &mut Game<'_>, creature: u32, items: &super::TemplateItems, replace: bool) {
     for entry in &items.equipped {
         let Some(item) = make_item(game, &entry.resref) else {
-            game.print(format!("LoadEquipItemList: no item {}", entry.resref));
+            game.note(format!("LoadEquipItemList: no item {}", entry.resref));
             continue;
         };
         read_entry_fields(game.world, item, entry);

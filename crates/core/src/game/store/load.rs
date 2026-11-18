@@ -86,7 +86,7 @@ fn read_template(game: &mut Game<'_>, store: u32, template: &StoreTemplate, with
 /// entry has no Droppable or Stealable, so a stocked item is neither (the template's own, which no `.uti` sets).
 fn stock(game: &mut Game<'_>, store: u32, entry: &StoreStock) {
     let Some(item) = inventory::make_item(game, &entry.resref) else {
-        game.print(format!("store: no item {}", entry.resref));
+        game.note(format!("store: no item {}", entry.resref));
         return;
     };
     let fields = TemplateItem {

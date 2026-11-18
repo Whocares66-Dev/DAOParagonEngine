@@ -89,7 +89,7 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     // object, its slot or place in the backpack, its stack and flags; only what the template adds is missing.
     let no_template = template.is_none();
     let t = template.unwrap_or_else(|| {
-        game.print(format!("restore: no template for item {}", saved.resref));
+        game.note(format!("restore: no template for item {}", saved.resref));
         resref = saved.resref.to_ascii_lowercase();
         ItemTemplate {
             stack: saved.stack,

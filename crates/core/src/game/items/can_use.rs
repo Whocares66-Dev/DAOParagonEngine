@@ -177,7 +177,7 @@ pub fn item_restriction_answer(game: &mut Game<'_>, creature: u32, item: u32, pr
     e.data.set_ints(vec![property]);
     if game.scripts.is_some() {
         if let Err(error) = through_functions(game, |f| f.deliver(creature, e, &script)) {
-            game.print(format!("an item's restriction: {error}"));
+            game.note(format!("an item's restriction: {error}"));
         }
     } else if !script.is_empty() {
         // No script machine in this call's hands: the world's own runs the row's script, inside this call.

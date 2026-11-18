@@ -650,7 +650,7 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
         vec![slot]
     });
     if let Err(error) = delivery::run_on_object(game, creature, e) {
-        game.print(format!("event {kind} of {creature}: {error}"));
+        game.note(format!("event {kind} of {creature}: {error}"));
     }
 }
 

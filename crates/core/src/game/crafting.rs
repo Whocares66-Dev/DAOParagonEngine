@@ -116,7 +116,7 @@ pub fn craft_item(game: &mut Game<'_>, recipe: i32, character: u32) -> bool {
     e.target = module;
     e.data.set_objects(vec![character]);
     if let Err(error) = crate::scripting::delivery::run_on_object(game, module, e) {
-        game.print(format!("CRAFT_ITEM {recipe}: {error}"));
+        game.note(format!("CRAFT_ITEM {recipe}: {error}"));
     }
     made
 }
