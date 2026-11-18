@@ -476,6 +476,11 @@ struct dl_gff4
     }
 };
 
+struct dl_g4e
+{
+    core::gff4::Editor editor;
+};
+
 namespace
 {
 core::gff4::Struct StructOf(const dl_g4s &s)
@@ -3165,6 +3170,48 @@ extern "C"
             *strref = t->strref;
             return 1;
         });
+    }
+
+    int dl_g4s_has(const dl_g4s *s, uint32_t label)
+    {
+        return Guard([&]() -> int { return StructOf(*s).Shape().Find(label) != nullptr ? 1 : 0; });
+    }
+
+    dl_g4e *dl_g4e_new(const dl_gff4 *gff)
+    {
+        return Guard([&]() -> dl_g4e * { return new dl_g4e{core::gff4::Editor(*gff->parsed.file)}; });
+    }
+
+    void dl_g4e_free(dl_g4e *e)
+    {
+        delete e;
+    }
+
+    int dl_g4e_number(dl_g4e *e, const dl_g4s *s, uint32_t label, int64_t value)
+    {
+        return Guard([&]() -> int { return e->editor.SetNumber(StructOf(*s), label, value) ? 1 : 0; });
+    }
+
+    int dl_g4e_string(dl_g4e *e, const dl_g4s *s, uint32_t label, const char *text)
+    {
+        return Guard([&]() -> int { return e->editor.SetString(StructOf(*s), label, Wide(text)) ? 1 : 0; });
+    }
+
+    int dl_g4e_tlk(dl_g4e *e, const dl_g4s *s, uint32_t label, uint32_t strref, const char *text)
+    {
+        return Guard([&]() -> int {
+            const std::wstring own = Wide(text);
+            const std::optional<std::wstring_view> given =
+                text ? std::optional<std::wstring_view>(own) : std::nullopt;
+            return e->editor.SetTlk(StructOf(*s), label, strref, given) ? 1 : 0;
+        });
+    }
+
+    size_t dl_g4e_bytes(const dl_g4e *e, const uint8_t **out)
+    {
+        const auto &bytes = e->editor.Bytes();
+        *out = reinterpret_cast<const uint8_t *>(bytes.data());
+        return bytes.size();
     }
 
     // -- Area grades

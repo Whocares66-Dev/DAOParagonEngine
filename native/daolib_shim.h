@@ -1528,6 +1528,23 @@ extern "C"
     int dl_g4s_tlk_text(const dl_g4s *s, uint32_t label, char *out, size_t capacity, size_t *needed);
     // A talk-table string's reference.
     int dl_g4s_tlk(const dl_g4s *s, uint32_t label, uint32_t *strref);
+    // Whether a struct's template has a field of this label (the exe's HasField).
+    int dl_g4s_has(const dl_g4s *s, uint32_t label);
+
+    // The same file's fields set in a copy of its bytes, through core's gff4::Editor: a struct is named by the file's
+    // own handle (dl_g4s), and the file must stay alive as long as the editor. Each call answers 0, setting nothing,
+    // for a field the struct's template lacks or of another type.
+    typedef struct dl_g4e dl_g4e;
+    dl_g4e *dl_g4e_new(const dl_gff4 *gff);
+    void dl_g4e_free(dl_g4e *e);
+    // A whole number over a scalar field, at the field's own width and sign.
+    int dl_g4e_number(dl_g4e *e, const dl_g4s *s, uint32_t label, int64_t value);
+    // A string (UTF-8) appended and the field pointed at it.
+    int dl_g4e_string(dl_g4e *e, const dl_g4s *s, uint32_t label, const char *text);
+    // A talk-table string: its reference, and its own text where `text` is not null.
+    int dl_g4e_tlk(dl_g4e *e, const dl_g4s *s, uint32_t label, uint32_t strref, const char *text);
+    // The edited file's bytes, alive until the next call on the editor.
+    size_t dl_g4e_bytes(const dl_g4e *e, const uint8_t **out);
 
     // -- A saved game of the original, as core's typed reader gives it (core's savegame::Read, DAOLib
     // #202; the layout is DAOLib dev/SAVES.md). The save is opened once (dl_save_open) and read as views: plain

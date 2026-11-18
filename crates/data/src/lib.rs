@@ -18,6 +18,7 @@
 //! - [`world_maps`]: the world maps' files, and the world map's part of a save.
 //! - [`plot_files`]: the install's `.plo` files as core's plot records, for the plot manager.
 //! - [`saved_effects`]: a holder's effects as a save holds them, and back.
+//! - [`fields`]: core's record walkers answered from a template's fields, a save's struct and the save's editor.
 //!
 //! `examples/` are the tools that read the install's scripts (the disassembler, the census, the command names, the
 //! coverage, an event's run); `tests/` check core against the real install and are skipped where there is none.
@@ -26,6 +27,7 @@ pub mod animation_clips;
 pub mod conversations;
 pub mod cursor_file;
 pub mod dialogue_dof;
+pub mod fields;
 pub mod install_data;
 pub mod item_views;
 pub mod placeable_types;

@@ -183,6 +183,7 @@ pub mod ffi {
     pub type ResourceExists = unsafe extern "C" fn(user: *mut std::ffi::c_void, resource: *const c_char) -> i32;
     pub type Level = Opaque;
     pub type Gff4 = Opaque;
+    pub type Gff4Editor = Opaque;
     pub type Grid = Opaque;
     pub type Clip = Opaque;
     pub type Gad = Opaque;
@@ -1382,6 +1383,13 @@ pub mod ffi {
             needed: *mut usize,
         ) -> i32;
         pub fn dl_g4s_tlk(s: *const dl_g4s, label: u32, strref: *mut u32) -> i32;
+        pub fn dl_g4s_has(s: *const dl_g4s, label: u32) -> i32;
+        pub fn dl_g4e_new(gff: *const Gff4) -> *mut Gff4Editor;
+        pub fn dl_g4e_free(e: *mut Gff4Editor);
+        pub fn dl_g4e_number(e: *mut Gff4Editor, s: *const dl_g4s, label: u32, value: i64) -> i32;
+        pub fn dl_g4e_string(e: *mut Gff4Editor, s: *const dl_g4s, label: u32, text: *const c_char) -> i32;
+        pub fn dl_g4e_tlk(e: *mut Gff4Editor, s: *const dl_g4s, label: u32, strref: u32, text: *const c_char) -> i32;
+        pub fn dl_g4e_bytes(e: *const Gff4Editor, out: *mut *const u8) -> usize;
 
         pub fn dl_area_grade_of(index: *const Index, area: i32, out: *mut dl_area_grade) -> i32;
         pub fn dl_table_number(
@@ -3524,6 +3532,77 @@ impl<'a> Gff4Node<'a> {
     pub fn strref(&self, label: u32) -> Option<u32> {
         let mut out = 0u32;
         (unsafe { ffi::dl_g4s_tlk(&self.raw, label, &mut out) } != 0).then_some(out)
+    }
+}
+
+impl Gff4Node<'_> {
+    /// Whether the struct's template has a field of this label (the exe's `HasField`).
+    pub fn has(&self, label: u32) -> bool {
+        unsafe { ffi::dl_g4s_has(&self.raw, label) != 0 }
+    }
+}
+
+/// A [`Gff4`] file's fields set in a copy of its bytes (core's `gff4::Editor`): each struct named by the file's own
+/// [`Gff4Node`], each set answering false, with nothing set, for a field the struct's template lacks or of another type.
+/// It borrows the file.
+pub struct Gff4Editor<'a> {
+    raw: *mut ffi::Gff4Editor,
+    file: std::marker::PhantomData<&'a Gff4>,
+}
+
+impl Drop for Gff4Editor<'_> {
+    fn drop(&mut self) {
+        unsafe { ffi::dl_g4e_free(self.raw) }
+    }
+}
+
+impl Gff4 {
+    /// An editor over the file.
+    pub fn editor(&self) -> Result<Gff4Editor<'_>> {
+        let raw = unsafe { ffi::dl_g4e_new(self.0) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        Ok(Gff4Editor {
+            raw,
+            file: std::marker::PhantomData,
+        })
+    }
+}
+
+impl Gff4Editor<'_> {
+    /// A whole number over a scalar field, at the field's own width and sign.
+    pub fn number(&mut self, at: &Gff4Node<'_>, label: u32, value: i64) -> bool {
+        unsafe { ffi::dl_g4e_number(self.raw, &at.raw, label, value) != 0 }
+    }
+
+    /// A string field pointed at the text, appended.
+    pub fn string(&mut self, at: &Gff4Node<'_>, label: u32, text: &str) -> bool {
+        let Ok(text) = CString::new(text) else {
+            return false;
+        };
+        unsafe { ffi::dl_g4e_string(self.raw, &at.raw, label, text.as_ptr()) != 0 }
+    }
+
+    /// A talk-table string field: its strref, and its own text where one is given.
+    pub fn tlk(&mut self, at: &Gff4Node<'_>, label: u32, strref: u32, text: Option<&str>) -> bool {
+        let text = match text.map(CString::new) {
+            Some(Ok(t)) => Some(t),
+            Some(Err(_)) => return false,
+            None => None,
+        };
+        let p = text.as_ref().map_or(std::ptr::null(), |t| t.as_ptr());
+        unsafe { ffi::dl_g4e_tlk(self.raw, &at.raw, label, strref, p) != 0 }
+    }
+
+    /// The edited file's bytes.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut p: *const u8 = std::ptr::null();
+        let n = unsafe { ffi::dl_g4e_bytes(self.raw, &mut p) };
+        if p.is_null() {
+            return Vec::new();
+        }
+        unsafe { std::slice::from_raw_parts(p, n) }.to_vec()
     }
 }
 
