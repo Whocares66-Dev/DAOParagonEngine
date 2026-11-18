@@ -568,3 +568,80 @@ fn a_run_counts_as_run_when_it_leaves_one_cell_at_most() {
         assert_eq!(answered(&mut world(), ops).0, balanced, "{case}");
     }
 }
+
+/// A host standing for the commands that take a stored state (6 AssignFunction, 7 DelayFunction, 585
+/// CommandDoFunction), which Paragon's table does not hold (the root's open item 12): its command 1 prints the int on
+/// top, its command 3 takes the state as their handlers do.
+#[derive(Default)]
+struct Taker {
+    printed: Vec<String>,
+    taken: Vec<crate::scripting::machine::SavedState>,
+}
+
+impl crate::scripting::machine::Host for Taker {
+    fn call(&mut self, m: &mut Machine, command: u16, _: u8) -> Result<(), String> {
+        match command {
+            1 => {
+                let n = m.pop_int()?;
+                self.printed.push(n.to_string());
+            }
+            3 => self.taken.push(m.stack_pop_command()?),
+            other => return Err(format!("no command {other}")),
+        }
+        Ok(())
+    }
+}
+
+/// A case of a stored state: the script's instructions, what the run printed, what the resumed state printed after it.
+struct Stored {
+    case: &'static str,
+    ops: fn() -> Vec<Op>,
+    ran: &'static [&'static str],
+    resumed: &'static [&'static str],
+}
+
+/// `before`, then STORE_STATE marking `marked` (the code the state resumes at) with `locals` bytes of the stack on top,
+/// a jump over the action, then `between` and the command taking the state.
+fn storing(before: Vec<Op>, locals: i32, marked: Vec<Op>, between: Vec<Op>) -> Vec<Op> {
+    let mut ops = before;
+    ops.push(Op::StoreState {
+        resume: 0x10,
+        bp: 0,
+        sp: locals,
+    });
+    ops.push(Op::Jmp(6 + size(&marked) + 2));
+    ops.extend(marked);
+    ops.push(Op::Retn);
+    ops.extend(between);
+    ops.push(action(3, 0));
+    ops.push(Op::Retn);
+    ops
+}
+
+/// When a script stores its state and a command takes it, the machine shall resume it later at the code STORE_STATE
+/// marked, on the cells as the command found them, returning into the run's callers. [STORE_STATE in RunScriptChunk
+/// 0x00A301B0; `StackPopCommand` 0x00A2FD10: 0x00A2FE07..0x00A2FE6E; `RunScriptSituation` 0x00A320B0: 0x00A32141..0x00A3219D]
+#[test]
+fn open_12_a_stored_state_resumes_at_its_mark_on_the_cells_taken() {
+    #[rustfmt::skip]
+    let cases = [
+        Stored { case: "the action's code is jumped over, then run alone", ops: || storing(vec![i(1), action(1, 1)], 0, vec![i(7), action(1, 1)], vec![]), ran: &["1"], resumed: &["1", "7"] },
+        Stored { case: "the cells as the command found them", ops: || storing(vec![i(5)], 4, vec![action(1, 1)], vec![Op::IncISp(-4)]), ran: &[], resumed: &["6"] },
+        Stored { case: "the action returns into its caller", ops: || vec![Op::Jsr(19), i(1), action(1, 1), Op::Retn, Op::StoreState { resume: 0x10, bp: 0, sp: 0 }, Op::Jmp(19), i(2), action(1, 1), Op::Retn, action(3, 0), Op::Retn], ran: &["1"], resumed: &["1", "2", "1"] },
+    ];
+    for Stored {
+        case,
+        ops,
+        ran,
+        resumed,
+    } in cases
+    {
+        let mut host = Taker::default();
+        let mut m = Machine::default();
+        m.run(&script("stored", ops()), &mut host).unwrap();
+        assert_eq!(host.printed, ran, "{case}: the run");
+        let taken = host.taken.pop().expect("the state taken");
+        m.resume(taken, &mut host).unwrap();
+        assert_eq!(host.printed, resumed, "{case}: resumed");
+    }
+}

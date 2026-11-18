@@ -77,6 +77,13 @@
 //! 10. The client master's own queue (`ClientAIMaster` 0x0064A2D0, `AddEventDeltaTime` 0x0064A230), which WaitFor and
 //!     WaitUntil queue to, is not ported.
 //! 11. Settled: 651 and 654 have no handler, as `InitializeCommands` (0x00675210) registers none (dispatch.rs, #537).
+//! 12. The commands that take a stored state: the exe registers AssignFunction (6, 0x00653C90), DelayFunction (7,
+//!     0x00653D20) and CommandDoFunction (585, 0x006703C0) in `InitializeCommands` (0x00675210), each popping the state
+//!     STORE_STATE made (`StackPopCommand` 0x00A2FD10): the first two queue it as an item of kind 1 (`AddEventDeltaTime`
+//!     0x0064ACE0) that `RunScriptSituation` (0x00A320B0) runs later, the third makes a command of type 6 of it; script.ldf names none of them, so no script the toolset compiles calls them, but a
+//!     script's bytes can. Paragon's table holds none of the three (a script calling one ends with -642), so only the
+//!     machine's half is here: machine.rs's `open_12_a_stored_state_resumes_at_its_mark_on_the_cells_taken`, through a
+//!     host standing for them. Item 4 (WAITFOR) waits on the same port.
 
 mod conversions;
 mod delivery;
