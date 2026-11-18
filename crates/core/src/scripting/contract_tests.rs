@@ -76,9 +76,7 @@
 //!    two ways for the raises they name (delivery.rs, queue.rs).
 //! 10. The client master's own queue (`ClientAIMaster` 0x0064A2D0, `AddEventDeltaTime` 0x0064A230), which WaitFor and
 //!     WaitUntil queue to, is not ported.
-//! 11. Two numbers with a handler here and none in the exe: `InitializeCommands` (0x00675210) never registers 651 or
-//!     654 (no `PUSH 0x28B` or `PUSH 0x28E` before a call of 0x0064DD40), so `ExecuteCommand` answers -642 for them;
-//!     Paragon's table gives both GetPlayerMapPatch's handler (commands/table.rs). dispatch.rs's -642 rows leave them out.
+//! 11. Settled: 651 and 654 have no handler, as `InitializeCommands` (0x00675210) registers none (dispatch.rs, #537).
 
 mod conversions;
 mod delivery;

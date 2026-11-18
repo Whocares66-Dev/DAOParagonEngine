@@ -7,7 +7,8 @@ use daolib_sys::{Index, ldf_functions};
 use paragon_core::scripting::commands::is_here;
 use paragon_core::scripting::commands::names::{
     ADD_ITEM_SUB_ITEM, ADD_TO_PARTY, GET_ABILITY_LIST, GET_CONVERSATION_ENTRY_PARAMETER, GET_PARTY_SIZE,
-    IS_PACKAGE_LOADED, REMOVE_FROM_PARTY, REMOVE_ITEM_SUB_ITEM, REQUEST_TARGET, SET_PLOT_ACTION_COOLDOWN,
+    GET_PLAYER_MAP_PATCH, GET_PLAYER_MAP_PIN, IS_PACKAGE_LOADED, REMOVE_FROM_PARTY, REMOVE_ITEM_SUB_ITEM,
+    REQUEST_TARGET, SET_PLOT_ACTION_COOLDOWN,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -37,6 +38,11 @@ const UNDECLARED: &[u16] = &[
     REQUEST_TARGET,
 ];
 
+/// Declared in script.ldf, with no handler in the exe: GetPlayerMapPatch (651) and GetPlayerMapPin (654),
+/// whose numbers `CVirtualMachineCommands::InitializeCommands` (0x00675210) never registers, so `ExecuteCommand`
+/// (0x0064DD60) ends a script calling either with -642.
+const DECLARED_WITHOUT_HANDLER: &[u16] = &[GET_PLAYER_MAP_PATCH, GET_PLAYER_MAP_PIN];
+
 #[test]
 fn every_function_here_is_declared_and_every_declared_one_is_here() {
     let Some(game) = game() else { return };
@@ -60,7 +66,7 @@ fn every_function_here_is_declared_and_every_declared_one_is_here() {
     // The declared ones not here yet, for the next to do (`-- --nocapture`).
     let mut missing: Vec<&&daolib_sys::LdfFunction> = declared
         .values()
-        .filter(|f| u16::try_from(f.number).map_or(true, |n| !is_here(n)))
+        .filter(|f| u16::try_from(f.number).map_or(true, |n| !is_here(n) && !DECLARED_WITHOUT_HANDLER.contains(&n)))
         .collect();
     missing.sort_by_key(|f| f.number);
     for f in &missing {

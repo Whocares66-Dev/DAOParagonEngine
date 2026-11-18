@@ -435,10 +435,6 @@ const NULL_HANDLERS: [u16; 135] = [
     568, 570, 571, 572, 573, 574, 575, 576, 577, 583, 584, 588, 589, 590, 591, 592, 649, 650, 664, 666,
 ];
 
-/// The two numbers `InitializeCommands` never registers that Paragon's table gives a handler (GetPlayerMapPatch 651,
-/// GetPlayerMapPin 654): the root's open item 11, left out of the -642 rows until it is settled.
-const HANDLED_HERE: [u16; 2] = [n::GET_PLAYER_MAP_PATCH, n::GET_PLAYER_MAP_PIN];
-
 /// The numbers below 863 that `InitializeCommands` never registers, their slots null as the table was made: 36.
 const NEVER_REGISTERED: [u16; 36] = [
     10, 65, 68, 71, 74, 77, 80, 86, 89, 92, 95, 142, 163, 225, 247, 279, 527, 528, 556, 557, 651, 654, 668, 670, 671,
@@ -801,7 +797,6 @@ fn a_number_with_no_handler_ends_the_run_with_642() {
         .iter()
         .chain(&NEVER_REGISTERED)
         .chain(&[table_bound, u16::MAX])
-        .filter(|command| !HANDLED_HERE.contains(*command))
     {
         let ran = call(&mut world(), OBJECT_INVALID, command, &[O(OBJECT_INVALID), I(1)]);
         if !ran.result.as_ref().is_err_and(|e| e.what.contains("-642")) {

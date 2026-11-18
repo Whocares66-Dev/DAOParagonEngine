@@ -2,7 +2,7 @@
 
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
-use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::scripting::value::Value;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -88,18 +88,6 @@ impl Functions<'_> {
             .minimap_links
             .push((a.to_string(), b.to_string()));
         m.push(Value::Int(1));
-        Ok(())
-    }
-
-    // GetPlayerMapPatch, GetPlayerMapPin: the nth object of the tag, the one player's
-    // areas being the world's.
-    /// The handler of `GET_PLAYER_MAP_PATCH | GET_PLAYER_MAP_PIN`.
-    pub(crate) fn get_player_map_patch(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.pop_object()?;
-        let tag = m.pop_string()?;
-        let nth = m.pop_int()?;
-        let found = usize::try_from(nth).ok().and_then(|n| self.game.world.by_tag(&tag, n));
-        m.push(Value::Object(found.unwrap_or(OBJECT_INVALID)));
         Ok(())
     }
 }
