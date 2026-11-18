@@ -1,0 +1,190 @@
+//! The saves' requirements: a save written (`GameModeLoading::Worker`), the marks the holders read while it is, and
+//! where each kind of save goes.
+
+use super::*;
+use crate::gui::mode_effects::LoadKind;
+use crate::gui::panels::saves::{autosave_slot_of, free_manual_slot, slot_prefix};
+use crate::save::ask::SaveAsked;
+use crate::save::worker::SaveWorker;
+
+/// A manual save of slot 1's worker, as the loading mode makes it when it takes the save (`AcceptData` 0x006C6D90).
+fn worker() -> SaveWorker {
+    SaveWorker::new(SaveAsked {
+        kind: SaveKind::Manual,
+        slot: 1,
+        description: String::new(),
+    })
+}
+
+/// A case of the save's wait: the frames' seconds, the frame the key frame arrives in, the frame written on.
+struct Wait {
+    case: &'static str,
+    frames: &'static [f32],
+    key_frame: Option<usize>,
+    written: Option<usize>,
+}
+
+/// When the loading mode's save worker runs, it shall write the save at the frame whose sum of seconds since the mode's
+/// start or the key frame passes 0.5, and never at a sum of 0.5 or under. [Worker 0x006C6520 step 1; the key-frame timer
+/// 0x006CB330, zeroed at 0x006CB370]
+#[test]
+fn the_save_is_written_half_a_second_after_the_key_frame() {
+    #[rustfmt::skip]
+    let cases = [
+        Wait { case: "no key frame: half a second from the start", frames: &[0.25, 0.25, 0.01], key_frame: None, written: Some(2) },
+        Wait { case: "the frames add up below the wait", frames: &[0.125, 0.125, 0.125, 0.125, 0.125], key_frame: None, written: Some(4) },
+        Wait { case: "exactly the wait is not past it", frames: &[0.25, 0.25], key_frame: None, written: None },
+        Wait { case: "one long frame is past it at once", frames: &[0.75], key_frame: None, written: Some(0) },
+        Wait { case: "the key frame starts the wait again", frames: &[0.3, 0.1, 0.4, 0.1], key_frame: Some(1), written: Some(3) },
+        Wait { case: "a sum already past the wait waits again from the key frame", frames: &[0.375, 0.25, 0.25, 0.125], key_frame: Some(1), written: Some(3) },
+    ];
+    for Wait {
+        case,
+        frames,
+        key_frame,
+        written,
+    } in cases
+    {
+        let mut w = worker();
+        let at: Vec<usize> = (0..frames.len())
+            .filter(|&n| w.update(frames[n], key_frame == Some(n)))
+            .collect();
+        assert_eq!(
+            at,
+            written.into_iter().collect::<Vec<_>>(),
+            "{case}: once, at that frame"
+        );
+    }
+}
+
+/// After the save is written, the loading mode's save worker shall never ask for a second writing, whatever the
+/// frames bring. [Worker 0x006C6520: the save's step, one a frame]
+#[test]
+fn a_save_is_written_once() {
+    let mut w = worker();
+    assert!(w.update(1.0, false));
+    assert!(!w.update(1.0, false) && !w.update(0.0, true));
+}
+
+/// When the save is finished, the loading mode shall at the next update give the game back to the mode the save was
+/// asked from, and never before. [Worker 0x006C6520 step 11; TakeRequest 0x00640C60]
+#[test]
+fn a_finished_save_hands_the_game_back_at_the_next_update() {
+    let mut w = world();
+    let asked = ask(&mut w, SaveKind::Quick, -1, 1).expect("begun");
+    w.ask_save(asked);
+    update(&mut w, 1.0);
+    assert_eq!(w.interface.loading_kind, LoadKind::Save as i32);
+    let written: Vec<bool> = [0.25, 0.25, 0.25]
+        .iter()
+        .map(|&s| w.save_worker_mut().expect("the worker").update(s, false))
+        .collect();
+    assert_eq!(written, [false, false, true]);
+    update(&mut w, 2.0);
+    assert_eq!(
+        w.game_mode_controller.mode(),
+        GameMode::Loading,
+        "nothing hands the game back before the finish"
+    );
+    w.finish_save();
+    assert_eq!(
+        w.game_mode_controller.mode(),
+        GameMode::Loading,
+        "finished; the next update leaves it"
+    );
+    update(&mut w, 3.0);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
+}
+
+/// After the loading mode takes a save until the save is finished, the loading mode shall mark a save as being written,
+/// and never under a load of another kind. [GameModeLoadingState +0x70: SetLoadKind 0x006C63F0 sets 1; Begin 0x006C50B0
+/// zeroes; Worker 0x006C6520]
+#[test]
+fn a_save_is_marked_being_written_from_its_taking_to_its_end() {
+    let mut w = world();
+    let asked = ask(&mut w, SaveKind::Manual, 1, 1).expect("begun");
+    w.ask_save(asked);
+    assert!(!w.save_marks.writing(), "asked, not taken");
+    update(&mut w, 1.0);
+    assert!(w.save_marks.writing() && !w.save_marks.loaded_from_save());
+    w.finish_save();
+    assert!(!w.save_marks.writing());
+    let mut w = world_in(Setting::LoadUnderWay);
+    assert!(!w.save_marks.writing(), "a saved game's load");
+    w.ask_area_transition("a", "w", crate::scripting::value::OBJECT_INVALID);
+    update(&mut w, 1.0);
+    assert!(!w.save_marks.writing(), "a transition");
+}
+
+/// After the loading mode takes a saved game's load until any later load begins, the loading mode shall mark the game
+/// as loaded from a save. [GameModeLoadingState +0x68: AcceptData 0x006C6D90 copies the flag; Begin 0x006C50B0 zeroes]
+#[test]
+fn a_saved_games_load_is_marked_until_the_next_load_begins() {
+    let mut w = world();
+    w.hold_for_game_load(Vec::new(), crate::scripting::value::OBJECT_INVALID);
+    w.ask_game_load();
+    assert!(!w.save_marks.loaded_from_save(), "asked, not taken");
+    update(&mut w, 1.0);
+    assert!(w.save_marks.loaded_from_save());
+    w.mark_loading_finished();
+    update(&mut w, 2.0);
+    assert!(w.save_marks.loaded_from_save(), "kept through the play after the load");
+    w.ask_area_transition("a", "w", crate::scripting::value::OBJECT_INVALID);
+    update(&mut w, 3.0);
+    assert!(!w.save_marks.loaded_from_save(), "a transition's begin clears it");
+}
+
+/// A case of the autosave's slot: the autosaves taken (slot, age), the slot chosen.
+struct Autosave {
+    case: &'static str,
+    taken: &'static [(u32, u32)],
+    slot: u32,
+}
+
+/// When an autosave's slot is chosen, the save screen shall choose the lowest unused of slots 1 to 4, else the oldest
+/// autosave's. [GatherSaves 0x006D0A50]
+#[test]
+fn an_autosave_goes_to_the_lowest_unused_slot_else_over_the_oldest() {
+    #[rustfmt::skip]
+    let cases = [
+        Autosave { case: "the lowest unused", taken: &[(1, 5), (3, 2)], slot: 2 },
+        Autosave { case: "all used: the oldest", taken: &[(1, 5), (2, 9), (3, 2), (4, 7)], slot: 3 },
+    ];
+    for Autosave { case, taken, slot } in cases {
+        let age = |n: u32| taken.iter().find(|t| t.0 == n).map(|t| t.1);
+        assert_eq!(autosave_slot_of(age), slot, "{case}");
+    }
+}
+
+/// When a manual save names no slot, the save screen shall choose the lowest unused of 1 to 500, none where every one
+/// is taken. [GatherSaves 0x006D0A50; MANUAL_SAVE_SLOT_MAX 0x1F4]
+#[test]
+fn a_manual_save_of_no_slot_goes_to_the_lowest_unused() {
+    assert_eq!(free_manual_slot([1, 2, 4]), 3);
+    assert_eq!(free_manual_slot((1..=500).collect::<Vec<_>>()), 0, "every one taken");
+}
+
+/// A case of a kind's folder: its prefix, whether a picture is taken.
+struct Folder {
+    kind: SaveKind,
+    prefix: &'static str,
+    picture: bool,
+}
+
+/// When a save is written, the save screen shall name its folder by its kind's prefix, Slot_, AutoSave_, QuickSave_ or
+/// PostCampaign_, and take a picture for every kind but post-campaign. [SaveGame 0x00642C70, 0x00643DD0; Worker
+/// 0x006C6520 step 10, 0x006CB7A0]
+#[test]
+fn each_kind_of_save_has_its_folders_prefix_and_its_picture() {
+    #[rustfmt::skip]
+    let cases = [
+        Folder { kind: SaveKind::Manual, prefix: "Slot_", picture: true },
+        Folder { kind: SaveKind::Auto, prefix: "AutoSave_", picture: true },
+        Folder { kind: SaveKind::Quick, prefix: "QuickSave_", picture: true },
+        Folder { kind: SaveKind::PostCampaign, prefix: "PostCampaign_", picture: false },
+    ];
+    for Folder { kind, prefix, picture } in cases {
+        assert_eq!(slot_prefix(kind.number()), prefix, "{kind:?}");
+        assert_eq!(kind.takes_picture(), picture, "{kind:?}");
+    }
+}
