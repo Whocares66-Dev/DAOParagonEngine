@@ -119,7 +119,7 @@ fn a_refused_cost_writes_the_mana_or_the_stamina_line_by_the_class() {
         let answer = gate_with(&mut w, &class_rows, c, COSTLY, "").map_err(|r| r.reason);
         assert_eq!(answer, Err(Some(row.line)), "{}", row.case);
     }
-    assert!(!uses_mana(None, MAGE), "no table read: stamina");
+    assert!(!uses_mana(&crate::game::NoTables, MAGE), "no table read: stamina");
 }
 
 /// When several of the gate's tests fail, the gate shall immediately answer the first in this order: ability 0, a

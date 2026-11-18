@@ -156,7 +156,7 @@ pub fn class_has_mana(world: &World, data: Option<&dyn crate::world::game::Data>
         crate::game::abilities::gate::CURRENT_CLASS,
         crate::world::properties::BASE,
     );
-    crate::game::abilities::gate::uses_mana(data, class as i32)
+    crate::game::abilities::gate::uses_mana(data.unwrap_or(&crate::game::NoTables), class as i32)
 }
 
 /// `StatsFloaty::Update` (0x00764E40): the owner's plate numbers. An owner that is not a creature has flags 1 and zeros

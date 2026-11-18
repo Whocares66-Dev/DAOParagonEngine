@@ -14,6 +14,7 @@
 
 use super::cooldowns::Cooldowns;
 use super::passives::WeaponStyle;
+use crate::world::game::Data;
 use std::collections::HashMap;
 
 /// The numbers a script and the interface see for the types (script.ldf's `ABILITY_TYPE_TALENT`, `_SPELL`, `_SKILL`,
@@ -64,16 +65,13 @@ impl AbilityType {
     }
 
     /// The type abi_base gives an ability (`ScriptBackend::GetAbilityType(ability, 0)` 0x00719990: the `AbilityType`
-    /// column, 0 where the row or the cell is missing). A test world has no tables; there every ability is taken for a
-    /// talent, as the scripts' commands there give an ability without asking its row.
-    pub fn of_ability(data: Option<&dyn crate::world::game::Data>, ability: i32) -> Option<Self> {
-        match data {
-            Some(d) => Self::of_number(
-                d.m2da_int(crate::TABLE_ABILITIES, "AbilityType", ability, "")
-                    .unwrap_or(0),
-            ),
-            None => Some(Self::Talent),
-        }
+    /// column, 0 where the row or the cell is missing); none for a type that is none of the four.
+    pub fn of_ability(tables: &dyn Data, ability: i32) -> Option<Self> {
+        Self::of_number(
+            tables
+                .m2da_int(crate::TABLE_ABILITIES, "AbilityType", ability, "")
+                .unwrap_or(0),
+        )
     }
 }
 
@@ -159,7 +157,7 @@ impl Abilities {
     /// A test's creature given an ability as `AddAbility` files it by abi_base's type in `data` (none for no type).
     #[cfg(test)]
     pub(crate) fn give_by_table(&mut self, data: &dyn crate::world::game::Data, ability: i32) {
-        if let Some(kind) = AbilityType::of_ability(Some(data), ability) {
+        if let Some(kind) = AbilityType::of_ability(data, ability) {
             self.give(kind, ability);
         }
     }

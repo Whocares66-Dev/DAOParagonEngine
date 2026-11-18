@@ -492,7 +492,7 @@ pub(super) fn refresh_tree(
             // sets to cla_ (table 3) BUsesMana != 0 at the class's row whenever the class is set: the script crate's
             // rule (CanUseAbility's mana or stamina), the class being property 27's base.
             class_has_mana: paragon_core::game::abilities::gate::uses_mana(
-                Some(&data),
+                &data,
                 w.property(id, 27, paragon_core::world::properties::PropertyValue::Base) as i32,
             ),
             // `Stats.ClassName`: the class's name, cla_ (table 3) NameStrRef of the class (property 27, its total) in the

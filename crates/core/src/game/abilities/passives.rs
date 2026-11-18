@@ -20,7 +20,9 @@
 use crate::game::Game;
 use crate::game::abilities::held::AbilityType;
 use crate::game::combat::HEALTH;
+use crate::game::items;
 use crate::world::World;
+use crate::world::creature::life;
 use crate::world::game::Data;
 use crate::world::properties::{CURRENT, MODIFIER, TOTAL};
 use crate::world::state::object::{Object, ObjectType};
@@ -86,26 +88,26 @@ pub enum Direction {
 /// style whose bit it has (the jump table at 0x0071B6CD). The pairs Prop1/Modifier1 to Prop3/Modifier3 are read in turn
 /// and the walk ends at the first Prop of 0 or the first Modifier the row lacks (0x0071B8FB); an amount of 0 changes
 /// nothing and is left out.
-pub fn passive_of(data: &dyn Data, ability: i32, style: WeaponStyle) -> Vec<(i32, f32)> {
-    let row = data
+pub fn passive_of(tables: &dyn Data, ability: i32, style: WeaponStyle) -> Vec<(i32, f32)> {
+    let row = tables
         .m2da_int(crate::TABLE_ABILITIES, "Passive_ID", ability, "")
         .unwrap_or(0);
     if row <= 0 {
         return Vec::new();
     }
-    let conditional = data.m2da_int(TABLE_PASSIVES, "Conditional", row, "").unwrap_or(0);
+    let conditional = tables.m2da_int(TABLE_PASSIVES, "Conditional", row, "").unwrap_or(0);
     if conditional != 0 && style.bit().is_none_or(|bit| conditional & bit == 0) {
         return Vec::new();
     }
     let mut pairs = Vec::new();
     for n in 1..=3 {
-        let Some(property) = data
+        let Some(property) = tables
             .m2da_int(TABLE_PASSIVES, &format!("Prop{n}"), row, "")
             .filter(|p| *p != 0)
         else {
             break;
         };
-        let Some(amount) = data.m2da_float(TABLE_PASSIVES, &format!("Modifier{n}"), row, "") else {
+        let Some(amount) = tables.m2da_float(TABLE_PASSIVES, &format!("Modifier{n}"), row, "") else {
             break;
         };
         if amount != 0.0 {
@@ -133,33 +135,30 @@ pub(crate) fn apply_passive(
     style: WeaponStyle,
     direction: Direction,
 ) {
-    let Some(data) = game.tables else { return };
     let sign = match direction {
         Direction::On => 1.0,
         Direction::Off => -1.0,
     };
     let max_health = |game: &mut Game<'_>| {
-        crate::world::creature::life::property(game.world, game.tables(), creature, HEALTH, TOTAL)
-            .map_or(-1, |t| t as i32)
+        life::property(game.world, game.tables(), creature, HEALTH, TOTAL).map_or(-1, |t| t as i32)
     };
-    for (property, amount) in passive_of(data, ability, style) {
+    for (property, amount) in passive_of(game.tables(), ability, style) {
         let max_before = max_health(game);
-        crate::world::creature::life::update_property_flagged(game, creature, property, MODIFIER, amount * sign, true);
+        life::update_property_flagged(game, creature, property, MODIFIER, amount * sign, true);
         let current_after =
-            crate::world::creature::life::property(game.world, game.tables(), creature, property, CURRENT)
-                .map_or(0, |c| c as i32);
+            life::property(game.world, game.tables(), creature, property, CURRENT).map_or(0, |c| c as i32);
         if direction == Direction::On && tops_up(property, max_before, max_health(game), current_after) {
-            crate::world::creature::life::update_property(game, creature, property, CURRENT, amount);
+            life::update_property(game, creature, property, CURRENT, amount);
         }
     }
 }
 
 /// The style of a creature's hands now (`GetWeaponStyleCondition` 0x0071A0C0); no style for anything but a creature.
-pub(crate) fn weapon_style_of_hands(game: &Game<'_>, creature: u32) -> WeaponStyle {
-    if !game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+pub(crate) fn weapon_style_of_hands(world: &World, tables: &dyn Data, creature: u32) -> WeaponStyle {
+    if !world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
         return WeaponStyle::NoStyle;
     }
-    let (main, off, two_handed) = crate::game::items::hand_types(game.world, game.tables(), creature);
+    let (main, off, two_handed) = items::hand_types(world, tables, creature);
     WeaponStyle::of_hands(main, off, two_handed)
 }
 
@@ -168,7 +167,7 @@ pub(crate) fn weapon_style_of_hands(game: &Game<'_>, creature: u32) -> WeaponSty
 /// abilities in turn, has its passive taken off for the old style and put on for the new before the next; then the
 /// new style is kept. No other moment looks at the style.
 pub(crate) fn reapply_passives_for_weapons(game: &mut Game<'_>, creature: u32) {
-    let style = weapon_style_of_hands(game, creature);
+    let style = weapon_style_of_hands(game.world, game.tables(), creature);
     let Some(o) = game.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
         return;
     };
@@ -193,17 +192,16 @@ pub(crate) fn reapply_passives_for_weapons(game: &mut Game<'_>, creature: u32) {
 /// taken off for the style it stands at and put on for no style (0x0071BB0D, 0x0071BB3D), so the modifiers written hold
 /// the unconditional passives and none of the conditional ones, and the currents are as those changes leave them (a
 /// health one passive short of full written full, by the top-up). The engine puts everything back after the write; here
-/// the live creature is not touched and a copy is answered. No tables, no change.
-pub fn saved_properties(data: Option<&dyn Data>, o: &Object) -> Object {
+/// the live creature is not touched and a copy is answered.
+pub fn saved_properties(tables: &dyn Data, o: &Object) -> Object {
     let mut saved = o.clone();
-    let Some(data) = data else { return saved };
     let get = |x: &Object, p: i32, kind: crate::world::properties::PropertyValue| x.properties.value(p, kind);
     let style = o.abilities.weapon_style();
     for &ability in o.abilities.iter() {
-        for (property, amount) in passive_of(data, ability, style) {
+        for (property, amount) in passive_of(tables, ability, style) {
             saved.properties.add(property, MODIFIER, -amount);
         }
-        for (property, amount) in passive_of(data, ability, WeaponStyle::NoStyle) {
+        for (property, amount) in passive_of(tables, ability, WeaponStyle::NoStyle) {
             let max_before = get(&saved, HEALTH, TOTAL) as i32;
             saved.properties.add(property, MODIFIER, amount);
             let current_after = get(&saved, property, CURRENT) as i32;

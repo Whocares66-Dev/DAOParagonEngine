@@ -111,6 +111,7 @@ fn a_creature_joining_the_pool_gets_a_record_tactics_and_the_partys_inventory() 
     ];
     for (case, number, state, held) in cases {
         let (mut w, hero) = hero_alone();
+        crate::test_support::install_item_ability_types(&mut w);
         let party = w.party();
         w.set_money(party, 10);
         let potion = w.add(ObjectType::Item, "potion", "potion", w.module(), Vec3::ZERO);

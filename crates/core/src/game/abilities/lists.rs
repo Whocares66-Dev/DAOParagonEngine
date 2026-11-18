@@ -13,6 +13,7 @@
 use super::giving::Acquisition;
 use super::held::{Abilities, AbilityType};
 use crate::game::Game;
+use crate::game::abilities::giving;
 
 /// The number a template's list entry reads as when it has no ability (`PUSH -0x1` at 0x0071ED66, the default of
 /// `CResGFF::ReadFieldINT`, and the test at 0x0071ED7A): passed over.
@@ -36,7 +37,7 @@ pub fn template_ability_order<L: IntoIterator<Item = i32>>(
 /// given once.
 pub fn give_template_abilities(game: &mut Game<'_>, creature: u32, abilities: &[i32], how: Acquisition) {
     for &ability in abilities {
-        crate::game::abilities::giving::add_ability(game, creature, ability, None, how);
+        giving::add_ability(game, creature, ability, None, how);
     }
 }
 
@@ -65,7 +66,7 @@ pub fn load_from_struct(
     modal: &[i32],
 ) {
     for &ability in talents.iter().chain(spells).chain(skills) {
-        crate::game::abilities::giving::add_ability(game, creature, ability, None, Acquisition::FromSave); // CALL 0x0071EE48
+        giving::add_ability(game, creature, ability, None, Acquisition::FromSave); // CALL 0x0071EE48
     }
     let Some(o) = game.world.get_mut(creature) else {
         return;

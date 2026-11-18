@@ -401,21 +401,6 @@ pub(super) fn try_run(
     Ok(machine.stack().to_vec())
 }
 
-/// A script command run by `caller` with no tables at all (none loaded), its arguments the first first; what it left on
-/// the stack.
-pub(super) fn run_without_tables(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
-    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command,
-        args: args.len() as u8,
-    });
-    let script = script("test", ops);
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    rule_on(w, None, None, |f| machine.run(&script, f)).unwrap();
-    machine.stack().to_vec()
-}
-
 /// A script command run by `caller` with `rows` for its tables and `scripts` loaded, its arguments the first first;
 /// what it left on the stack.
 pub(super) fn run_in(
@@ -868,7 +853,7 @@ pub(super) fn no_party_data(w: &mut World, c: u32) {
 
 /// `c` as a save writes it: its properties with the passives swapped for no style (`SaveToStruct` 0x0071BA40).
 pub(super) fn as_saved(w: &World, rows: &TableRows, c: u32) -> Object {
-    saved_properties(Some(rows), w.get(c).unwrap())
+    saved_properties(rows, w.get(c).unwrap())
 }
 
 /// A value of property `p` of an object as written, `kind` the value kind.
@@ -1600,13 +1585,13 @@ pub(super) fn run_use(
                 if answer != Answer::Done {
                     return answer;
                 }
-                let answer = state.conjure_run(&mut f.game, host, caster, &mut length_ms);
+                let answer = state.conjure_run(f.game.world, f.game.tables(), host, caster, &mut length_ms);
                 if answer != Answer::Done {
                     return answer;
                 }
             }
             CastPhase::Conjure { .. } => {
-                let answer = state.conjure_run(&mut f.game, host, caster, &mut length_ms);
+                let answer = state.conjure_run(f.game.world, f.game.tables(), host, caster, &mut length_ms);
                 if answer != Answer::Done {
                     return answer;
                 }

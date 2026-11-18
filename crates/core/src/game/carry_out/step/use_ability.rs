@@ -51,7 +51,7 @@ pub(super) fn run<N>(
             UseStep::Approach => casting.approach_run(game, caster, object),
             UseStep::Turn => casting.turn_run(game, caster, object),
             UseStep::Pending => casting.pending_run(game, caster, object),
-            UseStep::Conjure => casting.conjure_run(game, caster, object, length_ms),
+            UseStep::Conjure => casting.conjure_run(game.world, game.tables(), caster, object, length_ms),
             UseStep::Cast => {
                 let (answer, projectile) = casting.cast_run(game, caster, object);
                 launched = projectile;

@@ -22,10 +22,16 @@
 use super::held::AbilityType;
 use super::passives::Direction;
 use crate::game::Game;
+use crate::game::abilities::passives;
+use crate::game::combat::perception;
+use crate::game::party::item_abilities;
+use crate::game::party::membership;
+use crate::gui::quickbar;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::properties::TreeOrder;
-use crate::world::state::object::ObjectType;
+use crate::world::state::object::{Object, ObjectType};
 
 /// Whether the creature is being read from a save (creature +0xC58, set by `CCCreature::Load` 0x006ABDC0 across the
 /// template's lists and the save's): an ability given then adds no passive and tells no script.
@@ -54,9 +60,6 @@ pub(crate) const ABILITY_ACQUIRED: i32 = 73;
 pub(crate) const ACQUIRED: i32 = 1;
 pub(crate) const LOST: i32 = -1;
 
-/// guitypes among the rules tables (0x6F), whose `BlendTree` names an ability's animation tree.
-const TABLE_GUI_TYPES: i32 = 111;
-
 /// `CCCreatureStats::QueueAbilityAcquiredEvent` (0x0071A450), for an item ability only: EVENT_TYPE_ABILITY_ACQUIRED
 /// queued to the creature with no delay (`AIMaster::AddEventDeltaTime` 0x0064ACE0), its creator and target the creature,
 /// objects the creature and the item, ints `sign` and the ability.
@@ -74,25 +77,17 @@ fn queue_ability_acquired(world: &mut World, creature: u32, ability: i32, item: 
     });
 }
 
-/// The type an ability is given as: abi_base's ([`AbilityType::of_ability`]); with no tables, an item's ability
-/// where an item gives it.
-fn type_given(game: &Game<'_>, ability: i32, item: Option<u32>) -> Option<AbilityType> {
-    match (game.tables, item) {
-        (None, Some(_)) => Some(AbilityType::Item),
-        _ => AbilityType::of_ability(game.tables, ability),
-    }
-}
+/// guitypes among the rules tables (0x6F), whose `BlendTree` names an ability's animation tree.
+const TABLE_GUI_TYPES: i32 = 111;
 
 /// The animation tree an ability asks for: guitypes' `BlendTree` at abi_base's `GUIType`; a missing cell reads as
 /// row 0 and an empty name, as `CRules::GetInt` and `GetString` leave their outputs (0x0071EBB0..0x0071EBC8).
-fn ability_tree(game: &Game<'_>, ability: i32) -> String {
-    let Some(data) = game.tables else {
-        return String::new();
-    };
-    let row = data
+fn ability_tree(tables: &dyn Data, ability: i32) -> String {
+    let row = tables
         .m2da_int(crate::TABLE_ABILITIES, "GUIType", ability, "")
         .unwrap_or(0);
-    data.m2da_string(TABLE_GUI_TYPES, "BlendTree", row, "")
+    tables
+        .m2da_string(TABLE_GUI_TYPES, "BlendTree", row, "")
         .unwrap_or_default()
 }
 
@@ -102,7 +97,7 @@ pub fn add_ability(game: &mut Game<'_>, creature: u32, ability: i32, item: Optio
     if !game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
         return false;
     }
-    let Some(kind) = type_given(game, ability, item) else {
+    let Some(kind) = AbilityType::of_ability(game.tables(), ability) else {
         return false; // JZ at 0x0071EB07
     };
     let held = game
@@ -116,10 +111,13 @@ pub fn add_ability(game: &mut Game<'_>, creature: u32, ability: i32, item: Optio
         if let Some(o) = game.world.get_mut(creature) {
             o.abilities.push(kind, ability); // CALL 0x0076B540
         }
-        if crate::game::party::membership::in_party(game.world, creature) {
-            crate::game::combat::perception::refresh_survival(game.world, game.tables()); // CALL 0x00631F30 at 0x0071EB7F
+        if membership::in_party(game.world, creature) {
+            perception::refresh_survival(game.world, game.tables()); // CALL 0x00631F30 at 0x0071EB7F
         }
-        count_tree_in(game, creature, ability);
+        let tables = game.tables();
+        if let Some(o) = game.world.get_mut(creature) {
+            o.count_tree_in(tables, ability);
+        }
     }
     // The item's tag, empty where the item is not one (0x0071EC16..0x0071EC2C).
     let item_tag = item
@@ -130,9 +128,9 @@ pub fn add_ability(game: &mut Game<'_>, creature: u32, ability: i32, item: Optio
             .cooldowns
             .find_or_create(ability, item_tag.as_deref().unwrap_or("")); // CALL 0x0071D6D0
     }
-    if kind == AbilityType::Item && crate::gui::quickbar::has_party_data(game.world, creature) {
+    if kind == AbilityType::Item && quickbar::has_party_data(game.world, creature) {
         let source = item.zip(item_tag.as_deref());
-        crate::game::party::item_abilities::add_or_update_instance(game.world, creature, ability, source); // 0x0071EC68
+        item_abilities::add_or_update_instance(game.world, creature, ability, source); // 0x0071EC68
     }
     if !held && how == Acquisition::Live {
         let style = game
@@ -140,7 +138,7 @@ pub fn add_ability(game: &mut Game<'_>, creature: u32, ability: i32, item: Optio
             .get(creature)
             .map(|o| o.abilities.weapon_style())
             .unwrap_or_default();
-        crate::game::abilities::passives::apply_passive(game, creature, ability, style, Direction::On); // CALL 0x0071B600 at 0x0071EC8C
+        passives::apply_passive(game, creature, ability, style, Direction::On); // CALL 0x0071B600 at 0x0071EC8C
         if kind == AbilityType::Item {
             queue_ability_acquired(game.world, creature, ability, item.unwrap_or(OBJECT_INVALID), ACQUIRED);
         }
@@ -148,32 +146,28 @@ pub fn add_ability(game: &mut Game<'_>, creature: u32, ability: i32, item: Optio
     !held
 }
 
-/// An ability's tree counted for one more holder, and asked applied for the first (0x0071EBCF..0x0071EC0A).
-fn count_tree_in(game: &mut Game<'_>, creature: u32, ability: i32) {
-    let name = ability_tree(game, ability);
-    let Some(o) = game.world.get_mut(creature) else {
-        return;
-    };
-    let count = o.abilities.trees.entry(name.clone()).or_insert(0);
-    *count += 1;
-    if *count == 1 {
-        o.creature.tree_orders.push(TreeOrder::Apply { kind: 0, name });
+impl Object {
+    /// An ability's tree counted for one more holder, and asked applied for the first (0x0071EBCF..0x0071EC0A).
+    fn count_tree_in(&mut self, tables: &dyn Data, ability: i32) {
+        let name = ability_tree(tables, ability);
+        let count = self.abilities.trees.entry(name.clone()).or_insert(0);
+        *count += 1;
+        if *count == 1 {
+            self.creature.tree_orders.push(TreeOrder::Apply { kind: 0, name });
+        }
     }
-}
 
-/// An ability's tree counted for one holder fewer, and asked removed with the last (0x0071EFE4..0x0071F05D).
-fn count_tree_out(game: &mut Game<'_>, creature: u32, ability: i32) {
-    let name = ability_tree(game, ability);
-    let Some(o) = game.world.get_mut(creature) else {
-        return;
-    };
-    let Some(count) = o.abilities.trees.get_mut(&name) else {
-        return;
-    };
-    *count -= 1;
-    if *count == 0 {
-        o.abilities.trees.remove(&name);
-        o.creature.tree_orders.push(TreeOrder::Apply { kind: 2, name });
+    /// An ability's tree counted for one holder fewer, and asked removed with the last (0x0071EFE4..0x0071F05D).
+    fn count_tree_out(&mut self, tables: &dyn Data, ability: i32) {
+        let name = ability_tree(tables, ability);
+        let Some(count) = self.abilities.trees.get_mut(&name) else {
+            return;
+        };
+        *count -= 1;
+        if *count == 0 {
+            self.abilities.trees.remove(&name);
+            self.creature.tree_orders.push(TreeOrder::Apply { kind: 2, name });
+        }
     }
 }
 
@@ -203,24 +197,25 @@ pub(crate) fn remove_ability(
             .get(creature)
             .map(|o| o.abilities.weapon_style())
             .unwrap_or_default();
-        crate::game::abilities::passives::apply_passive(game, creature, ability, style, Direction::Off); // 0x0071EF84
+        passives::apply_passive(game, creature, ability, style, Direction::Off); // 0x0071EF84
         if let Some(o) = game.world.get_mut(creature) {
             o.abilities.cooldowns.forget(ability, tag); // 0x0071EFB7
             o.abilities.erase(kind, ability); // 0x0071EFD5
         }
-        if crate::game::party::membership::in_party(game.world, creature) {
-            crate::game::combat::perception::refresh_survival(game.world, game.tables()); // 0x0071F002
+        if membership::in_party(game.world, creature) {
+            perception::refresh_survival(game.world, game.tables()); // 0x0071F002
         }
-        count_tree_out(game, creature, ability);
+        let tables = game.tables();
+        if let Some(o) = game.world.get_mut(creature) {
+            o.count_tree_out(tables, ability);
+        }
     }
     // The interface: a talent's, spell's or skill's quickslots emptied (`RemoveQuickslotsFor` for mode 1,
     // `CreatureAbilities::RemoveAbility` 0x0062CF60 otherwise); an item ability's instance let go.
     match (kind, how) {
         (AbilityType::Item, Removal::CharGenClear) => {}
-        (AbilityType::Item, _) => {
-            crate::game::party::item_abilities::remove_instance(game.world, creature, ability, tag)
-        }
-        _ => crate::gui::quickbar::remove_quickslots_for(game.world, creature, ability, None),
+        (AbilityType::Item, _) => item_abilities::remove_instance(game.world, creature, ability, tag),
+        _ => quickbar::remove_quickslots_for(game.world, creature, ability, None),
     }
     game.world.remove_queued_ability_commands(creature, ability); // CALL 0x0071E0D0
 }

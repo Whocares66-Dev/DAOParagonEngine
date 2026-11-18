@@ -35,6 +35,7 @@ use crate::game::commands::animation;
 use crate::game::commands::queue;
 use crate::gui::quickbar;
 use crate::scripting::delivery;
+use crate::scripting::event_types::command_pending;
 
 /// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`.
 const DURATION_INSTANT: i32 = 1;
@@ -174,7 +175,7 @@ pub(crate) fn switch_modal_off(game: &mut Game<'_>, creature: u32, ability: i32)
     if game.world.get(creature).is_none() {
         return;
     }
-    let e = crate::scripting::event_types::command_pending::modal_off(creature, ability);
+    let e = command_pending::modal_off(creature, ability);
     if let Err(error) = delivery::run_on_object(game, creature, e) {
         game.print(format!("COMMAND_PENDING (modal {ability} off) of {creature}: {error}"));
     }
@@ -341,15 +342,9 @@ pub(crate) fn check_modal_abilities(
 
 /// `CCObject::QueueCommand`'s modal check (0x0073CD10: `CCCreatureStats::CheckModalAbilities(0, ability, 0)`, the
 /// CALL at 0x0073CEF3, for a creature given a command of type 0x19), made inside the queueing, once the command is
-/// on the list; the function asks neither the pause nor the stopped clocks. With no tables and no scripts in this
-/// call's hands, the world's installed machine makes it ([`crate::world::World::with_script_host`]).
+/// on the list; the function asks neither the pause nor the stopped clocks.
 pub(crate) fn queued_ability_check(game: &mut Game<'_>, creature: u32, ability: i32) {
-    if game.scripts.is_some() || game.tables.is_some() {
-        check_modal_abilities(game, creature, false, ability, false);
-    } else {
-        game.world
-            .with_script_host(|f| check_modal_abilities(&mut f.game, creature, false, ability, false));
-    }
+    check_modal_abilities(game, creature, false, ability, false);
 }
 
 /// The host's player order queued as `queue_player_command` does, with QueueCommand's modal check run at once inside the

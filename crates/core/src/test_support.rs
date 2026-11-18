@@ -607,6 +607,33 @@ impl<S: crate::scripting::events::Scripts + Send> crate::scripting::delivery::Sc
     }
 }
 
+/// No script by any name, for a machine installed for its tables alone.
+pub(crate) struct NoScript;
+
+impl crate::scripting::events::Scripts for NoScript {
+    fn load(&mut self, _name: &str) -> Option<Arc<Script>> {
+        None
+    }
+}
+
+/// abi_base as an item's ability reads it: every ability of AbilityType 4, the item type (`ScriptBackend::GetAbilityType`
+/// 0x00719990, which `CCCreatureStats::AddAbility` 0x0071EAC0 asks for every ability, an item's too).
+pub(crate) static ITEM_ABILITY_TYPES: Tables = Tables {
+    ints: &[(
+        crate::TABLE_ABILITIES,
+        "AbilityType",
+        ANY,
+        crate::game::abilities::held::ITEM,
+    )],
+    ..Tables::NONE
+};
+
+/// The world's machine installed with [`ITEM_ABILITY_TYPES`] and no script, as the game's machine holds the tables: what
+/// the party's pack hands an item's ability to its members through (`CCParty::AddItemAbilityToMembers` 0x0062FA70).
+pub(crate) fn install_item_ability_types(w: &mut World) {
+    install_scripts(w, NoScript, Some(&ITEM_ABILITY_TYPES));
+}
+
 /// Installs `scripts` and `data` as `w`'s script machine and hands the installed scripts back.
 pub(crate) fn install_scripts<S: crate::scripting::events::Scripts + Send + 'static>(
     w: &mut World,

@@ -916,6 +916,7 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
         let pack = w.pack_of(hero);
         w.get_mut(pack).unwrap().inventory.push(item);
         // The party's OnItemAdded gives the pool the item's ability (a quickbar slot is usable only with it).
+        crate::test_support::install_item_ability_types(w);
         crate::game::party::item_abilities::on_item_added(w, item);
         item
     };

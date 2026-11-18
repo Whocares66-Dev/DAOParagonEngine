@@ -19,6 +19,11 @@
 use crate::game::Game;
 use crate::game::combat::ability::{ITEM_TYPE, disabled_mask};
 use crate::game::combat::attack::FAILED;
+use crate::game::effects::queries;
+use crate::game::items;
+use crate::game::items::can_use;
+use crate::game::party::item_abilities;
+use crate::gui::quickbar;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::{BASE, CURRENT, MODIFIER};
@@ -68,15 +73,13 @@ fn engine_cost(cost: f32, fatigue: f32) -> f32 {
 /// `CreatureAbilities::CanUseItem` (0x0062AA80): the instance of the ability and `tag`, its source item an item that
 /// exists, and the creature's use test of that item (`ForScript_CanUseItem` 0x006AE8B0).
 fn can_use_item(game: &mut Game<'_>, creature: u32, ability: i32, tag: &str) -> bool {
-    let Some(item) =
-        crate::game::party::item_abilities::instance_of(game.world, creature, ability, tag).map(|i| i.item)
-    else {
+    let Some(item) = item_abilities::instance_of(game.world, creature, ability, tag).map(|i| i.item) else {
         return false;
     };
     if game.world.get(item).is_none_or(|o| o.item.is_none()) {
         return false;
     }
-    crate::game::items::can_use::can_use_item(game, creature, item)
+    can_use::can_use_item(game, creature, item)
 }
 
 /// `CCCreatureStats::CanUseAbility(ability, reason, tag)` (0x0071CE90): the module's head, in its order. `tag` is the
@@ -89,19 +92,19 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
     if game.world.get(caster).is_none() {
         return Err(no(FAILED, None, "the caster is gone".into()));
     }
-    let data = game.tables;
-    let ability_type = data
-        .and_then(|d| d.m2da_int(crate::TABLE_ABILITIES, "AbilityType", ability, ""))
+    let tables = game.tables();
+    let ability_type = tables
+        .m2da_int(crate::TABLE_ABILITIES, "AbilityType", ability, "")
         .unwrap_or(0);
     if ability_type == ITEM_TYPE {
-        if !crate::game::party::item_abilities::has_ability_source(game.world, caster, ability, tag, None) {
+        if !item_abilities::has_ability_source(game.world, caster, ability, tag, None) {
             return Err(no(
                 FAILED,
                 Some(REASON_NO_ITEM),
                 "the caster has no source of that item ability (and tag)".into(),
             ));
         }
-        if crate::gui::quickbar::has_party_data(game.world, caster) && !can_use_item(game, caster, ability, tag) {
+        if quickbar::has_party_data(game.world, caster) && !can_use_item(game, caster, ability, tag) {
             return Err(no(FAILED, Some(0), "the caster may not use the ability's item".into()));
         }
     }
@@ -113,7 +116,7 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
         return Ok(None); // 0x0071CF95
     }
     let mask = disabled_mask(ability_type) | crate::game::effects::FLAG_DISABLE_INPUT;
-    if crate::game::effects::queries::effects_flags(world, data, caster) & mask != 0 {
+    if queries::effects_flags(world, Some(tables), caster) & mask != 0 {
         return Err(no(
             crate::game::combat::ability::DISABLED,
             Some(REASON_DISABLED),
@@ -122,19 +125,19 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
     }
     let property = |p: i32, kind: crate::world::properties::PropertyValue| o.properties.value(p, kind);
     let mana = property(crate::game::combat::MANA_STAMINA, CURRENT);
-    let cost = data
-        .and_then(|d| d.m2da_float(crate::TABLE_ABILITIES, "Cost", ability, ""))
+    let cost = tables
+        .m2da_float(crate::TABLE_ABILITIES, "Cost", ability, "")
         .unwrap_or(0.0);
     let cost = engine_cost(cost, property(FATIGUE, MODIFIER));
     if cost > mana && !o.creature.modal.contains(&BLOOD_MAGIC) {
-        let uses_mana = uses_mana(data, property(CURRENT_CLASS, BASE) as i32);
+        let uses_mana = uses_mana(tables, property(CURRENT_CLASS, BASE) as i32);
         return Err(no(
             FAILED,
             Some(if uses_mana { REASON_NO_MANA } else { REASON_NO_STAMINA }),
             format!("costs {cost} and the caster has {mana}"),
         ));
     }
-    let (passed, written) = use_conditions(world, data, caster, ability, -1);
+    let (passed, written) = use_conditions(world, tables, caster, ability, -1);
     if !passed {
         return Err(no(
             FAILED,
@@ -157,8 +160,8 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
 
 /// Whether a creature of `class` has mana rather than stamina: the stats' flag (+0x6C), set from `cla_data`'s
 /// `BUsesMana` at the class's row each time the class is set (0x0071A070).
-pub fn uses_mana(data: Option<&dyn Data>, class: i32) -> bool {
-    data.and_then(|d| d.m2da_int(3, "BUsesMana", class, "")).unwrap_or(0) != 0
+pub fn uses_mana(tables: &dyn Data, class: i32) -> bool {
+    tables.m2da_int(3, "BUsesMana", class, "").unwrap_or(0) != 0
 }
 
 /// An ability's use conditions (`ScriptBackend::ForScript_CanUseConditionedAbility` 0x0071C310): those of abi_base's
@@ -178,19 +181,19 @@ pub fn uses_mana(data: Option<&dyn Data>, class: i32) -> bool {
 /// - the mode (0x10): `Condition_Mode`, when not 0, must be on.
 pub(crate) fn use_conditions(
     world: &World,
-    data: Option<&dyn Data>,
+    tables: &dyn Data,
     o: u32,
     ability: i32,
     asked: i32,
 ) -> (bool, Option<i32>) {
-    let column = |c: &str| data.and_then(|d| d.m2da_int(1, c, ability, "")).unwrap_or(0);
+    let column = |c: &str| tables.m2da_int(1, c, ability, "").unwrap_or(0);
     let mask = column("Conditions") & asked;
     let mut written = None;
     if mask == 0 {
         return (true, written);
     }
     if mask & 0xC7 != 0 {
-        let (main, off, two_handed) = crate::game::items::hand_types(world, data.unwrap_or(&crate::game::NoTables), o);
+        let (main, off, two_handed) = items::hand_types(world, tables, o);
         let melee = |t: i32| t == 2;
         if mask & 0x4 != 0 {
             if main != 6 {
@@ -230,7 +233,7 @@ pub(crate) fn use_conditions(
     if mask & 0x100 != 0 {
         let group = world
             .get(o)
-            .and_then(|c| data.and_then(|d| d.m2da_int(2, "AppearanceRestrictionGroup", c.appearance, "")))
+            .and_then(|c| tables.m2da_int(2, "AppearanceRestrictionGroup", c.appearance, ""))
             .unwrap_or(0);
         if column("Condition_AppGroup") & group == 0 {
             return (false, Some(REASON_APPEARANCE_GROUP));

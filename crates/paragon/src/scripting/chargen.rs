@@ -281,6 +281,15 @@ mod chargen_tests {
         let install = crate::test_support::install()?;
         let mut world = ScriptWorld(world_of_campaign(&game, &install));
         let mut cache = ScriptCache::default();
+        // The script world's machine, as the frame installs it before any system calls into core (ensure_script_host):
+        // the party's pack gives an item's ability through it, its type abi_base's.
+        world
+            .0
+            .set_script_host(std::sync::Arc::new(crate::scripting::InstallHost {
+                install: install.clone(),
+                talks: None,
+                cache: cache.clone(),
+            }));
         make_character(&mut world, &install, &mut cache, None, c).expect("made");
         // What the end of creation queued for the module (MODULE_CHARGEN_DONE, whose Campaign_ChargenDone asks for the
         // origin's area), delivered as the frame's dispatcher does.

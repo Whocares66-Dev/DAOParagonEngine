@@ -411,7 +411,7 @@ pub fn has_ability_pre_requisites(world: &mut World, tables: &dyn Data, args: &s
 /// passed.
 pub(crate) fn conditions_met(world: &mut World, tables: &dyn Data, o: u32, ability: i32, asked: i32) -> bool {
     properties::read_property_tables(world, tables);
-    gate::use_conditions(world, Some(tables), o, ability, asked).0
+    gate::use_conditions(world, tables, o, ability, asked).0
 }
 
 /// The next unsigned int a wide string stream reads, `basic_istream<wchar_t>::operator>>(unsigned int&)` 0x00454190 as the

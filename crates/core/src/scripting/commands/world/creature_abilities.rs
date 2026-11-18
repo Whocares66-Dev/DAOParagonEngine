@@ -139,7 +139,7 @@ impl Functions<'_> {
             }
             _ => {
                 if let Some(kind) =
-                    AbilityType::of_ability(self.game.tables, ability).filter(|_| known && !item_ability)
+                    AbilityType::of_ability(self.game.tables(), ability).filter(|_| known && !item_ability)
                 {
                     crate::game::abilities::giving::remove_ability(
                         &mut self.game,

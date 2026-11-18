@@ -161,6 +161,7 @@ fn item(w: &mut World, tag: &str, ability: i32) -> u32 {
 /// The hero, an active follower and an available one, in an area.
 fn item_party() -> (World, u32, u32, u32) {
     let mut w = World::default();
+    crate::test_support::install_item_ability_types(&mut w);
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let hero = w.hero();
     let active = w.add(ObjectType::Creature, "active", "active", area, Vec3::ZERO);

@@ -118,7 +118,7 @@ fn hands(w: &mut World, c: u32, main: i32, off: i32) {
 /// The style of `o`'s hands now, as the equip handler works it out, with [`passive_rows`].
 fn style_of_hands(w: &mut World, o: u32) -> WeaponStyle {
     rule_with(w, &passive_rows(), |f| {
-        crate::game::abilities::passives::weapon_style_of_hands(&f.game, o)
+        crate::game::abilities::passives::weapon_style_of_hands(f.game.world, f.game.tables(), o)
     })
 }
 

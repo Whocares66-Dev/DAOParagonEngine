@@ -176,7 +176,9 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
     let quickbar = paragon_core::gui::quickbar::save_quickbars_state(world, id);
     // The properties as `CCCreatureStats::SaveToStruct` 0x0071BA40 writes them (its passives taken off for its weapon
     // condition and put on for none), then the three lists `CreatureProperties::WriteToSave` 0x00797000 fills from them.
-    let written = world.with_tables(|data| paragon_core::game::abilities::passives::saved_properties(data, o));
+    let written = world.with_tables(|data| {
+        paragon_core::game::abilities::passives::saved_properties(data.unwrap_or(&paragon_core::game::NoTables), o)
+    });
     let properties = paragon_core::world::properties::save::write_to_save(world, &written, hero);
     Some(SavedCreature {
         plot_giver: o.map_marker.plot_giver,

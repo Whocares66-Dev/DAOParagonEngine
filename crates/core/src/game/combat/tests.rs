@@ -4258,14 +4258,14 @@ fn creature_stats_0x0071e940_start_without_mana() {
     use crate::world::properties::BASE;
     let (mut w, c) = new_stats_creature();
     let class = |w: &World| w.property(c, 27, BASE) as i32;
-    assert!(!crate::game::abilities::gate::uses_mana(Some(&MANA_CLASSES), class(&w)));
+    assert!(!crate::game::abilities::gate::uses_mana(&MANA_CLASSES, class(&w)));
     call(
         &mut w,
         c,
         SET_CREATURE_PROPERTY,
         &[O(c), I(27), F(2.0), I(BASE.number())],
     );
-    assert!(crate::game::abilities::gate::uses_mana(Some(&MANA_CLASSES), class(&w)));
+    assert!(crate::game::abilities::gate::uses_mana(&MANA_CLASSES, class(&w)));
 }
 
 /// `ScriptBackend::ForScript_IsObjectHostile` (0x0064BB40): both ids resolved by `GetCreatureById` (0x005D58C0, a

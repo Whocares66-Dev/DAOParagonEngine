@@ -48,6 +48,7 @@ fn of_type(kind: i32) -> i32 {
 /// active party), no event left.
 fn item_party() -> (World, u32, u32, u32) {
     let (mut w, area) = world();
+    crate::test_support::install_item_ability_types(&mut w);
     let hero = w.hero();
     let active = living(&mut w, area);
     let idle = living(&mut w, area);
@@ -512,6 +513,7 @@ fn an_item_ability_entering_the_pack_is_every_members_and_told_once() {
 #[test]
 fn a_joiner_is_given_the_partys_item_abilities() {
     let (mut w, area) = world();
+    crate::test_support::install_item_ability_types(&mut w);
     into_pack(&mut w, "potion_a");
     told(&mut w);
     let late = living(&mut w, area);
@@ -684,7 +686,8 @@ fn a_member_losing_an_ability_works_the_tracking_out_again() {
         }
         listed(&mut w, c, AbilityType::Talent, SURVIVAL_RANK_ONE);
         stale_survival(&mut w, STALE);
-        run_without_tables(&mut w, c, REMOVE_ABILITY, &[O(c), I(row.ability)]);
+        let talent = TableRows::default().int(ABI_BASE, "AbilityType", row.ability, AbilityType::Talent.number());
+        run_with(&mut w, &talent, c, REMOVE_ABILITY, &[O(c), I(row.ability)]);
         assert_eq!(survival_rank(&w), row.rank, "{}", row.case);
     }
 }
