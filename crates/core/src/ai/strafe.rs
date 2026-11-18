@@ -468,6 +468,10 @@ mod tests {
     fn asked(w: &mut World, data: &dyn crate::world::game::Data, hero: u32, point: Vec3, facing: bool) -> Option<u32> {
         let mut f = Functions::new(w);
         f.data = Some(data);
+        // Every creature's rings as its model's build makes them, centred where it stands now (the client update's).
+        for id in f.world.ids() {
+            crate::game::combat::melee_ring::create_melee_rings(&mut f, id);
+        }
         within_approach_range(&f, hero, point, facing, false)
     }
 
@@ -718,6 +722,7 @@ mod tests {
         w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
+        crate::game::combat::melee_ring::create_melee_rings(&mut f, foe);
         let from = Vec3::new(0.7, 0.0, 0.0);
         let aim = aim_point(&f, foe, from);
         assert!(near(aim, Vec3::new(3.7, 3.0, 0.0)), "{aim:?}");

@@ -180,8 +180,6 @@ pub struct World {
     pub game_mode_controller: crate::game_modes::game_mode_controller::GameModeController,
     /// The input's gate, the explore mode's input state and the aim (input.rs), which the mode switch moves.
     pub input: crate::input::InputState,
-    /// The creatures' melee rings and who holds their places (melee_ring.rs).
-    pub melee: crate::game::combat::melee_ring::Rings,
     /// The swings' animation table and each attacker's last pick from it (combat/attack/swing_row.rs).
     pub swing_rows: crate::game::combat::attack::swing_row::CombatAnimPicker,
     /// The area's script triggers and their outlines in x and y, as the host read them from its layout (the area's +0x1C0
@@ -559,7 +557,6 @@ impl Default for World {
             world_map: Default::default(),
             game_mode_controller: Default::default(),
             input: Default::default(),
-            melee: Default::default(),
             swing_rows: Default::default(),
             triggers: Vec::new(),
             walk_grids: Default::default(),

@@ -232,6 +232,7 @@ mod tests {
             world.get_mut(target).unwrap().set_facing(facing);
             let mut f = Functions::new(&mut world);
             f.data = Some(&WOLVES);
+            crate::game::combat::melee_ring::create_melee_rings(&mut f, target);
             in_striking_reach(&f, attacker, target)
         };
         // Facing 90 degrees the centre is 0.24 toward the attacker (-x): 2.96 away; facing 270, 3.44.
@@ -250,6 +251,7 @@ mod tests {
             .with(&WOLVES);
         let mut f = Functions::new(&mut world);
         f.data = Some(&closed);
+        crate::game::combat::melee_ring::create_melee_rings(&mut f, target);
         assert!(!in_striking_reach(&f, attacker, target));
         // A target that is not a creature has a space of 0.0 (CCObject slot 39, 0x0083A430), and is always in reach.
         let area = f.world.get(attacker).unwrap().area;
