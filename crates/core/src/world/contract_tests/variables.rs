@@ -1,47 +1,456 @@
-//! An object's local variables as the scripts set and read them, as an area's and an instance's VarTable are read into
-//! them, and as a save writes them.
+//! An object's local variables as the scripts set and read them (an int, a float, a string, an object and an event, each
+//! under its type's own table), as an area's and an instance's VarTable are read into them, and as a save writes them.
 
 use super::*;
-use crate::scripting::commands::names::{GET_LOCAL_FLOAT, GET_LOCAL_INT, SET_LOCAL_INT};
+use crate::scripting::commands::names::{
+    GET_LOCAL_EVENT, GET_LOCAL_FLOAT, GET_LOCAL_INT, SET_LOCAL_EVENT, SET_LOCAL_INT,
+};
 use crate::world::area::{AREA_VARS_CHANGED, INSTANCE_VARS_CHANGED};
 use crate::world::state::script_variables::{Locals, SavedVar};
+
+/// A type of local as the script commands name it: its getter and setter, two values a script sets in turn, what a get
+/// answers where the type's table holds nothing under the name, a value as a template or a save's load holds it, and a
+/// cell of another type, which the setter's pop refuses.
+#[derive(Debug, Clone)]
+struct Typed {
+    name: &'static str,
+    get: u16,
+    set: u16,
+    values: [Value; 2],
+    default: Value,
+    held: SavedVar,
+    wrong: Value,
+}
+
+/// The four types whose getters and setters share one rule: int, float, string and object (the event's has its own).
+#[rustfmt::skip]
+fn typed() -> [Typed; 4] {
+    use crate::scripting::commands::names::{
+        GET_LOCAL_OBJECT, GET_LOCAL_STRING, SET_LOCAL_FLOAT, SET_LOCAL_OBJECT, SET_LOCAL_STRING,
+    };
+    [
+        Typed { name: "an int", get: GET_LOCAL_INT, set: SET_LOCAL_INT, values: [I(-7), I(i32::MIN)], default: I(0), held: SavedVar::Int(3), wrong: F(1.0) },
+        Typed { name: "a float", get: GET_LOCAL_FLOAT, set: SET_LOCAL_FLOAT, values: [F(-0.25), F(2.5)], default: F(0.0), held: SavedVar::Float(0.5), wrong: I(1) },
+        Typed { name: "a string", get: GET_LOCAL_STRING, set: SET_LOCAL_STRING, values: [text(" Hello, Warden "), text("")], default: text(""), held: SavedVar::Text("held".into()), wrong: I(1) },
+        Typed { name: "an object, a number no object has", get: GET_LOCAL_OBJECT, set: SET_LOCAL_OBJECT, values: [O(MISSING), O(OBJECT_INVALID)], default: O(OBJECT_INVALID), held: SavedVar::Object(0x42), wrong: I(1) },
+    ]
+}
+
+/// The cell a script reads of a value as it is held.
+fn cell_of(held: &SavedVar) -> Value {
+    match held {
+        SavedVar::Int(v) => I(*v),
+        SavedVar::Float(v) => F(*v),
+        SavedVar::Text(v) => text(v),
+        SavedVar::Object(v) => O(*v),
+        SavedVar::Resource(v) => Value::Resource(Arc::from(v.as_str())),
+    }
+}
+
+/// The objects that hold no variable table, and ids that name no object: what a get or set of a local finds no table
+/// of.
+fn no_table(w: &mut World, area: u32) -> Vec<(&'static str, u32)> {
+    let mut asked = tableless(w).to_vec();
+    asked.extend([
+        ("a destroyed object", gone(w, area)),
+        ("an id never made", MISSING),
+        ("OBJECT_INVALID", OBJECT_INVALID),
+    ]);
+    asked
+}
 
 #[derive(Debug)]
 struct Undeclared {
     name: &'static str,
     variable: &'static str,
-    float_reads: f32,
 }
 
-/// If a script sets a local int on a name the object's template does not declare as an int, then the variable table shall
-/// store nothing, so GetLocalInt answers 0 and a float of that name stands. [`ScriptVariableTable::FindOrCreateVariable`
-/// 0x00703BF0 asked with create 0 by SetLocalInt 0x00656120 at 0x0065624B]
+/// If a script sets a local on a name the object's template does not declare under the setter's type, then the variable
+/// table shall store nothing, so the getter answers its type's default and a variable of that name of another type
+/// stands. [`ScriptVariableTable::FindOrCreateVariable` 0x00703BF0 asked with create 0: SETLOCALINT 0x00656120 at
+/// 0x0065624B, SETLOCALFLOAT 0x00656420 at 0x0065654B, SETLOCALSTRING 0x00656750 at 0x0065687A, SETLOCALOBJECT
+/// 0x00656A50 at 0x00656B7B, SETLOCALEVENT 0x00657380 at 0x006574AD; the setters' `JZ` 0x00703DC3, 0x00703E03,
+/// 0x00703E46, 0x00703E83]
 #[test]
 fn a_set_on_an_undeclared_variable_stores_nothing() {
     let rows = [
         Undeclared {
             name: "a name no type declares",
             variable: "NEW",
-            float_reads: 0.0,
         },
         Undeclared {
-            name: "a name declared as a float alone",
-            variable: "RATE",
-            float_reads: 1.5,
+            name: "a name declared under another type alone",
+            variable: "OTHER",
         },
     ];
-    for row in rows {
+    let types = typed();
+    for (i, t) in types.iter().enumerate() {
+        let other = &types[(i + 1) % types.len()];
+        for row in &rows {
+            let (mut w, c) = declared_creature();
+            declared_local(&mut w, c, "OTHER", other.held.clone());
+            let name = text(row.variable);
+            call_declared(&mut w, t.set, &[O(c), name.clone(), t.values[0].clone()]);
+            let got = call_declared(&mut w, t.get, &[O(c), name.clone()]);
+            assert_eq!(got, vec![t.default.clone()], "{}: {}", t.name, row.name);
+            let stands = call_declared(&mut w, other.get, &[O(c), text("OTHER")]);
+            assert_eq!(
+                stands,
+                [cell_of(&other.held)],
+                "{}: {}: {} stands",
+                t.name,
+                row.name,
+                other.name
+            );
+        }
+    }
+    let (mut w, c) = declared_creature();
+    declared_local(&mut w, c, "OTHER", SavedVar::Int(3));
+    for row in &rows {
+        let event = event_holding(&mut w, 7, 1);
+        call_declared(&mut w, SET_LOCAL_EVENT, &[O(c), text(row.variable), event]);
+        let got = call_declared(&mut w, GET_LOCAL_EVENT, &[O(c), text(row.variable)]);
+        let kind = event_held(&w, &got[0]).map(|e| e.kind);
+        assert_eq!(kind, Some(0), "an event: {}: the default event", row.name);
+    }
+    let stands = call_declared(&mut w, GET_LOCAL_INT, &[O(c), text("OTHER")]);
+    assert_eq!(stands, [I(3)], "an event: the int stands");
+}
+
+/// When a script gets a local, the variable table shall immediately answer the value held under that name in the
+/// getter's type's table, as held, from the object's own table, an area's or the module's. [GETLOCALINT 0x00655FA0,
+/// GETLOCALFLOAT 0x00656290, GETLOCALSTRING 0x00656590, GETLOCALOBJECT 0x006568D0: an area's table (type byte 4), the
+/// module's (3), else the object's slot 0x18's +0x2E0; `ForScript_GetLocalInt` 0x00702E90, `ForScript_GetLocalFloat`
+/// 0x00702EC0, `ForScript_GetLocalString` 0x00702EF0, `ForScript_GetLocalObject` 0x00702FB0 answering the variable's
+/// +0xC]
+#[test]
+fn a_get_answers_the_value_held_under_its_types_name() {
+    for t in typed() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        for (holder, o) in variable_holders(&mut w, area) {
+            local_loaded(&mut w, o, "N", t.held.clone());
+            let got = call(&mut w, hero, t.get, &[O(o), text("N")]);
+            assert_eq!(got, [cell_of(&t.held)], "{} of {holder}", t.name);
+        }
+    }
+}
+
+/// If a script gets a local whose name the getter's type's table does not hold, then the variable table shall
+/// immediately answer that type's default, whatever the other types hold under the name. [`FindVariable` 0x00702D50
+/// searching the getter's type alone (1, 2, 3, 4); the defaults: 0 at 0x00702E98, FLDZ at 0x00702EC5, `g_emptyString`
+/// 0x00C2BE00 at 0x00702F63, OBJECT_INVALID from 0x00B5940C at 0x00702FD3]
+#[test]
+fn a_get_of_a_name_its_type_does_not_hold_answers_the_types_default() {
+    let types = typed();
+    for t in &types {
         let (mut w, c) = declared_creature();
-        let (object, name) = (Value::Object(c), text(row.variable));
-        call_declared(&mut w, SET_LOCAL_INT, &[object.clone(), name.clone(), Value::Int(7)]);
+        for other in types.iter().filter(|u| u.get != t.get) {
+            local_loaded(&mut w, c, "SHARED", other.held.clone());
+        }
+        for (case, name) in [
+            ("a name nothing holds", "NOT_THERE"),
+            ("the empty name", ""),
+            ("a name the other types hold", "SHARED"),
+        ] {
+            let got = call(&mut w, c, t.get, &[O(c), text(name)]);
+            assert_eq!(got, vec![t.default.clone()], "{}: {case}", t.name);
+        }
+    }
+}
+
+/// If a script gets a local of an id that names no object, or of the party, a world map or a pin, which hold no variable
+/// table, then the variable table shall immediately answer the getter's type's default, whatever is held under the name.
+/// [GETLOCALINT 0x00655FA0: no object at 0x00656051, no table at 0x00656085; GETLOCALFLOAT 0x00656290: 0x00656341,
+/// 0x00656375; GETLOCALSTRING 0x00656590: 0x00656641, 0x00656679, the string made empty at 0x006565D3; GETLOCALOBJECT
+/// 0x006568D0: 0x00656981, 0x006569B5, the -1 at 0x006569C6]
+#[test]
+fn a_get_of_no_table_answers_the_types_default() {
+    for t in typed() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let asked = no_table(&mut w, area);
+        let present: Vec<u32> = asked.iter().map(|&(_, o)| o).filter(|&o| exists(&w, o)).collect();
+        for o in present {
+            local_loaded(&mut w, o, "N", t.held.clone());
+        }
+        for (case, o) in asked {
+            let got = call(&mut w, hero, t.get, &[O(o), text("N")]);
+            assert_eq!(got, vec![t.default.clone()], "{}: {case}", t.name);
+        }
+    }
+}
+
+/// When a script gets a local, the variable table shall immediately leave the one value it answers in place of the
+/// object and the name, over what was beneath them, and make no variable of the name. [the getters' two pops and one
+/// push: GETLOCALINT 0x00655FA0, GETLOCALFLOAT 0x00656290, GETLOCALSTRING 0x006566E3, GETLOCALOBJECT 0x006569FE,
+/// GETLOCALEVENT 0x006571F0; `FindVariable` 0x00702D50 makes nothing]
+#[test]
+fn a_get_leaves_one_value_and_makes_no_variable() {
+    let below = F(1.5);
+    for t in typed() {
+        let (mut w, c) = declared_creature();
+        let (ran, stack) = run_cells(&mut w, c, t.get, &[below.clone(), text("X"), O(c)], 2);
+        assert!(ran, "{}", t.name);
+        assert_eq!(stack, [below.clone(), t.default.clone()], "{}", t.name);
+        call_declared(&mut w, t.set, &[O(c), text("X"), t.values[0].clone()]);
+        let got = call(&mut w, c, t.get, &[O(c), text("X")]);
         assert_eq!(
-            call_declared(&mut w, GET_LOCAL_INT, &[object.clone(), name.clone()]),
-            [Value::Int(0)],
-            "{}",
-            row.name
+            got,
+            vec![t.default.clone()],
+            "{}: no variable made for a set to find",
+            t.name
         );
-        let float = call_declared(&mut w, GET_LOCAL_FLOAT, &[object, name]);
-        assert_eq!(float, [Value::Float(row.float_reads)], "{}: the float stands", row.name);
+    }
+    let (mut w, c) = declared_creature();
+    let (ran, stack) = run_cells(&mut w, c, GET_LOCAL_EVENT, &[below.clone(), text("X"), O(c)], 2);
+    assert!(ran && stack.len() == 2 && stack[0] == below, "an event: {stack:?}");
+    assert_eq!(
+        event_held(&w, &stack[1]).map(|e| e.kind),
+        Some(0),
+        "an event: the default event"
+    );
+    let event = event_holding(&mut w, 7, 1);
+    call_declared(&mut w, SET_LOCAL_EVENT, &[O(c), text("X"), event]);
+    let got = call(&mut w, c, GET_LOCAL_EVENT, &[O(c), text("X")]);
+    assert_eq!(
+        event_held(&w, &got[0]).map(|e| e.kind),
+        Some(0),
+        "an event: no variable made"
+    );
+}
+
+#[derive(Debug)]
+struct Refused {
+    name: &'static str,
+    command: u16,
+    cells: Vec<Value>,
+    args: u8,
+}
+
+/// If a script's local get or set pops an argument of the wrong type, then the variable table shall immediately fail the
+/// script and store nothing, the set's value being popped before its object is looked up. [the pops, -639 at each:
+/// GETLOCALINT 0x00656006, 0x00656031; GETLOCALFLOAT 0x006562F6, 0x00656321; GETLOCALSTRING 0x006565E8, 0x00656624;
+/// GETLOCALOBJECT 0x0065691C, 0x00656947; SETLOCALINT 0x00656185, 0x006561B0, 0x006561CC; SETLOCALFLOAT 0x00656485,
+/// 0x006564B0, 0x006564CC; SETLOCALSTRING 0x006567A8, 0x006567E4, 0x006567F8; SETLOCALOBJECT 0x00656A9B, 0x00656AC6,
+/// 0x00656AF5; GETLOCALEVENT 0x00657258, 0x00657283; SETLOCALEVENT 0x006573E5, 0x00657410, 0x0065742E; the lookups after
+/// them: 0x006561D9, 0x0065743B]
+#[test]
+fn a_wrongly_typed_argument_fails_the_script() {
+    for t in typed() {
+        let (mut w, c) = declared_creature();
+        declared_local(&mut w, c, "N", t.held.clone());
+        let v = t.values[0].clone();
+        #[rustfmt::skip]
+        let rows = [
+            Refused { name: "the get given no object", command: t.get, cells: vec![text("N"), I(1)], args: 2 },
+            Refused { name: "the get given no name", command: t.get, cells: vec![I(1), O(c)], args: 2 },
+            Refused { name: "the get an argument short", command: t.get, cells: vec![O(c)], args: 2 },
+            Refused { name: "the set given no object", command: t.set, cells: vec![v.clone(), text("N"), I(1)], args: 3 },
+            Refused { name: "the set given no name", command: t.set, cells: vec![v.clone(), I(1), O(c)], args: 3 },
+            Refused { name: "the set given another type", command: t.set, cells: vec![t.wrong.clone(), text("N"), O(c)], args: 3 },
+            Refused { name: "the set given another type, of no object", command: t.set, cells: vec![t.wrong.clone(), text("N"), O(OBJECT_INVALID)], args: 3 },
+        ];
+        for row in rows {
+            let (ran, _) = run_cells(&mut w, c, row.command, &row.cells, row.args);
+            assert!(!ran, "{}: {}", t.name, row.name);
+        }
+        let got = call(&mut w, c, t.get, &[O(c), text("N")]);
+        assert_eq!(got, [cell_of(&t.held)], "{}: nothing stored", t.name);
+    }
+    let (mut w, c) = declared_creature();
+    declared_event(&mut w, c, "E");
+    let event = event_holding(&mut w, 7, 1);
+    #[rustfmt::skip]
+    let rows = [
+        Refused { name: "the get given no object", command: GET_LOCAL_EVENT, cells: vec![text("E"), I(1)], args: 2 },
+        Refused { name: "the get given no name", command: GET_LOCAL_EVENT, cells: vec![I(1), O(c)], args: 2 },
+        Refused { name: "the get an argument short", command: GET_LOCAL_EVENT, cells: vec![O(c)], args: 2 },
+        Refused { name: "the set given no object", command: SET_LOCAL_EVENT, cells: vec![event.clone(), text("E"), I(1)], args: 3 },
+        Refused { name: "the set given no name", command: SET_LOCAL_EVENT, cells: vec![event.clone(), I(1), O(c)], args: 3 },
+        Refused { name: "the set given no event", command: SET_LOCAL_EVENT, cells: vec![I(1), text("E"), O(c)], args: 3 },
+        Refused { name: "the set given no name, of no object", command: SET_LOCAL_EVENT, cells: vec![event, I(1), O(OBJECT_INVALID)], args: 3 },
+        Refused { name: "the set given no event, of no object", command: SET_LOCAL_EVENT, cells: vec![I(1), text("E"), O(OBJECT_INVALID)], args: 3 },
+    ];
+    for row in rows {
+        let (ran, _) = run_cells(&mut w, c, row.command, &row.cells, row.args);
+        assert!(!ran, "an event: {}", row.name);
+    }
+    let got = call(&mut w, c, GET_LOCAL_EVENT, &[O(c), text("E")]);
+    assert_eq!(
+        event_held(&w, &got[0]).map(|e| e.kind),
+        Some(0),
+        "an event: nothing stored"
+    );
+}
+
+/// When a script sets a declared local, the variable table shall immediately hold the value as popped under the name in
+/// the setter's type's table, over the one held, a variable of that name of another type standing; an area's and the
+/// module's in their own tables. [SETLOCALINT 0x00656120, SETLOCALFLOAT 0x00656420, SETLOCALSTRING 0x00656750,
+/// SETLOCALOBJECT 0x00656A50: an area's table (type byte 4), the module's (3), else slot 0x18's +0x2E0;
+/// `ForScript_SetLocalInt` 0x00703DB0, `ForScript_SetLocalFloat` 0x00703DF0, `ForScript_SetLocalString` 0x00703E30,
+/// `ForScript_SetLocalObject` 0x00703E70 storing at +0xC, the object's id as popped (0x00656B75, 0x00703E8E)]
+#[test]
+fn a_set_holds_the_value_as_popped_in_its_types_table() {
+    let types = typed();
+    for t in &types {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        for (holder, o) in variable_holders(&mut w, area) {
+            for u in &types {
+                declared_local(&mut w, o, "N", u.held.clone());
+            }
+            for v in &t.values {
+                call_declared(&mut w, t.set, &[O(o), text("N"), v.clone()]);
+                let got = call(&mut w, hero, t.get, &[O(o), text("N")]);
+                assert_eq!(got, vec![v.clone()], "{} on {holder}", t.name);
+            }
+            for u in types.iter().filter(|u| u.get != t.get) {
+                let stands = call(&mut w, hero, u.get, &[O(o), text("N")]);
+                assert_eq!(stands, [cell_of(&u.held)], "{} on {holder}: {} stands", t.name, u.name);
+            }
+        }
+    }
+}
+
+/// If a script sets a local of an id that names no object, or of the party, a world map or a pin, then the variable table
+/// shall immediately write nothing and let the script go on. [SETLOCALINT 0x00656120: 0x006561E2, `JZ` at 0x00656214;
+/// SETLOCALFLOAT 0x00656420: 0x006564E2, 0x00656514; SETLOCALSTRING 0x00656750: 0x00656815, 0x00656847; SETLOCALOBJECT
+/// 0x00656A50: 0x00656B12, 0x00656B44; SETLOCALEVENT 0x00657380: 0x00657444, 0x00657476]
+#[test]
+fn a_set_of_no_table_writes_nothing() {
+    for t in typed() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        for (case, o) in no_table(&mut w, area) {
+            let (ran, _) = run_cells(&mut w, hero, t.set, &[t.values[0].clone(), text("N"), O(o)], 3);
+            assert!(ran, "{}: {case}", t.name);
+            if exists(&w, o) {
+                assert!(saved_vars(&w, o).is_empty(), "{}: {case}", t.name);
+            }
+        }
+    }
+    let (mut w, area) = world();
+    let hero = w.hero();
+    for (case, o) in no_table(&mut w, area) {
+        let event = event_holding(&mut w, 7, 1);
+        let (ran, _) = run_cells(&mut w, hero, SET_LOCAL_EVENT, &[event, text("E"), O(o)], 3);
+        assert!(ran, "an event: {case}");
+    }
+}
+
+/// When a script sets a local, the variable table shall immediately leave nothing in place of the object, the name and
+/// the value, what was beneath them as it was. [no push: SETLOCALINT 0x00656120, SETLOCALFLOAT 0x00656420,
+/// SETLOCALSTRING EAX 0 at 0x006568AA, SETLOCALOBJECT 0x00656B9B, SETLOCALEVENT `XOR EAX,EAX` at 0x006574DD]
+#[test]
+fn a_set_leaves_nothing() {
+    let below = I(4);
+    for t in typed() {
+        let (mut w, c) = declared_creature();
+        declared_local(&mut w, c, "N", t.held.clone());
+        let (ran, stack) = run_cells(
+            &mut w,
+            c,
+            t.set,
+            &[below.clone(), t.values[0].clone(), text("N"), O(c)],
+            3,
+        );
+        assert!(ran, "{}", t.name);
+        assert_eq!(stack, vec![below.clone()], "{}", t.name);
+    }
+    let (mut w, c) = declared_creature();
+    declared_event(&mut w, c, "E");
+    let event = event_holding(&mut w, 7, 1);
+    let (ran, stack) = run_cells(&mut w, c, SET_LOCAL_EVENT, &[below.clone(), event, text("E"), O(c)], 3);
+    assert!(ran, "an event");
+    assert_eq!(stack, [below], "an event");
+}
+
+/// When a script gets a local event, the variable table shall immediately answer a copy of the event held under the
+/// name, so changing what it answered leaves the one held; an area's and the module's from their own tables.
+/// [GETLOCALEVENT 0x006571F0: the object popped at 0x0065723E, the name at 0x00657269, an area's table at 0x006572B3, the
+/// module's at 0x006572C6; `ForScript_GetLocalEvent` 0x007030C0's `CScriptEvent_copy`]
+#[test]
+fn a_local_event_is_answered_as_a_copy() {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    for (holder, o) in variable_holders(&mut w, area) {
+        declared_event(&mut w, o, "E");
+        let event = event_holding(&mut w, 7, 1);
+        let given = event_held(&w, &event);
+        call_declared(&mut w, SET_LOCAL_EVENT, &[O(o), text("E"), event]);
+        let got = call(&mut w, hero, GET_LOCAL_EVENT, &[O(o), text("E")]);
+        assert_eq!(event_held(&w, &got[0]), given, "{holder}");
+        event_set_int(&mut w, got[0].clone(), 99);
+        let again = call(&mut w, hero, GET_LOCAL_EVENT, &[O(o), text("E")]);
+        assert_eq!(event_held(&w, &again[0]), given, "{holder}: the one held unchanged");
+    }
+}
+
+/// When a script sets a declared local event, the variable table shall immediately hold a copy of the event given over
+/// the one held, its kind and arrays alike, so changing the script's event afterwards leaves the one held.
+/// [SETLOCALEVENT 0x00657380: the pops at 0x006573CB, 0x006573F6, 0x00657427; `ForScript_SetLocalEvent` 0x00703F80:
+/// `CScriptEvent_copy`, or `CScriptEvent::operator=` at 0x00703FF6 over the one held]
+#[test]
+fn a_local_event_set_holds_a_copy() {
+    let (mut w, c) = declared_creature();
+    declared_event(&mut w, c, "E");
+    let first = event_holding(&mut w, 7, 1);
+    let given = event_held(&w, &first);
+    call_declared(&mut w, SET_LOCAL_EVENT, &[O(c), text("E"), first.clone()]);
+    event_set_int(&mut w, first, 99);
+    let held = call(&mut w, c, GET_LOCAL_EVENT, &[O(c), text("E")]);
+    assert_eq!(
+        event_held(&w, &held[0]),
+        given,
+        "the script's change leaves the one held"
+    );
+    let second = event_holding(&mut w, 8, 2);
+    let replacing = event_held(&w, &second);
+    call_declared(&mut w, SET_LOCAL_EVENT, &[O(c), text("E"), second]);
+    let held = call(&mut w, c, GET_LOCAL_EVENT, &[O(c), text("E")]);
+    assert_eq!(event_held(&w, &held[0]), replacing, "a second set replaces it");
+}
+
+/// If a script gets a local event whose name the event table does not hold, then the variable table shall immediately
+/// answer a new default event (type 0, creator and target OBJECT_INVALID, its first int 0), not the null event, whatever
+/// the other types hold under the name. [`ForScript_GetLocalEvent` 0x007030C0: `FindVariable` 0x00702D50 with type 8
+/// (`PUSH 0x8` at 0x007030E5), `CScriptEvent()` 0x0069BAC0]
+#[test]
+fn a_local_event_not_held_is_the_default_event() {
+    let (mut w, c) = declared_creature();
+    for t in typed() {
+        local_loaded(&mut w, c, "SHARED", t.held);
+    }
+    for (case, name) in [("a name nothing holds", "X"), ("a name the other types hold", "SHARED")] {
+        let got = call(&mut w, c, GET_LOCAL_EVENT, &[O(c), text(name)]);
+        let e = event_held(&w, &got[0]).expect("not the null event");
+        assert_eq!(
+            (e.kind, e.creator, e.target),
+            (0, OBJECT_INVALID, OBJECT_INVALID),
+            "{case}"
+        );
+        assert_eq!(event_int(&mut w, got[0].clone()), I(0), "{case}");
+    }
+}
+
+/// If a script gets a local event of an id that names no object, or of the party, a world map or a pin, then the variable
+/// table shall immediately answer the null event, whose first int GetEventInteger answers -1, whatever is held under the
+/// name. [GETLOCALEVENT 0x006571F0: no object `JZ` at 0x006572A1, no table `JZ` at 0x006572D5,
+/// `StackPushEngineStructure(0, null)` at 0x0065731D]
+#[test]
+fn a_local_event_of_no_table_is_the_null_event() {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let asked = no_table(&mut w, area);
+    let present: Vec<u32> = asked.iter().map(|&(_, o)| o).filter(|&o| exists(&w, o)).collect();
+    for o in present {
+        declared_event(&mut w, o, "E");
+    }
+    for (case, o) in asked {
+        let got = call(&mut w, hero, GET_LOCAL_EVENT, &[O(o), text("E")]);
+        assert_eq!(event_held(&w, &got[0]), None, "{case}");
+        assert_eq!(event_int(&mut w, got[0].clone()), I(-1), "{case}");
     }
 }
 

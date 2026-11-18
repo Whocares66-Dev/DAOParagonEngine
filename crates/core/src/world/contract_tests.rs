@@ -23,12 +23,16 @@
 //!   (`AIMaster`: the event queue, its inserts, its drain and its save; the update lists and their turns).
 //! - `the client master`: `world/state/client_master.rs` and the shown list of `world/objects/scene.rs`
 //!   (`ClientAIMaster`: the shown objects and its walk).
-//! - `the object table`: `world/state/object_table.rs` (`WorldDatabase`, `IdPool`, `CGameObjectArray`: ids, lookups).
+//! - `the object table`: `world/state/object_table.rs` and IsObjectValid in
+//!   `scripting/commands/machine/object_identity.rs` (`WorldDatabase`, `IdPool`, `CGameObjectArray`: ids, lookups).
 //! - `the object`: `world/state/object.rs`, `world/objects/` (`scene.rs`'s fade and visibility, `script_commands.rs`,
-//!   `create.rs`) and the location commands of `game/commands/script_commands.rs` (`CCObject`: its place, facing,
-//!   activity, visibility, destruction and its own steps of `SetLocation` and `RemoveFromArea`).
-//! - `the variable table`: `world/state/script_variables.rs` (`ScriptVariableTable`).
-//! - `the module`: `world/module.rs` (`CCModule`: the tag index, the module's own events).
+//!   `create.rs`), the location commands of `game/commands/script_commands.rs` and the identity commands of
+//!   `scripting/commands/machine/object_identity.rs` (`CCObject`: its place, facing, activity, visibility, destruction,
+//!   type, resource, tag and area, and its own steps of `SetLocation` and `RemoveFromArea`).
+//! - `the variable table`: `world/state/script_variables.rs` and the local variable commands of
+//!   `scripting/commands/machine/local_variables.rs` (`ScriptVariableTable`).
+//! - `the module`: `world/module.rs` and GetModule and GetObjectByTag in `scripting/commands/machine/object_identity.rs`
+//!   (`CCModule`: the tag index, the module's own events).
 //! - `the area list`: `world/area_list.rs` (`CSAreaList`: the lists, the current one, the per-frame step).
 //! - `the area`: `world/area.rs`, `world/area_objects.rs`, `world/area_index.rs`, `world/area/creature_tree.rs`,
 //!   `world/pool.rs`, `world/rooms.rs` (`CCArea`: its load, its object lists, teams, searches, creature tree, pools,
@@ -42,9 +46,14 @@
 //! - `CCCreature::SetLocation` and `RemoveFromArea`'s own steps are the creature's
 //!   (world/creature/contract_tests/set_location.rs).
 //! - The world map and the explored map (`WorldMap`, `ExploredAreaMap`) are the world map's page's.
-//! - Left in place in this area's files, as other areas' tests: the placeables' and plots' (world/objects/tests.rs,
-//!   placeables.rs, plot_actions.rs), the conversations', the effects', combat's, the commands' and the creature's
-//!   (named in each group's mapping).
+//! - Left in place in this area's files, as other areas' tests, each for that area's rollout: the placeables' and plots'
+//!   (world/objects/tests.rs, placeables.rs, plot_actions.rs; the codex's in world/codex.rs), the conversations', the
+//!   effects', combat's, the commands' and the creature's (named in each group's mapping); movement's (the physics
+//!   controllers, capsules and the creature contact test of world/placement.rs) and pathfinding's (its
+//!   `is_segment_clear_of_creatures` there); scripting events' (an object's SPAWN at its read and a trigger's first entry,
+//!   world/area.rs) and the script commands' (world/game.rs, world/objects/script_commands.rs); items' (an item's
+//!   destructor, world/state/object_table.rs); animation's (the anim controller's release, world/objects/scene.rs); the
+//!   input's (hover and use, world/interact.rs).
 //!
 //! # Open list
 //!
@@ -153,6 +162,7 @@ mod creature_tree;
 mod destroy;
 mod facing;
 mod fields;
+mod identity;
 mod ids;
 mod instance_read;
 mod module;
@@ -711,6 +721,108 @@ pub(super) fn declared_float(w: &mut World, c: u32, name: &str, value: f32) {
         .locals
         .floats
         .declare(name.to_owned(), value);
+}
+
+/// `o`'s template declaring its local `name` as `value`, under the value's type, as the template's load leaves it.
+pub(super) fn declared_local(
+    w: &mut World,
+    o: u32,
+    name: &str,
+    value: crate::world::state::script_variables::SavedVar,
+) {
+    use crate::world::state::script_variables::SavedVar;
+    let l = &mut w.get_mut(o).expect("the object").locals;
+    let name = name.to_owned();
+    match value {
+        SavedVar::Int(v) => l.ints.declare(name, v).map(drop),
+        SavedVar::Float(v) => l.floats.declare(name, v).map(drop),
+        SavedVar::Text(v) => l.strings.declare(name, v).map(drop),
+        SavedVar::Object(v) => l.objects.declare(name, v).map(drop),
+        SavedVar::Resource(v) => l.resources.declare(name, v).map(drop),
+    };
+}
+
+/// `o`'s template declaring its local event `name`, holding the default event, as the template's load leaves it.
+pub(super) fn declared_event(w: &mut World, o: u32, name: &str) {
+    let events = &mut w.get_mut(o).expect("the object").locals.events;
+    events.insert(name.to_owned(), crate::scripting::events::EventData::new(0));
+}
+
+/// The event `cell` stands for with `n` in its first int, as a script's SetEventInteger(e, 0, n) answers it.
+pub(super) fn event_set_int(w: &mut World, cell: Value, n: i32) -> Value {
+    let hero = w.hero();
+    let args = [cell, Value::Int(0), Value::Int(n)];
+    let set = call(w, hero, crate::scripting::commands::names::SET_EVENT_INTEGER, &args);
+    set.into_iter().next().expect("SetEventInteger leaves its event")
+}
+
+/// An event cell of `kind` holding `n` as its first int, as a script's Event(kind) then SetEventInteger(e, 0, n) make it.
+pub(super) fn event_holding(w: &mut World, kind: i32, n: i32) -> Value {
+    let made = event_cell(w, kind);
+    event_set_int(w, made, n)
+}
+
+/// The event an event cell stands for, `None` for the null event (the handle 0).
+pub(super) fn event_held(w: &World, cell: &Value) -> Option<crate::scripting::events::EventData> {
+    match cell {
+        Value::Engine(Engine { id, .. }) => match w.engine(*id) {
+            Some(EngineData::Event(e)) => Some(e.clone()),
+            _ => None,
+        },
+        v => panic!("a cell that is no engine structure: {v:?}"),
+    }
+}
+
+/// The first int of the event a cell stands for, as a script's GetEventInteger(e, 0) answers it.
+pub(super) fn event_int(w: &mut World, cell: Value) -> Value {
+    let hero = w.hero();
+    let args = [cell, Value::Int(0)];
+    call(w, hero, crate::scripting::commands::names::GET_EVENT_INTEGER, &args)[0].clone()
+}
+
+/// A creature, a placeable and an item in `area`, the area and the module: objects of each kind of variable table (the
+/// object's own, slot 0x18's +0x2E0; an area's, type byte 4; the module's, 3).
+pub(super) fn variable_holders(w: &mut World, area: u32) -> [(&'static str, u32); 5] {
+    let c = creature(w, area, "c", Vec3::ZERO);
+    let p = object(w, area, ObjectType::Placeable, "p", Vec3::ZERO);
+    let i = object(w, area, ObjectType::Item, "i", Vec3::ZERO);
+    let module = w.module();
+    [
+        ("a creature", c),
+        ("a placeable", p),
+        ("an item", i),
+        ("an area", area),
+        ("the module", module),
+    ]
+}
+
+/// The party, a world map and a pin in the module: the objects with no variable table (the object's slot 0x18 null).
+pub(super) fn tableless(w: &mut World) -> [(&'static str, u32); 3] {
+    let module = w.module();
+    let map = object(w, module, ObjectType::Map, "a_map", Vec3::ZERO);
+    let pin = object(w, module, ObjectType::MapPatch, "a_pin", Vec3::ZERO);
+    [("the party", w.party()), ("a world map", map), ("a pin", pin)]
+}
+
+/// An object of `kind` tagged `tag` made from the resource `resref`, at the origin of `area`.
+pub(super) fn object_from(w: &mut World, area: u32, kind: ObjectType, tag: &str, resref: &str) -> u32 {
+    w.add(kind, tag, resref, area, Vec3::ZERO)
+}
+
+/// The module tagged `tag` and made from `resref`, as its file's load leaves it.
+pub(super) fn module_named(w: &mut World, tag: &str, resref: &str) -> u32 {
+    let module = w.module();
+    w.retag(module, tag);
+    w.get_mut(module).expect("the module").resref = resref.into();
+    module
+}
+
+/// `c` made by the pool of the resource `pool`, as `CCArea::CreatePoolCreatures` makes a pool's creature.
+pub(super) fn made_by_pool(w: &mut World, c: u32, pool: &str) {
+    w.get_mut(c).expect("the creature").creature.pool = Some(crate::world::pool::PoolRef {
+        name: pool.into(),
+        available: false,
+    });
 }
 
 /// The variables a save writes of `c` (`ScriptVariableTable::WriteToSave` 0x00705A70).

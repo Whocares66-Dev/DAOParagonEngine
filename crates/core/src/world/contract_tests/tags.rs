@@ -131,6 +131,104 @@ fn get_object_by_tag_compares_the_first_64_units_with_their_case() {
     }
 }
 
+/// A GetObjectByTag(tag, nth) asked and the object it finds.
+#[derive(Debug)]
+struct ByTag {
+    name: &'static str,
+    tag: &'static str,
+    nth: i32,
+    found: u32,
+}
+
+/// If GetObjectByTag is asked for an nth outside the tag's run (past its last, onto another tag's entry, past the index's
+/// end, or negative), then the module shall immediately answer OBJECT_INVALID. [`CCModule::ForScript_GetObjectByTag`
+/// 0x005FF450: nth added to the run's first entry at 0x005FF4BC as an unsigned sum, the entry's `==` test at 0x005FF51D,
+/// the index's end at 0x005FF4DC, -1 at 0x005FF553]
+#[test]
+fn an_nth_outside_the_tags_run_finds_nothing() {
+    let (mut w, a) = world();
+    for tag in ["aaa", "urn", "urn", "urn_b"] {
+        object(&mut w, a, ObjectType::Placeable, tag, Vec3::ZERO);
+    }
+    #[rustfmt::skip]
+    let rows = [
+        ByTag { name: "past the run, onto another tag", tag: "urn", nth: 2, found: OBJECT_INVALID },
+        ByTag { name: "past the last tag's run", tag: "urn_b", nth: 1, found: OBJECT_INVALID },
+        ByTag { name: "past the index's end", tag: "urn", nth: 1000, found: OBJECT_INVALID },
+        ByTag { name: "one before the run", tag: "urn", nth: -1, found: OBJECT_INVALID },
+        ByTag { name: "two before the run", tag: "urn", nth: -2, found: OBJECT_INVALID },
+        ByTag { name: "the lowest int", tag: "urn", nth: i32::MIN, found: OBJECT_INVALID },
+    ];
+    for row in rows {
+        assert_eq!(by_tag(&mut w, row.tag, row.nth), row.found, "{}", row.name);
+    }
+}
+
+/// GetObjectByTag's cells as a script pushes them (the nth beneath, the tag on top) and the object it then finds, or
+/// none where the script fails.
+#[derive(Debug)]
+struct Popped {
+    name: &'static str,
+    cells: Vec<Value>,
+    found: Option<u32>,
+}
+
+/// When a script asks GetObjectByTag, the module shall immediately pop the tag as a string, then the nth as an int,
+/// failing the script on a cell of another type at either. [GETOBJECTBYTAG 0x006597E0: `StackPopString` at 0x00659831,
+/// `StackPopInteger` at 0x00659859, -639 at 0x00659847]
+#[test]
+fn get_object_by_tag_pops_the_tag_then_the_nth() {
+    use crate::scripting::commands::names::GET_OBJECT_BY_TAG;
+    let (mut w, a) = world();
+    let urn = object(&mut w, a, ObjectType::Placeable, "urn", Vec3::ZERO);
+    #[rustfmt::skip]
+    let rows = [
+        Popped { name: "the tag then the nth", cells: vec![I(0), text("urn")], found: Some(urn) },
+        Popped { name: "an int in the tag's place", cells: vec![text("urn"), I(0)], found: None },
+        Popped { name: "a float in the nth's place", cells: vec![F(0.0), text("urn")], found: None },
+        Popped { name: "an object in the tag's place", cells: vec![I(0), O(urn)], found: None },
+    ];
+    for row in rows {
+        let (ran, stack) = run_cells(&mut w, a, GET_OBJECT_BY_TAG, &row.cells, 2);
+        assert_eq!(ran.then_some(stack), row.found.map(|o| vec![O(o)]), "{}", row.name);
+    }
+}
+
+/// When GetObjectByTag is asked after an area list's swap, the module shall immediately find what is in memory (the
+/// module, the areas of the list and their objects, the party's members and what they hold) and none of the objects the
+/// swap let go. [the module's tag index `CCModule` +0x198; `CSAreaList::~CSAreaList` 0x006FBEE0 destroying the old list's
+/// areas and objects, each leaving the index at 0x00600270]
+#[test]
+fn get_object_by_tag_finds_what_is_in_memory_after_a_swap() {
+    let (mut w, _) = world();
+    let module = module_named(&mut w, "sp_module", "sp_module");
+    let day = area(&mut w, "day_camp");
+    let night = area(&mut w, "night_camp");
+    let by_day = object(&mut w, day, ObjectType::Creature, "duncan", Vec3::ZERO);
+    let by_night = object(&mut w, night, ObjectType::Creature, "duncan", Vec3::ZERO);
+    let alistair = object(&mut w, day, ObjectType::Creature, "alistair", Vec3::ZERO);
+    joins_party(&mut w, alistair);
+    let sword = object(&mut w, OBJECT_INVALID, ObjectType::Item, "sword", Vec3::ZERO);
+    let hero = w.hero();
+    let before = [by_tag(&mut w, "duncan", 0), by_tag(&mut w, "duncan", 1)];
+    assert_eq!(before, [by_night, by_day], "before the swap, the newest first");
+    unloaded(&mut w, &[day, by_day]);
+    #[rustfmt::skip]
+    let rows = [
+        ByTag { name: "the old list's object", tag: "duncan", nth: 1, found: OBJECT_INVALID },
+        ByTag { name: "the new list's object", tag: "duncan", nth: 0, found: by_night },
+        ByTag { name: "the old list's area", tag: "day_camp", nth: 0, found: OBJECT_INVALID },
+        ByTag { name: "the new list's area", tag: "night_camp", nth: 0, found: night },
+        ByTag { name: "a party member from the old list", tag: "alistair", nth: 0, found: alistair },
+        ByTag { name: "an item in no area", tag: "sword", nth: 0, found: sword },
+        ByTag { name: "the hero", tag: "player", nth: 0, found: hero },
+        ByTag { name: "the module", tag: "sp_module", nth: 0, found: module },
+    ];
+    for row in rows {
+        assert_eq!(by_tag(&mut w, row.tag, row.nth), row.found, "{}", row.name);
+    }
+}
+
 /// A row of SetTag(o, tag): the object, the tag, the tag it then has, and whether it is then the first of "guard" (the older
 /// of two guards it is, made first).
 struct Retag {
