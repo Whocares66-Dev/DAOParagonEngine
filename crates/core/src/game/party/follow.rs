@@ -334,7 +334,7 @@ pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<(Vec3
         // orientation (+0x130, `Vector3::Scale3` 0x008D8B00 at 0x007A3D73) from its place, facing it.
         _ => {
             return Some(facing_target(
-                at + orientation * crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables, mover),
+                at + orientation * crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables(), mover),
             ));
         }
     }
@@ -351,8 +351,8 @@ pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<(Vec3
     // Unit x turned about unit z by it (`Vector3::RotateAboutAxis` 0x0053DFA0 at 0x007A3E61).
     let way = Vec3::X.rotate_about_axis(Vec3::Z, radians);
     // Both personal spaces (slot 0x9C of the target at 0x007A3E73, then the mover's at 0x007A3E83, `FADD` at 0x007A3E85).
-    let away = crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables, target)
-        + crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables, mover);
+    let away = crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables(), target)
+        + crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables(), mover);
     // `Vector3::Scale3` (0x008D8B00 at 0x007A3E9F) added to the target's place (`ADDPS` at 0x007A3EB5).
     Some(facing_target(way * away + at))
 }
@@ -462,8 +462,8 @@ pub fn arrival_reach(
     if data.walk_straight(spot, leader_at, mover) != Some(false) {
         return spot; // JNZ 0x007607D2 at 0x0076076D
     }
-    let away = crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables, leader)
-        + crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables, follower);
+    let away = crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables(), leader)
+        + crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables(), follower);
     let probe = f.safe_probe(follower, true);
     match data.safe_search_beyond(leader_at, away, ARRIVAL_SAFE_REACH, &probe) {
         Some(crate::world::placement::SafeSearch::Found(p) | crate::world::placement::SafeSearch::Stopped(p)) => p,
@@ -508,7 +508,7 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
     let motion = world.party_state.motion.get(&leader);
     let reference = motion.map_or(l.position, |m| m.destination);
     let standing = motion.is_none();
-    let start = crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables, follower)
+    let start = crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables(), follower)
         + slot_length(slot)
         + MARGIN
         + if standing { MARGIN } else { 0.0 };

@@ -280,7 +280,8 @@ fn apply_engine_type(
         },
         EngineType::Visual => apply_visual(game.world, holder, e, applying),
         EngineType::AreaOfEffect
-            if crate::game::combat::aoe::apply_area_of_effect(game.world, game.tables, holder, e, notify).refuses() =>
+            if crate::game::combat::aoe::apply_area_of_effect(game.world, game.tables(), holder, e, notify)
+                .refuses() =>
         {
             Applied::Refused
         }

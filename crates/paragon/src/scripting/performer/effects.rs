@@ -162,7 +162,7 @@ fn raise_pose_impacts(
     now: f32,
 ) {
     for text in pose.clip.passed(now) {
-        if paragon_core::game::combat::ability::animation_impact(world, Some(data), object, &text) {
+        if paragon_core::game::combat::ability::animation_impact(world, data, object, &text) {
             debug!(
                 "{now:.2} s: object {object}'s effect clip (row {}) raises its ability impact",
                 pose.row

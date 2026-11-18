@@ -80,7 +80,7 @@ fn get_melee_ring_position_answers_a_rings_stored_centre() {
     } in cases
     {
         assert_eq!(
-            crate::game::combat::melee_ring::ring_centre(&mut world, Some(&Book), who, ring),
+            crate::game::combat::melee_ring::ring_centre(&mut world, &Book, who, ring),
             want,
             "{case}"
         );

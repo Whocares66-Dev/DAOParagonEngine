@@ -100,7 +100,7 @@ impl Functions<'_> {
         let (o, kind, gui) = Self::pop_object_property(m, args)?;
         m.push(Value::Int(crate::game::combat::count_abilities(
             self.game.world,
-            self.game.tables,
+            self.game.tables(),
             o,
             kind,
             gui,

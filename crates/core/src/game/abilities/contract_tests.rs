@@ -336,7 +336,7 @@ pub(super) fn item_instance(w: &mut World, c: u32, ability: i32, tag: &str, item
 /// The player's order of `ability` for `c` (`Orders::UseAbility` 0x007F6690) while the ability is listed as a mode: the
 /// switch-off asked at once and no command queued; false where the ability is not listed (the order queues its use).
 pub(super) fn order_mode_off(w: &mut World, rows: &TableRows, scripts: &mut Scripts, c: u32, ability: i32) -> bool {
-    let (asked, log) = crate::game::combat::modal::order_modal_off(w, scripts, Some(rows), c, ability);
+    let (asked, log) = crate::game::combat::modal::order_modal_off(w, scripts, rows, c, ability);
     assert!(log.is_empty(), "{log:?}");
     asked
 }
@@ -349,7 +349,7 @@ pub(super) fn order_command(
     c: u32,
     command: crate::game::commands::CommandData,
 ) -> bool {
-    let (queued, log) = crate::game::combat::modal::queue_player_command_now(w, scripts, Some(rows), c, command);
+    let (queued, log) = crate::game::combat::modal::queue_player_command_now(w, scripts, rows, c, command);
     assert!(log.is_empty(), "{log:?}");
     queued
 }
@@ -655,12 +655,12 @@ pub(super) fn interface_told(w: &World, c: u32) -> Vec<(i32, i32)> {
 
 /// The status the player's order reads of `ability`'s instance on `c` (`IsModeOn` 0x0071A1A0): -1 with no instance.
 pub(super) fn mode_status(w: &World, rows: &TableRows, c: u32, ability: i32) -> i32 {
-    crate::game::combat::modal::is_mode_on(w, Some(rows), c, ability)
+    crate::game::combat::modal::is_mode_on(w, rows, c, ability)
 }
 
 /// Whether the player's order takes `ability` as a mode on for `c` (`IsModeOn` answering 1).
 pub(super) fn order_sees_on(w: &World, rows: &TableRows, c: u32, ability: i32) -> bool {
-    crate::game::combat::modal::order_sees_mode_on(w, Some(rows), c, ability)
+    crate::game::combat::modal::order_sees_mode_on(w, rows, c, ability)
 }
 
 /// The interface's status of `ability`'s instance on `c` stored as `value`, as the use's pending step stores its 0

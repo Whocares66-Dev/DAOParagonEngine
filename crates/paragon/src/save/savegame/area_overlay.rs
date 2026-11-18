@@ -385,7 +385,7 @@ pub fn restore_aoe(
         stationary: s.stationary,
         ..Default::default()
     };
-    paragon_core::game::combat::aoe::read_fields(functions.game.world, functions.game.tables, id, saved);
+    paragon_core::game::combat::aoe::read_fields(functions.game.world, functions.game.tables(), id, saved);
     // Added to its area as the load builds it (slot 62, 0x007E60D0), its corners laid there.
     if let Some(o) = functions.game.world.get_mut(id) {
         let facing = o.facing();

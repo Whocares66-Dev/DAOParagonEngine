@@ -471,7 +471,7 @@ fn caster_world(appearance: i32) -> (World, u32, u32) {
 fn skip_of(world: &mut World, caster: u32) -> f32 {
     let mut f = crate::scripting::delivery::functions(world);
     f.game.tables = Some(&crate::game::combat::attack::tests_support::Appearances);
-    arrow_sweep_skip(f.game.world, f.game.tables, caster)
+    arrow_sweep_skip(f.game.world, f.game.tables(), caster)
 }
 
 /// When a projectile asks its caster's space, the projectile shall immediately answer the caster creature's personal

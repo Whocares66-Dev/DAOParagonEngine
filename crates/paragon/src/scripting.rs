@@ -580,13 +580,8 @@ pub(crate) fn queue_player_order(
         cache: &cache.0,
     };
     let data = InstallData::new(install, talks);
-    let (queued, log) = paragon_core::game::combat::modal::queue_player_command_now(
-        &mut world.0,
-        &mut scripts,
-        Some(&data),
-        object,
-        command,
-    );
+    let (queued, log) =
+        paragon_core::game::combat::modal::queue_player_command_now(&mut world.0, &mut scripts, &data, object, command);
     for line in log {
         info!("script: {line}");
     }

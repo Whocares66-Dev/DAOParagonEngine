@@ -60,7 +60,7 @@ fn a_turn_is_done_within_a_degree_and_fails_disabled_over_it() {
         f.game.tables = Some(&disabled);
         let c = if is_held { held } else { me };
         assert_eq!(
-            turn_toward_run(f.game.world, f.game.tables, c, way, facing),
+            turn_toward_run(f.game.world, f.game.tables(), c, way, facing),
             run,
             "{case}"
         );
@@ -151,15 +151,15 @@ fn a_turns_way_is_the_unit_way_to_its_goal() {
     f.game.tables = Some(&disabled);
     let on = turn_to_point_way(here, here);
     assert_eq!(
-        turn_toward_run(f.game.world, f.game.tables, me, on, Vec3::Y.to_angle()),
+        turn_toward_run(f.game.world, f.game.tables(), me, on, Vec3::Y.to_angle()),
         TurnRun::Turning
     );
     assert_eq!(
-        turn_toward_run(f.game.world, f.game.tables, me, on, Vec3::X.to_angle()),
+        turn_toward_run(f.game.world, f.game.tables(), me, on, Vec3::X.to_angle()),
         TurnRun::Done
     );
     assert_eq!(
-        turn_toward_run(f.game.world, f.game.tables, me, here - here, Vec3::Y.to_angle()),
+        turn_toward_run(f.game.world, f.game.tables(), me, here - here, Vec3::Y.to_angle()),
         TurnRun::Done
     );
     // A goal ahead: what TurnToward answers.
@@ -169,15 +169,15 @@ fn a_turns_way_is_the_unit_way_to_its_goal() {
         .add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 5.0, 0.0));
     let way = turn_to_object_way(turn_goal(&mut f.game, me, target).unwrap(), Vec3::ZERO);
     assert_eq!(
-        turn_toward_run(f.game.world, f.game.tables, me, way, Vec3::Y.to_angle()),
+        turn_toward_run(f.game.world, f.game.tables(), me, way, Vec3::Y.to_angle()),
         TurnRun::Done
     );
     assert_eq!(
-        turn_toward_run(f.game.world, f.game.tables, me, way, Vec3::X.to_angle()),
+        turn_toward_run(f.game.world, f.game.tables(), me, way, Vec3::X.to_angle()),
         TurnRun::Turning
     );
     assert_eq!(
-        turn_toward_run(f.game.world, f.game.tables, held, way, Vec3::X.to_angle()),
+        turn_toward_run(f.game.world, f.game.tables(), held, way, Vec3::X.to_angle()),
         TurnRun::Disabled
     );
 }

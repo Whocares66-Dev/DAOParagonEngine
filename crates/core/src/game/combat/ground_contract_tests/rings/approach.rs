@@ -178,7 +178,7 @@ fn an_attacker_is_in_melee_reach_within_both_spaces_and_1_2_m_and_on_its_place()
         let target = creature(&mut world, target_row, Vec3::ZERO);
         let attacker = creature(&mut world, row, at);
         assert_eq!(
-            in_melee_reach(&world, Some(&Book), attacker, target, place),
+            in_melee_reach(&world, &Book, attacker, target, place),
             reaches,
             "{case}"
         );

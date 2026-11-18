@@ -581,7 +581,7 @@ fn fly(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Proje
     let dt = (now - p.last).max(0.0) as f32;
     // The distance flown before the static test runs, from the caster's space as it is now (`IsInsideCasterSpace`
     // 0x007E6A10): none for a projectile with no creature owner.
-    let skip = crate::game::combat::projectile::arrow_sweep_skip(game.world, game.tables, p.owner);
+    let skip = crate::game::combat::projectile::arrow_sweep_skip(game.world, game.tables(), p.owner);
     let step_began = p.flying;
     let (stop, arrived) = {
         let world = &mut *game.world;
@@ -672,7 +672,7 @@ fn raise_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, hits: Option<&
     if let Some(record) = p.ability {
         crate::game::combat::ability::queue_ability_cast_impact(
             game.world,
-            game.tables,
+            game.tables(),
             id,
             receiver,
             &record,

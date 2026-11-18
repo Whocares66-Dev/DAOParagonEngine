@@ -334,7 +334,7 @@ fn read_party(
         // 0x00637560, whose call at 0x006377AD recomputes; each ability is then re-added by AddAbility (0x0071EAC0),
         // whose call at 0x0071EB7F recomputes (DAOLib dev/COMBAT.md, "When 0x00631F30 runs", COMBAT.md:114 on, f437faf). Paragon restores members
         // and abilities directly, so the one refresh comes here, after both.
-        paragon_core::game::combat::perception::refresh_survival(f.game.world, f.game.tables);
+        paragon_core::game::combat::perception::refresh_survival(f.game.world, f.game.tables());
         // Before the window's log is up (a load at start): said on the console.
         for line in f.game.take_printed().into_iter() {
             eprintln!("load: {line}");

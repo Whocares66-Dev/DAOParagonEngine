@@ -653,7 +653,7 @@ pub(super) fn refresh_tree(
             let (ability, tag) = (e.instance_key.0, e.instance_key.1.as_str());
             let source = paragon_core::game::combat::ability::get_ability_gui_info(
                 w,
-                Some(&data as &dyn paragon_core::world::game::Data),
+                &data as &dyn paragon_core::world::game::Data,
                 selected_id,
                 ability,
                 tag,

@@ -63,12 +63,12 @@ pub fn deathblow_position(
 /// orientation the facing's (-sin, cos, 0), the radius the attacker's personal space.
 pub(super) fn deathblow_position_of(
     world: &World,
-    tables: Option<&dyn Data>,
+    tables: &dyn Data,
     attacker: u32,
     target: u32,
     appearance: i32,
 ) -> i32 {
-    let (Some(a), Some(t), Some(data)) = (world.get(attacker), world.get(target), tables) else {
+    let (Some(a), Some(t), data) = (world.get(attacker), world.get(target), tables) else {
         return 0;
     };
     let rows = std::array::from_fn(|i| {

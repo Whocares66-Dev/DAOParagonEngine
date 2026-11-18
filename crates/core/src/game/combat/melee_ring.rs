@@ -494,7 +494,7 @@ fn rings_of_mut(world: &mut World, creature: u32) -> Option<&mut MeleeRings> {
 /// (`MeleeRings::DestroyRings` 0x007CCC20 at 0x006AC2B4); ring 0 made from the appearance row, rings 1 to 9 from the
 /// meleering rows ([`ring_datas`]), each read once here; then the centres made (CALL 0x006AC4F9). Its own claims on others'
 /// rings stay. Nothing for an object that is not a creature.
-pub fn create_melee_rings(world: &mut World, tables: Option<&dyn Data>, creature: u32) {
+pub fn create_melee_rings(world: &mut World, tables: &dyn Data, creature: u32) {
     if !world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
         return;
     }
@@ -506,7 +506,7 @@ pub fn create_melee_rings(world: &mut World, tables: Option<&dyn Data>, creature
 }
 
 /// The build for a creature never given its model (a fixture's), at an ask that can write its rings: see the module's head.
-fn build_if_never_built(world: &mut World, tables: Option<&dyn Data>, creature: u32) {
+fn build_if_never_built(world: &mut World, tables: &dyn Data, creature: u32) {
     let never = world
         .get(creature)
         .is_some_and(|o| o.kind == ObjectType::Creature && !o.creature.melee_rings.built());
@@ -566,9 +566,9 @@ fn place_faces_away(centre: Vec3, radius: f32, place: usize, point: Vec3) -> boo
 }
 
 /// Ring 0's row (`CreateMeleeRings` 0x006AC2A0): the creature's personal space and its appearance row's ring columns.
-fn ring_data(world: &World, tables: Option<&dyn Data>, object: u32) -> RingData {
+fn ring_data(world: &World, tables: &dyn Data, object: u32) -> RingData {
     let appearance = world.get(object).map_or(0, |o| o.appearance);
-    let float = |column: &str| tables.and_then(|d| d.m2da_float(TABLE_APPEARANCE, column, appearance, ""));
+    let float = |column: &str| tables.m2da_float(TABLE_APPEARANCE, column, appearance, "");
     // `CreateMeleeRings` (0x006AC2A0) reads ring 0's columns into zeroed locals (0x006AC2D8..0x006AC2F4), so a missing one is
     // 0; the offset is clamped to the limit either way (0x006AC346..0x006AC393), then scaled (0x006AC39E) and stored at +0x24.
     RingData {
@@ -593,13 +593,11 @@ fn ring_data(world: &World, tables: Option<&dyn Data>, object: u32) -> RingData 
 /// (`MeleeRing::Claim` 0x007CC2B0 tries a place before it tests the count, and a ring with none gives it the static default
 /// place pointer at 0x00C35568), so the game's tables leave no gap before a present one (the dragons' are `meleering1` on, crust
 /// nodes 40 to 43); here the rings are in the order their tables are found.
-fn ring_datas(world: &World, tables: Option<&dyn Data>, object: u32) -> Vec<RingData> {
+fn ring_datas(world: &World, tables: &dyn Data, object: u32) -> Vec<RingData> {
     let first = ring_data(world, tables, object);
     let mut out = vec![first];
     let appearance = world.get(object).map_or(0, |o| o.appearance);
-    let Some(data) = tables else {
-        return out;
-    };
+    let data = tables;
     let mut last = RingData { offset: 0.0, ..first };
     for n in 1..=MOST_RINGS {
         let table = TABLE_MELEERING + n;
@@ -851,7 +849,7 @@ pub fn place_covered_by_circle(centre: Vec2, radius: f32, place: usize, point: V
 /// `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`.
 pub fn melee_ring_spot(
     world: &mut World,
-    tables: Option<&dyn Data>,
+    tables: &dyn Data,
     attacker: u32,
     target: u32,
     claim: bool,
@@ -890,7 +888,7 @@ impl RingFit<'_> {
 /// each by [`Ring::find_place`], and the first that gives a place is marked when claiming ([`Ring::take`]).
 pub fn melee_ring_place(
     world: &mut World,
-    tables: Option<&dyn Data>,
+    tables: &dyn Data,
     attacker: u32,
     target: u32,
     claim: bool,
@@ -1166,7 +1164,7 @@ fn mark_near(ring: &mut Ring, walls: &RingWalls<'_>) {
 /// 3. any other has its disabled arc marked from the owner's facing now ([`Ring::mark_disabled_arc`]), then its near-only
 ///    places ([`mark_near`], the walls `walls` gives), then the bodies (`MeleeRing::MarkPerceivedBody` `0x007CC870`) of the
 ///    creatures its owner perceives, every id of its set that is a creature, in ascending id up to the owner's own.
-pub fn refresh_melee_ring(world: &mut World, tables: Option<&dyn Data>, owner: u32, walls: Walls<'_>) {
+pub fn refresh_melee_ring(world: &mut World, tables: &dyn Data, owner: u32, walls: Walls<'_>) {
     build_if_never_built(world, tables, owner);
     if world.get(owner).is_some_and(|o| !o.scene.shown()) {
         update_melee_ring_centre(world, owner); // CALL 0x006AC54C
@@ -1220,7 +1218,7 @@ pub fn refresh_melee_ring(world: &mut World, tables: Option<&dyn Data>, owner: u
 /// (slot 0x9C). The walk stops at the owner's own id (0x006AC908 `CMP ESI, EAX; JZ` out of the loop): an id after it is not
 /// marked. The order is seen: a body marked earlier keeps a place against a later one at the same distance, and keeps a
 /// guard mark the later one would have made.
-fn perceived_bodies(world: &World, tables: Option<&dyn Data>, owner: u32) -> Vec<(u32, Vec3, f32)> {
+fn perceived_bodies(world: &World, tables: &dyn Data, owner: u32) -> Vec<(u32, Vec3, f32)> {
     let mut perceived = world
         .get(owner)
         .map_or_else(Vec::new, |o| o.creature.perception.perceived().collect::<Vec<_>>());
@@ -1273,7 +1271,7 @@ pub fn with_own_stamp_lifted<T>(world: &mut World, attacker: u32, claim: impl Fn
 /// The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0, its own stamp lifted),
 /// each place fitted to its area's walk grid with the attacker's own personal space: the space the melee approach hands the
 /// query (its float 3, read at 0x007AA5FD) is never read. None where the ring has no room.
-pub fn melee_place(world: &mut World, tables: Option<&dyn Data>, attacker: u32, target: u32) -> Option<Vec2> {
+pub fn melee_place(world: &mut World, tables: &dyn Data, attacker: u32, target: u32) -> Option<Vec2> {
     with_own_stamp_lifted(world, attacker, |world| {
         melee_ring_place(world, tables, attacker, target, true, RingFit::WalkGrid).map(Vec3::xy)
     })
@@ -1295,7 +1293,7 @@ pub(crate) fn refresh_bodies(f: &mut crate::scripting::commands::Functions<'_>, 
         if crate::frame::turn_of(f.game.world, owner).is_some_and(|t| t.statue_block) {
             crate::game::combat::melee_ring::refresh_melee_ring(
                 f.game.world,
-                f.game.tables,
+                f.game.tables(),
                 owner,
                 Walls::Given(walls),
             );
@@ -1364,7 +1362,7 @@ impl Stall {
 
 /// `InMeleeReach` (slot 33, `0x006A3D00`): the centres at most both personal spaces and 1.2 m
 /// apart, and the attacker `WithinBand` (1.2 m, least 0) of the place in x and y alone.
-pub fn in_melee_reach(world: &World, tables: Option<&dyn Data>, attacker: u32, target: u32, place: Vec2) -> bool {
+pub fn in_melee_reach(world: &World, tables: &dyn Data, attacker: u32, target: u32, place: Vec2) -> bool {
     let (Some(a), Some(t)) = (world.get(attacker), world.get(target)) else {
         return false;
     };
@@ -1377,7 +1375,7 @@ pub fn in_melee_reach(world: &World, tables: Option<&dyn Data>, attacker: u32, t
 /// 0x0066CB54..0x0066CB61), as [`update_melee_ring_centre`] last made it; none for an object that is not a creature (the
 /// `JZ` at 0x0066CB2C) or an index not below the ring count, compared unsigned (the `JNC` at 0x0066CB4C), the script's
 /// (0, 0, 0).
-pub fn ring_centre(world: &mut World, tables: Option<&dyn Data>, creature: u32, ring: i32) -> Option<Vec3> {
+pub fn ring_centre(world: &mut World, tables: &dyn Data, creature: u32, ring: i32) -> Option<Vec3> {
     build_if_never_built(world, tables, creature);
     rings_of(world, creature)?
         .rings

@@ -36,21 +36,10 @@ impl CombatAnimPicker {
     /// The animation `attacker`'s swing plays for its merged `result` and the `hands` that struck
     /// (`CombatAnimTable::PickNonRepeating` 0x00A3AFE0, called by `CSSubActionHandler::Swing` at 0x007A8A2D): a row of the
     /// table for that key, never the attacker's last for the same key where the key has more than one row. The draws are
-    /// the C runtime's `rand()`, `random`'s shared stream. With no tables at hand nothing fits and the table's row 0
-    /// answers, as for any key with no rows.
-    pub fn pick(
-        &mut self,
-        data: Option<&dyn Data>,
-        attacker: u32,
-        result: i32,
-        hands: u8,
-        random: &mut Randoms,
-    ) -> i32 {
-        let unread = CombatAnimTable::default();
-        let table = match data {
-            Some(data) => &*self.table.get_or_insert_with(|| CombatAnimTable::load(data)),
-            None => self.table.as_ref().unwrap_or(&unread),
-        };
+    /// the C runtime's `rand()`, `random`'s shared stream. The table is read once, at the first pick; where the tables give it
+    /// no rows nothing fits and row 0 answers, as for any key with no rows.
+    pub fn pick(&mut self, data: &dyn Data, attacker: u32, result: i32, hands: u8, random: &mut Randoms) -> i32 {
+        let table = &*self.table.get_or_insert_with(|| CombatAnimTable::load(data));
         self.last
             .entry(attacker)
             .or_default()

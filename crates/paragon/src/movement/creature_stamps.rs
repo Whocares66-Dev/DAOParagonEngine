@@ -85,7 +85,7 @@ pub fn sync(
         }
         seen.insert(id);
         let row = *rows.entry(o.appearance).or_insert_with(|| Row {
-            personal_space: paragon_core::game::combat::attack::reach::per_space_of(Some(&data), o.appearance),
+            personal_space: paragon_core::game::combat::attack::reach::per_space_of(&data, o.appearance),
             decay: data.decay_behaviour(o.appearance).unwrap_or(0),
         });
         let position = Vec2::new(o.position.x, o.position.y);

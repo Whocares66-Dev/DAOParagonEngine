@@ -53,7 +53,8 @@ pub(in crate::game::carry_out) fn start_conversation_start(
     let (Some(listener), Some(speaker)) = (world.get(target), world.get(object)) else {
         return vec![talk];
     };
-    let personal_space = crate::game::combat::attack::reach::per_space_of(data, speaker.appearance);
+    let personal_space =
+        crate::game::combat::attack::reach::per_space_of(data.unwrap_or(&crate::game::NoTables), speaker.appearance);
     let approach = crate::game::carry_out::talk_approach(
         listener.interaction_radius,
         personal_space,

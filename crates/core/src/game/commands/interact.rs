@@ -431,7 +431,8 @@ pub fn begin(
         .then(|| data.and_then(|d| sync_placement(d, id)))
         .flatten()
         .map(|r| (r, p.position, p.orientation));
-    let per_space = crate::game::combat::attack::reach::per_space_of(data, me.appearance);
+    let per_space =
+        crate::game::combat::attack::reach::per_space_of(data.unwrap_or(&crate::game::NoTables), me.appearance);
     let choice = reposition(command.flag(FLAG_SKIP), row, me.position, per_space);
     Ok((partner, plan_start(choice, p.position)))
 }

@@ -3826,7 +3826,7 @@ fn tracking_member(w: &mut World, c: u32) -> u32 {
     );
     o.properties.store(HEALTH, crate::world::properties::BASE, 50.0);
     o.properties.store(HEALTH, crate::world::properties::CURRENT, 50.0);
-    crate::game::combat::perception::refresh_survival(w, None);
+    crate::game::combat::perception::refresh_survival(w, &crate::game::NoTables);
     assert_eq!(w.survival.rank, 3);
     m
 }

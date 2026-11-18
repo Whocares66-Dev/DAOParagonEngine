@@ -316,7 +316,8 @@ pub(super) fn walk_part<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     let w = host.parts().1;
     if cx.f.game.world.game_mode_controller.mode() == crate::gui::GameMode::Dialog && w.path.get(w.next).is_some() {
         let appearance = cx.f.game.world.get(object).map_or(0, |o| o.appearance);
-        let space = crate::game::combat::attack::reach::per_space_of(cx.ctx.data, appearance);
+        let space =
+            crate::game::combat::attack::reach::per_space_of(cx.ctx.data.unwrap_or(&crate::game::NoTables), appearance);
         let forward = host.forward();
         let c = host.parts().0;
         if cx.f.game.world.keep_out.keep_walker_out_of_conversation(

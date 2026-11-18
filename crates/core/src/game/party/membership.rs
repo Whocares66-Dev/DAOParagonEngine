@@ -514,7 +514,7 @@ impl Functions<'_> {
             self.set_active(o, true);
         }
         self.game.world.band_pass_due = true;
-        crate::game::combat::perception::refresh_survival(self.game.world, self.game.tables);
+        crate::game::combat::perception::refresh_survival(self.game.world, self.game.tables());
     }
 
     /// A creature joining the active party takes the party's group (`CCParty::Add` 0x00637560 calls the creature's
@@ -624,7 +624,7 @@ fn remove(world: &mut World, data: Option<&dyn Data>, o: u32, why: Leaving) -> b
         }
     }
     crate::game::party::selection::take_out(world, o);
-    crate::game::combat::perception::refresh_survival(world, data);
+    crate::game::combat::perception::refresh_survival(world, data.unwrap_or(&crate::game::NoTables));
     true
 }
 

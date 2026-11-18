@@ -153,7 +153,7 @@ pub const MODE_NO_INSTANCE: i32 = -1;
 /// [`crate::game::combat::ability::find_instance`]) finds in the stats' `CreatureAbilities` (+0x1B4,
 /// [`crate::interface::quickbar::has_party_data`](crate::gui::quickbar::has_party_data)); [`MODE_NO_INSTANCE`] without them or without the instance. The order
 /// (`PerformAbilityMessage` 0x00711B50) takes a mode as on where this is 1 (0x00711CD3).
-pub fn is_mode_on(world: &World, data: Option<&dyn Data>, who: u32, ability: i32) -> i32 {
+pub fn is_mode_on(world: &World, data: &dyn Data, who: u32, ability: i32) -> i32 {
     if !quickbar::has_party_data(world, who) || !crate::game::combat::ability::find_instance(world, data, who, ability)
     {
         return MODE_NO_INSTANCE;
@@ -169,7 +169,7 @@ pub const MODE_ON: i32 = 1;
 
 /// Whether the order to use an ability (`PerformAbilityMessage` 0x00711B50) takes it as a mode the caster has on:
 /// [`is_mode_on`] is [`MODE_ON`] (0x00711CD3), so neither an off Status, INT_MIN, nor [`MODE_NO_INSTANCE`] is.
-pub fn order_sees_mode_on(world: &World, data: Option<&dyn Data>, who: u32, ability: i32) -> bool {
+pub fn order_sees_mode_on(world: &World, data: &dyn Data, who: u32, ability: i32) -> bool {
     is_mode_on(world, data, who, ability) == MODE_ON
 }
 
@@ -188,7 +188,7 @@ pub(crate) fn switch_modal_off(game: &mut Game<'_>, creature: u32, ability: i32)
     // After the event: the blend tree off, queued when the creature has no command under way (0x0073C600 answering 0,
     // 0x006B9A75: a command queued and not begun is not counted), else applied at once.
     let queued = commands::current_command_type(game.world, creature) == 0;
-    if let Some(tree) = blend_tree(game.tables, ability) {
+    if let Some(tree) = blend_tree(game.tables(), ability) {
         if queued {
             queue_blend_tree(game, creature, tree, false, false);
         } else if let Some(o) = game.world.get_mut(creature) {
@@ -198,9 +198,9 @@ pub(crate) fn switch_modal_off(game: &mut Game<'_>, creature: u32, ability: i32)
 }
 
 /// An ability's abi_base `BlendTree`, none where empty.
-fn blend_tree(tables: Option<&dyn Data>, ability: i32) -> Option<String> {
+fn blend_tree(tables: &dyn Data, ability: i32) -> Option<String> {
     tables
-        .and_then(|d| d.m2da_string(TABLE_ABILITIES, BLEND_TREE, ability, ""))
+        .m2da_string(TABLE_ABILITIES, BLEND_TREE, ability, "")
         .filter(|t| !t.is_empty())
 }
 
@@ -216,11 +216,11 @@ pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: b
     if game.world.get(creature).is_none() {
         return;
     }
-    let tree = blend_tree(game.tables, ability);
-    let hands_allow = held_items_allow_tree(game.world, game.tables, creature);
+    let tree = blend_tree(game.tables(), ability);
+    let hands_allow = held_items_allow_tree(game.world, game.tables(), creature);
     // SetAbilityGuiAttribute's gates (0x00719A48, 0x00719A58): the stats' CreatureAbilities and the ability's instance.
     let has_party_data = quickbar::has_party_data(game.world, creature);
-    let found = crate::game::combat::ability::find_instance(game.world, game.tables, creature, ability);
+    let found = crate::game::combat::ability::find_instance(game.world, game.tables(), creature, ability);
     let Some(o) = game.world.get_mut(creature) else {
         return;
     };
@@ -252,7 +252,7 @@ pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: b
 /// Whether the hands let a mode's blend tree play (0x0071DA90's `ok`): each hand counts as 1, an empty one too, and a
 /// held item's base item (+0x464) gives its bitm_base column 0x074DC804 where the row has one; the tree plays when
 /// either hand reads 1. Only two items whose values are both other than 1 forbid it.
-fn held_items_allow_tree(world: &World, tables: Option<&dyn Data>, creature: u32) -> bool {
+fn held_items_allow_tree(world: &World, tables: &dyn Data, creature: u32) -> bool {
     let Some(o) = world.get(creature) else {
         return true;
     };
@@ -260,7 +260,7 @@ fn held_items_allow_tree(world: &World, tables: Option<&dyn Data>, creature: u32
         o.equipped
             .get(slot)
             .and_then(|&i| world.get(i).and_then(|i| i.item.as_ref()))
-            .and_then(|i| tables.and_then(|d| d.m2da_int_hashed(TABLE_ITEMS, ITEM_ALLOWS_TREE, i.base_item)))
+            .and_then(|i| tables.m2da_int_hashed(TABLE_ITEMS, ITEM_ALLOWS_TREE, i.base_item))
             .unwrap_or(1)
     };
     hand(&crate::game::items::SLOT_MAIN) == 1 || hand(&crate::game::items::SLOT_OFFHAND) == 1
@@ -310,8 +310,8 @@ pub(crate) fn check_modal_abilities(
     if !game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
         return;
     }
-    let data = game.tables;
-    let int = |column: &str, id: i32| data.and_then(|d| d.m2da_int(TABLE_ABILITIES, column, id, ""));
+    let data = game.tables();
+    let int = |column: &str, id: i32| data.m2da_int(TABLE_ABILITIES, column, id, "");
     let group = if ability != 0 {
         int("Condition_Group", ability).unwrap_or(0)
     } else {
@@ -365,13 +365,13 @@ pub(crate) fn queued_ability_check(game: &mut Game<'_>, creature: u32, ability: 
 pub fn queue_player_command_now(
     world: &mut World,
     scripts: &mut dyn crate::scripting::events::Scripts,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     object: u32,
     command: crate::game::commands::CommandData,
 ) -> (bool, Vec<String>) {
     let mut f = delivery::functions(world);
     f.game.scripts = Some(scripts);
-    f.game.tables = data;
+    f.game.tables = Some(data);
     let queued = queue::queue_player_command(&mut f, object, command, false);
     (queued, f.game.take_printed())
 }
@@ -382,7 +382,7 @@ pub fn queue_player_command_now(
 pub fn order_modal_off(
     world: &mut World,
     scripts: &mut dyn crate::scripting::events::Scripts,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     creature: u32,
     ability: i32,
 ) -> (bool, Vec<String>) {
@@ -391,7 +391,7 @@ pub fn order_modal_off(
     }
     let mut f = delivery::functions(world);
     f.game.scripts = Some(scripts);
-    f.game.tables = data;
+    f.game.tables = Some(data);
     switch_modal_off(&mut f.game, creature, ability);
     (true, f.game.take_printed())
 }

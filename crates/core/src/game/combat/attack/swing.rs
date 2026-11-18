@@ -113,7 +113,7 @@ const MOST_ELEVATION: f32 = 60.0;
 pub fn attack_pending(game: &mut Game<'_>, attacker: u32, target: u32, ranged: bool) -> Result<Swing, i32> {
     // ShotPending: 0x007A64ED and 0x007A6502 `JZ 0x007a6677` (`MOV EAX, 0xfffffffd`, -3) for an attacker gone or dead, its
     // 0x007A6510 `TEST AL, 0x4` as the swing's.
-    if let Some(failure) = swing_run_failure(game.world, game.tables, attacker) {
+    if let Some(failure) = swing_run_failure(game.world, game.tables(), attacker) {
         return Err(if ranged && failure == FAILED {
             NO_SHOOTER
         } else {
@@ -182,7 +182,7 @@ pub fn attack_pending(game: &mut Game<'_>, attacker: u32, target: u32, ranged: b
 /// flag 0 (0x007A8867) sends a later run to the wait: −1 for an attacker that is no creature (0x007A880B) or is dead (slot
 /// 0x1D0, 0x007A8820), −8 where its effects' flags have bit 4 (`GetEffectsFlags` 0x00A64740, 0x007A8830). So a swing whose
 /// attacker dies or is disabled mid-clip ends at once, its blows not yet struck never landing.
-pub fn swing_run_failure(world: &World, tables: Option<&dyn Data>, attacker: u32) -> Option<i32> {
+pub fn swing_run_failure(world: &World, tables: &dyn Data, attacker: u32) -> Option<i32> {
     // 0x007A8809 `TEST EDI, EDI` / 0x007A8820 `CMP EAX, 0x1 (IsDead); JZ 0x007a8965` (`OR EAX, 0xffffffff`).
     if world
         .get(attacker)
@@ -192,7 +192,7 @@ pub fn swing_run_failure(world: &World, tables: Option<&dyn Data>, attacker: u32
         return Some(FAILED);
     }
     // 0x007A882E `TEST AL, 0x4` on `GetEffectsFlags`, 0x007A8830 `JZ`, else `MOV EAX, 0xfffffff8`.
-    (queries::effects_flags(world, tables, attacker) & FLAG_SWING_DISABLED != 0)
+    (queries::effects_flags(world, Some(tables), attacker) & FLAG_SWING_DISABLED != 0)
         .then_some(crate::game::combat::ability::DISABLED)
 }
 
@@ -290,7 +290,7 @@ pub const LUNGE_MS: i32 = 500;
 /// 0x007A8B1F). Answers the place lunged to.
 pub fn swing_lunge(
     world: &mut World,
-    tables: Option<&dyn Data>,
+    tables: &dyn Data,
     attacker: u32,
     target: u32,
     fits: crate::game::combat::melee_ring::RingFit<'_>,
@@ -327,7 +327,7 @@ pub fn swing_lunge(
     }
     // StartRootMotionLunge 0x006A3C5F `CALL GetEffectsFlags`, 0x006A3C64 `TEST AL, 0x1; JNZ 0x006a3ca8` (nothing set); else
     // 0x006A3C86 `MOV byte [EAX + 0xea], 0x1`, 0x006A3C90 the target at +0xD0, 0x006A3C97 +0xE8 = 1, 0x006A3C9E +0xE4 = 0x1f4.
-    if queries::effects_flags(world, tables, attacker) & FLAG_MOVEMENT_DISABLED != 0 {
+    if queries::effects_flags(world, Some(tables), attacker) & FLAG_MOVEMENT_DISABLED != 0 {
         return Ok(None);
     }
     if let Some(o) = world.get_mut(attacker) {
@@ -341,8 +341,8 @@ pub fn swing_lunge(
 pub const FLAG_MOVEMENT_DISABLED: i32 = 1;
 
 /// Whether the creature's effects forbid its own movement ([`FLAG_MOVEMENT_DISABLED`]).
-pub fn movement_disabled(world: &World, tables: Option<&dyn Data>, object: u32) -> bool {
-    queries::effects_flags(world, tables, object) & FLAG_MOVEMENT_DISABLED != 0
+pub fn movement_disabled(world: &World, tables: &dyn Data, object: u32) -> bool {
+    queries::effects_flags(world, Some(tables), object) & FLAG_MOVEMENT_DISABLED != 0
 }
 
 /// `CSSubActionHandler::AttackPrepare`'s turn-attack branch (0x007A6150 at 0x007A62C4, read 2026-11-06): a melee attacker whose
@@ -350,8 +350,8 @@ pub fn movement_disabled(world: &World, tables: Option<&dyn Data>, object: u32) 
 /// its place) lies between 45 and 135 degrees off its facing, both ends taken (|angle - 90| <= 45: the x87 compare's `<` and
 /// `==` read together, DAOLib 2920c1d), attacks with the side turn ([`attack_pending_turn`](crate::game::combat::attack::turn_toward::attack_pending_turn), sub-action 13) in place of the turn
 /// to face and the swing (39 and 1).
-pub fn turn_attack_wanted(world: &World, tables: Option<&dyn Data>, attacker: u32, target: u32) -> bool {
-    let (Some(a), Some(data)) = (world.get(attacker), tables) else {
+pub fn turn_attack_wanted(world: &World, tables: &dyn Data, attacker: u32, target: u32) -> bool {
+    let (Some(a), data) = (world.get(attacker), tables) else {
         return false;
     };
     // 0x007A62C4 `CALL GetAppearanceHasTurnAttacks`, 0x007A62CB `JZ 0x007a6348` (the turn and the swing).
@@ -378,7 +378,7 @@ fn elevation(from: Vec3, to: Vec3) -> f32 {
 /// normalized (0x00451A30): `Vector::Elevation` (0x004EE5A0) is atan2(z, h) × 57.29582595825195 (the double at
 /// 0x00AF0E50), its FABS compared with 60; more fails.
 fn swing_may_strike(game: &mut Game<'_>, attacker: u32, target: u32) -> bool {
-    if !reach::in_striking_reach(game.world, game.tables, attacker, target) {
+    if !reach::in_striking_reach(game.world, game.tables(), attacker, target) {
         return false;
     }
     let (Some(a), Some(t)) = (game.world.get(attacker), game.world.get(target)) else {
@@ -391,8 +391,8 @@ fn swing_may_strike(game: &mut Game<'_>, attacker: u32, target: u32) -> bool {
     let Some(ray) = line_of_sight::attack_sight_ray(game, attacker, target) else {
         return false;
     };
-    game.tables
-        .and_then(|d| d.attack_line_of_sight(ray.from, ray.to, target, ray.end, ray.mask))
+    game.tables()
+        .attack_line_of_sight(ray.from, ray.to, target, ray.end, ray.mask)
         .unwrap_or(true)
 }
 

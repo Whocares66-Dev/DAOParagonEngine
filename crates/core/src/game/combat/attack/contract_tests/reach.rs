@@ -50,7 +50,11 @@ fn a_creatures_personal_space_is_its_appearances_per_space() {
         ("no tables", None, 5, APPEARANCE_RADIUS),
     ];
     for (case, data, appearance, space) in cases {
-        assert_eq!(per_space_of(data, appearance), space, "{case}");
+        assert_eq!(
+            per_space_of(data.unwrap_or(&crate::game::NoTables), appearance),
+            space,
+            "{case}"
+        );
     }
     // Each creature reads its own row.
     let (mut w, area) = world();
@@ -60,8 +64,8 @@ fn a_creatures_personal_space_is_its_appearances_per_space() {
     f.game.tables = Some(&SPACES);
     assert_eq!(
         [
-            per_space(f.game.world, f.game.tables, wide),
-            per_space(f.game.world, f.game.tables, plain)
+            per_space(f.game.world, f.game.tables(), wide),
+            per_space(f.game.world, f.game.tables(), plain)
         ],
         [0.45, APPEARANCE_RADIUS]
     );
@@ -106,7 +110,7 @@ fn two_objects_spaces_are_their_creatures_personal_spaces_summed() {
     cases.push(("one placeable twice", others[2], others[2], 0.0));
     for (case, first, second, sum) in cases {
         assert!(
-            (ranged_spaces(f.game.world, f.game.tables, first, second) - sum).abs() < TOLERANCE,
+            (ranged_spaces(f.game.world, f.game.tables(), first, second) - sum).abs() < TOLERANCE,
             "{case}"
         );
     }
@@ -128,26 +132,26 @@ fn a_melee_reach_is_both_spaces_and_1_2_m() {
     let mut f = crate::scripting::delivery::functions(&mut w);
     // (case, tables, attacker, target, the reach)
     assert!(
-        (reach(f.game.world, f.game.tables, a, t) - (2.0 * APPEARANCE_RADIUS + MELEE_REACH)).abs() < TOLERANCE,
+        (reach(f.game.world, f.game.tables(), a, t) - (2.0 * APPEARANCE_RADIUS + MELEE_REACH)).abs() < TOLERANCE,
         "no tables"
     );
     f.game.tables = Some(&Appearances);
     assert!(
-        (reach(f.game.world, f.game.tables, a, t) - (0.35 + 0.7 + MELEE_REACH)).abs() < TOLERANCE,
+        (reach(f.game.world, f.game.tables(), a, t) - (0.35 + 0.7 + MELEE_REACH)).abs() < TOLERANCE,
         "a human at a giant spider"
     );
     f.game.tables = Some(&WOLVES);
     assert!(
-        (reach(f.game.world, f.game.tables, a, chest) - (0.35 + MELEE_REACH)).abs() < TOLERANCE,
+        (reach(f.game.world, f.game.tables(), a, chest) - (0.35 + MELEE_REACH)).abs() < TOLERANCE,
         "at a placeable"
     );
     f.game.world.get_mut(t).unwrap().appearance = WOLF;
     assert!(
-        (reach(f.game.world, f.game.tables, a, t) - (0.35 + 0.45 + MELEE_REACH)).abs() < TOLERANCE,
+        (reach(f.game.world, f.game.tables(), a, t) - (0.35 + 0.45 + MELEE_REACH)).abs() < TOLERANCE,
         "at a wolf"
     );
     assert!(
-        (reach(f.game.world, f.game.tables, chest, t) - (0.45 + MELEE_REACH)).abs() < TOLERANCE,
+        (reach(f.game.world, f.game.tables(), chest, t) - (0.45 + MELEE_REACH)).abs() < TOLERANCE,
         "a placeable's"
     );
 }
@@ -190,7 +194,11 @@ fn a_swings_striking_reach_is_the_melee_reach_and_a_metre_on_the_ground() {
         o.position = at;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&WIDE);
-        assert_eq!(in_striking_reach(f.game.world, f.game.tables, a, t), expected, "{case}");
+        assert_eq!(
+            in_striking_reach(f.game.world, f.game.tables(), a, t),
+            expected,
+            "{case}"
+        );
     }
     // The attacker's own space counts as the target's does.
     let (mut w, _, a, t) = scripted(HIT, 0);
@@ -200,7 +208,7 @@ fn a_swings_striking_reach_is_the_melee_reach_and_a_metre_on_the_ground() {
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&WIDE);
     assert!(
-        in_striking_reach(f.game.world, f.game.tables, a, t),
+        in_striking_reach(f.game.world, f.game.tables(), a, t),
         "a wolf's own space"
     );
     // A target that is no creature is in reach however far.
@@ -215,13 +223,19 @@ fn a_swings_striking_reach_is_the_melee_reach_and_a_metre_on_the_ground() {
     assert!(
         others
             .iter()
-            .all(|&o| in_striking_reach(f.game.world, f.game.tables, a, o))
+            .all(|&o| in_striking_reach(f.game.world, f.game.tables(), a, o))
     );
     // A wider band than the melee reach: 2.0 m out is within striking reach and out of InMeleeReach.
     let (mut w, _, a, t) = scripted(HIT, 0);
     let f = human_spaces(&mut w);
-    assert!(in_striking_reach(f.game.world, f.game.tables, a, t));
-    assert!(!in_melee_reach(f.game.world, f.game.tables, a, t, Vec2::new(2.0, 0.0)));
+    assert!(in_striking_reach(f.game.world, f.game.tables(), a, t));
+    assert!(!in_melee_reach(
+        f.game.world,
+        f.game.tables(),
+        a,
+        t,
+        Vec2::new(2.0, 0.0)
+    ));
 }
 
 /// When a swing asks its striking reach of a creature with melee rings, the attack command shall immediately measure to
@@ -250,8 +264,12 @@ fn a_swings_striking_reach_is_measured_to_the_rings_centre() {
         let mut f = crate::scripting::delivery::functions(&mut w);
         let data: &dyn crate::world::game::Data = if all_closed { &closed } else { &WOLVES };
         f.game.tables = Some(data);
-        create_melee_rings(f.game.world, f.game.tables, t);
-        assert_eq!(in_striking_reach(f.game.world, f.game.tables, a, t), expected, "{case}");
+        create_melee_rings(f.game.world, f.game.tables(), t);
+        assert_eq!(
+            in_striking_reach(f.game.world, f.game.tables(), a, t),
+            expected,
+            "{case}"
+        );
     }
 }
 
@@ -274,7 +292,7 @@ fn a_ranged_reach_is_a_band_on_the_ground() {
         w.get_mut(t).unwrap().position = at;
         let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
-            in_ranged_reach(f.game.world, f.game.tables, a, t, RANGE),
+            in_ranged_reach(f.game.world, f.game.tables(), a, t, RANGE),
             expected,
             "{case}"
         );
@@ -289,8 +307,8 @@ fn a_ranged_reach_is_a_band_on_the_ground() {
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&WOLVES);
     assert!(
-        in_ranged_reach(f.game.world, f.game.tables, lever, t, 10.0)
-            && in_ranged_reach(f.game.world, f.game.tables, t, lever, 10.0)
+        in_ranged_reach(f.game.world, f.game.tables(), lever, t, 10.0)
+            && in_ranged_reach(f.game.world, f.game.tables(), t, lever, 10.0)
     );
 }
 

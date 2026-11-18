@@ -163,7 +163,8 @@ pub fn rebuild_movie_quick_slots(f: &mut Functions<'_>, o: u32) {
         let (ability, tag, has_resref) = (s.ability, s.tag.clone(), !s.template.is_empty());
         // 0x0062E72D, 0x0062E735: a record with an ability; `FindInstance` at 0x0062E740.
         if ability == 0
-            || crate::game::combat::ability::find_instance_for(f.game.world, f.game.tables, o, ability, &tag).is_some()
+            || crate::game::combat::ability::find_instance_for(f.game.world, f.game.tables(), o, ability, &tag)
+                .is_some()
         {
             continue;
         }

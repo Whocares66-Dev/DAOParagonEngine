@@ -78,7 +78,7 @@ pub fn on_model_loaded(f: &mut Functions<'_>, creature: u32, mode: i32) {
     }
     match mode {
         MODEL_LOADED => {
-            crate::game::combat::melee_ring::create_melee_rings(f.game.world, f.game.tables, creature); // CALL 0x006AC2A0 at 0x006C058E
+            crate::game::combat::melee_ring::create_melee_rings(f.game.world, f.game.tables(), creature); // CALL 0x006AC2A0 at 0x006C058E
             let world = &mut *f.game.world;
             let Some(o) = world.get_mut(creature) else { return };
             recheck_instant(o, false); // CALL 0x006A8580 at 0x006C061C

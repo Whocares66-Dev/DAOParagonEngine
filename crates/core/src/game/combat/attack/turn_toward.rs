@@ -21,8 +21,8 @@ pub(crate) const FLAG_TURN_DISABLED: i32 = 2;
 pub const TURN_DISABLED: i32 = crate::game::combat::ability::DISABLED;
 
 /// Whether the creature's effects forbid its turn to face (`TurnToward`, asked only when the angle is over a degree).
-pub fn turn_disabled(world: &mut World, tables: Option<&dyn Data>, object: u32) -> bool {
-    queries::effects_flags(world, tables, object) & FLAG_TURN_DISABLED != 0
+pub fn turn_disabled(world: &mut World, tables: &dyn Data, object: u32) -> bool {
+    queries::effects_flags(world, Some(tables), object) & FLAG_TURN_DISABLED != 0
 }
 
 /// The angle within which `CSSubActionHandler::TurnToward` (0x007A51F0) is done, degrees: the float 1.0 at 0x00B596AC, read at
@@ -53,7 +53,7 @@ pub enum TurnRun {
 /// (0x007A52F5 not taken, 0x007A5301: `TURN_DISABLED`) on every run, else it turns on, as does an angle that is not a number
 /// (the jump at 0x007A52F5 taken on unordered, the effects not asked). The run's turn step itself (0x007A534E,
 /// a creature not drawn) is the host's.
-pub fn turn_toward_run(world: &mut World, tables: Option<&dyn Data>, object: u32, way: Vec3, facing: f32) -> TurnRun {
+pub fn turn_toward_run(world: &mut World, tables: &dyn Data, object: u32, way: Vec3, facing: f32) -> TurnRun {
     // 0x007A521F `FCOMP float [0x00b21168]`: the squared length below it.
     if way.length_squared() < TURN_NO_WAY_SQUARED {
         return TurnRun::Done;
@@ -146,7 +146,7 @@ pub fn attack_pending_turn(game: &mut Game<'_>, owner: u32, target: u32) -> Resu
     if game.world.get(owner).is_none_or(|o| o.kind != ObjectType::Creature) {
         return Err(-3);
     }
-    let flags = queries::effects_flags(game.world, game.tables, owner);
+    let flags = queries::effects_flags(game.world, Some(game.tables()), owner);
     if flags & (FLAG_SWING_DISABLED | FLAG_TURN_DISABLED) != 0 {
         return Err(crate::game::combat::ability::DISABLED);
     }

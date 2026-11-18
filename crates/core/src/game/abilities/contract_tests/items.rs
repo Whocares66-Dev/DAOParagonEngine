@@ -287,7 +287,7 @@ fn an_item_abilitys_impact_releases_the_casters_reservation() {
         );
         assert!(rule_with(&mut w, &item_rows(), |f| animation_impact(
             f.game.world,
-            f.game.tables,
+            f.game.tables(),
             hero,
             ""
         )));
@@ -446,7 +446,7 @@ fn an_abilitys_item_is_found_among_the_instances_of_its_type() {
             item_instance(&mut w, c, ability, tag, item);
         }
         let found = rule_with(&mut w, &by_type(), |f| {
-            get_ability_gui_info(f.game.world, f.game.tables, c, ability, row.tag)
+            get_ability_gui_info(f.game.world, f.game.tables(), c, ability, row.tag)
         });
         assert_eq!(found, row.found, "{}", row.case);
     }

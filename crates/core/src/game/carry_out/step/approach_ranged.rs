@@ -202,7 +202,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     host.parts().0.approach_timer = step.timeout.map(|t| Approach::new(now, Some(t)));
     // Away from a creature (0x007A5450): a point `away` from the target, straight to walk, none else.
     let flee = approach::asks_away_goal(step.away)
-        .then(|| crate::game::combat::attack::reach::per_space(cx.f.game.world, cx.f.game.tables, object));
+        .then(|| crate::game::combat::attack::reach::per_space(cx.f.game.world, cx.f.game.tables(), object));
     if crate::game::carry_out::approach_searches(flee.is_some(), here.xy(), there, range, least) {
         step.seen = Some(there);
         step.walk.searching = Some(Searching::new(Search::First, there.extend(0.0), (range, least)));

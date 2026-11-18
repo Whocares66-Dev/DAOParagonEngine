@@ -1480,10 +1480,10 @@ mod animation_tests {
             let mut f = crate::scripting::delivery::functions(&mut w);
             f.game.tables = Some(&NO_TABLES);
             let stand_off =
-                ranged_spaces(f.game.world, f.game.tables, attacker, victim) + crate::game::sync::DEATHBLOW_STAND_OFF;
+                ranged_spaces(f.game.world, f.game.tables(), attacker, victim) + crate::game::sync::DEATHBLOW_STAND_OFF;
             let placed = crate::game::combat::deathblow::deathblow_bind(
                 f.game.world,
-                f.game.tables,
+                f.game.tables(),
                 attacker,
                 victim,
                 0,
@@ -1558,7 +1558,15 @@ mod animation_tests {
         fn a_living_attacker_with_its_manual_placement_set_is_placed_plainly() {
             let (mut w, attacker, victim) = deathblow_pair();
             assert!(!crate::ai::movement::plain_placed(&mut w, Some(&NO_TABLES), attacker));
-            crate::game::combat::deathblow::deathblow_bind(&mut w, None, attacker, victim, 0, Some(1), Some(1));
+            crate::game::combat::deathblow::deathblow_bind(
+                &mut w,
+                &crate::game::NoTables,
+                attacker,
+                victim,
+                0,
+                Some(1),
+                Some(1),
+            );
             assert!(crate::ai::movement::plain_placed(&mut w, Some(&NO_TABLES), attacker));
         }
     }

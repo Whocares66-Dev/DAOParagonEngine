@@ -147,7 +147,7 @@ impl Functions<'_> {
                 self.game.world.get(o).is_some()
                     && crate::game::combat::attack::deathblow_start::combat_humanoid(
                         self.game.world,
-                        self.game.tables,
+                        self.game.tables(),
                         o,
                     ),
             )

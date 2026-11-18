@@ -110,7 +110,10 @@ fn of_type(ability_type: i32) -> crate::test_support::TableRows {
 /// The caster's record put as `record`, one ability-impact event of `text`: the event queued to the caster.
 fn impact(w: &mut World, data: Option<&dyn Data>, caster: u32, record: CastRecord, text: &str) -> Queued {
     w.get_mut(caster).unwrap().creature.cast = record;
-    assert!(animation_impact(w, data, caster, text), "raised");
+    assert!(
+        animation_impact(w, data.unwrap_or(&crate::game::NoTables), caster, text),
+        "raised"
+    );
     let (to, q) = w.next_due_to().unwrap();
     assert_eq!(to, caster);
     q
@@ -276,7 +279,7 @@ fn a_cast_impacts_object_1_is_the_item_only_for_an_item_ability() {
         );
         queue_ability_cast_impact(
             &mut w,
-            data,
+            data.unwrap_or(&crate::game::NoTables),
             caster,
             caster,
             &filled(target),
@@ -312,13 +315,13 @@ fn each_ability_impact_counts_on_from_the_record() {
         (4, 5),
         "from the counter as it stood"
     );
-    assert!(animation_impact(&mut w, None, caster, ""));
+    assert!(animation_impact(&mut w, &crate::game::NoTables, caster, ""));
     assert_eq!(w.next_due_to().unwrap().1.event.ints[2], 5);
     reset_cast_record(&mut w, caster);
     effect_shown(&mut w, caster, ARCANE_BOLT, target);
     let counted: Vec<i32> = (0..3)
         .map(|_| {
-            assert!(animation_impact(&mut w, None, caster, ""));
+            assert!(animation_impact(&mut w, &crate::game::NoTables, caster, ""));
             w.next_due_to().unwrap().1.event.ints[2]
         })
         .collect();
@@ -341,7 +344,10 @@ fn an_ability_impact_of_a_record_with_no_ability_raises_nothing() {
         ("the reset", CastRecord::RESET),
     ] {
         w.get_mut(caster).unwrap().creature.cast = record;
-        assert!(!animation_impact(&mut w, None, caster, "|PlayHit"), "{case}");
+        assert!(
+            !animation_impact(&mut w, &crate::game::NoTables, caster, "|PlayHit"),
+            "{case}"
+        );
         assert!(w.next_due_to().is_none(), "{case}");
         assert_eq!(w.get(caster).unwrap().creature.cast, record, "{case}");
     }
@@ -356,7 +362,7 @@ fn an_ability_impact_is_queued_not_run() {
     effect_shown(&mut w, caster, ARCANE_BOLT, target);
     while w.next_due_to().is_some() {}
     w.set_held(true);
-    assert!(animation_impact(&mut w, None, caster, ""));
+    assert!(animation_impact(&mut w, &crate::game::NoTables, caster, ""));
     assert!(w.next_due_to().is_none(), "held: the impact waits");
     w.set_held(false);
     assert_eq!(
@@ -426,7 +432,7 @@ fn an_effect_clip_raises_numbered_impacts() {
     effect_shown(&mut w, caster, OVERWHELM, victim);
     // The enter clip's six events: 0.00, 0.60 with no string, 1.43 and 1.90 '|PlayHit', 2.53 and 3.13 none.
     for text in ["", "", "|PlayHit", "|PlayHit", "", ""] {
-        assert!(animation_impact(&mut w, None, caster, text));
+        assert!(animation_impact(&mut w, &crate::game::NoTables, caster, text));
     }
     let mut seen = Vec::new();
     while let Some((to, q)) = w.next_due_to() {
@@ -449,7 +455,7 @@ fn an_effect_clip_raises_numbered_impacts() {
     assert_eq!(seen, counted);
     reset_cast_record(&mut w, caster);
     assert!(
-        !animation_impact(&mut w, None, caster, ""),
+        !animation_impact(&mut w, &crate::game::NoTables, caster, ""),
         "the next end's reset: no ability until the next effect"
     );
 }
@@ -466,7 +472,7 @@ fn a_cast_clips_impact_is_the_records_from_set_ability_result() {
         c.location.as_mut().unwrap().position = Vec3::new(1.0, 2.0, 3.0);
     }
     call(&mut w, caster, SET_ABILITY_RESULT, &[O(caster), I(3), I(0)]);
-    assert!(animation_impact(&mut w, None, caster, ""));
+    assert!(animation_impact(&mut w, &crate::game::NoTables, caster, ""));
     let (_, q) = w.next_due_to().unwrap();
     assert_eq!(q.event.ints, [ARCANE_BOLT, 3, 1]);
     assert_eq!(q.event.objects, [caster, OBJECT_INVALID, target]);
@@ -588,7 +594,15 @@ fn an_ability_projectiles_arrival_queues_cast_impact_to_its_receiver() {
     w.now = 5.0;
     let flying = launched_toward(Vec3::new(4.0, 15.0, 6.0));
     for (case, receiver) in [("the caster", caster), ("another", target)] {
-        queue_ability_cast_impact(&mut w, None, caster, receiver, &filled(target), &flying, None);
+        queue_ability_cast_impact(
+            &mut w,
+            &crate::game::NoTables,
+            caster,
+            receiver,
+            &filled(target),
+            &flying,
+            None,
+        );
         let (to, q) = w.next_due_to().unwrap();
         assert_eq!(
             (to, q.at, q.event.kind, q.script.as_deref()),
@@ -623,7 +637,7 @@ fn an_arrivals_objects_name_the_hits_or_the_records_target() {
         ("a receiver that is no creature: no item", chest, None, vec![chest, OBJECT_INVALID, target]),
     ];
     for (case, receiver, hits, objects) in cases {
-        queue_ability_cast_impact(&mut w, Some(&item), caster, receiver, &filled(target), &flying, hits);
+        queue_ability_cast_impact(&mut w, &item, caster, receiver, &filled(target), &flying, hits);
         assert_eq!(w.next_due_to().unwrap().1.event.objects, objects, "{case}");
     }
 }

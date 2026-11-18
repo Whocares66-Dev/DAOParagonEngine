@@ -661,7 +661,7 @@ pub fn play_miss_evade_reaction(
     if !evade_allowed(current, waiting_commands(f.game.world, attacker), swinging) {
         return None;
     }
-    let reach = crate::game::combat::attack::reach::in_striking_reach(f.game.world, f.game.tables, attacker, target); // CALL 0x006A3DC0 at 0x006AAF5D
+    let reach = crate::game::combat::attack::reach::in_striking_reach(f.game.world, f.game.tables(), attacker, target); // CALL 0x006A3DC0 at 0x006AAF5D
     if !reach || !evade_faces(at, from, orientation) {
         return None;
     }

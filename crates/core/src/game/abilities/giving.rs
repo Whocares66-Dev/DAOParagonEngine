@@ -124,7 +124,7 @@ impl Functions<'_> {
                 o.abilities.push(kind, ability); // CALL 0x0076B540
             }
             if crate::game::party::membership::in_party(self.game.world, creature) {
-                crate::game::combat::perception::refresh_survival(self.game.world, self.game.tables); // CALL 0x00631F30 at 0x0071EB7F
+                crate::game::combat::perception::refresh_survival(self.game.world, self.game.tables()); // CALL 0x00631F30 at 0x0071EB7F
             }
             self.count_tree_in(creature, ability);
         }
@@ -218,7 +218,7 @@ impl Functions<'_> {
                 o.abilities.erase(kind, ability); // 0x0071EFD5
             }
             if crate::game::party::membership::in_party(self.game.world, creature) {
-                crate::game::combat::perception::refresh_survival(self.game.world, self.game.tables); // 0x0071F002
+                crate::game::combat::perception::refresh_survival(self.game.world, self.game.tables()); // 0x0071F002
             }
             self.count_tree_out(creature, ability);
         }

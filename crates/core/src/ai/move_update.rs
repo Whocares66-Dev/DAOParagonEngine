@@ -48,7 +48,10 @@ fn is_ghost(o: &crate::world::state::object::Object) -> bool {
 pub fn mover_of(data: Option<&dyn Data>, world: &World, object: u32) -> Mover {
     let o = world.get(object);
     Mover {
-        size: crate::game::combat::attack::reach::per_space_of(data, o.map_or(0, |o| o.appearance)),
+        size: crate::game::combat::attack::reach::per_space_of(
+            data.unwrap_or(&crate::game::NoTables),
+            o.map_or(0, |o| o.appearance),
+        ),
         class: u8::from(o.is_some_and(is_ghost)),
         budget: Some(crate::game::approach::search_limit(crate::ai::ai_level::ai_level(
             world, object,

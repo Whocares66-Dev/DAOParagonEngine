@@ -345,7 +345,7 @@ pub(crate) fn is_creature(world: &World, o: u32) -> bool {
 /// Not ported: the read of the shared default element (`ECDynArray<unsigned_int>::s_default` 0x00C313C0, at
 /// 0x0071A369 and 0x0071A411) for an index outside the vector. The walk's bound is the vector's own size
 /// (0x0067D390, asked again each turn), so the index is always inside it and the game never takes that branch.
-pub(crate) fn count_abilities(world: &World, tables: Option<&dyn Data>, o: u32, kind: i32, gui: i32) -> i32 {
+pub(crate) fn count_abilities(world: &World, tables: &dyn Data, o: u32, kind: i32, gui: i32) -> i32 {
     use crate::game::abilities::held::AbilityType;
     let Some(c) = world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
         return 0;
@@ -355,10 +355,8 @@ pub(crate) fn count_abilities(world: &World, tables: Option<&dyn Data>, o: u32, 
         None => c.abilities.iter().copied().collect(),
         Some(kind) => c.abilities.of_type(kind).to_vec(),
     };
-    let counted = |a: i32| {
-        gui == 0
-            || data.is_some_and(|d| gui_ability_record_exists(d, a) && d.m2da_int(1, "GUIType", a, "") == Some(gui))
-    };
+    let counted =
+        |a: i32| gui == 0 || (gui_ability_record_exists(data, a) && data.m2da_int(1, "GUIType", a, "") == Some(gui));
     held.into_iter().filter(|&a| counted(a)).count() as i32
 }
 
@@ -376,10 +374,9 @@ pub(crate) fn count_abilities(world: &World, tables: Option<&dyn Data>, o: u32, 
 /// 0x0062DCAC; 0x0062E050 starts each AbilityType tree at depth 1, so a root is 1 and the next 2). Whether it has the
 /// ability already is
 /// not asked. The exe's 0 for a creature with no stats+0x1B4 (the creature's ability interface, made lazily by `CCCreatureStats::EnsureCreatureAbilities` 0x0071CCD0 and tested by
-/// the command's stats getter `CCCreature::GetStats` 0x0069FE20, not by 0x0071BEF0) is not kept: Paragon makes no such record. With no tables
-/// at hand there is no row, so FALSE.
+/// the command's stats getter `CCCreature::GetStats` 0x0069FE20, not by 0x0071BEF0) is not kept: Paragon makes no such record.
 pub(crate) fn ability_available(game: &mut Game<'_>, o: u32, ability: i32) -> bool {
-    let Some(d) = game.tables else { return false };
+    let d = game.tables();
     let level = through_functions(game, |f| f.property(o, 15, TOTAL)).unwrap_or(0.0);
     let mut bases = std::collections::HashMap::new();
     if let Some(attribute) = d.m2da_int(1, "PrereqAttribute", ability, "").filter(|a| *a != 0) {
@@ -415,7 +412,7 @@ pub fn has_ability_pre_requisites(game: &mut Game<'_>, args: &str) -> Option<boo
 /// passed.
 pub(crate) fn conditions_met(game: &mut Game<'_>, o: u32, ability: i32, asked: i32) -> bool {
     through_functions(game, |f| f.read_property_tables());
-    gate::use_conditions(game.world, game.tables, o, ability, asked).0
+    gate::use_conditions(game.world, Some(game.tables()), o, ability, asked).0
 }
 
 /// The next unsigned int a wide string stream reads, `basic_istream<wchar_t>::operator>>(unsigned int&)` 0x00454190 as the

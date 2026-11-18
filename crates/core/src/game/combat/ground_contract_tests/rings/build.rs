@@ -14,7 +14,7 @@ fn with_nodes(world: &mut World, row: i32, at: Vec3, nodes: &[(i32, Vec3)]) -> u
 /// Every ring centre `c` has, ring 0 first, as GetMeleeRingPosition answers them up to the first index with none.
 fn centres(world: &mut World, c: u32) -> Vec<Vec3> {
     (0..)
-        .map_while(|i| crate::game::combat::melee_ring::ring_centre(world, Some(&Book), c, i))
+        .map_while(|i| crate::game::combat::melee_ring::ring_centre(world, &Book, c, i))
         .collect()
 }
 

@@ -818,7 +818,7 @@ fn oriented(v: Vec3) -> Location {
 /// What the move's last turn (`Turn` 0x007A6BA0) answers for `c` facing `facing` toward `l`'s orientation.
 fn turn_answer(w: &mut World, c: u32, l: &Location, facing: f32) -> TurnRun {
     match l.turn() {
-        Some(way) => turn_toward_run(w, None, c, way, facing),
+        Some(way) => turn_toward_run(w, &crate::game::NoTables, c, way, facing),
         None => TurnRun::Done,
     }
 }
@@ -1992,7 +1992,11 @@ fn a_moves_last_turn_is_done_within_a_degree_of_its_locations_orientation() {
     for v in [Vec3::ZERO, Vec3::new(1e-4, 0.0, 0.0), Vec3::new(0.0, 1e-4, 1e-4)] {
         assert!(v.length_squared() < TURN_NO_WAY_SQUARED);
         assert_eq!(oriented(v).turn(), None, "{v:?}");
-        assert_eq!(turn_toward_run(&mut w, None, c, v, 123.0), TurnRun::Done, "{v:?}");
+        assert_eq!(
+            turn_toward_run(&mut w, &crate::game::NoTables, c, v, 123.0),
+            TurnRun::Done,
+            "{v:?}"
+        );
     }
     assert_eq!(Location::empty().turn(), None);
     assert_eq!(Location::empty().unoriented().turn(), None);
@@ -2862,7 +2866,7 @@ fn a_creatures_use_asks_the_use_spot_with_its_personal_space() {
         ..Bare::default()
     };
     step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
-    let space = crate::game::combat::attack::reach::per_space(&w, None, c);
+    let space = crate::game::combat::attack::reach::per_space(&w, &crate::game::NoTables, c);
     assert_eq!(host.asked_radius.get(), Some(space));
     assert!(ends(&mut w, c).is_empty(), "the start ends nothing");
 }

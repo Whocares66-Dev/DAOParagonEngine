@@ -407,7 +407,7 @@ mod tests {
         let data: Option<&dyn crate::world::game::Data> = Some(&ROWS);
         let probes = |w: &World, id: u32| {
             let p = Params {
-                space: crate::game::combat::attack::reach::per_space_of(data, w.get(id).unwrap().appearance),
+                space: crate::game::combat::attack::reach::per_space_of(&ROWS, w.get(id).unwrap().appearance),
                 height: crate::world::objects::get_height(w, data, id, true),
                 ..Params::default()
             };

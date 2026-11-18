@@ -264,7 +264,7 @@ pub struct Senses<'a> {
 /// One creature's perception at its turn in the world's update (`UpdatePerception` 0x006B89B0, from `CCCreature::Update`'s
 /// combatant block, 0x006BE786): the steps of the module's head, what it queues queued in the exe's order for the next
 /// frame's drain. `data` gives the global table the stealth countdown is armed from ([`arm_stealth_check`]).
-pub fn perceive_one(world: &mut World, frame: &PerceptionFrame, id: u32, data: Option<&dyn Data>, senses: Senses<'_>) {
+pub fn perceive_one(world: &mut World, frame: &PerceptionFrame, id: u32, data: &dyn Data, senses: Senses<'_>) {
     if frame.candidates.binary_search(&id).is_err() {
         return;
     }
@@ -274,13 +274,7 @@ pub fn perceive_one(world: &mut World, frame: &PerceptionFrame, id: u32, data: O
 /// `CCCreature::UpdatePerception` (0x006B89B0) for one perceiver. Nothing for a dead creature (slot 0x1D0, 0x006B89F4), one
 /// in no area (0x00695180 null) or one in no room (+0x41C null, 0x006B8A11): all three jump to the end (0x006B8D08), so its
 /// set stays as it is.
-fn update_perception(
-    world: &mut World,
-    perceiver: u32,
-    frame: &PerceptionFrame,
-    data: Option<&dyn Data>,
-    senses: Senses<'_>,
-) {
+fn update_perception(world: &mut World, perceiver: u32, frame: &PerceptionFrame, data: &dyn Data, senses: Senses<'_>) {
     if world.creature_dead(perceiver) || world.area(perceiver).is_none() || !(senses.view)(world, perceiver, perceiver)
     {
         return;
@@ -325,12 +319,7 @@ fn announce_hostility_changes(world: &mut World, perceiver: u32) {
 /// the lost one's seen-by-party mark (0x006B8C2D); its body leaves the perceiver's melee rings (`MeleeRings::ClearBody`
 /// 0x007CBC50); and it leaves the set. There is no tracking exception: a creature the party tracks beyond 60 m is dropped
 /// here, and step 4 may hold it again in the party's tracked set. Whether any was lost to stealth.
-fn let_go_of_lost(
-    world: &mut World,
-    perceiver: u32,
-    data: Option<&dyn Data>,
-    view: &dyn Fn(&World, u32, u32) -> bool,
-) -> bool {
+fn let_go_of_lost(world: &mut World, perceiver: u32, data: &dyn Data, view: &dyn Fn(&World, u32, u32) -> bool) -> bool {
     let Some(me) = world.get(perceiver) else { return false };
     let lost: Vec<(u32, Lost)> = me
         .creature
@@ -386,7 +375,7 @@ fn find_newcomers(
     world: &mut World,
     perceiver: u32,
     frame: &PerceptionFrame,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     senses: Senses<'_>,
     due: bool,
 ) -> bool {
@@ -556,7 +545,7 @@ const GLOBAL_VALUE_COLUMN: i32 = 0x3FC1_3DE1;
 /// `IsInParty(other)`, 0x006A36C1; nothing where both are in it or both out). It is armed to globals.gda's
 /// STEALTH_CHECK_INTERVAL_MS (`GetGlobalFloat(11, Value, 0.0)` 0x006A36E5) truncated to whole milliseconds
 /// (`_ftol2_sse` 0x006A36ED): 0 where the tables have no such cell.
-fn arm_stealth_check(world: &mut World, data: Option<&dyn Data>, perceiver: u32, other: u32, force: bool) {
+fn arm_stealth_check(world: &mut World, data: &dyn Data, perceiver: u32, other: u32, force: bool) {
     let counting = world.get(perceiver).is_some_and(|o| o.creature.perception.counting());
     if !force && counting {
         return;
@@ -564,7 +553,7 @@ fn arm_stealth_check(world: &mut World, data: Option<&dyn Data>, perceiver: u32,
     if membership::in_party(world, perceiver) != membership::in_party(world, other)
         && let Some(o) = world.get_mut(perceiver)
     {
-        let ms = crate::global_float(data, STEALTH_CHECK_INTERVAL_ROW, GLOBAL_VALUE_COLUMN, 0.0) as i32;
+        let ms = crate::global_float(Some(data), STEALTH_CHECK_INTERVAL_ROW, GLOBAL_VALUE_COLUMN, 0.0) as i32;
         o.creature.perception.arm(ms as f32);
     }
 }
@@ -842,9 +831,9 @@ pub fn survival(world: &World) -> Survival {
 /// best rank is the highest of abilities 100051 to 100054 among the living members it keeps, the best level a
 /// maximum of their property 15 (`Attributes[15]`, truncated: 0x00632008-0x0063203E); the row of survival.gda is that
 /// rank, and row 1 with no rank where a member has Sense Darkspawn (0x00632128-0x00632141). Thresholds and range
-/// are the tables' (`bestLevel + DetectLevel`, 0x006321E2; `Range * PrimaryRange / 100`, 0x0063222C); with no tables
-/// at hand nothing is tracked.
-pub fn refresh_survival(world: &mut World, data: Option<&dyn Data>) {
+/// are the tables' (`bestLevel + DetectLevel`, 0x006321E2; `Range * PrimaryRange / 100`, 0x0063222C); where neither this call's
+/// tables nor an earlier call's gave the rows, nothing is tracked.
+pub fn refresh_survival(world: &mut World, data: &dyn Data) {
     let (mut rank, mut max_level, mut darkspawn) = (0, 0, false);
     for m in membership::members(world) {
         if world.creature_dead(m) {
@@ -857,23 +846,21 @@ pub fn refresh_survival(world: &mut World, data: Option<&dyn Data>) {
         max_level = max_level.max(world.property(m, 15, crate::world::properties::TOTAL) as i32);
         darkspawn |= o.abilities.holds(SENSE_DARKSPAWN);
     }
-    // The tables are static: the rows are read where the host has them and kept for the callers that have none
-    // (the party's own joins from the host, a screen's).
-    if let Some(d) = data {
-        let row = |r: i32| {
-            Some((
-                d.m2da_int(TABLE_SURVIVAL, "Range", r, "")?,
-                d.m2da_int(TABLE_SURVIVAL, "DetectLevel", r, "")?,
-                d.m2da_int(TABLE_SURVIVAL, "Stealth", r, "").unwrap_or(0) != 0,
-            ))
-        };
-        let primary = d.m2da_float(TABLE_RANGES, "PrimaryRange", SURVIVAL_MAX_RANGE_ROW, "");
-        if let (Some(primary), Some(a), Some(b), Some(c), Some(e)) = (primary, row(1), row(2), row(3), row(4)) {
-            world.survival_tables = Some(SurvivalTables {
-                rows: [a, b, c, e],
-                primary,
-            });
-        }
+    // The tables are static: the rows are read where the tables give them and kept for a later call whose tables
+    // give none (the party's own joins from the host, a screen's, made with no tables installed).
+    let row = |r: i32| {
+        Some((
+            data.m2da_int(TABLE_SURVIVAL, "Range", r, "")?,
+            data.m2da_int(TABLE_SURVIVAL, "DetectLevel", r, "")?,
+            data.m2da_int(TABLE_SURVIVAL, "Stealth", r, "").unwrap_or(0) != 0,
+        ))
+    };
+    let primary = data.m2da_float(TABLE_RANGES, "PrimaryRange", SURVIVAL_MAX_RANGE_ROW, "");
+    if let (Some(primary), Some(a), Some(b), Some(c), Some(e)) = (primary, row(1), row(2), row(3), row(4)) {
+        world.survival_tables = Some(SurvivalTables {
+            rows: [a, b, c, e],
+            primary,
+        });
     }
     // Without a rank the tracked set is emptied (0x00632097 on: `std::set::clear` of party +0x418).
     if rank < 1 {

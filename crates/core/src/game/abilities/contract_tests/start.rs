@@ -473,7 +473,7 @@ fn the_approach_and_the_turn_follow_the_target_and_the_flags() {
             approach: row.approach,
             turn: row.turn,
         };
-        assert_eq!(use_moves(&w, Some(&USE_ROWS), c, target), expected, "{}", row.case);
+        assert_eq!(use_moves(&w, &USE_ROWS, c, target), expected, "{}", row.case);
     }
 }
 

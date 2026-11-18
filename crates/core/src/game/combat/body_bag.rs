@@ -51,14 +51,14 @@ pub(crate) fn has_loot(world: &World, o: &crate::world::state::object::Object) -
 
 /// The name LocString slot 0x130 (0x0074CFC0) copies to the bag, the creature's (+0xD4): its text (SetName's) and its strref
 /// (SetLocName's); with neither, its template's name, which the creature's LocString holds from its template.
-fn bag_name(world: &World, tables: Option<&dyn Data>, creature: u32) -> (Option<String>, Option<i32>) {
+fn bag_name(world: &World, tables: &dyn Data, creature: u32) -> (Option<String>, Option<i32>) {
     let Some(c) = world.get(creature) else {
         return (None, None);
     };
     let text = c.strings.get("name").cloned();
     let strref = c.state.get("name_strref").copied();
     if text.is_none() && strref.is_none() {
-        return (tables.and_then(|d| d.creature_name(&c.resref)), None);
+        return (tables.creature_name(&c.resref), None);
     }
     (text, strref)
 }
@@ -81,10 +81,10 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
     }
-    if decay::behaviour(game.world, game.tables, creature) == 3 {
+    if decay::behaviour(game.world, game.tables(), creature) == 3 {
         super::decay::set_decay_delay(game.world, creature, 1000.0);
     }
-    let name = bag_name(game.world, game.tables, creature);
+    let name = bag_name(game.world, game.tables(), creature);
     let world = &mut *game.world;
     let Some(o) = world.get(creature) else { return };
     if world.get(o.area).is_none() {

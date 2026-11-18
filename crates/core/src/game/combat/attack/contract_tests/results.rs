@@ -203,10 +203,10 @@ fn a_swing_plays_a_row_for_its_result_never_the_same_twice_running() {
     let mut random = Randoms::default();
     let (first, second) = (7, 8);
     let main = MAIN_HAND as u8;
-    let mut last = picker.pick(Some(table), first, HIT, main, &mut random);
+    let mut last = picker.pick(table, first, HIT, main, &mut random);
     for _ in 0..PICKS {
-        picker.pick(Some(table), second, HIT, main, &mut random);
-        let next = picker.pick(Some(table), first, HIT, main, &mut random);
+        picker.pick(table, second, HIT, main, &mut random);
+        let next = picker.pick(table, first, HIT, main, &mut random);
         assert!(HIT_ROWS.contains(&next), "a hit's row, not {next}");
         assert_ne!(next, last, "the first attacker repeats a row");
         last = next;
@@ -260,8 +260,8 @@ fn the_swing_table_is_read_at_the_first_swing_and_kept() {
     let table = table.ids(SWING_TABLE, &ids);
     let mut picker = CombatAnimPicker::default();
     let mut random = Randoms::default();
-    picker.pick(Some(&table), ATTACKER, HIT, MAIN_HAND, &mut random);
-    let later = picker.pick(Some(&TableRows::default()), ATTACKER, HIT, MAIN_HAND, &mut random);
+    picker.pick(&table, ATTACKER, HIT, MAIN_HAND, &mut random);
+    let later = picker.pick(&TableRows::default(), ATTACKER, HIT, MAIN_HAND, &mut random);
     assert!(HIT_ROWS.contains(&later), "{later}");
 }
 

@@ -33,7 +33,7 @@ fn lunger() -> (World, u32, u32) {
 /// The swing's lunge of `a` at `t` over ground that fits everywhere at `height`.
 fn lunge_over(w: &mut World, a: u32, t: u32, height: f32) -> Result<Option<Vec3>, i32> {
     let fits = ground(height);
-    swing_lunge(w, Some(&crate::world::game::HUMAN_SPACES), a, t, RingFit::By(&fits))
+    swing_lunge(w, &crate::world::game::HUMAN_SPACES, a, t, RingFit::By(&fits))
 }
 
 /// When a swing's clip begins at a creature not lunging back, the attack command shall immediately lunge to the ring
@@ -156,13 +156,7 @@ fn a_swing_with_no_ring_place_fails_with_minus_five() {
     let (mut w, a, t) = lunger();
     let nowhere = |_: Vec2, _: f32| -> Option<f32> { None };
     assert_eq!(
-        swing_lunge(
-            &mut w,
-            Some(&crate::world::game::HUMAN_SPACES),
-            a,
-            t,
-            RingFit::By(&nowhere)
-        ),
+        swing_lunge(&mut w, &crate::world::game::HUMAN_SPACES, a, t, RingFit::By(&nowhere)),
         Err(NO_SPACE)
     );
 }
@@ -227,6 +221,6 @@ fn only_a_creature_with_turn_attacks_strikes_to_the_side() {
         }
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&TURN_ATTACKS);
-        assert_eq!(turn_attack_wanted(f.game.world, f.game.tables, a, t), side, "{case}");
+        assert_eq!(turn_attack_wanted(f.game.world, f.game.tables(), a, t), side, "{case}");
     }
 }

@@ -238,8 +238,8 @@ pub fn attack_start(f: &crate::scripting::commands::Functions<'_>, attacker: u32
     f.game.world.get(target)?;
     let ranged = f.ranged_attack_range(attacker);
     let spaces = match ranged {
-        Some(_) => crate::game::combat::attack::reach::ranged_spaces(f.game.world, f.game.tables, attacker, target),
-        None => crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables, attacker),
+        Some(_) => crate::game::combat::attack::reach::ranged_spaces(f.game.world, f.game.tables(), attacker, target),
+        None => crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables(), attacker),
     };
     Some(AttackOrder { target, ranged, spaces })
 }

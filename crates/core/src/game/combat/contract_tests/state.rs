@@ -11,6 +11,48 @@ use crate::scripting::commands::names::{
     ADD_COMMAND, CLEAR_ALL_COMMANDS, COMMAND_WAIT, GET_COMBAT_STATE, SET_COMBAT_STATE,
 };
 
+/// Fixture: the apr_base row of a humanoid's look, whose `CombatModelTree` names combat_humanoid (`ForScript_IsHumanoid`
+/// 0x006A25A0, [`combat_humanoid`](crate::game::combat::attack::deathblow_start::combat_humanoid)); a beast's look is a
+/// row with none.
+const HUMANOID_LOOK: i32 = 7;
+/// The install's apr_base as far as the combat state reads it: the humanoid's look and no other.
+const LOOKS: Tables = Tables {
+    ints: &[],
+    floats: &[],
+    strings: &[(
+        crate::TABLE_APPEARANCE,
+        "CombatModelTree",
+        HUMANOID_LOOK,
+        "combat_humanoid",
+    )],
+};
+
+/// The look of a humanoid, or of a beast.
+fn look(humanoid: bool) -> i32 {
+    if humanoid { HUMANOID_LOOK } else { 0 }
+}
+
+/// SetCombatState(`c`, `to`) run by `caller` over the install's apr_base ([`LOOKS`]).
+fn set_combat_state(w: &mut World, caller: u32, c: u32, to: i32) {
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            Op::Const(I(to)),
+            Op::Const(O(c)),
+            Op::Action {
+                command: SET_COMBAT_STATE,
+                args: 2,
+            },
+            Op::Retn,
+        ],
+    ));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&LOOKS);
+    machine.run(&script, &mut f).unwrap();
+}
+
 /// A creature as a change finds it.
 #[derive(Clone, Copy)]
 struct Before {
@@ -43,7 +85,7 @@ fn changed(before: Before, from: i32, to: i32) -> (World, u32) {
     let c = in_area(&mut w, Vec3::ZERO);
     let x = w.get_mut(c).unwrap();
     x.creature.combat.set_state(CombatState::from_script(from));
-    x.state.insert("humanoid", i32::from(before.humanoid));
+    x.appearance = look(before.humanoid);
     x.creature.combat.set_weapons_drawn(before.drawn, DrawnHand::Main);
     x.creature.combat.set_keeps_weapons_drawn(before.keeps_drawn);
     x.creature.movement_state = u8::from(before.moving);
@@ -53,7 +95,7 @@ fn changed(before: Before, from: i32, to: i32) -> (World, u32) {
     }
     w.add_command(c, command(WAIT));
     let hero = w.hero();
-    call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(to)]);
+    set_combat_state(&mut w, hero, c, to);
     (w, c)
 }
 
@@ -202,10 +244,10 @@ fn each_change_runs_the_enter_or_the_leave_in_the_order_set() {
     let c = in_area(&mut w, Vec3::ZERO);
     // A humanoid, sheathed, with a command under way: the enter asks the combat trees, each leave the explore trees.
     let x = w.get_mut(c).unwrap();
-    x.state.insert("humanoid", 1);
+    x.appearance = HUMANOID_LOOK;
     x.current = Some(command(WAIT));
     for value in [1, 0, 0, OTHER] {
-        call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(value)]);
+        set_combat_state(&mut w, c, c, value);
     }
     assert_eq!(body(&w, c), [COMBAT_TREES, EXPLORE_TREES, EXPLORE_TREES]);
 }
@@ -226,12 +268,12 @@ fn the_enter_plays_in_front_and_the_draw_waits_its_turn() {
     for (case, humanoid, waiting, kinds) in cases {
         let mut w = World::default();
         let c = in_area(&mut w, Vec3::ZERO);
-        w.get_mut(c).unwrap().state.insert("humanoid", i32::from(humanoid));
+        w.get_mut(c).unwrap().appearance = look(humanoid);
         if waiting {
             let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
             call(&mut w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
         }
-        call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
+        set_combat_state(&mut w, c, c, 1);
         let o = w.get(c).unwrap();
         let queue: Vec<i32> = o.commands.iter().map(|q| q.kind).collect();
         assert_eq!(queue, kinds, "{case}");
@@ -258,21 +300,21 @@ fn the_enter_plays_in_front_and_the_draw_waits_its_turn() {
 fn a_humanoid_busy_or_armed_queues_no_draw() {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::ZERO);
-    w.get_mut(c).unwrap().state.insert("humanoid", 1);
+    w.get_mut(c).unwrap().appearance = HUMANOID_LOOK;
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     call(&mut w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
     assert!(w.start_next(c, None).is_some(), "the creature's step starts the wait");
-    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
+    set_combat_state(&mut w, c, c, 1);
     assert!(w.get(c).unwrap().commands.is_empty(), "busy");
     assert_eq!(w.get(c).unwrap().current.as_ref().map(|q| q.kind), Some(WAIT));
     let d = in_area(&mut w, Vec3::ZERO);
-    w.get_mut(d).unwrap().state.insert("humanoid", 1);
+    w.get_mut(d).unwrap().appearance = HUMANOID_LOOK;
     w.get_mut(d)
         .unwrap()
         .creature
         .combat
         .set_weapons_drawn(true, DrawnHand::Both);
-    call(&mut w, d, SET_COMBAT_STATE, &[O(d), I(1)]);
+    set_combat_state(&mut w, d, d, 1);
     assert!(w.get(d).unwrap().commands.is_empty(), "armed");
 }
 

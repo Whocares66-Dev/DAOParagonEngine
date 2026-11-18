@@ -102,9 +102,9 @@ pub fn corpse_fade(world: &World, creature: u32) -> Option<f32> {
 }
 
 /// A creature's `DecayBehaviour` (0x006A3A80), 0 where the host cannot say.
-pub(crate) fn behaviour(world: &World, tables: Option<&dyn Data>, creature: u32) -> i32 {
+pub(crate) fn behaviour(world: &World, tables: &dyn Data, creature: u32) -> i32 {
     let appearance = world.get(creature).map_or(0, |o| o.appearance & 0xFFFF);
-    tables.and_then(|d| d.decay_behaviour(appearance)).unwrap_or(0)
+    tables.decay_behaviour(appearance).unwrap_or(0)
 }
 
 /// `SetDecayDelay` (0x0069F360): with 2000 ms or more left before the fade starts, the clock is set so that it
@@ -130,7 +130,7 @@ pub(crate) fn pooled(o: &crate::world::state::object::Object) -> bool {
 /// no for a NoPermDeath creature (+0xBD8) that is not pooled (+0xB60), or a non-combatant (the template's Combatant,
 /// +0xBD4, nonzero); no for one in the party's pool (`IsInPartyPool`, not the active party), or one placed dead
 /// (CREATURE_SPAWN_DEAD above 0); else only DecayBehaviour 0 and 3. No effect is consulted.
-pub(crate) fn decayable(world: &World, tables: Option<&dyn Data>, creature: u32) -> bool {
+pub(crate) fn decayable(world: &World, tables: &dyn Data, creature: u32) -> bool {
     let Some(o) = world.get(creature) else {
         return false;
     };
@@ -166,7 +166,7 @@ fn step(game: &mut Game<'_>, creature: u32, at_end: bool) {
     if o.creature.decay.stepped || (bag.is_none() && o.creature.decay.dead_ms < NO_BAG_WAIT_MS) {
         return;
     }
-    if !decayable(game.world, game.tables, creature) || game.world.get(creature).is_some_and(pooled) {
+    if !decayable(game.world, game.tables(), creature) || game.world.get(creature).is_some_and(pooled) {
         return;
     }
     let delay = if at_end { 0.0 } else { STEP_LEFT_MS / 1000.0 };
@@ -222,7 +222,7 @@ fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
     // destructor (0x006BB17F) leaves it.
     placeables::set_is_body_bag(game.world, bag, 0); // CALL 0x0075276D
     let Some(b) = game.world.get(bag) else { return };
-    let ground = game.tables.and_then(|d| d.ground_height(b.position));
+    let ground = game.tables().ground_height(b.position);
     let Some(b) = game.world.get_mut(bag) else { return };
     b.set_facing(facing);
     // CALL 0x00752815, unforced: nothing where the bag lies on the ground already.
@@ -305,7 +305,7 @@ fn decay_by(game: &mut Game<'_>, id: u32, seconds: f32) {
     }
     // `SyncAlign::SetRate(+0x744, 0.0)` comes next (the gate 0x006BC69F, the call 0x006BC6A3): it stops a sync-align record's rate where the corpse has one.
     sync_align::set_rate(game.world, id, 0.0);
-    if !decayable(game.world, game.tables, id) {
+    if !decayable(game.world, game.tables(), id) {
         return;
     }
     // With more corpses waiting than `GetCorpseLimit` allows (CALL 0x006BC6D0, `JBE` 0x006BC6D7), this one is cut to delay 0.
@@ -560,12 +560,12 @@ mod tests {
         let data = Behaviours;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        assert!(!crate::game::combat::decay::decayable(f.game.world, f.game.tables, c));
+        assert!(!crate::game::combat::decay::decayable(f.game.world, f.game.tables(), c));
         f.game.world.get_mut(c).unwrap().creature.pool = Some(crate::world::pool::PoolRef {
             name: "pool".into(),
             available: false,
         });
-        assert!(crate::game::combat::decay::decayable(f.game.world, f.game.tables, c));
+        assert!(crate::game::combat::decay::decayable(f.game.world, f.game.tables(), c));
     }
 
     #[test]

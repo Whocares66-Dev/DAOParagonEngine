@@ -104,15 +104,10 @@ struct Readiness {
 }
 
 impl Readiness {
-    fn of(world: &World, tables: Option<&dyn Data>, o: u32) -> Self {
+    fn of(world: &World, tables: &dyn Data, o: u32) -> Self {
         let x = world.get(o);
-        let humanoid = if tables.is_some() {
-            deathblow_start::combat_humanoid(world, tables, o)
-        } else {
-            x.is_some_and(|x| x.state.get("humanoid").copied().unwrap_or(0) != 0)
-        };
         Readiness {
-            humanoid,
+            humanoid: deathblow_start::combat_humanoid(world, tables, o),
             weapons_drawn: x.is_some_and(|o| o.creature.combat.weapons_drawn()),
             keeps_weapons_drawn: x.is_some_and(|x| x.creature.combat.keeps_weapons_drawn()),
             busy: commands::current_command_type(world, o) != 0,
@@ -123,7 +118,7 @@ impl Readiness {
 
 /// `CCCreature::EnterCombat` (0x006ABA40).
 fn enter(game: &mut Game<'_>, o: u32) {
-    let me = Readiness::of(game.world, game.tables, o);
+    let me = Readiness::of(game.world, game.tables(), o);
     if !me.humanoid {
         if !me.busy {
             play_in_front(game, o, ENTER); // 0x006ABBC9, and the return before the trees
@@ -152,7 +147,7 @@ fn leave(game: &mut Game<'_>, o: u32) {
     if let Some(x) = game.world.get_mut(o) {
         x.creature.combat.set_attack_target(None);
     }
-    let me = Readiness::of(game.world, game.tables, o);
+    let me = Readiness::of(game.world, game.tables(), o);
     if !me.humanoid {
         if !me.busy {
             play_in_front(game, o, EXIT); // 0x006ABD8C

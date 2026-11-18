@@ -447,7 +447,7 @@ fn statue_block_with(
             rooms: &rooms,
             sight: &sight,
         };
-        crate::game::combat::perception::perceive_one(f.game.world, perception, id, f.game.tables, senses);
+        crate::game::combat::perception::perceive_one(f.game.world, perception, id, f.game.tables(), senses);
     }
     if !turn.statue_block {
         return;
@@ -461,7 +461,7 @@ fn statue_block_with(
     crate::world::properties::regeneration::regenerate_one(f, id, crate::ai::ai_slice::secs_of_ms(ms));
     crate::game::combat::melee_ring::refresh_melee_ring(
         f.game.world,
-        f.game.tables,
+        f.game.tables(),
         id,
         crate::game::combat::melee_ring::Walls::WalkGrid,
     );

@@ -96,7 +96,7 @@ fn params(install: &daolib_sys::Index, data: &InstallData, row: i32) -> Params {
         pitch: cell("TerrainFollowPitch"),
         roll: cell("TerrainFollowRoll"),
         precision: cell("TerrainFollowPrecision") as i32,
-        space: paragon_core::game::combat::attack::reach::per_space_of(Some(data), row),
+        space: paragon_core::game::combat::attack::reach::per_space_of(data, row),
         height: 0.0,
     }
 }

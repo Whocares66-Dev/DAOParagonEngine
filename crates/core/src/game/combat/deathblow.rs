@@ -181,7 +181,7 @@ pub fn deathblow_start(
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     let attacker_apr = appearance_of(game.world, attacker, host.attacker_look);
     if !creature
-        || !crate::game::combat::attack::deathblow_start::combat_humanoid_look(game.tables, attacker_apr.unwrap_or(0))
+        || !crate::game::combat::attack::deathblow_start::combat_humanoid_look(game.tables(), attacker_apr.unwrap_or(0))
     {
         return DeathblowStarted::NotHumanoid;
     }
@@ -214,7 +214,7 @@ pub fn deathblow_start(
         .and_then(|v| appearance_of(game.world, v, host.target_look));
     if let Some(victim) = choice.victim {
         death::deathblow_death(game, attacker, victim, choice.row, choice.placement);
-        let tree = target_apr.and_then(|row| sync_pair::sync_tree_name(game.tables?, row));
+        let tree = target_apr.and_then(|row| sync_pair::sync_tree_name(game.tables(), row));
         if let Some(tree) = tree {
             game.world
                 .apply_animation_tree(attacker, crate::animation::trees::APPLY_FIRST, &tree, true);
@@ -232,14 +232,14 @@ pub fn deathblow_start(
         }
     }
     let cast = if choice.row != 0 {
-        death::get_death_animation(game.tables, choice.row, false, true)
+        death::get_death_animation(Some(game.tables()), choice.row, false, true)
     } else {
         crate::game::performing::DEATHBLOW_DEFAULT_CAST
     };
     let placed = choice.victim.and_then(|v| {
         deathblow_bind(
             game.world,
-            game.tables,
+            game.tables(),
             attacker,
             v,
             choice.placement,
@@ -260,7 +260,7 @@ pub fn deathblow_start(
 /// `target_appearance` are the two creatures' appearance row ids (`+0x7B0`, +0x58). Answers the cast's placement.
 pub fn deathblow_bind(
     world: &mut World,
-    tables: Option<&dyn Data>,
+    tables: &dyn Data,
     attacker: u32,
     target: u32,
     placement: i32,
@@ -270,14 +270,14 @@ pub fn deathblow_bind(
     world.sync_bind(attacker, target);
     let spaces = reach::ranged_spaces(world, tables, attacker, target);
     let request = sync::deathblow_request(target, placement, target_appearance, spaces);
-    let placed = tables.and_then(|d| sync::compute_clip_placement(world, d, attacker, &request));
+    let placed = sync::compute_clip_placement(world, tables, attacker, &request);
     let table = if request.table == 0 {
         crate::game::sync::TABLE_DEATHBLOW_DEFAULT
     } else {
         request.table
     };
     let value = target_appearance
-        .and_then(|row| tables.and_then(|d| d.m2da_float(table, COLUMN_DWARF_OFFSET, row, "")))
+        .and_then(|row| tables.m2da_float(table, COLUMN_DWARF_OFFSET, row, ""))
         .unwrap_or(0.0);
     world
         .sync_align_mut(attacker)
@@ -299,10 +299,7 @@ pub fn deathblow_safe_places(game: &mut Game<'_>) {
             continue;
         };
         let probe = through_functions(game, |f| f.safe_probe(attacker, false));
-        let Some(Some(found)) = game
-            .tables
-            .and_then(|d| d.snap_location(at, END_SAFE_REACH, None, &probe))
-        else {
+        let Some(Some(found)) = game.tables().snap_location(at, END_SAFE_REACH, None, &probe) else {
             continue;
         };
         // SetPosition(found, 0): a place equal to its own changes nothing (0x0069555E).

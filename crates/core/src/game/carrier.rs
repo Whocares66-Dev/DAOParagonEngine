@@ -114,7 +114,7 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
     }
     let run = crate::game::combat::attack::turn_toward::turn_toward_run(
         f.game.world,
-        f.game.tables,
+        f.game.tables(),
         object,
         way,
         host.orientation().to_angle(),

@@ -131,7 +131,7 @@ impl EffectLibrary {
     pub(crate) fn space_of(&mut self, install: &daolib_sys::Index, appearance: i32) -> f32 {
         *self.spaces.entry(appearance).or_insert_with(|| {
             let data = crate::scripting::install_data::InstallData::new(install, None);
-            paragon_core::game::combat::attack::reach::per_space_of(Some(&data), appearance)
+            paragon_core::game::combat::attack::reach::per_space_of(&data, appearance)
         })
     }
 

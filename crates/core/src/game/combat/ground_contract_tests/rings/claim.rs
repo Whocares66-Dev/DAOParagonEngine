@@ -528,7 +528,7 @@ fn a_point_is_fitted_with_the_attackers_own_personal_space() {
         let f = with_book(&mut world);
         let claimed = crate::game::combat::melee_ring::melee_ring_spot(
             f.game.world,
-            f.game.tables,
+            f.game.tables(),
             attacker,
             target,
             true,
@@ -537,7 +537,7 @@ fn a_point_is_fitted_with_the_attackers_own_personal_space() {
         assert!(claimed.is_some(), "{case}");
         let _ = crate::game::combat::attack::swing::swing_lunge(
             f.game.world,
-            f.game.tables,
+            f.game.tables(),
             attacker,
             target,
             RingFit::By(&fits),
@@ -620,7 +620,7 @@ fn the_approach_claims_on_the_walk_grid_with_its_own_stamp_lifted() {
                 std::sync::Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
             );
         }
-        let got = melee_place(&mut world, Some(&Book), a, target);
+        let got = melee_place(&mut world, &Book, a, target);
         let given = got.map_or(Given::Nothing, |p| Given::Place(place_of(p, c.xy())));
         match want {
             Given::NotPlace(p) => assert!(given != Given::Place(p) && given != Given::Nothing, "{case}: {given:?}"),

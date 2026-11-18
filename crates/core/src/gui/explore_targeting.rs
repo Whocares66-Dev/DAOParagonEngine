@@ -269,8 +269,8 @@ pub fn handle_message_perform_ability_message(
         }
     }
     let w = &*f.game.world;
-    let mode_on =
-        row("UseType") == USE_TYPE_MODE && crate::game::combat::modal::order_sees_mode_on(w, data, caster, ability);
+    let mode_on = row("UseType") == USE_TYPE_MODE
+        && crate::game::combat::modal::order_sees_mode_on(w, data.unwrap_or(&crate::game::NoTables), caster, ability);
     let order = if on_caster(target_type, force_self, mode_on) {
         Order::Use(caster)
     } else {
@@ -705,7 +705,10 @@ pub fn mark_aimed_area(
         let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
         if id != controlled
             && interactive
-            && hit(o, crate::game::combat::attack::reach::per_space_of(data, o.appearance))
+            && hit(
+                o,
+                crate::game::combat::attack::reach::per_space_of(data.unwrap_or(&crate::game::NoTables), o.appearance),
+            )
             && !inside.contains(&id)
         {
             inside.push(id);

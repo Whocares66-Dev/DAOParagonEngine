@@ -359,7 +359,7 @@ fn a_body_stays_on_the_ring_until_the_owners_perception_loses_it() {
         rooms: &rooms,
         sight: &see,
     };
-    crate::game::combat::perception::perceive_one(&mut world, &frame, owner, None, senses);
+    crate::game::combat::perception::perceive_one(&mut world, &frame, owner, &crate::game::NoTables, senses);
     assert!(!world.get(owner).unwrap().creature.perception.perceives(body));
     assert!(places_of(&world, owner, body).is_empty(), "let go with the perception");
 }
@@ -520,7 +520,7 @@ fn a_place_a_wall_cuts_off_is_near_only() {
                 );
             }
             Ground::NoGrid => {
-                crate::game::combat::melee_ring::refresh_melee_ring(&mut world, Some(&Book), owner, Walls::WalkGrid)
+                crate::game::combat::melee_ring::refresh_melee_ring(&mut world, &Book, owner, Walls::WalkGrid)
             }
             Ground::OpenGrid => {
                 let area = world.get(owner).unwrap().area;
@@ -529,7 +529,7 @@ fn a_place_a_wall_cuts_off_is_near_only() {
                     crate::ai::pathfinding::grid::WalkGrid::test_grid(vec![0u8; 1600], 40),
                     std::sync::Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
                 );
-                crate::game::combat::melee_ring::refresh_melee_ring(&mut world, Some(&Book), owner, Walls::WalkGrid);
+                crate::game::combat::melee_ring::refresh_melee_ring(&mut world, &Book, owner, Walls::WalkGrid);
             }
         }
         assert_eq!(refused_from_afar(&mut world, owner), want, "{case}");

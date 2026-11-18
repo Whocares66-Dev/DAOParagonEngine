@@ -1377,7 +1377,7 @@ fn a_jump_to_a_creature_lands_at_both_personal_spaces() {
         let to = w.get(target).unwrap().position;
         let mut fns = crate::scripting::delivery::functions(&mut w);
         let want =
-            per_space(fns.game.world, fns.game.tables, target) + per_space(fns.game.world, fns.game.tables, mover);
+            per_space(fns.game.world, fns.game.tables(), target) + per_space(fns.game.world, fns.game.tables(), mover);
         let (spot, _) = jump_spot(&mut fns, mover, target).unwrap();
         let away = (spot.x - to.x).hypot(spot.y - to.y);
         assert!((away - want).abs() < 1e-3, "{case}: {away} against {want}");
@@ -1391,7 +1391,8 @@ fn a_jump_to_a_creature_lands_at_both_personal_spaces() {
     let mut stream = w.random;
     let degrees = stream.symmetric(360);
     let mut fns = crate::scripting::delivery::functions(&mut w);
-    let away = per_space(fns.game.world, fns.game.tables, target) + per_space(fns.game.world, fns.game.tables, f[0]);
+    let away =
+        per_space(fns.game.world, fns.game.tables(), target) + per_space(fns.game.world, fns.game.tables(), f[0]);
     let (spot, facing) = jump_spot(&mut fns, f[0], target).unwrap();
     let radians = (f64::from(degrees) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
     let way = Vec3::X.rotate_about_axis(Vec3::Z, radians);
@@ -1431,7 +1432,7 @@ fn a_jump_to_an_object_lands_by_its_type() {
             |w, area, mover| {
                 let item = w.add(ObjectType::Item, "i", "", area, Vec3::new(1.0, 1.0, 0.0));
                 w.get_mut(item).unwrap().orientation = Vec3::Y;
-                let space = per_space(w, None, mover);
+                let space = per_space(w, &crate::game::NoTables, mover);
                 (item, Vec3::new(1.0, 1.0 + space, 0.0), Vec3::new(0.0, -1.0, 0.0))
             },
             false,

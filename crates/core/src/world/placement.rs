@@ -355,7 +355,7 @@ impl Functions<'_> {
             object,
             true,
         ));
-        let space = crate::game::combat::attack::reach::per_space_of(self.game.tables, appearance);
+        let space = crate::game::combat::attack::reach::per_space_of(self.game.tables(), appearance);
         // The "big kind": a member of the active party has floors on both (0x006A2CE0 at 0x006B1FE5), each the exe's compare
         // (the JPs at 0x006B1FFD and 0x006B2018): a NaN is kept.
         if crate::game::party::membership::is_active_party_member(self.game.world, object) {
@@ -408,7 +408,7 @@ impl Functions<'_> {
     /// GETSAFELOCATION pass 0.
     pub fn safe_probe(&self, object: u32, creature_check: bool) -> SafeProbe {
         let appearance = self.game.world.get(object).map_or(0, |o| o.appearance);
-        let half = (0.6 * crate::game::combat::attack::reach::per_space_of(self.game.tables, appearance)).max(0.1);
+        let half = (0.6 * crate::game::combat::attack::reach::per_space_of(self.game.tables(), appearance)).max(0.1);
         let area = self.game.world.get(object).map_or(OBJECT_INVALID, |o| o.area);
         let SafeProbe { others, .. } = self.safe_probe_at(area, half, Some(object));
         // 0x0073D780: creatures not dead, not shown or stealthed against the party, nor inactive, each a disc of its own movement
@@ -429,7 +429,7 @@ impl Functions<'_> {
                         && !self.game.world.creature_dead(id)
                         && crate::world::creature::room_visibility::shown_in_room(self.game.world, id))
                     .then(|| {
-                        let space = crate::game::combat::attack::reach::per_space_of(self.game.tables, o.appearance);
+                        let space = crate::game::combat::attack::reach::per_space_of(self.game.tables(), o.appearance);
                         Disc {
                             id,
                             centre: Vec2::new(o.position.x, o.position.y),
@@ -562,7 +562,7 @@ impl Functions<'_> {
             return false;
         }
         if self.game.world.creature_dead(object)
-            && crate::game::combat::decay::behaviour(self.game.world, self.game.tables, object) != 2
+            && crate::game::combat::decay::behaviour(self.game.world, self.game.tables(), object) != 2
         {
             return false;
         }

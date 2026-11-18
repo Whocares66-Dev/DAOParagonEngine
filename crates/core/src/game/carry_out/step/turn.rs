@@ -167,7 +167,7 @@ fn turn_toward<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, way: V
     let facing = host.parts().1.orientation.to_angle();
     let run = crate::game::combat::attack::turn_toward::turn_toward_run(
         cx.f.game.world,
-        cx.f.game.tables,
+        cx.f.game.tables(),
         object,
         way,
         facing,

@@ -129,7 +129,7 @@ fn a_conjures_first_run_answers_in_order() {
             }
         };
         let id = if matches!(row.owner, Owner::Creature) { id } else { 0 };
-        let answer = conjure_first_run(&mut w, Some(&USE_ROWS), owner, row.ability_type, row.anim, id);
+        let answer = conjure_first_run(&mut w, &USE_ROWS, owner, row.ability_type, row.anim, id);
         assert_eq!(answer, row.answer, "{}", row.case);
         if let Some(held) = row.held_after {
             assert_eq!(conjure_effect(&w, c, id).map(|e| e.3), Some(held), "{}", row.case);

@@ -220,14 +220,14 @@ pub struct UseMoves {
     pub turn: bool,
 }
 
-pub fn use_moves(world: &World, data: Option<&dyn Data>, caster: u32, target: u32) -> UseMoves {
+pub fn use_moves(world: &World, data: &dyn Data, caster: u32, target: u32) -> UseMoves {
     if target == caster {
         return UseMoves {
             approach: false,
             turn: false,
         };
     }
-    let flags = queries::effects_flags(world, data, caster);
+    let flags = queries::effects_flags(world, Some(data), caster);
     UseMoves {
         approach: flags & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED == 0,
         turn: flags & crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED == 0,
@@ -271,8 +271,8 @@ pub fn use_target(world: &World, target: u32) -> u32 {
 /// Whether the conjure's run fails −8 (`CSSubActionHandler::Conjure` 0x007A66A0 at 0x007A66DA, on every run of the
 /// sub-action, the first and each after): the use's int 2, `4 << AbilityType` ([`disabled_mask`]), meets the caster's
 /// effects' flags now, so an effect that disables the caster after the use began ends it in its conjure.
-pub fn conjure_disabled(world: &World, data: Option<&dyn Data>, caster: u32, ability_type: i32) -> bool {
-    queries::effects_flags(world, data, caster) & disabled_mask(ability_type) != 0
+pub fn conjure_disabled(world: &World, data: &dyn Data, caster: u32, ability_type: i32) -> bool {
+    queries::effects_flags(world, Some(data), caster) & disabled_mask(ability_type) != 0
 }
 
 /// The conjure's first run (`CSSubActionHandler::Conjure` 0x007A66A0, its flag 0 not yet set: 0x007A66F5): Err(−3) where the
@@ -284,7 +284,7 @@ pub fn conjure_disabled(world: &World, data: Option<&dyn Data>, caster: u32, abi
 /// caster still walking stops as its conjure begins.
 pub fn conjure_first_run(
     world: &mut World,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     caster: u32,
     ability_type: i32,
     conjure_anim: i32,
@@ -491,9 +491,7 @@ pub fn check_use_why(
     {
         return Err((FAILED, "the caster is not a creature".into()));
     }
-    let row = game
-        .tables
-        .and_then(|d| AbilityRow::read(d, ability))
+    let row = AbilityRow::read(game.tables(), ability)
         .ok_or_else(|| (FAILED, "the ability has no readable row in abi_base".to_owned()))?;
     let (item, item_tag) = if row.ability_type == ITEM_TYPE {
         let item = item_for_use(game.world, caster, ability, tag, given).ok_or_else(|| {
@@ -693,16 +691,14 @@ pub fn ability_pending(
     // `SetAbilityGuiAttribute(ability, 0)` (0x007A858A, past the event and before the item's reservation): the quickbar's toggle of
     // the ability is reset whatever the answer.
     let has_party_data = quickbar::has_party_data(game.world, caster);
-    let found = find_instance(game.world, game.tables, caster, ability);
+    let found = find_instance(game.world, game.tables(), caster, ability);
     if let Some(o) = game.world.get_mut(caster) {
         o.set_ability_gui_attribute(has_party_data, found, ability, 0); // 0x007A8585 (the call at 0x007A858A)
     }
     // An item ability holds its item's place for the caster (0x007A859A..0x007A8640) before the answer is looked at: a refusal
     // leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails the use.
     let answer = game.world.get(caster).map(|o| o.command_result);
-    let item_ability = game
-        .tables
-        .is_some_and(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", ability, "") == Some(ITEM_TYPE));
+    let item_ability = game.tables().m2da_int(TABLE_ABILITIES, "AbilityType", ability, "") == Some(ITEM_TYPE);
     if item_ability && !can_use::reserve_for_use(game.world, caster, item) {
         return Err(FAILED);
     }
@@ -716,7 +712,7 @@ pub fn ability_pending(
 /// instance list of its type (`GetInstanceList`, 0x00629F90: types 2, 3 and 4 have their own, any other the default list), walked
 /// by the ability alone (`AbilityInstance::FindInList`). Type 4, an item's ability, is the creature's item-ability instances (the
 /// party's `item_abilities`); the others are the abilities the creature has. Whether one was found.
-pub fn find_instance(world: &World, data: Option<&dyn Data>, who: u32, ability: i32) -> bool {
+pub fn find_instance(world: &World, data: &dyn Data, who: u32, ability: i32) -> bool {
     find_instance_for(world, data, who, ability, "").is_some()
 }
 
@@ -724,16 +720,8 @@ pub fn find_instance(world: &World, data: Option<&dyn Data>, who: u32, ability: 
 /// `AbilityInstance::FindInList` for the ability and the tag (equal without case; an empty tag takes the ability's first).
 /// The creature's own abilities have instances with no tag, so a tag finds none of them. The instance found is given by its
 /// `SourceItem` (+0xB8): an item instance's item, `OBJECT_INVALID` for one of the creature's own abilities.
-pub(crate) fn find_instance_for(
-    world: &World,
-    data: Option<&dyn Data>,
-    who: u32,
-    ability: i32,
-    tag: &str,
-) -> Option<u32> {
-    let kind = data
-        .and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", ability, ""))
-        .unwrap_or(0);
+pub(crate) fn find_instance_for(world: &World, data: &dyn Data, who: u32, ability: i32, tag: &str) -> Option<u32> {
+    let kind = data.m2da_int(TABLE_ABILITIES, "AbilityType", ability, "").unwrap_or(0);
     if kind == 0 {
         return None;
     }
@@ -747,7 +735,7 @@ pub(crate) fn find_instance_for(
 /// `CCCreatureStats::GetAbilityGuiInfo` (0x00719A70): the instance `FindInstance` finds for the ability and tag (as
 /// [`find_instance`], with the tag), by its `SourceItem`; none for stats without their `CreatureAbilities` (the party data,
 /// +0x1B4 null, 0x00719A78).
-pub fn get_ability_gui_info(world: &World, data: Option<&dyn Data>, who: u32, ability: i32, tag: &str) -> Option<u32> {
+pub fn get_ability_gui_info(world: &World, data: &dyn Data, who: u32, ability: i32, tag: &str) -> Option<u32> {
     if !quickbar::has_party_data(world, who) {
         return None;
     }
@@ -767,8 +755,8 @@ pub fn queue_aim_fire_if_seen(game: &mut Game<'_>, caster: u32, target: u32, poi
             .map(|r| (r, crate::game::combat::attack::line_of_sight::NO_IGNORE))
     };
     let Some((ray, ignore)) = ray else { return false };
-    game.tables
-        .and_then(|d| d.attack_line_of_sight(ray.from, ray.to, ignore, ray.end, ray.mask))
+    game.tables()
+        .attack_line_of_sight(ray.from, ray.to, ignore, ray.end, ray.mask)
         .unwrap_or(true)
 }
 
@@ -789,14 +777,14 @@ pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, i
     {
         return Err(crate::game::commands::INVALID_DATA);
     }
-    let row = game.tables.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
-    if queries::effects_flags(game.world, game.tables, caster) & disabled_mask(row.ability_type) != 0 {
+    let row = AbilityRow::read(game.tables(), ability).ok_or(FAILED)?;
+    if queries::effects_flags(game.world, Some(game.tables()), caster) & disabled_mask(row.ability_type) != 0 {
         return Err(DISABLED);
     }
     if row.range == 0
         && target != caster
         && game.world.get(target).is_some()
-        && !crate::game::combat::attack::reach::in_striking_reach(game.world, game.tables, caster, target)
+        && !crate::game::combat::attack::reach::in_striking_reach(game.world, game.tables(), caster, target)
     {
         return Err(FAILED);
     }
@@ -869,8 +857,8 @@ pub fn projectile_launched(game: &mut Game<'_>, caster: u32, record: Option<&Cas
 pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
     let record = game.world.get(caster).map_or(CastRecord::RESET, |o| o.creature.cast);
     let item_ability = game
-        .tables
-        .and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, ""))
+        .tables()
+        .m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "")
         .unwrap_or(0)
         == ITEM_TYPE;
     let mut e = EventData::new(ABILITY_CAST_IMPACT);
@@ -892,7 +880,13 @@ pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
         }
         return;
     }
-    let name = events::event_script(game.world, game.tables, caster, ABILITY_CAST_IMPACT, Some(ABILITY_CORE));
+    let name = events::event_script(
+        game.world,
+        Some(game.tables()),
+        caster,
+        ABILITY_CAST_IMPACT,
+        Some(ABILITY_CORE),
+    );
     if let Err(error) = through_functions(game, |f| f.deliver(caster, e, &name)) {
         game.print(format!(
             "ABILITY_CAST_IMPACT (ability {}) of {caster}: {error}",
@@ -923,7 +917,7 @@ pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
 /// dispatcher makes the receiver.
 pub fn queue_ability_cast_impact(
     world: &mut World,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     caster: u32,
     receiver: u32,
     record: &CastRecord,
@@ -935,8 +929,7 @@ pub fn queue_ability_cast_impact(
     let receiver_is_creature = world
         .get(receiver)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
-    let item_ability =
-        data.and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "")) == Some(ITEM_TYPE);
+    let item_ability = data.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "") == Some(ITEM_TYPE);
     let item = if receiver_is_creature && item_ability {
         record.item
     } else {
@@ -1033,7 +1026,7 @@ pub fn effect_shown(world: &mut World, creature: u32, ability: i32, partner: u32
 /// 0x00719990; ABILITIES.md): -1 after the reset, which 0x006A3B90 does not write; `SetAbilityResult` writes it from the
 /// use's object 1. Location 0 is the record's vector (+0x10): the use's vector 0 by `SetAbilityResult`, 0 after the
 /// reset. Whether it raised one.
-pub fn animation_impact(world: &mut World, data: Option<&dyn Data>, creature: u32, event_text: &str) -> bool {
+pub fn animation_impact(world: &mut World, data: &dyn Data, creature: u32, event_text: &str) -> bool {
     let Some(o) = world.get_mut(creature) else {
         return false;
     };
@@ -1045,7 +1038,7 @@ pub fn animation_impact(world: &mut World, data: Option<&dyn Data>, creature: u3
     record.hits += 1;
     let record = *record;
     let area = o.area;
-    if data.and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "")) == Some(ITEM_TYPE) {
+    if data.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "") == Some(ITEM_TYPE) {
         can_use::release_for_use(world, creature, record.item);
     }
     let mut e = EventData::new(ABILITY_CAST_IMPACT);
@@ -1055,7 +1048,7 @@ pub fn animation_impact(world: &mut World, data: Option<&dyn Data>, creature: u3
     if !event_text.is_empty() {
         e.ints.push(i32::from(!event_text.starts_with("Left")));
     }
-    let item = if data.and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "")) == Some(ITEM_TYPE) {
+    let item = if data.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "") == Some(ITEM_TYPE) {
         record.item
     } else {
         OBJECT_INVALID

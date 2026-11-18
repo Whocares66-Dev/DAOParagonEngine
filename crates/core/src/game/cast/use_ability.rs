@@ -447,7 +447,7 @@ impl Casting {
             } else if row.range == 0 && f.game.world.get(target).is_some() {
                 Some(crate::game::combat::attack::reach::reach(
                     f.game.world,
-                    f.game.tables,
+                    f.game.tables(),
                     object,
                     target,
                 ))
@@ -476,7 +476,7 @@ impl Casting {
             let looping = loop_anim.is_some_and(|r| {
                 crate::game::effects::animation::animation_loops(f.game.world, f.game.tables, object, r)
             });
-            let moves = crate::game::combat::ability::use_moves(f.game.world, f.game.tables, object, target);
+            let moves = crate::game::combat::ability::use_moves(f.game.world, f.game.tables(), object, target);
             Ok((row, item, reach, loops, loop_anim, flight, stance, looping, moves))
         })();
         let (row, item, reach, loops, loop_anim, flight, stance, looping, moves) = match checked {
@@ -655,7 +655,8 @@ impl Casting {
         let here = host.here();
         let stop_left = host.stop_left(f.game.world, object);
         let (arrived, goal) = if self.melee {
-            let Some(place) = crate::game::combat::melee_ring::melee_place(f.game.world, f.game.tables, object, target)
+            let Some(place) =
+                crate::game::combat::melee_ring::melee_place(f.game.world, f.game.tables(), object, target)
             else {
                 return self.end(host, object, NO_SPACE);
             };
@@ -663,7 +664,7 @@ impl Casting {
                 || (crate::game::approach::reach_asked(f.game.world, self.approach.begun, target)
                     && crate::game::combat::melee_ring::in_melee_reach(
                         f.game.world,
-                        f.game.tables,
+                        f.game.tables(),
                         object,
                         target,
                         place,
@@ -680,7 +681,7 @@ impl Casting {
                 || self.target == crate::scripting::value::OBJECT_INVALID
                 || host.shot_sight(ray, self.target);
             let spaces =
-                crate::game::combat::attack::reach::ranged_spaces(f.game.world, f.game.tables, object, self.target);
+                crate::game::combat::attack::reach::ranged_spaces(f.game.world, f.game.tables(), object, self.target);
             // The least distance of an ability's approach is 0, so float 2 starts as the range. An approach that gives up
             // for want of a sight is an arrival too (sub-action 15 with flags 7 into the move update; DAOLib
             // dev/ABILITIES.md), as an attack's is. Floats 0 and 1 are the reach and 0: the band is about the goal, the
@@ -828,7 +829,8 @@ impl Casting {
             return self.conjure_first_run(f, host, object, length_ms);
         };
         // Every run of the conjure asks the disabling flags again (0x007A66DA).
-        if crate::game::combat::ability::conjure_disabled(f.game.world, f.game.tables, object, self.row.ability_type) {
+        if crate::game::combat::ability::conjure_disabled(f.game.world, f.game.tables(), object, self.row.ability_type)
+        {
             return self.end(host, object, crate::game::combat::ability::DISABLED);
         }
         if let Some((at, row)) = loop_from
@@ -869,7 +871,7 @@ impl Casting {
         let (ability_type, conjure_anim, effect) = (self.row.ability_type, self.row.conjure_anim, self.conjure_effect);
         let first = crate::game::combat::ability::conjure_first_run(
             f.game.world,
-            f.game.tables,
+            f.game.tables(),
             object,
             ability_type,
             conjure_anim,
@@ -1298,7 +1300,7 @@ impl Casting {
             // is empty (ABILITIES.md, ANIMATION.md "Impact timing"). The impact has no int 3 here: int 3 is set only when the
             // record's event string is not empty (0x006AF53D), which only an event 7 assigns (`OnAnimationEvent` 0x006C0C63)
             // and `CastRecord::Reset` (0x00695420) empties; no event 7 has run on this path, as 0x006AF430(0)'s.
-            let raised = crate::game::combat::ability::animation_impact(f.game.world, f.game.tables, object, "");
+            let raised = crate::game::combat::ability::animation_impact(f.game.world, f.game.tables(), object, "");
             host.say(format!(
                 "{now:.2} s: object {object}: ABILITY_CAST_IMPACT {ability} of its cast clip (raised {raised}) at {target} (health {health:?})"
             ));

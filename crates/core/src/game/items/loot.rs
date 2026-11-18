@@ -232,7 +232,7 @@ impl Functions<'_> {
         if coin_bag && let Some(c) = self.game.world.get_mut(creature) {
             c.state.remove("body_bag");
         }
-        if crate::game::combat::decay::decayable(self.game.world, self.game.tables, creature) {
+        if crate::game::combat::decay::decayable(self.game.world, self.game.tables(), creature) {
             crate::game::combat::decay::set_decay_delay(self.game.world, creature, 0.0);
         }
     }

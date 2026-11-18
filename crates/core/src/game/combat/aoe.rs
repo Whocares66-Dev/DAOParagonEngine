@@ -113,11 +113,9 @@ impl AoeData {
     /// (CCObject vfunction35, at 0x0069939D) calls with field 16222 after reading the event script (16221) into +0x26C.
     /// Seen in the running game (2026-10-30): GetTag of a bdn210 floor plate's area of effect answers
     /// AOE_PRESSURE_PLATE_SQR_DWF, row 10's Label, before and after a load.
-    fn shaped(data: Option<&dyn Data>, row: i32) -> (Self, String) {
+    fn shaped(data: &dyn Data, row: i32) -> (Self, String) {
         let mut a = Self { row, ..Self::default() };
-        let Some(d) = data else {
-            return (a, String::new());
-        };
+        let d = data;
         let float = |column| d.m2da_float(TABLE_PERSISTENT, column, row, "").unwrap_or(0.0);
         match d.m2da_string(TABLE_PERSISTENT, "Shape", row, "").as_deref() {
             Some("C") => {
@@ -582,24 +580,21 @@ pub fn regions_found_again(world: &mut World, mut creatures: Vec<u32>) {
 /// radius from its width and length, a sphere's radius as saved, any other byte left as it is); its first heartbeat
 /// is not to run (+0x4D8 = 0, 0x007E53F5); and its tag is its row's Label again (0x007E5442 through the setter
 /// 0x00696590, then listed in the module's tag index, 0x00602650), over the tag its object's fields gave it, so a tag a
-/// script set is not kept across a load. With no tables to read (`data` none) the tag stays as it is.
+/// script set is not kept across a load; a row with no Label gives the empty tag.
 ///
 /// Not ported: the older format's branch (0x007E50BB..0x007E5248), taken only for an area with no saved struct whose
 /// `.are` has an `AreaEffectList` (0x0067E22A..0x0067E2DA). It reads `AreaEffectId`, `Shape`, `SpellLeve`, `Radius`,
 /// `Length`, `Width`, `LinkedToObject`, `CreatorId`, `LastEntered`, `LastLeft`, `Duration` and `DurationType`, and skips
 /// the tag block (0x007E540B). Paragon's `.are` reader keeps no such list, and no shipped `.are` is known to have one.
-pub fn read_fields(world: &mut World, tables: Option<&dyn Data>, id: u32, mut saved: AoeData) {
+pub fn read_fields(world: &mut World, tables: &dyn Data, id: u32, mut saved: AoeData) {
     saved.set_shape();
     saved.heartbeat_pending = false;
-    let label = tables.map(|d| {
-        d.m2da_string(TABLE_PERSISTENT, "Label", saved.row, "")
-            .unwrap_or_default()
-    });
+    let label = tables
+        .m2da_string(TABLE_PERSISTENT, "Label", saved.row, "")
+        .unwrap_or_default();
     let Some(o) = world.get_mut(id) else { return };
     o.aoe = Some(saved);
-    if let Some(label) = label {
-        world.retag(id, &label);
-    }
+    world.retag(id, &label);
 }
 
 /// What the apply of an area-of-effect effect did (`ApplyAreaOfEffect` 0x007A0230's answer 0, 1 or 3, which the apply
@@ -652,7 +647,7 @@ impl AreaOfEffectApplied {
 /// `AddEffect` (0x007A1920) marks the effect invalid where it refuses.
 pub(crate) fn apply_area_of_effect(
     world: &mut World,
-    tables: Option<&dyn Data>,
+    tables: &dyn Data,
     holder: u32,
     e: &mut EffectData,
     notify: Notify,

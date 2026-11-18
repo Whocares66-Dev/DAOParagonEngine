@@ -79,7 +79,7 @@ pub fn within_approach_range(
     let (place, radius) = ring.unwrap_or_else(|| {
         (
             t.position,
-            crate::game::combat::attack::reach::space_of_target(f.game.world, f.game.tables, target),
+            crate::game::combat::attack::reach::space_of_target(f.game.world, f.game.tables(), target),
         )
     });
     if crate::game::combat::attack::reach::has_ranged_weapon(&mut f.game, me) {
@@ -91,7 +91,7 @@ pub fn within_approach_range(
         + f64::from(radius)
         + f64::from(crate::game::combat::attack::reach::per_space(
             f.game.world,
-            f.game.tables,
+            f.game.tables(),
             me,
         ))) as f32;
     let limit = reach * reach;
@@ -479,7 +479,7 @@ mod tests {
         f.game.tables = Some(data);
         // Every creature's rings as its model's build makes them, centred where it stands now (the client update's).
         for id in f.game.world.ids() {
-            crate::game::combat::melee_ring::create_melee_rings(f.game.world, f.game.tables, id);
+            crate::game::combat::melee_ring::create_melee_rings(f.game.world, f.game.tables(), id);
         }
         within_approach_range(&mut f, hero, point, facing, false)
     }
@@ -731,7 +731,7 @@ mod tests {
         w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        crate::game::combat::melee_ring::create_melee_rings(f.game.world, f.game.tables, foe);
+        crate::game::combat::melee_ring::create_melee_rings(f.game.world, f.game.tables(), foe);
         let from = Vec3::new(0.7, 0.0, 0.0);
         let aim = aim_point(&f, foe, from);
         assert!(near(aim, Vec3::new(3.7, 3.0, 0.0)), "{aim:?}");

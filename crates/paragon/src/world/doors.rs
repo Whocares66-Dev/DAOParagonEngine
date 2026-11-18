@@ -419,10 +419,7 @@ mod tests {
                     1_000_000 + id as u32,
                     paragon_core::ai::pathfinding::CreatureStamp {
                         position: c.at.truncate().core(),
-                        personal_space: paragon_core::game::combat::attack::reach::per_space_of(
-                            Some(&data),
-                            appearance,
-                        ),
+                        personal_space: paragon_core::game::combat::attack::reach::per_space_of(&data, appearance),
                         ghost: false,
                         soft: false,
                     },

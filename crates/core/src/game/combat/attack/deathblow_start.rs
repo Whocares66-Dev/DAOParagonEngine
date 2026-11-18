@@ -18,14 +18,14 @@ const POSITIONAL_LAST: i32 = 23;
 
 /// Whether a creature is humanoid as combat has it (`IsHumanoid`, `0x00666450`): its apr_base `CombatModelTree` contains
 /// "combat_humanoid" (not its ModelType, so genlocks and hurlocks are).
-pub fn combat_humanoid(world: &World, tables: Option<&dyn Data>, creature: u32) -> bool {
+pub fn combat_humanoid(world: &World, tables: &dyn Data, creature: u32) -> bool {
     combat_humanoid_look(tables, world.get(creature).map_or(0, |o| o.appearance))
 }
 
 /// [`combat_humanoid`] of an apr_base row.
-pub fn combat_humanoid_look(tables: Option<&dyn Data>, appearance: i32) -> bool {
+pub fn combat_humanoid_look(tables: &dyn Data, appearance: i32) -> bool {
     tables
-        .and_then(|d| d.m2da_string(TABLE_APPEARANCE, "CombatModelTree", appearance, ""))
+        .m2da_string(TABLE_APPEARANCE, "CombatModelTree", appearance, "")
         .is_some_and(|tree| tree.contains("combat_humanoid"))
 }
 
@@ -94,9 +94,7 @@ pub fn deathblow_choice(
     if kind != 0 {
         return choice(kind, script_placement(kind), victim, "the script's row".into());
     }
-    let Some(data) = game.tables else {
-        return choice(0, 0, victim, "no data".into());
-    };
+    let data = game.tables();
     let piercing = match through_functions(game, |f| f.main_hand_piercing(attacker)).or(standin.map(|s| s.0)) {
         Some(2) => 0,
         Some(1) => 1,
@@ -132,7 +130,7 @@ pub fn deathblow_choice(
         .is_some_and(|n| !n.is_empty());
     let partsbased = i32::from(gore && neck);
     let (mut position, mut look) = (0, 0);
-    if !combat_humanoid_look(game.tables, appearance) {
+    if !combat_humanoid_look(game.tables(), appearance) {
         match data
             .m2da_int(TABLE_APPEARANCE, "ValidDeathBlows", appearance, "")
             .unwrap_or(-1)
@@ -150,7 +148,7 @@ pub fn deathblow_choice(
                 look = 1;
                 // At least the first spot: `max(FindDeathblowSyncPlacement, 1)` (0x00746069-0x00746071).
                 position =
-                    deathblow_sync_position::deathblow_position_of(game.world, game.tables, attacker, t, appearance)
+                    deathblow_sync_position::deathblow_position_of(game.world, game.tables(), attacker, t, appearance)
                         .max(1);
             }
             v => look = v,

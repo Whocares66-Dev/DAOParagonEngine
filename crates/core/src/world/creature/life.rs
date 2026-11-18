@@ -144,7 +144,7 @@ impl Functions<'_> {
         }
         crate::game::combat::perception::clear_perception_list(self.game.world, o);
         if crate::game::party::membership::in_party(self.game.world, o) {
-            crate::game::combat::perception::refresh_survival(self.game.world, self.game.tables);
+            crate::game::combat::perception::refresh_survival(self.game.world, self.game.tables());
         }
         if !self.simulates_death(o) {
             crate::game::effects::death::on_death(self.game.world, o);
@@ -166,7 +166,7 @@ impl Functions<'_> {
             x.creature.decay.dead_ms = 0.0;
         }
         if crate::game::party::membership::in_party(self.game.world, o) {
-            crate::game::combat::perception::refresh_survival(self.game.world, self.game.tables);
+            crate::game::combat::perception::refresh_survival(self.game.world, self.game.tables());
         }
         crate::game::combat::aoe::refresh_trigger_membership(self.game.world, o);
         if let Some(x) = self.game.world.get_mut(o)

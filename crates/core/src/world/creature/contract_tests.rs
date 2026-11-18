@@ -585,7 +585,7 @@ pub(super) fn learn(w: &mut World, c: u32, level: f32, abilities: &[i32]) {
     for a in abilities.iter().copied() {
         o.abilities.give(crate::game::abilities::held::AbilityType::Talent, a);
     }
-    crate::game::combat::perception::refresh_survival(w, Some(&tables(None)));
+    crate::game::combat::perception::refresh_survival(w, &tables(None));
 }
 
 /// A perceiver of group 0 at the origin with a perception range of `range` metres, and a creature of `group` at `at`,
