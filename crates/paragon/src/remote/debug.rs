@@ -57,10 +57,9 @@ pub(super) fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 /// Issue #130, debug: the creatures' stamps on the walk grid: how many, what the sync system has cost, and with `at` ([x, y],
 /// the game's) the kinds and ring counters of the cells about it (rows from the north) and with `tag` that creature's stamp.
 pub(super) fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let Some(grid) = world.get_resource::<crate::movement::walk::Grid>() else {
+    let Some(grid) = crate::movement::walk::shown_grid_in(world) else {
         return Err(bad("no walk grid"));
     };
-    let grid = &grid.0;
     let mut out =
         json!({ "stamped": grid.stamped_creatures().count(), "cost": crate::movement::creature_stamps::cost() });
     if let Some(at) = param(&params, "at").and_then(Value::as_array) {
@@ -88,7 +87,9 @@ pub(super) fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     }
     if let Some(tag) = param(&params, "tag").and_then(Value::as_str) {
         let object = object_of(world, tag)?;
-        let grid = &world.resource::<crate::movement::walk::Grid>().0;
+        let Some(grid) = crate::movement::walk::shown_grid_in(world) else {
+            return Err(bad("no walk grid"));
+        };
         out["stamp"] = grid.creature_stamp(object).map_or(
             Value::Null,
             |s| json!({ "at": [s.position.x, s.position.y], "soft": s.soft, "ghost": s.ghost, "ps": s.personal_space }),

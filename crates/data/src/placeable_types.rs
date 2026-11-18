@@ -69,3 +69,70 @@ pub fn base_type(install: &Index, appearance: i32) -> Option<i32> {
         .ok()
         .map(|b| i32::from(b as u8)) // the byte +0x638 keeps (`GetPlaceableBaseType` 0x0065EFC0)
 }
+
+/// The groups mask a placeable type's model's physics object answers as `CCPlaceable::AddToScene` (0x0074F7A0) takes it
+/// for the collision mask (+0x6D8): `PhysicsObject::GetGroupsMask` (0x00839080) over the model's `.phy` and `.mmh`, the
+/// first of its node actors' masks that is not 0. A model with no `.phy` has the empty physics object
+/// `Object::AttachToPhysicsScene` (0x0054E880) makes for every model, whose mask is 0. None for a type with no model (an
+/// empty ModelName: the holder answers null, 0x0074F80E) or whose row has no `EnableCollisionEvent` to read (the lookup's
+/// answer tested at 0x0074F7D5).
+pub fn groups_mask(install: &Index, appearance: i32) -> Option<u32> {
+    install
+        .table_cell("placeable_types.gda", appearance, "EnableCollisionEvent")
+        .ok()?;
+    let model = install
+        .table_cell("placeable_types.gda", appearance, "ModelName")
+        .ok()?
+        .text()?
+        .to_ascii_lowercase();
+    if model.is_empty() {
+        return None;
+    }
+    let Ok(phy) = install.read(&format!("{model}.phy")) else {
+        return Some(0);
+    };
+    let mmh = install.read(&format!("{model}.mmh")).unwrap_or_default();
+    Some(daolib_sys::physics_object_get_groups_mask(&phy, &mmh))
+}
+
+/// `CCPlaceable::IsRemovedWhenDead` (0x0074D1B0): the type's `RemoveWhenDead` set.
+pub fn removed_when_dead(install: &Index, appearance: i32) -> bool {
+    install
+        .table_number("placeable_types.gda", appearance, "RemoveWhenDead")
+        .is_ok_and(|n| n != 0.0)
+}
+
+/// The install's placeable types as the walk grid's stamps ask them ([`paragon_core::world::objects::walk_patch`]), each
+/// type's patches read once.
+pub struct InstallPlaceableTypes {
+    install: Arc<Index>,
+    patches: std::sync::Mutex<std::collections::HashMap<i32, Option<Arc<Vec<WalkPatch>>>>>,
+}
+
+impl InstallPlaceableTypes {
+    pub fn new(install: Arc<Index>) -> Self {
+        Self {
+            install,
+            patches: Default::default(),
+        }
+    }
+}
+
+impl paragon_core::world::objects::walk_patch::PlaceableTypes for InstallPlaceableTypes {
+    fn walk_patches(&self, appearance: i32) -> Option<Arc<Vec<WalkPatch>>> {
+        let Ok(mut read) = self.patches.lock() else {
+            return patches_of(&self.install, appearance);
+        };
+        read.entry(appearance)
+            .or_insert_with(|| patches_of(&self.install, appearance))
+            .clone()
+    }
+
+    fn removed_when_dead(&self, appearance: i32) -> bool {
+        removed_when_dead(&self.install, appearance)
+    }
+
+    fn is_door(&self, appearance: i32) -> bool {
+        base_type(&self.install, appearance) == Some(paragon_core::world::objects::door::DOOR_BASE_TYPE)
+    }
+}

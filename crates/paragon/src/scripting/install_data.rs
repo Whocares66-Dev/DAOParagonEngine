@@ -134,6 +134,10 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.walk_patch(appearance, state)
     }
 
+    fn placeable_groups_mask(&self, appearance: i32) -> Option<u32> {
+        self.files.placeable_groups_mask(appearance)
+    }
+
     fn placeable_transition(
         &self,
         appearance: i32,

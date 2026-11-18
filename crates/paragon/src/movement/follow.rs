@@ -210,14 +210,15 @@ pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::g
 
 /// What a conversation's end asks of the party (`paragon_core::game::party::follow::party_after_conversation`), the frame it ends.
 fn party_after_talk(
-    grid: Option<Res<crate::movement::walk::Grid>>,
     level: Option<Res<crate::movement::ground::Ground>>,
     dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
     mut world: ResMut<ScriptWorld>,
     mut talking: Local<bool>,
 ) {
+    // The copy of the world's grid of the area shown ([`crate::movement::walk::current`]).
+    let grid = crate::movement::walk::current();
     let ground =
-        |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| free_toward(&grid.as_ref()?.0, spot, toward);
+        |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| free_toward(grid.as_deref()?, spot, toward);
     let ground: paragon_core::game::party::follow::Ground = &ground;
     let playing = dialogue.is_playing();
     if *talking && !playing {
@@ -233,7 +234,6 @@ fn party_after_talk(
 /// the walkers as they stand then.
 fn follow_party(
     time: Res<Time>,
-    grid: Option<Res<crate::movement::walk::Grid>>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
@@ -270,8 +270,10 @@ fn follow_party(
             motion.insert(object.0, m);
         }
     }
+    // The copy of the world's grid of the area shown ([`crate::movement::walk::current`]).
+    let grid = crate::movement::walk::current();
     let ground =
-        |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| free_toward(&grid.as_ref()?.0, spot, toward);
+        |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| free_toward(grid.as_deref()?, spot, toward);
     let ground: paragon_core::game::party::follow::Ground = &ground;
     let seconds = time.delta_secs();
     crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {

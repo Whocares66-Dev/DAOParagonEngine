@@ -243,7 +243,6 @@ pub(super) struct Host<'a, 'b, X> {
     pub(super) ground: Option<&'a crate::movement::ground::Ground>,
     pub(super) now: f32,
     pub(super) ms: f32,
-    pub(super) grid: Option<&'a mut paragon_core::ai::pathfinding::grid::WalkGrid>,
     pub(super) install: &'a daolib_sys::Index,
     pub(super) talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
     pub(super) trace: &'a mut ScriptTrace,
@@ -344,7 +343,6 @@ impl<X> CarrierHost for Host<'_, '_, X> {
             z: here.z,
             world,
             ctx: area.context(&scene),
-            grid: self.grid.as_deref_mut(),
             walker: &mut body.walker.controller,
             strafes,
             blocked: body
@@ -416,10 +414,6 @@ impl<X> CarrierHost for Host<'_, '_, X> {
         self.body.walker.turning = None;
     }
 
-    fn grid(&mut self) -> Option<&mut paragon_core::ai::pathfinding::grid::WalkGrid> {
-        self.grid.as_deref_mut()
-    }
-
     fn shot_sight(
         &self,
         ray: Option<paragon_core::game::combat::attack::line_of_sight::SightRay>,
@@ -451,17 +445,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
         most: f32,
         least: f32,
     ) -> CoreVec2 {
-        ranged_goal_in(
-            f,
-            self.install,
-            self.grid.as_deref(),
-            object,
-            here.glam(),
-            place.glam(),
-            most,
-            least,
-        )
-        .core()
+        ranged_goal_in(f, self.install, object, here.glam(), place.glam(), most, least).core()
     }
 }
 
@@ -1083,7 +1067,6 @@ mod cast_end_tests {
             ground: None,
             now: world.0.now as f32,
             ms: 16.0,
-            grid: None,
             install,
             talks: None,
             trace: &mut trace,

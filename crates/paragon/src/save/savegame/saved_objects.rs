@@ -1009,22 +1009,21 @@ mod tests {
         assert_eq!(state_of(&world, id, "max_health"), Some(10));
     }
 
-    /// SetCurrentHealth (slot 0x124, 0x0074E8E0) with a saved 0: a type removed when dead has no walk patch and its shapes
-    /// take Items alone; a type that stays keeps both; a saved health above 0 keeps both for either type.
+    /// SetCurrentHealth (slot 0x124, 0x0074E8E0) with a saved 0: a type removed when dead has its shapes take Items alone; a
+    /// type that stays keeps them; a saved health above 0 keeps them for either type. (Its walk patch at the same health is
+    /// `ApplyWalkPatch`'s, asked in core's `world/objects/walk_patch.rs`.)
     #[test]
-    fn load_from_struct_0x0074fe30_a_saved_dead_placeable_of_a_removed_type_has_no_patch_or_collision() {
+    fn load_from_struct_0x0074fe30_a_saved_dead_placeable_of_a_removed_type_has_no_collision() {
         let (world, id) = placeable_loaded(SavedPlaceable {
             health: 0.0,
             useable: true,
             ..Default::default()
         });
         let o = world.get(id).unwrap();
-        assert_eq!(paragon_core::world::doors::walk_patch_stamp(o, || true), None);
         assert_eq!(
             paragon_core::world::objects::placeables::placeable_shapes(o, false, false, || true),
             paragon_core::world::objects::placeables::Shapes::Dead
         );
-        assert!(paragon_core::world::doors::walk_patch_stamp(o, || false).is_some());
         assert_eq!(
             paragon_core::world::objects::placeables::placeable_shapes(o, false, false, || false),
             paragon_core::world::objects::placeables::Shapes::Own
@@ -1035,7 +1034,6 @@ mod tests {
             ..Default::default()
         });
         let o = world.get(id).unwrap();
-        assert!(paragon_core::world::doors::walk_patch_stamp(o, || true).is_some());
         assert_eq!(
             paragon_core::world::objects::placeables::placeable_shapes(o, false, false, || true),
             paragon_core::world::objects::placeables::Shapes::Own

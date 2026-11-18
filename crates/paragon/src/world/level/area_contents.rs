@@ -42,7 +42,17 @@ pub fn spawn_area(
         Res<crate::render::frame::AreaFrameEffects>,
         Res<crate::render::grade::AreaGradeSetting>,
     ),
-    (mut module_loaded, mut shown_area, warm, mut script_cache, mut fixtures, mut kept, tree, mut camera): (
+    (
+        mut module_loaded,
+        mut shown_area,
+        warm,
+        mut script_cache,
+        mut fixtures,
+        mut kept,
+        tree,
+        mut camera,
+        mut level_grid,
+    ): (
         ResMut<ModuleLoaded>,
         ResMut<ShownArea>,
         Option<Res<WarmUp>>,
@@ -51,9 +61,14 @@ pub fn spawn_area(
         ResMut<crate::world::area::KeptAreas>,
         Res<crate::save::savegame::SaveTree>,
         MessageWriter<crate::camera::CameraTarget>,
+        ResMut<crate::movement::walk::LevelGrid>,
     ),
 ) {
     let (Some(area), Ok(root)) = (&shown.0, roots.single()) else {
+        // A level shown with no area: its grid under none.
+        if shown.0.is_none() {
+            crate::movement::walk::install_level_grid(&mut world.0, &mut level_grid, &install.0, None);
+        }
         return;
     };
     if let Some(handle) = warm.and_then(|w| w.0.lock().ok()?.take()) {
@@ -235,6 +250,8 @@ pub fn spawn_area(
     // end), whose `BeginFade` (0x006C60F0) re-targets the explore camera at the controlled creature, sets its reset and lands it
     // with one long step: `Camera::begin_fade`, which waits in the camera for the creature to be followed (spawned after the
     // area in a transition). `SetTarget` 0x007EE840 is called at 0x006C610B, `CameraRig::Update` 0x006C4C60 at 0x006C613D.
+    // The layout's walk grid the area's, its objects stamped on it, before the load steps' scripts run.
+    crate::movement::walk::install_level_grid(&mut world.0, &mut level_grid, &install.0, Some(area_object));
     if world.0.begin_area_load_steps() {
         camera.write(crate::camera::CameraTarget::Entered);
     }
@@ -547,10 +564,7 @@ fn make_area_contents(
         // once the save's LootableCreatureAppearanceType (+0x668) names its model (`corpse_model_of`), which it does
         // for an entity that is not `Usable`.
         if !bare {
-            // With the areas' restore still to come for it (`CCArea::RestoreStateOnObjects` 0x0067C0D0).
-            d.commands
-                .entity(entity)
-                .insert((crate::world::interact::Usable, crate::world::doors::RestoreState));
+            d.commands.entity(entity).insert(crate::world::interact::Usable);
             // Its model made: `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back.
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
                 f.on_model_ready(object, false)

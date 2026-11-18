@@ -210,6 +210,12 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         patches.get(paragon_core::world::doors::patch_index(state)?).cloned()
     }
 
+    /// The groups mask of a placeable type's model as `CCPlaceable::AddToScene` (0x0074F7A0) takes it
+    /// ([`crate::placeable_types::groups_mask`]).
+    fn placeable_groups_mask(&self, appearance: i32) -> Option<u32> {
+        crate::placeable_types::groups_mask(self.install, appearance)
+    }
+
     /// The transition animation [from][to] of a placeable's state controller (`GetTransitionAnimation`, asked by
     /// `ForScript_SetPlaceableState` 0x0074F9D0) and whether its clip loops by the node's flag in the placeable's own blend tree
     /// (`~flags & 1`; a clip it has no node for, `Some(None)`); core's `animation::is_animation_looping` decides from it.

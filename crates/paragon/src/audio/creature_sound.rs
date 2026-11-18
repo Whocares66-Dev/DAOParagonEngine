@@ -193,8 +193,8 @@ pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
 }
 
 /// The ground's sound byte under the creatures (set by the level; the game's coordinates).
-fn surface_byte(grid: Option<&crate::movement::walk::Grid>, at: Vec3) -> u8 {
-    grid.map_or(0, |g| g.0.sound_byte(at.truncate().core()))
+fn surface_byte(grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>, at: Vec3) -> u8 {
+    grid.map_or(0, |g| g.sound_byte(at.truncate().core()))
 }
 
 /// A creature's sound materials (`CCCreature::SetSoundMaterials` 0x006A0910, core's `set_sound_materials`); none for no
@@ -564,7 +564,6 @@ fn gait_and_vegetation(
     time: Res<Time>,
     install: Res<Install>,
     mut world: ResMut<ScriptWorld>,
-    grid: Option<Res<crate::movement::walk::Grid>>,
     listener: Res<Listener>,
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
@@ -588,6 +587,8 @@ fn gait_and_vegetation(
         return;
     }
     let data = InstallData::new(&install.0, None);
+    // The layout's sound bytes, of the world's grid of the area shown.
+    let grid = crate::movement::walk::current();
     for (entity, g, so, _) in &creatures {
         let at = game_at(g);
         let v = voices.0.entry(entity).or_default();
@@ -757,7 +758,6 @@ fn clip_sounds(
     real: Res<Time<Real>>,
     install: Res<Install>,
     world: Res<ScriptWorld>,
-    grid: Option<Res<crate::movement::walk::Grid>>,
     listener: Res<Listener>,
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
@@ -769,6 +769,8 @@ fn clip_sounds(
     let now = real.elapsed().as_millis() as u32;
     let install = &install.0;
     let data = InstallData::new(install, None);
+    // The layout's sound bytes, of the world's grid of the area shown.
+    let grid = crate::movement::walk::current();
     for ev in events.read() {
         if ev.weight < 0.01 || mixer.off {
             continue;

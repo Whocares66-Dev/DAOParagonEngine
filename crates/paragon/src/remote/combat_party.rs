@@ -47,7 +47,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             Some(crate::world::interact::placeable_action_of(script, &install, o, 0))
         })
         .flatten();
-    let grid = world.get_resource::<crate::movement::walk::Grid>().map(|g| g.0.clone());
+    let grid = crate::movement::walk::shown_grid_in(world).cloned();
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     // The controlled creature's player move is the click's: the party's group move (0x00764020, 0x006389F0), which also
     // plans the follow at once and swaps the formation's sides for a point behind the leader (`group_move`), as Eluvian's
@@ -319,7 +319,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let ai = switch("ai")?;
     let order = float3(param(&params, "order"));
     let attack = param(&params, "attack").map(|v| who(world, v)).transpose()?;
-    let grid = world.get_resource::<crate::movement::walk::Grid>().map(|g| g.0.clone());
+    let grid = crate::movement::walk::shown_grid_in(world).cloned();
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     if let Some(o) = control {
         paragon_core::game::party::selection::select(

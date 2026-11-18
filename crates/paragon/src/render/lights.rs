@@ -126,7 +126,7 @@ struct FigureMeshes {
 fn light_figures(
     mut commands: Commands,
     lights: Option<Res<LevelLights>>,
-    grid: Option<Res<crate::movement::walk::Grid>>,
+    shown: Option<Res<crate::world::level::ShownArea>>,
     script: Option<Res<crate::scripting::ScriptWorld>>,
     time: Res<Time>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
@@ -192,7 +192,10 @@ fn light_figures(
             _ => g.room_at(at.to_array()),
         });
         let subset = light_subset_of(held_subset.map(|h| h.0), || {
-            grid.as_ref().and_then(|g| g.0.light_subset(at.truncate().core()))
+            script
+                .as_ref()
+                .and_then(|w| crate::movement::walk::shown_grid(&w.0, shown.as_deref()))
+                .and_then(|g| g.light_subset(at.truncate().core()))
         });
         let body = sphere_about(&part.spheres, room);
         let registers = match lit {

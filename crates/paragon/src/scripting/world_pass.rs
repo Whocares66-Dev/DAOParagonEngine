@@ -20,7 +20,6 @@
 
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, log_slice, trace_ran, with_functions};
 use crate::scripting::performer::Performer;
-use crate::vector::{ToCore, ToGlam};
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::HashMap;
@@ -81,7 +80,6 @@ pub(crate) struct Core<'w, 's> {
     talks: Option<Res<'w, crate::conversation::dialogue::talks::Talks>>,
     ground: Option<Res<'w, crate::movement::ground::Ground>>,
     placeables: Option<Res<'w, crate::movement::ground::PlaceablesOnly>>,
-    grid: Option<Res<'w, crate::movement::walk::Grid>>,
     bodies: Query<
         'w,
         's,
@@ -95,13 +93,12 @@ pub(crate) struct Core<'w, 's> {
     door_kinds: Local<'s, HashMap<(i32, i32), Option<bool>>>,
 }
 
-/// The level's rooms, sight and walk grid, and the creature's playing row, as the core's parts ask them.
+/// The level's rooms and sight, and the creature's playing row, as the core's parts ask them.
 struct Host<'a> {
     ground: Option<&'a crate::movement::ground::Ground>,
     /// The placeables' scene where the level has no shapes (ground.rs `sight`).
     placeables: Option<&'a crate::movement::ground::Ground>,
     doors: &'a [paragon_core::world::rooms::Door],
-    grid: Option<&'a crate::movement::walk::Grid>,
     playing: Option<i32>,
 }
 
@@ -128,22 +125,6 @@ impl CreatureHost for Host<'_> {
             }
             None => self.placeables.is_none_or(|p| p.sees(world, a, b)),
         }
-    }
-    // The walls of a melee ring as `CCCreature::RefreshMeleeRing` (0x006AC510) asks the walk grid for them: the whole ring
-    // clear (0x00A46FC0 with the ring's radius and flags 0 and 0) and a place's wedge clear (0x00A471E0); neither is clear
-    // where the area has no walk grid (0x00A46FE0, 0x00A4720E: no entry in the area's grid map), so every open place is
-    // near-only there.
-    fn ring_clear(&self, centre: paragon_core::math::Vec2, radius: f32) -> bool {
-        self.grid
-            .is_some_and(|g| g.0.is_free_with(centre.glam().core(), radius, false, false))
-    }
-    fn wedge_clear(&self, wedge: [paragon_core::math::Vec2; 3]) -> bool {
-        self.grid.is_some_and(|g| g.0.triangle_clear(wedge))
-    }
-    // `GetCellHeight` (0x00A473A0): the cell the point is in (`RowOfPoint`, `ColumnOfPoint`) and its height (`CellHeight`);
-    // 0 where the area has no walk grid (0x00A473EA).
-    fn cell_height(&self, at: paragon_core::math::Vec2) -> f32 {
-        self.grid.map_or(0.0, |g| g.0.cell_height(at.glam().core()))
     }
     fn playing(&self, _id: u32) -> Option<i32> {
         self.playing
@@ -186,7 +167,7 @@ impl Core<'_, '_> {
     }
 
     /// Core's parts of a creature's update up to the host's next part ([`paragon_core::frame::UpdateRun::next`]), with the
-    /// level's rooms, sight and walk grid as its host, its scripts traced.
+    /// level's rooms and sight as its host, its scripts traced.
     fn advance(
         &mut self,
         run: &mut paragon_core::frame::UpdateRun,
@@ -202,14 +183,12 @@ impl Core<'_, '_> {
             talks,
             ground,
             placeables,
-            grid,
             ..
         } = self;
         let host = Host {
             ground: ground.as_deref(),
             placeables: placeables.as_deref().map(|p| &p.0),
             doors,
-            grid: grid.as_deref(),
             playing,
         };
         let part = with_functions(world, &install.0, cache, talks.as_deref(), |f| {
@@ -295,7 +274,6 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
             ground: c.ground.as_deref(),
             placeables: c.placeables.as_deref().map(|p| &p.0),
             doors: &doors,
-            grid: c.grid.as_deref(),
             playing: None,
         };
         // Perception stops for all while a conversation plays (dialogue mode, 4); the creature trees are rebuilt in every
@@ -367,29 +345,4 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
         log_slice(report, c.time.elapsed_secs());
     }
     core.apply(world);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::vector::ToCore;
-
-    /// Where the area has no walk grid, `CircleClear` and `TriangleClear` are not clear (0x00A46FE0 and 0x00A46FEA, no entry or
-    /// no grid in the area's grid map; 0x00A4720E and 0x00A47218), so a melee ring there has every open place near-only.
-    #[test]
-    fn no_walk_grid_is_not_clear() {
-        let host = Host {
-            ground: None,
-            placeables: None,
-            doors: &[],
-            grid: None,
-            playing: None,
-        };
-        assert!(!host.ring_clear(Vec2::new(0.0, 0.0).core(), 1.0));
-        assert!(!host.wedge_clear([
-            Vec2::new(0.0, 0.0).core(),
-            Vec2::new(0.0, 1.0).core(),
-            Vec2::new(1.0, 0.0).core()
-        ]));
-    }
 }

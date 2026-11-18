@@ -265,7 +265,7 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     }
     // The party's other members come along, placed by `paragon_core::world::transition::place_party` (the engine's arrival formation,
     // PlaceParty 0x006C73C0); the nearest safe place about each slot is found here, on the walk grid and the ground.
-    let grid = world.get_resource::<crate::movement::walk::Grid>().map(|g| g.0.clone());
+    let grid = crate::movement::walk::shown_grid_in(world).cloned();
     let install = world
         .get_resource::<crate::world::level::Install>()
         .map(|i| i.0.clone());

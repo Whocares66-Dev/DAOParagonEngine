@@ -10,7 +10,7 @@ use crate::world::level::drawing::DrawAssets;
 use crate::world::level::lights::{LevelLights, ObjectLighting};
 use crate::world::level::loader::{Cache, Loader};
 use crate::world::level::redraw::{HeroDrawnFrom, Redraw};
-use crate::world::level::{Install, LevelRoot, MaterialDefinitions, StartAt};
+use crate::world::level::{Install, LevelRoot, MaterialDefinitions, ShownArea, StartAt};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -138,7 +138,7 @@ pub fn spawn_character(
     defaults: Res<DefaultTextures>,
     area: Res<AreaLight>,
     look: Res<AreaLook>,
-    grid: Option<Res<crate::movement::walk::Grid>>,
+    shown: Option<Res<ShownArea>>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     roots: Query<Entity, With<LevelRoot>>,
     mut assets: DrawAssets,
@@ -157,12 +157,14 @@ pub fn spawn_character(
         Option<&mut Walker>,
     )>,
 ) {
+    let grid = script_world
+        .as_ref()
+        .and_then(|w| crate::movement::walk::shown_grid(&w.0, shown.as_deref()));
     let (Some(grid), Ok(root)) = (grid, roots.single()) else {
         return;
     };
     let redraw = redraw.map(|r| r.0);
     let _phase = daolib_sys::profile::phase("spawn_character (self)");
-    let grid = &grid.0;
     let turn = start_at.as_ref().and_then(|s| s.1);
     let start = start_at.and_then(|s| s.0).or_else(|| {
         std::env::var("PARAGON_START")

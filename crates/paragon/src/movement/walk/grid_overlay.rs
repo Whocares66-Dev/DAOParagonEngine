@@ -1,6 +1,6 @@
 //! The level's grid read, its overlay drawn, and the route of a click.
 
-use crate::movement::walk::Grid;
+use crate::movement::walk::LevelGrid;
 use crate::render::frame_space::as_stored;
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
@@ -125,7 +125,30 @@ pub fn read_grid(
             None => warn!("no route {from:?} to {to:?}"),
         }
     }
-    commands.insert_resource(Grid(grid));
+    commands.insert_resource(LevelGrid(Some(grid)));
+}
+
+/// The overlay's cells made again from the world's grid of the area shown whenever a stamp the grid's copies follow has
+/// changed it (a door opened or shut, a placeable put down or taken away, a trap detected): the overlay shows the grid as the
+/// searches read it.
+pub(super) fn refresh_overlay(
+    world: Res<crate::scripting::ScriptWorld>,
+    shown: Option<Res<crate::world::level::ShownArea>>,
+    overlay: Query<&Mesh3d, With<Overlay>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut drawn: Local<Option<u64>>,
+) {
+    let revision = world.0.walk_grid_revision();
+    if *drawn == Some(revision) {
+        return;
+    }
+    let Some(grid) = crate::movement::walk::shown_grid(&world.0, shown.as_deref()) else {
+        return;
+    };
+    for mesh in &overlay {
+        _ = meshes.insert(&mesh.0, overlay_mesh(grid));
+    }
+    *drawn = Some(revision);
 }
 
 /// A quad a walkable cell, a little above its height so it shows over the floor.
@@ -166,7 +189,6 @@ pub(super) fn toggle_overlay(keys: Res<ButtonInput<KeyCode>>, mut overlay: Query
 
 pub(crate) fn click_route(
     ground_click: Res<crate::input::controls::GroundClick>,
-    grid: Option<Res<Grid>>,
     mut route: ResMut<Route>,
     // #34: the controlled creature (follow.rs), the hero unless control was switched.
     mut walkers: Query<
@@ -180,7 +202,10 @@ pub(crate) fn click_route(
         Option<Res<crate::conversation::dialogue::talks::Talks>>,
     ),
 ) {
-    let Some(grid) = grid else { return };
+    // The copy of the world's grid of the area shown ([`crate::movement::walk::current`]): its placeables' patches are on it.
+    let Some(grid) = crate::movement::walk::current() else {
+        return;
+    };
     // The act button's release on no object (controls.rs): the ground walked to, the pick's point
     // (`MoveCharacterToLocationMessage` 0x0070C9A0 moves only to a non-null record with the can-move flag set).
     let Some(crate::input::controls::Clicked::At(at)) = ground_click.0 else {
@@ -202,7 +227,7 @@ pub(crate) fn click_route(
             // goal, B+0x30, within 0.1 m) are the core's `group_move`; the click's order received (90) and its training
             // event (1073) the core's `move_click` (0x0070C9A0, 0x0070BE80).
             let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
-                crate::movement::follow::free_toward(&grid.0, spot, toward)
+                crate::movement::follow::free_toward(&grid, spot, toward)
             };
             // The group move is asked with run 1 (`move_click`, 0x00764122); whether the walk then runs is the move update's,
             // on a long path only (`runs`, 0x007A9130).
@@ -224,7 +249,7 @@ pub(crate) fn click_route(
             return;
         }
         let ground = crate::movement::ground::current();
-        match grid.0.find_path(
+        match grid.find_path(
             at.translation.truncate().core(),
             hit.core(),
             Some(&crate::movement::walkgrid::SceneOf(ground.as_ref())),
@@ -246,7 +271,7 @@ pub(crate) fn click_route(
             route.path.clear();
             info!("route from {hit:?}");
         }
-        Some(start) => match grid.0.find_path(
+        Some(start) => match grid.find_path(
             start.core(),
             hit.core(),
             Some(&crate::movement::walkgrid::SceneOf(

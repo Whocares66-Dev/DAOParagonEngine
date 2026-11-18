@@ -60,24 +60,26 @@ pub fn cost() -> serde_json::Value {
 
 /// Sets each drawn creature's stamp on the walk grid to what its life leaves it: see the module.
 pub fn sync(
-    grid: Option<ResMut<crate::movement::walk::Grid>>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
+    shown: Option<Res<crate::world::level::ShownArea>>,
     install: Res<crate::world::level::Install>,
     mut creatures: Query<(&ScriptObject, Option<&mut Walker>)>,
     mut rows: Local<HashMap<i32, Row>>,
     mut seen: Local<HashSet<u32>>,
 ) {
-    let Some(mut grid) = grid else { return };
+    // The world's grid of the area shown; a creature's stamp moves no revision (`walk::keep_current`'s copy is of the level's
+    // and the placeables' ground, which IsFree reads; it ignores the creatures').
+    let world = &mut world.bypass_change_detection().0;
+    if crate::movement::walk::shown_grid(world, shown.as_deref()).is_none() {
+        return;
+    }
     let started = std::time::Instant::now();
     let mut placed_now = 0;
-    // The grid is changed every frame a creature moves: not a change the other readers of the resource need to be told of
-    // (`walk::keep_current`'s copy is of the level's and the placeables' ground, which IsFree reads; it ignores stamps).
-    let grid = &mut grid.bypass_change_detection().0;
     let data = InstallData::new(&install.0, None);
     seen.clear();
     for (object, mut walker) in &mut creatures {
         let id = object.0;
-        let Some(o) = world.0.get(id) else { continue };
+        let Some(o) = world.get(id) else { continue };
         if o.kind != paragon_core::world::state::object::ObjectType::Creature {
             continue;
         }
@@ -87,8 +89,7 @@ pub fn sync(
             decay: data.decay_behaviour(o.appearance).unwrap_or(0),
         });
         let position = Vec2::new(o.position.x, o.position.y);
-        let dead = world.0.creature_dead(id);
-        let placed = grid.creature_stamp(id).copied();
+        let dead = world.creature_dead(id);
         // A stop since the last frame (`StopMovement` 0x006A9430's `PlaceObstacle`), taken whatever comes of it: the dead and
         // the inactive are refused by its gates.
         let stopped = walker
@@ -108,6 +109,10 @@ pub fn sync(
         // Its gates are `IsDead` and the active byte (+0x2C5) alone: a creature whose deactivation is pending (+0x421, on
         // its way out) is active still and places.
         let want = CreatureStamp::place_obstacle(dead, o.active, stands).filter(|_| !playing_dead);
+        let Some(grid) = crate::movement::walk::shown_grid_mut(world, shown.as_deref()) else {
+            return;
+        };
+        let placed = grid.creature_stamp(id).copied();
         let Some(want) = want else {
             // The death handler lifts (0x006B3620) unless the appearance's DecayBehaviour is 2; a later move lifts anyway
             // and the IsDead gate refuses the new stamp. SetActive off lifts.
@@ -128,6 +133,9 @@ pub fn sync(
             placed_now += 1;
         }
     }
+    let Some(grid) = crate::movement::walk::shown_grid_mut(world, shown.as_deref()) else {
+        return;
+    };
     let gone: Vec<u32> = grid.stamped_creatures().filter(|id| !seen.contains(id)).collect();
     for id in gone {
         grid.lift_creature(id);

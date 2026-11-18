@@ -221,9 +221,9 @@ pub fn update_cursor(
     // `UpdateCursor`'s rule (core `input::pick::update_cursor`): the portrait's creature over the pick, the pick's ground
     // judged by CanMoveTo. The attribute's id is the object as it stands: the exe does not look it up (0x0070F2C0).
     let mover = w.get(controlled).is_some();
-    let grid = scene.grid.as_ref().map(|g| &g.0);
+    let grid = crate::movement::walk::current();
     let found = match paragon_core::input::pick::update_cursor(over.targeted_player, picked, |at, byte| {
-        can_move_to(byte, mover, at, &probe, grid)
+        can_move_to(byte, mover, at, &probe, grid.as_deref())
     }) {
         Picked::Object(target) => UnderCursor::Object(target),
         Picked::Ground { walkable, at } => UnderCursor::Ground {
@@ -349,11 +349,9 @@ fn pick_system(
     })
 }
 
-/// What the cursor's pick needs of the world beside the script objects: the walk grid (a level with no collision scene),
-/// the collision scene, the rooms' seen states, and the explore camera and the area's cutoff (the pick's flag B).
+/// What the cursor's pick needs of the world beside the script objects: the collision scene, the rooms' seen states, and the explore camera and the area's cutoff (the pick's flag B).
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct PickScene<'w, 's> {
-    grid: Option<Res<'w, crate::movement::walk::Grid>>,
     ground: crate::movement::ground::RayScene<'w>,
     rooms: Res<'w, crate::world::rooms::RoomVisibility>,
     cutoff: Option<Res<'w, crate::camera::cutoff::Cutoff>>,

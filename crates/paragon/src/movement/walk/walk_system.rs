@@ -11,7 +11,6 @@
 use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::RootMotion;
 use crate::movement::transition::{ClipMotions, stop_clip_travel_left, stop_trigger_guard};
-use crate::movement::walk::Grid;
 use crate::movement::walk::grid_overlay::Route;
 use crate::movement::walk::start_stop::{
     MoveClips, clear_transition, enter_start, enter_stop, hands_back_to_pause, move_nodes, next_animation_clip,
@@ -489,7 +488,6 @@ pub(super) fn reached_walker<'a>(
 pub(super) fn walk(
     mut commands: Commands,
     time: Res<Time>,
-    grid: Option<Res<Grid>>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     mut walkers: Query<
         (
@@ -512,7 +510,10 @@ pub(super) fn walk(
     mut motions: ResMut<ClipMotions>,
     mut camera: Option<ResMut<crate::camera::GameCamera>>,
 ) {
-    let Some(grid) = grid else { return };
+    // The heights of the layout, where a level has no collision: the copy of the world's grid of the area shown.
+    let Some(grid) = crate::movement::walk::current() else {
+        return;
+    };
     if script.0.world_held() {
         return;
     }
@@ -700,8 +701,8 @@ pub(super) fn walk(
             // A walker outside the script world (a level shown alone) takes the ray.
             (Some(g), None) => next.extend(g.walk_height(at.translation.to_array(), [next.x, next.y])),
             (None, _) => {
-                let (row, column) = grid.0.cell_of(next.core());
-                next.extend(grid.0.height(row, column))
+                let (row, column) = grid.cell_of(next.core());
+                next.extend(grid.height(row, column))
             }
         };
         // The controller's move direction (+0x80, creature+0xAB0), which the snap's NearestFree search negates: the step just

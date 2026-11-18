@@ -317,7 +317,6 @@ pub(crate) fn carry_out_frame(
 pub(crate) fn carry_out(
     mut commands: Commands,
     time: Res<Time>,
-    mut grid: Option<ResMut<crate::movement::walk::Grid>>,
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<ScriptCache>,
@@ -345,9 +344,6 @@ pub(crate) fn carry_out(
     mut making: super::abilities::ProjectileMaking,
 ) {
     let now = creature_clock(&world);
-    // RequestPath lifts and puts back a mover's stamp in place (`paragon_core::ai::move_update::request_path`): not a change the
-    // grid's other readers are told of, as the stamps' own sync's are not (`creature_stamps::sync`).
-    let mut grid = grid.as_mut().map(|g| g.bypass_change_detection());
     let log = super::script_trace();
     let frame_ms = time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND;
     let area = super::route::Area::new(&install.0);
@@ -422,7 +418,6 @@ pub(crate) fn carry_out(
             let mut cx = StepCx {
                 f,
                 ctx: area.context(&scene),
-                grid: grid.as_deref_mut().map(|g| &mut g.0),
                 object,
                 now,
                 frame_ms,
@@ -555,7 +550,7 @@ struct CommandBody<'a, 'w, 's, 'c> {
 /// The carriers' shared host (abilities.rs's `Host`) over a creature's components as the command step's host holds them,
 /// `own` what one carrier's own questions need beside, handed to `run`.
 macro_rules! carrier_host {
-    ($body:ident, $grid:expr, $now:expr, $ms:expr, $own:expr, $run:expr) => {{
+    ($body:ident, $now:expr, $ms:expr, $own:expr, $run:expr) => {{
         let own = $own;
         let mut caster = super::abilities::Caster {
             at: &$body.at,
@@ -569,7 +564,6 @@ macro_rules! carrier_host {
             ground: $body.ground,
             now: $now,
             ms: $ms,
-            grid: $grid,
             install: $body.install,
             talks: $body.talks,
             trace: &mut *$body.trace,
@@ -857,7 +851,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
 
     fn attacking(
         &mut self,
-        grid: Option<&mut WalkGrid>,
         now: f32,
         ms: f32,
         run: &mut dyn FnMut(&mut dyn paragon_core::game::swing::carry_out::AttackHost),
@@ -866,7 +859,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
             shots: &mut *self.shots,
             motions: &mut *self.motions,
         };
-        carrier_host!(self, grid, now, ms, own, |host: &mut super::abilities::Host<
+        carrier_host!(self, now, ms, own, |host: &mut super::abilities::Host<
             '_,
             '_,
             super::attack::Shown<'_>,
@@ -875,16 +868,13 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
 
     fn using(
         &mut self,
-        grid: Option<&mut WalkGrid>,
         now: f32,
         ms: f32,
         run: &mut dyn FnMut(&mut dyn paragon_core::game::cast::use_ability::UseHost),
     ) {
-        carrier_host!(self, grid, now, ms, (), |host: &mut super::abilities::Host<
-            '_,
-            '_,
-            (),
-        >| run(host));
+        carrier_host!(self, now, ms, (), |host: &mut super::abilities::Host<'_, '_, ()>| run(
+            host
+        ));
     }
 
     fn launched(&mut self, projectile: u32, launched: &paragon_core::game::cast::use_ability::Launched) {
