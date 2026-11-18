@@ -96,7 +96,7 @@ fn party_keys(mut messages: MessageReader<KeyMessage>, mut world: ResMut<ScriptW
         match *m {
             KeyMessage::SelectPartyMember { index, inclusive } => {
                 paragon_core::game::party::selection::handle_message_select_party_member_index_message(
-                    &mut paragon_core::scripting::delivery::functions(w),
+                    &mut paragon_core::scripting::delivery::functions(w).game,
                     u16::from(index),
                     inclusive,
                 );
@@ -277,7 +277,7 @@ fn follow_party(
     let ground: paragon_core::game::party::follow::Ground = &ground;
     let seconds = time.delta_secs();
     crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-        paragon_core::game::party::follow::party_follow(f, seconds, Some(ground));
+        paragon_core::game::party::follow::party_follow(&mut f.game, seconds, Some(ground));
     });
 }
 

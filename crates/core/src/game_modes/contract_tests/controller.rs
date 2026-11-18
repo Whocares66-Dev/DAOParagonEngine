@@ -590,7 +590,7 @@ fn every_switch_clears_the_rigs_behaviours() {
 fn hostile_nearby(w: &mut World) -> u32 {
     let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
     let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-    crate::game::party::selection::select(&mut crate::scripting::delivery::functions(w), hero, false);
+    crate::game::party::selection::select(&mut crate::scripting::delivery::functions(w).game, hero, false);
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     w.get_mut(c).unwrap().state.insert("group", 1);
     crate::game::combat::perception::cache_hostility(w, c);

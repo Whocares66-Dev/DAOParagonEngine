@@ -66,7 +66,7 @@ fn area_with(world: &mut World) -> u32 {
 /// The party's controlled creature in an area, as CreateObject needs one for its area (0x00669550 makes nothing without).
 fn controlled_in(world: &mut World, area: u32) -> u32 {
     let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-    crate::game::party::selection::select(&mut crate::scripting::delivery::functions(world), hero, false);
+    crate::game::party::selection::select(&mut crate::scripting::delivery::functions(world).game, hero, false);
     hero
 }
 

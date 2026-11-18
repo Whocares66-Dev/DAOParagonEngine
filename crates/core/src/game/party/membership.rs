@@ -30,7 +30,6 @@ use crate::game::party::item_abilities;
 use crate::game::party::names;
 use crate::game::party::selection::controlled;
 use crate::game::party::selection::set_selection;
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -399,7 +398,7 @@ pub fn empty_for_load(world: &mut World) {
 
 /// SetFollowerState from the host (a load's, the remote control's): the script function's own work.
 pub fn set_follower_state(world: &mut World, o: u32, state: i32) {
-    world.with_installed_tables(|f| f.set_follower_state(o, state));
+    world.with_installed_tables(|f| script_backend_set_follower_state(&mut f.game, o, state));
 }
 
 /// Why a creature leaves: asked by a state (a script, a load, the picker), which the party may refuse, or destroyed
@@ -410,157 +409,152 @@ enum Leaving {
     Destroyed,
 }
 
-impl Functions<'_> {
-    /// `ScriptBackend::SetFollowerState` (0x0063B9A0), the one entry of membership: the script commands SetFollowerState
-    /// (0x0065E6E0), AddToParty and RemoveFromParty, a creature's load (0x006BE980), the hero's making (`RestoreState`
-    /// 0x006A8AC0) and the picker's apply all come here. Only a creature changes ([`FollowerChange`] says what each number
-    /// asks):
-    /// - leave (0): out of the active party, then, where that went through, out of the pool;
-    /// - join (1, 7): into the pool with the state, then into the active party;
-    /// - bench (2, 3, 5): out of the active party, then, where that went through, into the pool with the state.
-    pub(crate) fn set_follower_state(&mut self, o: u32, state: i32) {
-        let Some(change) = FollowerChange::of_script(state) else {
-            return;
-        };
-        if !is_creature(self.game.world, o) {
-            return;
+/// `ScriptBackend::SetFollowerState` (0x0063B9A0), the one entry of membership: the script commands SetFollowerState
+/// (0x0065E6E0), AddToParty and RemoveFromParty, a creature's load (0x006BE980), the hero's making (`RestoreState`
+/// 0x006A8AC0) and the picker's apply all come here. Only a creature changes ([`FollowerChange`] says what each number
+/// asks):
+/// - leave (0): out of the active party, then, where that went through, out of the pool;
+/// - join (1, 7): into the pool with the state, then into the active party;
+/// - bench (2, 3, 5): out of the active party, then, where that went through, into the pool with the state.
+pub(crate) fn script_backend_set_follower_state(game: &mut crate::game::Game<'_>, o: u32, state: i32) {
+    let Some(change) = FollowerChange::of_script(state) else {
+        return;
+    };
+    if !is_creature(game.world, o) {
+        return;
+    }
+    match change {
+        FollowerChange::Leave => {
+            if remove(game.world, game.tables, o, Leaving::Asked) {
+                remove_from_pool(game.world, o, Leaving::Asked);
+            }
         }
-        match change {
-            FollowerChange::Leave => {
-                if remove(self.game.world, self.game.tables, o, Leaving::Asked) {
-                    remove_from_pool(self.game.world, o, Leaving::Asked);
-                }
-            }
-            FollowerChange::Join(state) => {
-                self.add_to_pool(o, state);
-                self.add(o);
-            }
-            FollowerChange::Bench(state) => {
-                if remove(self.game.world, self.game.tables, o, Leaving::Asked) {
-                    self.add_to_pool(o, state);
-                }
+        FollowerChange::Join(state) => {
+            add_to_pool(game, o, state);
+            add(game, o);
+        }
+        FollowerChange::Bench(state) => {
+            if remove(game.world, game.tables, o, Leaving::Asked) {
+                add_to_pool(game, o, state);
             }
         }
     }
+}
 
-    /// `CCParty::AddToPool` (0x0063A020). A pool member only has its record's state rewritten. A newcomer (a creature) is
-    /// appended to the pool with a new record, and then, in the exe's order:
-    /// - it takes the party's auto-level default unless its own is forced (2), where it already has party data
-    ///   (`SetAutoLevelUp` at 0x0063A0C1 runs before `EnsureCreatureAbilities` makes the data, 0x0063A11C);
-    /// - its tactics are made anew (`EnsurePartyTactics` 0x006A9030);
-    /// - its own backpack and money go into the party's (`JoinPartyInventory` 0x006A8C10, [`Self::join_inventory`]);
-    /// - its party data is made (`EnsureCreatureAbilities` 0x0071CCD0) and the hero's item abilities given to it
-    ///   (`GuiAbilitiesAddIfNotOwner` 0x00719B30);
-    /// - a creature of rank 1 names the party after it (`SetHero` 0x00630240); any other whose tag is gen00fl_dog gives
-    ///   the party's dog name its own name (0x0063A172), where the host has given it one.
-    fn add_to_pool(&mut self, o: u32, state: FollowerState) {
-        if let Some(r) = self.game.world.party_state.membership.record_mut(o) {
-            r.state = state;
-            return;
-        }
-        let m = &mut self.game.world.party_state.membership;
-        m.pool.push(o);
-        m.records.insert(o, FollowerInfo::new(state));
-        if self.game.world.interface.quickbars.contains_key(&o)
-            && self.game.world.interface.auto_level_up.get(&o) != Some(&2)
-        {
-            let auto = i32::from(self.game.world.party_state.auto_level_default);
-            self.game.world.interface.auto_level_up.insert(o, auto); // 0x0063A0C1
-        }
-        crate::ai::tactics::party_tactics::PartyTactics::ensure(self.game.world, o); // 0x006A9030
-        self.join_inventory(o); // 0x006A8C10
-        crate::gui::quickbar::ensure_party_data(self.game.world, o); // CALL 0x0071CCD0 at 0x0063A11C
-        item_abilities::on_join_pool(self.game.world, o); // 0x00719B30
-        if self.game.world.is_hero(o) {
-            names::set_hero(self.game.world, self.game.tables, o); // CALL 0x00630240 at 0x0063A159
-        } else if let Some(name) = self
-            .game
-            .world
-            .get(o)
-            .filter(|c| c.tag.eq_ignore_ascii_case("gen00fl_dog"))
-            .and_then(|c| c.strings.get("name").filter(|n| !n.is_empty()).cloned())
-        {
-            self.game.world.party_state.names.dog = name; // 0x0063A172
-        }
+/// `CCParty::AddToPool` (0x0063A020). A pool member only has its record's state rewritten. A newcomer (a creature) is
+/// appended to the pool with a new record, and then, in the exe's order:
+/// - it takes the party's auto-level default unless its own is forced (2), where it already has party data
+///   (`SetAutoLevelUp` at 0x0063A0C1 runs before `EnsureCreatureAbilities` makes the data, 0x0063A11C);
+/// - its tactics are made anew (`EnsurePartyTactics` 0x006A9030);
+/// - its own backpack and money go into the party's (`JoinPartyInventory` 0x006A8C10, [`join_inventory`]);
+/// - its party data is made (`EnsureCreatureAbilities` 0x0071CCD0) and the hero's item abilities given to it
+///   (`GuiAbilitiesAddIfNotOwner` 0x00719B30);
+/// - a creature of rank 1 names the party after it (`SetHero` 0x00630240); any other whose tag is gen00fl_dog gives
+///   the party's dog name its own name (0x0063A172), where the host has given it one.
+fn add_to_pool(game: &mut crate::game::Game<'_>, o: u32, state: FollowerState) {
+    if let Some(r) = game.world.party_state.membership.record_mut(o) {
+        r.state = state;
+        return;
     }
+    let m = &mut game.world.party_state.membership;
+    m.pool.push(o);
+    m.records.insert(o, FollowerInfo::new(state));
+    if game.world.interface.quickbars.contains_key(&o) && game.world.interface.auto_level_up.get(&o) != Some(&2) {
+        let auto = i32::from(game.world.party_state.auto_level_default);
+        game.world.interface.auto_level_up.insert(o, auto); // 0x0063A0C1
+    }
+    crate::ai::tactics::party_tactics::PartyTactics::ensure(game.world, o); // 0x006A9030
+    join_inventory(game, o); // 0x006A8C10
+    crate::gui::quickbar::ensure_party_data(game.world, o); // CALL 0x0071CCD0 at 0x0063A11C
+    item_abilities::on_join_pool(game.world, o); // 0x00719B30
+    if game.world.is_hero(o) {
+        names::set_hero(game.world, game.tables, o); // CALL 0x00630240 at 0x0063A159
+    } else if let Some(name) = game
+        .world
+        .get(o)
+        .filter(|c| c.tag.eq_ignore_ascii_case("gen00fl_dog"))
+        .and_then(|c| c.strings.get("name").filter(|n| !n.is_empty()).cloned())
+    {
+        game.world.party_state.names.dog = name; // 0x0063A172
+    }
+}
 
-    /// `CCParty::Add` (0x00637560): refused for a creature already in the active party or among the non-party followers
-    /// (0x00637590, 0x006375AB). Else, in the exe's order:
-    /// - it takes the party's group (`SetGroupId(0)`, [`Self::join_party_group`]);
-    /// - it goes into the list by rank ([`join_at`]);
-    /// - the first member of an empty list becomes the leader and the selection (0x0063769E, `SetSelection` 0x006376BB);
-    /// - its AI level is given again (0x00637753), its LOD class made the party's (0x00637760), it is made active if it is
-    ///   not, and the band pass is asked at once (0x00637786);
-    /// - the party's survival tracking is worked out again (0x006377AD).
-    ///
-    /// The portrait, the off-screen indicator and the plot marker it refreshes are views the host derives from the list.
-    /// Not kept, having no reader: the creature's owner id (+0xBDC) and the party's member records (+0x214).
-    fn add(&mut self, o: u32) {
-        let m = &self.game.world.party_state.membership;
-        if m.active.contains(&o) || m.non_party.contains(&o) {
-            return;
-        }
-        self.join_party_group(o);
-        let at = join_at(self.game.world, o);
-        let active = &mut self.game.world.party_state.membership.active;
-        active.insert(at, o);
-        if active.len() == 1 {
-            self.game.world.party_state.leader = o;
-            set_selection(self.game.world, o, false);
-        }
-        update_ai_level(self.game.world, o);
-        if let Some(c) = self.game.world.get_mut(o) {
-            c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
-        }
-        if !self.game.world.get(o).is_some_and(|c| c.is_active()) {
-            self.set_active(o, true);
-        }
-        self.game.world.band_pass_due = true;
-        crate::game::combat::perception::refresh_survival(self.game.world, self.game.tables());
+/// `CCParty::Add` (0x00637560): refused for a creature already in the active party or among the non-party followers
+/// (0x00637590, 0x006375AB). Else, in the exe's order:
+/// - it takes the party's group (`SetGroupId(0)`, [`join_party_group`]);
+/// - it goes into the list by rank ([`join_at`]);
+/// - the first member of an empty list becomes the leader and the selection (0x0063769E, `SetSelection` 0x006376BB);
+/// - its AI level is given again (0x00637753), its LOD class made the party's (0x00637760), it is made active if it is
+///   not, and the band pass is asked at once (0x00637786);
+/// - the party's survival tracking is worked out again (0x006377AD).
+///
+/// The portrait, the off-screen indicator and the plot marker it refreshes are views the host derives from the list.
+/// Not kept, having no reader: the creature's owner id (+0xBDC) and the party's member records (+0x214).
+fn add(game: &mut crate::game::Game<'_>, o: u32) {
+    let m = &game.world.party_state.membership;
+    if m.active.contains(&o) || m.non_party.contains(&o) {
+        return;
     }
+    join_party_group(game, o);
+    let at = join_at(game.world, o);
+    let active = &mut game.world.party_state.membership.active;
+    active.insert(at, o);
+    if active.len() == 1 {
+        game.world.party_state.leader = o;
+        set_selection(game.world, o, false);
+    }
+    update_ai_level(game.world, o);
+    if let Some(c) = game.world.get_mut(o) {
+        c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
+    }
+    if !game.world.get(o).is_some_and(|c| c.is_active()) {
+        crate::scripting::delivery::through_functions(game, |f| f.set_active(o, true));
+    }
+    game.world.band_pass_due = true;
+    crate::game::combat::perception::refresh_survival(game.world, game.tables());
+}
 
-    /// A creature joining the active party takes the party's group (`CCParty::Add` 0x00637560 calls the creature's
-    /// SetGroupId, vtable +0x170, with party+0x1E4, 0, GROUP_PC); leaving the party leaves the group as it is. A plot
-    /// follower such as Alistair (template GroupId 3; WR_SetFollowerState gives GROUP_FRIENDLY to every state but ACTIVE)
-    /// so becomes the hero's group, hostile to what the party is hostile to (#68).
-    pub(crate) fn join_party_group(&mut self, o: u32) {
-        let old = crate::game::combat::perception::group(self.game.world, o);
-        if old == PARTY_GROUP {
-            return;
-        }
-        if let Some(c) = self.game.world.get_mut(o) {
-            c.state.insert("group", PARTY_GROUP);
-        }
-        crate::game::combat::perception::group_changed(self.game.world, o, old);
+/// A creature joining the active party takes the party's group (`CCParty::Add` 0x00637560 calls the creature's
+/// SetGroupId, vtable +0x170, with party+0x1E4, 0, GROUP_PC); leaving the party leaves the group as it is. A plot
+/// follower such as Alistair (template GroupId 3; WR_SetFollowerState gives GROUP_FRIENDLY to every state but ACTIVE)
+/// so becomes the hero's group, hostile to what the party is hostile to (#68).
+pub(crate) fn join_party_group(game: &mut crate::game::Game<'_>, o: u32) {
+    let old = crate::game::combat::perception::group(game.world, o);
+    if old == PARTY_GROUP {
+        return;
     }
+    if let Some(c) = game.world.get_mut(o) {
+        c.state.insert("group", PARTY_GROUP);
+    }
+    crate::game::combat::perception::group_changed(game.world, o, old);
+}
 
-    /// A creature's own backpack and money into the party's, as the pool's join moves them (`CCCreature::JoinPartyInventory`
-    /// 0x006A8C10): each item merged onto a stack of the party's where one takes it, else added while the backpack has room
-    /// (only the global flag 2 is set, so no INVENTORY events and no CanAdd bypass). The old Inventory is then deleted with
-    /// its list (slot 0 with 1, CALL at 0x006A8CCF): an item that fit nowhere is dropped from every list, the creature's own
-    /// included, and its object is left as it was.
-    fn join_inventory(&mut self, o: u32) {
-        let party = self.game.world.party();
-        let (items, money) = match self.game.world.get_mut(o) {
-            Some(c) => (std::mem::take(&mut c.inventory), c.state.remove("money").unwrap_or(0)),
-            None => return,
-        };
-        // The move of every other take, under 0x2 (the creature is in the pool already: its own list is walked, each
-        // item still held by it); a refused item is left in that list.
-        if let Some(c) = self.game.world.get_mut(o) {
-            c.inventory = items.clone();
-        }
-        crate::game::items::inventory::with_flags(&mut self.game, crate::game::items::NO_EVENTS, |game| {
-            for item in items {
-                crate::game::items::inventory::move_into(game, item, party);
-            }
-        });
-        // The old Inventory deleted (0x006A8CCF): what it still lists is listed nowhere after.
-        if let Some(c) = self.game.world.get_mut(o) {
-            c.inventory.clear();
-        }
-        self.game.world.purse_add(party, money);
+/// A creature's own backpack and money into the party's, as the pool's join moves them (`CCCreature::JoinPartyInventory`
+/// 0x006A8C10): each item merged onto a stack of the party's where one takes it, else added while the backpack has room
+/// (only the global flag 2 is set, so no INVENTORY events and no CanAdd bypass). The old Inventory is then deleted with
+/// its list (slot 0 with 1, CALL at 0x006A8CCF): an item that fit nowhere is dropped from every list, the creature's own
+/// included, and its object is left as it was.
+fn join_inventory(game: &mut crate::game::Game<'_>, o: u32) {
+    let party = game.world.party();
+    let (items, money) = match game.world.get_mut(o) {
+        Some(c) => (std::mem::take(&mut c.inventory), c.state.remove("money").unwrap_or(0)),
+        None => return,
+    };
+    // The move of every other take, under 0x2 (the creature is in the pool already: its own list is walked, each
+    // item still held by it); a refused item is left in that list.
+    if let Some(c) = game.world.get_mut(o) {
+        c.inventory = items.clone();
     }
+    crate::game::items::inventory::with_flags(game, crate::game::items::NO_EVENTS, |game| {
+        for item in items {
+            crate::game::items::inventory::move_into(game, item, party);
+        }
+    });
+    // The old Inventory deleted (0x006A8CCF): what it still lists is listed nowhere after.
+    if let Some(c) = game.world.get_mut(o) {
+        c.inventory.clear();
+    }
+    game.world.purse_add(party, money);
 }
 
 /// Where `CCParty::Add` (0x006375E9) puts a creature in the active list: at the head for a creature whose CharType (+0x7D4,

@@ -41,9 +41,9 @@ pub fn restore_state(world: &mut World, id: u32) {
             }
         }
         let mut f = crate::scripting::delivery::functions(world);
-        f.join_party_group(id);
+        crate::game::party::membership::join_party_group(&mut f.game, id);
         if !in_pool(f.game.world, id) {
-            f.set_follower_state(id, ACTIVE);
+            crate::game::party::membership::script_backend_set_follower_state(&mut f.game, id, ACTIVE);
         }
     }
     update_ai_level(world, id);

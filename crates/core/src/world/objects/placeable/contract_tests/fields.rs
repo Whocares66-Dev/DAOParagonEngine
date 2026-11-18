@@ -173,7 +173,7 @@ fn a_placeable_made_from_its_template_holds_the_templates_fields() {
     let area = area_of(&mut w);
     // CreateObject makes nothing without the party's controlled creature in an area (0x00669550).
     let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-    crate::game::party::selection::select(&mut no_rules(&mut w), hero, false);
+    crate::game::party::selection::select(&mut no_rules(&mut w).game, hero, false);
     let at = crate::game::commands::Location {
         area,
         position: Vec3::new(3.0, 4.0, 0.0),

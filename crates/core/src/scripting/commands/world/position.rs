@@ -36,7 +36,7 @@ impl Functions<'_> {
                 return Ok(());
             }
             if safe {
-                p = crate::game::party::follow::place_near_controlled_in_formation(self, o, p); // 0x006555F9
+                p = crate::game::party::follow::place_near_controlled_in_formation(&mut self.game, o, p); // 0x006555F9
             }
             let found = safe
                 .then(|| {

@@ -1134,7 +1134,7 @@ mod reactivate_hostiles_tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-        crate::game::party::selection::select(&mut crate::scripting::delivery::functions(&mut w), hero, false);
+        crate::game::party::selection::select(&mut crate::scripting::delivery::functions(&mut w).game, hero, false);
         (w, area)
     }
 
@@ -1253,7 +1253,7 @@ mod deactivate_hostiles_tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-        crate::game::party::selection::select(&mut crate::scripting::delivery::functions(&mut w), hero, false);
+        crate::game::party::selection::select(&mut crate::scripting::delivery::functions(&mut w).game, hero, false);
         (w, area)
     }
 

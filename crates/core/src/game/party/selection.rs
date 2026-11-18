@@ -294,8 +294,8 @@ pub const ON_SELECT: i32 = 89;
 /// runs ON_SELECT (89) on it at once, the id its creator and its target (`CCObject::RunEventScript` 0x00639F58); `add` true
 /// (Shift) appends it (`AppendToSelection` 0x006355A0), or takes it out where others are selected, control kept. Only this
 /// select raises ON_SELECT.
-pub fn select(f: &mut crate::scripting::commands::Functions<'_>, o: u32, add: bool) -> bool {
-    let world = &mut *f.game.world;
+pub fn select(game: &mut crate::game::Game<'_>, o: u32, add: bool) -> bool {
+    let world = &mut *game.world;
     // The Shift path takes a selected creature out whether or not it is still selectable (0x00639EB9, then 0x00639ED7),
     // where more than one is selected (+0x184's size, 0x00639EBB-0x00639ED4).
     let selected = selection(world);
@@ -318,7 +318,7 @@ pub fn select(f: &mut crate::scripting::commands::Functions<'_>, o: u32, add: bo
         let mut event = crate::scripting::events::EventData::new(ON_SELECT);
         event.creator = o;
         event.target = o;
-        f.run_event_script(o, event); // CALL 0x00698960 at 0x00639F58
+        crate::scripting::delivery::through_functions(game, |f| f.run_event_script(o, event)); // CALL 0x00698960 at 0x00639F58
     }
     true
 }
@@ -328,11 +328,11 @@ pub fn select(f: &mut crate::scripting::commands::Functions<'_>, o: u32, add: bo
 /// message's byte (+4, Shift's binding) as `add`. The message is handled whatever the select answers (`MOV AL,0x1` at
 /// 0x0070C0D2).
 pub fn handle_message_select_party_member_under_cursor_message(
-    f: &mut crate::scripting::commands::Functions<'_>,
+    game: &mut crate::game::Game<'_>,
     object: u32,
     add: bool,
 ) -> bool {
-    select(f, object, add);
+    select(game, object, add);
     true
 }
 
@@ -342,12 +342,12 @@ pub fn handle_message_select_party_member_under_cursor_message(
 /// (Shift's "Inclusive" bindings) adding it. A slot past the bar's members selects no one (`JNC` at 0x00639FE3). The
 /// message is always taken (`MOV AL, 0x1` at 0x0063A014).
 pub fn handle_message_select_party_member_index_message(
-    f: &mut crate::scripting::commands::Functions<'_>,
+    game: &mut crate::game::Game<'_>,
     index: u16,
     add: bool,
 ) -> bool {
-    if let Some(&member) = party_bar(&*f.game.world).members.get(usize::from(index)) {
-        select(f, member, add);
+    if let Some(&member) = party_bar(&*game.world).members.get(usize::from(index)) {
+        select(game, member, add);
     }
     true
 }

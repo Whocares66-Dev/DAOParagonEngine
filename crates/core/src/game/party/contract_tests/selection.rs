@@ -81,7 +81,7 @@ fn quiet(w: &mut World) {
 
 /// A click's select, as `SelectCharacterMessage`, the cursor's and the centring messages make it (`Select` 0x00639E50).
 fn click(w: &mut World, o: u32, add: bool) -> bool {
-    select(&mut crate::scripting::delivery::functions(w), o, add)
+    select(&mut crate::scripting::delivery::functions(w).game, o, add)
 }
 
 /// What IsControlled answers for each.
@@ -344,7 +344,7 @@ fn a_click_selects_the_creature_alone_and_runs_on_select_at_once() {
         ("a click", |w, o| click(w, o, false)),
         ("the cursor's message", |w, o| {
             handle_message_select_party_member_under_cursor_message(
-                &mut crate::scripting::delivery::functions(w),
+                &mut crate::scripting::delivery::functions(w).game,
                 o,
                 false,
             )
@@ -370,7 +370,7 @@ fn a_click_that_changes_the_selection_runs_on_select_at_once() {
         ("a click", |w, o| click(w, o, false)),
         ("the cursor's message", |w, o| {
             handle_message_select_party_member_under_cursor_message(
-                &mut crate::scripting::delivery::functions(w),
+                &mut crate::scripting::delivery::functions(w).game,
                 o,
                 false,
             )
@@ -427,7 +427,7 @@ fn a_click_that_changes_the_selection_runs_on_select_at_once() {
     w.get_mut(a).unwrap().script = "sel".into();
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.scripts = Some(&mut table);
-    assert!(select(&mut f, a, false));
+    assert!(select(&mut f.game, a, false));
     assert_eq!(w.get(a).unwrap().locals.ints.get("picked").copied(), Some(1));
 }
 
@@ -472,7 +472,7 @@ fn a_click_on_what_cannot_be_selected_changes_nothing() {
         for add in [false, true] {
             assert!(!click(&mut w, o, add), "{case} add {add}");
             assert!(handle_message_select_party_member_under_cursor_message(
-                &mut crate::scripting::delivery::functions(&mut w),
+                &mut crate::scripting::delivery::functions(&mut w).game,
                 o,
                 add
             ));
@@ -528,7 +528,7 @@ fn a_click_with_the_modifier_adds_or_takes_out() {
         assert_eq!((selection(&w), controlled(&w)), (after, now), "{case}");
     }
     assert!(handle_message_select_party_member_under_cursor_message(
-        &mut crate::scripting::delivery::functions(&mut w),
+        &mut crate::scripting::delivery::functions(&mut w).game,
         b,
         true
     ));
@@ -547,7 +547,7 @@ fn a_click_with_the_modifier_adds_or_takes_out() {
 fn a_slot_key_selects_the_bars_member() {
     let slot = |w: &mut World, k: u16, add: bool| {
         assert!(handle_message_select_party_member_index_message(
-            &mut crate::scripting::delivery::functions(w),
+            &mut crate::scripting::delivery::functions(w).game,
             k,
             add
         ));

@@ -866,7 +866,7 @@ pub(super) fn creating_world() -> (World, u32) {
     let mut w = bare_world();
     let here = area(&mut w, "area");
     let hero = object(&mut w, here, ObjectType::Creature, "hero", Vec3::new(500.0, 500.0, 0.0));
-    crate::game::party::selection::select(&mut functions(&mut w), hero, false);
+    crate::game::party::selection::select(&mut functions(&mut w).game, hero, false);
     w.enter_mode(crate::gui::GameMode::Explore);
     (w, here)
 }

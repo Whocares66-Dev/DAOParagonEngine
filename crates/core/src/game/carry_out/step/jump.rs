@@ -86,7 +86,8 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
                 return Answer::Failed(crate::game::commands::INVALID_DATA);
             }
             // Where the target's kind puts the creature and the way it is turned there (`jump_spot`).
-            let (spot, facing) = crate::game::party::follow::jump_spot(cx.f, object, to).unwrap_or((target, None));
+            let (spot, facing) =
+                crate::game::party::follow::jump_spot(&mut cx.f.game, object, to).unwrap_or((target, None));
             face = facing;
             // The area is the target's (`CCObject::Area` 0x00695180 of the target at 0x007A3EE4); one in none answers -1
             // (0x007A3EED).
@@ -106,7 +107,9 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
         }
         // JumpToLocation (0x007A4100): a party member sent onto the controlled creature's own spot takes its slot of the
         // arrival formation (0x007A426A, `PlaceInPartyFormation` 0x006AA440).
-        (JUMP_TO_LOCATION, _) => crate::game::party::follow::place_near_controlled_in_formation(cx.f, object, target), // 0x007A426A in JumpToLocation (0x007A4100)
+        (JUMP_TO_LOCATION, _) => {
+            crate::game::party::follow::place_near_controlled_in_formation(&mut cx.f.game, object, target)
+        } // 0x007A426A in JumpToLocation (0x007A4100)
         _ => target,
     };
     let reach = crate::game::carry_out::jump_reach(kind);

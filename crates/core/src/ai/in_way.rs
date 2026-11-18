@@ -389,7 +389,7 @@ fn push(
     // delay 0, front 1, static 0, player issued 1, override 2, flag 9 set, flag 12 clear. QueueNewCommand raises
     // PLAYER_COMMAND_ADDED on the pushed creature's script ahead of the clear, as for any player's command.
     crate::game::party::follow::queue_move_to_location(
-        f,
+        &mut f.game,
         b,
         Location {
             area,

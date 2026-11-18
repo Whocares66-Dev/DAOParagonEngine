@@ -29,7 +29,7 @@ impl Functions<'_> {
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E732
         let state = m.pop_int()?; // CALL 0x00A2F3C0 at 0x0065E750
         if get_party(self.game.world).is_some() {
-            self.set_follower_state(o, state); // CALL 0x0063B9A0 at 0x0065E9B4
+            crate::game::party::membership::script_backend_set_follower_state(&mut self.game, o, state); // CALL 0x0063B9A0 at 0x0065E9B4
         }
         Ok(())
     }
@@ -161,7 +161,7 @@ impl Functions<'_> {
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E56D
         m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E58C
         if get_party(self.game.world).is_some() {
-            self.set_follower_state(o, ACTIVE); // CALL 0x0063B9A0 at 0x0065E5B2
+            crate::game::party::membership::script_backend_set_follower_state(&mut self.game, o, ACTIVE); // CALL 0x0063B9A0 at 0x0065E5B2
         }
         Ok(())
     }
@@ -173,7 +173,7 @@ impl Functions<'_> {
         // `get_party`); with none, nothing.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E5D3
         if get_party(self.game.world).is_some() {
-            self.set_follower_state(o, 0); // CALL 0x0063B9A0 at 0x0065E602
+            crate::game::party::membership::script_backend_set_follower_state(&mut self.game, o, 0); // CALL 0x0063B9A0 at 0x0065E602
         }
         Ok(())
     }
@@ -190,7 +190,7 @@ impl Functions<'_> {
         // The free-cell cleanup is `SlotLocation`'s `NearestFree` (CALL 0x0073E7F0 at 0x00760703, in `WouldBeLocation`).
         let ground = |spot: Vec3, toward: Vec3| data?.free_formation_spot(spot, toward); // CALL 0x0073E7F0 at 0x00760703
         // CALL 0x00632640 at 0x00632BCD, which calls `PartyFollow::WouldBeLocation` (CALL 0x00760810 at 0x00632691).
-        let spot = crate::game::party::follow::get_follower_would_be_location(self, o, leader, Some(&ground)); // CALL 0x00632BB0 at 0x006666D5, 0x00632640 at 0x00632BCD, 0x00760810 at 0x00632691, 0x0073E370 at 0x0076092B
+        let spot = crate::game::party::follow::get_follower_would_be_location(&mut self.game, o, leader, Some(&ground)); // CALL 0x00632BB0 at 0x006666D5, 0x00632640 at 0x00632BCD, 0x00760810 at 0x00632691, 0x0073E370 at 0x0076092B
         // The location is the controlled creature's area and orientation vector (+0x254, +0x130: `MOVAPS` at 0x00666725,
         // 0x0066672C) at the spot; where the exe answered false, the default `CScriptLocation` (0x007ABD00, 0x006666F6).
         let l = match (self.game.world.get(leader), spot) {
@@ -1478,7 +1478,7 @@ mod tests {
         ground: Option<crate::game::party::follow::Ground>,
     ) -> Option<Vec3> {
         crate::game::party::follow::get_follower_would_be_location(
-            &crate::scripting::delivery::functions(w),
+            &mut crate::scripting::delivery::functions(w).game,
             o,
             leader,
             ground,

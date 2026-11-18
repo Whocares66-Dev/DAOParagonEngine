@@ -1013,7 +1013,7 @@ pub(super) fn drive(
         let add = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
         if paragon_core::game::party::membership::members(&world.0).contains(&member) {
             let changed = paragon_core::game::party::selection::select(
-                &mut paragon_core::scripting::delivery::functions(&mut world.0),
+                &mut paragon_core::scripting::delivery::functions(&mut world.0).game,
                 member,
                 add,
             );

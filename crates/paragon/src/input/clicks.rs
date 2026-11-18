@@ -105,7 +105,9 @@ pub(crate) fn handle(
                 if let Some(target) = object {
                     let mut f = paragon_core::scripting::delivery::functions(&mut world.0);
                     paragon_core::game::party::selection::handle_message_select_party_member_under_cursor_message(
-                        &mut f, target, inclusive,
+                        &mut f.game,
+                        target,
+                        inclusive,
                     );
                 }
             }

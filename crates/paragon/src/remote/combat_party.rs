@@ -71,7 +71,12 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         };
         let z = script.get(object).map_or(0.0, |o| o.position.z);
         with_orders(world, |f| {
-            paragon_core::game::party::follow::group_move(f, Vec3::new(to[0], to[1], z).core(), run, Some(&ground))
+            paragon_core::game::party::follow::group_move(
+                &mut f.game,
+                Vec3::new(to[0], to[1], z).core(),
+                run,
+                Some(&ground),
+            )
         });
         return Ok(json!({ "object": object }));
     }
@@ -323,14 +328,14 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     if let Some(o) = control {
         paragon_core::game::party::selection::select(
-            &mut paragon_core::scripting::delivery::functions(script),
+            &mut paragon_core::scripting::delivery::functions(script).game,
             o,
             false,
         );
     }
     if let Some(o) = add {
         paragon_core::game::party::selection::select(
-            &mut paragon_core::scripting::delivery::functions(script),
+            &mut paragon_core::scripting::delivery::functions(script).game,
             o,
             true,
         );
@@ -362,7 +367,11 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         };
         // The click's group move runs whatever the toggle (`move_click`, 0x00764122).
         with_orders(world, |f| {
-            paragon_core::game::party::follow::move_click(f, Vec3::new(point[0], point[1], z).core(), Some(&ground))
+            paragon_core::game::party::follow::move_click(
+                &mut f.game,
+                Vec3::new(point[0], point[1], z).core(),
+                Some(&ground),
+            )
         });
     }
     if let Some(target) = attack {

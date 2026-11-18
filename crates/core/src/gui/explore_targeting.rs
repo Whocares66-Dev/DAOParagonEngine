@@ -296,7 +296,7 @@ pub fn handle_message_perform_ability_message_gui(
         return false;
     }
     let selected = selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(f.game.world));
-    crate::game::party::selection::select(f, selected, false);
+    crate::game::party::selection::select(&mut f.game, selected, false);
     true
 }
 

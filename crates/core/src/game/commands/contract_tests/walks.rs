@@ -2244,9 +2244,12 @@ fn a_party_members_jump_onto_the_controlled_creatures_spot_lands_at_its_formatio
         },
     );
     events(&mut w);
-    let slot =
-        crate::game::party::follow::place_in_party_formation(&crate::scripting::delivery::functions(&mut w), f, hero)
-            .expect("a slot");
+    let slot = crate::game::party::follow::place_in_party_formation(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        f,
+        hero,
+    )
+    .expect("a slot");
     assert_ne!(slot, on_it);
     step(&mut w, &mut Bare::default(), f, 0.0);
     assert_eq!(ended(&mut w, f), [(JUMP_TO_LOCATION, SUCCESSFUL)]);

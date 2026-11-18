@@ -321,7 +321,7 @@ pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, s
             }
         }
         KIND_SELECT => {
-            crate::game::party::selection::select(f, target, false);
+            crate::game::party::selection::select(&mut f.game, target, false);
         }
         KIND_DESELECT => crate::game::party::selection::deselect(f.game.world, target),
         KIND_USE => {
