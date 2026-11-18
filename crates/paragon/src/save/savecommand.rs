@@ -56,11 +56,7 @@ pub(crate) fn subaction_from_saved(s: &SavedSubaction) -> Subaction {
         last_ms: s.last_ms,
         length_ms: s.length_ms,
         delay_ms: s.delay_ms,
-        data: {
-            let mut data = paragon_data::saved_effects::core_arrays(&s.data);
-            data.set_flags(s.data.bools.iter().map(|b| i32::from(*b != 0)).collect());
-            data
-        },
+        data: paragon_data::saved_effects::core_arrays(&s.data),
     }
 }
 
@@ -186,6 +182,24 @@ mod tests {
     use super::*;
 
     /// The shim's record and core's are the same arrays under two names: one made the other and back is itself, its
+    /// When a save's sub-action is loaded and saved again, the save shall immediately hold its flags as the record held
+    /// them, each the flag's word: `CDataArrays::ReadFromSave` (0x00A5BAD0) reads each byte of the list 0x4103 into a word
+    /// and `CDataArrays::WriteToSave` (0x00A5AA60) writes each word's low byte back (`SubAction::Write` 0x00743C70).
+    #[test]
+    fn a_sub_actions_flags_go_through_a_load_and_a_save_as_held() {
+        let saved = SavedSubaction {
+            kind: paragon_core::game::commands::SUBACTION_WAIT,
+            data: DataArrays {
+                bools: vec![2, 0, 1],
+                ..DataArrays::default()
+            },
+            ..SavedSubaction::default()
+        };
+        let sub = subaction_from_saved(&saved);
+        assert_eq!(sub.data.flags(), [2, 0, 1]);
+        assert_eq!(subaction_to_saved(&sub).data.bools, [2, 0, 1]);
+    }
+
     /// vectors bit for bit.
     #[test]
     fn a_record_copied_to_cores_and_back_is_itself() {
