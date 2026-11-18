@@ -50,7 +50,7 @@ pub(crate) fn set_object_interactive(game: &mut Game<'_>, object: u32, on: bool)
     let Some(o) = game.world.get_mut(object) else {
         return;
     };
-    o.state.insert("interactive", i32::from(on));
+    o.interaction.interactive = on;
     if shows_marker(game.world, game.tables, object) {
         add_marker(game, object);
     } else {

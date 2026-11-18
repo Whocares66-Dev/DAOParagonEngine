@@ -95,7 +95,7 @@ fn a_placeable_is_pickable_interactive_and_in_view() {
     let cases = [("in view", 1, Some(InView), true), ("seen before", 1, Some(SeenBefore), false), ("never seen", 1, Some(NeverSeen), false), ("never updated", 1, None, false), ("not interactive, in view", 0, Some(InView), false), ("not interactive, seen before", 0, Some(SeenBefore), false), ("not interactive, never seen", 0, Some(NeverSeen), false)];
     for (case, interactive, seen_state, pickable) in cases {
         let (mut w, p) = made_of(1);
-        object(&mut w, p).state.insert("interactive", interactive);
+        object(&mut w, p).interaction.interactive = interactive != 0;
         object(&mut w, p).state.remove(ROOM_SEEN_STATE);
         if let Some(s) = seen_state {
             object(&mut w, p).state.insert(ROOM_SEEN_STATE, s.number());

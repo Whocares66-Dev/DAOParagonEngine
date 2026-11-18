@@ -519,7 +519,7 @@ fn create_item_on_object_ignores_a_full_backpack_and_makes_a_placeable_interacti
     assert!(g.w.backpack(c).contains(&shield), "a full backpack takes the item made");
     let chest = g.chest();
     g.create("sword", chest, 1);
-    assert_eq!(g.w.get(chest).unwrap().state.get("interactive"), Some(&1));
+    assert!(g.w.get(chest).unwrap().interaction.interactive);
 }
 
 /// One row of an operation that sets a global item flag around its work.

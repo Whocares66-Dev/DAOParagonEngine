@@ -1682,7 +1682,7 @@ fn a_dead_creature_with_loot_gets_a_new_bag_linked_both_ways() {
         )
     );
     assert!(b.protection.plot);
-    assert_eq!(b.state.get("interactive"), Some(&1));
+    assert!(b.interaction.interactive);
     assert_eq!(b.state.get(crate::world::objects::placeables::IS_BODY_BAG), Some(&1));
     assert_eq!(b.state.get("body_bag_of"), Some(&(c as i32)));
     assert_eq!(b.strings.get("name").map(String::as_str), Some("Genlock"));
@@ -1702,7 +1702,7 @@ fn a_recorded_bag_is_used_again_and_moved_to_the_creature() {
     let o = w.get_mut(c).unwrap();
     o.position = Vec3::new(7.0, 8.0, 9.0);
     o.orientation = Vec3::new(1.0, 0.0, 0.0);
-    w.get_mut(bag).unwrap().state.insert("interactive", 0);
+    w.get_mut(bag).unwrap().interaction.interactive = false;
     assert_eq!(spawn(&mut w, c, 0), Some(bag));
     assert_eq!(bags(&w), 1);
     let b = w.get(bag).unwrap();
@@ -1710,7 +1710,7 @@ fn a_recorded_bag_is_used_again_and_moved_to_the_creature() {
         (b.position, b.orientation),
         (Vec3::new(7.0, 8.0, 9.0), Vec3::new(1.0, 0.0, 0.0))
     );
-    assert_eq!(b.state.get("interactive"), Some(&1));
+    assert!(b.interaction.interactive);
 }
 
 /// +0x790 is read as it stands: a recorded bag since destroyed still passes the test, `GetPlaceableById` answers null and
@@ -5014,7 +5014,7 @@ fn for_script_spawn_body_bag_0x006a91e0_makes_the_bag_interactive_through_set_ob
     let [O(bag)] = call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)])[..] else {
         panic!()
     };
-    assert_eq!(w.get(bag).unwrap().state["interactive"], 1);
+    assert_eq!(i32::from(w.get(bag).unwrap().interaction.interactive), 1);
     assert_eq!(interactive_markers(&w, bag), 0, "an empty bag shows none");
     w.get_mut(bag).unwrap().effects = vec![crate::game::effects::EffectData {
         id: 9001,

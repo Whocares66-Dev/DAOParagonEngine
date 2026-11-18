@@ -88,7 +88,7 @@ const POINT_IN_POLYGON_HALF_TURN: f64 = 3.141_592_741_012_573_2;
 /// SetPlaceableState at 0x0074F9D0). The byte (+0x42C) is 1 as every object is made (`CCObject::CCObject` 0x00699670,
 /// `MOV byte ptr [ESI + 0x42c], 0x1` at 0x006999AF) until something clears it; every reader of it reads it here.
 pub fn interactive(o: &Object) -> bool {
-    o.state.get("interactive").copied().unwrap_or(1) != 0
+    o.interaction.interactive
 }
 
 /// `CCObject::CanGlow` (0x00695640, the slot 0x19C of a placeable through `CCPlaceable::CanGlow` 0x0074BCF0 and the first
@@ -396,7 +396,7 @@ mod tests {
         w.get_mut(c).unwrap().active = false;
         assert!(!creature_can_glow(&w, None, c), "not active");
         w.get_mut(c).unwrap().active = true;
-        w.get_mut(c).unwrap().state.insert("interactive", 0);
+        w.get_mut(c).unwrap().interaction.interactive = false;
         assert!(!creature_can_glow(&w, None, c), "not interactive");
     }
 
@@ -430,7 +430,7 @@ mod tests {
             let o = w.get_mut(id).unwrap();
             o.shown_in_room = true;
             o.active = true;
-            o.state.insert("interactive", 1);
+            o.interaction.interactive = true;
         }
         (w, c, p)
     }
@@ -480,7 +480,7 @@ mod tests {
         let (mut w, c, p) = hover_world();
         assert_eq!(update_hover_object(&w, None, None, Some(p), Some(c), false), Some(c));
         assert_eq!(update_hover_object(&w, None, None, Some(c), Some(p), false), Some(p));
-        w.get_mut(p).unwrap().state.insert("interactive", 0);
+        w.get_mut(p).unwrap().interaction.interactive = false;
         assert_eq!(update_hover_object(&w, None, None, Some(c), Some(p), false), None);
         assert_eq!(update_hover_object(&w, None, None, Some(c), Some(c), true), None);
     }
@@ -556,7 +556,7 @@ mod tests {
     #[test]
     fn update_hover_object_0x0070d170_a_creatures_interactive_byte_is_not_asked() {
         let (mut w, c, _) = hover_world();
-        w.get_mut(c).unwrap().state.insert("interactive", 0);
+        w.get_mut(c).unwrap().interaction.interactive = false;
         assert_eq!(update_hover_object(&w, None, None, None, Some(c), false), Some(c));
     }
 
@@ -594,7 +594,7 @@ mod tests {
             "not active"
         );
         w.get_mut(p).unwrap().active = true;
-        w.get_mut(p).unwrap().state.insert("interactive", 0);
+        w.get_mut(p).unwrap().interaction.interactive = false;
         assert_eq!(
             update_hover_object(&w, None, None, None, Some(p), false),
             None,
@@ -898,7 +898,7 @@ mod tests {
         let mut world = World::default();
         let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         assert!(interactive(world.get(id).unwrap()));
-        world.get_mut(id).unwrap().state.insert("interactive", 0);
+        world.get_mut(id).unwrap().interaction.interactive = false;
         assert!(!interactive(world.get(id).unwrap()));
     }
 
@@ -909,7 +909,7 @@ mod tests {
         o.shown_in_room = true;
         o.active = true;
         o.deactivating = false;
-        o.state.insert("interactive", 1);
+        o.interaction.interactive = true;
         id
     }
 
@@ -953,9 +953,9 @@ mod tests {
     fn ccobject_can_glow_0x00695640_needs_the_interactive_byte() {
         let mut world = World::default();
         let id = glowing_creature(&mut world);
-        world.get_mut(id).unwrap().state.insert("interactive", 0);
+        world.get_mut(id).unwrap().interaction.interactive = false;
         assert!(!can_glow(world.get(id).unwrap(), true));
-        world.get_mut(id).unwrap().state.remove("interactive");
+        world.get_mut(id).unwrap().interaction.interactive = true;
         assert!(can_glow(world.get(id).unwrap(), true));
     }
 
@@ -981,7 +981,7 @@ mod tests {
     fn ccplaceable_can_glow_0x0074bcf0_is_false_when_not_interactive() {
         let mut world = World::default();
         let id = glowing_placeable(&mut world);
-        world.get_mut(id).unwrap().state.insert("interactive", 0);
+        world.get_mut(id).unwrap().interaction.interactive = false;
         assert!(!can_glow(world.get(id).unwrap(), true));
     }
 
@@ -1657,7 +1657,7 @@ mod tests {
         o.shown_in_room = true;
         o.active = true;
         o.deactivating = false;
-        o.state.insert("interactive", 1);
+        o.interaction.interactive = true;
         id
     }
 

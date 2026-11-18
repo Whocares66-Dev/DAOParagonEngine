@@ -1690,7 +1690,7 @@ mod explore_mode_tests {
             assert_eq!(get_primary_action_kind(&w, &host, p), kind, "{a0} {a1}");
         }
         let shut = offering(&mut w, area, 1, 1);
-        w.get_mut(shut).unwrap().state.insert("interactive", 0);
+        w.get_mut(shut).unwrap().interaction.interactive = false;
         assert_eq!(get_primary_action_kind(&w, &host, shut), KIND_NONE);
     }
 
@@ -1859,7 +1859,7 @@ mod explore_mode_tests {
             assert_eq!(get_secondary_action_kind(&w, &host, p), kind, "{a0} {a1}");
         }
         let shut = offering(&mut w, area, 1, 4);
-        w.get_mut(shut).unwrap().state.insert("interactive", 0);
+        w.get_mut(shut).unwrap().interaction.interactive = false;
         assert_eq!(get_secondary_action_kind(&w, &host, shut), KIND_NONE);
     }
 
@@ -2178,7 +2178,7 @@ mod explore_mode_tests {
         use crate::gui::explore_actions::get_object_cursor_name;
         let (mut w, area) = controlled_world();
         let p = offering(&mut w, area, 1, 1);
-        w.get_mut(p).unwrap().state.insert("interactive", 0);
+        w.get_mut(p).unwrap().interaction.interactive = false;
         let host = Cursors::default();
         for secondary in [false, true] {
             assert_eq!(

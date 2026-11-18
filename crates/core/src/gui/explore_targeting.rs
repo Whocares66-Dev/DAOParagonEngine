@@ -1656,7 +1656,7 @@ mod tests {
     fn game_mode_explore_mark_aimed_area_0x00710b90_a_creature_not_interactive_is_not_marked() {
         let (mut w, area, _) = aimed_world();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().state.insert("interactive", 0);
+        w.get_mut(c).unwrap().interaction.interactive = false;
         build_trees(&mut w);
         assert!(marked(&w, true, &circle(), Some(crate::world::rooms::RoomMask::ALL), 0.5).is_empty());
     }

@@ -569,7 +569,7 @@ mod tests {
     fn update_input_context_0x00710120_a_placeable_is_usable_by_its_interactive_byte() {
         let mut c = cast();
         assert_eq!(group(&c.w, over(c.placeable)), Group::CursorOverUsableObject);
-        c.w.get_mut(c.placeable).unwrap().state.insert("interactive", 0);
+        c.w.get_mut(c.placeable).unwrap().interaction.interactive = false;
         assert_eq!(group(&c.w, over(c.placeable)), Group::CursorOverNull);
     }
 

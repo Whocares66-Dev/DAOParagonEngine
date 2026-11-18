@@ -381,7 +381,7 @@ pub(crate) fn usable_now(w: &World, p: u32) -> bool {
 
 /// The interactive byte as last written (`None`: never written, the object's 1).
 pub(crate) fn interactive_byte(w: &World, o: u32) -> Option<i32> {
-    seen(w, o).state.get("interactive").copied()
+    Some(i32::from(seen(w, o).interaction.interactive))
 }
 
 /// The two action labels the pointer shows (`None`: never written).

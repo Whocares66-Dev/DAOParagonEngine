@@ -1453,7 +1453,7 @@ mod tests {
         call(&mut w, p, SET_OBJECT_INTERACTIVE, &[O(p), I(5)]);
         assert_eq!(call(&mut w, p, GET_OBJECT_INTERACTIVE, &[O(p)]), [I(1)]);
         call(&mut w, p, SET_OBJECT_INTERACTIVE, &[O(p), I(-3)]);
-        assert_eq!(w.get(p).unwrap().state.get("interactive"), Some(&1));
+        assert!(w.get(p).unwrap().interaction.interactive);
     }
 
     /// An id `GetObjectById` (0x005D5BE0, `JZ` at 0x0066BEA9) does not answer, an area, the module or the party, is

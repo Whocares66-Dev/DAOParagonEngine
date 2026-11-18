@@ -27,7 +27,7 @@ fn create_item_on_object_with_no_template_makes_nothing() {
         b.with(|f| crate::game::items::inventory::make_item(&mut f.game, "missing"))
             .is_none()
     );
-    assert!(!b.w.get(chest).unwrap().state.contains_key("interactive"));
+    assert!(b.w.get(chest).unwrap().interaction.interactive);
     assert_eq!(b.w.inventory_flags, 0);
 }
 

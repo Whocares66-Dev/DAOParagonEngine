@@ -571,7 +571,7 @@ mod tests {
     fn refresh_object_glow_0x0070d2b0_does_not_light_an_object_that_cannot_glow() {
         use paragon_core::world::interact::{GlowLevel, GlowMarks, can_glow, placeable_set_glow, update_glow};
         let (mut w, here, _) = placeables(false);
-        w.get_mut(here).unwrap().state.insert("interactive", 0);
+        w.get_mut(here).unwrap().interaction.interactive = false;
         let o = w.get(here).unwrap();
         assert!(!can_glow(o, true), "slot 0x19C answers false");
         let marks = GlowMarks {

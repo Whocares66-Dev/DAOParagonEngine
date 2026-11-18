@@ -456,7 +456,7 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         o.protection.plot = p.plot;
         o.state.insert("plot_giver", p.plot_giver.into());
         o.allegiance.team = p.team;
-        o.state.insert("interactive", p.useable.into());
+        o.interaction.interactive = p.useable;
         // Its state (+0x658, read first by `LoadFromStruct` 0x0074FE30) and a trap found (+0x5EC, 16259): the glow and
         // the trap's getters follow it.
         if let Some(placeable) = o.placeable.as_mut() {

@@ -737,11 +737,11 @@ mod tests {
         let (mut w, hero, stranger) = with_stranger();
         assert!(crate::world::creature::pickable::is_pickable(&w, hero));
         assert_eq!(plain(&w, hero), Verdict::Take);
-        w.get_mut(hero).unwrap().state.insert("interactive", 0);
+        w.get_mut(hero).unwrap().interaction.interactive = false;
         assert!(crate::world::creature::pickable::is_pickable(&w, hero));
         assert_eq!(plain(&w, hero), Verdict::Stop);
         // Outside the party a clear byte fails slot 0x190 first: passed over.
-        w.get_mut(stranger).unwrap().state.insert("interactive", 0);
+        w.get_mut(stranger).unwrap().interaction.interactive = false;
         assert_eq!(plain(&w, stranger), Verdict::Skip);
     }
 

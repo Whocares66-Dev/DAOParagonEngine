@@ -175,7 +175,7 @@ fn a_placeable_is_usable_now_only_interactive_and_out_of_a_transition() {
     let cases = [("interactive, no transition", 1, false, true), ("interactive, in a transition", 1, true, false), ("not interactive", 0, false, false), ("not interactive, in a transition", 0, true, false)];
     for (case, interactive, playing, usable) in cases {
         let (mut w, p) = made_of(1);
-        object(&mut w, p).state.insert("interactive", interactive);
+        object(&mut w, p).interaction.interactive = interactive != 0;
         words(&mut w, p).set_transition_playing(playing);
         assert_eq!(usable_now(&w, p), usable, "{case}");
     }

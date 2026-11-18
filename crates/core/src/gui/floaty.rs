@@ -4405,7 +4405,7 @@ mod tests {
     #[test]
     fn update_interaction_marker_0x0074ca80_a_placeable_not_interactive_has_none() {
         let (mut h, p) = placeable_marker_host();
-        h.w.get_mut(p).unwrap().state.insert("interactive", 0);
+        h.w.get_mut(p).unwrap().interaction.interactive = false;
         assert!(!marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p));
     }
 

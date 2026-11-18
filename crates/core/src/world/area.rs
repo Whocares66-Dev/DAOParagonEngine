@@ -1008,7 +1008,7 @@ mod tests {
             ObjectType::Placeable,
         ));
         assert_eq!(o.allegiance.team, 134);
-        assert_eq!(o.state.get("interactive"), Some(&0));
+        assert!(!o.interaction.interactive);
         assert_eq!(o.state.get("treasure_rank"), Some(&1));
         assert_eq!(o.state.get("pick_lock_level"), Some(&30));
     }

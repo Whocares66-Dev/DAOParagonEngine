@@ -3650,12 +3650,12 @@ fn init_fields_0x0074ea90_cannot_add_is_cleared_only_by_open_inventory_with_can_
     open_inventory(&mut world, chest, hero, 1);
     assert_eq!(flag(&world, chest), Some(0));
     crate::game::items::loot::emptied(&mut crate::scripting::delivery::functions(&mut world).game, chest);
-    assert!(!world.get(chest).unwrap().state.contains_key("interactive"));
+    assert!(world.get(chest).unwrap().interaction.interactive);
     let other = world.add(ObjectType::Placeable, "other", "", OBJECT_INVALID, Vec3::ZERO);
     open_inventory(&mut world, other, hero, 0);
     assert_eq!(flag(&world, other), Some(1));
     crate::game::items::loot::emptied(&mut crate::scripting::delivery::functions(&mut world).game, other);
-    assert_eq!(world.get(other).unwrap().state.get("interactive"), Some(&0));
+    assert!(!world.get(other).unwrap().interaction.interactive);
 }
 
 #[test]

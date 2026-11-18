@@ -32,7 +32,7 @@ fn an_item_added_is_held_told_and_makes_the_placeable_interactive() {
     for before in [None, Some(0), Some(1)] {
         let (mut w, p) = made();
         if let Some(b) = before {
-            object(&mut w, p).state.insert("interactive", b);
+            object(&mut w, p).interaction.interactive = b != 0;
         }
         let item = loose_item(&mut w, 1);
         assert!(
@@ -127,7 +127,7 @@ fn the_interactive_marker_shows_for_an_interactive_holder_offering_unlock_or_0xb
     ];
     for case in cases {
         let (mut w, p) = made_of(case.offers[0] * 100 + case.offers[1]);
-        object(&mut w, p).state.insert("interactive", case.interactive);
+        object(&mut w, p).interaction.interactive = case.interactive != 0;
         object(&mut w, p)
             .inventory
             .extend((0..case.items).map(|i| 1000 + i as u32));

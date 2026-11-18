@@ -1517,7 +1517,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         let (mut w, area) = world();
         let empty = chest(&mut w, area, 3, 0);
         let inert = chest(&mut w, area, 3, 1);
-        w.get_mut(inert).unwrap().state.insert("interactive", 0);
+        w.get_mut(inert).unwrap().interaction.interactive = false;
         let door = chest(&mut w, area, 1, 1);
         for p in [empty, inert, door] {
             w.get_mut(p).unwrap().effects = vec![shimmer(1)].into();
@@ -2051,7 +2051,7 @@ mod set_health_tests {
             assert_eq!(set_health(&mut w, o, 0), [], "{o}");
             let x = w.get(o).unwrap();
             assert!(!x.state.contains_key("health"), "{o}");
-            assert!(!x.state.contains_key("interactive"), "{o}");
+            assert!(x.interaction.interactive, "{o}");
         }
     }
 
