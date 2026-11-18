@@ -133,25 +133,6 @@ fn a_removal_spares_the_duration_types_4_5_and_6() {
     }
 }
 
-/// When a removal ends an effect, the effects holder shall keep it listed, invalid and passed over by every query,
-/// until the holder's next update drops it with no second event. [EndEffect 0x007A0A90, AgeEffect 0x007A0B10]
-#[test]
-fn an_ended_effect_stays_listed_invalid_until_the_holders_next_update() {
-    let (mut w, c) = holder("keeper");
-    apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
-    let id = w.get(c).unwrap().effects[0].id.to_string();
-    // REMOVE_EFFECT with the effect as its effect; GetHasEffects during it passes over the effect.
-    assert_eq!(
-        remove_kind(&mut w, c, TYPE_DAMAGE),
-        [REMOVE_EFFECT_EVENT, "1013", "42", id.as_str(), "0"]
-    );
-    assert!(get_effects(&mut w, c).is_empty());
-    assert!(!has_effects(&mut w, c));
-    assert_eq!(listed(&w, c), [(TYPE_DAMAGE, true)], "listed until the holder's update");
-    assert!(update(&mut w, None, c).is_empty(), "dropped with no second event");
-    assert!(w.get(c).unwrap().effects.is_empty());
-}
-
 /// When a script removes an effect by its handle, the effects holder shall immediately run REMOVE_EFFECT for it once; a
 /// later removal of the ended effect, by handle or by filter, shall run none. [REMOVEEFFECT 0x00674590, EndEffect
 /// 0x007A0A90]
@@ -250,8 +231,9 @@ const IGNORE_DEATH: Tables = Tables {
 };
 
 /// When a script removes all effects with bDeath, the effects holder shall immediately spare each effect whose type's
-/// effects.gda IgnoreDeath is not 0. [RemoveAllEffects 0x00673AB0 at 0x00673B66, IgnoreDeathIs 0x00651830,
-/// GetEffectsTableInt 0x00A65260]
+/// effects.gda IgnoreDeath is not 0, a missing table or cell reading 0. [RemoveAllEffects 0x00673AB0 at 0x00673B66,
+/// IgnoreDeathIs 0x00651830, `GetIgnoreDeath` 0x00A653A0, GetEffectsTableInt 0x00A65260: 0x00A6526A, 0x00A6527B,
+/// 0x00A65282, 0x00A65294]
 #[test]
 fn removing_all_effects_for_a_death_spares_a_type_that_ignores_death() {
     struct Case(&'static str, i32, i32, bool, bool, bool);
@@ -758,7 +740,7 @@ fn the_common_effect_flags_are_the_and_of_the_selections() {
 }
 
 /// When a save writes a holder's effects, the effect list shall give every effect not invalid, in list order, an
-/// instant one too. [EffectsHolder::WriteToSave 0x00A64E20 at 0x00A64F33]
+/// instant one too. [EffectsHolder::WriteToSave 0x00A64E20 at 0x00A64F33; `EffectList::Save` 0x00A64E20]
 #[test]
 fn a_save_writes_every_effect_not_invalid_in_list_order() {
     let effect = |id, duration_type, invalid| EffectData {
@@ -777,12 +759,20 @@ fn a_save_writes_every_effect_not_invalid_in_list_order() {
     .into();
     let ids: Vec<i32> = saved_effects(&list).map(|e| e.id).collect();
     assert_eq!(ids, [4, 2, 1]);
+    // Through a script's applies: a shake not temporary, refused by its apply, is not written.
+    let (mut w, c) = holder("");
+    apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
+    apply_kind(&mut w, None, c, TYPE_CAMERA_SHAKE, DURATION_PERMANENT, 0.0);
+    assert_eq!(listed(&w, c), [(TYPE_DAMAGE, false), (TYPE_CAMERA_SHAKE, true)]);
+    let saved: Vec<i32> = saved_effects(&w.get(c).unwrap().effects).map(|e| e.kind).collect();
+    assert_eq!(saved, [TYPE_DAMAGE], "the refused shake left out");
 }
 
-/// When the host suspends a holder's effects, the effects holder shall immediately stop each made visual at once and
-/// keep every effect listed and valid, running no event. [RemoveAllEffects 0x007A1710, RemoveEffectKeep 0x007A0C50]
+/// When the host suspends a holder's effects, the effects holder shall immediately stop each made visual and keep every
+/// effect listed and valid, its death too, running no event. [RemoveAllEffects 0x007A1710; RemoveAllEffectsKeep
+/// 0x007A15E0, callback RemoveEffectKeep 0x007A0C50 answering 3; RemoveVisualEffect 0x007A0150]
 #[test]
-fn a_suspension_stops_the_visuals_at_once_and_keeps_every_effect() {
+fn a_suspension_stops_the_visuals_and_keeps_every_effect() {
     let mut w = World::default();
     let c = drawn_creature(&mut w, "keeper");
     hold_started_visual(&mut w, c, SCRIPTED_TYPE, FIRST_ID);
@@ -794,6 +784,17 @@ fn a_suspension_stops_the_visuals_at_once_and_keeps_every_effect() {
     assert_eq!(listed_ids(&w, c), [FIRST_ID, SECOND_ID]);
     assert_eq!(valid_ids(&w, c), [FIRST_ID, SECOND_ID]);
     assert!(w.get(c).unwrap().effects.iter().all(|e| !e.visual.is_made()));
+    // An innate visual under a standing death: nothing to stop, nothing made, the death kept (`ApplyVisualEffect`
+    // 0x007A00A0 under `HasTopDeathEffect` 0x0079F4A0).
+    let mut w = World::default();
+    let c = drawn_creature(&mut w, "keeper");
+    let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, FIRST_ID);
+    crust.script.ints = vec![HELD_ROW];
+    w.get_mut(c).unwrap().effects = vec![crust, held(TYPE_DEATH, DURATION_DEATH, 0, c, SECOND_ID)].into();
+    w.effects_requests.push((c, HolderEffects::Remove));
+    assert!(requested(&mut w, None).is_empty(), "under a death: no event");
+    assert!(w.visuals.stops().is_empty() && w.visuals.shown().is_empty(), "under a death: nothing stopped or made");
+    assert_eq!(valid_ids(&w, c), [FIRST_ID, SECOND_ID], "under a death: both kept");
 }
 
 /// When the host resumes a holder's effects, the effects holder shall immediately make each listed valid effect's
@@ -891,24 +892,6 @@ fn a_shown_objects_unmade_visuals_are_made_once() {
     set_visible(&mut w, c, true, 0.0, 0.0);
     drain(&mut w);
     assert!(w.visuals.shown().is_empty(), "shown as it was, nothing made");
-}
-
-/// When an inactive object is made active, the effects holder shall immediately ask the host to resume its effects; an
-/// object made active that already was shall ask nothing. [CCObject::SetActive 0x00698CD0 at 0x00698E22, ResumeEffects
-/// 0x006978F0]
-#[test]
-fn an_activation_asks_the_host_to_resume_the_objects_effects() {
-    let mut w = World::default();
-    let c = drawn_creature(&mut w, "");
-    w.set_active(c, false);
-    w.effects_requests.clear();
-    w.set_active(c, true);
-    assert!(w.effects_requests.contains(&(c, HolderEffects::Resume)));
-    w.effects_requests.clear();
-    w.set_active(c, true);
-    assert!(w.effects_requests.is_empty(), "no change: nothing asked");
-    request_resume_effects(&mut w, c);
-    assert_eq!(w.effects_requests, [(c, HolderEffects::Resume)]);
 }
 
 /// When a cutscene hides or shows an actor, the effects holder shall suspend or resume, in this order: the actor's own

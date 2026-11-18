@@ -1520,39 +1520,36 @@ fn a_standing_death_stops_the_innate_visuals() {
         let kept = (e.id, e.invalid);
         w.get_mut(c).unwrap().effects = vec![e].into();
         give_death(&mut w, c, vec![3, 1]);
-        assert_eq!(stopped(&w) == [1], stops, "{case}");
+        let faded: &[(u32, i32, bool)] = if stops { &[(c, 1, false)] } else { &[] };
+        assert_eq!(w.visuals.stops(), faded, "{case}: stopped with its fade");
         let first = &w.get(c).unwrap().effects[0];
         assert_eq!((first.id, first.invalid), kept, "{case}: kept listed as it was");
     }
-}
-
-/// While a death effect stands, the effects manager shall never make a visual for an innate visual effect applied,
-/// until the death's removal makes it. [ApplyVisualEffect 0x007A00A0, HasTopDeathEffect 0x0079F4A0 at 0x007A00CF;
-/// RemoveDeathEffectHandler 0x007A1410]
-#[test]
-fn an_innate_visual_applied_under_a_death_waits_for_its_removal() {
-    const SECOND_VISUAL: i32 = 78;
-    let rows = |w: &World| w.visuals.shown().iter().map(|v| v.2).collect::<Vec<_>>();
+    // The creature's own death, its health reaching 0: the innate visual stopped with its fade, the lasting one shown.
     let (mut w, c) = holder("");
     write_health(&mut w, c, 20.0);
     apply_visual(&mut w, c, VISUAL, DURATION_INNATE);
-    assert_eq!(rows(&w), [VISUAL]);
-    w.visuals.forget_shown();
+    apply_visual(&mut w, c, VISUAL, DURATION_PERMANENT);
+    let ids: Vec<i32> = w.get(c).unwrap().effects.with_invalid().iter().map(|e| e.id).collect();
+    let [innate, permanent] = ids[..] else {
+        panic!("{ids:?}")
+    };
     write_health(&mut w, c, 0.0);
-    assert!(held_pictures(&w, c).is_empty(), "the death stops the innate visual");
-    apply_visual(&mut w, c, SECOND_VISUAL, DURATION_INNATE);
-    assert!(
-        rows(&w).is_empty(),
-        "an innate visual applied under the death makes none"
-    );
-    assert!(held_pictures(&w, c).is_empty(), "no picture for it");
-    write_health(&mut w, c, 20.0);
+    assert_eq!(w.visuals.stops(), [(c, innate, false)], "the innate one's, faded");
+    let kept: Vec<(i32, bool, bool)> = w
+        .get(c)
+        .unwrap()
+        .effects
+        .with_invalid()
+        .iter()
+        .filter(|e| e.kind == TYPE_VISUAL_EFFECT)
+        .map(|e| (e.id, e.invalid, e.visual.is_made()))
+        .collect();
     assert_eq!(
-        rows(&w),
-        [VISUAL, SECOND_VISUAL],
-        "the death's removal shows them again"
+        kept,
+        [(innate, false, false), (permanent, false, true)],
+        "both kept, the lasting one shown"
     );
-    assert_eq!(held_pictures(&w, c).len(), 2);
 }
 
 /// When a death effect is removed, the effects manager shall immediately make again the visual of each valid innate (5)
@@ -1621,44 +1618,6 @@ fn a_quiet_removal_of_a_death_runs_no_event() {
     f.remove_all_effects_and_drop_quiet(c);
     assert!(f.log.is_empty(), "no event: {:?}", f.log);
     assert!(effect_on(&w, c).is_empty(), "dropped");
-}
-
-/// When a holder's effects are suspended, the effects manager shall immediately keep each listed and valid, its visual
-/// stopped, with no event and no innate visual made under a standing death. [RemoveAllEffectsKeep 0x007A15E0, callback
-/// 0x007A0C50 answering 3; RemoveVisualEffect 0x007A0150; ApplyVisualEffect 0x007A00A0 under HasTopDeathEffect]
-#[test]
-fn a_suspended_holder_keeps_its_effects_and_its_death() {
-    // (case, the holder's effects, the ids whose visuals stop)
-    const CASES: [(&str, fn(u32) -> Vec<EffectData>, &[i32]); 2] = [
-        (
-            "a temporary visual",
-            |c| vec![made_visual(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, c, 1)],
-            &[1],
-        ),
-        ("an innate visual under a death", crust_under_a_death, &[]),
-    ];
-    for (case, effects, stops) in CASES {
-        let mut w = World::default();
-        let c = living(&mut w, "keeper");
-        let given = effects(c);
-        let count = given.len();
-        w.get_mut(c).unwrap().effects = given.into();
-        let mut scripts = table();
-        let mut f = Functions::new(&mut w);
-        f.scripts = Some(&mut scripts);
-        f.remove_all_effects_keep(c);
-        assert!(f.log.is_empty(), "{case}: no event");
-        assert_eq!(stopped(&w), stops, "{case}");
-        assert_eq!(effect_on(&w, c).len(), count, "{case}: kept listed and valid");
-        assert!(w.visuals.shown().is_empty(), "{case}: nothing made");
-    }
-}
-
-fn crust_under_a_death(c: u32) -> Vec<EffectData> {
-    vec![
-        unmade_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 1),
-        held(TYPE_DEATH, DURATION_DEATH, 0, c, 4),
-    ]
 }
 
 /// When a script asks HasDeathEffect of a creature, the effects holder shall immediately answer 1 only when its top

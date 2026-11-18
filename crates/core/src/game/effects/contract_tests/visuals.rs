@@ -243,7 +243,8 @@ fn an_added_visual_effect_or_marker_has_its_visual_made() {
 }
 
 /// When a held visual is added, the effects manager shall tell the host nothing until the conjure starts it, then tell
-/// it to keep it. [GetVisualParams 0x0079F540; CreateEffect 0x0079E8A0: 0x0079E9C9; StartHeldVisualEffect 0x0079FD00]
+/// it once to keep it. [GetVisualParams 0x0079F540; CreateEffect 0x0079E8A0: 0x0079E9C9; StartHeldVisualEffect 0x0079FD00;
+/// `StartHeldVisualCallback` 0x0079F3B0]
 #[test]
 fn a_held_visual_is_told_to_the_host_only_at_its_start() {
     // (case, the effect added)
@@ -262,6 +263,8 @@ fn a_held_visual_is_told_to_the_host_only_at_its_start() {
         start_held_visual_effect(&mut w, c, ID);
         assert_eq!(told(&w), Told::Keep(ROW), "{name}: told at its start");
         assert_eq!(held_pictures(&w, c), [(ID, i64::from(ROW))], "{name}");
+        start_held_visual_effect(&mut w, c, ID);
+        assert_eq!(w.visuals.shown().len(), 1, "{name}: a visual begun is not begun again");
     }
     // Held is the engine integer 5 being 1: 0 or 2 is not held, and the visual is told at the add.
     for mode in [0, 2] {
@@ -308,11 +311,12 @@ fn a_held_visual_effect_is_fitted_once_begun_unless_a_conjures() {
     );
 }
 
-/// If an innate visual effect is added to a holder whose animation a valid death owns, then the effects manager shall
-/// immediately list it valid with no visual. [ApplyVisualEffect 0x007A00A0: 0x007A00C9, 0x007A00CF, 0x007A00D6;
-/// AddEffect 0x007A1A20; EFFECTVISUALEFFECT 0x0065D300]
+/// While a valid death owns its holder's animation, the effects manager shall never make the visual of an innate visual
+/// effect added, listed valid, until the death's removal makes it. [ApplyVisualEffect 0x007A00A0: 0x007A00C9, 0x007A00CF
+/// (HasTopDeathEffect 0x0079F4A0), 0x007A00D6; AddEffect 0x007A1A20; EFFECTVISUALEFFECT 0x0065D300;
+/// RemoveDeathEffectHandler 0x007A1410]
 #[test]
-fn an_innate_visual_effect_added_under_a_death_has_no_visual() {
+fn an_innate_visual_effect_added_under_a_death_has_no_visual_until_its_removal() {
     // A death effect listed, the visual effect added as the manager adds it.
     let (mut w, c) = standing(Stands::Dead, "");
     add(&mut w, c, naming(VFX, INNATE, ROW));
@@ -320,16 +324,25 @@ fn an_innate_visual_effect_added_under_a_death_has_no_visual() {
     let e = added(&w, c);
     assert!(!e.invalid && !e.visual.is_made(), "a death listed");
 
-    // The death the creature's health reaching 0 made, the visual effect applied by a script.
+    // The death the creature's health reaching 0 made, the visual effects applied by a script, then the revive.
+    const SECOND_VISUAL: i32 = 78;
+    let rows = |w: &World| w.visuals.shown().iter().map(|v| v.2).collect::<Vec<_>>();
     let (mut w, c) = holder("");
     write_health(&mut w, c, 20.0);
-    write_health(&mut w, c, 0.0);
-    w.visuals.take();
     apply_visual(&mut w, c, VISUAL, DURATION_INNATE);
+    assert_eq!(rows(&w), [VISUAL]);
+    w.visuals.forget_shown();
+    write_health(&mut w, c, 0.0);
+    assert!(held_pictures(&w, c).is_empty(), "the death stops the innate visual");
+    w.visuals.take();
+    apply_visual(&mut w, c, SECOND_VISUAL, DURATION_INNATE);
     assert_eq!(told(&w), Told::Nothing, "the creature's own death");
     assert!(held_pictures(&w, c).is_empty(), "the creature's own death");
     let innate = w.get(c).unwrap().effects.valid().filter(|e| e.kind == VFX).count();
-    assert_eq!(innate, 1, "listed and valid all the same");
+    assert_eq!(innate, 2, "listed and valid all the same");
+    write_health(&mut w, c, 20.0);
+    assert_eq!(rows(&w), [VISUAL, SECOND_VISUAL], "the death's removal shows them again");
+    assert_eq!(held_pictures(&w, c).len(), 2);
 }
 
 /// If an instant effect of type 4 or 2 is added to a holder drawn above model level 2, then the effects manager shall
@@ -1041,6 +1054,22 @@ fn a_visual_effects_first_update_fits_its_duration_to_its_visual() {
         update(&mut w, data, c);
         assert_eq!(after(&w, c), left, "{name}: fitted once");
     }
+    // An instant lasting one, made temporary for its clips at its holder's first update after its apply, counts from
+    // that update (the duration type read after the fit, 0x007A0B75, 0x007A0BFC): there for 5 s, gone after.
+    let files = Files(lasting());
+    let (mut w, c) = standing(Stands::Near, "");
+    update(&mut w, Some(&files), c);
+    add(&mut w, c, naming(VFX, INSTANT, ROW));
+    let elapsed = |w: &World| find(w, c, ID).map(|e| (e.started, e.elapsed_ms));
+    w.now += 0.5;
+    update(&mut w, Some(&files), c);
+    assert_eq!(elapsed(&w), Some((true, 500)), "fitted and started, given that update's step");
+    w.now += 4.0;
+    update(&mut w, Some(&files), c);
+    assert_eq!(elapsed(&w), Some((true, 4500)), "still held at 4.5 s");
+    w.now += 1.0;
+    update(&mut w, Some(&files), c);
+    assert_eq!(elapsed(&w), None, "ended once its visual's clips are over");
 }
 
 /// When a visual effect's visual is made again, by its effects applied again or by a load, the effects manager shall
@@ -1329,6 +1358,12 @@ fn an_activated_holders_visuals_are_made_again() {
     request_resume_effects(&mut w, c);
     t::drain(&mut w);
     assert_eq!(w.visuals.shown(), [(c, ID, t::START_ROW)], "a resume asked");
+    // An object made active that already was asks nothing (0x00698DE9).
+    w.visuals.forget_shown();
+    w.set_active(c, true);
+    assert!(w.effects_requests.is_empty(), "no change: nothing asked");
+    t::drain(&mut w);
+    assert!(w.visuals.shown().is_empty(), "no change: nothing made");
 }
 
 /// When a holder's effects are applied again, the effects manager shall immediately tell the host to show each stopped
@@ -1395,37 +1430,6 @@ fn an_objects_change_of_activity_is_handed_to_the_host() {
     assert!(
         !w.pictures.activity.iter().any(|&(o, _)| o == other),
         "another object's left alone"
-    );
-}
-
-/// When a creature's health reaches 0, the effects manager shall immediately tell the host to stop with its fade the
-/// visual of each valid innate visual effect, kept listed and valid. [the death's handler 0x007A12E0: 0x007A137D to
-/// 0x007A13D2; RemoveVisualEffectKeep 0x007A0C50]
-#[test]
-fn a_creatures_death_stops_its_innate_visuals() {
-    let (mut w, c) = holder("");
-    write_health(&mut w, c, 20.0);
-    apply_visual(&mut w, c, VISUAL, DURATION_INNATE);
-    apply_visual(&mut w, c, VISUAL, DURATION_PERMANENT);
-    let ids: Vec<i32> = w.get(c).unwrap().effects.with_invalid().iter().map(|e| e.id).collect();
-    let [innate, permanent] = ids[..] else {
-        panic!("{ids:?}")
-    };
-    write_health(&mut w, c, 0.0);
-    assert_eq!(w.visuals.stops(), [(c, innate, false)], "the innate one's, faded");
-    let kept: Vec<(i32, bool, bool)> = w
-        .get(c)
-        .unwrap()
-        .effects
-        .with_invalid()
-        .iter()
-        .filter(|e| e.kind == VFX)
-        .map(|e| (e.id, e.invalid, e.visual.is_made()))
-        .collect();
-    assert_eq!(
-        kept,
-        [(innate, false, false), (permanent, false, true)],
-        "both kept, the lasting one shown"
     );
 }
 
@@ -1713,44 +1717,49 @@ fn the_covering_visual_is_the_highest_priority_made_one() {
     assert_eq!(covering_visual(&data, &w, c, None, false), None, "a later choice");
 }
 
-/// When a script runs ApplyEffectVisualEffect on an object that is no area, the command shall immediately list on it a
-/// type-4 effect of the row and ability, its duration type the low byte given. [EFFECTVISUALEFFECT 0x0065D300]
+/// When a script runs ApplyEffectVisualEffect on an object that is no area, the effect commands shall immediately list
+/// on it a type-4 effect of the row and ability, its duration type the low byte given. [`ScriptCommand::EFFECTVISUALEFFECT`
+/// 0x0065D300: no `Prepare`, no death test, the row in script int 0 and engine int 2; `AddEffect` 0x007A1A20]
 #[test]
 fn apply_effect_visual_effect_lists_a_visual_effect_on_any_object() {
     /// Fixture: a duration type whose low byte is 2 (temporary), as a script may pass it.
     const TEMPORARY_HIGH: i32 = 0x100 + DURATION_TEMPORARY;
     /// Fixture: an ability, an impact's.
     const ABILITY: i32 = 200_254;
-    // (case, the target's kind, the duration type given, the one listed, none for nothing listed)
+    struct Case {
+        name: &'static str,
+        target: ObjectType,
+        /// A valid death effect listed on the target before the command.
+        dead: bool,
+        given: i32,
+        /// The duration type listed; none for nothing listed.
+        listed_as: Option<i32>,
+    }
+    #[rustfmt::skip]
     let cases = [
-        (
-            "a waypoint, the low byte",
-            ObjectType::Waypoint,
-            TEMPORARY_HIGH,
-            Some(DURATION_TEMPORARY),
-        ),
-        (
-            "a creature, innate",
-            ObjectType::Creature,
-            DURATION_INNATE,
-            Some(DURATION_INNATE),
-        ),
-        (
-            "a creature, instant",
-            ObjectType::Creature,
-            DURATION_INSTANT,
-            Some(DURATION_INSTANT),
-        ),
-        ("an area takes none", ObjectType::Area, DURATION_PERMANENT, None),
+        Case { name: "a waypoint, the low byte", target: ObjectType::Waypoint, dead: false, given: TEMPORARY_HIGH, listed_as: Some(DURATION_TEMPORARY) },
+        Case { name: "a creature, innate", target: ObjectType::Creature, dead: false, given: DURATION_INNATE, listed_as: Some(DURATION_INNATE) },
+        Case { name: "a creature under a death, innate all the same", target: ObjectType::Creature, dead: true, given: DURATION_INNATE, listed_as: Some(DURATION_INNATE) },
+        Case { name: "a creature, instant", target: ObjectType::Creature, dead: false, given: DURATION_INSTANT, listed_as: Some(DURATION_INSTANT) },
+        Case { name: "an area takes none", target: ObjectType::Area, dead: false, given: DURATION_PERMANENT, listed_as: None },
     ];
-    for (name, kind, given, listed_as) in cases {
+    for Case { name, target, dead, given, listed_as } in cases {
         let (mut w, c) = holder("");
         let area = w.get(c).unwrap().area;
-        let target = match kind {
+        let target = match target {
             ObjectType::Area => area,
             ObjectType::Creature => c,
             other => w.add(other, "o", "", area, Vec3::new(4.0, 5.0, 0.0)),
         };
+        if dead {
+            let death = EffectData {
+                id: DEATH_ID,
+                kind: TYPE_DEATH,
+                duration_type: DURATION_DEATH,
+                ..EffectData::default()
+            };
+            w.get_mut(target).unwrap().effects.push(death);
+        }
         let args = [
             Value::Object(c),
             Value::Object(target),
@@ -1760,7 +1769,7 @@ fn apply_effect_visual_effect_lists_a_visual_effect_on_any_object() {
             Value::Int(ABILITY),
         ];
         cmd(&mut w, None, c, APPLY_EFFECT_VISUAL_EFFECT, &args);
-        let on: Vec<EffectData> = w.get(target).unwrap().effects.valid().cloned().collect();
+        let on: Vec<EffectData> = w.get(target).unwrap().effects.valid().filter(|e| e.kind == VFX).cloned().collect();
         let Some(duration_type) = listed_as else {
             assert!(on.is_empty(), "{name}");
             continue;

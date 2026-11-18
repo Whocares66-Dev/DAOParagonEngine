@@ -478,40 +478,6 @@ fn an_effect_type_is_hostile_when_its_row_says_so() {
     }
 }
 
-/// When a death removes all of a creature's effects, the effect commands shall immediately spare each effect whose own
-/// type's effects.gda IgnoreDeath is not 0, a missing table or cell reading 0. [`CGameEffect::GetEffectsTableInt`
-/// 0x00A65260: 0x00A6526A, 0x00A6527B, 0x00A65282, 0x00A65294; `GetIgnoreDeath` 0x00A653A0]
-#[test]
-fn a_deaths_removal_spares_the_types_that_ignore_death() {
-    // (case, the effects held as (type, ability), the table, the ids left)
-    let cases: [(&str, [(i32, i32); 2], Option<&dyn Data>, &[i32]); 3] = [
-        (
-            "the type's own row is read, not the ability's",
-            [(1013, 1014), (1014, 0)],
-            Some(&IgnoreDeathRows),
-            &[2],
-        ),
-        ("with no table every effect is taken", [(1013, 0), (1014, 0)], None, &[]),
-        (
-            "a type without the cell is taken",
-            [(1015, 0), (1014, 0)],
-            Some(&IgnoreDeathRows),
-            &[2],
-        ),
-    ];
-    for (case, held_effects, data, left) in cases {
-        let mut w = World::default();
-        let c = scripted_creature(&mut w, "");
-        w.get_mut(c).unwrap().effects = held_effects
-            .iter()
-            .zip(1..)
-            .map(|(&(kind, ability), id)| held(kind, DURATION_PERMANENT, ability, c, id))
-            .collect::<Vec<_>>()
-            .into();
-        assert_eq!(left_after_death_removal(&mut w, c, data), left, "{case}");
-    }
-}
-
 // Applying an effect and its events.
 
 /// When a script applies an effect of a scripted type, the holder's script shall run APPLY_EFFECT before the command
@@ -893,8 +859,12 @@ fn a_refused_effect_has_no_visual_and_no_animation() {
 type Refusal = (&'static str, fn(&mut World, u32));
 
 /// The ways an effect comes to be listed invalid.
-fn refusals() -> [Refusal; 4] {
+fn refusals() -> [Refusal; 5] {
     [
+        ("a script removed it", |w, c| {
+            apply_kind(w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
+            remove_kind(w, c, TYPE_DAMAGE);
+        }),
         ("its script refuses it", |w, c| {
             w.get_mut(c).unwrap().script = "rejecter".into();
             apply_kind(w, Some(&SHOWN), c, SCRIPTED, DURATION_PERMANENT, 0.0);
@@ -957,8 +927,8 @@ fn an_invalid_effect_is_passed_over_by_the_queries() {
     assert_eq!(flags(&mut w, None, c), 4, "valid: its flags");
 }
 
-/// If an effect is listed invalid, then the holder's next update shall drop it, and no script shall hear of it.
-/// [`AgeEffect` 0x007A0B10 answering 1 at its head for an invalid effect]
+/// If an effect is listed invalid, then the effects holder shall drop it at the holder's next update, no script hearing
+/// of it. [`AgeEffect` 0x007A0B10 answering 1 at its head for an invalid effect; `EndEffect` 0x007A0A90]
 #[test]
 fn an_invalid_effect_leaves_at_the_holders_next_update_unheard() {
     for (case, refuse) in refusals() {
@@ -1064,53 +1034,6 @@ fn an_effect_at_a_location_is_listed_on_its_area() {
         (v.x + 1.0).abs() < 1e-5 && v.y.abs() < 1e-5 && v.z == 0.0,
         "vector 1 the orientation: {v:?}"
     );
-}
-
-/// When a script applies ApplyEffectVisualEffect, the effect commands shall immediately list on the object, an area
-/// excepted, a type-4 effect of the duration type's low byte showing its row. [`ScriptCommand::EFFECTVISUALEFFECT`
-/// 0x0065D300: no `Prepare`, no death test, the row in script int 0 and engine int 2; `AddEffect` 0x007A1A20]
-#[test]
-fn a_visual_effect_is_listed_on_any_object_but_an_area() {
-    let mut w = World::default();
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-    let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-    let wp = w.add(ObjectType::Waypoint, "wp", "", area, Vec3::new(4.0, 5.0, 0.0));
-    call(
-        &mut w,
-        c,
-        APPLY_EFFECT_VISUAL_EFFECT,
-        &[O(c), O(wp), I(77), I(258), F(3.0), I(9)],
-    );
-    let on = effect_on(&w, wp);
-    assert_eq!(
-        (on[0].kind, on[0].duration_type, on[0].script.ints.as_slice()),
-        (TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, &[77][..]),
-        "a waypoint: 258's low byte"
-    );
-    assert_eq!(
-        (on[0].script.objects.as_slice(), on[0].engine.ints.get(2)),
-        (&[wp][..], Some(&77))
-    );
-    call(
-        &mut w,
-        c,
-        APPLY_EFFECT_VISUAL_EFFECT,
-        &[O(c), O(area), I(77), I(3), F(0.0), I(0)],
-    );
-    assert!(effect_on(&w, area).is_empty(), "not on an area");
-    w.get_mut(c)
-        .unwrap()
-        .effects
-        .push(held(TYPE_DEATH, DURATION_DEATH, 0, c, 99));
-    call(
-        &mut w,
-        c,
-        APPLY_EFFECT_VISUAL_EFFECT,
-        &[O(c), O(c), I(77), I(DURATION_INNATE), F(0.0), I(0)],
-    );
-    let on = effect_on(&w, c);
-    assert_eq!(on.len(), 2, "an innate one under a death is listed all the same");
-    assert_eq!((on[1].kind, on[1].duration_type), (TYPE_VISUAL_EFFECT, DURATION_INNATE));
 }
 
 /// When a script applies an effect, the effect commands shall immediately keep a duration type of 1 to 4 or 6 and
@@ -1911,73 +1834,6 @@ fn an_effect_whose_visual_has_not_begun_waits() {
     assert_eq!(started_and_elapsed(&w, c, 1), None, "started, so over at this update");
 }
 
-/// When a held visual is started, the effects holder shall immediately hand it to the host, once; at its apply it shall
-/// hand nothing. [`GetVisualParams` 0x0079F540 handing engine int 5 to the creation; `StartHeldVisualCallback`
-/// 0x0079F3B0]
-#[test]
-fn a_held_visual_is_handed_to_the_host_at_its_start() {
-    let (mut w, c) = updated_creature();
-    let id = crate::game::effects::engine_adds::add_conjure_effect(&mut Functions::new(&mut w), c, 12, 7, 2000);
-    assert!(w.visuals.shown().is_empty(), "made unbegun: nothing to draw yet");
-    crate::game::effects::start_held_visual_effect(&mut w, c, id);
-    assert_eq!(w.visuals.shown(), [(c, id, 12)], "at its start");
-    crate::game::effects::start_held_visual_effect(&mut w, c, id);
-    assert_eq!(w.visuals.shown().len(), 1, "a visual begun is not begun again");
-}
-
-/// When a holder's first update after an instant visual effect's apply comes, the effects holder shall make the
-/// effect temporary for its visual's impact and duration clips, counted from that update. [`FitDurationToVisual`
-/// 0x0079FA70, called by `AgeEffect` at 0x007A0B6C; the duration type read after the fit at 0x007A0B75, 0x007A0BFC]
-#[test]
-fn an_instant_visual_effect_whose_visual_lasts_stays_for_its_clips() {
-    /// The game's files, answering every visual's clips: an impact of 1 s and a duration clip of 4 s.
-    struct Files;
-    impl Data for Files {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn visual_clip_seconds(&self, _: i32) -> Option<crate::game::effects::visuals::Clips> {
-            Some(crate::game::effects::visuals::Clips::new([0.0, 1.0, 4.0, 0.0]))
-        }
-    }
-    let (mut w, c) = updated_creature();
-    let e = EffectData {
-        script: crate::game::effects::Arguments {
-            ints: vec![12],
-            ..Default::default()
-        },
-        creator: c,
-        ..fx(1, TYPE_VISUAL_EFFECT, DURATION_INSTANT)
-    };
-    Functions::new(&mut w).hold_effect(c, e);
-    update_after(&mut w, c, 0.5, Some(&Files));
-    assert_eq!(
-        started_and_elapsed(&w, c, 1),
-        Some((true, 500)),
-        "fitted and started, given that update's step"
-    );
-    let listed = &w.get(c).unwrap().effects.with_invalid()[0];
-    assert_eq!(
-        (listed.duration_type, listed.duration_ms),
-        (DURATION_TEMPORARY, 5000),
-        "the two clips"
-    );
-    update_after(&mut w, c, 4.0, Some(&Files));
-    assert_eq!(started_and_elapsed(&w, c, 1), Some((true, 4500)), "still held at 4.5 s");
-    update_after(&mut w, c, 1.0, Some(&Files));
-    assert_eq!(
-        started_and_elapsed(&w, c, 1),
-        None,
-        "ended once its visual's clips are over"
-    );
-}
-
 // Removal: the manager's walk.
 
 /// When a rule removes an effect by its id, the effects manager shall immediately end the valid effect of that id,
@@ -2046,48 +1902,6 @@ fn a_removal_by_id_ends_the_valid_effect_of_that_id() {
         assert_eq!(ids_valid(&w, c), after, "{name}");
         let expected: &[&str] = if told { &[REMOVE_EFFECT_EVENT] } else { &[] };
         assert_eq!(events(&log), expected, "{name}: the script");
-    }
-}
-
-/// When a script removes an effect by a handle whose duration type is innate or death, the effect commands shall
-/// immediately end nothing. [RemoveEffect 0x00674590]
-#[test]
-fn a_removal_by_an_innate_or_death_handle_ends_nothing() {
-    let mut world = World::default();
-    let keeper = scripted_creature(&mut world, "keeper");
-    apply_by(&mut world, keeper, keeper, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
-    let id = world.get(keeper).unwrap().effects[0].id;
-    for (case, duration_type) in [
-        ("an innate handle", DURATION_INNATE),
-        ("a death handle", DURATION_DEATH),
-    ] {
-        let handle = Value::Engine(Engine {
-            kind: EFFECT_KIND,
-            id: world.keep(EngineData::Effect(EffectData {
-                id,
-                duration_type,
-                ..EffectData::default()
-            })),
-        });
-        let log = run_with(
-            &mut world,
-            keeper,
-            vec![
-                Op::Const(handle),
-                Op::Const(O(keeper)),
-                Op::Action {
-                    command: REMOVE_EFFECT,
-                    args: 2,
-                },
-                Op::Retn,
-            ],
-        );
-        assert!(log.is_empty(), "{case}: no REMOVE_EFFECT");
-        assert_eq!(
-            effect_on(&world, keeper).len(),
-            1,
-            "{case}: the listed permanent effect stands"
-        );
     }
 }
 
@@ -2510,26 +2324,6 @@ fn an_engine_effect_on_an_inactive_holder_waits_for_its_effects_applied_again() 
     );
 }
 
-/// When a holder is suspended and resumed, the effects holder shall stop and make again its effects' visuals, keeping
-/// them listed and valid, and never run a script. [`RemoveAllEffects` 0x007A1710 and `ApplyAllEffects` 0x007A17D0 with
-/// the events off]
-#[test]
-fn a_holder_suspended_and_resumed_runs_no_script() {
-    let (mut w, c) = holder("keeper");
-    let e = made(&mut w, Some(&SHOWN), c, SCRIPTED);
-    let e = set(&mut w, c, SET_EFFECT_ENGINE_INTEGER, e, 2, Value::Int(VISUAL));
-    let log = apply(&mut w, Some(&SHOWN), c, c, e, DURATION_PERMANENT, 0.0);
-    assert_eq!(log[0], APPLY_EFFECT);
-    w.visuals.forget_shown();
-    w.set_active(c, false);
-    assert!(requested(&mut w, Some(&SHOWN)).is_empty(), "no REMOVE_EFFECT");
-    assert!(held_pictures(&w, c).is_empty(), "suspended: its visual is stopped");
-    w.set_active(c, true);
-    assert!(requested(&mut w, Some(&SHOWN)).is_empty(), "no APPLY_EFFECT");
-    assert_eq!(w.visuals.shown().len(), 1, "resumed: its visual is made again");
-    assert_eq!(listed(&w, c), [(SCRIPTED, false)]);
-}
-
 /// When a holder's effects are applied again, the effects holder shall never start a temporary effect's time again,
 /// nor show an innate visual under a standing death. [`ApplyAllEffects` 0x007A17D0; `ApplyVisualEffect` 0x007A00A0
 /// answering 0 for an innate one under a death]
@@ -2564,20 +2358,6 @@ fn a_resume_starts_no_effects_time_again_and_shows_no_innate_visual_under_a_deat
         w.visuals.shown()
     );
     assert!(held_pictures(&w, c).is_empty());
-}
-
-/// When a game is saved, the effects shall immediately give the save each object's list without its invalid effects.
-/// [`EffectList::Save` 0x00A64E20]
-#[test]
-fn a_save_is_given_the_list_without_its_invalid_effects() {
-    let (mut w, c) = holder("");
-    apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
-    apply_kind(&mut w, None, c, TYPE_CAMERA_SHAKE, DURATION_PERMANENT, 0.0);
-    assert_eq!(listed(&w, c), [(TYPE_DAMAGE, false), (TYPE_CAMERA_SHAKE, true)]);
-    let saved: Vec<i32> = crate::game::effects::queries::saved_effects(&w.get(c).unwrap().effects)
-        .map(|e| e.kind)
-        .collect();
-    assert_eq!(saved, [TYPE_DAMAGE]);
 }
 
 /// When a loaded object is placed, the effects holder shall immediately apply its loaded effects, making their
