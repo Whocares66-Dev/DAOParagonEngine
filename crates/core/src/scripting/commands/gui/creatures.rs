@@ -246,11 +246,11 @@ mod tests {
 
     /// The creature's set and default set, "" for none.
     fn sound_sets(w: &crate::world::World, o: u32) -> (String, String) {
-        use crate::world::creature::set_sound_set::DEFAULT_SOUND_SET;
-        use crate::world::creature::set_sound_set::SOUND_SET;
         let o = w.get(o).expect("the object");
-        let read = |key: &str| o.strings.get(key).cloned().unwrap_or_default();
-        (read(SOUND_SET), read(DEFAULT_SOUND_SET))
+        (
+            o.creature.voice.sound_set.clone(),
+            o.creature.voice.default_sound_set.clone(),
+        )
     }
 
     /// `SetSoundSet` (0x00664350): a first cell that is no object fails the command (-639, `JNZ` at 0x006643AD not taken):
@@ -313,13 +313,11 @@ mod tests {
     /// 0x006BD12D) changes nothing, the default included, and asks no load; one in another case is a new set.
     #[test]
     fn set_sound_set_0x00664350_the_same_set_changes_nothing() {
-        use crate::world::creature::set_sound_set::DEFAULT_SOUND_SET;
-        use crate::world::creature::set_sound_set::SOUND_SET;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         let o = w.get_mut(hero).expect("the hero");
-        o.insert_string(SOUND_SET, "ss_a".to_owned());
-        o.insert_string(DEFAULT_SOUND_SET, "ss_b".to_owned());
+        o.creature.voice.sound_set = "ss_a".to_owned();
+        o.creature.voice.default_sound_set = "ss_b".to_owned();
         let (same, _) = set_sound_set(&mut w, &[string("ss_a"), Value::Object(hero)], &[]);
         assert!(same.is_ok());
         assert_eq!(sound_sets(&w, hero), ("ss_a".to_owned(), "ss_b".to_owned()));
@@ -334,12 +332,9 @@ mod tests {
     /// default, but loads nothing (0x006BD173).
     #[test]
     fn set_sound_set_0x00664350_an_empty_name_is_stored_and_loads_nothing() {
-        use crate::world::creature::set_sound_set::SOUND_SET;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        w.get_mut(hero)
-            .expect("the hero")
-            .insert_string(SOUND_SET, "ss_a".to_owned());
+        w.get_mut(hero).expect("the hero").creature.voice.sound_set = "ss_a".to_owned();
         let (result, _) = set_sound_set(&mut w, &[string(""), Value::Object(hero)], &[]);
         assert!(result.is_ok());
         assert_eq!(sound_sets(&w, hero), (String::new(), String::new()));

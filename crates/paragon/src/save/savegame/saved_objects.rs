@@ -1339,15 +1339,7 @@ mod tests {
             paragon_core::world::creature::set_sound_set::sound_set(&world, id),
             "saved_set"
         );
-        assert_eq!(
-            world
-                .get(id)
-                .unwrap()
-                .strings
-                .get("default_sound_set")
-                .map(String::as_str),
-            Some("template_set")
-        );
+        assert_eq!(world.get(id).unwrap().creature.voice.default_sound_set, "template_set");
     }
 
     /// 0x006BEB97 then 0x006BEB9E: the saved stats are loaded, then UpdateCanLevelUp runs over them: saved attribute points

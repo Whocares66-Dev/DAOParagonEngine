@@ -308,35 +308,17 @@ fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() 
     };
     let (log, stack) = run(&mut world, set(hero, "ss_pc_mHuman_wise"));
     assert!(log.is_empty() && stack.is_empty(), "{log:?} {stack:?}");
-    let strings = &world.get(hero).unwrap().strings;
-    assert_eq!(
-        strings[crate::world::creature::set_sound_set::SOUND_SET],
-        "ss_pc_mHuman_wise"
-    );
-    assert_eq!(
-        strings[crate::world::creature::set_sound_set::DEFAULT_SOUND_SET],
-        "ss_pc_mHuman_wise"
-    );
+    let voice = &world.get(hero).unwrap().creature.voice;
+    assert_eq!(voice.sound_set, "ss_pc_mHuman_wise");
+    assert_eq!(voice.default_sound_set, "ss_pc_mHuman_wise");
     // Not a creature: nothing.
     run(&mut world, set(chest, "ss_x"));
-    assert!(
-        !world
-            .get(chest)
-            .unwrap()
-            .strings
-            .contains_key(crate::world::creature::set_sound_set::SOUND_SET)
-    );
+    assert!(world.get(chest).unwrap().creature.voice.sound_set.is_empty());
     // The save load's 16951 (and the GUI's message): the set alone, the default kept.
     crate::world::creature::set_sound_set::set_sound_set(&mut world, hero, "ss_pc_mhuman_cocky", false);
-    let strings = &world.get(hero).unwrap().strings;
-    assert_eq!(
-        strings[crate::world::creature::set_sound_set::SOUND_SET],
-        "ss_pc_mhuman_cocky"
-    );
-    assert_eq!(
-        strings[crate::world::creature::set_sound_set::DEFAULT_SOUND_SET],
-        "ss_pc_mHuman_wise"
-    );
+    let voice = &world.get(hero).unwrap().creature.voice;
+    assert_eq!(voice.sound_set, "ss_pc_mhuman_cocky");
+    assert_eq!(voice.default_sound_set, "ss_pc_mHuman_wise");
     // The template's name cut at its first '.' (0x006C0972).
     crate::world::creature::set_sound_set::load_sound_set(&mut world, hero, "ss_pc_mhuman_cocky.fev");
     assert_eq!(
@@ -347,7 +329,7 @@ fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() 
     crate::world::creature::set_sound_set::set_sound_set(&mut world, hero, "ss_pc_default", false);
     crate::world::creature::set_sound_set::load_sound_set(&mut world, hero, "ss_pc_default");
     assert_eq!(
-        world.get(hero).unwrap().strings[crate::world::creature::set_sound_set::DEFAULT_SOUND_SET],
+        world.get(hero).unwrap().creature.voice.default_sound_set,
         "ss_pc_default"
     );
 }

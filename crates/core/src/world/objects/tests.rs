@@ -855,18 +855,8 @@ fn create_reads_its_template_and_spawns() {
     assert_eq!(o.strings.get("dialog").map(String::as_str), Some("bhm600_demon_new"));
     assert_eq!(o.state.get("has_conversation"), Some(&1));
     // Its template's sound set, as its set and its default (0x006C06F0).
-    assert_eq!(
-        o.strings
-            .get(crate::world::creature::set_sound_set::SOUND_SET)
-            .map(String::as_str),
-        Some("ss_monster_demon_rage")
-    );
-    assert_eq!(
-        o.strings
-            .get(crate::world::creature::set_sound_set::DEFAULT_SOUND_SET)
-            .map(String::as_str),
-        Some("ss_monster_demon_rage")
-    );
+    assert_eq!(o.creature.voice.sound_set, "ss_monster_demon_rage");
+    assert_eq!(o.creature.voice.default_sound_set, "ss_monster_demon_rage");
     // Its EVENT_TYPE_SPAWN waits.
     assert_eq!(world.waiting(), waiting + 1);
     // An override script takes the template's place; a template that does not load makes nothing (0x006861F0).

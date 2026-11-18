@@ -7,7 +7,7 @@ use crate::game::data_arrays::{DataArrays, Lists};
 use crate::game::effects::{EffectData, TYPE_VISUAL_EFFECT, Visual};
 use crate::gui::GameMode;
 use crate::rendering::model_lod_level::{LOD_CLASS_LEFT, LOD_CLASS_PARTY};
-use crate::world::creature::set_sound_set::{DEFAULT_SOUND_SET, set_sound_set, sound_set};
+use crate::world::creature::set_sound_set::{set_sound_set, sound_set};
 
 /// The row of apr_base whose Default_Sound_Set the tests name, and the sound set it names.
 const OTHER_ROW: i32 = 7;
@@ -337,7 +337,7 @@ fn a_changed_appearance_at_another_row_takes_that_rows_default_sound_set() {
         g.w.get_mut(c).unwrap().appearance = row;
         make_change(&mut g, c, sword, Change::RebuildChanged);
         assert_eq!(sound_set(&g.w, c), want, "{case}");
-        let default = g.w.get(c).unwrap().strings.get(DEFAULT_SOUND_SET).cloned();
+        let default = Some(g.w.get(c).unwrap().creature.voice.default_sound_set.clone());
         assert_eq!(
             default.as_deref(),
             Some(OWN_SOUND_SET),

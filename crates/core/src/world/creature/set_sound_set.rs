@@ -2,13 +2,10 @@
 
 use crate::world::state::object::ObjectType;
 
-/// A creature's sound set (creature +0x96C, a name such as `ss_pc_mhuman_wise`): the one its barks play from
-/// (PlaySoundSet's lines are `sst_<set>`'s and `sse_<set>`'s), kept in its `strings` under this key. None or empty: no
-/// set.
-pub const SOUND_SET: &str = "sound_set";
-/// A creature's default sound set (+0x988, saved as SavegameDefaultSoundSet 16952): its template's, or the last
-/// SetSoundSet's. A model build of a changed appearance at the creature's own one goes back to it ([`rebuild_sound_set`]).
-pub const DEFAULT_SOUND_SET: &str = "default_sound_set";
+// A creature's sound set (+0x96C, a name such as `ss_pc_mhuman_wise`) is the one its barks play from (PlaySoundSet's lines
+// are `sst_<set>`'s and `sse_<set>`'s), empty for none; its default sound set (+0x988, saved as SavegameDefaultSoundSet
+// 16952) is its template's or the last SetSoundSet's, which a model build of a changed appearance at the creature's own one
+// goes back to ([`rebuild_sound_set`]): `Voice::sound_set` and `Voice::default_sound_set`.
 
 /// `CCCreature::ForScript_SetSoundSet` (0x006BD0E0, GOG; DAOLib dev/AUDIO.md "0x006BD0E0 in full", DAOLib 806d525):
 /// nothing when the name is the creature's set already (0x004C0DE0 at 0x006BD12D, exact and case-sensitive); else
@@ -25,12 +22,12 @@ pub fn set_sound_set(world: &mut crate::world::World, creature: u32, name: &str,
         return;
     };
     // An equal name skips the default's store too (that store is inside the branch).
-    if x.strings.get(SOUND_SET).map_or("", String::as_str) == name {
+    if x.creature.voice.sound_set == name {
         return;
     }
-    let replaced = x.insert_string(SOUND_SET, name.to_owned());
+    let replaced = std::mem::replace(&mut x.creature.voice.sound_set, name.to_owned());
     if default {
-        x.insert_string(DEFAULT_SOUND_SET, name.to_owned());
+        x.creature.voice.default_sound_set = name.to_owned();
     }
     // The set it had (+0x980 not 0, 0x006BD13C) lets its project go first (`SoundManager::UnloadProject` 0x005B8630, CALL
     // 0x006BD14D, before the stores): the host's audio, ahead of the load below.
@@ -61,7 +58,7 @@ pub fn handle_message_set_sound_set_message(world: &mut crate::world::World, cre
     }
     set_sound_set(world, creature, name, false);
     if let Some(x) = world.object_mut(creature) {
-        x.insert_string(DEFAULT_SOUND_SET, name.to_owned());
+        x.creature.voice.default_sound_set = name.to_owned();
     }
     true
 }
@@ -85,7 +82,7 @@ pub fn rebuild_sound_set(
     };
     let row = x.appearance;
     let set = if row == original {
-        Some(x.strings.get(DEFAULT_SOUND_SET).cloned().unwrap_or_default())
+        Some(x.creature.voice.default_sound_set.clone())
     } else {
         data.and_then(|d| d.m2da_string(crate::TABLE_APPEARANCE, DEFAULT_SOUND_SET_COLUMN, row, ""))
     };
@@ -102,28 +99,27 @@ pub fn load_sound_set(world: &mut crate::world::World, creature: u32, template_s
         return;
     };
     let template_set = template_set.split('.').next().unwrap_or_default();
-    x.insert_string(DEFAULT_SOUND_SET, template_set.to_owned());
+    x.creature.voice.default_sound_set = template_set.to_owned();
     set_sound_set(world, creature, template_set, false);
 }
 
-/// A creature's sound set (`SOUND_SET`, +0x96C): empty for none, or for no creature.
+/// A creature's sound set (+0x96C, `Voice::sound_set`): empty for none, or for no creature.
 pub fn sound_set(world: &crate::world::World, creature: u32) -> &str {
     world
         .get(creature)
-        .and_then(|x| x.strings.get(SOUND_SET))
-        .map_or("", String::as_str)
+        .filter(|x| x.kind == ObjectType::Creature)
+        .map_or("", |x| x.creature.voice.sound_set.as_str())
 }
 
 /// A creature's Disable2DAProbabilities flag (+0x969, a byte): the set's project says so (its group `VO`'s property of that
 /// name is 1) when `SetSoundSet` 0x006BD0E0 loads it (0x006BD1EB tests it, 0x006BD1ED: `mov [ebx+0x969], 1`), and nothing clears it, not even a
 /// set that is changed. While it stands, every bark of the creature plays (`EntryTables::ignores_probabilities`). It is
-/// kept in the creature's `state`, set by the host's audio, which is the one that reads the project.
-pub const IGNORES_2DA_PROBABILITIES: &str = "ignores_2da_probabilities";
-
-/// The creature's flag is raised (0x006BD1EB); nothing for a thing that is not a creature.
+/// `Voice::ignores_probabilities`, set by the host's audio, which is the one that reads the project.
+///
+/// The creature's Disable2DAProbabilities flag is raised (0x006BD1EB); nothing for a thing that is not a creature.
 pub fn set_ignores_2da_probabilities(world: &mut crate::world::World, creature: u32) {
     if let Some(x) = world.object_mut(creature).filter(|x| x.kind == ObjectType::Creature) {
-        x.insert_state(IGNORES_2DA_PROBABILITIES, 1);
+        x.creature.voice.ignores_probabilities = true;
     }
 }
 
@@ -131,5 +127,5 @@ pub fn set_ignores_2da_probabilities(world: &mut crate::world::World, creature: 
 pub fn ignores_2da_probabilities(world: &crate::world::World, creature: u32) -> bool {
     world
         .get(creature)
-        .is_some_and(|x| x.state.get(IGNORES_2DA_PROBABILITIES).copied().unwrap_or(0) != 0)
+        .is_some_and(|x| x.creature.voice.ignores_probabilities)
 }

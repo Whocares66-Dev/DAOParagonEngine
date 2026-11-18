@@ -4,7 +4,7 @@
 use super::*;
 use crate::game_modes::chargen::sound_set_messages::{handle_message_set_sound_set, handle_message_test_sound_set};
 use crate::gui::sound::SoundRequest;
-use crate::world::creature::set_sound_set::{DEFAULT_SOUND_SET, set_sound_set, sound_set};
+use crate::world::creature::set_sound_set::{set_sound_set, sound_set};
 
 /// When the voice page picks a set, the GUI system shall immediately give the paper creature the set as named, not as
 /// its default, loading its project only for a new non-empty name. [SetSoundSet 0x0060B9C0: 0x0060BA02, 0x0060BA07;
@@ -46,7 +46,7 @@ fn a_picked_voice_is_given_to_the_paper_creature_not_as_its_default() {
             "{case}: handled"
         );
         assert_eq!(sound_set(&w, hero), name, "{case}");
-        let default = w.get(hero).and_then(|x| x.strings.get(DEFAULT_SOUND_SET).cloned());
+        let default = w.get(hero).map(|x| x.creature.voice.default_sound_set.clone());
         assert_eq!(default.as_deref(), Some(before), "{case}: the default kept");
         let loaded: Vec<(u32, String)> = if loads.yes() {
             vec![(hero, name.to_owned())]

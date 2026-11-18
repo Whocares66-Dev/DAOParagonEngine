@@ -302,8 +302,7 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
     root.set_attribute("Gender", crate::world::creature::appearance::gender(h) as u8);
     root.set_attribute("Area", area);
     root.set_attribute("Origin", value(BACKGROUND, BASE));
-    let sound_set = h.strings.get(crate::world::creature::set_sound_set::SOUND_SET);
-    root.set_attribute("SoundSet", sound_set.map_or("", String::as_str));
+    root.set_attribute("SoundSet", h.creature.voice.sound_set.as_str());
     root.set_attribute("Money", world.money(hero));
     root.set_attribute("CurrentHealth", value(HEALTH, CURRENT));
     root.set_attribute("MaxHealth", value(HEALTH, TOTAL));

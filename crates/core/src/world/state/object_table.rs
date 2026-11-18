@@ -323,10 +323,8 @@ impl World {
         // A creature that has a sound set (+0x980, its name's length, tested at 0x006BB3CD) lets its project go
         // (`SoundManager::UnloadProject` 0x005B8630, CALL 0x006BB3E4).
         if o.kind == ObjectType::Creature
-            && let Some(set) = o
-                .strings
-                .get(crate::world::creature::set_sound_set::SOUND_SET)
-                .filter(|s| !s.is_empty())
+            && let set = &o.creature.voice.sound_set
+            && !set.is_empty()
         {
             self.sound_set_unloads.push((self.sound_set_loads.len(), set.clone()));
         }
