@@ -8,8 +8,8 @@ use crate::scripting::commands::names::CHAR_GEN_CLEAR_ABILITY_LIST;
 /// [`rows`] with TOUGH and SPELL of GUIType 5, whose guitypes BlendTree is "tree_a".
 fn tree_rows() -> TableRows {
     rows()
-        .int(ABI_BASE, "GUIType", TOUGH, 5)
-        .int(ABI_BASE, "GUIType", SPELL, 5)
+        .int(abi_base::ID, "GUIType", TOUGH, 5)
+        .int(abi_base::ID, "GUIType", SPELL, 5)
         .text(111, "BlendTree", 5, "tree_a")
 }
 

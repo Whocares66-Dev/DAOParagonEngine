@@ -35,7 +35,7 @@ fn item_pending(w: &mut World, hero: u32, item: u32, allow: bool) -> Result<(), 
 /// abi_base with abilities `100 + t` of AbilityType t for t in 1..=5 (5 past the item type), and 100 with no type.
 fn by_type() -> TableRows {
     (1..=5).fold(TableRows::default(), |rows, t| {
-        rows.int(ABI_BASE, "AbilityType", of_type(t), t)
+        rows.int(abi_base::ID, "AbilityType", of_type(t), t)
     })
 }
 
@@ -686,7 +686,7 @@ fn a_member_losing_an_ability_works_the_tracking_out_again() {
         }
         listed(&mut w, c, AbilityType::Talent, SURVIVAL_RANK_ONE);
         stale_survival(&mut w, STALE);
-        let talent = TableRows::default().int(ABI_BASE, "AbilityType", row.ability, AbilityType::Talent.number());
+        let talent = TableRows::default().int(abi_base::ID, "AbilityType", row.ability, AbilityType::Talent.number());
         run_with(&mut w, &talent, c, REMOVE_ABILITY, &[O(c), I(row.ability)]);
         assert_eq!(survival_rank(&w), row.rank, "{}", row.case);
     }

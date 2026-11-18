@@ -47,16 +47,16 @@ const NO_CLASS: i32 = 4;
 /// apr_base [`IN_GROUP`] in group 0b10, any other row 0b01; bitm_base's bases by Type, the greatsword two-handed.
 fn cond_rows(conditions: i32) -> TableRows {
     let mut rows = TableRows::default()
-        .int(ABI_BASE, "Conditions", CONDITIONED, conditions)
-        .int(ABI_BASE, "Condition_AppGroup", CONDITIONED, 0b10)
-        .int(ABI_BASE, "Condition_Mode", CONDITIONED, COND_MODE)
+        .int(abi_base::ID, "Conditions", CONDITIONED, conditions)
+        .int(abi_base::ID, "Condition_AppGroup", CONDITIONED, 0b10)
+        .int(abi_base::ID, "Condition_Mode", CONDITIONED, COND_MODE)
         .int(2, "AppearanceRestrictionGroup", IN_GROUP, 0b10)
         .int(2, "AppearanceRestrictionGroup", ANY, 0b01)
-        .int(BITM_BASE, "Type", GREATSWORD, 2)
-        .int(BITM_BASE, "EquippableSlots", GREATSWORD, 1)
-        .int(BITM_BASE, "EquippableSlots", ANY, 2);
+        .int(bitm_base::ID, "Type", GREATSWORD, 2)
+        .int(bitm_base::ID, "EquippableSlots", GREATSWORD, 1)
+        .int(bitm_base::ID, "EquippableSlots", ANY, 2);
     for base in [SWORD, A_SHIELD, STAFF, BOW] {
-        rows = rows.int(BITM_BASE, "Type", base, base);
+        rows = rows.int(bitm_base::ID, "Type", base, base);
     }
     rows
 }
@@ -192,8 +192,8 @@ fn the_appearance_group_needs_a_shared_bit() {
     ];
     for row in rows {
         let group_rows = TableRows::default()
-            .int(ABI_BASE, "Conditions", CONDITIONED, GROUP_BIT)
-            .int(ABI_BASE, "Condition_AppGroup", CONDITIONED, row.app_group)
+            .int(abi_base::ID, "Conditions", CONDITIONED, GROUP_BIT)
+            .int(abi_base::ID, "Condition_AppGroup", CONDITIONED, row.app_group)
             .int(2, "AppearanceRestrictionGroup", 1, 0b0001)
             .int(2, "AppearanceRestrictionGroup", 2, 0b0110)
             .int(2, "AppearanceRestrictionGroup", ANY, 0);
@@ -362,7 +362,7 @@ fn can_use_conditioned_ability_answers_the_asked_conditions_of_a_creature() {
         Row { case: "a placeable: 0 untested", who: Who::Placeable, bow: true, ability: 0, mask: 0, answer: 0 },
         Row { case: "no object: 0", who: Who::Nothing, bow: true, ability: 0, mask: 0, answer: 0 },
     ];
-    let rows_of = cond_rows(0).int(ABI_BASE, "Conditions", RANGED_ONLY, RANGED_BIT);
+    let rows_of = cond_rows(0).int(abi_base::ID, "Conditions", RANGED_ONLY, RANGED_BIT);
     for row in rows {
         let (mut w, c) = armed(Some(if row.bow { BOW } else { SWORD }), None, WARRIOR);
         let area = area_of(&w, c);
@@ -423,11 +423,11 @@ fn get_conditioned_abilities_lists_the_failing_modes_in_order() {
         Row { case: "an id the world has not", who: Who::Unknown, listed: &[], party: false, asked: ALL, answer: &[] },
     ];
     let mode_rows = TableRows::default()
-        .int(ABI_BASE, "AbilityType", NEEDS_MODE, 4)
-        .int(ABI_BASE, "Conditions", NEEDS_MODE, MODE_BIT)
-        .int(ABI_BASE, "Condition_Mode", NEEDS_MODE, COND_MODE)
-        .int(ABI_BASE, "AbilityType", NEEDS_BOW, 1)
-        .int(ABI_BASE, "Conditions", NEEDS_BOW, RANGED_BIT);
+        .int(abi_base::ID, "AbilityType", NEEDS_MODE, 4)
+        .int(abi_base::ID, "Conditions", NEEDS_MODE, MODE_BIT)
+        .int(abi_base::ID, "Condition_Mode", NEEDS_MODE, COND_MODE)
+        .int(abi_base::ID, "AbilityType", NEEDS_BOW, 1)
+        .int(abi_base::ID, "Conditions", NEEDS_BOW, RANGED_BIT);
     /// An object id no object of the test's world has.
     const UNKNOWN: u32 = 0x7777;
     for row in rows {

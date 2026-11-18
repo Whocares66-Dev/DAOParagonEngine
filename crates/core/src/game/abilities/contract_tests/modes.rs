@@ -40,14 +40,14 @@ const MODE_CORE: &str = "mode_core";
 /// The tables with the four modes: their type, group, AutoCancel and the bear's tree, and the two bases' column.
 fn mode_rows() -> TableRows {
     let mut rows = rows()
-        .text(ABI_BASE, "BlendTree", BEAR, "bear_tree")
-        .int_hashed(BITM_BASE, ALLOWS_TREE, BARS_TREE, 0)
-        .int_hashed(BITM_BASE, ALLOWS_TREE, LETS_TREE, 1);
+        .text(abi_base::ID, "BlendTree", BEAR, "bear_tree")
+        .int_hashed(bitm_base::ID, ALLOWS_TREE, BARS_TREE, 0)
+        .int_hashed(bitm_base::ID, ALLOWS_TREE, LETS_TREE, 1);
     for (ability, group, auto_cancel) in [(BEAR, FORMS, 0), (SPIDER, FORMS, 0), (PLAIN, 0, 1), (OTHER, 0, 0)] {
         rows = rows
-            .int(ABI_BASE, "AbilityType", ability, TALENT)
-            .int(ABI_BASE, "Condition_Group", ability, group)
-            .int(ABI_BASE, "AutoCancel", ability, auto_cancel);
+            .int(abi_base::ID, "AbilityType", ability, TALENT)
+            .int(abi_base::ID, "Condition_Group", ability, group)
+            .int(abi_base::ID, "AutoCancel", ability, auto_cancel);
     }
     rows
 }
@@ -57,10 +57,10 @@ fn mode_rows() -> TableRows {
 fn walk_rows(cells: &[(&str, i32, i32)], modes: &[i32]) -> TableRows {
     let mut rows = TableRows::default();
     for &(column, row, value) in cells {
-        rows = rows.int(ABI_BASE, column, row, value);
+        rows = rows.int(abi_base::ID, column, row, value);
     }
     for &mode in modes {
-        rows = rows.text(ABI_BASE, "BlendTree", mode, &format!("t{mode}"));
+        rows = rows.text(abi_base::ID, "BlendTree", mode, &format!("t{mode}"));
     }
     rows
 }

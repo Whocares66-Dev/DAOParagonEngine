@@ -620,7 +620,7 @@ impl crate::scripting::events::Scripts for NoScript {
 /// 0x00719990, which `CCCreatureStats::AddAbility` 0x0071EAC0 asks for every ability, an item's too).
 pub(crate) static ITEM_ABILITY_TYPES: Tables = Tables {
     ints: &[(
-        crate::TABLE_ABILITIES,
+        crate::tables::abi_base::ID,
         "AbilityType",
         ANY,
         crate::game::abilities::held::ITEM,

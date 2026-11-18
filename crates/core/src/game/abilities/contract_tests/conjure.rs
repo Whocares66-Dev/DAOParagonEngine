@@ -428,11 +428,11 @@ fn a_failed_use_removes_its_conjure_visual_by_ability_and_row() {
     const ROW: i32 = 12;
     const OTHER_ROW: i32 = 13;
     let tables = TableRows::default()
-        .int(ABI_BASE, "AbilityType", crate::test_support::ANY, 1)
-        .int(ABI_BASE, "TargetType", crate::test_support::ANY, 1)
-        .int(ABI_BASE, "Range", crate::test_support::ANY, 0)
-        .int(ABI_BASE, "ConjureVFX", WITH, ROW)
-        .int(ABI_BASE, "ConjureVFX", crate::test_support::ANY, 0);
+        .int(abi_base::ID, "AbilityType", crate::test_support::ANY, 1)
+        .int(abi_base::ID, "TargetType", crate::test_support::ANY, 1)
+        .int(abi_base::ID, "Range", crate::test_support::ANY, 0)
+        .int(abi_base::ID, "ConjureVFX", WITH, ROW)
+        .int(abi_base::ID, "ConjureVFX", crate::test_support::ANY, 0);
     /// One visual: its ability, its engine int 2, its script int 0.
     type Visual = (i32, i32, i32);
     struct Row {

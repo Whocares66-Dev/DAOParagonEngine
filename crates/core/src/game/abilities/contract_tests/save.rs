@@ -70,14 +70,14 @@ fn a_save_writes_the_unconditional_passives_alone() {
     // A health passive's swap: taken off clamps the current to the lower total, put back on at full raises it again; a
     // conditional mana passive taken off clamps mana's current.
     let swap = TableRows::default()
-        .int(ABI_BASE, "Passive_ID", 1, 1)
-        .int(PASSIVES, "Conditional", 1, 0)
-        .int(PASSIVES, "Prop1", 1, HEALTH)
-        .float(PASSIVES, "Modifier1", 1, 20.0)
-        .int(ABI_BASE, "Passive_ID", 2, 2)
-        .int(PASSIVES, "Conditional", 2, 8)
-        .int(PASSIVES, "Prop1", 2, MANA_STAMINA)
-        .float(PASSIVES, "Modifier1", 2, 10.0);
+        .int(abi_base::ID, "Passive_ID", 1, 1)
+        .int(passive_abilities::ID, "Conditional", 1, 0)
+        .int(passive_abilities::ID, "Prop1", 1, HEALTH)
+        .float(passive_abilities::ID, "Modifier1", 1, 20.0)
+        .int(abi_base::ID, "Passive_ID", 2, 2)
+        .int(passive_abilities::ID, "Conditional", 2, 8)
+        .int(passive_abilities::ID, "Prop1", 2, MANA_STAMINA)
+        .float(passive_abilities::ID, "Modifier1", 2, 10.0);
     struct Case {
         name: &'static str,
         health: f32,

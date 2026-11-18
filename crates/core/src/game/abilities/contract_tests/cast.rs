@@ -143,9 +143,9 @@ const LEFT_PARTWAY: crate::game::cast::SubActionProgress = crate::game::cast::Su
 /// Fixture: ability 1's row, a spell (AbilityType 2) of Range 1, so its use asks no striking reach.
 const SPELL_ROW: Tables = Tables {
     ints: &[
-        (ABI_BASE, "AbilityType", 1, 2),
-        (ABI_BASE, "TargetType", 1, 4),
-        (ABI_BASE, "Range", 1, 1),
+        (abi_base::ID, "AbilityType", 1, 2),
+        (abi_base::ID, "TargetType", 1, 4),
+        (abi_base::ID, "Range", 1, 1),
     ],
     ..Tables::NONE
 };

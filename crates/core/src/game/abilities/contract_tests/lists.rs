@@ -16,9 +16,9 @@ const ODD_TYPE: i32 = 45;
 
 fn list_rows() -> TableRows {
     rows()
-        .int(ABI_BASE, "AbilityType", SPELL_B, 2)
-        .int(ABI_BASE, "AbilityType", SKILL_B, 3)
-        .int(ABI_BASE, "AbilityType", ODD_TYPE, 9)
+        .int(abi_base::ID, "AbilityType", SPELL_B, 2)
+        .int(abi_base::ID, "AbilityType", SKILL_B, 3)
+        .int(abi_base::ID, "AbilityType", ODD_TYPE, 9)
 }
 
 /// GetAbilityList of `o`'s abilities of `kind`, cooling ones only for a non-zero `cooling`.
@@ -189,8 +189,8 @@ fn count_rows() -> TableRows {
         (6, 0, 5),
     ] {
         rows = rows
-            .int(ABI_BASE, "AbilityType", ability, kind)
-            .int(ABI_BASE, "GUIType", ability, gui);
+            .int(abi_base::ID, "AbilityType", ability, kind)
+            .int(abi_base::ID, "GUIType", ability, gui);
     }
     rows
 }

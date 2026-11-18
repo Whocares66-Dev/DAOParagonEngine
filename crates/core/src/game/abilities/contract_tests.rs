@@ -93,6 +93,7 @@ use crate::scripting::events::EventData;
 use crate::scripting::machine::{Machine, Op, Script};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value::{self, Float as F, Int as I, Object as O};
+use crate::tables::{abi_base, bitm_base, guitypes, passive_abilities};
 use crate::test_support::TableRows;
 use crate::world::World;
 use crate::world::game::Data;
@@ -143,10 +144,6 @@ pub(super) const ARMOUR: i32 = 11;
 pub(super) const SPELLPOWER: i32 = 33;
 pub(super) const FATIGUE: i32 = crate::game::abilities::gate::FATIGUE;
 
-/// The rules tables the area reads: abi_base (1), bitm_base (6), passive_abilities (117).
-pub(super) const ABI_BASE: i32 = crate::TABLE_ABILITIES;
-pub(super) const BITM_BASE: i32 = 6;
-pub(super) const PASSIVES: i32 = 117;
 /// bitm_base rows: a melee weapon (Type 2) and a shield (Type 3).
 pub(super) const MELEE: i32 = 1;
 pub(super) const SHIELD: i32 = 2;
@@ -170,28 +167,28 @@ pub(super) fn rows() -> TableRows {
         (MODE, 1),
         (BLOOD_MAGIC, 2),
     ] {
-        rows = rows.int(ABI_BASE, "AbilityType", ability, kind);
+        rows = rows.int(abi_base::ID, "AbilityType", ability, kind);
     }
-    rows.int(ABI_BASE, "Passive_ID", TOUGH, 1)
-        .int(ABI_BASE, "Passive_ID", DUAL_FINESSE, 2)
-        .int(ABI_BASE, "Passive_ID", SPELL, 3)
-        .float(ABI_BASE, "Cost", SPELL, 10.0)
-        .int(PASSIVES, "Conditional", 1, 0)
-        .int(PASSIVES, "Prop1", 1, ARMOUR)
-        .float(PASSIVES, "Modifier1", 1, 10.0)
-        .int(PASSIVES, "Prop2", 1, HEALTH)
-        .float(PASSIVES, "Modifier2", 1, 20.0)
-        .int(PASSIVES, "Conditional", 2, 8)
-        .int(PASSIVES, "Prop1", 2, ATTACK)
-        .float(PASSIVES, "Modifier1", 2, 5.0)
-        .int(PASSIVES, "Conditional", 3, 0)
-        .int(PASSIVES, "Prop1", 3, ARMOUR)
-        .float(PASSIVES, "Modifier1", 3, 1.0)
-        .int(PASSIVES, "Prop2", 3, 0)
-        .int(PASSIVES, "Prop3", 3, SPELLPOWER)
-        .float(PASSIVES, "Modifier3", 3, 50.0)
-        .int(BITM_BASE, "Type", MELEE, 2)
-        .int(BITM_BASE, "Type", SHIELD, 3)
+    rows.int(abi_base::ID, "Passive_ID", TOUGH, 1)
+        .int(abi_base::ID, "Passive_ID", DUAL_FINESSE, 2)
+        .int(abi_base::ID, "Passive_ID", SPELL, 3)
+        .float(abi_base::ID, "Cost", SPELL, 10.0)
+        .int(passive_abilities::ID, "Conditional", 1, 0)
+        .int(passive_abilities::ID, "Prop1", 1, ARMOUR)
+        .float(passive_abilities::ID, "Modifier1", 1, 10.0)
+        .int(passive_abilities::ID, "Prop2", 1, HEALTH)
+        .float(passive_abilities::ID, "Modifier2", 1, 20.0)
+        .int(passive_abilities::ID, "Conditional", 2, 8)
+        .int(passive_abilities::ID, "Prop1", 2, ATTACK)
+        .float(passive_abilities::ID, "Modifier1", 2, 5.0)
+        .int(passive_abilities::ID, "Conditional", 3, 0)
+        .int(passive_abilities::ID, "Prop1", 3, ARMOUR)
+        .float(passive_abilities::ID, "Modifier1", 3, 1.0)
+        .int(passive_abilities::ID, "Prop2", 3, 0)
+        .int(passive_abilities::ID, "Prop3", 3, SPELLPOWER)
+        .float(passive_abilities::ID, "Modifier3", 3, 50.0)
+        .int(bitm_base::ID, "Type", MELEE, 2)
+        .int(bitm_base::ID, "Type", SHIELD, 3)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1470,11 +1467,11 @@ pub(super) const POULTICE: i32 = 300_001;
 /// the cost of every type (0x0071CE90).
 pub(super) const ITEM_ROWS: crate::test_support::Tables = crate::test_support::Tables {
     ints: &[
-        (ABI_BASE, "AbilityType", POULTICE, ITEM_TYPE),
-        (ABI_BASE, "TargetType", POULTICE, TARGET_SELF | TARGET_FRIENDLY),
-        (ABI_BASE, "Range", POULTICE, 0),
+        (abi_base::ID, "AbilityType", POULTICE, ITEM_TYPE),
+        (abi_base::ID, "TargetType", POULTICE, TARGET_SELF | TARGET_FRIENDLY),
+        (abi_base::ID, "Range", POULTICE, 0),
     ],
-    floats: &[(ABI_BASE, "Cost", POULTICE, 0.0)],
+    floats: &[(abi_base::ID, "Cost", POULTICE, 0.0)],
     ..crate::test_support::Tables::NONE
 };
 

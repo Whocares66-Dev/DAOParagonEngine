@@ -237,28 +237,28 @@ fn the_stance_is_a_staffs_for_a_spell_else_the_rows_auto_draw() {
     const STANCE_ROWS: Tables = Tables {
         ints: &[
             (
-                ABI_BASE,
+                abi_base::ID,
                 "AbilityType",
                 SPELL_SHEATHES,
                 crate::game::abilities::held::SPELL,
             ),
-            (ABI_BASE, "AutoDraw", SPELL_SHEATHES, 2),
+            (abi_base::ID, "AutoDraw", SPELL_SHEATHES, 2),
             (
-                ABI_BASE,
+                abi_base::ID,
                 "AbilityType",
                 TALENT_DRAWS,
                 crate::game::abilities::held::TALENT,
             ),
-            (ABI_BASE, "AutoDraw", TALENT_DRAWS, 1),
+            (abi_base::ID, "AutoDraw", TALENT_DRAWS, 1),
             (
-                ABI_BASE,
+                abi_base::ID,
                 "AbilityType",
                 TALENT_ASKS_NOTHING,
                 crate::game::abilities::held::TALENT,
             ),
-            (ABI_BASE, "AutoDraw", TALENT_ASKS_NOTHING, 0),
-            (BITM_BASE, "Type", STAFF, 5),
-            (BITM_BASE, "Type", SWORD, 2),
+            (abi_base::ID, "AutoDraw", TALENT_ASKS_NOTHING, 0),
+            (bitm_base::ID, "Type", STAFF, 5),
+            (bitm_base::ID, "Type", SWORD, 2),
         ],
         ..Tables::NONE
     };

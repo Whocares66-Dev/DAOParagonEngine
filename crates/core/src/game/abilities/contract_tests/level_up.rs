@@ -24,8 +24,6 @@ const RANK_4: i32 = 100_103;
 /// The level (property 15) and the first attribute (STR, property 1).
 const LEVEL: i32 = 15;
 const STR: i32 = 1;
-/// guitypes, the table `GuiAbilityRecords::Find` reads CombatTraining from (`PUSH 0x6f`, 0x0062C730).
-const GUI_TYPES: i32 = 0x6F;
 
 /// An abi_base row of the ability trees: (id, AbilityType, UseType, GUIType, PrereqAbility).
 type ChainRow = (i32, i32, i32, i32, i32);
@@ -62,9 +60,9 @@ const HIDDEN_RUN: i32 = 18;
 
 /// guitypes' rows: CombatTraining 1 for [`TRAINED`], 0 for [`UNTRAINED`] and [`HIDDEN`], no row for any other.
 fn gui_types(rows: TableRows) -> TableRows {
-    rows.int(GUI_TYPES, "CombatTraining", TRAINED, 1)
-        .int(GUI_TYPES, "CombatTraining", UNTRAINED, 0)
-        .int(GUI_TYPES, "CombatTraining", HIDDEN, 0)
+    rows.int(guitypes::ID, "CombatTraining", TRAINED, 1)
+        .int(guitypes::ID, "CombatTraining", UNTRAINED, 0)
+        .int(guitypes::ID, "CombatTraining", HIDDEN, 0)
 }
 
 /// abi_base as `AbilityChains::Build` (0x0062E050) reads it, rows in the order given, every other column 0.
@@ -74,14 +72,14 @@ fn chain_rows_of(rows: &[ChainRow]) -> TableRows {
         .fold(
             gui_types(TableRows::default()),
             |t, &(id, kind, use_type, gui, prereq)| {
-                t.int(ABI_BASE, "AbilityType", id, kind)
-                    .int(ABI_BASE, "UseType", id, use_type)
-                    .int(ABI_BASE, "GUIType", id, gui)
-                    .int(ABI_BASE, "PrereqAbility", id, prereq)
-                    .int(ABI_BASE, ANY_COLUMN, id, 0)
+                t.int(abi_base::ID, "AbilityType", id, kind)
+                    .int(abi_base::ID, "UseType", id, use_type)
+                    .int(abi_base::ID, "GUIType", id, gui)
+                    .int(abi_base::ID, "PrereqAbility", id, prereq)
+                    .int(abi_base::ID, ANY_COLUMN, id, 0)
             },
         )
-        .ids(ABI_BASE, &ids)
+        .ids(abi_base::ID, &ids)
 }
 
 /// [`CHAIN_ROWS`] then the hidden run.
@@ -114,10 +112,10 @@ struct Scan(&'static [ScanRow]);
 
 impl Data for Scan {
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
-        if table == GUI_TYPES {
+        if table == guitypes::ID {
             return gui_types(TableRows::default()).m2da_int(table, column, row, file);
         }
-        if table != ABI_BASE {
+        if table != abi_base::ID {
             return None;
         }
         let &(_, kind, use_type, gui, prereq) = self.0.iter().find(|r| r.0 == row)?;
@@ -130,10 +128,10 @@ impl Data for Scan {
         }
     }
     fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-        (table == ABI_BASE).then_some(self.0.len() as i32)
+        (table == abi_base::ID).then_some(self.0.len() as i32)
     }
     fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-        (table == ABI_BASE)
+        (table == abi_base::ID)
             .then(|| self.0.get(usize::try_from(index).ok()?).map(|r| r.0))
             .flatten()
     }
@@ -288,17 +286,17 @@ fn available_rows() -> TableRows {
         .fold(
             gui_types(TableRows::default()),
             |t, &(id, kind, gui, level, prereq, attribute, value)| {
-                t.int(ABI_BASE, "AbilityType", id, kind)
-                    .int(ABI_BASE, "GUIType", id, gui)
-                    .int(ABI_BASE, "PrereqLevel", id, level)
-                    .int(ABI_BASE, "PrereqAbility", id, prereq)
-                    .int(ABI_BASE, "PrereqAttribute", id, attribute)
-                    .int(ABI_BASE, "PrereqAttValue", id, value)
-                    .int(ABI_BASE, "UseType", id, 1)
-                    .int(ABI_BASE, ANY_COLUMN, id, 0)
+                t.int(abi_base::ID, "AbilityType", id, kind)
+                    .int(abi_base::ID, "GUIType", id, gui)
+                    .int(abi_base::ID, "PrereqLevel", id, level)
+                    .int(abi_base::ID, "PrereqAbility", id, prereq)
+                    .int(abi_base::ID, "PrereqAttribute", id, attribute)
+                    .int(abi_base::ID, "PrereqAttValue", id, value)
+                    .int(abi_base::ID, "UseType", id, 1)
+                    .int(abi_base::ID, ANY_COLUMN, id, 0)
             },
         )
-        .ids(ABI_BASE, &ids)
+        .ids(abi_base::ID, &ids)
 }
 
 /// When asked whether a creature may learn an ability, the level-up's ability records shall immediately answer true
@@ -387,16 +385,16 @@ fn record_rows() -> TableRows {
     let rows = RECORD_ROWS.iter().fold(
         gui_types(TableRows::default()),
         |t, &(id, use_type, gui, prereq, level)| {
-            t.int(ABI_BASE, "AbilityType", id, 2)
-                .int(ABI_BASE, "UseType", id, use_type)
-                .int(ABI_BASE, "GUIType", id, gui)
-                .int(ABI_BASE, "PrereqAbility", id, prereq)
-                .int(ABI_BASE, "PrereqLevel", id, level)
-                .int(ABI_BASE, ANY_COLUMN, id, 0)
+            t.int(abi_base::ID, "AbilityType", id, 2)
+                .int(abi_base::ID, "UseType", id, use_type)
+                .int(abi_base::ID, "GUIType", id, gui)
+                .int(abi_base::ID, "PrereqAbility", id, prereq)
+                .int(abi_base::ID, "PrereqLevel", id, level)
+                .int(abi_base::ID, ANY_COLUMN, id, 0)
         },
     );
-    rows.int(ABI_BASE, "AbilityType", NO_USE_TYPE_CELL, 2)
-        .int(ABI_BASE, "GUIType", NO_USE_TYPE_CELL, TRAINED)
+    rows.int(abi_base::ID, "AbilityType", NO_USE_TYPE_CELL, 2)
+        .int(abi_base::ID, "GUIType", NO_USE_TYPE_CELL, TRAINED)
 }
 
 /// When an ability's record is asked for, the level-up's ability records shall immediately find one only for a row
@@ -468,11 +466,11 @@ fn prereq_lines() -> TableRows {
     ];
     let long_line = (201..=225).map(|row| (row, TRAINED, row - 1));
     listed.into_iter().chain(long_line).fold(
-        TableRows::default().int(GUI_TYPES, "CombatTraining", TRAINED, 0),
+        TableRows::default().int(guitypes::ID, "CombatTraining", TRAINED, 0),
         |rows, (row, gui, prereq)| {
-            rows.int(ABI_BASE, "GUIType", row, gui)
-                .int(ABI_BASE, "PrereqAbility", row, prereq)
-                .int(ABI_BASE, ANY_COLUMN, row, 0)
+            rows.int(abi_base::ID, "GUIType", row, gui)
+                .int(abi_base::ID, "PrereqAbility", row, prereq)
+                .int(abi_base::ID, ANY_COLUMN, row, 0)
         },
     )
 }
@@ -513,12 +511,9 @@ fn a_lines_root_is_followed_one_step_a_prerequisite() {
 /// GUIType with a guitypes row; with `row_zero`, a row 0 too, a talent asking nothing. The ids and properties.gda's
 /// rows as `AbilityChains::Build` and the class read walk them.
 fn learning_rows(row_zero: bool) -> TableRows {
-    let mut rows = TableRows::default().int(GUI_TYPES, "CombatTraining", TRAINED, 1).int(
-        GUI_TYPES,
-        "CombatTraining",
-        crate::test_support::ANY,
-        0,
-    );
+    let mut rows = TableRows::default()
+        .int(guitypes::ID, "CombatTraining", TRAINED, 1)
+        .int(guitypes::ID, "CombatTraining", crate::test_support::ANY, 0);
     // (id, AbilityType, UseType, GUIType, PrereqAbility, PrereqLevel, PrereqAttValue of STR)
     let learnt: &[(i32, i32, i32, i32, i32, i32, i32)] = &[
         (100, 1, 0, UNTRAINED, 0, 3, 12),
@@ -530,20 +525,22 @@ fn learning_rows(row_zero: bool) -> TableRows {
     ];
     for &(id, kind, use_type, gui, prereq, level, value) in learnt {
         rows = rows
-            .int(ABI_BASE, "AbilityType", id, kind)
-            .int(ABI_BASE, "UseType", id, use_type)
-            .int(ABI_BASE, "GUIType", id, gui)
-            .int(ABI_BASE, "PrereqAbility", id, prereq)
-            .int(ABI_BASE, "PrereqLevel", id, level)
-            .int(ABI_BASE, "PrereqAttribute", id, if value > 0 { STR } else { 0 })
-            .int(ABI_BASE, "PrereqAttValue", id, value)
-            .int(ABI_BASE, ANY_COLUMN, id, 0);
+            .int(abi_base::ID, "AbilityType", id, kind)
+            .int(abi_base::ID, "UseType", id, use_type)
+            .int(abi_base::ID, "GUIType", id, gui)
+            .int(abi_base::ID, "PrereqAbility", id, prereq)
+            .int(abi_base::ID, "PrereqLevel", id, level)
+            .int(abi_base::ID, "PrereqAttribute", id, if value > 0 { STR } else { 0 })
+            .int(abi_base::ID, "PrereqAttValue", id, value)
+            .int(abi_base::ID, ANY_COLUMN, id, 0);
     }
     if row_zero {
-        rows = rows.int(ABI_BASE, "AbilityType", 0, 1).int(ABI_BASE, ANY_COLUMN, 0, 0);
+        rows = rows
+            .int(abi_base::ID, "AbilityType", 0, 1)
+            .int(abi_base::ID, ANY_COLUMN, 0, 0);
     }
     let class = crate::game::abilities::gate::CURRENT_CLASS;
-    rows.ids(ABI_BASE, &[100, 101, 110, 111, 112, 113]).ids(
+    rows.ids(abi_base::ID, &[100, 101, 110, 111, 112, 113]).ids(
         crate::world::properties::PROPERTIES_TABLE,
         &(0..=class).collect::<Vec<_>>(),
     )
