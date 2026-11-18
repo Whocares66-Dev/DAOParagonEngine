@@ -16,7 +16,8 @@
 //!   type's slots are one list whatever raises it, and where one index carries two things for two raisers it has two
 //!   names, each raiser's;
 //! - one constructor a raise site, named for who raises it, its doc the exe's raise site: the function, its address,
-//!   and what it leaves unset. Its body is that site's setters, in the exe's order where the reading gives it.
+//!   and what it leaves unset. Its body is that site's setters in the exe's order; a constructor whose order is the
+//!   existing code's, not yet read, says so in its doc.
 //!
 //! No rule is here: whether an event is raised, with which values, to whom and when stays at the raise site. Delivery
 //! is `crate::scripting::delivery`'s and the world's queue's.

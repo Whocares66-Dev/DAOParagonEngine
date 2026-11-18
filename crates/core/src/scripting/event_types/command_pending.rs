@@ -34,23 +34,24 @@ pub fn attack(attacker: u32, target: u32) -> EventData {
     e
 }
 
-/// Sub-action 50 of a use (`CSSubActionHandler::UseAbilityPending` 0x007A83F0): creator and target field the caster,
-/// int 0 the use's type and 1 the ability, objects the caster, the target and the item, vector 0 the step's place.
+/// Sub-action 50 of a use (`CSSubActionHandler::UseAbilityPending` 0x007A83F0, 0x007A84EE..0x007A8557): creator the
+/// caster, int 0 the use's type and 1 the ability, vector 0 the step's place, objects the caster, the target and the
+/// item. It sets no target field: the delivery (`CCObject::RunEventScript` 0x00698960, `DeliverEventScript`
+/// 0x006985F0) makes it the caster it runs on.
 pub fn ability(caster: u32, ability: i32, target: u32, item: u32, at: Vec3) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = caster;
-    e.target = caster;
     e.data.set(COMMAND, crate::game::commands::USE_ABILITY);
     e.data.set(ABILITY, ability);
+    e.data.set(AT, at);
     e.data.set(COMMANDER, caster);
     e.data.set(TARGET, target);
     e.data.set(ITEM, item);
-    e.data.set(AT, at);
     e
 }
 
-/// A modal ability switched off by its owner's scripts (0x006B9970): creator the creature, int 0 the use's type and 1
-/// the ability, objects 0 and 1 the creature.
+/// A modal ability switched off by its owner's scripts (`CCCreature::SwitchModalAbilityOff` 0x006B9970): creator the
+/// creature, int 0 the use's type and 1 the ability, objects 0 and 1 the creature; no target field.
 pub fn modal_off(creature: u32, ability: i32) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = creature;

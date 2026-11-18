@@ -55,11 +55,15 @@ pub fn use_ability(cast: Cast) -> EventData {
     e
 }
 
-/// `CCCreature::RaiseAbilityImpact` (0x006AF430), an animation's impact: creator the creature and target field the
-/// record's target; ints 0 to 2, int 3 where the event's string gives one; objects 0 to 2; vector 0.
+/// `CCCreature::RaiseAbilityImpact` (0x006AF430), an animation's impact: creator the creature; objects 0 to 2; the
+/// target field the record's target; ints 0 to 2, int 3 where the event's string gives one; vector 0 (0x006AF4DA..
+/// 0x006AF5C6).
 pub fn animation(cast: Cast, hit: i32, not_left: Option<i32>) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = cast.caster;
+    e.data.set(CASTER, cast.caster);
+    e.data.set(ITEM, cast.item);
+    e.data.set(TARGET, cast.target);
     e.target = cast.target;
     e.data.set(ABILITY, cast.ability);
     e.data.set(RESULT, cast.result);
@@ -67,9 +71,6 @@ pub fn animation(cast: Cast, hit: i32, not_left: Option<i32>) -> EventData {
     if let Some(not_left) = not_left {
         e.data.set(NOT_LEFT, not_left);
     }
-    e.data.set(CASTER, cast.caster);
-    e.data.set(ITEM, cast.item);
-    e.data.set(TARGET, cast.target);
     e.data.set(AT, cast.at);
     e
 }

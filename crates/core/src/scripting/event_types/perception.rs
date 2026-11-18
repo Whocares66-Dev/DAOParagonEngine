@@ -32,7 +32,7 @@ pub struct Seen {
 }
 
 /// `CCCreature::SendPerceptionAppear` (0x006AFCF0): creator the perceiver, target field and object 0 the other, ints 0
-/// to 3.
+/// to 3. Its fields and order are the existing code's, read again in perception's own turn.
 pub fn appear(perceiver: u32, other: u32, seen: Seen) -> EventData {
     let mut e = EventData::new(APPEAR);
     e.creator = perceiver;
@@ -46,7 +46,8 @@ pub fn appear(perceiver: u32, other: u32, seen: Seen) -> EventData {
 }
 
 /// `CCCreature::UpdatePerception` (0x006B89B0) for one perceived lost (the queue at 0x006B8BEA): creator the perceiver,
-/// target field and object 0 the other, int 0.
+/// target field and object 0 the other, int 0. Its fields and order are the existing code's, read again in perception's
+/// own turn.
 pub fn disappear(perceiver: u32, other: u32, hostile: bool) -> EventData {
     let mut e = EventData::new(DISAPPEAR);
     e.creator = perceiver;

@@ -13,7 +13,7 @@ pub const AREA_OF_EFFECT: Object = Object::at(0);
 pub const ABILITY: Int = Int::at(0);
 
 /// `CCAreaOfEffectObject::Update` (0x007E4AF0), its first update: creator the area's creator (+0x4AC), object 0 itself,
-/// int 0 its ability, run at once on its script.
+/// int 0 its ability, no target field; run at once on its script (`CCObject::RunEventScript` 0x00698960).
 pub fn first_update(creator: u32, area_of_effect: u32, ability: i32) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = creator;
