@@ -21,7 +21,7 @@ fn set_placeable_state_takes_the_object_then_the_state_and_sets_a_placeable_alon
     let set = |w: &mut World, o: u32, s: i32| {
         call_with(
             w,
-            &Looping,
+            Some(&Looping),
             OBJECT_INVALID,
             SET_PLACEABLE_STATE,
             &[Value::Object(o), Value::Int(s)],
@@ -158,7 +158,7 @@ fn a_transition_that_does_not_loop_sets_the_transition_byte() {
         words(&mut w, p).set_transition_playing(case.before);
         call_with(
             &mut w,
-            &Looping,
+            Some(&Looping),
             OBJECT_INVALID,
             SET_PLACEABLE_STATE,
             &[Value::Object(p), Value::Int(case.to)],

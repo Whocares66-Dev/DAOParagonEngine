@@ -74,7 +74,7 @@ fn a_stored_flag_is_its_own_bit_of_the_four_words() {
         for &(flag, value) in case.sets {
             set_by(&mut w, &Install, "words", flag, value);
         }
-        assert_eq!(words(&w, "words"), Some(case.after), "{}", case.name);
+        assert_eq!(flag_words(&w, "words"), Some(case.after), "{}", case.name);
     }
 }
 

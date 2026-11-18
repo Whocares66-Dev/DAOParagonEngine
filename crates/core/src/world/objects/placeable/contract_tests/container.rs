@@ -184,12 +184,18 @@ fn a_chest_given_items_carries_the_marker_exactly_when_it_shows_one() {
                     Value::Int(0),
                     Value::Int(1),
                 ];
-                call_with(w, &Chest, hero, CREATE_ITEM_ON_OBJECT, &args);
+                call_with(w, Some(&Chest), hero, CREATE_ITEM_ON_OBJECT, &args);
             };
             match given {
                 StoreParty => {
                     create(&mut w, hero);
-                    call_with(&mut w, &Chest, hero, STORE_PARTY_INVENTORY, &[Value::Object(chest)]);
+                    call_with(
+                        &mut w,
+                        Some(&Chest),
+                        hero,
+                        STORE_PARTY_INVENTORY,
+                        &[Value::Object(chest)],
+                    );
                 }
                 StoreFollower => {
                     let area = area_of(&mut w);
@@ -197,7 +203,7 @@ fn a_chest_given_items_carries_the_marker_exactly_when_it_shows_one() {
                     create(&mut w, follower);
                     call_with(
                         &mut w,
-                        &Chest,
+                        Some(&Chest),
                         hero,
                         STORE_FOLLOWER_INVENTORY,
                         &[Value::Object(follower), Value::Object(chest)],
@@ -249,7 +255,7 @@ fn an_opened_container_plays_its_types_open_sound() {
     object(&mut w, chest).appearance = 7;
     call_with(
         &mut w,
-        &SOUNDS,
+        Some(&SOUNDS),
         OBJECT_INVALID,
         OPEN_INVENTORY,
         &[Value::Object(chest), Value::Object(hero), Value::Int(1)],

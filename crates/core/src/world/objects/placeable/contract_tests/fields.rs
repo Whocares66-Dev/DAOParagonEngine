@@ -259,7 +259,7 @@ fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
     ];
     for case in cases {
         let (mut w, p) = made();
-        let ask = |w: &mut World, o: u32| call_bare(w, OBJECT_INVALID, case.command, &[Value::Object(o)]);
+        let ask = |w: &mut World, o: u32| call_with(w, None, OBJECT_INVALID, case.command, &[Value::Object(o)]);
         assert_eq!(
             ask(&mut w, p),
             std::slice::from_ref(&case.as_made),
@@ -293,7 +293,7 @@ fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
     }
     // GetPlaceableState: the state held, 0 never set, -1 for anything not a placeable; one object popped, one int pushed.
     let (mut w, p) = made();
-    let ask = |w: &mut World, o: u32| call_bare(w, OBJECT_INVALID, GET_PLACEABLE_STATE, &[Value::Object(o)]);
+    let ask = |w: &mut World, o: u32| call_with(w, None, OBJECT_INVALID, GET_PLACEABLE_STATE, &[Value::Object(o)]);
     assert_eq!(ask(&mut w, p), [Value::Int(0)], "never set");
     words(&mut w, p).load(3);
     assert_eq!(ask(&mut w, p), [Value::Int(3)]);
@@ -317,7 +317,7 @@ fn the_getters_answer_a_templates_fields() {
             object(&mut w, p).state.insert(key, v);
         }
         assert_eq!(
-            call_bare(&mut w, OBJECT_INVALID, command, &[Value::Object(p)]),
+            call_with(&mut w, None, OBJECT_INVALID, command, &[Value::Object(p)]),
             [Value::Int(value as i32)],
             "{field}"
         );
@@ -330,7 +330,13 @@ fn the_getters_answer_a_templates_fields() {
 fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
     let base = |v: i32| crate::test_support::TableRows::default().int(93, "BaseType", 7, v);
     let ask = |w: &mut World, data: &dyn Data, o: u32| {
-        call_with(w, data, OBJECT_INVALID, GET_PLACEABLE_BASE_TYPE, &[Value::Object(o)])
+        call_with(
+            w,
+            Some(data),
+            OBJECT_INVALID,
+            GET_PLACEABLE_BASE_TYPE,
+            &[Value::Object(o)],
+        )
     };
     #[rustfmt::skip]
     let cases = [("the table's 220", 7, 220, None, 220), ("the low byte of 0x1FF", 7, 0x1FF, None, 0xFF), ("the low byte of 0x105", 7, 0x105, None, 5), ("-1 is 255", 7, -1, None, 255), ("no row for the appearance", 8, 220, None, 0), ("the host's byte first", 7, 220, Some(1), 1)];
@@ -343,13 +349,25 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
     }
     let (mut w, p) = made_of(7);
     assert_eq!(
-        call_bare(&mut w, OBJECT_INVALID, GET_PLACEABLE_BASE_TYPE, &[Value::Object(p)]),
+        call_with(
+            &mut w,
+            None,
+            OBJECT_INVALID,
+            GET_PLACEABLE_BASE_TYPE,
+            &[Value::Object(p)]
+        ),
         [Value::Int(0)],
         "no tables"
     );
     object(&mut w, p).state.insert("base_type", 1);
     assert_eq!(
-        call_bare(&mut w, OBJECT_INVALID, GET_PLACEABLE_BASE_TYPE, &[Value::Object(p)]),
+        call_with(
+            &mut w,
+            None,
+            OBJECT_INVALID,
+            GET_PLACEABLE_BASE_TYPE,
+            &[Value::Object(p)]
+        ),
         [Value::Int(1)],
         "the byte, no tables"
     );
@@ -370,11 +388,7 @@ fn get_placeable_popup_text_answers_the_resolved_text_of_a_placeable_alone() {
     let talk = crate::test_support::Strings::default().string(77, "Pull the lever");
     let text = |s: &str| [Value::String(s.into())];
     let ask = |w: &mut World, data: Option<&dyn Data>, o: u32| {
-        let args = [Value::Object(o)];
-        match data {
-            Some(data) => call_with(w, data, OBJECT_INVALID, GET_PLACEABLE_POPUP_TEXT, &args),
-            None => call_bare(w, OBJECT_INVALID, GET_PLACEABLE_POPUP_TEXT, &args),
-        }
+        call_with(w, data, OBJECT_INVALID, GET_PLACEABLE_POPUP_TEXT, &[Value::Object(o)])
     };
     let (mut w, p) = made();
     let area = seen(&w, p).area;
@@ -406,7 +420,8 @@ fn get_placeable_popup_text_answers_the_resolved_text_of_a_placeable_alone() {
 /// made, apart from its health. [CCPlaceable::GetMaxHealth 0x00750F60; Deprecated_GetMaxHealth 0x0065A2C0, slot +0x128]
 #[test]
 fn a_placeables_maximum_health_is_its_own_field_apart_from_its_health() {
-    let ask = |w: &mut World, p: u32| call_bare(w, OBJECT_INVALID, DEPRECATED_GET_MAX_HEALTH, &[Value::Object(p)]);
+    let ask =
+        |w: &mut World, p: u32| call_with(w, None, OBJECT_INVALID, DEPRECATED_GET_MAX_HEALTH, &[Value::Object(p)]);
     let (mut w, p) = made();
     assert_eq!(ask(&mut w, p), [Value::Int(0)], "as made");
     object(&mut w, p).state.insert("health", 90);

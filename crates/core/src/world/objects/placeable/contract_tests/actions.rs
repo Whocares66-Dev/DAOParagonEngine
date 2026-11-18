@@ -278,7 +278,13 @@ fn the_scripts_answer_to_a_use_moves_the_state_by_the_row() {
             Value::Int(case.variation),
         ];
         assert_eq!(
-            call_with(&mut w, &results, OBJECT_INVALID, SET_PLACEABLE_ACTION_RESULT, &args),
+            call_with(
+                &mut w,
+                Some(&results),
+                OBJECT_INVALID,
+                SET_PLACEABLE_ACTION_RESULT,
+                &args
+            ),
             [],
             "{}",
             case.name
@@ -314,7 +320,13 @@ fn the_scripts_answer_clears_the_action_in_use_either_way() {
         let (mut w, p) = made_of(appearance);
         words(&mut w, p).begin_use(1);
         let args = [Value::Object(p), Value::Int(action), Value::Int(success), Value::Int(0)];
-        call_with(&mut w, &door_rows(), OBJECT_INVALID, SET_PLACEABLE_ACTION_RESULT, &args);
+        call_with(
+            &mut w,
+            Some(&door_rows()),
+            OBJECT_INVALID,
+            SET_PLACEABLE_ACTION_RESULT,
+            &args,
+        );
         assert_eq!(in_use(&w, p), 0, "{case}");
         assert_eq!(action_asked(&mut w, p), [Value::Int(0)], "{case}");
     }
@@ -325,7 +337,13 @@ fn the_scripts_answer_clears_the_action_in_use_either_way() {
     for o in [c, area, OBJECT_INVALID] {
         let args = [Value::Object(o), Value::Int(1), Value::Int(1), Value::Int(0)];
         assert_eq!(
-            call_with(&mut w, &door_rows(), OBJECT_INVALID, SET_PLACEABLE_ACTION_RESULT, &args),
+            call_with(
+                &mut w,
+                Some(&door_rows()),
+                OBJECT_INVALID,
+                SET_PLACEABLE_ACTION_RESULT,
+                &args
+            ),
             [],
             "object {o}"
         );
@@ -347,7 +365,7 @@ fn a_door_opens_and_closes_by_its_state_table() {
             Value::Int(success),
             Value::Int(variation),
         ];
-        call_with(w, &data, OBJECT_INVALID, SET_PLACEABLE_ACTION_RESULT, &args);
+        call_with(w, Some(&data), OBJECT_INVALID, SET_PLACEABLE_ACTION_RESULT, &args);
         stored(w, door)
     };
     words(&mut w, door).begin_use(1);

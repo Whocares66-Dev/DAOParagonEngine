@@ -32,20 +32,45 @@ pub(crate) fn functions<'a>(
     f
 }
 
-/// Script command `command` run by `caller` with `args` (the first on top) in the call `f`, as a script's ACTION runs it;
-/// what it left on the stack.
-pub(crate) fn run_command(f: &mut Functions<'_>, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
+/// A script that pushes `args` (the first on top), calls `command` on them and returns.
+fn command_script(command: u16, args: &[Value]) -> Arc<Script> {
     let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
     ops.push(Op::Action {
         command,
         args: args.len() as u8,
     });
     ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("contract", ops));
+    Arc::new(Script::assemble("contract", ops))
+}
+
+/// Script command `command` run by `caller` with `args` (the first on top) in the call `f`, as a script's ACTION runs it;
+/// what it left on the stack.
+pub(crate) fn run_command(f: &mut Functions<'_>, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
     let mut machine = Machine::default();
     machine.caller = caller;
-    machine.run(&script, f).unwrap();
+    machine.run(&command_script(command, args), f).unwrap();
     machine.stack().to_vec()
+}
+
+/// Whether script command `command` run by `caller` with `args` in the call `f` fails the script.
+pub(crate) fn command_fails(f: &mut Functions<'_>, caller: u32, command: u16, args: &[Value]) -> bool {
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    machine.run(&command_script(command, args), f).is_err()
+}
+
+/// Script command `command` run by `caller` with `args`, with the tables `data` where given (none loaded otherwise) and
+/// no scripts; what it left on the stack.
+pub(crate) fn call_with(
+    w: &mut World,
+    data: Option<&dyn Data>,
+    caller: u32,
+    command: u16,
+    args: &[Value],
+) -> Vec<Value> {
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = data;
+    run_command(&mut f, caller, command, args)
 }
 
 /// The events due to anyone, taken, of `kind`, in the order queued.
@@ -282,16 +307,6 @@ pub(crate) fn no_rules(w: &mut World) -> Functions<'_> {
     crate::scripting::delivery::functions(w)
 }
 
-/// Script command `command` run by `caller` with `args` and the tables `data`; what it left on the stack.
-pub(crate) fn call_with(w: &mut World, data: &dyn Data, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
-    run_command(&mut functions(w, data, None), caller, command, args)
-}
-
-/// Script command `command` run by `caller` with `args` and no rules loaded; what it left on the stack.
-pub(crate) fn call_bare(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
-    run_command(&mut no_rules(w), caller, command, args)
-}
-
 /// The object `o`, to set a test's situation on it.
 pub(crate) fn object(w: &mut World, o: u32) -> &mut Object {
     w.get_mut(o).unwrap()
@@ -391,7 +406,7 @@ pub(crate) fn destroy_pending(w: &World, o: u32) -> bool {
 /// What GetPlaceableAction(o) answers, with no rules.
 pub(crate) fn action_asked(w: &mut World, o: u32) -> Vec<Value> {
     use crate::scripting::commands::names::GET_PLACEABLE_ACTION;
-    call_bare(w, OBJECT_INVALID, GET_PLACEABLE_ACTION, &[Value::Object(o)])
+    call_with(w, None, OBJECT_INVALID, GET_PLACEABLE_ACTION, &[Value::Object(o)])
 }
 
 /// A placeable's state rows by appearance and state, for the tables of a test.
@@ -1206,7 +1221,7 @@ pub(crate) fn found(w: &World, key: &str) -> Option<String> {
 }
 
 /// The four words of stored flags the plot manager holds for the plot found by `key`.
-pub(crate) fn words(w: &World, key: &str) -> Option<[u32; 4]> {
+pub(crate) fn flag_words(w: &World, key: &str) -> Option<[u32; 4]> {
     w.plots.find(key).map(|e| e.flags().0)
 }
 
@@ -1282,18 +1297,4 @@ pub(crate) fn child(resref: &str, parent: &str) -> JournalEntry {
         parent: parent.into(),
         ..Default::default()
     }
-}
-
-/// Whether script command `command` run by `caller` with `args` (the first on top) in the call `f` fails the script.
-pub(crate) fn command_fails(f: &mut Functions<'_>, caller: u32, command: u16, args: &[Value]) -> bool {
-    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command,
-        args: args.len() as u8,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("contract", ops));
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    machine.run(&script, f).is_err()
 }

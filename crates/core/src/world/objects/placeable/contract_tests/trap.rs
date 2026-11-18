@@ -210,7 +210,13 @@ fn set_trap_detected_gives_the_value_to_the_placeable_named() {
     let other = made_in(&mut w, area);
     let detected = |w: &World, o: u32| seen(w, o).placeable.as_ref().map_or(0, |p| p.trap_detected());
     let set = |w: &mut World, o: u32, v: i32| {
-        call_bare(w, OBJECT_INVALID, SET_TRAP_DETECTED, &[Value::Object(o), Value::Int(v)])
+        call_with(
+            w,
+            None,
+            OBJECT_INVALID,
+            SET_TRAP_DETECTED,
+            &[Value::Object(o), Value::Int(v)],
+        )
     };
     #[rustfmt::skip]
     let steps = [(1, 1), (3, 3), (0, 0)];

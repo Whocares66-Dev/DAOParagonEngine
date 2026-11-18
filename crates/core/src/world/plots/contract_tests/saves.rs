@@ -197,8 +197,8 @@ fn a_new_game_holds_every_plot_at_its_files_words() {
     let written: BTreeSet<String> = w.plots.write_to_save().into_iter().map(|(guid, _)| guid).collect();
     let files: BTreeSet<String> = plots().into_iter().map(|p| p.guid).collect();
     assert_eq!(written, files);
-    assert_eq!(words(&w, PLAIN), Some([1, 0, 0, 0]));
-    assert_eq!(words(&w, QUEST), Some([0; 4]));
+    assert_eq!(flag_words(&w, PLAIN), Some([1, 0, 0, 0]));
+    assert_eq!(flag_words(&w, QUEST), Some([0; 4]));
 }
 
 /// When a save's plots are loaded, the plot manager shall immediately give each saved GUID, exactly, its last saved
@@ -214,14 +214,22 @@ fn a_load_puts_each_saved_guids_words_back() {
         (CODEX.to_ascii_lowercase(), [5, 0, 0, 0]),
     ];
     plot_game(&mut w, Some(&mut scripts)).load_plots_from_save(&saved, &[]);
-    assert_eq!(words(&w, QUEST), Some([9, 8, 7, 6]), "the last of a GUID saved twice");
-    assert_eq!(words(&w, "FROM_AN_ADD_IN"), Some([7, 0, 0, 0]), "a save-only plot");
     assert_eq!(
-        words(&w, PLAIN),
+        flag_words(&w, QUEST),
+        Some([9, 8, 7, 6]),
+        "the last of a GUID saved twice"
+    );
+    assert_eq!(flag_words(&w, "FROM_AN_ADD_IN"), Some([7, 0, 0, 0]), "a save-only plot");
+    assert_eq!(
+        flag_words(&w, PLAIN),
         Some([1, 0, 0, 0]),
         "a plot the save lacks keeps its file's words"
     );
-    assert_eq!(words(&w, CODEX), Some([0; 4]), "a GUID in another case is another plot");
+    assert_eq!(
+        flag_words(&w, CODEX),
+        Some([0; 4]),
+        "a GUID in another case is another plot"
+    );
     let written: Vec<String> = w.plots.write_to_save().into_iter().map(|(guid, _)| guid).collect();
     assert_eq!(written.iter().filter(|g| *g == QUEST).count(), 1);
     assert_eq!(written.len(), plots().len() + 2);

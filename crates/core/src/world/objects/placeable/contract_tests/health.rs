@@ -21,27 +21,29 @@ fn a_placeables_health_is_kept_unclamped() {
     let (mut w, p) = alive();
     object(&mut w, p).state.insert("max_health", 10);
     for health in [50, 25] {
-        call_bare(
+        call_with(
             &mut w,
+            None,
             OBJECT_INVALID,
             SET_PLACEABLE_HEALTH,
             &[Value::Object(p), Value::Int(health)],
         );
         assert_eq!(
-            call_bare(&mut w, OBJECT_INVALID, GET_HEALTH, &[Value::Object(p)]),
+            call_with(&mut w, None, OBJECT_INVALID, GET_HEALTH, &[Value::Object(p)]),
             [Value::Int(health)]
         );
     }
     assert!(interactive(&w, p), "alive, it stays interactive");
     for health in [-7, 3] {
-        call_bare(
+        call_with(
             &mut w,
+            None,
             OBJECT_INVALID,
             SET_PLACEABLE_HEALTH,
             &[Value::Object(p), Value::Int(health)],
         );
         assert_eq!(
-            call_bare(&mut w, OBJECT_INVALID, GET_HEALTH, &[Value::Object(p)]),
+            call_with(&mut w, None, OBJECT_INVALID, GET_HEALTH, &[Value::Object(p)]),
             [Value::Int(health)]
         );
     }
@@ -92,14 +94,16 @@ fn an_empty_placeable_set_dead_is_not_interactive() {
     let area = seen(&w, empty).area;
     let full = made_in(&mut w, area);
     held_item(&mut w, full, 1);
-    call_bare(
+    call_with(
         &mut w,
+        None,
         OBJECT_INVALID,
         SET_PLACEABLE_HEALTH,
         &[Value::Object(empty), Value::Int(0)],
     );
-    call_bare(
+    call_with(
         &mut w,
+        None,
         OBJECT_INVALID,
         SET_PLACEABLE_HEALTH,
         &[Value::Object(full), Value::Int(-3)],
