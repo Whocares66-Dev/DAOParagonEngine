@@ -13,5 +13,6 @@ pub mod ask;
 #[cfg(test)]
 pub(crate) mod contract_tests;
 pub mod game_load;
+pub mod labels;
 pub mod marks;
 pub mod worker;
