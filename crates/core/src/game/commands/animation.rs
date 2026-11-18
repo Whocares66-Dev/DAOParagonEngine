@@ -3,9 +3,6 @@
 use super::{CommandData, INVALID_DATA, LOOPING, SUCCESSFUL};
 use crate::world::game::Data;
 
-/// The animation tables' number among the m2da tables (anim_base and the anim_ files).
-pub(crate) const TABLE_ANIMATIONS: i32 = 0;
-
 /// The blend of a play call (`CCCreature::Play`, 0x006AA7E0, its third argument; DAOLib dev/ANIMATION.md, "The play call"):
 /// a rate in weight a second, so a fade from 0 to 1 lasts 1 / rate, or one of the codes the call resolves first.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -325,7 +322,7 @@ impl PlayingAnimation {
         let has_row = |a: i32| a != 0 && !crate::animation::rows::name_or_empty(data, a).is_empty();
         let looping = rows.loops;
         let length = rows.length;
-        let transition = |a: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", a, "").unwrap_or(0);
+        let transition = |a: i32| crate::tables::anim_base::transition_to(data, a);
         if !has_row(self.animation) {
             return AnimationStep::End {
                 status: INVALID_DATA,

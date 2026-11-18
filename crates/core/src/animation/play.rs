@@ -1,8 +1,6 @@
 //! `CCObject::Play` (0x0069B3D0): what a play call of a row does before the animation base is handed it, and what it does
 //! after; the animation requests it queues for the rows whose Type has bit 2 (the look rows), which `CCObject::UpdateMovement`
 //! (0x00697C90) starts and ends.
-
-use crate::game::commands::animation::TABLE_ANIMATIONS;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -19,7 +17,10 @@ const PAUSE_SPEED_OFFSET: f64 = 0.45;
 /// A row whose Type has bit 2 (`GdaTables::AnimTypeHasFlag(row, 2)`, the look rows lookcenter, lookup and the like).
 pub fn is_request_row(data: &dyn Data, row: i32) -> bool {
     // `AnimTypeHasFlag(row, 2)`: the mask is pushed in `CCObject::Play` 0x0069B3D0.
-    data.m2da_int(TABLE_ANIMATIONS, "Type", row, "").unwrap_or(0) & 2 != 0
+    data.m2da_int(crate::tables::anim_base::ID, "Type", row, "")
+        .unwrap_or(0)
+        & 2
+        != 0
 }
 
 /// `CCObject::GetPlayingAnimation` (0x006956B0): the current animation (+0x13C) of the object's animation base, `current`

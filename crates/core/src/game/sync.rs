@@ -1379,7 +1379,7 @@ mod tests {
     }
 
     /// Fixture: the sync placement table and row of the `GetSyncPlacement` tests.
-    const SYNC_TABLE: i32 = crate::game::commands::interact::TABLE_SYNC_PLACEABLE;
+    const SYNC_TABLE: i32 = crate::tables::syncplaceableanimations::ID;
     const SYNC_ROW: i32 = 7;
     /// Fixture: the row's AngleATK and AngleTarg, degrees, and its Distance.
     const ATK: f32 = 90.0;

@@ -8,7 +8,6 @@
 use crate::animation::clip_end::BLEND_START_WEIGHT;
 use crate::animation::clip_set::Sampling;
 use crate::animation::trees::TreeSet;
-use crate::game::commands::animation::TABLE_ANIMATIONS;
 use crate::game::commands::{
     ATTACK, CommandData, FLAG_RUN, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, START_CONVERSATION, USE_ABILITY,
     USE_OBJECT,
@@ -233,7 +232,7 @@ impl<N: Copy> ClipCache<N> {
 pub fn disables_look_at(data: &dyn Data, row: i32) -> bool {
     row != 0
         && data
-            .m2da_int(TABLE_ANIMATIONS, "DisableLookAt", row, "")
+            .m2da_int(crate::tables::anim_base::ID, "DisableLookAt", row, "")
             .is_some_and(|v| v != 0)
 }
 
@@ -246,12 +245,16 @@ pub fn row_loops(data: &dyn Data, row: i32) -> bool {
 
 /// The animation table's Type bit 0 of a row: it loops.
 pub fn row_type_loops(data: &dyn Data, row: i32) -> bool {
-    data.m2da_int(TABLE_ANIMATIONS, "Type", row, "").unwrap_or(0) & 1 != 0
+    data.m2da_int(crate::tables::anim_base::ID, "Type", row, "")
+        .unwrap_or(0)
+        & 1
+        != 0
 }
 
 /// A row's TransitionTo (the next clip, AnimBase +0x140 when the creature's trees have the row, 0x00A5FCC0); 0 for none.
 pub fn row_transition(data: &dyn Data, row: i32) -> i32 {
-    data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(0)
+    data.m2da_int(crate::tables::anim_base::ID, "TransitionTo", row, "")
+        .unwrap_or(0)
 }
 
 /// The play call's blend code for a fade over a fifth of the step (the float at 0x00AFF63C).
@@ -2193,10 +2196,10 @@ mod tests {
     /// anim_base `State` cells for PLAYOVERLAYANIMATION's test: row 0 and row 3 State 1, row 2 State 2, row 4 State 0, row 5 none.
     const STATE_ROWS: crate::test_support::Tables = crate::test_support::Tables {
         ints: &[
-            (TABLE_ANIMATIONS, "State", 0, 1),
-            (TABLE_ANIMATIONS, "State", 3, 1),
-            (TABLE_ANIMATIONS, "State", 2, 2),
-            (TABLE_ANIMATIONS, "State", 4, 0),
+            (crate::tables::anim_base::ID, "State", 0, 1),
+            (crate::tables::anim_base::ID, "State", 3, 1),
+            (crate::tables::anim_base::ID, "State", 2, 2),
+            (crate::tables::anim_base::ID, "State", 4, 0),
         ],
         ..crate::test_support::Tables::NONE
     };
@@ -2205,11 +2208,11 @@ mod tests {
     /// to 2; row 13 has only a Type cell; row 14 has DisableLookAt 1 in table 1 alone.
     const LOOK_AT_ROWS: crate::test_support::Tables = crate::test_support::Tables {
         ints: &[
-            (TABLE_ANIMATIONS, "DisableLookAt", 0, 1),
-            (TABLE_ANIMATIONS, "DisableLookAt", 10, 1),
-            (TABLE_ANIMATIONS, "DisableLookAt", 11, 0),
-            (TABLE_ANIMATIONS, "DisableLookAt", 12, 2),
-            (TABLE_ANIMATIONS, "Type", 13, 1),
+            (crate::tables::anim_base::ID, "DisableLookAt", 0, 1),
+            (crate::tables::anim_base::ID, "DisableLookAt", 10, 1),
+            (crate::tables::anim_base::ID, "DisableLookAt", 11, 0),
+            (crate::tables::anim_base::ID, "DisableLookAt", 12, 2),
+            (crate::tables::anim_base::ID, "Type", 13, 1),
             (1, "DisableLookAt", 14, 1),
         ],
         ..crate::test_support::Tables::NONE
@@ -2251,7 +2254,7 @@ mod tests {
     /// `FindTable(0)` (PUSH 0x0 at 0x005CA67D): the animation table is the one read, not another table's cell.
     #[test]
     fn get_anim_disable_look_at_0x005ca660_reads_the_animation_table() {
-        assert_eq!(TABLE_ANIMATIONS, 0);
+        assert_eq!(crate::tables::anim_base::ID, 0);
         assert!(!disables_look_at(&LOOK_AT_ROWS, 14));
     }
 
@@ -2294,12 +2297,12 @@ mod tests {
     impl Data for TransitionRows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
             match (table, column, row) {
-                (TABLE_ANIMATIONS, "TransitionTo", 10) => Some(11),
-                (TABLE_ANIMATIONS, "TransitionTo", 12) => Some(-3),
-                (TABLE_ANIMATIONS, "TransitionTo", 13) => Some(0x10005),
-                (TABLE_ANIMATIONS, "Replacement" | "State" | "Type", 20) => Some(21),
-                (TABLE_ANIMATIONS, "TransitionTo", 30) => Some(0),
-                (t, "TransitionTo", 20 | 30) if t != TABLE_ANIMATIONS => Some(99),
+                (crate::tables::anim_base::ID, "TransitionTo", 10) => Some(11),
+                (crate::tables::anim_base::ID, "TransitionTo", 12) => Some(-3),
+                (crate::tables::anim_base::ID, "TransitionTo", 13) => Some(0x10005),
+                (crate::tables::anim_base::ID, "Replacement" | "State" | "Type", 20) => Some(21),
+                (crate::tables::anim_base::ID, "TransitionTo", 30) => Some(0),
+                (t, "TransitionTo", 20 | 30) if t != crate::tables::anim_base::ID => Some(99),
                 _ => None,
             }
         }

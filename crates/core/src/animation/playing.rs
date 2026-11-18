@@ -110,8 +110,6 @@ fn next_after(next: i32, row: i32, data: &dyn Data) -> i32 {
 mod tests {
     use super::*;
 
-    use crate::game::commands::animation::TABLE_ANIMATIONS;
-
     /// A looping row, a one-shot that hands to it, a one-shot that hands to nothing, and one whose `TransitionTo` names
     /// the loop above the low word.
     const LOOP: i32 = 10;
@@ -120,9 +118,9 @@ mod tests {
     const WIDE: i32 = 13;
     const ROWS: crate::test_support::Tables = crate::test_support::Tables {
         ints: &[
-            (TABLE_ANIMATIONS, "Type", LOOP, 1),
-            (TABLE_ANIMATIONS, "TransitionTo", ENTER, LOOP),
-            (TABLE_ANIMATIONS, "TransitionTo", WIDE, 0x1_0000 + LOOP),
+            (crate::tables::anim_base::ID, "Type", LOOP, 1),
+            (crate::tables::anim_base::ID, "TransitionTo", ENTER, LOOP),
+            (crate::tables::anim_base::ID, "TransitionTo", WIDE, 0x1_0000 + LOOP),
         ],
         ..crate::test_support::Tables::NONE
     };

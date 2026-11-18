@@ -79,10 +79,12 @@
 
 use crate::world::game::Data;
 
+pub mod anim_base;
 pub mod apr_base;
 pub mod areadata;
 pub mod bitm_base;
 pub mod by_script;
+pub mod commands;
 pub mod crafting_recipes;
 pub mod equipmentlayout;
 pub mod item_variations;
@@ -92,13 +94,17 @@ pub mod itemstats;
 pub mod materialrules;
 pub mod materialtypes;
 pub mod properties;
+pub mod synccreatureanimations;
+pub mod syncplaceableanimations;
 pub mod ts_material;
 
 /// Every declared column, a table's at a time.
 pub const ALL: &[&[Column]] = &[
+    anim_base::COLUMNS,
     apr_base::COLUMNS,
     areadata::COLUMNS,
     bitm_base::COLUMNS,
+    commands::COLUMNS,
     crafting_recipes::COLUMNS,
     equipmentlayout::COLUMNS,
     item_variations::COLUMNS,
@@ -108,8 +114,46 @@ pub const ALL: &[&[Column]] = &[
     materialrules::COLUMNS,
     materialtypes::COLUMNS,
     properties::COLUMNS,
+    synccreatureanimations::COLUMNS,
+    syncplaceableanimations::COLUMNS,
     ts_material::COLUMNS,
 ];
+
+/// The clip columns of an interaction's table (syncplaceableanimations, synccreatureanimations), as
+/// `CSSubActionHandler::GetInteractionAnimation` 0x007A4BC0 reads the one it is handed: the Enter, pose and Exit phases'
+/// animation for the side that began the interaction and for the other (the Sync columns).
+pub struct Interaction {
+    /// The table's m2da_base id.
+    pub table: i32,
+    pub enter: fn(&dyn Data, i32) -> i32,
+    pub enter_sync: fn(&dyn Data, i32) -> i32,
+    /// Poses 1 to 3, the side that began it.
+    pub poses: [fn(&dyn Data, i32) -> i32; 3],
+    /// Poses 1 to 3, the other side.
+    pub pose_syncs: [fn(&dyn Data, i32) -> i32; 3],
+    pub exit: fn(&dyn Data, i32) -> i32,
+    pub exit_sync: fn(&dyn Data, i32) -> i32,
+}
+
+impl Interaction {
+    /// The pose phase's animation of pose `n` for a side (`sync` the side that did not begin it): the declared column
+    /// of poses 1 to 3, and for any other `n` the column the exe formats (`pose%s%d` at 0x007A4CC2, with no range check,
+    /// so a mod's table may carry it); 0 where absent (the out value set 0 at 0x007A4BFC).
+    pub fn pose(&self, tables: &dyn Data, sync: bool, n: i32, row: i32) -> i32 {
+        let declared = if sync { &self.pose_syncs } else { &self.poses };
+        match n
+            .checked_sub(1)
+            .and_then(|i| usize::try_from(i).ok())
+            .and_then(|i| declared.get(i))
+        {
+            Some(column) => column(tables, row),
+            None => {
+                let column = format!("Pose{}{n}", if sync { "Sync" } else { "" });
+                tables.m2da_int(self.table, &column, row, "").unwrap_or(0)
+            }
+        }
+    }
+}
 
 /// A column's type, as the exe's getter of it reads the cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

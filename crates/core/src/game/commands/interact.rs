@@ -22,11 +22,6 @@ use crate::math::{Quat, Vec3};
 use crate::world::World;
 use crate::world::game::Data;
 
-/// syncplaceableanimations (0x7B): a placeable partner's rows (Enter, Pose1..3, Exit, and the placement columns).
-pub const TABLE_SYNC_PLACEABLE: i32 = 123;
-/// synccreatureanimations (0x7C): a creature partner's (also the Sync columns).
-pub const TABLE_SYNC_CREATURE: i32 = 124;
-
 /// The command data's slots (`Commands::InteractStart`, `QueueInteractCommand` 0x006A3920): flag 1 skip reposition, flag 2
 /// the initiator, flag 4 play the exit.
 pub const FLAG_SKIP: usize = 1;
@@ -43,13 +38,14 @@ pub struct SyncPlacement {
 
 /// The row of table 123 for an interaction id, or none if it has no row or its Percentage is not above 0.
 pub fn sync_placement(data: &dyn Data, row: i32) -> Option<SyncPlacement> {
-    let float = |column: &str| data.m2da_float(TABLE_SYNC_PLACEABLE, column, row, "");
+    use crate::tables::syncplaceableanimations as sync;
     // `0.0 < Percentage` or false (`FCOM`, `TEST AH,0x41` at 0x005CA7FC): a NaN is no row either.
-    float("Percentage").filter(|&pct| pct > 0.0)?;
+    sync::percentage(data, row).filter(|&pct| pct > 0.0)?;
+    // The exe leaves its locals as they were where these three are absent (0x005CA860 sets none): no row is placed.
     Some(SyncPlacement {
-        angle_atk: float("AngleATK")?,
-        angle_targ: float("AngleTarg")?,
-        distance: float("Distance")?,
+        angle_atk: sync::angle_atk(data, row)?,
+        angle_targ: sync::angle_targ(data, row)?,
+        distance: sync::distance(data, row)?,
     })
 }
 
@@ -114,9 +110,9 @@ pub const EXIT: u8 = 2;
 /// The table sub-action 53 reads: 124 for a creature partner, else 123.
 pub fn table_of(partner_is_creature: bool) -> i32 {
     if partner_is_creature {
-        TABLE_SYNC_CREATURE
+        crate::tables::synccreatureanimations::ID
     } else {
-        TABLE_SYNC_PLACEABLE
+        crate::tables::syncplaceableanimations::ID
     }
 }
 
@@ -142,10 +138,23 @@ pub fn column(first: bool, phase: u8, pose: i32) -> Option<String> {
 
 /// The animation id (a row of the animation tables) of a phase's clip, 0 where the table has none: 0x007A4BC0's cell of the
 /// row and column (the table's slot +0x28, its out value set to 0 first).
+/// A table that is neither interaction table has none.
 pub fn clip_of(data: &dyn Data, table: i32, first: bool, phase: u8, id: i32, pose: i32) -> i32 {
-    column(first, phase, pose)
-        .and_then(|c| data.m2da_int(table, &c, id, ""))
-        .unwrap_or(0)
+    use crate::tables::{synccreatureanimations, syncplaceableanimations};
+    let columns = match table {
+        synccreatureanimations::ID => &synccreatureanimations::INTERACTION,
+        syncplaceableanimations::ID => &syncplaceableanimations::INTERACTION,
+        _ => return 0,
+    };
+    match (phase, first) {
+        (ENTER, true) => (columns.enter)(data, id),
+        (ENTER, false) => (columns.enter_sync)(data, id),
+        (POSE, _) => columns.pose(data, !first, pose, id),
+        (EXIT, true) => (columns.exit)(data, id),
+        (EXIT, false) => (columns.exit_sync)(data, id),
+        // A phase past Exit: the column hash 0 (0x007A4C1A) names no column.
+        _ => 0,
+    }
 }
 
 /// Every clip a row of the table may play for this side, to be made ready before the phases run.
@@ -352,7 +361,10 @@ pub fn partner_rows(world: &World, actor: u32, data: &dyn Data) -> Option<(u32, 
     }
     let (row, ..) = asks(command);
     let own_side = first_side(command.flag(FLAG_INITIATOR), true);
-    Some((partner, clips_of(data, TABLE_SYNC_CREATURE, !own_side, row)))
+    Some((
+        partner,
+        clips_of(data, crate::tables::synccreatureanimations::ID, !own_side, row),
+    ))
 }
 
 /// Where the creature is turned once it has walked.

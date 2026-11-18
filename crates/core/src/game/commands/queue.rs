@@ -28,9 +28,6 @@ use crate::world::creature::setters;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
-/// commands.gda's number among the m2da tables.
-pub(crate) const TABLE_COMMANDS: i32 = 94;
-
 /// Whether a move's own end handler calls `CCCreature::DropWalk` (0x006A2A20, the path cleared and state 0) before
 /// `EndShared`: a move to a location, through places or to an object, or a drive (`Commands::MoveToLocationEnd`
 /// 0x00746D60, `MoveToPointsEnd` 0x00746DC0, `MoveToObjectEnd` 0x00746DD0), that did not succeed (the command's +0x50, 1).
@@ -44,8 +41,8 @@ fn move_end_drops_walk(kind: i32, status: i32) -> bool {
 /// The add behaviours `CCObject::QueueCommand` (0x0073CD10) switches on, by its chain of decrements from the value
 /// (`0073ce64 MOV EAX,[ESP+0x30] / SUB EAX,0x1 / JZ 0x0073ce85` soft, `SUB EAX,0x1 / JZ 0x0073ce7f` hard, `SUB EAX,0x1 / JNZ
 /// 0x0073ce90` the attack target's, any other nothing); script.ldf names the first three `COMMAND_ADDBEHAVIOR_*` (DONTCLEAR,
-/// SOFTCLEAR, HARDCLEAR). No row of commands.gda has the fourth ([`apply_add_behaviour`]).
-pub(crate) const ADD_APPEND: i32 = 0;
+/// SOFTCLEAR, HARDCLEAR; DONTCLEAR, 0, clears nothing, as an absent cell does: [`crate::tables::commands::add_behavior`]).
+/// No row of commands.gda has the fourth ([`apply_add_behaviour`]).
 pub(crate) const ADD_SOFT_CLEAR: i32 = 1;
 pub(crate) const ADD_HARD_CLEAR: i32 = ADD_SOFT_CLEAR + 1;
 // 0x0073CD10: `0073ce38 CMP dword ptr [ESP+0x30],0x3`, the creature's test of the fourth.
@@ -60,18 +57,11 @@ pub(crate) fn queue_index(index: i32) -> usize {
     usize::from(index as u16)
 }
 
-/// commands.gda's `RespectHoldPosition` (column hash 0x60BA01ED, u8): `Command::RespectsHoldPosition` (0x007420F0) is
-/// `CRules::GetBool(0x5E, type, 0x60BA01ED)`, false with no row.
-fn respects_hold_position(tables: &dyn Data, kind: i32) -> bool {
-    tables
-        .m2da_int(TABLE_COMMANDS, "RespectHoldPosition", kind, "")
-        .is_some_and(|v| v != 0)
-}
-
 /// `CSSubActionHandler::MoveBlockedByHoldPosition` (0x007A2AE0): a creature whose effects disable movement
 /// (`GetEffectsFlags` & 1), or one in the party (+0x4F8) with a party (`GetParty` 0x006A2CC0 non-zero, the JZ at
 /// 0x007A2B2A) whose HoldPositions is set (+0xA4), whose current command is not the player's (+0x10 clear) and whose type
-/// respects hold position (commands.gda). The drive (0x007A8C20) and the move update's answer ([`filter_move_result`])
+/// respects hold position (commands.gda's RespectHoldPosition, `Command::RespectsHoldPosition`
+/// 0x007420F0). The drive (0x007A8C20) and the move update's answer ([`filter_move_result`])
 /// ask it.
 pub fn move_blocked_by_hold_position(world: &World, tables: &dyn Data, object: u32) -> bool {
     if queries::effects_flags(world, Some(tables), object) & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED
@@ -85,7 +75,7 @@ pub fn move_blocked_by_hold_position(world: &World, tables: &dyn Data, object: u
     !command.player_issued
         && membership::is_active_party_member(world, object)
         && world.party_state.hold
-        && respects_hold_position(tables, command.kind)
+        && crate::tables::commands::respect_hold_position(tables, command.kind)
 }
 
 /// `CSSubActionHandler::FilterMoveResult` (0x007A3190), at the move update's every answer (0x007A9190, 0x007A96B5,
@@ -730,8 +720,11 @@ pub(super) fn add_behaviour(world: &World, tables: &dyn Data, object: u32, kind:
         .get(object)
         .and_then(|o| o.current.as_ref())
         .is_some_and(|c| c.kind == kind);
-    let column = if same { "AddBehaviorSelf" } else { "AddBehavior" };
-    tables.m2da_int(TABLE_COMMANDS, column, kind, "").unwrap_or(ADD_APPEND)
+    if same {
+        crate::tables::commands::add_behavior_self(tables, kind)
+    } else {
+        crate::tables::commands::add_behavior(tables, kind)
+    }
 }
 
 /// `QueueCommand`'s PLAYER_COMMAND_ADDED (0x0073CD10, `0073cd57 MOV EAX,[EBP+0x10] / TEST EAX,EAX / JZ 0x0073cdd6`, the
@@ -812,7 +805,7 @@ pub(crate) struct CommandsGda;
 #[cfg(test)]
 impl crate::world::game::Data for CommandsGda {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        if table != TABLE_COMMANDS || !(0..=42).contains(&row) {
+        if table != crate::tables::commands::ID || !(0..=42).contains(&row) {
             return None;
         }
         let (add, own) = match row {

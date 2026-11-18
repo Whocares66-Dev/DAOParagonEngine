@@ -1,11 +1,9 @@
 //! The Animations table's (worksheet 0) columns the engine reads by row: `State`, `Replacement` and the name, and the
 //! fallback `CCObject::Play` takes where a creature lacks the row asked for.
 
+use crate::world::game::Data;
 use std::collections::HashMap;
 use std::sync::OnceLock;
-
-use crate::game::commands::animation::TABLE_ANIMATIONS;
-use crate::world::game::Data;
 
 /// The `State` a row has while a creature lies dying, asleep or otherwise down (the tilt's test, 0x006A7598): rows 2, 3, 250,
 /// 254, 268 to 270 and 274 (sleep) of anim_base have it.
@@ -13,7 +11,8 @@ pub const STATE_LYING: i32 = 1;
 
 /// `GdaTables::GetAnimState` (0x005CA710): the row's `State` (column 0xE991BD51), -1 where the row or the cell is missing.
 pub fn get_anim_state(data: &dyn Data, row: i32) -> i32 {
-    data.m2da_int(TABLE_ANIMATIONS, "State", row, "").unwrap_or(-1)
+    data.m2da_int(crate::tables::anim_base::ID, "State", row, "")
+        .unwrap_or(-1)
 }
 
 /// Whether a creature playing this row lies down: the tilt then allows its lying limits (0x006A7520 tests the current
@@ -24,7 +23,8 @@ pub fn is_lying(data: &dyn Data, row: i32) -> bool {
 
 /// `GdaTables::GetAnimReplacement` (0x005CA6E0): the row's `Replacement` (column 0xC47761F2), 0 where none.
 pub fn get_anim_replacement(data: &dyn Data, row: i32) -> i32 {
-    data.m2da_int(TABLE_ANIMATIONS, "Replacement", row, "").unwrap_or(0)
+    data.m2da_int(crate::tables::anim_base::ID, "Replacement", row, "")
+        .unwrap_or(0)
 }
 
 /// The characters `GdaTables::LoadAnimNames` (0x005CB4F0) trims off each `AnimName` before keeping it (`ECString::Trim`
@@ -50,7 +50,7 @@ pub fn name_or_empty(data: &dyn Data, row: i32) -> String {
 /// where the table is missing (0x005CB73A), and the null rules (0x005CB741): the cell is read through [`Data`] each
 /// time, and the install always has the table.
 pub fn get_anim_name(data: &dyn Data, row: i32) -> Option<String> {
-    let name = data.m2da_string(TABLE_ANIMATIONS, "AnimName", row, "")?;
+    let name = data.m2da_string(crate::tables::anim_base::ID, "AnimName", row, "")?;
     crate::trim(&name, &ANIM_NAME_TRIM).map(str::to_owned)
 }
 
@@ -128,32 +128,52 @@ mod tests {
     /// The Animations table (and one row of table 1) as the tests below read it.
     const ROWS: crate::test_support::Tables = crate::test_support::Tables {
         ints: &[
-            (TABLE_ANIMATIONS, "State", 250, 1),
-            (TABLE_ANIMATIONS, "State", 1, 0),
-            (TABLE_ANIMATIONS, "Replacement", 100, 110),
-            (TABLE_ANIMATIONS, "Replacement", 110, 120),
-            (TABLE_ANIMATIONS, "Replacement", 130, 0),
+            (crate::tables::anim_base::ID, "State", 250, 1),
+            (crate::tables::anim_base::ID, "State", 1, 0),
+            (crate::tables::anim_base::ID, "Replacement", 100, 110),
+            (crate::tables::anim_base::ID, "Replacement", 110, 120),
+            (crate::tables::anim_base::ID, "Replacement", 130, 0),
             (1, "Replacement", 140, 150),
-            (TABLE_ANIMATIONS, "State", 260, -1),
+            (crate::tables::anim_base::ID, "State", 260, -1),
             (1, "State", 140, 1),
-            (TABLE_ANIMATIONS, "Type", 100, crate::animation::ANIM_TYPE_LOOPS),
-            (TABLE_ANIMATIONS, "Type", 250, crate::animation::ANIM_TYPE_LOOPS),
-            (TABLE_ANIMATIONS, "Type", 252, crate::animation::ANIM_TYPE_LOOPS),
-            (TABLE_ANIMATIONS, "Type", 254, crate::animation::ANIM_TYPE_LOOPS),
+            (
+                crate::tables::anim_base::ID,
+                "Type",
+                100,
+                crate::animation::ANIM_TYPE_LOOPS,
+            ),
+            (
+                crate::tables::anim_base::ID,
+                "Type",
+                250,
+                crate::animation::ANIM_TYPE_LOOPS,
+            ),
+            (
+                crate::tables::anim_base::ID,
+                "Type",
+                252,
+                crate::animation::ANIM_TYPE_LOOPS,
+            ),
+            (
+                crate::tables::anim_base::ID,
+                "Type",
+                254,
+                crate::animation::ANIM_TYPE_LOOPS,
+            ),
         ],
         strings: &[
-            (TABLE_ANIMATIONS, "AnimName", 250, "die"),
-            (TABLE_ANIMATIONS, "AnimName", 251, " 	Die Slow 	"),
-            (TABLE_ANIMATIONS, "AnimName", 252, " 	 "),
+            (crate::tables::anim_base::ID, "AnimName", 250, "die"),
+            (crate::tables::anim_base::ID, "AnimName", 251, " 	Die Slow 	"),
+            (crate::tables::anim_base::ID, "AnimName", 252, " 	 "),
             (
-                TABLE_ANIMATIONS,
+                crate::tables::anim_base::ID,
                 "AnimName",
                 253,
                 "
 die
 ",
             ),
-            (TABLE_ANIMATIONS, "AnimName", 254, ""),
+            (crate::tables::anim_base::ID, "AnimName", 254, ""),
             (1, "AnimName", 140, "other"),
         ],
         ..crate::test_support::Tables::NONE
@@ -453,9 +473,9 @@ die
     /// has its own and row 40 none.
     const SHARED: crate::test_support::Tables = crate::test_support::Tables {
         strings: &[
-            (TABLE_ANIMATIONS, "AnimName", 10, "Pause"),
-            (TABLE_ANIMATIONS, "AnimName", 20, " pause	"),
-            (TABLE_ANIMATIONS, "AnimName", 30, "walk"),
+            (crate::tables::anim_base::ID, "AnimName", 10, "Pause"),
+            (crate::tables::anim_base::ID, "AnimName", 20, " pause	"),
+            (crate::tables::anim_base::ID, "AnimName", 30, "walk"),
         ],
         ..crate::test_support::Tables::NONE
     };
@@ -463,7 +483,8 @@ die
     /// The event's id as GetAnimationId (0x00694C40) makes it for the clip played for `row`: GetAnimId over [`SHARED`]'s rows.
     fn event_id(row: i32) -> i32 {
         let names = OnceLock::new();
-        let load = || Some([10, 20, 30, 40].map(|r| (r, SHARED.m2da_string(TABLE_ANIMATIONS, "AnimName", r, ""))));
+        let load =
+            || Some([10, 20, 30, 40].map(|r| (r, SHARED.m2da_string(crate::tables::anim_base::ID, "AnimName", r, ""))));
         get_animation_id(&SHARED, row, |name| get_anim_id(&names, load, name))
     }
 
@@ -515,7 +536,7 @@ die
     #[test]
     fn a_rows_trimmed_name_finds_the_row_back() {
         let names = OnceLock::new();
-        let load = || Some((250..254).map(|r| (r, ROWS.m2da_string(TABLE_ANIMATIONS, "AnimName", r, ""))));
+        let load = || Some((250..254).map(|r| (r, ROWS.m2da_string(crate::tables::anim_base::ID, "AnimName", r, ""))));
         assert_eq!(get_anim_id(&names, load, &name_or_empty(&ROWS, 251)), 251);
         assert_eq!(get_anim_id(&names, load, &name_or_empty(&ROWS, 250)), 250);
         assert_eq!(get_anim_id(&names, load, &name_or_empty(&ROWS, 253)), 253);

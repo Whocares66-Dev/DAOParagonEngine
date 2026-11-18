@@ -1102,12 +1102,7 @@ mod tests {
 
     /// The Animations table's names of [`TURN_ROW`] alone: [`TURN_NAME`] padded as the table gives it.
     const NAMES: crate::test_support::Tables = crate::test_support::Tables {
-        strings: &[(
-            crate::game::commands::animation::TABLE_ANIMATIONS,
-            "AnimName",
-            TURN_ROW,
-            " turnr90	",
-        )],
+        strings: &[(crate::tables::anim_base::ID, "AnimName", TURN_ROW, " turnr90	")],
         ..crate::test_support::Tables::NONE
     };
 

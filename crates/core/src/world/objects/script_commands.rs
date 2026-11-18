@@ -537,7 +537,7 @@ mod tests {
     use std::sync::Arc;
     // `CCObject::QueueJumpToLocation` (0x0073D080): a JumpToLocation built from its arguments, queued through
     // `QueueNewCommand` (0x0073D000) with player 0 and override -1.
-    use crate::game::commands::queue::{ADD_HARD_CLEAR, TABLE_COMMANDS};
+    use crate::game::commands::queue::ADD_HARD_CLEAR;
     use crate::game::commands::{CommandData, JUMP_TO_LOCATION, PLAYER_COMMAND_ADDED, WAIT};
     use crate::scripting::commands::world::tests_support::tests::{DEACTIVATE_ANIMATION, Sight};
 
@@ -765,8 +765,18 @@ mod tests {
     /// commands.gda as the test's own: the jump's row hard-clears in both columns, every other row has none.
     const JUMP_HARD_CLEARS: crate::test_support::Tables = crate::test_support::Tables {
         ints: &[
-            (TABLE_COMMANDS, "AddBehavior", JUMP_TO_LOCATION, ADD_HARD_CLEAR),
-            (TABLE_COMMANDS, "AddBehaviorSelf", JUMP_TO_LOCATION, ADD_HARD_CLEAR),
+            (
+                crate::tables::commands::ID,
+                "AddBehavior",
+                JUMP_TO_LOCATION,
+                ADD_HARD_CLEAR,
+            ),
+            (
+                crate::tables::commands::ID,
+                "AddBehaviorSelf",
+                JUMP_TO_LOCATION,
+                ADD_HARD_CLEAR,
+            ),
         ],
         ..crate::test_support::Tables::NONE
     };
