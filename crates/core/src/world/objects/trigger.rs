@@ -1,6 +1,12 @@
 //! A trigger's own fields (`CCTrigger` and the classes `CCTrigger::Create` 0x0067A690 makes): its key, its first entry,
 //! and what its class adds, a trap trigger's trap and a music-volume trigger's enter state. Only a trigger holds one
 //! ([`Object::trigger`](crate::world::state::object::Object::trigger)).
+//!
+//! The key, a trap trigger's trap and the trap class itself are the exe's shape and are read from no file here: the shipped
+//! game has none of them (lib-agent's count of the install, DAOLib dev/gff3_schema_utt.csv: the 773 `.utt` hold only Tag,
+//! TemplateResRef, EventScript, GroupId and VarTable; the 4,230 trigger instances of the 297 areas have no KeyName,
+//! AutoRemoveKey or Trap* field, and none is of type 2: 1,738 with no Type, 437 of type 3, 1,772 of type 4, 283 of type 5).
+//! They hold their constructors' values, and a save's class 2 makes a trap trigger as `CCTrigger::Create` would.
 
 use crate::world::objects::placeable::{Key, TrapChecks};
 use crate::world::state::object::Lifecycle;
