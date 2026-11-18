@@ -1597,7 +1597,7 @@ mod explore_mode_tests {
         let corpse = foe(w, area);
         w.set_dead_for_test(corpse, true);
         let bag = offering(w, area, 1, 0);
-        w.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
+        w.get_mut(corpse).unwrap().creature.corpse.body_bag = Some(bag);
         w.set_money(corpse, 10);
         corpse
     }
@@ -1616,7 +1616,7 @@ mod explore_mode_tests {
         assert_eq!(get_primary_action_kind(&w, &host, corpse), KIND_NONE);
         // No bag at all.
         w.set_money(corpse, 10);
-        w.get_mut(corpse).unwrap().state.remove("body_bag");
+        w.get_mut(corpse).unwrap().creature.corpse.body_bag = None;
         assert_eq!(get_primary_action_kind(&w, &host, corpse), KIND_NONE);
     }
 
@@ -1730,7 +1730,7 @@ mod explore_mode_tests {
         let fighter = foe(&mut w, area);
         set_follower_state(&mut w, fighter, 1);
         w.set_dead_for_test(fighter, true);
-        w.get_mut(fighter).unwrap().insert_state("body_bag", member as i32);
+        w.get_mut(fighter).unwrap().creature.corpse.body_bag = Some(member);
         assert_eq!(get_secondary_action_kind(&w, &host, fighter), KIND_INVALID);
     }
 
@@ -1768,12 +1768,12 @@ mod explore_mode_tests {
         assert_eq!(get_primary_action_kind(&w, &host, corpse), KIND_NONE);
         assert_eq!(get_secondary_action_kind(&w, &host, corpse), KIND_USE);
         // A link to a bag that is gone (no object of that id): still 8.
-        w.get_mut(corpse).unwrap().insert_state("body_bag", 0x0BAD_0002);
+        w.get_mut(corpse).unwrap().creature.corpse.body_bag = Some(0x0BAD_0002_u32);
         assert_eq!(get_secondary_action_kind(&w, &host, corpse), KIND_USE);
         // No link (-1, or none recorded): 0, not an attack or a talk.
-        w.get_mut(corpse).unwrap().insert_state("body_bag", -1);
+        w.get_mut(corpse).unwrap().creature.corpse.body_bag = None;
         assert_eq!(get_secondary_action_kind(&w, &host, corpse), KIND_NONE);
-        w.get_mut(corpse).unwrap().state.remove("body_bag");
+        w.get_mut(corpse).unwrap().creature.corpse.body_bag = None;
         assert_eq!(get_secondary_action_kind(&w, &host, corpse), KIND_NONE);
     }
 
@@ -2142,7 +2142,7 @@ mod explore_mode_tests {
             area,
             Vec3::ZERO,
         );
-        w.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
+        w.get_mut(corpse).unwrap().creature.corpse.body_bag = Some(bag);
         w.set_dead_for_test(corpse, true);
         let name = get_object_cursor_name(&mut w, &Cursors::default(), corpse, true, false);
         assert_eq!(name, CURSOR_CHEST);
@@ -2994,7 +2994,7 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let corpse = looted_corpse(&mut w, area);
-        let bag = w.get(corpse).unwrap().state["body_bag"] as u32;
+        let bag = w.get(corpse).unwrap().creature.corpse.body_bag.unwrap();
         perform(
             &mut w,
             &Cursors::default(),
@@ -3018,9 +3018,9 @@ mod explore_mode_tests {
         let corpse = looted_corpse(&mut w, area);
         for link in [None, Some(0x0BAD_0005)] {
             match link {
-                None => w.get_mut(corpse).unwrap().state.remove("body_bag"),
-                Some(l) => w.get_mut(corpse).unwrap().insert_state("body_bag", l),
-            };
+                None => w.get_mut(corpse).unwrap().creature.corpse.body_bag = None,
+                Some(l) => w.get_mut(corpse).unwrap().creature.corpse.body_bag = Some(l as u32),
+            }
             perform(
                 &mut w,
                 &Cursors::default(),

@@ -19,7 +19,7 @@ const BODY_BAG_SCRIPT: &str = "placeable_core";
 /// OBJECT_INVALID (`OR EDI, -1` at 0x006BA1DB, stored at 0x006BA3B4 by `CCCreature::CCCreature` 0x006B9ED0). Every reader
 /// of the link reads it here.
 pub(crate) fn recorded_body_bag(o: &crate::world::state::object::Object) -> u32 {
-    o.state.get("body_bag").map_or(OBJECT_INVALID, |&b| b as u32)
+    o.creature.corpse.body_bag.unwrap_or(OBJECT_INVALID)
 }
 
 /// A creature's body bag, where SpawnBodyBag left one that is still there.
@@ -123,7 +123,7 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     shimmer::add_marker(game, creature);
     let world = &mut *game.world;
     if let Some(o) = world.get_mut(creature) {
-        o.insert_state("body_bag", bag as i32);
+        o.creature.corpse.body_bag = Some(bag);
     }
     if let Some(b) = world.get_mut(bag) {
         if let Some(h) = b.placeable.as_mut() {

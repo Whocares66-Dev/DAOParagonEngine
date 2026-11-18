@@ -414,7 +414,7 @@ mod tests {
         let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
         w.get_mut(bag).unwrap().inventory.push(item);
-        w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
+        w.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
         assert!(creature_can_glow(&w, Some(&bag_tables()), c), "a bag holding an item");
         // The state tables give the bag's action: with none, the bag offers no use and the corpse does not glow.
         assert!(!creature_can_glow(&w, None, c), "no state controller");
@@ -509,7 +509,7 @@ mod tests {
         let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
         w.get_mut(bag).unwrap().inventory.push(item);
-        w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
+        w.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
         assert_eq!(
             update_hover_object(&w, Some(&bag_tables()), None, None, Some(c), false),
             Some(c),
@@ -1011,7 +1011,7 @@ mod tests {
     fn creature_with_bag(world: &mut World, flag: i32) -> (u32, u32) {
         let c = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let bag = world.add(ObjectType::Placeable, "bag", "bag", 0, Vec3::ZERO);
-        world.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
+        world.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
         crate::world::objects::placeables::set_is_body_bag(world, bag, flag);
         (c, bag)
     }
@@ -1102,7 +1102,7 @@ mod tests {
         if let Some(h) = world.get_mut(not_bag).unwrap().placeable.as_mut() {
             h.container.is_body_bag = 1;
         }
-        world.get_mut(lone).unwrap().insert_state("body_bag", not_bag as i32);
+        world.get_mut(lone).unwrap().creature.corpse.body_bag = Some(not_bag);
         assert!(!set_mouse_over(&world, lone, not_bag));
         // The bag destroyed: the recorded id names nothing.
         let _ = world.destroy(bag);

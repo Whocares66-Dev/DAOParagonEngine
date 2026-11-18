@@ -510,7 +510,7 @@ mod tests {
         w.set_dead_for_test(c, true);
         let area = w.get(c).unwrap().area;
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
+        w.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
         if let Some(h) = w.get_mut(bag).unwrap().placeable.as_mut() {
             h.container.lootable_object = Some(c);
         }
@@ -789,7 +789,7 @@ mod tests {
             let c = corpse(&mut w, 0);
             let area = w.get(c).unwrap().area;
             let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-            w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
+            w.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
             crate::world::objects::placeables::set_is_body_bag(&mut w, bag, flag);
             w.destroy(c);
             pairs.push(bag);
@@ -829,7 +829,7 @@ mod tests {
             h.container.lootable_object = Some(c);
         }
         crate::world::objects::placeables::set_is_body_bag(w, bag, 1);
-        w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
+        w.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
         bag
     }
 
@@ -885,7 +885,7 @@ mod tests {
     fn a_bag_recorded_as_invalid_is_no_bag_to_the_decay_step() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().insert_state("body_bag", -1);
+        w.get_mut(c).unwrap().creature.corpse.body_bag = None;
         w.get_mut(c).unwrap().creature.decay.dead_ms = NO_BAG_WAIT_MS - 1.0;
         decay_corpse(&mut w, c, false);
         assert!(!stepped(&w, c));
@@ -999,7 +999,7 @@ mod tests {
         if let Some(h) = w.get_mut(not_bag).unwrap().placeable.as_mut() {
             h.container.lootable_object = Some(c);
         }
-        w.get_mut(c).unwrap().insert_state("body_bag", not_bag as i32);
+        w.get_mut(c).unwrap().creature.corpse.body_bag = Some(not_bag);
         w.set_money(c, PURSE);
         decay_corpse(&mut w, c, false);
         assert!(stepped(&w, c));

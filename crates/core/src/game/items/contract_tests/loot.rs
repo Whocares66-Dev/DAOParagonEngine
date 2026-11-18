@@ -188,7 +188,7 @@ impl Scene {
     /// A corpse and the chest as its body bag linked both ways, the corpse dead as `dead` says.
     fn corpse_with_bag(&mut self, dead: bool) -> (u32, u32) {
         let (corpse, bag) = self.corpse_and_bag();
-        self.b.w.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
+        self.b.w.get_mut(corpse).unwrap().creature.corpse.body_bag = Some(bag);
         self.b.w.set_dead_for_test(corpse, dead);
         (corpse, bag)
     }
@@ -209,7 +209,7 @@ impl Scene {
         if let Some(h) = o.placeable.as_mut() {
             h.container.body_bag_appearance = appearance;
         }
-        self.b.w.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
+        self.b.w.get_mut(corpse).unwrap().creature.corpse.body_bag = Some(bag);
         (corpse, bag)
     }
 
@@ -1038,7 +1038,7 @@ fn an_emptied_coin_bags_creature_forgets_it() {
         let mut s = scene();
         let (corpse, bag) = s.emptied_bag(coin);
         s.b.with_printed(|f| crate::game::items::loot::emptied(&mut f.game, bag));
-        let link = s.b.w.get(corpse).unwrap().state.get("body_bag").copied();
+        let link = s.b.w.get(corpse).unwrap().creature.corpse.body_bag.map(|o| o as i32);
         assert_eq!(link, (!coin).then_some(bag as i32), "coin {coin}");
     }
 }
@@ -1081,11 +1081,11 @@ fn a_creature_has_a_lootable_body_bag_while_dead_with_loot() {
     );
     assert_eq!(s.lootable(bag), None, "no creature");
     let hero = s.hero;
-    s.b.w.get_mut(corpse).unwrap().insert_state("body_bag", hero as i32);
+    s.b.w.get_mut(corpse).unwrap().creature.corpse.body_bag = Some(hero);
     assert_eq!(s.lootable(corpse), None, "a creature recorded as the bag");
-    s.b.w.get_mut(corpse).unwrap().state.remove("body_bag");
+    s.b.w.get_mut(corpse).unwrap().creature.corpse.body_bag = None;
     assert_eq!(s.lootable(corpse), None, "no bag recorded");
-    s.b.w.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
+    s.b.w.get_mut(corpse).unwrap().creature.corpse.body_bag = Some(bag);
     s.b.w.destroy(bag);
     assert_eq!(s.lootable(corpse), None, "the bag gone");
     // Through a fill and a take-all: the bag while it holds the loot, none once emptied.

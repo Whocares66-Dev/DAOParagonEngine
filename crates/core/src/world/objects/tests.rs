@@ -464,7 +464,7 @@ fn a_creature_destroyed_takes_its_body_bag() {
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-    world.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
+    world.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
     crate::world::objects::placeables::set_is_body_bag(&mut world, bag, 1);
     world.destroy(c);
     assert!(world.get(bag).is_none());
@@ -531,7 +531,7 @@ fn creature_destructor_0x006bafe0_leaves_a_bag_that_is_no_longer_a_body_bag() {
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-    world.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
+    world.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
     crate::world::objects::placeables::set_is_body_bag(&mut world, bag, 0);
     world.destroy(c);
     assert!(world.get(bag).is_some());

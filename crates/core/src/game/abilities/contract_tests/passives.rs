@@ -552,7 +552,7 @@ fn a_lootable_corpses_unequip_still_moves_the_passives() {
     let bag = placeable(&mut w, area);
     let loot = item(&mut w, "loot", MELEE);
     w.set_dead_for_test(cr, true);
-    w.get_mut(cr).unwrap().insert_state("body_bag", bag as i32);
+    w.get_mut(cr).unwrap().creature.corpse.body_bag = Some(bag);
     rule(&mut w, |f| {
         crate::game::items::inventory::put_in(&mut f.game, bag, loot)
     });

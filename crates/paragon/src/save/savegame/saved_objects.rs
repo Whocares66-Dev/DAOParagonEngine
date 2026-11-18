@@ -249,7 +249,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         // (CALL 0x00632880 at 0x006BEC1B, CALL 0x00632950 at 0x006BEC55, CALL 0x00632A20 at 0x006BEC89), after this borrow.
         // The corpse's bag (+0x790) and clock (+0xC88, TimeSinceDeath), which the decay tick goes on adding to.
         if let Some(bag) = c.body_bag_id {
-            o.insert_state("body_bag", bag as i32);
+            o.creature.corpse.body_bag = Some(bag);
         }
         o.creature.decay.dead_ms = f64::from(c.time_since_death.max(0));
         // ItemsScaled (+0xCC4), as the creature's load 0x006BEDE5 restores it (DAOLib dev/ITEMS.md).

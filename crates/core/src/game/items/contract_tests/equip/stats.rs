@@ -294,7 +294,7 @@ fn an_unequip_clears_the_appearance_slot_unless_a_lootable_corpse() {
     assert_eq!(look(&b), NO_BASE_ITEM);
     assert!(b.equip(c, sword, MAIN, ACTIVE));
     b.w.set_dead_for_test(c, true);
-    b.w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
+    b.w.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
     let loot = b.loose("sword");
     b.with(|f| crate::game::items::inventory::put_in(&mut f.game, bag, loot));
     assert!(b.unequip(c, sword));
@@ -329,7 +329,7 @@ fn an_unequip_sheathes_a_drawn_weapon_unless_a_lootable_corpse() {
     assert!(b.equip(c, sword, MAIN, ACTIVE));
     draw(&mut b);
     b.w.set_dead_for_test(c, true);
-    b.w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
+    b.w.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
     let loot = b.loose("sword");
     b.with(|f| crate::game::items::inventory::put_in(&mut f.game, bag, loot));
     assert!(b.unequip(c, sword));

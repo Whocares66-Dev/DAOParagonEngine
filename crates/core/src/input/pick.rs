@@ -979,7 +979,7 @@ mod tests {
     fn with_bag(w: &mut World, c: u32, flag: i32) -> u32 {
         let bag = w.add(ObjectType::Placeable, "bag", "bag", 0, crate::math::Vec3::ZERO);
         crate::world::objects::placeables::set_is_body_bag(w, bag, flag);
-        w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
+        w.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
         bag
     }
 

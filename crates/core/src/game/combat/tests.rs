@@ -1481,7 +1481,7 @@ fn get_creature_body_bag_0x0065f3d0_answers_none_for_an_object_not_a_creature() 
     assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(bag)]), [O(OBJECT_INVALID)]);
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().insert_state("body_bag", bag as i32);
+    w.get_mut(p).unwrap().creature.corpse.body_bag = Some(bag);
     assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(p)]), [O(OBJECT_INVALID)]);
 }
 
@@ -1526,7 +1526,7 @@ fn get_creature_body_bag_0x0065f3d0_pushes_one_object() {
 /// SpawnBodyBag (0x006A91E0) with `force` (0 or 1) on `c`, then the bag the creature records (+0x790), stored or not.
 fn spawn(w: &mut World, c: u32, force: i32) -> Option<u32> {
     call(w, c, SPAWN_BODY_BAG, &[O(c), I(force)]);
-    w.get(c).unwrap().state.get("body_bag").map(|&b| b as u32)
+    w.get(c).unwrap().creature.corpse.body_bag
 }
 
 /// The body bags in the world.
@@ -1607,7 +1607,7 @@ fn spawn_one_argument(w: &mut World, c: u32, under: Value) -> Vec<Value> {
 }
 
 fn body_bag_of(w: &World, c: u32) -> Option<u32> {
-    w.get(c).unwrap().state.get("body_bag").map(|&b| b as u32)
+    w.get(c).unwrap().creature.corpse.body_bag
 }
 
 /// 0x0065E3D1 `CMP argc,1 / JLE`: with one argument bForce is not popped and stays 0 (0x0065E3B5). The cell under the object

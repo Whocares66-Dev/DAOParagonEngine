@@ -814,7 +814,7 @@ mod tests {
             area,
             Vec3::new(1.0, 2.0, 0.0).core(),
         );
-        world.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
+        world.get_mut(corpse).unwrap().creature.corpse.body_bag = Some(bag);
         world.get_mut(corpse).unwrap().creature.decay.dead_ms = 45_000.0;
         if let Some(h) = world.get_mut(bag).unwrap().placeable.as_mut() {
             h.container.lootable_object = Some(corpse);
@@ -861,7 +861,7 @@ mod tests {
             savegame::saved_objects::apply_placeable(&mut f, bag, &placeable);
         }
         let c = fresh.get(corpse).unwrap();
-        assert_eq!(c.state.get("body_bag"), Some(&(bag as i32)));
+        assert_eq!(c.creature.corpse.body_bag, Some(bag));
         assert_eq!(c.creature.decay.dead_ms, 45_000.0);
         assert_eq!(
             fresh
@@ -1150,7 +1150,7 @@ mod tests {
     fn save_to_struct_0x006b2470_writes_the_body_bag_and_time_since_death() {
         let saved = written(|w, c| {
             let o = w.get_mut(c).unwrap();
-            o.insert_state("body_bag", 42);
+            o.creature.corpse.body_bag = Some(42_u32);
             o.creature.decay.dead_ms = 1500.0;
         });
         assert_eq!((saved.body_bag_id, saved.time_since_death), (Some(42), 1500));
