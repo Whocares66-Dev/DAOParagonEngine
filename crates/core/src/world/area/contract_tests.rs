@@ -388,14 +388,14 @@ fn do_area_transition_answers_by_the_tag_and_drops_the_area_the_party_is_in() {
     let (mut w, hero, _, _) = two_areas();
     let go = |w: &mut World, tag: &str| call(w, hero, DO_AREA_TRANSITION, &[text(tag), text("wp")]);
     assert_eq!(go(&mut w, "nowhere"), [Value::Int(0)]);
-    assert_eq!(w.area_transition, None);
+    assert_eq!(w.transition_asked(), None);
     assert_eq!(go(&mut w, "a"), [Value::Int(1)]);
     assert!(
         crate::world::transition::is_current_area(Some("a"), "a"),
         "the load drops it"
     );
     assert_eq!(go(&mut w, "b"), [Value::Int(1)]);
-    assert_eq!(w.area_transition, Some(("b".into(), "wp".into())));
+    assert_eq!(w.transition_asked(), Some(("b".into(), "wp".into())));
 }
 
 // Part B, the objects placed in an area (areas-sheets.md, "Candidate contract properties (half B)"): the triggers' enter
@@ -468,4 +468,111 @@ fn a_placed_object_hears_spawn_at_its_first_entry_alone_and_never_when_restored(
         script_moves(&mut w, restored, a);
         assert_eq!(spawns(&mut w, restored), 0, "{kind:?}: restored from a save");
     }
+}
+
+/// A module whose list "l" holds the areas "a" and "b", in that order, nothing of it built.
+fn list_of_two() -> World {
+    let mut w = World::default();
+    let entries = [("a", "l"), ("b", "l")];
+    w.list_order = crate::world::transition::ListOrder(
+        entries
+            .iter()
+            .map(|(a, l)| crate::world::transition::ListEntry::read(a, l, None))
+            .collect(),
+    );
+    w.set_area_lists(entries.iter().map(|(a, l)| (a.to_string(), l.to_string())));
+    w.take_due_for_test();
+    w
+}
+
+/// What one area's read makes, in `CCArea::ReadFromSave`'s order (0x006882C0): a waypoint and a trigger entering as
+/// they are read (the trigger's SetLocation with its SPAWN), a placeable and a creature made to wait; the restored ones
+/// marked spawned. Answers the area and its (waypoint, trigger, placeable, creature).
+fn read_area(w: &mut World, tag: &str, restored: bool) -> (u32, [u32; 4]) {
+    let area = crate::world::area::add_area_object(w, None, tag, "", Default::default(), None);
+    let waypoint = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::new(4.0, 0.0, 0.0));
+    let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::new(3.0, 0.0, 0.0));
+    let placeable = w.add_waiting(None, ObjectType::Placeable, "p", "p", area, Vec3::new(2.0, 0.0, 0.0));
+    let creature = w.add_waiting(None, ObjectType::Creature, "c", "c", area, Vec3::new(1.0, 0.0, 0.0));
+    for id in [trigger, placeable, creature] {
+        w.get_mut(id).unwrap().disabled_events.clear();
+        if restored {
+            w.mark_spawned(id);
+        }
+    }
+    w.add_to_area(trigger);
+    (area, [waypoint, trigger, placeable, creature])
+}
+
+/// Property 10 (`CSAreaList::LoadAreas` 0x006FABB0, `CCArea::ReadFromSave` 0x006882C0, `CCArea::AddWaitingObjects`
+/// 0x0067F420 from `GameModeLoading::IsAnyObjectLoading` 0x006C6EE0, the add-to-areas 0x006B6BC0, 0x00750B10, 0x0079B6B0):
+/// a list's load builds every area of it in the list's order, the one arrived in in its turn; waypoints and triggers enter
+/// as read, and only once every area is read do each area's placeables, then its creatures, enter, area after area; each
+/// hears SPAWN at that first entry, and none when restored from a save. Exact.
+#[test]
+fn a_lists_load_builds_every_area_and_its_placeables_then_creatures_enter_after_the_whole_list_is_read() {
+    let mut w = list_of_two();
+    assert_eq!(
+        crate::world::transition::areas_to_build(&w, "b"),
+        ["a", "b"],
+        "the arrival in its turn"
+    );
+    let (a, [wp_a, t_a, p_a, c_a]) = read_area(&mut w, "a", false);
+    let (b, [_, t_b, p_b, c_b]) = read_area(&mut w, "b", false);
+    assert!(
+        !w.area_lists(a).unwrap().statics().contains(&p_a) && w.mobile_objects(a).is_empty(),
+        "made, waiting"
+    );
+    w.enter_waiting_objects(&[a, b]);
+    assert_eq!(
+        w.area_lists(a).unwrap().statics(),
+        [wp_a, t_a, p_a],
+        "read order, then the waiting"
+    );
+    assert_eq!(w.mobile_objects(b), [c_b]);
+    let spawns: Vec<u32> = std::iter::from_fn(|| w.next_due_to())
+        .filter(|(_, q)| q.event.kind == crate::scripting::events::SPAWN)
+        .map(|(to, _)| to)
+        .collect();
+    assert_eq!(spawns, [t_a, t_b, p_a, c_a, p_b, c_b]);
+
+    let mut w = list_of_two();
+    let (a, _) = read_area(&mut w, "a", true);
+    w.enter_waiting_objects(&[a]);
+    let spawned = std::iter::from_fn(|| w.next_due_to()).any(|(_, q)| q.event.kind == crate::scripting::events::SPAWN);
+    assert!(!spawned, "restored from a save: no SPAWN");
+}
+
+/// Property 8 (`CCModule::DropAreaList` 0x005FE140, `CSAreaList::~CSAreaList` 0x006FBEE0, `CCArea::DestroyContents`
+/// 0x00684760, `CSAreaList::LoadAreas` 0x006FABB0 with the save tree's id 0x006FACD1): a list left is destroyed, every
+/// object of its areas but the party's travelling members, with no event to any; an event still queued for one of their
+/// ids stays queued, and the area built again under its saved id is found by it. Exact.
+#[test]
+fn a_list_left_is_destroyed_without_events_and_comes_back_under_its_ids() {
+    let (mut w, hero, a, _) = two_areas();
+    let other = w.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
+    let mut held = EventData::new(1001);
+    held.target = other;
+    let at = w.now;
+    w.queue_delayed(crate::scripting::events::Queued {
+        at,
+        event: held,
+        script: None,
+    });
+    let before = w.queue_len();
+    let gone = crate::world::transition::drop_area_list(&mut w, &[a]);
+    assert!(gone.contains(&other) && !gone.contains(&hero), "the party travels on");
+    assert!(w.get(other).is_none() && w.get(a).is_none());
+    assert_eq!(w.queue_len(), before, "no event raised, the waiting one kept");
+    let back = crate::world::area::add_area_object(&mut w, Some(a), "a", "", Default::default(), None);
+    assert_eq!(back, a, "the area under the id the save tree kept");
+    let again = w.add_waiting(Some(other), ObjectType::Creature, "o", "o", back, Vec3::ZERO);
+    assert_eq!(again, other);
+    w.enter_waiting_objects(&[back]);
+    assert!(
+        w.pending_events()
+            .iter()
+            .any(|(to, q)| *to == other && q.event.kind == 1001),
+        "the queued event reaches the object of that id"
+    );
 }

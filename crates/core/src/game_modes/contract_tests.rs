@@ -113,7 +113,7 @@ fn a_mode_the_host_asks_for_is_entered_by_the_next_update() {
 
     let mut w = World::default();
     due_events(&mut w);
-    w.ask_loading(crate::gui::mode_effects::LoadKind::GameLoad as i32);
+    w.ask_game_load();
     stands(&mut w, GameMode::Explore, "a load asked for");
     update_enters(&mut w, 1.0, GameMode::Loading, "a load asked for");
     w.set_game_mode(GameMode::Explore, true);
@@ -820,7 +820,6 @@ fn an_arrivals_area_sees_its_load_event_then_the_pools_creatures_then_its_post_l
 /// the queue's oldest, else the base request): only after the post-load event is a mode other than Loading entered, by
 /// the controller's next update: what was queued meanwhile first, else Explore.
 #[test]
-#[ignore = "closed by the reshape: the area's load steps are the loading mode's own in core (step 1 files Explore forced, step 8 finishes the mode); today the host leaves the loading mode by its own call once the steps' events have run"]
 fn after_the_post_load_event_the_next_update_enters_what_was_queued_else_explore() {
     for queued in [None, Some(GameMode::Movie)] {
         let (mut w, area) = arrival(AREA_TRANSITION);
@@ -834,7 +833,14 @@ fn after_the_post_load_event_the_next_update_enters_what_was_queued_else_explore
             GameMode::Loading,
             "not before the post-load event"
         );
+        w.update_loading_mode();
+        assert_eq!(
+            w.game_mode_controller.mode(),
+            GameMode::Loading,
+            "the steps' events still queued"
+        );
         dispatch_budgeted(&mut w, &mut NoScripts, None);
+        w.update_loading_mode();
         w.tick(2.0);
         assert_eq!(w.game_mode_controller.mode(), queued.unwrap_or(GameMode::Explore));
     }
@@ -948,4 +954,92 @@ fn the_frames_clock_advances_before_the_switch() {
     assert_eq!(w.now, 2.0, "the frame that entered the cut advanced first");
     w.tick(3.0);
     assert_eq!(w.now, 2.0, "held from then");
+}
+
+/// The loads, part 7's rows for `begin_loading` (`CCModule::ForScript_DoAreaTransition` 0x00600A40, `SetGameMode`
+/// 0x006414A0, `TakeRequest` 0x00640C60): an area transition asked during a conversation changes nothing in the call and
+/// waits for the conversation's end; the controller's next update then enters the loading mode with the transition's
+/// arrival, and the mode's update names the transition's routine. Exact.
+#[test]
+fn a_load_asked_during_a_conversation_waits_for_its_end() {
+    use crate::game_modes::game_mode_loading::{ArrivalPoint, LoadRoutine};
+    let mut w = World::default();
+    w.ask_conversation(crate::gui::ConversationRequest {
+        owner: OBJECT_INVALID,
+        other: OBJECT_INVALID,
+        tag: String::new(),
+        file: "talk".into(),
+        forced: true,
+    });
+    w.tick(1.0);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Dialog);
+    w.ask_area_transition("far", "wp", 7);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Dialog, "asked, not taken");
+    w.tick(2.0);
+    assert_eq!(
+        w.game_mode_controller.mode(),
+        GameMode::Dialog,
+        "the conversation takes none"
+    );
+    assert_eq!(w.loading_routine(), None);
+    assert!(w.mark_dialogue_finished());
+    w.tick(3.0);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
+    let arrival = ArrivalPoint {
+        area: "far".into(),
+        waypoint: "wp".into(),
+        caller: 7,
+    };
+    assert_eq!(w.loading_routine(), Some(LoadRoutine::AreaTransition(arrival)));
+}
+
+/// `SetGameMode` (0x006414A0, the loop 0x00641534 to 0x006415A7): a transition asked while another waits on the queue
+/// replaces it in its place, so only the newer is carried out. Exact.
+#[test]
+fn a_transition_asked_while_another_waits_replaces_it() {
+    let mut w = World::default();
+    w.set_game_mode(GameMode::Movie, false);
+    w.ask_area_transition("first", "wp", OBJECT_INVALID);
+    w.ask_area_transition("second", "wp", OBJECT_INVALID);
+    let modes: Vec<GameMode> = w.game_mode_controller.requests().iter().map(|r| r.mode).collect();
+    assert_eq!(modes, [GameMode::Movie, GameMode::Loading]);
+    assert_eq!(w.transition_asked(), Some(("second".into(), "wp".into())));
+}
+
+/// `GameModeLoading::Update` (0x006C9680, its switch on the kind) and `AcceptData` (0x006C6D90): each load's request,
+/// taken, has the mode run its own routine (a saved game's load, a save's worker, a transition), the area's load steps
+/// after; and a frame in the loading mode delivers no queued event before those steps (their own drains, 0x006C8EF0).
+/// Exact.
+#[test]
+fn the_loading_mode_runs_the_routine_of_the_load_it_took_and_drains_only_at_its_area_steps() {
+    use crate::game_modes::game_mode_loading::LoadRoutine;
+    let mut w = World::default();
+    w.ask_game_load();
+    w.tick(1.0);
+    assert_eq!(w.loading_routine(), Some(LoadRoutine::GameLoad));
+    assert!(w.save_marks.loaded_from_save());
+    let mut waiting = EventData::new(1001);
+    waiting.target = w.module();
+    let at = w.now;
+    w.queue_delayed(Queued {
+        at,
+        event: waiting,
+        script: None,
+    });
+    dispatch_budgeted(&mut w, &mut NoScripts, None);
+    assert!(w.has_queued(1001), "nothing drained before the area steps");
+    w.begin_area_load_steps();
+    assert_eq!(w.loading_routine(), Some(LoadRoutine::AreaLoadSteps));
+    dispatch_budgeted(&mut w, &mut NoScripts, None);
+    assert!(!w.has_queued(1001), "the area steps drain");
+
+    let mut w = World::default();
+    w.ask_save(crate::save::ask::SaveAsked {
+        kind: crate::save::ask::SaveKind::Manual,
+        slot: 1,
+        description: String::new(),
+    });
+    w.tick(1.0);
+    assert_eq!(w.loading_routine(), Some(LoadRoutine::Save));
+    assert!(w.save_worker_mut().is_some());
 }

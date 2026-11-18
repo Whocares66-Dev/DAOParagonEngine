@@ -9,14 +9,18 @@ use crate::gui::tree::{Hud, HudCall, IN_GAME, Invoke, Tree};
 use crate::gui::{GameMode, Interface, Popup};
 use crate::world::World;
 
-/// A world in `mode`, switched to it at once.
+/// A frame's host that asks nothing of the app: the switch alone.
+struct NoHost;
+impl crate::game_modes::game_mode_controller::FrameHost for NoHost {}
+
+/// A world in `mode`, its request taken by the controller's update as the frame takes it.
 fn world_in(mode: GameMode) -> World {
     let mut w = World::default();
     w.set_game_mode(GameMode::Explore, true);
-    w.switch_mode_now();
+    w.update_game_mode(&mut NoHost);
     if mode != GameMode::Explore {
         w.set_game_mode(mode, true);
-        w.switch_mode_now();
+        w.update_game_mode(&mut NoHost);
     }
     w
 }

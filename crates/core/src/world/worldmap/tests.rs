@@ -491,7 +491,7 @@ fn a_journey_runs_without_the_movie() {
     w.world_map_start_travelling("ran270ar", "start", None);
     travel(&mut t, &mut w, &mut poll, &mut Vec::new());
     assert_eq!(
-        w.area_transition,
+        w.transition_asked(),
         Some(("ran270ar".to_owned(), "start".to_owned())),
         "the encounter's leg"
     );

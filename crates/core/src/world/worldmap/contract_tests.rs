@@ -441,7 +441,7 @@ fn the_pre_transition_goes_to_the_encounter_or_runs_the_modules_pretransition() 
     w.world_map_start_travelling("ran270ar", "start", None);
     w.take_raised_now();
     assert!(w.world_map_pre_transition());
-    assert_eq!(w.area_transition, Some(("ran270ar".to_owned(), "start".to_owned())));
+    assert_eq!(w.transition_asked(), Some(("ran270ar".to_owned(), "start".to_owned())));
     assert!(w.take_raised_now().is_empty(), "no event on the way to an encounter");
     assert!(w.world_map.transition_begun());
 
@@ -461,7 +461,7 @@ fn the_pre_transition_goes_to_the_encounter_or_runs_the_modules_pretransition() 
     let (to, e) = &raised[0];
     assert_eq!((*to, e.kind, e.target), (w.module(), PRE_TRANSITION, w.module()));
     assert!(e.ints.is_empty() && e.strings.is_empty() && e.objects.is_empty());
-    assert_eq!(w.area_transition, None);
+    assert_eq!(w.transition_asked(), None);
 }
 
 /// Property 7: an encounter's transition the module refuses (an area it has not) completes the encounter at once: the
@@ -473,7 +473,7 @@ fn a_refused_encounter_goes_on_to_the_destination() {
     w.world_map_start_travelling("not_an_area", "start", None);
     assert!(w.world_map_pre_transition());
     assert_eq!(w.world_map.travel_state(), TravelState::ToDestination);
-    assert_eq!(w.area_transition, None);
+    assert_eq!(w.transition_asked(), None);
 }
 
 /// Property 7: given an area load whose screen is the world map, after a pre-transition and before the close, the

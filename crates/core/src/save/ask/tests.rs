@@ -275,7 +275,7 @@ fn a_load_behind_a_shut_gate_does_nothing_at_all() {
     loading.interface.loading_kind = crate::gui::mode_effects::LoadKind::GameLoad as i32;
     let saving = world_in(Setting::SaveUnderWay);
     let mut travelling = World::default();
-    travelling.area_transition = Some(("a".into(), "b".into()));
+    travelling.ask_area_transition("a", "b", crate::scripting::value::OBJECT_INVALID);
     for (case, w) in [
         ("loading", loading),
         ("saving", saving),

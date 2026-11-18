@@ -4,7 +4,6 @@
 use crate::gui::GameMode;
 use crate::math::Vec3;
 use crate::save::ask::{SaveKind, ask_for_save, module_presave_event};
-use crate::save::worker::SaveWorker;
 use crate::scripting::events::{EventData, Queued};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -60,9 +59,10 @@ fn a_save_is_refused_by_the_gate_and_the_modes_word_or_dropped_after_presave() {
     let asked = ask_for_save(&mut w, SaveKind::Auto.number(), -1, 1, String::new()).expect("begun");
     assert!(module_presave_event(&w).is_some(), "PRESAVE is raised at the ask");
     w.set_game_mode(GameMode::Combat, false);
-    w.switch_mode_now();
-    assert!(SaveWorker::begin(&mut w, asked).is_none(), "dropped over combat");
-    assert_ne!(w.game_mode_controller.mode(), GameMode::Loading);
+    w.ask_save(asked);
+    w.tick(1.0);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Combat, "dropped over combat");
+    assert!(!w.save_asked() && w.save_worker_mut().is_none());
     assert!(!w.save_marks.writing());
 }
 
@@ -82,8 +82,15 @@ fn presave_comes_from_the_controlled_creature_before_the_save_begins() {
         GameMode::Explore,
         "PRESAVE runs before the mode"
     );
-    assert!(SaveWorker::begin(&mut w, asked).is_some());
+    w.ask_save(asked);
+    assert_eq!(
+        w.game_mode_controller.mode(),
+        GameMode::Explore,
+        "asked, not taken in the call"
+    );
+    w.tick(1.0);
     assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
+    assert!(w.save_worker_mut().is_some());
 }
 
 /// 3. A save is written once, in the loading mode with the save marked as being written, after the key frame's wait; then
@@ -93,27 +100,32 @@ fn a_save_is_written_once_in_the_loading_mode_and_hands_the_game_back() {
     let mut w = World::default();
     w.switch_mode_at_once(GameMode::Explore, true);
     let asked = ask_for_save(&mut w, SaveKind::Quick.number(), -1, 1, String::new()).expect("begun");
-    let mut worker = SaveWorker::begin(&mut w, asked).expect("taken");
+    w.ask_save(asked);
+    w.tick(1.0);
+    assert!(w.save_worker_mut().is_some(), "taken");
     assert!(w.save_marks.writing());
     assert_eq!(
         w.interface.loading_kind,
         crate::gui::mode_effects::LoadKind::Save as i32
     );
     let frames = [0.25, 0.25, 0.25, 0.25];
-    let written: Vec<bool> = frames.iter().map(|&s| worker.update(s, false)).collect();
+    let written: Vec<bool> = frames
+        .iter()
+        .map(|&s| w.save_worker_mut().expect("the worker").update(s, false))
+        .collect();
     assert_eq!(written, [false, false, true, false]);
     assert_eq!(
         w.game_mode_controller.mode(),
         GameMode::Loading,
         "nothing hands the game back before the write"
     );
-    worker.finish(&mut w);
+    w.finish_save();
     assert_eq!(
         w.game_mode_controller.mode(),
         GameMode::Loading,
         "finished; the next update leaves it"
     );
-    w.tick(1.0);
+    w.tick(2.0);
     assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
     assert!(!w.save_marks.writing());
 }
@@ -162,18 +174,21 @@ fn each_kind_of_save_goes_to_its_slot_and_folder() {
 fn commands_are_written_only_by_a_save_and_read_only_by_a_saved_games_load() {
     let mut w = World::default();
     let asked = ask_for_save(&mut w, SaveKind::Manual.number(), 1, 1, String::new()).expect("begun");
-    let worker = SaveWorker::begin(&mut w, asked).expect("taken");
+    w.ask_save(asked);
+    w.tick(1.0);
     assert!(w.save_marks.writing() && !w.save_marks.loaded_from_save());
-    worker.finish(&mut w);
+    w.finish_save();
     assert!(!w.save_marks.writing());
 
     let mut w = World::default();
     w.hold_for_game_load(Vec::new(), OBJECT_INVALID);
-    w.begin_game_load();
+    w.ask_game_load();
+    w.tick(1.0);
     assert!(w.save_marks.loaded_from_save() && !w.save_marks.writing());
     w.mark_loading_finished();
     assert!(w.save_marks.loaded_from_save(), "kept through the play after the load");
-    w.ask_loading(crate::gui::mode_effects::LoadKind::AreaTransition as i32);
+    w.ask_area_transition("a", "w", OBJECT_INVALID);
+    w.tick(2.0);
     assert!(!w.save_marks.loaded_from_save(), "a transition's begin clears it");
 }
 
@@ -202,7 +217,8 @@ fn loaded(saved: &[(u32, i32)], selected: impl FnOnce(&mut World, u32) -> u32) -
     let selected = selected(&mut w, area);
     w.hold_for_game_load(events, selected);
     w.truncate_queue(0);
-    w.begin_game_load();
+    w.ask_game_load();
+    w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
     (w, area)
 }
 

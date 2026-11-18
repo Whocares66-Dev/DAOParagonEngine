@@ -1121,6 +1121,7 @@ fn autosave_0x00660b20_is_taken_in_every_mode_away_from_a_load() {
         do_auto_save(&mut world, vec![]);
         assert!(crate::gui::interface_queues::take_autosave(&mut world), "mode {mode:?}");
     }
+    let mut world = World::default();
     world.begin_loading(7);
     do_auto_save(&mut world, vec![]);
     assert!(crate::gui::interface_queues::take_autosave(&mut world));
@@ -1267,12 +1268,8 @@ fn showdeathscreen_0x00660d60_files_the_dead_mode_unforced() {
         show_death_screen(&mut world, vec![int(v)]).unwrap();
         let ui = &world.game_mode_controller;
         assert_eq!(
-            (
-                ui.base_request_mode(),
-                ui.base_request_force(),
-                ui.base_request_pending()
-            ),
-            (GameMode::Dead, false, true),
+            (ui.base_request_mode(), ui.base_request_force()),
+            (GameMode::Dead, false),
             "bCaptured {v}"
         );
         assert_eq!(ui.mode(), GameMode::Explore);
@@ -1288,7 +1285,10 @@ fn showdeathscreen_0x00660d60_a_failed_pop_fails_and_changes_nothing() {
         world.interface.captured_on_death = true;
         assert!(show_death_screen(&mut world, pushed).is_err());
         assert!(world.interface.captured_on_death);
-        assert!(!world.game_mode_controller.base_request_pending() && world.game_mode_controller.requests().is_empty());
+        assert!(
+            world.game_mode_controller.base_request_mode() == GameMode::Explore
+                && world.game_mode_controller.requests().is_empty()
+        );
     }
 }
 
@@ -1344,7 +1344,7 @@ fn autosave_0x00660b20_is_refused_around_a_load() {
         );
     }
     world.switch_mode_at_once(GameMode::Explore, true);
-    world.area_transition = Some(("a".into(), "w".into()));
+    world.ask_area_transition("a", "w", crate::scripting::value::OBJECT_INVALID);
     do_auto_save(&mut world, vec![]);
     assert!(!crate::gui::interface_queues::take_autosave(&mut world));
 }
@@ -1821,10 +1821,14 @@ fn a_request_made_in_a_cutscene_waits_for_its_end() {
     told(&mut world);
     world.switch_mode_at_once(GameMode::Explore, true);
     assert_eq!(told(&mut world), [(change, GameMode::Combat, vec![GameMode::Cutscene])]);
-    // A host's load is made at once, and what waited goes with it.
+    // A load asked during a cut waits for its end like any request, and what waited with it goes once it is entered.
     world.switch_mode_at_once(GameMode::Cutscene, true);
-    world.switch_mode_at_once(GameMode::Dialog, true);
-    world.begin_loading(7);
+    world.ask_area_transition("a", "w", crate::scripting::value::OBJECT_INVALID);
+    world.set_game_mode(GameMode::Movie, false);
+    world.update_game_mode(&mut Conversations::default());
+    assert_eq!(world.game_mode_controller.mode(), GameMode::Cutscene);
+    assert!(world.mark_cutscene_finished());
+    world.update_game_mode(&mut Conversations::default());
     assert_eq!(world.game_mode_controller.mode(), GameMode::Loading);
     assert!(world.game_mode_controller.requests().is_empty() && !world.world_held());
 }
@@ -1889,6 +1893,7 @@ fn the_area_load_steps_keep_the_screen_the_load_chose() {
     assert!(world.interface.loading_world_map_asked);
     world.begin_area_load_steps();
     assert!(world.interface.loading_world_map_asked, "kind 6 leaves the screen");
+    world.mark_loading_finished();
     world.begin_loading(crate::gui::mode_effects::LoadKind::GameLoad as i32);
     assert!(!world.interface.loading_world_map_asked);
     world.begin_area_load_steps();
@@ -1935,9 +1940,9 @@ fn can_save_or_load_0x006cb740_finds_a_loading_request_behind_others() {
 #[test]
 fn can_save_or_load_0x006cb740_is_shut_by_an_area_transition_asked_for() {
     let mut world = World::default();
-    world.area_transition = Some(("a".into(), "w".into()));
+    world.ask_area_transition("a", "w", crate::scripting::value::OBJECT_INVALID);
     assert!(!crate::gui::may_autosave(&world));
-    world.area_transition = None;
+    world.game_mode_controller.clear_requests();
     assert!(crate::gui::may_autosave(&world));
 }
 
@@ -7877,10 +7882,9 @@ fn set_game_mode_0x006414a0_files_a_base_mode_in_the_base_slot_replacing_the_las
     assert_eq!(
         (
             w.game_mode_controller.base_request_mode(),
-            w.game_mode_controller.base_request_force(),
-            w.game_mode_controller.base_request_pending()
+            w.game_mode_controller.base_request_force()
         ),
-        (GameMode::Dead, false, true)
+        (GameMode::Dead, false)
     );
     assert!(w.game_mode_controller.requests().is_empty());
     w.tick(1.0);
@@ -7932,14 +7936,12 @@ fn set_game_mode_0x006414a0_puts_a_stack_mode_on_the_stack_leaving_the_base_slot
     let base = (
         w.game_mode_controller.base_request_mode(),
         w.game_mode_controller.base_request_force(),
-        w.game_mode_controller.base_request_pending(),
     );
     w.set_game_mode(GameMode::PartyPicker, true);
     assert_eq!(
         (
             w.game_mode_controller.base_request_mode(),
             w.game_mode_controller.base_request_force(),
-            w.game_mode_controller.base_request_pending()
         ),
         base
     );

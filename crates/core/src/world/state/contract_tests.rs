@@ -346,7 +346,7 @@ fn a_drain_out_of_time_delivers_one_event_a_frame_unless_loading_or_over_500_que
     assert_eq!(w.queue_len(), 1, "the next frame's first");
 
     let mut w = out_of_time(3);
-    w.game_mode_controller.set_mode_for_test(GameMode::Loading);
+    w.begin_loading(crate::gui::mode_effects::LoadKind::AreaLoadSteps as i32);
     dispatch_budgeted(&mut w, &mut NoScripts, None);
     assert_eq!(w.queue_len(), 0, "the loading mode has no budget");
 
