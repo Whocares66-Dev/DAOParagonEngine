@@ -1036,7 +1036,7 @@ impl FloatyLayer {
             }
             let in_world = in_world(f, o);
             let to_camera = o.position.distance(eye);
-            let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
+            let interactive = crate::world::interact::interactive(o);
             let lit = highlight_key || o.highlighted;
             if explore {
                 let stats = match o.kind {

@@ -193,7 +193,7 @@ pub(crate) fn anim_type_has_flag(data: &dyn Data, row: i32, mask: i32) -> bool {
 /// ([`crate::world::rooms::placeable_room_in_view`]), which the pick asks of a placeable before slot 0x194 ([`super::placeable::is_usable_now`]). An
 /// absent interactive flag reads as interactive.
 pub fn is_pickable(o: &crate::world::state::object::Object) -> bool {
-    o.state.get("interactive").copied().unwrap_or(1) != 0 && crate::world::rooms::placeable_room_in_view(o)
+    crate::world::interact::interactive(o) && crate::world::rooms::placeable_room_in_view(o)
 }
 
 /// The constructor's defaults a placeable's state starts from (`CCPlaceable::InitFields` 0x0074EA90): AutoRemoveKey (+0x5E8) 1
@@ -388,7 +388,7 @@ pub fn placeable_should_show_interactive_effect(world: &World, data: Option<&dyn
     let Some(p) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return false;
     };
-    p.state.get("interactive").copied().unwrap_or(1) != 0
+    crate::world::interact::interactive(p)
         && !is_inventory_empty(p)
         && matches!(placeable_action(world, data, o, 0), 3 | 0xB)
 }

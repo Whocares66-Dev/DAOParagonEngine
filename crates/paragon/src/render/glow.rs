@@ -150,7 +150,7 @@ fn hover(
 }
 
 pub(crate) fn interactive(o: &paragon_core::world::state::object::Object) -> bool {
-    o.active && o.state.get("interactive").copied().unwrap_or(1) != 0
+    o.active && paragon_core::world::interact::interactive(o)
 }
 
 /// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, [`paragon_core::world::interact::creature_can_glow`]) with the

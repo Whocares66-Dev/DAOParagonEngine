@@ -19,7 +19,7 @@ pub fn creature_should_show_interactive_effect(world: &crate::world::World, crea
         return false;
     };
     world.creature_dead(creature)
-        && o.state.get("interactive").copied().unwrap_or(1) != 0
+        && crate::world::interact::interactive(o)
         && crate::game::combat::body_bag::has_loot(world, o)
 }
 

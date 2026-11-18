@@ -192,7 +192,7 @@ impl Functions<'_> {
             .game
             .world
             .object(o)
-            .map_or(-1, |x| x.state.get("team").copied().unwrap_or(-1));
+            .map_or(-1, crate::world::area_objects::team_id);
         m.push(Value::Int(v));
         Ok(())
     }
@@ -220,7 +220,7 @@ impl Functions<'_> {
             .game
             .world
             .object(o)
-            .map_or(0, |x| x.state.get("interactive").copied().unwrap_or(1));
+            .map_or(0, |x| i32::from(crate::world::interact::interactive(x)));
         m.push(Value::Int(v));
         Ok(())
     }

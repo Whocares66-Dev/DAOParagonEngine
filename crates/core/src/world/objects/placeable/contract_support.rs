@@ -251,7 +251,7 @@ pub(crate) fn look(w: &World, p: u32) -> Option<Look> {
 
 /// Whether `p` is interactive (the byte at `CCObject` +0x25C; 1 when never written).
 pub(crate) fn interactive(w: &World, p: u32) -> bool {
-    w.get(p).unwrap().state.get("interactive").copied().unwrap_or(1) != 0
+    crate::world::interact::interactive(w.get(p).unwrap())
 }
 
 /// The kinds the tables' patches write: a shut state's (locked, closed) and an open one's.

@@ -59,12 +59,9 @@ pub fn chosen_ai_level(world: &World, o: u32) -> i32 {
 }
 
 /// A creature's AI level as the exe keeps it (+0x2B0): what `UpdateAILevel` last stored, or what a script pinned; -1
-/// where none has (the constructor's).
+/// where none has (the constructor's): `held_ai_level`, which every reader of the level reads.
 pub fn ai_level(world: &World, o: u32) -> i32 {
-    world
-        .get(o)
-        .and_then(|c| c.state.get("ai_level").copied())
-        .unwrap_or(-1)
+    held_ai_level(world, o)
 }
 
 /// Whether the engine updates a creature at all: not at level -1 (no commands, no perception;
@@ -117,8 +114,8 @@ pub(crate) fn ccobject_set_ai_level(world: &mut World, o: u32, level: i32) {
     }
 }
 
-/// The AI level any object holds (`CCObject` +0x2B0): a creature's [`ai_level`]; a placeable, a trigger and an area of
-/// effect hold 0 from their making (`AIMaster::SetAILevel(this, 0)` in `CCPlaceable::InitFields` at 0x0074EF7A,
+/// The AI level any object holds (`CCObject` +0x2B0): -1 as `CCObject::CCObject` (0x00699670) makes it (0x00699B0A),
+/// which a creature keeps until `UpdateAILevel` stores one; a placeable, a trigger and an area of effect hold 0 from their making (`AIMaster::SetAILevel(this, 0)` in `CCPlaceable::InitFields` at 0x0074EF7A,
 /// `CCTrigger::CCTrigger` at 0x0079B20B, `CCAreaOfEffectObject::CCAreaOfEffectObject` at 0x007E6085) until a script sets
 /// another or it is cleared; any other object -1. An object not in the world: -1.
 pub(crate) fn held_ai_level(world: &World, o: u32) -> i32 {

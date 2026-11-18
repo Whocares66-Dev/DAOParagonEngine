@@ -254,7 +254,7 @@ pub(crate) fn removed_when_dead(data: Option<&dyn Data>, appearance: i32) -> boo
 /// that does not loop playing.
 pub fn is_usable_now(o: &Object) -> bool {
     !o.placeable.as_ref().is_some_and(Placeable::transition_playing)
-        && o.state.get("interactive").copied().unwrap_or(1) != 0
+        && crate::world::interact::interactive(o)
 }
 
 /// The end of the placeable's animation (`CCPlaceable::OnAnimEventAnimationDone` 0x0074D200): the transition byte cleared;

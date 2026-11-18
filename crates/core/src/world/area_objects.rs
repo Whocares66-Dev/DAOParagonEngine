@@ -54,8 +54,15 @@ pub const ENTER: i32 = 8;
 pub const EXIT: i32 = 9;
 
 /// The team id that is no team: `CCArea::AddObjectToTeam` (0x00687980) returns at once for it (0x006879AE), so team -1 has
-/// no members.
+/// no members. It is the team every object is made with: `CCObject::CCObject` (0x00699670) copies the -1 at 0x00B0D948
+/// into +0x3C4 (0x00699B45) and +0x3C8 (0x00699B53).
 pub const NO_TEAM: i32 = -1;
+
+/// An object's team (+0x3C4): what SetTeamId or its template stored, else the constructor's [`NO_TEAM`]. Every reader of
+/// the team reads it here.
+pub fn team_id(o: &crate::world::state::object::Object) -> i32 {
+    o.state.get(TEAM).copied().unwrap_or(NO_TEAM)
+}
 
 /// The object state that holds an object's team (`CCObject` +0x3C4), which SetTeamId writes and the area's team lists
 /// follow.
@@ -384,11 +391,9 @@ impl World {
         });
     }
 
-    /// An object's team (+0x3C4), [`NO_TEAM`] for one never given one.
+    /// An object's team (+0x3C4, [`team_id`]), [`NO_TEAM`] for no object.
     pub fn team_of(&self, object: u32) -> i32 {
-        self.get(object)
-            .and_then(|o| o.state.get(TEAM).copied())
-            .unwrap_or(NO_TEAM)
+        self.get(object).map_or(NO_TEAM, team_id)
     }
 
     /// `CCArea::AddObjectToTeam` (0x00687980, called from `CCObject::SetLocation` at 0x0069703B whether or not the object

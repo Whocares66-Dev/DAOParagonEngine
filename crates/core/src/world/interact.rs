@@ -85,7 +85,8 @@ const POINT_IN_POLYGON_HALF_TURN: f64 = 3.141_592_741_012_573_2;
 
 /// Whether an object can be used or selected: SetObjectInteractive (676) off makes it neither, as
 /// a placeable's state with no actions does (a door's Dead row), but leaves it drawn (lib-agent-2,
-/// SetPlaceableState at 0x0074F9D0).
+/// SetPlaceableState at 0x0074F9D0). The byte (+0x42C) is 1 as every object is made (`CCObject::CCObject` 0x00699670,
+/// `MOV byte ptr [ESI + 0x42c], 0x1` at 0x006999AF) until something clears it; every reader of it reads it here.
 pub fn interactive(o: &Object) -> bool {
     o.state.get("interactive").copied().unwrap_or(1) != 0
 }

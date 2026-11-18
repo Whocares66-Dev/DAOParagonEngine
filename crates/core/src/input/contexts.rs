@@ -255,7 +255,7 @@ pub fn explore_update_input_context(w: &crate::world::World, c: &ExploreCursor) 
                 }
             }
             Some((_, o)) if o.kind == crate::world::state::object::ObjectType::Placeable => {
-                if o.state.get("interactive").copied().unwrap_or(1) != 0 {
+                if crate::world::interact::interactive(o) {
                     Group::CursorOverUsableObject
                 } else {
                     Group::CursorOverNull

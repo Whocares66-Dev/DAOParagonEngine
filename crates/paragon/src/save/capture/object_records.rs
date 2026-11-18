@@ -198,7 +198,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         plot: state("plot").unwrap_or(0) != 0,
         // A group not given is the constructor's -1 (0x00699670, +0x3C0), as the core reads it.
         group: state("group").unwrap_or(-1),
-        team: state("team").unwrap_or(-1),
+        team: paragon_core::world::area_objects::team_id(o),
         race: state("race").unwrap_or(0),
         rank: state("rank").unwrap_or(0),
         // `CCCreature::SaveToStruct` (0x006B2470): the importance +0xCF8 as 0x3F87 (0x006B24CB), NoPermDeath +0xBD8 as
@@ -213,7 +213,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         can_level_up: 0,
         // The controllable byte +0x7F9 as 0x404A (0x006B28BC), as `ForScript_SetControllable` left it.
         controllable: state("controllable").unwrap_or(1) != 0,
-        interactive: state("interactive").unwrap_or(1) != 0,
+        interactive: paragon_core::world::interact::interactive(o),
         trackable: state("can_be_tracked").unwrap_or(1) != 0,
         non_party: paragon_core::game::party::membership::is_non_party_follower(world, id),
         // The record's fields, 0, 0 and 1 for a creature with none (0x006B2470).
@@ -308,7 +308,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
         position: o.position.to_array(),
         orientation: o.saved_rotation().to_array(),
         state: paragon_core::world::objects::placeable::state_of(o),
-        useable: state("interactive").unwrap_or(1) != 0,
+        useable: paragon_core::world::interact::interactive(o),
         active: o.active,
         immortal: state("immortal").unwrap_or(0) != 0,
         plot: state("plot").unwrap_or(0) != 0,
@@ -319,7 +319,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
         max_items: Some(world.max_slots(id)), // CALL 0x007CA82B
         treasure_group: state("treasure_category").unwrap_or(0),
         rank: state("rank").unwrap_or(0),
-        team: state("team").unwrap_or(-1),
+        team: paragon_core::world::area_objects::team_id(o),
         pick_lock: state("pick_lock_level").unwrap_or(0),
         // SavegameObjectTrapDetected (16259), the byte at +0x5EC (DAOLib dev/SAVE_WRITER.md): kept as a flag, the
         // script's value (SetTrapDetected's, an int stored whole at +0x5EC, 0x0074FBD0) being any nonzero; the writer keeps its

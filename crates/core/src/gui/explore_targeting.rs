@@ -696,7 +696,7 @@ pub fn mark_aimed_area(
     });
     for id in queried {
         let Some(o) = w.get(id) else { continue };
-        let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
+        let interactive = crate::world::interact::interactive(o);
         if id != controlled
             && interactive
             && hit(

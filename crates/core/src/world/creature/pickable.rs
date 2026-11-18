@@ -8,7 +8,7 @@ use crate::world::World;
 /// (the second test, 0x006BA822 to 0x006BA82F). The rule is [`crate::gui::floaty_stats::is_pickable`]'s; this reads its inputs.
 pub fn is_pickable(world: &World, o: u32) -> bool {
     let Some(obj) = world.get(o) else { return false };
-    let interactive = obj.state.get("interactive").copied().unwrap_or(1) != 0;
+    let interactive = crate::world::interact::interactive(obj);
     let stealth = obj.state.get("stealth").copied().unwrap_or(0) != 0;
     crate::gui::floaty_stats::is_pickable(interactive, stealth, in_party(world, o))
 }
