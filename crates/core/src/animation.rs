@@ -24,6 +24,8 @@ pub mod clip_events;
 pub mod clip_set;
 #[cfg(test)]
 mod contract_tests;
+#[cfg(test)]
+mod controller_contract_tests;
 pub mod controllers;
 pub mod face;
 pub mod idle_twitch;
