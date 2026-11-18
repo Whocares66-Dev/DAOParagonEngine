@@ -4122,9 +4122,7 @@ mod tests {
     }
 
     fn set_cached_hostile(h: &mut Host, c: u32, hostile: bool) {
-        h.w.get_mut(c)
-            .unwrap()
-            .insert_state(crate::game::combat::perception::IS_HOSTILE, i32::from(hostile));
+        h.w.get_mut(c).unwrap().creature.hostility.is_hostile = hostile;
     }
 
     /// SignalDamage (oDamager, oTarget) run by the hero's script and the layer taking what it asked: whether the damager's

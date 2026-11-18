@@ -1158,9 +1158,7 @@ mod tests {
     }
 
     fn set_hostile_byte(w: &mut World, id: u32, hostile: bool) {
-        w.get_mut(id)
-            .unwrap()
-            .insert_state(crate::game::combat::perception::IS_HOSTILE, i32::from(hostile));
+        w.get_mut(id).unwrap().creature.hostility.is_hostile = hostile;
     }
 
     /// 0x0070D557: no object is refused, whatever the bits.

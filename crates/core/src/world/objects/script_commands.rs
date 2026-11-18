@@ -458,11 +458,7 @@ impl World {
             let hostile = self.get(id).is_some_and(|o| {
                 o.kind == ObjectType::Creature
                     && !self.creature_dead(id)
-                    && o.state
-                        .get(crate::game::combat::perception::IS_HOSTILE)
-                        .copied()
-                        .unwrap_or(0)
-                        != 0
+                    && o.creature.hostility.is_hostile
                     && o.is_active()
             });
             if hostile {
@@ -1258,7 +1254,6 @@ mod reactivate_hostiles_tests {
 /// each creature alive, cached hostile and active is deactivated (slot 0x140 with 0) and put on the +0x1B8 list.
 #[cfg(test)]
 mod deactivate_hostiles_tests {
-    use crate::game::combat::perception::IS_HOSTILE;
     use crate::gui::GameMode;
     use crate::math::Vec3;
     use crate::world::World;
@@ -1293,7 +1288,7 @@ mod deactivate_hostiles_tests {
     fn deactivate_hostiles_0x0068f6b0_deactivates_and_lists_a_living_active_hostile() {
         let (mut w, area) = scene();
         let c = grouped(&mut w, area, 1);
-        assert_ne!(w.get(c).unwrap().state.get(IS_HOSTILE).copied().unwrap_or(0), 0);
+        assert!(w.get(c).unwrap().creature.hostility.is_hostile);
         w.switch_mode_at_once(GameMode::Dialog, true);
         assert!(!active(&w, c));
         assert_eq!(w.dialog_deactivated, [c]);
@@ -1306,7 +1301,7 @@ mod deactivate_hostiles_tests {
         let (mut w, area) = scene();
         let friend = grouped(&mut w, area, 2);
         w.set_hostile(0, 2, true);
-        assert_eq!(w.get(friend).unwrap().state.get(IS_HOSTILE).copied().unwrap_or(0), 0);
+        assert!(!w.get(friend).unwrap().creature.hostility.is_hostile);
         w.deactivate_hostiles();
         assert!(active(&w, friend));
         assert!(w.dialog_deactivated.is_empty());
@@ -1344,7 +1339,7 @@ mod deactivate_hostiles_tests {
     fn deactivate_hostiles_0x0068f6b0_skips_an_object_not_a_creature() {
         let (mut w, area) = scene();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().insert_state(IS_HOSTILE, 1);
+        w.get_mut(p).unwrap().creature.hostility.is_hostile = true;
         let c = grouped(&mut w, area, 1);
         w.deactivate_hostiles();
         assert!(active(&w, p));

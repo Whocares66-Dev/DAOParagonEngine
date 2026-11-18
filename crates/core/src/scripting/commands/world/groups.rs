@@ -244,22 +244,10 @@ mod tests {
     fn setgroupid_0x0065bb00_a_change_runs_on_group_changed() {
         let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
         call(&mut w, other, SET_GROUP_ID, &[O(other), I(GROUP_HOSTILE)]);
-        assert_eq!(
-            w.get(other)
-                .unwrap()
-                .state
-                .get(crate::game::combat::perception::IS_HOSTILE),
-            Some(&1)
-        );
+        assert!(w.get(other).unwrap().creature.hostility.is_hostile);
         assert_eq!(pending_of(&w, other), [me]);
         call(&mut w, other, SET_GROUP_ID, &[O(other), I(GROUP_FRIENDLY)]);
-        assert_eq!(
-            w.get(other)
-                .unwrap()
-                .state
-                .get(crate::game::combat::perception::IS_HOSTILE),
-            Some(&0)
-        );
+        assert!(!w.get(other).unwrap().creature.hostility.is_hostile);
     }
 
     /// `CCCreature::ForScript_SetGroupId` (0x006B8450) returns for the group held (`CMP`/`JZ` at 0x006B845A): no
@@ -268,24 +256,12 @@ mod tests {
     fn setgroupid_0x0065bb00_the_group_held_changes_nothing() {
         let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
         call(&mut w, other, SET_GROUP_ID, &[O(other), I(GROUP_FRIENDLY)]);
-        assert_eq!(
-            w.get(other)
-                .unwrap()
-                .state
-                .get(crate::game::combat::perception::IS_HOSTILE),
-            None
-        );
+        assert!(!w.get(other).unwrap().creature.hostility.is_hostile);
         assert!(pending_of(&w, other).is_empty());
         assert!(pending_of(&w, me).is_empty());
         let fresh = w.add(ObjectType::Creature, "f", "f", w.module(), Vec3::ZERO);
         call(&mut w, fresh, SET_GROUP_ID, &[O(fresh), I(-1)]);
-        assert_eq!(
-            w.get(fresh)
-                .unwrap()
-                .state
-                .get(crate::game::combat::perception::IS_HOSTILE),
-            None
-        );
+        assert!(!w.get(fresh).unwrap().creature.hostility.is_hostile);
         assert_eq!(call(&mut w, fresh, GET_GROUP_ID, &[O(fresh)]), [I(-1)]);
     }
 
@@ -300,10 +276,7 @@ mod tests {
             call(&mut w, me, SET_GROUP_ID, &[O(p), I(g)]);
             assert_eq!(call(&mut w, me, GET_GROUP_ID, &[O(p)]), [I(g)]);
         }
-        assert_eq!(
-            w.get(p).unwrap().state.get(crate::game::combat::perception::IS_HOSTILE),
-            None
-        );
+        assert!(!w.get(p).unwrap().creature.hostility.is_hostile);
         assert!(pending_of(&w, me).is_empty());
     }
 
@@ -418,13 +391,7 @@ mod tests {
         assert!(pending_of(&w, me).is_empty());
         assert!(pending_of(&w, other).is_empty());
         for id in [me, other] {
-            assert_eq!(
-                w.get(id)
-                    .unwrap()
-                    .state
-                    .get(crate::game::combat::perception::IS_HOSTILE),
-                None
-            );
+            assert!(!w.get(id).unwrap().creature.hostility.is_hostile);
         }
     }
 

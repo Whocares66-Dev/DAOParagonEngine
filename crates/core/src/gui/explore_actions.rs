@@ -545,13 +545,7 @@ fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
 /// (0x006B8250) and the group-hostility refresh write it, which the kinds (`0070cbab LEA ECX,[ESI+0x4e8] / CALL 0x00838210 /
 /// TEST AL,AL / JZ 0x0070cbc3`) and the hostile target (`0070f375 LEA ECX,[EAX+0x4e8]`) read.
 pub fn is_hostile(world: &World, creature: u32) -> bool {
-    world.get(creature).is_some_and(|c| {
-        c.state
-            .get(crate::game::combat::perception::IS_HOSTILE)
-            .copied()
-            .unwrap_or(0)
-            != 0
-    })
+    world.get(creature).is_some_and(|c| c.creature.hostility.is_hostile)
 }
 
 /// `GameModeExplore::GetHostileTargetOfCreature` (0x0070F2F0, ID 16281): the hostile creature `creature` is going for, none for a
@@ -1917,9 +1911,7 @@ mod explore_mode_tests {
         let enemy = foe(&mut w, area);
         let friend = bystander(&mut w, area);
         let chest = offering(&mut w, area, 1, 0);
-        w.get_mut(chest)
-            .unwrap()
-            .insert_state(crate::game::combat::perception::IS_HOSTILE, 1);
+        w.get_mut(chest).unwrap().creature.hostility.is_hostile = true;
         for command in [
             on(crate::game::commands::MOVE_TO_OBJECT, enemy),
             on(crate::game::commands::START_CONVERSATION, enemy),
@@ -1964,9 +1956,7 @@ mod explore_mode_tests {
             Some(enemy),
             "dead, still the target"
         );
-        w.get_mut(enemy)
-            .unwrap()
-            .insert_state(crate::game::combat::perception::IS_HOSTILE, 0);
+        w.get_mut(enemy).unwrap().creature.hostility.is_hostile = false;
         assert_eq!(hostile_target_of_creature(&w, hero), None);
     }
 

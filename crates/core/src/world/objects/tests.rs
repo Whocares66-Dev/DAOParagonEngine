@@ -827,7 +827,7 @@ fn read_fields_0x006c06f0_the_templates_group_caches_the_creatures_hostility() {
         // The demon's template is of group 3.
         world.set_hostile(crate::game::party::membership::PARTY_GROUP, 3, hostile);
         let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 1);
-        world.get(demon).unwrap().state.get("is_hostile").copied()
+        world.get(demon).unwrap().creature.hostility.is_hostile
     };
     assert_eq!(cached(true), Some(1));
     assert_eq!(cached(false), Some(0));

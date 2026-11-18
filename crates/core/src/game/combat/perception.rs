@@ -684,7 +684,7 @@ pub(crate) fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32
     if of == crate::game::party::membership::PARTY_GROUP {
         let hostile = combat::hostile_to_group(world, of, creature);
         if let Some(o) = world.get_mut(creature) {
-            o.insert_state(IS_HOSTILE, i32::from(hostile));
+            o.creature.hostility.is_hostile = hostile;
         }
     }
 }
@@ -697,12 +697,9 @@ pub(crate) fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32
 pub fn cache_hostility(world: &mut World, creature: u32) {
     let hostile = world.hostile(crate::game::party::membership::PARTY_GROUP, group(world, creature));
     if let Some(o) = world.get_mut(creature) {
-        o.insert_state(IS_HOSTILE, i32::from(hostile));
+        o.creature.hostility.is_hostile = hostile;
     }
 }
-
-/// The state key of the creature's cached IsHostile.
-pub(crate) const IS_HOSTILE: &str = "is_hostile";
 
 /// A creature's group changed from `old` (`CCCreature::OnGroupChanged` 0x006B8250, by the groups' matrix alone, overrides
 /// not consulted): it puts on its pending list each creature it perceives (still a creature, 0x006B82E1; ascending id)

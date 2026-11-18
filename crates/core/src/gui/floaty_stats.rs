@@ -442,10 +442,7 @@ mod tests {
         ));
         assert_eq!(stats_floaty_numbers(&world, id, false, false).flags, STATS_NAME);
         world.set_hostile(crate::game::party::membership::PARTY_GROUP, 5, false);
-        world
-            .get_mut(id)
-            .unwrap()
-            .insert_state(crate::game::combat::perception::IS_HOSTILE, 1);
+        world.get_mut(id).unwrap().creature.hostility.is_hostile = true;
         assert_eq!(
             stats_floaty_numbers(&world, id, false, false).flags,
             STATS_NAME_AND_HEALTH + STATS_HOSTILE

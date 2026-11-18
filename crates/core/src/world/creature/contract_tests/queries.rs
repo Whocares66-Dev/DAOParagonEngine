@@ -261,7 +261,7 @@ fn the_minimap_flags_add_their_bits() {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let hero = w.hero();
         if row.hostile {
-            template_field(&mut w, c, crate::game::combat::perception::IS_HOSTILE, 1);
+            template_field(&mut w, c, "creature.hostility.is_hostile", 1);
         }
         if row.member {
             join_party(&mut w, c);

@@ -378,7 +378,7 @@ mod tests {
         crate::game::party::selection::set_selection(w, c, false);
         crate::game::party::membership::set_follower_state(w, c, crate::game::party::membership::ACTIVE);
         let o = w.get_mut(c).unwrap();
-        o.insert_state(crate::game::combat::perception::IS_HOSTILE, 1);
+        o.creature.hostility.is_hostile = true;
         o.creature
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
@@ -636,9 +636,7 @@ mod tests {
     fn creature_can_glow_0x006ad200_a_hostile_creature_glows_in_combat() {
         let (mut w, c) = glow_world();
         assert!(!creature_can_glow(&w, None, c));
-        w.get_mut(c)
-            .unwrap()
-            .insert_state(crate::game::combat::perception::IS_HOSTILE, 1);
+        w.get_mut(c).unwrap().creature.hostility.is_hostile = true;
         assert!(creature_can_glow(&w, None, c));
     }
 
