@@ -42,6 +42,30 @@ fn the_host_parts_run_under_the_mode_the_switch_entered_and_the_frames_clock() {
     );
 }
 
+/// When the frame's switch leaves a finished conversation, the game shall run the switch's host part with the mode
+/// already left and before the client pass's. [GameModeController::Update 0x00641F90: SwitchMode at 0x00641F9A, the
+/// dialogue mode's GameModeDialog::Leave 0x006910D0 (the party's step at 0x006911B2) inside it, before
+/// ClientAIMaster::Update at 0x00641FC0]
+#[test]
+fn a_conversation_left_by_the_switch_is_left_at_the_switchs_host_part() {
+    let mut w = World::default();
+    w.switch_mode_at_once(GameMode::Dialog, true);
+    assert!(w.mark_dialogue_finished(), "fixture: the conversation finished");
+    let mut seen = Vec::new();
+    walk(&mut w, &mut |w, part| {
+        if matches!(part, HostPart::Switched | HostPart::Client) {
+            seen.push((part, w.game_mode_controller.mode()));
+        }
+    });
+    assert_eq!(
+        seen,
+        [
+            (HostPart::Switched, GameMode::Explore),
+            (HostPart::Client, GameMode::Explore)
+        ]
+    );
+}
+
 /// An active creature of `level` in the hero's area.
 fn creature(w: &mut World, level: i32) -> u32 {
     let area = w.get(w.hero()).expect("the hero").area;
