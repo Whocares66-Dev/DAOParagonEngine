@@ -279,7 +279,7 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
         e.take(Taken::Controller);
         crate::ai::movement::set_controller_interaction_count(world, holder, 0);
         if let Some(o) = world.get_mut(holder) {
-            o.state.insert(crate::ai::movement::MANUAL_PLACEMENT, 1);
+            o.placement.manual = true;
         }
     }
 }

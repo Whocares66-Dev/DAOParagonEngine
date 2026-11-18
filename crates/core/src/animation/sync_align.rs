@@ -2054,14 +2054,10 @@ mod tests {
             "clear: the controller"
         );
         w.get_mut(owner)
-            .unwrap()
-            .state
-            .insert(crate::ai::movement::MANUAL_PLACEMENT, 1);
+            .unwrap().placement.manual = true;
         assert!(crate::ai::movement::plain_placed(&mut w, None, owner), "set: plainly");
         w.get_mut(owner)
-            .unwrap()
-            .state
-            .insert(crate::ai::movement::MANUAL_PLACEMENT, 0);
+            .unwrap().placement.manual = false;
         assert!(
             !crate::ai::movement::plain_placed(&mut w, None, owner),
             "a zero byte is clear"

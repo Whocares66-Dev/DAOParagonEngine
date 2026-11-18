@@ -445,7 +445,7 @@ pub fn begin(
 pub fn controller_off(world: &mut World, object: u32) {
     crate::ai::movement::set_controller_interaction_count(world, object, 0);
     if let Some(o) = world.get_mut(object) {
-        o.state.insert(crate::ai::movement::MANUAL_PLACEMENT, 1);
+        o.placement.manual = true;
     }
 }
 

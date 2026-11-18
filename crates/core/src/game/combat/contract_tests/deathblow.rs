@@ -180,10 +180,10 @@ fn a_deathblows_end_gives_the_manual_placement_back() {
         let mut w = World::default();
         let a = attacker(&mut w);
         if placed {
-            w.get_mut(a).unwrap().state.insert(MANUAL_PLACEMENT, 1);
+            w.get_mut(a).unwrap().placement.manual = true;
         }
         end(&mut w, a, CLEARED);
-        assert!(!w.get(a).unwrap().state.contains_key(MANUAL_PLACEMENT), "{case}");
+        assert!(!w.get(a).unwrap().placement.manual, "{case}");
         assert_eq!(w.placement_snaps, if placed { vec![a] } else { vec![] }, "{case}");
         assert!(w.deathblow_ends.contains(&a), "{case}: the safe place to be asked");
     }
@@ -239,7 +239,7 @@ fn a_deathblows_end_chains_to_the_shared_end() {
     w.interface.camera_followed.push(p);
     let o = w.get_mut(p).unwrap();
     o.state.insert(INTERACTION_COUNT, 3);
-    o.state.insert(MANUAL_PLACEMENT, 1);
+    o.placement.manual = true;
     w.command_ended(p, &done, CLEARED, false);
     assert_eq!(
         (w.interface.time_scale.current(), w.interface.camera_followed.clone()),
@@ -247,7 +247,7 @@ fn a_deathblows_end_chains_to_the_shared_end() {
         "held, followed"
     );
     let o = w.get(p).unwrap();
-    assert_eq!((o.state[INTERACTION_COUNT], o.state[MANUAL_PLACEMENT]), (3, 1), "kept");
+    assert_eq!((o.state[INTERACTION_COUNT], i32::from(o.placement.manual)), (3, 1), "kept");
     assert!(
         w.deathblow_ends.is_empty() && w.placement_snaps.is_empty(),
         "no safe place, no snap"
@@ -752,7 +752,7 @@ fn a_deathblow_binds_its_attacker_to_its_victim() {
     let (a, t) = pair(&mut w, HUMAN, PLAIN);
     begun(start(&mut w, a, t, SCRIPT_ROW, BLADE));
     assert_eq!(w.sync_align(a).unwrap().bound, Some(t));
-    assert_eq!(w.get(a).unwrap().state[MANUAL_PLACEMENT], 1);
+    assert_eq!(i32::from(w.get(a).unwrap().placement.manual), 1);
 }
 
 /// When a deathblow is not refused, the deathblow command shall immediately set the attacker's dwarf offset to 1.0,

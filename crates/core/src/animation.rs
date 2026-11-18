@@ -1500,7 +1500,7 @@ mod animation_tests {
             assert_eq!(placed.percentage, crate::game::sync::DEATHBLOW_SLIDE_SHARE);
             // Bound to the victim, its controller off (+0x420).
             assert_eq!(w.sync_align(attacker).unwrap().bound, Some(victim));
-            assert_eq!(w.get(attacker).unwrap().state[MANUAL_PLACEMENT], 1);
+            assert_eq!(i32::from(w.get(attacker).unwrap().placement.manual), 1);
 
             // The attacker's clip says where the pair's root goes, at 2 m a second; the root is walked toward the victim's hook.
             crate::animation::sync_align::on_attach_point_event(
@@ -1531,7 +1531,7 @@ mod animation_tests {
             });
             w.sync_requests.clear();
             assert!(w.clear_current_command(attacker, true, true));
-            assert!(!w.get(attacker).unwrap().state.contains_key(MANUAL_PLACEMENT));
+            assert!(!w.get(attacker).unwrap().placement.manual);
             assert_eq!(w.placement_snaps, [attacker]);
             assert!(w.sync_align(attacker).unwrap().is_rate_negative());
             assert!(w.sync_requests.contains(&SyncRequest::RebaseRootMotion(attacker)));
@@ -1760,7 +1760,7 @@ mod animation_tests {
             }
             let v = w.get(victim).unwrap();
             assert_eq!(v.state.get(INTERACTION_COUNT), Some(&0));
-            assert_eq!(v.state.get(MANUAL_PLACEMENT), Some(&1));
+            assert!(v.placement.manual);
         }
 
         /// Without int 0 at 1 the holder keeps its controller (0x006B92D7), and a creator with no sync tree adds none (0x006B91FE).
@@ -1775,7 +1775,7 @@ mod animation_tests {
             assert!(!e.took(Taken::Tree));
             assert!(!e.took(Taken::Controller));
             let v = w.get(victim).unwrap();
-            assert!(!v.state.contains_key(MANUAL_PLACEMENT));
+            assert!(!v.placement.manual);
             assert_ne!(v.state.get(INTERACTION_COUNT), Some(&0));
         }
 
@@ -1794,7 +1794,7 @@ mod animation_tests {
             assert!(w.clear_current_command(victim, true, true));
             let v = w.get(victim).unwrap();
             assert_eq!(v.state.get(INTERACTION_COUNT), Some(&1));
-            assert!(!v.state.contains_key(MANUAL_PLACEMENT));
+            assert!(!v.placement.manual);
             assert_eq!(w.placement_snaps, [victim]);
         }
     }

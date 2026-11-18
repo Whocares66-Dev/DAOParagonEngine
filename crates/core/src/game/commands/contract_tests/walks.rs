@@ -875,7 +875,7 @@ fn a_move_by_an_object_that_is_no_creature_ends_with_success_at_the_next_step() 
         let o = w.get(p).unwrap();
         assert_eq!(o.position, Vec3::ZERO, "{case}");
         assert!(!o.deactivating, "{case}: flag 10 marks nothing");
-        assert!(!o.state.contains_key(crate::ai::movement::MANUAL_PLACEMENT), "{case}");
+        assert!(!o.placement.manual, "{case}");
         assert!(ends(&mut w, p).is_empty(), "{case}: not ended in its own step");
         assert_eq!(ended(&mut w, p), [(kind, SUCCESSFUL)], "{case}");
     }
@@ -2415,7 +2415,7 @@ fn a_creatures_flight_plays_its_clip_toward_its_point() {
     assert!(!w.finished(c), "the flight plays");
     let o = w.get(c).unwrap();
     assert!(o.sub_actions.plays_animation(), "the clip's play is on the list");
-    assert!(o.state.contains_key(crate::ai::movement::MANUAL_PLACEMENT));
+    assert!(o.placement.manual);
     // (case, the point, its vector 1, whether finished)
     let cases = [
         ("at its point facing its way: done", Vec3::ZERO, Vec3::Y, true),

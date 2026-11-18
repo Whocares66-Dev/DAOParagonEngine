@@ -1830,7 +1830,7 @@ fn a_flight_effect_or_deathblow_end_gives_the_controller_back() {
         let (mut w, _, c) = owner();
         set_controller_interaction_count(&mut w, c, before);
         if placed {
-            w.get_mut(c).unwrap().state.insert(MANUAL_PLACEMENT, 1);
+            w.get_mut(c).unwrap().placement.manual = true;
         }
         w.command_ended(c, &of(kind), status, status != CLEARED);
         let o = w.get(c).unwrap();
@@ -1843,7 +1843,7 @@ fn a_flight_effect_or_deathblow_end_gives_the_controller_back() {
                     "{case}: counted in the others' sweeps"
                 );
             }
-            assert!(!o.state.contains_key(MANUAL_PLACEMENT), "{case}: the placement ended");
+            assert!(!o.placement.manual, "{case}: the placement ended");
             if kind != DEATHBLOW {
                 assert_eq!(
                     w.placement_snaps.contains(&c),
@@ -1875,7 +1875,7 @@ fn a_flight_or_effect_end_leaves_an_object_that_is_no_creature() {
             let p = placeable(&mut w, area);
             let o = w.get_mut(p).unwrap();
             o.state.insert(INTERACTION_COUNT, COUNT);
-            o.state.insert(MANUAL_PLACEMENT, 1);
+            o.placement.manual = true;
             running_rate(&mut w, p, c);
             w.command_ended(p, &of(kind), status, false);
             let o = w.get(p).unwrap();
@@ -1884,7 +1884,7 @@ fn a_flight_or_effect_end_leaves_an_object_that_is_no_creature() {
                 Some(&COUNT),
                 "type {kind}, result {status}"
             );
-            assert!(o.state.contains_key(MANUAL_PLACEMENT), "type {kind}, result {status}");
+            assert!(o.placement.manual, "type {kind}, result {status}");
             assert!(w.placement_snaps.is_empty(), "type {kind}, result {status}");
             assert_eq!(rate(&w, p), 1.0, "type {kind}, result {status}");
         }

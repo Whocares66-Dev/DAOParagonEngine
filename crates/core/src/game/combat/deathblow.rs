@@ -283,7 +283,7 @@ pub fn deathblow_bind(
         .sync_align_mut(attacker)
         .set_dwarf_offset_from_table(attacker_appearance == Some(DWARF_APPEARANCE), value);
     if let Some(o) = world.get_mut(attacker) {
-        o.state.insert(MANUAL_PLACEMENT, 1);
+        o.placement.manual = true;
     }
     placed
 }

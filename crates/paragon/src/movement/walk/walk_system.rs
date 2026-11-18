@@ -773,8 +773,7 @@ pub(crate) fn controller_move(
     // (+0x420, the JNZ at 0x006B2240): `UpdateController` (0x006B6880) has moved the capsule all the same (it tests only
     // +0x770), so the creature stays where it is and its capsule where it went.
     let manual = f.game.world.get(object).is_some_and(|o| {
-        o.state
-            .get(paragon_core::ai::movement::MANUAL_PLACEMENT)
+        o.state.get(MANUAL_PLACEMENT)
             .is_some_and(|v| *v != 0)
     });
     if manual {
@@ -927,9 +926,7 @@ mod physics_tests {
         script
             .0
             .get_mut(id)
-            .unwrap()
-            .state
-            .insert(paragon_core::ai::movement::MANUAL_PLACEMENT, 1);
+            .unwrap().placement.manual = true;
         let mut walker = Walker::default();
         let positions = std::collections::HashMap::new();
         let mut step = |to: f32, walker: &mut Walker| {

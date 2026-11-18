@@ -2401,7 +2401,7 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
         let holder = pair_creature(&mut w, Vec3::ZERO);
         let partner = pair_creature(&mut w, Vec3::ZERO);
         set_controller_interaction_count(&mut w, holder, 0);
-        w.get_mut(holder).unwrap().state.insert(MANUAL_PLACEMENT, 1);
+        w.get_mut(holder).unwrap().placement.manual = true;
         let record = w.sync_align_mut(holder).record_mut();
         record.creature = Some(partner);
         record.a = Some(1);
@@ -2468,7 +2468,7 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
 fn holder_of_a_started_effect(w: &mut World, kind: i32) -> u32 {
     let holder = pair_creature(w, Vec3::ZERO);
     set_controller_interaction_count(w, holder, 0);
-    w.get_mut(holder).unwrap().state.insert(MANUAL_PLACEMENT, 1);
+    w.get_mut(holder).unwrap().placement.manual = true;
     let e = EffectData {
         engine: DataArrays::from(Lists {
             flags: vec![1, 0, 1],

@@ -1165,7 +1165,7 @@ pub fn disable_controller_collision(world: &mut crate::world::World, creature: u
         return;
     };
     o.creature.root_motion.run_without_clip();
-    o.state.insert(MANUAL_PLACEMENT, 1);
+    o.placement.manual = true;
     set_controller_interaction_count(world, creature, 0);
 }
 
@@ -1206,7 +1206,7 @@ pub fn plain_placed(
     // plain `SetPosition`): a creature that is not dead too, a deathblow's attacker (`DeathblowStart` sets it, 0x007463D9) among them.
     if world
         .get(creature)
-        .is_some_and(|o| o.state.get(MANUAL_PLACEMENT).is_some_and(|v| *v != 0))
+        .is_some_and(|o| o.placement.manual)
     {
         return true;
     }
@@ -3399,15 +3399,15 @@ mod controller_tests {
         // The world's own hero is shown and has a controller too (nothing reads health: only the visible byte and the count).
         let before = blocking(&mut w);
         assert_eq!(before, 2);
-        assert!(!w.get(other).unwrap().state.contains_key(MANUAL_PLACEMENT));
+        assert!(!w.get(other).unwrap().placement.manual);
         disable_controller_collision(&mut w, other);
         assert_eq!(w.get(other).unwrap().state[INTERACTION_COUNT], 0);
-        assert_eq!(w.get(other).unwrap().state[MANUAL_PLACEMENT], 1);
+        assert_eq!(i32::from(w.get(other).unwrap().placement.manual), 1);
         assert_eq!(blocking(&mut w), before - 1);
         // A placeable has no controller: nothing is set.
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::new(2.0, 0.0, 0.0));
         disable_controller_collision(&mut w, door);
-        assert!(!w.get(door).unwrap().state.contains_key(MANUAL_PLACEMENT));
+        assert!(!w.get(door).unwrap().placement.manual);
     }
 
     /// The function is a CCCreature's (its callers, `OnAnimationEvent` 0x006C0BF0 and `Fly` 0x007A2B60, pass one): an object
@@ -3420,7 +3420,7 @@ mod controller_tests {
         let o = w.get(door).unwrap();
         assert!(!o.creature.root_motion.is_lunging());
         assert!(!o.state.contains_key(INTERACTION_COUNT));
-        assert!(!o.state.contains_key(MANUAL_PLACEMENT));
+        assert!(!o.placement.manual);
     }
 
     /// 0x006A0DFB: the animation base's +0xEA, the root motion's no-clip byte `IsRootMotionLunging` (0x006A3CB0) reads, set to 1.
@@ -3440,7 +3440,7 @@ mod controller_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         crate::test_support::set_health(&mut w, c, 10.0);
         disable_controller_collision(&mut w, c);
-        assert_eq!(w.get(c).unwrap().state[MANUAL_PLACEMENT], 1);
+        assert_eq!(i32::from(w.get(c).unwrap().placement.manual), 1);
         assert!(
             plain_placed(&mut w, None, c),
             "+0x420 alone places it plainly, alive or not"
@@ -3482,10 +3482,10 @@ mod controller_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         disable_controller_collision(&mut w, c);
-        assert_eq!(w.get(c).unwrap().state[MANUAL_PLACEMENT], 1);
+        assert_eq!(i32::from(w.get(c).unwrap().placement.manual), 1);
         enable_controller_collision(&mut w, c);
         let o = w.get(c).unwrap();
-        assert!(!o.state.contains_key(MANUAL_PLACEMENT));
+        assert!(!o.placement.manual);
         assert_eq!(o.state.get(INTERACTION_COUNT), Some(&1));
         assert_eq!(w.placement_snaps, [c]);
         // A second event finds +0x420 clear: no second snap.
@@ -3511,11 +3511,11 @@ mod controller_tests {
     fn on_animation_event_0x006c0bf0_case_0x24_does_nothing_for_an_object_that_is_no_creature() {
         let (mut w, area) = world();
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::new(2.0, 0.0, 0.0));
-        w.get_mut(door).unwrap().state.insert(MANUAL_PLACEMENT, 1);
+        w.get_mut(door).unwrap().placement.manual = true;
         enable_controller_collision(&mut w, door);
         let o = w.get(door).unwrap();
         assert!(!o.state.contains_key(INTERACTION_COUNT));
-        assert_eq!(o.state.get(MANUAL_PLACEMENT), Some(&1));
+        assert!(o.placement.manual);
         assert!(w.placement_snaps.is_empty());
     }
 

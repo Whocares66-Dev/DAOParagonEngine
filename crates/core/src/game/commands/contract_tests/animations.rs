@@ -1771,7 +1771,7 @@ fn an_interacts_end_counts_a_creature_in_once_and_leaves_any_other_object() {
         let (mut w, area) = world();
         let o = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let p = creature(&mut w, area, 0, Vec3::X);
-        w.get_mut(o).unwrap().state.insert(MANUAL_PLACEMENT, 1);
+        w.get_mut(o).unwrap().placement.manual = true;
         w.command_ended(o, &interact_command(p), status, false);
         let state = &w.get(o).unwrap().state;
         assert!(!state.contains_key(INTERACTION_COUNT), "{status}: no creature");
