@@ -60,6 +60,7 @@ fn every_scene_shown_by_id_is_told_with_its_id() {
     assert!(up.contains(&scenes::BOOK_BACK));
     assert!(up.contains(&scenes::LOADING));
     t.container = Some(Default::default());
+    t.full_screens.show_only(Screen::Inventory);
     assert!(t.scenes_up().contains(&(scenes::INVENTORY, true)));
     let creation = Tree {
         front_end: 1,
@@ -389,7 +390,34 @@ fn a_panel_shown_anywhere_on_the_stack_or_the_loot_panel_keeps_the_hud() {
     assert!(!in_game(&[]).is_full_screen_panel_shown());
     assert!(!in_game(&[Screen::MainMenu, Screen::Options]).is_full_screen_panel_shown());
     assert!(in_game(&[Screen::MainMenu, Screen::Journal]).is_full_screen_panel_shown());
-    let mut t = in_game(&[]);
+    let mut t = in_game(&[Screen::Inventory]);
     t.container = Some(Default::default());
     assert!(t.is_full_screen_panel_shown());
+}
+
+/// Property 6 (0x0060C670, 0x0060C530): a script's OpenInventory sets the inventory full screen as the container's view:
+/// alone on the stack, the GUI mode asked for it, the scene told with the container's integer, the movie's own
+/// `ShowContainer` write of its last close given way; another screen set full screen pops it.
+#[test]
+fn a_container_opens_the_inventory_alone_on_the_stack() {
+    use crate::gui::panels::openers::ScreenAsk;
+    let mut w = world_in(GameMode::Explore);
+    let mut t = in_game(&[]);
+    t.written.insert("GUIInventory.ShowContainer".into(), "0".into());
+    assert_eq!(
+        t.handle_screen_ask(&mut w, ScreenAsk::Container),
+        Some(Screen::Inventory)
+    );
+    assert_eq!(t.full_screens.ids(), [Screen::Inventory]);
+    t.container = Some(Default::default());
+    assert_eq!(t.get("GUIInventory.ShowContainer").as_deref(), Some("1"));
+    assert!(t.scenes_up().contains(&(scenes::INVENTORY, true)));
+    assert!(t.screen_open("inventory"));
+    let mut follow = GuiModeFollow::default();
+    t.follow_gui_mode(&mut w, &mut follow);
+    w.update_game_mode(&mut NoHost);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Gui);
+    t.handle_message_set_full_screen_gui_message("Journal", 1, GameMode::Gui);
+    assert!(!t.up(Screen::Inventory));
+    assert!(!t.screen_open("inventory"));
 }
