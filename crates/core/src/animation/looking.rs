@@ -461,7 +461,7 @@ impl LookAt {
         let world = &*world;
         let place = |id: Option<u32>| {
             let id = id.filter(|&t| t != crate::scripting::value::OBJECT_INVALID)?;
-            let stealthed = world.get(id)?.state.get("stealth").is_some_and(|&v| v != 0);
+            let stealthed = world.get(id)?.creature.concealment.stealthed();
             (!stealthed).then(|| eyes_of(world, id, Some(&filled.aim))).flatten()
         };
         pick(

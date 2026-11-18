@@ -90,7 +90,7 @@ fn a_stealthed_party_members_hand_item_gets_the_stealth_effect() {
             Wearer::Hero => g.w.hero(),
             Wearer::Stranger => g.stranger(),
         };
-        g.w.get_mut(c).unwrap().insert_state("stealth", 1);
+        g.w.get_mut(c).unwrap().creature.concealment.stealth_mode = 1;
         let sword = g.loose("sword");
         assert!(g.equip_item(c, sword, MAIN, -1), "{case}");
         assert_eq!(effect_abilities(&g, sword).contains(&STEALTH_ABILITY), marked, "{case}");

@@ -252,11 +252,11 @@ struct Flag {
 fn the_creatures_own_values_are_stored_on_a_creature_alone() {
     #[rustfmt::skip]
     let cases = [
-        Flag { case: "the ghost", command: SET_CREATURE_IS_GHOST, key: "ghost", on_a_creature: 5 },
-        Flag { case: "the stealth", command: SET_STEALTH_ENABLED, key: "stealth", on_a_creature: 5 },
-        Flag { case: "the trackable", command: SET_CREATURE_CAN_BE_TRACKED, key: "can_be_tracked", on_a_creature: 5 },
-        Flag { case: "the can-use-item", command: SET_CAN_USE_ITEM, key: "can_use_item", on_a_creature: 5 },
-        Flag { case: "the statue", command: SET_CREATURE_IS_STATUE, key: "statue", on_a_creature: 1 },
+        Flag { case: "the ghost", command: SET_CREATURE_IS_GHOST, key: "creature.controller.ghost", on_a_creature: 5 },
+        Flag { case: "the stealth", command: SET_STEALTH_ENABLED, key: "creature.concealment.stealth_mode", on_a_creature: 5 },
+        Flag { case: "the trackable", command: SET_CREATURE_CAN_BE_TRACKED, key: "creature.concealment.trackable", on_a_creature: 5 },
+        Flag { case: "the can-use-item", command: SET_CAN_USE_ITEM, key: "creature.gear.item_condition_result", on_a_creature: 5 },
+        Flag { case: "the statue", command: SET_CREATURE_IS_STATUE, key: "creature.statue.is_statue", on_a_creature: 1 },
     ];
     for case in cases {
         let (mut w, area) = world();

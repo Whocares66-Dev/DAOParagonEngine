@@ -209,14 +209,14 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         no_perm_death: o.creature.profile.no_permanent_death,
         // The corpse's clock (+0xC88, ms) and its body bag (+0x790), kept as the engine saves them (SAVES.md "Dead creatures").
         time_since_death: o.creature.decay.dead_ms as i32,
-        body_bag_id: state("body_bag").map(|b| b as u32),
-        stealth: state("stealth").unwrap_or(0),
+        body_bag_id: o.creature.corpse.body_bag,
+        stealth: o.creature.concealment.stealth_mode,
         items_scaled: o.creature.items_scaled,
         can_level_up: 0,
         // The controllable byte +0x7F9 as 0x404A (0x006B28BC), as `ForScript_SetControllable` left it.
         controllable: state("controllable").unwrap_or(1) != 0,
         interactive: paragon_core::world::interact::interactive(o),
-        trackable: state("can_be_tracked").unwrap_or(1) != 0,
+        trackable: o.creature.concealment.trackable != 0,
         non_party: paragon_core::game::party::membership::is_non_party_follower(world, id),
         // The record's fields, 0, 0 and 1 for a creature with none (0x006B2470).
         follower_substate: paragon_core::game::party::follower_info::for_script_get_follower_sub_state(world, id),
@@ -1198,7 +1198,7 @@ mod tests {
     fn save_to_struct_0x006b2470_writes_stealth_and_items_scaled() {
         let saved = written(|w, c| {
             let o = w.get_mut(c).unwrap();
-            o.insert_state("stealth", 1);
+            o.creature.concealment.stealth_mode = 1;
             o.creature.items_scaled = true;
         });
         assert_eq!((saved.stealth, saved.items_scaled), (1, true));

@@ -76,12 +76,9 @@ pub(crate) fn apply_ghost_vfx_to_item(game: &mut Game<'_>, item: u32) {
 /// What `OnItemEquipped` (0x006C16E0) does for an item put in a hand slot: the stealth of a party creature that is
 /// stealthed (0x006C1881), then the ghost's (0x006C1889).
 pub(crate) fn hand_item_equipped(game: &mut Game<'_>, creature: u32, item: u32) {
-    let flag = |w: &World, key| {
-        w.get(creature)
-            .and_then(|o| o.state.get(key).copied())
-            .is_some_and(|v| v != 0)
-    };
-    if crate::game::party::membership::in_party(game.world, creature) && flag(game.world, "stealth") {
+    let stealthed = |w: &World| w.get(creature).is_some_and(|o| o.creature.concealment.stealthed());
+    let ghost = |w: &World| w.get(creature).is_some_and(|o| o.creature.controller.is_ghost());
+    if crate::game::party::membership::in_party(game.world, creature) && stealthed(game.world) {
         apply_hand_item_stealth(game, item);
     }
     if flag(game.world, "ghost") {
@@ -164,7 +161,7 @@ pub(crate) fn refresh_hand_item_stealth(game: &mut Game<'_>, creature: u32) {
     if !o.creature.timers.stealth_dirty {
         return;
     }
-    let stealth = o.state.get("stealth").copied().unwrap_or(0) != 0;
+    let stealth = o.creature.concealment.stealth_mode != 0;
     let in_party = crate::game::party::membership::in_party(game.world, creature); // the byte: CALL 0x006BC432 (0x00838210)
     if in_party {
         for item in hand_items(game.world, creature) {

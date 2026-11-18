@@ -147,10 +147,9 @@ pub(crate) fn controlled_look(
             .unwrap_or_else(Globals::shipped);
         // The object under the cursor (+0xCC), stealthed by the creature's word +0x7F0.
         let spot = match under.as_deref() {
-            Some(crate::input::controls::UnderCursor::Object(id)) => world
-                .0
-                .get(*id)
-                .map(|o| (*id, o.state.get("stealth").is_some_and(|&v| v != 0))),
+            Some(crate::input::controls::UnderCursor::Object(id)) => {
+                world.0.get(*id).map(|o| (*id, o.creature.concealment.stealthed()))
+            }
             _ => None,
         };
         // Whether the cursor's choice (0x0070F600) reaches the hover this frame, read as `input::cursor::choose` reads it.

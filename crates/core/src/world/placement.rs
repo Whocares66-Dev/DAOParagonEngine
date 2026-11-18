@@ -1170,9 +1170,9 @@ mod tests {
         let mut met = ids(&mut world);
         met.sort();
         assert_eq!(met, both);
-        world.get_mut(b).unwrap().insert_state("stealth", 1);
+        world.get_mut(b).unwrap().creature.concealment.stealth_mode = 1;
         assert_eq!(ids(&mut world), [a]);
-        world.get_mut(b).unwrap().insert_state("stealth", 0);
+        world.get_mut(b).unwrap().creature.concealment.stealth_mode = 0;
         // One in a room out of view is no disc either.
         crate::world::creature::room_visibility::set_shown_in_room(&mut world, b, false);
         assert_eq!(ids(&mut world), [a]);

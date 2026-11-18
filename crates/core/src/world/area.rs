@@ -281,7 +281,7 @@ pub fn instance_state(f: &InstanceValues, kind: ObjectType) -> Vec<(&'static str
         ("placeable.trap.checks.detection", own(placeable, f.trap_detection)),
         ("placeable.trap.checks.disarm", own(placeable, f.trap_disarm)),
         ("interaction.interactive", own(creature, f.is_selectable.map(i32::from))),
-        ("can_be_tracked", own(creature, f.trackable)),
+        ("creature.concealment.trackable", own(creature, f.trackable)),
         ("interaction.interactive", own(placeable, f.useable.map(i32::from))),
         ("allegiance.team", f.team),
         ("allegiance.original_team", f.team),
@@ -1191,9 +1191,9 @@ mod tests {
                 ObjectType::Creature,
             )
         };
-        assert_eq!(state(Some(0)), [("can_be_tracked", 0)]);
-        assert_eq!(state(Some(1)), [("can_be_tracked", 1)]);
-        assert_eq!(state(Some(-3)), [("can_be_tracked", -3)]);
+        assert_eq!(state(Some(0)), [("creature.concealment.trackable", 0)]);
+        assert_eq!(state(Some(1)), [("creature.concealment.trackable", 1)]);
+        assert_eq!(state(Some(-3)), [("creature.concealment.trackable", -3)]);
         assert!(state(None).is_empty());
     }
 

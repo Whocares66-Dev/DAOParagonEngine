@@ -98,7 +98,7 @@ fn a_newcomer_in_range_is_taken_in_by_the_rules_of_its_kind() {
     for (name, who, view, at, meets) in CASES {
         let (mut w, area) = world();
         let (me, other) = perceiver_and(&mut w, area, who.group(), at, RANGE);
-        template_field(&mut w, other, "stealth", who.stealth());
+        template_field(&mut w, other, "creature.concealment.stealth_mode", who.stealth());
         let only = |v: View| if view == v { vec![(me, other)] } else { Vec::new() };
         let sight = Sight {
             blind: only(Blind),
@@ -192,7 +192,7 @@ fn sixty_on_the_ground(w: &mut World, _: &mut Sight, _: u32, b: u32) {
 }
 fn hostile_in_stealth(w: &mut World, _: &mut Sight, _: u32, b: u32) {
     call(w, b, SET_GROUP_ID, &[O(b), I(HOSTILE)]);
-    template_field(w, b, "stealth", 1);
+    template_field(w, b, "creature.concealment.stealth_mode", 1);
 }
 fn put_61_off(w: &mut World, _: &mut Sight, a: u32, _: u32) {
     crate::scripting::delivery::functions(w).put_with_snap(a, Vec3::new(-56.0, 5.0, 0.0));
@@ -211,7 +211,7 @@ fn out_of_sight(_: &mut World, s: &mut Sight, a: u32, b: u32) {
     s.blind.push((a, b));
 }
 fn friend_in_stealth(w: &mut World, _: &mut Sight, _: u32, b: u32) {
-    template_field(w, b, "stealth", 1);
+    template_field(w, b, "creature.concealment.stealth_mode", 1);
 }
 fn put_21_off(w: &mut World, _: &mut Sight, a: u32, _: u32) {
     crate::scripting::delivery::functions(w).put_with_snap(a, Vec3::new(-16.0, 0.0, 0.0));

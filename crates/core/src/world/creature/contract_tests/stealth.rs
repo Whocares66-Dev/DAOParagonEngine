@@ -62,7 +62,7 @@ fn a_stealthed_hostile_is_announced_each_time_the_countdown_runs_out() {
 type Turn = fn(&mut World, u32);
 
 fn into_stealth(w: &mut World, f: u32) {
-    template_field(w, f, "stealth", 1);
+    template_field(w, f, "creature.concealment.stealth_mode", 1);
 }
 fn walks_off(w: &mut World, f: u32) {
     w.get_mut(f).unwrap().position = Vec3::new(70.0, 0.0, 0.0);

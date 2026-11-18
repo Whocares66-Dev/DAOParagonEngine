@@ -1051,7 +1051,7 @@ impl FloatyLayer {
                             active: o.is_active(), // slot 0x6C and +0x421, 0x006A52EE
                             alive: !w.creature_dead(id), // slot 0x1D0, 0x006A530D
                             interactive,
-                            stealthed: o.state.get("stealth").copied().unwrap_or(0) != 0, // +0x7F0 of 0x006BA810
+                            stealthed: o.creature.concealment.stealth_mode != 0, // +0x7F0 of 0x006BA810
                             in_party: party,
                             can_glow: f.can_glow(id), // slot 0x19C, 0x006A532D
                             in_world,

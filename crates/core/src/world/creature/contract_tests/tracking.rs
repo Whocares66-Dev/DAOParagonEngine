@@ -455,7 +455,7 @@ fn a_leaders_newcomer_past_its_own_range_is_tracked_not_perceived() {
         let (mut w, area, hero) = tracking_leader(10.0, &[S2]);
         perception_range(&mut w, hero, 10.0);
         let friend = creature(&mut w, area, 0, Vec3::new(x, y, z));
-        template_field(&mut w, friend, "can_be_tracked", trackable);
+        template_field(&mut w, friend, "creature.concealment.trackable", trackable);
         frames(&mut w, &Sight::default(), &[16.0]);
         let got = match (perceives(&mut w, hero, friend), tracked(&w, friend)) {
             (true, _) => Met::Perceived,
@@ -507,7 +507,7 @@ fn survival_4_announces_a_stealthed_hostile_at_every_update() {
     for (name, ability, want) in CASES {
         let (mut w, area, hero) = tracking_leader(1.0, &[ability]);
         let foe = creature(&mut w, area, 1, Vec3::new(5.0, 0.0, 0.0));
-        template_field(&mut w, foe, "stealth", 1);
+        template_field(&mut w, foe, "creature.concealment.stealth_mode", 1);
         let data = tables(Some(6000.0));
         frames_with(&mut w, &Sight::default(), Some(&data), &[100.0, 100.0]);
         let told: Vec<Vec<i32>> = told(&mut w, hero)

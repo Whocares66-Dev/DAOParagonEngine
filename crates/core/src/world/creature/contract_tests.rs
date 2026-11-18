@@ -626,7 +626,7 @@ pub(super) fn stealthed_hostile(w: &mut World, area: u32, perceiver: Side, hidde
             join_party(w, c);
         }
     }
-    template_field(w, foe, "stealth", 1);
+    template_field(w, foe, "creature.concealment.stealth_mode", 1);
     (me, foe)
 }
 

@@ -43,7 +43,7 @@ fn a_creature_is_shown_by_its_room_flag_and_its_stealth() {
         } else {
             creature(&mut w, area, 0, Vec3::ZERO)
         };
-        template_field(&mut w, c, "stealth", row.stealth);
+        template_field(&mut w, c, "creature.concealment.stealth_mode", row.stealth);
         if let Some(on) = row.flag {
             set_shown_in_room(&mut w, c, !on);
             set_shown_in_room(&mut w, c, on);
@@ -203,7 +203,7 @@ fn an_object_is_drawn_as_its_room_showing_says() {
             Kind::Waypoint => object(&mut w, area, ObjectType::Waypoint, "wp", Vec3::ZERO),
         };
         if matches!(row.kind, Kind::StealthedStranger | Kind::StealthedMember) {
-            template_field(&mut w, o, "stealth", 1);
+            template_field(&mut w, o, "creature.concealment.stealth_mode", 1);
         }
         match row.kind {
             // A placeable's update makes its flag from its rooms' state: set for a room in view or seen before.

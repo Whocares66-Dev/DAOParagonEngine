@@ -17,7 +17,7 @@
 //! The fields the kinds read (2026-11-06): a creature's +0x4E8 is its cached IsHostile ([`is_hostile`]); a placeable's +0x42C
 //! is SetObjectInteractive's byte (`0069ba79 MOV byte ptr [ESI+0x42c],AL`, [`interactive`]); the combat word +0xC60\[0\] is
 //! GetCombatState's (`0065de0e MOV EDX,[EAX+0xc60] / MOV ESI,[EDX]`, the combat record's state); a creature's +0x7F0 is its
-//! stealth flag (the state "stealth"), tested by the primary kind alone; a placeable's +0x2C4 is its Plot byte
+//! stealth mode (`Concealment::stealth_mode`), tested by the primary kind alone; a placeable's +0x2C4 is its Plot byte
 //! (`placeable_action`). `PerformActionOnTarget` also sends the online
 //! telemetry of a talk (`SendOnlineTelemetry`, 0x00712AB6, after the party picker name match) and calls the explore camera
 //! controller's slot 0x28 with the member and the target's position after a talk (0x00712B04..0x00712B42) and after a use
@@ -263,13 +263,13 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
             },
         };
     }
-    // The primary kind asks the rest only of a creature whose stealth flag (+0x7F0, the state "stealth") is clear: a stealthed
+    // The primary kind asks the rest only of a creature whose stealth flag (+0x7F0, `Concealment::stealth_mode`) is clear: a stealthed
     // creature can't be attacked, talked to or looted by a click (`0070cb79 CMP dword ptr [ESI+0x7f0],0x0 / JNZ 0x0070cc30`,
     // the answer 0). The secondary has no such test (0x0070CC50 reads +0x1D0, +0x790 and +0x4E8 alone).
     if which == Which::Primary
         && world
             .get(creature)
-            .is_some_and(|c| c.state.get("stealth").copied().unwrap_or(0) != 0)
+            .is_some_and(|c| c.creature.concealment.stealth_mode != 0)
     {
         return KIND_NONE;
     }
@@ -792,7 +792,7 @@ mod tests {
         let foe = creature(&mut w, "foe", hero_group + 1);
         w.set_hostile(hero_group, hero_group + 1, true);
         recache(&mut w);
-        w.get_mut(foe).unwrap().insert_state("stealth", 1);
+        w.get_mut(foe).unwrap().creature.concealment.stealth_mode = 1;
         assert_eq!(get_primary_action_kind(&w, &host(), foe), KIND_NONE);
         assert_eq!(get_secondary_action_kind(&w, &host(), foe), KIND_ATTACK);
     }
@@ -1563,7 +1563,7 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let member = foe(&mut w, area);
         set_follower_state(&mut w, member, 1);
-        w.get_mut(member).unwrap().insert_state("stealth", 1);
+        w.get_mut(member).unwrap().creature.concealment.stealth_mode = 1;
         w.set_dead_for_test(member, true);
         let host = Cursors { talkers: vec![member] };
         let hero = w.hero();
@@ -1593,7 +1593,7 @@ mod explore_mode_tests {
         let speaker = bystander(&mut w, area);
         let host = Cursors { talkers: vec![speaker] };
         for c in [corpse, enemy, speaker] {
-            w.get_mut(c).unwrap().insert_state("stealth", 1);
+            w.get_mut(c).unwrap().creature.concealment.stealth_mode = 1;
             assert_eq!(get_primary_action_kind(&w, &host, c), KIND_NONE, "{c}");
         }
     }
@@ -1754,7 +1754,7 @@ mod explore_mode_tests {
         let corpse = looted_corpse(&mut w, area);
         let host = Cursors { talkers: vec![speaker] };
         for (c, kind) in [(enemy, KIND_ATTACK), (speaker, KIND_TALK), (corpse, KIND_USE)] {
-            w.get_mut(c).unwrap().insert_state("stealth", 1);
+            w.get_mut(c).unwrap().creature.concealment.stealth_mode = 1;
             assert_eq!(get_secondary_action_kind(&w, &host, c), kind, "{c}");
             assert_eq!(get_primary_action_kind(&w, &host, c), KIND_NONE, "{c}");
         }
@@ -2592,7 +2592,7 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let foe = foe(&mut w, area);
-        w.get_mut(foe).unwrap().insert_state("stealth", 1);
+        w.get_mut(foe).unwrap().creature.concealment.stealth_mode = 1;
         primary(&mut w, foe);
         assert!(w.get(hero).unwrap().commands.is_empty());
         assert_eq!(w.get(hero).unwrap().creature.combat.attack_target(), None);
@@ -2756,7 +2756,7 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let foe = foe(&mut w, area);
-        w.get_mut(foe).unwrap().insert_state("stealth", 1);
+        w.get_mut(foe).unwrap().creature.concealment.stealth_mode = 1;
         primary(&mut w, foe);
         assert!(
             w.get(hero).unwrap().commands.is_empty(),

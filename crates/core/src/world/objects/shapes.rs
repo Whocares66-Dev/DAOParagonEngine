@@ -276,9 +276,7 @@ impl Functions<'_> {
             crate::world::area::creature_tree::creatures_near(self.game.world, area, query, at, range)
                 .into_iter()
                 .filter_map(|id| self.game.world.get(id).map(|o| (id, o)))
-                .filter(|&(_, o)| {
-                    o.state.get("stealth").copied().unwrap_or(0) == 0 || at.distance(o.position) <= STEALTH_RADIUS
-                })
+                .filter(|&(_, o)| o.creature.concealment.stealth_mode == 0 || at.distance(o.position) <= STEALTH_RADIUS)
                 .map(|(id, o)| {
                     let hostile = crate::game::combat::hostile_to(self.game.world, creator, id);
                     (id, o.position, hostile, self.game.world.creature_dead(id))

@@ -673,7 +673,7 @@ mod tests {
     fn pick_under_cursor_0x0070eaa0_a_creature_not_pickable_is_passed_over() {
         let (mut w, _, stranger) = with_stranger();
         assert_eq!(plain(&w, stranger), Verdict::Take);
-        w.get_mut(stranger).unwrap().insert_state("stealth", 1);
+        w.get_mut(stranger).unwrap().creature.concealment.stealth_mode = 1;
         assert_eq!(plain(&w, stranger), Verdict::Skip);
     }
 

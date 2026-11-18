@@ -207,7 +207,7 @@ fn trigger_perception_needs_the_perceivers_room_to_see() {
 fn trigger_perception_announces_a_stealthed_hostile_without_taking_it_in() {
     let (mut w, area) = world();
     let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(40.0, 0.0, 0.0), RANGE);
-    template_field(&mut w, foe, "stealth", 1);
+    template_field(&mut w, foe, "creature.concealment.stealth_mode", 1);
     for call in ["first", "again"] {
         assert_eq!(trigger(&mut w, me, foe), 1, "{call}");
         assert_eq!(told(&mut w, me), [(APPEAR, foe, vec![1, 1, 0, 0])], "{call}");
@@ -215,7 +215,7 @@ fn trigger_perception_announces_a_stealthed_hostile_without_taking_it_in() {
     }
     let (mut w, area) = world();
     let (me, friend) = perceiver_and(&mut w, area, 0, Vec3::new(40.0, 0.0, 0.0), RANGE);
-    template_field(&mut w, friend, "stealth", 1);
+    template_field(&mut w, friend, "creature.concealment.stealth_mode", 1);
     assert_eq!(trigger(&mut w, me, friend), 1);
     assert!(perceives(&mut w, me, friend));
 }
@@ -239,7 +239,7 @@ fn trigger_perception_by_a_party_member_marks_what_it_meets() {
         let (mut w, area) = world();
         let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0), RANGE);
         join_party(&mut w, me);
-        template_field(&mut w, foe, "stealth", stealth);
+        template_field(&mut w, foe, "creature.concealment.stealth_mode", stealth);
         assert_eq!(trigger(&mut w, me, foe), 1, "{case}");
         assert_eq!(perceives(&mut w, me, foe), set == Set::In, "{case}");
         assert!(w.get(foe).unwrap().creature.seen_by_party, "{case}");

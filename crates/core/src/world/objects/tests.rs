@@ -1232,7 +1232,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
             let o = world.add(ObjectType::Creature, "c", "c", area, at);
             let x = world.get_mut(o).unwrap();
             x.allegiance.group = 1;
-            x.insert_state("stealth", 1);
+            x.creature.concealment.stealth_mode = 1;
         }
         rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
         let mut f = crate::scripting::delivery::functions(&mut world);
@@ -1372,7 +1372,7 @@ fn the_candidates_are_within_the_perception_range_and_a_stealthed_one_within_its
     let stealthed_at = |x: f32| {
         let (mut world, area, me, ids) =
             cluster_world(&[(Vec3::new(x, 0.0, 0.0), 1), (Vec3::new(3.5, 0.5, 0.0), 1)], true);
-        world.get_mut(ids[0]).unwrap().insert_state("stealth", 1);
+        world.get_mut(ids[0]).unwrap().creature.concealment.stealth_mode = 1;
         (cluster_with(&mut world, &param1(1.0), me, 2, 0).area, area)
     };
     let (found, area) = stealthed_at(STEALTH_RADIUS);

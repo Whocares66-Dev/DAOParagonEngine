@@ -235,9 +235,9 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             ("protection.plot", c.plot.into()),
             ("map_marker.plot_giver", c.plot_giver.into()),
             ("interaction.interactive", c.interactive.into()),
-            ("can_be_tracked", c.trackable.into()),
-            ("stealth", c.stealth),
-            ("weapon_set", c.equipment_set),
+            ("creature.concealment.trackable", c.trackable.into()),
+            ("creature.concealment.stealth_mode", c.stealth),
+            ("creature.gear.active_weapon_set", c.equipment_set),
             // SavegameCreatureNoPermDeath (0x4060, +0xBD8, the store at 0x006BF699), which the decay reads.
             ("creature.profile.no_permanent_death", c.no_perm_death.into()),
         ] {

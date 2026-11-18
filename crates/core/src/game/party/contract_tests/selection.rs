@@ -1319,7 +1319,7 @@ fn the_bar_counts_its_living_and_selected_members() {
 
     let (mut w, m) = party_of(1, Vec3::new(0.0, -3.0, 0.0));
     let o = w.get_mut(m[0]).unwrap();
-    o.insert_state("stealth", 1);
+    o.creature.concealment.stealth_mode = 1;
     o.interaction.interactive = false;
     assert_eq!(counts(&w).0, 2, "a stealthed member is pickable");
 

@@ -266,7 +266,7 @@ impl Functions<'_> {
     /// creature's stealth mode; 0 for any other object and for none.
     pub(crate) fn get_stealth_enabled(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, _, _) = Self::pop_object_property(m, args)?;
-        m.push(Value::Int(self.creature_state(o, "stealth", 0)));
+        m.push(Value::Int(self.creature_field(o, |c| c.concealment.stealth_mode)));
         Ok(())
     }
 
@@ -284,7 +284,7 @@ impl Functions<'_> {
     /// other object and for none.
     pub(crate) fn get_creature_can_be_tracked(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, _, _) = Self::pop_object_property(m, args)?;
-        m.push(Value::Int(self.creature_state(o, "can_be_tracked", 1)));
+        m.push(Value::Int(self.creature_field(o, |c| c.concealment.trackable)));
         Ok(())
     }
 
@@ -398,8 +398,8 @@ impl Functions<'_> {
         let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
             return Ok(());
         };
-        let changed = loading || x.state.get("stealth").copied().unwrap_or(0) != v;
-        x.insert_state("stealth", v);
+        let changed = loading || x.creature.concealment.stealth_mode != v;
+        x.creature.concealment.stealth_mode = v;
         if changed {
             crate::game::effects::set_stealth_enabled(self.game.world, o); // 0x006D78B2
         }
@@ -458,7 +458,7 @@ impl Functions<'_> {
     /// creature's trackable word set to the int as given.
     pub(crate) fn set_creature_can_be_tracked(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, v) = Self::pop_object_property_value(m, args)?;
-        self.set_creature_state(o, "can_be_tracked", v);
+        self.set_creature_field(o, |c| c.concealment.trackable = v);
         Ok(())
     }
 
@@ -1478,7 +1478,7 @@ mod tests {
             call(&mut w, c, SET_CREATURE_CAN_BE_TRACKED, &[O(o), I(0)]);
             let held = |key: &str| w.get(o).and_then(|x| x.word(key));
             assert_eq!(held("interaction.interactive"), Some(1), "{o}");
-            assert_eq!(held("can_be_tracked"), None, "{o}");
+            assert_eq!(held("creature.concealment.trackable"), None, "{o}");
         }
     }
 

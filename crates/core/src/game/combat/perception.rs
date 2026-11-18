@@ -522,9 +522,7 @@ fn own_range(world: &World, id: u32) -> f32 {
 
 /// A creature's stealth mode (+0x7F0) set.
 fn stealthed(world: &World, id: u32) -> bool {
-    world
-        .get(id)
-        .is_some_and(|o| o.state.get("stealth").copied().unwrap_or(0) != 0)
+    world.get(id).is_some_and(|o| o.creature.concealment.stealth_mode != 0)
 }
 
 /// Whether the events about `other` are kept from `perceiver` (`SendPerceptionAppear` 0x006AFD1F, the lost walk
@@ -759,7 +757,7 @@ pub fn blocks_sight(world: &World, data: &dyn Data, door: u32) -> bool {
 /// creature it updates ([`crate::game::creature_update::client_update`]), and one it never updated shows 0.
 fn tracked(world: &World, s: &Survival, o: u32) -> bool {
     let Some(x) = world.get(o) else { return false };
-    let trackable = x.state.get("can_be_tracked").copied().unwrap_or(1) != 0;
+    let trackable = x.creature.concealment.trackable != 0;
     let level = x.creature.shown_level as i32;
     trackable && (level <= s.detect || (s.darkspawn && x.creature.identity.race == RACE_DARKSPAWN))
 }

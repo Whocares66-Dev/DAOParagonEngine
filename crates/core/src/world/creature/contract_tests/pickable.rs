@@ -37,7 +37,7 @@ fn a_creature_is_pickable_when_interactive_and_unseen_or_in_the_party() {
         if c.member {
             join_party(&mut w, it);
         }
-        template_field(&mut w, it, "stealth", c.stealth);
+        template_field(&mut w, it, "creature.concealment.stealth_mode", c.stealth);
         template_field(&mut w, it, "interaction.interactive", c.interactive);
         assert_eq!(is_pickable(&w, it), c.pickable, "{}", c.name);
     }
