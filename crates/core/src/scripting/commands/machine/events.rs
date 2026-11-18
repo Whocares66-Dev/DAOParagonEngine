@@ -541,11 +541,11 @@ mod tests {
             let hero = w.hero();
             let c = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
             call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(9)]);
-            assert_eq!(w.get(c).unwrap().state.get("gender"), Some(&1));
+            assert_eq!(w.get(c).unwrap().creature.identity.gender, 1);
             call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(2)]);
-            assert_eq!(w.get(c).unwrap().state.get("gender"), Some(&2));
+            assert_eq!(w.get(c).unwrap().creature.identity.gender, 2);
             call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(0)]);
-            assert_eq!(w.get(c).unwrap().state.get("gender"), Some(&1));
+            assert_eq!(w.get(c).unwrap().creature.identity.gender, 1);
         }
 
         /// `SetGameCompletionPercentage` (0x0073BF80, command 844): a NaN is 0 (0x0073BF8D); the rest is clamped to 0..100.

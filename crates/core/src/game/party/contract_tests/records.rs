@@ -615,7 +615,7 @@ fn the_hero_names_the_party_and_its_background_names_the_dog() {
         {
             let h = w.get_mut(hero).unwrap();
             h.name.text = Some("Aldric".to_string());
-            h.insert_state("race", race);
+            h.creature.identity.race = race;
             for &(property, kind, value) in stored {
                 h.properties.store(property, kind, value);
             }
@@ -628,7 +628,7 @@ fn the_hero_names_the_party_and_its_background_names_the_dog() {
     let mut w = World::default();
     let hero = w.hero();
     w.party_state.names.dog = "Kept".into();
-    w.get_mut(hero).unwrap().insert_state("race", 3);
+    w.get_mut(hero).unwrap().creature.identity.race = 3;
     w.get_mut(hero).unwrap().properties.store(27, BASE, 1.0);
     set_hero(&mut w, &table(2_301), hero);
     assert_eq!(w.party_state.names.dog, "Kept");

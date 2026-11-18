@@ -7,7 +7,7 @@ pub const GENDER_CONSTRUCTED: i32 = 0;
 /// The creature's gender (`CAppearance` +0x50): what its template or `SetCreatureGender` stored, else the constructor's
 /// [`GENDER_CONSTRUCTED`]. Every reader of the byte reads it here.
 pub fn gender(o: &crate::world::state::object::Object) -> i32 {
-    o.state.get("gender").copied().unwrap_or(GENDER_CONSTRUCTED)
+    o.creature.identity.gender
 }
 
 /// What `CAppearance::SetGender` takes off the gender byte before its range test (`SUB DL, 1`, 0x00747B56).

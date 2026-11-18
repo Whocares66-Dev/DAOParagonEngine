@@ -334,8 +334,8 @@ fn the_leader_tracks_a_trackable_creature_by_its_shown_level() {
         let at = if q.far { 50.0 } else { 40.0 };
         let foe = creature(&mut w, area, 1, Vec3::new(at, 0.0, 0.0));
         set(&mut w, foe, LEVEL, BASE, q.level);
-        template_field(&mut w, foe, "can_be_tracked", q.trackable);
-        template_field(&mut w, foe, "race", q.race);
+        template_field(&mut w, foe, "creature.concealment.trackable", q.trackable);
+        template_field(&mut w, foe, "creature.identity.race", q.race);
         if q.side == Side::Member {
             join_party(&mut w, foe);
         }

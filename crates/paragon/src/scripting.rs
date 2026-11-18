@@ -94,10 +94,10 @@ pub fn lay_template_looks(world: &mut World, install: &daolib_sys::Index, creatu
     };
     if let Some(r) = resolved {
         c.appearance = r.appearance;
-        c.insert_state("gender", r.gender);
+        c.creature.identity.gender = r.gender;
     }
     if let Some(race) = race {
-        c.insert_state("race", race as i32);
+        c.creature.identity.race = race as i32;
     }
 }
 
@@ -1192,8 +1192,8 @@ mod hero_template_tests {
         assert!(hero_template_script(&mut world, &install, hero, "default_player"));
         let h = world.get(hero).unwrap();
         assert_eq!(h.appearance, DEFAULT_PLAYER_APPEARANCE);
-        assert_eq!(h.state.get("gender").copied(), Some(DEFAULT_PLAYER_GENDER));
-        assert_eq!(h.state.get("race").copied(), Some(DEFAULT_PLAYER_RACE));
+        assert_eq!(Some(h.creature.identity.gender), Some(DEFAULT_PLAYER_GENDER));
+        assert_eq!(Some(h.creature.identity.race), Some(DEFAULT_PLAYER_RACE));
         let look = crate::creature::character::hero_look(&world);
         let look = look.expect("the hero is drawn from its looks");
         assert_eq!(

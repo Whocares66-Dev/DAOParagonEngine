@@ -758,11 +758,9 @@ fn set_party_leader_makes_the_leader_and_moves_it_to_the_head_once() {
 fn set_party_leader_orders_the_talk_tables_by_the_leaders_gender() {
     let (mut w, hero) = hero_alone();
     let woman = follower(&mut w, "w", ACTIVE);
-    w.get_mut(woman)
-        .unwrap()
-        .insert_state("gender", crate::gui::portrait::GENDER_FEMALE);
+    w.get_mut(woman).unwrap().creature.identity.gender = crate::gui::portrait::GENDER_FEMALE;
     let man = stranger(&mut w, "m");
-    w.get_mut(man).unwrap().insert_state("gender", 1);
+    w.get_mut(man).unwrap().creature.identity.gender = 1;
     let unset = stranger(&mut w, "u");
     assert_eq!(w.party_state.talk_female, None, "the hero's, until named");
     // (case, how, creature, female after)

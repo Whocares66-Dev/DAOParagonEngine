@@ -557,7 +557,7 @@ mod tests {
     /// `CAppearance::SaveToStruct` (0x00748E90): the gender (0x3FC2) is the appearance's byte (+0x50, 0x00748EFE).
     #[test]
     fn appearance_save_to_struct_0x00748e90_writes_the_gender() {
-        let saved = saved_appearance(|w, c| _ = w.get_mut(c).unwrap().insert_state("gender", 2));
+        let saved = saved_appearance(|w, c| w.get_mut(c).unwrap().creature.identity.gender = 2);
         assert_eq!(saved.gender, Some(2));
     }
 

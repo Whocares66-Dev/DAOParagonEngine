@@ -729,7 +729,7 @@ mod tests {
         let area = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         if let Some(g) = gender {
-            w.get_mut(c).unwrap().insert_state("gender", g);
+            w.get_mut(c).unwrap().creature.identity.gender = g;
         }
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(data);

@@ -2260,7 +2260,7 @@ fn update_room_starts_the_ray_at_the_objects_height() {
     w.get_mut(man).unwrap().appearance = 1;
     let woman = creature(&mut w, area, 0, Vec3::ZERO);
     w.get_mut(woman).unwrap().appearance = 1;
-    w.get_mut(woman).unwrap().insert_state("gender", 2);
+    w.get_mut(woman).unwrap().creature.identity.gender = 2;
     let unknown = creature(&mut w, area, 0, Vec3::ZERO);
     w.get_mut(unknown).unwrap().appearance = 99;
     let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 0.0, 3.0));

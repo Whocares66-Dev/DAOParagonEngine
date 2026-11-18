@@ -442,9 +442,9 @@ pub(super) fn refresh_tree(
             // while the creature was knocked down; the queue's first, `std::list::front` of +0x2CC, 0x006AE550).
             action: commands.action,
             pending: commands.pending,
-            race: o.state.get("race").copied().unwrap_or(0),
+            race: o.creature.identity.race,
             race_name: race_names
-                .entry(o.state.get("race").copied().unwrap_or(0))
+                .entry(o.creature.identity.race)
                 .or_insert_with_key(|race| {
                     let name = install
                         .0

@@ -241,7 +241,7 @@ pub fn hero_look(world: &paragon_core::world::World) -> Option<Look> {
                     .then(embedded_morph)
                     .flatten()
             })
-            .unwrap_or_else(|| hero_preset(hero.state.get("race").copied(), hero.state.get("gender").copied())),
+            .unwrap_or_else(|| hero_preset(Some(hero.creature.identity.race), Some(hero.creature.identity.gender))),
         hair_color: 0,
         skin_tint: 0,
         eyes_color: 0,

@@ -95,7 +95,7 @@ fn a_new_race_rebuilds_the_creatures_model() {
     for case in cases {
         let (mut w, area) = world();
         let c = template_creature(&mut w, area, 0, Vec3::ZERO);
-        template_field(&mut w, c, "race", case.held);
+        template_field(&mut w, c, "creature.identity.race", case.held);
         drawn_at_lod(&mut w, c, LOD_CLASS_PARTY);
         assert!(
             call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(case.given)]).is_empty(),
@@ -103,7 +103,12 @@ fn a_new_race_rebuilds_the_creatures_model() {
             case.case
         );
         assert_eq!(w.get(c).unwrap().lod_class, case.lod_class, "{}", case.case);
-        assert_eq!(field(&w, c, "race"), Some(case.given), "{}", case.case);
+        assert_eq!(
+            field(&w, c, "creature.identity.race"),
+            Some(case.given),
+            "{}",
+            case.case
+        );
     }
 }
 
@@ -120,7 +125,7 @@ fn a_race_given_to_no_creature_is_stored_nowhere() {
             call(&mut w, caller, SET_CREATURE_RACIAL_TYPE, &[O(o), I(3)]).is_empty(),
             "{kind:?}"
         );
-        assert_eq!(field(&w, o, "race"), None, "{kind:?}");
+        assert_eq!(field(&w, o, "creature.identity.race"), None, "{kind:?}");
     }
     let (mut w, area) = world();
     let caller = template_creature(&mut w, area, 0, Vec3::ZERO);
@@ -593,8 +598,8 @@ fn a_failed_pop_fails_the_script_and_stores_nothing() {
     let cases = [
         Pop { case: "SetReactionOverride, an int for its object", command: SET_REACTION_OVERRIDE, key: "allegiance.reaction_override", wrong: Wrong::Object },
         Pop { case: "SetReactionOverride, a float for its int", command: SET_REACTION_OVERRIDE, key: "allegiance.reaction_override", wrong: Wrong::Int },
-        Pop { case: "SetCreatureRacialType, an int for its object", command: SET_CREATURE_RACIAL_TYPE, key: "race", wrong: Wrong::Object },
-        Pop { case: "SetCreatureRacialType, a float for its int", command: SET_CREATURE_RACIAL_TYPE, key: "race", wrong: Wrong::Int },
+        Pop { case: "SetCreatureRacialType, an int for its object", command: SET_CREATURE_RACIAL_TYPE, key: "creature.identity.race", wrong: Wrong::Object },
+        Pop { case: "SetCreatureRacialType, a float for its int", command: SET_CREATURE_RACIAL_TYPE, key: "creature.identity.race", wrong: Wrong::Int },
     ];
     for Pop {
         case,

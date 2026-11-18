@@ -129,7 +129,7 @@ impl Functions<'_> {
     pub(crate) fn get_creature_racial_type(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = match self.game.world.get(o) {
-            Some(o) if o.kind == ObjectType::Creature => o.state.get("race").copied().unwrap_or(0),
+            Some(o) if o.kind == ObjectType::Creature => o.creature.identity.race,
             _ => -1,
         };
         m.push(Value::Int(v));
@@ -362,7 +362,7 @@ impl Functions<'_> {
             return Ok(());
         }
         let stored = crate::world::creature::appearance::set_gender(v);
-        x.insert_state("gender", stored);
+        x.creature.identity.gender = stored;
         crate::game::items::equipment::set_appearance(&mut self.game, o, held != stored); // CALL 0x006C1400 at 0x0065A562
         set_gender(self.game.world, o); // CALL 0x006A68C0 at 0x0065A56E
         Ok(())
@@ -379,10 +379,10 @@ impl Functions<'_> {
         let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
             return Ok(());
         };
-        if x.state.get("race").copied().unwrap_or(0) == v {
+        if x.creature.identity.race == v {
             return Ok(());
         }
-        x.insert_state("race", v);
+        x.creature.identity.race = v;
         crate::game::items::equipment::set_appearance(&mut self.game, o, false); // CALL 0x006C1400 at 0x0065A67E
         Ok(())
     }
@@ -904,7 +904,7 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         for o in [p, item, area, w.module()] {
-            w.get_mut(o).unwrap().insert_state("race", 3);
+            w.get_mut(o).unwrap().creature.identity.race = 3;
             assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(o)]), [I(-1)], "{o}");
         }
     }
@@ -1932,9 +1932,9 @@ mod tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let woman = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(woman).unwrap().insert_state("gender", GENDER_FEMALE);
+        w.get_mut(woman).unwrap().creature.identity.gender = GENDER_FEMALE;
         let man = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(man).unwrap().insert_state("gender", 1);
+        w.get_mut(man).unwrap().creature.identity.gender = 1;
         assert_eq!(call(&mut w, hero, GET_CREATURE_GENDER, &[O(woman)]), [I(GENDER_FEMALE)]);
         assert_eq!(call(&mut w, hero, GET_CREATURE_GENDER, &[O(man)]), [I(1)]);
     }
@@ -1950,7 +1950,7 @@ mod tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().insert_state("gender", 1);
+        w.get_mut(c).unwrap().creature.identity.gender = 1;
         call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(GENDER_FEMALE)]);
         assert_eq!(call(&mut w, hero, GET_CREATURE_GENDER, &[O(c)]), [I(GENDER_FEMALE)]);
         call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(1)]);

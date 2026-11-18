@@ -34,7 +34,7 @@ pub fn background_defaults_index(world: &World, o: u32) -> i32 {
     let Some(c) = world.get(o) else { return -1 };
     // The base as GetBase answers it: the stored one, or the default a property holds before anything sets it.
     let property = |id: i32| world.property(o, id, crate::world::properties::BASE) as i32;
-    c.state.get("race").copied().unwrap_or(0) * 1000 + property(27) * 100 + property(37)
+    c.creature.identity.race * 1000 + property(27) * 100 + property(37)
 }
 
 /// `CCParty::SetHero` (0x00630240): the first name becomes the hero's name; and, if the hero has stats, the row of

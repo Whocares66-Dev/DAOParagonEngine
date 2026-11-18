@@ -297,7 +297,7 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
     root.set_attribute("Folder", folder);
     root.set_attribute("Portrait", format!("{folder}{PORTRAIT_SUFFIX}"));
     root.set_attribute("Avatar", format!("{folder}{AVATAR_SUFFIX}"));
-    root.set_attribute("Race", h.state.get("race").copied().unwrap_or(0));
+    root.set_attribute("Race", h.creature.identity.race);
     root.set_attribute("Class", value(CLASS, BASE));
     root.set_attribute("Gender", crate::world::creature::appearance::gender(h) as u8);
     root.set_attribute("Area", area);
@@ -620,12 +620,9 @@ mod tests {
         let hero = w.hero();
         {
             let h = w.get_mut(hero).unwrap();
-            h.insert_state("race", 3);
-            h.insert_state("gender", 2);
-            h.insert_string(
-                crate::world::creature::set_sound_set::SOUND_SET,
-                "ss_pc_fhuman_wise".to_owned(),
-            );
+            h.creature.identity.race = 3;
+            h.creature.identity.gender = 2;
+            h.creature.voice.sound_set = "ss_pc_fhuman_wise".to_owned();
         }
         set(&mut w, CLASS, BASE, 2.9);
         set(&mut w, BACKGROUND, BASE, 4.2);

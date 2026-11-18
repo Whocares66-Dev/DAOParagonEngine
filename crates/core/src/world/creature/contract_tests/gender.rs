@@ -41,7 +41,7 @@ fn a_gender_is_stored_as_its_low_byte_held_to_1_to_3() {
         let (mut w, area) = world();
         let it = creature(&mut w, area, 0, Vec3::ZERO);
         // A template's gender 1, so that every value asked differs from the one held and is stored.
-        template_field(&mut w, it, "gender", 1);
+        template_field(&mut w, it, "creature.identity.gender", 1);
         assert!(set_gender(&mut w, it, c.value).is_empty(), "{}: nothing pushed", c.name);
         assert_eq!(int(&mut w, it, GET_CREATURE_GENDER, &[O(it)]), c.stored, "{}", c.name);
     }
@@ -90,7 +90,7 @@ fn a_new_gender_rebuilds_the_model() {
     for c in cases {
         let (mut w, area) = world();
         let it = creature(&mut w, area, 0, Vec3::ZERO);
-        template_field(&mut w, it, "gender", c.held);
+        template_field(&mut w, it, "creature.identity.gender", c.held);
         drawn_at_lod(&mut w, it, LOD_CLASS_PARTY);
         set_gender(&mut w, it, c.value);
         let rebuilt = w.get(it).unwrap().lod_class == LOD_CLASS_LEFT;
@@ -147,7 +147,7 @@ fn the_leaders_gender_orders_the_talk_tables() {
             Who::Other => other,
         };
         if let Who::Other = c.leader {
-            template_field(&mut w, other, "gender", GENDER_FEMALE);
+            template_field(&mut w, other, "creature.identity.gender", GENDER_FEMALE);
             join_party(&mut w, other);
             call(&mut w, hero, SET_PARTY_LEADER, &[O(other)]);
         }
@@ -167,7 +167,7 @@ fn a_gender_of_no_creature_changes_nothing() {
     for o in [p, OBJECT_INVALID] {
         set_gender(&mut w, o, GENDER_FEMALE);
     }
-    assert_eq!(w.get(p).unwrap().state.get("gender"), None);
+    assert_eq!(w.get(p).unwrap().creature.identity.gender, 0);
     assert!(w.unstuck.is_empty());
     assert_eq!(w.party_state.talk_female, None);
 }

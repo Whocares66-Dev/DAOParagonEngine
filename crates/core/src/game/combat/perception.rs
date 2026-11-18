@@ -761,7 +761,7 @@ fn tracked(world: &World, s: &Survival, o: u32) -> bool {
     let Some(x) = world.get(o) else { return false };
     let trackable = x.state.get("can_be_tracked").copied().unwrap_or(1) != 0;
     let level = x.creature.shown_level as i32;
-    trackable && (level <= s.detect || (s.darkspawn && x.state.get("race").copied().unwrap_or(0) == RACE_DARKSPAWN))
+    trackable && (level <= s.detect || (s.darkspawn && x.creature.identity.race == RACE_DARKSPAWN))
 }
 
 // The party's tracking: the numbers the party's Survival skill gives, which the leader's newcomer search consults.

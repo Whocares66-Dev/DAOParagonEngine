@@ -256,7 +256,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         o.creature.items_scaled = c.items_scaled;
         // `CAppearance::SetGender` (0x0074A890 calls it at 0x0074A99A): 1 to 3 are kept, any other gender is 1.
         if let Some(gender) = c.appearance.gender {
-            o.insert_state("gender", paragon_core::world::creature::appearance::set_gender(gender)); // CALL 0x0074A99A
+            o.creature.identity.gender = paragon_core::world::creature::appearance::set_gender(gender); // CALL 0x0074A99A
         }
         if let Some(kind) = c.appearance.kind {
             o.appearance = kind;
@@ -1387,7 +1387,7 @@ mod tests {
             &saved,
         );
         let o = world.get(id).unwrap();
-        assert_eq!((o.state.get("race"), o.interaction.interactive), (Some(&3), true));
+        assert_eq!((o.creature.identity.race, o.interaction.interactive), (3, true));
     }
 
     /// 0x006BEBA9 to 0x006BEBCF: with a death effect among the restored effects and health above 0, SetCurrentHealth(0)
@@ -1580,7 +1580,7 @@ mod tests {
             };
             let (world, id) = appearance_loaded(&saved);
             assert_eq!(
-                world.get(id).unwrap().state.get("gender").copied(),
+                Some(world.get(id).unwrap().creature.identity.gender),
                 Some(kept),
                 "{saved_gender}"
             );
@@ -1592,7 +1592,7 @@ mod tests {
     #[test]
     fn load_from_struct_0x0074a890_no_gender_leaves_it() {
         let (world, id) = appearance_loaded(&SavedCreature::default());
-        assert_eq!(world.get(id).unwrap().state.get("gender"), None);
+        assert_eq!(world.get(id).unwrap().creature.identity.gender, 0);
     }
 
     /// `CAppearance::LoadFromStruct` (0x0074A890): the gore goes through `SetGore` (0x0074A9D1): kept within 0 and 1, NaN 1.

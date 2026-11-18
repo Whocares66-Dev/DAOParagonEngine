@@ -403,7 +403,7 @@ fn meta_of(world: &World, save: &Save) -> Meta {
             paragon_core::world::creature::appearance::GENDER_CONSTRUCTED,
             paragon_core::world::creature::appearance::gender,
         ),
-        race: w.get(h).and_then(|o| o.state.get("race").copied()).unwrap_or(0),
+        race: w.get(h).map_or(0, |o| o.creature.identity.race),
         background: w.property(h, 37, paragon_core::world::properties::PropertyValue::Total) as i32,
         // Not written: the file's own rides along (dl_save_meta_write).
         story: String::new(),
