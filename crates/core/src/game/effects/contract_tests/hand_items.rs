@@ -2,6 +2,8 @@
 //! stealth's (`CCCreature::RefreshHandItemStealth` 0x006BC420).
 
 use super::*;
+use crate::game::effects::DURATION_EQUIPPED;
+use crate::game::effects::hand_items::{GHOST_ABILITY, GHOST_VFX, STEALTH_ABILITY};
 
 /// When a creature becomes a ghost, the effects holder shall immediately put on each hand item a ghost visual effect of
 /// row 3007, ability 150004 and a fresh id, and take it off when it stops being one. [SetGhost 0x006BBFC0,
@@ -9,18 +11,19 @@ use super::*;
 #[test]
 fn a_ghosts_hand_items_wear_the_ghost_visual_until_it_stops_being_one() {
     let (mut w, creature, item) = armed();
-    let mut f = Functions::new(&mut w);
-    f.ghost_changed(creature, true);
-    assert_eq!(marks(f.world, item), [GHOST_ABILITY]);
-    let e = &f.world.get(item).unwrap().effects[0];
+    rule(&mut w, None, |f| f.ghost_changed(creature, true));
+    assert_eq!(marks(&w, item), [GHOST_ABILITY]);
+    let e = &w.get(item).unwrap().effects[0];
     let mark = (e.kind, e.duration_type, e.script.ints.first().copied());
     assert_eq!(mark, (TYPE_VISUAL_EFFECT, DURATION_EQUIPPED, Some(GHOST_VFX)));
-    f.ghost_changed(creature, false);
-    assert!(marks(f.world, item).is_empty());
+    rule(&mut w, None, |f| f.ghost_changed(creature, false));
+    assert!(marks(&w, item).is_empty());
     // Each mark a fresh, nonzero id (`CGameEffect` 0x00A652A0 for a nonzero type).
-    f.ghost_changed(creature, true);
-    f.apply_ghost_vfx_to_item(item);
-    let ids = valid_ids(f.world, item);
+    rule(&mut w, None, |f| {
+        f.ghost_changed(creature, true);
+        f.apply_ghost_vfx_to_item(item);
+    });
+    let ids = valid_ids(&w, item);
     assert!(
         ids.len() == 2 && ids[0] != 0 && ids[1] != 0 && ids[0] != ids[1],
         "{ids:?}"
@@ -34,7 +37,6 @@ fn a_ghosts_hand_items_wear_the_ghost_visual_until_it_stops_being_one() {
 fn a_stealthed_party_creatures_hand_items_wear_the_stealth_mark_once() {
     use crate::game::effects::{refresh_hand_item_stealth, set_stealth_enabled};
     let (mut w, creature, item) = armed();
-    let mut f = Functions::new(&mut w);
     // (case, the stealth int, the marks after the change and before the update, after the update)
     let cases: [(&str, i32, &[i32], &[i32]); 3] = [
         ("stealth on", 1, &[], &[STEALTH_ABILITY]),
@@ -42,11 +44,11 @@ fn a_stealthed_party_creatures_hand_items_wear_the_stealth_mark_once() {
         ("stealth off", 0, &[STEALTH_ABILITY], &[]),
     ];
     for (case, stealth, before, after) in cases {
-        f.world.get_mut(creature).unwrap().state.insert("stealth", stealth);
-        set_stealth_enabled(f.world, creature);
-        assert_eq!(marks(f.world, item), before, "{case}: not before the update");
-        refresh_hand_item_stealth(&mut f, creature);
-        assert_eq!(marks(f.world, item), after, "{case}");
+        w.get_mut(creature).unwrap().state.insert("stealth", stealth);
+        set_stealth_enabled(&mut w, creature);
+        assert_eq!(marks(&w, item), before, "{case}: not before the update");
+        rule(&mut w, None, |f| refresh_hand_item_stealth(f, creature));
+        assert_eq!(marks(&w, item), after, "{case}");
     }
 }
 

@@ -2,49 +2,17 @@
 //! once, by handle, by creator, an item's visual effects), by an ability's use's end and by a holder's update.
 
 use super::*;
-use crate::game::combat::tests::call;
-use crate::game::effects::hand_items::{GHOST_ABILITY, GHOST_VFX, STEALTH_ABILITY, reapply_hand_item_effects};
-use crate::game::effects::paperdoll::{
-    FIRE_CRUST_APPEARANCE, FIRE_CRUST_ROW, PAPER_COPY_FLAGS, PAPER_PRESIMULATE, PaperEmitter, paper_copy_flags,
-    paper_emitter, paperdoll_effect_rows,
-};
-use crate::game::effects::queries::{common_effect_flags, saved_effects};
 use crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER;
-use crate::game::effects::suspend::{
-    request_equipped_items_effects_active, request_resume_effects, set_effects_active,
-    set_equipped_items_effects_active,
-};
-use crate::game::effects::tests_support::{
-    FIRST_ID, SCRIPTED_TYPE, SECOND_ID, START_ROW, collected, creature as drawn_creature, drain, effect_on, expire,
-    held, hold_started_visual, hold_visual, holding, ids_on, item_holding_visuals, listed_ids, remove_logged, stopped,
-    visual, wearing_two,
-};
-use crate::game::effects::{
-    DURATION_EQUIPPED, EffectList, FLAG_DISABLE_COMBAT, FLAG_DISABLE_INPUT, FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS,
-    FLAG_DISABLE_SPELLS, FLAG_DISABLE_TALENTS, TABLE_EFFECTS, TYPE_VISUAL_EFFECT, Visual,
-};
+use crate::game::effects::{DURATION_EQUIPPED, TABLE_EFFECTS};
 use crate::scripting::commands::names::{
-    GET_EFFECTS_BY_CREATOR, REMOVE_ALL_ITEM_VISUAL_EFFECTS, REMOVE_EFFECTS_BY_CREATOR, REMOVE_ITEM_VISUAL_EFFECT,
+    REMOVE_ALL_ITEM_VISUAL_EFFECTS, REMOVE_EFFECTS_BY_CREATOR, REMOVE_ITEM_VISUAL_EFFECT,
 };
-use crate::scripting::value::Engine;
-use crate::world::state::effects_holder::HolderEffects;
-use crate::world::state::engine_structures::EngineData;
-
-/// Fixture: a scripted type the removals' tests hold (no engine handler, no table row).
-const PLAIN: i32 = 1013;
-/// Fixture: the visual effects row [`hold_visual`] names.
-const HELD_ROW: i32 = 77;
 /// The first and last ability `EffectMatcher::AbilityIsInjury` (0x00651850) counts as an injury: above 500000 (JLE at
 /// 0x0065185C) and below 0x7A184 (JGE at 0x00651863).
 const FIRST_INJURY: i32 = 500_001;
 const LAST_INJURY: i32 = 500_099;
 /// Fixture: an ability inside the injuries' range.
 const INJURY: i32 = 500_050;
-
-/// The ids of the effects on `o` that are listed and valid.
-fn valid_ids(w: &World, o: u32) -> Vec<i32> {
-    effect_on(w, o).iter().map(|e| e.id).collect()
-}
 
 /// `RemoveAllEffects(o, bIgnoreInjuries, bDeath)` with `data` at hand: what the scripts printed.
 fn remove_all(w: &mut World, data: Option<&dyn Data>, o: u32, ignore_injuries: bool, death: bool) -> Vec<String> {
@@ -299,12 +267,7 @@ fn removing_by_creator_ends_the_creators_effects_in_its_area() {
         let far = w.add(ObjectType::Creature, "f", "", elsewhere, Vec3::ZERO);
         w.get_mut(c).unwrap().effects = removal_set(c).into();
         w.get_mut(far).unwrap().effects = removal_set(c).into();
-        call(
-            &mut w,
-            c,
-            REMOVE_EFFECTS_BY_CREATOR,
-            &[Value::Object(c), Value::Int(ability)],
-        );
+        cmd(&mut w, None, c, REMOVE_EFFECTS_BY_CREATOR, &[Value::Object(c), Value::Int(ability)]).0;
         assert_eq!(valid_ids(&w, c), left, "{case}");
         assert_eq!(
             valid_ids(&w, far).len(),
@@ -330,7 +293,7 @@ fn removing_by_creator_stops_the_visuals_holder_by_holder_in_x_order() {
         e.visual = Visual::Made;
         w.get_mut(holder).unwrap().effects.push(e);
     }
-    call(&mut w, c, REMOVE_EFFECTS_BY_CREATOR, &[Value::Object(c), Value::Int(0)]);
+    cmd(&mut w, None, c, REMOVE_EFFECTS_BY_CREATOR, &[Value::Object(c), Value::Int(0)]).0;
     assert_eq!(w.visuals.stops(), [(left, SECOND_ID, false), (right, FIRST_ID, false)]);
     assert!(effect_on(&w, left).is_empty() && effect_on(&w, right).is_empty());
 }
@@ -385,7 +348,7 @@ fn a_uses_end_ends_its_own_visual_effects_of_its_row() {
             .iter()
             .map(|&(id, a, engine, script)| visual(id, a, engine, script));
         let (mut w, c) = holding(held_visuals.collect());
-        crate::game::effects::engine_adds::remove_visual_effects(&mut Functions::new(&mut w), c, row, ability);
+        rule(&mut w, None, |f| crate::game::effects::engine_adds::remove_visual_effects(f, c, row, ability));
         assert_eq!(valid_ids(&w, c), left, "{case}");
     }
 }
@@ -403,7 +366,7 @@ fn an_ending_effects_remove_effect_sees_the_instant_effects_after_it_and_none_be
     ];
     for (case, before, after, has_effects) in cases {
         let mut w = World::default();
-        let keeper = drawn_creature(&mut w, "keeper");
+        let keeper = drawn(&mut w, "keeper");
         let mut effects = Vec::new();
         if before {
             effects.push(held(TYPE_DAMAGE, DURATION_INSTANT, 0, keeper, 2));
@@ -413,7 +376,7 @@ fn an_ending_effects_remove_effect_sees_the_instant_effects_after_it_and_none_be
             effects.push(held(TYPE_DAMAGE, DURATION_INSTANT, 0, keeper, 3));
         }
         w.get_mut(keeper).unwrap().effects = effects.into();
-        let log = expire(&mut w);
+        let log = frame(&mut w, None);
         assert_eq!(log[0], REMOVE_EFFECT_EVENT, "{case}");
         // The keeper's handler prints GetHasEffects(OBJECT_SELF) last.
         assert_eq!(log.last().map(String::as_str), Some(has_effects), "{case}");
@@ -429,20 +392,15 @@ fn removing_an_items_visual_effect_ends_that_one_and_stops_its_visual() {
     let cases: [(&str, i32, &[i32]); 3] = [
         ("that id's visual effect", FIRST_ID, &[SECOND_ID, 3]),
         ("an effect of another type", 3, &[FIRST_ID, SECOND_ID, 3]),
-        ("the visual's row is no id", HELD_ROW, &[FIRST_ID, SECOND_ID, 3]),
+        ("the visual's row is no id", VISUAL, &[FIRST_ID, SECOND_ID, 3]),
     ];
     for (case, id, left) in cases {
         let mut w = World::default();
         let item = item_holding_visuals(&mut w, &[FIRST_ID, SECOND_ID]);
-        Functions::new(&mut w).hold_effect(item, held(TYPE_INTERACTIVE_MARKER, DURATION_PERMANENT, 0, item, 3));
+        rule(&mut w, None, |f| f.hold_effect(item, held(TYPE_INTERACTIVE_MARKER, DURATION_PERMANENT, 0, item, 3)));
         w.visuals.forget_stops();
-        call(
-            &mut w,
-            item,
-            REMOVE_ITEM_VISUAL_EFFECT,
-            &[Value::Object(item), Value::Int(id)],
-        );
-        assert_eq!(ids_on(&w, item), left, "{case}");
+        cmd(&mut w, None, item, REMOVE_ITEM_VISUAL_EFFECT, &[Value::Object(item), Value::Int(id)]).0;
+        assert_eq!(listed_ids(&w, item), left, "{case}");
         let stops: Vec<(u32, i32, bool)> = if id == FIRST_ID {
             vec![(item, FIRST_ID, true)]
         } else {
@@ -457,27 +415,17 @@ fn removing_an_items_visual_effect_ends_that_one_and_stops_its_visual() {
             .unwrap()
             .effects
             .push(held(TYPE_VISUAL_EFFECT, duration, 0, item, FIRST_ID));
-        call(
-            &mut w,
-            item,
-            REMOVE_ITEM_VISUAL_EFFECT,
-            &[Value::Object(item), Value::Int(FIRST_ID)],
-        );
+        cmd(&mut w, None, item, REMOVE_ITEM_VISUAL_EFFECT, &[Value::Object(item), Value::Int(FIRST_ID)]).0;
         assert_eq!(valid_ids(&w, item), [FIRST_ID], "duration type {duration} is spared");
     }
     // What is no item: a creature's visual effect of that id stays, and an id of no object is passed over.
     let mut w = World::default();
-    let c = drawn_creature(&mut w, "");
+    let c = drawn(&mut w, "");
     hold_visual(&mut w, c, FIRST_ID);
     for o in [c, 0xDEAD] {
-        call(
-            &mut w,
-            c,
-            REMOVE_ITEM_VISUAL_EFFECT,
-            &[Value::Object(o), Value::Int(FIRST_ID)],
-        );
+        cmd(&mut w, None, c, REMOVE_ITEM_VISUAL_EFFECT, &[Value::Object(o), Value::Int(FIRST_ID)]).0;
     }
-    assert_eq!(ids_on(&w, c), [FIRST_ID]);
+    assert_eq!(listed_ids(&w, c), [FIRST_ID]);
     assert!(w.visuals.stops().is_empty());
 }
 
@@ -488,7 +436,7 @@ fn removing_an_items_visual_effect_ends_that_one_and_stops_its_visual() {
 fn removing_all_of_an_items_visual_effects_ends_each_and_stops_its_visual() {
     let mut w = World::default();
     let item = item_holding_visuals(&mut w, &[FIRST_ID, SECOND_ID, 7]);
-    Functions::new(&mut w).hold_effect(item, held(TYPE_INTERACTIVE_MARKER, DURATION_PERMANENT, 0, item, 3));
+    rule(&mut w, None, |f| f.hold_effect(item, held(TYPE_INTERACTIVE_MARKER, DURATION_PERMANENT, 0, item, 3)));
     for (id, duration) in [(4, DURATION_EQUIPPED), (5, DURATION_INNATE), (6, DURATION_DEATH)] {
         w.get_mut(item)
             .unwrap()
@@ -496,9 +444,9 @@ fn removing_all_of_an_items_visual_effects_ends_each_and_stops_its_visual() {
             .push(held(TYPE_VISUAL_EFFECT, duration, 0, item, id));
     }
     w.visuals.forget_stops();
-    call(&mut w, item, REMOVE_ALL_ITEM_VISUAL_EFFECTS, &[Value::Object(item)]);
+    cmd(&mut w, None, item, REMOVE_ALL_ITEM_VISUAL_EFFECTS, &[Value::Object(item)]).0;
     assert_eq!(
-        ids_on(&w, item),
+        listed_ids(&w, item),
         [3, 4, 5, 6],
         "another type and the protected ones stay"
     );
@@ -511,13 +459,13 @@ fn removing_all_of_an_items_visual_effects_ends_each_and_stops_its_visual() {
     );
     // What is no item: a creature's visual effects stay, and an id of no object is passed over.
     let mut w = World::default();
-    let c = drawn_creature(&mut w, "");
+    let c = drawn(&mut w, "");
     hold_visual(&mut w, c, FIRST_ID);
     hold_visual(&mut w, c, SECOND_ID);
     for o in [c, 0xDEAD] {
-        call(&mut w, c, REMOVE_ALL_ITEM_VISUAL_EFFECTS, &[Value::Object(o)]);
+        cmd(&mut w, None, c, REMOVE_ALL_ITEM_VISUAL_EFFECTS, &[Value::Object(o)]).0;
     }
-    assert_eq!(ids_on(&w, c), [FIRST_ID, SECOND_ID]);
+    assert_eq!(listed_ids(&w, c), [FIRST_ID, SECOND_ID]);
     assert!(w.visuals.stops().is_empty());
 }
 
@@ -571,7 +519,7 @@ fn the_item_visual_removals_pop_their_arguments_and_push_nothing() {
         machine.caller = item;
         let ran = machine.run(&script, &mut Functions::new(&mut w));
         assert_eq!(ran.is_err(), fails, "{case}");
-        assert_eq!(ids_on(&w, item), left, "{case}");
+        assert_eq!(listed_ids(&w, item), left, "{case}");
         if fails {
             assert!(w.visuals.stops().is_empty(), "{case}");
         } else {
@@ -579,4 +527,14 @@ fn the_item_visual_removals_pop_their_arguments_and_push_nothing() {
             assert_eq!(machine.stack(), &pushed[..], "{case}");
         }
     }
+}
+
+// The set-up and rows these requirements alone use.
+
+/// A visual effect of the ability whose engine int 2 and script int 0 are the given rows.
+fn visual(id: i32, ability: i32, engine_row: i32, script_row: i32) -> EffectData {
+    let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, ability, OBJECT_INVALID, id);
+    e.engine.ints = vec![0, 0, engine_row];
+    e.script.ints = vec![script_row];
+    e
 }

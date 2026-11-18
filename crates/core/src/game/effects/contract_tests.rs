@@ -67,26 +67,27 @@ use std::sync::Arc;
 
 use super::animation::top_animation_effect;
 use super::death::TYPE_SIMULATE_DEATH;
-use super::tests_support::table;
 use super::{
-    DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData, TYPE_DAMAGE,
-    TYPE_UPKEEP, held_pictures,
+    DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EFFECT as EFFECT_KIND, EffectData,
+    TYPE_DAMAGE, TYPE_UPKEEP, TYPE_VISUAL_EFFECT, Visual, held_pictures,
 };
 use crate::game::commands::EXECUTE_EFFECT;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
-    APPLY_EFFECT_VISUAL_EFFECT, EFFECT, ENGINE_APPLY_EFFECT_ON_OBJECT, GET_CURRENT_EVENT, GET_EFFECT_ID, GET_EFFECTS,
-    GET_EFFECTS_FLAGS, GET_EVENT_CREATOR, GET_HAS_EFFECTS, PRINT_OBJECT, REMOVE_ALL_EFFECTS, REMOVE_EFFECT,
+    APPLY_EFFECT_VISUAL_EFFECT, EFFECT, ENGINE_APPLY_EFFECT_ON_OBJECT, GET_CURRENT_EFFECT,
+    GET_CURRENT_EVENT, GET_EFFECT_ID, GET_EFFECT_INTEGER, GET_EFFECT_TYPE, GET_EFFECTS, GET_EFFECTS_FLAGS,
+    GET_EVENT_CREATOR, GET_EVENT_TYPE, GET_HAS_EFFECTS, PRINT_INTEGER, PRINT_OBJECT, REMOVE_ALL_EFFECTS, REMOVE_EFFECT,
     REMOVE_EFFECTS_BY_PARAMETERS, SET_EFFECT_ENGINE_FLOAT, SET_EFFECT_ENGINE_INTEGER, SET_EFFECT_FLAGS,
-    SET_EFFECT_FLOAT, SET_EFFECT_INTEGER,
+    SET_EFFECT_FLOAT, SET_EFFECT_INTEGER, SET_IS_CURRENT_EFFECT_VALID,
 };
 use crate::scripting::events::Scripts;
 use crate::scripting::machine::{Machine, Op, Script};
-use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::test_support::{ANY, Clips, Fixture, TableRows, Tables, creature, world};
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
 
 /// The death effect's type (`EFFECT_TYPE_DEATH`), the camera shake's, the two movement rates' and the alpha's.
@@ -103,6 +104,16 @@ const REMOVE_EFFECT_EVENT: &str = "34";
 /// A scripted type of these tests, with a row in [`SHOWN`], and the row of its visual.
 const SCRIPTED: i32 = 1500;
 const VISUAL: i32 = 77;
+/// A scripted type above the engine's eleven with no row in any table, whose apply reaches `StartEffectVisual`
+/// (0x0079FC10).
+const SCRIPTED_TYPE: i32 = 1017;
+/// The visual row the scripted types' visuals carry in engine int 2 ([`hold_started_visual`]).
+const START_ROW: i32 = 90139;
+/// A scripted type with no engine handler and no table row.
+const PLAIN: i32 = 1013;
+/// The ids of the first and the second effect a requirement lists.
+const FIRST_ID: i32 = 1;
+const SECOND_ID: i32 = 2;
 /// effects.gda (136): the scripted type's animation, its priority and its flags.
 const SHOWN_FLAGS: i32 = 0x10;
 const SHOWN: Tables = Tables {
@@ -113,8 +124,23 @@ const SHOWN: Tables = Tables {
     ],
     ..Tables::NONE
 };
+/// effects.gda's knockdown, overwhelm rows and the giant spider's syncabilityanimations row (Distance 2.1).
+const SYNC_ROWS: Tables = Tables {
+    ints: &[
+        (136, "Priority", 1014, 981),
+        (136, "Animation", 1014, 148),
+        (136, "Priority", 1042, 10),
+        (136, "Priority", 1043, 10),
+        (136, "Animation", 1042, 2055),
+        (136, "Animation", 1043, 2019),
+    ],
+    floats: &[(101, "Percentage", 90133, 0.1), (101, "Distance", 90133, 2.1)],
+    ..Tables::NONE
+};
 
-/// A world and a creature in it whose event script is `script`.
+// The set-up: the worlds, the holders and the effects they list.
+
+/// A world and a creature in its area whose event script is `script`, the hero in the area and inactive.
 fn holder(script: &str) -> (World, u32) {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
@@ -122,8 +148,127 @@ fn holder(script: &str) -> (World, u32) {
     (w, c)
 }
 
-/// One script command run by `caller` with the holders' scripts and `data` at hand: what it left on the stack, and what
-/// the scripts it ran printed.
+/// A creature added to `world` whose event script is `script`, the hero beside it in the module and active, so the
+/// frame's pass reaches it (it stands at an AI level: [`frame`]).
+fn drawn(world: &mut World, script: &str) -> u32 {
+    let (hero, module) = (world.hero(), world.module());
+    world.put_in_area(hero, module);
+    let c = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+    world.get_mut(c).unwrap().script = script.into();
+    c
+}
+
+/// A creature in its area holding the given effects, in this order.
+fn holding(effects: Vec<EffectData>) -> (World, u32) {
+    let (mut w, c) = holder("");
+    w.get_mut(c).unwrap().effects = effects.into();
+    (w, c)
+}
+
+/// An effect of these fields as a list holds it, the rest default.
+fn held(kind: i32, duration_type: i32, ability: i32, creator: u32, id: i32) -> EffectData {
+    EffectData {
+        id,
+        kind,
+        duration_type,
+        ability,
+        creator,
+        ..EffectData::default()
+    }
+}
+
+/// A permanent visual effect (type 4) of row [`VISUAL`] on a holder, made as its add makes it.
+fn hold_visual(world: &mut World, holder: u32, id: i32) {
+    let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, holder, id);
+    vfx.script.ints = vec![VISUAL];
+    rule(world, None, |f| f.hold_effect(holder, vfx));
+}
+
+/// Lists on `holder` a permanent effect of `kind` whose visual `StartEffectVisual` made of [`START_ROW`] (engine int 2).
+fn hold_started_visual(world: &mut World, holder: u32, kind: i32, id: i32) {
+    let mut e = held(kind, DURATION_PERMANENT, 0, holder, id);
+    e.engine.ints = vec![0, 0, START_ROW];
+    e.visual = Visual::Made;
+    world.get_mut(holder).unwrap().effects.push(e);
+}
+
+/// An item in a drawn creature's area holding visual effects (type 4, permanent) of the ids given.
+fn item_holding_visuals(world: &mut World, ids: &[i32]) -> u32 {
+    let c = drawn(world, "");
+    let area = world.get(c).unwrap().area;
+    let item = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    world.get_mut(item).unwrap().item = Some(crate::game::items::ItemData::of(
+        &crate::game::items::ItemTemplate::default(),
+    ));
+    for &id in ids {
+        hold_visual(world, item, id);
+    }
+    item
+}
+
+/// A creature holding an alpha effect (multiplier 0.5) of each validity given, ids from 1, its fade set as the alpha
+/// handler left it, its effects marked unchanged.
+fn alphas(valid: &[bool]) -> (World, u32) {
+    let mut w = World::default();
+    let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+    let o = w.get_mut(c).unwrap();
+    o.effects = valid
+        .iter()
+        .zip(1..)
+        .map(|(&valid, id)| {
+            let mut e = held(TYPE_ALPHA, DURATION_TEMPORARY, 0, 0, id);
+            e.duration_ms = 1000;
+            e.engine.floats = vec![0.0, 0.5];
+            e.invalid = !valid;
+            e
+        })
+        .collect::<Vec<_>>()
+        .into();
+    o.fade_scale = 0.5;
+    o.creature.timers.effects_dirty = false;
+    (w, c)
+}
+
+/// A world whose hero wears an item in its main hand: the world, the hero and the item.
+fn armed() -> (World, u32, u32) {
+    let mut w = World::default();
+    let creature = w.hero();
+    let area = w.get(creature).unwrap().area;
+    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    w.get_mut(creature).unwrap().equipped.insert(0, item);
+    (w, creature, item)
+}
+
+// A script command: a script run by its caller with the holders' event scripts ([`table`]) and the tables given at
+// hand; what it left on the stack, and what the scripts it ran printed.
+
+/// A script of `ops` run by `caller`.
+fn run(w: &mut World, data: Option<&dyn Data>, caller: u32, ops: Vec<Op>) -> (Vec<Value>, Vec<String>) {
+    run_with(w, data, caller, ops, &mut table())
+}
+
+/// [`run`] with the holders' scripts a test gives.
+fn run_with(
+    w: &mut World,
+    data: Option<&dyn Data>,
+    caller: u32,
+    mut ops: Vec<Op>,
+    scripts: &mut dyn Scripts,
+) -> (Vec<Value>, Vec<String>) {
+    if !matches!(ops.last(), Some(Op::Retn)) {
+        ops.push(Op::Retn);
+    }
+    let script = Arc::new(Script::assemble("contract", ops));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    let mut f = Functions::new(w);
+    f.scripts = Some(scripts);
+    f.data = data;
+    machine.run(&script, &mut f).unwrap();
+    (machine.stack().to_vec(), std::mem::take(&mut f.log))
+}
+
+/// One script command, its arguments pushed last to first so that it pops them in order.
 fn cmd(w: &mut World, data: Option<&dyn Data>, caller: u32, command: u16, args: &[Value]) -> (Vec<Value>, Vec<String>) {
     cmd_with(w, data, caller, command, args, &mut table())
 }
@@ -142,15 +287,7 @@ fn cmd_with(
         command,
         args: args.len() as u8,
     });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("contract", ops));
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    let mut f = Functions::new(w);
-    f.scripts = Some(scripts);
-    f.data = data;
-    machine.run(&script, &mut f).unwrap();
-    (machine.stack().to_vec(), std::mem::take(&mut f.log))
+    run_with(w, data, caller, ops, scripts)
 }
 
 /// `Effect(kind)`.
@@ -188,7 +325,22 @@ fn apply(
     cmd(w, data, caller, ENGINE_APPLY_EFFECT_ON_OBJECT, &args).1
 }
 
-/// `Effect(kind)` applied to `target` by itself with integer 0 set to 42: what the scripts printed.
+/// `Effect(kind)` with integer 0 set to 42, applied by `caller` to `target`: what the scripts printed.
+fn apply_by(
+    w: &mut World,
+    data: Option<&dyn Data>,
+    caller: u32,
+    target: u32,
+    kind: i32,
+    duration_type: i32,
+    duration: f32,
+) -> Vec<String> {
+    let e = made(w, data, caller, kind);
+    let e = set(w, caller, SET_EFFECT_INTEGER, e, 0, Value::Int(42));
+    apply(w, data, caller, target, e, duration_type, duration)
+}
+
+/// [`apply_by`] with `target` its own caller.
 fn apply_kind(
     w: &mut World,
     data: Option<&dyn Data>,
@@ -197,9 +349,22 @@ fn apply_kind(
     duration_type: i32,
     duration: f32,
 ) -> Vec<String> {
-    let e = made(w, data, target, kind);
-    let e = set(w, target, SET_EFFECT_INTEGER, e, 0, Value::Int(42));
-    apply(w, data, target, target, e, duration_type, duration)
+    apply_by(w, data, target, target, kind, duration_type, duration)
+}
+
+/// `ApplyEffectVisualEffect(creator, target, row, duration type, duration 0, ability 0)` on `c` by itself: a visual effect
+/// of any duration type, the innate one (5) too, which `ApplyEffectOnObject` cannot make (`CGameEffect::Prepare` 0x0065C760
+/// keeps the types 1 to 4 and 6 and makes any other permanent).
+fn apply_visual(w: &mut World, c: u32, row: i32, duration_type: i32) {
+    let args = [
+        Value::Object(c),
+        Value::Object(c),
+        Value::Int(row),
+        Value::Int(duration_type),
+        Value::Float(0.0),
+        Value::Int(0),
+    ];
+    cmd(w, None, c, APPLY_EFFECT_VISUAL_EFFECT, &args);
 }
 
 /// `GetEffects(o)` with every filter open: the effects a script is given.
@@ -220,14 +385,8 @@ fn get_effects(w: &mut World, o: u32) -> Vec<Value> {
 
 /// `GetHasEffects(o)` of any type and ability.
 fn has_effects(w: &mut World, o: u32) -> bool {
-    let (stack, _) = cmd(
-        w,
-        None,
-        o,
-        GET_HAS_EFFECTS,
-        &[Value::Object(o), Value::Int(0), Value::Int(0)],
-    );
-    matches!(stack[..], [Value::Int(1)])
+    let args = [Value::Object(o), Value::Int(0), Value::Int(0)];
+    matches!(cmd(w, None, o, GET_HAS_EFFECTS, &args).0[..], [Value::Int(1)])
 }
 
 /// `GetEffectsFlags(o)`.
@@ -254,30 +413,96 @@ fn remove_handle(w: &mut World, o: u32, effect: Value) -> Vec<String> {
     cmd(w, None, o, REMOVE_EFFECT, &[Value::Object(o), effect]).1
 }
 
-/// The holder's update of its effects, as its object's update runs it: what the scripts printed.
-fn update(w: &mut World, data: Option<&dyn Data>, holder: u32) -> Vec<String> {
-    let mut scripts = table();
-    let mut f = Functions::new(w);
-    f.scripts = Some(&mut scripts);
-    f.data = data;
-    super::age::age_effects(&mut f, holder);
-    std::mem::take(&mut f.log)
+// A rule called directly.
+
+/// `step` run with the holders' event scripts and the tables given at hand: what it answered, and what the scripts it
+/// ran printed.
+fn rule<R>(w: &mut World, data: Option<&dyn Data>, step: impl FnOnce(&mut Functions<'_>) -> R) -> (R, Vec<String>) {
+    rule_with(w, data, &mut table(), step)
 }
 
-/// What the host runs of the holders' requests (the applies and removals of a holder made active, inactive or placed):
-/// what the scripts printed.
-fn requested(w: &mut World, data: Option<&dyn Data>) -> Vec<String> {
-    let mut scripts = table();
+/// [`rule`] with the holders' scripts a test gives.
+fn rule_with<R>(
+    w: &mut World,
+    data: Option<&dyn Data>,
+    scripts: &mut dyn Scripts,
+    step: impl FnOnce(&mut Functions<'_>) -> R,
+) -> (R, Vec<String>) {
     let mut f = Functions::new(w);
-    f.scripts = Some(&mut scripts);
+    f.scripts = Some(scripts);
     f.data = data;
-    crate::game::effects::suspend::apply_requested_effects(&mut f);
-    std::mem::take(&mut f.log)
+    let answer = step(&mut f);
+    (answer, std::mem::take(&mut f.log))
 }
+
+/// What the host runs of the holders' requests (the suspensions and resumes of a holder made inactive or active, hidden
+/// or shown, placed: the host's drain, open item 4): what the scripts printed.
+fn requested(w: &mut World, data: Option<&dyn Data>) -> Vec<String> {
+    rule(w, data, super::suspend::apply_requested_effects).1
+}
+
+/// The creature's health written to `value` by a writer that tells it (`CCCreatureStats::SetCurrent` 0x0071B320 into
+/// `CCCreature::OnHealthChanged` 0x006BC4B0, which calls the holder's slots 20 and 21): what the scripts printed.
+fn write_health(w: &mut World, c: u32, value: f32) -> Vec<String> {
+    use crate::game::combat::HEALTH;
+    use crate::world::properties::CURRENT;
+    let old = w.get(c).map_or(0.0, |o| o.properties.value(HEALTH, CURRENT));
+    w.get_mut(c).unwrap().properties.store(HEALTH, CURRENT, value);
+    rule(w, None, |f| f.notify_property_changed(c, HEALTH, old, true)).1
+}
+
+// An update: one holder's update of its effects, as its object's update runs it (`SEffectsHolder::UpdateEffects`
+// 0x007A1800, `age_effects`), or the frame's pass, every holder's update the frame reaches and then every death's step
+// (`expire_effects`).
+
+/// The holder's update: what the scripts printed.
+fn update(w: &mut World, data: Option<&dyn Data>, holder: u32) -> Vec<String> {
+    rule(w, data, |f| super::age::age_effects(f, holder)).1
+}
+
+/// The frame's pass: what the scripts printed.
+fn frame(w: &mut World, data: Option<&dyn Data>) -> Vec<String> {
+    rule(w, data, super::age::expire_effects).1
+}
+
+// What a requirement reads.
 
 /// The holder's list as it stands: each effect's type and whether it is invalid.
 fn listed(w: &World, o: u32) -> Vec<(i32, bool)> {
     w.get(o).unwrap().effects.iter().map(|e| (e.kind, e.invalid)).collect()
+}
+
+/// The ids a holder lists, valid or not.
+fn listed_ids(w: &World, o: u32) -> Vec<i32> {
+    w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
+}
+
+/// The effects a script sees on an object: those not invalid (`CollectMatchingEffects` 0x00A64950, includeInvalid 0). An
+/// ended one stays listed, invalid, until its holder's next update (`EndEffect` 0x007A0A90 answers 3).
+fn effect_on(world: &World, o: u32) -> Vec<EffectData> {
+    let listed = &world.get(o).unwrap().effects;
+    listed.iter().filter(|e| !e.invalid).cloned().collect()
+}
+
+/// The ids of the effects on `o` that are listed and valid.
+fn valid_ids(w: &World, o: u32) -> Vec<i32> {
+    effect_on(w, o).iter().map(|e| e.id).collect()
+}
+
+/// The effect a script's handle names.
+fn effect_of(world: &World, v: &Value) -> EffectData {
+    match v {
+        Value::Engine(Engine { kind: EFFECT_KIND, id }) => match world.engine(*id) {
+            Some(EngineData::Effect(e)) => e.clone(),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The abilities of an item's valid effects.
+fn marks(w: &World, item: u32) -> Vec<i32> {
+    effect_on(w, item).iter().map(|e| e.ability).collect()
 }
 
 /// Whether the holder has the command that plays its top effect's animation, current or queued (the holder's slot 7,
@@ -290,43 +515,36 @@ fn animation_queued(w: &World, o: u32) -> bool {
         .any(|c| c.kind == EXECUTE_EFFECT)
 }
 
-/// The creature's health written to `value` by a writer that tells it (`CCCreatureStats::SetCurrent` 0x0071B320 into
-/// `CCCreature::OnHealthChanged` 0x006BC4B0, which calls the holder's slots 20 and 21): what the scripts printed.
-fn write_health(w: &mut World, c: u32, value: f32) -> Vec<String> {
-    use crate::game::combat::HEALTH;
-    use crate::world::properties::CURRENT;
-    let old = w
-        .get(c)
-        .map(|o| o.properties.value(HEALTH, CURRENT))
-        .as_ref()
-        .copied()
-        .unwrap_or(0.0);
-    w.get_mut(c).unwrap().properties.store(HEALTH, CURRENT, value);
-    let mut scripts = table();
-    let mut f = Functions::new(w);
-    f.scripts = Some(&mut scripts);
-    f.notify_property_changed(c, HEALTH, old, true);
-    std::mem::take(&mut f.log)
-}
-
 /// The type of the effect that owns the holder's animation: the list's top (`EffectList` +0x10).
 fn top(w: &World, o: u32) -> Option<i32> {
     top_animation_effect(w.get(o).unwrap()).map(|e| e.kind)
 }
 
-/// `ApplyEffectVisualEffect(creator, target, row, duration type, duration 0, ability 0)` on `c` by itself: a visual effect
-/// of any duration type, the innate one (5) too, which `ApplyEffectOnObject` cannot make (`CGameEffect::Prepare` 0x0065C760
-/// keeps the types 1 to 4 and 6 and makes any other permanent).
-fn apply_visual(w: &mut World, c: u32, row: i32, duration_type: i32) {
-    let args = [
-        Value::Object(c),
-        Value::Object(c),
-        Value::Int(row),
-        Value::Int(duration_type),
-        Value::Float(0.0),
-        Value::Int(0),
-    ];
-    cmd(w, None, c, APPLY_EFFECT_VISUAL_EFFECT, &args);
+/// The holder's list: each effect's id and whether it is still valid.
+fn ids_valid(w: &World, o: u32) -> Vec<(i32, bool)> {
+    w.get(o)
+        .unwrap()
+        .effects
+        .with_invalid()
+        .iter()
+        .map(|e| (e.id, !e.invalid))
+        .collect()
+}
+
+/// The holder's effect of the id, valid or not.
+fn find(w: &World, c: u32, id: i32) -> Option<EffectData> {
+    w.get(c)
+        .unwrap()
+        .effects
+        .with_invalid()
+        .iter()
+        .find(|e| e.id == id)
+        .cloned()
+}
+
+/// The holder's effect of [`FIRST_ID`].
+fn added(w: &World, c: u32) -> EffectData {
+    find(w, c, FIRST_ID).expect("the effect is listed")
 }
 
 /// The valid death-duration effects listed on `c`.
@@ -339,6 +557,8 @@ fn deaths(w: &World, c: u32) -> usize {
         .count()
 }
 
+// The holders' event scripts, and the game's files a requirement gives.
+
 /// Every script name answers one script: the holder's event script of a test that asks what its event carries.
 struct Always(Arc<Script>);
 
@@ -346,6 +566,51 @@ impl Scripts for Always {
     fn load(&mut self, _name: &str) -> Option<Arc<Script>> {
         Some(self.0.clone())
     }
+}
+
+/// The holders' event scripts by name ([`table`]).
+struct Table(std::collections::HashMap<String, Arc<Script>>);
+
+impl Scripts for Table {
+    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+        self.0.get(name).cloned()
+    }
+}
+
+/// An object's event script: prints its event's type, the current effect's type, integer 0 and id, and whether
+/// OBJECT_SELF has any effect (`GetHasEffects`); with `reject`, it then marks the effect invalid
+/// (`SetIsCurrentEffectValid(FALSE)`).
+fn handler(reject: bool) -> Arc<Script> {
+    let int = |i| Op::Const(Value::Int(i));
+    let action = |command, args| Op::Action { command, args };
+    let print = |mut get: Vec<Op>| {
+        let mut ops = vec![int(0)];
+        ops.append(&mut get);
+        ops.push(action(PRINT_INTEGER, 2));
+        ops
+    };
+    let current = action(GET_CURRENT_EFFECT, 0);
+    let mut ops = Vec::new();
+    ops.extend(print(vec![action(GET_CURRENT_EVENT, 0), action(GET_EVENT_TYPE, 1)]));
+    ops.extend(print(vec![current.clone(), action(GET_EFFECT_TYPE, 1)]));
+    ops.extend(print(vec![int(0), current.clone(), action(GET_EFFECT_INTEGER, 2)]));
+    ops.extend(print(vec![current, action(GET_EFFECT_ID, 1)]));
+    ops.extend(print(vec![int(0), int(0), Op::SelfObject, action(GET_HAS_EFFECTS, 3)]));
+    if reject {
+        ops.extend([int(0), action(SET_IS_CURRENT_EFFECT_VALID, 1)]);
+    }
+    ops.push(Op::Retn);
+    Arc::new(Script::assemble("handler", ops))
+}
+
+/// The holders' event scripts: "keeper" prints its event ([`handler`]), "rejecter" then marks the effect invalid.
+fn table() -> Table {
+    Table(
+        [("keeper", handler(false)), ("rejecter", handler(true))]
+            .into_iter()
+            .map(|(n, s)| (n.to_string(), s))
+            .collect(),
+    )
 }
 
 /// The clips of a holder with a model, whose tree says of the effect's clip whether it loops (`AnimBase::IsAnimationLooping`
@@ -384,18 +649,3 @@ mod queries;
 mod removal;
 mod suspension;
 mod visuals;
-
-/// A world whose hero wears an item in its main hand: the world, the hero and the item.
-fn armed() -> (World, u32, u32) {
-    let mut w = World::default();
-    let creature = w.hero();
-    let area = w.get(creature).unwrap().area;
-    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-    w.get_mut(creature).unwrap().equipped.insert(0, item);
-    (w, creature, item)
-}
-
-/// The abilities of an item's valid effects.
-fn marks(w: &World, item: u32) -> Vec<i32> {
-    effect_on(w, item).iter().map(|e| e.ability).collect()
-}

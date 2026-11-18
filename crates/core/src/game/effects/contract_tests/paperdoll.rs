@@ -1,7 +1,10 @@
 //! The effects' requirements: what the paperdoll's figure is given of the hero's visuals
 //! (`GUI::CopyEquipmentToPaperCreature` 0x007B8950).
 
-use super::*;
+use crate::game::effects::paperdoll::{
+    FIRE_CRUST_APPEARANCE, FIRE_CRUST_ROW, PAPER_COPY_FLAGS, PAPER_PRESIMULATE, PaperEmitter, paper_copy_flags,
+    paper_emitter, paperdoll_effect_rows,
+};
 
 /// When the interface dresses the paperdoll, the paperdoll shall immediately give the figure the hero's visual rows
 /// marked ShowInPaperDoll, in the hero's order, and for appearance 0x1C the hero's fire crust.

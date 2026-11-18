@@ -2,6 +2,7 @@
 //! whole model's (`CCCreature::BuildModel` 0x006BDC70), and the effects they suspend and resume.
 
 use super::*;
+use crate::game::effects::hand_items::{GHOST_ABILITY, GHOST_VFX, reapply_hand_item_effects};
 
 /// A world whose hero wears an item in each hand slot (main hand, off hand, ranged ammunition), each with the ghost
 /// mark.
@@ -14,9 +15,8 @@ fn three_hand_items() -> (World, u32, [u32; 3]) {
     equipped.insert(crate::game::items::SLOT_OFFHAND, off);
     equipped.insert(crate::game::items::SLOT_RANGEDAMMO, ammo);
     let items = [main, off, ammo];
-    let mut f = Functions::new(&mut w);
     for item in items {
-        f.apply_ghost_vfx_to_item(item);
+        rule(&mut w, None, |f| f.apply_ghost_vfx_to_item(item));
     }
     (w, creature, items)
 }
@@ -31,34 +31,35 @@ fn a_weapon_model_rebuild_suspends_the_hand_items_and_resumes_an_active_creature
         let area = w.get(creature).unwrap().area;
         let worn = w.add(ObjectType::Item, "c", "c", area, Vec3::ZERO);
         w.get_mut(creature).unwrap().equipped.insert(5, worn);
-        let mut f = Functions::new(&mut w);
-        f.apply_ghost_vfx_to_item(worn);
-        f.apply_ghost_vfx_to_item(creature);
-        f.world.get_mut(creature).unwrap().active = active;
-        f.world.visuals.forget_shown();
-        f.world.visuals.forget_stops();
-        reapply_hand_item_effects(&mut f, creature);
+        rule(&mut w, None, |f| {
+            f.apply_ghost_vfx_to_item(worn);
+            f.apply_ghost_vfx_to_item(creature);
+        });
+        w.get_mut(creature).unwrap().active = active;
+        w.visuals.forget_shown();
+        w.visuals.forget_stops();
+        rule(&mut w, None, |f| reapply_hand_item_effects(f, creature));
         let mark = |w: &World, item| valid_ids(w, item)[0];
-        let at_once: Vec<_> = items.iter().map(|&item| (item, mark(f.world, item), true)).collect();
-        assert_eq!(f.world.visuals.stops(), at_once, "{case}: each hand item's, at once");
+        let at_once: Vec<_> = items.iter().map(|&item| (item, mark(&w, item), true)).collect();
+        assert_eq!(w.visuals.stops(), at_once, "{case}: each hand item's, at once");
         let made: Vec<_> = items
             .iter()
-            .map(|&item| (item, mark(f.world, item), GHOST_VFX))
+            .map(|&item| (item, mark(&w, item), GHOST_VFX))
             .collect();
         assert_eq!(
-            f.world.visuals.shown(),
+            w.visuals.shown(),
             if active { made } else { Vec::new() },
             "{case}"
         );
         for item in items {
-            assert_eq!(marks(f.world, item), [GHOST_ABILITY], "{case}: kept");
-            assert_eq!(f.world.get(item).unwrap().effects[0].visual.is_made(), active, "{case}");
+            assert_eq!(marks(&w, item), [GHOST_ABILITY], "{case}: kept");
+            assert_eq!(w.get(item).unwrap().effects[0].visual.is_made(), active, "{case}");
         }
         assert!(
-            f.world.get(worn).unwrap().effects[0].visual.is_made(),
+            w.get(worn).unwrap().effects[0].visual.is_made(),
             "{case}: another slot's left"
         );
-        let own = &f.world.get(creature).unwrap().effects;
+        let own = &w.get(creature).unwrap().effects;
         assert!(
             own.iter().all(|e| e.visual.is_made()),
             "{case}: the creature's own left"
@@ -74,7 +75,7 @@ fn a_model_built_for_a_changed_appearance_resumes_the_creatures_and_items_effect
     use crate::gui::GameMode::{Explore, Loading};
     let unmade = |holder| {
         let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, holder, FIRST_ID);
-        e.script.ints = vec![HELD_ROW];
+        e.script.ints = vec![VISUAL];
         e
     };
     // (case, the appearance changed, the game mode, the creature's and the item's visuals made)
@@ -93,7 +94,7 @@ fn a_model_built_for_a_changed_appearance_resumes_the_creatures_and_items_effect
         w.get_mut(creature).unwrap().effects.push(unmade(creature));
         w.get_mut(item).unwrap().effects.push(unmade(item));
         w.game_mode_controller.set_mode_for_test(mode);
-        crate::game::items::equipment::build_model(&mut Functions::new(&mut w), creature, changed);
+        rule(&mut w, None, |f| crate::game::items::equipment::build_model(f, creature, changed));
         assert_eq!(
             w.get(creature).unwrap().effects[0].visual.is_made(),
             made,
@@ -137,11 +138,9 @@ fn a_model_build_resumes_a_combat_humanoids_hand_items_unless_its_model_type_is_
     for (case, row, resumed) in cases {
         let (mut w, creature, item) = armed();
         w.get_mut(creature).unwrap().appearance = row;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&rows);
-        f.apply_ghost_vfx_to_item(item);
-        f.world.visuals.forget_shown();
-        crate::game::items::equipment::build_model(&mut f, creature, false);
-        assert_eq!(!f.world.visuals.shown().is_empty(), resumed, "{case}");
+        rule(&mut w, Some(&rows), |f| f.apply_ghost_vfx_to_item(item));
+        w.visuals.forget_shown();
+        rule(&mut w, Some(&rows), |f| crate::game::items::equipment::build_model(f, creature, false));
+        assert_eq!(!w.visuals.shown().is_empty(), resumed, "{case}");
     }
 }

@@ -3,16 +3,11 @@
 //! by the manager's walk, the camera's follow, the id counter a save keeps, and a summon's link as the interface asks.
 
 use super::*;
-use crate::game::combat::tests::call;
 use crate::game::effects::EFFECT as EFFECT_KIND;
 use crate::game::effects::life::{Notify, remove_effect_by_id};
+use crate::game::effects::suspend::apply_all_effects;
 use crate::game::effects::manager::{Callback, EffectFilter, Test};
 use crate::game::effects::modify_property::{ALL_ATTRIBUTES, VALUE_BASE, VALUE_MODIFIER, VALUE_TOTAL};
-use crate::game::effects::tests_support::{
-    FOLLOW_ROWS, IgnoreDeathRows, SYNC_ROWS, aoe_script_kept, apply_all_logged, creature as scripted_creature,
-    effect as data_of, effect_on, expire, held, hold_logged, hold_scripted, left_after_death_removal,
-    listed_with_visual, run, run_with, timed_holder,
-};
 use crate::game::effects::{DURATION_EQUIPPED, TYPE_AOE, TYPE_DECREASE_PROPERTY, TYPE_IMPACT, TYPE_VISUAL_EFFECT};
 use crate::scripting::commands::names::{
     APPLY_EFFECT_MODIFY_PROPERTY, EFFECT_AREA_OF_EFFECT, EFFECT_DAMAGE, EFFECT_IMPACT, EFFECT_MODIFY_PROPERTY,
@@ -41,40 +36,12 @@ fn fx(id: i32, kind: i32, duration_type: i32) -> EffectData {
     }
 }
 
-/// `Effect(kind)` with integer 0 set to 42 applied by `caller` to `target` (`ApplyEffectOnObject`, `caller` the
-/// creator): what the scripts printed.
-fn apply_by(w: &mut World, caller: u32, target: u32, kind: i32, duration_type: i32, duration: f32) -> Vec<String> {
-    let e = made(w, None, caller, kind);
-    let e = set(w, caller, SET_EFFECT_INTEGER, e, 0, Value::Int(42));
-    apply(w, None, caller, target, e, duration_type, duration)
-}
-
-/// The holder's list: each effect's id and whether it is still valid.
-fn ids_valid(w: &World, o: u32) -> Vec<(i32, bool)> {
-    w.get(o)
-        .unwrap()
-        .effects
-        .with_invalid()
-        .iter()
-        .map(|e| (e.id, !e.invalid))
-        .collect()
-}
-
 /// The event types among the lines the holders' scripts printed.
 fn events(log: &[String]) -> Vec<&str> {
     log.iter()
         .map(String::as_str)
         .filter(|l| [APPLY_EFFECT, REMOVE_EFFECT_EVENT].contains(l))
         .collect()
-}
-
-/// `step` run with the holders' scripts at hand: what they printed.
-fn logged(w: &mut World, step: impl FnOnce(&mut Functions<'_>)) -> Vec<String> {
-    let mut scripts = crate::game::effects::tests_support::table();
-    let mut f = Functions::new(w);
-    f.scripts = Some(&mut scripts);
-    step(&mut f);
-    std::mem::take(&mut f.log)
 }
 
 // Making an effect.
@@ -89,10 +56,7 @@ fn a_constructor_gives_the_effect_its_type_creator_and_arguments() {
     let weapon = world.add(ObjectType::Item, "w", "w", world.module(), Vec3::ZERO);
     // EffectDamage(12.5, 3, 4, 5); EffectImpact(7.0, weapon, 8, 9, 2);
     // EffectAreaOfEffect(11, R"aoe_test", 0); EffectModifyPropertyHostile(5, 1.0, 0, 2.0, 6, 3.0).
-    let stack = run(
-        &mut world,
-        c,
-        vec![
+    let stack = run(&mut world, None, c, vec![
             Op::Const(I(5)),
             Op::Const(I(4)),
             Op::Const(I(3)),
@@ -128,16 +92,15 @@ fn a_constructor_gives_the_effect_its_type_creator_and_arguments() {
                 args: 6,
             },
             Op::Retn,
-        ],
-    );
-    let damage = data_of(&world, &stack[0]);
+        ]).0;
+    let damage = effect_of(&world, &stack[0]);
     assert_eq!((damage.kind, damage.creator), (TYPE_DAMAGE, c), "damage");
     assert_eq!(
         (damage.script.floats.as_slice(), damage.script.ints.as_slice()),
         (&[12.5][..], &[3, 4, 5][..]),
         "damage"
     );
-    let impact = data_of(&world, &stack[1]);
+    let impact = effect_of(&world, &stack[1]);
     assert_eq!(impact.kind, TYPE_IMPACT, "impact");
     assert_eq!(
         (
@@ -148,14 +111,14 @@ fn a_constructor_gives_the_effect_its_type_creator_and_arguments() {
         (&[7.0][..], &[weapon][..], &[8, 9, 2][..]),
         "impact"
     );
-    let aoe = data_of(&world, &stack[2]);
+    let aoe = effect_of(&world, &stack[2]);
     assert_eq!(
         (aoe.kind, aoe.script.ints.as_slice()),
         (TYPE_AOE, &[11][..]),
         "area of effect"
     );
     assert_eq!(aoe.script.strings, ["aoe_test"], "area of effect");
-    let hostile = data_of(&world, &stack[3]);
+    let hostile = effect_of(&world, &stack[3]);
     assert_eq!(hostile.kind, TYPE_DECREASE_PROPERTY, "hostile property");
     assert_eq!(
         (hostile.script.ints.as_slice(), hostile.script.floats.as_slice()),
@@ -198,9 +161,9 @@ fn an_area_of_effects_script_name_is_kept_lower_cased_without_its_first_ncs() {
 fn a_new_effect_takes_the_next_id_of_the_game_wide_counter() {
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-    let first = call(&mut w, c, EFFECT, &[I(BARE)]).remove(0);
-    let second = call(&mut w, c, EFFECT, &[I(BARE)]).remove(0);
-    let none = call(&mut w, c, EFFECT, &[I(0)]).remove(0);
+    let first = cmd(&mut w, None, c, EFFECT, &[I(BARE)]).0.remove(0);
+    let second = cmd(&mut w, None, c, EFFECT, &[I(BARE)]).0.remove(0);
+    let none = cmd(&mut w, None, c, EFFECT, &[I(0)]).0.remove(0);
     // (case, the effect, its id, IsEffectValid)
     let cases = [
         ("the first effect made", first.clone(), 1, 1),
@@ -209,14 +172,14 @@ fn a_new_effect_takes_the_next_id_of_the_game_wide_counter() {
     ];
     for (case, e, id, valid) in cases {
         assert_eq!(
-            call(&mut w, c, GET_EFFECT_ID, std::slice::from_ref(&e)),
+            cmd(&mut w, None, c, GET_EFFECT_ID, std::slice::from_ref(&e)).0,
             [I(id)],
             "{case}"
         );
-        assert_eq!(call(&mut w, c, IS_EFFECT_VALID, &[e]), [I(valid)], "{case}");
+        assert_eq!(cmd(&mut w, None, c, IS_EFFECT_VALID, &[e]).0, [I(valid)], "{case}");
     }
-    let copy = call(&mut w, c, SET_EFFECT_INTEGER, &[first, I(0), I(9)]).remove(0);
-    assert_eq!(data_of(&w, &copy).id, 1, "a setter's copy keeps the id");
+    let copy = cmd(&mut w, None, c, SET_EFFECT_INTEGER, &[first, I(0), I(9)]).0.remove(0);
+    assert_eq!(effect_of(&w, &copy).id, 1, "a setter's copy keeps the id");
 }
 
 /// When a game is saved and loaded, the effects shall immediately give the next effect made the saved counter's id, 1
@@ -252,13 +215,10 @@ fn the_effect_id_counter_goes_on_from_the_saved_one() {
 #[test]
 fn the_null_effect_answers_as_none() {
     let mut world = World::default();
-    let c = scripted_creature(&mut world, "");
+    let c = drawn(&mut world, "");
     let null = Op::RsAdd(crate::scripting::value::Kind::Engine(EFFECT_KIND));
     let ask = |command: u16, args: u8| Op::Action { command, args };
-    let stack = run(
-        &mut world,
-        c,
-        vec![
+    let stack = run(&mut world, None, c, vec![
             null.clone(),
             ask(IS_EFFECT_VALID, 1),
             null.clone(),
@@ -277,27 +237,22 @@ fn the_null_effect_answers_as_none() {
             ask(EFFECT, 1),
             ask(GET_EFFECT_TYPE, 1),
             Op::Retn,
-        ],
-    );
+        ]).0;
     let null_effect = crate::game::effects::script_commands::null_effect();
     assert_eq!(
         stack,
         [I(0), I(-1), I(-1), O(OBJECT_INVALID), I(-1), null_effect, I(0)],
         "valid, type, id, creator, integer, a setter's answer, and Effect(0)'s type 0"
     );
-    let keeper = scripted_creature(&mut world, "keeper");
+    let keeper = drawn(&mut world, "keeper");
     // PrintInteger(GetEffectType(GetCurrentEffect()), 0) outside an effect's event.
-    let log = run_with(
-        &mut world,
-        keeper,
-        vec![
+    let log = run(&mut world, None, keeper, vec![
             Op::Const(I(0)),
             ask(GET_CURRENT_EFFECT, 0),
             ask(GET_EFFECT_TYPE, 1),
             ask(PRINT_INTEGER, 2),
             Op::Retn,
-        ],
-    );
+        ]).1;
     assert_eq!(log, ["-1"], "GetCurrentEffect outside an event is the null effect");
 }
 
@@ -308,25 +263,25 @@ fn the_null_effect_answers_as_none() {
 fn an_effects_integer_is_written_at_its_index_of_its_own_list() {
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-    let e = call(&mut w, c, EFFECT, &[I(BARE)]).remove(0);
-    let e = call(&mut w, c, SET_EFFECT_INTEGER, &[e, I(2), I(5)]).remove(0);
-    let e = call(&mut w, c, SET_EFFECT_ENGINE_INTEGER, &[e, I(2), I(9)]).remove(0);
-    let d = data_of(&w, &e);
+    let e = cmd(&mut w, None, c, EFFECT, &[I(BARE)]).0.remove(0);
+    let e = cmd(&mut w, None, c, SET_EFFECT_INTEGER, &[e, I(2), I(5)]).0.remove(0);
+    let e = cmd(&mut w, None, c, SET_EFFECT_ENGINE_INTEGER, &[e, I(2), I(9)]).0.remove(0);
+    let d = effect_of(&w, &e);
     assert_eq!(
         (d.script.ints.as_slice(), d.engine.ints.as_slice()),
         (&[0, 0, 5][..], &[0, 0, 9][..]),
         "each list its own, padded"
     );
     assert_eq!(
-        call(&mut w, c, GET_EFFECT_INTEGER, &[e.clone(), I(2)]),
+        cmd(&mut w, None, c, GET_EFFECT_INTEGER, &[e.clone(), I(2)]).0,
         [I(5)],
         "the script's read back"
     );
-    let e = call(&mut w, c, SET_EFFECT_INTEGER, &[e, I(-2), I(1)]).remove(0);
-    assert_eq!(data_of(&w, &e).script.ints, [0, 0, 5], "index -2 writes nothing");
-    let e = call(&mut w, c, SET_EFFECT_INTEGER, &[e, I(-1), I(1)]).remove(0);
+    let e = cmd(&mut w, None, c, SET_EFFECT_INTEGER, &[e, I(-2), I(1)]).0.remove(0);
+    assert_eq!(effect_of(&w, &e).script.ints, [0, 0, 5], "index -2 writes nothing");
+    let e = cmd(&mut w, None, c, SET_EFFECT_INTEGER, &[e, I(-1), I(1)]).0.remove(0);
     assert!(
-        data_of(&w, &e).script.ints.is_empty(),
+        effect_of(&w, &e).script.ints.is_empty(),
         "index -1 empties the list, the write lost"
     );
 }
@@ -337,7 +292,7 @@ fn an_effects_integer_is_written_at_its_index_of_its_own_list() {
 fn an_effects_engine_vector_is_one_argument_of_three_floats() {
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-    let e = call(&mut w, c, EFFECT, &[I(BARE)]).remove(0);
+    let e = cmd(&mut w, None, c, EFFECT, &[I(BARE)]).0.remove(0);
     let mut ops = [F(1.0), F(2.0), F(3.0), I(1), e].map(Op::Const).to_vec();
     ops.extend([
         Op::Action {
@@ -346,8 +301,8 @@ fn an_effects_engine_vector_is_one_argument_of_three_floats() {
         },
         Op::Retn,
     ]);
-    let e = run(&mut w, c, ops).remove(0);
-    assert_eq!(data_of(&w, &e).engine.vectors, [Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0)]);
+    let e = run(&mut w, None, c, ops).0.remove(0);
+    assert_eq!(effect_of(&w, &e).engine.vectors, [Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0)]);
 }
 
 /// When a script makes EffectImpact, the effect commands shall immediately make its caller the effect's creator when
@@ -360,8 +315,8 @@ fn an_impacts_creator_is_its_caller_when_that_is_an_object() {
     let args = [F(1.0), O(OBJECT_INVALID), I(0), I(0), I(0)];
     // (case, the caller, the creator)
     for (case, caller, creator) in [("a creature", c, c), ("an id of no object", NO_OBJECT, OBJECT_INVALID)] {
-        let e = call(&mut w, caller, EFFECT_IMPACT, &args).remove(0);
-        assert_eq!(data_of(&w, &e).creator, creator, "{case}");
+        let e = cmd(&mut w, None, caller, EFFECT_IMPACT, &args).0.remove(0);
+        assert_eq!(effect_of(&w, &e).creator, creator, "{case}");
     }
 }
 
@@ -418,9 +373,7 @@ fn a_new_effect_reads_its_types_row_only_for_a_scripted_type() {
     ];
     for (case, kind, read) in cases {
         let mut w = World::default();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&EffectRows);
-        let e = f.new_effect(kind, 0);
+        let e = rule(&mut w, Some(&EffectRows), |f| f.new_effect(kind, 0)).0;
         assert_eq!((e.priority, e.animation, e.flags), read, "{case}");
     }
 }
@@ -524,16 +477,16 @@ fn the_deaths_handlers_raise_both_events() {
     let log = apply_kind(&mut w, None, c, TYPE_DEATH, DURATION_PERMANENT, 0.0);
     assert_eq!(log[..2], [APPLY_EFFECT, "7"], "applied by a script");
     let mut w = World::default();
-    let c = scripted_creature(&mut w, "keeper");
-    let log = hold_logged(&mut w, c, held(TYPE_DEATH, DURATION_PERMANENT, 0, c, 1), None);
+    let c = drawn(&mut w, "keeper");
+    let log = rule(&mut w, None, |f| f.hold_effect(c, held(TYPE_DEATH, DURATION_PERMANENT, 0, c, 1))).1;
     assert_eq!(log.first().map(String::as_str), Some(APPLY_EFFECT), "handed: {log:?}");
     let mut w = World::default();
-    let c = scripted_creature(&mut w, "keeper");
+    let c = drawn(&mut w, "keeper");
     w.get_mut(c)
         .unwrap()
         .effects
         .push(held(TYPE_DEATH, DURATION_DEATH, 0, c, 1));
-    let log = logged(&mut w, |f| f.remove_effect(c, 1));
+    let log = rule(&mut w, None, |f| f.remove_effect(c, 1)).1;
     assert_eq!(
         log.first().map(String::as_str),
         Some(REMOVE_EFFECT_EVENT),
@@ -550,7 +503,7 @@ fn the_event_runs_on_the_holders_script_not_the_creators() {
     w.get_mut(creator).unwrap().script = "rejecter".into();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     w.get_mut(c).unwrap().script = "keeper".into();
-    let log = apply_by(&mut w, creator, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
+    let log = apply_by(&mut w, None, creator, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
     assert_eq!(
         listed(&w, c),
         [(TYPE_DAMAGE, false)],
@@ -751,7 +704,7 @@ fn every_effect_handed_is_listed_valid_only_if_its_apply_holds_it() {
         }
         let kind = handed.kind;
         let queued_before = animation_queued(&w, c);
-        let log = logged(&mut w, |f| f.hold_effect(c, handed));
+        let log = rule(&mut w, None, |f| f.hold_effect(c, handed)).1;
         assert_eq!(
             ids_valid(&w, c).last(),
             Some(&(1, stands)),
@@ -788,7 +741,7 @@ fn an_effect_handed_marks_the_holders_effects_changed_refused_or_not() {
             w.get_mut(c).unwrap().effects = vec![fx(9, BARE, DURATION_DEATH)].into();
         }
         w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
-        logged(&mut w, |f| f.hold_effect(c, fx(1, BARE, duration_type)));
+        rule(&mut w, None, |f| f.hold_effect(c, fx(1, BARE, duration_type))).1;
         assert_eq!(ids_valid(&w, c).last(), Some(&(1, stands)), "{case}");
         assert!(w.get(c).unwrap().creature.timers.effects_dirty, "{case}");
     }
@@ -803,7 +756,7 @@ fn a_temporary_shake_is_handed_to_the_camera_with_its_holder() {
     let mut shake = fx(2, TYPE_CAMERA_SHAKE, DURATION_TEMPORARY);
     shake.duration_ms = 1500;
     shake.script.floats = vec![1.0, 2.0, 0.5, 0.25];
-    Functions::new(&mut w).hold_effect(c, shake);
+    rule(&mut w, None, |f| f.hold_effect(c, shake));
     let (shaken, handed) = &w.camera_shakes[0];
     assert_eq!(
         (*shaken, handed.id, handed.duration_ms),
@@ -915,12 +868,12 @@ fn an_invalid_effect_is_passed_over_by_the_queries() {
     });
     assert_eq!(get_effects(&mut w, c).len(), 1, "valid: GetEffects");
     assert_eq!(
-        call(&mut w, c, GET_HAS_EFFECTS, &[O(c), I(0), I(-1)]),
+        cmd(&mut w, None, c, GET_HAS_EFFECTS, &[O(c), I(0), I(-1)]).0,
         [I(1)],
         "valid: any ability"
     );
     assert_eq!(
-        call(&mut w, c, GET_HAS_EFFECTS, &[O(c), I(0), I(4)]),
+        cmd(&mut w, None, c, GET_HAS_EFFECTS, &[O(c), I(0), I(4)]).0,
         [I(0)],
         "valid: another ability"
     );
@@ -940,14 +893,14 @@ fn an_invalid_effect_leaves_at_the_holders_next_update_unheard() {
     }
     // A holder whose update is held (a conversation's freeze) keeps it until it updates.
     let mut w = World::default();
-    let keeper = scripted_creature(&mut w, "keeper");
-    let rejecter = scripted_creature(&mut w, "rejecter");
-    apply_by(&mut w, keeper, rejecter, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
+    let keeper = drawn(&mut w, "keeper");
+    let rejecter = drawn(&mut w, "rejecter");
+    apply_by(&mut w, None, keeper, rejecter, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
     w.frozen.insert(rejecter);
-    assert!(expire(&mut w).is_empty());
+    assert!(frame(&mut w, None).is_empty());
     assert_eq!(w.get(rejecter).unwrap().effects.len(), 1, "a frozen holder keeps it");
     w.frozen.remove(&rejecter);
-    assert!(expire(&mut w).is_empty(), "no REMOVE_EFFECT");
+    assert!(frame(&mut w, None).is_empty(), "no REMOVE_EFFECT");
     assert!(
         w.get(rejecter).unwrap().effects.is_empty(),
         "dropped at its first update after"
@@ -959,8 +912,8 @@ fn an_invalid_effect_leaves_at_the_holders_next_update_unheard() {
 #[test]
 fn an_effect_on_an_object_is_listed_on_a_creature_placeable_or_area_of_effect() {
     let mut w = World::default();
-    let keeper = scripted_creature(&mut w, "keeper");
-    let bare = scripted_creature(&mut w, "");
+    let keeper = drawn(&mut w, "keeper");
+    let bare = drawn(&mut w, "");
     let module = w.module();
     let chest = w.add(ObjectType::Placeable, "p", "", module, Vec3::ZERO);
     let sword = w.add(ObjectType::Item, "i", "", module, Vec3::ZERO);
@@ -976,7 +929,7 @@ fn an_effect_on_an_object_is_listed_on_a_creature_placeable_or_area_of_effect() 
         ("a waypoint", wp, false),
     ];
     for (case, target, listed_on) in cases {
-        let log = apply_by(&mut w, keeper, target, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
+        let log = apply_by(&mut w, None, keeper, target, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
         assert!(log.is_empty(), "{case}: {log:?}");
         assert_eq!(w.get(target).unwrap().effects.len(), usize::from(listed_on), "{case}");
     }
@@ -992,7 +945,7 @@ fn an_effect_at_a_location_is_listed_on_its_area() {
     let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
     let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
     let far = w.add(ObjectType::Creature, "f", "", elsewhere, Vec3::ZERO);
-    let e = call(&mut w, c, EFFECT, &[I(BARE)]).remove(0);
+    let e = cmd(&mut w, None, c, EFFECT, &[I(BARE)]).0.remove(0);
     let at = |w: &mut World| {
         let l = crate::game::commands::Location {
             area,
@@ -1000,23 +953,13 @@ fn an_effect_at_a_location_is_listed_on_its_area() {
             facing: 90.0,
             orientation: None,
         };
-        Functions::new(w).keep_location(l)
+        rule(w, None, |f| f.keep_location(l)).0
     };
     let l = at(&mut w);
-    call(
-        &mut w,
-        c,
-        ENGINE_APPLY_EFFECT_AT_LOCATION,
-        &[I(3), e.clone(), l, F(0.0), O(far), I(0)],
-    );
+    cmd(&mut w, None, c, ENGINE_APPLY_EFFECT_AT_LOCATION, &[I(3), e.clone(), l, F(0.0), O(far), I(0)]).0;
     assert!(effect_on(&w, area).is_empty(), "a creator in another area: dropped");
     let l = at(&mut w);
-    call(
-        &mut w,
-        c,
-        ENGINE_APPLY_EFFECT_AT_LOCATION,
-        &[I(3), e, l, F(0.0), O(OBJECT_INVALID), I(4)],
-    );
+    cmd(&mut w, None, c, ENGINE_APPLY_EFFECT_AT_LOCATION, &[I(3), e, l, F(0.0), O(OBJECT_INVALID), I(4)]).0;
     let on = effect_on(&w, area);
     assert_eq!(
         (on[0].creator, on[0].ability),
@@ -1076,15 +1019,10 @@ fn an_effect_on_the_party_is_listed_on_each_active_member() {
     let hero = w.hero();
     let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
     let pooled = w.add(ObjectType::Creature, "p", "", w.module(), Vec3::ZERO);
-    call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(1)]);
-    call(&mut w, hero, SET_FOLLOWER_STATE, &[O(pooled), I(2)]);
-    let e = call(&mut w, hero, EFFECT, &[I(BARE)]).remove(0);
-    call(
-        &mut w,
-        hero,
-        ENGINE_APPLY_EFFECT_ON_PARTY,
-        &[I(0), e.clone(), F(9.0), O(hero), I(7), I(1)],
-    );
+    cmd(&mut w, None, hero, SET_FOLLOWER_STATE, &[O(a), I(1)]).0;
+    cmd(&mut w, None, hero, SET_FOLLOWER_STATE, &[O(pooled), I(2)]).0;
+    let e = cmd(&mut w, None, hero, EFFECT, &[I(BARE)]).0.remove(0);
+    cmd(&mut w, None, hero, ENGINE_APPLY_EFFECT_ON_PARTY, &[I(0), e.clone(), F(9.0), O(hero), I(7), I(1)]).0;
     assert!(effect_on(&w, hero).is_empty(), "the creator left out");
     assert!(effect_on(&w, pooled).is_empty(), "a member not active");
     let on = effect_on(&w, a);
@@ -1093,12 +1031,7 @@ fn an_effect_on_the_party_is_listed_on_each_active_member() {
         (3, 0, 7),
         "prepared"
     );
-    call(
-        &mut w,
-        hero,
-        ENGINE_APPLY_EFFECT_ON_PARTY,
-        &[I(2), e, F(9.0), O(hero), I(7), I(0)],
-    );
+    cmd(&mut w, None, hero, ENGINE_APPLY_EFFECT_ON_PARTY, &[I(2), e, F(9.0), O(hero), I(7), I(0)]).0;
     let (h, a2) = (effect_on(&w, hero), effect_on(&w, a));
     assert_eq!(
         (h[0].id, a2[1].id, h[0].duration_ms),
@@ -1109,13 +1042,8 @@ fn an_effect_on_the_party_is_listed_on_each_active_member() {
     let mut w = World::default();
     let hero = w.hero();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-    let e = call(&mut w, c, EFFECT, &[I(BARE)]).remove(0);
-    call(
-        &mut w,
-        c,
-        ENGINE_APPLY_EFFECT_ON_PARTY,
-        &[I(3), e, F(0.0), O(c), I(0), I(0)],
-    );
+    let e = cmd(&mut w, None, c, EFFECT, &[I(BARE)]).0.remove(0);
+    cmd(&mut w, None, c, ENGINE_APPLY_EFFECT_ON_PARTY, &[I(3), e, F(0.0), O(c), I(0), I(0)]).0;
     let on = &w.get(hero).unwrap().effects;
     assert_eq!(
         (on.len(), on[0].kind, on[0].creator, on[0].id),
@@ -1134,10 +1062,7 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
     let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
     world.get_mut(c).unwrap().properties.store(5, VALUE_BASE, 10.0);
     // e = EffectModifyProperty(5, 2.0, -1000, 1.5, 0, 0.0); ApplyEffectModifyProperty(e).
-    let stack = run(
-        &mut world,
-        c,
-        vec![
+    let stack = run(&mut world, None, c, vec![
             Op::Const(F(0.0)),
             Op::Const(I(0)),
             Op::Const(F(1.5)),
@@ -1154,10 +1079,9 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
                 args: 1,
             },
             Op::Retn,
-        ],
-    );
+        ]).0;
     assert_eq!(
-        data_of(&world, &stack[0]).script.ints,
+        effect_of(&world, &stack[0]).script.ints,
         [5],
         "the constructor keeps -1000 out: it is above 0 for none"
     );
@@ -1168,7 +1092,7 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
         (2.0, 12.0),
         "one property"
     );
-    let mut all = data_of(&world, &stack[0]);
+    let mut all = effect_of(&world, &stack[0]);
     all.script.ints.push(ALL_ATTRIBUTES);
     all.script.floats.push(1.5);
     let all = Value::Engine(Engine {
@@ -1176,7 +1100,7 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
         id: world.keep(EngineData::Effect(all)),
     });
     let one = |command: u16, e: Value| vec![Op::Const(e), Op::Action { command, args: 1 }, Op::Retn];
-    run(&mut world, c, one(APPLY_EFFECT_MODIFY_PROPERTY, all.clone()));
+    run(&mut world, None, c, one(APPLY_EFFECT_MODIFY_PROPERTY, all.clone())).0;
     let p = &world.get(c).unwrap().properties;
     assert_eq!(
         (
@@ -1187,8 +1111,8 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
         (5.5, 1.5, 1.5),
         "all attributes"
     );
-    run(&mut world, c, one(REMOVE_EFFECT_MODIFY_PROPERTY, all));
-    run(&mut world, c, one(REMOVE_EFFECT_MODIFY_PROPERTY, stack[0].clone()));
+    run(&mut world, None, c, one(REMOVE_EFFECT_MODIFY_PROPERTY, all)).0;
+    run(&mut world, None, c, one(REMOVE_EFFECT_MODIFY_PROPERTY, stack[0].clone())).0;
     let o = world.get(c).unwrap();
     assert_eq!(
         (
@@ -1206,14 +1130,14 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
 #[test]
 fn a_type_1_effect_is_held_and_removed_with_nothing_done() {
     let mut w = World::default();
-    let c = scripted_creature(&mut w, "keeper");
+    let c = drawn(&mut w, "keeper");
     w.visuals.forget_shown();
-    hold_logged(&mut w, c, held(TYPE_ONE, DURATION_PERMANENT, 0, c, 1), None);
+    rule(&mut w, None, |f| f.hold_effect(c, held(TYPE_ONE, DURATION_PERMANENT, 0, c, 1))).1;
     let o = w.get(c).unwrap();
     assert!(!o.effects[0].invalid, "listed valid");
     assert!(o.current.is_none() && o.commands.is_empty(), "no command");
     assert!(w.visuals.shown().is_empty(), "no visual");
-    logged(&mut w, |f| f.remove_effect(c, 1));
+    rule(&mut w, None, |f| f.remove_effect(c, 1)).1;
     assert!(effect_on(&w, c).is_empty(), "removed");
     assert!(w.visuals.stops().is_empty(), "no visual to stop");
 }
@@ -1246,18 +1170,18 @@ fn a_camera_follow_types_holder_is_appended_to_the_follow_list() {
     apply_kind(&mut w, Some(&FOLLOWED), c, TYPE_ALPHA, DURATION_PERMANENT, 0.0);
     assert_eq!(w.interface.camera_followed, [c], "a type with an engine handler");
     let mut w = World::default();
-    let c = scripted_creature(&mut w, "keeper");
-    let other = scripted_creature(&mut w, "keeper");
+    let c = drawn(&mut w, "keeper");
+    let other = drawn(&mut w, "keeper");
     w.interface.camera_followed.push(other);
-    hold_logged(&mut w, c, held(1014, DURATION_PERMANENT, 0, c, 1), Some(&FOLLOW_ROWS));
+    rule(&mut w, Some(&FOLLOW_ROWS), |f| f.hold_effect(c, held(1014, DURATION_PERMANENT, 0, c, 1))).1;
     assert_eq!(w.interface.camera_followed, [other, c], "after those listed");
-    hold_logged(&mut w, c, held(1014, DURATION_PERMANENT, 0, c, 2), Some(&FOLLOW_ROWS));
+    rule(&mut w, Some(&FOLLOW_ROWS), |f| f.hold_effect(c, held(1014, DURATION_PERMANENT, 0, c, 2))).1;
     assert_eq!(
         w.interface.camera_followed,
         [other, c, c],
         "an id followed twice is listed twice"
     );
-    hold_logged(&mut w, c, held(1014, DURATION_PERMANENT, 0, c, 3), None);
+    rule(&mut w, None, |f| f.hold_effect(c, held(1014, DURATION_PERMANENT, 0, c, 3))).1;
     assert_eq!(w.interface.camera_followed.len(), 3, "no table: no follow");
 }
 
@@ -1271,12 +1195,12 @@ type Followed = fn(u32, u32, u32) -> Vec<u32>;
 /// flag 3 at 0x007A0928; `ListRemoveValue` 0x00745230 at 0x007EED1C]
 #[test]
 fn an_effect_with_flag_3_takes_its_holder_off_the_follow_list_at_its_removal() {
-    let by_id: Remove = |w, c| Functions::new(w).remove_effect(c, 1);
+    let by_id: Remove = |w, c| rule(w, None, |f| f.remove_effect(c, 1)).0;
     let by_script: Remove = |w, c| {
         remove_kind(w, c, TYPE_DAMAGE);
     };
-    let kept: Remove = |w, c| Functions::new(w).remove_all_effects_keep(c);
-    let any: Remove = |w, c| Functions::new(w).remove_effects_where(c, |_| true);
+    let kept: Remove = |w, c| rule(w, None, |f| f.remove_all_effects_keep(c)).0;
+    let any: Remove = |w, c| rule(w, None, |f| f.remove_effects_where(c, |_| true)).0;
     // (case, the follow list before, how the effect is removed, the list after)
     let cases: [(&str, Followed, Remove, Followed); 6] = [
         ("removed by a script", |c, _, _| vec![c], by_script, |_, _, _| vec![]),
@@ -1345,18 +1269,18 @@ fn upkeep_effects_give_the_creature_the_sum_of_their_cost() {
         ..held(TYPE_UPKEEP, DURATION_PERMANENT, 0, c, id)
     };
     let mut w = World::default();
-    let rejecter = scripted_creature(&mut w, "rejecter");
+    let rejecter = drawn(&mut w, "rejecter");
     w.get_mut(rejecter).unwrap().effects.push(with_cost(rejecter, 2, -30.0));
-    hold_logged(&mut w, rejecter, with_cost(rejecter, 1, -20.0), None);
+    rule(&mut w, None, |f| f.hold_effect(rejecter, with_cost(rejecter, 1, -20.0))).1;
     let o = w.get(rejecter).unwrap();
     assert!(o.effects.iter().find(|e| e.id == 1).unwrap().invalid);
     assert_eq!(
         o.creature.ability_upkeep_cost, -50.0,
         "one its script refused is counted"
     );
-    let quiet = scripted_creature(&mut w, "keeper");
+    let quiet = drawn(&mut w, "keeper");
     w.get_mut(quiet).unwrap().effects.push(with_cost(quiet, 3, -20.0));
-    apply_all_logged(&mut w, quiet, Notify::Quiet);
+    rule(&mut w, None, |f| apply_all_effects(f, quiet, Notify::Quiet)).1;
     assert_eq!(
         w.get(quiet).unwrap().creature.ability_upkeep_cost,
         -20.0,
@@ -1364,7 +1288,7 @@ fn upkeep_effects_give_the_creature_the_sum_of_their_cost() {
     );
 
     // A sync upkeep effect refused under a stronger top effect never reaches the sum (0x007A1103).
-    let c = scripted_creature(&mut w, "keeper");
+    let c = drawn(&mut w, "keeper");
     w.get_mut(c).unwrap().effects.push(EffectData {
         priority: 50,
         animation: 1,
@@ -1377,7 +1301,7 @@ fn upkeep_effects_give_the_creature_the_sum_of_their_cost() {
         ability: 90133,
         ..with_cost(c, 2, -20.0)
     };
-    let log = hold_logged(&mut w, c, e, Some(&SYNC_ROWS));
+    let log = rule(&mut w, Some(&SYNC_ROWS), |f| f.hold_effect(c, e)).1;
     assert!(log.iter().all(|l| l != APPLY_EFFECT), "{log:?}");
     let o = w.get(c).unwrap();
     assert!(o.effects.iter().find(|e| e.id == 2).unwrap().invalid);
@@ -1410,7 +1334,7 @@ fn movement_rate_effects_multiply_the_creatures_speed() {
     const RUN: f32 = 4.0;
     const CATCH_UP: f32 = 1.0;
     let mut w = World::default();
-    let c = scripted_creature(&mut w, "");
+    let c = drawn(&mut w, "");
     let rate = |kind: i32, id: i32, by: f32| {
         let mut e = held(kind, DURATION_PERMANENT, 0, c, id);
         e.engine.floats = vec![0.0, by];
@@ -1419,9 +1343,9 @@ fn movement_rate_effects_multiply_the_creatures_speed() {
     let moves = |w: &World| crate::ai::movement::get_speed(w, c, RUN);
     let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
     assert!(near(moves(&w), RUN), "no effect: the table speed");
-    Functions::new(&mut w).hold_effect(c, rate(TYPE_MOVEMENT_RATE, 1, 1.5));
+    rule(&mut w, None, |f| f.hold_effect(c, rate(TYPE_MOVEMENT_RATE, 1, 1.5)));
     assert!(near(moves(&w), RUN * 1.5), "a haste: {}", moves(&w));
-    Functions::new(&mut w).hold_effect(c, rate(TYPE_MOVEMENT_RATE_DEBUFF, 2, 0.5));
+    rule(&mut w, None, |f| f.hold_effect(c, rate(TYPE_MOVEMENT_RATE_DEBUFF, 2, 0.5)));
     assert!(near(moves(&w), RUN * 1.5 * 0.5), "a haste and a slow: {}", moves(&w));
     w.party_state.catch_up.insert(c, CATCH_UP);
     assert!(
@@ -1430,9 +1354,9 @@ fn movement_rate_effects_multiply_the_creatures_speed() {
         moves(&w)
     );
     w.party_state.catch_up.remove(&c);
-    Functions::new(&mut w).remove_effect(c, 1);
+    rule(&mut w, None, |f| f.remove_effect(c, 1));
     assert!(near(moves(&w), RUN * 0.5), "the haste removed: {}", moves(&w));
-    Functions::new(&mut w).remove_effect(c, 2);
+    rule(&mut w, None, |f| f.remove_effect(c, 2));
     assert!(near(moves(&w), RUN), "none left: {}", moves(&w));
 }
 
@@ -1513,7 +1437,7 @@ fn alpha_effects_multiply_the_holders_fade() {
             creature(&mut w, area, 0, Vec3::ZERO)
         };
         w.get_mut(o).unwrap().effects = held_effects.into();
-        Functions::new(&mut w).hold_effect(o, handed);
+        rule(&mut w, None, |f| f.hold_effect(o, handed));
         assert_eq!(w.get(o).unwrap().fade_scale, fade, "{case}");
         assert_eq!(
             w.get(o).unwrap().creature.speed_multiplier,
@@ -1544,7 +1468,7 @@ fn a_placeables_movement_rate_effects_change_nothing() {
         ("a negative debuff", rate(3, TYPE_MOVEMENT_RATE_DEBUFF, -3.0)),
     ];
     for (case, e) in cases {
-        Functions::new(&mut w).hold_effect(p, e);
+        rule(&mut w, None, |f| f.hold_effect(p, e));
         let o = w.get(p).unwrap();
         assert_eq!((o.creature.speed_multiplier, o.fade_scale), (None, fade), "{case}");
     }
@@ -1552,7 +1476,7 @@ fn a_placeables_movement_rate_effects_change_nothing() {
         w.get(p).unwrap().effects.iter().all(|e| !e.invalid),
         "held all the same"
     );
-    Functions::new(&mut w).remove_effect(p, 1);
+    rule(&mut w, None, |f| f.remove_effect(p, 1));
     assert_eq!(w.get(p).unwrap().creature.speed_multiplier, None, "removed");
 }
 
@@ -1639,7 +1563,7 @@ fn the_time_left_the_effect_bar_shows_is_the_duration_less_the_elapsed_time() {
     let mut w = World::default();
     let c = timed_holder(&mut w);
     w.now = 1.0;
-    expire(&mut w);
+    frame(&mut w, None);
     let effects = &w.get(c).unwrap().effects;
     let icons = crate::gui::views::effect_icons(effects, |_| false);
     assert_eq!(icons[0].remaining_ms, 3000, "4 s less 1 s");
@@ -1709,20 +1633,20 @@ fn an_effect_counts_its_holders_own_time() {
 
     // A conversation's participant, whose update returns before its timer is read; then the creature inactive.
     let mut w = World::default();
-    let c = scripted_creature(&mut w, "");
+    let c = drawn(&mut w, "");
     w.set_dead_for_test(c, false);
-    expire(&mut w);
+    frame(&mut w, None);
     w.get_mut(c).unwrap().effects.push(fx(1, BARE, DURATION_TEMPORARY));
     w.now = 2.0;
     w.frozen.insert(c);
-    expire(&mut w);
+    frame(&mut w, None);
     assert_eq!(
         w.get(c).unwrap().effects.len(),
         1,
         "frozen: a participant's effect waits"
     );
     w.frozen.clear();
-    expire(&mut w);
+    frame(&mut w, None);
     assert!(
         w.get(c).unwrap().effects.is_empty(),
         "and ends at its first update after"
@@ -1735,7 +1659,7 @@ fn an_effect_counts_its_holders_own_time() {
     w.set_active(c, false);
     w.now = 7.0;
     w.set_active(c, true);
-    expire(&mut w);
+    frame(&mut w, None);
     let effects = &w.get(c).unwrap().effects;
     assert_eq!(
         (effects.len(), effects[0].elapsed_ms),
@@ -1784,7 +1708,7 @@ fn update_after(w: &mut World, c: u32, seconds: f64, data: Option<&dyn Data>) {
 #[test]
 fn an_effect_whose_visual_has_not_begun_waits() {
     let (mut w, c) = updated_creature();
-    let id = crate::game::effects::engine_adds::add_conjure_effect(&mut Functions::new(&mut w), c, 12, 7, 2000);
+    let id = rule(&mut w, None, |f| crate::game::effects::engine_adds::add_conjure_effect(f, c, 12, 7, 2000)).0;
     update_after(&mut w, c, 5.0, None);
     assert_eq!(
         started_and_elapsed(&w, c, id),
@@ -1820,7 +1744,7 @@ fn an_effect_whose_visual_has_not_begun_waits() {
         creator: c,
         ..fx(1, TYPE_VISUAL_EFFECT, DURATION_INSTANT)
     };
-    Functions::new(&mut w).hold_effect(c, instant);
+    rule(&mut w, None, |f| f.hold_effect(c, instant));
     update(&mut w, None, c);
     assert_eq!(
         started_and_elapsed(&w, c, 1),
@@ -1898,7 +1822,7 @@ fn a_removal_by_id_ends_the_valid_effect_of_that_id() {
     for (name, held_effects, after, told) in cases {
         let (mut w, c) = holder("keeper");
         w.get_mut(c).unwrap().effects = held_effects.into();
-        let log = logged(&mut w, |f| remove_effect_by_id(f, c, ASKED));
+        let log = rule(&mut w, None, |f| remove_effect_by_id(f, c, ASKED)).1;
         assert_eq!(ids_valid(&w, c), after, "{name}");
         let expected: &[&str] = if told { &[REMOVE_EFFECT_EVENT] } else { &[] };
         assert_eq!(events(&log), expected, "{name}: the script");
@@ -1998,35 +1922,13 @@ fn a_filtered_removal_ends_each_valid_effect_every_test_passes() {
         let (mut w, c) = holder("");
         let list: Vec<EffectData> = held_effects.iter().map(|&(id, kind, dt)| fx(id, kind, dt)).collect();
         w.get_mut(c).unwrap().effects = list.into();
-        Functions::new(&mut w).remove_matching_effects(c, filter(), include_protected);
+        rule(&mut w, None, |f| f.remove_matching_effects(c, filter(), include_protected));
         let after: Vec<(i32, bool)> = held_effects
             .iter()
             .map(|&(id, _, _)| (id, !ended.contains(&id)))
             .collect();
         assert_eq!(ids_valid(&w, c), after, "{case}");
     }
-}
-
-/// A creature holding an alpha effect (multiplier 0.5) of each validity given, ids from 1, its fade set as the alpha
-/// handler left it, its effects marked unchanged.
-fn alphas(valid: &[bool]) -> (World, u32) {
-    let mut w = World::default();
-    let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-    let o = w.get_mut(c).unwrap();
-    o.effects = valid
-        .iter()
-        .zip(1..)
-        .map(|(&valid, id)| {
-            let mut e = fx(id, TYPE_ALPHA, DURATION_TEMPORARY);
-            e.engine.floats = vec![0.0, 0.5];
-            e.invalid = !valid;
-            e
-        })
-        .collect::<Vec<_>>()
-        .into();
-    o.fade_scale = 0.5;
-    o.creature.timers.effects_dirty = false;
-    (w, c)
 }
 
 /// A case of the walk: the alphas' validity, the filter, the step at each match; then the list after as (id, valid),
@@ -2147,7 +2049,7 @@ fn the_walk_drops_each_match_its_step_is_done_with() {
     ];
     for Walk(case, validity, filter, step, after, fade, changed) in cases {
         let (mut w, c) = alphas(validity);
-        Functions::new(&mut w).for_each_matching_effect(c, &filter(), step, Notify::Told);
+        rule(&mut w, None, |f| f.for_each_matching_effect(c, &filter(), step, Notify::Told));
         let o = w.get(c).unwrap();
         assert_eq!(ids_valid(&w, c), after, "{case}");
         assert_eq!(o.fade_scale, fade, "{case}: the fade");
@@ -2182,7 +2084,7 @@ fn the_walk_tests_each_effect_when_it_reaches_it() {
     w.get_mut(c).unwrap().effects = vec![death, crust].into();
     let stopped = |e: &EffectData| e.kind == TYPE_DEATH || !e.visual.is_made();
     let filter = EffectFilter::default().require(Test::When(&stopped));
-    Functions::new(&mut w).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, Notify::Quiet);
+    rule(&mut w, None, |f| f.for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, Notify::Quiet));
     assert_eq!(w.visuals.shown(), [(c, 1, VISUAL)], "the death's end showed the crust");
     assert_eq!(ids_valid(&w, c), [(1, true)], "so the crust no longer passed: it stays");
 }
@@ -2203,14 +2105,14 @@ fn a_quiet_drop_empties_the_holder() {
         for (e, dt) in w.get_mut(c).unwrap().effects.iter_mut().zip(protected) {
             e.duration_type = dt;
         }
-        Functions::new(&mut w).remove_all_effects_and_drop_quiet(c);
+        rule(&mut w, None, |f| f.remove_all_effects_and_drop_quiet(c));
         assert!(ids_valid(&w, c).is_empty(), "{case}");
         assert_eq!(w.get(c).unwrap().fade_scale, fade, "{case}");
     }
     let (mut w, c) = holder("keeper");
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
     apply_visual(&mut w, c, VISUAL, DURATION_INNATE);
-    let log = logged(&mut w, |f| f.remove_all_effects_and_drop_quiet(c));
+    let log = rule(&mut w, None, |f| f.remove_all_effects_and_drop_quiet(c)).1;
     assert!(log.is_empty(), "no REMOVE_EFFECT: {log:?}");
     assert!(w.get(c).unwrap().effects.is_empty(), "an innate one too");
 }
@@ -2310,4 +2212,44 @@ fn a_summons_screens_open_on_its_links_object() {
         None,
         "the link's own object is no summon"
     );
+}
+
+// The set-up and rows these requirements alone use.
+
+/// EffectAreaOfEffect(1, script, 0) on a creature and the script name its effect keeps in string 0: the name lower-cased,
+/// then ECString::ReplaceFirst (0x004C2FC0, called at 0x00662765 with ".ncs", "" and start 0) on it.
+fn aoe_script_kept(script: &str) -> String {
+    let mut world = World::default();
+    let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
+    let stack = run(&mut world, None, c, vec![
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Resource(Arc::from(script))),
+            Op::Const(Value::Int(1)),
+            Op::Action {
+                command: EFFECT_AREA_OF_EFFECT,
+                args: 3,
+            },
+            Op::Retn,
+        ],
+    )
+    .0;
+    let e = effect_of(&world, &stack[0]);
+    assert_eq!(e.script.strings.len(), 1);
+    e.script.strings[0].clone()
+}
+
+/// effects.gda's CameraFollow, set on rows 1014 and 10.
+const FOLLOW_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[(136, "CameraFollow", 1014, 1), (136, "CameraFollow", 10, 1)],
+    ..crate::test_support::Tables::NONE
+};
+
+/// A creature that has had its first update, holding a temporary effect of 4 s (ability 7) none of which has elapsed.
+fn timed_holder(world: &mut World) -> u32 {
+    let c = drawn(world, "");
+    frame(world, None);
+    let mut timed = held(1014, DURATION_TEMPORARY, 7, c, 1);
+    timed.duration_ms = 4000;
+    world.get_mut(c).unwrap().effects = vec![timed].into();
+    c
 }

@@ -8,18 +8,13 @@ use super::*;
 use crate::game::combat::ability::{Flight, PROJECTILES_TABLE};
 use crate::game::combat::attack::ATTACK_IMPACT;
 use crate::game::combat::projectile::{ARROW_MASK, Flying, LONGEST_FLIGHT, Struck};
-use crate::game::combat::tests::call;
 use crate::game::effects::projectiles::{
     Arrived, DYNAMIC_MASK, NoLevel, Phase, Projectile, ProjectileArrival, StickHooks, arrival_on, arrive,
     attach_to_hold_node, drawn_projectile, fly_projectiles, stick_in_target,
 };
-use crate::game::effects::tests_support::{
-    APART, BROKEN_ROW, FLOWN, FRAME, HALFWAY, MEASURED_ROW, NARROW_RAYS, NARROW_ROW, PATH_END, Projectiles, WIDE,
-    WIDE_RAYS, WIDE_ROW, creature_shapes, fire_homing_ops, fire_model_row, fire_projectile_ops, fired, firing_world,
-    run, start_world,
-};
 use crate::math::Quat;
 use crate::scripting::commands::names::{
+    FIRE_HOMING_PROJECTILE, FIRE_PROJECTILE,
     EVENT as EVENT_COMMAND, GET_OBJECT_TYPE, SET_INDIVIDUAL_IMPACT_AOE_EVENT, SET_PROJECTILE_IMPACT_EVENT,
 };
 use crate::scripting::events::EventData;
@@ -128,9 +123,7 @@ fn fired_by_placeable(fire: impl FnOnce(&mut Functions<'_>, u32) -> u32) -> (Wor
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let me = w.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Projectiles);
-    let id = fire(&mut f, me);
+    let id = rule(&mut w, Some(&Projectiles), |f| fire(f, me)).0;
     (w, id, me)
 }
 
@@ -164,14 +157,14 @@ fn sweep_world(flight: Flight, owned: bool) -> (World, u32, u32, u32) {
     } else {
         OBJECT_INVALID
     };
-    let id = Functions::new(&mut w).add_projectile(3, area, Vec3::ZERO, |p| {
+    let id = rule(&mut w, None, |f| f.add_projectile(3, area, Vec3::ZERO, |p| {
         p.flight = Some(flight);
         p.point = at;
         p.target = target;
         p.event_target = receiver;
         p.owner = owner;
         p.phase = Phase::Flying;
-    });
+    })).0;
     (w, id, receiver, target)
 }
 
@@ -187,12 +180,12 @@ fn aimed_world(point: Vec3, speed: f32, width: f32) -> (World, u32, u32) {
         top: speed,
         ..sweeping(false, true, width)
     };
-    let id = Functions::new(&mut w).add_projectile(3, area, Vec3::ZERO, |p| {
+    let id = rule(&mut w, None, |f| f.add_projectile(3, area, Vec3::ZERO, |p| {
         p.flight = Some(flight);
         p.point = point;
         p.event_target = receiver;
         p.phase = Phase::Flying;
-    });
+    })).0;
     (w, id, receiver)
 }
 
@@ -226,17 +219,17 @@ fn impacting(base_item: i32) -> (World, u32, u32, u32) {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let receiver = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-    let id = Functions::new(&mut w).add_projectile(3, area, Vec3::new(1.0, 2.0, 3.0), |p| {
+    let id = rule(&mut w, None, |f| f.add_projectile(3, area, Vec3::new(1.0, 2.0, 3.0), |p| {
         p.event_target = receiver;
         p.base_item = base_item;
-    });
+    })).0;
     (w, id, receiver, area)
 }
 
 /// The projectile's arrival where it is, as its flight's end runs it (`Arrive` 0x007E90B0): the events it raised.
 fn land(w: &mut World, id: u32) -> Vec<(u32, f64, EventData)> {
     let p = projectile(w, id).cloned().unwrap();
-    arrive(&mut Functions::new(w), &mut NoLevel, id, p);
+    rule(w, None, |f| arrive(f, &mut NoLevel, id, p));
     assert!(w.get(id).is_none(), "the object goes at its arrival");
     due(w)
 }
@@ -381,12 +374,12 @@ fn ended_on() -> (World, u32, u32, u32) {
 
 /// A location kept for a script, in `area` at `at`.
 fn location(w: &mut World, area: u32, at: Vec3) -> Value {
-    Functions::new(w).keep_location(crate::game::commands::Location {
+    rule(w, None, |f| f.keep_location(crate::game::commands::Location {
         area,
         position: at,
         facing: 0.0,
         orientation: None,
-    })
+    })).0
 }
 
 /// A world with an area and a creature in it, the caller of SetIndividualImpactAOEEvent: (world, area, caller).
@@ -441,7 +434,7 @@ fn fire_projectile_holds_its_arguments() {
         let (id, p) = fired(&mut w, me, fire_projectile_ops(7, source, point, 9, wide, them));
         let p = p.expect(case);
         assert_eq!(
-            call(&mut w, me, GET_OBJECT_TYPE, &[O(id)]),
+            cmd(&mut w, None, me, GET_OBJECT_TYPE, &[O(id)]).0,
             [I(OBJECT_TYPE_PROJECTILE)],
             "{case}"
         );
@@ -515,11 +508,11 @@ fn a_scripts_projectile_flies_from_its_making() {
 fn a_made_projectile_has_its_makers_row_source_and_writes() {
     let mut w = World::default();
     let source = Vec3::new(1.0, 2.0, 3.0);
-    let bare = Functions::new(&mut w).add_projectile(7, OBJECT_INVALID, source, |_| {});
-    let written = Functions::new(&mut w).add_projectile(3, OBJECT_INVALID, Vec3::ZERO, |p| {
+    let bare = rule(&mut w, None, |f| f.add_projectile(7, OBJECT_INVALID, source, |_| {})).0;
+    let written = rule(&mut w, None, |f| f.add_projectile(3, OBJECT_INVALID, Vec3::ZERO, |p| {
         p.owner = 9;
         p.crust = 2;
-    });
+    })).0;
     let p = projectile(&w, bare).unwrap();
     assert_eq!(
         (w.get(bare).unwrap().position, p.kind),
@@ -605,7 +598,7 @@ fn a_projectile_is_in_the_area_given_or_the_controlled_creatures() {
         let id = match maker {
             Maker::Given(area) => {
                 let area = area.map_or(OBJECT_INVALID, |i| areas[i]);
-                Functions::new(&mut w).add_projectile(5, area, Vec3::ZERO, |_| {})
+                rule(&mut w, None, |f| f.add_projectile(5, area, Vec3::ZERO, |_| {})).0
             }
             Maker::Script => fired(&mut w, me, fire_projectile_ops(7, Vec3::ZERO, ONES, 0, 0, me)).0,
             Maker::Homing => fired(&mut w, me, fire_homing_ops(7, Vec3::ZERO, them, 0, me)).0,
@@ -625,9 +618,8 @@ fn a_projectile_is_on_no_areas_object_list() {
     let (mut w, [_, b]) = start_world(Some(1));
     let hero = w.hero();
     let chest = w.add(ObjectType::Placeable, "chest", "chest", b, Vec3::new(1.0, 0.0, 0.0));
-    let mut f = Functions::new(&mut w);
-    let given = f.add_projectile(5, b, Vec3::new(0.5, 0.0, 0.0), |_| {});
-    let taken = f.add_projectile(5, OBJECT_INVALID, Vec3::new(2.0, 0.0, 0.0), |_| {});
+    let given = rule(&mut w, None, |f| f.add_projectile(5, b, Vec3::new(0.5, 0.0, 0.0), |_| {})).0;
+    let taken = rule(&mut w, None, |f| f.add_projectile(5, OBJECT_INVALID, Vec3::new(2.0, 0.0, 0.0), |_| {})).0;
     assert_eq!((w.get(given).unwrap().area, w.get(taken).unwrap().area), (b, b));
     assert_eq!(w.objects_by_x(b), [hero, chest]);
 }
@@ -717,10 +709,10 @@ fn a_flying_projectile_is_drawn_in_its_area_or_in_none() {
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
     let me = w.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
-    let mut f = Functions::new(&mut w);
-    let scripts = f.fire_projectile(ROW, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), OBJECT_INVALID, 0, false, me);
-    let placeables = f.add_projectile(ROW, area, Vec3::ZERO, |p| p.phase = Phase::Flying);
-    let held = f.add_projectile(ROW, area, Vec3::ZERO, |_| {});
+    let to = Vec3::new(0.0, 1.0, 0.0);
+    let scripts = rule(&mut w, None, |f| f.fire_projectile(ROW, Vec3::ZERO, to, OBJECT_INVALID, 0, false, me)).0;
+    let placeables = rule(&mut w, None, |f| f.add_projectile(ROW, area, Vec3::ZERO, |p| p.phase = Phase::Flying)).0;
+    let held = rule(&mut w, None, |f| f.add_projectile(ROW, area, Vec3::ZERO, |_| {})).0;
     // (case, object, area shown, drawn)
     let cases = [
         ("a script's in no area, none shown", scripts, None, true),
@@ -828,9 +820,8 @@ fn a_scripts_projectile_lands_when_its_flight_reaches_the_point() {
         &mut w,
         |w| due(w).into_iter().map(|(to, _, e)| (to, e.kind, e.creator)).collect(),
         |w| {
-            let mut f = Functions::new(w);
-            f.data = Some(&Projectiles);
-            p = f.fire_projectile(3, Vec3::ZERO, Vec3::new(0.0, 20.0, 0.0), OBJECT_INVALID, 0, false, me);
+            let to = Vec3::new(0.0, 20.0, 0.0);
+            p = rule(w, Some(&Projectiles), |f| f.fire_projectile(3, Vec3::ZERO, to, OBJECT_INVALID, 0, false, me)).0;
         },
         42,
         |w| clear_frame_of(w, FRAME),
@@ -888,8 +879,8 @@ fn a_projectiles_own_impact_event_is_raised_in_place_of_the_attack_impact() {
     let (mut w, p, me) = fired_by_placeable(|f, me| {
         f.fire_projectile(3, Vec3::ZERO, Vec3::new(0.0, 20.0, 0.0), OBJECT_INVALID, 0, false, me)
     });
-    let custom = call(&mut w, me, EVENT_COMMAND, &[I(1234)]);
-    call(&mut w, me, SET_PROJECTILE_IMPACT_EVENT, &[O(p), custom[0].clone()]);
+    let custom = cmd(&mut w, None, me, EVENT_COMMAND, &[I(1234)]).0;
+    cmd(&mut w, None, me, SET_PROJECTILE_IMPACT_EVENT, &[O(p), custom[0].clone()]).0;
     frames_to(&mut w, 5.0);
     let found = due(&mut w);
     let [(to, _, e)] = &found[..] else { panic!("{found:?}") };
@@ -1362,9 +1353,8 @@ fn a_bolt_strikes_the_creatures_its_rays_pass_through() {
             let c = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(WIDE, HALFWAY, 0.0));
             names.push((c, "beside"));
         }
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&Projectiles);
-        f.fire_projectile(row, Vec3::ZERO, Vec3::new(0.0, PATH_END, 0.0), target, 0, false, trap);
+        let to = Vec3::new(0.0, PATH_END, 0.0);
+        rule(&mut w, Some(&Projectiles), |f| f.fire_projectile(row, Vec3::ZERO, to, target, 0, false, trap));
         let asked = std::cell::RefCell::new(Vec::new());
         while w.now < FLOWN {
             let mut objects = creature_shapes(&asked);
@@ -1602,7 +1592,7 @@ fn set_individual_impact_aoe_event_pops_five_and_pushes_nothing() {
         args: 5,
     });
     ops.push(Op::Retn);
-    assert_eq!(run(&mut w, me, ops), [I(7)]);
+    assert_eq!(run(&mut w, None, me, ops).0, [I(7)]);
 }
 
 /// When a script calls SetIndividualImpactAOEEvent, the command shall queue event 1066 to the caller, from it, with
@@ -1614,12 +1604,7 @@ fn the_individual_impact_is_queued_to_the_caller_with_its_arguments() {
     let caster = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let them = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
     let l = location(&mut w, area, Vec3::new(1.0, 2.0, 3.0));
-    call(
-        &mut w,
-        me,
-        SET_INDIVIDUAL_IMPACT_AOE_EVENT,
-        &[O(caster), O(them), I(12), l, I(0)],
-    );
+    cmd(&mut w, None, me, SET_INDIVIDUAL_IMPACT_AOE_EVENT, &[O(caster), O(them), I(12), l, I(0)]).0;
     w.now = IMPACT_SPREAD;
     let (to, q) = w.next_due_to().unwrap();
     assert_eq!(
@@ -1644,12 +1629,7 @@ fn the_individual_impact_is_due_within_150_ms_of_its_base_delay() {
     let (mut w, area, me) = impact_caller();
     let l = location(&mut w, area, Vec3::ZERO);
     let start = w.now;
-    call(
-        &mut w,
-        me,
-        SET_INDIVIDUAL_IMPACT_AOE_EVENT,
-        &[O(me), O(me), I(12), l, I(1000)],
-    );
+    cmd(&mut w, None, me, SET_INDIVIDUAL_IMPACT_AOE_EVENT, &[O(me), O(me), I(12), l, I(1000)]).0;
     w.now = start + 0.999;
     assert!(w.next_due().is_none(), "not before the base delay");
     w.now = start + 1.0 + IMPACT_SPREAD;
@@ -1670,12 +1650,7 @@ fn a_negative_individual_impact_delay_is_due_at_once_within_the_day() {
             let (day, _) = w.world_timer();
             w.set_clocks(day, 0, 0.0);
         }
-        call(
-            &mut w,
-            me,
-            SET_INDIVIDUAL_IMPACT_AOE_EVENT,
-            &[O(me), O(me), I(12), l, I(EARLY)],
-        );
+        cmd(&mut w, None, me, SET_INDIVIDUAL_IMPACT_AOE_EVENT, &[O(me), O(me), I(12), l, I(EARLY)]).0;
         if at_start {
             w.now += 1000.0;
         }
@@ -1690,12 +1665,7 @@ fn a_negative_individual_impact_delay_is_due_at_once_within_the_day() {
 fn the_individual_impact_is_saved_and_given_as_the_named_script_event() {
     let (mut w, area, me) = impact_caller();
     let l = location(&mut w, area, Vec3::ZERO);
-    call(
-        &mut w,
-        me,
-        SET_INDIVIDUAL_IMPACT_AOE_EVENT,
-        &[O(me), O(me), I(12), l, I(0)],
-    );
+    cmd(&mut w, None, me, SET_INDIVIDUAL_IMPACT_AOE_EVENT, &[O(me), O(me), I(12), l, I(0)]).0;
     let written = w.write_event_queue();
     let [one] = &written[..] else {
         panic!("one event written")
@@ -1708,3 +1678,235 @@ fn the_individual_impact_is_saved_and_given_as_the_named_script_event() {
     let q = w.next_due().expect("not spent as a plain event with no handler");
     assert_eq!(q.event.plain, Some(NAMED_SCRIPT_EVENT));
 }
+
+// The set-up and rows these requirements alone use.
+
+/// prj_base's row 3: 10 m/s, no acceleration.
+struct Projectiles;
+
+impl crate::world::game::Data for Projectiles {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        // Row 5 is ballistic, swept; row 3 straight.
+        matches!(
+            (table, column, row),
+            (1006, "Simulation" | "StaticCollisions", 5 | 6) | (1006, "DynamicCollisions", 7)
+        )
+        .then_some(1)
+        .or_else(|| (table == PROJECTILES_TABLE && column == "DynamicCollisions" && row == WIDE_ROW).then_some(1))
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+        match (table, column, row) {
+            (1006, "InitialSpeed" | "TopSpeed", 3 | 7) => Some(10.0),
+            (1006, "Acceleration" | "Mass", 3 | 7) => Some(0.0),
+            (PROJECTILES_TABLE, "InitialSpeed" | "TopSpeed", WIDE_ROW) => Some(WIDE_SPEED),
+            (PROJECTILES_TABLE, "Acceleration" | "Mass", WIDE_ROW) => Some(0.0),
+            (1006, "Mass", 5) => Some(1.0),
+            (1006, "InitialSpeed", 5) => Some(40.0),
+            (1006, "InitialSpeed", 6) => Some(10.0),
+            (1006, "Mass", 6) => Some(1.0),
+            _ => None,
+        }
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn projectile_width(&self, projectile: i32) -> Option<f32> {
+        (projectile == WIDE_ROW).then_some(WIDE)
+    }
+    fn projectile_model_loads(&self, projectile: i32) -> Option<bool> {
+        Some(projectile != BROKEN_ROW)
+    }
+}
+
+/// Fixture: the prj_base row whose model does not load.
+const BROKEN_ROW: i32 = 9;
+
+/// Fixture for `CProjectile::LoadModel` (0x007E7390): prj_base's rows 0, `MEASURED_ROW` and `BROKEN_ROW`, each flying at
+/// 10 m/s. The measured row's model loads with a box 0.9 long and 0.2 wide; the others' models do not load and have no box.
+struct ModelRows;
+
+/// Fixture: the row whose model loads and is measured.
+const MEASURED_ROW: i32 = 4;
+
+impl crate::world::game::Data for ModelRows {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+        (table == PROJECTILES_TABLE && matches!(column, "InitialSpeed" | "TopSpeed")).then_some(10.0)
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn projectile_length(&self, projectile: i32) -> Option<f32> {
+        (projectile == MEASURED_ROW).then_some(0.9)
+    }
+    fn projectile_width(&self, projectile: i32) -> Option<f32> {
+        (projectile == MEASURED_ROW).then_some(0.2)
+    }
+    fn projectile_model_loads(&self, projectile: i32) -> Option<bool> {
+        Some(projectile == MEASURED_ROW)
+    }
+}
+
+/// Fires a projectile of `row` from a placeable in an area, with [`ModelRows`] at hand.
+fn fire_model_row(world: &mut World, row: i32) -> u32 {
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
+    let to = Vec3::new(0.0, 1.0, 0.0);
+    rule(world, Some(&ModelRows), |f| f.fire_projectile(row, Vec3::ZERO, to, OBJECT_INVALID, 0, false, me)).0
+}
+
+/// A world with two areas and the hero controlled, in the area `hero_in` indexes (in none for `None`).
+fn start_world(hero_in: Option<usize>) -> (World, [u32; 2]) {
+    let mut w = World::default();
+    let areas = [
+        w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO),
+        w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO),
+    ];
+    let hero = w.hero();
+    w.party_state.selection.put(&[hero]);
+    w.put_in_area(hero, hero_in.map_or(OBJECT_INVALID, |i| areas[i]));
+    (w, areas)
+}
+
+/// Fixture: the prj_base row of a model wider than the side rays' limit.
+const WIDE_ROW: i32 = 8;
+
+/// Fixture: that model's width, m.
+const WIDE: f32 = 2.0;
+
+/// Fixture: that row's speed, m/s.
+const WIDE_SPEED: f32 = 10.0;
+
+/// Fixture: the least squared length a segment's step is divided by, so a point has no direction.
+const MIN_SPAN: f32 = 1e-9;
+
+/// Fixture: how near a segment passes the test scene's shape of a creature for the scene to report it, m.
+const SHAPE_RADIUS: f32 = 0.5;
+
+/// The host's `RaycastObjectIds` over a test scene of one round shape for each creature of `world` (alive or not): the ids of
+/// those a segment passes within [`SHAPE_RADIUS`] of in the plane, nearest the start first, and the masks and segments asked.
+fn creature_shapes(
+    asked: &std::cell::RefCell<Vec<(Vec3, Vec3, u32)>>,
+) -> impl FnMut(&World, Vec3, Vec3, u32) -> Vec<u32> {
+    move |world, from, to, mask| {
+        let shapes: Vec<(u32, Vec3)> = world
+            .ids()
+            .into_iter()
+            .filter_map(|id| {
+                world
+                    .get(id)
+                    .filter(|o| o.kind == ObjectType::Creature)
+                    .map(|o| (id, o.position))
+            })
+            .collect();
+        asked.borrow_mut().push((from, to, mask));
+        let mut met: Vec<(f32, u32)> = shapes
+            .iter()
+            .filter_map(|&(id, at)| {
+                let d = [to.x - from.x, to.y - from.y];
+                let along = (((at.x - from.x) * d[0] + (at.y - from.y) * d[1])
+                    / (d[0] * d[0] + d[1] * d[1]).max(MIN_SPAN))
+                .clamp(0.0, 1.0);
+                let nearest = [from.x + d[0] * along, from.y + d[1] * along];
+                ((nearest[0] - at.x).hypot(nearest[1] - at.y) <= SHAPE_RADIUS).then_some((along, id))
+            })
+            .collect();
+        met.sort_by(|a, b| a.0.total_cmp(&b.0));
+        met.into_iter().map(|(_, id)| id).collect()
+    }
+}
+
+/// Pushes `v` as a script does a vector: x, y, z, so the VM's pop takes z first (`StackPopVector` 0x00A2F460).
+fn push_vector(ops: &mut Vec<Op>, v: Vec3) {
+    ops.extend([v.x, v.y, v.z].map(|c| Op::Const(Value::Float(c))));
+}
+
+/// A script calling FireProjectile (0xC1) with these arguments: pushed last to first, so nType is popped first.
+fn fire_projectile_ops(
+    kind: i32,
+    source: Vec3,
+    point: Vec3,
+    crust: i32,
+    wide: i32,
+    event_target: u32,
+) -> Vec<Op> {
+    let mut ops = vec![
+        Op::Const(Value::Object(event_target)),
+        Op::Const(Value::Int(wide)),
+        Op::Const(Value::Int(crust)),
+    ];
+    push_vector(&mut ops, point);
+    push_vector(&mut ops, source);
+    ops.extend([
+        Op::Const(Value::Int(kind)),
+        Op::Action {
+            command: FIRE_PROJECTILE,
+            args: 6,
+        },
+        Op::Retn,
+    ]);
+    ops
+}
+
+/// A script calling FireHomingProjectile (0x172) with these arguments, nType popped first.
+fn fire_homing_ops(kind: i32, source: Vec3, target: u32, crust: i32, event_target: u32) -> Vec<Op> {
+    let mut ops = vec![
+        Op::Const(Value::Object(event_target)),
+        Op::Const(Value::Int(crust)),
+        Op::Const(Value::Object(target)),
+    ];
+    push_vector(&mut ops, source);
+    ops.extend([
+        Op::Const(Value::Int(kind)),
+        Op::Action {
+            command: FIRE_HOMING_PROJECTILE,
+            args: 5,
+        },
+        Op::Retn,
+    ]);
+    ops
+}
+
+/// Runs `ops` for `caller` and gives the one object it leaves, and that object's projectile.
+fn fired(world: &mut World, caller: u32, ops: Vec<Op>) -> (u32, Option<super::projectiles::Projectile>) {
+    let got = run(world, None, caller, ops).0;
+    let [Value::Object(id)] = got[..] else {
+        panic!("{got:?}")
+    };
+    (id, world.get(id).and_then(|o| o.projectile.clone()))
+}
+
+/// A world with an area, a placeable in it that fires, and a creature in it to aim at.
+fn firing_world() -> (World, u32, u32) {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
+    let them = world.add(ObjectType::Creature, "t", "t", area, Vec3::new(3.0, 4.0, 0.0));
+    (world, me, them)
+}
+
+/// Fixture: where the wide-model test's creature stands along the path, the path's end, the frame and the time flown, in m, m, s, s.
+const HALFWAY: f32 = 10.0;
+
+/// Fixture: where the path ends, m.
+const PATH_END: f32 = 20.0;
+
+/// Fixture: one frame, s.
+const FRAME: f64 = 0.05;
+
+/// Fixture: how long the flight is run, s.
+const FLOWN: f64 = 3.0;
+
+/// Fixture: where the hero stands, clear of the path.
+const APART: Vec3 = Vec3::new(100.0, 100.0, 0.0);
+
+/// Fixture: the prj_base row of a model as narrow as a script's.
+const NARROW_ROW: i32 = 7;
+
+/// Fixture: the rays a step casts for a narrow model and for a wide one (the step's own and a pair across it).
+const NARROW_RAYS: usize = 1;
+
+/// Fixture: the same for a wide model.
+const WIDE_RAYS: usize = 3;

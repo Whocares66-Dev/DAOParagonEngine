@@ -17,7 +17,6 @@ use crate::game::effects::death::{
 use crate::game::effects::engine_adds::{
     DEATHBLOW_BLOOD_EFFECT, DECAPITATE_BLOOD_VFX, on_anim_event_deathblow_damage, on_anim_event_decapitate_vfx,
 };
-use crate::game::effects::tests_support::{apply as apply_on, creature as living, effect_on, held, hold_logged};
 use crate::game::effects::{Arguments, DURATION_EQUIPPED, DURATION_INSTANT, TYPE_VISUAL_EFFECT, Visual};
 use crate::game::party::membership::{ACTIVE, join_new_game};
 use crate::game::party::selection::selection;
@@ -27,7 +26,7 @@ use crate::scripting::commands::names::{
     SET_LOCAL_OBJECT,
 };
 use crate::test_support::trace::Trace;
-use crate::test_support::{call, events};
+use crate::test_support::events;
 
 /// events_h's `EVENT_TYPE_DEATH`, as the recorder keeps it.
 const EVENT_DEATH: i32 = 4;
@@ -170,34 +169,28 @@ fn death_heard(creator: u32) -> Heard {
 /// The world's update of effects, as each object's update runs it, [`STEP`] seconds on, the recorder's script at hand.
 fn tick(w: &mut World, data: Option<&dyn Data>) {
     w.now += STEP;
-    let mut scripts = recorder();
-    let mut f = Functions::new(w);
-    f.scripts = Some(&mut scripts);
-    f.data = data;
-    crate::game::effects::age::expire_effects(&mut f);
+    rule_with(w, data, &mut recorder(), crate::game::effects::age::expire_effects);
 }
 
 /// A world with a killer and a living victim whose script is the recorder, both where their updates run.
 fn victim() -> (World, u32, u32) {
     let mut w = World::default();
-    let killer = living(&mut w, "");
-    let v = living(&mut w, "recorder");
+    let killer = drawn(&mut w, "");
+    let v = drawn(&mut w, "recorder");
     (w, killer, v)
 }
 
 /// A death effect (type 7) given to `c` as a script gives one (permanent, priority 5, script ints `ints`), through the
 /// effects manager's add with [`DEATH_ROWS`]: what the holders' scripts printed.
 fn give_death(w: &mut World, c: u32, ints: Vec<i32>) -> Vec<String> {
-    let mut scripts = table();
-    let mut f = Functions::new(w);
-    f.scripts = Some(&mut scripts);
-    f.data = Some(&DEATH_ROWS);
-    let mut e = f.new_effect(TYPE_DEATH, c);
-    e.duration_type = DURATION_PERMANENT;
-    e.priority = 5;
-    e.script.ints = ints;
-    f.hold_effect(c, e);
-    std::mem::take(&mut f.log)
+    rule(w, Some(&DEATH_ROWS), |f| {
+        let mut e = f.new_effect(TYPE_DEATH, c);
+        e.duration_type = DURATION_PERMANENT;
+        e.priority = 5;
+        e.script.ints = ints;
+        f.hold_effect(c, e);
+    })
+    .1
 }
 
 /// The first death effect listed on `c`.
@@ -232,11 +225,6 @@ fn invalid(mut e: EffectData) -> EffectData {
     e
 }
 
-/// The ids whose visuals the host was told to stop.
-fn stopped(w: &World) -> Vec<i32> {
-    w.visuals.stops().iter().map(|s| s.1).collect()
-}
-
 /// A living creature in its area with CREATURE_SPAWN_DEAD set to `value`.
 fn spawned(value: i32) -> (World, u32) {
     let (mut w, area) = world();
@@ -248,7 +236,7 @@ fn spawned(value: i32) -> (World, u32) {
 
 /// The engine's read of CREATURE_SPAWN_DEAD: its answer.
 fn spawn_dead(w: &mut World, c: u32) -> bool {
-    Functions::new(w).spawn_dead(c)
+    rule(w, None, |f| f.spawn_dead(c)).0
 }
 
 /// The valid SimulateDeath effects of `c`.
@@ -292,12 +280,12 @@ fn standing_in_a_trigger() -> (World, u32, u32) {
 
 /// The creature's health written to 0 by its stats' writer, which tells it (the health handler's death).
 fn kill(w: &mut World, c: u32) {
-    Functions::new(w).set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 0.0);
+    rule(w, None, |f| f.set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 0.0));
 }
 
 /// The creature's health written above 0 by its stats' writer (the health handler's revive).
 fn revive(w: &mut World, c: u32) {
-    Functions::new(w).set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 10.0);
+    rule(w, None, |f| f.set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 10.0));
 }
 
 /// The kinds of the events queued for `to`, in order.
@@ -394,12 +382,12 @@ fn an_applied_death_is_of_the_death_duration_and_priority_999() {
             _ = give_death(w, c, vec![3, 1])
         }),
         ("the creature's own at health 0", |w, c| {
-            Functions::new(w).apply_death_effect(c)
+            rule(w, None, |f| f.apply_death_effect(c)).0
         }),
     ];
     for (case, give) in CASES {
         let mut w = World::default();
-        let c = living(&mut w, "keeper");
+        let c = drawn(&mut w, "keeper");
         give(&mut w, c);
         let e = the_death(&w, c);
         assert_eq!(
@@ -424,7 +412,7 @@ fn an_applied_deaths_animation_is_its_rows_react() {
     ];
     for (case, ints, animation) in CASES {
         let mut w = World::default();
-        let c = living(&mut w, "keeper");
+        let c = drawn(&mut w, "keeper");
         give_death(&mut w, c, ints.to_vec());
         assert_eq!(the_death(&w, c).animation, animation, "{case}");
     }
@@ -441,14 +429,14 @@ fn an_unsync_death_is_marked_in_its_engine_int_3() {
         ("int 1 is missing", |w, c| _ = give_death(w, c, vec![3]), Some(1)),
         (
             "the creature's own, int 0 alone",
-            |w, c| Functions::new(w).apply_death_effect(c),
+            |w, c| rule(w, None, |f| f.apply_death_effect(c)).0,
             Some(1),
         ),
         ("a sync death", |w, c| _ = give_death(w, c, vec![3, 1]), None),
     ];
     for (case, give, int3) in CASES {
         let mut w = World::default();
-        let c = living(&mut w, "keeper");
+        let c = drawn(&mut w, "keeper");
         give(&mut w, c);
         assert_eq!(the_death(&w, c).engine.ints.get(3).copied(), int3, "{case}");
     }
@@ -487,8 +475,8 @@ fn a_deaths_show_is_its_animation_and_whether_it_is_sync() {
     ];
     for (case, give, answer) in CASES {
         let mut w = World::default();
-        let attacker = living(&mut w, "");
-        let target = living(&mut w, "keeper");
+        let attacker = drawn(&mut w, "");
+        let target = drawn(&mut w, "keeper");
         give(&mut w, attacker, target);
         assert_eq!(death_shown(&w, target), answer, "{case}");
     }
@@ -496,9 +484,7 @@ fn a_deaths_show_is_its_animation_and_whether_it_is_sync() {
 
 /// A deathblow's kill with the death tables at hand.
 fn deathblow(w: &mut World, attacker: u32, target: u32, row: i32, placement: i32) {
-    let mut f = Functions::new(w);
-    f.data = Some(&DEATH_ROWS);
-    f.deathblow_death(attacker, target, row, placement);
+    rule(w, Some(&DEATH_ROWS), |f| f.deathblow_death(attacker, target, row, placement));
 }
 
 /// A death effect a save of an older Paragon keeps: animation 250, script int 0 alone, no engine int 3.
@@ -531,7 +517,7 @@ fn invalid_death(w: &mut World, c: u32) {
 fn an_unsync_death_places_its_creature_nowhere() {
     let (mut w, killer, v) = victim();
     assert_eq!(death_placement(&w, &DEATH_ROWS, v), None, "no death effect");
-    apply_on(&mut w, killer, v, TYPE_DEATH, DURATION_PERMANENT, 0.0);
+    apply_by(&mut w, None, killer, v, TYPE_DEATH, DURATION_PERMANENT, 0.0);
     assert_eq!(death_placement(&w, &DEATH_ROWS, v), None, "an unsync death");
 }
 
@@ -544,15 +530,11 @@ fn a_deathblow_applies_a_death_created_by_the_attacker() {
     const CASES: [(&str, i32, &[i32]); 2] = [("with a row", 3, &[3, 1]), ("without a row", 0, &[1, 0])];
     for (case, row, ints) in CASES {
         let mut w = World::default();
-        let attacker = living(&mut w, "");
-        let target = living(&mut w, "keeper");
-        let mut scripts = table();
-        let mut f = Functions::new(&mut w);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&DEATH_ROWS);
-        f.deathblow_death(attacker, target, row, 0);
+        let attacker = drawn(&mut w, "");
+        let target = drawn(&mut w, "keeper");
+        let log = rule(&mut w, Some(&DEATH_ROWS), |f| f.deathblow_death(attacker, target, row, 0)).1;
         assert_eq!(
-            f.log.first().map(String::as_str),
+            log.first().map(String::as_str),
             Some(APPLY_EFFECT),
             "{case}: APPLY_EFFECT"
         );
@@ -612,7 +594,7 @@ fn a_second_death_duration_effect_is_listed_invalid_unapplied() {
     ];
     for (case, first, second, applied) in CASES {
         let mut w = World::default();
-        let c = living(&mut w, "keeper");
+        let c = drawn(&mut w, "keeper");
         first(&mut w, c);
         let log = second(&mut w, c);
         assert_eq!(
@@ -633,17 +615,13 @@ fn apply_death_kind(w: &mut World, c: u32) -> Vec<String> {
 /// An effect of `kind` and `duration_type` handed to `c` by the effects manager's add: what the scripts printed.
 fn hold(w: &mut World, c: u32, kind: i32, duration_type: i32) -> Vec<String> {
     let id = w.get(c).unwrap().effects.iter().count() as i32 + 1;
-    hold_logged(w, c, held(kind, duration_type, 0, c, id), None)
+    rule(w, None, |f| f.hold_effect(c, held(kind, duration_type, 0, c, id))).1
 }
 
 /// A deathblow on `c` by a second creature: what the scripts printed.
 fn blow(w: &mut World, c: u32) -> Vec<String> {
-    let attacker = living(w, "");
-    let mut scripts = table();
-    let mut f = Functions::new(w);
-    f.scripts = Some(&mut scripts);
-    f.deathblow_death(attacker, c, 3, 0);
-    std::mem::take(&mut f.log)
+    let attacker = drawn(w, "");
+    rule(w, None, |f| f.deathblow_death(attacker, c, 3, 0)).1
 }
 
 /// A death the holder's script refuses (its script made the rejecter for the apply, then the keeper again).
@@ -687,7 +665,7 @@ fn a_death_makes_an_immortal_creature_mortal() {
     for (case, immortal) in CASES {
         let (mut w, killer, v) = victim();
         immortal(&mut w, v);
-        apply_on(&mut w, killer, v, TYPE_DEATH, DURATION_PERMANENT, 0.0);
+        apply_by(&mut w, None, killer, v, TYPE_DEATH, DURATION_PERMANENT, 0.0);
         assert_eq!(crate::world::creature::immortal::is_immortal(&w, v), 0, "{case}");
         let minimum = w
             .get(v)
@@ -708,9 +686,9 @@ fn a_standing_death_queues_its_execute_effect_alone() {
     const CASES: [(&str, fn(&mut World) -> u32); 2] = [("a creature busy waiting", busy), ("a placeable", placeable)];
     for (case, make) in CASES {
         let mut w = World::default();
-        let killer = living(&mut w, "");
+        let killer = drawn(&mut w, "");
         let h = make(&mut w);
-        apply_on(&mut w, killer, h, TYPE_DEATH, DURATION_PERMANENT, 0.0);
+        apply_by(&mut w, None, killer, h, TYPE_DEATH, DURATION_PERMANENT, 0.0);
         let o = w.get(h).unwrap();
         assert!(o.current.is_none(), "{case}: the command under way dropped");
         let queued: Vec<_> = o
@@ -724,7 +702,7 @@ fn a_standing_death_queues_its_execute_effect_alone() {
 
 /// A creature waiting, with a second wait queued.
 fn busy(w: &mut World) -> u32 {
-    let c = living(w, "keeper");
+    let c = drawn(w, "keeper");
     for _ in 0..2 {
         let wait = CommandData {
             kind: WAIT,
@@ -760,7 +738,7 @@ fn a_dying_holders_health_is_brought_to_0_at_each_update() {
     const CASES: [Case; 2] = [
         (
             "a creature",
-            |w| living(w, "keeper"),
+            |w| drawn(w, "keeper"),
             |w, c| w.is_dead(c),
             |w, c| w.set_dead_for_test(c, false),
         ),
@@ -773,9 +751,9 @@ fn a_dying_holders_health_is_brought_to_0_at_each_update() {
     ];
     for (case, make, dead, heal) in CASES {
         let mut w = World::default();
-        let killer = living(&mut w, "");
+        let killer = drawn(&mut w, "");
         let h = make(&mut w);
-        apply_on(&mut w, killer, h, TYPE_DEATH, DURATION_PERMANENT, 0.0);
+        apply_by(&mut w, None, killer, h, TYPE_DEATH, DURATION_PERMANENT, 0.0);
         assert!(!dead(&w, h), "{case}: the apply writes no health");
         tick(&mut w, None);
         assert!(dead(&w, h), "{case}: the first update writes it");
@@ -821,24 +799,24 @@ fn death_runs_once_at_the_update_the_step_runs_out() {
 }
 
 fn scripted_death(w: &mut World, killer: u32, v: u32) -> u32 {
-    apply_on(w, killer, v, TYPE_DEATH, DURATION_PERMANENT, 0.0);
+    apply_by(w, None, killer, v, TYPE_DEATH, DURATION_PERMANENT, 0.0);
     v
 }
 
 fn deathblow_on(w: &mut World, killer: u32, v: u32) -> u32 {
-    Functions::new(w).deathblow_death(killer, v, 0, 0);
+    rule(w, None, |f| f.deathblow_death(killer, v, 0, 0));
     v
 }
 
 fn own_death(w: &mut World, v: u32) -> u32 {
-    Functions::new(w).apply_death_effect(v);
+    rule(w, None, |f| f.apply_death_effect(v));
     v
 }
 
 fn placeable_death(w: &mut World, killer: u32) -> u32 {
     let p = placeable(w);
     w.get_mut(p).unwrap().script = "recorder".into();
-    apply_on(w, killer, p, TYPE_DEATH, DURATION_PERMANENT, 0.0);
+    apply_by(w, None, killer, p, TYPE_DEATH, DURATION_PERMANENT, 0.0);
     p
 }
 
@@ -942,14 +920,9 @@ fn a_dying_member_stays_selected_until_its_death_runs() {
     w.party_state.selection.put(&[]);
     join_new_game(&mut w);
     let friend = w.add(ObjectType::Creature, "friend", "", w.module(), Vec3::ZERO);
-    call(
-        &mut w,
-        hero,
-        SET_FOLLOWER_STATE,
-        &[Value::Object(friend), Value::Int(ACTIVE)],
-    );
+    cmd(&mut w, None, hero, SET_FOLLOWER_STATE, &[Value::Object(friend), Value::Int(ACTIVE)]).0;
     assert_eq!(selection(&w), [hero]);
-    Functions::new(&mut w).apply_death_effect(hero);
+    rule(&mut w, None, |f| f.apply_death_effect(hero));
     play_death(&mut w, hero, 1.0);
     tick(&mut w, None);
     assert!(w.is_dead(hero));
@@ -968,7 +941,7 @@ fn death_releases_the_creatures_physics_body_unless_its_decay_keeps_it() {
     for (case, appearance, released) in CASES {
         let (mut w, _, v) = victim();
         w.get_mut(v).unwrap().appearance = appearance;
-        Functions::new(&mut w).apply_death_effect(v);
+        rule(&mut w, None, |f| f.apply_death_effect(v));
         play_death(&mut w, v, 1.0);
         tick(&mut w, Some(&DecayRows));
         assert!(w.physics_released.is_empty(), "{case}: not before DEATH");
@@ -1075,14 +1048,14 @@ fn a_deaths_first_tick_plays_its_row_by_loop_flag_sync_and_appearance() {
     ];
     for Step(case, animation, sync, flag, appearance, flags, current, answer) in CASES {
         let mut w = World::default();
-        let c = living(&mut w, "");
+        let c = drawn(&mut w, "");
         let o = w.get_mut(c).unwrap();
         o.appearance = appearance;
         o.effects.push(first_tick_death(animation, sync, flag, flags));
         assert_eq!(death_step(&mut w, &STEP_ROWS, c, current), answer, "{case}");
     }
     let mut w = World::default();
-    let c = living(&mut w, "");
+    let c = drawn(&mut w, "");
     assert_eq!(death_step(&mut w, &STEP_ROWS, c, 1), None, "no death effect");
     invalid_death(&mut w, c);
     assert_eq!(death_step(&mut w, &STEP_ROWS, c, 1), None, "an invalid death");
@@ -1114,7 +1087,7 @@ fn first_tick_death(animation: i32, sync: bool, flag0: bool, flags: i32) -> Effe
 #[test]
 fn a_held_first_tick_clears_the_flag_for_the_next() {
     let mut w = World::default();
-    let c = living(&mut w, "");
+    let c = drawn(&mut w, "");
     w.get_mut(c)
         .unwrap()
         .effects
@@ -1130,7 +1103,7 @@ fn a_held_first_tick_clears_the_flag_for_the_next() {
 /// A living creature with its own death applied, on top, and its ExecuteEffect (32) under way, shown.
 fn dying_shown() -> (World, u32) {
     let (mut w, c) = spawned(0);
-    Functions::new(&mut w).apply_death_effect(c);
+    rule(&mut w, None, |f| f.apply_death_effect(c));
     w.start_next(c, None);
     assert!(executing_effect(&w, c));
     (w, c)
@@ -1232,7 +1205,7 @@ fn a_death_hands_the_host_one_death_notice() {
         ("health reaching 0", kill, 1),
         (
             "the death sub-action's health write",
-            |w, c| Functions::new(w).drop_dying_health(c),
+            |w, c| rule(w, None, |f| f.drop_dying_health(c)).0,
             1,
         ),
         ("two simulated deaths applied", two_simulated_deaths, 1),
@@ -1264,7 +1237,7 @@ fn a_death_hands_the_host_one_death_notice() {
 
 fn two_simulated_deaths(w: &mut World, c: u32) {
     for _ in 0..2 {
-        apply_on(w, c, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0);
+        apply_by(w, None, c, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0);
     }
 }
 
@@ -1408,7 +1381,7 @@ fn ending_a_simulated_death_revives_only_its_last_with_no_death_on_top() {
     let (mut w, area) = world();
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     simulating(&mut w, p, 953);
-    Functions::new(&mut w).remove_effect(p, 953);
+    rule(&mut w, None, |f| f.remove_effect(p, 953));
     assert!(
         w.look_at_switches.is_empty(),
         "the hook is a creature's: a placeable revives nothing"
@@ -1427,7 +1400,7 @@ fn a_revive_removes_the_innate_interactive_markers() {
     ];
     for (case, simulate, ids) in CASES {
         let mut w = World::default();
-        let c = living(&mut w, "");
+        let c = drawn(&mut w, "");
         w.get_mut(c).unwrap().effects = vec![
             held(2, DURATION_INNATE, 0, c, 1),
             held(2, DURATION_TEMPORARY, 0, c, 2),
@@ -1438,7 +1411,7 @@ fn a_revive_removes_the_innate_interactive_markers() {
             simulating(&mut w, c, 4);
         }
         w.set_dead_for_test(c, true);
-        Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 1.0);
+        rule(&mut w, None, |f| f.set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 1.0));
         let valid: Vec<_> = effect_on(&w, c).iter().map(|e| e.id).collect();
         assert_eq!(valid, ids, "{case}");
     }
@@ -1515,7 +1488,7 @@ fn a_standing_death_stops_the_innate_visuals() {
     ];
     for (case, before, stops) in CASES {
         let mut w = World::default();
-        let c = living(&mut w, "keeper");
+        let c = drawn(&mut w, "keeper");
         let e = before(c);
         let kept = (e.id, e.invalid);
         w.get_mut(c).unwrap().effects = vec![e].into();
@@ -1583,16 +1556,16 @@ fn a_deaths_removal_makes_the_innate_visuals_again() {
     ];
     // (removal, how the death is removed)
     const REMOVALS: [(&str, fn(&mut World, u32)); 2] = [
-        ("its removal", |w, c| Functions::new(w).remove_effect(c, DEATH_ID)),
+        ("its removal", |w, c| rule(w, None, |f| f.remove_effect(c, DEATH_ID)).0),
         ("a quiet removal", |w, c| {
-            Functions::new(w).remove_all_effects_and_drop_quiet(c)
+            rule(w, None, |f| f.remove_all_effects_and_drop_quiet(c)).0
         }),
     ];
     for (removal, remove) in REMOVALS {
         for (case, beside, made) in CASES {
             let mut w = World::default();
             w.interface.loot_shimmer = true;
-            let c = living(&mut w, "");
+            let c = drawn(&mut w, "");
             let death = held(TYPE_DEATH, DURATION_DEATH, 0, c, DEATH_ID);
             // The death first: a quiet removal walks the list in order, so the effect beside it is still valid.
             w.get_mut(c).unwrap().effects = vec![death, beside(c)].into();
@@ -1609,14 +1582,11 @@ fn a_deaths_removal_makes_the_innate_visuals_again() {
 #[test]
 fn a_quiet_removal_of_a_death_runs_no_event() {
     let mut w = World::default();
-    let c = living(&mut w, "keeper");
+    let c = drawn(&mut w, "keeper");
     let crust = unmade_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 1);
     w.get_mut(c).unwrap().effects = vec![held(TYPE_DEATH, DURATION_DEATH, 0, c, 4), crust].into();
-    let mut scripts = table();
-    let mut f = Functions::new(&mut w);
-    f.scripts = Some(&mut scripts);
-    f.remove_all_effects_and_drop_quiet(c);
-    assert!(f.log.is_empty(), "no event: {:?}", f.log);
+    let log = rule(&mut w, None, |f| f.remove_all_effects_and_drop_quiet(c)).1;
+    assert!(log.is_empty(), "no event: {log:?}");
     assert!(effect_on(&w, c).is_empty(), "dropped");
 }
 
@@ -1713,7 +1683,7 @@ fn has_death_effect_answers_for_a_valid_death_on_top() {
     ];
     for (case, effects, flag, answer) in CASES {
         let mut w = World::default();
-        let c = living(&mut w, "");
+        let c = drawn(&mut w, "");
         w.get_mut(c).unwrap().effects = effects().into();
         assert_eq!(has_death_effect(&mut w, c, flag), answer, "{case}");
     }
@@ -1928,9 +1898,7 @@ fn a_decapitation_places_the_blood_on_a_creature_that_bleeds() {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.get_mut(c).unwrap().appearance = appearance;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&BLEEDING);
-        on_anim_event_decapitate_vfx(&mut f, c);
+        rule(&mut w, Some(&BLEEDING), |f| on_anim_event_decapitate_vfx(f, c));
         let places = if placed {
             vec![(c, DECAPITATE_BLOOD_VFX)]
         } else {
@@ -1965,9 +1933,7 @@ fn a_deathblows_blood_is_an_instant_visual_of_the_creatures_own() {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
         w.get_mut(c).unwrap().appearance = appearance;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&BLEEDING);
-        on_anim_event_deathblow_damage(&mut f, c, text);
+        rule(&mut w, Some(&BLEEDING), |f| on_anim_event_deathblow_damage(f, c, text));
         let played: Vec<_> = w
             .visuals
             .played_once()

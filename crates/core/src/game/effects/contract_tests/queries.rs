@@ -3,6 +3,12 @@
 //! party's common flags, `EffectsHolder::WriteToSave` 0x00A64E20).
 
 use super::*;
+use crate::game::effects::queries::{common_effect_flags, saved_effects};
+use crate::game::effects::{
+    EffectList, FLAG_DISABLE_COMBAT, FLAG_DISABLE_INPUT, FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS, FLAG_DISABLE_SPELLS,
+    FLAG_DISABLE_TALENTS,
+};
+use crate::scripting::commands::names::GET_EFFECTS_BY_CREATOR;
 
 /// The ids of the effect handles a script command answered as an array.
 fn handle_ids(w: &World, answer: &[Value]) -> Vec<i32> {
@@ -124,12 +130,7 @@ fn the_effects_by_creator_are_the_creators_valid_ones_in_its_area() {
         ("-1 exactly", -1, &[3]),
     ];
     for (case, ability, answer) in cases {
-        let v = call(
-            &mut w,
-            c,
-            GET_EFFECTS_BY_CREATOR,
-            &[Value::Object(c), Value::Int(ability), Value::Int(0)],
-        );
+        let v = cmd(&mut w, None, c, GET_EFFECTS_BY_CREATOR, &[Value::Object(c), Value::Int(ability), Value::Int(0)]).0;
         assert_eq!(handle_ids(&w, &v), answer, "{case}");
     }
 }
@@ -246,10 +247,10 @@ fn the_effect_flags_are_the_class_default_ored_with_every_valid_effects() {
         "applied by a script"
     );
     // Placed dead (CREATURE_SPAWN_DEAD 2): its SimulateDeath carries the mark at engine flag 4 and lays flags 0.
-    let faker = drawn_creature(&mut w, "");
+    let faker = drawn(&mut w, "");
     let spawn_dead = crate::game::effects::death::SPAWN_DEAD;
     w.get_mut(faker).unwrap().locals.ints.insert(spawn_dead.into(), 2);
-    Functions::new(&mut w).spawn_dead(faker);
+    rule(&mut w, None, |f| f.spawn_dead(faker));
     let e = &w.get(faker).unwrap().effects[0];
     assert_eq!((e.kind, e.engine.flags.get(4).copied()), (TYPE_SIMULATE_DEATH, Some(1)));
     assert_eq!(flags(&mut w, None, faker), 0, "the spawned-dead mark is no flag");
@@ -260,8 +261,8 @@ fn the_effect_flags_are_the_class_default_ored_with_every_valid_effects() {
 #[test]
 fn the_common_effect_flags_are_the_and_of_the_selections() {
     let mut w = World::default();
-    let a = drawn_creature(&mut w, "");
-    let b = drawn_creature(&mut w, "");
+    let a = drawn(&mut w, "");
+    let b = drawn(&mut w, "");
     let stun = |flags, c, id| EffectData {
         flags,
         ..held(1014, DURATION_PERMANENT, 0, c, id)
@@ -319,4 +320,33 @@ fn a_save_writes_every_effect_not_invalid_in_list_order() {
     assert_eq!(listed(&w, c), [(TYPE_DAMAGE, false), (TYPE_CAMERA_SHAKE, true)]);
     let saved: Vec<i32> = saved_effects(&w.get(c).unwrap().effects).map(|e| e.kind).collect();
     assert_eq!(saved, [TYPE_DAMAGE], "the refused shake left out");
+}
+
+// The set-up and rows these requirements alone use.
+
+/// The ids `GetEffects` gives back for one holder, its filters in the order the script command pops them: type, ability,
+/// creator, duration type, id (`EffectsHolder::CollectMatchingEffects` 0x00A64D10 into `EffectList::CollectMatchingEffects`
+/// 0x00A64950, includeInvalid 0).
+fn collected(
+    w: &mut World,
+    o: u32,
+    kind: i32,
+    ability: i32,
+    creator: u32,
+    duration_type: i32,
+    id: i32,
+) -> Vec<i32> {
+    let args = [
+        Value::Object(o),
+        Value::Int(kind),
+        Value::Int(ability),
+        Value::Object(creator),
+        Value::Int(duration_type),
+        Value::Int(id),
+    ];
+    let v = cmd(w, None, o, GET_EFFECTS, &args).0;
+    let [Value::Array(_, handles)] = &v[..] else {
+        panic!("{v:?}")
+    };
+    handles.to_vec().iter().map(|h| effect_of(w, h).id).collect()
 }

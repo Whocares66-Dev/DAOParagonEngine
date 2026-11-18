@@ -13,8 +13,7 @@ use super::*;
 use crate::game::effects::animation::{DEATH_PRIORITY, TYPE_PARALYZE};
 use crate::game::effects::life::Notify;
 use crate::game::effects::shimmer::{SHIMMER_ROW, TYPE_INTERACTIVE_MARKER};
-use crate::game::effects::suspend::{apply_all_effects, apply_requested_effects, keeping, request_resume_effects};
-use crate::game::effects::tests_support as t;
+use crate::game::effects::suspend::apply_all_effects;
 use crate::game::effects::visuals::{
     Clips as VisualClips, HELD, INSTANT_VISUAL_LAST_LEVEL, Visual, covering_visual, draws_its_visuals, make_loaded,
     start_held_visual_effect, stop,
@@ -32,8 +31,6 @@ const DEATH_ID: i32 = 99;
 const DURATION_MS: i32 = 10_000;
 /// The level of detail a holder with no model answers (`GetModelLodLevel` 0x00695DE0).
 const NO_MODEL: i32 = -1;
-/// Fixture: a scripted effect type (above the engine's eleven), whose apply reaches `StartEffectVisual` 0x0079FC10.
-const SCRIPTED_TYPE: i32 = 1017;
 /// Short names for the duration types and the two types that name their row in the script integer 0, for the tables.
 const INSTANT: i32 = DURATION_INSTANT;
 const TEMPORARY: i32 = DURATION_TEMPORARY;
@@ -104,33 +101,14 @@ fn naming(kind: i32, duration_type: i32, row: i32) -> EffectData {
 }
 
 /// The effect with its visual held (engine integer [`HELD`] 1), as the conjure's use makes it.
-fn held(mut e: EffectData) -> EffectData {
+fn with_visual_held(mut e: EffectData) -> EffectData {
     put(&mut e.engine.ints, HELD, 0, 1);
     e
 }
 
 /// The effect added to the holder, its event script heard.
 fn add(w: &mut World, c: u32, e: EffectData) {
-    let mut scripts = table();
-    let mut f = Functions::new(w);
-    f.scripts = Some(&mut scripts);
-    f.hold_effect(c, e);
-}
-
-/// The holder's effect of the id, valid or not.
-fn find(w: &World, c: u32, id: i32) -> Option<EffectData> {
-    w.get(c)
-        .unwrap()
-        .effects
-        .with_invalid()
-        .iter()
-        .find(|e| e.id == id)
-        .cloned()
-}
-
-/// The holder's effect of [`ID`].
-fn added(w: &World, c: u32) -> EffectData {
-    find(w, c, ID).expect("the effect is listed")
+    rule(w, None, |f| f.hold_effect(c, e));
 }
 
 /// The row the effect's engine integer 2 names (what `EffectMatcher::VfxIs` and a save read), 0 for none.
@@ -249,10 +227,10 @@ fn an_added_visual_effect_or_marker_has_its_visual_made() {
 fn a_held_visual_is_told_to_the_host_only_at_its_start() {
     // (case, the effect added)
     let cases = [
-        ("a held visual effect", held(naming(VFX, TEMPORARY, ROW))),
+        ("a held visual effect", with_visual_held(naming(VFX, TEMPORARY, ROW))),
         (
             "a held scripted type's visual",
-            held(naming(SCRIPTED_TYPE, TEMPORARY, ROW)),
+            with_visual_held(naming(SCRIPTED_TYPE, TEMPORARY, ROW)),
         ),
     ];
     for (name, e) in cases {
@@ -284,7 +262,7 @@ fn a_held_visual_effect_is_fitted_once_begun_unless_a_conjures() {
     let files = Files(lasting());
     // An engine integer 5 of 1 (and a script integer 5 of 1) alone: it waits unstarted, and is fitted once begun.
     let (mut w, c) = standing(Stands::Near, "");
-    let mut e = held(naming(VFX, TEMPORARY, ROW));
+    let mut e = with_visual_held(naming(VFX, TEMPORARY, ROW));
     e.script.ints.extend([0, 0, 0, 0, 1]);
     add(&mut w, c, e);
     update(&mut w, Some(&files), c);
@@ -299,7 +277,7 @@ fn a_held_visual_effect_is_fitted_once_begun_unless_a_conjures() {
 
     // A conjure's visual effect, its engine flag 5 set by the use.
     let (mut w, c) = standing(Stands::Near, "");
-    let id = crate::game::effects::engine_adds::add_conjure_effect(&mut Functions::new(&mut w), c, ROW, 0, DURATION_MS);
+    let id = rule(&mut w, None, |f| crate::game::effects::engine_adds::add_conjure_effect(f, c, ROW, 0, DURATION_MS)).0;
     assert_eq!(told(&w), Told::Nothing, "the conjure's visual is held");
     start_held_visual_effect(&mut w, c, id);
     assert_eq!(told(&w), Told::Keep(ROW), "the conjure's start");
@@ -1083,7 +1061,7 @@ fn a_visual_made_again_is_fitted_again_at_the_next_update() {
     update(&mut w, Some(&files), c);
     assert_eq!(added(&w, c).duration_ms, FADED_MS);
     stop_all_effect_visuals(&mut w, c);
-    apply_all_effects(&mut Functions::new(&mut w), c, Notify::Quiet);
+    rule(&mut w, None, |f| apply_all_effects(f, c, Notify::Quiet));
     update(&mut w, Some(&files), c);
     assert_eq!(
         added(&w, c).duration_ms,
@@ -1140,12 +1118,12 @@ fn a_removed_effects_visual_is_stopped_at_the_removal() {
 
     // An effect by its id, as the engine removes it.
     let mut w = World::default();
-    let c = t::creature(&mut w, "keeper");
-    t::hold_started_visual(&mut w, c, SCRIPTED_TYPE, ID);
-    let log = t::remove_logged(&mut w, c, ID);
+    let c = drawn(&mut w, "keeper");
+    hold_started_visual(&mut w, c, SCRIPTED_TYPE, ID);
+    let log = rule(&mut w, None, |f| f.remove_effect(c, ID)).1;
     assert_eq!(log.first().map(String::as_str), Some(REMOVE_EFFECT_EVENT), "by its id");
     assert_eq!(w.visuals.stops(), [(c, ID, false)], "by its id");
-    assert!(t::effect_on(&w, c).is_empty(), "by its id: ended");
+    assert!(effect_on(&w, c).is_empty(), "by its id: ended");
 }
 
 /// When a valid effect whose visual is not made is removed, the effects manager shall run its REMOVE_EFFECT and tell
@@ -1153,11 +1131,11 @@ fn a_removed_effects_visual_is_stopped_at_the_removal() {
 #[test]
 fn a_removed_effect_without_a_visual_stops_nothing() {
     let mut w = World::default();
-    let c = t::creature(&mut w, "keeper");
-    let mut e = t::held(SCRIPTED_TYPE, DURATION_PERMANENT, 0, c, ID);
+    let c = drawn(&mut w, "keeper");
+    let mut e = held(SCRIPTED_TYPE, DURATION_PERMANENT, 0, c, ID);
     e.engine.ints = vec![0, 0, 0];
     w.get_mut(c).unwrap().effects.push(e);
-    let log = t::remove_logged(&mut w, c, ID);
+    let log = rule(&mut w, None, |f| f.remove_effect(c, ID)).1;
     assert_eq!(log.first().map(String::as_str), Some(REMOVE_EFFECT_EVENT));
     assert!(w.visuals.stops().is_empty());
 }
@@ -1398,7 +1376,7 @@ fn the_covering_visual_is_the_highest_priority_made_one() {
         let effects = candidates
             .iter()
             .map(|&(id, row, mark)| {
-                let mut e = t::top_candidate(id, row);
+                let mut e = top_candidate(id, row);
                 e.script.ints = vec![SCRIPT_ROW];
                 e.invalid = matches!(mark, Invalid);
                 if matches!(mark, Unmade) {
@@ -1408,12 +1386,12 @@ fn the_covering_visual_is_the_highest_priority_made_one() {
             })
             .collect();
         let mut w = World::default();
-        let c = t::listing(&mut w, effects);
-        let data = t::priorities(priorities);
+        let c = listing(&mut w, effects);
+        let data = priority_rows(priorities);
         let (effect, applying) = match asked {
             Nothing => (None, false),
-            Going(id) => (Some(t::listed_effect(&w, c, id)), false),
-            Coming(id) => (Some(t::listed_effect(&w, c, id)), true),
+            Going(id) => (Some(listed_effect(&w, c, id)), false),
+            Coming(id) => (Some(listed_effect(&w, c, id)), true),
         };
         assert_eq!(
             covering_visual(&data, &w, c, effect.as_ref(), applying),
@@ -1424,20 +1402,20 @@ fn the_covering_visual_is_the_highest_priority_made_one() {
     // A holder that is no object has none.
     let w = World::default();
     assert_eq!(
-        covering_visual(&t::priorities(&[(5, 10)]), &w, 9_999, None, false),
+        covering_visual(&priority_rows(&[(5, 10)]), &w, 9_999, None, false),
         None,
         "no holder"
     );
 
     // A visual stopped: the choice that passes over it takes the next; one that does not is blocked by it.
     let mut w = World::default();
-    let data = t::priorities(&[(ROW, 900), (5, 500)]);
-    let c = t::creature(&mut w, "");
-    t::hold_visual(&mut w, c, 1);
-    w.get_mut(c).unwrap().effects.push(t::top_candidate(2, 5));
+    let data = priority_rows(&[(ROW, 900), (5, 500)]);
+    let c = drawn(&mut w, "");
+    hold_visual(&mut w, c, 1);
+    w.get_mut(c).unwrap().effects.push(top_candidate(2, 5));
     assert_eq!(covering_visual(&data, &w, c, None, false), Some(1), "before the stop");
     stop(&mut w, c, 1);
-    let going = t::listed_effect(&w, c, 1);
+    let going = listed_effect(&w, c, 1);
     assert_eq!(
         covering_visual(&data, &w, c, Some(&going), false),
         Some(2),
@@ -1524,4 +1502,42 @@ fn apply_effect_visual_effect_lists_a_visual_effect_on_any_object() {
             );
         }
     }
+}
+
+// The set-up and rows these requirements alone use.
+
+/// Fixture: vfx_base's Priority by row ID, read by its column hash (`CCVisualEffect::GetRowPriority` 0x007E9CA0).
+fn priority_rows(rows: &[(i32, i32)]) -> crate::test_support::TableRows {
+    use crate::rendering::emitter::{PRIORITY_HASH, VISUAL_EFFECTS};
+    rows.iter()
+        .fold(crate::test_support::TableRows::default(), |t, &(id, priority)| {
+            t.int_hashed(VISUAL_EFFECTS, PRIORITY_HASH as i32, id, priority)
+        })
+}
+
+/// A visual effect of this id whose visual is made from `row` (its engine int 2, the one `VfxIs` and the Priority read).
+fn top_candidate(id: i32, row: i32) -> EffectData {
+    let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, OBJECT_INVALID, id);
+    e.engine.ints = vec![0, 0, row];
+    e.visual = crate::game::effects::Visual::Made;
+    e
+}
+
+/// A creature listing these effects, in this order.
+fn listing(world: &mut World, effects: Vec<EffectData>) -> u32 {
+    let c = drawn(world, "");
+    world.get_mut(c).unwrap().effects = effects.into();
+    c
+}
+
+/// The effect of `id` on the holder's list.
+fn listed_effect(world: &World, holder: u32, id: i32) -> EffectData {
+    world
+        .get(holder)
+        .unwrap()
+        .effects
+        .iter()
+        .find(|e| e.id == id)
+        .unwrap()
+        .clone()
 }
