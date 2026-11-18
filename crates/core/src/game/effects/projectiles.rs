@@ -4,11 +4,11 @@
 //! and a script's prepared event.
 //!
 //! What happens to one, in order:
-//! 1. It is made. A script's flies at once ([`Functions::fire_projectile`]). A shooter's is made at its clip's "Projectile
-//!    Load" and held at its hand ([`Functions::load_attack_projectile`]), as a shooting placeable's is
-//!    ([`Functions::placeable_on_anim_event_projectile_load`]); either is queued on its maker until the launch. An ability's
-//!    is made flying at its launch ([`Functions::launch_ability_projectile`]).
-//! 2. A held one is launched at the clip's "Projectile Fire" ([`Functions::launch_projectile`]): it leaves the hand, the
+//! 1. It is made. A script's flies at once ([`fire_projectile`](crate::game::effects::projectiles::fire_projectile)). A shooter's is made at its clip's "Projectile
+//!    Load" and held at its hand ([`load_attack_projectile`](crate::game::effects::projectiles::load_attack_projectile)), as a shooting placeable's is
+//!    ([`Functions::placeable_on_anim_event_projectile_load`](crate::scripting::commands::Functions::placeable_on_anim_event_projectile_load)); either is queued on its maker until the launch. An ability's
+//!    is made flying at its launch ([`launch_ability_projectile`](crate::game::effects::projectiles::launch_ability_projectile)).
+//! 2. A held one is launched at the clip's "Projectile Fire" ([`launch_projectile`](crate::game::effects::projectiles::launch_projectile)): it leaves the hand, the
 //!    ammunition is spent, and a miss is turned to a point past its target.
 //! 3. The projectile manager's update flies every flying projectile each frame of game time
 //!    ([`crate::game::combat::projectile_manager::update_projectiles`], [`update_projectile`]): its destination is read
@@ -19,12 +19,14 @@
 //!
 //! The host answers the level's rays and is told what to sound and draw ([`ProjectileHost`]).
 
+use crate::game::Game;
 use crate::game::combat::CastRecord;
 use crate::game::combat::ability::{Flight, PROJECTILES_TABLE};
 use crate::game::combat::attack::RESULT_MISS;
 use crate::game::combat::attack::attack_record::{Hand, Swing};
 use crate::game::combat::projectile::{Flying, RESULT_BLOCKED, Struck};
 use crate::math::Vec3;
+use crate::scripting::delivery::through_functions;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -62,10 +64,10 @@ pub enum Phase {
 /// cannot reach it (DAOLib dev/EFFECTS.md, "Flight integration"). With no tables at hand it arrives at once. The
 /// handler discards the area it looks up and the projectile manager's add (0x00679EA0) is given none (objects.md, "A
 /// projectile is put in no area", read 2026-10-29 by lib-agent-2), so its start takes the controlled creature's
-/// ([`Functions::add_projectile`]); its flight's wall sweep (0x007E8C10) meets the current area's scene, the host's.
+/// ([`add_projectile`](crate::game::effects::projectiles::add_projectile)); its flight's wall sweep (0x007E8C10) meets the current area's scene, the host's.
 pub(crate) fn fire_projectile(
-    world: &mut crate::world::World,
-    tables: Option<&dyn crate::world::game::Data>,
+    world: &mut World,
+    tables: Option<&dyn Data>,
     kind: i32,
     source: Vec3,
     point: Vec3,
@@ -106,8 +108,8 @@ pub(crate) fn fire_projectile(
 /// the id off the active list, when `StartProjectile` deletes it unstarted. On the threaded path that is a race of the
 /// load's two tasks against the frame, which the code does not order: [`Phase::Removed`] keeps the removal.
 pub(crate) fn add_projectile(
-    world: &mut crate::world::World,
-    tables: Option<&dyn crate::world::game::Data>,
+    world: &mut World,
+    tables: Option<&dyn Data>,
     kind: i32,
     area: u32,
     source: Vec3,
@@ -146,7 +148,7 @@ pub(crate) fn add_projectile(
 }
 
 /// The attack's half of `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60), at the "Projectile Load" event of a
-/// shooter's attack (command type 1): the arrow of prj_base row `row` (the ammunition's, [`Functions::weapon_projectile`])
+/// shooter's attack (command type 1): the arrow of prj_base row `row` (the ammunition's, [`Functions::weapon_projectile`](crate::scripting::commands::Functions::weapon_projectile))
 /// made and held at the shooter's hand. The shooter is its owner (+0x4BC); the main hand's `ProjectileOffset` is how far
 /// along the hold node it sits (+0x4F0, 0x006B70DD), the ammunition's `ITEM_CRUST` its crust effect (+0x4AC, 0x006B7101)
 /// and the ammunition's base item its own (+0x4B0); it was made from ammunition (+0x4BA, so its launch spends one). The
@@ -160,8 +162,8 @@ pub(crate) fn add_projectile(
 /// Left, not confirmed in play: the call at 0x006B7161 that turns a target the load finds in some state into none and a
 /// point where it stands (the slot +0x6C of the object's +0x70).
 pub fn load_attack_projectile(
-    world: &mut crate::world::World,
-    tables: Option<&dyn crate::world::game::Data>,
+    world: &mut World,
+    tables: Option<&dyn Data>,
     shooter: u32,
     target: u32,
     row: i32,
@@ -202,7 +204,7 @@ pub fn load_attack_projectile(
 /// at once: it leaves from the place it was held at (the owner's `Prop01` with the hold's offset, and that node's turn,
 /// [`Flying::released_from`]; the owner's hand height where no node is posed), and for an attack record of a miss (3) its
 /// aim is turned to a point past the target and its target cleared (`ScatterMissAim` 0x007E76D0, called at 0x007E822A).
-pub fn launch_projectile(game: &mut crate::game::Game<'_>, id: u32) {
+pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
     let Some(p) = game.world.get(id).and_then(|o| o.projectile.clone()) else {
         return;
     };
@@ -210,7 +212,7 @@ pub fn launch_projectile(game: &mut crate::game::Game<'_>, id: u32) {
         return;
     }
     if p.from_ammunition && game.world.get(p.owner).is_some_and(|o| o.kind == ObjectType::Creature) {
-        crate::scripting::delivery::through_functions(game, |f| crate::game::items::shot_fired(f, p.owner));
+        through_functions(game, |f| crate::game::items::shot_fired(f, p.owner));
     }
     let Some(owner) = game.world.get(p.owner) else {
         if let Some(p) = game.world.get_mut(id).and_then(|o| o.projectile.as_mut()) {
@@ -253,8 +255,8 @@ pub fn launch_projectile(game: &mut crate::game::Game<'_>, id: u32) {
 /// leaves ([`crate::game::carry_out::step::CommandHost::launched`]). The exe makes it at the load and holds it until the
 /// launch, as an arrow; the use's steps start it at the launch (`crate::game::cast::use_ability`).
 pub fn launch_ability_projectile(
-    world: &mut crate::world::World,
-    tables: Option<&dyn crate::world::game::Data>,
+    world: &mut World,
+    tables: Option<&dyn Data>,
     launched: &crate::game::cast::use_ability::Launched,
 ) -> u32 {
     let area = world.get(launched.caster).map_or(OBJECT_INVALID, |o| o.area);
@@ -545,7 +547,7 @@ pub struct Arrived {
 /// One projectile's update (`CProjectile::Update` 0x007E9630), run by the manager's ([`crate::game::combat::projectile_manager::update_projectiles`]):
 /// one marked for removal goes; a held one waits for its launch; one flown past 1000 m begins its cessation, with no
 /// impact; a flying one is flown ([`fly`]).
-pub fn update_projectile(game: &mut crate::game::Game<'_>, host: &mut dyn ProjectileHost, id: u32) {
+pub fn update_projectile(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32) {
     let Some(p) = game.world.get(id).and_then(|o| o.projectile.clone()) else {
         return;
     };
@@ -572,16 +574,14 @@ pub fn update_projectile(game: &mut crate::game::Game<'_>, host: &mut dyn Projec
 /// (0x007E900D, before `SetPosition` 0x007E94BA); only an update that flew a step sweeps (the launch's returns first,
 /// 0x007E918A). A flight that ends, on a stop or at its destination, arrives ([`arrive`]); a launch that finds no arc ends
 /// with no impact (0x007E6850). A frame of no time moves nothing.
-fn fly(game: &mut crate::game::Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Projectile) {
+fn fly(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Projectile) {
     let now = game.world.now;
     let aim = crate::game::cast::get_destination(game.world, p.target, &mut p.hook, p.point);
     let from = game.world.get(id).map_or(p.flying.at, |o| o.position);
     let dt = (now - p.last).max(0.0) as f32;
     // The distance flown before the static test runs, from the caster's space as it is now (`IsInsideCasterSpace`
     // 0x007E6A10): none for a projectile with no creature owner.
-    let skip = crate::scripting::delivery::through_functions(game, |f| {
-        crate::game::combat::projectile::arrow_sweep_skip(f, p.owner)
-    });
+    let skip = through_functions(game, |f| crate::game::combat::projectile::arrow_sweep_skip(f, p.owner));
     let step_began = p.flying;
     let (stop, arrived) = {
         let world = &mut *game.world;
@@ -638,7 +638,7 @@ fn fly(game: &mut crate::game::Game<'_>, host: &mut dyn ProjectileHost, id: u32,
 /// 0x007E89F0 at 0x007E90B7, [`raise_impact`]); its weapon trails off and its crust effect stopped, the host's drawing; with
 /// the object it ended on (+0x4C0), the stick and the impact's sound ([`arrival_on`]); its flight sound stopped and the stay
 /// begun (+0x448 3), which with the cessation after it is its drawing's: the object goes now.
-pub fn arrive(game: &mut crate::game::Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Projectile) {
+pub fn arrive(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Projectile) {
     raise_impact(game, id, &mut p, None);
     let on = game
         .tables
@@ -654,7 +654,7 @@ pub fn arrive(game: &mut crate::game::Game<'_>, host: &mut dyn ProjectileHost, i
 /// projectile raises ABILITY_CAST_IMPACT from its cast record ([`crate::game::combat::ability::queue_ability_cast_impact`],
 /// 0x007E71C0); else ATTACK_IMPACT from its attack record ([`raise_attack_impact`]). `hits` is a sweep's list (none at the
 /// arrival). Each is queued due now (`AIMaster::AddEventDeltaTime(0, 0, ...)`).
-fn raise_impact(game: &mut crate::game::Game<'_>, id: u32, p: &mut Projectile, hits: Option<&[u32]>) {
+fn raise_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, hits: Option<&[u32]>) {
     if p.event_target == OBJECT_INVALID {
         p.event_target = p.owner;
     }
@@ -692,7 +692,7 @@ fn raise_impact(game: &mut crate::game::Game<'_>, id: u32, p: &mut Projectile, h
 /// of an event's location `GetEventLocation` (0x00658470) reads. Then, for a result other than 0, 3 and 5, the ammunition's on-hit
 /// events, which its load gathered from the owner's ranged slot (0x007E8942..0x007E895B,
 /// [`crate::game::items::item_props::landed_blow`]).
-fn raise_attack_impact(game: &mut crate::game::Game<'_>, id: u32, p: &Projectile, receiver: u32, hits: Option<&[u32]>) {
+fn raise_attack_impact(game: &mut Game<'_>, id: u32, p: &Projectile, receiver: u32, hits: Option<&[u32]>) {
     let (area, at) = game
         .world
         .get(id)
@@ -726,7 +726,7 @@ fn raise_attack_impact(game: &mut crate::game::Game<'_>, id: u32, p: &Projectile
             hands: [p.record, Hand::RESET],
             ..Swing::default()
         };
-        crate::scripting::delivery::through_functions(game, |f| {
+        through_functions(game, |f| {
             crate::game::items::item_props::landed_blow(f, p.owner, p.record.target, &blow, true)
         });
     }

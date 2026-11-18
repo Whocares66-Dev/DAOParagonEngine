@@ -8,10 +8,10 @@
 //! LootShimmer option and with conversations and cutscenes, during which nothing glitters.
 //!
 //! What happens, in order:
-//! 1. An object is made interactive or stops being so ([`Functions::set_object_interactive`]), or something else
+//! 1. An object is made interactive or stops being so ([`set_object_interactive`](crate::game::effects::shimmer::set_object_interactive)), or something else
 //!    changes whether it should glitter (a corpse gets loot, a body bag appears): where the object's class says it shows
-//!    a marker ([`Functions::shows_marker`]) it is given one unless it has one already ([`Functions::add_marker`]);
-//!    where it does not, its markers are removed ([`Functions::remove_markers`]).
+//!    a marker ([`shows_marker`](crate::game::effects::shimmer::shows_marker)) it is given one unless it has one already ([`add_marker`](crate::game::effects::shimmer::add_marker));
+//!    where it does not, its markers are removed ([`remove_markers`](crate::game::effects::shimmer::remove_markers)).
 //! 2. The marker is applied like any effect, and its apply ([`apply_marker`]) gives it the shimmer's row
 //!    ([`SHIMMER_ROW`]) and, with the LootShimmer option on, makes its visual.
 //! 3. At each update of its holder ([`show_or_hide`]) the visual is hidden if the option is off or a conversation or a
@@ -27,7 +27,9 @@
 
 use super::visuals::{self, VisualApplied};
 use super::{DURATION_INNATE, EffectData, put};
+use crate::game::Game;
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// The effect type of the interactive marker: the manager's table has its handlers at entry 2, and the three `CCObject`
@@ -44,7 +46,7 @@ const VISUAL_ROW_INT: usize = 0;
 /// Sets whether an object is interactive, and gives it or takes from it the marker that goes with that
 /// (`CCObject::SetObjectInteractive` 0x0069BA70). Being interactive does not by itself mean a marker: the object's
 /// class decides ([`Self::shows_marker`]), asked after the new state is stored.
-pub(crate) fn set_object_interactive(game: &mut crate::game::Game<'_>, object: u32, on: bool) {
+pub(crate) fn set_object_interactive(game: &mut Game<'_>, object: u32, on: bool) {
     let Some(o) = game.world.get_mut(object) else {
         return;
     };
@@ -60,11 +62,7 @@ pub(crate) fn set_object_interactive(game: &mut crate::game::Game<'_>, object: u
 /// state's primary action (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940), a creature when it is a corpse with
 /// loot (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840), anything else never (`CCObject`'s `ReturnFalse`
 /// 0x005C5E80).
-pub(super) fn shows_marker(
-    world: &crate::world::World,
-    tables: Option<&dyn crate::world::game::Data>,
-    object: u32,
-) -> bool {
+pub(super) fn shows_marker(world: &World, tables: Option<&dyn Data>, object: u32) -> bool {
     match world.get(object).map(|o| o.kind) {
         Some(ObjectType::Placeable) => {
             crate::world::objects::placeables::placeable_should_show_interactive_effect(world, tables, object)
@@ -79,20 +77,20 @@ pub(super) fn shows_marker(
 /// Gives an object its marker, if it should glitter and has none yet (`CCObject::AddInteractiveEffect` 0x0069B900):
 /// a new innate effect of the marker's type, the object its own creator, applied to it at once, which starts the
 /// shimmer ([`apply_marker`]). Asking twice makes one marker.
-pub(crate) fn add_marker(game: &mut crate::game::Game<'_>, object: u32) {
+pub(crate) fn add_marker(game: &mut Game<'_>, object: u32) {
     if !shows_marker(game.world, game.tables, object) || !innate_markers(game.world, object).is_empty() {
         return;
     }
-    let mut marker = crate::game::effects::record::new_effect(game.world, game.tables, TYPE_INTERACTIVE_MARKER, object);
+    let mut marker = super::record::new_effect(game.world, game.tables, TYPE_INTERACTIVE_MARKER, object);
     marker.duration_type = DURATION_INNATE;
-    crate::game::effects::life::hold_effect(game, object, marker);
+    super::life::hold_effect(game, object, marker);
 }
 
 /// Takes an object's markers off it, each ended as any effect is (`CCObject::RemoveInnateType2Effects` 0x0069B830):
 /// when it stops being interactive, when its loot is taken, when a corpse is revived.
-pub(crate) fn remove_markers(game: &mut crate::game::Game<'_>, object: u32) {
+pub(crate) fn remove_markers(game: &mut Game<'_>, object: u32) {
     for id in innate_markers(game.world, object) {
-        crate::game::effects::life::remove_effect(game, object, id);
+        super::life::remove_effect(game, object, id);
     }
 }
 

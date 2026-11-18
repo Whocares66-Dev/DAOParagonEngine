@@ -19,7 +19,9 @@
 
 use super::manager::{EffectFilter, Test};
 use super::{DURATION_EQUIPPED, TYPE_VISUAL_EFFECT};
+use crate::game::Game;
 use crate::game::effects::life::Notify;
+use crate::world::World;
 
 /// The visual rows: `s_stealthCrustVfxId` (0x00C021BC) and `GHOST_VFX`.
 pub const STEALTH_VFX: i32 = 90284;
@@ -32,7 +34,7 @@ pub const GHOST_ABILITY: i32 = 150004;
 const HAND_SLOTS: [i32; 3] = [0, 1, 2];
 
 /// The items in a creature's hand slots (the active weapon set's), in the order `ForEachHandSlotItem` visits them.
-fn hand_items(world: &crate::world::World, creature: u32) -> Vec<u32> {
+fn hand_items(world: &World, creature: u32) -> Vec<u32> {
     let Some(o) = world.get(creature) else {
         return Vec::new();
     };
@@ -41,40 +43,40 @@ fn hand_items(world: &crate::world::World, creature: u32) -> Vec<u32> {
 
 /// A type-4 visual effect of duration type 4 on an item, the item its creator (`CGameEffect` made by hand, then
 /// `SEffectsHolder::AddEffect`).
-fn add_hand_item_effect(game: &mut crate::game::Game<'_>, item: u32, row: i32, ability: i32) {
-    let mut e = crate::game::effects::record::new_effect(game.world, game.tables, TYPE_VISUAL_EFFECT, item);
+fn add_hand_item_effect(game: &mut Game<'_>, item: u32, row: i32, ability: i32) {
+    let mut e = super::record::new_effect(game.world, game.tables, TYPE_VISUAL_EFFECT, item);
     e.duration_type = DURATION_EQUIPPED;
     e.ability = ability;
     e.script.ints = vec![row];
-    crate::game::effects::life::hold_effect(game, item, e);
+    super::life::hold_effect(game, item, e);
 }
 
 /// The effects of duration type 4 and an ability taken off an item, protected ones too (`RemoveItemStealthEffect`,
 /// `RemoveItemGhostEffect`: `RemoveMatchingEffects(.., true)`).
-fn remove_hand_item_effect(game: &mut crate::game::Game<'_>, item: u32, ability: i32) {
+fn remove_hand_item_effect(game: &mut Game<'_>, item: u32, ability: i32) {
     let pick = move |e: &super::EffectData| e.ability == ability;
     let filter = EffectFilter::default()
         .require(Test::DurationType(DURATION_EQUIPPED))
         .require(Test::When(&pick));
-    crate::game::effects::life::remove_matching_effects(game, item, filter, true);
+    super::life::remove_matching_effects(game, item, filter, true);
 }
 
 /// `ApplyHandItemStealth` (0x006BC360).
-pub(crate) fn apply_hand_item_stealth(game: &mut crate::game::Game<'_>, item: u32) {
+pub(crate) fn apply_hand_item_stealth(game: &mut Game<'_>, item: u32) {
     remove_hand_item_effect(game, item, STEALTH_ABILITY);
-    crate::game::effects::property_vfx::remove_property_vfx(game, item, item);
+    super::property_vfx::remove_property_vfx(game, item, item);
     add_hand_item_effect(game, item, STEALTH_VFX, STEALTH_ABILITY);
 }
 
 /// `ApplyGhostVfxToItem` (0x006A6690): added whatever the item has.
-pub(crate) fn apply_ghost_vfx_to_item(game: &mut crate::game::Game<'_>, item: u32) {
+pub(crate) fn apply_ghost_vfx_to_item(game: &mut Game<'_>, item: u32) {
     add_hand_item_effect(game, item, GHOST_VFX, GHOST_ABILITY);
 }
 
 /// What `OnItemEquipped` (0x006C16E0) does for an item put in a hand slot: the stealth of a party creature that is
 /// stealthed (0x006C1881), then the ghost's (0x006C1889).
-pub(crate) fn hand_item_equipped(game: &mut crate::game::Game<'_>, creature: u32, item: u32) {
-    let flag = |w: &crate::world::World, key| {
+pub(crate) fn hand_item_equipped(game: &mut Game<'_>, creature: u32, item: u32) {
+    let flag = |w: &World, key| {
         w.get(creature)
             .and_then(|o| o.state.get(key).copied())
             .is_some_and(|v| v != 0)
@@ -89,7 +91,7 @@ pub(crate) fn hand_item_equipped(game: &mut crate::game::Game<'_>, creature: u32
 
 /// `SetGhost` (0x006BBFC0) on a change of the flag: the hand items' ghost effect applied or removed. (The pathfinder's
 /// ghost flag and obstacle, `LiftObstacle` and `PlaceObstacle`, are the walk grid's, which reads the state.)
-pub(crate) fn ghost_changed(game: &mut crate::game::Game<'_>, creature: u32, ghost: bool) {
+pub(crate) fn ghost_changed(game: &mut Game<'_>, creature: u32, ghost: bool) {
     for item in hand_items(game.world, creature) {
         if ghost {
             apply_ghost_vfx_to_item(game, item);
@@ -104,14 +106,14 @@ pub(crate) fn ghost_changed(game: &mut crate::game::Game<'_>, creature: u32, gho
 /// `SEffectsHolder::RemoveAllEffects` 0x007A1710: the remove handlers run, the effects kept; the visuals stop); after it, and
 /// only for an active creature (its byte +0x2C5, tested at 0x006B1B92), slot 0x14 with 0 (`CallVisualSlot5Null`, the
 /// events off: [`apply_all_effects`]). The model's own part (its flag 2, the weapons' meshes) is the host's.
-pub(crate) fn reapply_hand_item_effects(game: &mut crate::game::Game<'_>, creature: u32) {
+pub(crate) fn reapply_hand_item_effects(game: &mut Game<'_>, creature: u32) {
     let items = hand_items(game.world, creature);
     for &item in &items {
-        crate::game::effects::suspend::remove_all_effects_keep(game, item);
+        super::suspend::remove_all_effects_keep(game, item);
     }
     if game.world.get(creature).is_some_and(|o| o.active) {
         for item in items {
-            crate::game::effects::suspend::apply_all_effects(game, item, Notify::Quiet);
+            super::suspend::apply_all_effects(game, item, Notify::Quiet);
         }
     }
 }
@@ -121,23 +123,23 @@ pub(crate) fn reapply_hand_item_effects(game: &mut crate::game::Game<'_>, creatu
 /// (holder slot 0x14 with 0, the CALL at 0x006BE0AF) and those of each item in its equipment (the CALL at 0x006BE0F0), the events off. The equipment
 /// location's count (`Equipment::GetItemCount`, `ItemLocation::GetItemCount`) is that of the active
 /// set's slots, which `equipped` holds. A load reaches the effects when the object is shown ([`crate::world::objects::scene::set_visible`]).
-pub(crate) fn build_model_effects(game: &mut crate::game::Game<'_>, creature: u32) {
+pub(crate) fn build_model_effects(game: &mut Game<'_>, creature: u32) {
     if game.world.game_mode_controller.mode() == crate::gui::GameMode::Loading {
         return;
     }
-    crate::game::effects::suspend::apply_all_effects(game, creature, Notify::Quiet);
+    super::suspend::apply_all_effects(game, creature, Notify::Quiet);
     let items: Vec<u32> = game
         .world
         .get(creature)
         .map_or_else(Vec::new, |o| o.equipped.values().copied().collect());
     for item in items {
-        crate::game::effects::suspend::apply_all_effects(game, item, Notify::Quiet);
+        super::suspend::apply_all_effects(game, item, Notify::Quiet);
     }
 }
 
 /// `CCCreature::SetStealthEnabled` (0x006A2400) on a change of the stored int: it only sets the creature's dirty byte (+0x7F8);
 /// the hand items follow at the creature's next client update ([`refresh_hand_item_stealth`]).
-pub(crate) fn set_stealth_enabled(world: &mut crate::world::World, creature: u32) {
+pub(crate) fn set_stealth_enabled(world: &mut World, creature: u32) {
     if let Some(o) = world.get_mut(creature) {
         o.creature.timers.stealth_dirty = true;
     }
@@ -157,7 +159,7 @@ pub(crate) fn set_stealth_enabled(world: &mut crate::world::World, creature: u32
 /// every creature outside the party.
 // INFERRED: core clears the byte at once for a creature outside the party; the exe requires the creature's model, with its
 // physics object (the test at 0x006BC48A), and till then keeps the byte set and runs ApplyShownInRoomFlag again each update.
-pub(crate) fn refresh_hand_item_stealth(game: &mut crate::game::Game<'_>, creature: u32) {
+pub(crate) fn refresh_hand_item_stealth(game: &mut Game<'_>, creature: u32) {
     let Some(o) = game.world.get(creature) else { return };
     if !o.creature.timers.stealth_dirty {
         return;
@@ -171,7 +173,7 @@ pub(crate) fn refresh_hand_item_stealth(game: &mut crate::game::Game<'_>, creatu
             } else {
                 // `ClearHandItemStealth` (0x006BC340): the stealth effect off (CALL 0x006BC346), the property visual back.
                 remove_hand_item_effect(game, item, STEALTH_ABILITY);
-                crate::game::effects::property_vfx::apply_last_on_hit_property_vfx(game, item, item); // CALL 0x006BC351 (0x00759880)
+                super::property_vfx::apply_last_on_hit_property_vfx(game, item, item); // CALL 0x006BC351 (0x00759880)
             }
         }
     }

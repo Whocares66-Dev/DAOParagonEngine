@@ -12,6 +12,8 @@ use crate::animation::character::{MODEL_KIND_S, get_model_kind};
 use crate::game::combat::attack::reach::RANGED_CAP;
 use crate::math::Vec3;
 use crate::scripting::commands::names::{GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE};
+use crate::world::World;
+use crate::world::game::Data;
 
 /// `CanEquipItemInSlot`'s answers (its reason byte).
 pub(crate) const EQUIP_NO: u8 = 0;
@@ -1236,7 +1238,7 @@ impl Functions<'_> {
 
 /// The effect row attached to a weapon's projectile (+0x4AC): the ammunition item's local `ITEM_CRUST` (well-known
 /// variable 10), 0 for none.
-pub(crate) fn weapon_projectile_crust(world: &crate::world::World, creature: u32) -> i32 {
+pub(crate) fn weapon_projectile_crust(world: &World, creature: u32) -> i32 {
     in_slot(world, creature, SLOT_RANGEDAMMO, active_set(world, creature))
         .and_then(|ammo| world.get(ammo))
         .and_then(|o| o.locals.ints.get("ITEM_CRUST").copied())
@@ -1246,7 +1248,7 @@ pub(crate) fn weapon_projectile_crust(world: &crate::world::World, creature: u32
 /// The base item of the ammunition in `creature`'s ranged slot of its active set (the slot 2 item's +0x464, which
 /// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60 stores in its projectile's +0x4B0 at 0x006B709A); 0 with none, the
 /// constructor's.
-pub(crate) fn ammunition_base_item(world: &crate::world::World, creature: u32) -> i32 {
+pub(crate) fn ammunition_base_item(world: &World, creature: u32) -> i32 {
     in_slot(world, creature, SLOT_RANGEDAMMO, active_set(world, creature))
         .and_then(|ammo| crate::game::items::inventory::item(world, ammo))
         .map_or(0, |i| i.base_item)
@@ -1257,11 +1259,7 @@ pub(crate) fn ammunition_base_item(world: &crate::world::World, creature: u32) -
 /// item of the main hand's item of the active set (`CRules::GetFloat` on table 6, the column pushed at 0x006B6FE4, in
 /// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60); 0 with no item there or no such cell, the 0.0 the local is
 /// given first (0x006B6F99).
-pub(crate) fn weapon_projectile_offset(
-    world: &crate::world::World,
-    tables: Option<&dyn crate::world::game::Data>,
-    creature: u32,
-) -> f32 {
+pub(crate) fn weapon_projectile_offset(world: &World, tables: Option<&dyn Data>, creature: u32) -> f32 {
     in_slot(world, creature, SLOT_MAIN, active_set(world, creature))
         .and_then(|main| crate::game::items::inventory::item(world, main))
         .and_then(|main| tables?.m2da_float(crate::game::items::BITM_BASE, "ProjectileOffset", main.base_item, ""))

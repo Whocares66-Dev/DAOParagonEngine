@@ -2,7 +2,7 @@
 //!
 //! Ending the effects a script names, emptying a holder, applying or removing every effect of a holder made active or
 //! suspended, and a holder's update are all the same walk with a different thing done at each effect. This module holds
-//! the walk ([`Functions::for_each_matching_effect`]), what can be done at each effect ([`Callback`]), what that answers
+//! the walk ([`for_each_matching_effect`](crate::game::effects::manager::for_each_matching_effect)), what can be done at each effect ([`Callback`]), what that answers
 //! ([`Walked`]: the effect leaves the list now, or stays), and the filter that picks the effects ([`EffectFilter`], a
 //! list of [`Test`]s that must all pass).
 //!
@@ -18,6 +18,7 @@
 //! `RemoveAllEffectsAndDropQuiet` 0x007A16F0, which are the walk over every effect.
 
 use super::EffectData;
+use crate::game::Game;
 use crate::game::effects::life::Notify;
 use crate::world::World;
 
@@ -179,14 +180,7 @@ pub(crate) fn for_each_matching_effect(
 }
 
 /// The walk's callback on the entry at `at`, the holder's effect `id`.
-fn run_callback(
-    game: &mut crate::game::Game<'_>,
-    holder: u32,
-    id: i32,
-    at: usize,
-    callback: Callback,
-    notify: Notify,
-) -> Walked {
+fn run_callback(game: &mut Game<'_>, holder: u32, id: i32, at: usize, callback: Callback, notify: Notify) -> Walked {
     let Some(invalid) = game
         .world
         .get(holder)
@@ -201,7 +195,7 @@ fn run_callback(
         // one its answer is 1 (drop) only on a holder whose immediate byte (+5) is set (0x007A0AC1; the item visual
         // removals and `RemoveAllEffects` set it), else the effect stays listed, invalid, until the holder's update.
         Callback::End if invalid => Walked::Keep,
-        Callback::End => crate::game::effects::life::end_effect(game, holder, id, notify),
+        Callback::End => super::life::end_effect(game, holder, id, notify),
         #[cfg(test)]
         Callback::RemoveAndDrop => {
             // `RemoveEffectAndDrop` (0x007A0C20): `EndEffect`, then the answer 1 whatever it answered.
@@ -210,15 +204,15 @@ fn run_callback(
             }
             Walked::Drop
         }
-        Callback::Age => crate::game::effects::age::age_one(game, holder, id, at), // PUSH 0x7A0B10 in `Update` 0x007A1500
+        Callback::Age => super::age::age_one(game, holder, id, at), // PUSH 0x7A0B10 in `Update` 0x007A1500
         Callback::Apply => {
             // The callback `ApplyAllEffects` pushes for the walk.
-            crate::game::effects::suspend::apply_listed_effect(game, holder, id, at, notify); // PUSH 0x7A0E30 at 0x007A1699
+            super::suspend::apply_listed_effect(game, holder, id, at, notify); // PUSH 0x7A0E30 at 0x007A1699
             Walked::Keep
         }
         Callback::RemoveKeep => {
             // 0x007A0C50: the removal alone, not the invalid mark; a scripted type's REMOVE_EFFECT is raised still.
-            crate::game::effects::life::remove(game, holder, id, at, notify);
+            super::life::remove(game, holder, id, at, notify);
             // `RemoveEffect` answers 1 on every path a listed effect takes (its native path at 0x007A0A6E; each handler
             // of the table, 0x007A0150, 0x007A05F0, 0x007A0520, 0x007A0690, 0x0079FA30, 0x007A1410, answers 1), so
             // the holder's slot 0x34 runs (CMP at 0x007A0C64, CALL EDX at 0x007A0C70) before the answer 3.

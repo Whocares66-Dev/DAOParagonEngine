@@ -10,7 +10,7 @@
 //! How one is made, in order:
 //! 1. its id is the next of the game's one counter, which a save keeps ([`effect_counter`], [`restore_effect_counter`]);
 //! 2. a type above the engine's own reads its row of effects.gda: its animation, priority and flags
-//!    ([`Functions::new_effect`]);
+//!    ([`new_effect`](crate::game::effects::record::new_effect));
 //! 3. a script's apply prepares it: its duration type made one the scripts may give, a temporary one's seconds made whole
 //!    milliseconds, its creator and ability set ([`prepare`]).
 //!
@@ -22,6 +22,7 @@ use crate::math::Vec3;
 use crate::world::World;
 
 use super::visuals::Visual;
+use crate::world::game::Data;
 
 /// The type byte of an effect's handle (ENGINE_STRUCTURE_3, 0x10 up).
 pub const EFFECT: u8 = 0x13;
@@ -251,12 +252,7 @@ fn following(last: i32) -> i32 {
 /// into +0x34 and `Flags` into +0x3C, a cell the row lacks left at 0. A native type keeps the constructor's 0s and its
 /// handler sets what it sets (the paralysis's 0xFF and 998, the death's animation and 999), so `GetEffectsFlags` and
 /// the engine's own refusals see the row's of a scripted effect only, the scripts' EffectStun as the native paralysis.
-pub(crate) fn new_effect(
-    world: &mut crate::world::World,
-    tables: Option<&dyn crate::world::game::Data>,
-    kind: i32,
-    creator: u32,
-) -> EffectData {
+pub(crate) fn new_effect(world: &mut World, tables: Option<&dyn Data>, kind: i32, creator: u32) -> EffectData {
     let id = if kind == 0 {
         0
     } else {

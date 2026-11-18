@@ -4,6 +4,7 @@
 use super::{EFFECT, EffectData, creator_of, put};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
+use crate::world::World;
 use crate::world::state::engine_structures::EngineData;
 
 /// The creator argument of `RemoveEffectsByParameters` that adds no `CreatorIs` matcher: -1 (`CMP EAX,-1` at 0x00673A5C).
@@ -28,7 +29,7 @@ pub(crate) fn put_at<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T)
 /// effect's own creator in its place ([`creator_of`]); else the constructor's default, which the scripts see as
 /// OBJECT_INVALID (effect_access.md). EffectAreaOfEffect (0x00662610) does not take it: it stores the caller's id
 /// as it is (`CGameEffect::SetCreator` 0x00A65250 at 0x006627C1).
-pub(crate) fn self_creator(world: &crate::world::World, m: &Machine) -> u32 {
+pub(crate) fn self_creator(world: &World, m: &Machine) -> u32 {
     if world.get(m.caller).is_some() {
         creator_of(world, m.caller)
     } else {
@@ -36,13 +37,13 @@ pub(crate) fn self_creator(world: &crate::world::World, m: &Machine) -> u32 {
     }
 }
 
-pub(crate) fn keep_effect(world: &mut crate::world::World, e: EffectData) -> Value {
+pub(crate) fn keep_effect(world: &mut World, e: EffectData) -> Value {
     let id = world.keep(EngineData::Effect(e));
     Value::Engine(Engine { kind: EFFECT, id })
 }
 
 /// An effect popped; the null handle as a default (type-0) effect, for the functions that have not been read for it.
-pub(crate) fn pop_effect(world: &mut crate::world::World, m: &mut Machine) -> Result<EffectData, String> {
+pub(crate) fn pop_effect(world: &mut World, m: &mut Machine) -> Result<EffectData, String> {
     Ok(pop_effect_or_null(world, m)?.unwrap_or_default())
 }
 
@@ -50,10 +51,7 @@ pub(crate) fn pop_effect(world: &mut crate::world::World, m: &mut Machine) -> Re
 /// 0x00A2D920(type − 0x10, 0) → the structure factory's slot 8, 0x00674AF0, which returns 0 for an effect with
 /// argument 0, 0x00674C5B; DAOLib dev/script_commands/effect_access.md "The factory returns null"). Only `Effect()`
 /// makes a type-0 object.
-pub(crate) fn pop_effect_or_null(
-    world: &mut crate::world::World,
-    m: &mut Machine,
-) -> Result<Option<EffectData>, String> {
+pub(crate) fn pop_effect_or_null(world: &mut World, m: &mut Machine) -> Result<Option<EffectData>, String> {
     match m.pop()? {
         Value::Engine(Engine { kind: EFFECT, id: 0 }) => Ok(None),
         Value::Engine(Engine { kind: EFFECT, id }) => Ok(Some(match world.engine(id) {

@@ -25,6 +25,7 @@ use super::{
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::world::World;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -684,11 +685,11 @@ impl Functions<'_> {
     }
 }
 
-pub(crate) fn item(world: &crate::world::World, id: u32) -> Option<&ItemData> {
+pub(crate) fn item(world: &World, id: u32) -> Option<&ItemData> {
     world.get(id)?.item.as_ref()
 }
 
-pub(crate) fn item_mut(world: &mut crate::world::World, id: u32) -> Option<&mut ItemData> {
+pub(crate) fn item_mut(world: &mut World, id: u32) -> Option<&mut ItemData> {
     world.get_mut(id)?.item.as_mut()
 }
 
@@ -1088,7 +1089,7 @@ mod remove_items_by_tag_tests {}
 /// The party's OnItemRemoved (0x00631470), last of it: the item's ability taken from the pool's members
 /// (`RemoveItemAbilityFromMembers` 0x0062FB40), after the INVENTORY_REMOVED events it raises; not for an item with no ability
 /// (the compare with 200000 at 0x006314B9). Nothing for an item that was not the party's.
-pub(crate) fn forget_party_item_ability(world: &mut crate::world::World, owner: u32, item: u32) {
+pub(crate) fn forget_party_item_ability(world: &mut World, owner: u32, item: u32) {
     if owner == world.party()
         && let Some(o) = world.get(item)
         && let Some(ability) = o.item.as_ref().map(|i| i.ability)

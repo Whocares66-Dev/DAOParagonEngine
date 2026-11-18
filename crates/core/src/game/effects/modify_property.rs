@@ -3,6 +3,8 @@
 //! 0x0066B3C0); the area hands it the effect.
 
 use super::EffectData;
+use crate::game::Game;
+use crate::scripting::delivery::through_functions;
 
 /// effect_modify_property_h's `EFFECT_MODIFY_PROPERTY_ATTRIBUTE_ALL`: the six attributes, 1 to 6.
 pub(crate) const ALL_ATTRIBUTES: i32 = -1000;
@@ -20,7 +22,7 @@ pub(crate) const VALUE_MODIFIER: crate::world::properties::PropertyValue = crate
 /// totals follow, worked out on each read (properties.rs). Each add is `CCCreatureStats::AddModifier` (0x0071B2D0)
 /// with its flag 1 (`PUSH 0x1` at 0x0066B4F0 and before every other call in `ApplyOrRemoveEffectModifyProperty`
 /// 0x0066B3C0), so a health modifier that takes the creature to 0 applies its death effect as a script's write does.
-pub(crate) fn modify_properties(game: &mut crate::game::Game<'_>, object: u32, e: &EffectData, sign: f32) {
+pub(crate) fn modify_properties(game: &mut Game<'_>, object: u32, e: &EffectData, sign: f32) {
     for slot in 0..3 {
         let property = e.script.ints.get(slot).copied().unwrap_or(0);
         if slot > 0 && property == 0 {
@@ -33,7 +35,7 @@ pub(crate) fn modify_properties(game: &mut crate::game::Game<'_>, object: u32, e
             vec![property]
         };
         for p in properties {
-            crate::scripting::delivery::through_functions(game, |f| {
+            through_functions(game, |f| {
                 f.update_property_flagged(object, p, VALUE_MODIFIER, change, true)
             });
         }

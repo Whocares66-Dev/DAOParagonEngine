@@ -42,8 +42,10 @@
 use super::manager::{Callback, EffectFilter, Walked, place_of};
 use super::shimmer::{self, TYPE_INTERACTIVE_MARKER};
 use super::{DURATION_INSTANT, DURATION_TEMPORARY, EffectData};
+use crate::game::Game;
 use crate::game::effects::life::Notify;
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// One object's update of its effects, at its turn in the world's pass, and for a creature its death's next step.
@@ -57,35 +59,29 @@ use crate::world::state::object::ObjectType;
 /// `CCCreature::Update` 0x006BE4B0 (the timer at 0x006BE58D), `CCPlaceable::Update` 0x0074DA40, `CCItem::Update`
 /// 0x00752B40 and `CCAreaOfEffectObject::Update` 0x007E4AF0 call them, the timer first, and `EffectsManager::Update`
 /// 0x007A1500 under it.
-pub fn age_effects(game: &mut crate::game::Game<'_>, holder: u32) {
+pub fn age_effects(game: &mut Game<'_>, holder: u32) {
     if !crate::game::creature_update::object_updates(game.world, holder) {
         return;
     }
     game.world.update_object_timer(holder);
     age_listed(game, holder);
     if game.world.get(holder).is_some_and(|o| o.kind == ObjectType::Creature) {
-        crate::game::effects::death::advance_death(game, holder);
+        super::death::advance_death(game, holder);
     }
 }
 
 /// An area's update of the effects applied at locations in it (`CCArea::UpdateTimerAndEffects` 0x0067A050: the area's
 /// own timer, then the same walk an object's holder makes). An area has no update gate of its own; the frame updates
 /// one area of its list at a time, so an area's step is the time since its own last turn.
-pub(crate) fn age_area_effects(game: &mut crate::game::Game<'_>, area: u32) {
+pub(crate) fn age_area_effects(game: &mut Game<'_>, area: u32) {
     game.world.update_object_timer(area);
     age_listed(game, area);
 }
 
 /// Every effect the holder lists, aged at its turn in list order ([`age_one`]); the walk takes each one off the list at
 /// once when its age says so (`EffectsManager::Update` 0x007A1500: `ForEachMatchingEffect` 0x0079F5D0 with no matcher).
-fn age_listed(game: &mut crate::game::Game<'_>, holder: u32) {
-    crate::game::effects::manager::for_each_matching_effect(
-        game,
-        holder,
-        &EffectFilter::default(),
-        Callback::Age,
-        Notify::Told,
-    );
+fn age_listed(game: &mut Game<'_>, holder: u32) {
+    super::manager::for_each_matching_effect(game, holder, &EffectFilter::default(), Callback::Age, Notify::Told);
 }
 
 /// What an update reads of a listed effect.
@@ -125,7 +121,7 @@ impl Aged {
 /// Not ported: the marker's step is not run for a marker this update has just ended (the exe tests no validity at
 /// 0x007A0BB1, so a temporary marker would have its visual made again as it ends); the markers the engine makes are
 /// innate (`AddInteractiveEffect` 0x0069B900) and never end here.
-pub(super) fn age_one(game: &mut crate::game::Game<'_>, holder: u32, id: i32, at: usize) -> Walked {
+pub(super) fn age_one(game: &mut Game<'_>, holder: u32, id: i32, at: usize) -> Walked {
     let Some(effect) = Aged::read(game.world, holder, id, at) else {
         return Walked::Keep;
     };
@@ -137,7 +133,7 @@ pub(super) fn age_one(game: &mut crate::game::Game<'_>, holder: u32, id: i32, at
     // exe reads it (0x007A0B75).
     let is_temporary = Aged::read(game.world, holder, id, at).is_some_and(|now| now.is_temporary);
     if is_temporary && started && add_holders_step(game.world, holder, id, at) == Time::UsedUp {
-        crate::game::effects::life::end_effect(game, holder, id, Notify::Told);
+        super::life::end_effect(game, holder, id, Notify::Told);
     }
     if effect.is_marker {
         shimmer::show_or_hide(game.world, holder, id);
@@ -151,7 +147,7 @@ pub(super) fn age_one(game: &mut crate::game::Game<'_>, holder: u32, id: i32, at
 /// Starts the holder's effect `id`, which the walk found at `at`, if this is the first update to find it not started,
 /// and says whether it is started now ([`super::visuals::start`]: an effect whose visual has not begun waits, and a
 /// visual effect's duration is fitted to its visual).
-fn start(data: Option<&dyn crate::world::game::Data>, world: &mut World, holder: u32, id: i32, at: usize) -> bool {
+fn start(data: Option<&dyn Data>, world: &mut World, holder: u32, id: i32, at: usize) -> bool {
     let Some(place) = place_of(world, holder, id, at) else {
         return false;
     };

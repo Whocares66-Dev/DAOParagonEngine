@@ -14,12 +14,13 @@ use super::{EffectData, EffectList, TABLE_EFFECTS};
 use crate::TABLE_APPEARANCE;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// `CGameEffect::ConsidersHostile` (0x00A653B0): whether an effect of type `kind` counts as hostile, its effects.gda
 /// (table 0x88) `BConsiderHostile` (column hash 0x1F420294) at the type's row not 0, through `GetEffectsTableInt`
 /// (0x00A65260) with the default 0: false with no tables, no row or no cell.
-pub fn considers_hostile(data: Option<&dyn crate::world::game::Data>, kind: i32) -> bool {
+pub fn considers_hostile(data: Option<&dyn Data>, kind: i32) -> bool {
     data.and_then(|d| d.m2da_int(TABLE_EFFECTS, "BConsiderHostile", kind, ""))
         .unwrap_or(0)
         != 0
@@ -29,7 +30,7 @@ pub fn considers_hostile(data: Option<&dyn crate::world::game::Data>, kind: i32)
 /// 0x00A646E0 OR-ing each listed effect's +0x3C and skipping the invalid ones, +0x48 not 0) with, for a creature, its base
 /// flags (0x006A9000: apr_base's `DefaultEffectFlags`, which the appearance entry's loader reads into +0xA0 at
 /// 0x0074842D-0x0074843C): 0 for an area, the module or an object not there.
-pub fn effects_flags(world: &World, data: Option<&dyn crate::world::game::Data>, object: u32) -> i32 {
+pub fn effects_flags(world: &World, data: Option<&dyn Data>, object: u32) -> i32 {
     world
         .get(object)
         .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
@@ -48,7 +49,7 @@ pub fn effects_flags(world: &World, data: Option<&dyn crate::world::game::Data>,
 /// [`effects_flags`] over the selection (`CCParty` +0x194), from 0xFFFFFFFF: with nobody selected it is all ones (DAOLib
 /// dev/GUI.md, "The cursor"). The attack cursor tests its bit 4 ([`super::FLAG_DISABLE_COMBAT`], `test bl, 4` at
 /// 0x0070CE4A).
-pub fn common_effect_flags(world: &World, data: Option<&dyn crate::world::game::Data>) -> i32 {
+pub fn common_effect_flags(world: &World, data: Option<&dyn Data>) -> i32 {
     crate::game::party::selection::selection(world)
         .into_iter()
         .fold(-1, |all, o| all & effects_flags(world, data, o))
@@ -73,13 +74,7 @@ pub fn saved_effects(effects: &EffectList) -> impl Iterator<Item = &EffectData> 
 
 /// The effects on an object a script's filter takes (GetEffects and its kin: a type of 0, an ability of 0 or below and
 /// an invalid creator each take any), the invalid ones too.
-pub(crate) fn effects_on(
-    world: &crate::world::World,
-    object: u32,
-    kind: i32,
-    ability: i32,
-    creator: u32,
-) -> Vec<EffectData> {
+pub(crate) fn effects_on(world: &World, object: u32, kind: i32, ability: i32, creator: u32) -> Vec<EffectData> {
     world.get(object).map_or(Vec::new(), |o| {
         o.effects
             .with_invalid()

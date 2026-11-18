@@ -36,6 +36,8 @@ use super::{ITEM_PROPERTIES, SLOT_CHEST};
 use crate::game::effects::{DURATION_EQUIPPED, EffectData};
 use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
+use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// `itemprps.IPType`: passive on the wearer, on hit.
@@ -308,14 +310,14 @@ impl Functions<'_> {
 }
 
 /// A property row's column; 0 where there is no table or row.
-pub(crate) fn property_int(tables: Option<&dyn crate::world::game::Data>, id: i32, column: &str) -> i32 {
+pub(crate) fn property_int(tables: Option<&dyn Data>, id: i32, column: &str) -> i32 {
     tables
         .and_then(|d| d.m2da_int(ITEM_PROPERTIES, column, id, ""))
         .unwrap_or(0)
 }
 
 /// An item's properties as (id, power), the lists taken as parallel as far as both go.
-pub(crate) fn item_properties(world: &crate::world::World, item: u32) -> Vec<(i32, i32)> {
+pub(crate) fn item_properties(world: &World, item: u32) -> Vec<(i32, i32)> {
     crate::game::items::inventory::item(world, item).map_or(Vec::new(), |i| {
         i.props
             .properties
@@ -327,14 +329,14 @@ pub(crate) fn item_properties(world: &crate::world::World, item: u32) -> Vec<(i3
 }
 
 /// The creature wearing an item (in a slot of its active set), if any.
-pub(crate) fn wearer(world: &crate::world::World, item: u32) -> Option<u32> {
+pub(crate) fn wearer(world: &World, item: u32) -> Option<u32> {
     let owner = crate::game::items::inventory::item(world, item)?.owner;
     let o = world.get(owner)?;
     (o.kind == ObjectType::Creature && o.equipped.values().any(|i| *i == item)).then_some(owner)
 }
 
 /// The runes attached to an item (+0x4BC), the empty slots left out.
-pub(crate) fn runes_of(world: &crate::world::World, item: u32) -> Vec<u32> {
+pub(crate) fn runes_of(world: &World, item: u32) -> Vec<u32> {
     crate::game::items::inventory::item(world, item).map_or(Vec::new(), |i| {
         i.runes
             .iter()

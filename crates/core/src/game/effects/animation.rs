@@ -12,8 +12,8 @@
 //! What happens, in order:
 //! 1. **An effect is applied** with an animation: an instant one becomes temporary for its clip, a temporary one is
 //!    lengthened by it unless it loops, and an instant one of a type the holder lists already is refused
-//!    ([`Functions::animate_effect`]); then it is queued as the execute-effect command where the holder has none, or
-//!    where it is instant and outranks the top ([`Functions::execute_effect`]).
+//!    ([`animate_effect`](crate::game::effects::animation::animate_effect)); then it is queued as the execute-effect command where the holder has none, or
+//!    where it is instant and outranks the top ([`execute_effect`](crate::game::effects::animation::execute_effect)).
 //! 2. **Each update** of a creature queues the command again for a valid top that has none ([`update_execute_effect`]),
 //!    and a resume queues it for the top whatever it is ([`queue_top_execute_effect`]).
 //! 3. **The command's sub-action** shows the top's pose: the row it starts with ([`effect_start_row`]), the clip's
@@ -27,9 +27,11 @@
 //! 0x007AAC10; `CCObject::ReplayEffectAnimation` 0x006964D0.
 
 use super::{DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, LAST_NATIVE};
+use crate::game::Game;
 use crate::game::commands::EXECUTE_EFFECT;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// EFFECT_TYPE_PARALYZE, a native type: its handler (0x007A05B0) sets the effect's priority (+0x38) to 998 and its flags
@@ -151,14 +153,9 @@ pub fn update_execute_effect(world: &mut World, creature: u32) -> bool {
     true
 }
 
-/// `CCObject::IsAnimationLooping` (0x00695390) of an object in the world, with the tables `data`: [`Functions::animation_loops`]'s
+/// `CCObject::IsAnimationLooping` (0x00695390) of an object in the world, with the tables `data`: [`animation_loops`](crate::game::effects::animation::animation_loops)'s
 /// rule, for a caller that holds the world only to read it.
-pub fn object_animation_loops(
-    world: &crate::world::World,
-    data: &dyn crate::world::game::Data,
-    object: u32,
-    row: i32,
-) -> bool {
+pub fn object_animation_loops(world: &World, data: &dyn Data, object: u32, row: i32) -> bool {
     let model = world.get(object).and_then(|o| {
         let gender = o.state.get("gender").copied().unwrap_or(1);
         data.clip_loops(o.appearance, gender, row)
@@ -169,12 +166,7 @@ pub fn object_animation_loops(
 /// Whether the clip an animation row plays on a creature loops (`CCObject::IsAnimationLooping` 0x00695390): the creature's
 /// `AnimBase::IsAnimationLooping` ([`crate::animation::is_animation_looping`]) over what its model says of the clip; an
 /// object with no animation base (0x006953A6) takes the table's `Type` bit alone, as that function does with no model.
-pub fn animation_loops(
-    world: &crate::world::World,
-    tables: Option<&dyn crate::world::game::Data>,
-    creature: u32,
-    row: i32,
-) -> bool {
+pub fn animation_loops(world: &World, tables: Option<&dyn Data>, creature: u32, row: i32) -> bool {
     let Some(data) = tables else { return false };
     object_animation_loops(world, data, creature, row)
 }
@@ -186,8 +178,8 @@ pub fn animation_loops(
 /// ([`Self::animation_loops`], 0x00695390), at most five steps, and played only if it ends on one; with no top effect
 /// animation, the pause (1) where `play_pause` is set, else nothing.
 pub(crate) fn replay_effect_animation(
-    world: &crate::world::World,
-    tables: Option<&dyn crate::world::game::Data>,
+    world: &World,
+    tables: Option<&dyn Data>,
     creature: u32,
     play_pause: bool,
 ) -> Option<i32> {
@@ -220,7 +212,7 @@ pub(crate) fn replay_effect_animation(
 /// static dropped silently, the one under way ended CLEARED unless static (DAOLib dev/COMBAT.md, "Queuing it clears the
 /// queue"). So an Overwhelm's caster, whose impact applies EFFECT_TYPE_OVERWHELMING to itself, ends its UseAbility
 /// COMMAND_FAILED_COMMAND_CLEARED, as vanilla's does.
-pub(super) fn execute_effect(game: &mut crate::game::Game<'_>, target: u32, e: &EffectData) {
+pub(super) fn execute_effect(game: &mut Game<'_>, target: u32, e: &EffectData) {
     let priority = animation_priority(e);
     if priority <= 0 {
         return;
@@ -244,12 +236,7 @@ pub(super) fn execute_effect(game: &mut crate::game::Game<'_>, target: u32, e: &
 /// ANIMATION.md, #132). Where the host gives no clip lengths the clip is 0. An effect applied again, on the list
 /// already, is lengthened again: the manager adds the clip to the duration (+0x2C, 0x007A1203) and leaves the elapsed
 /// time, so its end moves by the clip.
-pub(super) fn animate_effect(
-    world: &mut crate::world::World,
-    tables: Option<&dyn crate::world::game::Data>,
-    target: u32,
-    e: &mut EffectData,
-) -> bool {
+pub(super) fn animate_effect(world: &mut World, tables: Option<&dyn Data>, target: u32, e: &mut EffectData) -> bool {
     let Some(o) = world.get(target) else {
         return true;
     };
@@ -322,7 +309,7 @@ fn top_shown(world: &World, object: u32) -> Option<&EffectData> {
 /// DAOLib dev/ANIMATION.md, "The clip played"): the effect's animation, which, where the effect's flag 0 is 0, goes through
 /// `SkipToStateLoop` (0x00696060, [`crate::animation::skip_to_state_loop`]) from the creature's current row `current`, so a
 /// creature already in the row's state goes straight to its loop. None where no effect is shown.
-pub fn effect_start_row(world: &World, object: u32, data: &dyn crate::world::game::Data, current: i32) -> Option<i32> {
+pub fn effect_start_row(world: &World, object: u32, data: &dyn Data, current: i32) -> Option<i32> {
     use crate::game::performing::{row_loops, row_transition};
     let e = top_shown(world, object)?;
     let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
@@ -344,7 +331,7 @@ pub fn effect_start_row(world: &World, object: u32, data: &dyn crate::world::gam
     // in its place (0x007AB09F); not the paralysis, whose branch comes first (0x007AB02E), nor a row of 0, which fails the
     // step (0x007AB06C).
     // `test al, 0x5` and `cmp eax, 0x1` in `CSSubActionHandler::ExecuteEffect` (0x007AAC10).
-    let disabled = crate::game::effects::queries::effects_flags(world, Some(data), object) & 5 != 0;
+    let disabled = super::queries::effects_flags(world, Some(data), object) & 5 != 0;
     if e.kind != EFFECT_PARALYZE && row != 0 && !super::sync_pair::is_sync(data, e) && disabled && state(current) == 1 {
         return Some(super::death::DEAD);
     }
@@ -353,7 +340,7 @@ pub fn effect_start_row(world: &World, object: u32, data: &dyn crate::world::gam
 
 /// The row a pose goes on to when its effect is gone (the effect's animation `row` as shown): its TransitionTo, once more past a
 /// loop, the pause where there is none.
-pub fn pose_end_row(data: &dyn crate::world::game::Data, row: i32) -> i32 {
+pub fn pose_end_row(data: &dyn Data, row: i32) -> i32 {
     use crate::game::performing::{PAUSE_ROW, row_transition, row_type_loops};
     let mut end = row_transition(data, row);
     if end != 0 && row_type_loops(data, end) {
@@ -405,7 +392,7 @@ pub fn executing_effect(world: &World, object: u32) -> bool {
 /// for a standing top effect where it has none ([`update_execute_effect`]), only at the creature's own update (its turn,
 /// [`crate::world_update::turn_of`]); then [`death_hold`]. `playing` is the creature's playing animation row
 /// (`CCObject::GetPlayingAnimation` 0x006956B0), the host's.
-pub fn pending_effect(world: &mut World, object: u32, data: &dyn crate::world::game::Data, playing: Option<i32>) {
+pub fn pending_effect(world: &mut World, object: u32, data: &dyn Data, playing: Option<i32>) {
     update_execute_effect(world, object);
     death_hold(world, object, data, playing);
 }
@@ -444,12 +431,12 @@ pub(crate) fn start_execute_effect(
 /// (`SetCurrentHealth` 0x006A7DD0, slot 0x124: `CCCreatureStats::SetCurrent(7, 0, 1)`), so the health handler applies the
 /// death as a fall to 0 does. A heal that landed after the death effect, or an effect order that left the health up, is
 /// put right at the creature's next update. Whether it was.
-pub fn death_hold(world: &mut World, object: u32, data: &dyn crate::world::game::Data, playing: Option<i32>) -> bool {
+pub fn death_hold(world: &mut World, object: u32, data: &dyn Data, playing: Option<i32>) -> bool {
     // 0x006BE729 `CALL SEffectsHolder::HasTopDeathEffect(0)`, 0x006BE730 `JZ`; 0x006BE73C slot 0x120 (the health),
     // 0x006BE740 `JLE`; 0x006BE749 `CMP EAX, 0x1; JZ` (the playing animation the pause); 0x006BE758
     // `CALL CCObject::IsAnimationLooping`, 0x006BE75F `JZ`; 0x006BE769 `PUSH 0x1; PUSH 0x0; CALL [EAX+0x124]`.
     let Some(o) = world.get(object) else { return false };
-    if !crate::game::effects::death::has_top_death_effect(o, false) || world.health_of(object) <= 0 {
+    if !super::death::has_top_death_effect(o, false) || world.health_of(object) <= 0 {
         return false;
     }
     let Some(row) = playing.filter(|&r| r != crate::game::performing::PAUSE_ROW) else {
@@ -540,10 +527,7 @@ impl PoseClip {
 /// The sub-action 51 of a creature's ExecuteEffect under way. The handler keeps its record while the same effect shows (it
 /// writes the record only for an effect of another type than int 0: 0x007AAC10), so a record a load put back and the
 /// performer has not taken up stands; else it is made of the effect shown (`execute_effect_subaction`).
-pub fn executing_effect_subactions(
-    world: &crate::world::World,
-    object: u32,
-) -> Option<Vec<crate::game::commands::Subaction>> {
+pub fn executing_effect_subactions(world: &World, object: u32) -> Option<Vec<crate::game::commands::Subaction>> {
     // An inactive creature's update and steps do not run (`CCCreature::Update` 0x006BE4B0 returns at once when +0x2C5 is 0,
     // 0x006BE4D9, before the effects' update that queues ExecuteEffect, 0x006BE6FF to 0x006BE70A, and before `StepCommands`): its 32
     // stands queued, as the game's file has it, and is not begun here.
