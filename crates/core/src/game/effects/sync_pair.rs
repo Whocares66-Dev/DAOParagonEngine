@@ -268,7 +268,7 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
         e.take(Taken::Tree);
     }
     if let Some(o) = world.get_mut(holder) {
-        o.creature.lunging = false;
+        o.creature.root_motion.clear_flags();
     }
     world.sync_requests.push(SyncRequest::ClearRootMotionFlags(holder));
     if crate::game::sync::dont_interpolate(e) && e.creator == holder {
@@ -1090,8 +1090,8 @@ mod tests {
                     door
                 }
             };
-            w.get_mut(holder).unwrap().creature.lunging = true;
-            w.get_mut(other).unwrap().creature.lunging = true;
+            w.get_mut(holder).unwrap().creature.root_motion.run_without_clip();
+            w.get_mut(other).unwrap().creature.root_motion.run_without_clip();
             let before = w.get(holder).unwrap().state.clone();
             let mut half = EffectData {
                 engine: Arguments {
@@ -1115,8 +1115,14 @@ mod tests {
             }
             // Whatever the effect, the holder's root motion stops easing first: its lunge is over and the host is
             // asked the same, of the holder alone (0x006B9229 to 0x006B9237).
-            assert!(!w.get(holder).unwrap().creature.lunging, "{name}: the lunge");
-            assert!(w.get(other).unwrap().creature.lunging, "{name}: only the holder's");
+            assert!(
+                !w.get(holder).unwrap().creature.root_motion.is_lunging(),
+                "{name}: the lunge"
+            );
+            assert!(
+                w.get(other).unwrap().creature.root_motion.is_lunging(),
+                "{name}: only the holder's"
+            );
             assert_eq!(w.sync_requests, [SyncRequest::ClearRootMotionFlags(holder)], "{name}");
         }
     }

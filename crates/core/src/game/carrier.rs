@@ -169,7 +169,6 @@ pub(crate) mod recorded {
         /// The row it last played with [`crate::game::swing::carry_out::AttackHost::play_at`], when it began and at what
         /// speed: the playhead whose marks a stage raises.
         pub playing: Option<(i32, f32, f32)>,
-        pub lunges: Vec<Vec3>,
         pub placed: Vec<(i32, f32, crate::game::sync::Placement)>,
         pub launched: Vec<(Vec3, Vec3)>,
     }

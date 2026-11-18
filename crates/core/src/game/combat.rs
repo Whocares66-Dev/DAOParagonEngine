@@ -92,11 +92,11 @@ pub struct CreatureData {
     /// Its combat record (`CCCombatData`, +0xC60): its combat state, attack target, drawn weapons, threat table, weapon set,
     /// the scripts' swing times and the kept impact effects (combat_data.rs).
     pub combat: crate::game::combat::combat_data::CombatData,
-    /// Its root motion's no-clip byte (+0x6A, `IsRootMotionLunging` 0x006A3CB0): set by a swing's lunge
-    /// (`StartRootMotionLunge` 0x006A3C50, `crate::game::combat::attack::swing::swing_lunge`) and by the controller turned off
-    /// (`DisableControllerCollision` 0x006A0DF0 at 0x006A0DFB, `crate::ai::movement::disable_controller_collision`), cleared by every command's end (`EndShared`,
-    /// the animation's +0xE8..+0xEA). The host eases the place (creature/root_motion.rs).
-    pub lunging: bool,
+    /// Its root motion (`RootMotion`, by value at `AnimBase+0x80`): one record from the creature's making, written by every
+    /// play, by a swing's lunge (`StartRootMotionLunge` 0x006A3C50) and by the controller turned off
+    /// (`DisableControllerCollision` 0x006A0DF0), its flags cleared by every command's end (`EndShared`) and a clip's Done;
+    /// the host steps it each frame and moves the creature by its answer (creature/root_motion.rs).
+    pub root_motion: crate::ai::movement::root_motion::Record,
     /// Its animation is paused (`AnimBase::SetAnimationPaused` 0x00A5D820: the time scale +0xEC 0, written to the model's
     /// clock and to the root motion's second rate, +0x6C of the record at +0x80): its clips and their root motion stand
     /// still together. Written by [`crate::world::creature::setters::set_animation_paused`].

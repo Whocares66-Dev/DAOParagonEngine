@@ -587,7 +587,6 @@ pub fn advance(
         &mut AnimationPlayer,
         Option<&crate::scripting::performer::Performer>,
         Option<&crate::scripting::ScriptObject>,
-        Option<&mut crate::creature::root_motion::RootMotion>,
     )>,
     mut world: Option<ResMut<crate::scripting::ScriptWorld>>,
     install: Option<Res<crate::world::level::Install>>,
@@ -595,10 +594,9 @@ pub fn advance(
 ) {
     let plain = ClipKinds::default();
     let install = install.as_ref().map(|i| &*i.0);
-    for (mut set, mut player, performer, object, motion) in &mut sets {
+    for (mut set, mut player, performer, object) in &mut sets {
         let kinds = performer.map_or(&plain, |p| &p.kinds);
         // The main clip's end raises its Done once (0x00696C50).
-        let mut outcome = None;
         if !set.done_raised
             && set.done(&player)
             && let (Some(object), Some(world)) = (object, world.as_mut())
@@ -609,7 +607,6 @@ pub fn advance(
                 // Deactivated in place of the next play (0x00696CC7): nothing is handed on.
                 set.next.clear();
             }
-            outcome = Some(done);
         }
         // The Done rule (0x00696C50): the main clip finished, its next played at 3.0.
         if !set.next.is_empty() && set.done(&player) {
@@ -620,12 +617,6 @@ pub fn advance(
                 active.repeat();
             }
             set.next = queue;
-        }
-        // After the play, the root motion's end time and flags (0x00696CF3 to 0x00696D0B).
-        if outcome.is_some_and(AnimationDone::clears_root_motion)
-            && let Some(mut motion) = motion
-        {
-            motion.clear_root_motion_flags();
         }
         advance_weights(&mut set, &mut player, kinds, time.delta_secs());
         // The shares and the overrides are asked for every frame.
@@ -662,12 +653,13 @@ pub fn expire(mut sets: Query<(&mut ClipSet, &mut AnimationPlayer)>) {
 /// the release run only where there is one (0x00A60716). A node is a clip on the creature's graph, so it always has its tree.
 pub fn stop_animation(creature: &mut EntityWorldMut, clip: &str, node: AnimationNodeIndex) {
     let table = creature.get::<ClipSet>().and_then(|s| s.table.clone());
-    let reset = match (table, creature.get_mut::<crate::creature::root_motion::RootMotion>()) {
-        (Some(table), Some(mut motion)) => motion.stop_animation(table.0.as_ref(), clip),
-        _ => false,
-    };
-    if reset {
-        creature.remove::<crate::creature::root_motion::RootMotion>();
+    if let Some(table) = table {
+        let entity = creature.id();
+        creature.world_scope(|world| {
+            crate::creature::root_motion::write_record(world, entity, |record| {
+                record.stop_animation(table.0.as_ref(), clip);
+            });
+        });
     }
     if let Some(mut player) = creature.get_mut::<AnimationPlayer>() {
         player.stop(node);
@@ -1457,17 +1449,52 @@ mod tests {
 
     /// A creature holding a stop clip's root motion of [`HELD_ROW`], playing `node`; none without the install.
     fn holding(world: &mut World, node: AnimationNodeIndex) -> Option<Entity> {
-        use crate::creature::root_motion::RootMotion;
         let install = crate::test_support::install()?;
         let gad = crate::creature::root_motion::gad(&install, "mh_m.mov_wf_p_lfoot.ani").expect("a stop's gad");
-        let motion = RootMotion::start(gad, Vec3::ZERO, paragon_core::math::Vec3::Y, 1.0, 1.0, 1.0).of_row(HELD_ROW);
+        let motion = paragon_core::ai::movement::root_motion::Record::start(
+            crate::creature::root_motion::record_clip(gad),
+            paragon_core::math::Vec3::ZERO,
+            paragon_core::math::Vec3::Y,
+            1.0,
+            1.0,
+            1.0,
+        )
+        .of_row(HELD_ROW);
+        let mut script = crate::scripting::ScriptWorld::default();
+        let module = script.0.module();
+        let object = script.0.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            module,
+            paragon_core::math::Vec3::ZERO,
+        );
+        script.0.get_mut(object).unwrap().creature.root_motion = motion;
+        world.insert_resource(script);
         let mut player = AnimationPlayer::default();
         player.start(node);
         Some(
             world
-                .spawn((ClipSet::with_table(std::sync::Arc::new(HeldName)), motion, player))
+                .spawn((
+                    ClipSet::with_table(std::sync::Arc::new(HeldName)),
+                    crate::scripting::ScriptObject(object),
+                    player,
+                ))
                 .id(),
         )
+    }
+
+    /// Whether the creature's record holds a clip.
+    fn clip_held(world: &World, creature: Entity) -> bool {
+        let object = world.get::<crate::scripting::ScriptObject>(creature).unwrap().0;
+        let script = world.resource::<crate::scripting::ScriptWorld>();
+        script
+            .0
+            .get(object)
+            .unwrap()
+            .creature
+            .root_motion
+            .is_root_motion_clip_held()
     }
 
     /// `AnimBase::StopAnimation` (0x00A606B0) of the clip the root motion holds: the root motion reset at once (0x00A606E3), so
@@ -1481,8 +1508,8 @@ mod tests {
             return;
         };
         stop_animation(&mut world.entity_mut(creature), HELD_NAME, node);
+        assert!(!clip_held(&world, creature));
         let e = world.entity(creature);
-        assert!(e.get::<crate::creature::root_motion::RootMotion>().is_none());
         assert!(!e.get::<AnimationPlayer>().unwrap().is_playing_animation(node));
         assert_eq!(world.get_mut::<ClipSet>(creature).unwrap().take_released(), [node]);
     }
@@ -1497,8 +1524,8 @@ mod tests {
             return;
         };
         stop_animation(&mut world.entity_mut(creature), "pause", node);
+        assert!(clip_held(&world, creature));
         let e = world.entity(creature);
-        assert!(e.get::<crate::creature::root_motion::RootMotion>().is_some());
         assert!(!e.get::<AnimationPlayer>().unwrap().is_playing_animation(node));
         assert_eq!(world.get_mut::<ClipSet>(creature).unwrap().take_released(), [node]);
     }

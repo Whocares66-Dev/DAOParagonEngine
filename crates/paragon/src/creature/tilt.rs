@@ -27,7 +27,6 @@
 //! engine's is AnimBase +0x13C, which a movement cycle also sets.
 
 use crate::creature::clipset::ClipSet;
-use crate::creature::root_motion::RootMotion;
 use crate::movement::ground::Ground;
 use crate::scripting::install_data::InstallData;
 use crate::vector::ToCore;
@@ -153,7 +152,6 @@ fn tilt(
             Option<&Walker>,
             Option<&ClipSet>,
             Option<&crate::creature::update_gate::UpdateGate>,
-            Option<&crate::creature::root_motion::RootMotion>,
             Option<&crate::scripting::ScriptObject>,
         ),
         Without<Body>,
@@ -171,7 +169,7 @@ fn tilt(
     };
     let frame_dt = time.delta_secs();
     for (mut at, mut body, parent) in &mut bodies {
-        let Ok((place, drawn, walker, clips, gate, root_motion, object)) = creatures.get(parent.parent()) else {
+        let Ok((place, drawn, walker, clips, gate, object)) = creatures.get(parent.parent()) else {
             continue;
         };
         // The marks the creature's setters make (0x006AA884, 0x006B60F1, 0x006A019C), taken as they are seen: a play of an
@@ -203,7 +201,9 @@ fn tilt(
         // By the mover's state (+0xB20, 0x006A7AED), 0 for a creature with no controller.
         let rate = rate(
             walker.map_or(tilt_rules::STATE_STANDING, |w| w.sound_state()),
-            root_motion.is_some_and(RootMotion::is_root_motion_clip_held),
+            object
+                .and_then(|o| world.0.get(o.0))
+                .is_some_and(|o| o.creature.root_motion.is_root_motion_clip_held()),
         );
         // The area is the ground's: a creature is only here with a level up.
         let moved = body.tilt.update(mode, true, rate, dt, || {

@@ -324,7 +324,6 @@ pub(crate) fn carry_out(
         &mut ClipSet,
         &mut Transform,
         &mut crate::world::level::Walker,
-        Option<&mut crate::creature::root_motion::RootMotion>,
         Option<&crate::creature::update_gate::UpdateGate>,
         Option<&crate::world::level::ClipTree>,
         Option<&AnimationGraphHandle>,
@@ -359,7 +358,7 @@ pub(crate) fn carry_out(
             let found = creatures.iter().find(|c| c.1.0 == target)?;
             Some(TargetFigure {
                 object: target,
-                look: found.9.map(|tree| tree.appearance),
+                look: found.8.map(|tree| tree.appearance),
                 playing: found.4.row(),
             })
         });
@@ -374,7 +373,6 @@ pub(crate) fn carry_out(
             mut transitions,
             mut at,
             mut walker,
-            mut motion,
             _,
             clip_tree,
             graph,
@@ -392,7 +390,6 @@ pub(crate) fn carry_out(
             transitions: &mut transitions,
             at: at.reborrow(),
             walker: &mut walker,
-            motion: motion.as_deref_mut(),
             commands: &mut commands,
             entity,
             clip_tree,
@@ -425,7 +422,7 @@ pub(crate) fn carry_out(
     for (caster, projectile, launched) in launched {
         making.place(&mut world.0, &mut shots, caster, projectile, &launched);
     }
-    // The root motions the attacks asked for: a swing's lunge, a side turn attack's placement.
+    // The root motions the attacks asked for: a side turn attack's placement, an interaction partner's clip.
     for ask in motions {
         let object = ask.object();
         if let super::attack::MotionAsk::PartnerClip {
@@ -436,7 +433,7 @@ pub(crate) fn carry_out(
             ..
         } = ask
         {
-            if let Some((entity, _, performer, mut player, mut transitions, at, walker, _, _, tree, ..)) =
+            if let Some((entity, _, performer, mut player, mut transitions, at, walker, _, tree, ..)) =
                 creatures.iter_mut().find(|(_, o, ..)| o.0 == object)
                 && let Some((node, length)) = performer.clips.get(&row).copied()
             {
@@ -462,23 +459,12 @@ pub(crate) fn carry_out(
             }
             continue;
         }
-        let Some((entity, _, performer, _, _, at, walker, _, _, tree, ..)) =
+        let Some((entity, _, performer, _, _, at, walker, _, tree, ..)) =
             creatures.iter().find(|(_, o, ..)| o.0 == object)
         else {
             continue;
         };
         match ask {
-            super::attack::MotionAsk::Lunge { to, rate, .. } => {
-                commands
-                    .entity(entity)
-                    .insert(crate::creature::root_motion::RootMotion::lunge(
-                        at.translation,
-                        walker.orientation,
-                        to,
-                        paragon_core::game::combat::attack::swing::LUNGE_MS,
-                        rate,
-                    ));
-            }
             super::attack::MotionAsk::PartnerClip { .. } => {}
             super::attack::MotionAsk::Placed {
                 row,
@@ -516,7 +502,6 @@ struct CommandBody<'a, 'w, 's, 'c> {
     /// The creature's drawing, written only where the step places it (a jump, a snap to the ground).
     at: Mut<'a, Transform>,
     walker: &'a mut crate::world::level::Walker,
-    motion: Option<&'a mut crate::creature::root_motion::RootMotion>,
     commands: &'a mut Commands<'w, 's>,
     entity: Entity,
     clip_tree: Option<&'a crate::world::level::ClipTree>,
@@ -831,7 +816,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
     }
 
     fn end_commands(&mut self, world: &mut paragon_core::world::World, object: u32) {
-        crate::movement::command_end::apply_ends_of(world, object, self.walker, self.motion.as_deref_mut());
+        crate::movement::command_end::apply_ends_of(world, object, self.walker);
     }
 
     fn pause_at_end(&mut self) {

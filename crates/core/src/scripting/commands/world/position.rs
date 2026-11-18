@@ -49,13 +49,15 @@ impl Functions<'_> {
                     p = spot;
                     // RemoveSyncEffects (0x00655643, 0x007A0DC0) first.
                     self.remove_sync_effects(o);
-                    // The safe branch resets the root motion (0x00655671, after RemoveSyncEffects and
-                    // SyncAlign::SetRate(0)); the unsafe branch and every other SetPosition do not.
-                    self.world.root_motion_resets.push(o);
                     // Then the creature lets go of its pair: `SyncAlign::SetRate(0)` at 0x00655656 and `StopPartnerRate`
                     // at 0x0065565D, before `RootMotion::Reset`.
                     crate::animation::sync_align::set_rate(self.world, o, 0.0); // CALL 0x007C1690 at 0x00655656
                     crate::animation::sync_align::stop_partner_rate(self.world, o); // CALL 0x007C1EA0 at 0x0065565D
+                    // The safe branch resets the root motion (0x00655671): a clip held is let go; the unsafe branch and
+                    // every other SetPosition do not.
+                    if let Some(c) = self.world.get_mut(o) {
+                        c.creature.root_motion.reset();
+                    }
                 }
                 Some(None) => return Ok(()),
                 None => {}

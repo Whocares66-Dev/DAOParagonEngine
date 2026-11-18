@@ -182,10 +182,6 @@ pub fn release_count(size: usize) -> usize {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandEnd {
     pub object: u32,
-    /// The command was an attack: its end handler (`Commands::AttackEnd` 0x00746B30) runs `CCCreature::ClearRootMotionFlags`
-    /// (0x006A3CD0) on the creature before `EndShared`, so the root motion's end time is zeroed with its flags
-    /// (`RootMotion::clear_root_motion_flags`); any other end clears the flags alone.
-    pub clear_root_motion_flags: bool,
     /// The command was a turn: its end handler (`Commands::TurnEnd` 0x00746E10) zeroes the creature's desired facing and
     /// sets its controller's state 0 before `EndShared`
     /// ([`crate::ai::movement::movement_controller::MovementController::turn_end`]).
@@ -308,7 +304,6 @@ mod tests {
                 world.command_ends,
                 [CommandEnd {
                     object: hero,
-                    clear_root_motion_flags: true,
                     turn_end: false,
                     drop_walk: false,
                     kind: crate::game::commands::ATTACK,
@@ -327,7 +322,6 @@ mod tests {
             world.command_ends,
             [CommandEnd {
                 object: hero,
-                clear_root_motion_flags: false,
                 turn_end: false,
                 drop_walk: false,
                 kind: crate::game::commands::USE_ABILITY,
@@ -358,7 +352,6 @@ mod tests {
                 world.command_ends,
                 [CommandEnd {
                     object: hero,
-                    clear_root_motion_flags: false,
                     turn_end: true,
                     drop_walk: false,
                     kind: crate::game::commands::TURN,
@@ -408,14 +401,14 @@ mod tests {
     fn an_attacks_end_runs_the_shared_end() {
         let mut world = crate::world::World::default();
         let hero = world.hero();
-        world.get_mut(hero).unwrap().creature.lunging = true;
+        world.get_mut(hero).unwrap().creature.root_motion.run_without_clip();
         let attack = crate::game::commands::CommandData {
             kind: crate::game::commands::ATTACK,
             ..Default::default()
         };
         world.command_ended(hero, &attack, crate::game::commands::CLEARED, false);
         let o = world.get(hero).unwrap();
-        assert!(!o.creature.lunging);
+        assert!(!o.creature.root_motion.is_lunging());
         assert_eq!(o.previous.as_ref().map(|p| p.kind), Some(crate::game::commands::ATTACK));
     }
 
@@ -481,7 +474,6 @@ mod tests {
             world.command_ends,
             [CommandEnd {
                 object: hero,
-                clear_root_motion_flags: false,
                 turn_end: false,
                 drop_walk: false,
                 kind: 0,

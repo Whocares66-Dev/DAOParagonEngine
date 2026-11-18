@@ -559,8 +559,14 @@ impl World {
         if let Some(o) = self.get_mut(object) {
             o.creature.attack.end_command();
             o.creature.combat.end_command();
-            // The root motion's ease and no-clip bytes (+0xE8..+0xEA) cleared: a swing's lunge is over.
-            o.creature.lunging = false;
+            // `Commands::AttackEnd` (0x00746B30) runs `CCCreature::ClearRootMotionFlags` (0x006A3CD0, at 0x00746B7E) first,
+            // zeroing the end time with the flags; every end's `EndShared` clears the ease and no-clip bytes (+0xE8..+0xEA,
+            // 0x00746AD3-0x00746AE1): a swing's lunge is over, the clip held kept.
+            if done.kind == crate::game::commands::ATTACK {
+                o.creature.root_motion.clear_root_motion_flags();
+            } else {
+                o.creature.root_motion.clear_flags();
+            }
         }
         crate::game::combat::ability::reset_cast_record(self, object);
         // The loaded shot let go (0x00745D70): the look-at's byte cleared and what was queued handed to the projectile
@@ -572,11 +578,8 @@ impl World {
         for projectile in released {
             self.destroy(projectile);
         }
-        // `Commands::AttackEnd` (0x00746B30) runs `CCCreature::ClearRootMotionFlags` (0x006A3CD0, at 0x00746B7E) for a creature,
-        // whatever the status, before its `EndShared`: the root motion's end time zeroed with the flags.
         self.command_ends.push(crate::game::end_shared::CommandEnd {
             object,
-            clear_root_motion_flags: done.kind == crate::game::commands::ATTACK,
             // `Commands::TurnEnd` (0x00746E10) for an object whose creature cast (slot +0x10, 0x00746E28) is not null: the
             // desired facing zeroed and state 0 before `EndShared` (0x00746E5E).
             turn_end: done.kind == TURN,
@@ -1270,9 +1273,9 @@ mod commands_tests {
     fn commands_end_0x0064a510_runs_the_shared_end_at_once_for_a_clear() {
         let (mut w, c) = busy(WAIT, false);
         w.command_ends.clear();
-        w.get_mut(c).unwrap().creature.lunging = true;
+        w.get_mut(c).unwrap().creature.root_motion.run_without_clip();
         assert!(w.clear_current_command(c, true, false));
-        assert!(!w.get(c).unwrap().creature.lunging);
+        assert!(!w.get(c).unwrap().creature.root_motion.is_lunging());
         assert!(w.command_ends.iter().any(|e| e.object == c));
         assert_eq!(completions(&mut w, c), [(WAIT, CLEARED)]);
     }
@@ -3021,9 +3024,9 @@ mod end_shared_tests {
     fn end_shared_0x00746900_clears_the_root_motion_flags() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().creature.lunging = true;
+        w.get_mut(c).unwrap().creature.root_motion.run_without_clip();
         end(&mut w, c, wait(true), FAILURE);
-        assert!(!w.get(c).unwrap().creature.lunging);
+        assert!(!w.get(c).unwrap().creature.root_motion.is_lunging());
     }
 
     /// 0x00746A6F (`ReleaseLookAtAndProjectiles` 0x00745D70): a shot loaded and not fired is let go at the command's end,

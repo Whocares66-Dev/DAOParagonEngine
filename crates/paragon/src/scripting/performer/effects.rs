@@ -4,10 +4,9 @@
 use super::clips::{TABLE_APPEARANCE_ROWS, load_row, row_file};
 use super::{BLEND, Performer, TRANSITION_BLEND};
 use crate::creature::clipset::ClipSet;
-use crate::creature::root_motion::RootMotion;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::{ScriptObject, ScriptTrace, ScriptWorld, creature_clock};
-use crate::vector::ToGlam;
+use crate::vector::ToCore;
 use bevy::prelude::*;
 use std::time::Duration;
 
@@ -39,28 +38,19 @@ fn pose_clip(
     PoseClip::new(ability_impacts(install, tree, row), length, repeat, now)
 }
 
-/// `RootMotion::Start` (0x00A65BD0) replaces the clip held: a play that succeeds (`AnimBase::PlayAnimationById` 0x00A5E670, from
-/// `CCCreature::Play` 0x006AA7E0) holds the new clip if it has a gob track and clears the old one otherwise (the rule is
-/// `paragon_core::ai::movement::root_motion::RootMotion::start`). This is called by [`start_motion`], the effects' play, and by nothing
-/// else: a pose begun that plays no clip (the native paralysis) leaves the held clip's root motion held, its clock stopped with
-/// the animation's (`AnimBase::SetAnimationPaused` 0x00A5D820, creature/root_motion.rs); the Fade portal's teleport is ended by SETPOSITION's safe branch (`RootMotion::Reset` 0x00A65CF0 at
-/// 0x00655671, `World::root_motion_resets`, movement/command_end.rs), the only SetPosition that resets it.
-pub(in crate::scripting) fn end_replaced_motion(commands: &mut Commands, entity: Entity) {
-    commands.entity(entity).remove::<RootMotion>();
-}
-
 /// A pose's clip with a gob track moves its holder (`RootMotion::Update` 0x00A65ED0 runs for a clip holding one, field 4008,
 /// 0x00A38F20): the root motion from the holder's place and facing now, lerped to the placement's target by
 /// `ApplyAnimationPlacement` (0x007A3370, from `PlayClipTimed` 0x007A4D50: the end time `max(101, ftol(percentage x the
 /// clip's ms))`, [`paragon_core::game::sync::end_ms`]) and its output stepped by the movement controller, so walls stop it
-/// (creature/root_motion.rs). A clip with none (the loops) moves nobody, and a root motion of the pose before is over.
+/// (creature/root_motion.rs). A clip with none (the loops) moves nobody: the play lets go of the clip the record held.
 /// The root motion starts at the holder's place and facing as the clip is played (`AnimBase::PlayAnimationById` 0x00A5E670 hands
 /// `RootMotion::Start` 0x00A65BD0 the object's current position and orientation); Start sets both scales (+0x34, +0x38) to 1.0
 /// and the rate (+0x30) to the play call's speed, 1.0 for an effect's clip (`PlayClipTimed`'s call); `RootMotion::Reset` (0x00A65CF0) leaves
 /// the place alone. `seconds` is the clip's step length (`clip_step_seconds`). Byte +0x6A (an update with no clip) is cleared when
 /// an effect is applied (`SEffectsHolder_OnSyncEffectApplied` 0x006B9237) and set only by `StartRootMotionLunge` (0x006A3C86) and
-/// `DisableControllerCollision` (0x006A0DFB), a swing's lunge and a death's controller-off, not by an effect's own start; the
-/// removal of the replaced motion here ends a lunge's with it.
+/// `DisableControllerCollision` (0x006A0DFB), a swing's lunge and a death's controller-off, not by an effect's own start,
+/// which leaves it with the targets and the end time (`RootMotion::Start` 0x00A65BD0 writes neither); a placed play then
+/// writes the placement's (`ApplyAnimationPlacement` 0x007A3370).
 pub(in crate::scripting) fn start_motion(
     commands: &mut Commands,
     entity: Entity,
@@ -73,24 +63,30 @@ pub(in crate::scripting) fn start_motion(
     orientation: paragon_core::math::Vec3,
     placed: Option<paragon_core::game::sync::Placement>,
 ) {
-    end_replaced_motion(commands, entity);
-    let Some(gad) = row_file(install, tree, performer, row)
+    let gad = row_file(install, tree, performer, row)
         .and_then(|(file, _)| crate::creature::root_motion::gad(install, &file))
-        .filter(|g| g.has_gob_anim())
-    else {
-        return;
-    };
+        .filter(|g| g.has_gob_anim());
     let end = paragon_core::game::sync::end_ms(placed.map_or(0.0, |p| p.percentage), (seconds * 1000.0) as i32);
-    // The clip held is the row's (its +0xC), which a stop of the clip by name tests (`AnimBase::StopAnimation` 0x00A606B0).
-    let motion = RootMotion::start(gad, from, orientation, 1.0, 1.0, 1.0)
-        .of_row(row)
-        .placed(
-            placed.and_then(|p| p.position).glam(),
-            placed.and_then(|p| p.facing),
-            end,
+    debug!(
+        "object's clip row {row}: gob track {}, root motion from {from:.2}, lerp end {end} ms",
+        gad.is_some()
+    );
+    crate::creature::root_motion::with_record(commands, entity, move |record| {
+        let held = gad.is_some();
+        record.play(
+            gad.map(crate::creature::root_motion::record_clip),
+            from.core(),
+            orientation,
+            1.0,
         );
-    debug!("object's clip row {row} has a gob track: root motion from {from:.2}, lerp end {end} ms");
-    commands.entity(entity).insert(motion);
+        // The clip held is the row's (its +0xC), which a stop of the clip by name tests (`AnimBase::StopAnimation` 0x00A606B0).
+        if held {
+            record.name_row(row);
+        }
+        if let Some(p) = placed {
+            record.place_toward(p.position, p.facing, end);
+        }
+    });
 }
 
 /// The length `PlayClipTimed` (0x007A4D50) times an effect's one-shot by: `AnimationStepLength` of its row (0x006957A0),
@@ -723,33 +719,5 @@ pub(in crate::scripting) fn begin_effect_command(
 fn end_execute_effect(world: &mut paragon_core::world::World, object: u32, now: f32, trace: &mut ScriptTrace) {
     if paragon_core::game::effects::animation::end_execute_effect(world, object) {
         trace.push(format!("{now:.2} s: object {object} finishes command 32"));
-    }
-}
-
-#[cfg(test)]
-mod execute_effect_tests {
-    use super::*;
-
-    #[test]
-    fn a_play_replaces_the_root_motion_of_the_clip_it_replaces() {
-        let Some(install) = crate::test_support::install() else {
-            return;
-        };
-        let gad = crate::creature::root_motion::gad(&install, "mh_m.mov_wf_p_lfoot.ani").expect("a stop's gad");
-        let mut world = bevy::ecs::world::World::new();
-        let entity = world
-            .spawn(RootMotion::start(
-                gad,
-                Vec3::ZERO,
-                paragon_core::math::Vec3::Y,
-                1.0,
-                1.0,
-                1.0,
-            ))
-            .id();
-        let mut commands = world.commands();
-        end_replaced_motion(&mut commands, entity);
-        world.flush();
-        assert!(world.get::<RootMotion>(entity).is_none());
     }
 }

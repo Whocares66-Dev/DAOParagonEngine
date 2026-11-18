@@ -315,10 +315,8 @@ pub struct World {
     /// 0x006B1790 negates for NearestFree's direction); the host keeps it with [`World::moving`].
     pub move_direction: std::collections::HashMap<u32, Vec2>,
     /// What each command's end asks of the host for a creature (`Commands::EndShared` 0x00746900: the movement stop, the
-    /// root motion's ease flags, the loaded projectiles to destroy); the host drains it.
+    /// the loaded projectiles to destroy); the host drains it.
     pub command_ends: Vec<crate::game::end_shared::CommandEnd>,
-    /// Creatures whose root motion is reset (`RootMotion::Reset` 0x00A65CF0 at the safe branch of SETPOSITION, 0x00655671).
-    pub root_motion_resets: Vec<u32>,
     /// Attackers whose deathblow ended (`Commands::DeathblowEnd` 0x00747360), waiting for their safe place
     /// (`Functions::deathblow_safe_places`).
     pub deathblow_ends: Vec<u32>,
@@ -600,7 +598,6 @@ impl Default for World {
             movement_off: Default::default(),
             move_direction: Default::default(),
             command_ends: Vec::new(),
-            root_motion_resets: Vec::new(),
             deathblow_ends: Vec::new(),
             placement_snaps: Vec::new(),
             sync_aligns: std::collections::BTreeMap::new(),

@@ -59,8 +59,6 @@ pub(super) fn shot_sight(
 
 /// A root motion an attack asks for, put on the creature once the frame's commands are done (commands.rs).
 pub(super) enum MotionAsk {
-    /// A swing's lunge to the attacker's ring place (`paragon_core::game::combat::attack::swing::swing_lunge`), its root motion at the swing clip's rate.
-    Lunge { object: u32, to: Vec3, rate: f32 },
     /// A clip played with an animation placement (`ApplyAnimationPlacement` 0x007A3370): the side turn attack's yaw.
     Placed {
         object: u32,
@@ -82,7 +80,7 @@ pub(super) enum MotionAsk {
 impl MotionAsk {
     pub(super) fn object(&self) -> u32 {
         match self {
-            Self::Lunge { object, .. } | Self::Placed { object, .. } | Self::PartnerClip { object, .. } => *object,
+            Self::Placed { object, .. } | Self::PartnerClip { object, .. } => *object,
         }
     }
 }
@@ -157,14 +155,6 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
 
     fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32 {
         super::performer::stepping::step_seconds(self.install, self.talks, world, object, self.performer(), row)
-    }
-
-    fn lunge(&mut self, object: u32, to: paragon_core::math::Vec3, rate: f32) {
-        self.own.motions.push(MotionAsk::Lunge {
-            object,
-            to: to.glam(),
-            rate,
-        });
     }
 
     fn placed(&mut self, object: u32, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement) {

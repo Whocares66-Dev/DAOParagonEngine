@@ -57,8 +57,6 @@ pub trait AttackHost: CarrierHost {
     /// `AnimationStepLength` (0x006957A0) of the row over the creature's own trees, seconds: the clip and what it runs on
     /// into, up to the first loop ([`crate::animation::animation_step_length`]).
     fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32;
-    /// A swing's lunge: the root motion to `to` at the swing clip's `rate`.
-    fn lunge(&mut self, object: u32, to: Vec3, rate: f32);
     /// The row's clip, of `seconds`, given an animation placement (`ApplyAnimationPlacement` 0x007A3370).
     fn placed(&mut self, object: u32, row: i32, seconds: f32, placement: Placement);
     /// The arrow let go, for its sound: from where to where it is heard to fly, and for how long.
@@ -583,6 +581,13 @@ fn melee_swing(
         Some(_) => host.play_at(row, speed, timing.fade),
         None => host.play_pause(),
     }
+    // The play begins the attacker's root motion anew (`RootMotion::Start` 0x00A65BD0, from `PlayAnimationById` 0x00A5E670):
+    // no gob track held (a swing's clip moves the body by the lunge alone), its place and facing, the swing's rate; the
+    // lunge's target and flags are set beside it after.
+    if let Some(o) = f.world.get_mut(object) {
+        let (place, orientation) = (o.position, o.orientation);
+        o.creature.root_motion.play(None, place, orientation, speed);
+    }
     // The lunge, after the play (0x007A8A8E), only for a swing of some time (0x007A8A88 `JLE` past it): to the attacker's
     // ring place, fitted with the attacker's own personal space (the 0.0 the swing pushes is never read, 0x006A8F47).
     if seconds > 0.0 {
@@ -596,7 +601,6 @@ fn melee_swing(
         })?;
         if let Some(to) = lunge {
             host.say(format!("{now:.2} s: object {object} lunges to {to:.2?}"));
-            host.lunge(object, to, speed);
         }
     }
     // The blow lands when the clip's AttackImpact event is handed out (`animation/clip_events.rs`): a creature that plays
@@ -726,9 +730,6 @@ mod tests {
         }
         fn step_seconds(&self, _world: &World, _object: u32, row: i32) -> f32 {
             self.clips.get(&row).copied().unwrap_or(0.0)
-        }
-        fn lunge(&mut self, _object: u32, to: Vec3, _rate: f32) {
-            self.lunges.push(to);
         }
         fn placed(&mut self, _object: u32, row: i32, seconds: f32, placement: Placement) {
             self.placed.push((row, seconds, placement));
@@ -1402,8 +1403,7 @@ mod tests {
         let set_up = melee_swing(&mut f, &mut host, attacker, target, Swing::default());
         assert!(matches!(set_up, Ok(None)), "{set_up:?}");
         assert!(host.played.is_empty(), "{:?}", host.played);
-        assert!(host.lunges.is_empty());
-        assert!(!f.world.get(attacker).unwrap().creature.lunging);
+        assert!(!f.world.get(attacker).unwrap().creature.root_motion.is_lunging());
     }
 
     /// A shot under way at `target`, its main hand's record `result`: its arrow (row 7) loaded at 1 s and launched at 2 s,

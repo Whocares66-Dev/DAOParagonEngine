@@ -274,7 +274,7 @@ pub const LUNGE_MS: i32 = 500;
 /// attacker's place) within 30 degrees of the attacker's facing, the lunge starts toward the place
 /// (`CCCreature::StartRootMotionLunge` 0x006A3C50, ECX the attacker): unless the attacker's effects' flags have bit 1
 /// (DISABLE_MOVEMENT), its root motion's target is the place, its ease-position byte +0x68 and run-without-a-clip byte +0x6A set
-/// and its end 500 ms ([`LUNGE_MS`]); the creature's `lunging` flag is that +0x6A, which `EndShared` clears. The place stands at
+/// and its end 500 ms ([`LUNGE_MS`]); the flags are the creature's root motion record's, which `EndShared` clears. The place stands at
 /// on the ground under it (`melee_ring_place`: `PointFits` sets its z to the cell's height). The distance to it is three-dimensional (`Vector3::Magnitude` at
 /// 0x007A8B1F). Answers the place lunged to.
 pub fn swing_lunge(
@@ -289,7 +289,7 @@ pub fn swing_lunge(
     // 0x007A8AA5 `TEST EBX, EBX; JZ 0x007a8bac` (no creature target: no lunge); 0x007A8AAD-0x007A8AD2: the target's combat data
     // (+0xC60) with +4 the attacker (`CMP EAX, [ECX + 0x4]; JNZ`) and `IsRootMotionLunging` true (`JNZ 0x007a8bac`) skips it.
     if t.kind != crate::world::state::object::ObjectType::Creature
-        || (t.creature.combat.attack_target() == Some(attacker) && t.creature.lunging)
+        || (t.creature.combat.attack_target() == Some(attacker) && t.creature.root_motion.is_lunging())
     {
         return Ok(None);
     }
@@ -319,7 +319,7 @@ pub fn swing_lunge(
         return Ok(None);
     }
     if let Some(o) = f.world.get_mut(attacker) {
-        o.creature.lunging = true;
+        o.creature.root_motion.start_lunge(spot, LUNGE_MS);
     }
     Ok(Some(spot))
 }
@@ -694,7 +694,7 @@ mod tests {
             .creature
             .combat
             .set_attack_target(Some(attacker));
-        world.get_mut(target).unwrap().creature.lunging = true;
+        world.get_mut(target).unwrap().creature.root_motion.run_without_clip();
         assert_eq!(
             swing_lunge(
                 &mut Functions::new(&mut world),
@@ -1270,7 +1270,7 @@ mod tests {
         assert!((spot.z - 1.0).abs() < 1e-6, "the place stands on the cell: {spot:?}");
         let under = Vec3::new(spot.x, spot.y, 0.0);
         world.get_mut(attacker).unwrap().position = under;
-        world.get_mut(attacker).unwrap().creature.lunging = false;
+        world.get_mut(attacker).unwrap().creature.root_motion.clear_flags();
         let f = crate::world::game::human_spaces(&mut world);
         let way = crate::game::combat::melee_ring::striking_point(&f, target, under) - spot;
         world.get_mut(attacker).unwrap().orientation = Vec3::new(way.x, way.y, 0.0).normalized();
@@ -1308,7 +1308,7 @@ mod tests {
         let way = crate::game::combat::melee_ring::striking_point(&f, target, here) - spot;
         let bearing = way.to_angle();
         for (off, lunges) in [(29.0, true), (-29.0, true), (31.0, false), (-31.0, false)] {
-            world.get_mut(attacker).unwrap().creature.lunging = false;
+            world.get_mut(attacker).unwrap().creature.root_motion.clear_flags();
             world.get_mut(attacker).unwrap().set_facing(bearing + off);
             let mut f = crate::world::game::human_spaces(&mut world);
             let got = swing_lunge(
@@ -1453,9 +1453,9 @@ mod tests {
             (spot.x - 2.0).hypot(spot.y) < 2.0,
             "the place is on the target's ring: {spot:?}"
         );
-        assert!(world.get(attacker).unwrap().creature.lunging);
+        assert!(world.get(attacker).unwrap().creature.root_motion.is_lunging());
         // Facing away: none.
-        world.get_mut(attacker).unwrap().creature.lunging = false;
+        world.get_mut(attacker).unwrap().creature.root_motion.clear_flags();
         world.get_mut(attacker).unwrap().set_facing(90.0);
         assert_eq!(
             swing_lunge(
@@ -1481,7 +1481,7 @@ mod tests {
             ),
             Ok(None)
         );
-        assert!(!world.get(attacker).unwrap().creature.lunging);
+        assert!(!world.get(attacker).unwrap().creature.root_motion.is_lunging());
         // Standing on the place: none.
         world.get_mut(attacker).unwrap().effects.clear();
         world.get_mut(attacker).unwrap().position = spot;
@@ -1506,10 +1506,10 @@ mod tests {
             Err(crate::game::swing::NO_SPACE)
         );
         // The command's end ends it.
-        world.get_mut(attacker).unwrap().creature.lunging = true;
+        world.get_mut(attacker).unwrap().creature.root_motion.run_without_clip();
         let done = world.get_mut(attacker).unwrap().current.take().unwrap();
         world.end_shared_creature(attacker, &done, crate::game::commands::SUCCESSFUL);
-        assert!(!world.get(attacker).unwrap().creature.lunging);
+        assert!(!world.get(attacker).unwrap().creature.root_motion.is_lunging());
     }
 
     /// `StartRootMotionLunge` (0x006A3C50, 0x006A3C64 `TEST AL, 0x1; JNZ`): only bit 1 of the attacker's effects flags
@@ -1539,7 +1539,11 @@ mod tests {
                 crate::game::combat::melee_ring::RingFit::By(&open),
             );
             assert_eq!(got.unwrap().is_some(), lunges, "flags {flags}");
-            assert_eq!(world.get(attacker).unwrap().creature.lunging, lunges, "flags {flags}");
+            assert_eq!(
+                world.get(attacker).unwrap().creature.root_motion.is_lunging(),
+                lunges,
+                "flags {flags}"
+            );
         }
     }
 

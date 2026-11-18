@@ -177,7 +177,14 @@ pub(super) fn keep_through_redress(
         {
             crate::scripting::performer::stops::stop_controller_hard(&mut walker);
         }
-        e.remove::<crate::creature::root_motion::RootMotion>();
+        let entity = e.id();
+        e.world_scope(|world| {
+            crate::creature::root_motion::write_record(
+                world,
+                entity,
+                paragon_core::ai::movement::root_motion::Record::reset,
+            )
+        });
     }
     let mut player = AnimationPlayer::default();
     let mut transitions = install

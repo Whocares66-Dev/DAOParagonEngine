@@ -9,7 +9,7 @@
 //! creature or its root motion, the capsule's step to its place, the camera's trail, the world's list of movers.
 
 use crate::creature::clipset::ClipSet;
-use crate::creature::root_motion::RootMotion;
+use crate::creature::root_motion::{RecordView, TransitionPlay};
 use crate::movement::transition::{ClipMotions, stop_clip_travel_left, stop_trigger_guard};
 use crate::movement::walk::grid_overlay::Route;
 use crate::movement::walk::start_stop::{
@@ -45,7 +45,8 @@ struct WalkerAnimation<'a, 'r, 'w, 's> {
     motions: &'a mut ClipMotions,
     player: Option<Mut<'r, AnimationPlayer>>,
     transitions: Option<Mut<'r, ClipSet>>,
-    root: &'a mut Option<Mut<'r, RootMotion>>,
+    /// The creature's root motion record as the update began, with the plays and resets the update queued.
+    root: &'a mut RecordView,
     clips: MoveClips,
     /// The combat movement tree's strafe leaves, where the creature has them.
     strafe_clips: Option<StrafeClips>,
@@ -92,11 +93,11 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
     }
 
     fn transition_carried(&self) -> bool {
-        self.root.is_some()
+        self.root.runs()
     }
 
     fn root_motion_clip_held(&self) -> bool {
-        self.root.as_deref().is_some_and(RootMotion::is_root_motion_clip_held)
+        self.root.is_root_motion_clip_held()
     }
 
     fn played_ms(&self, node: &AnimationNodeIndex) -> i32 {
@@ -119,6 +120,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             motions,
             player,
             transitions,
+            root,
             ..
         } = self;
         enter_start(
@@ -126,6 +128,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             *entity,
             controller,
             at,
+            root,
             remaining,
             target_speed,
             &mut |row| transition_clip(motions, *install, *performer, *tree, row),
@@ -148,6 +151,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             self.entity,
             controller,
             &self.at,
+            self.root,
             stop.map(|s| (s, remaining)),
             self.performer,
             self.player.as_deref_mut(),
@@ -172,8 +176,18 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             combat_tree,
         );
         debug!("turn row {row}: {degrees:.1} degrees, rate {rate:.3}, yaw x{yaw_scale:.3}");
-        self.commands.entity(self.entity).insert(
-            RootMotion::start(gad, self.at.translation, controller.orientation, 1.0, yaw_scale, rate).of_row(row),
+        self.root.play(
+            self.commands,
+            self.entity,
+            TransitionPlay {
+                gad,
+                row,
+                place: self.at.translation,
+                orientation: controller.orientation,
+                translation_scale: 1.0,
+                yaw_scale,
+                rate,
+            },
         );
         let next = next_animation_clip(transitions, self.performer);
         transitions
@@ -498,7 +512,6 @@ pub(super) fn walk(
             Option<&mut ClipSet>,
             Option<&crate::scripting::performer::Performer>,
             Option<&crate::scripting::ScriptObject>,
-            Option<&mut RootMotion>,
             Option<&ClipTree>,
             Option<&crate::creature::update_gate::UpdateGate>,
             Has<crate::movement::follow::Controlled>,
@@ -524,9 +537,9 @@ pub(super) fn walk(
     // Where each drawn creature stands this frame, kept as each walker moves: the obstacles of the walkers after it.
     let mut positions: std::collections::HashMap<u32, paragon_core::math::Vec3> = walkers
         .iter()
-        .filter_map(|(_, at, _, _, _, _, object, _, _, _, _)| object.map(|o| (o.0, at.translation.core())))
+        .filter_map(|(_, at, _, _, _, _, object, _, _, _)| object.map(|o| (o.0, at.translation.core())))
         .collect();
-    for (entity, mut at, mut walker, player, transitions, performer, object, mut root, tree, gate, controlled_here) in
+    for (entity, mut at, mut walker, player, transitions, performer, object, tree, gate, controlled_here) in
         &mut walkers
     {
         // `CCCreature::ThrottleUpdate` (0x006A5200): a throttled frame skips the movement controller (slot 0x110 of slot
@@ -558,6 +571,11 @@ pub(super) fn walk(
         } else {
             Vec3::Z
         };
+        // The creature's root motion record as its movement update begins (`CCCreature::UpdateMovement` 0x006BB890 reads it
+        // through `IsRootMotionClipHeld` 0x00695670); a creature with no script object has none.
+        let mut root = object
+            .and_then(|o| script.0.get(o.0))
+            .map_or_else(RecordView::default, |o| RecordView::of(&o.creature.root_motion));
         let Walker {
             controller,
             walk,
@@ -648,24 +666,25 @@ pub(super) fn walk(
 
         // The creature takes the frame's facing after the update (`CCCreature::UpdateMovement` 0x006BB890). While a clip holds
         // it, the turn is handed to its root motion (used where the clip has no turn of its own).
-        let held_now = root.is_some() || updated.clip_began;
+        let held_now = root.runs() || updated.clip_began;
         if let Some(turned) = updated.turned {
-            match root.as_deref_mut().filter(|r| r.is_root_motion_clip_held()) {
+            if updated.clip_began {
+                // A clip begun this frame holds the creature from the next, its root motion begun at the facing the update
+                // began with.
+            } else if root.is_root_motion_clip_held() {
                 // With a root-motion clip held (0x006BBA22) the controller's turn goes to the root motion where the clip has
                 // no turn of its own (`HasGobYaw` 0x006BBA83, `AddRotation` 0x006BBB2A), the turn as an angle, the shorter way.
-                Some(root) => root.turn_by(paragon_core::math::angle::wrap_degrees(
+                let degrees = paragon_core::math::angle::wrap_degrees(
                     turned.to_angle() - walker.facing(),
                     -paragon_core::math::angle::HALF_TURN,
                     paragon_core::math::angle::HALF_TURN,
-                )),
+                );
+                crate::creature::root_motion::with_record(&mut commands, entity, move |r| r.turn_by(degrees));
+            } else {
                 // None held (none, or a lunge's): the frame's facing is the creature's orientation (`SetOrientation`
-                // 0x00694CE0, called at 0x006BBA45). A clip begun this frame holds the creature from the next, its root
-                // motion begun at the facing the update began with.
-                None if !updated.clip_began => {
-                    walker.orientation = turned;
-                    at.rotation = crate::vector::yaw_rotation(walker.orientation);
-                }
-                None => {}
+                // 0x00694CE0, called at 0x006BBA45).
+                walker.orientation = turned;
+                at.rotation = crate::vector::yaw_rotation(walker.orientation);
             }
         } else if !moving
             && matches!(walker.motion, Motion::Idle | Motion::Moving)

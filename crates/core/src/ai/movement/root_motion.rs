@@ -9,9 +9,16 @@
 //! with no clip, a lunge's), and the second rate +0x6C, the animation's time scale (0 while the animation is paused,
 //! `AnimBase::SetAnimationPaused` 0x00A5D820). `RootMotion::Update` (0x00A65ED0) answers the creature's place and orientation vector; the app
 //! steps the place through the creature's capsule (`ApplyRootMotion` 0x006A3150, vtable +0x11C) and turns the drawn model.
+//!
+//! One record a creature, never replaced (the exe's is by value at `AnimBase+0x80`): it lives on the creature
+//! ([`crate::game::combat::CreatureData::root_motion`]) from its making, and every play writes into it. A play
+//! (`RootMotion::Start` 0x00A65BD0, [`RootMotion::play`]) replaces the clip, its time, the place, the turn and the rate, and
+//! leaves the placement's targets, its end time, the three flags and the pause; a swing's lunge
+//! ([`RootMotion::start_lunge`], 0x006A3C50) sets its target and flags beside whatever clip is held.
 
 use super::{lerp_toward, lerp_yaw, ms_seconds, root_motion_update, rotation_turns};
 use crate::math::{Quat, Vec3};
+use std::sync::Arc;
 
 /// A clip's gob track as the root motion reads it (`AnimClip`, the `.gad`): its length and its root's translation and
 /// rotation at a time. The app's is the install's `.gad`.
@@ -23,6 +30,31 @@ pub trait GobClip {
     /// `AnimClip::GetGobRotation` (0x00A38F70): the root's rotation `seconds` into the clip, none without a track.
     fn rotation_at(&self, seconds: f32) -> Option<Quat>;
 }
+
+/// The clip a creature's record holds: the host's gob track behind a shared handle, so that the record lives in the world.
+#[derive(Clone)]
+pub struct Clip(pub Arc<dyn GobClip + Send + Sync>);
+
+impl std::fmt::Debug for Clip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Clip({} s)", self.0.length())
+    }
+}
+
+impl GobClip for Clip {
+    fn length(&self) -> f32 {
+        self.0.length()
+    }
+    fn translation_at(&self, seconds: f32) -> Option<Vec3> {
+        self.0.translation_at(seconds)
+    }
+    fn rotation_at(&self, seconds: f32) -> Option<Quat> {
+        self.0.rotation_at(seconds)
+    }
+}
+
+/// A creature's root motion record, as the world holds it.
+pub type Record = RootMotion<Clip>;
 
 /// The milliseconds in a second as `AnimClip::GetLengthMs` (0x00A38ED0) multiplies the length by: the double 1000.0 at
 /// 0x00AEBC00 (at 0x00A38F0B), then `ftol`.
@@ -131,34 +163,64 @@ pub struct RootMotion<C> {
     turn: f32,
 }
 
-impl<C: GobClip> RootMotion<C> {
-    /// `RootMotion::Start` (0x00A65BD0) for a clip with a gob track: the time 0, the place the creature's, the base and the
-    /// frame the yaw of its orientation (`Quaternion::Yaw` 0x004EE310 of its turn, which is `Vector3::ToAngle` of its orientation
-    /// vector, then `FromYawPitchRoll` 0x004EE200), the rate; then the controller's scales (`SetTranslationScale`, and
-    /// `SetYawScale` 0x00A65D10, which turns the frame).
-    pub fn start(clip: C, place: Vec3, orientation: Vec3, translation_scale: f32, yaw_scale: f32, rate: f32) -> Self {
-        let base = Quat::from_yaw_pitch_roll(orientation.to_angle(), 0.0, 0.0);
-        let turns = has_gob_yaw(&clip);
-        let mut motion = Self {
-            clip: Some(clip),
+impl<C> Default for RootMotion<C> {
+    /// The record as the animation base makes it: no clip, nothing to ease, the animation running.
+    fn default() -> Self {
+        Self {
+            clip: None,
             clip_row: None,
-            place,
-            base,
-            frame: base,
-            rate,
+            place: Vec3::ZERO,
+            base: Quat::IDENTITY,
+            frame: Quat::IDENTITY,
+            rate: 1.0,
             time_scale: RUNNING,
-            translation_scale,
+            translation_scale: 1.0,
             yaw_scale: 1.0,
             time_ms: 0,
             target: None,
             target_yaw: None,
             end_ms: 0,
             no_clip: false,
-            turns,
+            turns: false,
             turn: 0.0,
-        };
-        motion.set_yaw_scale(yaw_scale);
+        }
+    }
+}
+
+impl<C: GobClip> RootMotion<C> {
+    /// A record made and started on `clip` ([`Self::play`], then [`Self::set_scales`]).
+    pub fn start(clip: C, place: Vec3, orientation: Vec3, translation_scale: f32, yaw_scale: f32, rate: f32) -> Self {
+        let mut motion = Self::default();
+        motion.play(Some(clip), place, orientation, rate);
+        motion.set_scales(translation_scale, yaw_scale);
         motion
+    }
+
+    /// `RootMotion::Start` (0x00A65BD0), run at a play of a clip on the body or on the transition node: the clip held is
+    /// `clip` where it has a gob track (the caller gives none for one without, `AnimClip::HasGobAnim` 0x00A38F20), the time
+    /// 0, the place the creature's, the base and the frame the yaw of its orientation (`Quaternion::Yaw` 0x004EE310, then
+    /// `FromYawPitchRoll` 0x004EE200), the rate the play's, both scales 1. The placement's targets, its end time, the three
+    /// flags +0x68..+0x6A and the pause (+0x6C) stay: a lunge or an effect's placement outlives the play after it.
+    pub fn play(&mut self, clip: Option<C>, place: Vec3, orientation: Vec3, rate: f32) {
+        let base = Quat::from_yaw_pitch_roll(orientation.to_angle(), 0.0, 0.0);
+        self.turns = clip.as_ref().is_some_and(has_gob_yaw);
+        self.clip = clip;
+        self.clip_row = None;
+        self.time_ms = 0;
+        self.place = place;
+        self.base = base;
+        self.frame = base;
+        self.rate = rate;
+        self.translation_scale = 1.0;
+        self.yaw_scale = 1.0;
+        self.turn = 0.0;
+    }
+
+    /// The controller's scales after a transition clip's play (`PlayTransition` 0x00A6A300: `SetTranslationScale`, then
+    /// `SetYawScale` 0x00A65D10, which turns the frame).
+    pub fn set_scales(&mut self, translation_scale: f32, yaw_scale: f32) {
+        self.translation_scale = translation_scale;
+        self.set_yaw_scale(yaw_scale);
     }
 
     /// `RootMotion::SetYawScale` (0x00A65D10): the scale kept (+0x38); within 1e-6 of 1 the frame is the base, else, with a clip,
@@ -197,51 +259,64 @@ impl<C: GobClip> RootMotion<C> {
 }
 
 impl<C> RootMotion<C> {
-    /// A melee swing's lunge (`CCCreature::StartRootMotionLunge` 0x006A3C50, `paragon_core::swing_lunge`): no clip held, the
-    /// no-clip byte +0x6A and the ease-position byte +0x68 set, the target the attacker's ring place, the end `end_ms`. The
-    /// swing's clip was just played, so `RootMotion::Start` (0x00A65BD0, at that play) has set the clock to 0, the place (+0) to
-    /// the position the play passed (the creature's), the base to the yaw of its orientation and the rate (+0x30) to the
-    /// play's (`rate`, the swing's speed); it leaves the target and +0x68..+0x6A alone. `RootMotion::Update` (0x00A65ED0) eases
-    /// the place toward the target by the share of the time left and, with no clip, answers that place; `ApplyRootMotion`
-    /// (0x006A3150) steps the creature there through its controller (vtable +0x11C), the facing unchanged. Its flags last
-    /// until the command's end (`EndShared`), the place holding once reached.
-    pub fn lunge(place: Vec3, orientation: Vec3, target: Vec3, end_ms: i32, rate: f32) -> Self {
-        let base = Quat::from_yaw_pitch_roll(orientation.to_angle(), 0.0, 0.0);
-        Self {
-            clip: None,
-            clip_row: None,
-            place,
-            base,
-            frame: base,
-            rate,
-            time_scale: RUNNING,
-            translation_scale: 1.0,
-            yaw_scale: 1.0,
-            time_ms: 0,
-            target: Some(target),
-            target_yaw: None,
-            end_ms,
-            no_clip: true,
-            turns: false,
-            turn: 0.0,
-        }
+    /// A record whose last play held no clip, then lunged ([`Self::play`] with none, then [`Self::start_lunge`]).
+    pub fn lunge(place: Vec3, orientation: Vec3, target: Vec3, end_ms: i32, rate: f32) -> Self
+    where
+        C: GobClip,
+    {
+        let mut motion = Self::default();
+        motion.play(None, place, orientation, rate);
+        motion.start_lunge(target, end_ms);
+        motion
+    }
+
+    /// `CCCreature::StartRootMotionLunge` (0x006A3C50) after a swing's play: the target the attacker's ring place (+0x50),
+    /// the ease-position byte +0x68 and the run-without-a-clip byte +0x6A set, the end `end_ms` (+0x64). The clip held, its
+    /// time, the place and the rate stay the play's. `RootMotion::Update` (0x00A65ED0) eases the place toward the target by
+    /// the share of the time left and, with no clip, answers that place; `ApplyRootMotion` (0x006A3150) steps the creature
+    /// there. The flags last until the command's end (`EndShared`).
+    pub fn start_lunge(&mut self, target: Vec3, end_ms: i32) {
+        self.target = Some(target);
+        self.end_ms = end_ms;
+        self.no_clip = true;
+    }
+
+    /// `CCCreature::IsRootMotionLunging` (0x006A3CB0): the run-without-a-clip byte +0x6A.
+    pub fn is_lunging(&self) -> bool {
+        self.no_clip
+    }
+
+    /// The run-without-a-clip byte +0x6A set alone, as `DisableControllerCollision` (0x006A0DF0, at 0x006A0DFB) sets it.
+    pub fn run_without_clip(&mut self) {
+        self.no_clip = true;
     }
 
     /// The root motion of a victim's clip, its output stepped by the movement controller: eased to the placement's `target`
     /// place and `yaw` (degrees, +0x60), where it has them, by `end_ms` (`ApplyAnimationPlacement` 0x007A3370: +0x50 with
     /// +0x68, +0x60 with +0x69, +0x64).
     pub fn placed(mut self, target: Option<Vec3>, yaw: Option<f32>, end_ms: i32) -> Self {
+        self.place_toward(target, yaw, end_ms);
+        self
+    }
+
+    /// `ApplyAnimationPlacement` (0x007A3370) on the record: the target place (+0x50 with +0x68) and yaw (+0x60 with +0x69)
+    /// and the end time (+0x64).
+    pub fn place_toward(&mut self, target: Option<Vec3>, yaw: Option<f32>, end_ms: i32) {
         self.target = target;
         self.target_yaw = yaw;
         self.end_ms = end_ms;
-        self
     }
 
     /// Names the row of the clip held (the clip's +0xC: what `ClearTransition` 0x00A6A2B0 compares with the transition row
     /// and `AnimBase::StopAnimation` 0x00A606B0 names the clip by).
     pub fn of_row(mut self, row: i32) -> Self {
-        self.clip_row = Some(row);
+        self.name_row(row);
         self
+    }
+
+    /// Names the row of the clip the last play holds (its +0xC).
+    pub fn name_row(&mut self, row: i32) {
+        self.clip_row = Some(row);
     }
 
     /// `CCObject::IsRootMotionClipHeld` (0x00695670): the animation set's +0xC0 is a clip (a lunge holds none).
@@ -386,6 +461,24 @@ impl<C: GobClip> RootMotion<C> {
         self.reset();
         true
     }
+}
+
+/// A record holding a one-second clip with a gob track that walks along +y, for the tests of what lets a clip go.
+#[cfg(test)]
+pub(crate) fn holding_a_clip() -> Record {
+    struct Walk;
+    impl GobClip for Walk {
+        fn length(&self) -> f32 {
+            1.0
+        }
+        fn translation_at(&self, seconds: f32) -> Option<Vec3> {
+            Some(Vec3::new(0.0, seconds, 0.0))
+        }
+        fn rotation_at(&self, _: f32) -> Option<Quat> {
+            Some(Quat::IDENTITY)
+        }
+    }
+    RootMotion::start(Clip(Arc::new(Walk)), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0)
 }
 
 #[cfg(test)]

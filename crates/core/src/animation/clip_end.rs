@@ -71,7 +71,7 @@ impl AnimationDone {
 /// The end of `object`'s clip `clip` while it plays `playing` (`CCObject::OnAnimEventAnimationDone` 0x00696C50), in the
 /// order the module's head gives. The deactivation is carried out here (slot 0x140 with 0: a creature's
 /// `CCCreature::SetActive` 0x006B5D90, which keeps an active party member active), and the run-without-clip flag of the
-/// root motion, which core keeps on the creature (`CreatureData::lunging`), is cleared; the rest is the host's.
+/// root motion's flags (`CreatureData::root_motion`) are cleared; the rest is the host's.
 pub fn clip_done(world: &mut World, object: u32, clip: EndedClip, playing: i32) -> AnimationDone {
     if clip.looping {
         return AnimationDone::Handled;
@@ -87,7 +87,7 @@ pub fn clip_done(world: &mut World, object: u32, clip: EndedClip, playing: i32) 
         world.set_active(object, false);
     }
     if let Some(o) = world.get_mut(object) {
-        o.creature.lunging = false;
+        o.creature.root_motion.clear_root_motion_flags();
     }
     if pending {
         AnimationDone::Deactivated
@@ -132,7 +132,7 @@ mod tests {
         let o = w.get_mut(c).unwrap();
         o.active = true;
         o.deactivating = pending;
-        o.creature.lunging = true;
+        o.creature.root_motion.run_without_clip();
         (w, c)
     }
 
@@ -224,7 +224,7 @@ mod tests {
             assert_eq!(done.clears_root_motion(), !lunging, "{case}");
             let o = w.get(c).unwrap();
             assert_eq!(o.active, active, "{case}");
-            assert_eq!(o.creature.lunging, lunging, "{case}");
+            assert_eq!(o.creature.root_motion.is_lunging(), lunging, "{case}");
         }
     }
 
@@ -242,7 +242,7 @@ mod tests {
         };
         assert_eq!(clip_done(&mut w, c, clip, ENDED), AnimationDone::Deactivated);
         let o = w.get(c).unwrap();
-        assert!(o.active && !o.deactivating && !o.creature.lunging);
+        assert!(o.active && !o.deactivating && !o.creature.root_motion.is_lunging());
     }
 
     /// A BlendStart fades a clip played over the body and is any other clip's Done.

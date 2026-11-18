@@ -1,7 +1,7 @@
 //! The walk's start and stop transitions: their clips entered, cleared, and the locks and offsets they set.
 
 use crate::creature::clipset::ClipSet;
-use crate::creature::root_motion::{GadTotals, RootMotion};
+use crate::creature::root_motion::{GadTotals, RecordView, TransitionPlay};
 use crate::movement::transition::{ClipMotions, MvmtLock, SetOffset, SetTransition};
 use crate::movement::walk::walk_system::{EventWalkers, reached_walker};
 use crate::world::level::{ClipTree, Install};
@@ -75,15 +75,14 @@ pub(super) fn clear_transition(
     commands: &mut Commands,
     entity: Entity,
     held: &Held<AnimationNodeIndex>,
-    root: &mut Option<Mut<RootMotion>>,
+    root: &mut RecordView,
     player: Option<&AnimationPlayer>,
     transitions: Option<&mut ClipSet>,
 ) {
     // The root motion's clip is the held row (0x00A6A2C7 loads the animation set's +0xC0, 0x00A6A2CA compares its +0xC with
     // the held row +0x5C: not equal jumps past the reset to the fade).
-    if root.as_deref().is_some_and(|r| r.clip_row() == Some(held.row)) {
-        commands.entity(entity).remove::<RootMotion>();
-        *root = None;
+    if root.clip_row() == Some(held.row) {
+        root.reset(commands, entity);
     }
     if let (Some(player), Some(transitions)) = (player, transitions) {
         transitions.let_go(player, held.node, crate::scripting::performer::MOVE_BLEND);
@@ -115,6 +114,7 @@ pub(super) fn enter_stop(
     entity: Entity,
     walker: &paragon_core::ai::movement::movement_controller::MovementController<AnimationNodeIndex>,
     at: &Transform,
+    root: &mut RecordView,
     stop: Option<(TransitionClip, f32)>,
     performer: Option<&crate::scripting::performer::Performer>,
     player: Option<&mut AnimationPlayer>,
@@ -129,9 +129,19 @@ pub(super) fn enter_stop(
         "stop at {:.3?}: {remaining:.3} m left, travel {:.4}, translation x{scale:.3}",
         at.translation, totals.travel
     );
-    commands
-        .entity(entity)
-        .insert(RootMotion::start(gad, at.translation, walker.orientation, scale, 1.0, 1.0).of_row(row));
+    root.play(
+        commands,
+        entity,
+        TransitionPlay {
+            gad,
+            row,
+            place: at.translation,
+            orientation: walker.orientation,
+            translation_scale: scale,
+            yaw_scale: 1.0,
+            rate: 1.0,
+        },
+    );
     let next = next_animation_clip(transitions, performer);
     transitions.play_transition(player, node, crate::scripting::performer::MOVE_BLEND, next);
     Some(Held {
@@ -159,6 +169,7 @@ pub(super) fn enter_start(
     entity: Entity,
     walker: &mut paragon_core::ai::movement::movement_controller::MovementController<AnimationNodeIndex>,
     at: &Transform,
+    root: &mut RecordView,
     remaining: f32,
     target_speed: f32,
     clip_of: &mut impl FnMut(i32) -> Option<TransitionClip>,
@@ -176,9 +187,19 @@ pub(super) fn enter_start(
                 "start row {row} at {:.3?}: translation x{scale:.3}, yaw x{yaw_scale:.3}",
                 at.translation,
             );
-            commands
-                .entity(entity)
-                .insert(RootMotion::start(gad, at.translation, walker.orientation, scale, yaw_scale, 1.0).of_row(row));
+            root.play(
+                commands,
+                entity,
+                TransitionPlay {
+                    gad,
+                    row,
+                    place: at.translation,
+                    orientation: walker.orientation,
+                    translation_scale: scale,
+                    yaw_scale,
+                    rate: 1.0,
+                },
+            );
             let next = next_animation_clip(transitions, performer);
             transitions.play_transition(player, node, crate::scripting::performer::MOVE_BLEND, next);
             Some(Held {
@@ -301,6 +322,7 @@ mod clear_transition_tests {
     use super::*;
     use crate::world::level::Walker;
     use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::ai::movement::root_motion::{Clip, GobClip, Record};
     use paragon_core::ai::movement::transition::{Held, Kind};
 
     /// Fixture: the row of the transition clip held.
@@ -324,8 +346,21 @@ mod clear_transition_tests {
     /// Runs `clear_transition` on a walker holding `held` as core's update runs it (the clip taken from the controller and
     /// handed over; none held, nothing is), with `motion` as its root motion (none for no root motion) and a
     /// player playing the held clip's node beside no main clip.
-    fn clear(held: Option<Held<AnimationNodeIndex>>, motion: Option<RootMotion>) -> Cleared {
+    fn clear(held: Option<Held<AnimationNodeIndex>>, motion: Option<Record>) -> Cleared {
         let mut world = World::new();
+        let mut script = crate::scripting::ScriptWorld::default();
+        let module = script.0.module();
+        let object = script.0.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            module,
+            paragon_core::math::Vec3::ZERO,
+        );
+        if let Some(motion) = motion {
+            script.0.get_mut(object).unwrap().creature.root_motion = motion;
+        }
+        world.insert_resource(script);
         let mut player = AnimationPlayer::default();
         player.start(node());
         let mut walker = Walker::default();
@@ -334,21 +369,16 @@ mod clear_transition_tests {
                 .anim
                 .set_mode(paragon_core::ai::movement::anim_controller::Mode::Transition(held));
         }
-        let mut spawned = world.spawn((walker, player, ClipSet::new()));
-        if let Some(motion) = motion {
-            spawned.insert(motion);
-        }
-        let entity = spawned.id();
+        let entity = world
+            .spawn((walker, player, ClipSet::new(), crate::scripting::ScriptObject(object)))
+            .id();
         world
             .run_system_once(
                 move |mut commands: Commands,
-                      mut walkers: Query<(
-                    &mut Walker,
-                    Option<Mut<RootMotion>>,
-                    &AnimationPlayer,
-                    &mut ClipSet,
-                )>| {
-                    let (mut walker, mut root, player, mut transitions) = walkers.get_mut(entity).unwrap();
+                      script: Res<crate::scripting::ScriptWorld>,
+                      mut walkers: Query<(&mut Walker, &AnimationPlayer, &mut ClipSet)>| {
+                    let (mut walker, player, mut transitions) = walkers.get_mut(entity).unwrap();
+                    let mut root = RecordView::of(&script.0.get(object).unwrap().creature.root_motion);
                     if let Some(held) = walker.anim.let_go() {
                         clear_transition(
                             &mut commands,
@@ -362,9 +392,17 @@ mod clear_transition_tests {
                 },
             )
             .unwrap();
+        let runs = world
+            .resource::<crate::scripting::ScriptWorld>()
+            .0
+            .get(object)
+            .unwrap()
+            .creature
+            .root_motion
+            .runs();
         let entity = world.entity(entity);
         Cleared {
-            root_motion: entity.contains::<RootMotion>(),
+            root_motion: runs,
             held: entity.get::<Walker>().unwrap().anim.held().is_some(),
             fading: entity.get::<ClipSet>().unwrap().is_releasing(node()),
         }
@@ -382,17 +420,33 @@ mod clear_transition_tests {
         }
     }
 
-    fn motion(row: Option<i32>) -> RootMotion {
-        let lunge = RootMotion::lunge(
-            Vec3::ZERO,
-            paragon_core::math::Vec3::Y,
-            Vec3::X,
-            paragon_core::game::combat::attack::swing::LUNGE_MS,
-            RATE,
-        );
+    /// A gob track that stands still for a second: a clip the record holds.
+    struct Still;
+
+    impl GobClip for Still {
+        fn length(&self) -> f32 {
+            1.0
+        }
+        fn translation_at(&self, _: f32) -> Option<paragon_core::math::Vec3> {
+            Some(paragon_core::math::Vec3::ZERO)
+        }
+        fn rotation_at(&self, _: f32) -> Option<paragon_core::math::Quat> {
+            Some(paragon_core::math::Quat::IDENTITY)
+        }
+    }
+
+    /// The record holding a clip of `row`, or, with none, a lunge's (no clip held).
+    fn motion(row: Option<i32>) -> Record {
+        let (here, facing) = (paragon_core::math::Vec3::ZERO, paragon_core::math::Vec3::Y);
         match row {
-            Some(row) => lunge.of_row(row),
-            None => lunge,
+            Some(row) => Record::start(Clip(std::sync::Arc::new(Still)), here, facing, 1.0, 1.0, RATE).of_row(row),
+            None => Record::lunge(
+                here,
+                facing,
+                paragon_core::math::Vec3::X,
+                paragon_core::game::combat::attack::swing::LUNGE_MS,
+                RATE,
+            ),
         }
     }
 
@@ -453,21 +507,19 @@ mod play_transition_tests {
     use crate::world::level::Walker;
     use bevy::ecs::system::RunSystemOnce;
 
-    /// What a transition entered with no clip left: whether it reports a clip begun, whether one is held, whether a root
-    /// motion runs, and the clip set's main clip.
+    /// What a transition entered with no clip left: whether it reports a clip begun, whether one is held, and the clip
+    /// set's main clip.
     #[derive(Debug, PartialEq)]
     struct Entered {
         began: bool,
         held: bool,
-        root_motion: bool,
         main: Option<AnimationNodeIndex>,
     }
 
-    /// Fixture: nothing begun, held, moved or played.
+    /// Fixture: nothing begun, held or played.
     const NOTHING: Entered = Entered {
         began: false,
         held: false,
-        root_motion: false,
         main: None,
     };
 
@@ -483,12 +535,14 @@ mod play_transition_tests {
                 move |mut commands: Commands, mut walkers: Query<(&mut Walker, &mut AnimationPlayer, &mut ClipSet)>| {
                     let (mut walker, mut player, mut transitions) = walkers.get_mut(entity).unwrap();
                     let at = Transform::default();
+                    let mut root = RecordView::default();
                     if stop {
                         enter_stop(
                             &mut commands,
                             entity,
                             &walker,
                             &at,
+                            &mut root,
                             None,
                             None,
                             Some(&mut player),
@@ -500,6 +554,7 @@ mod play_transition_tests {
                             entity,
                             &mut walker,
                             &at,
+                            &mut root,
                             0.0,
                             0.0,
                             &mut |_| None,
@@ -515,7 +570,6 @@ mod play_transition_tests {
         Entered {
             began: began.is_some(),
             held: entity.get::<Walker>().unwrap().anim.held().is_some(),
-            root_motion: entity.contains::<RootMotion>(),
             main: entity.get::<ClipSet>().unwrap().main(),
         }
     }

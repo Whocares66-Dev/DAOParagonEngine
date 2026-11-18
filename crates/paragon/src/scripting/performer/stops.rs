@@ -1,13 +1,6 @@
 //! The performer's stops: a controller stopped hard, its state put to zero.
 
-use crate::scripting::install_data::InstallData;
 use bevy::prelude::*;
-
-/// Whether the animation table's row has DisableLookAt set (`GdaTables::GetAnimDisableLookAt` 0x005CA660, read by
-/// `CCCreature::ResumeLookAt` 0x006A0040): draw and sheathe, the damage and death rows and most reactions.
-pub(crate) fn disables_look_at(install: &daolib_sys::Index, row: i32) -> bool {
-    paragon_core::game::performing::disables_look_at(&InstallData::new(install, None), row)
-}
 
 /// The movement controller to idle at once, with no clip left: `MovementController::HardStop` 0x00A63AF0 (`SetState(0)`, then
 /// `MovementAnimController::HardStop` 0x00A6BE10: `SetMode(1, 0)`, tree weights zeroed, leaf clips stopped). Here: the path
@@ -17,9 +10,7 @@ pub(crate) fn disables_look_at(install: &daolib_sys::Index, row: i32) -> bool {
 /// does the same: `SEffectsHolder_OnDeath` (0x006B3620) calls `MovementController::HardStop` at 0x006B363B.
 pub(crate) fn hard_stop(commands: &mut Commands, entity: Entity, walker: &mut crate::world::level::Walker) {
     stop_controller_hard(walker);
-    commands
-        .entity(entity)
-        .remove::<crate::creature::root_motion::RootMotion>();
+    crate::creature::root_motion::reset_later(commands, entity);
 }
 
 /// `MovementController::SetState(0)` alone (0x00A63800): the controller idle with its target and speed zeroed, and the animation
@@ -29,8 +20,8 @@ pub(crate) fn state_zero(walker: &mut crate::world::level::Walker) {
     walker.drop_walk();
 }
 
-/// [`hard_stop`] on the performer and walker alone (`MovementController::hard_stop`); the caller ends the clip's root motion
-/// (`RootMotion` taken off). The path is dropped too: the exe's HardStop keeps it and the move sub-action sets the controller
+/// [`hard_stop`] on the performer and walker alone (`MovementController::hard_stop`); the caller resets the root motion
+/// (`RootMotion::Reset` 0x00A65CF0). The path is dropped too: the exe's HardStop keeps it and the move sub-action sets the controller
 /// moving again on its next run (`SetMoving`, 0x007A935F), where Paragon's walk system sets off from any path left at once;
 /// a walk under way finds its path gone and searches its goal afresh (core's move update).
 pub(crate) fn stop_controller_hard(walker: &mut crate::world::level::Walker) {
